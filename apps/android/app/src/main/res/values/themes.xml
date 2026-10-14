@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Platform theme so the P0 shell does not pull in a design library before the
+     interface stage selects one. -->
+<resources>
+    <style name="Theme.Stsync" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
