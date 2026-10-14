@@ -1,0 +1,30 @@
+# Build and tool output
+build/
+out/
+install/
+CMakeUserPresets.json
+
+# IDE and editor state
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.swp
+
+# Python helper state
+__pycache__/
+*.pyc
+
+# Local archives and downloaded packages
+*.7z
+*.zip
+!tests/fixtures/**/*.zip
+
+# OS metadata
+Thumbs.db
+.DS_Store
+
+# Crash and log output
+*.log
+!tests/fixtures/**/*.log

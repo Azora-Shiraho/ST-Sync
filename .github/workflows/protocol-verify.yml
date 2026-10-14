@@ -1,0 +1,76 @@
+name: 公共契约验证
+
+on:
+  push:
+    paths:
+      - 'core/**'
+      - 'protocol/**'
+      - 'tests/**'
+      - 'jni/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - '.github/workflows/**'
+  pull_request:
+    paths:
+      - 'core/**'
+      - 'protocol/**'
+      - 'tests/**'
+      - 'jni/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+
+jobs:
+  protocol-and-core:
+    name: 公共核心与协议
+    runs-on: windows-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 配置
+        run: >
+          cmake -S . -B build/ci
+          -G "Visual Studio 17 2022" -A x64
+          -DSTSYNC_BUILD_DESKTOP=OFF
+          -DSTSYNC_BUILD_TESTS=ON
+          -DSTSYNC_WARNINGS_AS_ERRORS=ON
+
+      - name: 构建
+        run: cmake --build build/ci --config Release
+
+      - name: 生成协议样本
+        run: build/ci/tools/fixtures/Release/stsync_emit_protocol_fixtures.exe tests/fixtures/protocol
+
+      - name: 核对样本未漂移
+        shell: pwsh
+        run: |
+          $diff = git status --porcelain tests/fixtures/protocol
+          if ($diff) {
+            Write-Error "协议样本与编码器输出不一致，请重新生成并提交：`n$diff"
+            exit 1
+          }
+
+      - name: 运行测试
+        run: ctest --test-dir build/ci -C Release --output-on-failure
+
+  jni-boundary:
+    name: JNI 边界核对
+    runs-on: windows-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 配置
+        run: >
+          cmake -S . -B build/jni
+          -G "Visual Studio 17 2022" -A x64
+          -DSTSYNC_BUILD_DESKTOP=OFF
+          -DSTSYNC_BUILD_TESTS=OFF
+          -DSTSYNC_BUILD_JNI=ON
+
+      - name: 构建
+        run: cmake --build build/jni --config Release
+
+      - name: 运行 JNI 验证
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/jni/run-jni-verification.ps1
