@@ -1,0 +1,512 @@
+#include "app/theme.hpp"
+
+#include <QAbstractNativeEventFilter>
+#include <QApplication>
+#include <QCoreApplication>
+#include <QSettings>
+#include <QStyleHints>
+#include <QtGlobal>
+
+#include <cmath>
+#include <algorithm>
+#include <utility>
+
+#ifdef Q_OS_WIN
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#endif
+
+namespace stsync::desktop {
+namespace {
+
+QString hex(const QColor& color) {
+    return color.name(QColor::HexArgb);
+}
+
+// Windows exposes the client-area animation flag, the high-contrast flag and
+// the transparency preference separately; the settings page explains which one
+// is currently in effect.
+bool platformAnimationsEnabled() {
+#ifdef Q_OS_WIN
+    BOOL enabled = TRUE;
+    if (::SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) {
+        return enabled != FALSE;
+    }
+#endif
+    return true;
+}
+
+bool platformTransparencyEnabled() {
+#ifdef Q_OS_WIN
+    QSettings personalize(QStringLiteral(
+                              "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+                          QSettings::NativeFormat);
+    const QVariant value = personalize.value(QStringLiteral("EnableTransparency"));
+    if (value.isValid()) {
+        return value.toInt() != 0;
+    }
+#endif
+    return true;
+}
+
+bool platformHighContrast() {
+#ifdef Q_OS_WIN
+    HIGHCONTRASTW contrast{};
+    contrast.cbSize = sizeof(contrast);
+    if (::SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0)) {
+        return (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
+    }
+#endif
+    return false;
+}
+
+// Watches WM_SETTINGCHANGE so an operating-system switch to reduced motion,
+// high contrast or the transparency preference is picked up immediately.
+class PlatformSettingsFilter final : public QAbstractNativeEventFilter {
+public:
+    explicit PlatformSettingsFilter(Theme* theme) : m_theme(theme) {}
+
+    bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override {
+        Q_UNUSED(result);
+#ifdef Q_OS_WIN
+        if (eventType == "windows_generic_MSG" && message != nullptr) {
+            const MSG* msg = static_cast<const MSG*>(message);
+            if (msg->message == WM_SETTINGCHANGE || msg->message == WM_THEMECHANGED ||
+                msg->message == WM_SYSCOLORCHANGE) {
+                m_theme->refreshFromSystem();
+            }
+        }
+#else
+        Q_UNUSED(eventType);
+        Q_UNUSED(message);
+#endif
+        return false;
+    }
+
+private:
+    Theme* m_theme;
+};
+
+struct PaletteSet {
+    ThemeTokens tokens;
+};
+
+PaletteSet lightSet() {
+    PaletteSet set;
+    ThemeTokens& t = set.tokens;
+    t.window = QColor(0xF4, 0xF5, 0xF7);
+    t.sidebar = QColor(0xEA, 0xEC, 0xEF);
+    t.toolbar = QColor(0xFA, 0xFA, 0xFB);
+    t.surface = QColor(0xFF, 0xFF, 0xFF);
+    t.surfaceRaised = QColor(0xFF, 0xFF, 0xFF);
+    t.surfaceSunken = QColor(0xF0, 0xF1, 0xF4);
+    t.scrim = QColor(0, 0, 0, 72);
+    t.border = QColor(0xDC, 0xDE, 0xE3);
+    t.borderStrong = QColor(0xC1, 0xC5, 0xCC);
+    t.textPrimary = QColor(0x1B, 0x1D, 0x21);
+    t.textSecondary = QColor(0x5C, 0x61, 0x69);
+    t.textDisabled = QColor(0x9A, 0xA0, 0xA8);
+    t.textOnAccent = QColor(0xFF, 0xFF, 0xFF);
+    t.accent = QColor(0x2F, 0x6F, 0xEB);
+    t.accentHover = QColor(0x2A, 0x63, 0xD2);
+    t.accentPressed = QColor(0x23, 0x54, 0xB4);
+    t.accentSoft = QColor(0x2F, 0x6F, 0xEB, 34);
+    t.hover = QColor(0, 0, 0, 13);
+    t.pressed = QColor(0, 0, 0, 28);
+    t.focus = QColor(0x2F, 0x6F, 0xEB);
+    t.selection = QColor(0x2F, 0x6F, 0xEB, 44);
+    t.selectionText = QColor(0x1B, 0x1D, 0x21);
+    t.success = QColor(0x1F, 0x8A, 0x54);
+    t.successSoft = QColor(0x1F, 0x8A, 0x54, 34);
+    t.warning = QColor(0xA9, 0x64, 0x00);
+    t.warningSoft = QColor(0xA9, 0x64, 0x00, 36);
+    t.danger = QColor(0xC2, 0x2F, 0x26);
+    t.dangerSoft = QColor(0xC2, 0x2F, 0x26, 34);
+    t.info = QColor(0x2F, 0x6F, 0xEB);
+    t.infoSoft = QColor(0x2F, 0x6F, 0xEB, 30);
+    t.neutralSoft = QColor(0, 0, 0, 16);
+    t.scrollThumb = QColor(0, 0, 0, 62);
+    return set;
+}
+
+PaletteSet darkSet() {
+    PaletteSet set;
+    ThemeTokens& t = set.tokens;
+    t.window = QColor(0x14, 0x16, 0x1A);
+    t.sidebar = QColor(0x1B, 0x1E, 0x23);
+    t.toolbar = QColor(0x1E, 0x22, 0x28);
+    t.surface = QColor(0x20, 0x24, 0x2A);
+    t.surfaceRaised = QColor(0x26, 0x2B, 0x32);
+    t.surfaceSunken = QColor(0x19, 0x1C, 0x21);
+    t.scrim = QColor(0, 0, 0, 128);
+    t.border = QColor(0x31, 0x36, 0x3E);
+    t.borderStrong = QColor(0x45, 0x4C, 0x57);
+    t.textPrimary = QColor(0xEE, 0xF0, 0xF3);
+    t.textSecondary = QColor(0xA4, 0xAB, 0xB5);
+    t.textDisabled = QColor(0x6B, 0x72, 0x7C);
+    t.textOnAccent = QColor(0xFF, 0xFF, 0xFF);
+    t.accent = QColor(0x5B, 0x93, 0xFF);
+    t.accentHover = QColor(0x72, 0xA3, 0xFF);
+    t.accentPressed = QColor(0x4B, 0x80, 0xE6);
+    t.accentSoft = QColor(0x5B, 0x93, 0xFF, 46);
+    t.hover = QColor(0xFF, 0xFF, 0xFF, 16);
+    t.pressed = QColor(0xFF, 0xFF, 0xFF, 30);
+    t.focus = QColor(0x8F, 0xB6, 0xFF);
+    t.selection = QColor(0x5B, 0x93, 0xFF, 76);
+    t.selectionText = QColor(0xFF, 0xFF, 0xFF);
+    t.success = QColor(0x4C, 0xC3, 0x8A);
+    t.successSoft = QColor(0x4C, 0xC3, 0x8A, 40);
+    t.warning = QColor(0xE0, 0xA3, 0x3A);
+    t.warningSoft = QColor(0xE0, 0xA3, 0x3A, 40);
+    t.danger = QColor(0xF0, 0x77, 0x6C);
+    t.dangerSoft = QColor(0xF0, 0x77, 0x6C, 40);
+    t.info = QColor(0x5B, 0x93, 0xFF);
+    t.infoSoft = QColor(0x5B, 0x93, 0xFF, 40);
+    t.neutralSoft = QColor(0xFF, 0xFF, 0xFF, 22);
+    t.scrollThumb = QColor(0xFF, 0xFF, 0xFF, 72);
+    return set;
+}
+
+}  // namespace
+
+QColor blend(const QColor& base, const QColor& overlay, double amount) {
+    const double a = std::clamp(amount, 0.0, 1.0);
+    const double alpha = a * overlay.alphaF();
+    const double keep = 1.0 - alpha;
+    return QColor::fromRgbF(base.redF() * keep + overlay.redF() * alpha,
+                            base.greenF() * keep + overlay.greenF() * alpha,
+                            base.blueF() * keep + overlay.blueF() * alpha,
+                            base.alphaF());
+}
+
+QColor withAlpha(const QColor& color, double alpha) {
+    QColor result = color;
+    result.setAlphaF(std::clamp(alpha, 0.0, 1.0) * color.alphaF());
+    return result;
+}
+
+Theme& Theme::instance() {
+    static Theme theme;
+    return theme;
+}
+
+Theme::Theme() {
+    refreshFromSystem();
+
+    if (QGuiApplication::styleHints() != nullptr) {
+        connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this,
+                [this](Qt::ColorScheme) { refreshFromSystem(); });
+    }
+    if (qApp != nullptr) {
+        // Intentionally never removed: the singleton outlives the QApplication
+        // destructor, so the filter is released by the process instead.
+        qApp->installNativeEventFilter(new PlatformSettingsFilter(this));
+    }
+    recompute();
+}
+
+int Theme::scaled(double base) const {
+    const int value = qRound(base * m_textScale);
+    return qMax(1, value);
+}
+
+QFont Theme::fontBody() const {
+    QFont font = QApplication::font();
+    font.setPixelSize(scaled(13.5));
+    font.setWeight(QFont::Normal);
+    font.setLetterSpacing(QFont::AbsoluteSpacing, 0.0);
+    return font;
+}
+
+QFont Theme::fontTitle() const {
+    QFont font = QApplication::font();
+    font.setPixelSize(scaled(23.0));
+    font.setWeight(QFont::DemiBold);
+    // Larger text reads too loose at default tracking, so it tightens slightly.
+    font.setLetterSpacing(QFont::AbsoluteSpacing, -0.3);
+    return font;
+}
+
+QFont Theme::fontSection() const {
+    QFont font = QApplication::font();
+    font.setPixelSize(scaled(15.0));
+    font.setWeight(QFont::Medium);
+    font.setLetterSpacing(QFont::AbsoluteSpacing, -0.1);
+    return font;
+}
+
+QFont Theme::fontCaption() const {
+    QFont font = QApplication::font();
+    font.setPixelSize(scaled(11.5));
+    font.setWeight(QFont::Normal);
+    // Small text gains legibility from a little extra tracking.
+    font.setLetterSpacing(QFont::AbsoluteSpacing, 0.15);
+    return font;
+}
+
+QFont Theme::fontMono() const {
+    QFont font = QApplication::font();
+    font.setFamilies({QStringLiteral("Cascadia Mono"), QStringLiteral("Consolas"),
+                      QStringLiteral("Menlo"), QStringLiteral("DejaVu Sans Mono")});
+    font.setStyleHint(QFont::Monospace);
+    font.setPixelSize(scaled(12.5));
+    font.setLetterSpacing(QFont::AbsoluteSpacing, 0.0);
+    return font;
+}
+
+bool Theme::translucentMaterials() const {
+    return m_experimentalMaterials && !m_reduceTransparency && !m_highContrast;
+}
+
+void Theme::setExperimentalMaterials(bool enabled) {
+    if (m_experimentalMaterials == enabled) {
+        return;
+    }
+    m_experimentalMaterials = enabled;
+    recompute();
+    publish();
+    emit changed();
+}
+
+void Theme::apply(ThemeMode mode, MotionOverride motion, TransparencyOverride transparency,
+                  double textScale) {
+    m_mode = mode;
+    m_motion = motion;
+    m_transparency = transparency;
+    m_textScale = std::clamp(textScale, 0.5, 3.0);
+    refreshFromSystem();
+}
+
+void Theme::refreshFromSystem() {
+    m_systemAnimations = platformAnimationsEnabled();
+    m_systemTransparency = platformTransparencyEnabled();
+    m_highContrast = platformHighContrast();
+
+    Qt::ColorScheme scheme = Qt::ColorScheme::Unknown;
+    if (QGuiApplication::styleHints() != nullptr) {
+        scheme = QGuiApplication::styleHints()->colorScheme();
+    }
+    const bool systemDark = scheme == Qt::ColorScheme::Dark;
+
+    switch (m_mode) {
+        case ThemeMode::kLight:
+            m_dark = false;
+            break;
+        case ThemeMode::kDark:
+            m_dark = true;
+            break;
+        case ThemeMode::kSystem:
+            m_dark = systemDark;
+            break;
+    }
+
+    if (m_motion == MotionOverride::kOn) {
+        m_reduceMotion = true;
+    } else if (m_motion == MotionOverride::kOff) {
+        m_reduceMotion = false;
+    } else {
+        m_reduceMotion = !m_systemAnimations;
+    }
+
+    if (m_transparency == TransparencyOverride::kOn) {
+        m_reduceTransparency = true;
+    } else if (m_transparency == TransparencyOverride::kOff) {
+        m_reduceTransparency = false;
+    } else {
+        m_reduceTransparency = !m_systemTransparency || m_highContrast;
+    }
+
+    recompute();
+    publish();
+    emit changed();
+}
+
+void Theme::recompute() {
+    m_tokens = m_dark ? darkSet().tokens : lightSet().tokens;
+
+    if (translucentMaterials()) {
+        // Translucent materials are the opt-in enhancement; solid surfaces are
+        // the platform base implementation.
+        m_tokens.materialAlpha = 0.92;
+    } else {
+        m_tokens.materialAlpha = 1.0;
+    }
+
+    if (m_highContrast) {
+        // High contrast keeps surfaces solid and every boundary explicit.
+        m_tokens.materialAlpha = 1.0;
+        m_tokens.border = m_tokens.borderStrong;
+        m_tokens.textSecondary = m_tokens.textPrimary;
+        m_tokens.hover = withAlpha(m_dark ? QColor(0xFF, 0xFF, 0xFF, 24) : QColor(0, 0, 0, 22), 1.0);
+        m_tokens.pressed = withAlpha(m_dark ? QColor(0xFF, 0xFF, 0xFF, 46) : QColor(0, 0, 0, 40), 1.0);
+        m_tokens.scrollThumb = m_tokens.borderStrong;
+        m_tokens.focusRingWidth = 3;
+    }
+}
+
+QString Theme::styleSheet() const {
+    const ThemeTokens& t = m_tokens;
+    const QString radius = QString::number(t.radiusControl, 'f', 0) + QStringLiteral("px");
+    const QString layer = QString::number(t.radiusLayer, 'f', 0) + QStringLiteral("px");
+
+    QString sheet;
+    sheet += QStringLiteral("QMainWindow, QDialog { background: %1; }\n").arg(hex(t.window));
+    sheet += QStringLiteral("QToolTip { background: %1; color: %2; border: 1px solid %3;"
+                            " padding: 4px 6px; border-radius: %4; }\n")
+                 .arg(hex(t.surfaceRaised), hex(t.textPrimary), hex(t.borderStrong), radius);
+
+    // Text inputs and pickers.
+    const QString inputSelector = QStringLiteral(
+        "QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox");
+    sheet += QStringLiteral("%1 { background: %2; color: %3; border: 1px solid %4;"
+                            " border-radius: %5; padding: 5px 8px;"
+                            " selection-background-color: %6; selection-color: %7; }\n")
+                 .arg(inputSelector, hex(t.surface), hex(t.textPrimary), hex(t.border), radius,
+                      hex(t.selection), hex(t.selectionText));
+    sheet += QStringLiteral("%1:focus { border: 1px solid %2; }\n").arg(inputSelector, hex(t.focus));
+    sheet += QStringLiteral("%1:disabled { color: %2; background: %3; }\n")
+                 .arg(inputSelector, hex(t.textDisabled), hex(t.surfaceSunken));
+    sheet += QStringLiteral("QComboBox::drop-down { border: none; width: 20px; }\n");
+    sheet += QStringLiteral("QComboBox QAbstractItemView { background: %1; color: %2;"
+                            " border: 1px solid %3; border-radius: %4; padding: 4px;"
+                            " selection-background-color: %5; selection-color: %6; outline: none; }\n")
+                 .arg(hex(t.surfaceRaised), hex(t.textPrimary), hex(t.borderStrong), radius,
+                      hex(t.accentSoft), hex(t.textPrimary));
+
+    // Plain buttons are used by dialogs and the file picker.
+    sheet += QStringLiteral("QPushButton { background: %1; color: %2; border: 1px solid %3;"
+                            " border-radius: %4; padding: 6px 14px; }\n")
+                 .arg(hex(t.surface), hex(t.textPrimary), hex(t.border), radius);
+    sheet += QStringLiteral("QPushButton:hover { background: %1; }\n")
+                 .arg(hex(blend(t.surface, t.hover, 1.0)));
+    sheet += QStringLiteral("QPushButton:pressed { background: %1; }\n")
+                 .arg(hex(blend(t.surface, t.pressed, 1.0)));
+    sheet += QStringLiteral("QPushButton:focus { border: 1px solid %1; }\n").arg(hex(t.focus));
+    sheet += QStringLiteral("QPushButton:disabled { color: %1; }\n").arg(hex(t.textDisabled));
+
+    sheet += QStringLiteral("QCheckBox, QRadioButton { color: %1; spacing: 8px; }\n")
+                 .arg(hex(t.textPrimary));
+    sheet += QStringLiteral("QCheckBox::indicator, QRadioButton::indicator { width: 16px;"
+                            " height: 16px; border: 1px solid %1; border-radius: 4px;"
+                            " background: %2; }\n")
+                 .arg(hex(t.borderStrong), hex(t.surface));
+    sheet += QStringLiteral("QCheckBox::indicator:checked, QRadioButton::indicator:checked"
+                            " { background: %1; border-color: %1; }\n")
+                 .arg(hex(t.accent));
+    sheet += QStringLiteral("QCheckBox::indicator:focus, QRadioButton::indicator:focus"
+                            " { border: 2px solid %1; }\n")
+                 .arg(hex(t.focus));
+
+    // Tables and headers.
+    sheet += QStringLiteral("QTableView, QTreeView { background: %1; alternate-background-color: %2;"
+                            " color: %3; border: none; gridline-color: %4;"
+                            " selection-background-color: %5; selection-color: %6;"
+                            " outline: none; }\n")
+                 .arg(hex(t.surface), hex(t.surfaceSunken), hex(t.textPrimary), hex(t.border),
+                      hex(t.selection), hex(t.selectionText));
+    sheet += QStringLiteral("QTableView::item:focus { outline: none; }\n");
+    sheet += QStringLiteral("QHeaderView { background: %1; }\n").arg(hex(t.surfaceSunken));
+    sheet += QStringLiteral("QHeaderView::section { background: %1; color: %2; border: none;"
+                            " border-bottom: 1px solid %3; border-right: 1px solid %3;"
+                            " padding: 6px 8px; }\n")
+                 .arg(hex(t.surfaceSunken), hex(t.textSecondary), hex(t.border));
+    sheet += QStringLiteral("QHeaderView::section:hover { color: %1; }\n").arg(hex(t.textPrimary));
+    sheet += QStringLiteral("QTableCornerButton::section { background: %1; border: none; }\n")
+                 .arg(hex(t.surfaceSunken));
+
+    // Scrollbars stay quiet until used.
+    sheet += QStringLiteral("QScrollBar:vertical { background: transparent; width: 12px;"
+                            " margin: 0px; }\n");
+    sheet += QStringLiteral("QScrollBar:horizontal { background: transparent; height: 12px;"
+                            " margin: 0px; }\n");
+    sheet += QStringLiteral("QScrollBar::handle { background: %1; border-radius: 5px;"
+                            " min-height: 28px; min-width: 28px; margin: 2px; }\n")
+                 .arg(hex(t.scrollThumb));
+    sheet += QStringLiteral("QScrollBar::handle:hover { background: %1; }\n")
+                 .arg(hex(t.borderStrong));
+    sheet += QStringLiteral("QScrollBar::add-line, QScrollBar::sub-line { width: 0px;"
+                            " height: 0px; background: transparent; }\n");
+    sheet += QStringLiteral("QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }\n");
+
+    sheet += QStringLiteral("QProgressBar { background: %1; border: none; border-radius: 4px;"
+                            " color: transparent; }\n")
+                 .arg(hex(t.surfaceSunken));
+    sheet += QStringLiteral("QProgressBar::chunk { background: %1; border-radius: 4px; }\n")
+                 .arg(hex(t.accent));
+    sheet += QStringLiteral("QSplitter::handle { background: transparent; }\n");
+    sheet += QStringLiteral("QSplitter::handle:hover { background: %1; }\n").arg(hex(t.accentSoft));
+
+    sheet += QStringLiteral("QMenu { background: %1; color: %2; border: 1px solid %3;"
+                            " border-radius: %4; padding: 6px; }\n")
+                 .arg(hex(t.surfaceRaised), hex(t.textPrimary), hex(t.borderStrong), layer);
+    sheet += QStringLiteral("QMenu::item { padding: 6px 26px 6px 12px; border-radius: 6px; }\n");
+    sheet += QStringLiteral("QMenu::item:selected { background: %1; }\n").arg(hex(t.accentSoft));
+    sheet += QStringLiteral("QMenu::item:disabled { color: %1; }\n").arg(hex(t.textDisabled));
+    sheet += QStringLiteral("QMenu::separator { height: 1px; background: %1; margin: 5px 8px; }\n")
+                 .arg(hex(t.border));
+    sheet += QStringLiteral("QMenuBar { background: %1; color: %2; }\n")
+                 .arg(hex(t.toolbar), hex(t.textPrimary));
+    sheet += QStringLiteral("QMenuBar::item:selected { background: %1; }\n").arg(hex(t.accentSoft));
+
+    sheet += QStringLiteral("QSlider::groove:horizontal { height: 4px; background: %1;"
+                            " border-radius: 2px; }\n")
+                 .arg(hex(t.surfaceSunken));
+    sheet += QStringLiteral("QSlider::handle:horizontal { width: 14px; height: 14px;"
+                            " margin: -6px 0px; background: %1; border-radius: 7px; }\n")
+                 .arg(hex(t.accent));
+    sheet += QStringLiteral("QSlider::handle:horizontal:focus { border: 2px solid %1; }\n")
+                 .arg(hex(t.focus));
+
+    sheet += QStringLiteral("QGroupBox { border: 1px solid %1; border-radius: %2;"
+                            " margin-top: 14px; padding: 12px; color: %3; }\n")
+                 .arg(hex(t.border), layer, hex(t.textSecondary));
+    sheet += QStringLiteral("QGroupBox::title { subcontrol-origin: margin; left: 10px;"
+                            " padding: 0px 4px; }\n");
+    sheet += QStringLiteral("QLabel { background: transparent; }\n");
+    sheet += QStringLiteral("QStatusBar { background: %1; color: %2; }\n")
+                 .arg(hex(t.toolbar), hex(t.textSecondary));
+    return sheet;
+}
+
+void Theme::publish() {
+    auto* app = qobject_cast<QApplication*>(QCoreApplication::instance());
+    if (app == nullptr) {
+        return;
+    }
+
+    const ThemeTokens& t = m_tokens;
+    QPalette palette;
+    palette.setColor(QPalette::Window, t.window);
+    palette.setColor(QPalette::WindowText, t.textPrimary);
+    palette.setColor(QPalette::Base, t.surface);
+    palette.setColor(QPalette::AlternateBase, t.surfaceSunken);
+    palette.setColor(QPalette::Text, t.textPrimary);
+    palette.setColor(QPalette::PlaceholderText, t.textDisabled);
+    palette.setColor(QPalette::Button, t.surface);
+    palette.setColor(QPalette::ButtonText, t.textPrimary);
+    palette.setColor(QPalette::BrightText, t.danger);
+    palette.setColor(QPalette::Highlight, t.selection);
+    palette.setColor(QPalette::HighlightedText, t.textPrimary);
+    palette.setColor(QPalette::ToolTipBase, t.surfaceRaised);
+    palette.setColor(QPalette::ToolTipText, t.textPrimary);
+    palette.setColor(QPalette::Link, t.accent);
+    palette.setColor(QPalette::Mid, t.border);
+    palette.setColor(QPalette::Dark, t.borderStrong);
+    palette.setColor(QPalette::Light, t.surfaceRaised);
+    palette.setColor(QPalette::Disabled, QPalette::Text, t.textDisabled);
+    palette.setColor(QPalette::Disabled, QPalette::WindowText, t.textDisabled);
+    palette.setColor(QPalette::Disabled, QPalette::ButtonText, t.textDisabled);
+    palette.setColor(QPalette::Disabled, QPalette::Highlight, t.neutralSoft);
+    palette.setColor(QPalette::Disabled, QPalette::HighlightedText, t.textDisabled);
+
+    app->setPalette(palette);
+    app->setFont(fontBody());
+    app->setStyleSheet(styleSheet());
+}
+
+}  // namespace stsync::desktop

@@ -1,0 +1,187 @@
+#include "app/settings.hpp"
+
+#include <QCoreApplication>
+
+#include <algorithm>
+
+namespace stsync::desktop {
+namespace {
+
+constexpr auto kKeyTheme = "appearance/themeMode";
+constexpr auto kKeyMotion = "appearance/motion";
+constexpr auto kKeyTransparency = "appearance/transparency";
+constexpr auto kKeyTextScale = "appearance/textScale";
+constexpr auto kKeyMaterials = "appearance/translucentMaterials";
+constexpr auto kKeyOnboarding = "appearance/onboardingCompleted";
+constexpr auto kKeyDownloadSource = "network/downloadSource";
+constexpr auto kKeyProxy = "network/proxy";
+constexpr auto kKeyProfilePath = "profile/path";
+constexpr auto kKeyProfileName = "profile/name";
+constexpr auto kKeyProfileOrigin = "profile/origin";
+constexpr auto kKeyPeerAddress = "connection/peerAddress";
+constexpr auto kKeyConnection = "connection/state";
+
+template <typename Enum>
+Enum readEnum(const QSettings& store, const char* key, Enum fallback, int maxValue) {
+    const int stored = store.value(QString::fromUtf8(key), static_cast<int>(fallback)).toInt();
+    if (stored < 0 || stored > maxValue) {
+        return fallback;
+    }
+    return static_cast<Enum>(stored);
+}
+
+}  // namespace
+
+AppSettings& AppSettings::instance() {
+    static AppSettings settings;
+    return settings;
+}
+
+AppSettings::AppSettings()
+    : m_store(QSettings::IniFormat, QSettings::UserScope,
+              QCoreApplication::organizationName(), QCoreApplication::applicationName()) {}
+
+ThemeMode AppSettings::themeMode() const {
+    return readEnum(m_store, kKeyTheme, ThemeMode::kSystem, 2);
+}
+
+void AppSettings::setThemeMode(ThemeMode mode) {
+    m_store.setValue(QString::fromUtf8(kKeyTheme), static_cast<int>(mode));
+    applyAppearance();
+    emit changed();
+}
+
+MotionOverride AppSettings::motionOverride() const {
+    return readEnum(m_store, kKeyMotion, MotionOverride::kSystem, 2);
+}
+
+void AppSettings::setMotionOverride(MotionOverride value) {
+    m_store.setValue(QString::fromUtf8(kKeyMotion), static_cast<int>(value));
+    applyAppearance();
+    emit changed();
+}
+
+TransparencyOverride AppSettings::transparencyOverride() const {
+    return readEnum(m_store, kKeyTransparency, TransparencyOverride::kSystem, 2);
+}
+
+void AppSettings::setTransparencyOverride(TransparencyOverride value) {
+    m_store.setValue(QString::fromUtf8(kKeyTransparency), static_cast<int>(value));
+    applyAppearance();
+    emit changed();
+}
+
+double AppSettings::textScale() const {
+    const double stored = m_store.value(QString::fromUtf8(kKeyTextScale), 1.0).toDouble();
+    return std::clamp(stored, 0.85, 1.5);
+}
+
+void AppSettings::setTextScale(double scale) {
+    m_store.setValue(QString::fromUtf8(kKeyTextScale), std::clamp(scale, 0.85, 1.5));
+    applyAppearance();
+    emit changed();
+}
+
+bool AppSettings::experimentalMaterials() const {
+    return m_store.value(QString::fromUtf8(kKeyMaterials), false).toBool();
+}
+
+void AppSettings::setExperimentalMaterials(bool enabled) {
+    m_store.setValue(QString::fromUtf8(kKeyMaterials), enabled);
+    applyAppearance();
+    emit changed();
+}
+
+bool AppSettings::onboardingCompleted() const {
+    return m_store.value(QString::fromUtf8(kKeyOnboarding), false).toBool();
+}
+
+void AppSettings::setOnboardingCompleted(bool completed) {
+    m_store.setValue(QString::fromUtf8(kKeyOnboarding), completed);
+    emit changed();
+}
+
+QString AppSettings::downloadSource() const {
+    return m_store.value(QString::fromUtf8(kKeyDownloadSource), QStringLiteral("official"))
+        .toString();
+}
+
+void AppSettings::setDownloadSource(const QString& value) {
+    m_store.setValue(QString::fromUtf8(kKeyDownloadSource), value);
+    emit changed();
+}
+
+QString AppSettings::proxy() const {
+    return m_store.value(QString::fromUtf8(kKeyProxy), QString()).toString();
+}
+
+void AppSettings::setProxy(const QString& value) {
+    m_store.setValue(QString::fromUtf8(kKeyProxy), value);
+    emit changed();
+}
+
+QString AppSettings::profilePath() const {
+    return m_store.value(QString::fromUtf8(kKeyProfilePath), QString()).toString();
+}
+
+void AppSettings::setProfilePath(const QString& value) {
+    m_store.setValue(QString::fromUtf8(kKeyProfilePath), value);
+    emit profileChanged();
+    emit changed();
+}
+
+QString AppSettings::profileName() const {
+    const QString stored = m_store.value(QString::fromUtf8(kKeyProfileName), QString()).toString();
+    if (!stored.isEmpty()) {
+        return stored;
+    }
+    const QString path = profilePath();
+    if (path.isEmpty()) {
+        return QString();
+    }
+    const int cut = path.lastIndexOf(QLatin1Char('/'));
+    const int cutAlt = path.lastIndexOf(QLatin1Char('\\'));
+    return path.mid(std::max(cut, cutAlt) + 1);
+}
+
+void AppSettings::setProfileName(const QString& value) {
+    m_store.setValue(QString::fromUtf8(kKeyProfileName), value);
+    emit profileChanged();
+    emit changed();
+}
+
+QString AppSettings::profileOrigin() const {
+    return m_store.value(QString::fromUtf8(kKeyProfileOrigin), QString()).toString();
+}
+
+void AppSettings::setProfileOrigin(const QString& value) {
+    m_store.setValue(QString::fromUtf8(kKeyProfileOrigin), value);
+    emit profileChanged();
+    emit changed();
+}
+
+QString AppSettings::peerAddress() const {
+    return m_store.value(QString::fromUtf8(kKeyPeerAddress), QString()).toString();
+}
+
+void AppSettings::setPeerAddress(const QString& value) {
+    m_store.setValue(QString::fromUtf8(kKeyPeerAddress), value);
+    emit changed();
+}
+
+QString AppSettings::connectionState() const {
+    return m_store.value(QString::fromUtf8(kKeyConnection), QStringLiteral("offline")).toString();
+}
+
+void AppSettings::setConnectionState(const QString& value) {
+    m_store.setValue(QString::fromUtf8(kKeyConnection), value);
+    emit changed();
+}
+
+void AppSettings::applyAppearance() {
+    Theme& theme = Theme::instance();
+    theme.setExperimentalMaterials(experimentalMaterials());
+    theme.apply(themeMode(), motionOverride(), transparencyOverride(), textScale());
+}
+
+}  // namespace stsync::desktop

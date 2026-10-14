@@ -1,0 +1,91 @@
+#pragma once
+
+#include <QMainWindow>
+#include <QString>
+#include <QVector>
+
+#include "app/spring.hpp"
+#include "pages/install_page.hpp"
+#include "pages/logs_page.hpp"
+#include "pages/page.hpp"
+#include "pages/settings_page.hpp"
+#include "pages/sync_page.hpp"
+#include "pages/tavern_page.hpp"
+#include "widgets/context_toolbar.hpp"
+#include "widgets/nav_sidebar.hpp"
+#include "widgets/task_center.hpp"
+
+class QGraphicsOpacityEffect;
+class QSplitter;
+class QStackedWidget;
+class QTimer;
+
+namespace stsync::desktop {
+
+// Main window: left navigation with the fixed profile and connection footer,
+// the context toolbar, the page stack with a light fade between pages, and the
+// expandable bottom task area.
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+
+public:
+    explicit MainWindow(QWidget* parent = nullptr);
+
+    void showPageByKey(const QString& key);
+    void loadDemoData(bool load);
+    void openSetupDialog();
+    void openOnboardingIfNeeded();
+
+    // Preview tasks keep the task area exercised without claiming real results.
+    void enqueuePreviewTask(const QString& id, const QString& title, const QString& detail);
+
+    // Hooks used by the interactive check run.
+    SidebarNav* sidebar() const { return m_sidebar; }
+    ContextToolbar* toolbar() const { return m_toolbar; }
+    TaskCenter* taskCenter() const { return m_tasks; }
+    QStackedWidget* pageStack() const { return m_stack; }
+    QSplitter* splitter() const { return m_splitter; }
+    int pageCount() const;
+    Page* pageAt(int index) const;
+    int currentPageIndex() const;
+    TavernPage* tavernPage() const { return m_tavern; }
+    InstallPage* installPage() const { return m_install; }
+    SyncPage* syncPage() const { return m_sync; }
+    SettingsPage* settingsPage() const { return m_settings; }
+    LogsPage* logsPage() const { return m_logs; }
+
+    void switchToPage(int index, bool animate);
+    void cycleTheme();
+    void refreshProfileFooter();
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    void buildUi();
+    bool animationEnabled() const;
+    void applyPageContext(int index);
+    void refreshConnectionStatus();
+    void updateTaskProgress(const QString& id, int progress);
+    void registerPage(Page* page);
+
+    QSplitter* m_splitter = nullptr;
+    SidebarNav* m_sidebar = nullptr;
+    ContextToolbar* m_toolbar = nullptr;
+    QStackedWidget* m_stack = nullptr;
+    TaskCenter* m_tasks = nullptr;
+
+    TavernPage* m_tavern = nullptr;
+    InstallPage* m_install = nullptr;
+    SyncPage* m_sync = nullptr;
+    SettingsPage* m_settings = nullptr;
+    LogsPage* m_logs = nullptr;
+    QVector<Page*> m_pages;
+
+    SpringAnimator* m_pageFade = nullptr;
+    QGraphicsOpacityEffect* m_pageEffect = nullptr;
+    QVector<QTimer*> m_taskTimers;
+    bool m_demoLoaded = false;
+};
+
+}  // namespace stsync::desktop
