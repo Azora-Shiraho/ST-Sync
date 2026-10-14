@@ -1,5 +1,7 @@
 #include "stsync/core/content.hpp"
 
+#include "stsync/core/sha256.hpp"
+
 namespace stsync::core {
 namespace {
 
@@ -30,10 +32,17 @@ std::string ContentDigest::qualified() const {
     return "sha256:" + hex;
 }
 
-ContentDigest ContentDigest::sha256(std::string hex_value) {
+ContentDigest ContentDigest::from_hex(std::string hex_value) {
     ContentDigest digest;
     digest.algorithm = HashAlgorithm::kSha256;
     digest.hex = std::move(hex_value);
+    return digest;
+}
+
+ContentDigest ContentDigest::from_bytes(std::string_view bytes) {
+    ContentDigest digest;
+    digest.algorithm = HashAlgorithm::kSha256;
+    digest.hex = sha256_hex(bytes);
     return digest;
 }
 

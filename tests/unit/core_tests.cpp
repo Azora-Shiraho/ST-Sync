@@ -1,6 +1,7 @@
 // Core model tests. The judgement cases are read from the shared fixture file
 // so the C++ and the Kotlin side can be checked against the same samples.
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -12,6 +13,7 @@
 #include "stsync/core/judgement.hpp"
 #include "stsync/core/plan.hpp"
 #include "stsync/core/relative_path.hpp"
+#include "stsync/core/sha256.hpp"
 #include "stsync/core/utf8.hpp"
 #include "stsync/protocol/json.hpp"
 #include "test_support.hpp"
@@ -34,7 +36,7 @@ std::string digest_repeat(char character) {
 core::ContentId content_id(std::uint64_t size, char repeat, std::uint64_t mtime_ns = 0) {
     core::ContentId id;
     id.size_bytes = size;
-    id.digest = core::ContentDigest::sha256(digest_repeat(repeat));
+    id.digest = core::ContentDigest::from_hex(digest_repeat(repeat));
     id.mtime_ns = mtime_ns;
     return id;
 }
@@ -57,7 +59,7 @@ core::EntrySnapshot snapshot_from_json(const protocol::JsonValue& value) {
         id.size_bytes = size == nullptr ? 0 : static_cast<std::uint64_t>(size->as_int());
         const protocol::JsonValue* repeat = value.find("digest_repeat");
         if (repeat != nullptr && repeat->is_string() && repeat->as_string().size() == 1) {
-            id.digest = core::ContentDigest::sha256(digest_repeat(repeat->as_string().front()));
+            id.digest = core::ContentDigest::from_hex(digest_repeat(repeat->as_string().front()));
         } else {
             const protocol::JsonValue* digest = value.find("digest");
             if (digest != nullptr && digest->is_string()) {
@@ -66,7 +68,7 @@ core::EntrySnapshot snapshot_from_json(const protocol::JsonValue& value) {
                 if (text.rfind(prefix, 0) == 0) {
                     text = text.substr(prefix.size());
                 }
-                id.digest = core::ContentDigest::sha256(std::move(text));
+                id.digest = core::ContentDigest::from_hex(std::move(text));
             }
         }
         const protocol::JsonValue* mtime = value.find("mtime_ns");
@@ -121,6 +123,44 @@ STSYNC_TEST(utf8_decodes_and_validates) {
     STSYNC_CHECK(core::utf8::has_non_ascii(chinese));
 }
 
+STSYNC_TEST(sha256_matches_reference_vectors) {
+    // FIPS 180-4 and NIST sample vectors.
+    STSYNC_CHECK_EQ(core::sha256_hex(std::string_view{}),
+                    std::string("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    STSYNC_CHECK_EQ(core::sha256_hex(std::string_view("abc")),
+                    std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    STSYNC_CHECK_EQ(
+        core::sha256_hex(std::string_view("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")),
+        std::string("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"));
+
+    const std::string million_a(1000000, 'a');
+    STSYNC_CHECK_EQ(core::sha256_hex(million_a),
+                    std::string("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"));
+
+    // Incremental updates must equal the one-shot digest across block and
+    // padding boundaries.
+    const std::size_t chunks[] = {1, 7, 64, 65, 1000};
+    for (const std::size_t chunk : chunks) {
+        core::Sha256 streaming;
+        for (std::size_t offset = 0; offset < million_a.size(); offset += chunk) {
+            const std::size_t size = std::min(chunk, million_a.size() - offset);
+            streaming.update(million_a.data() + offset, size);
+        }
+        STSYNC_CHECK_EQ(streaming.total_bytes(), static_cast<std::uint64_t>(million_a.size()));
+        STSYNC_CHECK_EQ(core::to_lower_hex(streaming.finish()), core::sha256_hex(million_a));
+    }
+
+    // Content identities computed from bytes are valid and depend only on bytes.
+    const core::ContentDigest abc = core::ContentDigest::from_bytes("abc");
+    STSYNC_CHECK(abc.valid());
+    STSYNC_CHECK_EQ(abc.hex, core::sha256_hex("abc"));
+    STSYNC_CHECK_EQ(abc.qualified(), "sha256:" + core::sha256_hex("abc"));
+    STSYNC_CHECK_EQ(core::ContentDigest::from_bytes("abc").hex, abc.hex);
+    STSYNC_CHECK(core::ContentDigest::from_bytes("abd").hex != abc.hex);
+    STSYNC_CHECK_EQ(core::ContentDigest::from_hex(core::sha256_hex("abc")).hex, abc.hex);
+    STSYNC_CHECK(!core::ContentDigest::from_hex("ABC").valid());
+}
+
 STSYNC_TEST(content_identity_ignores_mtime) {
     const core::ContentId left = content_id(120, 'a', 1700000000000000001ull);
     const core::ContentId right = content_id(120, 'a', 0);
@@ -128,9 +168,9 @@ STSYNC_TEST(content_identity_ignores_mtime) {
     STSYNC_CHECK(!content_id(121, 'a').same_content(right));
     STSYNC_CHECK(!content_id(120, 'b').same_content(right));
 
-    STSYNC_CHECK(core::ContentDigest::sha256(digest_repeat('f')).valid());
-    STSYNC_CHECK(!core::ContentDigest::sha256("ABCDEF").valid());
-    STSYNC_CHECK_EQ(core::ContentDigest::sha256(digest_repeat('f')).qualified().size(),
+    STSYNC_CHECK(core::ContentDigest::from_hex(digest_repeat('f')).valid());
+    STSYNC_CHECK(!core::ContentDigest::from_hex("ABCDEF").valid());
+    STSYNC_CHECK_EQ(core::ContentDigest::from_hex(digest_repeat('f')).qualified().size(),
                     static_cast<std::size_t>(7 + 64));
 }
 
@@ -360,6 +400,8 @@ STSYNC_TEST(plan_builds_protection_and_decisions) {
     STSYNC_CHECK(core::has_flag(plan.entries[1].protection,
                                 core::ProtectionFlag::kRecycleBeforeDelete));
     STSYNC_CHECK(!core::is_executable(plan.entries[2]));
+    // An unresolved conflict has no chosen action, so it claims no protection.
+    STSYNC_CHECK(plan.entries[2].protection == core::ProtectionFlag::kNone);
 
     core::SyncPlan mutable_plan = plan;
     STSYNC_CHECK(!core::apply_decision(mutable_plan, mutable_plan.entries[0].decision_key,
@@ -369,7 +411,32 @@ STSYNC_TEST(plan_builds_protection_and_decisions) {
     STSYNC_CHECK_EQ(std::string(core::to_string(core::effective_action(mutable_plan.entries[2]))),
                     std::string("copy_local_to_remote"));
     STSYNC_CHECK(core::is_executable(mutable_plan.entries[2]));
+    // The protection follows the resolved action instead of the raw conflict.
+    STSYNC_CHECK(core::has_flag(mutable_plan.entries[2].protection,
+                                core::ProtectionFlag::kBackupBeforeOverwrite));
+    STSYNC_CHECK(core::has_flag(mutable_plan.entries[2].protection,
+                                core::ProtectionFlag::kStageAndVerify));
     STSYNC_CHECK_EQ(mutable_plan.summary.pending_decisions, static_cast<std::size_t>(0));
+
+    // A resolved conflict inherits exactly the plan's copy protection.
+    core::PlanOptions staging_options;
+    staging_options.protection = core::ProtectionFlag::kStageAndVerify;
+    core::SyncPlan staged = core::build_plan("mapping-staged", plan.entries, staging_options);
+    STSYNC_CHECK(core::apply_decision(staged, staged.entries[2].decision_key,
+                                      core::DecisionChoice::kKeepRemote));
+    STSYNC_CHECK_EQ(std::string(core::to_string(core::effective_action(staged.entries[2]))),
+                    std::string("copy_remote_to_local"));
+    STSYNC_CHECK(staged.entries[2].protection == core::ProtectionFlag::kStageAndVerify);
+    // A deletion keeps its own protection regardless of the copy options.
+    STSYNC_CHECK(staged.entries[1].protection == core::ProtectionFlag::kRecycleBeforeDelete);
+
+    // A skip drops protection entirely.
+    core::SyncPlan skipped = plan;
+    STSYNC_CHECK(core::apply_decision(skipped, skipped.entries[2].decision_key,
+                                      core::DecisionChoice::kSkip));
+    STSYNC_CHECK(skipped.entries[2].protection == core::ProtectionFlag::kNone);
+    STSYNC_CHECK(!core::is_executable(skipped.entries[2]));
+    STSYNC_CHECK_EQ(skipped.summary.skipped, static_cast<std::size_t>(1));
 }
 
 STSYNC_TEST(plan_batch_decision_only_touches_selected_conflicts) {

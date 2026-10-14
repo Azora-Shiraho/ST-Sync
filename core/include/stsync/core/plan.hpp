@@ -67,6 +67,11 @@ struct PlanSummary {
 
 struct SyncPlan {
     std::string mapping_id;
+    // Protection used for copy operations. Kept with the plan so protection can
+    // be recomputed from the action that will actually run after a decision.
+    ProtectionFlag copy_protection{ProtectionFlag::kBackupBeforeOverwrite |
+                                   ProtectionFlag::kRecycleBeforeDelete |
+                                   ProtectionFlag::kStageAndVerify};
     std::vector<PlanEntry> entries;
     PlanSummary summary{};
 };
@@ -75,6 +80,11 @@ SyncPlan build_plan(std::string mapping_id, std::vector<PlanEntry> entries,
                     const PlanOptions& options = {});
 
 PlanSummary summarize(const std::vector<PlanEntry>& entries);
+
+// Recomputes every entry's protection from the action that will actually run.
+// Resolving a conflict into a copy therefore gains overwrite protection, and a
+// skipped entry loses it.
+void refresh_protection(SyncPlan& plan);
 
 // Action after the user decision, if any. Conflicts stay conflicts while the
 // decision is unresolved, so an unresolved conflict is never executable.

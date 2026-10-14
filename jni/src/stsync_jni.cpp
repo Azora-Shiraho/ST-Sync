@@ -387,7 +387,7 @@ bool normalise_digest(std::string text, core::ContentDigest& out) {
         out = core::ContentDigest{};
         return true;
     }
-    out = core::ContentDigest::sha256(std::move(text));
+    out = core::ContentDigest::from_hex(std::move(text));
     if (!out.valid()) {
         set_failure(jni::BridgeStatus::kInvalidArgument,
                     "digest must be 64 lowercase hexadecimal characters");

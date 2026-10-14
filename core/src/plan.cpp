@@ -9,30 +9,33 @@ bool preserves_local(DecisionChoice choice) {
     return choice == DecisionChoice::kKeepLocal;
 }
 
-ProtectionFlag protection_for(const Judgement& judgement, const PlanOptions& options) {
-    ProtectionFlag protection = ProtectionFlag::kNone;
-    switch (judgement.action) {
+ProtectionFlag protection_for_action(SyncAction action, ProtectionFlag copy_protection) {
+    switch (action) {
         case SyncAction::kCopyLocalToRemote:
         case SyncAction::kCopyRemoteToLocal:
-            protection = options.protection;
-            break;
+            return copy_protection;
         case SyncAction::kPropagateDeleteToRemote:
         case SyncAction::kPropagateDeleteToLocal:
-            protection = ProtectionFlag::kRecycleBeforeDelete;
-            break;
+            return ProtectionFlag::kRecycleBeforeDelete;
         default:
-            protection = ProtectionFlag::kNone;
-            break;
+            return ProtectionFlag::kNone;
     }
-    return protection;
 }
 
 }  // namespace
+
+void refresh_protection(SyncPlan& plan) {
+    for (PlanEntry& entry : plan.entries) {
+        entry.protection =
+            protection_for_action(effective_action(entry), plan.copy_protection);
+    }
+}
 
 SyncPlan build_plan(std::string mapping_id, std::vector<PlanEntry> entries,
                     const PlanOptions& options) {
     SyncPlan plan;
     plan.mapping_id = std::move(mapping_id);
+    plan.copy_protection = options.protection;
     plan.entries.reserve(entries.size());
 
     std::size_t index = 0;
@@ -40,7 +43,6 @@ SyncPlan build_plan(std::string mapping_id, std::vector<PlanEntry> entries,
         if (entry.decision_key.empty()) {
             entry.decision_key = "item-" + std::to_string(index);
         }
-        entry.protection = protection_for(entry.judgement, options);
         if (!options.include_deletes &&
             (entry.judgement.action == SyncAction::kPropagateDeleteToLocal ||
              entry.judgement.action == SyncAction::kPropagateDeleteToRemote)) {
@@ -50,6 +52,7 @@ SyncPlan build_plan(std::string mapping_id, std::vector<PlanEntry> entries,
         ++index;
     }
 
+    refresh_protection(plan);
     plan.summary = summarize(plan.entries);
     return plan;
 }
@@ -177,6 +180,7 @@ bool apply_decision(SyncPlan& plan, std::string_view decision_key, DecisionChoic
         }
         entry.decision = choice;
         entry.peer_path = std::move(peer_path);
+        refresh_protection(plan);
         plan.summary = summarize(plan.entries);
         return true;
     }
@@ -202,6 +206,7 @@ std::size_t apply_batch_decision(SyncPlan& plan, const std::vector<std::string>&
         ++applied;
     }
     if (applied != 0) {
+        refresh_protection(plan);
         plan.summary = summarize(plan.entries);
     }
     return applied;

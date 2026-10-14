@@ -21,7 +21,11 @@ struct ContentDigest {
 
     bool valid() const;
     std::string qualified() const;  // "sha256:<hex>"
-    static ContentDigest sha256(std::string hex_value);
+    // Wraps an existing lowercase hexadecimal digest, for example one received
+    // from the peer.
+    static ContentDigest from_hex(std::string hex_value);
+    // Computes the digest of raw bytes. This is the only place content is hashed.
+    static ContentDigest from_bytes(std::string_view bytes);
 };
 
 // Content identity used for comparison and consensus. Modification time is
