@@ -12,8 +12,7 @@
 param(
     [string]$Preset = 'windows-msvc',
     [string]$VsDevShell = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat',
-    [switch]$SkipTests,
-    [switch]$Reconfigure
+    [switch]$SkipTests
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,11 +39,9 @@ if (-not (Test-Path $cmake)) {
 }
 Write-Host "cmake: $cmake"
 
-if ($Reconfigure -or $true) {
-    Write-Host "== configure ($Preset) =="
-    & $cmake --preset $Preset
-    if ($LASTEXITCODE -ne 0) { throw "configure failed with exit code $LASTEXITCODE" }
-}
+Write-Host "== configure ($Preset) =="
+& $cmake --preset $Preset
+if ($LASTEXITCODE -ne 0) { throw "configure failed with exit code $LASTEXITCODE" }
 
 Write-Host "== build ($Preset) =="
 & $cmake --build --preset $Preset
@@ -52,7 +49,6 @@ if ($LASTEXITCODE -ne 0) { throw "build failed with exit code $LASTEXITCODE" }
 
 if (-not $SkipTests) {
     Write-Host "== test ($Preset) =="
-    & $cmake --build --preset $Preset --target stsync_emit_protocol_fixtures 2>$null
     & ctest --preset $Preset
     if ($LASTEXITCODE -ne 0) { throw "tests failed with exit code $LASTEXITCODE" }
 }
