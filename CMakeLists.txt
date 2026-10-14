@@ -1,0 +1,58 @@
+cmake_minimum_required(VERSION 3.24)
+
+project(STSync
+    VERSION 0.1.0
+    DESCRIPTION "ST-Sync desktop and Android tavern manager"
+    LANGUAGES CXX)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+include(stsync_helpers)
+
+option(STSYNC_BUILD_DESKTOP "Build the Qt Widgets desktop application" ON)
+option(STSYNC_BUILD_TESTS "Build unit and fixture tests" ON)
+option(STSYNC_BUILD_JNI "Build the JNI bridge library for the Android application" OFF)
+option(STSYNC_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+
+if(MSVC)
+    add_compile_options(/utf-8 /permissive- /W4 /EHsc)
+    if(STSYNC_WARNINGS_AS_ERRORS)
+        add_compile_options(/WX)
+    endif()
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic)
+    if(STSYNC_WARNINGS_AS_ERRORS)
+        add_compile_options(-Werror)
+    endif()
+endif()
+
+add_library(stsync_platform_flags INTERFACE)
+target_compile_features(stsync_platform_flags INTERFACE cxx_std_20)
+
+add_subdirectory(core)
+add_subdirectory(protocol)
+
+if(STSYNC_BUILD_JNI)
+    add_subdirectory(jni)
+endif()
+
+if(STSYNC_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+    add_subdirectory(tools)
+endif()
+
+if(STSYNC_BUILD_DESKTOP)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/CMakeLists.txt")
+        add_subdirectory(apps/desktop)
+    else()
+        message(WARNING "STSYNC_BUILD_DESKTOP is ON but apps/desktop is not present")
+    endif()
+endif()
+
+stsync_summary()

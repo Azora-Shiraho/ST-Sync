@@ -1,0 +1,215 @@
+{
+  "cases": [
+    {
+      "name": "first_sync_local_only",
+      "path": "角色卡/爱丽丝.png",
+      "baseline": { "state": "unknown" },
+      "local": { "state": "present", "size": 12, "digest_repeat": "1" },
+      "remote": { "state": "unknown" },
+      "expect": {
+        "action": "copy_local_to_remote",
+        "direction": "to_remote",
+        "local_change": "added",
+        "remote_change": "unknown",
+        "reason": "local_only_unknown_history",
+        "requires_decision": false
+      }
+    },
+    {
+      "name": "first_sync_remote_only",
+      "path": "角色卡/鲍勃.png",
+      "baseline": { "state": "unknown" },
+      "local": { "state": "unknown" },
+      "remote": { "state": "present", "size": 13, "digest_repeat": "2" },
+      "expect": {
+        "action": "copy_remote_to_local",
+        "direction": "to_local",
+        "local_change": "unknown",
+        "remote_change": "added",
+        "reason": "remote_only_unknown_history",
+        "requires_decision": false
+      }
+    },
+    {
+      "name": "identical_content_confirmed",
+      "path": "世界书/共同.json",
+      "baseline": { "state": "unknown" },
+      "local": { "state": "present", "size": 14, "digest_repeat": "3" },
+      "remote": { "state": "present", "size": 14, "digest_repeat": "3" },
+      "expect": {
+        "action": "confirm_identical",
+        "direction": "none",
+        "local_change": "added",
+        "remote_change": "added",
+        "reason": "identical_content",
+        "requires_decision": false
+      }
+    },
+    {
+      "name": "single_end_modified_local",
+      "path": "预设/默认.json",
+      "baseline": { "state": "present", "size": 10, "digest_repeat": "4" },
+      "local": { "state": "present", "size": 11, "digest_repeat": "5" },
+      "remote": { "state": "present", "size": 10, "digest_repeat": "4" },
+      "expect": {
+        "action": "copy_local_to_remote",
+        "direction": "to_remote",
+        "local_change": "modified",
+        "remote_change": "unchanged",
+        "reason": "local_modified",
+        "requires_decision": false
+      }
+    },
+    {
+      "name": "single_end_modified_remote",
+      "path": "预设/暖色.json",
+      "baseline": { "state": "present", "size": 20, "digest_repeat": "6" },
+      "local": { "state": "present", "size": 20, "digest_repeat": "6" },
+      "remote": { "state": "present", "size": 21, "digest_repeat": "7" },
+      "expect": {
+        "action": "copy_remote_to_local",
+        "direction": "to_local",
+        "local_change": "unchanged",
+        "remote_change": "modified",
+        "reason": "remote_modified",
+        "requires_decision": false
+      }
+    },
+    {
+      "name": "both_modified_content_conflict",
+      "path": "聊天/长会话.jsonl",
+      "baseline": { "state": "present", "size": 100, "digest_repeat": "8" },
+      "local": { "state": "present", "size": 101, "digest_repeat": "9" },
+      "remote": { "state": "present", "size": 102, "digest_repeat": "a" },
+      "expect": {
+        "action": "conflict_content",
+        "direction": "none",
+        "local_change": "modified",
+        "remote_change": "modified",
+        "reason": "content_conflict",
+        "requires_decision": true
+      }
+    },
+    {
+      "name": "both_modified_merge_reported",
+      "path": "设置/世界书条目.json",
+      "baseline": { "state": "present", "size": 100, "digest_repeat": "8" },
+      "local": { "state": "present", "size": 101, "digest_repeat": "9" },
+      "remote": { "state": "present", "size": 102, "digest_repeat": "a" },
+      "expect": {
+        "action": "conflict_content",
+        "direction": "none",
+        "local_change": "modified",
+        "remote_change": "modified",
+        "reason": "content_conflict",
+        "requires_decision": true,
+        "merge_capability": true
+      }
+    },
+    {
+      "name": "same_name_added_twice",
+      "path": "角色卡/同名.png",
+      "baseline": { "state": "unknown" },
+      "local": { "state": "present", "size": 30, "digest_repeat": "b" },
+      "remote": { "state": "present", "size": 31, "digest_repeat": "c" },
+      "expect": {
+        "action": "conflict_same_name",
+        "direction": "none",
+        "local_change": "added",
+        "remote_change": "added",
+        "reason": "same_name_added_twice",
+        "requires_decision": true
+      }
+    },
+    {
+      "name": "single_end_delete_remote",
+      "path": "旧的资料/清理.json",
+      "baseline": { "state": "present", "size": 40, "digest_repeat": "d" },
+      "local": { "state": "present", "size": 40, "digest_repeat": "d" },
+      "remote": { "state": "absent" },
+      "expect": {
+        "action": "propagate_delete_to_local",
+        "direction": "to_local",
+        "local_change": "unchanged",
+        "remote_change": "deleted",
+        "reason": "remote_deleted_local_unchanged",
+        "requires_decision": false
+      }
+    },
+    {
+      "name": "single_end_delete_local",
+      "path": "旧的资料/移除.json",
+      "baseline": { "state": "present", "size": 41, "digest_repeat": "e" },
+      "local": { "state": "absent" },
+      "remote": { "state": "present", "size": 41, "digest_repeat": "e" },
+      "expect": {
+        "action": "propagate_delete_to_remote",
+        "direction": "to_remote",
+        "local_change": "deleted",
+        "remote_change": "unchanged",
+        "reason": "local_deleted_remote_unchanged",
+        "requires_decision": false
+      }
+    },
+    {
+      "name": "delete_versus_modify_conflict",
+      "path": "角色卡/被改又被删.png",
+      "baseline": { "state": "present", "size": 50, "digest_repeat": "f" },
+      "local": { "state": "absent" },
+      "remote": { "state": "present", "size": 51, "digest_repeat": "0" },
+      "expect": {
+        "action": "conflict_delete_modify",
+        "direction": "none",
+        "local_change": "deleted",
+        "remote_change": "modified",
+        "reason": "delete_vs_modify",
+        "requires_decision": true
+      }
+    },
+    {
+      "name": "both_deleted_confirmed",
+      "path": "旧的资料/双删.json",
+      "baseline": { "state": "present", "size": 60, "digest_repeat": "1" },
+      "local": { "state": "absent" },
+      "remote": { "state": "absent" },
+      "expect": {
+        "action": "confirm_deletion",
+        "direction": "none",
+        "local_change": "deleted",
+        "remote_change": "deleted",
+        "reason": "both_deleted",
+        "requires_decision": false
+      }
+    },
+    {
+      "name": "no_content_anywhere",
+      "path": "未使用/空位.json",
+      "baseline": { "state": "unknown" },
+      "local": { "state": "unknown" },
+      "remote": { "state": "unknown" },
+      "expect": {
+        "action": "none",
+        "direction": "none",
+        "local_change": "unknown",
+        "remote_change": "unknown",
+        "reason": "no_content",
+        "requires_decision": false
+      }
+    },
+    {
+      "name": "local_re_added_after_delete",
+      "path": "回收/重建.json",
+      "baseline": { "state": "absent" },
+      "local": { "state": "present", "size": 70, "digest_repeat": "2" },
+      "remote": { "state": "absent" },
+      "expect": {
+        "action": "copy_local_to_remote",
+        "direction": "to_remote",
+        "local_change": "added",
+        "remote_change": "unchanged",
+        "reason": "local_re_added",
+        "requires_decision": false
+      }
+    }
+  ]
+}

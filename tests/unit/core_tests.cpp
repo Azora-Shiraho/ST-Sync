@@ -1,0 +1,527 @@
+// Core model tests. The judgement cases are read from the shared fixture file
+// so the C++ and the Kotlin side can be checked against the same samples.
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "stsync/core/consensus.hpp"
+#include "stsync/core/content.hpp"
+#include "stsync/core/judgement.hpp"
+#include "stsync/core/plan.hpp"
+#include "stsync/core/relative_path.hpp"
+#include "stsync/core/utf8.hpp"
+#include "stsync/protocol/json.hpp"
+#include "test_support.hpp"
+
+namespace {
+
+using namespace stsync;
+
+std::string read_text_file(const std::filesystem::path& path) {
+    std::ifstream stream(path, std::ios::binary);
+    std::ostringstream buffer;
+    buffer << stream.rdbuf();
+    return buffer.str();
+}
+
+std::string digest_repeat(char character) {
+    return std::string(64, character);
+}
+
+core::ContentId content_id(std::uint64_t size, char repeat, std::uint64_t mtime_ns = 0) {
+    core::ContentId id;
+    id.size_bytes = size;
+    id.digest = core::ContentDigest::sha256(digest_repeat(repeat));
+    id.mtime_ns = mtime_ns;
+    return id;
+}
+
+core::EntrySnapshot present(std::uint64_t size, char repeat) {
+    return core::EntrySnapshot::present(content_id(size, repeat));
+}
+
+core::EntrySnapshot snapshot_from_json(const protocol::JsonValue& value) {
+    if (!value.is_object()) {
+        return core::EntrySnapshot::unknown();
+    }
+    const protocol::JsonValue* state = value.find("state");
+    const std::string state_text = state != nullptr && state->is_string()
+                                       ? std::string(state->as_string())
+                                       : std::string("unknown");
+    if (state_text == "present") {
+        core::ContentId id;
+        const protocol::JsonValue* size = value.find("size");
+        id.size_bytes = size == nullptr ? 0 : static_cast<std::uint64_t>(size->as_int());
+        const protocol::JsonValue* repeat = value.find("digest_repeat");
+        if (repeat != nullptr && repeat->is_string() && repeat->as_string().size() == 1) {
+            id.digest = core::ContentDigest::sha256(digest_repeat(repeat->as_string().front()));
+        } else {
+            const protocol::JsonValue* digest = value.find("digest");
+            if (digest != nullptr && digest->is_string()) {
+                std::string text(digest->as_string());
+                const std::string prefix = "sha256:";
+                if (text.rfind(prefix, 0) == 0) {
+                    text = text.substr(prefix.size());
+                }
+                id.digest = core::ContentDigest::sha256(std::move(text));
+            }
+        }
+        const protocol::JsonValue* mtime = value.find("mtime_ns");
+        id.mtime_ns = mtime == nullptr ? 0 : static_cast<std::uint64_t>(mtime->as_int());
+        return core::EntrySnapshot::present(std::move(id));
+    }
+    if (state_text == "absent" || state_text == "deleted") {
+        return core::EntrySnapshot::absent();
+    }
+    return core::EntrySnapshot::unknown();
+}
+
+std::string expect_string(const protocol::JsonValue& value, const char* key) {
+    const protocol::JsonValue* found = value.find(key);
+    return found != nullptr && found->is_string() ? std::string(found->as_string()) : std::string{};
+}
+
+bool expect_bool(const protocol::JsonValue& value, const char* key) {
+    const protocol::JsonValue* found = value.find(key);
+    return found != nullptr && found->as_bool();
+}
+
+std::string fixture_path(const char* relative) {
+    // The repository path contains non-ASCII characters, so the UTF-8
+    // compile-time value must be converted explicitly on Windows.
+    return std::string(STSYNC_FIXTURE_DIR) + "/" + relative;
+}
+
+std::filesystem::path fixture_file(const char* relative) {
+    const std::string full = fixture_path(relative);
+    const std::u8string utf8(full.begin(), full.end());
+    return std::filesystem::path(utf8);
+}
+
+}  // namespace
+
+STSYNC_TEST(utf8_decodes_and_validates) {
+    const std::string chinese = "角色卡";
+    STSYNC_CHECK(core::utf8::is_well_formed(chinese));
+    STSYNC_CHECK_EQ(core::utf8::count_code_points(chinese), static_cast<std::size_t>(3));
+
+    const std::string emoji = "\xF0\x9F\x98\x80";  // U+1F600
+    STSYNC_CHECK(core::utf8::is_well_formed(emoji));
+    STSYNC_CHECK_EQ(core::utf8::to_code_points(emoji).front(), static_cast<char32_t>(0x1F600));
+
+    STSYNC_CHECK(!core::utf8::is_well_formed("\xC0\xAF"));            // overlong
+    STSYNC_CHECK(!core::utf8::is_well_formed("\xED\xA0\x80"));        // surrogate
+    STSYNC_CHECK(!core::utf8::is_well_formed("\xE4\xB8"));            // truncated
+    STSYNC_CHECK(!core::utf8::is_well_formed("\xFF"));                // invalid start byte
+    STSYNC_CHECK(core::utf8::is_control(0x1F));
+    STSYNC_CHECK(core::utf8::is_combining_mark(0x0301));
+    STSYNC_CHECK(core::utf8::has_non_ascii(chinese));
+}
+
+STSYNC_TEST(content_identity_ignores_mtime) {
+    const core::ContentId left = content_id(120, 'a', 1700000000000000001ull);
+    const core::ContentId right = content_id(120, 'a', 0);
+    STSYNC_CHECK(left.same_content(right));
+    STSYNC_CHECK(!content_id(121, 'a').same_content(right));
+    STSYNC_CHECK(!content_id(120, 'b').same_content(right));
+
+    STSYNC_CHECK(core::ContentDigest::sha256(digest_repeat('f')).valid());
+    STSYNC_CHECK(!core::ContentDigest::sha256("ABCDEF").valid());
+    STSYNC_CHECK_EQ(core::ContentDigest::sha256(digest_repeat('f')).qualified().size(),
+                    static_cast<std::size_t>(7 + 64));
+}
+
+STSYNC_TEST(relative_path_rules_posix_and_windows) {
+    const core::PathRules posix = core::PathRules::posix();
+    const core::PathRules windows = core::PathRules::windows();
+
+    const core::PathValidation chinese = core::normalize_relative_path("角色卡/爱丽丝.png", posix);
+    STSYNC_CHECK(chinese.ok());
+    STSYNC_CHECK_EQ(chinese.path.components.size(), static_cast<std::size_t>(2));
+    STSYNC_CHECK_EQ(chinese.path.leaf(), std::string("爱丽丝.png"));
+    STSYNC_CHECK_EQ(chinese.path.parent(), std::string("角色卡"));
+
+    const core::PathValidation backslash = core::normalize_relative_path("卡片\\新.png", windows);
+    STSYNC_CHECK(backslash.ok());
+    STSYNC_CHECK_EQ(backslash.path.value, std::string("卡片/新.png"));
+    STSYNC_CHECK(backslash.path.value.find('\\') == std::string::npos);
+
+    const core::PathValidation literal_backslash =
+        core::normalize_relative_path("weird\\name.png", posix);
+    STSYNC_CHECK(literal_backslash.ok());
+    STSYNC_CHECK(literal_backslash.has_advisory(core::PathIssue::kBackslashLiteral));
+}
+
+STSYNC_TEST(relative_path_rejects_unsafe_input) {
+    const core::PathRules posix = core::PathRules::posix();
+    const core::PathRules windows = core::PathRules::windows();
+
+    STSYNC_CHECK(core::normalize_relative_path("", posix).has_blocking(core::PathIssue::kEmpty));
+    STSYNC_CHECK(core::normalize_relative_path("/etc/passwd", posix)
+                     .has_blocking(core::PathIssue::kAbsolute));
+    STSYNC_CHECK(core::normalize_relative_path("C:/tavern", windows)
+                     .has_blocking(core::PathIssue::kDriveLetter));
+    STSYNC_CHECK(core::normalize_relative_path("\\\\?\\C:\\tavern", windows)
+                     .has_blocking(core::PathIssue::kDevicePathPrefix));
+    STSYNC_CHECK(core::normalize_relative_path("a/../b", posix)
+                     .has_blocking(core::PathIssue::kTraversal));
+    STSYNC_CHECK(core::normalize_relative_path("a//b", posix)
+                     .has_blocking(core::PathIssue::kEmptyComponent));
+    STSYNC_CHECK(core::normalize_relative_path("a/./b", posix)
+                     .has_blocking(core::PathIssue::kCurrentDirectory));
+    STSYNC_CHECK(core::normalize_relative_path(std::string("bad\x01name.png"), posix)
+                     .has_blocking(core::PathIssue::kControlCharacter));
+    STSYNC_CHECK(core::normalize_relative_path(std::string("bad\xFFname.png"), posix)
+                     .has_blocking(core::PathIssue::kInvalidUtf8));
+
+    STSYNC_CHECK(core::normalize_relative_path("CON.txt", windows)
+                     .has_blocking(core::PathIssue::kReservedName));
+    STSYNC_CHECK(core::normalize_relative_path("com1", windows)
+                     .has_blocking(core::PathIssue::kReservedName));
+    STSYNC_CHECK(core::normalize_relative_path("CON.txt", posix).ok());
+    STSYNC_CHECK(core::normalize_relative_path("a<b.png", windows)
+                     .has_blocking(core::PathIssue::kInvalidCharacter));
+    STSYNC_CHECK(core::normalize_relative_path("trailing.", windows)
+                     .has_blocking(core::PathIssue::kTrailingSpaceOrDot));
+}
+
+STSYNC_TEST(relative_path_length_and_advisories) {
+    const core::PathRules posix = core::PathRules::posix();
+    const core::PathRules windows = core::PathRules::windows();
+
+    const std::string long_component(300, 'x');
+    STSYNC_CHECK(core::normalize_relative_path(long_component, posix)
+                     .has_blocking(core::PathIssue::kComponentTooLong));
+
+    std::string long_path;
+    for (int index = 0; index < 400; ++index) {
+        long_path += "abcdefghij/";
+    }
+    STSYNC_CHECK(core::normalize_relative_path(long_path, posix)
+                     .has_blocking(core::PathIssue::kPathTooLong));
+
+    const core::PathValidation combining =
+        core::normalize_relative_path("cafe\xCC\x81.png", windows);  // e + U+0301
+    STSYNC_CHECK(combining.ok());
+    STSYNC_CHECK(combining.has_advisory(core::PathIssue::kCombiningSequence));
+
+    const core::PathValidation non_ascii = core::normalize_relative_path("角色卡.png", windows);
+    STSYNC_CHECK(non_ascii.ok());
+    STSYNC_CHECK(non_ascii.has_advisory(core::PathIssue::kNonAsciiCaseAmbiguity));
+}
+
+STSYNC_TEST(case_collision_detection) {
+    const core::PathRules posix = core::PathRules::posix();
+    const core::PathRules windows = core::PathRules::windows();
+    const std::vector<std::string> paths{"Readme.md", "README.md", "角色卡/甲.png"};
+
+    STSYNC_CHECK_EQ(core::detect_case_collisions(paths, posix).size(), static_cast<std::size_t>(0));
+    const std::vector<core::CaseCollision> collisions = core::detect_case_collisions(paths, windows);
+    STSYNC_CHECK_EQ(collisions.size(), static_cast<std::size_t>(1));
+    if (!collisions.empty()) {
+        STSYNC_CHECK_EQ(collisions.front().fold_key, std::string("readme.md"));
+    }
+}
+
+STSYNC_TEST(judgement_matches_shared_fixture_cases) {
+    const std::string text = read_text_file(fixture_file("judgement/cases.json"));
+    STSYNC_CHECK(!text.empty());
+    protocol::JsonError error;
+    const std::optional<protocol::JsonValue> parsed = protocol::parse_json(text, &error);
+    if (!parsed.has_value()) {
+        STSYNC_FAIL("judgement fixture did not parse: " + error.message);
+        return;
+    }
+
+    const protocol::JsonValue* cases = parsed->find("cases");
+    STSYNC_CHECK(cases != nullptr && cases->is_array());
+    if (cases == nullptr || !cases->is_array()) {
+        return;
+    }
+    STSYNC_CHECK(cases->as_array().size() >= 10);
+
+    for (const protocol::JsonValue& item : cases->as_array()) {
+        const std::string name = expect_string(item, "name");
+        core::ItemStates states;
+        states.path = expect_string(item, "path");
+        const protocol::JsonValue* baseline = item.find("baseline");
+        const protocol::JsonValue* local = item.find("local");
+        const protocol::JsonValue* remote = item.find("remote");
+        STSYNC_CHECK(baseline != nullptr && local != nullptr && remote != nullptr);
+        if (baseline == nullptr || local == nullptr || remote == nullptr) {
+            return;
+        }
+        states.baseline = snapshot_from_json(*baseline);
+        states.local = snapshot_from_json(*local);
+        states.remote = snapshot_from_json(*remote);
+
+        core::JudgeOptions options;
+        const protocol::JsonValue* expect = item.find("expect");
+        STSYNC_CHECK(expect != nullptr);
+        if (expect == nullptr) {
+            return;
+        }
+        const protocol::JsonValue* merge = expect->find("merge_capability");
+        options.has_merge_capability = merge != nullptr && merge->as_bool();
+
+        const core::Judgement judgement = core::judge_item(states, options);
+        const std::string context = "case '" + name + "'";
+        if (core::to_string(judgement.action) != expect_string(*expect, "action")) {
+            STSYNC_FAIL(context + ": action " + core::to_string(judgement.action) + " != " +
+                        expect_string(*expect, "action"));
+        }
+        if (core::to_string(judgement.direction) != expect_string(*expect, "direction")) {
+            STSYNC_FAIL(context + ": direction " + core::to_string(judgement.direction) + " != " +
+                        expect_string(*expect, "direction"));
+        }
+        if (core::to_string(judgement.local_change) != expect_string(*expect, "local_change")) {
+            STSYNC_FAIL(context + ": local_change " + core::to_string(judgement.local_change) +
+                        " != " + expect_string(*expect, "local_change"));
+        }
+        if (core::to_string(judgement.remote_change) != expect_string(*expect, "remote_change")) {
+            STSYNC_FAIL(context + ": remote_change " + core::to_string(judgement.remote_change) +
+                        " != " + expect_string(*expect, "remote_change"));
+        }
+        if (judgement.reason_code != expect_string(*expect, "reason")) {
+            STSYNC_FAIL(context + ": reason " + judgement.reason_code + " != " +
+                        expect_string(*expect, "reason"));
+        }
+        if (judgement.requires_decision != expect_bool(*expect, "requires_decision")) {
+            STSYNC_FAIL(context + ": requires_decision mismatch");
+        }
+    }
+}
+
+STSYNC_TEST(judgement_single_end_delete_needs_trusted_history) {
+    core::ItemStates states;
+    states.path = "角色卡/甲.png";
+
+    // No history: a missing side is not a proven delete.
+    states.local = present(10, 'a');
+    const core::Judgement unique = core::judge_item(states);
+    STSYNC_CHECK_EQ(std::string(core::to_string(unique.action)),
+                    std::string("copy_local_to_remote"));
+    STSYNC_CHECK_EQ(std::string(core::to_string(unique.remote_change)), std::string("unknown"));
+
+    // Trusted history with the remote side missing propagates the delete.
+    states.baseline = present(10, 'a');
+    const core::Judgement deleted = core::judge_item(states);
+    STSYNC_CHECK_EQ(std::string(core::to_string(deleted.action)),
+                    std::string("propagate_delete_to_local"));
+    STSYNC_CHECK_EQ(std::string(core::to_string(deleted.local_change)), std::string("unchanged"));
+    STSYNC_CHECK_EQ(std::string(core::to_string(deleted.remote_change)), std::string("deleted"));
+    STSYNC_CHECK(!deleted.requires_decision);
+}
+
+STSYNC_TEST(plan_builds_protection_and_decisions) {
+    std::vector<core::PlanEntry> entries;
+
+    core::PlanEntry copy;
+    copy.path = "角色卡/甲.png";
+    core::ItemStates copy_states;
+    copy_states.path = copy.path;
+    copy_states.local = present(10, 'a');
+    copy.judgement = core::judge_item(copy_states);
+    entries.push_back(copy);
+
+    core::PlanEntry deletion;
+    deletion.path = "世界书/乙.json";
+    core::ItemStates removal_states;
+    removal_states.path = deletion.path;
+    removal_states.baseline = present(20, 'b');
+    removal_states.local = present(20, 'b');
+    deletion.judgement = core::judge_item(removal_states);
+    entries.push_back(deletion);
+
+    core::PlanEntry conflict;
+    conflict.path = "聊天/丙.jsonl";
+    core::ItemStates conflict_states;
+    conflict_states.path = conflict.path;
+    conflict_states.baseline = present(30, 'c');
+    conflict_states.local = present(31, 'd');
+    conflict_states.remote = present(32, 'e');
+    conflict.judgement = core::judge_item(conflict_states);
+    entries.push_back(conflict);
+
+    const core::SyncPlan plan = core::build_plan("mapping-1", entries);
+    STSYNC_CHECK_EQ(plan.summary.total, static_cast<std::size_t>(3));
+    STSYNC_CHECK_EQ(plan.summary.push, static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(plan.summary.deletes, static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(plan.summary.conflicts, static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(plan.summary.pending_decisions, static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(plan.summary.executable, static_cast<std::size_t>(2));
+
+    STSYNC_CHECK(core::has_flag(plan.entries[0].protection,
+                                core::ProtectionFlag::kBackupBeforeOverwrite));
+    STSYNC_CHECK(core::has_flag(plan.entries[0].protection, core::ProtectionFlag::kStageAndVerify));
+    STSYNC_CHECK(core::has_flag(plan.entries[1].protection,
+                                core::ProtectionFlag::kRecycleBeforeDelete));
+    STSYNC_CHECK(!core::is_executable(plan.entries[2]));
+
+    core::SyncPlan mutable_plan = plan;
+    STSYNC_CHECK(!core::apply_decision(mutable_plan, mutable_plan.entries[0].decision_key,
+                                       core::DecisionChoice::kKeepRemote));
+    STSYNC_CHECK(core::apply_decision(mutable_plan, mutable_plan.entries[2].decision_key,
+                                      core::DecisionChoice::kKeepLocal));
+    STSYNC_CHECK_EQ(std::string(core::to_string(core::effective_action(mutable_plan.entries[2]))),
+                    std::string("copy_local_to_remote"));
+    STSYNC_CHECK(core::is_executable(mutable_plan.entries[2]));
+    STSYNC_CHECK_EQ(mutable_plan.summary.pending_decisions, static_cast<std::size_t>(0));
+}
+
+STSYNC_TEST(plan_batch_decision_only_touches_selected_conflicts) {
+    std::vector<core::PlanEntry> entries;
+    for (int index = 0; index < 3; ++index) {
+        core::PlanEntry conflict;
+        conflict.path = "聊天/分支" + std::to_string(index) + ".jsonl";
+        core::ItemStates states;
+        states.path = conflict.path;
+        states.baseline = present(30, 'c');
+        states.local = present(31, 'd');
+        states.remote = present(32, 'e');
+        conflict.judgement = core::judge_item(states);
+        entries.push_back(conflict);
+    }
+    core::PlanEntry independent;
+    independent.path = "角色卡/独有.png";
+    core::ItemStates independent_states;
+    independent_states.path = independent.path;
+    independent_states.local = present(11, 'f');
+    independent.judgement = core::judge_item(independent_states);
+    entries.push_back(independent);
+
+    core::SyncPlan plan = core::build_plan("mapping-2", entries);
+    const std::size_t applied = core::apply_batch_decision(
+        plan, {plan.entries[0].decision_key, plan.entries[2].decision_key},
+        core::DecisionChoice::kKeepRemote);
+
+    STSYNC_CHECK_EQ(applied, static_cast<std::size_t>(2));
+    STSYNC_CHECK(plan.entries[0].decision == core::DecisionChoice::kKeepRemote);
+    STSYNC_CHECK(plan.entries[1].decision == core::DecisionChoice::kUnresolved);
+    STSYNC_CHECK(plan.entries[2].decision == core::DecisionChoice::kKeepRemote);
+    STSYNC_CHECK(plan.entries[3].decision == core::DecisionChoice::kUnresolved);
+    STSYNC_CHECK_EQ(std::string(core::to_string(core::effective_action(plan.entries[3]))),
+                    std::string("copy_local_to_remote"));
+}
+
+STSYNC_TEST(plan_can_skip_deletes) {
+    core::PlanEntry deletion;
+    deletion.path = "世界书/乙.json";
+    core::ItemStates states;
+    states.path = deletion.path;
+    states.baseline = present(20, 'b');
+    states.local = present(20, 'b');
+    deletion.judgement = core::judge_item(states);
+
+    core::PlanOptions options;
+    options.include_deletes = false;
+    const core::SyncPlan plan = core::build_plan("mapping-3", {deletion}, options);
+    STSYNC_CHECK_EQ(plan.summary.skipped, static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(std::string(core::to_string(core::effective_action(plan.entries[0]))),
+                    std::string("none"));
+}
+
+STSYNC_TEST(consensus_advances_only_confirmed_items) {
+    core::Baseline baseline;
+    baseline.mapping_id = "mapping-1";
+    baseline.device_pair = "desktop:aaa|android:bbb";
+
+    core::TaskResultSet result;
+    result.task_id = "task-1";
+    result.mapping_id = "mapping-1";
+    result.device_pair = baseline.device_pair;
+
+    core::ItemResult deployed;
+    deployed.path = "角色卡/甲.png";
+    deployed.outcome = core::VerificationOutcome::kDeployed;
+    deployed.result_state = present(10, 'a');
+    result.items.push_back(deployed);
+
+    core::ItemResult pending;
+    pending.path = "角色卡/乙.png";
+    pending.outcome = core::VerificationOutcome::kReceived;
+    pending.result_state = present(11, 'b');
+    result.items.push_back(pending);
+
+    core::ItemResult unverified;
+    unverified.path = "角色卡/丙.png";
+    unverified.outcome = core::VerificationOutcome::kDeployed;
+    unverified.result_state = core::EntrySnapshot::present(core::ContentId{});
+    result.items.push_back(unverified);
+
+    const std::vector<core::ConsensusChange> changes = core::apply_task_result(baseline, result);
+    STSYNC_CHECK_EQ(changes.size(), static_cast<std::size_t>(3));
+    STSYNC_CHECK(baseline.find("角色卡/甲.png") != nullptr);
+    STSYNC_CHECK(baseline.find("角色卡/乙.png") == nullptr);
+    STSYNC_CHECK(baseline.find("角色卡/丙.png") == nullptr);
+    STSYNC_CHECK_EQ(baseline.revision, static_cast<std::uint64_t>(1));
+
+    // Re-applying the same confirmed content keeps the baseline unchanged.
+    const std::vector<core::ConsensusChange> repeat = core::apply_task_result(baseline, result);
+    STSYNC_CHECK_EQ(std::string(core::to_string(repeat.front().outcome)),
+                    std::string("unchanged"));
+    STSYNC_CHECK_EQ(baseline.revision, static_cast<std::uint64_t>(1));
+
+    STSYNC_CHECK(core::snapshot_from_baseline(baseline, "角色卡/甲.png").is_present());
+    STSYNC_CHECK(core::snapshot_from_baseline(baseline, "角色卡/乙.png").state ==
+                 core::EntryState::kUnknown);
+}
+
+STSYNC_TEST(consensus_confirms_deletion_and_rejects_mismatch) {
+    core::Baseline baseline;
+    baseline.mapping_id = "mapping-1";
+    baseline.device_pair = "pair-1";
+    baseline.entries["世界书/乙.json"] = core::BaselineEntry{
+        core::EntryState::kPresent, content_id(20, 'b'), "task-0", 1};
+    baseline.revision = 1;
+
+    core::TaskResultSet deletion;
+    deletion.task_id = "task-2";
+    deletion.mapping_id = "mapping-1";
+    deletion.device_pair = "pair-1";
+    core::ItemResult removed;
+    removed.path = "世界书/乙.json";
+    removed.outcome = core::VerificationOutcome::kDeployed;
+    removed.result_state = core::EntrySnapshot::absent();
+    deletion.items.push_back(removed);
+
+    const std::vector<core::ConsensusChange> applied = core::apply_task_result(baseline, deletion);
+    STSYNC_CHECK_EQ(std::string(core::to_string(applied.front().outcome)), std::string("cleared"));
+    STSYNC_CHECK(core::snapshot_from_baseline(baseline, "世界书/乙.json").state ==
+                 core::EntryState::kDeleted);
+
+    core::TaskResultSet foreign = deletion;
+    foreign.device_pair = "pair-2";
+    const std::vector<core::ConsensusChange> rejected = core::apply_task_result(baseline, foreign);
+    STSYNC_CHECK_EQ(std::string(core::to_string(rejected.front().outcome)),
+                    std::string("rejected"));
+    STSYNC_CHECK_EQ(rejected.front().reason, std::string("device_pair_mismatch"));
+}
+
+STSYNC_TEST(consensus_verified_requires_opt_in) {
+    core::Baseline baseline;
+    baseline.mapping_id = "mapping-1";
+
+    core::TaskResultSet result;
+    result.task_id = "task-3";
+    result.mapping_id = "mapping-1";
+    core::ItemResult staged;
+    staged.path = "接收暂存/新资料.bin";
+    staged.outcome = core::VerificationOutcome::kVerified;
+    staged.result_state = present(64, 'd');
+    result.items.push_back(staged);
+
+    core::ConsensusOptions strict;
+    const std::vector<core::ConsensusChange> strict_changes =
+        core::apply_task_result(baseline, result, strict);
+    STSYNC_CHECK(baseline.entries.empty());
+    STSYNC_CHECK(strict_changes.front().reason.find("not_confirmed") == 0);
+
+    core::ConsensusOptions relaxed;
+    relaxed.advance_on_verified = true;
+    core::apply_task_result(baseline, result, relaxed);
+    STSYNC_CHECK_EQ(baseline.entries.size(), static_cast<std::size_t>(1));
+}
