@@ -6,6 +6,7 @@ CMakeUserPresets.json
 
 # Android build output and local SDK pointer
 .gradle/
+.cxx/
 local.properties
 gradlew
 gradlew.bat

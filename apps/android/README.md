@@ -11,7 +11,8 @@
 | `app/build.gradle.kts` | 应用模块、Compose、`externalNativeBuild` 指向 `app/src/main/cpp` |
 | `app/src/main/AndroidManifest.xml` | 启动 Activity |
 | `app/src/main/kotlin/stsync/bridge/StsyncBridge.kt` | JNI 声明（`object` 加 `@JvmStatic external fun`，与 JVM 验证程序同名同签名） |
-| `app/src/main/kotlin/stsync/android/MainActivity.kt` | Compose 壳，显示协议版本、构建信息与能力数量 |
+| `app/src/main/kotlin/stsync/bridge/OnDeviceCheck.kt` | 设备侧核对：读取打包进 APK 的共享样本，经 JNI 逐项核对核心与协议 |
+| `app/src/main/kotlin/stsync/android/MainActivity.kt` | Compose 壳，显示协议版本、构建信息、能力数量与设备侧核对通过数 |
 | `app/src/main/cpp/CMakeLists.txt` | Android 原生入口，直接构建仓库的 `core`、`protocol`、`jni` |
 | `build-debug.ps1` | 构建辅助脚本，见下节 |
 
@@ -54,20 +55,19 @@ AGP 8.7.3、Kotlin 2.0.21、Compose BOM 2024.10.01、Gradle 8.11.1，运行在 J
 | 2 | 前置条件缺失（JDK、SDK、NDK、Gradle），脚本给出对应的修复提示 |
 | 其他 | Gradle 自身的退出码，原样返回 |
 
-## 本机验证状态
+## 已在本机与真机验证
 
-本机（JDK 21、MSVC、无 Android SDK/NDK/kotlinc/Gradle）已实际验证：
+工具链为 JDK 21、SDK 平台 35、构建工具 35.0.0、NDK 27.0.12077973、SDK CMake 3.22.1 与 Gradle 8.11.1，真机为小米 Redmi 23049RAD8C（Android 16、接口 36、arm64-v8a、4 KB 页）。已验证：
 
 - 同一份 `jni/src/stsync_jni.cpp` 在 JVM 上构建成功，并通过 `tests/jni/run-jni-verification.ps1` 的全部 309 项检查；
-- `app/src/main/cpp/CMakeLists.txt` 的仓库根解析与 `core`/`protocol`/`jni` 子目录接线，用宿主编译器配置并链接成功，记录在 `build/evidence/jni/android-cmake-wiring.log`，属于接线检查而非 NDK 构建；
-- `build-debug.ps1` 的三条前置条件分支（缺 SDK、缺 wrapper、仅 PATH 上的 JDK）均返回退出码 2 与明确提示。
+- Kotlin 编译、NDK 原生构建、APK 打包、签名与安装全部完成，`libstsync_jni.so` 与 `libc++_shared.so` 同时产出 `arm64-v8a` 与 `x86_64`，APK 约 13.4 MB；
+- 真机冷启动成功（约 0.55 秒），进程存活，`System.loadLibrary` 解析成功；
+- 设备侧核对使用与 JVM 侧同一批共享样本（样本由 Gradle 以资产目录引用 `tests/fixtures`，未复制文件），302 项检查全部通过，覆盖协议标识与固定限额、帧头往返与拒绝路径、负载校验、八个协议样本的逐字节往返、64 位精度、规范 JSON 的拒绝路径、判定用例与共识推进；
+- 设备侧报告写入应用私有目录，日志标签为 `STSYNC-ONDEVICE`。
 
 ## 未验证
 
-本机缺少 Android 工具链，以下项目未验证，不得据此声称已构建或真机通过：
-
-- Gradle/AGP/Kotlin/Compose 插件解析与依赖下载；
-- Kotlin 源码编译，以及 `@JvmStatic external` 生成的 JNI 符号与 C++ 导出名一一对应；
-- NDK 工具链下的 `libstsync_jni.so` 构建、`ANDROID_STL=c++_shared` 链接与 ABI（`arm64-v8a`、`x86_64`）产物；
-- `System.loadLibrary` 在设备上的解析、`MainActivity` 界面显示与进程启动；
-- APK 打包、签名、安装与真机运行。
+- 低版本设备（接口 26）上的启动结果；
+- `x86_64` 真机与模拟器结果（当前仅构建出该 ABI 的库）；
+- 大小写敏感存储与设备侧网络、权限相关行为；
+- 独立宿主、Termux 接入与保活属于后续阶段，未开始。

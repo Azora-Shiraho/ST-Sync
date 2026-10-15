@@ -1,5 +1,6 @@
 package stsync.android
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -7,20 +8,32 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import stsync.bridge.OnDeviceCheck
 import stsync.bridge.StsyncBridge
 
-// P0 shell: it proves the native side is reachable from the application layer by
-// reading the shared protocol version through the JNI bridge. The interface
-// stage replaces this screen.
+// P0 shell: it proves the native side is reachable from the application layer
+// through the JNI bridge and runs the shared-sample verification on the device.
+// The interface stage replaces this screen.
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,7 +41,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    BridgeStatusScreen()
+                    BridgeStatusScreen(applicationContext)
                 }
             }
         }
@@ -45,11 +58,22 @@ private data class BridgeStatus(
 )
 
 @Composable
-private fun BridgeStatusScreen() {
+private fun BridgeStatusScreen(context: Context) {
     val status = remember { readBridgeStatus() }
+    var summary by remember { mutableStateOf<OnDeviceCheck.Summary?>(null) }
+    var running by remember { mutableStateOf(true) }
+    var runCount by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(runCount) {
+        running = true
+        summary = withContext(Dispatchers.IO) { OnDeviceCheck.run(context) }
+        running = false
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -64,6 +88,31 @@ private fun BridgeStatusScreen() {
         Text(text = status.build, style = MaterialTheme.typography.bodySmall)
         status.detail?.let { detail ->
             Text(text = detail, style = MaterialTheme.typography.bodySmall)
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+        val current = summary
+        when {
+            running -> Text(text = "设备侧核对：进行中…")
+            current == null -> Text(text = "设备侧核对：未取得结果")
+            else -> Text(
+                text = "设备侧核对：通过 ${current.passed} 项 / 失败 ${current.failed} 项" +
+                    "（共 ${current.total} 项）",
+            )
+        }
+        current?.failures?.take(8)?.forEach { failure ->
+            Text(text = "· $failure", style = MaterialTheme.typography.bodySmall)
+        }
+        current?.let { result ->
+            Text(text = "报告：${result.reportPath}", style = MaterialTheme.typography.bodySmall)
+        }
+        Button(
+            onClick = { runCount += 1 },
+            enabled = !running,
+            modifier = Modifier.padding(top = 12.dp),
+        ) {
+            Text(text = "重新核对")
         }
     }
 }

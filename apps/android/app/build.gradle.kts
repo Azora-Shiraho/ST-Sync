@@ -60,6 +60,16 @@ android {
             useLegacyPackaging = false
         }
     }
+
+    sourceSets {
+        getByName("main") {
+            // The device-side verification reads the shared fixtures from the
+            // APK assets, so the phone checks exactly the same sample files as
+            // the JVM verification program. The files stay in tests/fixtures;
+            // nothing is copied into this module.
+            assets.srcDir("${rootProject.projectDir}/../../tests/fixtures")
+        }
+    }
 }
 
 kotlin {
