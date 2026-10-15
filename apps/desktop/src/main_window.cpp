@@ -71,6 +71,10 @@ void MainWindow::buildUi() {
     rightLayout->addWidget(m_toolbar);
 
     m_stack = new QStackedWidget(rightColumn);
+    // The pages scroll internally, so the stack never forces the toolbar or the
+    // task area below their own heights: without this the column is shorter than
+    // its minimum and Qt squeezes the task bar, which clipped its captions.
+    m_stack->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     m_tavern = new TavernPage(m_stack);
     m_install = new InstallPage(m_stack);
     m_sync = new SyncPage(m_stack);
@@ -130,6 +134,10 @@ void MainWindow::buildUi() {
     }
     auto* tasksShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+T")), this);
     connect(tasksShortcut, &QShortcut::activated, this, [this] { m_tasks->toggleExpanded(); });
+    // Ctrl+R reaches the primary action of the current page, which is 扫描差异
+    // on the sync page.
+    auto* refreshShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+R")), this);
+    connect(refreshShortcut, &QShortcut::activated, this, &MainWindow::activatePrimaryAction);
     auto* themeShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+D")), this);
     connect(themeShortcut, &QShortcut::activated, this, &MainWindow::cycleTheme);
     auto* searchShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+K")), this);
@@ -236,6 +244,19 @@ void MainWindow::switchToPage(int index, bool animate) {
 
 bool MainWindow::animationEnabled() const {
     return !Theme::instance().reduceMotion();
+}
+
+void MainWindow::activatePrimaryAction() {
+    Page* page = pageAt(currentPageIndex());
+    if (page == nullptr) {
+        return;
+    }
+    QWidget* action = page->primaryAction();
+    if (auto* button = qobject_cast<QAbstractButton*>(action)) {
+        if (button->isEnabled()) {
+            button->click();
+        }
+    }
 }
 
 void MainWindow::showPageByKey(const QString& key) {

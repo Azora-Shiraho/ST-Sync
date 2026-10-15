@@ -32,6 +32,10 @@ public:
     bool experimentalMaterials() const;
     void setExperimentalMaterials(bool enabled);
 
+    // In-app high contrast: solid surfaces with explicit boundaries.
+    bool highContrastOverride() const;
+    void setHighContrastOverride(bool enabled);
+
     bool onboardingCompleted() const;
     void setOnboardingCompleted(bool completed);
 

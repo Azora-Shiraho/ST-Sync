@@ -57,6 +57,9 @@ public:
     void switchToPage(int index, bool animate);
     void cycleTheme();
     void refreshProfileFooter();
+    // Runs the current page's primary action (Ctrl+R), so the keyboard reaches
+    // the same action as the visible button.
+    void activatePrimaryAction();
 
 protected:
     void closeEvent(QCloseEvent* event) override;

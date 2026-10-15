@@ -14,6 +14,9 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <functional>
+#include <QLabel>
+#include <QAbstractButton>
 
 #include "app/self_check.hpp"
 #include "app/settings.hpp"
@@ -137,10 +140,14 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption captureScreenOption(
         QStringLiteral("capture-screen"),
         QStringLiteral("Save a full-screen screenshot (includes popups)"), QStringLiteral("path"));
+    const QCommandLineOption auditOption(
+        QStringLiteral("audit-widgets"),
+        QStringLiteral("Write a layout audit of squeezed or clipped widgets"),
+        QStringLiteral("path"));
     parser.addOptions({themeOption, pageOption, demoOption, onboardingOption, noOnboardingOption,
                        profileOption, scaleOption, motionOption, captureOption, captureDelayOption,
                        exitAfterOption, selfCheckOption, selectOption, tasksOption, menuOption,
-                       captureScreenOption});
+                       captureScreenOption, auditOption});
     parser.process(app);
 
     AppSettings& settings = AppSettings::instance();
@@ -206,6 +213,93 @@ int main(int argc, char* argv[]) {
                 QTextStream(stdout) << "capture-screen: " << (saved ? "ok " : "failed ")
                                     << screenPath << "\n";
             }
+            std::fflush(stdout);
+        });
+    }
+
+    // Layout audit: reports visible widgets that are squeezed below their size
+    // hint or that reach past their parent's bottom edge. Used to find text that
+    // a window edge would cut in half.
+    if (parser.isSet(auditOption)) {
+        const QString path = parser.value(auditOption);
+        QTimer::singleShot(1200, &window, [&window, path] {
+            QStringList lines;
+            const std::function<void(QWidget*)> walk = [&lines, &walk, &window](QWidget* widget) {
+                if (widget == nullptr || !widget->isVisible()) {
+                    return;
+                }
+                const QSize hint = widget->sizeHint();
+                const QRect geometry = widget->geometry();
+                QString text;
+                if (auto* label = qobject_cast<QLabel*>(widget)) {
+                    text = label->text().left(40);
+                } else if (auto* button = qobject_cast<QAbstractButton*>(widget)) {
+                    text = button->text().left(40);
+                }
+                if (text.isEmpty()) {
+                    // Painted widgets (status pills) expose their label through
+                    // the accessible name instead.
+                    text = widget->accessibleName().left(40);
+                }
+                const bool squeezedVertically = hint.height() > 0 && geometry.height() < hint.height();
+                const bool squeezedHorizontally = hint.width() > 0 && geometry.width() < hint.width() &&
+                                                  !text.isEmpty();
+                const bool pastBottom =
+                    widget->parentWidget() != nullptr &&
+                    geometry.bottom() > widget->parentWidget()->height();
+                // Window-absolute position, so a text line half cut by the window
+                // edge or by a scroll viewport is visible in the report.
+                const QPoint abs = widget->mapTo(&window, QPoint(0, 0));
+                const int absBottom = abs.y() + geometry.height();
+                const bool cutByWindow = !text.isEmpty() && abs.y() < 0 && absBottom > 0;
+                const bool nearWindowBottom =
+                    !text.isEmpty() && absBottom > window.height() - geometry.height();
+                if (squeezedVertically || squeezedHorizontally || pastBottom) {
+                    lines.append(QStringLiteral(
+                                     "%1/%2 text=\"%3\" geo=%4,%5 %6x%7 hint=%8x%9 abs=%10,%11-%12 "
+                                     "squeezedV=%13 squeezedH=%14 pastBottom=%15 cutByWindow=%16")
+                                     .arg(QString::fromLatin1(widget->parentWidget() != nullptr
+                                                                  ? widget->parentWidget()->metaObject()->className()
+                                                                  : "?"),
+                                          QString::fromLatin1(widget->metaObject()->className()))
+                                     .arg(text)
+                                     .arg(geometry.x())
+                                     .arg(geometry.y())
+                                     .arg(geometry.width())
+                                     .arg(geometry.height())
+                                     .arg(hint.width())
+                                     .arg(hint.height())
+                                     .arg(abs.x())
+                                     .arg(abs.y())
+                                     .arg(absBottom)
+                                     .arg(squeezedVertically)
+                                     .arg(squeezedHorizontally)
+                                     .arg(pastBottom)
+                                     .arg(cutByWindow));
+                }
+                if (nearWindowBottom) {
+                    lines.append(QStringLiteral("NEAR-BOTTOM text=\"%1\" abs=%2-%3 windowH=%4")
+                                     .arg(text)
+                                     .arg(abs.y())
+                                     .arg(absBottom)
+                                     .arg(window.height()));
+                }
+                for (QObject* child : widget->children()) {
+                    if (auto* childWidget = qobject_cast<QWidget*>(child)) {
+                        walk(childWidget);
+                    }
+                }
+            };
+            walk(&window);
+            QFile file(path);
+            if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                QTextStream stream(&file);
+                stream << QStringLiteral("layout audit: %1 finding(s)\n").arg(lines.size());
+                for (const QString& line : lines) {
+                    stream << line << "\n";
+                }
+            }
+            QTextStream(stdout) << "audit: " << lines.size() << " finding(s)\n";
             std::fflush(stdout);
         });
     }

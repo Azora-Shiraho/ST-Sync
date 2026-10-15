@@ -129,6 +129,33 @@ SettingsPage::SettingsPage(QWidget* parent) : Page(parent) {
     materialsLayout->addWidget(m_materialsSwitch, 0, Qt::AlignVCenter);
     appearanceCard->body()->addWidget(materialsRow);
 
+    auto* contrastRow = new QWidget(appearanceCard);
+    auto* contrastLayout = new QHBoxLayout(contrastRow);
+    contrastLayout->setContentsMargins(0, 0, 0, 0);
+    contrastLayout->setSpacing(theme.scaled(t.spaceMd));
+    auto* contrastText = new QVBoxLayout();
+    contrastText->setContentsMargins(0, 0, 0, 0);
+    contrastText->setSpacing(theme.scaled(2.0));
+    contrastText->addWidget(new Label(QStringLiteral("高对比度"), TextRole::kBody, contrastRow));
+    auto* contrastHint = new Label(
+        QStringLiteral("表面改为实色、边界与焦点环加粗；与 Windows 高对比度设置取并集，"
+                       "系统开启时不受此处影响。"),
+        TextRole::kCaption, contrastRow);
+    contrastHint->setWordWrap(true);
+    contrastText->addWidget(contrastHint);
+    contrastLayout->addLayout(contrastText, 1);
+    m_contrastSwitch = new Switch(contrastRow);
+    m_contrastSwitch->setAccessibleName(QStringLiteral("高对比度"));
+    connect(m_contrastSwitch, &QAbstractButton::toggled, this, [this](bool checked) {
+        if (m_updating) {
+            return;
+        }
+        AppSettings::instance().setHighContrastOverride(checked);
+        refreshSystemFacts();
+    });
+    contrastLayout->addWidget(m_contrastSwitch, 0, Qt::AlignVCenter);
+    appearanceCard->body()->addWidget(contrastRow);
+
     m_systemFacts = new Label(QString(), TextRole::kCaption, appearanceCard);
     m_systemFacts->setWordWrap(true);
     m_systemFacts->setSelectable(true);
@@ -232,6 +259,8 @@ void SettingsPage::syncFromSettings() {
     }
     m_textScaleControl->setCurrentIndex(scaleIndex);
     m_materialsSwitch->setChecked(settings.experimentalMaterials());
+    m_contrastSwitch->setChecked(settings.highContrastOverride() ||
+                                Theme::instance().highContrast());
     m_profileNameEdit->setText(settings.profileName());
     m_profilePathEdit->setText(settings.profilePath());
     const QString origin = settings.profileOrigin();
@@ -263,6 +292,8 @@ void SettingsPage::refreshSystemFacts() {
     if (theme.highContrast()) {
         m_systemFacts->setText(m_systemFacts->text() +
                                QStringLiteral(" · 高对比度已开启（实色表面与明确边界）"));
+    } else {
+        m_systemFacts->setText(m_systemFacts->text() + QStringLiteral(" · 高对比度未开启"));
     }
 }
 

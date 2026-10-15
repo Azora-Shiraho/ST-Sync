@@ -6,7 +6,10 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QSaveFile>
+
+#include <algorithm>
 #include <QScrollBar>
+#include <QTextCursor>
 #include <QTextStream>
 #include <QVBoxLayout>
 
@@ -229,6 +232,11 @@ void LogsPage::applyFilter(bool keepPosition) {
     const int source = m_sourceControl->currentIndex();
     const QString needle = m_searchEdit->text().trimmed();
     const int scroll = m_view->verticalScrollBar()->value();
+    // An update appends lines to the same document, so the selection and the
+    // caret are carried over instead of being reset by the rewrite.
+    const QTextCursor previousCursor = m_view->textCursor();
+    const int selectionStart = previousCursor.selectionStart();
+    const int selectionEnd = previousCursor.selectionEnd();
 
     QString text;
     int shown = 0;
@@ -247,7 +255,12 @@ void LogsPage::applyFilter(bool keepPosition) {
         ++shown;
     }
     m_view->setContent(text);
-    if (keepPosition) {
+    const int length = m_view->toPlainText().size();
+    if (keepPosition && length > 0) {
+        QTextCursor restored = m_view->textCursor();
+        restored.setPosition(std::clamp(selectionStart, 0, length));
+        restored.setPosition(std::clamp(selectionEnd, 0, length), QTextCursor::KeepAnchor);
+        m_view->setTextCursor(restored);
         m_view->verticalScrollBar()->setValue(scroll);
     }
     m_countLabel->setText(QStringLiteral("显示 %1 / 共 %2 行").arg(shown).arg(m_lines.size()));

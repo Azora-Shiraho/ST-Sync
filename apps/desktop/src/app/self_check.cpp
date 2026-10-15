@@ -8,8 +8,13 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QStackedWidget>
+#include <QTableView>
 #include <QThread>
 #include <QTimer>
+#include <QTextCursor>
+#include <QShortcut>
+#include <QScrollBar>
+#include <QFontMetrics>
 
 #include <algorithm>
 #include <cmath>
@@ -325,7 +330,240 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                        .arg(settledMs)
                        .arg(insideBudget));
 
-    // 12. Selectable, copyable text.
+    // 13. Decision column semantics on a deterministic record set: a row that
+    // cannot be decided shows a placeholder instead of "待裁决".
+    DiffTableModel* model = syncPage->model();
+    QVector<DiffRecord> probeRecords;
+    {
+        DiffRecord identical;
+        identical.path = QStringLiteral(
+            "public/scripts/extensions/third-party/SillyTavern-Archive/📦 备份/index.js");
+        identical.action = stsync::core::SyncAction::kConfirmIdentical;
+        identical.direction = stsync::core::SyncDirection::kNone;
+        identical.executable = true;
+        probeRecords.append(identical);
+
+        DiffRecord push;
+        push.path = QStringLiteral("public/scripts/extensions/third-party/角色卡助手/dist/bundle.js");
+        push.action = stsync::core::SyncAction::kCopyLocalToRemote;
+        push.direction = stsync::core::SyncDirection::kToRemote;
+        push.executable = true;
+        probeRecords.append(push);
+
+        DiffRecord pull;
+        pull.path = QStringLiteral("data/default-user/settings.json");
+        pull.action = stsync::core::SyncAction::kCopyRemoteToLocal;
+        pull.direction = stsync::core::SyncDirection::kToLocal;
+        pull.executable = true;
+        probeRecords.append(pull);
+
+        DiffRecord removal;
+        removal.path = QStringLiteral("data/default-user/characters/旧版存档/backup.png");
+        removal.action = stsync::core::SyncAction::kPropagateDeleteToLocal;
+        removal.direction = stsync::core::SyncDirection::kToLocal;
+        removal.executable = true;
+        probeRecords.append(removal);
+
+        DiffRecord conflict;
+        conflict.path = QStringLiteral("data/default-user/worlds/世界书.json");
+        conflict.action = stsync::core::SyncAction::kConflictContent;
+        conflict.direction = stsync::core::SyncDirection::kBoth;
+        conflict.requiresDecision = true;
+        conflict.decision = DecisionChoice::kUnresolved;
+        probeRecords.append(conflict);
+    }
+    model->setRecords(probeRecords);
+    window->showPageByKey(QStringLiteral("sync"));
+    pump(200);
+
+    const auto decisionText = [model](int row) {
+        return model->data(model->index(row, DiffTableModel::kDecision), Qt::DisplayRole).toString();
+    };
+    const QString dash = QStringLiteral("—");
+    const bool plainRowsDash = decisionText(0) == dash && decisionText(1) == dash &&
+                               decisionText(2) == dash && decisionText(3) == dash;
+    const bool conflictPending = decisionText(4) == QStringLiteral("待裁决");
+    // A bulk decision must not turn an undecidable row into a decided one.
+    model->setDecisions({0, 1}, DecisionChoice::kKeepLocal);
+    const bool bulkIgnored = decisionText(0) == dash && decisionText(1) == dash;
+    model->setDecision(4, DecisionChoice::kKeepLocal);
+    const bool decidedShown = decisionText(4) == QStringLiteral("保留本机");
+    recorder.check(plainRowsDash && conflictPending && bulkIgnored && decidedShown,
+                   QStringLiteral("裁决列语义：非冲突行显示「—」，冲突行显示待裁决与裁决结果"),
+                   QStringLiteral("一致/推送/拉取/删除=%1 冲突=%2 批量不改写非冲突行=%3 已裁决=%4")
+                       .arg(plainRowsDash)
+                       .arg(conflictPending)
+                       .arg(bulkIgnored)
+                       .arg(decidedShown));
+
+    // 14. Path column keeps the leaf name at the default width.
+    const Qt::TextElideMode elideMode = syncPage->tableView()->textElideMode();
+    const int pathColumnWidth = syncPage->tableView()->columnWidth(DiffTableModel::kPath);
+    const QString longPath = probeRecords.at(0).path;
+    const QString leaf = longPath.section(QLatin1Char('/'), -1);
+    const int textWidth = std::max(1, pathColumnWidth - theme.scaled(14.0));
+    const QString rendered =
+        QFontMetrics(theme.fontMono()).elidedText(longPath, elideMode, textWidth);
+    recorder.check(elideMode == Qt::ElideMiddle && !leaf.isEmpty() && rendered.contains(leaf),
+                   QStringLiteral("路径列中间省略：默认宽度下叶子名可见"),
+                   QStringLiteral("省略模式=%1 列宽=%2 渲染=%3")
+                       .arg(elideMode == Qt::ElideMiddle ? QStringLiteral("ElideMiddle")
+                                                         : QStringLiteral("其他"))
+                       .arg(pathColumnWidth)
+                       .arg(rendered));
+
+    // 15. Narrow layout: the filter bar wraps in whole blocks, so no control
+    // overlaps another and the summary line is never clipped.
+    window->resize(1024, 680);
+    syncPage->openDetailForProxyRow(0);
+    pump(420);
+    auto* filterBar = syncPage->findChild<QWidget*>(QStringLiteral("syncFilterBar"));
+    auto* statusFilter = syncPage->findChild<QWidget*>(QStringLiteral("syncFilterStatus"));
+    auto* directionFilter = syncPage->findChild<QWidget*>(QStringLiteral("syncFilterDirection"));
+    auto* searchFilter = syncPage->findChild<QWidget*>(QStringLiteral("syncFilterSearch"));
+    auto* countLabel = syncPage->findChild<QLabel*>(QStringLiteral("syncFilterCount"));
+    const QVector<QWidget*> filterWidgets{statusFilter, directionFilter, searchFilter, countLabel};
+    bool noOverlap = filterBar != nullptr && filterWidgets.indexOf(nullptr) < 0;
+    bool insideBar = noOverlap;
+    if (noOverlap) {
+        for (int i = 0; i < filterWidgets.size(); ++i) {
+            for (int j = i + 1; j < filterWidgets.size(); ++j) {
+                if (filterWidgets.at(i)->geometry().intersects(filterWidgets.at(j)->geometry())) {
+                    noOverlap = false;
+                }
+            }
+            if (!filterBar->rect().contains(filterWidgets.at(i)->geometry())) {
+                insideBar = false;
+            }
+        }
+    }
+    bool countComplete = false;
+    if (countLabel != nullptr) {
+        const QFontMetrics metrics(countLabel->font());
+        const int advance = metrics.horizontalAdvance(countLabel->text());
+        countComplete = countLabel->width() >= advance ||
+                        countLabel->height() >= 2 * metrics.height();
+    }
+    const int narrowWidth = syncPage->width();
+    syncPage->detailPanel()->closePanel(false);
+    window->resize(1200, 800);
+    pump(80);
+    recorder.check(noOverlap && insideBar && countComplete,
+                   QStringLiteral("窄宽度下筛选行按整块换行：无重叠、无越界、计数完整"),
+                   QStringLiteral("页面宽=%1 重叠=%2 越界=%3 计数完整=%4")
+                       .arg(narrowWidth)
+                       .arg(!noOverlap)
+                       .arg(!insideBar)
+                       .arg(countComplete));
+
+    // 16. In-app high contrast: solid surfaces with explicit boundaries.
+    const bool contrastBefore = settings.highContrastOverride();
+    const double baselineAlpha = theme.tokens().materialAlpha;
+    settings.setHighContrastOverride(true);
+    pump(60);
+    const bool contrastOn = theme.highContrast();
+    const double contrastAlpha = theme.tokens().materialAlpha;
+    const bool solidSurface = contrastAlpha >= 0.999;
+    const bool explicitBorder = theme.tokens().border == theme.tokens().borderStrong;
+    const int focusWidth = theme.tokens().focusRingWidth;
+    settings.setHighContrastOverride(false);
+    pump(60);
+    const bool contrastOff = !theme.highContrast();
+    settings.setHighContrastOverride(contrastBefore);
+    recorder.check(contrastOn && contrastOff && solidSurface && explicitBorder && focusWidth >= 3,
+                   QStringLiteral("高对比度开关：实色表面、明确边界、加粗焦点环"),
+                   QStringLiteral("开关=%1/%2 不透明度 %3→%4 边界加粗=%5 焦点环=%6 px")
+                       .arg(contrastOn)
+                       .arg(contrastOff)
+                       .arg(baselineAlpha, 0, 'f', 2)
+                       .arg(contrastAlpha, 0, 'f', 2)
+                       .arg(explicitBorder)
+                       .arg(focusWidth));
+
+    // 17. Shortcuts: navigation and the current page's primary action.
+    QShortcut* navShortcut = nullptr;
+    QShortcut* refreshShortcut = nullptr;
+    for (QShortcut* candidate : window->findChildren<QShortcut*>()) {
+        if (candidate->key() == QKeySequence(QStringLiteral("Ctrl+2"))) {
+            navShortcut = candidate;
+        } else if (candidate->key() == QKeySequence(QStringLiteral("Ctrl+R"))) {
+            refreshShortcut = candidate;
+        }
+    }
+    bool navShortcutWorks = false;
+    if (navShortcut != nullptr && navShortcut->isEnabled()) {
+        window->switchToPage(0, false);
+        pump(40);
+        navShortcut->activated();
+        pump(60);
+        navShortcutWorks = window->currentPageIndex() == 1;
+    }
+    bool refreshShortcutWorks = false;
+    if (refreshShortcut != nullptr && refreshShortcut->isEnabled()) {
+        window->showPageByKey(QStringLiteral("sync"));
+        pump(60);
+        const int tasksBefore = window->taskCenter()->taskCount();
+        refreshShortcut->activated();
+        pump(80);
+        refreshShortcutWorks = window->taskCenter()->taskCount() > tasksBefore;
+    }
+    recorder.check(navShortcutWorks && refreshShortcutWorks,
+                   QStringLiteral("快捷键：Ctrl+2 切换导航，Ctrl+R 触发当前页主操作"),
+                   QStringLiteral("导航=%1（页 %2）刷新/扫描=%3 任务 %4")
+                       .arg(navShortcutWorks)
+                       .arg(window->currentPageIndex())
+                       .arg(refreshShortcutWorks)
+                       .arg(window->taskCenter()->taskCount()));
+
+    // 18. A log update keeps the scroll position and the selection.
+    LogsPage* logs = window->logsPage();
+    QStringList filler;
+    for (int i = 0; i < 120; ++i) {
+        filler.append(QStringLiteral("[2026-10-15 09:%1:%2] [信息] [同步] 历史记录 %3")
+                          .arg(i % 60, 2, 10, QLatin1Char('0'))
+                          .arg(i % 60, 2, 10, QLatin1Char('0'))
+                          .arg(i));
+    }
+    logs->appendLines(filler, true);
+    window->showPageByKey(QStringLiteral("logs"));
+    pump(120);
+    SelectableText* logView = logs->findChild<SelectableText*>();
+    bool logsKept = false;
+    QString logsDetail;
+    if (logView != nullptr) {
+        QScrollBar* bar = logView->verticalScrollBar();
+        QTextCursor cursor = logView->textCursor();
+        cursor.setPosition(20);
+        cursor.setPosition(90, QTextCursor::KeepAnchor);
+        logView->setTextCursor(cursor);
+        bar->setValue(bar->maximum() / 2);
+        pump(40);
+        const int scrollBefore = bar->value();
+        const int selectionStart = logView->textCursor().selectionStart();
+        const int selectionEnd = logView->textCursor().selectionEnd();
+        logs->appendLines(QStringList{QStringLiteral("[2026-10-15 10:00:00] [信息] [同步] 新记录")},
+                          true);
+        pump(80);
+        const QTextCursor after = logView->textCursor();
+        const bool scrollKept = std::abs(bar->value() - scrollBefore) <= 2;
+        const bool selectionKept = after.selectionStart() == selectionStart &&
+                                   after.selectionEnd() == selectionEnd &&
+                                   selectionEnd > selectionStart;
+        logsKept = scrollKept && selectionKept;
+        logsDetail = QStringLiteral("滚动 %1→%2 选择 %3..%4→%5..%6")
+                         .arg(scrollBefore)
+                         .arg(bar->value())
+                         .arg(selectionStart)
+                         .arg(selectionEnd)
+                         .arg(after.selectionStart())
+                         .arg(after.selectionEnd());
+    }
+    recorder.check(logsKept, QStringLiteral("日志更新后滚动位置与选择保留"), logsDetail);
+
+    model->clearRecords();
+    pump(40);
+
+    // 19. Selectable, copyable text.
     LogsPage* logsPage = window->logsPage();
     SelectableText* text = logsPage->findChild<SelectableText*>();
     const bool selectable = text != nullptr &&

@@ -41,6 +41,11 @@ struct DiffRecord {
 QString describeAction(stsync::core::SyncAction action);
 QString describeDirection(stsync::core::SyncDirection direction);
 QString describeDecision(stsync::core::DecisionChoice choice);
+// Single source of truth for the decision text shown for a row: the difference
+// table column, its accessible text and the detail panel all read it through
+// here, so a row that needs no decision cannot be described as pending in one
+// place and as "—" in another.
+QString decisionText(const DiffRecord& record);
 QString describeChange(stsync::core::ChangeKind change);
 Icon iconForAction(stsync::core::SyncAction action);
 bool isConflictAction(stsync::core::SyncAction action);

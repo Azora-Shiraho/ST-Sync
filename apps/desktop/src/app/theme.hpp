@@ -52,6 +52,10 @@ public:
     bool reduceMotion() const { return m_reduceMotion; }
     bool reduceTransparency() const { return m_reduceTransparency; }
     bool highContrast() const { return m_highContrast; }
+    // In-app override so high contrast can be checked without changing the
+    // Windows accessibility settings. The platform flag still wins when set.
+    bool highContrastOverride() const { return m_highContrastOverride; }
+    void setHighContrastOverride(bool enabled);
     // True when structural surfaces may be painted translucent. Real backdrop
     // blur stays a later enhancement; the stable solid surface is the default.
     bool translucentMaterials() const;
@@ -93,6 +97,7 @@ private:
     bool m_reduceMotion = false;
     bool m_reduceTransparency = false;
     bool m_highContrast = false;
+    bool m_highContrastOverride = false;
     bool m_systemAnimations = true;
     bool m_systemTransparency = true;
     bool m_experimentalMaterials = false;

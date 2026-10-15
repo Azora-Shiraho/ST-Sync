@@ -7,6 +7,7 @@
 #include "sync/diff_model.hpp"
 #include "sync/sync_detail_panel.hpp"
 
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QTableView;
@@ -39,9 +40,15 @@ public:
     void selectRows(const QVector<int>& proxyRows);
     void openDetailForProxyRow(int proxyRow);
     int visibleRowCount() const;
+    // Wraps the filter controls in whole blocks when the table is narrowed by
+    // the detail panel, so no two controls overlap and the summary stays whole.
+    void reflowFilterRow();
 
 signals:
     void taskRequested(const QString& id, const QString& title, const QString& detail);
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     QWidget* buildContextStrip();
@@ -66,6 +73,8 @@ private:
 
     SegmentedControl* m_statusFilter = nullptr;
     SegmentedControl* m_directionFilter = nullptr;
+    QWidget* m_filterRow = nullptr;
+    QGridLayout* m_filterGrid = nullptr;
     QLineEdit* m_searchEdit = nullptr;
     Label* m_countLabel = nullptr;
     Label* m_scopeLabel = nullptr;

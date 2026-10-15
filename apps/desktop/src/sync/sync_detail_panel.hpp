@@ -11,6 +11,7 @@ class QGridLayout;
 class QKeyEvent;
 class QPaintEvent;
 class QResizeEvent;
+class QScrollArea;
 
 namespace stsync::desktop {
 
@@ -64,6 +65,9 @@ private:
     DiffRecord m_record;
     bool m_closing = false;
 
+    // The body scrolls so a short window squeezes no card or label to zero
+    // height; the content keeps its own height and the panel scrolls instead.
+    QScrollArea* m_scroll = nullptr;
     QWidget* m_body = nullptr;
     Label* m_pathLabel = nullptr;
     Label* m_statusLabel = nullptr;

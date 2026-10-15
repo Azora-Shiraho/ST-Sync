@@ -12,6 +12,7 @@ constexpr auto kKeyMotion = "appearance/motion";
 constexpr auto kKeyTransparency = "appearance/transparency";
 constexpr auto kKeyTextScale = "appearance/textScale";
 constexpr auto kKeyMaterials = "appearance/translucentMaterials";
+constexpr auto kKeyHighContrast = "appearance/highContrast";
 constexpr auto kKeyOnboarding = "appearance/onboardingCompleted";
 constexpr auto kKeyDownloadSource = "network/downloadSource";
 constexpr auto kKeyProxy = "network/proxy";
@@ -88,6 +89,16 @@ bool AppSettings::experimentalMaterials() const {
 
 void AppSettings::setExperimentalMaterials(bool enabled) {
     m_store.setValue(QString::fromUtf8(kKeyMaterials), enabled);
+    applyAppearance();
+    emit changed();
+}
+
+bool AppSettings::highContrastOverride() const {
+    return m_store.value(QString::fromUtf8(kKeyHighContrast), false).toBool();
+}
+
+void AppSettings::setHighContrastOverride(bool enabled) {
+    m_store.setValue(QString::fromUtf8(kKeyHighContrast), enabled);
     applyAppearance();
     emit changed();
 }
@@ -180,6 +191,7 @@ void AppSettings::setConnectionState(const QString& value) {
 
 void AppSettings::applyAppearance() {
     Theme& theme = Theme::instance();
+    theme.setHighContrastOverride(highContrastOverride());
     theme.setExperimentalMaterials(experimentalMaterials());
     theme.apply(themeMode(), motionOverride(), transparencyOverride(), textScale());
 }

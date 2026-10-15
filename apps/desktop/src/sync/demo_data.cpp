@@ -3,6 +3,11 @@
 #include <QRandomGenerator>
 #include <QDateTime>
 
+#include <cstddef>
+#include <string>
+
+#include "stsync/core/sha256.hpp"
+
 using stsync::core::ChangeKind;
 using stsync::core::DecisionChoice;
 using stsync::core::SyncAction;
@@ -61,6 +66,15 @@ const QStringList& suffixes() {
         QStringLiteral(".md"),   QStringLiteral(".webp"), QStringLiteral(".yaml"),
     };
     return values;
+}
+
+// A believable preview digest: a real SHA-256 over deterministic content, so
+// the detail panel never shows an all-zero placeholder that looks like a bug.
+QString makeDigest(const QString& seedText) {
+    const QByteArray bytes = seedText.toUtf8();
+    const std::string hex = stsync::core::sha256_hex(bytes.constData(),
+                                                     static_cast<std::size_t>(bytes.size()));
+    return QStringLiteral("sha256:") + QString::fromStdString(hex);
 }
 
 DiffRecord makeConflict(QRandomGenerator& rng, const QString& path, int kind) {
@@ -182,10 +196,11 @@ QVector<DiffRecord> makeRecords(int count, quint32 seed) {
                                    ? 0
                                    : now - static_cast<qint64>(rng.bounded(1, 86400 * 90)) * 1000;
         if (record.localSize >= 0) {
-            record.localDigest = QStringLiteral("sha256:%1").arg(rng.bounded(1, 1000000000), 16, 16, QLatin1Char('0'));
+            record.localDigest = makeDigest(QStringLiteral("local|%1|%2").arg(path).arg(i));
         }
         if (record.remoteSize >= 0) {
-            record.remoteDigest = QStringLiteral("sha256:%1").arg(rng.bounded(1, 1000000000), 16, 16, QLatin1Char('0'));
+            record.remoteDigest =
+                makeDigest(QStringLiteral("remote|%1|%2|%3").arg(path).arg(i).arg(record.localDigest));
         }
         record.needsRecheck = rng.bounded(100) < 3;
         records.append(record);

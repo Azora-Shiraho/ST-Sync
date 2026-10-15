@@ -36,6 +36,7 @@ private:
     SegmentedControl* m_transparencyControl = nullptr;
     SegmentedControl* m_textScaleControl = nullptr;
     Switch* m_materialsSwitch = nullptr;
+    Switch* m_contrastSwitch = nullptr;
     Label* m_systemFacts = nullptr;
 
     QLineEdit* m_profileNameEdit = nullptr;

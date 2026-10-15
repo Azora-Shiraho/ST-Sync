@@ -174,6 +174,9 @@ public:
     Tone tone() const { return m_tone; }
 
     QSize sizeHint() const override;
+    // A chip never shrinks below its own text: an elided chip reads as a
+    // truncated word ("未连...") instead of a status.
+    QSize minimumSizeHint() const override;
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -199,6 +202,9 @@ public:
     void setCurrentIndex(int index);
 
     QSize sizeHint() const override;
+    // Room for every segment, so a squeezed row wraps instead of stacking
+    // labels on top of each other.
+    QSize minimumSizeHint() const override;
 
 signals:
     void currentChanged(int index);

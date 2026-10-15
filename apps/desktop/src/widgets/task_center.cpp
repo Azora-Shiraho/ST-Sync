@@ -306,9 +306,21 @@ void TaskCenter::updateBounds() {
 
 void TaskCenter::applyAnimatedHeight(double value) {
     m_heightValue = value;
-    const int applied = qMax(1, qRound(value));
+    // The collapsed bar is the floor: it must keep the height its own captions
+    // need, otherwise the header is clipped and the texts are cut in half.
+    const int applied = qMax(collapsedHeight(), qMax(1, qRound(value)));
     if (height() != applied) {
         setFixedHeight(applied);
+    }
+    // The header follows the bar exactly, and the list only appears when there
+    // is room for it.
+    if (m_header != nullptr) {
+        m_header->setFixedHeight(qMin(Theme::instance().scaled(
+                                          Theme::instance().tokens().taskCollapsedHeight),
+                                      applied));
+    }
+    if (m_scroll != nullptr) {
+        m_scroll->setVisible(m_expanded && applied > collapsedHeight() + 1);
     }
 }
 

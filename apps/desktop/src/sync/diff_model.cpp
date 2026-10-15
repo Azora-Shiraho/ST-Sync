@@ -69,6 +69,16 @@ QString describeDecision(DecisionChoice choice) {
     }
 }
 
+QString decisionText(const DiffRecord& record) {
+    // Only rows that ask for a decision may be described as pending; everything
+    // else shows a placeholder, so this text agrees with the conflict and
+    // pending counters in the summary wherever it is shown.
+    if (record.decision != DecisionChoice::kUnresolved) {
+        return describeDecision(record.decision);
+    }
+    return record.requiresDecision ? QStringLiteral("待裁决") : QStringLiteral("—");
+}
+
 QString describeChange(ChangeKind change) {
     switch (change) {
         case ChangeKind::kUnchanged:
@@ -189,7 +199,14 @@ QVariant DiffTableModel::data(const QModelIndex& index, int role) const {
                         .arg(formatBytes(record.remoteSize), formatTimestamp(record.remoteMtimeMs));
                 case kDecision:
                 default:
-                    return describeDecision(record.decision);
+                    // Only rows that need a decision ask for one. Everything
+                    // else shows a placeholder, so this column agrees with the
+                    // conflict and pending counters in the summary.
+                    if (record.decision != DecisionChoice::kUnresolved) {
+                        return describeDecision(record.decision);
+                    }
+                    return record.requiresDecision ? QStringLiteral("待裁决")
+                                                   : QStringLiteral("—");
             }
         case Qt::DecorationRole:
             if (index.column() == kStatus) {
@@ -295,6 +312,11 @@ void DiffTableModel::setDecision(int row, DecisionChoice choice) {
         return;
     }
     DiffRecord& record = m_records[row];
+    if (!record.requiresDecision) {
+        // Rows without a pending conflict have nothing to decide; a bulk action
+        // must not turn them into decided rows.
+        return;
+    }
     if (record.decision == choice) {
         return;
     }
@@ -315,7 +337,7 @@ void DiffTableModel::setDecisions(const QVector<int>& rows, DecisionChoice choic
 int DiffTableModel::pendingDecisionCount() const {
     int pending = 0;
     for (const DiffRecord& record : m_records) {
-        if (isConflictAction(record.action) && record.decision == DecisionChoice::kUnresolved) {
+        if (record.requiresDecision && record.decision == DecisionChoice::kUnresolved) {
             ++pending;
         }
     }

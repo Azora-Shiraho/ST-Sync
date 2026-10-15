@@ -608,8 +608,18 @@ QSize StatusPill::sizeHint() const {
     const int pad = theme.scaled(t.spaceSm);
     const int iconSize = t.iconSm;
     const int gap = theme.scaled(5);
-    const int width = 2 * pad + iconSize + (m_text.isEmpty() ? 0 : gap + qRound(metrics.horizontalAdvance(m_text)));
+    // The hint must cover what the paint actually needs: the icon, the gap, the
+    // full text advance and one pixel of slack, otherwise the paint elides the
+    // last character even at the hinted width.
+    const int textWidth = m_text.isEmpty()
+                              ? 0
+                              : gap + static_cast<int>(std::ceil(metrics.horizontalAdvance(m_text))) + 1;
+    const int width = 2 * pad + iconSize + textWidth;
     return QSize(width, height);
+}
+
+QSize StatusPill::minimumSizeHint() const {
+    return sizeHint();
 }
 
 void StatusPill::paintEvent(QPaintEvent*) {
@@ -725,15 +735,43 @@ QSize SegmentedControl::sizeHint() const {
 
 void SegmentedControl::relayout() {
     const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
     const int inset = theme.scaled(theme.tokens().spaceXs);
     const QRectF area = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
-    if (m_segments.isEmpty()) {
+    const int count = static_cast<int>(m_segments.size());
+    if (count == 0 || area.width() <= 0.0) {
         return;
     }
-    const double width = area.width() / m_segments.size();
-    for (int i = 0; i < m_segments.size(); ++i) {
-        m_segments[i].rect = QRectF(area.left() + i * width, area.top(), width, area.height());
+    // Segments take space in proportion to their labels, so a long label is
+    // never squeezed into a sliver; every label is still elided inside its own
+    // rect when it does not fit.
+    const QFontMetricsF metrics(theme.fontBody());
+    QVector<double> weights;
+    weights.reserve(count);
+    double total = 0.0;
+    for (const Segment& segment : m_segments) {
+        const double weight =
+            metrics.horizontalAdvance(segment.label) + theme.scaled(2 * t.spaceMd);
+        weights.append(std::max(weight, 1.0));
+        total += weights.last();
     }
+    double x = area.left();
+    for (int i = 0; i < count; ++i) {
+        const double width = area.width() * weights.at(i) / total;
+        const double right = (i == count - 1) ? area.right() : x + width;
+        m_segments[i].rect = QRectF(x, area.top(), std::max(0.0, right - x), area.height());
+        x = right;
+    }
+}
+
+QSize SegmentedControl::minimumSizeHint() const {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    const int count = static_cast<int>(m_segments.size());
+    // Enough room for a legible elided label per segment.
+    const int perSegment = theme.scaled(30.0);
+    return QSize(theme.scaled(2 * t.spaceXs) + count * perSegment,
+                 theme.scaled(t.controlHeight));
 }
 
 void SegmentedControl::resizeEvent(QResizeEvent* event) {
@@ -760,10 +798,18 @@ void SegmentedControl::paintEvent(QPaintEvent*) {
     painter.setBrush(t.surfaceSunken);
     painter.drawRoundedRect(r, t.radiusControl, t.radiusControl);
 
-    if (!m_segments.isEmpty()) {
-        const double width = m_segments.first().rect.width();
-        const double x = m_segments.first().rect.left() + m_indicator * width;
-        const QRectF indicator(x, m_segments.first().rect.top(), width, m_segments.first().rect.height());
+    const int count = static_cast<int>(m_segments.size());
+    if (count > 0) {
+        // The indicator travels between segment rects, whose widths differ
+        // because they follow their labels.
+        const int index = std::clamp(static_cast<int>(m_indicator), 0, count - 1);
+        const int next = std::min(index + 1, count - 1);
+        const double fraction = std::clamp(m_indicator - index, 0.0, 1.0);
+        const QRectF from = m_segments.at(index).rect;
+        const QRectF to = m_segments.at(next).rect;
+        const QRectF indicator(from.left() + (to.left() - from.left()) * fraction, from.top(),
+                                from.width() + (to.width() - from.width()) * fraction,
+                                from.height());
         painter.setBrush(t.surface);
         QPen pen(t.border);
         pen.setWidthF(1.0);
@@ -772,13 +818,23 @@ void SegmentedControl::paintEvent(QPaintEvent*) {
                                 t.radiusControl - 1.0);
     }
 
-    for (int i = 0; i < m_segments.size(); ++i) {
+    const QFontMetricsF metrics(theme.fontBody());
+    for (int i = 0; i < count; ++i) {
         QColor color = (i == m_current) ? t.textPrimary : t.textSecondary;
         if (i == m_hover && i != m_current) {
             color = t.textPrimary;
         }
-        paintIconText(painter, m_segments[i].rect, QPixmap(), false, m_segments[i].label,
-                      theme.fontBody(), color, Qt::AlignCenter, 0, false);
+        // A label is drawn only inside its own segment and elided there, so a
+        // narrow control can never stack two labels on top of each other.
+        const QRectF cell = m_segments.at(i).rect;
+        const double available = cell.width() - theme.scaled(2 * t.spaceXs);
+        const QString shown =
+            available > 6.0 ? metrics.elidedText(m_segments.at(i).label, Qt::ElideRight, available)
+                            : QString();
+        if (!shown.isEmpty()) {
+            paintIconText(painter, cell, QPixmap(), false, shown, theme.fontBody(), color,
+                          Qt::AlignCenter, 0, false);
+        }
     }
 
     if (hasFocus()) {

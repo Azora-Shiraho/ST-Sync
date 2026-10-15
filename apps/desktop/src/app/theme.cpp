@@ -273,6 +273,14 @@ void Theme::setExperimentalMaterials(bool enabled) {
     emit changed();
 }
 
+void Theme::setHighContrastOverride(bool enabled) {
+    if (m_highContrastOverride == enabled) {
+        return;
+    }
+    m_highContrastOverride = enabled;
+    refreshFromSystem();
+}
+
 void Theme::apply(ThemeMode mode, MotionOverride motion, TransparencyOverride transparency,
                   double textScale) {
     m_mode = mode;
@@ -285,7 +293,7 @@ void Theme::apply(ThemeMode mode, MotionOverride motion, TransparencyOverride tr
 void Theme::refreshFromSystem() {
     m_systemAnimations = platformAnimationsEnabled();
     m_systemTransparency = platformTransparencyEnabled();
-    m_highContrast = platformHighContrast();
+    m_highContrast = platformHighContrast() || m_highContrastOverride;
 
     Qt::ColorScheme scheme = Qt::ColorScheme::Unknown;
     if (QGuiApplication::styleHints() != nullptr) {

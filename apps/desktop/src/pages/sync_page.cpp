@@ -1,5 +1,6 @@
 #include "pages/sync_page.hpp"
 
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QItemSelectionModel>
@@ -75,6 +76,7 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
         refreshSummary();
     });
     refreshSummary();
+    reflowFilterRow();
 }
 
 QString SyncPage::pageSubtitle() const {
@@ -99,9 +101,11 @@ QWidget* SyncPage::buildContextStrip() {
     auto* headerLayout = new QHBoxLayout(headerRow);
     headerLayout->setContentsMargins(0, 0, 0, 0);
     headerLayout->setSpacing(theme.scaled(t.spaceSm));
-    headerLayout->addWidget(new Label(QStringLiteral("连接与范围"), TextRole::kSection, headerRow));
-    headerLayout->addWidget(new Label(QStringLiteral("设备、连接方式与目录范围"),
-                                      TextRole::kCaption, headerRow));
+    auto* sectionTitle = new Label(QStringLiteral("连接与范围"), TextRole::kSection, headerRow);
+    // The chips keep their full text width, so the explanation lives in a
+    // tooltip instead of a caption that only fits at wide widths.
+    sectionTitle->setToolTip(QStringLiteral("设备、连接方式与目录范围"));
+    headerLayout->addWidget(sectionTitle);
     headerLayout->addStretch(1);
     m_connectionPill = new StatusPill(headerRow);
     m_connectionPill->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
@@ -145,11 +149,13 @@ QWidget* SyncPage::buildFilterRow() {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     auto* row = new QWidget(this);
-    auto* layout = new QHBoxLayout(row);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(theme.scaled(t.spaceSm));
+    row->setObjectName(QStringLiteral("syncFilterBar"));
+    m_filterGrid = new QGridLayout(row);
+    m_filterGrid->setContentsMargins(0, 0, 0, 0);
+    m_filterGrid->setSpacing(theme.scaled(t.spaceSm));
 
     m_statusFilter = new SegmentedControl(row);
+    m_statusFilter->setObjectName(QStringLiteral("syncFilterStatus"));
     m_statusFilter->addSegment(QStringLiteral("全部"));
     m_statusFilter->addSegment(QStringLiteral("待裁决"));
     m_statusFilter->addSegment(QStringLiteral("推送"));
@@ -157,28 +163,89 @@ QWidget* SyncPage::buildFilterRow() {
     m_statusFilter->addSegment(QStringLiteral("删除"));
     m_statusFilter->addSegment(QStringLiteral("一致"));
     connect(m_statusFilter, &SegmentedControl::currentChanged, this, [this](int) { applyFilters(); });
-    layout->addWidget(m_statusFilter);
+    m_filterGrid->addWidget(m_statusFilter, 0, 0);
 
     m_directionFilter = new SegmentedControl(row);
+    m_directionFilter->setObjectName(QStringLiteral("syncFilterDirection"));
     m_directionFilter->addSegment(QStringLiteral("全部方向"));
     m_directionFilter->addSegment(QStringLiteral("→ 另一端"));
     m_directionFilter->addSegment(QStringLiteral("→ 本机"));
     m_directionFilter->addSegment(QStringLiteral("两端"));
     connect(m_directionFilter, &SegmentedControl::currentChanged, this,
             [this](int) { applyFilters(); });
-    layout->addWidget(m_directionFilter);
+    m_filterGrid->addWidget(m_directionFilter, 0, 1);
 
     m_searchEdit = new QLineEdit(row);
+    m_searchEdit->setObjectName(QStringLiteral("syncFilterSearch"));
     m_searchEdit->setPlaceholderText(QStringLiteral("按路径筛选（支持中文与表情名称）"));
     m_searchEdit->setClearButtonEnabled(true);
-    m_searchEdit->setMinimumWidth(theme.scaled(200.0));
+    m_searchEdit->setMinimumWidth(theme.scaled(150.0));
     connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString&) { applyFilters(); });
-    layout->addWidget(m_searchEdit, 1);
+    m_filterGrid->addWidget(m_searchEdit, 0, 2);
+    m_filterGrid->setColumnStretch(2, 1);
 
     m_countLabel = new Label(QString(), TextRole::kCaption, row);
+    m_countLabel->setObjectName(QStringLiteral("syncFilterCount"));
     m_countLabel->setSelectable(true);
-    layout->addWidget(m_countLabel);
+    // The summary is a whole line of text: it wraps instead of being clipped by
+    // the window edge when the detail panel narrows the table.
+    m_countLabel->setWordWrap(true);
+    m_filterGrid->addWidget(m_countLabel, 1, 0, 1, 3);
+    m_filterRow = row;
     return row;
+}
+
+void SyncPage::reflowFilterRow() {
+    if (m_filterRow == nullptr || m_filterGrid == nullptr) {
+        return;
+    }
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    const int gap = theme.scaled(t.spaceSm);
+    const int available = m_filterRow->width();
+    const int statusWidth = m_statusFilter->sizeHint().width();
+    const int directionWidth = m_directionFilter->sizeHint().width();
+    const int searchWidth = theme.scaled(150.0);
+    // The filter row wraps in whole blocks instead of squeezing its controls:
+    // every visible control keeps its own rect and the count line stays whole.
+    const bool filtersSideBySide = available >= statusWidth + directionWidth + gap;
+    const bool searchOnFilterLine =
+        filtersSideBySide && available >= statusWidth + directionWidth + searchWidth + 2 * gap;
+    if (searchOnFilterLine) {
+        // One line for both filters and the search, then the summary.
+        m_filterGrid->addWidget(m_statusFilter, 0, 0);
+        m_filterGrid->addWidget(m_directionFilter, 0, 1);
+        m_filterGrid->addWidget(m_searchEdit, 0, 2);
+        m_filterGrid->addWidget(m_countLabel, 1, 0, 1, 3);
+        m_filterGrid->setColumnStretch(0, 0);
+        m_filterGrid->setColumnStretch(1, 0);
+        m_filterGrid->setColumnStretch(2, 1);
+        return;
+    }
+    if (filtersSideBySide) {
+        // The filters still fit next to each other; the search moves below them.
+        m_filterGrid->addWidget(m_statusFilter, 0, 0);
+        m_filterGrid->addWidget(m_directionFilter, 0, 1);
+        m_filterGrid->addWidget(m_searchEdit, 1, 0, 1, 2);
+        m_filterGrid->addWidget(m_countLabel, 2, 0, 1, 2);
+        m_filterGrid->setColumnStretch(0, 0);
+        m_filterGrid->setColumnStretch(1, 1);
+        m_filterGrid->setColumnStretch(2, 0);
+        return;
+    }
+    // Very narrow: every block takes its own line.
+    m_filterGrid->addWidget(m_statusFilter, 0, 0);
+    m_filterGrid->addWidget(m_directionFilter, 1, 0);
+    m_filterGrid->addWidget(m_searchEdit, 2, 0);
+    m_filterGrid->addWidget(m_countLabel, 3, 0);
+    m_filterGrid->setColumnStretch(0, 1);
+    m_filterGrid->setColumnStretch(1, 0);
+    m_filterGrid->setColumnStretch(2, 0);
+}
+
+void SyncPage::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    reflowFilterRow();
 }
 
 QWidget* SyncPage::buildTableArea() {
@@ -204,6 +271,9 @@ QWidget* SyncPage::buildTableArea() {
     m_table->setAlternatingRowColors(true);
     m_table->setShowGrid(false);
     m_table->setWordWrap(false);
+    // Paths are long and share a common prefix; middle elision keeps the leaf
+    // name, which is what tells two rows apart.
+    m_table->setTextElideMode(Qt::ElideMiddle);
     m_table->setSortingEnabled(true);
     m_table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);

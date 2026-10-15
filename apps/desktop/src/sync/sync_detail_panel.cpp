@@ -1,7 +1,9 @@
 #include "sync/sync_detail_panel.hpp"
 
 #include <QClipboard>
+#include <QFrame>
 #include <QGridLayout>
+#include <QScrollArea>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -34,6 +36,19 @@ const QVector<DecisionSpec>& decisionSpecs() {
     return specs;
 }
 
+// A full SHA-256 has no break opportunity, so the panel would clip it: the
+// prefix gets its own line and the hash is split into two readable lines. The
+// full value stays in the label, so it can still be selected and copied.
+QString wrapDigest(const QString& digest) {
+    const QString prefix = QStringLiteral("sha256:");
+    if (!digest.startsWith(prefix)) {
+        return digest;
+    }
+    const QString hex = digest.mid(prefix.size());
+    const int half = (hex.size() + 1) / 2;
+    return prefix + QLatin1Char('\n') + hex.left(half) + QLatin1Char('\n') + hex.mid(half);
+}
+
 }  // namespace
 
 SyncDetailPanel::SyncDetailPanel(QWidget* parent) : QWidget(parent) {
@@ -54,7 +69,15 @@ SyncDetailPanel::SyncDetailPanel(QWidget* parent) : QWidget(parent) {
         }
     });
 
-    m_body = new QWidget(this);
+    m_scroll = new QScrollArea(this);
+    m_scroll->setObjectName(QStringLiteral("detailScroll"));
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_scroll->viewport()->setAutoFillBackground(false);
+    m_scroll->setVisible(false);
+    m_body = new QWidget();
     auto* layout = new QVBoxLayout(m_body);
     layout->setContentsMargins(theme.scaled(t.spaceLg), theme.scaled(t.spaceLg),
                                theme.scaled(t.spaceLg), theme.scaled(t.spaceLg));
@@ -147,6 +170,8 @@ SyncDetailPanel::SyncDetailPanel(QWidget* parent) : QWidget(parent) {
     }
     layout->addLayout(m_decisionGrid);
     layout->addStretch(1);
+    // The content keeps its natural height inside the scroll area.
+    m_scroll->setWidget(m_body);
 
     connect(&Theme::instance(), &Theme::changed, this, [this] { refreshFromTheme(); });
     refreshFromTheme();
@@ -165,7 +190,6 @@ void SyncDetailPanel::refreshFromTheme() {
     m_progress.setResponse(t.motionDetail);
     m_progress.setImmediate(theme.reduceMotion());
     m_targetWidth = theme.scaled(t.detailWidth);
-    m_body->setFixedWidth(m_targetWidth);
     if (auto* layout = m_body->layout()) {
         const int margin = theme.scaled(t.spaceLg);
         layout->setContentsMargins(margin, margin, margin, margin);
@@ -180,13 +204,14 @@ void SyncDetailPanel::applyProgress(double value) {
     const int width = qRound(m_progressValue * m_targetWidth);
     setFixedWidth(width);
     if (m_progressValue <= 0.001) {
-        m_body->setVisible(false);
+        m_scroll->setVisible(false);
         return;
     }
-    m_body->setVisible(true);
     const double slide = (1.0 - m_progressValue) * m_slideOffset;
-    m_body->setFixedWidth(m_targetWidth);
-    m_body->setGeometry(qRound(slide), 0, m_targetWidth, height());
+    // The scroll area carries the body, so the panel can be shorter than its
+    // content without squeezing any card or label to zero height.
+    m_scroll->setVisible(true);
+    m_scroll->setGeometry(qRound(slide), 0, m_targetWidth, height());
 }
 
 void SyncDetailPanel::showRecord(const DiffRecord& record, int sourceRow, double anchorCenterX,
@@ -266,9 +291,10 @@ void SyncDetailPanel::updateContent() {
     QString digest;
     if (!m_record.localDigest.isEmpty() || !m_record.remoteDigest.isEmpty()) {
         digest = QStringLiteral("本机摘要：%1\n另一端摘要：%2")
-                     .arg(m_record.localDigest.isEmpty() ? QStringLiteral("—") : m_record.localDigest,
-                          m_record.remoteDigest.isEmpty() ? QStringLiteral("—")
-                                                          : m_record.remoteDigest);
+                     .arg(wrapDigest(m_record.localDigest.isEmpty() ? QStringLiteral("—")
+                                                                    : m_record.localDigest),
+                          wrapDigest(m_record.remoteDigest.isEmpty() ? QStringLiteral("—")
+                                                                     : m_record.remoteDigest));
     }
     m_digestLabel->setText(digest);
     m_digestLabel->setVisible(!digest.isEmpty());
@@ -319,7 +345,7 @@ void SyncDetailPanel::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     if (m_progressValue > 0.001) {
         const double slide = (1.0 - m_progressValue) * m_slideOffset;
-        m_body->setGeometry(qRound(slide), 0, m_targetWidth, height());
+        m_scroll->setGeometry(qRound(slide), 0, m_targetWidth, height());
     }
 }
 
