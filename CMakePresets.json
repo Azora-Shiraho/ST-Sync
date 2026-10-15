@@ -9,7 +9,7 @@
     {
       "name": "windows-msvc",
       "displayName": "Windows / MSVC 2022 / Ninja (Qt 6.11.2)",
-      "description": "Release build of the desktop application, core and protocol tests.",
+      "description": "Release build of the desktop application, core and protocol tests. Configure and build from tools/scripts/build-windows.ps1 so that MSVC and Ninja agree on the /showIncludes encoding.",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/windows-msvc-release",
       "cacheVariables": {

@@ -30,6 +30,18 @@ Write-Host "== loading MSVC environment =="
     }
 }
 
+# Ninja records the header dependencies of an object file from the
+# /showIncludes output of cl.exe and strips those lines with the prefix stored
+# in CMakeFiles/rules.ninja. cl.exe writes that prefix in the console output
+# code page and CMake decodes it with a fixed code page: when the two disagree,
+# the prefix is stored mis-decoded, Ninja matches nothing, every object file is
+# recorded with zero header dependencies, and editing a header silently leaves a
+# binary that mixes object files built against different headers. Such a binary
+# crashed with heap corruption here. Running the whole toolchain with the UTF-8
+# console code page keeps both sides consistent; cmake/stsync_header_dependencies.cmake
+# and the dependency check below fail the run if tracking is still broken.
+$consoleCodePage = 'chcp 65001 >nul && '
+
 $cmake = (Get-Command cmake.exe -ErrorAction SilentlyContinue).Source
 if (-not $cmake) {
     $cmake = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
@@ -40,16 +52,58 @@ if (-not (Test-Path $cmake)) {
 Write-Host "cmake: $cmake"
 
 Write-Host "== configure ($Preset) =="
-& $cmake --preset $Preset
+& cmd.exe /c "$consoleCodePage`"$cmake`" --preset $Preset"
 if ($LASTEXITCODE -ne 0) { throw "configure failed with exit code $LASTEXITCODE" }
 
 Write-Host "== build ($Preset) =="
-& $cmake --build --preset $Preset
+& cmd.exe /c "$consoleCodePage`"$cmake`" --build --preset $Preset"
 if ($LASTEXITCODE -ne 0) { throw "build failed with exit code $LASTEXITCODE" }
+
+Write-Host "== verify header dependency tracking =="
+function Get-PresetBinaryDir {
+    param([string]$Name)
+    $presets = Get-Content (Join-Path $repoRoot 'CMakePresets.json') -Raw | ConvertFrom-Json
+    $preset = $presets.configurePresets | Where-Object { $_.name -eq $Name } | Select-Object -First 1
+    if (-not $preset -or -not $preset.binaryDir) { return '' }
+    return $preset.binaryDir.Replace('${sourceDir}', $repoRoot)
+}
+
+$ninja = (Get-Command ninja.exe -ErrorAction SilentlyContinue).Source
+if (-not $ninja) {
+    $candidate = Join-Path (Split-Path (Split-Path $cmake -Parent) -Parent) 'Ninja\ninja.exe'
+    if (Test-Path $candidate) { $ninja = $candidate }
+}
+
+$binaryDir = Get-PresetBinaryDir -Name $Preset
+if ($ninja -and $binaryDir -and (Test-Path $binaryDir)) {
+    Push-Location $binaryDir
+    try { $depsText = & $ninja -t deps 2>$null } finally { Pop-Location }
+    $maxDeps = 0
+    $entries = 0
+    foreach ($line in @($depsText)) {
+        if ($line -match '#deps (\d+)') {
+            $count = [int]$matches[1]
+            $entries += 1
+            if ($count -gt $maxDeps) { $maxDeps = $count }
+        }
+    }
+    if ($entries -eq 0) {
+        Write-Warning "no dependency entries found in $binaryDir; skipping the dependency check"
+    } elseif ($maxDeps -le 0) {
+        throw ("header dependency tracking is broken: all $entries object files record 0 headers, " +
+            "so an incremental build would mix object files built against different headers. " +
+            "Configure and build with the same UTF-8 console code page (the script runs both " +
+            "through 'chcp 65001'; configure and build must not disagree).")
+    } else {
+        Write-Host "dependency tracking: max $maxDeps headers per object file across $entries object files"
+    }
+} else {
+    Write-Warning "ninja or the preset binary directory was not found; skipping the dependency check"
+}
 
 if (-not $SkipTests) {
     Write-Host "== test ($Preset) =="
-    & ctest --preset $Preset
+    & cmd.exe /c "$consoleCodePage ctest --preset $Preset"
     if ($LASTEXITCODE -ne 0) { throw "tests failed with exit code $LASTEXITCODE" }
 }
 

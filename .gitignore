@@ -4,6 +4,13 @@ out/
 install/
 CMakeUserPresets.json
 
+# Android build output and local SDK pointer
+.gradle/
+local.properties
+gradlew
+gradlew.bat
+gradle/wrapper/gradle-wrapper.jar
+
 # IDE and editor state
 .vs/
 .vscode/

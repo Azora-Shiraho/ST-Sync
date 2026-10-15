@@ -13,7 +13,7 @@ function(stsync_find_qt out_found)
     set(${out_found} ${_found} PARENT_SCOPE)
 endfunction()
 
-function(stsync_summary)
+function(sts_print_build_summary)
     message(STATUS "ST-Sync ${PROJECT_VERSION}")
     message(STATUS "  generator        : ${CMAKE_GENERATOR}")
     message(STATUS "  build type       : ${CMAKE_BUILD_TYPE}")

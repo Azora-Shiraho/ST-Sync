@@ -7,12 +7,14 @@ project(STSync
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
+include(stsync_helpers)
+# Includes the header dependency check; the module runs it while being read.
+include(stsync_header_dependencies)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-
-include(stsync_helpers)
 
 option(STSYNC_BUILD_DESKTOP "Build the Qt Widgets desktop application" ON)
 option(STSYNC_BUILD_TESTS "Build unit and fixture tests" ON)
@@ -55,4 +57,4 @@ if(STSYNC_BUILD_DESKTOP)
     endif()
 endif()
 
-stsync_summary()
+sts_print_build_summary()
