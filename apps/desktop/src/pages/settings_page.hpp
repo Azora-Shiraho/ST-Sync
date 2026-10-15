@@ -1,15 +1,35 @@
 #pragma once
 
 #include <QString>
+#include <QVector>
 
+#include "engine/profile.hpp"
 #include "pages/page.hpp"
 
 class QComboBox;
 class QLineEdit;
+class QVBoxLayout;
 
 namespace stsync::desktop {
 
-// Settings page: appearance, accessibility, directory profile and network.
+// One editable mapping: the stored range plus the controls that carry it. The
+// identity is kept while the relation exists, so editing a path does not create
+// a second mapping.
+struct MappingRow {
+    QWidget* row = nullptr;
+    QLineEdit* device = nullptr;
+    QLineEdit* source = nullptr;
+    QLineEdit* target = nullptr;
+    Switch* enabled = nullptr;
+    QString mapping_id;
+};
+
+// Settings page: appearance, accessibility, the directory profile and network.
+//
+// The directory area edits the profile that the window loaded; validation uses
+// the frozen profile rules (including core::validate_mappings), so blocking and
+// advisory mapping issues are shown before anything is written. Saving is a
+// request to the window, which owns the single ProfileStore writer.
 class SettingsPage : public Page {
     Q_OBJECT
 
@@ -22,14 +42,40 @@ public:
     QWidget* primaryAction() override { return m_saveButton; }
     void activate() override;
 
+    // The window owns the loaded profile and is the only writer.
+    void setProfile(const stsync::desktop::Profile& profile);
+    // A refusal from the writer; shown next to the archive fields.
+    void setProfileSaveError(const QString& message);
+
+    // Read-only hooks for the interactive check run.
+    int mappingCount() const { return m_mappingRows.size(); }
+    int blockingIssueCount() const { return m_blockingCount; }
+    int advisoryIssueCount() const { return m_advisoryCount; }
+    QString validationReport() const { return m_validationText; }
+    // The profile the page would request to save right now.
+    Profile editedProfile();
+
 signals:
-    void setupRequested();
+    void profileSaveRequested(const stsync::desktop::Profile& profile);
 
 private:
+    void buildAppearanceCard(QWidget* container, QVBoxLayout* content);
+    void buildProfileCard(QWidget* container, QVBoxLayout* content);
+    void buildNetworkCard(QWidget* container, QVBoxLayout* content);
     void saveProfile();
     void testConnection();
     void refreshSystemFacts();
     void syncFromSettings();
+    void loadStoredProfile();
+    void refreshProfileEditors();
+    void rebuildMappingRows();
+    void rebuildExtraRows();
+    void addMappingRow(const ProfileMapping& mapping);
+    void addExtraRow(const QString& relative_path);
+    void applyScopeVisibility();
+    void computeProfile();
+    void showValidation();
+    void clearValidation();
 
     SegmentedControl* m_themeControl = nullptr;
     SegmentedControl* m_motionControl = nullptr;
@@ -39,10 +85,29 @@ private:
     Switch* m_contrastSwitch = nullptr;
     Label* m_systemFacts = nullptr;
 
+    // Directory profile.
     QLineEdit* m_profileNameEdit = nullptr;
     QLineEdit* m_profilePathEdit = nullptr;
-    QComboBox* m_originBox = nullptr;
     FormField* m_profilePathField = nullptr;
+    QComboBox* m_activeInstanceBox = nullptr;
+    FormField* m_activeInstanceField = nullptr;
+    SegmentedControl* m_scopeControl = nullptr;
+    QWidget* m_extrasBox = nullptr;
+    QVBoxLayout* m_extrasLayout = nullptr;
+    QWidget* m_mappingsBox = nullptr;
+    QVBoxLayout* m_mappingsLayout = nullptr;
+    Label* m_validationBlocking = nullptr;
+    Label* m_validationAdvisory = nullptr;
+    Label* m_saveStatus = nullptr;
+    QVector<MappingRow*> m_mappingRows;
+    QVector<QWidget*> m_extraRows;
+
+    Profile m_profile;
+    bool m_profileInjected = false;
+    bool m_saveRequested = false;
+    QString m_validationText;
+    int m_blockingCount = 0;
+    int m_advisoryCount = 0;
 
     QComboBox* m_sourceBox = nullptr;
     QLineEdit* m_proxyEdit = nullptr;

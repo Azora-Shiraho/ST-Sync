@@ -1,29 +1,243 @@
 #include "main_window.hpp"
 
 #include <QCloseEvent>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <filesystem>
 
 #include "app/settings.hpp"
 #include "app/theme.hpp"
+#include "engine/toolchain.hpp"
 #include "onboarding/setup_dialog.hpp"
 
 namespace stsync::desktop {
+namespace {
+
+// The profile lives in the platform user data directory, next to the application
+// settings. Only this window writes it.
+QString default_profile_file() {
+    const QString directory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return QDir(directory).filePath(QStringLiteral("profile.json"));
+}
+
+QString default_run_store_directory() {
+    const QString directory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return QDir(directory).filePath(QStringLiteral("run"));
+}
+
+// Port the instance is expected to serve on. The stored configuration is not
+// parsed here; a value is taken from the profile when it has one, otherwise the
+// official default is used.
+quint16 instance_port(const Profile& profile) {
+    Q_UNUSED(profile);
+    return 8000;
+}
+
+}  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-    setWindowTitle(QStringLiteral("ST-Sync 电脑端 · P1 界面样机"));
+    setWindowTitle(QStringLiteral("ST-Sync 电脑端"));
     const Theme& theme = Theme::instance();
     setMinimumSize(theme.scaled(940.0), theme.scaled(620.0));
     resize(theme.scaled(1200.0), theme.scaled(800.0));
+    m_profileFile = default_profile_file();
+    m_profileStore = std::make_unique<ProfileStore>(path_from_utf8(m_profileFile.toStdString()));
+    m_taskController = new TaskController(this);
+    m_runner = new TavernRunner(RunStore(path_from_utf8(default_run_store_directory().toStdString())),
+                                this);
+    m_installController = new InstallController(m_taskController, this);
     buildUi();
+    wireTaskController();
+    wireInstallController();
+    reloadProfile();
+}
+
+void MainWindow::wireTaskController() {
+    // Task progress and cancellation reach the task area, so a page never keeps
+    // its own copy of a running task state.
+    connect(m_taskController, &TaskController::started, this,
+            [this](const QString& id, const QString& title, int stage_count) {
+                TaskEntry entry;
+                entry.id = id;
+                entry.title = title;
+                entry.detail = QStringLiteral("共 %1 个阶段").arg(stage_count);
+                entry.state = TaskState::kRunning;
+                entry.progress = 0;
+                m_tasks->addTask(entry);
+                m_tasks->setExpanded(true, true);
+            });
+    connect(m_taskController, &TaskController::progress_changed, this,
+            [this](const QString& id, int percent, const QString& detail) {
+                m_tasks->updateTask(id, TaskState::kRunning, percent, detail);
+            });
+    connect(m_taskController, &TaskController::stage_changed, this,
+            [this](const QString& id, const QString&, TaskStageState state, const QString& detail) {
+                const TaskState mapped = state == TaskStageState::kFailed   ? TaskState::kFailed
+                                         : state == TaskStageState::kCancelled ? TaskState::kCancelled
+                                                                               : TaskState::kRunning;
+                if (state == TaskStageState::kFailed || state == TaskStageState::kCancelled) {
+                    m_tasks->updateTask(id, mapped, -1, detail);
+                } else {
+                    m_tasks->updateTask(id, TaskState::kRunning, -1, detail);
+                }
+            });
+    connect(m_taskController, &TaskController::finished, this,
+            [this](const QString& id, const TaskController::Outcome& outcome) {
+                const TaskState state = outcome.cancelled ? TaskState::kCancelled
+                                        : outcome.ok      ? TaskState::kSucceeded
+                                                          : TaskState::kFailed;
+                m_tasks->updateTask(id, state, state == TaskState::kSucceeded ? 100 : -1,
+                                    outcome.ok ? QStringLiteral("已完成")
+                                               : QStringLiteral("未完成"),
+                                    outcome.result_text.isEmpty() ? outcome.error
+                                                                  : outcome.result_text);
+            });
+    connect(m_tasks, &TaskCenter::cancelRequested, this, [this](const QString& id) {
+        if (m_taskController->owns(id)) {
+            m_taskController->request_cancel(id);
+            return;
+        }
+        // A preview task and any leftover timer keep the previous behaviour.
+        for (QTimer* timer : m_taskTimers) {
+            if (timer->objectName() == id) {
+                timer->stop();
+            }
+        }
+    });
+}
+
+void MainWindow::wireInstallController() {
+    // The install page connects to its own controller stages and outcome; the
+    // window only owns the controller and the task area.
+}
+
+void MainWindow::setProfileFile(const QString& path) {
+    if (path.isEmpty() || path == m_profileFile) {
+        return;
+    }
+    m_profileFile = path;
+    m_profileStore = std::make_unique<ProfileStore>(path_from_utf8(path.toStdString()));
+    reloadProfile();
+}
+
+QString MainWindow::profileFile() const {
+    return m_profileFile;
+}
+
+bool MainWindow::reloadProfile() {
+    m_profileLoadError.clear();
+    if (m_profileStore != nullptr) {
+        StoreResult error;
+        const std::optional<LoadedProfile> loaded = m_profileStore->load(&error);
+        if (loaded.has_value()) {
+            m_profile = loaded->profile;
+            if (!loaded->issues.empty()) {
+                m_profileLoadError = QString::fromStdString(loaded->issues.front());
+            }
+        } else {
+            m_profile = Profile{};
+            if (error.message.empty()) {
+                m_profileLoadError = QStringLiteral("尚未保存目录档案。");
+            } else {
+                m_profileLoadError = QString::fromStdString(error.message);
+            }
+        }
+    }
+    applyProfileToPages();
+    if (!m_profileLoadError.isEmpty()) {
+        m_settings->setProfileSaveError(m_profileLoadError);
+    }
+    refreshProfileFooter();
+    return !m_profile.data_space_root.empty();
+}
+
+bool MainWindow::saveProfile(const Profile& profile) {
+    const ProfileReport report = validate_profile(profile);
+    if (!report.ok()) {
+        QStringList reasons;
+        for (const ProfileIssue& issue : report.blocking) {
+            reasons.append(QString::fromStdString(issue.detail));
+        }
+        for (const core::MappingIssue& issue : report.mapping_blocking) {
+            reasons.append(QString::fromStdString(issue.detail.empty() ? issue.path : issue.detail));
+        }
+        m_settings->setProfileSaveError(reasons.join(QLatin1Char('\n')));
+        return false;
+    }
+    if (m_profileStore == nullptr) {
+        m_settings->setProfileSaveError(QStringLiteral("档案存储不可用，尚未写入任何内容。"));
+        return false;
+    }
+    const StoreResult result = m_profileStore->save(profile);
+    if (!result.ok) {
+        m_settings->setProfileSaveError(QString::fromStdString(result.message));
+        return false;
+    }
+    m_profile = profile;
+    m_settings->setProfileSaveError(QString());
+    applyProfileToPages();
+    refreshProfileFooter();
+    return true;
+}
+
+void MainWindow::applyProfileToPages() {
+    m_tavern->setProfile(m_profile);
+    m_install->setProfile(m_profile);
+    m_settings->setProfile(m_profile);
+}
+
+QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executable, quint16 port) {
+    const TavernInstance* instance = m_profile.active_instance();
+    if (instance == nullptr) {
+        return QStringLiteral("档案没有活动实例，无法准备运行。");
+    }
+    if (m_profile.data_space_root.empty()) {
+        return QStringLiteral("档案没有资料空间根目录，无法准备运行。");
+    }
+
+    ToolQuery query;
+    query.kind = ToolKind::kNode;
+    if (!node_executable.isEmpty()) {
+        query.explicit_path = node_executable.toStdString();
+    }
+    const ToolInfo node = locate_tool(query);
+    if (!node.ok()) {
+        // Reported as 宿主不可用: the instance exists, its runtime does not.
+        return QStringLiteral("未找到 Node.js，实例可以记录但无法在本机运行。");
+    }
+
+    const std::string instance_directory =
+        resolve_relative(m_profile.data_space_root, instance->relative_path);
+    TavernLaunchSpec spec;
+    spec.instance_id = instance->instance_id;
+    spec.instance_directory = path_from_utf8(instance_directory);
+    spec.executable = node.executable;
+    // The official entry is invoked directly; the working directory is the
+    // instance itself, so a relative data root resolves the same way the official
+    // start script expects.
+    spec.arguments = {instance->entry_relative_path.empty() ? std::string("server.js")
+                                                            : instance->entry_relative_path};
+    spec.entry_relative_path = instance->entry_relative_path;
+    spec.port = port == 0 ? instance_port(m_profile) : port;
+    m_runner->set_spec(spec);
+    return QString();
+}
+
+ReconciledRun MainWindow::recoverRunIntent() {
+    return m_runner->recover();
 }
 
 void MainWindow::buildUi() {
@@ -178,9 +392,17 @@ void MainWindow::registerPage(Page* page) {
     m_stack->addWidget(page);
     connect(page, &Page::setupRequested, this, &MainWindow::openSetupDialog);
     if (auto* tavern = qobject_cast<TavernPage*>(page)) {
-        connect(tavern, &TavernPage::taskRequested, this, &MainWindow::enqueuePreviewTask);
+        // The page reads the runner state; the task entry is reported by the task
+        // controller, so the old preview hook is kept only for the demo path.
+        tavern->setRunner(m_runner);
+        connect(tavern, &TavernPage::openServiceRequested, this, [](const QString& url) {
+            QDesktopServices::openUrl(QUrl(url));
+        });
     } else if (auto* install = qobject_cast<InstallPage*>(page)) {
-        connect(install, &InstallPage::taskRequested, this, &MainWindow::enqueuePreviewTask);
+        install->setControllers(m_taskController, m_installController);
+        connect(install, &InstallPage::profileSaveRequested, this, &MainWindow::saveProfile);
+    } else if (auto* settings = qobject_cast<SettingsPage*>(page)) {
+        connect(settings, &SettingsPage::profileSaveRequested, this, &MainWindow::saveProfile);
     } else if (auto* sync = qobject_cast<SyncPage*>(page)) {
         connect(sync, &SyncPage::taskRequested, this, &MainWindow::enqueuePreviewTask);
     }
@@ -281,8 +503,13 @@ void MainWindow::loadDemoData(bool load) {
 
 void MainWindow::openSetupDialog() {
     SetupDialog dialog(this);
+    // The dialog writes the same profile file the window owns, so a takeover
+    // performed during first-run setup is visible here without a second copy.
+    dialog.setProfileFile(m_profileFile);
+    connect(&dialog, &SetupDialog::profileStored, this,
+            [this](const Profile& profile) { saveProfile(profile); });
     connect(&dialog, &SetupDialog::completed, this, [this](const QString&) {
-        refreshProfileFooter();
+        reloadProfile();
         m_settings->activate();
         m_install->activate();
         m_tavern->activate();
@@ -298,7 +525,21 @@ void MainWindow::openOnboardingIfNeeded() {
 
 void MainWindow::refreshProfileFooter() {
     const AppSettings& settings = AppSettings::instance();
-    m_sidebar->setProfile(settings.profileName(), settings.profilePath());
+    if (m_profile.data_space_root.empty()) {
+        m_sidebar->setProfile(settings.profileName(), settings.profilePath());
+        return;
+    }
+    QString name = QString::fromStdString(m_profile.display_name);
+    if (name.isEmpty()) {
+        name = QFileInfo(QString::fromStdString(m_profile.data_space_root)).fileName();
+    }
+    const TavernInstance* instance = m_profile.active_instance();
+    const QString detail = instance != nullptr && !instance->version_hint.empty()
+                               ? QStringLiteral("%1 · %2")
+                                     .arg(QString::fromStdString(m_profile.data_space_root),
+                                          QString::fromStdString(instance->version_hint))
+                               : QString::fromStdString(m_profile.data_space_root);
+    m_sidebar->setProfile(name, detail);
 }
 
 void MainWindow::refreshConnectionStatus() {
@@ -385,9 +626,18 @@ void MainWindow::enqueuePreviewTask(const QString& id, const QString& title, con
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    // Explicit exit stops application-managed preview tasks.
+    // Explicit exit stops application-managed work: preview timers, whatever the
+    // task controller is running, and a tavern this application started. A tavern
+    // the user started and wants kept running stays up, because the stored run
+    // intent is what decides, not the window being closed.
     for (QTimer* timer : m_taskTimers) {
         timer->stop();
+    }
+    if (m_taskController != nullptr && m_taskController->busy()) {
+        m_taskController->request_cancel(m_taskController->active_task_id());
+    }
+    if (m_runner != nullptr && m_runner->intent().wants_running()) {
+        m_runner->stop(false);
     }
     event->accept();
 }

@@ -1,14 +1,24 @@
 #pragma once
 
 #include <QString>
+#include <QVector>
 
+#include "engine/profile.hpp"
 #include "pages/page.hpp"
+#include "runtime/tavern_runner.hpp"
 
 class QLabel;
 
 namespace stsync::desktop {
 
-// Tavern page: directory, version, process, service address and recent tasks.
+// Tavern page: the instance directory, version, process state, the service
+// address and whether the service answers.
+//
+// Every displayed fact comes from the profile and from TavernRunner: the runner
+// owns the user intent, the launch generation and the process receipt, so the
+// page never guesses a state. Start and stop call the runner; a stop is a manual
+// stop, which advances the intent version so a pending automatic restart stays
+// cancelled. Without a configured instance the guide state is kept.
 class TavernPage : public Page {
     Q_OBJECT
 
@@ -20,30 +30,61 @@ public:
     QString pageKey() const override { return QStringLiteral("tavern"); }
     QWidget* primaryAction() override { return m_startButton; }
     QVector<QWidget*> secondaryActions() override;
-    void activate() override { refresh(); }
+    void activate() override;
+
+    // Window wiring: the profile is the stored description, the runner performs
+    // the platform work.
+    void setProfile(const stsync::desktop::Profile& profile);
+    void setRunner(TavernRunner* runner);
+
+    // Read-only hooks for the interactive check run.
+    InstanceState instanceState() const { return m_state; }
+    bool startPending() const { return m_startPending; }
+    bool stopPending() const { return m_stopPending; }
+    bool serviceReachable() const { return m_serviceReachable; }
+    QString serviceAddress() const { return m_address; }
+    QString instanceDirectory() const { return m_instanceDirectory; }
+    QString processDetail() const { return m_processDetailText; }
+    QString lastError() const { return m_lastError; }
 
 signals:
     // The window turns this into a task entry so the task area is exercised.
     void taskRequested(const QString& id, const QString& title, const QString& detail);
+    // The window opens the system browser for the running service.
+    void openServiceRequested(const QString& url);
 
 private:
     void refresh();
     void startProcess();
     void stopProcess();
+    void applyStatus(const TavernStatus& status);
+    void showError(const QString& message);
 
-    QWidget* m_body = nullptr;
     EmptyState* m_empty = nullptr;
     QWidget* m_details = nullptr;
     Label* m_pathValue = nullptr;
     Label* m_versionValue = nullptr;
     Label* m_addressValue = nullptr;
     Label* m_processDetail = nullptr;
+    Label* m_identityDetail = nullptr;
+    Label* m_errorLabel = nullptr;
     StatusPill* m_profilePill = nullptr;
     StatusPill* m_processPill = nullptr;
+    StatusPill* m_servicePill = nullptr;
     Button* m_startButton = nullptr;
     Button* m_stopButton = nullptr;
     Button* m_openButton = nullptr;
-    bool m_running = false;
+
+    Profile m_profile;
+    TavernRunner* m_runner = nullptr;
+    InstanceState m_state = InstanceState::kUnconfigured;
+    bool m_startPending = false;
+    bool m_stopPending = false;
+    bool m_serviceReachable = false;
+    QString m_address;
+    QString m_instanceDirectory;
+    QString m_processDetailText;
+    QString m_lastError;
 };
 
 }  // namespace stsync::desktop

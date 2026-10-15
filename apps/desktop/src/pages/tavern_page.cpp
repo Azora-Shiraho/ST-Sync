@@ -1,16 +1,27 @@
 #include "pages/tavern_page.hpp"
 
 #include <QClipboard>
+#include <QDir>
 #include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QPair>
+#include <QStringList>
 #include <QVBoxLayout>
 
 #include "app/settings.hpp"
 #include "app/theme.hpp"
+#include "engine/toolchain.hpp"
+#include "runtime/service_probe.hpp"
 
 namespace stsync::desktop {
 namespace {
+
+QString text_from_utf8(const std::string& text) {
+    if (text.empty()) {
+        return QString();
+    }
+    const QByteArray bytes(text.data(), static_cast<int>(text.size()));
+    return QString::fromUtf8(bytes);
+}
 
 QWidget* infoRow(const QString& caption, QWidget* value, QWidget* parent) {
     const Theme& theme = Theme::instance();
@@ -37,6 +48,48 @@ Button* copyButton(QWidget* parent, const QString& tooltip, Label* source) {
     return button;
 }
 
+StatusPill::Tone tone_for_state(InstanceState state) {
+    switch (state) {
+        case InstanceState::kRunning:
+            return StatusPill::Tone::kSuccess;
+        case InstanceState::kStarting:
+        case InstanceState::kStopping:
+        case InstanceState::kPreparing:
+            return StatusPill::Tone::kInfo;
+        case InstanceState::kFaulted:
+        case InstanceState::kHostUnavailable:
+            return StatusPill::Tone::kDanger;
+        case InstanceState::kMaintenancePaused:
+            return StatusPill::Tone::kWarning;
+        case InstanceState::kStopped:
+        case InstanceState::kUnconfigured:
+            return StatusPill::Tone::kNeutral;
+    }
+    return StatusPill::Tone::kNeutral;
+}
+
+Icon icon_for_state(InstanceState state) {
+    switch (state) {
+        case InstanceState::kRunning:
+            return Icon::kPlay;
+        case InstanceState::kStarting:
+            return Icon::kRefresh;
+        case InstanceState::kStopping:
+            return Icon::kClock;
+        case InstanceState::kFaulted:
+        case InstanceState::kHostUnavailable:
+            return Icon::kAlert;
+        case InstanceState::kMaintenancePaused:
+            return Icon::kPause;
+        case InstanceState::kPreparing:
+            return Icon::kSync;
+        case InstanceState::kStopped:
+        case InstanceState::kUnconfigured:
+            return Icon::kStop;
+    }
+    return Icon::kStop;
+}
+
 }  // namespace
 
 TavernPage::TavernPage(QWidget* parent) : Page(parent) {
@@ -49,10 +102,11 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
 
     auto* body = new PageBody(this);
     outer->addWidget(body);
-    m_body = body;
+    QWidget* container = body->widget();
+    QVBoxLayout* content = body->content();
 
-    // Primary action: available from every page state, disabled until the
-    // directory profile exists.
+    // Primary action: available from every page state, disabled until a profile
+    // with an instance exists.
     m_startButton = new Button(QStringLiteral("启动酒馆"), this);
     m_startButton->setVariant(Button::Variant::kPrimary);
     m_startButton->setIcon(Icon::kPlay);
@@ -68,66 +122,86 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_openButton->setVariant(Button::Variant::kSecondary);
     m_openButton->setIcon(Icon::kExternal);
     connect(m_openButton, &QAbstractButton::clicked, this, [this] {
-        emit taskRequested(QStringLiteral("open-tavern"), QStringLiteral("打开酒馆页面"),
-                           QStringLiteral("样机：此处会在系统浏览器中打开服务地址"));
+        if (!m_address.isEmpty()) {
+            emit openServiceRequested(m_address);
+        }
     });
 
     auto* setupButton = new Button(QStringLiteral("打开首次设置"), this);
     setupButton->setVariant(Button::Variant::kPrimary);
     connect(setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
-    m_empty = new EmptyState(Icon::kTavern, QStringLiteral("尚未配置目录档案"),
-                             QStringLiteral("首次设置选择已有文件夹、从 GitHub 下载或"
-                                            "从另一端同步后，这里会展示真实的目录、"
-                                            "版本与进程状态。"),
-                             setupButton, this);
-    body->content()->insertWidget(0, m_empty);
+    m_empty = new EmptyState(Icon::kTavern, QStringLiteral("尚未接管酒馆目录"),
+                             QStringLiteral("首次设置选择已有文件夹或下载后，这里会展示真实目录、"
+                                            "版本、进程与服务状态；启动与停止都由本机运行层执行。"),
+                             setupButton, container);
+    content->insertWidget(qMax(0, content->count() - 1), m_empty);
 
-    m_details = new QWidget(body);
+    m_details = new QWidget(container);
     auto* detailsLayout = new QVBoxLayout(m_details);
     detailsLayout->setContentsMargins(0, 0, 0, 0);
     detailsLayout->setSpacing(theme.scaled(t.spaceLg));
 
     auto* profileCard = new Card(m_details);
-    auto* profileHeader = new SectionHeader(QStringLiteral("本机酒馆"), QStringLiteral("目录档案"),
-                                            m_profilePill = new StatusPill(profileCard), profileCard);
-    profileCard->body()->addWidget(profileHeader);
+    m_profilePill = new StatusPill(profileCard);
+    profileCard->body()->addWidget(new SectionHeader(QStringLiteral("本机酒馆"),
+                                                     QStringLiteral("目录档案与版本身份"),
+                                                     m_profilePill, profileCard));
     profileCard->body()->addWidget(new Divider(profileCard));
 
     m_pathValue = new Label(QString(), TextRole::kPath, profileCard);
     m_pathValue->setSelectable(true);
+    m_pathValue->setWordWrap(true);
     auto* pathRow = new QWidget(profileCard);
     auto* pathLayout = new QHBoxLayout(pathRow);
     pathLayout->setContentsMargins(0, 0, 0, 0);
     pathLayout->setSpacing(theme.scaled(t.spaceSm));
-    pathLayout->addWidget(infoRow(QStringLiteral("酒馆目录"), m_pathValue, pathRow), 1);
-    pathLayout->addWidget(copyButton(pathRow, QStringLiteral("复制目录路径"), m_pathValue));
+    pathLayout->addWidget(infoRow(QStringLiteral("实例目录"), m_pathValue, pathRow), 1);
+    pathLayout->addWidget(copyButton(pathRow, QStringLiteral("复制实例目录"), m_pathValue));
     profileCard->body()->addWidget(pathRow);
 
     m_versionValue = new Label(QString(), TextRole::kMono, profileCard);
     m_versionValue->setSelectable(true);
+    m_versionValue->setWordWrap(true);
     profileCard->body()->addWidget(
         infoRow(QStringLiteral("版本与提交"), m_versionValue, profileCard));
+    detailsLayout->addWidget(profileCard);
 
-    m_addressValue = new Label(QString(), TextRole::kPath, profileCard);
+    auto* processCard = new Card(m_details);
+    auto* processHeader = new QWidget(processCard);
+    auto* processHeaderLayout = new QHBoxLayout(processHeader);
+    processHeaderLayout->setContentsMargins(0, 0, 0, 0);
+    processHeaderLayout->setSpacing(theme.scaled(t.spaceSm));
+    processHeaderLayout->addWidget(
+        new SectionHeader(QStringLiteral("进程与服务"), QStringLiteral("受管理实例"), nullptr,
+                          processHeader),
+        1);
+    m_processPill = new StatusPill(processHeader);
+    processHeaderLayout->addWidget(m_processPill, 0, Qt::AlignVCenter);
+    m_servicePill = new StatusPill(processHeader);
+    processHeaderLayout->addWidget(m_servicePill, 0, Qt::AlignVCenter);
+    processCard->body()->addWidget(processHeader);
+    processCard->body()->addWidget(new Divider(processCard));
+
+    m_processDetail = new Label(QString(), TextRole::kSecondary, processCard);
+    m_processDetail->setWordWrap(true);
+    m_processDetail->setSelectable(true);
+    processCard->body()->addWidget(m_processDetail);
+
+    m_identityDetail = new Label(QString(), TextRole::kCaption, processCard);
+    m_identityDetail->setWordWrap(true);
+    m_identityDetail->setSelectable(true);
+    processCard->body()->addWidget(m_identityDetail);
+
+    m_addressValue = new Label(QString(), TextRole::kPath, processCard);
     m_addressValue->setSelectable(true);
-    auto* addressRow = new QWidget(profileCard);
+    auto* addressRow = new QWidget(processCard);
     auto* addressLayout = new QHBoxLayout(addressRow);
     addressLayout->setContentsMargins(0, 0, 0, 0);
     addressLayout->setSpacing(theme.scaled(t.spaceSm));
     addressLayout->addWidget(infoRow(QStringLiteral("服务地址"), m_addressValue, addressRow), 1);
     addressLayout->addWidget(copyButton(addressRow, QStringLiteral("复制服务地址"), m_addressValue));
-    profileCard->body()->addWidget(addressRow);
-    detailsLayout->addWidget(profileCard);
+    processCard->body()->addWidget(addressRow);
 
-    auto* processCard = new Card(m_details);
-    processCard->body()->addWidget(new SectionHeader(
-        QStringLiteral("进程与服务"), QStringLiteral("受管理实例"),
-        m_processPill = new StatusPill(processCard), processCard));
-    processCard->body()->addWidget(new Divider(processCard));
-    m_processDetail = new Label(QString(), TextRole::kSecondary, processCard);
-    m_processDetail->setWordWrap(true);
-    m_processDetail->setSelectable(true);
-    processCard->body()->addWidget(m_processDetail);
     auto* processActions = new QWidget(processCard);
     auto* processLayout = new QHBoxLayout(processActions);
     processLayout->setContentsMargins(0, 0, 0, 0);
@@ -140,100 +214,237 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     processCard->body()->addWidget(processActions);
     detailsLayout->addWidget(processCard);
 
-    auto* tasksCard = new Card(m_details);
-    tasksCard->body()->addWidget(
-        new SectionHeader(QStringLiteral("最近任务"), QStringLiteral("任务区保留完整结果"), nullptr,
-                          tasksCard));
-    tasksCard->body()->addWidget(new Divider(tasksCard));
-    const QVector<QPair<QString, StatusPill::Tone>> recent{
-        {QStringLiteral("目录检测 · 已完成"), StatusPill::Tone::kSuccess},
-        {QStringLiteral("依赖检查 · 已完成"), StatusPill::Tone::kSuccess},
-        {QStringLiteral("启动实例 · 待重试"), StatusPill::Tone::kWarning},
-    };
-    for (const auto& item : recent) {
-        auto* row = new QWidget(tasksCard);
-        auto* layout = new QHBoxLayout(row);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(theme.scaled(t.spaceSm));
-        layout->addWidget(new Label(item.first, TextRole::kBody, row), 1);
-        auto* pill = new StatusPill(row);
-        const bool success = item.second == StatusPill::Tone::kSuccess;
-        pill->setStatus(success ? Icon::kCheck : Icon::kRefresh,
-                        success ? QStringLiteral("成功") : QStringLiteral("待重试"), item.second);
-        layout->addWidget(pill, 0, Qt::AlignVCenter);
-        tasksCard->body()->addWidget(row);
-    }
-    detailsLayout->addWidget(tasksCard);
+    m_errorLabel = new Label(QString(), TextRole::kDanger, m_details);
+    m_errorLabel->setWordWrap(true);
+    m_errorLabel->setSelectable(true);
+    detailsLayout->addWidget(m_errorLabel);
     detailsLayout->addStretch(1);
 
-    body->content()->insertWidget(1, m_details);
+    content->insertWidget(qMax(0, content->count() - 1), m_details);
 
     connect(&AppSettings::instance(), &AppSettings::profileChanged, this, &TavernPage::refresh);
     connect(&Theme::instance(), &Theme::changed, this, [this] { updateGeometry(); });
     refresh();
 }
 
+void TavernPage::setProfile(const Profile& profile) {
+    m_profile = profile;
+    refresh();
+}
+
+void TavernPage::activate() {
+    refresh();
+}
+
+void TavernPage::setRunner(TavernRunner* runner) {
+    if (m_runner == runner) {
+        return;
+    }
+    if (m_runner != nullptr) {
+        disconnect(m_runner, nullptr, this, nullptr);
+    }
+    m_runner = runner;
+    if (m_runner != nullptr) {
+        connect(m_runner, &TavernRunner::state_changed, this,
+                [this](const TavernStatus& status) { applyStatus(status); });
+        connect(m_runner, &TavernRunner::attention_required, this,
+                [this](const QString& detail) { showError(detail); });
+    }
+    refresh();
+}
+
 QString TavernPage::pageSubtitle() const {
-    return m_running ? QStringLiteral("进程运行中") : QStringLiteral("目录接管、进程与服务");
+    switch (m_state) {
+        case InstanceState::kRunning:
+            return QStringLiteral("进程运行中");
+        case InstanceState::kStarting:
+            return QStringLiteral("正在启动");
+        case InstanceState::kStopping:
+            return QStringLiteral("正在停止");
+        case InstanceState::kFaulted:
+            return QStringLiteral("实例故障");
+        case InstanceState::kHostUnavailable:
+            return QStringLiteral("主机不可用");
+        default:
+            break;
+    }
+    return QStringLiteral("目录接管、进程与服务");
 }
 
 QVector<QWidget*> TavernPage::secondaryActions() {
     return {};
 }
 
+void TavernPage::showError(const QString& message) {
+    m_lastError = message;
+    if (m_errorLabel != nullptr) {
+        m_errorLabel->setText(message);
+    }
+}
+
 void TavernPage::startProcess() {
-    if (!m_startButton->isEnabled()) {
+    m_lastError.clear();
+    if (m_errorLabel != nullptr) {
+        m_errorLabel->setText(QString());
+    }
+    if (m_runner == nullptr) {
+        showError(QStringLiteral("运行层尚未接入，无法启动；请重新打开应用后再试。"));
         return;
     }
-    m_running = true;
-    emit taskRequested(QStringLiteral("start-tavern"), QStringLiteral("启动酒馆"),
-                       QStringLiteral("样机：启动流程与真实进程管理将在 P2 接入"));
+    const QString error = m_runner->start(false);
+    if (!error.isEmpty()) {
+        showError(error);
+    }
+    m_startPending = m_runner->start_pending();
     refresh();
 }
 
 void TavernPage::stopProcess() {
-    m_running = false;
-    emit taskRequested(QStringLiteral("stop-tavern"), QStringLiteral("停止酒馆"),
-                       QStringLiteral("样机：停止流程会核验进程身份后再结束"));
+    m_lastError.clear();
+    if (m_errorLabel != nullptr) {
+        m_errorLabel->setText(QString());
+    }
+    if (m_runner == nullptr) {
+        showError(QStringLiteral("运行层尚未接入，无法停止。"));
+        return;
+    }
+    // A manual stop advances the intent version inside the runner; the runner
+    // re-checks the recorded process identity before it ends anything.
+    const QString error = m_runner->stop(true);
+    if (!error.isEmpty()) {
+        showError(error);
+    }
+    m_stopPending = m_runner->stop_pending();
+    refresh();
+}
+
+void TavernPage::applyStatus(const TavernStatus& status) {
+    m_state = status.state;
+    m_serviceReachable = status.service_reachable;
+    m_processDetailText = text_from_utf8(status.detail);
+    m_startPending = m_runner != nullptr && m_runner->start_pending();
+    m_stopPending = m_runner != nullptr && m_runner->stop_pending();
     refresh();
 }
 
 void TavernPage::refresh() {
-    const AppSettings& settings = AppSettings::instance();
-    const QString path = settings.profilePath();
-    const bool configured = !path.isEmpty();
+    const TavernInstance* instance = m_profile.active_instance();
+    const bool configured = instance != nullptr;
 
     m_empty->setVisible(!configured);
     m_details->setVisible(configured);
     m_startButton->setEnabled(configured);
     m_startButton->setToolTip(configured ? QStringLiteral("启动本机酒馆进程")
-                                         : QStringLiteral("请先在首次设置中选择酒馆目录"));
+                                         : QStringLiteral("请先在首次设置中接管酒馆目录"));
+    m_stopButton->setEnabled(configured);
+    m_openButton->setEnabled(configured && !m_address.isEmpty());
 
     if (!configured) {
         m_profilePill->setStatus(Icon::kFolder, QStringLiteral("未配置"), StatusPill::Tone::kNeutral);
         m_processPill->setStatus(Icon::kStop, QStringLiteral("未运行"), StatusPill::Tone::kNeutral);
+        m_servicePill->setStatus(Icon::kInfo, QStringLiteral("服务未探测"),
+                                 StatusPill::Tone::kNeutral);
+        m_instanceDirectory.clear();
+        m_address.clear();
+        m_processDetailText.clear();
         return;
     }
 
-    m_pathValue->setText(path);
-    m_versionValue->setText(QStringLiteral("样机占位：提交与依赖状态在 P2 读取"));
-    m_addressValue->setText(QStringLiteral("http://127.0.0.1:8000/"));
-    const QString origin = settings.profileOrigin();
-    QString originText = QStringLiteral("已有文件夹");
-    if (origin == QLatin1String("github")) {
-        originText = QStringLiteral("GitHub 下载");
-    } else if (origin == QLatin1String("peer")) {
-        originText = QStringLiteral("从另一端同步");
+    m_profilePill->setStatus(
+        Icon::kFolder,
+        instance->branch.empty() ? QStringLiteral("已接管") : text_from_utf8(instance->branch),
+        StatusPill::Tone::kInfo);
+
+    // The instance directory is the material space root plus the stored relative
+    // path; the version identity is the manifest version and the checkout commit.
+    QString directory = QDir::toNativeSeparators(text_from_utf8(
+        resolve_relative(m_profile.data_space_root, instance->relative_path)));
+    if (m_runner != nullptr && m_runner->spec().has_value() &&
+        !m_runner->spec()->instance_directory.empty()) {
+        directory = QDir::toNativeSeparators(
+            text_from_utf8(path_to_utf8(m_runner->spec()->instance_directory)));
     }
-    m_profilePill->setStatus(Icon::kFolder, originText, StatusPill::Tone::kInfo);
-    if (m_running) {
-        m_processPill->setStatus(Icon::kPlay, QStringLiteral("运行中"), StatusPill::Tone::kSuccess);
-        m_processDetail->setText(
-            QStringLiteral("样机状态：实例与端口占用将在 P2 通过实际探测确认，界面按实际结果显示。"));
+    m_instanceDirectory = directory;
+    m_pathValue->setText(directory);
+
+    QString version = instance->version_hint.empty() ? QStringLiteral("未记录版本")
+                                                     : text_from_utf8(instance->version_hint);
+    if (!instance->commit.empty()) {
+        version += QStringLiteral(" · 提交 %1").arg(text_from_utf8(instance->commit));
     } else {
-        m_processPill->setStatus(Icon::kStop, QStringLiteral("未运行"), StatusPill::Tone::kNeutral);
-        m_processDetail->setText(QStringLiteral("当前没有由本应用启动的酒馆实例。"));
+        version += QStringLiteral(" · 未记录提交");
     }
+    if (!instance->data_relative_path.empty()) {
+        version += QStringLiteral(" · 资料根 %1").arg(text_from_utf8(instance->data_relative_path));
+    }
+    m_versionValue->setText(version);
+
+    std::uint16_t port = 8000;
+    if (m_runner != nullptr && m_runner->spec().has_value()) {
+        port = m_runner->spec()->port;
+    }
+    m_address = text_from_utf8(local_service_url(port));
+    m_addressValue->setText(m_address);
+    m_openButton->setEnabled(!m_address.isEmpty());
+
+    TavernStatus status;
+    bool has_status = false;
+    if (m_runner != nullptr) {
+        status = m_runner->status();
+        has_status = true;
+        m_state = status.state;
+        m_serviceReachable = status.service_reachable;
+        if (!status.detail.empty()) {
+            m_processDetailText = text_from_utf8(status.detail);
+        }
+        m_startPending = m_runner->start_pending();
+        m_stopPending = m_runner->stop_pending();
+    }
+
+    m_processPill->setStatus(icon_for_state(m_state), instance_state_label(m_state),
+                             tone_for_state(m_state));
+    if (m_serviceReachable) {
+        m_servicePill->setStatus(Icon::kCheck, QStringLiteral("服务可用"),
+                                 StatusPill::Tone::kSuccess);
+    } else if (has_status && status.process_live) {
+        m_servicePill->setStatus(Icon::kRefresh, QStringLiteral("服务未就绪"),
+                                 StatusPill::Tone::kWarning);
+    } else {
+        m_servicePill->setStatus(Icon::kInfo, QStringLiteral("服务未探测"),
+                                 StatusPill::Tone::kNeutral);
+    }
+
+    QStringList processLines;
+    if (!m_processDetailText.isEmpty()) {
+        processLines.append(m_processDetailText);
+    } else {
+        processLines.append(QStringLiteral("尚未读取进程状态。"));
+    }
+    if (has_status) {
+        processLines.append(QStringLiteral("进程存活：%1 · 身份匹配：%2")
+                                .arg(status.process_live ? QStringLiteral("是") : QStringLiteral("否"),
+                                     status.process_managed ? QStringLiteral("是")
+                                                            : QStringLiteral("否")));
+    }
+    m_processDetail->setText(processLines.join(QLatin1Char('\n')));
+
+    QStringList identity;
+    if (has_status) {
+        identity.append(QStringLiteral("PID %1 · 启动代次 %2 · 意图版本 %3")
+                            .arg(status.pid)
+                            .arg(status.generation)
+                            .arg(status.intent_version));
+    }
+    if (m_startPending) {
+        identity.append(QStringLiteral("启动请求处理中…"));
+    }
+    if (m_stopPending) {
+        identity.append(QStringLiteral("停止请求处理中…"));
+    }
+    if (m_runner == nullptr) {
+        identity.append(QStringLiteral("运行层尚未接入：这里只展示档案信息。"));
+    }
+    m_identityDetail->setText(identity.join(QStringLiteral(" · ")));
 }
 
 }  // namespace stsync::desktop

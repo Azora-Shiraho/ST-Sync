@@ -2,8 +2,16 @@
 
 #include <QDialog>
 #include <QString>
+#include <QVector>
+
+#include <cstddef>
+#include <memory>
+#include <thread>
+#include <vector>
 
 #include "app/icons.hpp"
+#include "engine/directory_scan.hpp"
+#include "engine/profile.hpp"
 #include "widgets/primitives.hpp"
 
 class QComboBox;
@@ -15,10 +23,21 @@ class QTimer;
 
 namespace stsync::desktop {
 
-// First-run setup: existing folder, GitHub download or receive from the other
-// end. Each branch validates its own fields next to the field, keeps a visible
-// progress and cancel entry while detecting, and only stores the profile after
-// the directory check succeeds.
+// State shared with the detection worker. It is defined in the translation unit
+// and only held through a shared pointer, because the worker keeps writing while
+// the dialog may already be destroyed: the worker never touches the dialog, only
+// this record, and the dialog only reads it after the worker published a result.
+struct SetupDetectionRun;
+
+// First-run setup: takeover of an existing folder, download of the official
+// tavern, or receiving from the other end. The existing-folder branch performs a
+// real directory scan and asks the core what the directory is; the download
+// branch records where the installation goes and lets the install page run the
+// real plan; receiving is a later stage and is reported as unavailable.
+//
+// The profile is written atomically through ProfileStore and only after
+// validate_profile accepts it. Every failure is shown next to the field it
+// belongs to instead of in a dialog at submit time.
 class SetupDialog : public QDialog {
     Q_OBJECT
 
@@ -26,6 +45,11 @@ public:
     enum Branch { kExisting = 0, kGithub, kPeer };
 
     explicit SetupDialog(QWidget* parent = nullptr);
+    ~SetupDialog() override;
+
+    // Profile file the takeover branch writes. Without it the platform user data
+    // directory is used, which is where the application keeps its own profile.
+    void setProfileFile(const QString& path);
 
     // Exposed for the interactive check run.
     void selectBranch(int branch);
@@ -35,15 +59,40 @@ public:
     void beginDetection();
     // Runs the field validation exactly like the next button does.
     bool attemptDetection();
+    // True while a detection session is active: the tree is still being scanned,
+    // or the scan finished and its result has not been reviewed yet. A cancelled
+    // session stops immediately: the scan stops at the next directory boundary
+    // and its result is discarded.
     bool detectionRunning() const;
+    // True only while the worker really walks the directory tree. The check run
+    // uses it to tell a finished scan from a cancelled one.
+    bool detectionScanning() const;
+    bool detectionCancelled() const { return m_cancelled; }
     bool hasFieldError() const;
     void cancelDetection();
     bool profileSaved() const { return m_profileSaved; }
 
+    // Read-only detection result of the last finished scan.
+    int scannedDirectoryCount() const { return static_cast<int>(m_scanned_directories); }
+    int candidateCount() const { return static_cast<int>(m_candidates.size()); }
+    // Relative path of the candidate selected as the active instance, empty when
+    // the selected root itself is the tavern or no candidate was found.
+    QString activeCandidateRelativePath() const;
+    // Exactly the text the result step shows.
+    QString detectionSummary() const { return m_summary; }
+    // The profile the takeover branch would write; empty before detection.
+    Profile currentProfile() const { return m_profile; }
+    // Non empty when the last save attempt was refused.
+    QString profileError() const { return m_profileError; }
+
 signals:
     void completed(const QString& path);
+    // Emitted after a profile was written, so the window can reload it.
+    void profileStored(const stsync::desktop::Profile& profile);
 
 private:
+    enum class Session { kIdle, kScanning, kReview };
+
     void buildSourceStep();
     void buildConfigStep();
     void buildProgressStep();
@@ -52,8 +101,15 @@ private:
     void nextStep();
     void previousStep();
     void validateAndDetect();
-    void advanceDetection();
     void finishSetup();
+
+    void startDetection(const QString& root);
+    void pollDetection();
+    void applyDetectionResult();
+    void buildProfile();
+    void refreshCandidateView();
+    void setProgressText(const QString& text);
+    void resetSummary();
 
     QStackedWidget* m_stack = nullptr;
     QLabel* m_stepLabel = nullptr;
@@ -68,28 +124,49 @@ private:
     FormField* m_existingField = nullptr;
     Switch* m_wholeSpace = nullptr;
 
-    // GitHub branch.
+    // Download branch. The install page runs the real plan; this step records the
+    // location and the source.
     QLineEdit* m_githubPath = nullptr;
     FormField* m_githubField = nullptr;
     QComboBox* m_sourceBox = nullptr;
-    Switch* m_launcherSwitch = nullptr;
 
-    // Peer branch.
+    // Receive branch: a later stage, kept visible but reported as unavailable.
     QLineEdit* m_peerAddress = nullptr;
     FormField* m_peerField = nullptr;
     QLineEdit* m_peerPath = nullptr;
     FormField* m_peerPathField = nullptr;
-    Switch* m_prepareRuntime = nullptr;
+    StatusPill* m_peerPill = nullptr;
 
     // Detection.
+    Session m_session = Session::kIdle;
+    bool m_cancelled = false;
     QProgressBar* m_progressBar = nullptr;
     QLabel* m_progressLabel = nullptr;
     Button* m_cancelButton = nullptr;
-    QTimer* m_timer = nullptr;
-    int m_progressValue = 0;
-    QStringList m_detectionLog;
+    QTimer* m_pollTimer = nullptr;
+    std::shared_ptr<SetupDetectionRun> m_run;
+    std::thread m_worker;
 
+    // Result of the last scan, filled by applyDetectionResult().
+    std::vector<core::TavernCandidate> m_candidates;
+    core::DetectionResult m_detection;
+    std::size_t m_scanned_directories = 0;
+    std::size_t m_file_count = 0;
+    std::size_t m_byte_count = 0;
+    std::size_t m_unreadable_count = 0;
+    std::size_t m_skipped_directories = 0;
+    bool m_root_readable = true;
+    int m_selected_candidate = 0;
+    QString m_summary;
+    QString m_detectionError;
+    QString m_profileFile;
+
+    QComboBox* m_candidateBox = nullptr;
+    FormField* m_candidateField = nullptr;
     SelectableText* m_resultText = nullptr;
+    Label* m_resultError = nullptr;
+    Profile m_profile;
+    QString m_profileError;
     bool m_profileSaved = false;
 };
 

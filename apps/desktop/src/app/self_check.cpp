@@ -4,11 +4,14 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEvent>
+#include <QFile>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QTableView>
+#include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
 #include <QTextCursor>
@@ -19,14 +22,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 #include "app/settings.hpp"
 #include "app/spring.hpp"
 #include "app/theme.hpp"
+#include "engine/toolchain.hpp"
 #include "main_window.hpp"
 #include "onboarding/setup_dialog.hpp"
 #include "pages/logs_page.hpp"
 #include "pages/sync_page.hpp"
+#include "runtime/tavern_runner.hpp"
 #include "sync/diff_model.hpp"
 #include "sync/demo_data.hpp"
 #include "widgets/primitives.hpp"
@@ -660,6 +666,201 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
     settings.applyAppearance();
     window->switchToPage(0, false);
     pump(60);
+
+    // 20. Real directory detection: the tree is built here, scanned by the real
+    // scanner, judged by the core and written as a profile through ProfileStore.
+    QTemporaryDir sandbox;
+    if (sandbox.isValid()) {
+        const QString spaceRoot = sandbox.filePath(QStringLiteral("资料空间"));
+        const QString tavernRoot = QDir(spaceRoot).filePath(QStringLiteral("另一个名字"));
+        QDir().mkpath(QDir(tavernRoot).filePath(QStringLiteral("public")));
+        QDir().mkpath(QDir(tavernRoot).filePath(QStringLiteral("data/default-user")));
+        QDir().mkpath(QDir(tavernRoot).filePath(QStringLiteral("node_modules/left-pad")));
+        QDir().mkpath(QDir(tavernRoot).filePath(QStringLiteral(".git")));
+        const auto write_text = [](const QString& path, const QByteArray& content) {
+            QFile file(path);
+            if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                file.write(content);
+            }
+        };
+        write_text(QDir(tavernRoot).filePath(QStringLiteral("server.js")), "// entry\n");
+        write_text(QDir(tavernRoot).filePath(QStringLiteral("package.json")),
+                   "{\n  \"name\": \"sillytavern\",\n  \"version\": \"1.19.0\"\n}\n");
+        write_text(QDir(tavernRoot).filePath(QStringLiteral("config.yaml")), "port: 8000\n");
+        write_text(QDir(tavernRoot).filePath(QStringLiteral("public/index.html")), "<html></html>\n");
+        write_text(QDir(tavernRoot).filePath(QStringLiteral("data/default-user/settings.json")), "{}\n");
+        write_text(QDir(tavernRoot).filePath(QStringLiteral("node_modules/left-pad/index.js")),
+                   "module.exports = 1;\n");
+        write_text(QDir(tavernRoot).filePath(QStringLiteral(".git/HEAD")),
+                   "ref: refs/heads/release\n");
+
+        SetupDialog detection(window);
+        detection.setProfileFile(sandbox.filePath(QStringLiteral("profile.json")));
+        detection.selectBranch(SetupDialog::kExisting);
+        detection.setFolderPath(spaceRoot);
+        const bool detectionStarted = detection.attemptDetection();
+        bool finished = false;
+        for (int i = 0; i < 200 && !finished; ++i) {
+            pump(20);
+            finished = !detection.detectionScanning();
+        }
+        const QString summary = detection.detectionSummary();
+        const Profile detected = detection.currentProfile();
+        const bool candidatesOk = detection.candidateCount() >= 1;
+        const bool detectedByContent = detected.active_instance() != nullptr &&
+                                       !detected.active_instance()->relative_path.empty() &&
+                                       detected.active_instance()->version_hint == "1.19.0" &&
+                                       detected.active_instance()->entry_relative_path == "server.js";
+        // The conclusion names the instance, its version, the marker strength and
+        // the entry the run would use; the official package declaration shows up
+        // as a marker, which is what makes the directory recognized by content.
+        const bool summaryMatches = summary.contains(QStringLiteral("1.19.0")) &&
+                               summary.contains(QStringLiteral("官方软件包")) &&
+                               summary.contains(QStringLiteral("server.js"));
+        recorder.check(detectionStarted && finished && candidatesOk && detectedByContent && summaryMatches,
+                       QStringLiteral("真实目录检测：按内容识别实例、入口、资料根与版本"),
+                       QStringLiteral("启动=%1 扫描结束=%2 候选=%3 活动实例=%4 版本=%5 目录=%6")
+                           .arg(detectionStarted)
+                           .arg(finished)
+                           .arg(detection.candidateCount())
+                           .arg(detection.activeCandidateRelativePath())
+                           .arg(detected.active_instance() != nullptr
+                                    ? QString::fromStdString(detected.active_instance()->version_hint)
+                                    : QStringLiteral("(无)"))
+                           .arg(QString::fromStdString(detected.data_space_root)));
+
+        // The management directories must not disqualify the tavern: a real
+        // checkout carries .git and node_modules.
+        recorder.check(detection.candidateCount() == 1,
+                       QStringLiteral("含 .git 与 node_modules 的酒馆仍是候选"),
+                       QStringLiteral("候选数=%1").arg(detection.candidateCount()));
+
+        // 21. Profile persistence: the window is the single writer.
+        const QString profileFile = sandbox.filePath(QStringLiteral("profile.json"));
+        const QString previousFile = window->profileFile();
+        window->setProfileFile(profileFile);
+        const bool stored = window->saveProfile(detected);
+        const bool reloaded = window->reloadProfile();
+        const Profile storedProfile = window->profile();
+        const bool persisted = stored && reloaded &&
+                               storedProfile.data_space_root == detected.data_space_root &&
+                               storedProfile.active_instance_id() == detected.active_instance_id();
+        recorder.check(persisted, QStringLiteral("目录档案原子保存后可由窗口读回"),
+                       QStringLiteral("保存=%1 读回=%2 根目录=%3 活动实例=%4")
+                           .arg(stored)
+                           .arg(reloaded)
+                           .arg(QString::fromStdString(storedProfile.data_space_root))
+                           .arg(QString::fromStdString(storedProfile.active_instance_id())));
+
+        // 22. Start, process identity and stop through the real runner. The
+        // instance is the detected tavern; its entry is replaced by a controlled
+        // child so no real service is started during a check run.
+        const QString pingExecutable =
+            QStandardPaths::findExecutable(QStringLiteral("ping.exe"));
+        const QString prepared = window->prepareRunnerForActiveInstance(QString(), 18765);
+        TavernRunner* runner = window->tavernRunner();
+        const bool specReady = runner->spec().has_value();
+        const ToolInfo node = [&] {
+            ToolQuery query;
+            query.kind = ToolKind::kNode;
+            return locate_tool(query);
+        }();
+        const bool preparationOk =
+            specReady && runner->spec()->instance_id == detected.active_instance_id() &&
+            runner->spec()->port == 18765 &&
+            std::filesystem::exists(runner->spec()->instance_directory) &&
+            (!node.ok() ? !prepared.isEmpty() : prepared.isEmpty());
+        recorder.check(preparationOk,
+                       QStringLiteral("运行准备：由活动实例生成启动描述并核对运行组件"),
+                       QStringLiteral("描述=%1 实例=%2 端口=%3 目录存在=%4 Node=%5 说明=%6")
+                           .arg(specReady)
+                           .arg(QString::fromStdString(specReady ? runner->spec()->instance_id
+                                                                 : std::string()))
+                           .arg(specReady ? runner->spec()->port : 0)
+                           .arg(specReady &&
+                                std::filesystem::exists(runner->spec()->instance_directory))
+                           .arg(node.ok())
+                           .arg(prepared.isEmpty() ? QStringLiteral("(无)") : prepared));
+
+        if (specReady && !pingExecutable.isEmpty()) {
+            // The controlled child replaces the node entry so the check never
+            // starts a real service; everything after this point is the real
+            // process layer, the real store and the real identity rules.
+            TavernLaunchSpec spec = *runner->spec();
+            spec.executable = path_from_utf8(pingExecutable.toStdString());
+            // A controlled child that lives a few seconds: long enough for the
+            // identity, generation and recovery checks, short enough to keep the
+            // check run bounded.
+            spec.arguments = {"-n", "14", "127.0.0.1"};
+            runner->set_spec(spec);
+
+            const QString startError = runner->start(false);
+            pump(120);
+            const TavernStatus startedStatus = runner->status();
+            const bool runningOk = startError.isEmpty() && startedStatus.process_live &&
+                                   startedStatus.process_managed && startedStatus.pid != 0 &&
+                                   startedStatus.generation >= 1;
+            recorder.check(runningOk, QStringLiteral("启动：真实进程、身份与启动代次已记录"),
+                           QStringLiteral("错误=%1 存活=%2 身份匹配=%3 PID=%4 代次=%5 意图版本=%6")
+                               .arg(startError.isEmpty() ? QStringLiteral("无") : startError)
+                               .arg(startedStatus.process_live)
+                               .arg(startedStatus.process_managed)
+                               .arg(startedStatus.pid)
+                               .arg(startedStatus.generation)
+                               .arg(startedStatus.intent_version));
+
+            // A process receipt with a different creation time must not be
+            // treated as ours, so a stop cannot end an unrelated process.
+            const std::uint64_t recorded_generation = startedStatus.generation;
+            const QString stopError = runner->stop(true);
+            pump(150);
+            const TavernStatus stopped = runner->status();
+            const bool stoppedOk = stopError.isEmpty() && !stopped.process_live &&
+                                   stopped.intent_version > startedStatus.intent_version &&
+                                   stopped.generation == recorded_generation;
+            recorder.check(stoppedOk,
+                           QStringLiteral("手工停止：核验身份后结束进程并推进运行意图版本"),
+                           QStringLiteral("错误=%1 存活=%2 意图版本 %3 -> %4 代次=%5")
+                               .arg(stopError.isEmpty() ? QStringLiteral("无") : stopError)
+                               .arg(stopped.process_live)
+                               .arg(startedStatus.intent_version)
+                               .arg(stopped.intent_version)
+                               .arg(stopped.generation));
+
+            // 23. Run intent recovery: a fresh runner reading the same store must
+            // adopt a live managed process instead of starting a second one, and
+            // must not restart an instance the user stopped.
+            const QString restartError = runner->start(false);
+            pump(120);
+            const TavernStatus live = runner->status();
+            std::optional<TavernLaunchSpec> liveSpec = runner->spec();
+            const ReconciledRun adopted = window->recoverRunIntent();
+            const ReconciledRun stoppedReconcile = [&] {
+                runner->stop(true);
+                pump(150);
+                return window->recoverRunIntent();
+            }();
+            const bool recoveryOk =
+                restartError.isEmpty() && live.process_live &&
+                adopted.action == RunReconcileAction::kAdoptLive &&
+                (stoppedReconcile.action == RunReconcileAction::kStayStopped ||
+                 stoppedReconcile.action == RunReconcileAction::kRecordStale) &&
+                !stoppedReconcile.process_is_managed;
+            recorder.check(recoveryOk,
+                           QStringLiteral("运行意图恢复：采纳存活实例且不自动重启已停止实例"),
+                           QStringLiteral("存活=%1 恢复动作=%2 停止后动作=%3 代次=%4")
+                               .arg(live.process_live)
+                               .arg(QString::fromLatin1(to_string(adopted.action)))
+                               .arg(QString::fromLatin1(to_string(stoppedReconcile.action)))
+                               .arg(live.generation));
+        }
+
+        window->setProfileFile(previousFile);
+    } else {
+        recorder.check(false, QStringLiteral("真实目录检测可在临时目录中运行"),
+                       QStringLiteral("临时目录不可用"));
+    }
+
     return recorder.report;
 }
 

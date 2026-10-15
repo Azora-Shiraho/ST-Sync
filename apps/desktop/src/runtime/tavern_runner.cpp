@@ -1,0 +1,544 @@
+// Tavern runner: start, stop and recover one managed instance.
+//
+// The runner is the only place that turns the stored intent into operating
+// system actions. Before it starts anything it re-reads the store, before it
+// ends anything it re-checks the recorded identity, and it never touches a
+// process on its port that this application did not start.
+
+#include "runtime/tavern_runner.hpp"
+
+#include <chrono>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <utility>
+
+#include <QDateTime>
+#include <QString>
+
+#include "engine/toolchain.hpp"
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <tlhelp32.h>
+#else
+#include <signal.h>
+#endif
+
+namespace stsync::desktop {
+
+namespace {
+
+constexpr std::uint32_t kServicePollMs = 250;
+
+std::string now_utc_text() {
+    return QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
+}
+
+QString to_qstring(const std::string& text) { return QString::fromUtf8(text); }
+
+#if defined(_WIN32)
+
+struct ProcessNode {
+    std::uint32_t pid{0};
+    std::uint32_t parent{0};
+};
+
+std::vector<ProcessNode> snapshot_processes() {
+    std::vector<ProcessNode> nodes;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return nodes;
+    }
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snapshot, &entry) != 0) {
+        do {
+            nodes.push_back(ProcessNode{entry.th32ProcessID, entry.th32ParentProcessID});
+        } while (Process32NextW(snapshot, &entry) != 0);
+    }
+    CloseHandle(snapshot);
+    return nodes;
+}
+
+bool terminate_one(std::uint32_t pid) {
+    HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+    if (process == nullptr) {
+        return false;
+    }
+    const bool terminated = TerminateProcess(process, 1) != 0;
+    CloseHandle(process);
+    return terminated;
+}
+
+#endif
+
+// Ends one process whose recorded identity still matches, together with the
+// descendants it started. An adopted instance has no handle from this session,
+// so the identity is re-checked here and the tree is collected from a process
+// snapshot; a process that reused the identifier is never ended.
+bool terminate_recorded_process(const RunRecordIdentity& identity) {
+    if (!process_identity_live(identity)) {
+        return false;
+    }
+#if defined(_WIN32)
+    const std::vector<ProcessNode> nodes = snapshot_processes();
+    std::vector<std::uint32_t> ordered;
+    std::vector<std::uint32_t> frontier{identity.pid};
+    while (!frontier.empty()) {
+        const std::uint32_t current = frontier.back();
+        frontier.pop_back();
+        ordered.push_back(current);
+        for (const ProcessNode& node : nodes) {
+            if (node.parent == current && node.pid != current) {
+                frontier.push_back(node.pid);
+            }
+        }
+    }
+    bool terminated = false;
+    for (auto item = ordered.rbegin(); item != ordered.rend(); ++item) {
+        terminated = terminate_one(*item) || terminated;
+    }
+#else
+    const bool terminated = kill(static_cast<pid_t>(identity.pid), SIGKILL) == 0;
+#endif
+    if (!terminated) {
+        return false;
+    }
+    return wait_for_exit(identity, 5000);
+}
+
+ServiceProbe wait_for_service(std::uint16_t port, std::uint32_t timeout_ms) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    ServiceProbe probe = probe_http(local_service_url(port), 400);
+    while (!probe.reachable && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(kServicePollMs));
+        probe = probe_http(local_service_url(port), 400);
+    }
+    return probe;
+}
+
+}  // namespace
+
+const char* to_string(InstanceState state) {
+    switch (state) {
+        case InstanceState::kUnconfigured:
+            return "unconfigured";
+        case InstanceState::kPreparing:
+            return "preparing";
+        case InstanceState::kStopped:
+            return "stopped";
+        case InstanceState::kStarting:
+            return "starting";
+        case InstanceState::kRunning:
+            return "running";
+        case InstanceState::kMaintenancePaused:
+            return "maintenance_paused";
+        case InstanceState::kStopping:
+            return "stopping";
+        case InstanceState::kFaulted:
+            return "faulted";
+        case InstanceState::kHostUnavailable:
+            return "host_unavailable";
+    }
+    return "unconfigured";
+}
+
+QString instance_state_label(InstanceState state) {
+    switch (state) {
+        case InstanceState::kUnconfigured:
+            return QStringLiteral("未配置");
+        case InstanceState::kPreparing:
+            return QStringLiteral("准备中");
+        case InstanceState::kStopped:
+            return QStringLiteral("已停止");
+        case InstanceState::kStarting:
+            return QStringLiteral("启动中");
+        case InstanceState::kRunning:
+            return QStringLiteral("运行中");
+        case InstanceState::kMaintenancePaused:
+            return QStringLiteral("维护暂停");
+        case InstanceState::kStopping:
+            return QStringLiteral("停止中");
+        case InstanceState::kFaulted:
+            return QStringLiteral("故障");
+        case InstanceState::kHostUnavailable:
+            return QStringLiteral("宿主不可用");
+    }
+    return QStringLiteral("未配置");
+}
+
+TavernRunner::TavernRunner(RunStore store, QObject* parent)
+    : QObject(parent), m_store(std::move(store)) {}
+
+TavernRunner::~TavernRunner() = default;
+
+void TavernRunner::apply_state(InstanceState state, const std::string& detail) {
+    m_state = state;
+    m_detail = detail;
+    emit state_changed(status());
+}
+
+void TavernRunner::set_spec(const TavernLaunchSpec& spec) {
+    m_spec = spec;
+    m_process.reset();
+    m_starting = false;
+    m_stopping = false;
+    m_intent = RunIntentState{};
+    m_record.reset();
+    refresh();
+}
+
+TavernStatus TavernRunner::status() const {
+    TavernStatus status;
+    status.state = m_state;
+    status.detail = m_detail;
+    status.intent_version = m_intent.intent_version;
+    status.generation = m_record.has_value() ? m_record->generation : m_intent.last_generation;
+
+    bool live = false;
+    if (m_process != nullptr) {
+        live = m_process->is_running();
+    } else if (m_record.has_value() && m_record->process.present()) {
+        live = process_identity_live(m_record->process);
+    }
+    status.process_live = live;
+    // Only a process whose recorded identity still matches is managed by us.
+    status.process_managed = live;
+    status.pid = m_record.has_value() ? m_record->process.pid : 0;
+    // The service fact is settled by refresh()/recover() and carried by the
+    // state, so reading the status never blocks on the network.
+    status.service_reachable = m_state == InstanceState::kRunning;
+    return status;
+}
+
+TavernStatus TavernRunner::refresh() {
+    if (!m_spec.has_value()) {
+        apply_state(InstanceState::kUnconfigured, "尚未选择实例。");
+        return status();
+    }
+
+    const StoredRunState stored = m_store.load(m_spec->instance_id);
+    if (stored.intent_present) {
+        m_intent = stored.intent;
+    }
+    if (stored.record_present) {
+        m_record = stored.record;
+    } else {
+        m_record.reset();
+    }
+
+    RunObservation observation;
+    observation.recorded_process_live =
+        m_record.has_value() && m_record->process.present() &&
+        process_identity_live(m_record->process);
+    const PortProbe port = probe_port(m_spec->port);
+    observation.port_in_use = port.state == PortState::kInUse;
+    const ServiceProbe service = probe_http(local_service_url(m_spec->port));
+    observation.service_available = service.reachable;
+    observation.detail = port.detail;
+
+    const ReconciledRun reconciled = reconcile_run(m_intent, m_record, observation);
+    std::string detail = reconciled.detail;
+    switch (reconciled.action) {
+        case RunReconcileAction::kAdoptLive:
+            apply_state(service.reachable ? InstanceState::kRunning : InstanceState::kStarting,
+                        service.reachable ? "实例正在运行，服务可用。"
+                                          : "已接管实例进程，服务仍在准备。");
+            break;
+        case RunReconcileAction::kStartFresh:
+            apply_state(InstanceState::kStopped, "实例未在运行，可以启动。");
+            break;
+        case RunReconcileAction::kExternalLive:
+            apply_state(InstanceState::kFaulted, detail);
+            break;
+        case RunReconcileAction::kStopStale:
+            apply_state(InstanceState::kFaulted, detail);
+            break;
+        case RunReconcileAction::kRecordStale:
+            apply_state(InstanceState::kStopped, detail);
+            break;
+        case RunReconcileAction::kStayStopped:
+            apply_state(InstanceState::kStopped, detail);
+            break;
+    }
+    return status();
+}
+
+QString TavernRunner::start(bool automatic) {
+    if (!m_spec.has_value()) {
+        return QStringLiteral("尚未选择实例，无法启动。");
+    }
+    if (m_starting) {
+        return QStringLiteral("实例正在启动中，请稍候。");
+    }
+
+    // The store is the truth: a decision made before a manual stop must not
+    // start anything, and a live process with our identity is adopted.
+    const StoredRunState stored = m_store.load(m_spec->instance_id);
+    if (stored.intent_present) {
+        m_intent = stored.intent;
+    }
+    if (stored.record_present) {
+        m_record = stored.record;
+    }
+
+    if (automatic && stored.intent_present && !m_intent.wants_running()) {
+        // The user stopped the instance after the automatic restart was
+        // decided, so the older decision stays cancelled: the stored intent
+        // wins over it.
+        const std::string detail = "维护任务已过期，实例保持停止。";
+        apply_state(InstanceState::kStopped, detail);
+        return to_qstring(detail);
+    }
+
+    if (m_process != nullptr && m_process->is_running()) {
+        const ServiceProbe service = probe_http(local_service_url(m_spec->port));
+        apply_state(service.reachable ? InstanceState::kRunning : InstanceState::kStarting,
+                    service.reachable ? "实例已经在运行。" : "实例进程已经在运行，服务仍在准备。");
+        return QString();
+    }
+    if (m_record.has_value() && process_identity_live(m_record->process)) {
+        const ServiceProbe service = probe_http(local_service_url(m_spec->port));
+        apply_state(service.reachable ? InstanceState::kRunning : InstanceState::kStarting,
+                    service.reachable ? "已接管正在运行的实例。" : "已接管实例进程，服务仍在准备。");
+        return QString();
+    }
+
+    // A confirmed listener on the port belongs to somebody else. A port that
+    // cannot be confirmed as occupied is not a reason to refuse the launch: the
+    // launch itself fails visibly when the port is really taken.
+    const PortProbe port = probe_port(m_spec->port);
+    if (port.state == PortState::kInUse) {
+        // An unmanaged process holds the port: it is reported and left alone.
+        const std::string detail = "端口已被其它程序占用，未启动实例。";
+        apply_state(InstanceState::kFaulted, detail);
+        emit attention_required(to_qstring(detail));
+        return to_qstring(detail);
+    }
+
+    // A start is a launch request; a user start advances the intent version, an
+    // automatic restore keeps it, and the generation is always new.
+    m_intent = apply_intent(m_intent, RunIntent::kRunning, !automatic);
+    const std::uint64_t generation = next_generation(m_intent, m_record);
+    m_intent.last_generation = generation;
+
+    std::string error;
+    if (!m_store.save_intent(m_spec->instance_id, m_intent, &error)) {
+        apply_state(InstanceState::kFaulted, error);
+        return to_qstring(error);
+    }
+
+    ProcessStartRequest request;
+    request.executable = m_spec->executable;
+    request.arguments = m_spec->arguments;
+    if (!m_spec->data_directory.empty()) {
+        // The official entry accepts a data root and a configuration file as
+        // separate arguments. Handing it a configuration file inside the run's
+        // own data directory keeps the instance's configuration untouched, which
+        // is what a host that separates code and data needs.
+        const std::filesystem::path config_file = m_spec->data_directory / "config.yaml";
+        if (!std::filesystem::exists(config_file)) {
+            std::ofstream stream(config_file, std::ios::binary | std::ios::trunc);
+            if (stream) {
+                stream << "dataRoot: " << path_to_utf8(m_spec->data_directory) << "\n";
+                stream << "port: " << m_spec->port << "\n";
+                // A verification or host run must not pull third-party content:
+                // that is a user decision on their own installation.
+                stream << "skipContentCheck: true\n";
+            }
+        }
+        request.arguments.push_back("--configPath");
+        request.arguments.push_back(path_to_utf8(config_file));
+        request.arguments.push_back("--dataRoot");
+        request.arguments.push_back(path_to_utf8(m_spec->data_directory));
+    }
+    request.working_directory = m_spec->instance_directory;
+    request.environment = m_spec->environment;
+    request.detached_console = false;
+    request.port = m_spec->port;
+    request.output_file = m_spec->log_file;
+
+    m_starting = true;
+    apply_state(InstanceState::kPreparing, "正在启动实例。");
+    const ProcessStartResult started = start_process(request);
+    if (!started.ok()) {
+        m_starting = false;
+        apply_state(InstanceState::kFaulted, started.error);
+        return to_qstring(started.error);
+    }
+    m_process = started.handle;
+
+    RunRecord record;
+    record.instance_id = m_spec->instance_id;
+    record.generation = generation;
+    record.process = m_process->child().identity;
+    record.intent_version = m_intent.intent_version;
+    record.started_utc = now_utc_text();
+    record.entry_relative_path = m_spec->entry_relative_path;
+    record.working_directory = path_to_utf8(m_spec->instance_directory);
+    record.port = m_spec->port;
+    m_record = record;
+
+    std::string save_error;
+    if (!m_store.save_record(record, &save_error)) {
+        // The instance is running, but its receipt could not be stored: say so
+        // instead of pretending the next session can recognize it.
+        emit output_line(to_qstring(save_error));
+    }
+
+    const ServiceProbe service = wait_for_service(m_spec->port, 3000);
+    m_starting = false;
+    if (service.reachable) {
+        apply_state(InstanceState::kRunning, "实例已启动，服务可用。");
+    } else {
+        apply_state(InstanceState::kStarting, "实例进程已启动，服务仍在准备。");
+    }
+    return QString();
+}
+
+QString TavernRunner::stop(bool manual, std::uint32_t graceful_timeout_ms) {
+    if (!m_spec.has_value()) {
+        return QStringLiteral("尚未选择实例，无法停止。");
+    }
+    if (m_stopping) {
+        return QStringLiteral("实例正在停止中，请稍候。");
+    }
+    m_stopping = true;
+
+    // The intent is stored first: a manual stop must outlive an automatic
+    // restart decision even when no process is found afterwards.
+    m_intent = apply_intent(m_intent, RunIntent::kStopped, manual);
+    std::string error;
+    if (!m_store.save_intent(m_spec->instance_id, m_intent, &error)) {
+        m_stopping = false;
+        apply_state(InstanceState::kFaulted, error);
+        return to_qstring(error);
+    }
+
+    apply_state(InstanceState::kStopping, "正在停止实例。");
+
+    const bool handle_live = m_process != nullptr && m_process->is_running();
+    const bool recorded_live = m_record.has_value() && process_identity_live(m_record->process);
+
+    if (!handle_live && !recorded_live) {
+        // Nothing of ours runs: only the receipt is cleared, and the intent
+        // stays "stopped" so no old task can bring the instance back.
+        if (m_record.has_value()) {
+            std::string clear_error;
+            if (!m_store.clear_record(m_spec->instance_id, &clear_error)) {
+                emit output_line(to_qstring(clear_error));
+            }
+            m_record.reset();
+        }
+        m_process.reset();
+        m_stopping = false;
+        apply_state(InstanceState::kStopped, "实例已停止。");
+        return QString();
+    }
+
+    bool stopped = false;
+    if (handle_live) {
+        stopped = m_process->request_stop(graceful_timeout_ms);
+        if (!stopped) {
+            stopped = m_process->force_stop();
+        }
+    } else if (m_record.has_value()) {
+        stopped = terminate_recorded_process(m_record->process);
+    }
+    m_process.reset();
+    m_stopping = false;
+
+    if (!stopped) {
+        const std::string detail = "无法结束实例进程，请在任务管理器中确认后重试。";
+        apply_state(InstanceState::kFaulted, detail);
+        return to_qstring(detail);
+    }
+
+    if (m_record.has_value()) {
+        m_record->stopped_utc = now_utc_text();
+        std::string save_error;
+        if (!m_store.save_record(*m_record, &save_error)) {
+            emit output_line(to_qstring(save_error));
+        }
+    }
+    apply_state(InstanceState::kStopped, "实例已停止。");
+    return QString();
+}
+
+ReconciledRun TavernRunner::recover() {
+    if (!m_spec.has_value()) {
+        ReconciledRun reconciled;
+        reconciled.action = RunReconcileAction::kStayStopped;
+        reconciled.detail = "尚未选择实例。";
+        apply_state(InstanceState::kUnconfigured, reconciled.detail);
+        return reconciled;
+    }
+
+    const StoredRunState stored = m_store.load(m_spec->instance_id);
+    m_intent = stored.intent_present ? stored.intent : RunIntentState{};
+    m_record = stored.record_present ? std::optional<RunRecord>(stored.record) : std::nullopt;
+
+    RunObservation observation;
+    observation.recorded_process_live =
+        m_record.has_value() && m_record->process.present() &&
+        process_identity_live(m_record->process);
+    const PortProbe port = probe_port(m_spec->port);
+    observation.port_in_use = port.state == PortState::kInUse;
+    const ServiceProbe service = probe_http(local_service_url(m_spec->port));
+    observation.service_available = service.reachable;
+    observation.detail = port.detail;
+
+    const ReconciledRun reconciled = reconcile_run(m_intent, m_record, observation);
+    switch (reconciled.action) {
+        case RunReconcileAction::kAdoptLive:
+            apply_state(service.reachable ? InstanceState::kRunning : InstanceState::kStarting,
+                        service.reachable ? "已接管正在运行的实例。"
+                                          : "已接管实例进程，服务仍在准备。");
+            break;
+        case RunReconcileAction::kStartFresh:
+            if (m_intent.wants_running()) {
+                // The user still wants it running, so the restore may proceed;
+                // start() reads the store again and refuses on an occupied port.
+                apply_state(InstanceState::kStopped, "实例未在运行，将按运行意图启动。");
+                const QString failure = start(true);
+                if (!failure.isEmpty()) {
+                    emit attention_required(failure);
+                }
+            } else {
+                apply_state(InstanceState::kStopped, "实例未在运行。");
+            }
+            break;
+        case RunReconcileAction::kExternalLive:
+            apply_state(InstanceState::kFaulted, reconciled.detail);
+            emit attention_required(to_qstring(reconciled.detail));
+            break;
+        case RunReconcileAction::kStopStale:
+            apply_state(InstanceState::kStopping, reconciled.detail);
+            stop(true, 8000);
+            break;
+        case RunReconcileAction::kRecordStale: {
+            std::string clear_error;
+            if (!m_store.clear_record(m_spec->instance_id, &clear_error)) {
+                emit output_line(to_qstring(clear_error));
+            }
+            m_record.reset();
+            m_process.reset();
+            apply_state(InstanceState::kStopped, "运行回执已失效，已清理。");
+            break;
+        }
+        case RunReconcileAction::kStayStopped:
+            apply_state(InstanceState::kStopped, reconciled.detail);
+            break;
+    }
+    return reconciled;
+}
+
+}  // namespace stsync::desktop

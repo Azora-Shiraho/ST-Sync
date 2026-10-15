@@ -18,9 +18,12 @@
 #include <QLabel>
 #include <QAbstractButton>
 
+#include "app/install_verification.hpp"
+#include "app/run_verification.hpp"
 #include "app/self_check.hpp"
 #include "app/settings.hpp"
 #include "app/theme.hpp"
+#include "engine/toolchain.hpp"
 #include "main_window.hpp"
 
 using stsync::desktop::AppSettings;
@@ -113,6 +116,9 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption profileOption(QStringLiteral("profile"),
                                            QStringLiteral("Set the profile path"),
                                            QStringLiteral("path"));
+    const QCommandLineOption profileFileOption(
+        QStringLiteral("profile-file"),
+        QStringLiteral("Directory profile file the window loads and writes"), QStringLiteral("path"));
     const QCommandLineOption scaleOption(QStringLiteral("scale"), QStringLiteral("Text scale"),
                                          QStringLiteral("value"));
     const QCommandLineOption motionOption(QStringLiteral("motion"),
@@ -144,10 +150,55 @@ int main(int argc, char* argv[]) {
         QStringLiteral("audit-widgets"),
         QStringLiteral("Write a layout audit of squeezed or clipped widgets"),
         QStringLiteral("path"));
+    // Local run verification: starts and stops a real instance and reports the
+    // result, so DG2 has a repeatable entry instead of a manual session.
+    const QCommandLineOption verifyRunOption(
+        QStringLiteral("verify-run"),
+        QStringLiteral("Run the local start/stop/recovery verification and write a report"),
+        QStringLiteral("path"));
+    const QCommandLineOption verifyInstanceOption(
+        QStringLiteral("verify-instance"),
+        QStringLiteral("Tavern directory the verification runs against"),
+        QStringLiteral("path"));
+    const QCommandLineOption verifyDataOption(
+        QStringLiteral("verify-data"),
+        QStringLiteral("User data directory the verification run may write to"),
+        QStringLiteral("path"));
+    const QCommandLineOption verifyPortOption(QStringLiteral("verify-port"),
+                                              QStringLiteral("Service port for the verification"),
+                                              QStringLiteral("port"));
+    const QCommandLineOption verifyTimeoutOption(
+        QStringLiteral("verify-service-timeout"),
+        QStringLiteral("Milliseconds the verification waits for the service (default 300000, "
+                       "which covers the frontend compile of a cold data directory)"),
+        QStringLiteral("ms"));
+    // Install verification: runs the DG7 install plan with a real checkout.
+    const QCommandLineOption verifyInstallOption(
+        QStringLiteral("verify-install"),
+        QStringLiteral("Run the install verification and write a report"),
+        QStringLiteral("path"));
+    const QCommandLineOption verifyInstallRootOption(
+        QStringLiteral("verify-install-root"),
+        QStringLiteral("Dedicated directory the install verification writes to"),
+        QStringLiteral("path"));
+    const QCommandLineOption verifyMirrorOption(
+        QStringLiteral("verify-mirror"),
+        QStringLiteral("Download source used instead of the official repository"),
+        QStringLiteral("url"));
+    const QCommandLineOption verifyRegistryOption(
+        QStringLiteral("verify-registry"),
+        QStringLiteral("Package registry used by the dependency step"),
+        QStringLiteral("url"));
+    const QCommandLineOption verifyNoDependenciesOption(
+        QStringLiteral("verify-skip-dependencies"),
+        QStringLiteral("Skip the dependency step of the install verification"));
     parser.addOptions({themeOption, pageOption, demoOption, onboardingOption, noOnboardingOption,
-                       profileOption, scaleOption, motionOption, captureOption, captureDelayOption,
-                       exitAfterOption, selfCheckOption, selectOption, tasksOption, menuOption,
-                       captureScreenOption, auditOption});
+                       profileOption, profileFileOption, scaleOption, motionOption, captureOption,
+                       captureDelayOption, exitAfterOption, selfCheckOption, selectOption,
+                       tasksOption, menuOption, captureScreenOption, auditOption, verifyRunOption,
+                       verifyInstanceOption, verifyDataOption, verifyPortOption,
+                       verifyTimeoutOption, verifyInstallOption, verifyInstallRootOption,
+                       verifyMirrorOption, verifyRegistryOption, verifyNoDependenciesOption});
     parser.process(app);
 
     AppSettings& settings = AppSettings::instance();
@@ -168,6 +219,10 @@ int main(int argc, char* argv[]) {
     Theme::instance().apply(mode, motion, settings.transparencyOverride(), scale);
 
     MainWindow window;
+    // A verification run must never read or write the user's own profile.
+    if (parser.isSet(profileFileOption)) {
+        window.setProfileFile(parser.value(profileFileOption));
+    }
     window.show();
 
     if (parser.isSet(pageOption)) {
@@ -317,6 +372,79 @@ int main(int argc, char* argv[]) {
             QTextStream(stdout) << report.toText();
             std::fflush(stdout);
             QCoreApplication::exit(report.ok() ? 0 : 2);
+        });
+    }
+
+    if (parser.isSet(verifyRunOption)) {
+        const QString path = parser.value(verifyRunOption);
+        stsync::desktop::RunVerificationOptions verify_options;
+        verify_options.instance_directory =
+            stsync::desktop::path_from_utf8(parser.value(verifyInstanceOption).toStdString());
+        verify_options.data_directory =
+            stsync::desktop::path_from_utf8(parser.value(verifyDataOption).toStdString());
+        verify_options.profile_file =
+            stsync::desktop::path_from_utf8(parser.value(profileFileOption).toStdString());
+        // The instance output goes next to the report, so a start that never
+        // answers can be diagnosed from the same directory.
+        verify_options.instance_log_file =
+            stsync::desktop::path_from_utf8((path + QStringLiteral(".log")).toStdString());
+        if (parser.isSet(verifyPortOption)) {
+            verify_options.port = static_cast<std::uint16_t>(parser.value(verifyPortOption).toUInt());
+        } else {
+            verify_options.port = stsync::desktop::find_free_port(18700, 18800);
+        }
+        verify_options.service_timeout_ms = parser.isSet(verifyTimeoutOption)
+                                                ? parser.value(verifyTimeoutOption).toUInt()
+                                                : 300000;
+        const bool has_instance = !verify_options.instance_directory.empty();
+        QTimer::singleShot(400, &window, [&window, path, verify_options, has_instance] {
+            stsync::desktop::RunVerificationReport report;
+            if (!has_instance) {
+                report.failed = 1;
+                report.lines.push_back(QStringLiteral(
+                    "[失败] 未指定实例目录 — 请使用 --verify-instance 指定真实酒馆目录。"));
+            } else {
+                report = stsync::desktop::runRunVerification(window, verify_options);
+            }
+            QFile file(path);
+            if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                QTextStream stream(&file);
+                stream << report.toText();
+                file.close();
+            }
+            QTextStream(stdout) << report.toText();
+            std::fflush(stdout);
+            QCoreApplication::exit(report.ok() ? 0 : 3);
+        });
+    }
+
+    if (parser.isSet(verifyInstallOption)) {
+        const QString path = parser.value(verifyInstallOption);
+        stsync::desktop::InstallVerificationOptions install_options;
+        install_options.root =
+            stsync::desktop::path_from_utf8(parser.value(verifyInstallRootOption).toStdString());
+        install_options.mirror_url = parser.value(verifyMirrorOption).toStdString();
+        install_options.npm_registry = parser.value(verifyRegistryOption).toStdString();
+        install_options.run_dependencies = !parser.isSet(verifyNoDependenciesOption);
+        const bool has_root = !install_options.root.empty();
+        QTimer::singleShot(400, &window, [path, install_options, has_root] {
+            stsync::desktop::InstallVerificationReport report;
+            if (!has_root) {
+                report.failed = 1;
+                report.lines.push_back(QStringLiteral(
+                    "[失败] 未指定专用目录 — 请使用 --verify-install-root 指定验收目录。"));
+            } else {
+                report = stsync::desktop::runInstallVerification(install_options);
+            }
+            QFile file(path);
+            if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                QTextStream stream(&file);
+                stream << report.toText();
+                file.close();
+            }
+            QTextStream(stdout) << report.toText();
+            std::fflush(stdout);
+            QCoreApplication::exit(report.ok() ? 0 : 4);
         });
     }
 

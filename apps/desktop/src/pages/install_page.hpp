@@ -3,14 +3,36 @@
 #include <QString>
 #include <QVector>
 
+#include "engine/install_plan.hpp"
+#include "engine/profile.hpp"
 #include "pages/page.hpp"
+#include "runtime/task_controller.hpp"
 
 class QComboBox;
+class QLabel;
 class QLineEdit;
+class QProgressBar;
 
 namespace stsync::desktop {
 
-// Install page: directory detection, install steps, dependencies and updates.
+class InstallController;
+
+// One row of the install stage list: the stage, its state pill and the detail the
+// controller reported for it.
+struct InstallStepRow {
+    InstallStage stage{InstallStage::kDetectDirectory};
+    QLabel* detail = nullptr;
+    StatusPill* pill = nullptr;
+};
+
+// Install page: directory and install method, source and version, and the real
+// install stages.
+//
+// The steps are driven by InstallController, which runs the plan built by the
+// frozen engine rules: missing tools become blockers instead of failed commands,
+// a cancel ends the process tree the task started, and a failure names its stage
+// and whether that stage can be run again. Nothing that has not passed its gate is
+// presented as available.
 class InstallPage : public Page {
     Q_OBJECT
 
@@ -23,26 +45,80 @@ public:
     QWidget* primaryAction() override { return m_installButton; }
     void activate() override;
 
+    // Window wiring: the profile describes the material space, the controllers
+    // perform the work. InstallController also needs a TaskController.
+    void setProfile(const stsync::desktop::Profile& profile);
+    void setControllers(TaskController* tasks, InstallController* install);
+
+    // Read-only hooks for the interactive check run.
+    bool installRunning() const { return m_running; }
+    int blockedCount() const { return m_blockedCount; }
+    QString blockersText() const { return m_blockersText; }
+    QString planSummary() const { return m_planSummary; }
+    // Index into install_stage_order(), -1 when no stage failed or can be resumed.
+    int failedStageIndex() const { return m_failedStage; }
+    int resumableStageIndex() const { return m_resumableStage; }
+    InstallSource selectedSource() const;
+
 signals:
+    // Reserved for the window's task area; real stages come from the controller.
     void taskRequested(const QString& id, const QString& title, const QString& detail);
+    // The window owns the single profile writer.
+    void profileSaveRequested(const stsync::desktop::Profile& profile);
 
 private:
+    void buildDetectionCard(QWidget* container, QVBoxLayout* content);
+    void buildSourceCard(QWidget* container, QVBoxLayout* content);
+    void buildStepsCard(QWidget* container, QVBoxLayout* content);
     void chooseFolder();
     void startInstall();
     void cancelInstall();
     void refresh();
+    void resetStepStates();
+    void setStepState(int index, TaskStageState state, const QString& detail);
+    void setBlockers(const InstallPlan& plan);
+    void handleFinished(bool ok, bool cancelled, const QString& error, InstallStage failed_stage,
+                        const TavernInstance& instance, const std::string& commit,
+                        const std::string& version, bool dependencies_ready);
+    void showStageDetail(const QString& stage_id, const QString& detail);
+    int index_for_stage_id(const QString& stage_id) const;
+    void updateSourceVisibility();
 
     QLineEdit* m_pathEdit = nullptr;
     QComboBox* m_modeBox = nullptr;
     QComboBox* m_sourceBox = nullptr;
+    QLineEdit* m_mirrorEdit = nullptr;
+    QLineEdit* m_branchEdit = nullptr;
+    QLineEdit* m_commitEdit = nullptr;
+    QWidget* m_mirrorRow = nullptr;
     FormField* m_pathField = nullptr;
     FormField* m_modeField = nullptr;
+    FormField* m_mirrorField = nullptr;
+    FormField* m_branchField = nullptr;
+    FormField* m_commitField = nullptr;
     StatusPill* m_detectionPill = nullptr;
+    StatusPill* m_planPill = nullptr;
+    Label* m_planNote = nullptr;
+    Label* m_blockers = nullptr;
+    Label* m_resultText = nullptr;
+    QProgressBar* m_progressBar = nullptr;
     Button* m_installButton = nullptr;
     Button* m_chooseButton = nullptr;
     Button* m_cancelButton = nullptr;
-    QVector<QPair<QString, StatusPill*>> m_steps;
+    QVector<InstallStepRow> m_steps;
+
+    Profile m_profile;
+    TaskController* m_tasks = nullptr;
+    InstallController* m_install = nullptr;
+    InstallPlan m_plan;
     bool m_running = false;
+    int m_activeStep = -1;
+    int m_failedStage = -1;
+    int m_resumableStage = -1;
+    int m_blockedCount = 0;
+    QString m_blockersText;
+    QString m_planSummary;
+    bool m_updating = false;
 };
 
 }  // namespace stsync::desktop

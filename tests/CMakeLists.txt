@@ -45,16 +45,27 @@ function(stsync_register_desktop_self_check report_path)
         return()
     endif()
 
-    # The application needs the Qt runtime next to it on PATH, and a real
-    # platform plugin. The Qt runtime directory is derived from the Qt location
-    # recorded at configure time, and is passed through cmake -E env so a PATH
-    # value cannot be split by list separators.
+    # The desktop binaries need the Qt runtime on PATH; the Qt runtime directory
+    # is derived from the Qt location recorded at configure time and is passed
+    # through cmake -E env so a PATH value cannot be split by list separators.
     set(_desktop_runtime_path "$ENV{PATH}")
     if(DEFINED Qt6_DIR AND EXISTS "${Qt6_DIR}")
         get_filename_component(_qt_prefix "${Qt6_DIR}/../../.." ABSOLUTE)
         if(EXISTS "${_qt_prefix}/bin")
             set(_desktop_runtime_path "${_qt_prefix}/bin;$ENV{PATH}")
         endif()
+    endif()
+
+    # Engine and runtime cases of the desktop layer: no window, no Qt widgets, so
+    # they run wherever the desktop preset configured (DG1/DG2 rules).
+    if(TARGET stsync_desktop_tests)
+        add_test(NAME desktop_engine
+            COMMAND "${CMAKE_COMMAND}" -E env
+                "PATH=${_desktop_runtime_path}"
+                "$<TARGET_FILE:stsync_desktop_tests>")
+        set_tests_properties(desktop_engine PROPERTIES
+            TIMEOUT 300
+            LABELS desktop)
     endif()
 
     add_test(NAME desktop_self_check

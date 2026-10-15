@@ -4,8 +4,66 @@
 # Qt SDK is resolved here and only here. No .ui files and no QML are used: every
 # widget is constructed in code and every design value comes from the token set
 # in src/app/tokens.hpp.
+#
+# Two layers, one target each:
+#   engine   profile, scanning, scope and mapping rules; Qt free on purpose
+#   runtime  processes, run intent and task control; needs Qt Core only
+# They share one static library so the tests exercise both without a window. The
+# runtime headers are public, so Qt Core is a public dependency.
 
-find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Svg)
+find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Svg Network)
+
+set(STSYNC_DESKTOP_ENGINE_SOURCES
+    src/engine/profile.hpp
+    src/engine/profile.cpp
+    src/engine/profile_store.hpp
+    src/engine/profile_store.cpp
+    src/engine/scope_names.hpp
+    src/engine/scope_names.cpp
+    src/engine/directory_scan.hpp
+    src/engine/directory_scan.cpp
+    src/engine/toolchain.hpp
+    src/engine/toolchain.cpp
+    src/engine/run_state.hpp
+    src/engine/run_state.cpp
+    src/engine/install_plan.hpp
+    src/engine/install_plan.cpp)
+
+set(STSYNC_DESKTOP_RUNTIME_SOURCES
+    src/runtime/run_store.hpp
+    src/runtime/run_store.cpp
+    src/runtime/process_handle.hpp
+    src/runtime/process_handle.cpp
+    src/runtime/service_probe.hpp
+    src/runtime/service_probe.cpp
+    src/runtime/tavern_runner.hpp
+    src/runtime/tavern_runner.cpp
+    src/runtime/task_controller.hpp
+    src/runtime/task_controller.cpp
+    src/runtime/install_controller.hpp
+    src/runtime/install_controller.cpp)
+
+add_library(stsync_desktop_support STATIC
+    ${STSYNC_DESKTOP_ENGINE_SOURCES}
+    ${STSYNC_DESKTOP_RUNTIME_SOURCES})
+
+target_include_directories(stsync_desktop_support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+target_link_libraries(stsync_desktop_support
+    PUBLIC
+        stsync::core
+        stsync::protocol
+        Qt6::Core)
+
+# The tool locator reads PATH, ProgramFiles and the like through std::getenv: the
+# CRT deprecation warning for it is about a risk that does not apply to reading a
+# variable, and the project builds with warnings as errors in the strict run.
+target_compile_definitions(stsync_desktop_support PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+set_target_properties(stsync_desktop_support PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    AUTOMOC ON)
 
 set(STSYNC_DESKTOP_SOURCES
     src/main.cpp
@@ -21,6 +79,10 @@ set(STSYNC_DESKTOP_SOURCES
     src/app/icons.cpp
     src/app/self_check.hpp
     src/app/self_check.cpp
+    src/app/run_verification.hpp
+    src/app/run_verification.cpp
+    src/app/install_verification.hpp
+    src/app/install_verification.cpp
 
     src/widgets/primitives.hpp
     src/widgets/primitives.cpp
@@ -57,14 +119,18 @@ set(STSYNC_DESKTOP_SOURCES
     src/main_window.hpp
     src/main_window.cpp)
 
-qt_add_executable(stsync_desktop WIN32 ${STSYNC_DESKTOP_SOURCES})
+# MANUAL_FINALIZATION: the finalization call at the end of this file is the only
+# one, which avoids the double finalization warning from qt_add_executable.
+qt_add_executable(stsync_desktop WIN32 MANUAL_FINALIZATION ${STSYNC_DESKTOP_SOURCES})
 
 target_include_directories(stsync_desktop PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 target_link_libraries(stsync_desktop
     PRIVATE
+        stsync_desktop_support
         Qt6::Widgets
         Qt6::Svg
+        Qt6::Network
         stsync::core)
 
 # The shared core is Qt independent, so the desktop target only consumes it.
@@ -80,3 +146,28 @@ set_target_properties(stsync_desktop PROPERTIES
     WIN32_EXECUTABLE TRUE)
 
 qt_finalize_executable(stsync_desktop)
+
+# Engine and runtime cases: no window, no Qt widgets. The test target is built
+# with the desktop preset and registered by tests/CMakeLists.txt.
+add_executable(stsync_desktop_tests
+    tests/engine_tests.cpp
+    tests/runtime_tests.cpp
+    tests/desktop_test_main.cpp)
+target_include_directories(stsync_desktop_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_SOURCE_DIR}/tests/unit")
+target_link_libraries(stsync_desktop_tests PRIVATE stsync_desktop_support Qt6::Core)
+target_compile_definitions(stsync_desktop_tests PRIVATE
+    STSYNC_DESKTOP_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/tmp")
+set_target_properties(stsync_desktop_tests PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    AUTOMOC ON)
+
+# Scenario tools for the DG1 acceptance run. They are registered but excluded from
+# the default build: the acceptance run asks for them explicitly, so a tool that is
+# still being written cannot break the application build or the test suite.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/CMakeLists.txt")
+    add_subdirectory(tools EXCLUDE_FROM_ALL)
+endif()

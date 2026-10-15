@@ -1,35 +1,119 @@
 #include "pages/install_page.hpp"
 
 #include <QComboBox>
+#include <QDateTime>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
-#include <QPair>
+#include <QProgressBar>
+#include <QStringList>
 #include <QVBoxLayout>
+
+#include <optional>
 
 #include "app/settings.hpp"
 #include "app/theme.hpp"
+#include "engine/install_plan.hpp"
+#include "engine/toolchain.hpp"
+#include "runtime/install_controller.hpp"
+#include "runtime/task_controller.hpp"
+#include "stsync/core/sha256.hpp"
+#include "stsync/core/utf8.hpp"
 
 namespace stsync::desktop {
 namespace {
 
-struct StepSpec {
-    QString title;
-    QString description;
-};
+QString text_from_utf8(const std::string& text) {
+    if (text.empty()) {
+        return QString();
+    }
+    const QByteArray bytes(text.data(), static_cast<int>(text.size()));
+    if (core::utf8::is_well_formed(text)) {
+        return QString::fromUtf8(bytes);
+    }
+    return QString::fromLocal8Bit(bytes);
+}
+
+std::string utf8_from_text(const QString& text) {
+    const QByteArray bytes = text.toUtf8();
+    return std::string(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+}
+
+QString stable_id(const QString& prefix, const QString& seed) {
+    const std::string digest = core::sha256_hex(utf8_from_text(seed));
+    return prefix + QString::fromLatin1(digest.substr(0, 16).c_str());
+}
+
+// Interface titles of the install stages. They match the titles the plan itself
+// puts into each step, so the list and the running task read the same.
+QString stage_title(InstallStage stage) {
+    switch (stage) {
+        case InstallStage::kDetectDirectory:
+            return QStringLiteral("检测目录与权限");
+        case InstallStage::kCheckTools:
+            return QStringLiteral("准备运行组件");
+        case InstallStage::kFetchSource:
+            return QStringLiteral("获取程序源码");
+        case InstallStage::kCheckoutVersion:
+            return QStringLiteral("对齐版本");
+        case InstallStage::kPrepareDependencies:
+            return QStringLiteral("安装依赖");
+        case InstallStage::kValidate:
+            return QStringLiteral("校验与记录");
+        case InstallStage::kRecordProfile:
+            return QStringLiteral("写入目录档案");
+    }
+    return QStringLiteral("未知阶段");
+}
+
+StatusPill::Tone tone_for_state(TaskStageState state) {
+    switch (state) {
+        case TaskStageState::kSucceeded:
+            return StatusPill::Tone::kSuccess;
+        case TaskStageState::kFailed:
+            return StatusPill::Tone::kDanger;
+        case TaskStageState::kRunning:
+            return StatusPill::Tone::kInfo;
+        case TaskStageState::kCancelled:
+            return StatusPill::Tone::kWarning;
+        case TaskStageState::kSkipped:
+        case TaskStageState::kPending:
+            return StatusPill::Tone::kNeutral;
+    }
+    return StatusPill::Tone::kNeutral;
+}
+
+Icon icon_for_state(TaskStageState state) {
+    switch (state) {
+        case TaskStageState::kSucceeded:
+            return Icon::kCheck;
+        case TaskStageState::kFailed:
+            return Icon::kAlert;
+        case TaskStageState::kRunning:
+            return Icon::kSync;
+        case TaskStageState::kCancelled:
+            return Icon::kClose;
+        case TaskStageState::kSkipped:
+            return Icon::kArrowRight;
+        case TaskStageState::kPending:
+            return Icon::kClock;
+    }
+    return Icon::kClock;
+}
 
 }  // namespace
 
 InstallPage::InstallPage(QWidget* parent) : Page(parent) {
-    const Theme& theme = Theme::instance();
-    const ThemeTokens& t = theme.tokens();
-
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
     auto* body = new PageBody(this);
     outer->addWidget(body);
+    QWidget* container = body->widget();
+    QVBoxLayout* content = body->content();
 
     m_installButton = new Button(QStringLiteral("安装或更新"), this);
     m_installButton->setVariant(Button::Variant::kPrimary);
@@ -41,95 +125,177 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
     m_chooseButton->setIcon(Icon::kFolder);
     connect(m_chooseButton, &QAbstractButton::clicked, this, &InstallPage::chooseFolder);
 
-    m_cancelButton = new Button(QStringLiteral("取消检测"), this);
+    m_cancelButton = new Button(QStringLiteral("取消任务"), this);
     m_cancelButton->setVariant(Button::Variant::kSecondary);
     m_cancelButton->setIcon(Icon::kClose);
     connect(m_cancelButton, &QAbstractButton::clicked, this, &InstallPage::cancelInstall);
 
-    // Directory detection.
-    auto* detectCard = new Card(body);
-    m_detectionPill = new StatusPill(detectCard);
-    detectCard->body()->addWidget(new SectionHeader(
-        QStringLiteral("目录检测"),
-        QStringLiteral("验证权限、入口与实际相对路径；识别到多个酒馆时提供候选列表"), m_detectionPill,
-        detectCard));
-    detectCard->body()->addWidget(new Divider(detectCard));
+    buildDetectionCard(container, content);
+    buildSourceCard(container, content);
+    buildStepsCard(container, content);
 
-    m_pathEdit = new QLineEdit(detectCard);
-    m_pathEdit->setPlaceholderText(QStringLiteral("选择酒馆目录或资料空间"));
+    connect(&AppSettings::instance(), &AppSettings::profileChanged, this, &InstallPage::refresh);
+    refresh();
+}
+
+void InstallPage::buildDetectionCard(QWidget* container, QVBoxLayout* content) {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* card = new Card(container);
+    m_detectionPill = new StatusPill(card);
+    card->body()->addWidget(new SectionHeader(
+        QStringLiteral("目录与安装方式"),
+        QStringLiteral("接管已有目录不下载任何内容；下载与更新按计划执行并通过任务区可观察"),
+        m_detectionPill, card));
+    card->body()->addWidget(new Divider(card));
+
+    m_pathEdit = new QLineEdit(card);
+    m_pathEdit->setPlaceholderText(QStringLiteral("酒馆目录或资料空间，绝对路径"));
     m_pathEdit->setAccessibleName(QStringLiteral("酒馆目录"));
     m_pathEdit->setText(AppSettings::instance().profilePath());
-    auto* pathRow = new QWidget(detectCard);
+    connect(m_pathEdit, &QLineEdit::textEdited, this, [this] { refresh(); });
+    auto* pathRow = new QWidget(card);
     auto* pathLayout = new QHBoxLayout(pathRow);
     pathLayout->setContentsMargins(0, 0, 0, 0);
     pathLayout->setSpacing(theme.scaled(t.spaceSm));
     pathLayout->addWidget(m_pathEdit, 1);
     m_chooseButton->setParent(pathRow);
     pathLayout->addWidget(m_chooseButton);
-    m_pathField = new FormField(QStringLiteral("酒馆目录"), pathRow, detectCard);
+    m_pathField = new FormField(QStringLiteral("目录"), pathRow, card);
     m_pathField->setErrorTarget(m_pathEdit);
-    m_pathField->setHint(QStringLiteral("支持中文长路径与表情名称；检测结果按实际目录给出。"));
-    detectCard->body()->addWidget(m_pathField);
+    m_pathField->setHint(QStringLiteral("支持中文长路径与表情名称；工具缺失会作为阻塞项列出。"));
+    card->body()->addWidget(m_pathField);
 
-    m_modeBox = new QComboBox(detectCard);
+    m_modeBox = new QComboBox(card);
     m_modeBox->addItem(QStringLiteral("接管已有目录"));
     m_modeBox->addItem(QStringLiteral("安装官方 ST（直接获取）"));
-    m_modeBox->addItem(QStringLiteral("安装官方 Launcher"));
-    m_modeField = new FormField(QStringLiteral("安装方式"), m_modeBox, detectCard);
-    detectCard->body()->addWidget(m_modeField);
+    m_modeBox->addItem(QStringLiteral("安装官方 Launcher（DG7 验证中）"));
+    connect(m_modeBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        updateSourceVisibility();
+        refresh();
+    });
+    m_modeField = new FormField(QStringLiteral("安装方式"), m_modeBox, card);
+    m_modeField->setHint(
+        QStringLiteral("Launcher 安装与自动更新脚本的门槛验证尚未通过，界面按验证中标注，"
+                       "执行结果以真实阶段为准。"));
+    card->body()->addWidget(m_modeField);
+    content->insertWidget(qMax(0, content->count() - 1), card);
+}
 
-    m_sourceBox = new QComboBox(detectCard);
+void InstallPage::buildSourceCard(QWidget* container, QVBoxLayout* content) {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* card = new Card(container);
+    card->body()->addWidget(new SectionHeader(
+        QStringLiteral("来源与版本"),
+        QStringLiteral("镜像与代理随任务生效；分支与目标提交决定程序内容的版本身份"), nullptr, card));
+    card->body()->addWidget(new Divider(card));
+
+    m_sourceBox = new QComboBox(card);
     m_sourceBox->addItem(QStringLiteral("官方源"));
     m_sourceBox->addItem(QStringLiteral("镜像源"));
     m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"));
     m_sourceBox->setCurrentIndex(AppSettings::instance().downloadSource() == QLatin1String("mirror")
                                      ? 1
-                                     : 0);
-    detectCard->body()->addWidget(
-        new FormField(QStringLiteral("下载源"), m_sourceBox, detectCard));
-    body->content()->insertWidget(0, detectCard);
+                                     : AppSettings::instance().downloadSource() ==
+                                               QLatin1String("custom")
+                                           ? 2
+                                           : 0);
+    connect(m_sourceBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) { updateSourceVisibility(); });
+    card->body()->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, card));
 
-    // Install steps: stage, result and a cancel entry while running.
-    auto* stepsCard = new Card(body);
-    stepsCard->body()->addWidget(
-        new SectionHeader(QStringLiteral("安装步骤"), QStringLiteral("阶段可观察，失败可重试，取消可安全收尾"),
-                          m_cancelButton, stepsCard));
-    stepsCard->body()->addWidget(new Divider(stepsCard));
+    m_mirrorRow = new QWidget(card);
+    auto* mirrorLayout = new QHBoxLayout(m_mirrorRow);
+    mirrorLayout->setContentsMargins(0, 0, 0, 0);
+    mirrorLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_mirrorEdit = new QLineEdit(m_mirrorRow);
+    m_mirrorEdit->setPlaceholderText(QStringLiteral("镜像或自定义地址，例如 https://镜像/git/ST.git"));
+    m_mirrorEdit->setAccessibleName(QStringLiteral("镜像地址"));
+    mirrorLayout->addWidget(m_mirrorEdit, 1);
+    m_mirrorField = new FormField(QStringLiteral("地址"), m_mirrorRow, card);
+    card->body()->addWidget(m_mirrorField);
 
-    const QVector<StepSpec> steps{
-        {QStringLiteral("检测目录与权限"), QStringLiteral("确认入口、相对路径与写入权限")},
-        {QStringLiteral("准备运行组件"), QStringLiteral("Node、Git 与依赖工具定位")},
-        {QStringLiteral("获取程序源码"), QStringLiteral("按所选来源下载或接管已有目录")},
-        {QStringLiteral("安装依赖"), QStringLiteral("锁文件、原生模块与插件工具")},
-        {QStringLiteral("校验与记录"), QStringLiteral("保存版本、工作区与恢复点信息")},
-    };
-    for (const StepSpec& spec : steps) {
-        auto* row = new QWidget(stepsCard);
+    m_branchEdit = new QLineEdit(card);
+    m_branchEdit->setText(QStringLiteral("release"));
+    m_branchEdit->setAccessibleName(QStringLiteral("分支"));
+    connect(m_branchEdit, &QLineEdit::textEdited, this, [this] { refresh(); });
+    m_branchField = new FormField(QStringLiteral("分支"), m_branchEdit, card);
+    m_branchField->setHint(QStringLiteral("新建检出使用该分支；已有检出在未填目标提交时对齐到分支头。"));
+    card->body()->addWidget(m_branchField);
+
+    m_commitEdit = new QLineEdit(card);
+    m_commitEdit->setPlaceholderText(QStringLiteral("留空表示跟随分支，可填完整提交"));
+    m_commitEdit->setAccessibleName(QStringLiteral("目标提交"));
+    m_commitField = new FormField(QStringLiteral("目标提交"), m_commitEdit, card);
+    card->body()->addWidget(m_commitField);
+
+    content->insertWidget(qMax(0, content->count() - 1), card);
+}
+
+void InstallPage::buildStepsCard(QWidget* container, QVBoxLayout* content) {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* card = new Card(container);
+    card->body()->addWidget(new SectionHeader(
+        QStringLiteral("安装步骤"), QStringLiteral("阶段由真实任务驱动；取消会结束本任务启动的进程"),
+        m_cancelButton, card));
+    card->body()->addWidget(new Divider(card));
+
+    const std::vector<InstallStage> order = install_stage_order();
+    for (std::size_t index = 0; index < order.size(); ++index) {
+        auto* row = new QWidget(card);
         auto* layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(theme.scaled(t.spaceSm));
         auto* column = new QVBoxLayout();
         column->setContentsMargins(0, 0, 0, 0);
         column->setSpacing(theme.scaled(2.0));
-        column->addWidget(new Label(spec.title, TextRole::kBody, row));
-        column->addWidget(new Label(spec.description, TextRole::kCaption, row));
+        column->addWidget(new Label(stage_title(order[index]), TextRole::kBody, row));
+        auto* detail = new Label(QString(), TextRole::kCaption, row);
+        detail->setWordWrap(true);
+        detail->setSelectable(true);
+        column->addWidget(detail);
         layout->addLayout(column, 1);
         auto* pill = new StatusPill(row);
-        pill->setStatus(Icon::kClock, QStringLiteral("待开始"), StatusPill::Tone::kNeutral);
+        pill->setStatus(Icon::kClock, task_stage_state_label(TaskStageState::kPending),
+                        StatusPill::Tone::kNeutral);
         layout->addWidget(pill, 0, Qt::AlignVCenter);
-        stepsCard->body()->addWidget(row);
-        m_steps.append({spec.title, pill});
+        card->body()->addWidget(row);
+        InstallStepRow entry;
+        entry.stage = order[index];
+        entry.pill = pill;
+        entry.detail = detail;
+        m_steps.append(entry);
     }
-    body->content()->insertWidget(1, stepsCard);
 
-    auto* note = new Label(
-        QStringLiteral("样机说明：正式页面的安装状态来自真实任务与探测结果；本页在未配置目录时只展示占位状态。"),
-        TextRole::kCaption, body);
-    note->setWordWrap(true);
-    body->content()->insertWidget(2, note);
+    m_progressBar = new QProgressBar(card);
+    m_progressBar->setTextVisible(false);
+    m_progressBar->setFixedHeight(theme.scaled(6.0));
+    m_progressBar->setRange(0, 100);
+    m_progressBar->setValue(0);
+    card->body()->addWidget(m_progressBar);
 
-    connect(&AppSettings::instance(), &AppSettings::profileChanged, this, &InstallPage::refresh);
-    refresh();
+    m_planPill = new StatusPill(card);
+    m_planPill->setStatus(Icon::kInfo, QStringLiteral("尚未检查"), StatusPill::Tone::kNeutral);
+    card->body()->addWidget(m_planPill, 0, Qt::AlignLeft);
+
+    m_planNote = new Label(QString(), TextRole::kCaption, card);
+    m_planNote->setWordWrap(true);
+    m_planNote->setSelectable(true);
+    card->body()->addWidget(m_planNote);
+
+    m_blockers = new Label(QString(), TextRole::kDanger, card);
+    m_blockers->setWordWrap(true);
+    m_blockers->setSelectable(true);
+    card->body()->addWidget(m_blockers);
+
+    m_resultText = new Label(QString(), TextRole::kSecondary, card);
+    m_resultText->setWordWrap(true);
+    m_resultText->setSelectable(true);
+    card->body()->addWidget(m_resultText);
+
+    content->insertWidget(qMax(0, content->count() - 1), card);
 }
 
 QString InstallPage::pageSubtitle() const {
@@ -138,6 +304,29 @@ QString InstallPage::pageSubtitle() const {
 
 void InstallPage::activate() {
     refresh();
+}
+
+InstallSource InstallPage::selectedSource() const {
+    switch (m_modeBox->currentIndex()) {
+        case 1:
+            return InstallSource::kOfficialGit;
+        case 2:
+            return InstallSource::kLauncherInstall;
+        default:
+            return InstallSource::kExistingDirectory;
+    }
+}
+
+void InstallPage::updateSourceVisibility() {
+    const bool needs_address = m_sourceBox->currentIndex() != 0;
+    m_mirrorRow->setVisible(needs_address);
+    const bool occupies_directory =
+        selectedSource() != InstallSource::kExistingDirectory;
+    m_commitEdit->setEnabled(occupies_directory);
+    m_commitField->setHint(
+        occupies_directory
+            ? QStringLiteral("固定版本部署时填写完整提交；已有检出会根据它执行检出。")
+            : QStringLiteral("接管已有目录不会改动工作区，因此不使用目标提交。"));
 }
 
 void InstallPage::chooseFolder() {
@@ -152,59 +341,490 @@ void InstallPage::chooseFolder() {
     refresh();
 }
 
+void InstallPage::setProfile(const Profile& profile) {
+    m_profile = profile;
+    const TavernInstance* instance = m_profile.active_instance();
+    if (instance != nullptr && m_pathEdit->text().trimmed().isEmpty()) {
+        m_pathEdit->setText(QDir::toNativeSeparators(
+            text_from_utf8(resolve_relative(m_profile.data_space_root, instance->relative_path))));
+    }
+    refresh();
+}
+
+void InstallPage::setControllers(TaskController* tasks, InstallController* install) {
+    m_tasks = tasks;
+    if (m_install == install) {
+        return;
+    }
+    if (m_install != nullptr) {
+        disconnect(m_install, nullptr, this, nullptr);
+    }
+    m_install = install;
+    if (m_install != nullptr) {
+        connect(m_install, &InstallController::stage_detail, this,
+                [this](const QString& stage_id, const QString& detail) {
+                    showStageDetail(stage_id, detail);
+                });
+        connect(m_install, &InstallController::finished, this, [this](const InstallOutcome& outcome) {
+            handleFinished(outcome.ok, outcome.cancelled, outcome.error, outcome.failed_stage,
+                           outcome.instance, outcome.commit, outcome.version,
+                           outcome.dependencies_ready);
+        });
+    }
+    if (m_tasks != nullptr) {
+        connect(m_tasks, &TaskController::progress_changed, this,
+                [this](const QString&, int percent, const QString&) {
+                    if (m_running) {
+                        m_progressBar->setValue(qBound(0, percent, 100));
+                    }
+                });
+        connect(m_tasks, &TaskController::finished, this,
+                [this](const QString&, const TaskController::Outcome&) { refresh(); });
+    }
+    refresh();
+}
+
+void InstallPage::setBlockers(const InstallPlan& plan) {
+    QStringList required;
+    QStringList optional;
+    for (const InstallBlocker& blocker : plan.blockers) {
+        const QString line =
+            QStringLiteral("· %1：%2").arg(text_from_utf8(blocker.tool), text_from_utf8(blocker.detail));
+        if (blocker.requirement == ToolRequirement::kRequired) {
+            required.append(line);
+        } else {
+            optional.append(line);
+        }
+    }
+    m_blockedCount = static_cast<int>(required.size());
+    m_blockersText.clear();
+    if (!required.isEmpty()) {
+        m_blockersText +=
+            QStringLiteral("阻塞项（修正后才能开始）：\n%1").arg(required.join(QLatin1Char('\n')));
+    }
+    if (!optional.isEmpty()) {
+        if (!m_blockersText.isEmpty()) {
+            m_blockersText += QLatin1Char('\n');
+        }
+        m_blockersText +=
+            QStringLiteral("限制项（不影响接管与记录，但影响运行）：\n%1").arg(optional.join(QLatin1Char('\n')));
+    }
+    if (m_blockers != nullptr) {
+        m_blockers->setText(m_blockersText);
+    }
+
+    QStringList summary;
+    summary.append(QStringLiteral("阶段 %1 个 · 工具 Git %2 · Node %3 · npm %4")
+                       .arg(plan.steps.size())
+                       .arg(plan.tools.git.ok() ? text_from_utf8(path_to_utf8(plan.tools.git.executable))
+                                                : QStringLiteral("未找到"))
+                       .arg(plan.tools.node.ok() ? text_from_utf8(path_to_utf8(plan.tools.node.executable))
+                                                 : QStringLiteral("未找到"))
+                       .arg(plan.tools.npm.ok() ? text_from_utf8(path_to_utf8(plan.tools.npm.executable))
+                                                : QStringLiteral("未找到")));
+    if (const InstallStep* fetch = plan.find(InstallStage::kFetchSource)) {
+        summary.append(QStringLiteral("源码阶段：%1").arg(text_from_utf8(fetch->title)));
+    }
+    if (const InstallStep* dependencies = plan.find(InstallStage::kPrepareDependencies)) {
+        summary.append(QStringLiteral("依赖阶段：%1（%2）")
+                           .arg(text_from_utf8(dependencies->title),
+                                dependencies->kind == InstallStepKind::kCommand
+                                    ? QStringLiteral("调用 npm")
+                                    : QStringLiteral("环境内完成")));
+    }
+    m_planSummary = summary.join(QStringLiteral(" · "));
+    if (m_planNote != nullptr) {
+        m_planNote->setText(m_planSummary);
+    }
+    if (m_planPill != nullptr) {
+        if (m_blockedCount > 0) {
+            m_planPill->setStatus(Icon::kAlert, QStringLiteral("存在阻塞项"), StatusPill::Tone::kDanger);
+        } else if (!optional.isEmpty()) {
+            m_planPill->setStatus(Icon::kInfo, QStringLiteral("可执行（有组件限制）"),
+                                  StatusPill::Tone::kWarning);
+        } else {
+            m_planPill->setStatus(Icon::kCheck, QStringLiteral("计划就绪"),
+                                  StatusPill::Tone::kSuccess);
+        }
+    }
+}
+
+void InstallPage::resetStepStates() {
+    for (int index = 0; index < m_steps.size(); ++index) {
+        setStepState(index, TaskStageState::kPending, QString());
+    }
+    m_activeStep = -1;
+    m_failedStage = -1;
+    m_resumableStage = -1;
+    m_progressBar->setValue(0);
+    m_resultText->setText(QString());
+}
+
+void InstallPage::setStepState(int index, TaskStageState state, const QString& detail) {
+    if (index < 0 || index >= m_steps.size()) {
+        return;
+    }
+    InstallStepRow& row = m_steps[index];
+    if (row.pill != nullptr) {
+        row.pill->setStatus(icon_for_state(state), task_stage_state_label(state),
+                            tone_for_state(state));
+    }
+    if (row.detail != nullptr && !detail.isEmpty()) {
+        row.detail->setText(detail);
+    }
+}
+
+int InstallPage::index_for_stage_id(const QString& stage_id) const {
+    const std::vector<InstallStage> order = install_stage_order();
+    bool numeric = false;
+    const int as_number = stage_id.toInt(&numeric);
+    if (numeric && as_number >= 0 && as_number < static_cast<int>(order.size())) {
+        return as_number;
+    }
+    const std::string wanted = utf8_from_text(stage_id);
+    for (std::size_t index = 0; index < order.size(); ++index) {
+        if (wanted == to_string(order[index])) {
+            return static_cast<int>(index);
+        }
+    }
+    // The plan step titles are the last fallback, so a controller that reports a
+    // title instead of an identifier still lights the right row.
+    for (std::size_t index = 0; index < order.size(); ++index) {
+        if (stage_id == stage_title(order[index])) {
+            return static_cast<int>(index);
+        }
+    }
+    return -1;
+}
+
+void InstallPage::showStageDetail(const QString& stage_id, const QString& detail) {
+    const int index = index_for_stage_id(stage_id);
+    if (index < 0) {
+        return;
+    }
+    for (int earlier = 0; earlier < index; ++earlier) {
+        if (m_steps[earlier].pill != nullptr &&
+            m_steps[earlier].pill->text() == task_stage_state_label(TaskStageState::kPending)) {
+            setStepState(earlier, TaskStageState::kSucceeded, QString());
+        }
+    }
+    m_activeStep = index;
+    setStepState(index, TaskStageState::kRunning, detail);
+}
+
 void InstallPage::startInstall() {
-    const QString path = m_pathEdit->text().trimmed();
-    if (path.isEmpty()) {
-        // Field level validation instead of a dialog at submit time.
+    m_pathField->clearError();
+    m_resultText->setText(QString());
+    m_failedStage = -1;
+    m_resumableStage = -1;
+
+    const QString typed = m_pathEdit->text().trimmed();
+    if (typed.isEmpty()) {
         m_pathField->setError(QStringLiteral("请先选择酒馆目录或资料空间。"));
         m_pathEdit->setFocus();
         return;
     }
-    if (!QFileInfo::exists(path)) {
+    const QFileInfo info(typed);
+    if (selectedSource() == InstallSource::kExistingDirectory && !info.isDir()) {
         m_pathField->setError(
-            QStringLiteral("目录不存在或不可访问：%1（可在文件选择中重新指定）").arg(path));
+            QStringLiteral("接管已有目录需要选择已存在的目录：%1").arg(typed));
         m_pathEdit->setFocus();
         return;
     }
-    m_pathField->clearError();
-    m_modeField->clearError();
-    m_running = true;
-    for (auto& step : m_steps) {
-        step.second->setStatus(Icon::kSync, QStringLiteral("进行中"), StatusPill::Tone::kInfo);
+    if (selectedSource() != InstallSource::kExistingDirectory) {
+        const QString writable_root = info.exists() ? typed : info.absolutePath();
+        if (!QFileInfo(writable_root).isWritable()) {
+            m_pathField->setError(
+                QStringLiteral("安装位置不可写：%1（请换一个目录或调整权限）").arg(writable_root));
+            m_pathEdit->setFocus();
+            return;
+        }
     }
-    AppSettings::instance().setProfilePath(path);
-    AppSettings::instance().setProfileOrigin(
-        m_modeBox->currentIndex() == 0 ? QStringLiteral("existing") : QStringLiteral("github"));
-    emit taskRequested(QStringLiteral("install-tavern"), QStringLiteral("安装或更新酒馆"),
-                       QStringLiteral("样机任务：阶段与结果会在任务区持续可见"));
+
+    const TavernInstance* active = m_profile.active_instance();
+    const QString native_root = QDir::toNativeSeparators(QDir::cleanPath(typed));
+    InstallRequest request;
+    request.source = selectedSource();
+    request.branch = m_branchEdit->text().trimmed().isEmpty()
+                         ? std::string("release")
+                         : utf8_from_text(m_branchEdit->text().trimmed());
+    request.target_commit = utf8_from_text(m_commitEdit->text().trimmed());
+    request.proxy = utf8_from_text(AppSettings::instance().proxy());
+    if (m_sourceBox->currentIndex() == 1) {
+        request.mirror_url = utf8_from_text(m_mirrorEdit->text().trimmed());
+    } else if (m_sourceBox->currentIndex() == 2) {
+        request.repository_url = utf8_from_text(m_mirrorEdit->text().trimmed());
+    }
+    if (request.source == InstallSource::kExistingDirectory && request.repository_url.empty()) {
+        // A takeover never downloads; the field is only kept for completeness.
+        request.repository_url = "https://github.com/SillyTavern/SillyTavern";
+    }
+
+    if (request.source == InstallSource::kExistingDirectory) {
+        request.instance_directory = path_from_utf8(utf8_from_text(native_root));
+        request.data_space_root =
+            path_from_utf8(utf8_from_text(QDir::toNativeSeparators(info.absolutePath())));
+        request.entry_relative_path = active != nullptr && !active->entry_relative_path.empty()
+                                          ? active->entry_relative_path
+                                          : std::string("server.js");
+    } else {
+        request.data_space_root = path_from_utf8(utf8_from_text(native_root));
+        QString instance_directory = QDir(native_root).filePath(QStringLiteral("SillyTavern"));
+        if (active != nullptr) {
+            const QString resolved = QDir::toNativeSeparators(
+                text_from_utf8(resolve_relative(m_profile.data_space_root, active->relative_path)));
+            if (!resolved.isEmpty() && QFileInfo(resolved).isDir() &&
+                resolved.startsWith(native_root, Qt::CaseInsensitive)) {
+                instance_directory = resolved;
+            }
+        }
+        request.instance_directory =
+            path_from_utf8(utf8_from_text(QDir::toNativeSeparators(instance_directory)));
+        request.entry_relative_path = active != nullptr && !active->entry_relative_path.empty()
+                                          ? active->entry_relative_path
+                                          : std::string("server.js");
+        request.install_launcher = request.source == InstallSource::kLauncherInstall;
+        if (request.install_launcher) {
+            request.launcher_directory =
+                path_from_utf8(utf8_from_text(native_root + QStringLiteral("/Launcher")));
+        }
+    }
+
+    const QString relative_root = QDir::toNativeSeparators(
+        text_from_utf8(path_to_utf8(request.data_space_root)));
+    if (active != nullptr && !active->relative_path.empty()) {
+        request.instance_id = active->instance_id;
+    } else {
+        request.instance_id = utf8_from_text(stable_id(
+            QStringLiteral("instance-"),
+            relative_root + QLatin1Char('|') + text_from_utf8(path_to_utf8(request.instance_directory))));
+    }
+
+    if (m_install == nullptr) {
+        m_planPill->setStatus(Icon::kAlert, QStringLiteral("运行层未接入"), StatusPill::Tone::kWarning);
+        m_resultText->setText(
+            QStringLiteral("运行层尚未接入，无法执行真实安装；目录与工具检查完成后仍需任务控制器"
+                           "驱动。"));
+        return;
+    }
+
+    const InstallTools tools = locate_install_tools(request);
+    const bool existing_repository = QFileInfo(
+        QDir::toNativeSeparators(text_from_utf8(path_to_utf8(request.instance_directory))) +
+        QStringLiteral("/.git")).exists();
+    const bool dependencies_present = has_dependency_tree(request.instance_directory);
+    m_plan = plan_install(request, tools, existing_repository, dependencies_present);
+    setBlockers(m_plan);
+    if (!m_plan.ok()) {
+        m_resultText->setText(
+            QStringLiteral("计划未通过检查，未启动任何任务；修正阻塞项后重新开始。"));
+        refresh();
+        return;
+    }
+
+    resetStepStates();
+    m_running = true;
+    if (!m_install->start(request)) {
+        m_running = false;
+        m_resultText->setText(QStringLiteral("已有任务在运行，本次安装未启动。"));
+        refresh();
+        return;
+    }
+    AppSettings::instance().setProfilePath(native_root);
+    AppSettings::instance().setDownloadSource(
+        m_sourceBox->currentIndex() == 1   ? QStringLiteral("mirror")
+        : m_sourceBox->currentIndex() == 2 ? QStringLiteral("custom")
+                                           : QStringLiteral("official"));
+    // A short plan can finish inside start(); the result text then already
+    // carries the outcome and must not be replaced by the start notice.
+    if (m_running) {
+        m_resultText->setText(QStringLiteral("任务已启动，阶段状态来自真实执行结果。"));
+    }
     refresh();
 }
 
 void InstallPage::cancelInstall() {
-    if (!m_running) {
+    if (!m_running || m_install == nullptr) {
         return;
     }
+    m_install->cancel();
+    m_resultText->setText(
+        QStringLiteral("已请求取消：任务会结束本次启动的进程，并保留可恢复阶段。"));
+    refresh();
+}
+
+void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, InstallStage failed_stage,
+                                 const TavernInstance& instance, const std::string& commit,
+                                 const std::string& version, bool dependencies_ready) {
     m_running = false;
-    for (auto& step : m_steps) {
-        step.second->setStatus(Icon::kClose, QStringLiteral("已取消"), StatusPill::Tone::kNeutral);
+    if (ok) {
+        for (int index = 0; index < m_steps.size(); ++index) {
+            setStepState(index, TaskStageState::kSucceeded, QString());
+        }
+        m_progressBar->setValue(100);
+
+        // The controller never writes the profile: it reports the instance it
+        // validated, and the window stores it atomically.
+        TavernInstance stored = instance;
+        if (stored.instance_id.empty()) {
+            stored.instance_id = utf8_from_text(stable_id(
+                QStringLiteral("instance-"), text_from_utf8(path_to_utf8(m_plan.request.data_space_root)) +
+                                                 QLatin1Char('|') +
+                                                 text_from_utf8(path_to_utf8(
+                                                     m_plan.request.instance_directory))));
+        }
+        if (!commit.empty()) {
+            stored.commit = commit;
+        }
+        if (!version.empty()) {
+            stored.version_hint = version;
+        }
+        if (stored.entry_relative_path.empty()) {
+            stored.entry_relative_path = m_plan.request.entry_relative_path.empty()
+                                             ? std::string("server.js")
+                                             : m_plan.request.entry_relative_path;
+        }
+        if (stored.branch.empty()) {
+            stored.branch = m_plan.request.branch.empty() ? std::string("release")
+                                                          : m_plan.request.branch;
+        }
+        if (stored.relative_path.empty()) {
+            if (const std::optional<std::string> relative = relative_inside(
+                    path_to_utf8(m_plan.request.data_space_root),
+                    path_to_utf8(m_plan.request.instance_directory))) {
+                stored.relative_path = *relative;
+            }
+        }
+        stored.active = true;
+        // Without a relative instance path and a material space root the frozen
+        // validation would refuse the profile, so nothing is requested.
+        const bool can_record = !stored.relative_path.empty() && !stored.instance_id.empty() &&
+                                !m_plan.request.data_space_root.empty();
+
+        if (can_record) {
+            Profile profile = m_profile;
+            profile.data_space_root = path_to_utf8(m_plan.request.data_space_root);
+            if (profile.display_name.empty()) {
+                const QString root_text =
+                    QDir::toNativeSeparators(text_from_utf8(profile.data_space_root));
+                const QString leaf = QFileInfo(root_text).fileName();
+                profile.display_name = utf8_from_text(leaf.isEmpty() ? root_text : leaf);
+            }
+            for (TavernInstance& existing : profile.instances) {
+                if (existing.instance_id == stored.instance_id ||
+                    (!stored.relative_path.empty() &&
+                     existing.relative_path == stored.relative_path)) {
+                    existing = stored;
+                } else {
+                    existing.active = false;
+                }
+            }
+            bool present = false;
+            for (const TavernInstance& existing : profile.instances) {
+                if (existing.instance_id == stored.instance_id) {
+                    present = true;
+                }
+            }
+            if (!present) {
+                profile.instances.push_back(stored);
+            }
+            profile.scope.kind = core::ScopeKind::kTavernOnly;
+            profile.scope.tavern_relative_path = stored.relative_path;
+            profile.updated_utc =
+                QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
+            m_profile = profile;
+        }
+
+        QStringList result;
+        result.append(QStringLiteral("安装完成：%1")
+                          .arg(QDir::toNativeSeparators(
+                              text_from_utf8(path_to_utf8(m_plan.request.instance_directory)))));
+        result.append(QStringLiteral("版本 %1 · 提交 %2 · 依赖%3")
+                          .arg(stored.version_hint.empty() ? QStringLiteral("未读取")
+                                                           : text_from_utf8(stored.version_hint),
+                               stored.commit.empty() ? QStringLiteral("未读取")
+                                                     : text_from_utf8(stored.commit),
+                               dependencies_ready ? QStringLiteral("已就绪")
+                                                  : QStringLiteral("未准备")));
+        if (!can_record) {
+            result.append(QStringLiteral(
+                "未能确定实例相对路径或资料空间根目录，未请求写入档案；请在设置页确认根目录。"));
+        }
+        m_resultText->setText(result.join(QStringLiteral(" · ")));
+        if (can_record) {
+            emit profileSaveRequested(m_profile);
+        }
+        refresh();
+        return;
     }
-    emit taskRequested(QStringLiteral("install-tavern"), QStringLiteral("取消安装"),
-                       QStringLiteral("样机任务：取消会清理自己创建的进程并保留可恢复阶段"));
+
+    if (cancelled) {
+        if (m_activeStep >= 0) {
+            setStepState(m_activeStep, TaskStageState::kCancelled, QString());
+        }
+        m_resultText->setText(
+            QStringLiteral("任务已取消：本任务启动的进程已结束，未完成的阶段可以安全重跑。"));
+        refresh();
+        return;
+    }
+
+    int failed_index = -1;
+    const std::vector<InstallStage> order = install_stage_order();
+    for (std::size_t index = 0; index < order.size(); ++index) {
+        if (order[index] == failed_stage) {
+            failed_index = static_cast<int>(index);
+        }
+    }
+    m_failedStage = failed_index;
+    if (failed_index >= 0) {
+        setStepState(failed_index, TaskStageState::kFailed, error);
+        for (int later = failed_index + 1; later < m_steps.size(); ++later) {
+            setStepState(later, TaskStageState::kSkipped, QString());
+        }
+    }
+    if (const InstallStep* step = m_plan.find(failed_stage)) {
+        if (step->resumable) {
+            m_resumableStage = failed_index;
+        }
+    }
+
+    QStringList lines;
+    lines.append(QStringLiteral("失败阶段：%1").arg(stage_title(failed_stage)));
+    if (m_resumableStage >= 0) {
+        lines.append(QStringLiteral("可恢复阶段：%1（修正后可以重新执行该阶段）")
+                         .arg(stage_title(failed_stage)));
+    } else {
+        lines.append(QStringLiteral("该阶段不可直接重跑：请先修正配置或环境，再重新开始。"));
+    }
+    if (!error.isEmpty()) {
+        lines.append(error);
+    }
+    m_resultText->setText(lines.join(QLatin1Char('\n')));
     refresh();
 }
 
 void InstallPage::refresh() {
     const QString path = m_pathEdit->text().trimmed();
     if (path.isEmpty()) {
-        m_detectionPill->setStatus(Icon::kInfo, QStringLiteral("未检测"), StatusPill::Tone::kNeutral);
-    } else if (QFileInfo::exists(path)) {
-        m_detectionPill->setStatus(Icon::kCheck, QStringLiteral("目录可用"), StatusPill::Tone::kSuccess);
+        m_detectionPill->setStatus(Icon::kInfo, QStringLiteral("未选择"), StatusPill::Tone::kNeutral);
+    } else if (!QFileInfo::exists(path)) {
+        m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("目录不存在"),
+                                   StatusPill::Tone::kDanger);
+    } else if (selectedSource() == InstallSource::kExistingDirectory &&
+               !QFileInfo(path).isDir()) {
+        m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("不是目录"),
+                                   StatusPill::Tone::kDanger);
     } else {
-        m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("目录不可用"), StatusPill::Tone::kDanger);
+        m_detectionPill->setStatus(Icon::kCheck, QStringLiteral("目录可用"),
+                                   StatusPill::Tone::kSuccess);
     }
     m_cancelButton->setVisible(m_running);
     m_installButton->setText(m_running ? QStringLiteral("安装进行中…") : QStringLiteral("安装或更新"));
     m_installButton->setEnabled(!m_running);
+    m_modeBox->setEnabled(!m_running);
+    m_sourceBox->setEnabled(!m_running);
+    m_pathEdit->setEnabled(!m_running);
+    updateSourceVisibility();
 }
 
 }  // namespace stsync::desktop

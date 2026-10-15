@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace stsync::test {
@@ -45,28 +46,27 @@ inline void report_failure(const char* file, int line, const std::string& messag
     failures().push_back(stream.str());
 }
 
+// Enumerations have no stream insertion operator, so a failed comparison would
+// otherwise not compile. They are reported through their underlying value; a case
+// that needs a name must convert before comparing.
 template <typename T>
 std::string describe(const T& value) {
-    std::ostringstream stream;
-    stream << value;
-    return stream.str();
-}
-
-inline std::string describe(bool value) {
-    return value ? "true" : "false";
-}
-
-// Types that have no usable stream insertion.
-inline std::string describe(char32_t value) {
-    return std::to_string(static_cast<std::uint32_t>(value));
-}
-
-inline std::string describe(char value) {
-    return std::string(1, value);
-}
-
-inline std::string describe(const std::string& value) {
-    return value;
+    if constexpr (std::is_enum_v<T>) {
+        using Underlying = std::underlying_type_t<T>;
+        return std::to_string(static_cast<long long>(static_cast<Underlying>(value)));
+    } else if constexpr (std::is_same_v<T, char>) {
+        return std::string(1, value);
+    } else if constexpr (std::is_same_v<T, char32_t>) {
+        return std::to_string(static_cast<std::uint32_t>(value));
+    } else if constexpr (std::is_same_v<T, bool>) {
+        return value ? "true" : "false";
+    } else if constexpr (std::is_same_v<T, std::string>) {
+        return value;
+    } else {
+        std::ostringstream stream;
+        stream << value;
+        return stream.str();
+    }
 }
 
 inline std::string describe(const char* value) {

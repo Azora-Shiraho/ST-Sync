@@ -51,6 +51,9 @@ endif()
 
 if(STSYNC_BUILD_DESKTOP)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/CMakeLists.txt")
+        # The desktop directory requires Qt itself; this lookup exists only so the
+        # summary below reports the version that was found instead of "not found".
+        stsync_find_qt(_stsync_qt_found)
         add_subdirectory(apps/desktop)
     else()
         message(WARNING "STSYNC_BUILD_DESKTOP is ON but apps/desktop is not present")
