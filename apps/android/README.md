@@ -8,7 +8,7 @@
 | --- | --- |
 | `settings.gradle.kts`、`build.gradle.kts` | 仓库与插件配置，版本集中在 `gradle/libs.versions.toml` |
 | `gradle.properties` | JDK 21 工具链、AndroidX、并行与缓存开关；应用字节码目标为 JVM 17 |
-| `app/build.gradle.kts` | 应用模块、Compose、`externalNativeBuild` 指向 `app/src/main/cpp` |
+| `app/build.gradle.kts` | 应用模块、Compose、`externalNativeBuild` 指向 `app/src/main/cpp`；原生构建开启 NDK 灵活页大小支持以满足 16 KB 页对齐 |
 | `app/src/main/AndroidManifest.xml` | 启动 Activity |
 | `app/src/main/kotlin/stsync/bridge/StsyncBridge.kt` | JNI 声明（`object` 加 `@JvmStatic external fun`，与 JVM 验证程序同名同签名） |
 | `app/src/main/kotlin/stsync/bridge/OnDeviceCheck.kt` | 设备侧核对：读取打包进 APK 的共享样本，经 JNI 逐项核对核心与协议 |
@@ -61,7 +61,8 @@ AGP 8.7.3、Kotlin 2.0.21、Compose BOM 2024.10.01、Gradle 8.11.1，运行在 J
 
 - 同一份 `jni/src/stsync_jni.cpp` 在 JVM 上构建成功，并通过 `tests/jni/run-jni-verification.ps1` 的全部 309 项检查；
 - Kotlin 编译、NDK 原生构建、APK 打包、签名与安装全部完成，`libstsync_jni.so` 与 `libc++_shared.so` 同时产出 `arm64-v8a` 与 `x86_64`，APK 约 13.4 MB；
-- 真机冷启动成功（约 0.55 秒），进程存活，`System.loadLibrary` 解析成功；
+- 真机冷启动成功（约 0.5 秒），进程存活，`System.loadLibrary` 解析成功，启动后前台窗口为本应用，没有系统兼容性提示；
+- APK 内六个原生库的 ELF LOAD 段全部按 16 KB 对齐（`p_align` 为 0x4000 且偏移与地址同余），`zipalign -P 16` 校验通过；对齐检查由 `tools/android/check-elf-16kb.py` 完成；
 - 设备侧核对使用与 JVM 侧同一批共享样本（样本由 Gradle 以资产目录引用 `tests/fixtures`，未复制文件），302 项检查全部通过，覆盖协议标识与固定限额、帧头往返与拒绝路径、负载校验、八个协议样本的逐字节往返、64 位精度、规范 JSON 的拒绝路径、判定用例与共识推进；
 - 设备侧报告写入应用私有目录，日志标签为 `STSYNC-ONDEVICE`。
 

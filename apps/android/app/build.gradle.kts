@@ -29,7 +29,14 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++20")
-                arguments += listOf("-DANDROID_STL=c++_shared")
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    // Android 16 checks every packaged library for 16 KB page
+                    // alignment regardless of the device page size; without this
+                    // the NDK links LOAD segments at 4 KB and the system shows a
+                    // compatibility dialog when the app starts.
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                )
             }
         }
     }

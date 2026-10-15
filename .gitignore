@@ -10,7 +10,7 @@ CMakeUserPresets.json
 local.properties
 gradlew
 gradlew.bat
-gradle/wrapper/gradle-wrapper.jar
+**/gradle/wrapper/gradle-wrapper.jar
 
 # IDE and editor state
 .vs/
