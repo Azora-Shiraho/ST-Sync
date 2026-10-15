@@ -14,6 +14,7 @@
 #include "stsync/core/plan.hpp"
 #include "stsync/core/relative_path.hpp"
 #include "stsync/core/sha256.hpp"
+#include "stsync/core/sync_scope.hpp"
 #include "stsync/core/tavern_layout.hpp"
 #include "stsync/core/utf8.hpp"
 #include "stsync/protocol/json.hpp"
@@ -742,4 +743,95 @@ STSYNC_TEST(layout_default_exclusions_match_documented_scope) {
                     std::string("git_worktree"));
     STSYNC_CHECK_EQ(std::string(core::to_string(core::ExclusionReason::kDependencyTree)),
                     std::string("dependency_tree"));
+}
+
+STSYNC_TEST(scope_tavern_only_classifies_program_and_user_content) {
+    core::SyncScope scope;
+    scope.kind = core::ScopeKind::kTavernOnly;
+    scope.tavern_relative_path = "SillyTavern";
+
+    const std::vector<std::string> paths{"SillyTavern/server.js",
+                                         "SillyTavern/public/index.html",
+                                         "SillyTavern/data/default-user/settings.json",
+                                         "SillyTavern/node_modules/left-pad/index.js",
+                                         ".stsync/tasks.db",
+                                         "附加资料/角色卡/爱丽丝.png"};
+    const core::ScopePlan plan = core::plan_scope(scope, paths);
+    STSYNC_CHECK_EQ(plan.entries.size(), paths.size());
+    STSYNC_CHECK_EQ(plan.managed_program, static_cast<std::size_t>(2));
+    STSYNC_CHECK_EQ(plan.user_content, static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(plan.excluded, static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(plan.outside, static_cast<std::size_t>(2));
+    STSYNC_CHECK_EQ(plan.included(), static_cast<std::size_t>(3));
+
+    STSYNC_CHECK(plan.entries[0].content == core::ContentClass::kManagedProgram);
+    STSYNC_CHECK(plan.entries[0].reason == core::ScopeReason::kTavernSource);
+    STSYNC_CHECK(plan.entries[2].content == core::ContentClass::kUserContent);
+    STSYNC_CHECK(plan.entries[2].reason == core::ScopeReason::kTavernData);
+    STSYNC_CHECK(plan.entries[3].content == core::ContentClass::kExcluded);
+    STSYNC_CHECK(plan.entries[3].exclusion == core::ExclusionReason::kDependencyTree);
+    STSYNC_CHECK(plan.entries[4].content == core::ContentClass::kOutsideScope);
+    STSYNC_CHECK(plan.entries[4].reason == core::ScopeReason::kOutsideSelectedScope);
+    STSYNC_CHECK(plan.entries[5].content == core::ContentClass::kOutsideScope);
+    STSYNC_CHECK(plan.entries[5].reason == core::ScopeReason::kOutsideSelectedScope);
+
+    // Sync management content lies outside a tavern-only scope. It is selected
+    // and excluded by rule only when the whole material space is synchronized.
+    core::SyncScope whole;
+    whole.kind = core::ScopeKind::kWholeMaterialSpace;
+    const core::ScopePlan whole_plan = core::plan_scope(whole, paths);
+    STSYNC_CHECK(whole_plan.entries[4].content == core::ContentClass::kExcluded);
+    STSYNC_CHECK(whole_plan.entries[4].exclusion == core::ExclusionReason::kSyncMetadata);
+    STSYNC_CHECK_EQ(std::string(core::to_string(plan.entries[0].content)),
+                    std::string("managed_program"));
+    STSYNC_CHECK_EQ(std::string(core::to_string(core::ScopeKind::kTavernOnly)),
+                    std::string("tavern_only"));
+}
+
+STSYNC_TEST(scope_extras_whole_space_and_extra_exclusions) {
+    core::SyncScope scope;
+    scope.kind = core::ScopeKind::kTavernWithExtras;
+    scope.tavern_relative_path = "SillyTavern-Launcher/SillyTavern";
+    scope.extras = {"附加资料/角色卡", "附加资料/世界书"};
+    scope.exclusions = {"附加资料/角色卡/私有"};
+
+    const std::vector<std::string> paths{"SillyTavern-Launcher/SillyTavern/server.js",
+                                         "SillyTavern-Launcher/SillyTavern/data/次要用户/设置.json",
+                                         "附加资料/角色卡/爱丽丝.png",
+                                         "附加资料/角色卡/私有/草稿.png",
+                                         "附加资料/预设/默认.json",
+                                         "SillyTavern-Launcher/launcher.sh"};
+    const core::ScopePlan plan = core::plan_scope(scope, paths);
+    STSYNC_CHECK_EQ(plan.managed_program, static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(plan.user_content, static_cast<std::size_t>(2));
+    STSYNC_CHECK_EQ(plan.excluded, static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(plan.outside, static_cast<std::size_t>(2));
+    STSYNC_CHECK(plan.entries[3].content == core::ContentClass::kExcluded);
+    STSYNC_CHECK(plan.entries[3].reason == core::ScopeReason::kExtraExclusion);
+    STSYNC_CHECK(plan.entries[2].reason == core::ScopeReason::kExtraMaterial);
+    STSYNC_CHECK(plan.entries[4].content == core::ContentClass::kOutsideScope);
+
+    // Native separators and a trailing separator describe the same location.
+    core::SyncScope native = scope;
+    native.tavern_relative_path = "SillyTavern-Launcher\\SillyTavern\\";
+    native.extras = {"附加资料\\角色卡"};
+    native.exclusions.clear();
+    const core::ScopePlan native_plan = core::plan_scope(native, paths);
+    STSYNC_CHECK_EQ(native_plan.managed_program, plan.managed_program);
+    STSYNC_CHECK_EQ(native_plan.user_content, static_cast<std::size_t>(3));
+    STSYNC_CHECK_EQ(native_plan.excluded, static_cast<std::size_t>(0));
+    STSYNC_CHECK_EQ(native_plan.outside, static_cast<std::size_t>(2));
+
+    core::SyncScope whole;
+    whole.kind = core::ScopeKind::kWholeMaterialSpace;
+    const core::ScopePlan whole_plan = core::plan_scope(whole, paths);
+    STSYNC_CHECK_EQ(whole_plan.outside, static_cast<std::size_t>(0));
+    STSYNC_CHECK_EQ(whole_plan.excluded, static_cast<std::size_t>(0));
+    STSYNC_CHECK_EQ(whole_plan.included(), paths.size());
+    // Without a tavern path the data root is the conventional one, so the user
+    // directory and the extras are classified as user content.
+    STSYNC_CHECK(whole_plan.entries[1].content == core::ContentClass::kUserContent);
+    STSYNC_CHECK(whole_plan.entries[2].content == core::ContentClass::kUserContent);
+    STSYNC_CHECK_EQ(std::string(core::to_string(core::ContentClass::kOutsideScope)),
+                    std::string("outside_scope"));
 }
