@@ -264,6 +264,8 @@ void SyncDetailPanel::closePanel(bool animate) {
 void SyncDetailPanel::updateContent() {
     m_pathLabel->setText(m_record.path);
     m_pathLabel->setToolTip(m_record.path);
+    // Same text the difference table shows for this row, from the same function.
+    m_decisionText = decisionText(m_record);
     const bool conflict = isConflictAction(m_record.action);
     const bool unresolved = m_record.decision == DecisionChoice::kUnresolved;
     StatusPill::Tone tone = StatusPill::Tone::kNeutral;
@@ -281,7 +283,7 @@ void SyncDetailPanel::updateContent() {
                                     describeChange(m_record.remoteChange)));
     m_directionLabel->setText(QStringLiteral("方向：%1 · 裁决：%2")
                                   .arg(describeDirection(m_record.direction),
-                                       describeDecision(m_record.decision)));
+                                       m_decisionText));
     m_localLabel->setText(QStringLiteral("%1 · %2")
                               .arg(formatBytes(m_record.localSize),
                                    formatTimestamp(m_record.localMtimeMs)));

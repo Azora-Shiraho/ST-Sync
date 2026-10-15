@@ -14,6 +14,7 @@
 #include <QTextCursor>
 #include <QShortcut>
 #include <QScrollBar>
+#include <QSet>
 #include <QFontMetrics>
 
 #include <algorithm>
@@ -376,18 +377,18 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
     window->showPageByKey(QStringLiteral("sync"));
     pump(200);
 
-    const auto decisionText = [model](int row) {
+    const auto tableDecisionText = [model](int row) {
         return model->data(model->index(row, DiffTableModel::kDecision), Qt::DisplayRole).toString();
     };
     const QString dash = QStringLiteral("—");
-    const bool plainRowsDash = decisionText(0) == dash && decisionText(1) == dash &&
-                               decisionText(2) == dash && decisionText(3) == dash;
-    const bool conflictPending = decisionText(4) == QStringLiteral("待裁决");
+    const bool plainRowsDash = tableDecisionText(0) == dash && tableDecisionText(1) == dash &&
+                               tableDecisionText(2) == dash && tableDecisionText(3) == dash;
+    const bool conflictPending = tableDecisionText(4) == QStringLiteral("待裁决");
     // A bulk decision must not turn an undecidable row into a decided one.
     model->setDecisions({0, 1}, DecisionChoice::kKeepLocal);
-    const bool bulkIgnored = decisionText(0) == dash && decisionText(1) == dash;
+    const bool bulkIgnored = tableDecisionText(0) == dash && tableDecisionText(1) == dash;
     model->setDecision(4, DecisionChoice::kKeepLocal);
-    const bool decidedShown = decisionText(4) == QStringLiteral("保留本机");
+    const bool decidedShown = tableDecisionText(4) == QStringLiteral("保留本机");
     recorder.check(plainRowsDash && conflictPending && bulkIgnored && decidedShown,
                    QStringLiteral("裁决列语义：非冲突行显示「—」，冲突行显示待裁决与裁决结果"),
                    QStringLiteral("一致/推送/拉取/删除=%1 冲突=%2 批量不改写非冲突行=%3 已裁决=%4")
@@ -395,6 +396,71 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                        .arg(conflictPending)
                        .arg(bulkIgnored)
                        .arg(decidedShown));
+
+    // 13b. The detail panel must describe the selected row exactly like the
+    // table column does: a row that needs no decision shows the same
+    // placeholder in both places.
+    {
+        QVector<DiffRecord> panelProbes;
+        DiffRecord plain;
+        plain.path = QStringLiteral("data/default-user/characters/旧版存档/backup.png");
+        plain.action = stsync::core::SyncAction::kPropagateDeleteToLocal;
+        plain.direction = stsync::core::SyncDirection::kToLocal;
+        plain.executable = true;
+        panelProbes.append(plain);
+
+        DiffRecord pending;
+        pending.path = QStringLiteral("data/default-user/worlds/世界书.json");
+        pending.action = stsync::core::SyncAction::kConflictContent;
+        pending.direction = stsync::core::SyncDirection::kBoth;
+        pending.requiresDecision = true;
+        panelProbes.append(pending);
+
+        DiffRecord decided = pending;
+        decided.path = QStringLiteral("data/default-user/worlds/角色设定.json");
+        decided.decision = DecisionChoice::kKeepLocal;
+        panelProbes.append(decided);
+
+        model->setRecords(panelProbes);
+        pump(120);
+        bool agree = true;
+        bool panelShows = true;
+        bool coversStates = false;
+        QStringList shown;
+        QSet<QString> states;
+        for (int row = 0; row < panelProbes.size(); ++row) {
+            syncPage->openDetailForProxyRow(row);
+            pump(160);
+            const QString panelValue = syncPage->detailPanel()->shownDecisionText();
+            const DiffRecord& shownRecord = syncPage->detailPanel()->record();
+            // The shared function is the reference: table column, accessible
+            // text and panel must all agree with it for the shown record.
+            const QString sharedValue = stsync::desktop::decisionText(shownRecord);
+            const QAbstractItemModel* shownModel = syncPage->tableView()->model();
+            const QString tableValue =
+                shownModel->data(shownModel->index(row, DiffTableModel::kDecision),
+                                 Qt::DisplayRole)
+                    .toString();
+            panelShows = panelShows && syncPage->detailPanel()->isRecordShown();
+            shown.append(QStringLiteral("%1=%2").arg(row).arg(panelValue));
+            states.insert(panelValue);
+            agree = agree && panelValue == tableValue && panelValue == sharedValue;
+        }
+        coversStates = states.contains(QStringLiteral("—")) &&
+                       states.contains(QStringLiteral("待裁决")) &&
+                       states.contains(QStringLiteral("保留本机"));
+        syncPage->detailPanel()->closePanel(false);
+        pump(80);
+        model->setRecords(probeRecords);
+        pump(60);
+        recorder.check(agree && coversStates && panelShows,
+                       QStringLiteral("详情面板裁决文本与表格裁决列一致：无需裁决行两处均为「—」"),
+                       QStringLiteral("%1 与表格一致=%2 覆盖三种状态=%3 面板已选中行=%4")
+                           .arg(shown.join(QStringLiteral(" ")))
+                           .arg(agree)
+                           .arg(coversStates)
+                           .arg(panelShows));
+    }
 
     // 14. Path column keeps the leaf name at the default width.
     const Qt::TextElideMode elideMode = syncPage->tableView()->textElideMode();

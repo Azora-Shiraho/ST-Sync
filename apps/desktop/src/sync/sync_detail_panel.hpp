@@ -39,6 +39,9 @@ public:
     int sourceRow() const { return m_sourceRow; }
     bool isRecordShown() const { return m_hasRecord; }
     const DiffRecord& record() const { return m_record; }
+    // The decision text currently shown in this panel. It comes from the same
+    // function the difference table uses, so both always agree.
+    QString shownDecisionText() const { return m_decisionText; }
 
     void refreshFromTheme();
 
@@ -63,6 +66,7 @@ private:
     int m_sourceRow = -1;
     bool m_hasRecord = false;
     DiffRecord m_record;
+    QString m_decisionText;
     bool m_closing = false;
 
     // The body scrolls so a short window squeezes no card or label to zero

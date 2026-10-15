@@ -199,14 +199,7 @@ QVariant DiffTableModel::data(const QModelIndex& index, int role) const {
                         .arg(formatBytes(record.remoteSize), formatTimestamp(record.remoteMtimeMs));
                 case kDecision:
                 default:
-                    // Only rows that need a decision ask for one. Everything
-                    // else shows a placeholder, so this column agrees with the
-                    // conflict and pending counters in the summary.
-                    if (record.decision != DecisionChoice::kUnresolved) {
-                        return describeDecision(record.decision);
-                    }
-                    return record.requiresDecision ? QStringLiteral("待裁决")
-                                                   : QStringLiteral("—");
+                    return decisionText(record);
             }
         case Qt::DecorationRole:
             if (index.column() == kStatus) {
@@ -278,7 +271,7 @@ QVariant DiffTableModel::data(const QModelIndex& index, int role) const {
         }
         case Qt::AccessibleTextRole:
             return QStringLiteral("%1，%2，%3")
-                .arg(record.path, describeAction(record.action), describeDecision(record.decision));
+                .arg(record.path, describeAction(record.action), decisionText(record));
         default:
             break;
     }
@@ -363,32 +356,36 @@ void DiffFilterProxy::setActionFilter(int filter) {
     if (m_actionFilter == filter) {
         return;
     }
+    beginFilterChange();
     m_actionFilter = filter;
-    invalidateFilter();
+    endFilterChange();
 }
 
 void DiffFilterProxy::setDirectionFilter(int direction) {
     if (m_directionFilter == direction) {
         return;
     }
+    beginFilterChange();
     m_directionFilter = direction;
-    invalidateFilter();
+    endFilterChange();
 }
 
 void DiffFilterProxy::setSearchText(const QString& text) {
     if (m_search == text) {
         return;
     }
+    beginFilterChange();
     m_search = text.trimmed();
-    invalidateFilter();
+    endFilterChange();
 }
 
 void DiffFilterProxy::setConflictsOnly(bool conflictsOnly) {
     if (m_conflictsOnly == conflictsOnly) {
         return;
     }
+    beginFilterChange();
     m_conflictsOnly = conflictsOnly;
-    invalidateFilter();
+    endFilterChange();
 }
 
 bool DiffFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const {
