@@ -4,7 +4,7 @@
 
 ## 1. 范围与阶段
 
-仓库根为 `ST-Sync`，产品是电脑与 Android 的原生酒馆管理应用。需求、技术方案、调研依据与双端计划位于工作区 `../docs`，属于主来源；本仓库维护实现、样本与工程文档。
+仓库根为 `ST-Sync`，产品是电脑与 Android 的原生酒馆管理应用。产品需求、技术方案、调研依据、双端计划与工程文档都在本仓库 `docs` 下，其中产品与设计部分属于主来源；实现、样本与验证记录同样在本仓库维护。
 
 当前阶段为电脑端 P2：P0—P1 已完成并接受其实现、样本与构建验证，界面门槛在电脑端通过；P2 的公共模块已按接口预留并实现，桌面端接入与目录、本机运行门槛尚未通过。P3 及以后阶段的代码可以按接口预留，未通过门槛的能力不得标注为可用。
 
@@ -17,22 +17,22 @@
 | apps/desktop | 电脑端应用 |
 | apps/android、jni | Android 应用与 JNI 边界 |
 | tools、packaging | 构建辅助与交付配置 |
-| docs | 工程文档 |
+| docs | 产品与设计主来源、工程文档 |
 
-工作区中的 `ST-Android同步`、`SillyTavern-reference` 与 `旧版存档` 为既有资料，只读参考：不移动、不删除、不改写既有实现与存档；用户资料空间与真实酒馆目录不属于本仓库范围。工作区 `docs` 是产品需求、技术设计、调研依据与双端计划的主来源，由负责人维护；代理按必读路由读取，需要改动时先核对对应主来源，再同步本仓库的实现与工程文档。
+本仓库 `docs` 是产品需求、技术设计、调研依据与双端计划的主来源，由负责人维护；代理按必读路由读取，需要改动时先核对对应主来源，再同步实现与工程文档。工作区中的 `ST-Android同步`、`SillyTavern-reference` 与 `旧版存档` 位于本仓库之外，属于既有资料，只读参考：不移动、不删除、不改写其中的实现与存档；用户资料空间与真实酒馆目录也不属于本仓库范围。
 
 ## 3. 必读路由
 
 | 任务 | 必读 |
 | --- | --- |
-| 了解产品范围与功能 | `../docs/product/需求与功能总览.md` |
-| 修改判定、计划或共识 | `core/README.md`、`../docs/shared/双端协同实施约定.md` |
-| 修改消息、能力、状态或错误 | `protocol/README.md`、`../docs/shared/双端协同实施约定.md` |
-| 修改目录、映射或安装布局 | `../docs/shared/仓库与安装目录设计.md`、`core/README.md` |
-| 修改更新、版本或程序来源 | `../docs/shared/更新与同步协同设计.md` |
-| 修改酒馆资料与插件规则 | `../docs/shared/酒馆数据与插件同步设计.md` |
-| 电脑端界面与平台实现 | `../docs/desktop/电脑端技术设计.md`、`../docs/desktop/电脑端实施计划.md`、`apps/desktop/README.md` |
-| Android 实现 | `../docs/android/Android端技术设计.md`、`../docs/android/Android端实施计划.md` |
+| 了解产品范围与功能 | `docs/product/需求与功能总览.md` |
+| 修改判定、计划或共识 | `core/README.md`、`docs/shared/双端协同实施约定.md` |
+| 修改消息、能力、状态或错误 | `protocol/README.md`、`docs/shared/双端协同实施约定.md` |
+| 修改目录、映射或安装布局 | `docs/shared/仓库与安装目录设计.md`、`core/README.md` |
+| 修改更新、版本或程序来源 | `docs/shared/更新与同步协同设计.md` |
+| 修改酒馆资料与插件规则 | `docs/shared/酒馆数据与插件同步设计.md` |
+| 电脑端界面与平台实现 | `docs/desktop/电脑端技术设计.md`、`docs/desktop/电脑端实施计划.md`、`apps/desktop/README.md` |
+| Android 实现 | `docs/android/Android端技术设计.md`、`docs/android/Android端实施计划.md` |
 | 修改样本 | `tests/fixtures/README.md` |
 | 构建、测试或环境准备 | `docs/构建与验证环境.md` |
 

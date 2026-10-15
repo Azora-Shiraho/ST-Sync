@@ -18,14 +18,14 @@ ST-Sync 把酒馆的安装、运行、更新和双端资料同步收进一个原
 
 ## 开始了解
 
-- 需求与功能范围：见工作区文档中的[需求与功能总览](../docs/product/需求与功能总览.md)。
-- 技术方向与目录约定：[技术方案](../docs/shared/ST-Sync-技术方案.md)、[仓库与安装目录设计](../docs/shared/仓库与安装目录设计.md)。
-- 电脑端实施顺序与验收方法：[电脑端实施计划](../docs/desktop/电脑端实施计划.md)。
-- 手机端实施顺序：[Android 端实施计划](../docs/android/Android端实施计划.md)。
+- 需求与功能范围：[需求与功能总览](docs/product/需求与功能总览.md)。
+- 技术方向与目录约定：[技术方案](docs/shared/ST-Sync-技术方案.md)、[仓库与安装目录设计](docs/shared/仓库与安装目录设计.md)。
+- 电脑端实施顺序与验收方法：[电脑端实施计划](docs/desktop/电脑端实施计划.md)。
+- 手机端实施顺序：[Android 端实施计划](docs/android/Android端实施计划.md)。
 
 ## 参与开发
 
-工程文档入口见[工程文档](docs/README.md)，其中包含构建环境、验证记录与当前进展。协作要求与代理读取路径见 [AGENTS.md](AGENTS.md)，协议字段布局与固定限额见 [protocol/README.md](protocol/README.md)。
+文档入口见[项目文档](docs/README.md)，其中包含产品与设计主来源、构建环境、验证记录与当前进展。协作要求与代理读取路径见 [AGENTS.md](AGENTS.md)，协议字段布局与固定限额见 [protocol/README.md](protocol/README.md)。
 
 公共判定与协议库位于 `core` 与 `protocol`，电脑应用位于 `apps/desktop`，Android 应用位于 `apps/android`，固定样本位于 `tests/fixtures`。
 
