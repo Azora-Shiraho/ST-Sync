@@ -14,6 +14,7 @@
 #include "stsync/core/plan.hpp"
 #include "stsync/core/relative_path.hpp"
 #include "stsync/core/sha256.hpp"
+#include "stsync/core/tavern_layout.hpp"
 #include "stsync/core/utf8.hpp"
 #include "stsync/protocol/json.hpp"
 #include "test_support.hpp"
@@ -591,4 +592,154 @@ STSYNC_TEST(consensus_verified_requires_opt_in) {
     relaxed.advance_on_verified = true;
     core::apply_task_result(baseline, result, relaxed);
     STSYNC_CHECK_EQ(baseline.entries.size(), static_cast<std::size_t>(1));
+}
+
+namespace {
+
+core::DirectoryObservation observed(const std::string& path,
+                                    const std::vector<core::LayoutMarker>& markers,
+                                    const std::string& package_name = {},
+                                    const std::string& version = {}) {
+    core::DirectoryObservation observation;
+    observation.relative_path = path;
+    observation.markers = markers;
+    observation.package_name = package_name;
+    observation.version = version;
+    return observation;
+}
+
+const std::vector<core::LayoutMarker>& tavern_markers() {
+    static const std::vector<core::LayoutMarker> markers{core::LayoutMarker::kServerEntry,
+                                                         core::LayoutMarker::kOfficialPackage,
+                                                         core::LayoutMarker::kPackageManifest,
+                                                         core::LayoutMarker::kPublicAssets,
+                                                         core::LayoutMarker::kDataRoot,
+                                                         core::LayoutMarker::kConfigFile};
+    return markers;
+}
+
+}  // namespace
+
+STSYNC_TEST(layout_detects_independent_and_renamed_taverns) {
+    // The selected directory itself is the tavern, and nothing about the
+    // directory name is used: a renamed installation is still detected.
+    std::vector<core::DirectoryObservation> observations;
+    observations.push_back(observed("", tavern_markers(), "sillytavern", "1.19.0"));
+    observations.push_back(observed("data", {core::LayoutMarker::kDataRoot,
+                                             core::LayoutMarker::kDefaultUser}));
+    observations.push_back(observed("data/default-user", {}));
+    observations.push_back(observed("data/第二个用户", {}));
+    observations.push_back(observed("node_modules", {core::LayoutMarker::kDependencyTree}));
+    observations.push_back(observed(".git", {core::LayoutMarker::kGitWorktree}));
+
+    const core::DetectionResult result = core::detect_tavern_layout(observations);
+    STSYNC_CHECK(result.ok());
+    STSYNC_CHECK_EQ(result.candidates.size(), static_cast<std::size_t>(1));
+    const core::TavernCandidate* candidate = result.primary();
+    STSYNC_CHECK(candidate != nullptr);
+    if (candidate == nullptr) {
+        return;
+    }
+    STSYNC_CHECK_EQ(candidate->relative_path, std::string());
+    STSYNC_CHECK(candidate->kind == core::LayoutKind::kTavernDirect);
+    STSYNC_CHECK_EQ(candidate->entry_relative_path, std::string("server.js"));
+    STSYNC_CHECK_EQ(candidate->version, std::string("1.19.0"));
+    STSYNC_CHECK(candidate->has_data_root);
+    STSYNC_CHECK_EQ(candidate->user_directory_count, static_cast<std::size_t>(2));
+    STSYNC_CHECK_EQ(result.material_space_root, std::string());
+    STSYNC_CHECK_EQ(result.skipped_directories, static_cast<std::size_t>(2));
+    STSYNC_CHECK(result.launcher_root.empty());
+
+    // A renamed, deeply nested tavern inside a launcher: detection uses markers,
+    // not names, so the candidate keeps the real relative path.
+    std::vector<core::DirectoryObservation> renamed;
+    renamed.push_back(observed("我的资料空间/SillyTavern-Launcher",
+                               {core::LayoutMarker::kLauncherScript,
+                                core::LayoutMarker::kLauncherWindows}));
+    renamed.push_back(observed("我的资料空间/SillyTavern-Launcher/改名后的酒馆/",
+                               tavern_markers(), "sillytavern", "1.19.0"));
+    const core::DetectionResult renamed_result = core::detect_tavern_layout(renamed);
+    STSYNC_CHECK(renamed_result.ok());
+    const core::TavernCandidate* nested = renamed_result.primary();
+    STSYNC_CHECK(nested != nullptr);
+    if (nested == nullptr) {
+        return;
+    }
+    STSYNC_CHECK_EQ(nested->relative_path,
+                    std::string("我的资料空间/SillyTavern-Launcher/改名后的酒馆"));
+    STSYNC_CHECK(nested->kind == core::LayoutKind::kTavernInLauncher);
+    STSYNC_CHECK_EQ(nested->display_name, std::string("改名后的酒馆"));
+    STSYNC_CHECK_EQ(nested->entry_relative_path,
+                    std::string("我的资料空间/SillyTavern-Launcher/改名后的酒馆/server.js"));
+    STSYNC_CHECK_EQ(renamed_result.launcher_root, std::string("我的资料空间/SillyTavern-Launcher"));
+    STSYNC_CHECK_EQ(renamed_result.material_space_root, std::string("我的资料空间"));
+}
+
+STSYNC_TEST(layout_reports_multiple_instances_and_read_failures) {
+    std::vector<core::DirectoryObservation> observations;
+    observations.push_back(
+        observed("A/ST完整", tavern_markers(), "sillytavern", "1.19.0"));
+    observations.push_back(
+        observed("A/B/第二个实例", tavern_markers(), "sillytavern", "1.18.0"));
+    observations.push_back(observed("A/没有权限", {core::LayoutMarker::kServerEntry}));
+    observations.back().readable = false;
+    observations.push_back(observed("A/只有清单", {core::LayoutMarker::kPackageManifest,
+                                                   core::LayoutMarker::kPublicAssets}));
+
+    const core::DetectionResult result = core::detect_tavern_layout(observations);
+    STSYNC_CHECK_EQ(result.candidates.size(), static_cast<std::size_t>(2));
+    STSYNC_CHECK(result.has_note(core::DetectionNote::kMultipleCandidates));
+    STSYNC_CHECK(result.has_note(core::DetectionNote::kUnreadableDirectory));
+    STSYNC_CHECK_EQ(result.material_space_root, std::string("A"));
+    STSYNC_CHECK(result.find("A/B/第二个实例") != nullptr);
+    STSYNC_CHECK(result.find("A/只有清单") == nullptr);
+    // Same confidence keeps a deterministic path order.
+    STSYNC_CHECK_EQ(result.candidates.front().relative_path, std::string("A/B/第二个实例"));
+    STSYNC_CHECK(result.candidates.front().confidence == result.candidates.back().confidence);
+
+    // Depth and candidate limits are applied in the interface layer.
+    core::DetectOptions options;
+    options.max_depth = 2;
+    const core::DetectionResult limited = core::detect_tavern_layout(observations, options);
+    STSYNC_CHECK_EQ(limited.candidates.size(), static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(limited.candidates.front().relative_path, std::string("A/ST完整"));
+
+    core::DetectOptions single;
+    single.max_candidates = 1;
+    const core::DetectionResult trimmed = core::detect_tavern_layout(observations, single);
+    STSYNC_CHECK_EQ(trimmed.candidates.size(), static_cast<std::size_t>(1));
+}
+
+STSYNC_TEST(layout_default_exclusions_match_documented_scope) {
+    const std::vector<core::ExclusionRule> rules = core::default_exclusion_rules();
+    STSYNC_CHECK_EQ(rules.size(), static_cast<std::size_t>(6));
+
+    STSYNC_CHECK(core::is_excluded(".stsync/tasks.db", rules));
+    STSYNC_CHECK(core::is_excluded(".stsync", rules));
+    STSYNC_CHECK(core::is_excluded("_sync-report/last.json", rules));
+    STSYNC_CHECK(core::is_excluded("SillyTavern/.git/config", rules));
+    STSYNC_CHECK(core::is_excluded("SillyTavern/node_modules/left-pad/index.js", rules));
+    STSYNC_CHECK(core::is_excluded("SillyTavern/__pycache__/x.pyc", rules));
+    STSYNC_CHECK(core::is_excluded("资料空间/.cache/tmp", rules));
+
+    STSYNC_CHECK(!core::is_excluded("SillyTavern/data/default-user/settings.json", rules));
+    STSYNC_CHECK(!core::is_excluded("SillyTavern/public/index.html", rules));
+    STSYNC_CHECK(!core::is_excluded("附加资料/角色卡/爱丽丝.png", rules));
+    // A name that only starts like a management directory is not excluded.
+    STSYNC_CHECK(!core::is_excluded("资料空间/.github/workflows/ci.yml", rules));
+    STSYNC_CHECK(!core::is_excluded("资料空间/gitrepo/readme.md", rules));
+
+    const std::vector<std::string> filtered = core::filter_excluded(
+        {"SillyTavern/data/default-user/settings.json", ".stsync/state.json",
+         "SillyTavern/node_modules/x.js", "附加资料/世界书/共同.json"},
+        rules);
+    STSYNC_CHECK_EQ(filtered.size(), static_cast<std::size_t>(2));
+    STSYNC_CHECK_EQ(filtered.front(), std::string("SillyTavern/data/default-user/settings.json"));
+    STSYNC_CHECK_EQ(filtered.back(), std::string("附加资料/世界书/共同.json"));
+
+    // Rules are explainable: every exclusion carries the reason shown in preview.
+    STSYNC_CHECK_EQ(std::string(core::to_string(core::ExclusionReason::kGitWorktree)),
+                    std::string("git_worktree"));
+    STSYNC_CHECK_EQ(std::string(core::to_string(core::ExclusionReason::kDependencyTree)),
+                    std::string("dependency_tree"));
 }
