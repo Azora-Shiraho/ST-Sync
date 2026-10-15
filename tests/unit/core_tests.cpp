@@ -14,6 +14,7 @@
 #include "stsync/core/plan.hpp"
 #include "stsync/core/relative_path.hpp"
 #include "stsync/core/sha256.hpp"
+#include "stsync/core/sync_mapping.hpp"
 #include "stsync/core/sync_scope.hpp"
 #include "stsync/core/tavern_layout.hpp"
 #include "stsync/core/utf8.hpp"
@@ -834,4 +835,236 @@ STSYNC_TEST(scope_extras_whole_space_and_extra_exclusions) {
     STSYNC_CHECK(whole_plan.entries[2].content == core::ContentClass::kUserContent);
     STSYNC_CHECK_EQ(std::string(core::to_string(core::ContentClass::kOutsideScope)),
                     std::string("outside_scope"));
+}
+
+STSYNC_TEST(mapping_accepts_separate_ranges_and_reports_overlap) {
+    // The documented high-level layout: the tavern directory and an extra
+    // material directory map to different target locations and never overlap.
+    std::vector<core::MappingRange> mappings;
+    core::MappingRange tavern;
+    tavern.mapping_id = "mapping-tavern";
+    tavern.source_relative = "SillyTavern-Launcher/SillyTavern";
+    tavern.target_relative = "本机酒馆";
+    mappings.push_back(tavern);
+
+    core::MappingRange cards;
+    cards.mapping_id = "mapping-cards";
+    cards.source_relative = "附加资料/角色卡";
+    cards.target_relative = "资料/角色卡";
+    mappings.push_back(cards);
+
+    const core::MappingValidation separate = core::validate_mappings(mappings);
+    STSYNC_CHECK(separate.ok());
+    STSYNC_CHECK(separate.blocking.empty());
+    STSYNC_CHECK(separate.advisories.empty());
+    STSYNC_CHECK(!core::ranges_overlap("附加资料/角色卡", "附加资料/世界书"));
+    STSYNC_CHECK(core::ranges_overlap("附加资料", "附加资料/角色卡"));
+    STSYNC_CHECK(core::ranges_overlap("资料空间", "资料空间"));
+
+    // A nested range has to be excluded from the parent range on both sides,
+    // because the same actual files must be managed by exactly one mapping.
+    std::vector<core::MappingRange> nested;
+    core::MappingRange whole;
+    whole.mapping_id = "mapping-space";
+    nested.push_back(whole);
+    core::MappingRange inside;
+    inside.mapping_id = "mapping-cards";
+    inside.source_relative = "附加资料/角色卡";
+    inside.target_relative = "资料/角色卡";
+    nested.push_back(inside);
+
+    const core::MappingValidation unresolved = core::validate_mappings(nested);
+    STSYNC_CHECK(!unresolved.ok());
+    STSYNC_CHECK_EQ(unresolved.blocking.size(), static_cast<std::size_t>(2));
+    STSYNC_CHECK(unresolved.blocking[0].kind == core::MappingIssueKind::kSourceNestedNotExcluded);
+    STSYNC_CHECK_EQ(unresolved.blocking[0].mapping_id, std::string("mapping-space"));
+    STSYNC_CHECK_EQ(unresolved.blocking[0].related_mapping_id, std::string("mapping-cards"));
+    STSYNC_CHECK_EQ(unresolved.blocking[0].path, std::string("附加资料/角色卡"));
+    STSYNC_CHECK(unresolved.blocking[1].kind == core::MappingIssueKind::kTargetNestedNotExcluded);
+    STSYNC_CHECK_EQ(std::string(core::to_string(unresolved.blocking[0].kind)),
+                    std::string("source_nested_not_excluded"));
+
+    std::vector<core::MappingRange> excluded = nested;
+    excluded[0].excluded_source = {"附加资料/角色卡"};
+    excluded[0].excluded_target = {"资料/角色卡"};
+    const core::MappingValidation resolved = core::validate_mappings(excluded);
+    STSYNC_CHECK(resolved.ok());
+
+    // An exclusion written inside the parent range is accepted as well.
+    std::vector<core::MappingRange> launcher;
+    core::MappingRange launcher_parent;
+    launcher_parent.mapping_id = "mapping-launcher";
+    launcher_parent.source_relative = "SillyTavern-Launcher";
+    launcher_parent.target_relative = "主机";
+    launcher_parent.excluded_source = {"SillyTavern"};
+    launcher_parent.excluded_target = {"酒馆"};
+    launcher.push_back(launcher_parent);
+    core::MappingRange launcher_tavern;
+    launcher_tavern.mapping_id = "mapping-tavern";
+    launcher_tavern.source_relative = "SillyTavern-Launcher/SillyTavern";
+    launcher_tavern.target_relative = "主机/酒馆";
+    launcher.push_back(launcher_tavern);
+    STSYNC_CHECK(core::validate_mappings(launcher).ok());
+}
+
+STSYNC_TEST(mapping_reports_identity_target_and_case_problems) {
+    const auto count_kind = [](const std::vector<core::MappingIssue>& issues,
+                               core::MappingIssueKind kind) {
+        return static_cast<std::size_t>(
+            std::count_if(issues.begin(), issues.end(),
+                          [kind](const core::MappingIssue& issue) { return issue.kind == kind; }));
+    };
+    const auto find_kind = [](const std::vector<core::MappingIssue>& issues,
+                              core::MappingIssueKind kind) -> const core::MappingIssue* {
+        for (const core::MappingIssue& issue : issues) {
+            if (issue.kind == kind) {
+                return &issue;
+            }
+        }
+        return nullptr;
+    };
+
+    std::vector<core::MappingRange> mappings;
+    core::MappingRange first;
+    first.mapping_id = "mapping-a";
+    first.source_relative = "资料/角色卡";
+    first.target_relative = "本机/角色卡";
+    mappings.push_back(first);
+
+    core::MappingRange duplicate_identity;
+    duplicate_identity.mapping_id = "mapping-a";
+    duplicate_identity.source_relative = "资料/世界书";
+    duplicate_identity.target_relative = "本机/世界书";
+    mappings.push_back(duplicate_identity);
+
+    core::MappingRange empty_identity;
+    empty_identity.source_relative = "资料/预设";
+    empty_identity.target_relative = "本机/预设";
+    mappings.push_back(empty_identity);
+
+    core::MappingRange colliding;
+    colliding.mapping_id = "mapping-b";
+    colliding.source_relative = "资料/预设";
+    colliding.target_relative = "本机/角色卡";
+    mappings.push_back(colliding);
+
+    const core::MappingValidation validation = core::validate_mappings(mappings);
+    STSYNC_CHECK(!validation.ok());
+    STSYNC_CHECK_EQ(validation.blocking.size(), static_cast<std::size_t>(4));
+    STSYNC_CHECK_EQ(count_kind(validation.blocking, core::MappingIssueKind::kDuplicateMappingId),
+                    static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(count_kind(validation.blocking, core::MappingIssueKind::kEmptyMappingId),
+                    static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(count_kind(validation.blocking, core::MappingIssueKind::kTargetCollision),
+                    static_cast<std::size_t>(1));
+    STSYNC_CHECK_EQ(count_kind(validation.blocking, core::MappingIssueKind::kDuplicateSourceRange),
+                    static_cast<std::size_t>(1));
+
+    const core::MappingIssue* identity =
+        find_kind(validation.blocking, core::MappingIssueKind::kDuplicateMappingId);
+    STSYNC_CHECK(identity != nullptr);
+    const core::MappingIssue* collision =
+        find_kind(validation.blocking, core::MappingIssueKind::kTargetCollision);
+    STSYNC_CHECK(collision != nullptr);
+    if (identity != nullptr && collision != nullptr) {
+        STSYNC_CHECK_EQ(identity->mapping_id, std::string("mapping-a"));
+        STSYNC_CHECK_EQ(identity->related_mapping_id, std::string("mapping-a"));
+        STSYNC_CHECK_EQ(collision->path, std::string("本机/角色卡"));
+        STSYNC_CHECK_EQ(collision->mapping_id, std::string("mapping-b"));
+        STSYNC_CHECK_EQ(collision->related_mapping_id, std::string("mapping-a"));
+    }
+    STSYNC_CHECK_EQ(std::string(core::to_string(core::MappingIssueKind::kTargetCollision)),
+                    std::string("target_collision"));
+
+    // Duplicate source ranges and invalid roots are reported separately, and the
+    // reason of the first blocking path issue is carried into the detail.
+    std::vector<core::MappingRange> bad;
+    core::MappingRange left;
+    left.mapping_id = "left";
+    left.source_relative = "资料/角色卡";
+    left.target_relative = "本机/角色卡";
+    bad.push_back(left);
+    core::MappingRange right;
+    right.mapping_id = "right";
+    right.source_relative = "资料/角色卡";
+    right.target_relative = "另一处/角色卡";
+    bad.push_back(right);
+    core::MappingRange absolute;
+    absolute.mapping_id = "absolute";
+    absolute.source_relative = "/绝对/路径";
+    absolute.target_relative = "本机/绝对";
+    bad.push_back(absolute);
+    core::MappingRange traversal;
+    traversal.mapping_id = "traversal";
+    traversal.source_relative = "资料/其他";
+    traversal.target_relative = "../越界";
+    bad.push_back(traversal);
+
+    const core::MappingValidation bad_validation = core::validate_mappings(bad);
+    STSYNC_CHECK(!bad_validation.ok());
+    STSYNC_CHECK_EQ(bad_validation.blocking.size(), static_cast<std::size_t>(3));
+    const core::MappingIssue* duplicate_range =
+        find_kind(bad_validation.blocking, core::MappingIssueKind::kDuplicateSourceRange);
+    const core::MappingIssue* invalid_source =
+        find_kind(bad_validation.blocking, core::MappingIssueKind::kInvalidSource);
+    const core::MappingIssue* invalid_target =
+        find_kind(bad_validation.blocking, core::MappingIssueKind::kInvalidTarget);
+    STSYNC_CHECK(duplicate_range != nullptr);
+    STSYNC_CHECK(invalid_source != nullptr);
+    STSYNC_CHECK(invalid_target != nullptr);
+    if (invalid_source != nullptr && invalid_target != nullptr && duplicate_range != nullptr) {
+        STSYNC_CHECK_EQ(invalid_source->detail, std::string("absolute"));
+        STSYNC_CHECK_EQ(invalid_source->mapping_id, std::string("absolute"));
+        STSYNC_CHECK_EQ(invalid_target->detail, std::string("traversal"));
+        STSYNC_CHECK_EQ(invalid_target->path, std::string("../越界"));
+        STSYNC_CHECK_EQ(duplicate_range->related_mapping_id, std::string("left"));
+    }
+
+    // A disabled relation takes part in identity checks only: a prepared relation
+    // does not collide before it is enabled, while an invalid root is a
+    // configuration error either way.
+    std::vector<core::MappingRange> disabled = bad;
+    disabled[1].enabled = false;
+    const core::MappingValidation disabled_validation = core::validate_mappings(disabled);
+    STSYNC_CHECK(!disabled_validation.ok());
+    STSYNC_CHECK_EQ(count_kind(disabled_validation.blocking,
+                               core::MappingIssueKind::kDuplicateSourceRange),
+                    static_cast<std::size_t>(0));
+    STSYNC_CHECK_EQ(disabled_validation.blocking.size(), static_cast<std::size_t>(2));
+
+    std::vector<core::MappingRange> clean;
+    clean.push_back(left);
+    core::MappingRange second_source;
+    second_source.mapping_id = "second";
+    second_source.source_relative = "资料/角色卡";
+    second_source.target_relative = "另一处/角色卡";
+    clean.push_back(second_source);
+    STSYNC_CHECK(!core::validate_mappings(clean).ok());
+    clean[1].enabled = false;
+    STSYNC_CHECK(core::validate_mappings(clean).ok());
+
+    // On a target that folds case, two roots differing only by case stay an
+    // advisory for the compatibility preview.
+    core::PathRules folding;
+    folding.case_sensitive = false;
+    std::vector<core::MappingRange> case_pair;
+    core::MappingRange upper;
+    upper.mapping_id = "upper";
+    upper.source_relative = "资料/角色卡";
+    upper.target_relative = "本机/Characters";
+    case_pair.push_back(upper);
+    core::MappingRange lower;
+    lower.mapping_id = "lower";
+    lower.source_relative = "资料/世界书";
+    lower.target_relative = "本机/characters";
+    case_pair.push_back(lower);
+
+    const core::MappingValidation case_validation = core::validate_mappings(case_pair, folding);
+    STSYNC_CHECK(case_validation.ok());
+    STSYNC_CHECK_EQ(case_validation.advisories.size(), static_cast<std::size_t>(1));
+    STSYNC_CHECK(case_validation.advisories[0].kind ==
+                 core::MappingIssueKind::kTargetCaseCollision);
+    STSYNC_CHECK_EQ(case_validation.advisories[0].detail, std::string("本机/Characters"));
+    STSYNC_CHECK_EQ(std::string(core::to_string(core::MappingIssueKind::kTargetCaseCollision)),
+                    std::string("target_case_collision"));
 }

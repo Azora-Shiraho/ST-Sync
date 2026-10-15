@@ -5,6 +5,7 @@ add_library(stsync_core STATIC
     src/plan.cpp
     src/relative_path.cpp
     src/sha256.cpp
+    src/sync_mapping.cpp
     src/sync_scope.cpp
     src/tavern_layout.cpp
     src/utf8.cpp)
