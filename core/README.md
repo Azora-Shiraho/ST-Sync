@@ -1,6 +1,6 @@
 # 公共核心
 
-本目录维护两端共用的内容模型、共同历史、三态判定、计划与裁决语义。核心保持平台无关，不依赖 Qt、Android 或运行宿主：电脑应用直接调用，Android 通过 JNI 边界接入（见 [Android 端技术设计](../../docs/android/Android端技术设计.md#2-应用结构)），两端用同一批[固定样本](../tests/fixtures/README.md)核对结果。
+本目录维护两端共用的内容模型、共同历史、三态判定、计划与裁决语义。核心保持平台无关，不依赖 Qt、Android 或运行宿主：电脑应用直接调用，Android 通过 JNI 边界接入（见 [Android 端技术设计](../../docs/android/Android端技术设计.md#2-工程结构与职责)），两端用同一批[固定样本](../tests/fixtures/README.md)核对结果。
 
 需求与联合语义的主来源是[双端协同实施约定](../../docs/shared/双端协同实施约定.md)，消息格式见[协议规范](../protocol/README.md)。
 
