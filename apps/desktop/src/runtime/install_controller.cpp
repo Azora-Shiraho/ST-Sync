@@ -299,8 +299,18 @@ bool InstallController::start(const InstallRequest& request) {
                     result.detail = QStringLiteral("依赖已准备。");
                     return result;
                 }
+                case InstallStage::kFetchLauncher:
                 case InstallStage::kFetchSource:
                 case InstallStage::kCheckoutVersion: {
+                    if (plan_step.stage == InstallStage::kCheckoutVersion) {
+                        const WorkspaceState workspace = inspect_git_workspace(m_request, tools.git);
+                        emit stage_detail(stage.id, from_utf8(summarize_workspace_state(workspace)));
+                        if (!workspace.inspected || workspace.has_local_changes()) {
+                            result.ok = false;
+                            result.error = QStringLiteral("版本对齐已暂停，请先核对并保留本地修改和未跟踪内容。");
+                            return result;
+                        }
+                    }
                     const CommandResult command = run_install_step(plan_step, wait_for_cancel);
                     if (!command.ok()) {
                         if (wait_for_cancel()) {
@@ -318,6 +328,19 @@ bool InstallController::start(const InstallRequest& request) {
                     return result;
                 }
                 case InstallStage::kValidate: {
+                    if (m_request.install_launcher ||
+                        m_request.source == InstallSource::kLauncherInstall) {
+#if defined(_WIN32)
+                        const fs::path launcher_entry = m_request.launcher_directory / "Launcher.bat";
+#else
+                        const fs::path launcher_entry = m_request.launcher_directory / "launcher.sh";
+#endif
+                        if (!fs::is_regular_file(launcher_entry, code)) {
+                            result.ok = false;
+                            result.error = QStringLiteral("Launcher 入口校验失败，未写入安装档案。");
+                            return result;
+                        }
+                    }
                     const fs::path entry = m_request.instance_directory /
                                            path_from_utf8(m_request.entry_relative_path);
                     if (m_request.entry_relative_path.empty()) {
@@ -331,7 +354,9 @@ bool InstallController::start(const InstallRequest& request) {
                                        from_utf8(path_to_utf8(entry)) + QStringLiteral("。");
                         return result;
                     }
-                    if (existing_repository && tools.git.ok()) {
+                    const bool validated_repository =
+                        fs::exists(m_request.instance_directory / ".git", code) && !code;
+                    if (validated_repository && tools.git.ok()) {
                         // The version identity of a checkout is its commit.
                         const InstallStep read_back = plan_rev_parse(m_request, tools.git);
                         const CommandResult command =
@@ -356,9 +381,15 @@ bool InstallController::start(const InstallRequest& request) {
                     instance.branch = m_request.branch;
                     instance.commit = m_read_commit;
                     instance.version_hint = instance_version_hint(m_request.instance_directory);
-                    instance.sync_method = existing_repository ? SyncMethod::kGitSource
+                    instance.sync_method = validated_repository ? SyncMethod::kGitSource
                                                                : SyncMethod::kFileSync;
                     instance.active = true;
+                    if (!m_request.launcher_directory.empty()) {
+                        const auto launcher_relative = relative_inside(
+                            path_to_utf8(m_request.data_space_root),
+                            path_to_utf8(m_request.launcher_directory));
+                        if (launcher_relative) instance.launcher_relative_path = *launcher_relative;
+                    }
                     completed = true;
                     result.detail = QStringLiteral("入口与依赖已校验。");
                     return result;

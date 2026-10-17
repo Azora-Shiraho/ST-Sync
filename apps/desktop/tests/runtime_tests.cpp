@@ -1536,6 +1536,82 @@ STSYNC_TEST(tavern_runner_refuses_a_reused_identifier) {
 
 #endif  // _WIN32
 
+STSYNC_TEST(launcher_install_acquires_both_repositories_and_validates_the_result) {
+    test_application();
+    const fs::path root = make_temp_directory("launcher-install");
+    const fs::path source = root / "source";
+    const fs::path launcher_source = root / "launcher-source";
+    STSYNC_CHECK(write_text_file(source / "server.js", "// fixture\n"));
+    STSYNC_CHECK(write_text_file(source / "package.json",
+        "{\"name\":\"sillytavern\",\"version\":\"1.0.0\",\"private\":true}"));
+    STSYNC_CHECK(write_text_file(launcher_source / "Launcher.bat", "@exit /b 0\n"));
+    STSYNC_CHECK(write_text_file(launcher_source / "launcher.sh", "#!/bin/sh\nexit 0\n"));
+    ToolQuery query;
+    query.kind = ToolKind::kGit;
+    const ToolInfo git = locate_tool(query);
+    STSYNC_CHECK(git.ok());
+    const auto run_git = [&](const fs::path& dir, const std::vector<std::string>& args) {
+        Command command;
+        command.executable = git.executable;
+        command.working_directory = dir;
+        command.arguments = args;
+        command.environment = {{"GIT_CONFIG_NOSYSTEM", "1"},
+                               {"GIT_CONFIG_GLOBAL", path_to_utf8(root / "gitconfig")}};
+        return run_command_capture(command).ok();
+    };
+    for (const auto& dir : {source, launcher_source}) {
+        STSYNC_CHECK(run_git(dir, {"init", "-q", "-b", "release"}));
+        STSYNC_CHECK(run_git(dir, {"add", "."}));
+        STSYNC_CHECK(run_git(dir, {"-c", "user.name=ST-Sync", "-c",
+             "user.email=stsync@example.invalid", "commit", "-q", "-m", "安装样本"}));
+    }
+    InstallRequest request;
+    request.source = InstallSource::kLauncherInstall;
+    request.install_launcher = true;
+    request.instance_id = "launcher-fixture";
+    request.data_space_root = root / "destination";
+    request.launcher_directory = request.data_space_root / "Launcher";
+    request.instance_directory = request.launcher_directory / "SillyTavern";
+    request.repository_url = path_to_utf8(source);
+    request.launcher_repository_url = path_to_utf8(launcher_source);
+    request.entry_relative_path = "server.js";
+    TaskController tasks;
+    InstallController controller(&tasks);
+    InstallOutcome outcome;
+    bool finished = false;
+    QObject::connect(&controller, &InstallController::finished, [&](const InstallOutcome& result) {
+        outcome = result;
+        finished = true;
+    });
+    STSYNC_CHECK(controller.start(request));
+    pump_events();
+    STSYNC_CHECK(finished && outcome.ok);
+    STSYNC_CHECK(!outcome.commit.empty());
+    STSYNC_CHECK(outcome.instance.sync_method == SyncMethod::kGitSource);
+    STSYNC_CHECK_EQ(outcome.instance.launcher_relative_path, std::string("Launcher"));
+    STSYNC_CHECK(fs::exists(request.launcher_directory / "Launcher.bat"));
+    STSYNC_CHECK(fs::exists(request.instance_directory / "server.js"));
+}
+
+STSYNC_TEST(command_capture_does_not_wait_for_a_descendant_to_close_the_pipe) {
+#if defined(_WIN32)
+    const fs::path root = make_temp_directory("capture-descendant");
+    const auto script = root / "descendant.cmd";
+    STSYNC_CHECK(write_text_file(script,
+        "@echo off\r\nstart /b \"\" ping.exe -n 8 127.0.0.1\r\nexit /b 0\r\n"));
+    Command command;
+    command.executable = system_program(L"cmd.exe");
+    command.arguments = {"/d", "/c", path_to_utf8(script)};
+    command.working_directory = root;
+    command.timeout_ms = 1500;
+    const auto started = std::chrono::steady_clock::now();
+    const auto result = run_command_capture(command);
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    STSYNC_CHECK(result.ok());
+    STSYNC_CHECK(elapsed < std::chrono::seconds(3));
+#endif
+}
+
 STSYNC_TEST(install_controller_reports_required_blocker) {
     test_application();
     const fs::path root = make_temp_directory("install_blocker");

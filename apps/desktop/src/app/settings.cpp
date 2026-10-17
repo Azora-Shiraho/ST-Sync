@@ -22,6 +22,15 @@ constexpr auto kKeyProfileOrigin = "profile/origin";
 constexpr auto kKeyPeerAddress = "connection/peerAddress";
 constexpr auto kKeyConnection = "connection/state";
 
+QString settingsFilePath() {
+    const QString isolated = qEnvironmentVariable("STSYNC_SETTINGS_FILE");
+    if (!isolated.isEmpty()) return isolated;
+    const QSettings defaults(QSettings::IniFormat, QSettings::UserScope,
+                             QCoreApplication::organizationName(),
+                             QCoreApplication::applicationName());
+    return defaults.fileName();
+}
+
 template <typename Enum>
 Enum readEnum(const QSettings& store, const char* key, Enum fallback, int maxValue) {
     const int stored = store.value(QString::fromUtf8(key), static_cast<int>(fallback)).toInt();
@@ -39,8 +48,7 @@ AppSettings& AppSettings::instance() {
 }
 
 AppSettings::AppSettings()
-    : m_store(QSettings::IniFormat, QSettings::UserScope,
-              QCoreApplication::organizationName(), QCoreApplication::applicationName()) {}
+    : m_store(settingsFilePath(), QSettings::IniFormat) {}
 
 ThemeMode AppSettings::themeMode() const {
     return readEnum(m_store, kKeyTheme, ThemeMode::kSystem, 2);

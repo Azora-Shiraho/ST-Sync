@@ -192,13 +192,28 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption verifyNoDependenciesOption(
         QStringLiteral("verify-skip-dependencies"),
         QStringLiteral("Skip the dependency step of the install verification"));
+    // Component inventory: read-only scan of a tavern directory or of a fixture
+    // directory that holds component checkouts.
+    const QCommandLineOption verifyPluginsOption(
+        QStringLiteral("verify-plugins"),
+        QStringLiteral("Run the component inventory and write a report"),
+        QStringLiteral("path"));
+    const QCommandLineOption verifyPluginsRootOption(
+        QStringLiteral("verify-plugins-root"),
+        QStringLiteral("Directory to inventory; defaults to the directory given by "
+                       "--verify-plugins"), QStringLiteral("path"));
+    const QCommandLineOption verifyPluginsFixtureOption(
+        QStringLiteral("verify-plugins-fixture"),
+        QStringLiteral("Treat the directory as a fixture directory of component checkouts "
+                       "instead of a tavern directory"));
     parser.addOptions({themeOption, pageOption, demoOption, onboardingOption, noOnboardingOption,
                        profileOption, profileFileOption, scaleOption, motionOption, captureOption,
                        captureDelayOption, exitAfterOption, selfCheckOption, selectOption,
                        tasksOption, menuOption, captureScreenOption, auditOption, verifyRunOption,
                        verifyInstanceOption, verifyDataOption, verifyPortOption,
                        verifyTimeoutOption, verifyInstallOption, verifyInstallRootOption,
-                       verifyMirrorOption, verifyRegistryOption, verifyNoDependenciesOption});
+                       verifyMirrorOption, verifyRegistryOption, verifyNoDependenciesOption,
+                       verifyPluginsOption, verifyPluginsRootOption, verifyPluginsFixtureOption});
     parser.process(app);
 
     AppSettings& settings = AppSettings::instance();
@@ -448,8 +463,31 @@ int main(int argc, char* argv[]) {
         });
     }
 
-    if (parser.isSet(exitAfterOption)) {
-        const int after = std::max(200, parser.value(exitAfterOption).toInt());
+    if (parser.isSet(verifyPluginsOption)) {
+        const QString path = parser.value(verifyPluginsOption);
+        QString directory = parser.value(verifyPluginsRootOption);
+        if (directory.isEmpty()) {
+            directory = path;
+        }
+        const bool fixture = parser.isSet(verifyPluginsFixtureOption);
+        QTimer::singleShot(400, &window, [path, directory, fixture] {
+            const stsync::desktop::PluginCompatibilityReport report =
+                stsync::desktop::runPluginInventory(
+                    stsync::desktop::path_from_utf8(directory.toStdString()), fixture);
+            const QString text = stsync::desktop::pluginReportText(report);
+            QFile file(path);
+            if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                QTextStream stream(&file);
+                stream << text;
+                file.close();
+            }
+            QTextStream(stdout) << text;
+            std::fflush(stdout);
+            QCoreApplication::exit(report.ok() ? 0 : 5);
+        });
+    }
+
+    if (parser.isSet(exitAfterOption)) {        const int after = std::max(200, parser.value(exitAfterOption).toInt());
         QTimer::singleShot(after, &app, [] { QCoreApplication::quit(); });
     }
 

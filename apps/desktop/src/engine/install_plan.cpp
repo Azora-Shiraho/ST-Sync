@@ -1,7 +1,10 @@
 #include "engine/install_plan.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <fstream>
 #include <system_error>
+#include <utility>
 
 namespace stsync::desktop {
 namespace {
@@ -17,6 +20,7 @@ struct StageName {
 constexpr StageName kStages[] = {
     {InstallStage::kDetectDirectory, "detect_directory", "检测目录与权限"},
     {InstallStage::kCheckTools, "check_tools", "准备运行组件"},
+    {InstallStage::kFetchLauncher, "fetch_launcher", "获取官方 Launcher"},
     {InstallStage::kFetchSource, "fetch_source", "获取程序源码"},
     {InstallStage::kCheckoutVersion, "checkout_version", "对齐版本"},
     {InstallStage::kPrepareDependencies, "prepare_dependencies", "安装依赖"},
@@ -26,13 +30,32 @@ constexpr StageName kStages[] = {
 
 // Environment that points git at a mirror without losing the official repository
 // identity: the recorded remote stays official, only the transfer is rewritten.
-std::vector<std::pair<std::string, std::string>> git_mirror_environment(const InstallRequest& request) {
+// The declaration lives in the header because the acceptance run proves the
+// rewrite against a real repository instead of trusting the plan text.
+std::vector<std::pair<std::string, std::string>> git_mirror_environment_impl(
+    const InstallRequest& request) {
+    const std::string mirror = request.git_mirror_prefix.empty() ? request.mirror_url
+                                                               : request.git_mirror_prefix;
     std::vector<std::pair<std::string, std::string>> environment =
-        build_tool_environment(request.proxy, {}, request.git_mirror_prefix);
-    if (!request.git_mirror_prefix.empty()) {
+        build_tool_environment(request.proxy, {}, mirror);
+    // Git reads its global configuration from HOME. A headless environment does
+    // not define it, and the effective global file must not depend on where the
+    // application was started, so the configuration is pinned to one file inside
+    // the install directory. The user's home directory is never written.
+    const std::filesystem::path parent = request.instance_directory.parent_path();
+    if (!parent.empty()) {
+        const std::string git_home = path_to_utf8(parent / ".stsync-git");
+        environment.emplace_back("HOME", git_home);
+        environment.emplace_back("XDG_CONFIG_HOME", git_home);
+        environment.emplace_back("GIT_CONFIG_GLOBAL", git_home + "/.gitconfig");
+    }
+    if (!mirror.empty()) {
+        // The variable form of git config: URL rewriting is applied to the
+        // program that is started, without touching the user's global config or
+        // the remote that the checkout records.
         environment.emplace_back("GIT_CONFIG_COUNT", "1");
         environment.emplace_back("GIT_CONFIG_KEY_0",
-                                 "url." + request.git_mirror_prefix + ".insteadOf");
+                                 "url." + mirror + ".insteadOf");
         environment.emplace_back("GIT_CONFIG_VALUE_0", request.repository_url);
     }
     return environment;
@@ -45,6 +68,553 @@ InstallStep internal_step(InstallStage stage, const std::string& title, bool res
     step.title = title;
     step.resumable = resumable;
     return step;
+}
+
+std::vector<std::string> split_lines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::string current;
+    for (const char character : text) {
+        if (character == '\n') {
+            if (!current.empty() && current.back() == '\r') {
+                current.pop_back();
+            }
+            lines.push_back(current);
+            current.clear();
+            continue;
+        }
+        current.push_back(character);
+    }
+    if (!current.empty()) {
+        lines.push_back(current);
+    }
+    return lines;
+}
+
+std::string first_output_line(const CommandResult& result) {
+    for (const std::string& line : split_lines(result.standard_output)) {
+        if (!line.empty()) {
+            return line;
+        }
+    }
+    return {};
+}
+
+// One line of command output without the trailing carriage return or spaces.
+std::string trim(std::string text) {
+    const std::size_t first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) {
+        return {};
+    }
+    const std::size_t last = text.find_last_not_of(" \t\r\n");
+    return text.substr(first, last - first + 1);
+}
+
+// ---------------------------------------------------------------------------
+// Component inventory helpers
+// ---------------------------------------------------------------------------
+
+bool read_text_file(const std::filesystem::path& file, std::string* text) {
+    std::ifstream stream(file, std::ios::binary);
+    if (!stream) {
+        return false;
+    }
+    std::string buffer((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    if (stream.bad()) {
+        return false;
+    }
+    *text = std::move(buffer);
+    return true;
+}
+
+// First string value of a JSON key. The manifests put the display name and the
+// version near the top, and a value that is not a string is skipped.
+std::string read_json_string_field(const std::string& text, const std::string& key) {
+    const std::string needle = "\"" + key + "\"";
+    std::size_t position = text.find(needle);
+    while (position != std::string::npos) {
+        std::size_t cursor = text.find(':', position + needle.size());
+        if (cursor != std::string::npos) {
+            ++cursor;
+            while (cursor < text.size() &&
+                   (text[cursor] == ' ' || text[cursor] == '\t' || text[cursor] == '\n' ||
+                    text[cursor] == '\r')) {
+                ++cursor;
+            }
+            if (cursor < text.size() && text[cursor] == '"') {
+                const std::size_t end = text.find('"', cursor + 1);
+                if (end != std::string::npos) {
+                    return text.substr(cursor + 1, end - cursor - 1);
+                }
+            }
+        }
+        position = text.find(needle, position + needle.size());
+    }
+    return {};
+}
+
+// Text search over the source files of one component. A component is small
+// enough to read directly, and this keeps the inventory free of a second tool.
+bool source_contains(const std::filesystem::path& directory, const std::string& needle,
+                     std::string* found_file, std::uintmax_t max_bytes) {
+    std::error_code code;
+    std::uintmax_t total = 0;
+    std::filesystem::recursive_directory_iterator iterator(
+        directory, std::filesystem::directory_options::skip_permission_denied, code);
+    const std::filesystem::recursive_directory_iterator end;
+    while (!code && iterator != end) {
+        const std::filesystem::directory_entry& entry = *iterator;
+        std::error_code item_code;
+        if (entry.is_directory(item_code)) {
+            const std::string name = path_to_utf8(entry.path().filename());
+            if (name == ".git" || name == "node_modules" || name == "dist" ||
+                name == "backups" || name == "build") {
+                iterator.disable_recursion_pending();
+            }
+        } else if (entry.is_regular_file(item_code)) {
+            const std::string name = path_to_utf8(entry.path().filename());
+            const bool readable_suffix =
+                name.size() > 3 && (name.compare(name.size() - 3, 3, ".js") == 0 ||
+                                    name.compare(name.size() - 4, 4, ".mjs") == 0 ||
+                                    name.compare(name.size() - 4, 4, ".tsx") == 0 ||
+                                    name.compare(name.size() - 3, 3, ".ts") == 0 ||
+                                    name.compare(name.size() - 5, 5, ".json") == 0 ||
+                                    name.compare(name.size() - 4, 4, ".html") == 0);
+            const std::uintmax_t size = entry.file_size(item_code);
+            if (readable_suffix && !item_code && size > 0 && size < 512 * 1024 &&
+                total + size < max_bytes) {
+                total += size;
+                std::string text;
+                if (read_text_file(entry.path(), &text) && text.find(needle) != std::string::npos) {
+                    std::error_code relative_code;
+                    const std::filesystem::path relative =
+                        std::filesystem::relative(entry.path(), directory, relative_code);
+                    *found_file = relative_code ? path_to_utf8(entry.path())
+                                                : path_to_utf8(relative);
+                    return true;
+                }
+            }
+        }
+        iterator.increment(code);
+    }
+    return false;
+}
+
+constexpr std::uintmax_t kStorageScanLimit = 48ull * 1024 * 1024;
+
+// Storage entries the design record distinguishes, in the order they are
+// reported. The first entry the source shows becomes the capability basis.
+struct StorageProbe {
+    const char* kind;
+    const char* needle;
+    ComponentCapability capability;
+};
+
+constexpr StorageProbe kStorageProbes[] = {
+    {"sqlite_or_vector", "sql.js", ComponentCapability::kAdaptationRequired},
+    {"indexeddb", "indexedDB", ComponentCapability::kAdaptationRequired},
+    {"localstorage", "localStorage", ComponentCapability::kFileCoverageOnly},
+    {"user_files", "/user/files", ComponentCapability::kFileCoverageOnly},
+    {"extension_settings", "extension_settings", ComponentCapability::kFileCoverageOnly},
+    {"extension_settings", "extensionSettings", ComponentCapability::kFileCoverageOnly},
+    {"chat_metadata", "chat_metadata", ComponentCapability::kFileCoverageOnly},
+    {"chat_metadata", "chatMetadata", ComponentCapability::kFileCoverageOnly},
+    {"power_user", "power_user", ComponentCapability::kFileCoverageOnly},
+};
+
+void probe_storage_entries(const std::filesystem::path& directory, ComponentInventory* component) {
+    std::string declared_source;
+    const fs::path declared = path_from_utf8(component->declared_js);
+    std::error_code code;
+    if (!declared.empty() && !declared.is_absolute() &&
+        component->declared_js.find("..") == std::string::npos &&
+        fs::file_size(directory / declared, code) <= kStorageScanLimit && !code) {
+        read_text_file(directory / declared, &declared_source);
+    }
+    for (const StorageProbe& probe : kStorageProbes) {
+        if (std::any_of(component->storage_entries.begin(), component->storage_entries.end(),
+                        [&probe](const auto& entry) { return entry.kind == probe.kind; })) continue;
+        std::string found;
+        if (declared_source.find(probe.needle) != std::string::npos) {
+            found = component->declared_js;
+        }
+        if (!found.empty() || source_contains(directory, probe.needle, &found, kStorageScanLimit)) {
+            component->storage_entries.push_back({probe.kind, found});
+            if (component->capability == ComponentCapability::kUnknown ||
+                probe.capability == ComponentCapability::kAdaptationRequired) {
+                component->capability = probe.capability;
+            }
+        }
+    }
+}
+
+std::string component_note(const ComponentInventory& component) {
+    switch (component.capability) {
+        case ComponentCapability::kSupported:
+            return "身份与已核验存储入口来自源码；按资料类型纳入同步。";
+        case ComponentCapability::kFileCoverageOnly:
+            return "源码检索提供存储入口线索；整文件规则与浏览器状态分别验收，结构化合并待验证。";
+        case ComponentCapability::kAdaptationRequired:
+            return "存在浏览器内数据库或向量缓存等入口，需要专用适配或一致性快照。";
+        case ComponentCapability::kUnknown:
+            return "未在源码中发现已核验存储入口，能力待检查。";
+    }
+    return {};
+}
+
+std::string manifest_relative_path(const std::filesystem::path& directory) {
+    std::error_code code;
+    if (std::filesystem::is_regular_file(directory / "manifest.json", code)) {
+        return "manifest.json";
+    }
+    return {};
+}
+
+// The boxes the design record measures, in the order it lists them. The folder
+// name is the name the component installs under and the name the commit of the
+// sample was read from.
+std::vector<ComponentBox> component_boxes_impl() {
+    return {{"JS-Slash-Runner", "JS-Slash-Runner"},
+            {"记忆增强表格", "st-memory-enhancement"},
+            {"LittleWhiteBox", "LittleWhiteBox"},
+            {"shujuku", "shujuku"},
+            {"ST-Prompt-Template", "ST-Prompt-Template"},
+            {"NoAss", "NoAss"}};
+}
+
+std::string match_box(const std::string& folder_name) {
+    const auto fold = [](std::string value) {
+        for (char& byte : value) {
+            if (byte >= 'A' && byte <= 'Z') byte = static_cast<char>(byte + ('a' - 'A'));
+        }
+        return value;
+    };
+    for (const ComponentBox& box : component_boxes_impl()) {
+        if (fold(folder_name) == fold(box.name) || fold(folder_name) == fold(box.folder)) {
+            return box.name;
+        }
+    }
+    return {};
+}
+
+std::string scope_label(ComponentScope scope) {
+    return to_string(scope);
+}
+
+std::string summary_line(const ComponentInventory& component) {
+    std::string line = component.folder_name;
+    if (!component.box_name.empty()) {
+        line += "（样本 " + component.box_name + "）";
+    }
+    line += " 作用域=" + scope_label(component.scope);
+    line += " 清单版本=" +
+            (component.manifest_version.empty() ? std::string("未读取") : component.manifest_version);
+    line += " 提交=" + (component.commit.empty()
+                            ? std::string("无 Git 数据")
+                            : component.commit.substr(0, component.commit.size() < 12
+                                                             ? component.commit.size()
+                                                             : 12));
+    line += " 能力=" + std::string(to_string(component.capability));
+    return line;
+}
+
+std::string storage_line(const ComponentInventory& component) {
+    std::string entries;
+    for (const ComponentStorageEntry& entry : component.storage_entries) {
+        if (!entries.empty()) {
+            entries += "、";
+        }
+        entries += entry.kind;
+        if (!entry.path.empty()) {
+            entries += "(" + entry.path + ")";
+        }
+    }
+    if (entries.empty()) {
+        entries = "未发现";
+    }
+    return component.folder_name + "：" + entries;
+}
+
+// The report is written out with the same shape for a tavern directory and for a
+// fixture directory.
+void append_inventory_report(const PluginCompatibilityReport& report, std::string* text) {    *text += "组件数量：" + std::to_string(report.components.size()) + "\n";
+    for (const std::string& root : report.scanned_roots) {
+        *text += "扫描位置：" + root + "\n";
+    }
+    for (const ComponentInventory& component : report.components) {
+        *text += "- " + summary_line(component) + "\n";
+        *text += "  清单=" + (component.manifest_path.empty() ? std::string("无")
+                                                              : component.manifest_path) +
+                 " 显示名=" +
+                 (component.display_name.empty() ? std::string("未读取")
+                                                 : component.display_name) +
+                 " 分支=" + (component.branch.empty() ? std::string("未读取") : component.branch) +
+                 " 入口=" +
+                 (component.declared_js.empty() ? std::string("未声明") : component.declared_js) +
+                 "\n";
+        *text += "  存储入口" + std::string(" — ") + storage_line(component) + "\n";
+        *text += "  结论：" + component.note + "\n";
+    }
+    for (const std::string& name : report.missing) {
+        *text += "- 未找到：" + name + "\n";
+    }
+    if (!report.error.empty()) {
+        *text += "错误：" + report.error + "\n";
+    }
+}
+
+// The report is shown as it is, so missing information is named instead of being
+// left blank.
+std::string state_change_summary(const WorkspaceState& state) {    std::string text;
+    if (!state.modified_files.empty()) {
+        text += "已修改 " + std::to_string(state.modified_files.size()) + " 个受跟踪文件";
+    }
+    if (!state.untracked_files.empty()) {
+        if (!text.empty()) {
+            text += "，";
+        }
+        text += "未跟踪 " + std::to_string(state.untracked_files.size()) + " 个文件";
+    }
+    if (text.empty()) {
+        return "工作区干净";
+    }
+    return text;
+}
+
+// Porcelain output quotes a path when it contains a byte outside the printable
+// ASCII range, using the octal form Git writes by default. The report shows the
+// real name, so the quoted form is decoded instead of being shown raw.
+std::string decode_git_path_impl(const std::string& text) {
+    if (text.size() < 2 || text.front() != '"' || text.back() != '"') {
+        return text;
+    }
+    const std::string body = text.substr(1, text.size() - 2);
+    std::string result;
+    for (std::size_t index = 0; index < body.size(); ++index) {
+        if (body[index] != '\\' || index + 1 >= body.size()) {
+            result.push_back(body[index]);
+            continue;
+        }
+        const char escape = body[index + 1];
+        if (escape >= '0' && escape <= '7') {
+            int value = 0;
+            std::size_t digits = 0;
+            while (digits < 3 && index + 1 + digits < body.size()) {
+                const char digit = body[index + 1 + digits];
+                if (digit < '0' || digit > '7') {
+                    break;
+                }
+                value = value * 8 + (digit - '0');
+                ++digits;
+            }
+            result.push_back(static_cast<char>(value));
+            index += digits;
+            continue;
+        }
+        switch (escape) {
+            case 't':
+                result.push_back('\t');
+                break;
+            case 'n':
+                result.push_back('\n');
+                break;
+            case 'r':
+                result.push_back('\r');
+                break;
+            case '"':
+                result.push_back('"');
+                break;
+            case '\\':
+                result.push_back('\\');
+                break;
+            default:
+                result.push_back(escape);
+                break;
+        }
+        ++index;
+    }
+    return result;
+}
+
+std::vector<std::string> parse_workspace_status(const std::string& output, WorkspaceState* state) {
+    std::vector<std::string> header_lines;
+    for (const std::string& line : split_lines(output)) {
+        if (line.rfind("## ", 0) == 0) {
+            header_lines.push_back(line.substr(3));
+            continue;
+        }
+        if (line.size() < 3) {
+            continue;
+        }
+        // Porcelain v1: two status columns, then one space, then the path.
+        const char staged = line[0];
+        const char worktree = line[1];
+        const std::string path = decode_git_path_impl(line.substr(3));
+        if (staged == '?' && worktree == '?') {
+            state->untracked_files.push_back(path);
+        } else {
+            state->modified_files.push_back(path);
+        }
+    }
+    return header_lines;
+}
+
+void apply_workspace_header(const std::string& header, WorkspaceState* state) {
+    std::string text = header;
+    if (text.rfind("No commits yet", 0) == 0) {
+        state->branch = "未创建提交";
+        return;
+    }
+    if (text.rfind("HEAD (no branch)", 0) == 0) {
+        state->detached = true;
+        state->branch.clear();
+        const std::size_t bracket = text.find('[');
+        if (bracket != std::string::npos) {
+            state->head_commit = text.substr(bracket + 1, 12);
+        }
+        return;
+    }
+    const std::size_t dots = text.find("...");
+    if (dots != std::string::npos) {
+        state->branch = text.substr(0, dots);
+        return;
+    }
+    state->branch = text;
+}
+
+InstallGitCheck git_check(std::string label, bool passed, std::string detail) {
+    InstallGitCheck check;
+    check.label = std::move(label);
+    check.passed = passed;
+    check.detail = std::move(detail);
+    return check;
+}
+
+CommandResult run_command(const ToolInfo& git, const std::vector<std::string>& arguments,
+                          const std::filesystem::path& working_directory,
+                          const std::filesystem::path& git_home,
+                          std::uint32_t timeout_ms = 120000) {
+    Command command;
+    command.executable = git.executable;
+    command.arguments = arguments;
+    command.working_directory = working_directory;
+    command.environment = build_tool_environment({}, {}, {});
+    // A dedicated configuration and template directory keeps the acceptance run
+    // away from the user's global Git settings.
+    command.environment.emplace_back("HOME", path_to_utf8(git_home));
+    command.environment.emplace_back("XDG_CONFIG_HOME", path_to_utf8(git_home));
+    command.environment.emplace_back("GIT_CONFIG_GLOBAL", path_to_utf8(git_home / ".gitconfig"));
+    command.environment.emplace_back("GIT_CONFIG_NOSYSTEM", "1");
+    command.environment.emplace_back("GIT_TEMPLATE_DIR", path_to_utf8(git_home / "templates"));
+    command.environment.emplace_back("GIT_TERMINAL_PROMPT", "0");
+    command.timeout_ms = timeout_ms;
+    return run_command_capture(command);
+}
+
+bool write_text_file(const std::filesystem::path& file, const std::string& text) {
+    std::error_code code;
+    std::filesystem::create_directories(file.parent_path(), code);
+    std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+    if (!stream) {
+        return false;
+    }
+    stream << text;
+    return stream.good();
+}
+
+// A local repository used as a transfer source has to be written as a URL with
+// forward slashes. A Windows path with backslashes inside `file:///` is accepted
+// by clone but rejected again by the fetch that reads it back from the remote,
+// so the acceptance run normalizes before it records the remote.
+std::string file_url_of(const std::filesystem::path& directory) {
+    std::string text = path_to_utf8(directory);
+    std::replace(text.begin(), text.end(), '\\', '/');
+    return "file:///" + text;
+}
+
+
+// Fills one component from its directory. `scope` is the scope its directory
+// represents in the tavern layout.
+ComponentInventory inspect_component_directory(const std::filesystem::path& directory,
+                                               ComponentScope scope, const ToolInfo& git) {
+    ComponentInventory component;
+    component.present = true;
+    component.scope = scope;
+    component.folder_name = path_to_utf8(directory.filename());
+    component.box_name = match_box(component.folder_name);
+
+    const std::string manifest_name = manifest_relative_path(directory);
+    if (!manifest_name.empty()) {
+        component.manifest_path = manifest_name;
+        std::string text;
+        if (read_text_file(directory / manifest_name, &text)) {
+            component.display_name = read_json_string_field(text, "display_name");
+            component.manifest_version = read_json_string_field(text, "version");
+            component.declared_js = read_json_string_field(text, "js");
+        }
+    } else if (std::filesystem::exists(directory / "package.json")) {
+        // A server plugin names itself in package.json instead of a manifest.
+        component.manifest_path = "package.json";
+        std::string text;
+        if (read_text_file(directory / "package.json", &text)) {
+            component.display_name = read_json_string_field(text, "name");
+            component.manifest_version = read_json_string_field(text, "version");
+        }
+    }
+
+    read_component_git_state(directory, git, &component.commit, &component.branch);
+    component.has_git = !component.commit.empty();
+
+    probe_storage_entries(directory, &component);
+    if (component.capability == ComponentCapability::kUnknown && component.has_git) {
+        // A checkout without a readable manifest is code only: whole files can be
+        // covered, per-field merging cannot be guaranteed.
+        component.capability = ComponentCapability::kFileCoverageOnly;
+    }
+    component.note = component_note(component);
+    return component;
+}
+
+void scan_directory_components(const std::filesystem::path& directory, ComponentScope scope,
+                               const ToolInfo& git, PluginCompatibilityReport* report) {
+    // `code` is avoided as a name: the MSVC headers declare a global with it and
+    // the strict build treats the shadowing warning as an error.
+    std::error_code scan_code;
+    if (!std::filesystem::is_directory(directory, scan_code) || scan_code) {
+        return;
+    }
+    const std::string root = path_to_utf8(directory);
+    if (std::find(report->scanned_roots.begin(), report->scanned_roots.end(), root) ==
+        report->scanned_roots.end()) {
+        report->scanned_roots.push_back(root);
+    }
+    std::filesystem::directory_iterator iterator(
+        directory, std::filesystem::directory_options::skip_permission_denied, scan_code);
+    const std::filesystem::directory_iterator end;
+    std::vector<std::filesystem::path> children;
+    while (!scan_code && iterator != end) {
+        std::error_code item_code;
+        if (iterator->is_directory(item_code) && !item_code) {
+            children.push_back(iterator->path());
+        }
+        iterator.increment(scan_code);
+    }
+    std::sort(children.begin(), children.end());
+    for (const std::filesystem::path& child : children) {
+        const std::string name = path_to_utf8(child.filename());
+        if (name.empty() || name[0] == '.' || name == "node_modules") {
+            continue;
+        }
+        if (scope == ComponentScope::kBuiltinGlobal && name == "third-party") {
+            scan_directory_components(child, ComponentScope::kGlobalExtension, git, report);
+            continue;
+        }
+        if (!std::filesystem::is_regular_file(child / "manifest.json") &&
+            !(scope == ComponentScope::kServerPlugin &&
+              std::filesystem::is_regular_file(child / "package.json"))) {
+            continue;
+        }
+        report->components.push_back(inspect_component_directory(child, scope, git));
+    }
 }
 
 }  // namespace
@@ -208,6 +778,32 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
     plan.steps.push_back(internal_step(InstallStage::kDetectDirectory, "检测目录与权限", false));
     plan.steps.push_back(internal_step(InstallStage::kCheckTools, "核对运行组件与版本", false));
 
+    if (request.source == InstallSource::kLauncherInstall || request.install_launcher) {
+        if (request.launcher_directory.empty() ||
+            request.instance_directory.lexically_normal() !=
+                (request.launcher_directory / "SillyTavern").lexically_normal()) {
+            plan.blockers.push_back({"launcher_directory", ToolRequirement::kRequired,
+                                     "Launcher 安装需要独立目录，酒馆位于其中的 SillyTavern 子目录。"});
+        } else if (!fs::is_directory(request.launcher_directory / ".git", code)) {
+            InstallStep launcher;
+            launcher.stage = InstallStage::kFetchLauncher;
+            launcher.kind = InstallStepKind::kCommand;
+            launcher.title = "获取官方 Launcher";
+            launcher.executable = tools.git.executable;
+            launcher.arguments = {"clone", "--progress", request.launcher_repository_url,
+                                  path_to_utf8(request.launcher_directory)};
+            launcher.working_directory = request.launcher_directory.parent_path();
+            InstallRequest launcher_source = request;
+            launcher_source.repository_url = request.launcher_repository_url;
+            // A full ST mirror URL identifies that repository, not the Launcher.
+            launcher_source.mirror_url.clear();
+            launcher_source.git_mirror_prefix.clear();
+            launcher.environment = git_mirror_environment(launcher_source);
+            launcher.resumable = true;
+            plan.steps.push_back(std::move(launcher));
+        }
+    }
+
     if (request.source == InstallSource::kOfficialGit ||
         request.source == InstallSource::kLauncherInstall) {
         InstallStep fetch;
@@ -220,7 +816,12 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
         fetch.resumable = true;
         fetch.destructive = true;
         if (existing_repository) {
+            // An update runs inside the checkout itself: `git fetch` needs the
+            // working tree that holds the `.git` directory, while a fresh clone
+            // runs in the parent because it creates the instance directory.
+            fetch.working_directory = request.instance_directory;
             fetch.arguments = {"fetch", "--tags", "--prune", "origin"};
+            fetch.destructive = false;
         } else {
             fetch.arguments = {"clone", "--progress"};
             if (!request.branch.empty()) {
@@ -232,7 +833,7 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
         }
         plan.steps.push_back(std::move(fetch));
 
-        if (existing_repository) {
+        if (existing_repository || !request.target_commit.empty()) {
             InstallStep checkout;
             checkout.stage = InstallStage::kCheckoutVersion;
             checkout.kind = InstallStepKind::kCommand;
@@ -242,11 +843,11 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
             checkout.environment = git_mirror_environment(request);
             checkout.resumable = true;
             // A fixed commit is deployed when the profile records one; otherwise
-            // the configured branch is advanced.
-            checkout.arguments = {"checkout", "--force"};
-            checkout.arguments.push_back(request.target_commit.empty()
-                                             ? (request.branch.empty() ? "release" : request.branch)
-                                             : request.target_commit);
+            // the branch head is aligned. The branch is taken from the remote
+            // tracking ref: the local branch of the same name may be behind the
+            // head that was just fetched, and checking it out would deploy the
+            // old content without reporting a failure.
+            checkout.arguments = {"checkout", "--detach", align_reference(request)};
             plan.steps.push_back(std::move(checkout));
         }
     }
@@ -263,8 +864,7 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
         dependencies.destructive = true;
         if (dependencies_present) {
             dependencies.title = "核对依赖";
-            dependencies.arguments.insert(dependencies.arguments.begin(), "ls");
-            dependencies.arguments.push_back("--depth=0");
+            dependencies.arguments = {"ls", "--depth=0"};
         }
     }
     plan.steps.push_back(std::move(dependencies));
@@ -292,6 +892,111 @@ InstallStep plan_rev_parse(const InstallRequest& request, const ToolInfo& git) {
     return step;
 }
 
+std::vector<std::pair<std::string, std::string>> git_mirror_environment(
+    const InstallRequest& request) {
+    return git_mirror_environment_impl(request);
+}
+
+std::string align_reference(const InstallRequest& request) {
+    if (!request.target_commit.empty()) {
+        return request.target_commit;
+    }
+    const std::string branch = request.branch.empty() ? std::string("release") : request.branch;
+    return "origin/" + branch;
+}
+
+std::string decode_git_path(const std::string& text) {
+    return decode_git_path_impl(text);
+}
+
+InstallStep plan_workspace_state(const InstallRequest& request, const ToolInfo& git) {
+    InstallStep step;
+    // The stage is the one that aligns the checkout: the inspection belongs to it
+    // and the runtime controller already handles that stage, so reading the state
+    // introduces no stage the task controller would reject.
+    step.stage = InstallStage::kCheckoutVersion;
+    step.kind = InstallStepKind::kCommand;
+    step.title = "核对工作区状态";
+    step.executable = git.executable;
+    step.working_directory = request.instance_directory;
+    // The path form is left to Git: it writes an undecodable byte sequence as an
+    // octal escape, and the report decodes it again.
+    step.arguments = {"status", "--porcelain=v1", "--branch"};
+    step.timeout_ms = 30000;
+    // Reading the state changes nothing, so it can always be repeated.
+    step.resumable = true;
+    return step;
+}
+
+WorkspaceState inspect_git_workspace(const InstallRequest& request, const ToolInfo& git) {
+    WorkspaceState state;
+    state.expected_branch = request.branch;
+    state.expected_commit = request.target_commit;
+    if (!git.ok()) {
+        state.error = "未找到 Git，无法核对工作区状态。";
+        return state;
+    }
+    const CommandResult result = run_install_step(plan_workspace_state(request, git));
+    if (!result.ok()) {
+        state.error = result.failure.empty() ? "读取工作区状态失败。" : result.failure;
+        return state;
+    }
+    state.inspected = true;
+    const std::vector<std::string> header = parse_workspace_status(result.standard_output, &state);
+    if (!header.empty()) {
+        apply_workspace_header(header.front(), &state);
+    }
+    // The status header is only a hint and lists an upstream in some states; the
+    // branch itself is read from HEAD so a detached checkout is always reported
+    // as detached.
+    InstallStep branch_step = plan_rev_parse(request, git);
+    branch_step.title = "读取当前分支";
+    branch_step.arguments = {"symbolic-ref", "--quiet", "--short", "HEAD"};
+    const CommandResult branch_result = run_install_step(branch_step);
+    if (branch_result.ok()) {
+        const std::string name = trim(first_output_line(branch_result));
+        if (!name.empty()) {
+            state.branch = name;
+            state.detached = false;
+        }
+    } else {
+        state.branch.clear();
+        state.detached = true;
+    }
+    if (state.branch.empty() || state.head_commit.empty()) {
+        const CommandResult head = run_install_step(plan_rev_parse(request, git));
+        if (head.ok()) {
+            state.head_commit = trim(first_output_line(head));
+        }
+    }
+    state.repository = true;
+    return state;
+}
+
+std::string summarize_workspace_state(const WorkspaceState& state) {
+    if (!state.error.empty()) {
+        return "工作区状态未读取：" + state.error;
+    }
+    if (!state.inspected) {
+        return "工作区状态尚未核对。";
+    }
+    std::string text = "当前分支 " + (state.branch.empty() ? std::string("（分离头指针）") : state.branch);
+    if (!state.head_commit.empty()) {
+        text += "，提交 " + state.head_commit;
+    }
+    text += "，";
+    text += state_change_summary(state);
+    if (state.branch_differs()) {
+        text += "；与要对齐的分支 " + state.expected_branch + " 不一致";
+    }
+    if (state.risky_update()) {
+        text += "；对齐版本会丢弃受跟踪文件的本地修改，执行前需要确认";
+    } else if (state.has_local_changes()) {
+        text += "；存在未跟踪内容，运行层会暂停版本对齐并要求先核对";
+    }
+    return text;
+}
+
 CommandResult run_install_step(const InstallStep& step, const std::function<bool()>& cancelled) {
     if (step.kind == InstallStepKind::kInternal) {
         CommandResult result;
@@ -317,6 +1022,555 @@ CommandResult run_install_step(const InstallStep& step, const std::function<bool
     }
     command.cancelled = cancelled;
     return run_command_capture(command);
+}
+
+InstallGitVerificationReport run_install_git_verification(const std::filesystem::path& root,
+                                                          const ToolInfo& git) {
+    InstallGitVerificationReport report;
+    report.root = path_to_utf8(root);
+    const auto add = [&report](InstallGitCheck check) {
+        if (check.passed) {
+            ++report.passed;
+        } else {
+            ++report.failed;
+        }
+        report.checks.push_back(std::move(check));
+    };
+
+    if (!git.ok()) {
+        add(git_check("Git 工具可用", false, "未定位到 Git，更新路径无法核验。"));
+        return report;
+    }
+    std::error_code code;
+    fs::create_directories(root, code);
+    if (code) {
+        add(git_check("专用核验目录可创建", false, "目录=" + path_to_utf8(root)));
+        return report;
+    }
+
+    const fs::path git_home = root / "git-home";
+    const fs::path source = root / "source";
+    const fs::path bare = root / "origin.git";
+    const fs::path instance = root / "instance";
+    fs::create_directories(git_home / "templates", code);
+    // A commit needs an identity; it is written into a dedicated HOME so the
+    // run does not read or depend on the user's Git configuration.
+    write_text_file(git_home / ".gitconfig",
+                    "[user]\n\tname = ST-Sync Verification\n\temail = verify@stsync.invalid\n");
+
+    fs::remove_all(source, code);
+    fs::remove_all(bare, code);
+    fs::remove_all(instance, code);
+    fs::create_directories(source, code);
+
+    const auto git_run = [&](const std::vector<std::string>& arguments,
+                             const fs::path& directory) {
+        return run_command(git, arguments, directory, git_home);
+    };
+    const auto run_plan_step = [&](const InstallPlan& plan, InstallStage stage) {
+        const InstallStep* step = plan.find(stage);
+        if (step == nullptr) {
+            return CommandResult{};
+        }
+        return run_install_step(*step);
+    };
+    const auto detail_of = [](const CommandResult& result) {
+        std::string text = "退出码=" + std::to_string(result.exit_code);
+        if (!result.failure.empty()) {
+            text += " 说明=" + result.failure;
+        }
+        const std::string output = trim(first_output_line(result));
+        if (!output.empty()) {
+            text += " 输出=" + output;
+        }
+        return text;
+    };
+    // The progress of a fetch is written to the error stream, so the reason of a
+    // failure is taken from the last line that is not a progress update.
+    const auto fetch_reason = [](const CommandResult& result) {
+        const std::vector<std::string> lines = split_lines(result.standard_output);
+        for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
+            const std::string line = trim(*it);
+            if (!line.empty() && line.find('%') == std::string::npos) {
+                return line;
+            }
+        }
+        return std::string();
+    };
+
+    if (!git_run({"init", "-q", "-b", "main", path_to_utf8(source)}, git_home).ok()) {
+        add(git_check("建立核验用 Git 仓库", false, "git init 未成功。"));
+        return report;
+    }
+    // The test content is committed under ASCII names so the paths the run
+    // compares are stable on every host. A path that Git has to quote is covered
+    // by the checkout of the official repository, which carries Chinese file
+    // names: the report decodes them back to the real name.
+    write_text_file(source / "local-edit.txt", "第一版\n");
+    git_run({"add", "-A"}, source);
+    const CommandResult first_commit = git_run({"commit", "-q", "-m", "初始提交"}, source);
+    add(git_check("建立核验用提交", first_commit.ok(), detail_of(first_commit)));
+    if (!first_commit.ok()) {
+        return report;
+    }
+    const CommandResult bare_clone =
+        git_run({"clone", "-q", "--bare", path_to_utf8(source), path_to_utf8(bare)}, root);
+    add(git_check("建立充当远端与镜像的 bare 仓库", bare_clone.ok(), detail_of(bare_clone)));
+    if (!bare_clone.ok()) {
+        return report;
+    }
+    // The bare repository acts as the remote of an update; its HEAD is aligned
+    // with the branch the plan checks out.
+    git_run({"--git-dir=" + path_to_utf8(bare), "symbolic-ref", "HEAD", "refs/heads/main"}, root);
+
+    const std::string bare_url = file_url_of(bare);
+    // The source repository needs the remote explicitly: pushing to a name that
+    // does not exist fails, and the update would then have nothing new to fetch.
+    const CommandResult remote_add =
+        git_run({"remote", "add", "origin", bare_url}, source);
+    add(git_check("核验用仓库已关联远端", remote_add.ok(), detail_of(remote_add)));
+    if (!remote_add.ok()) {
+        return report;
+    }
+    InstallRequest request;
+    request.source = InstallSource::kOfficialGit;
+    request.instance_id = "dg7-git-verification";
+    request.instance_directory = instance;
+    request.data_space_root = root;
+    request.repository_url = bare_url;
+    request.branch = "main";
+
+    InstallTools tools;
+    tools.git = git;
+
+    // 1. A fresh install must record the file URL and fetch it through the
+    // plan's own environment, which carries the local identity Git needs.
+    const InstallPlan fresh = plan_install(request, tools, false, false);
+    const CommandResult cloned = run_plan_step(fresh, InstallStage::kFetchSource);
+    add(git_check("新建检出：file 远端在计划环境中可用", cloned.ok(), detail_of(cloned)));
+    if (!cloned.ok()) {
+        return report;
+    }
+    const std::string cloned_remote =
+        trim(first_output_line(git_run({"remote", "get-url", "origin"}, instance)));
+    add(git_check("新建检出的远端身份正确", cloned_remote == bare_url,
+                  "远端=" + cloned_remote + " 期望=" + bare_url));
+
+    // 2. The branch head advances: the update path must land on the new head.
+    write_text_file(source / "local-edit.txt", "第一版\n第二版\n");
+    git_run({"add", "-A"}, source);
+    const CommandResult second_commit = git_run({"commit", "-q", "-m", "第二版"}, source);
+    const CommandResult second_push = git_run({"push", "-q", "origin", "main"}, source);
+    add(git_check("远端分支头前进", second_commit.ok() && second_push.ok(),
+                  detail_of(second_commit) + " push=" + std::to_string(second_push.exit_code) +
+                      " " + fetch_reason(second_push)));
+    if (!second_push.ok()) {
+        return report;
+    }
+    const std::string second_sha =
+        trim(first_output_line(git_run({"rev-parse", "HEAD"}, source)));
+
+    const InstallPlan update = plan_install(request, tools, true, true);
+    const CommandResult updated_first = run_plan_step(update, InstallStage::kFetchSource);
+    const CommandResult updated_checkout = run_plan_step(update, InstallStage::kCheckoutVersion);
+    const std::string instance_head =
+        trim(first_output_line(git_run({"rev-parse", "HEAD"}, instance)));
+    add(git_check("更新已有检出：分支头前进后对齐到新头",
+                  updated_first.ok() && updated_checkout.ok() && instance_head == second_sha,
+                  "fetch=" + std::to_string(updated_first.exit_code) + " checkout=" +
+                      std::to_string(updated_checkout.exit_code) + " 提交=" + instance_head +
+                      " 期望=" + second_sha + " fetch 说明=" + fetch_reason(updated_first) +
+                      " checkout 说明=" + fetch_reason(updated_checkout)));
+
+    // 3. A fixed commit is deployed instead of the branch head.
+    write_text_file(source / "local-edit.txt", "第一版\n第二版\n第三版\n");
+    git_run({"add", "-A"}, source);
+    const CommandResult third_commit = git_run({"commit", "-q", "-m", "第三版"}, source);
+    const std::string third_sha =
+        trim(first_output_line(git_run({"rev-parse", "HEAD"}, source)));
+    write_text_file(source / "local-edit.txt", "第一版\n第二版\n第三版\n第四版\n");
+    git_run({"add", "-A"}, source);
+    git_run({"commit", "-q", "-m", "第四版"}, source);
+    const std::string fourth_sha =
+        trim(first_output_line(git_run({"rev-parse", "HEAD"}, source)));
+    git_run({"push", "-q", "origin", "main"}, source);
+    add(git_check("远端准备固定提交与更新的分支头",
+                  third_commit.ok() && fourth_sha != third_sha,
+                  "固定=" + third_sha + " 分支头=" + fourth_sha));
+
+    InstallRequest pinned = request;
+    pinned.target_commit = third_sha;
+    const InstallPlan pin_plan = plan_install(pinned, tools, true, true);
+    run_plan_step(pin_plan, InstallStage::kFetchSource);
+    const CommandResult pinned_checkout = run_plan_step(pin_plan, InstallStage::kCheckoutVersion);
+    const std::string pinned_head =
+        trim(first_output_line(git_run({"rev-parse", "HEAD"}, instance)));
+    add(git_check("更新已有检出：指定目标提交时检出该提交",
+                  pinned_checkout.ok() && pinned_head == third_sha,
+                  "提交=" + pinned_head + " 期望=" + third_sha));
+
+    // 4. Local changes are reported before the update replaces them: the
+    // alignment discards tracked modifications, so they are a data risk that has
+    // to be confirmed instead of being silently overwritten.
+    write_text_file(instance / "local-edit.txt", "本地修改\n");
+    write_text_file(instance / "local-new-file.txt", "未跟踪内容\n");
+    const InstallPlan risky = plan_install(pinned, tools, true, true);
+    const CommandResult risky_fetch = run_plan_step(risky, InstallStage::kFetchSource);
+    const WorkspaceState local_state = inspect_git_workspace(pinned, git);
+    const bool tracked_reported =
+        std::find(local_state.modified_files.begin(), local_state.modified_files.end(),
+                  "local-edit.txt") != local_state.modified_files.end();
+    const bool untracked_reported =
+        std::find(local_state.untracked_files.begin(), local_state.untracked_files.end(),
+                  "local-new-file.txt") != local_state.untracked_files.end();
+    add(git_check("更新已有检出：本地修改与未跟踪文件被显式报告",
+                  risky_fetch.ok() && local_state.inspected && tracked_reported &&
+                      untracked_reported,
+                  summarize_workspace_state(local_state) + " fetch=" +
+                      std::to_string(risky_fetch.exit_code) + " 受跟踪=" +
+                      (local_state.modified_files.empty() ? std::string("-")
+                                                          : local_state.modified_files.front()) +
+                      " 未跟踪=" +
+                      (local_state.untracked_files.empty()
+                           ? std::string("-")
+                           : local_state.untracked_files.front()) +
+                      " 核验=" + std::to_string(tracked_reported) + "/" +
+                      std::to_string(untracked_reported) + " 原始=" + [&local_state] {
+                          std::string hex;
+                          for (const std::string& name : local_state.modified_files) {
+                              for (const unsigned char byte : name) {
+                                  char buffer[4] = {};
+                                  std::snprintf(buffer, sizeof(buffer), "%02X", byte);
+                                  hex += buffer;
+                              }
+                              hex += "|";
+                          }
+                          return hex.empty() ? std::string("-") : hex;
+                      }()));
+    add(git_check("更新已有检出：丢弃本地修改前需要确认", local_state.risky_update(),
+                  "风险=" + std::string(local_state.risky_update() ? "已标记" : "未标记")));
+
+    // 5. A branch difference between the checkout and the request is reported as
+    // such instead of being silently aligned.
+    const std::string source_dev_sha = [&] {
+        git_run({"checkout", "-q", "-b", "dev"}, source);
+        write_text_file(source / "dev.txt", "dev\n");
+        git_run({"add", "-A"}, source);
+        git_run({"commit", "-q", "-m", "dev 分支"}, source);
+        const std::string sha = trim(first_output_line(git_run({"rev-parse", "HEAD"}, source)));
+        git_run({"push", "-q", "origin", "dev"}, source);
+        git_run({"checkout", "-q", "main"}, source);
+        return sha;
+    }();
+    // A remote-tracking ref is created explicitly: `FETCH_HEAD` alone does not
+    // give `checkout -b` a branch to start from.
+    const CommandResult dev_fetch =
+        git_run({"fetch", "-q", "origin", "dev:refs/remotes/origin/dev"}, instance);
+    // The dirty-tree assertions above are complete. Reset only this dedicated
+    // fixture so that the dev checkout cannot be blocked by local-edit.txt.
+    const CommandResult dev_switch =
+        git_run({"checkout", "--force", "-q", "-B", "dev", "origin/dev"}, instance);
+    // The comparison uses a request that aligns to the branch, because a request
+    // with a fixed commit checks out a commit and has no branch to compare.
+    InstallRequest branch_request = request;
+    const WorkspaceState dev_state = inspect_git_workspace(branch_request, git);
+    add(git_check("更新已有检出：分支不一致被显式报告",
+                  dev_fetch.ok() && dev_switch.ok() && dev_state.inspected &&
+                      dev_state.branch == "dev" && !dev_state.detached &&
+                      !source_dev_sha.empty() && dev_state.branch_differs() &&
+                      summarize_workspace_state(dev_state).find("不一致") != std::string::npos,
+                  summarize_workspace_state(dev_state) + " fetch=" +
+                      std::to_string(dev_fetch.exit_code) + " checkout=" +
+                      std::to_string(dev_switch.exit_code) + " " + dev_switch.standard_error));
+    // The alignment uses the remote tracking ref, so the local `dev` branch that
+    // is behind the fetched head is not what gets deployed.
+    const InstallPlan dev_align = plan_install(branch_request, tools, true, true);
+    add(git_check("更新已有检出：分支对齐使用远端跟踪引用",
+                  align_reference(branch_request) == "origin/main",
+                  "对齐引用=" + align_reference(branch_request)));
+    const CommandResult dev_checkout = run_plan_step(dev_align, InstallStage::kCheckoutVersion);
+    const std::string aligned_head =
+        trim(first_output_line(git_run({"rev-parse", "HEAD"}, instance)));
+    const std::string main_head =
+        trim(first_output_line(git_run({"rev-parse", "origin/main"}, instance)));
+    add(git_check("更新已有检出：分支对齐后落在远端分支头",
+                  dev_checkout.ok() && !aligned_head.empty() && aligned_head == main_head,
+                  "提交=" + aligned_head + " origin/main=" + main_head));
+
+    // 6. The mirror setting rewrites through a custom prefix: the request URL is
+    // not reachable, so a successful clone proves the rewrite happened.
+    const fs::path mirror_instance = root / "mirror-instance";
+    fs::remove_all(mirror_instance, code);
+    InstallRequest rewrite_request = request;
+    rewrite_request.instance_directory = mirror_instance;
+    rewrite_request.repository_url = "https://github.com/SillyTavern/SillyTavern";
+    rewrite_request.git_mirror_prefix = bare_url;
+    const InstallPlan rewrite_plan = plan_install(rewrite_request, tools, false, false);
+    const CommandResult rewrite_clone = run_plan_step(rewrite_plan, InstallStage::kFetchSource);
+    const std::string rewrite_remote =
+        trim(first_output_line(git_run({"remote", "get-url", "origin"}, mirror_instance)));
+    const auto mirror_environment = git_mirror_environment(rewrite_request);
+    const bool rewrite_key =
+        std::any_of(mirror_environment.begin(), mirror_environment.end(), [&](const auto& item) {
+            return item.first == "GIT_CONFIG_KEY_0" &&
+                   item.second == "url." + bare_url + ".insteadOf";
+        });
+    add(git_check("镜像改写：自定义前缀真的改写 clone 地址",
+                  rewrite_clone.ok() && rewrite_remote == rewrite_request.repository_url &&
+                      rewrite_key,
+                  "clone=" + std::to_string(rewrite_clone.exit_code) + " 远端=" + rewrite_remote +
+                      " 改写键=" + std::string(rewrite_key ? "正确" : "缺失")));
+
+    // 7. The official URL is rewritten to a local bare mirror, and the mirror is
+    // advanced between the two fetches: the objects can only come from the mirror.
+    const fs::path cache = root / "official-mirror.git";
+    fs::remove_all(cache, code);
+    const CommandResult cache_clone =
+        run_command(git, {"clone", "-q", "--bare", path_to_utf8(source), path_to_utf8(cache)},
+                    root, git_home);
+    add(git_check("建立官方地址的本地镜像仓库", cache_clone.ok(), detail_of(cache_clone)));
+    if (!cache_clone.ok()) {
+        return report;
+    }
+    const fs::path network_instance = root / "network-instance";
+    fs::remove_all(network_instance, code);
+    InstallRequest network_request = request;
+    network_request.instance_directory = network_instance;
+    network_request.repository_url = "https://github.com/SillyTavern/SillyTavern";
+    network_request.git_mirror_prefix = file_url_of(cache);
+    const InstallPlan network_plan = plan_install(network_request, tools, false, false);    const CommandResult network_clone = run_plan_step(network_plan, InstallStage::kFetchSource);
+    const std::string network_remote =
+        trim(first_output_line(git_run({"remote", "get-url", "origin"}, network_instance)));
+    add(git_check("镜像改写：官方 URL 的 clone 落到本地 bare 镜像",
+                  network_clone.ok() && network_remote == network_request.repository_url,
+                  "clone=" + std::to_string(network_clone.exit_code) + " 远端=" + network_remote +
+                      " 镜像=" + path_to_utf8(cache)));
+
+    // A commit that exists only in the updated mirror, so a network fetch could
+    // not succeed.
+    const fs::path mirror_work = root / "mirror-work";
+    fs::remove_all(mirror_work, code);
+    const CommandResult mirror_work_clone =
+        run_command(git, {"clone", "-q", path_to_utf8(cache), path_to_utf8(mirror_work)}, root,
+                    git_home);
+    write_text_file(mirror_work / "mirror-new-file.txt", "只存在于镜像\n");
+    run_command(git, {"add", "-A"}, mirror_work, git_home);
+    run_command(git, {"commit", "-q", "-m", "镜像新增提交"}, mirror_work, git_home);
+    const std::string mirror_sha =
+        trim(first_output_line(run_command(git, {"rev-parse", "HEAD"}, mirror_work, git_home)));
+    const CommandResult mirror_push =
+        run_command(git, {"push", "-q", "origin", "main"}, mirror_work, git_home);
+    add(git_check("镜像仓库在更新之间前进", mirror_work_clone.ok() && mirror_push.ok(),
+                  "提交=" + mirror_sha));
+
+    const InstallPlan network_update = plan_install(network_request, tools, true, true);
+    const CommandResult network_fetch = run_plan_step(network_update, InstallStage::kFetchSource);
+    const std::string network_head =
+        trim(first_output_line(git_run({"rev-parse", "origin/main"}, network_instance)));
+    add(git_check("镜像改写：fetch 从镜像取得新的提交",
+                  network_fetch.ok() && network_head == mirror_sha,
+                  "fetch=" + std::to_string(network_fetch.exit_code) + " origin/main=" +
+                      network_head + " 期望=" + mirror_sha));
+    return report;
+}
+
+const char* to_string(ComponentScope scope) {
+    switch (scope) {
+        case ComponentScope::kBuiltinGlobal:
+            return "builtin_global";
+        case ComponentScope::kGlobalExtension:
+            return "global_extension";
+        case ComponentScope::kUserExtension:
+            return "user_extension";
+        case ComponentScope::kServerPlugin:
+            return "server_plugin";
+    }
+    return "unknown";
+}
+
+const char* to_string(ComponentCapability capability) {
+    switch (capability) {
+        case ComponentCapability::kSupported:
+            return "supported";
+        case ComponentCapability::kFileCoverageOnly:
+            return "file_coverage_only";
+        case ComponentCapability::kAdaptationRequired:
+            return "adaptation_required";
+        case ComponentCapability::kUnknown:
+            return "unknown";
+    }
+    return "unknown";
+}
+
+std::vector<ComponentBox> component_boxes() { return component_boxes_impl(); }
+
+void read_component_git_state(const std::filesystem::path& component_directory, const ToolInfo& git,
+                              std::string* commit, std::string* branch) {
+    if (commit == nullptr || branch == nullptr) {
+        return;
+    }
+    commit->clear();
+    branch->clear();
+
+    // The Git directory is read directly when it carries a packed or loose HEAD:
+    // this works for a checkout whose files were copied, including the ones the
+    // sample repositories are kept in.
+    std::error_code code;
+    const std::filesystem::path dot_git = component_directory / ".git";
+    const bool git_directory = std::filesystem::is_directory(dot_git, code) && !code;
+    const bool git_file = std::filesystem::is_regular_file(dot_git, code) && !code;
+    if (!git_directory && !git_file) return;
+    if (git_directory) {
+        std::string head;
+        if (read_text_file(dot_git / "HEAD", &head)) {
+            std::string reference;
+            for (const std::string& line : split_lines(head)) {
+                reference += line;
+            }
+            const std::string prefix = "ref: ";
+            if (reference.rfind(prefix, 0) == 0) {
+                const std::string ref = reference.substr(prefix.size());
+                *branch = ref.rfind("refs/heads/", 0) == 0 ? ref.substr(11) : ref;
+                std::string sha;
+                if (read_text_file(dot_git / path_from_utf8(ref), &sha)) {
+                    for (const std::string& line : split_lines(sha)) {
+                        *commit += line;
+                    }
+                }
+            } else {
+                *commit = reference;
+            }
+        }
+    } else if (git_file) {
+        // A worktree or submodule keeps a "gitdir: <path>" pointer.
+        std::string text;
+        if (read_text_file(dot_git, &text)) {
+            for (const std::string& line : split_lines(text)) {
+                const std::string prefix = "gitdir:";
+                if (line.rfind(prefix, 0) == 0) {
+                    std::string target = line.substr(prefix.size());
+                    while (!target.empty() && (target.front() == ' ' || target.front() == '\t')) {
+                        target.erase(target.begin());
+                    }
+                    std::string resolved_commit;
+                    std::string resolved_branch;
+                    read_component_git_state(path_from_utf8(target), git, &resolved_commit,
+                                             &resolved_branch);
+                    *commit = resolved_commit;
+                    *branch = resolved_branch;
+                }
+            }
+        }
+    }
+
+    if (!commit->empty()) {
+        return;
+    }
+    if (!git.ok()) {
+        return;
+    }
+    Command command;
+    command.executable = git.executable;
+    command.arguments = {"rev-parse", "HEAD"};
+    command.working_directory = component_directory;
+    command.timeout_ms = 15000;
+    command.environment = build_tool_environment({}, {}, {});
+    command.environment.emplace_back("GIT_TERMINAL_PROMPT", "0");
+    const CommandResult result = run_command_capture(command);
+    if (result.ok()) {
+        *commit = first_output_line(result);
+    }
+    Command branch_command;
+    branch_command.executable = git.executable;
+    branch_command.arguments = {"rev-parse", "--abbrev-ref", "HEAD"};
+    branch_command.working_directory = component_directory;
+    branch_command.timeout_ms = 15000;
+    branch_command.environment = build_tool_environment({}, {}, {});
+    branch_command.environment.emplace_back("GIT_TERMINAL_PROMPT", "0");
+    const CommandResult branch_result = run_command_capture(branch_command);
+    if (branch_result.ok()) {
+        *branch = first_output_line(branch_result);
+    }
+}
+
+PluginCompatibilityReport scan_component_fixtures(const std::filesystem::path& fixture_directory,
+                                                   ComponentScope scope) {
+    PluginCompatibilityReport report;
+    if (fixture_directory.empty()) {
+        report.error = "尚未指定组件目录。";
+        return report;
+    }
+    const ToolInfo git = locate_tool(ToolQuery{});
+    scan_directory_components(fixture_directory, scope, git, &report);
+    if (report.components.empty()) {
+        report.error = "组件目录中没有可识别的组件：" + path_to_utf8(fixture_directory) + "。";
+    }
+    return report;
+}
+
+PluginCompatibilityReport scan_component_inventory(const std::filesystem::path& tavern_directory) {    PluginCompatibilityReport report;
+    if (tavern_directory.empty()) {
+        report.error = "尚未指定酒馆目录。";
+        return report;
+    }
+    std::error_code code;
+    if (!std::filesystem::is_directory(tavern_directory, code) || code) {
+        report.error = "酒馆目录不存在或不可读：" + path_to_utf8(tavern_directory) + "。";
+        return report;
+    }
+    const ToolInfo git = locate_tool(ToolQuery{});
+
+    // The built-in extensions come first so a third party component of the same
+    // folder name is reported after the one shipped with the program, which is
+    // the precedence the tavern loader uses for its user directory.
+    scan_directory_components(tavern_directory / "public" / "scripts" / "extensions",
+                              ComponentScope::kBuiltinGlobal, git, &report);
+    std::error_code scan_code;
+    const std::filesystem::path user_root = tavern_directory / "data";
+    std::filesystem::directory_iterator iterator(
+        user_root, std::filesystem::directory_options::skip_permission_denied, scan_code);
+    const std::filesystem::directory_iterator end;
+    std::vector<std::filesystem::path> user_directories;
+    while (!scan_code && iterator != end) {
+        std::error_code item_code;
+        if (iterator->is_directory(item_code) && !item_code) {
+            user_directories.push_back(iterator->path());
+        }
+        iterator.increment(scan_code);
+    }
+    std::sort(user_directories.begin(), user_directories.end());
+    for (const std::filesystem::path& user : user_directories) {
+        scan_directory_components(user / "extensions", ComponentScope::kUserExtension, git, &report);
+    }
+    scan_directory_components(tavern_directory / "plugins", ComponentScope::kServerPlugin, git,
+                              &report);
+
+    // The documented samples that are not installed are named as missing instead
+    // of being silently absent from the record.
+    for (const ComponentBox& box : component_boxes_impl()) {
+        const bool found = std::any_of(report.components.begin(), report.components.end(),
+                                       [&box](const ComponentInventory& component) {
+                                           return component.box_name == box.name;
+                                       });
+        if (!found) {
+            report.missing.push_back(box.name + "（" + box.folder + "）");
+        }
+    }
+    return report;
+}
+
+std::string plugin_inventory_text(const PluginCompatibilityReport& report) {
+    std::string text;
+    append_inventory_report(report, &text);
+    return text;
+}
+
+std::string environment_value(const char* name) {
+    if (name == nullptr) {
+        return {};
+    }
+    const char* value = std::getenv(name);
+    return value == nullptr ? std::string() : std::string(value);
 }
 
 }  // namespace stsync::desktop

@@ -1,4 +1,4 @@
-# DG1 acceptance tools.
+# DG1 and DG3 acceptance tools.
 #
 # Two ways to configure this directory:
 #
@@ -20,6 +20,13 @@ cmake_minimum_required(VERSION 3.24)
 set(STSYNC_DG1_STANDALONE_DEFAULT OFF)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(STSYNC_DG1_STANDALONE_DEFAULT ON)
+endif()
+
+if(TARGET stsync_desktop_support)
+    add_executable(stsync_legacy_acceptance EXCLUDE_FROM_ALL legacy_acceptance.cpp)
+    target_link_libraries(stsync_legacy_acceptance PRIVATE stsync_desktop_support Qt6::Network)
+    add_executable(stsync_tls_acceptance EXCLUDE_FROM_ALL tls_acceptance.cpp)
+    target_link_libraries(stsync_tls_acceptance PRIVATE stsync::protocol Qt6::Network)
 endif()
 option(STSYNC_DG1_STANDALONE "Build the DG1 tools as their own project"
        ${STSYNC_DG1_STANDALONE_DEFAULT})
@@ -119,3 +126,60 @@ target_link_libraries(stsync_dg1_acceptance PRIVATE ${STSYNC_DG1_ENGINE_LIB})
 set_target_properties(stsync_dg1_acceptance PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON)
+
+# DG3 acceptance run: the P3 sync core end to end (manifest, session, plan,
+# executor, transaction, recovery and the concrete baseline).
+#
+# The engine sources are listed again here on purpose. The DG3 run links them
+# into its own static library instead of reusing stsync_desktop_support, because
+# stsync_desktop_support is also compiled by the desktop application and a second
+# copy inside one static library would collide. The two copies never end up in
+# the same binary: each tool links exactly one of them. The target is declared
+# only once the engine sources exist, so a partially written engine does not
+# break the configure step while the other tools are built.
+set(STSYNC_DG3_ENGINE_SOURCES
+    "${STSYNC_DG1_DESKTOP_SRC}/engine/toolchain.cpp"
+    "${STSYNC_DG1_DESKTOP_SRC}/engine/scope_names.cpp"
+    "${STSYNC_DG1_DESKTOP_SRC}/engine/manifest.cpp"
+    "${STSYNC_DG1_DESKTOP_SRC}/engine/sync_session.cpp"
+    "${STSYNC_DG1_DESKTOP_SRC}/engine/transaction.cpp"
+    "${STSYNC_DG1_DESKTOP_SRC}/engine/executor.cpp"
+    "${STSYNC_DG1_DESKTOP_SRC}/engine/baseline_store.cpp")
+
+set(STSYNC_DG3_ENGINE_MISSING "")
+foreach(STSYNC_DG3_SOURCE ${STSYNC_DG3_ENGINE_SOURCES})
+    if(NOT EXISTS "${STSYNC_DG3_SOURCE}")
+        list(APPEND STSYNC_DG3_ENGINE_MISSING "${STSYNC_DG3_SOURCE}")
+    endif()
+endforeach()
+
+add_executable(stsync_dg3_acceptance EXCLUDE_FROM_ALL dg3_acceptance.cpp)
+target_include_directories(stsync_dg3_acceptance PRIVATE "${STSYNC_DG1_DESKTOP_SRC}")
+target_link_libraries(stsync_dg3_acceptance
+    PRIVATE ${STSYNC_DG1_CORE_LIB} ${STSYNC_DG1_PROTOCOL_LIB})
+set_target_properties(stsync_dg3_acceptance PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON)
+
+if(STSYNC_DG3_ENGINE_MISSING)
+    # The engine is not registered yet: the target above still compiles the
+    # acceptance source, which is what a compile-only check needs, while the link
+    # inputs are absent. The configuration names the missing files so the state
+    # of the engine is visible instead of guessed.
+    message(STATUS "DG3 引擎源文件尚未登记，dg3_acceptance 暂不参与链接：${STSYNC_DG3_ENGINE_MISSING}")
+else()
+    # The engine library of the DG3 run is its own target on purpose: see the
+    # comment above the source list.
+    set(STSYNC_DG3_ENGINE_LIB stsync_dg3_engine)
+    add_library(stsync_dg3_engine STATIC ${STSYNC_DG3_ENGINE_SOURCES})
+    target_include_directories(stsync_dg3_engine PUBLIC "${STSYNC_DG1_DESKTOP_SRC}")
+    target_link_libraries(stsync_dg3_engine
+        PUBLIC ${STSYNC_DG1_CORE_LIB} ${STSYNC_DG1_PROTOCOL_LIB})
+    target_compile_definitions(stsync_dg3_engine PRIVATE _CRT_SECURE_NO_WARNINGS)
+    set_target_properties(stsync_dg3_engine PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries(stsync_dg3_acceptance PRIVATE ${STSYNC_DG3_ENGINE_LIB})
+    message(STATUS "DG3 引擎已登记：dg3_acceptance 参与链接")
+endif()

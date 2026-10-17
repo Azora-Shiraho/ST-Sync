@@ -1,10 +1,13 @@
 #include "app/self_check.hpp"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QFile>
+#include <QFileInfo>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
@@ -16,22 +19,26 @@
 #include <QTimer>
 #include <QTextCursor>
 #include <QShortcut>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
 #include <QFontMetrics>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <optional>
 
 #include "app/settings.hpp"
 #include "app/spring.hpp"
 #include "app/theme.hpp"
 #include "engine/toolchain.hpp"
+#include "engine/transaction.hpp"
 #include "main_window.hpp"
 #include "onboarding/setup_dialog.hpp"
 #include "pages/logs_page.hpp"
 #include "pages/sync_page.hpp"
+#include "runtime/sync_controller.hpp"
 #include "runtime/tavern_runner.hpp"
 #include "sync/diff_model.hpp"
 #include "sync/demo_data.hpp"
@@ -58,6 +65,35 @@ void sendMouse(QWidget* widget, QEvent::Type type, const QPointF& local) {
                       type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,
                       Qt::NoModifier);
     QApplication::sendEvent(widget, &event);
+}
+
+// Absolute path of a file below the repository's build/evidence tree.
+//
+// The self check runs both from the repository root and from the build tree under
+// ctest, and a relative path would silently write the evidence somewhere else in
+// the second case. The repository is recognised by its preset file together with
+// the source directories, which a build directory does not have, so the
+// screenshots always land in the documented location.
+QString evidence_path(const QString& relative) {
+    const auto is_repository_root = [](const std::filesystem::path& candidate) {
+        std::error_code code;
+        return std::filesystem::exists(candidate / "CMakePresets.json", code) &&
+               std::filesystem::is_directory(candidate / "core", code) &&
+               std::filesystem::is_directory(candidate / "apps", code);
+    };
+
+    std::error_code code;
+    std::filesystem::path candidate = std::filesystem::current_path(code);
+    for (int level = 0; level < 6 && !code; ++level) {
+        if (is_repository_root(candidate)) {
+            return QDir(QString::fromStdString(candidate.string())).filePath(relative);
+        }
+        if (!candidate.has_parent_path()) {
+            break;
+        }
+        candidate = candidate.parent_path();
+    }
+    return QDir(QDir::currentPath()).filePath(relative);
 }
 
 struct Recorder {
@@ -574,10 +610,19 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
     if (refreshShortcut != nullptr && refreshShortcut->isEnabled()) {
         window->showPageByKey(QStringLiteral("sync"));
         pump(60);
-        const int tasksBefore = window->taskCenter()->taskCount();
+        // The sync page's primary action now runs the real preview. Without a
+        // configured mapping it answers with the reason instead of doing nothing,
+        // so the check asserts that the shortcut reached the action and that the
+        // page published a state the user can see.
+        const QString progressBefore = window->syncPage()->progressText();
         refreshShortcut->activated();
         pump(80);
-        refreshShortcutWorks = window->taskCenter()->taskCount() > tasksBefore;
+        const QString progressAfter = window->syncPage()->progressText();
+        // The shortcut reached the page's primary action when the page either
+        // started a real preview or published a state the user can read.
+        refreshShortcutWorks = window->toolbar()->primaryActionCount() == 1 &&
+                               (progressAfter != progressBefore ||
+                                window->syncController()->busy());
     }
     recorder.check(navShortcutWorks && refreshShortcutWorks,
                    QStringLiteral("快捷键：Ctrl+2 切换导航，Ctrl+R 触发当前页主操作"),
@@ -861,6 +906,426 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                        QStringLiteral("临时目录不可用"));
     }
 
+    // ------------------------------------------------------------------
+    // 24. P3: the sync workspace drives the real engine. One temporary
+    // material space holds a local mapping root and a peer directory, so the
+    // scan, the preview, the decisions, the pre-execution re-check, the
+    // execution, the cancellation, the failure report and the transaction
+    // recovery are all exercised through the page and the worker thread. The
+    // user's own profile is restored at the end.
+    // ------------------------------------------------------------------
+    {
+        QTemporaryDir workspace;
+        if (!workspace.isValid()) {
+            recorder.check(false, QStringLiteral("P3：真实同步场景可在临时目录中运行"),
+                           QStringLiteral("临时目录不可用"));
+            return recorder.report;
+        }
+
+        const QString spaceRoot = workspace.filePath(QStringLiteral("资料空间"));
+        const QString localRoot = QDir(spaceRoot).filePath(QStringLiteral("本端"));
+        const QString peerRoot = QDir(spaceRoot).filePath(QStringLiteral("对端"));
+        const auto write_file = [](const QString& path, const QByteArray& content) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                return false;
+            }
+            file.write(content);
+            file.close();
+            return true;
+        };
+        const auto read_file = [](const QString& path) {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly)) {
+                return QByteArray();
+            }
+            return file.readAll();
+        };
+
+        // A valid tavern instance keeps the profile acceptable; the mapping is
+        // what the sync page actually scans.
+        QDir().mkpath(QDir(spaceRoot).filePath(QStringLiteral("酒馆")));
+        write_file(QDir(spaceRoot).filePath(QStringLiteral("酒馆/server.js")), "// entry\n");
+        write_file(QDir(localRoot).filePath(QStringLiteral("一致.txt")), "same\n");
+        write_file(QDir(peerRoot).filePath(QStringLiteral("一致.txt")), "same\n");
+        write_file(QDir(localRoot).filePath(QStringLiteral("冲突A.json")), "{\"side\":\"local\"}\n");
+        write_file(QDir(peerRoot).filePath(QStringLiteral("冲突A.json")), "{\"side\":\"peer\"}\n");
+        write_file(QDir(localRoot).filePath(QStringLiteral("冲突B.json")), "{\"side\":\"local\"}\n");
+        write_file(QDir(peerRoot).filePath(QStringLiteral("冲突B.json")), "{\"side\":\"peer\"}\n");
+        write_file(QDir(localRoot).filePath(QStringLiteral("推送.txt")), "push\n");
+        write_file(QDir(peerRoot).filePath(QStringLiteral("拉取.txt")), "pull\n");
+        // Management directories are excluded by the default rules and reported as
+        // facts, which is what the exclusion part of the issues panel shows.
+        write_file(QDir(localRoot).filePath(QStringLiteral("node_modules/left-pad/index.js")),
+                   "module.exports = 1;\n");
+        write_file(QDir(localRoot).filePath(QStringLiteral(".git/HEAD")),
+                   "ref: refs/heads/release\n");
+
+        Profile syncProfile;
+        syncProfile.profile_id = "self-check-p3";
+        syncProfile.display_name = "自检资料空间";
+        syncProfile.data_space_root = spaceRoot.toStdString();
+        TavernInstance instance;
+        instance.instance_id = "self-check-tavern";
+        instance.display_name = "自检酒馆";
+        instance.relative_path = "酒馆";
+        instance.entry_relative_path = "server.js";
+        instance.active = true;
+        syncProfile.instances.push_back(instance);
+        syncProfile.scope.kind = stsync::core::ScopeKind::kWholeMaterialSpace;
+        ProfileMapping mapping;
+        mapping.mapping_id = "self-check-sync";
+        mapping.device_id = "self-check-peer";
+        mapping.device_name = "自检对端";
+        mapping.range.mapping_id = mapping.mapping_id;
+        mapping.range.source_relative = "本端";
+        mapping.range.target_relative = "对端";
+        syncProfile.mappings.push_back(mapping);
+
+        const QString previousProfileFile = window->profileFile();
+        window->setProfileFile(workspace.filePath(QStringLiteral("profile.json")));
+        const bool profileStored = window->saveProfile(syncProfile);
+        const bool profileLoaded = window->reloadProfile();
+        SyncPage* page = window->syncPage();
+        SyncController* controller = window->syncController();
+        window->showPageByKey(QStringLiteral("sync"));
+        page->setPeerRoot(peerRoot);
+        pump(80);
+        const bool sourceSelected = profileStored && profileLoaded &&
+                                    page->currentMappingId() == QStringLiteral("self-check-sync");
+        recorder.check(sourceSelected,
+                       QStringLiteral("P3：同步页用档案的同步范围与映射选择真实来源"),
+                       QStringLiteral("保存=%1 读回=%2 映射=%3")
+                           .arg(profileStored)
+                           .arg(profileLoaded)
+                           .arg(page->currentMappingId()));
+
+        // 24a2. Layout: the scope card keeps its own height (the column scrolls
+        // when the window is short) and its three source controls never overlap.
+        {
+            QWidget* card = page->contextCard();
+            QWidget* mappingCombo = page->findChild<QWidget*>(QStringLiteral("syncMappingCombo"));
+            QWidget* peerEdit = page->findChild<QWidget*>(QStringLiteral("syncPeerEdit"));
+            QWidget* skipSwitch = page->findChild<QWidget*>(QStringLiteral("syncSkipPeerSwitch"));
+            const bool controlsPresent = card != nullptr && mappingCombo != nullptr &&
+                                         peerEdit != nullptr && skipSwitch != nullptr;
+            bool whole = controlsPresent;
+            QString layoutDetail;
+            if (controlsPresent) {
+                const auto rectInCard = [card](QWidget* widget) {
+                    return QRect(widget->mapTo(card, QPoint(0, 0)), widget->size());
+                };
+                const QRect comboRect = rectInCard(mappingCombo);
+                const QRect peerRect = rectInCard(peerEdit);
+                const QRect skipRect = rectInCard(skipSwitch);
+                whole = card->height() >= card->minimumSizeHint().height() &&
+                        card->width() <= page->width() &&
+                        !comboRect.intersects(peerRect) && !comboRect.intersects(skipRect) &&
+                        !peerRect.intersects(skipRect) && card->rect().contains(comboRect) &&
+                        card->rect().contains(peerRect) && card->rect().contains(skipRect);
+                layoutDetail = QStringLiteral("卡片 %1x%2（最小高 %3，页宽 %4）；组合框 %5,%6 %7x%8 "
+                                              "对端框 %9,%10 %11x%12 开关 %13,%14 %15x%16")
+                                   .arg(card->width())
+                                   .arg(card->height())
+                                   .arg(card->minimumSizeHint().height())
+                                   .arg(page->width())
+                                   .arg(comboRect.x())
+                                   .arg(comboRect.y())
+                                   .arg(comboRect.width())
+                                   .arg(comboRect.height())
+                                   .arg(peerRect.x())
+                                   .arg(peerRect.y())
+                                   .arg(peerRect.width())
+                                   .arg(peerRect.height())
+                                   .arg(skipRect.x())
+                                   .arg(skipRect.y())
+                                   .arg(skipRect.width())
+                                   .arg(skipRect.height());
+            }
+            recorder.check(whole,
+                           QStringLiteral("P3：来源选择卡片保持自身高度且三个控件不重叠"),
+                           layoutDetail);
+        }
+
+        const auto wait_idle = [](SyncController* sync, int timeoutMs) {
+            for (int waited = 0; waited < timeoutMs && sync->busy(); waited += 10) {
+                pump(10);
+            }
+            return !sync->busy();
+        };
+
+        // 24a. Real scan and preview across two directories on the worker thread.
+        const bool previewStarted = page->requestPreview();
+        const bool previewFinished = wait_idle(controller, 30000);
+        const int previewItems = page->model()->recordCount();
+        recorder.check(previewStarted && previewFinished && controller->has_preview() &&
+                           previewItems == 5 && controller->preview_conflict_count() == 2 &&
+                           controller->preview_pending_count() == 2 &&
+                           controller->preview_executable_count() == 2,
+                       QStringLiteral("P3：真实扫描与预览（本端目录 + 对端目录，worker 线程）"),
+                       QStringLiteral("启动=%1 完成=%2 条目=%3 冲突=%4 待裁决=%5 可执行=%6")
+                           .arg(previewStarted)
+                           .arg(previewFinished)
+                           .arg(previewItems)
+                           .arg(controller->preview_conflict_count())
+                           .arg(controller->preview_pending_count())
+                           .arg(controller->preview_executable_count()));
+
+        // 24b. Problems and excluded paths are the same facts the controller
+        // reports; the panel may only be hidden when there is nothing to show.
+        // The fixture carries node_modules and .git, so at least one exclusion has
+        // to appear here as a real fact from the scan.
+        const QStringList problems = controller->preview_problems();
+        const QStringList exclusions = controller->preview_exclusions();
+        const QString issues = page->issuesText();
+        bool issuesConsistent = true;
+        for (const QString& line : problems) {
+            issuesConsistent = issuesConsistent && issues.contains(line);
+        }
+        for (const QString& line : exclusions) {
+            issuesConsistent = issuesConsistent && issues.contains(line);
+        }
+        const bool issuesHiddenWhenEmpty =
+            !(problems.isEmpty() && exclusions.isEmpty()) || issues.isEmpty();
+        recorder.check(issuesConsistent && issuesHiddenWhenEmpty && !exclusions.isEmpty(),
+                       QStringLiteral("P3：扫描问题项与排除项与引擎报告一致"),
+                       QStringLiteral("问题 %1 条，排除 %2 条（%3），面板字符 %4")
+                           .arg(problems.size())
+                           .arg(exclusions.size())
+                           .arg(exclusions.isEmpty() ? QStringLiteral("无")
+                                                     : exclusions.join(QStringLiteral("、")))
+                           .arg(issues.size()));
+
+        // 24c. One conflict is decided per item, the other in a batch.
+        const auto recordForPath = [page](const QString& path) {
+            for (const DiffRecord& record : page->model()->records()) {
+                if (record.path == path) {
+                    return record;
+                }
+            }
+            return DiffRecord{};
+        };
+        const QString conflictA = QStringLiteral("冲突A.json");
+        const QString conflictB = QStringLiteral("冲突B.json");
+        const bool conflictKnown = recordForPath(conflictA).requiresDecision &&
+                                   recordForPath(conflictB).requiresDecision;
+        const bool decidedOne = page->applyDecisionForPath(conflictA, DecisionChoice::kKeepLocal);
+        const int pendingAfterOne = controller->preview_pending_count();
+        const bool singleDecisionShown =
+            recordForPath(conflictA).decision == DecisionChoice::kKeepLocal &&
+            recordForPath(conflictA).executable;
+        int batchSourceRow = -1;
+        for (int row = 0; row < page->model()->recordCount(); ++row) {
+            if (page->model()->record(row).path == conflictB) {
+                batchSourceRow = row;
+            }
+        }
+        const int batchApplied = page->applyBatchDecision({batchSourceRow}, DecisionChoice::kKeepRemote);
+        const bool batchDecisionShown = controller->preview_pending_count() == 0 &&
+                                        controller->preview_executable_count() == 4 &&
+                                        recordForPath(conflictB).decision ==
+                                            DecisionChoice::kKeepRemote;
+        recorder.check(conflictKnown && decidedOne && pendingAfterOne == 1 &&
+                           singleDecisionShown && batchApplied == 1 && batchDecisionShown,
+                       QStringLiteral("P3：逐项裁决与批量裁决都写回引擎计划"),
+                       QStringLiteral("逐项=%1 剩余=%2 批量=%3 可执行=%4")
+                           .arg(decidedOne)
+                           .arg(pendingAfterOne)
+                           .arg(batchApplied)
+                           .arg(controller->preview_executable_count()));
+
+        // 24d. Pre-execution re-check: a file that changed after the preview is
+        // listed and the run is refused instead of using the old plan.
+        const QString pushPath = QStringLiteral("推送.txt");
+        write_file(QDir(localRoot).filePath(pushPath), "push-changed\n");
+        const bool refused = !page->requestExecution();
+        const bool recheckShown = page->recheckRequired() && page->recheckVisible() &&
+                                  page->recheckText().contains(pushPath);
+        const bool nothingWritten =
+            !QFileInfo::exists(QDir(peerRoot).filePath(pushPath)) && !controller->busy();
+        recorder.check(refused && recheckShown && nothingWritten,
+                       QStringLiteral("P3：执行前复核发现变化项并停止执行，未写入任何内容"),
+                       QStringLiteral("拒绝=%1 列出变化=%2 未写入=%3")
+                           .arg(refused)
+                           .arg(recheckShown)
+                           .arg(nothingWritten));
+
+        // 24e. Re-preview, decide again and execute for real.
+        const bool secondPreview =
+            page->requestPreview() && wait_idle(controller, 30000) && controller->has_preview();
+        page->applyDecisionForPath(conflictA, DecisionChoice::kKeepLocal);
+        page->applyDecisionForPath(conflictB, DecisionChoice::kKeepRemote);
+        const int executableBeforeRun = controller->preview_executable_count();
+        const bool runStarted = page->requestExecution();
+        const bool runFinished = wait_idle(controller, 60000);
+        const QString runSummary = page->resultSummaryText();
+        const QString runDetail = page->resultDetailText();
+        const bool journalLine = runDetail.contains(QStringLiteral("事务日志："));
+        const bool peerGotPush = read_file(QDir(peerRoot).filePath(pushPath)) == "push-changed\n";
+        const bool localGotPull =
+            read_file(QDir(localRoot).filePath(QStringLiteral("拉取.txt"))) == "pull\n";
+        const bool runOk = secondPreview && runStarted && runFinished && page->resultVisible() &&
+                           runSummary.contains(QStringLiteral("失败 0")) &&
+                           runSummary.contains(QStringLiteral("确认 1")) &&
+                           peerGotPush && localGotPull && journalLine &&
+                           runDetail.contains(QStringLiteral("回收站"));
+        // The first failing line of the result panel is the executor's own reason
+        // (read back from the journal), which is what makes a failure diagnosable.
+        const auto failureReason = [](const QString& detail) {
+            for (const QString& line : detail.split(QLatin1Char('\n'))) {
+                if (line.contains(QStringLiteral(" — "))) {
+                    return line.trimmed();
+                }
+            }
+            return QString();
+        };
+        recorder.check(runOk,
+                       QStringLiteral("P3：执行同步（复制/确认/跳过计数、事务日志与备份位置）"),
+                       QStringLiteral("启动=%1 完成=%2 可执行=%3 摘要=%4 对端已收到=%5 本端已拉取=%6 %7")
+                           .arg(runStarted)
+                           .arg(runFinished)
+                           .arg(executableBeforeRun)
+                           .arg(runSummary)
+                           .arg(peerGotPush)
+                           .arg(localGotPull)
+                           .arg(failureReason(runDetail)));        recorder.check(page->previewStale() && !page->requestExecution(),
+                       QStringLiteral("P3：执行结束后必须重新扫描才能再次执行"),
+                       QStringLiteral("过期=%1").arg(page->previewStale()));
+
+        // 24e2. Real window evidence: the sync page is captured while it shows a
+        // real preview, the real result panel and the excluded paths. The column
+        // must keep its required height, otherwise a card is squeezed below its
+        // own text and two of its lines end up drawn on top of each other.
+        const QString shotPath =
+            evidence_path(QStringLiteral("build/evidence/desktop/self-check-p3-sync.png"));
+        QDir().mkpath(QFileInfo(shotPath).absolutePath());
+        const bool shotSaved = window->grab().save(shotPath);
+        const QImage shot(shotPath);
+        QWidget* leftScroll = page->findChild<QWidget*>(QStringLiteral("syncLeftScroll"));
+        QWidget* columnWidget = nullptr;
+        if (auto* area = qobject_cast<QScrollArea*>(leftScroll)) {
+            columnWidget = area->widget();
+        }
+        const QWidget* card = page->contextCard();
+        const bool columnWhole =
+            columnWidget != nullptr && columnWidget->height() >= columnWidget->minimumSizeHint().height() &&
+            card != nullptr && card->height() >= card->minimumSizeHint().height();
+        const QString scrollDetail = QStringLiteral("；列 %1/%2 卡片 %3/%4")
+                                         .arg(columnWidget != nullptr ? columnWidget->height() : 0)
+                                         .arg(columnWidget != nullptr
+                                                  ? columnWidget->minimumSizeHint().height()
+                                                  : 0)
+                                         .arg(card != nullptr ? card->height() : 0)
+                                         .arg(card != nullptr ? card->minimumSizeHint().height() : 0);
+        recorder.check(shotSaved && !shot.isNull() && shot.width() > 400 && shot.height() > 300 &&
+                           columnWhole,
+                       QStringLiteral("P3：同步页真实窗口截图已保存（含差异表与执行结果）"),
+                       QStringLiteral("%1 %2x%3%4")
+                           .arg(shotPath)
+                           .arg(shot.width())
+                           .arg(shot.height())
+                           .arg(scrollDetail));
+
+        // 24f. A blocked target path is reported as a failed item with its
+        // reason, read back from the journal the executor wrote.
+        const QString blockedRelative = QStringLiteral("阻塞/说明.txt");
+        write_file(QDir(localRoot).filePath(blockedRelative), "blocked\n");
+        // A file where the peer needs a directory: the copy cannot be placed.
+        write_file(QDir(peerRoot).filePath(QStringLiteral("阻塞")), "not a directory\n");
+        const bool failurePreview =
+            page->requestPreview() && wait_idle(controller, 30000) && controller->has_preview();
+        const bool failureRunStarted = page->requestExecution();
+        const bool failureRunFinished = wait_idle(controller, 60000);
+        const QString failureDetail = page->resultDetailText();
+        const bool failureShown = failureRunStarted && failureRunFinished && page->resultVisible() &&
+                                  page->failedPaths().contains(blockedRelative) &&
+                                  failureDetail.contains(blockedRelative) &&
+                                  failureDetail.contains(QStringLiteral("事务日志："));
+        recorder.check(failurePreview && failureShown,
+                       QStringLiteral("P3：失败项与失败原因在执行结果中列出（含事务日志路径）"),
+                       QStringLiteral("预览=%1 启动=%2 完成=%3 失败项=%4 %5")
+                           .arg(failurePreview)
+                           .arg(failureRunStarted)
+                           .arg(failureRunFinished)
+                           .arg(page->failedPaths().join(QStringLiteral("、")))
+                           .arg(failureReason(failureDetail)));
+        // Clean the obstruction so the cancellation scenario starts from a
+        // consistent state: both the blocking file and the local directory.
+        QDir(QDir(localRoot).filePath(QStringLiteral("阻塞"))).removeRecursively();
+        QDir(QDir(peerRoot).filePath(QStringLiteral("阻塞"))).removeRecursively();
+
+        // 24g. Cancellation: the completed items stay committed, the rest keep
+        // their previous state, and the journal stays readable.
+        QStringList cancelPaths;
+        for (int i = 1; i <= 8; ++i) {
+            const QString relative = QStringLiteral("取消/文件%1.txt").arg(i);
+            write_file(QDir(localRoot).filePath(relative), QByteArray("cancel\n"));
+            cancelPaths.append(relative);
+        }
+        const bool cancelPreview =
+            page->requestPreview() && wait_idle(controller, 30000) && controller->has_preview();
+        const int cancelPlanned = controller->preview_executable_count();
+        const bool cancelStarted = page->requestExecution();
+        page->cancelCurrentTask();
+        const bool cancelFinished = wait_idle(controller, 60000);
+        int notCopied = 0;
+        for (const QString& relative : cancelPaths) {
+            if (!QFileInfo::exists(QDir(peerRoot).filePath(relative))) {
+                ++notCopied;
+            }
+        }
+        const QString cancelDetail = page->resultDetailText();
+        recorder.check(cancelPreview && cancelStarted && cancelFinished && notCopied > 0 &&
+                           page->resultSummaryText().contains(QStringLiteral("已取消")) &&
+                           cancelDetail.contains(QStringLiteral("事务日志：")),
+                       QStringLiteral("P3：执行中途取消：已提交项保留、未执行项保持原状、日志可读"),
+                       QStringLiteral("计划 %1 项，未执行 %2 项，摘要=%3")
+                           .arg(cancelPlanned)
+                           .arg(notCopied)
+                           .arg(page->resultSummaryText()));
+
+        // 24h. Transaction recovery: an unfinished journal written into the
+        // material space is recovered when the profile is loaded, and both the
+        // sync page and the log report it.
+        const std::filesystem::path spacePath = path_from_utf8(spaceRoot.toStdString());
+        const std::string recoveryTask = "self-check-recover";
+        const std::filesystem::path journalPath = tx_journal_path(spacePath, recoveryTask);
+        TxHeader header;
+        header.task_id = recoveryTask;
+        header.mapping_id = mapping.mapping_id;
+        header.device_pair = mapping.device_id;
+        header.source_root = localRoot.toStdString();
+        header.target_root = peerRoot.toStdString();
+        header.created_utc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
+        TxEntry entry;
+        entry.path = "推送.txt";
+        entry.phase = TxPhase::kPlanned;
+        const bool journalWritten =
+            append_tx_header(journalPath, header) && append_tx_entry(journalPath, header, entry);
+        const int logsBefore = window->logsPage()->lineCount();
+        const QStringList recoveryNotes = window->recoverSyncTransactions();
+        const QString recoveryText = page->recoveryText();
+        const bool recoveryShown =
+            journalWritten && !recoveryNotes.isEmpty() &&
+            recoveryNotes.join(QLatin1Char('\n')).contains(QString::fromStdString(recoveryTask)) &&
+            page->recoveryVisible() &&
+            recoveryText.contains(QString::fromStdString(recoveryTask)) &&
+            window->logsPage()->lineCount() > logsBefore;
+        recorder.check(recoveryShown,
+                       QStringLiteral("P3：启动事务恢复提示进入同步页与日志页"),
+                       QStringLiteral("日志写入=%1 提示 %2 条，日志行 %3→%4")
+                           .arg(journalWritten)
+                           .arg(recoveryNotes.size())
+                           .arg(logsBefore)
+                           .arg(window->logsPage()->lineCount()));
+
+        window->setProfileFile(previousProfileFile);
+        pump(60);
+    }
+
+    window->switchToPage(0, false);
+    pump(60);
     return recorder.report;
 }
 

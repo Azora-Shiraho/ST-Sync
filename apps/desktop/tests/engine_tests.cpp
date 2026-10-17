@@ -21,6 +21,15 @@
 #include "engine/scope_names.hpp"
 #include "engine/toolchain.hpp"
 
+STSYNC_TEST(git_quoted_paths_decode_known_utf8_and_controls) {
+    using stsync::desktop::decode_git_path;
+    STSYNC_CHECK_EQ(decode_git_path("\"\\350\\257\\264\\346\\230\\216.txt\""),
+                    std::string("说明.txt"));
+    STSYNC_CHECK_EQ(decode_git_path("\"a\\t\\n\\r\\\\\\\"b\""),
+                    std::string("a\t\n\r\\\"b"));
+    STSYNC_CHECK_EQ(decode_git_path("a file.txt"), std::string("a file.txt"));
+}
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -377,11 +386,12 @@ STSYNC_TEST(directory_scan_reports_a_denied_directory) {
 #endif
 }
 
-STSYNC_TEST(directory_scan_reports_missing_root_and_cancels) {    TempTree tree("scan-edge");
+STSYNC_TEST(directory_scan_reports_missing_root_and_cancels) {
+    TempTree tree("scan-edge");
     write_tavern(tree, "inner/SillyTavern", "1.19.0");
 
     const stsync::desktop::ScanResult missing =
-        stsync::desktop::scan_directory_tree(path_from_utf8("Z:/definitely/missing"));
+        stsync::desktop::scan_directory_tree(tree.root() / "definitely-missing");
     STSYNC_CHECK(!missing.ok());
     STSYNC_CHECK(!missing.root_readable);
     STSYNC_CHECK(!missing.notes.empty());
@@ -567,11 +577,12 @@ STSYNC_TEST(toolchain_locates_explicit_program_and_reports_version) {
 }
 
 STSYNC_TEST(install_plan_orders_stages_and_reports_missing_tools) {
+    TempTree tree("install-plan");
     stsync::desktop::InstallRequest request;
     request.source = stsync::desktop::InstallSource::kOfficialGit;
     request.instance_id = "instance-1";
-    request.instance_directory = path_from_utf8("Z:/missing/SillyTavern");
-    request.data_space_root = path_from_utf8("Z:/missing");
+    request.instance_directory = tree.root() / "missing" / "SillyTavern";
+    request.data_space_root = tree.root() / "missing";
     request.branch = "release";
 
     stsync::desktop::InstallTools no_tools;
@@ -666,4 +677,53 @@ STSYNC_TEST(install_plan_orders_stages_and_reports_missing_tools) {
         stsync::desktop::plan_staging_directory(path_from_utf8("C:/space/SillyTavern"), stamp).filename());
     STSYNC_CHECK(backup_name.find(".stsync-backup-") == 0);
     STSYNC_CHECK(staging_name.find(".stsync-staging-") == 0);
+}
+
+STSYNC_TEST(install_mirror_field_is_consumed_without_rewriting_the_launcher_repository) {
+    using namespace stsync::desktop;
+    TempTree tree("mirror-plan");
+    InstallRequest request;
+    request.instance_id = "mirror";
+    request.source = InstallSource::kLauncherInstall;
+    request.install_launcher = true;
+    request.launcher_directory = tree.root() / "Launcher";
+    request.instance_directory = request.launcher_directory / "SillyTavern";
+    request.mirror_url = "file:///dedicated/st.git";
+    InstallTools tools;
+    tools.git.executable = path_from_utf8("git.exe");
+    const auto plan = plan_install(request, tools, false, false);
+    const auto* fetch = plan.find(InstallStage::kFetchSource);
+    const auto* launcher = plan.find(InstallStage::kFetchLauncher);
+    STSYNC_CHECK(fetch != nullptr && launcher != nullptr);
+    if (fetch && launcher) {
+        const auto rewritten = std::find_if(fetch->environment.begin(), fetch->environment.end(),
+            [](const auto& item) { return item.first == "GIT_CONFIG_KEY_0"; });
+        STSYNC_CHECK(rewritten != fetch->environment.end());
+        if (rewritten != fetch->environment.end()) {
+            STSYNC_CHECK_EQ(rewritten->second, std::string("url.file:///dedicated/st.git.insteadOf"));
+        }
+        STSYNC_CHECK(std::none_of(launcher->environment.begin(), launcher->environment.end(),
+            [](const auto& item) { return item.first == "GIT_CONFIG_KEY_0"; }));
+    }
+}
+
+STSYNC_TEST(component_inventory_preserves_global_user_scopes_and_storage_limits) {
+    using namespace stsync::desktop;
+    TempTree tree("component-scopes");
+    tree.write("public/scripts/extensions/third-party/noass/manifest.json",
+               "{\"display_name\":\"NoAss\",\"version\":\"1.0.2\",\"js\":\"index.js\"}");
+    tree.write("public/scripts/extensions/third-party/noass/index.js", "extension_settings");
+    tree.write("data/user-1/extensions/noass/manifest.json", "{\"version\":\"2.0\"}");
+    tree.write("data/user-1/extensions/noass/index.js", "indexedDB extension_settings");
+    const auto report = scan_component_inventory(tree.root());
+    STSYNC_CHECK(report.ok());
+    STSYNC_CHECK_EQ(report.components.size(), std::size_t{2});
+    if (report.components.size() == 2) {
+        STSYNC_CHECK(report.components[0].scope == ComponentScope::kGlobalExtension);
+        STSYNC_CHECK(report.components[1].scope == ComponentScope::kUserExtension);
+        STSYNC_CHECK_EQ(report.components[0].box_name, std::string("NoAss"));
+        STSYNC_CHECK(report.components[0].capability == ComponentCapability::kFileCoverageOnly);
+        STSYNC_CHECK(report.components[1].capability == ComponentCapability::kAdaptationRequired);
+        STSYNC_CHECK(!report.components[0].has_git);
+    }
 }

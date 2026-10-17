@@ -341,6 +341,18 @@ CommandResult run_command_capture(const Command& command) {
     }
     SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
 
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION job_limits{};
+    job_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (job == nullptr || !SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                                                   &job_limits, sizeof(job_limits))) {
+        if (job != nullptr) CloseHandle(job);
+        CloseHandle(read_pipe);
+        CloseHandle(write_pipe);
+        result.failure = "无法建立命令进程树保护。";
+        return result;
+    }
+
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESTDHANDLES;
@@ -361,15 +373,26 @@ CommandResult run_command_capture(const Command& command) {
     }
 
     const BOOL started = CreateProcessW(nullptr, command_line.data(), nullptr, nullptr, TRUE,
-                                        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                                        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
                                         block.empty() ? nullptr : block.data(),
                                         working_directory.empty() ? nullptr : working_directory.c_str(),
                                         &startup, &process);
     CloseHandle(write_pipe);
     if (!started) {
+        CloseHandle(job);
         CloseHandle(read_pipe);
         result.failure = "无法启动程序：" + path_to_utf8(command.executable) + "（" +
                          last_error_text() + "）。";
+        return result;
+    }
+    if (!AssignProcessToJobObject(job, process.hProcess) ||
+        ResumeThread(process.hThread) == static_cast<DWORD>(-1)) {
+        TerminateProcess(process.hProcess, 1);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        CloseHandle(job);
+        CloseHandle(read_pipe);
+        result.failure = "无法启动受控命令进程树。";
         return result;
     }
     result.started = true;
@@ -393,10 +416,14 @@ CommandResult run_command_capture(const Command& command) {
 
         const DWORD wait = WaitForSingleObject(process.hProcess, 20);
         if (wait == WAIT_OBJECT_0) {
-            // Drain what is left in the pipe.
+            // Descendants or unrelated inherited handles can outlive the root.
+            // Drain only bytes already queued; never block waiting for EOF.
             DWORD read = 0;
-            while (ReadFile(read_pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &read,
-                            nullptr) &&
+            DWORD queued = 0;
+            while (PeekNamedPipe(read_pipe, nullptr, 0, nullptr, &queued, nullptr) && queued > 0 &&
+                   ReadFile(read_pipe, buffer.data(),
+                            queued < buffer.size() ? queued : static_cast<DWORD>(buffer.size()),
+                            &read, nullptr) &&
                    read > 0) {
                 if (output.size() < command.max_output_bytes) {
                     output.append(buffer.data(), read);
@@ -407,16 +434,15 @@ CommandResult run_command_capture(const Command& command) {
         }
         if (GetTickCount64() >= deadline) {
             result.timed_out = true;
-            TerminateProcess(process.hProcess, 1);
+            TerminateJobObject(job, 1);
             WaitForSingleObject(process.hProcess, 2000);
             break;
         }
         if (command.cancelled && command.cancelled()) {
-            // The caller ends the whole process tree through the process layer;
-            // this ends the direct child and reports the cancellation.
+            // Cancel only the process tree created for this command.
             result.cancelled = true;
             result.failure = "任务已取消。";
-            TerminateProcess(process.hProcess, 1);
+            TerminateJobObject(job, 1);
             WaitForSingleObject(process.hProcess, 2000);
             break;
         }
@@ -427,6 +453,7 @@ CommandResult run_command_capture(const Command& command) {
     result.exit_code = static_cast<int>(exit_code);
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
+    CloseHandle(job);
     CloseHandle(read_pipe);
 
     // The output of a tool is decoded as UTF-8. A byte order mark would end up in

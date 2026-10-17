@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "app/icons.hpp"
+#include "engine/sync_session.hpp"
 #include "stsync/core/judgement.hpp"
 #include "stsync/core/plan.hpp"
 
@@ -25,7 +26,13 @@ struct DiffRecord {
     stsync::core::ChangeKind remoteChange{stsync::core::ChangeKind::kUnknown};
     bool requiresDecision = false;
     bool executable = false;
+    // Mirrors SyncItem::changed_since_preview: the file no longer matches what
+    // the preview observed, so the row has to be previewed again before it can
+    // run. Set by verify_preview through the controller.
     bool needsRecheck = false;
+    // Managed program content: aligned by version instead of by file content, so
+    // the table marks it rather than offering it as ordinary data.
+    bool managedProgram = false;
     qint64 localSize = -1;
     qint64 remoteSize = -1;
     qint64 localMtimeMs = 0;
@@ -35,6 +42,66 @@ struct DiffRecord {
     QString reasonCode;
     QString note;
 };
+
+// Converts one engine preview item into a table row. This is transport only: the
+// action, direction, decision, change kinds and reason code are produced by the
+// shared core and are copied unchanged, so the interface never re-judges a file.
+//
+// The conversion is inline because two layers need it: the sync controller runs
+// the engine in the Qt Core only support library, while the table model lives in
+// the application target. An out of line definition in diff_model.cpp would leave
+// the support library (and every test that links it) with an unresolved symbol.
+inline DiffRecord record_from_session_item(const SyncItem& item) {
+    DiffRecord record;
+    record.path = QString::fromStdString(item.path);
+    record.action = item.judgement.action;
+    record.direction = item.judgement.direction;
+    record.decision = item.entry.decision;
+    record.localChange = item.judgement.local_change;
+    record.remoteChange = item.judgement.remote_change;
+    // A conflict stays decidable after it was resolved, so the user can change the
+    // choice again; a confirmed row that needs no choice keeps requiresDecision
+    // false and therefore shows the placeholder in the decision column.
+    record.requiresDecision = !item.managed_program &&
+        (item.judgement.requires_decision || core::is_conflict(item.entry));
+    record.executable = core::is_executable(item.entry) && !item.changed_since_preview &&
+                        !item.managed_program;
+    // Mirrors the engine's own re-check state: a changed item is no longer part of
+    // the executable plan and has to be previewed again.
+    record.needsRecheck = item.changed_since_preview;
+    record.managedProgram = item.managed_program;
+
+    if (item.states.local.is_present()) {
+        record.localSize = static_cast<qint64>(item.states.local.content.size_bytes);
+        record.localMtimeMs = item.states.local.content.has_mtime()
+                                  ? static_cast<qint64>(item.states.local.content.mtime_ns / 1000000ull)
+                                  : 0;
+        record.localDigest = QString::fromStdString(item.states.local.content.digest.hex);
+    }
+    if (item.states.remote.is_present()) {
+        record.remoteSize = static_cast<qint64>(item.states.remote.content.size_bytes);
+        record.remoteMtimeMs = item.states.remote.content.has_mtime()
+                                   ? static_cast<qint64>(item.states.remote.content.mtime_ns / 1000000ull)
+                                   : 0;
+        record.remoteDigest = QString::fromStdString(item.states.remote.content.digest.hex);
+    }
+
+    record.reasonCode = QString::fromStdString(item.judgement.reason_code);
+    // The engine's own explanation of a re-check finding, shown with the row.
+    record.note = QString::fromStdString(item.change_detail);
+    return record;
+}
+
+// Converts a whole preview. The order of the session items is kept, so a row
+// index maps to the same path the controller will execute.
+inline QVector<DiffRecord> records_from_session(const SyncSession& session) {
+    QVector<DiffRecord> records;
+    records.reserve(static_cast<int>(session.items.size()));
+    for (const SyncItem& item : session.items) {
+        records.append(record_from_session_item(item));
+    }
+    return records;
+}
 
 // Chinese display labels for the shared core enums, plus the icon used to
 // express the state without relying on color alone.
@@ -72,6 +139,9 @@ public:
 
     void setRecords(QVector<DiffRecord> records);
     void clearRecords();
+    // Replaces one row in place. A decision or a re-verification changes a single
+    // row, so the table keeps its scroll position and its selection.
+    void setRecord(int row, const DiffRecord& record);
     int recordCount() const { return m_records.size(); }
     const DiffRecord& record(int row) const { return m_records.at(row); }
     const QVector<DiffRecord>& records() const { return m_records; }

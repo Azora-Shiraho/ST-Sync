@@ -1,21 +1,101 @@
 #include "pages/sync_page.hpp"
 
+#include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QFileDialog>
+#include <QFontMetrics>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QHeaderView>
 #include <QItemSelectionModel>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPair>
 #include <QTableView>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 #include "app/settings.hpp"
 #include "app/theme.hpp"
+#include "engine/toolchain.hpp"
+#include "engine/transaction.hpp"
 #include "sync/demo_data.hpp"
 
 using stsync::core::DecisionChoice;
 
 namespace stsync::desktop {
+namespace {
+
+QString describe_tone(StatusPill::Tone tone) {
+    switch (tone) {
+        case StatusPill::Tone::kSuccess:
+            return QStringLiteral("成功");
+        case StatusPill::Tone::kWarning:
+            return QStringLiteral("注意");
+        case StatusPill::Tone::kDanger:
+            return QStringLiteral("失败");
+        case StatusPill::Tone::kInfo:
+            return QStringLiteral("进行中");
+        case StatusPill::Tone::kNeutral:
+        default:
+            return QStringLiteral("信息");
+    }
+}
+
+// A card that carries one state message: a pill, a title, optional action and a
+// copyable body. Every panel on this page is built from it, so the three states
+// (problems, changed items, result) look like the same surface.
+struct MessageCard {
+    Card* card = nullptr;
+    Label* title = nullptr;
+    SelectableText* text = nullptr;
+    Button* action = nullptr;
+};
+
+MessageCard make_message_card(QWidget* parent, const QString& objectName, Icon icon,
+                              StatusPill::Tone tone, const QString& title,
+                              const QString& actionText, const ThemeTokens& tokens,
+                              int spacing) {
+    MessageCard parts;
+    parts.card = new Card(parent);
+    parts.card->setObjectName(objectName);
+    parts.card->setPadded(true);
+    parts.card->setVisible(false);
+
+    auto* header = new QWidget(parts.card);
+    auto* headerLayout = new QHBoxLayout(header);
+    headerLayout->setContentsMargins(0, 0, 0, 0);
+    headerLayout->setSpacing(spacing > 0 ? spacing : 8);
+    auto* pill = new StatusPill(header);
+    pill->setStatus(icon, describe_tone(tone), tone);
+    headerLayout->addWidget(pill);
+    parts.title = new Label(title, TextRole::kSection, header);
+    parts.title->setWordWrap(true);
+    headerLayout->addWidget(parts.title, 1);
+    if (!actionText.isEmpty()) {
+        parts.action = new Button(actionText, header);
+        parts.action->setVariant(Button::Variant::kSecondary);
+        parts.action->setCompact(true);
+        headerLayout->addWidget(parts.action);
+    }
+    parts.card->body()->addWidget(header);
+    parts.card->body()->addWidget(new Divider(parts.card));
+
+    parts.text = new SelectableText(parts.card);
+    parts.text->setObjectName(objectName + QStringLiteral("Text"));
+    parts.text->setWrapEnabled(true);
+    // A state card reports; it never grows to take the table's room, and its own
+    // surface scrolls when the text is longer than two lines.
+    parts.text->setMaximumHeight(static_cast<int>(tokens.rowHeight * 2.0));
+    parts.text->setAccessibleName(title);
+    parts.card->body()->addWidget(parts.text);
+    return parts;
+}
+
+}  // namespace
 
 SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     const Theme& theme = Theme::instance();
@@ -28,12 +108,20 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     m_scanButton = new Button(QStringLiteral("扫描差异"), this);
     m_scanButton->setVariant(Button::Variant::kPrimary);
     m_scanButton->setIcon(Icon::kSync);
+    m_scanButton->setTooltipAndName(QStringLiteral("扫描本端与对端并生成预览"));
     connect(m_scanButton, &QAbstractButton::clicked, this, &SyncPage::startScan);
 
     m_executeButton = new Button(QStringLiteral("执行同步"), this);
     m_executeButton->setVariant(Button::Variant::kSecondary);
     m_executeButton->setIcon(Icon::kArrowRight);
     connect(m_executeButton, &QAbstractButton::clicked, this, &SyncPage::runExecution);
+
+    m_cancelButton = new Button(QStringLiteral("取消"), this);
+    m_cancelButton->setVariant(Button::Variant::kGhost);
+    m_cancelButton->setIcon(Icon::kClose);
+    m_cancelButton->setCompact(true);
+    m_cancelButton->setVisible(false);
+    connect(m_cancelButton, &QAbstractButton::clicked, this, [this] { cancelCurrentTask(); });
 
     m_model = new DiffTableModel(this);
     m_proxy = new DiffFilterProxy(this);
@@ -51,15 +139,40 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     leftLayout->setSpacing(theme.scaled(t.spaceMd));
     leftLayout->addWidget(buildContextStrip());
     leftLayout->addWidget(buildFilterRow());
+    leftLayout->addWidget(buildProgressRow());
+    leftLayout->addWidget(buildIssuesCard());
+    leftLayout->addWidget(buildRecheckCard());
+    leftLayout->addWidget(buildResultCard());
+    leftLayout->addWidget(buildRecoveryCard());
     leftLayout->addWidget(buildTableArea(), 1);
     leftLayout->addWidget(buildBulkBar());
-    contentLayout->addWidget(leftColumn, 1);
+    // The column scrolls as a whole. A window too short for the scope card, the
+    // state panels and the table then scrolls instead of squeezing a card below
+    // its own text height, which would overlap two lines of the same card.
+    auto* leftScroll = new QScrollArea(content);
+    leftScroll->setObjectName(QStringLiteral("syncLeftScroll"));
+    leftScroll->setWidgetResizable(true);
+    leftScroll->setFrameShape(QFrame::NoFrame);
+    leftScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    leftScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    leftScroll->setWidget(leftColumn);
+    contentLayout->addWidget(leftScroll, 1);
+    m_leftScroll = leftScroll;
+    m_leftColumn = leftColumn;
 
     m_detail = new SyncDetailPanel(content);
     contentLayout->addWidget(m_detail, 0);
     connect(m_detail, &SyncDetailPanel::decisionRequested, this,
             [this](int sourceRow, DecisionChoice choice) {
-                m_model->setDecision(sourceRow, choice);
+                if (sourceRow < 0 || sourceRow >= m_model->recordCount()) {
+                    return;
+                }
+                const QString path = m_model->record(sourceRow).path;
+                if (!applyDecisionForPath(path, choice)) {
+                    // Without a live preview the table still shows the choice, so
+                    // the user sees what was selected; it is simply not executable.
+                    m_model->setDecision(sourceRow, choice);
+                }
                 if (sourceRow >= 0 && sourceRow < m_model->recordCount()) {
                     m_detail->updateRecord(m_model->record(sourceRow));
                 }
@@ -74,9 +187,13 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
         m_table->verticalHeader()->setDefaultSectionSize(scaledRowHeight());
         m_detail->refreshFromTheme();
         refreshSummary();
+        // Text scaling changes every row height, so the column's required height
+        // is recomputed instead of keeping the value of the previous scale.
+        refreshColumnGeometry();
     });
     refreshSummary();
     reflowFilterRow();
+    refreshColumnGeometry();
 }
 
 QString SyncPage::pageSubtitle() const {
@@ -84,18 +201,25 @@ QString SyncPage::pageSubtitle() const {
 }
 
 QVector<QWidget*> SyncPage::secondaryActions() {
-    return {m_executeButton};
+    return {m_executeButton, m_cancelButton};
 }
 
 void SyncPage::activate() {
+    rebuildMappingSelector();
+    refreshScopeLabels();
     refreshSummary();
+    refreshColumnGeometry();
 }
+
+// ---------------------------------------------------------------- context strip
 
 QWidget* SyncPage::buildContextStrip() {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     auto* card = new Card(this);
+    card->setObjectName(QStringLiteral("syncContextCard"));
     card->setPadded(true);
+    m_contextCard = card;
 
     auto* headerRow = new QWidget(card);
     auto* headerLayout = new QHBoxLayout(headerRow);
@@ -113,6 +237,9 @@ QWidget* SyncPage::buildContextStrip() {
     m_demoPill = new StatusPill(headerRow);
     m_demoPill->setStatus(Icon::kInfo, QStringLiteral("预览数据未载入"), StatusPill::Tone::kNeutral);
     headerLayout->addWidget(m_demoPill);
+    m_previewPill = new StatusPill(headerRow);
+    m_previewPill->setStatus(Icon::kInfo, QStringLiteral("尚未预览"), StatusPill::Tone::kNeutral);
+    headerLayout->addWidget(m_previewPill);
     card->body()->addWidget(headerRow);
     card->body()->addWidget(new Divider(card));
 
@@ -130,20 +257,607 @@ QWidget* SyncPage::buildContextStrip() {
     auto* scopeColumn = new QVBoxLayout();
     scopeColumn->setSpacing(theme.scaled(2.0));
     scopeColumn->addWidget(new Label(QStringLiteral("目录范围"), TextRole::kCaption, infoRow));
-    m_scopeLabel = new Label(QString(), TextRole::kPath, infoRow);
-    m_scopeLabel->setSelectable(true);
-    scopeColumn->addWidget(m_scopeLabel);
+    // Two elided lines instead of one very long line: a long material-space path
+    // would otherwise force the card wider than the window and push the source
+    // controls out of sight. The full path stays in the tooltip and in the
+    // selectable text of the copy entry.
+    m_localScopeLabel = new Label(QString(), TextRole::kPath, infoRow);
+    m_localScopeLabel->setSelectable(true);
+    m_localScopeLabel->setMinimumWidth(theme.scaled(80.0));
+    m_localScopeLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    scopeColumn->addWidget(m_localScopeLabel);
+    m_peerScopeLabel = new Label(QString(), TextRole::kPath, infoRow);
+    m_peerScopeLabel->setSelectable(true);
+    m_peerScopeLabel->setMinimumWidth(theme.scaled(80.0));
+    m_peerScopeLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    scopeColumn->addWidget(m_peerScopeLabel);
     infoLayout->addLayout(scopeColumn, 1);
     card->body()->addWidget(infoRow);
+    card->body()->addWidget(new Divider(card));
 
-    const AppSettings& settings = AppSettings::instance();
-    const QString peer = settings.peerAddress();
-    m_deviceLabel->setText(peer.isEmpty() ? QStringLiteral("未配对设备（等待首次设置或配对）") : peer);
-    const QString scope = settings.profilePath();
-    m_scopeLabel->setText(scope.isEmpty() ? QStringLiteral("尚未选择目录范围") : scope);
-    m_scopeLabel->setToolTip(scope);
+    // Real source selection: the scope and the mapping come from the loaded
+    // profile, never from a typed path alone.
+    auto* sourceRow = new QWidget(card);
+    sourceRow->setObjectName(QStringLiteral("syncSourceGrid"));
+    auto* sourceLayout = new QGridLayout(sourceRow);
+    sourceLayout->setContentsMargins(0, 0, 0, 0);
+    sourceLayout->setHorizontalSpacing(theme.scaled(t.spaceSm));
+    sourceLayout->setVerticalSpacing(theme.scaled(t.spaceXs));
+    sourceLayout->addWidget(new Label(QStringLiteral("同步映射"), TextRole::kCaption, sourceRow), 0,
+                            0);
+    m_mappingCombo = new QComboBox(sourceRow);
+    m_mappingCombo->setObjectName(QStringLiteral("syncMappingCombo"));
+    m_mappingCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_mappingCombo->setMinimumContentsLength(8);
+    // The labels and the mapped names are long; the controls take the space the
+    // card has instead of asking for the width of their text.
+    m_mappingCombo->setMinimumWidth(theme.scaled(160.0));
+    m_mappingCombo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_mappingCombo->setAccessibleName(QStringLiteral("同步映射"));
+    connect(m_mappingCombo, &QComboBox::currentIndexChanged, this, [this](int) {
+        // A different mapping is a different preview; the old rows stay visible
+        // for reference but must not be executed.
+        m_previewStale = true;
+        refreshScopeLabels();
+        refreshSummary();
+        // The combo's own width follows its text, which can change the scope
+        // card's required height; re-apply it before the next paint.
+        refreshColumnGeometry();
+    });
+    sourceLayout->addWidget(m_mappingCombo, 0, 1, 1, 2);
+
+    sourceLayout->addWidget(new Label(QStringLiteral("对端映射目录"), TextRole::kCaption, sourceRow),
+                            1, 0);
+    m_peerEdit = new QLineEdit(sourceRow);
+    m_peerEdit->setObjectName(QStringLiteral("syncPeerEdit"));
+    m_peerEdit->setPlaceholderText(
+        QStringLiteral("本机联调时选择另一端的映射目录（对接手机后由连接适配器提供）"));
+    m_peerEdit->setClearButtonEnabled(true);
+    m_peerEdit->setMinimumWidth(theme.scaled(160.0));
+    m_peerEdit->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_peerEdit->setAccessibleName(QStringLiteral("对端映射目录"));
+    connect(m_peerEdit, &QLineEdit::textChanged, this, [this](const QString&) {
+        m_previewStale = true;
+        refreshScopeLabels();
+        refreshSummary();
+        refreshColumnGeometry();
+    });
+    sourceLayout->addWidget(m_peerEdit, 1, 1);
+    auto* browseButton = new Button(QStringLiteral("选择…"), sourceRow);
+    browseButton->setVariant(Button::Variant::kSecondary);
+    browseButton->setCompact(true);
+    connect(browseButton, &QAbstractButton::clicked, this, [this] {
+        const QString start = m_peerEdit->text().isEmpty() ? QDir::homePath() : m_peerEdit->text();
+        const QString chosen = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("选择对端映射目录"), start);
+        if (!chosen.isEmpty()) {
+            setPeerRoot(chosen);
+        }
+    });
+    sourceLayout->addWidget(browseButton, 1, 2);
+
+    auto* skipRow = new QWidget(sourceRow);
+    auto* skipLayout = new QHBoxLayout(skipRow);
+    skipLayout->setContentsMargins(0, 0, 0, 0);
+    skipLayout->setSpacing(theme.scaled(t.spaceXs));
+    m_skipPeerSwitch = new Switch(skipRow);
+    m_skipPeerSwitch->setObjectName(QStringLiteral("syncSkipPeerSwitch"));
+    m_skipPeerSwitch->setAccessibleName(QStringLiteral("仅预览本端"));
+    m_skipPeerSwitch->setToolTip(QStringLiteral(
+        "仅用于单端调试：对端清单为空，本端独有项都按单向新增处理，不写入任何内容。"));
+    auto* skipLabel = new Label(QStringLiteral("仅预览本端（调试）"), TextRole::kCaption, skipRow);
+    skipLayout->addWidget(m_skipPeerSwitch);
+    skipLayout->addWidget(skipLabel);
+    skipLayout->addStretch(1);
+    // The debug switch rides on the header line: a third grid row would cost the
+    // scope card more height than the two real source rows need.
+    card->body()->addWidget(skipRow);
+    sourceLayout->setColumnStretch(1, 1);
+    card->body()->addWidget(sourceRow);
+
+    rebuildMappingSelector();
+    refreshScopeLabels();
     return card;
 }
+
+void SyncPage::rebuildMappingSelector() {
+    if (m_mappingCombo == nullptr) {
+        return;
+    }
+    const QString previous = m_mappingCombo->currentData().toString();
+    QSignalBlocker blocker(m_mappingCombo);
+    m_mappingCombo->clear();
+    int enabled = 0;
+    for (const ProfileMapping& mapping : m_profile.mappings) {
+        if (!mapping.range.enabled) {
+            continue;
+        }
+        ++enabled;
+        const QString label =
+            QStringLiteral("%1 · %2 → %3")
+                .arg(mapping.device_name.empty() ? QStringLiteral("未命名设备")
+                                                 : QString::fromStdString(mapping.device_name),
+                     QString::fromStdString(mapping.range.source_relative),
+                     QString::fromStdString(mapping.range.target_relative));
+        m_mappingCombo->addItem(label, QString::fromStdString(mapping.mapping_id));
+    }
+    if (enabled == 0) {
+        m_mappingCombo->addItem(QStringLiteral("尚未配置同步映射"), QString());
+        m_mappingCombo->setEnabled(false);
+    } else {
+        m_mappingCombo->setEnabled(true);
+        const int index = m_mappingCombo->findData(previous);
+        m_mappingCombo->setCurrentIndex(index >= 0 ? index : 0);
+    }
+}
+
+void SyncPage::refreshScopeLabels() {
+    const ProfileMapping* mapping = currentMapping();
+    if (mapping == nullptr) {
+        m_deviceLabel->setText(m_profile.mappings.empty()
+                                   ? QStringLiteral("未配对设备（等待首次设置或配对）")
+                                   : QStringLiteral("映射已停用"));
+        m_localScopeText = m_profile.data_space_root.empty()
+                               ? QStringLiteral("尚未选择资料空间")
+                               : QString::fromStdString(m_profile.data_space_root);
+        m_peerScopeText = QStringLiteral("对端目录未选择");
+        updateScopeElide();
+        return;
+    }
+    const QString device = !mapping->device_name.empty()
+                               ? QString::fromStdString(mapping->device_name)
+                               : QString::fromStdString(mapping->device_id);
+    m_deviceLabel->setText(device.isEmpty() ? QStringLiteral("未命名对端设备") : device);
+    m_localScopeText = QStringLiteral("本端 %1").arg(QString::fromStdString(
+        resolve_relative(m_profile.data_space_root, mapping->range.source_relative)));
+    m_peerScopeText = QStringLiteral("对端 %1")
+                          .arg(m_peerEdit != nullptr && !m_peerEdit->text().isEmpty()
+                                   ? m_peerEdit->text()
+                                   : QStringLiteral("（未选择对端目录）"));
+    updateScopeElide();
+}
+
+void SyncPage::updateScopeElide() {
+    if (m_localScopeLabel == nullptr || m_peerScopeLabel == nullptr) {
+        return;
+    }
+    const Theme& theme = Theme::instance();
+    const int cardWidth = m_contextCard != nullptr ? m_contextCard->width() : 0;
+    // The device column and the card margins are reserved; whatever is left is
+    // what the two path lines may use.
+    const int available =
+        std::max(theme.scaled(80.0),
+                 cardWidth - theme.scaled(theme.tokens().spaceLg * 2.0) - theme.scaled(140.0));
+    const QFontMetrics metrics(theme.fontMono());
+    m_localScopeLabel->setText(metrics.elidedText(m_localScopeText, Qt::ElideMiddle, available));
+    m_peerScopeLabel->setText(metrics.elidedText(m_peerScopeText, Qt::ElideMiddle, available));
+    m_localScopeLabel->setToolTip(m_localScopeText);
+    m_peerScopeLabel->setToolTip(m_peerScopeText);
+}
+
+QString SyncPage::currentMappingId() const {
+    if (m_mappingCombo == nullptr || m_mappingCombo->count() == 0) {
+        return {};
+    }
+    return m_mappingCombo->currentData().toString();
+}
+
+void SyncPage::selectMappingById(const QString& mappingId) {
+    if (m_mappingCombo == nullptr) {
+        return;
+    }
+    const int index = m_mappingCombo->findData(mappingId);
+    if (index >= 0) {
+        m_mappingCombo->setCurrentIndex(index);
+    }
+}
+
+QString SyncPage::peerRoot() const {
+    return m_peerEdit == nullptr ? QString() : m_peerEdit->text().trimmed();
+}
+
+void SyncPage::setPeerRoot(const QString& path) {
+    if (m_peerEdit == nullptr) {
+        return;
+    }
+    m_peerEdit->setText(path);
+    refreshScopeLabels();
+}
+
+bool SyncPage::skipPeer() const {
+    return m_skipPeerSwitch != nullptr && m_skipPeerSwitch->isChecked();
+}
+
+const ProfileMapping* SyncPage::currentMapping() const {
+    const QString id = currentMappingId();
+    if (id.isEmpty()) {
+        return nullptr;
+    }
+    for (const ProfileMapping& mapping : m_profile.mappings) {
+        if (QString::fromStdString(mapping.mapping_id) == id) {
+            return &mapping;
+        }
+    }
+    return nullptr;
+}
+
+void SyncPage::setProfile(const Profile& profile) {
+    m_profile = profile;
+    rebuildMappingSelector();
+    refreshScopeLabels();
+    refreshSummary();
+    // The mapping list changes the scope card's content, so its required height
+    // has to be re-applied before the next paint.
+    refreshColumnGeometry();
+}
+
+void SyncPage::setConnectionState(const QString& text, StatusPill::Tone tone) {
+    if (m_connectionPill != nullptr) {
+        m_connectionPill->setStatus(Icon::kLink, text, tone);
+    }
+}
+
+void SyncPage::setController(SyncController* controller) {
+    if (m_controller == controller) {
+        return;
+    }
+    if (m_controller != nullptr) {
+        disconnect(m_controller, nullptr, this, nullptr);
+    }
+    m_controller = controller;
+    if (m_controller == nullptr) {
+        refreshSummary();
+        return;
+    }
+    connect(m_controller, &SyncController::previewStarted, this, [this](const QString& mappingId) {
+        Q_UNUSED(mappingId);
+        setProgress(QStringLiteral("正在扫描并预览…"));
+    });
+    connect(m_controller, &SyncController::previewProgress, this,
+            [this](int visited, const QString& current) {
+                setProgress(QStringLiteral("已访问 %1 个文件 · %2").arg(visited).arg(current));
+            });
+    connect(m_controller, &SyncController::previewReady, this, [this](const QString&, int count) {
+        m_demoMode = false;
+        m_realPreviewLoaded = true;
+        m_previewStale = false;
+        m_recheckRequired = false;
+        clearRecheck();
+        m_resultCard->setVisible(false);
+        applyControllerRecords();
+        const QStringList problems = m_controller->preview_problems();
+        showIssues(problems, m_controller->preview_exclusions());
+        m_lastMessage = QStringLiteral("预览完成：%1 条差异，可执行 %2 项")
+                            .arg(count)
+                            .arg(m_controller->preview_executable_count());
+        m_lastMessageTone = StatusPill::Tone::kInfo;
+        setProgress(m_lastMessage);
+        refreshSummary();
+    });
+    connect(m_controller, &SyncController::previewFailed, this, [this](const QString& error) {
+        m_lastMessage = QStringLiteral("预览失败：%1").arg(error);
+        m_lastMessageTone = StatusPill::Tone::kDanger;
+        setProgress(m_lastMessage);
+        showMessage(m_lastMessage, StatusPill::Tone::kDanger);
+        refreshSummary();
+    });
+    connect(m_controller, &SyncController::executionStarted, this, [this](const QString& taskId) {
+        setProgress(QStringLiteral("正在执行同步（任务 %1）…").arg(taskId));
+    });
+    connect(m_controller, &SyncController::executionProgress, this,
+            [this](int done, int total, const QString& path) {
+                setProgress(QStringLiteral("已完成 %1 / %2 · %3").arg(done).arg(total).arg(path));
+            });
+    connect(m_controller, &SyncController::executionFinished, this,
+            [this](const SyncExecuteSummary& summary) { showResult(summary); });
+    connect(m_controller, &SyncController::executionFailed, this, [this](const QString& error) {
+        m_lastMessage = QStringLiteral("执行失败：%1").arg(error);
+        m_lastMessageTone = StatusPill::Tone::kDanger;
+        setProgress(m_lastMessage);
+        showMessage(m_lastMessage, StatusPill::Tone::kDanger);
+    });
+    connect(m_controller, &SyncController::busyChanged, this,
+            [this](bool busy) { updateBusyUi(busy); });
+    updateBusyUi(m_controller->busy());
+}
+
+// ---------------------------------------------------------------- progress
+
+QWidget* SyncPage::buildProgressRow() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    m_progressRow = new QWidget(this);
+    m_progressRow->setObjectName(QStringLiteral("syncProgressRow"));
+    auto* layout = new QHBoxLayout(m_progressRow);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(theme.scaled(t.spaceSm));
+    m_progressLabel = new Label(QStringLiteral("尚未扫描"), TextRole::kCaption, m_progressRow);
+    m_progressLabel->setObjectName(QStringLiteral("syncProgressLabel"));
+    m_progressLabel->setSelectable(true);
+    m_progressLabel->setWordWrap(true);
+    layout->addWidget(m_progressLabel, 1);
+    m_progressCancel = new Button(QStringLiteral("取消"), m_progressRow);
+    m_progressCancel->setVariant(Button::Variant::kGhost);
+    m_progressCancel->setCompact(true);
+    m_progressCancel->setObjectName(QStringLiteral("syncProgressCancel"));
+    m_progressCancel->setVisible(false);
+    connect(m_progressCancel, &QAbstractButton::clicked, this, [this] { cancelCurrentTask(); });
+    layout->addWidget(m_progressCancel);
+    // The same cancel action is reachable from the toolbar; the row keeps a
+    // second entry so it stays next to the progress text it stops.
+    return m_progressRow;
+}
+
+void SyncPage::setProgress(const QString& text) {
+    m_progressText = text;
+    if (m_progressLabel != nullptr) {
+        m_progressLabel->setText(text);
+    }
+    if (m_progressCancel != nullptr) {
+        m_progressCancel->setVisible(m_controller != nullptr && m_controller->busy());
+    }
+}
+
+QString SyncPage::progressText() const {
+    return m_progressText;
+}
+
+void SyncPage::updateBusyUi(bool busy) {
+    if (m_cancelButton != nullptr) {
+        m_cancelButton->setVisible(busy);
+    }
+    if (m_progressCancel != nullptr) {
+        m_progressCancel->setVisible(busy);
+    }
+    if (!busy && m_controller != nullptr && m_controller->has_preview() && !m_recheckRequired &&
+        m_lastMessage.isEmpty()) {
+        setProgress(QStringLiteral("预览就绪：%1 条差异").arg(m_model->recordCount()));
+    }
+    refreshColumnGeometry();
+    refreshSummary();
+}
+
+// ---------------------------------------------------------------- state cards
+
+QWidget* SyncPage::buildIssuesCard() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    const MessageCard parts = make_message_card(this, QStringLiteral("syncIssuesCard"), Icon::kAlert,
+                                                StatusPill::Tone::kWarning,
+                                                QStringLiteral("扫描问题与排除项"), QString(), t,
+                                                theme.scaled(t.spaceSm));
+    m_issuesCard = parts.card;
+    m_issuesTitle = parts.title;
+    m_issuesText = parts.text;
+    return m_issuesCard;
+}
+
+QWidget* SyncPage::buildRecheckCard() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    const MessageCard parts =
+        make_message_card(this, QStringLiteral("syncRecheckCard"), Icon::kAlert,
+                          StatusPill::Tone::kWarning, QStringLiteral("执行前复核"),
+                          QStringLiteral("重新扫描"), t, theme.scaled(t.spaceSm));
+    m_recheckCard = parts.card;
+    m_recheckTitle = parts.title;
+    m_recheckText = parts.text;
+    m_recheckButton = parts.action;
+    connect(m_recheckButton, &QAbstractButton::clicked, this, [this] { requestPreview(); });
+    return m_recheckCard;
+}
+
+QWidget* SyncPage::buildResultCard() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    const MessageCard parts = make_message_card(this, QStringLiteral("syncResultCard"), Icon::kCheck,
+                                                StatusPill::Tone::kSuccess,
+                                                QStringLiteral("执行结果"), QString(), t,
+                                                theme.scaled(t.spaceSm));
+    m_resultCard = parts.card;
+    m_resultTitle = parts.title;
+    m_resultText = parts.text;
+    return m_resultCard;
+}
+
+QWidget* SyncPage::buildRecoveryCard() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    const MessageCard parts =
+        make_message_card(this, QStringLiteral("syncRecoveryCard"), Icon::kInfo,
+                          StatusPill::Tone::kInfo, QStringLiteral("事务恢复提示"), QString(), t,
+                          theme.scaled(t.spaceSm));
+    m_recoveryCard = parts.card;
+    m_recoveryTitle = parts.title;
+    m_recoveryText = parts.text;
+    return m_recoveryCard;
+}
+
+void SyncPage::showIssues(const QStringList& problems, const QStringList& exclusions) {
+    QStringList lines;
+    for (const QString& problem : problems) {
+        lines.append(QStringLiteral("问题：%1").arg(problem));
+    }
+    if (!exclusions.isEmpty()) {
+        lines.append(QStringLiteral("排除项（不参与同步，共 %1 条）：").arg(exclusions.size()));
+        constexpr int kMaxListedExclusions = 50;
+        for (int i = 0; i < exclusions.size() && i < kMaxListedExclusions; ++i) {
+            lines.append(QStringLiteral("  %1").arg(exclusions.at(i)));
+        }
+        if (exclusions.size() > kMaxListedExclusions) {
+            lines.append(QStringLiteral("  …其余 %1 条见资料空间的同步元数据。")
+                             .arg(exclusions.size() - kMaxListedExclusions));
+        }
+    }
+    m_issuesText->setContent(lines.join(QLatin1Char('\n')));
+    m_issuesTitle->setText(QStringLiteral("扫描问题 %1 · 排除项 %2")
+                               .arg(problems.size())
+                               .arg(exclusions.size()));
+    m_issuesCard->setVisible(!lines.isEmpty());
+    refreshColumnGeometry();
+}
+
+QString SyncPage::issuesText() const {
+    return m_issuesText == nullptr ? QString() : m_issuesText->toPlainText();
+}
+
+void SyncPage::showRecheck(const QStringList& paths) {
+    QStringList lines;
+    lines.append(QStringLiteral("以下 %1 项在预览后发生了变化，本次执行已停止：").arg(paths.size()));
+    for (const QString& path : paths) {
+        lines.append(QStringLiteral("  %1").arg(path));
+    }
+    lines.append(QStringLiteral("请重新扫描生成新的预览，再执行同步。"));
+    m_recheckText->setContent(lines.join(QLatin1Char('\n')));
+    m_recheckTitle->setText(QStringLiteral("发现 %1 项需要重新预览").arg(paths.size()));
+    m_recheckCard->setVisible(true);
+    refreshColumnGeometry();
+}
+
+void SyncPage::clearRecheck() {
+    if (m_recheckCard != nullptr) {
+        m_recheckCard->setVisible(false);
+    }
+    refreshColumnGeometry();
+}
+
+bool SyncPage::recheckVisible() const {
+    return m_recheckCard != nullptr && m_recheckCard->isVisible();
+}
+
+QString SyncPage::recheckText() const {
+    return m_recheckText == nullptr ? QString() : m_recheckText->toPlainText();
+}
+
+QStringList SyncPage::changedPaths() const {
+    QStringList paths;
+    for (const DiffRecord& record : m_model->records()) {
+        if (record.needsRecheck) {
+            paths.append(record.path);
+        }
+    }
+    return paths;
+}
+
+void SyncPage::showResult(const SyncExecuteSummary& summary) {
+    m_lastFailedPaths = summary.failedPaths;
+    m_previewStale = true;
+    m_recheckRequired = false;
+    clearRecheck();
+
+    QString summaryLine = QStringLiteral("复制 %1 · 删除 %2 · 确认 %3 · 跳过 %4 · 失败 %5")
+                              .arg(summary.copied)
+                              .arg(summary.deleted)
+                              .arg(summary.confirmed)
+                              .arg(summary.skipped)
+                              .arg(summary.failed);
+    if (summary.baselineAdvanced > 0 || summary.baselineRejected > 0) {
+        summaryLine += QStringLiteral(" · 共识推进 %1（拒绝 %2）")
+                           .arg(summary.baselineAdvanced)
+                           .arg(summary.baselineRejected);
+    }
+    if (summary.cancelled) {
+        summaryLine = QStringLiteral("已取消：") + summaryLine;
+    }
+    m_resultTitle->setText(summary.ok ? QStringLiteral("执行结果")
+                                      : QStringLiteral("执行结果（未全部完成）"));
+    m_resultSummaryText = summaryLine;
+
+    QStringList details;
+    details.append(summaryLine);
+    if (!summary.failure.isEmpty()) {
+        details.append(QStringLiteral("失败原因：%1").arg(summary.failure));
+    }
+    // Failure reasons come from the journal the executor wrote, so the interface
+    // reports what actually happened to each path instead of a generic message.
+    const auto reasons = [&summary](const QStringList& paths) {
+        QHash<QString, QString> found;
+        if (summary.journal.isEmpty() || paths.isEmpty()) {
+            return found;
+        }
+        const std::optional<TxRecord> record =
+            read_tx_journal(path_from_utf8(summary.journal.toStdString()));
+        if (!record.has_value()) {
+            return found;
+        }
+        for (const QString& path : paths) {
+            const std::optional<TxEntry> entry =
+                last_entry_for(*record, path.toStdString());
+            if (entry.has_value() && !entry->detail.empty()) {
+                found.insert(path, QString::fromStdString(entry->detail));
+            }
+        }
+        return found;
+    };
+    const QHash<QString, QString> failureReasons = reasons(summary.failedPaths);
+    if (!summary.failedPaths.isEmpty()) {
+        details.append(QStringLiteral("失败项 %1：").arg(summary.failedPaths.size()));
+        for (const QString& path : summary.failedPaths) {
+            const QString reason = failureReasons.value(path);
+            details.append(reason.isEmpty() ? QStringLiteral("  %1").arg(path)
+                                            : QStringLiteral("  %1 — %2").arg(path, reason));
+        }
+    }
+    if (!summary.journal.isEmpty()) {
+        details.append(QStringLiteral("事务日志：%1").arg(summary.journal));
+    }
+    const std::filesystem::path dataSpace = path_from_utf8(m_profile.data_space_root);
+    if (!dataSpace.empty()) {
+        details.append(QStringLiteral("覆盖前备份：%1")
+                           .arg(QString::fromStdString(
+                               path_to_utf8(tx_backup_root(dataSpace, summary.taskId.toStdString())))));
+        details.append(QStringLiteral("删除项回收站：%1")
+                           .arg(QString::fromStdString(path_to_utf8(tx_recycle_root(dataSpace)))));
+    }
+    details.append(QStringLiteral("本次执行已结束，请重新扫描核对结果。"));
+    m_resultText->setContent(details.join(QLatin1Char('\n')));
+    m_resultCard->setVisible(true);
+    refreshColumnGeometry();
+    m_lastMessage = summaryLine;
+    m_lastMessageTone = summary.failed > 0 ? StatusPill::Tone::kWarning
+                                           : StatusPill::Tone::kSuccess;
+    setProgress(m_lastMessage);
+    refreshSummary();
+}
+
+QString SyncPage::resultSummaryText() const {
+    return m_resultSummaryText;
+}
+
+QString SyncPage::resultDetailText() const {
+    return m_resultText == nullptr ? QString() : m_resultText->toPlainText();
+}
+
+bool SyncPage::resultVisible() const {
+    return m_resultCard != nullptr && m_resultCard->isVisible();
+}
+
+void SyncPage::showMessage(const QString& message, StatusPill::Tone tone) {
+    Q_UNUSED(tone);
+    m_lastMessage = message;
+    m_lastMessageTone = tone;
+}
+
+void SyncPage::setRecoveryNotes(const QStringList& notes) {
+    m_recoveryNotes = notes;
+    if (m_recoveryCard == nullptr) {
+        return;
+    }
+    m_recoveryText->setContent(notes.join(QLatin1Char('\n')));
+    m_recoveryTitle->setText(QStringLiteral("启动事务恢复（%1 条）").arg(notes.size()));
+    m_recoveryCard->setVisible(!notes.isEmpty());
+    refreshColumnGeometry();
+}
+
+QString SyncPage::recoveryText() const {
+    return m_recoveryText == nullptr ? QString() : m_recoveryText->toPlainText();
+}
+
+bool SyncPage::recoveryVisible() const {
+    return m_recoveryCard != nullptr && m_recoveryCard->isVisible();
+}
+
+// ---------------------------------------------------------------- filters
 
 QWidget* SyncPage::buildFilterRow() {
     const Theme& theme = Theme::instance();
@@ -243,9 +957,34 @@ void SyncPage::reflowFilterRow() {
     m_filterGrid->setColumnStretch(2, 0);
 }
 
+void SyncPage::refreshColumnGeometry() {
+    if (m_leftColumn == nullptr) {
+        return;
+    }
+    // The scope card states its own required height: a profile or theme change can
+    // make its rows need more room than the previous layout pass granted, and a
+    // short card would draw two of its rows on top of each other.
+    if (m_contextCard != nullptr && m_contextCard->layout() != nullptr) {
+        m_contextCard->layout()->activate();
+        m_contextCard->setMinimumHeight(m_contextCard->minimumSizeHint().height());
+    }
+    QLayout* layout = m_leftColumn->layout();
+    if (layout == nullptr) {
+        return;
+    }
+    layout->activate();
+    const int needed = layout->minimumSize().height();
+    m_leftColumn->setMinimumHeight(needed);
+    const int width = m_leftScroll != nullptr ? m_leftScroll->viewport()->width()
+                                              : m_leftColumn->width();
+    m_leftColumn->resize(std::max(width, 1), std::max(needed, m_leftColumn->height()));
+}
+
 void SyncPage::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     reflowFilterRow();
+    updateScopeElide();
+    refreshColumnGeometry();
 }
 
 QWidget* SyncPage::buildTableArea() {
@@ -271,6 +1010,9 @@ QWidget* SyncPage::buildTableArea() {
     m_table->setAlternatingRowColors(true);
     m_table->setShowGrid(false);
     m_table->setWordWrap(false);
+    // The table always keeps a usable region: a short window scrolls the column
+    // instead of collapsing the difference list to a few pixels.
+    m_table->setMinimumHeight(theme.scaled(200.0));
     // Paths are long and share a common prefix; middle elision keeps the leaf
     // name, which is what tells two rows apart.
     m_table->setTextElideMode(Qt::ElideMiddle);
@@ -355,31 +1097,370 @@ void SyncPage::applyFilters() {
     refreshSummary();
 }
 
+// ---------------------------------------------------------------- requests
+
+SyncPreviewRequest SyncPage::previewRequest() const {
+    SyncPreviewRequest request;
+    const ProfileMapping* mapping = currentMapping();
+    request.mappingId = currentMappingId();
+    request.dataSpaceRoot = QString::fromStdString(m_profile.data_space_root);
+    if (mapping != nullptr) {
+        request.mappingRange = mapping->range;
+        request.devicePair = QString::fromStdString(mapping->device_id.empty()
+                                                        ? mapping->device_name
+                                                        : mapping->device_id);
+        request.sourceRoot = QString::fromStdString(
+            resolve_relative(m_profile.data_space_root, mapping->range.source_relative));
+    }
+    for (const auto& instance : m_profile.instances) {
+        if (instance.sync_method == SyncMethod::kGitSource) {
+            request.managedInstanceRoots.append(QString::fromStdString(
+                resolve_relative(m_profile.data_space_root, instance.relative_path)));
+        }
+    }
+    // The peer mapping root is an absolute directory: a second local directory
+    // while the connection adapter is not in place, and later the directory the
+    // adapter materializes from the phone.
+    request.targetRoot = peerRoot();
+    request.remoteRoot = QString();
+    request.skipPeer = skipPeer();
+    return request;
+}
+
+SyncExecuteRequest SyncPage::executeRequest() const {
+    const SyncPreviewRequest preview = previewRequest();
+    SyncExecuteRequest request;
+    request.mappingId = preview.mappingId;
+    request.devicePair = preview.devicePair;
+    request.sourceRoot = preview.sourceRoot;
+    request.targetRoot = preview.targetRoot;
+    request.dataSpaceRoot = preview.dataSpaceRoot;
+    request.remoteRoot = preview.remoteRoot;
+    request.skipPeer = preview.skipPeer;
+    request.taskId = QStringLiteral("sync-ui-%1").arg(QDateTime::currentMSecsSinceEpoch());
+    // Every row of the table is sent: the engine needs the path and the decision
+    // of the plan it is about to run, not a partial list.
+    for (const DiffRecord& record : m_model->records()) {
+        DiffRecord row;
+        row.path = record.path;
+        row.decision = record.decision;
+        request.decisions.append(row);
+    }
+    return request;
+}
+
+bool SyncPage::canPreview() const {
+    if (m_controller == nullptr || m_controller->busy()) {
+        return false;
+    }
+    const ProfileMapping* mapping = currentMapping();
+    if (mapping == nullptr) {
+        return false;
+    }
+    if (previewRequest().sourceRoot.isEmpty()) {
+        return false;
+    }
+    return skipPeer() || !peerRoot().isEmpty();
+}
+
+bool SyncPage::canExecute() const {
+    if (m_controller == nullptr || m_controller->busy() || !m_controller->has_preview()) {
+        return false;
+    }
+    if (m_previewStale || m_recheckRequired) {
+        return false;
+    }
+    return m_model->pendingDecisionCount() == 0;
+}
+
+bool SyncPage::requestPreview() {
+    if (m_controller == nullptr) {
+        emit taskRequested(QStringLiteral("scan-diff"), QStringLiteral("扫描差异"),
+                           QStringLiteral("同步控制器未就绪，无法执行真实扫描。"));
+        return false;
+    }
+    if (m_controller->busy()) {
+        return false;
+    }
+    const SyncPreviewRequest request = previewRequest();
+    if (request.mappingId.isEmpty() || request.sourceRoot.isEmpty()) {
+        showMessage(QStringLiteral("请先在「设置」中完成目录档案并选择同步映射。"),
+                    StatusPill::Tone::kWarning);
+        setProgress(m_lastMessage);
+        return false;
+    }
+    if (!request.skipPeer && request.targetRoot.isEmpty()) {
+        showMessage(QStringLiteral("请先选择对端映射目录，或打开「仅预览本端（调试）」。"),
+                    StatusPill::Tone::kWarning);
+        setProgress(m_lastMessage);
+        return false;
+    }
+    m_previewStale = false;
+    m_recheckRequired = false;
+    m_lastMessage.clear();
+    m_controller->start_preview(request);
+    return true;
+}
+
+bool SyncPage::requestExecution() {
+    if (m_controller == nullptr || !m_controller->has_preview()) {
+        showMessage(QStringLiteral("没有可执行的预览：请先扫描。"), StatusPill::Tone::kWarning);
+        setProgress(m_lastMessage);
+        return false;
+    }
+    if (m_controller->busy()) {
+        return false;
+    }
+    if (m_previewStale) {
+        showMessage(QStringLiteral("本次执行已结束，请重新扫描后再执行。"),
+                    StatusPill::Tone::kWarning);
+        setProgress(m_lastMessage);
+        return false;
+    }
+    const int pending = m_model->pendingDecisionCount();
+    if (pending > 0) {
+        showMessage(QStringLiteral("仍有 %1 项待裁决，请先完成裁决。").arg(pending),
+                    StatusPill::Tone::kWarning);
+        setProgress(m_lastMessage);
+        return false;
+    }
+    // Pre-execution verification: everything the preview observed is read again,
+    // and a changed item stops the run instead of being executed from an old plan.
+    m_controller->verify_preview();
+    applyControllerRecords();
+    const QStringList changed = changedPaths();
+    if (!changed.isEmpty()) {
+        m_recheckRequired = true;
+        showRecheck(changed);
+        showMessage(QStringLiteral("复核发现 %1 项已变化，需要重新预览。").arg(changed.size()),
+                    StatusPill::Tone::kWarning);
+        setProgress(m_lastMessage);
+        refreshSummary();
+        return false;
+    }
+    m_recheckRequired = false;
+    m_lastMessage.clear();
+    m_controller->start_execution(executeRequest());
+    return true;
+}
+
+void SyncPage::startScan() {
+    if (requestPreview()) {
+        return;
+    }
+    // A refusal always leaves a visible reason on the page.
+    setProgress(m_lastMessage.isEmpty() ? QStringLiteral("扫描未开始。") : m_lastMessage);
+}
+
+void SyncPage::runExecution() {
+    if (requestExecution()) {
+        return;
+    }
+    setProgress(m_lastMessage.isEmpty() ? QStringLiteral("执行未开始。") : m_lastMessage);
+}
+
+void SyncPage::cancelCurrentTask() {
+    if (m_controller == nullptr || !m_controller->busy()) {
+        return;
+    }
+    m_controller->cancel();
+    setProgress(QStringLiteral("已请求取消：已完成的项目保持提交，未执行的项目保持原状。"));
+}
+
+// ---------------------------------------------------------------- decisions
+
+bool SyncPage::applyDecisionForPath(const QString& path, DecisionChoice choice) {
+    if (m_controller == nullptr || !m_controller->has_preview() || m_controller->busy()) {
+        return false;
+    }
+    if (!m_controller->decide(path, choice)) {
+        return false;
+    }
+    updateRowFromController(path);
+    refreshSummary();
+    return true;
+}
+
+int SyncPage::applyBatchDecision(const QVector<int>& sourceRows, DecisionChoice choice) {
+    if (m_controller == nullptr || !m_controller->has_preview() || m_controller->busy()) {
+        return 0;
+    }
+    QStringList paths;
+    for (int row : sourceRows) {
+        if (row >= 0 && row < m_model->recordCount()) {
+            paths.append(m_model->record(row).path);
+        }
+    }
+    if (paths.isEmpty()) {
+        return 0;
+    }
+    int applied = 0;
+    if (choice == DecisionChoice::kKeepBothRenamed) {
+        // A batch rename has to name every copy: the engine supplies the suggested
+        // target name per item through the controller.
+        for (const QString& path : paths) {
+            if (m_controller->decide(path, choice)) {
+                ++applied;
+            }
+        }
+    } else {
+        applied = m_controller->decide_batch(paths, choice);
+    }
+    applyControllerRecords();
+    return applied;
+}
+
+QVector<DiffRecord> SyncPage::controllerRecords() const {
+    if (m_controller == nullptr || !m_controller->has_preview()) {
+        return {};
+    }
+    const std::vector<DiffRecord> records = m_controller->preview_records();
+    return QVector<DiffRecord>(records.begin(), records.end());
+}
+
+QStringList SyncPage::selectedPaths() const {
+    QStringList paths;
+    const QModelIndexList selected = m_table->selectionModel()->selectedRows();
+    for (const QModelIndex& index : selected) {
+        const QModelIndex source = m_proxy->mapToSource(index);
+        if (source.isValid()) {
+            paths.append(m_model->record(source.row()).path);
+        }
+    }
+    return paths;
+}
+
+void SyncPage::applyControllerRecords() {
+    if (m_controller == nullptr) {
+        return;
+    }
+    const QStringList keepSelected = selectedPaths();
+    const QString shownPath = m_detail->isRecordShown() && m_detail->sourceRow() >= 0 &&
+                                      m_detail->sourceRow() < m_model->recordCount()
+                                  ? m_model->record(m_detail->sourceRow()).path
+                                  : QString();
+    // Incremental update: the same records are replaced, so scroll position and
+    // the selection survive a scan that is still running.
+    m_model->setRecords(controllerRecords());
+    if (!keepSelected.isEmpty()) {
+        m_table->clearSelection();
+        for (int row = 0; row < m_model->recordCount(); ++row) {
+            if (!keepSelected.contains(m_model->record(row).path)) {
+                continue;
+            }
+            const QModelIndex proxyIndex = m_proxy->mapFromSource(m_model->index(row, 0));
+            if (proxyIndex.isValid()) {
+                m_table->selectionModel()->select(proxyIndex,
+                                                  QItemSelectionModel::Select |
+                                                      QItemSelectionModel::Rows);
+            }
+        }
+    }
+    if (!shownPath.isEmpty()) {
+        for (int row = 0; row < m_model->recordCount(); ++row) {
+            if (m_model->record(row).path == shownPath) {
+                m_detail->updateRecord(m_model->record(row));
+                break;
+            }
+        }
+    }
+    refreshSummary();
+}
+
+void SyncPage::updateRowFromController(const QString& path) {
+    const QVector<DiffRecord> records = controllerRecords();
+    for (const DiffRecord& record : records) {
+        if (record.path != path) {
+            continue;
+        }
+        for (int row = 0; row < m_model->recordCount(); ++row) {
+            if (m_model->record(row).path == path) {
+                m_model->setRecord(row, record);
+                if (m_detail->isRecordShown() && m_detail->sourceRow() == row) {
+                    m_detail->updateRecord(record);
+                }
+                break;
+            }
+        }
+        break;
+    }
+}
+
+// ---------------------------------------------------------------- summary
+
 void SyncPage::refreshSummary() {
     const int total = m_model->recordCount();
     const bool loaded = total > 0;
     m_empty->setVisible(!loaded);
     m_table->setVisible(loaded);
-    m_demoPill->setStatus(loaded ? Icon::kInfo : Icon::kInfo,
-                          loaded ? QStringLiteral("预览数据 %1 条").arg(total)
-                                 : QStringLiteral("预览数据未载入"),
-                          loaded ? StatusPill::Tone::kWarning : StatusPill::Tone::kNeutral);
+
+    if (m_demoMode) {
+        m_demoPill->setStatus(Icon::kInfo, QStringLiteral("演示数据 %1 条").arg(total),
+                              StatusPill::Tone::kWarning);
+    } else {
+        m_demoPill->setStatus(Icon::kInfo, QStringLiteral("预览数据未载入"),
+                              StatusPill::Tone::kNeutral);
+    }
+
+    const bool hasPreview = m_controller != nullptr && m_controller->has_preview();
+    if (hasPreview) {
+        if (m_previewStale) {
+            m_previewPill->setStatus(Icon::kAlert, QStringLiteral("预览已过期，请重新扫描"),
+                                     StatusPill::Tone::kWarning);
+        } else if (m_recheckRequired) {
+            m_previewPill->setStatus(Icon::kAlert, QStringLiteral("复核发现变化"),
+                                     StatusPill::Tone::kWarning);
+        } else {
+            m_previewPill->setStatus(Icon::kCheck, QStringLiteral("真实预览 %1 条").arg(total),
+                                     StatusPill::Tone::kSuccess);
+        }
+    } else if (m_realPreviewLoaded) {
+        m_previewPill->setStatus(Icon::kInfo, QStringLiteral("本次执行已结束"), StatusPill::Tone::kInfo);
+    } else {
+        m_previewPill->setStatus(Icon::kInfo, QStringLiteral("尚未预览"), StatusPill::Tone::kNeutral);
+    }
+
     if (!loaded) {
-        m_countLabel->setText(QStringLiteral("无数据"));
-        m_executeButton->setEnabled(false);
+        m_countLabel->setText(hasPreview ? QStringLiteral("预览无差异项") : QStringLiteral("无数据"));
+        m_executeButton->setEnabled(canExecute());
+        m_scanButton->setEnabled(m_controller == nullptr || !m_controller->busy());
         return;
     }
+
     const int visible = m_proxy->rowCount();
-    m_countLabel->setText(QStringLiteral("显示 %1 / 共 %2 · 冲突 %3 · 待裁决 %4")
-                              .arg(visible)
-                              .arg(total)
-                              .arg(m_model->conflictCount())
-                              .arg(m_model->pendingDecisionCount()));
-    m_executeButton->setEnabled(m_model->pendingDecisionCount() == 0);
-    m_executeButton->setToolTip(m_model->pendingDecisionCount() == 0
-                                    ? QStringLiteral("按当前裁决汇总推送、拉取、删除与跳过项")
-                                    : QStringLiteral("仍有 %1 项待裁决").arg(
-                                          m_model->pendingDecisionCount()));
+    QString summary = QStringLiteral("显示 %1 / 共 %2 · 冲突 %3 · 待裁决 %4")
+                          .arg(visible)
+                          .arg(total)
+                          .arg(m_model->conflictCount())
+                          .arg(m_model->pendingDecisionCount());
+    if (hasPreview) {
+        summary += QStringLiteral(" · 可执行 %1 · 受管理程序 %2")
+                       .arg(m_controller->preview_executable_count())
+                       .arg(m_controller->preview_managed_program_count());
+    }
+    const int recheck = changedPaths().size();
+    if (recheck > 0) {
+        summary += QStringLiteral(" · 需重新预览 %1").arg(recheck);
+    }
+    m_countLabel->setText(summary);
+
+    m_scanButton->setEnabled(m_controller == nullptr || !m_controller->busy());
+    // The scan button stays pressable without a mapping: a press answers with the
+    // reason instead of doing nothing.
+    m_scanButton->setToolTip(canPreview()
+                                 ? QStringLiteral("扫描本端与对端并生成预览")
+                                 : QStringLiteral("尚未选定可扫描的映射与对端目录；按下会说明原因"));
+    m_executeButton->setEnabled(canExecute());
+    m_executeButton->setToolTip(
+        m_executeButton->isEnabled()
+            ? QStringLiteral("按当前裁决执行推送、拉取、删除与跳过项")
+            : m_previewStale
+                  ? QStringLiteral("本次执行已结束，请重新扫描")
+                  : m_recheckRequired ? QStringLiteral("有项目在预览后发生变化，必须先重新预览")
+                                      : m_model->pendingDecisionCount() > 0
+                                            ? QStringLiteral("仍有 %1 项待裁决").arg(
+                                                  m_model->pendingDecisionCount())
+                                            : QStringLiteral("需要先完成一次预览"));
 }
 
 void SyncPage::refreshSelection() {
@@ -439,38 +1520,30 @@ void SyncPage::applyDecisionToSelection(DecisionChoice choice) {
     const QModelIndexList selected = m_table->selectionModel()->selectedRows();
     QVector<int> rows;
     rows.reserve(selected.size());
+    QStringList paths;
     for (const QModelIndex& index : selected) {
         const QModelIndex source = m_proxy->mapToSource(index);
         if (source.isValid()) {
             rows.append(source.row());
+            paths.append(m_model->record(source.row()).path);
         }
     }
-    m_model->setDecisions(rows, choice);
-    refreshSummary();
+    const int applied = applyBatchDecision(rows, choice);
+    if (applied == 0 && !paths.isEmpty()) {
+        // Without a live preview the rows still show the choice the user made, so
+        // the interaction is never silently ignored.
+        m_model->setDecisions(rows, choice);
+        refreshSummary();
+    }
     const int shown = m_detail->sourceRow();
     if (m_detail->isRecordShown() && shown >= 0 && shown < m_model->recordCount()) {
         m_detail->updateRecord(m_model->record(shown));
     }
 }
 
-void SyncPage::startScan() {
-    emit taskRequested(QStringLiteral("scan-diff"), QStringLiteral("扫描差异"),
-                       QStringLiteral("样机任务：真实扫描在 P3 接入公共判定与文件清单"));
-    if (!demoLoaded()) {
-        m_empty->setVisible(true);
-    }
-}
-
-void SyncPage::runExecution() {
-    const int pending = m_model->pendingDecisionCount();
-    emit taskRequested(QStringLiteral("execute-sync"), QStringLiteral("执行同步"),
-                       pending == 0
-                           ? QStringLiteral("样机任务：执行前汇总推送、拉取、删除与跳过项")
-                           : QStringLiteral("仍有 %1 项待裁决，执行前需要先处理").arg(pending));
-}
-
 void SyncPage::setDemoData(bool enabled) {
     if (!enabled) {
+        m_demoMode = false;
         m_model->clearRecords();
         m_detail->closePanel(false);
         m_statusFilter->setCurrentIndex(0);
@@ -479,6 +1552,7 @@ void SyncPage::setDemoData(bool enabled) {
         applyFilters();
         return;
     }
+    m_demoMode = true;
     m_model->setRecords(demo::makeRecords(demo::kDefaultRecordCount));
     m_statusFilter->setCurrentIndex(0);
     m_directionFilter->setCurrentIndex(0);

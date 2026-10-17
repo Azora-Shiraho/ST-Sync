@@ -71,6 +71,7 @@ function(stsync_register_desktop_self_check report_path)
     add_test(NAME desktop_self_check
         COMMAND "${CMAKE_COMMAND}" -E env
             "QT_QPA_PLATFORM=windows"
+            "STSYNC_SETTINGS_FILE=${CMAKE_CURRENT_BINARY_DIR}/ui-self-check/settings.ini"
             "PATH=${_desktop_runtime_path}"
             "$<TARGET_FILE:stsync_desktop>"
             --no-onboarding

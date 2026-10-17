@@ -27,7 +27,17 @@ set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/run_state.hpp
     src/engine/run_state.cpp
     src/engine/install_plan.hpp
-    src/engine/install_plan.cpp)
+    src/engine/install_plan.cpp
+    src/engine/manifest.hpp
+    src/engine/manifest.cpp
+    src/engine/sync_session.hpp
+    src/engine/sync_session.cpp
+    src/engine/transaction.hpp
+    src/engine/transaction.cpp
+    src/engine/executor.hpp
+    src/engine/executor.cpp
+    src/engine/baseline_store.hpp
+    src/engine/baseline_store.cpp)
 
 set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/run_store.hpp
@@ -41,7 +51,16 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/task_controller.hpp
     src/runtime/task_controller.cpp
     src/runtime/install_controller.hpp
-    src/runtime/install_controller.cpp)
+    src/runtime/install_controller.cpp
+    src/runtime/sync_controller.hpp
+    src/runtime/sync_controller.cpp)
+
+list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
+    src/runtime/legacy_http_client.hpp
+    src/runtime/legacy_http_client.cpp)
+
+# src/runtime/sync_controller.cpp is the P3 sync orchestration: it runs the Qt
+# free engine off the window thread and publishes the preview and the run result.
 
 add_library(stsync_desktop_support STATIC
     ${STSYNC_DESKTOP_ENGINE_SOURCES}
@@ -53,7 +72,12 @@ target_link_libraries(stsync_desktop_support
     PUBLIC
         stsync::core
         stsync::protocol
-        Qt6::Core)
+        # The runtime layer now carries the sync model types the pages consume,
+        # and those header-only display helpers use QColor and QIcon; the support
+        # library therefore needs Qt Gui as well as Qt Core.
+        Qt6::Core
+        Qt6::Network
+        Qt6::Gui)
 
 # The tool locator reads PATH, ProgramFiles and the like through std::getenv: the
 # CRT deprecation warning for it is about a risk that does not apply to reading a
@@ -152,18 +176,48 @@ qt_finalize_executable(stsync_desktop)
 add_executable(stsync_desktop_tests
     tests/engine_tests.cpp
     tests/runtime_tests.cpp
+    tests/sync_tests.cpp
     tests/desktop_test_main.cpp)
 target_include_directories(stsync_desktop_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
     "${CMAKE_SOURCE_DIR}/tests/unit")
-target_link_libraries(stsync_desktop_tests PRIVATE stsync_desktop_support Qt6::Core)
+target_link_libraries(stsync_desktop_tests PRIVATE stsync_desktop_support Qt6::Core Qt6::Network)
 target_compile_definitions(stsync_desktop_tests PRIVATE
     STSYNC_DESKTOP_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/tmp")
 set_target_properties(stsync_desktop_tests PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
     AUTOMOC ON)
+
+# The sync engine cases link the engine sources directly instead of the support
+# library, so the DG3 scenarios can run before the Qt runtime layer that consumes
+# them is complete. Same sources, same assertions, no window and no controller.
+set(STSYNC_SYNC_TEST_ENGINE_SOURCES
+    src/engine/profile.cpp
+    src/engine/scope_names.cpp
+    src/engine/toolchain.cpp
+    src/engine/manifest.cpp
+    src/engine/sync_session.cpp
+    src/engine/transaction.cpp
+    src/engine/executor.cpp
+    src/engine/baseline_store.cpp)
+
+add_executable(stsync_sync_tests
+    ${STSYNC_SYNC_TEST_ENGINE_SOURCES}
+    tests/sync_tests.cpp
+    tests/desktop_test_main.cpp)
+target_include_directories(stsync_sync_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "${CMAKE_SOURCE_DIR}/tests/unit")
+target_link_libraries(stsync_sync_tests PRIVATE stsync::core stsync::protocol)
+target_compile_definitions(stsync_sync_tests PRIVATE
+    _CRT_SECURE_NO_WARNINGS
+    STSYNC_DESKTOP_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/tmp-sync")
+set_target_properties(stsync_sync_tests PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON)
 
 # Scenario tools for the DG1 acceptance run. They are registered but excluded from
 # the default build: the acceptance run asks for them explicitly, so a tool that is

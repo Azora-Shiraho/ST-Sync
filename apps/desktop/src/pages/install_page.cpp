@@ -587,6 +587,7 @@ void InstallPage::startInstall() {
         if (request.install_launcher) {
             request.launcher_directory =
                 path_from_utf8(utf8_from_text(native_root + QStringLiteral("/Launcher")));
+            request.instance_directory = request.launcher_directory / "SillyTavern";
         }
     }
 
@@ -727,6 +728,11 @@ void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, 
             }
             if (!present) {
                 profile.instances.push_back(stored);
+            }
+            if (!m_plan.request.launcher_directory.empty()) {
+                const auto launcher_relative = relative_inside(
+                    profile.data_space_root, path_to_utf8(m_plan.request.launcher_directory));
+                if (launcher_relative) profile.launcher_root = *launcher_relative;
             }
             profile.scope.kind = core::ScopeKind::kTavernOnly;
             profile.scope.tavern_relative_path = stored.relative_path;

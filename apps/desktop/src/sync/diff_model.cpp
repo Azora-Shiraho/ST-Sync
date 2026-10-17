@@ -163,6 +163,15 @@ void DiffTableModel::clearRecords() {
     emit summaryChanged();
 }
 
+void DiffTableModel::setRecord(int row, const DiffRecord& record) {
+    if (row < 0 || row >= m_records.size()) {
+        return;
+    }
+    m_records[row] = record;
+    emit dataChanged(index(row, 0), index(row, kColumnCount - 1));
+    emit summaryChanged();
+}
+
 int DiffTableModel::rowCount(const QModelIndex& parent) const {
     if (parent.isValid()) {
         return 0;
@@ -264,8 +273,11 @@ QVariant DiffTableModel::data(const QModelIndex& index, int role) const {
             if (!record.note.isEmpty()) {
                 tip += QStringLiteral("\n说明：%1").arg(record.note);
             }
+            if (record.managedProgram) {
+                tip += QStringLiteral("\n受管理程序内容：按版本对齐，不作为普通资料同步。");
+            }
             if (record.needsRecheck) {
-                tip += QStringLiteral("\n需要重新检查：两端状态在执行前再次核验。");
+                tip += QStringLiteral("\n执行前复核发现变化：需要重新预览后再执行。");
             }
             return tip;
         }

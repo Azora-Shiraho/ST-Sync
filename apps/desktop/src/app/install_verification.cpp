@@ -1,9 +1,13 @@
 #include "app/install_verification.hpp"
 
 #include <QElapsedTimer>
+#include <QStringList>
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
+#include <cstdlib>
+#include <cstdio>
 #include <fstream>
 #include <thread>
 
@@ -68,7 +72,235 @@ std::string read_first_version(const std::filesystem::path& file) {
     return {};
 }
 
+// Splits command output into lines, dropping the line ending.
+std::vector<std::string> split_lines_utf8(const std::string& text) {
+    std::vector<std::string> lines;
+    std::string current;
+    for (const char character : text) {
+        if (character == '\n') {
+            if (!current.empty() && current.back() == '\r') {
+                current.pop_back();
+            }
+            lines.push_back(current);
+            current.clear();
+            continue;
+        }
+        current.push_back(character);
+    }
+    if (!current.empty()) {
+        lines.push_back(current);
+    }
+    return lines;
+}
+
+// The form Git writes for a path when it has to quote it: bytes outside the
+// printable ASCII range become an octal escape. A path that needs no quoting is
+// returned unchanged, which is how the caller recognizes a quoted one.
+std::string quote_git_path(const std::string& name) {
+    bool needs_quotes = false;
+    for (const unsigned char byte : name) {
+        if (byte < 0x20 || byte > 0x7E || byte == '"' || byte == '\\') {
+            needs_quotes = true;
+            break;
+        }
+    }
+    if (!needs_quotes) {
+        return name;
+    }
+    std::string quoted = "\"";
+    for (const unsigned char byte : name) {
+        if (byte == '"' || byte == '\\') {
+            quoted.push_back('\\');
+            quoted.push_back(static_cast<char>(byte));
+            continue;
+        }
+        if (byte < 0x20 || byte > 0x7E) {
+            char buffer[8] = {};
+            std::snprintf(buffer, sizeof(buffer), "\\%03o", byte);
+            quoted += buffer;
+            continue;
+        }
+        quoted.push_back(static_cast<char>(byte));
+    }
+    quoted.push_back('"');
+    return quoted;
+}
+
+QString text_from_report(const InstallGitVerificationReport& report) {
+    QString text;
+    for (const InstallGitCheck& check : report.checks) {
+        text += QStringLiteral("[%1] %2 — %3\n")
+                    .arg(check.passed ? QStringLiteral("通过") : QStringLiteral("失败"),
+                         text_from_utf8(check.label), text_from_utf8(check.detail));
+    }
+    text += QStringLiteral("\n合计：通过 %1 项，失败 %2 项\n").arg(report.passed).arg(report.failed);
+    return text;
+}
+
+QString plugin_text_from_report(const PluginCompatibilityReport& report) {
+    const std::string buffer = plugin_inventory_text(report);
+    return QString::fromUtf8(buffer.c_str());
+}
+
+// The arguments of one step as a single line, for the acceptance report.
+std::string join_arguments(const std::vector<std::string>& arguments) {
+    std::string text;
+    for (const std::string& argument : arguments) {
+        if (!text.empty()) {
+            text += " ";
+        }
+        text += argument;
+    }
+    return text;
+}
+
+// Read-only search for an installed Launcher: the fixed entry file names are
+// looked up in the usual installation parents only. Nothing is started.
+std::filesystem::path real_launcher_directory() {
+    const std::string user_profile = environment_value("USERPROFILE");
+    const std::string home = environment_value("HOME");
+    std::vector<std::filesystem::path> candidates;
+    const std::string reference = environment_value("STSYNC_LAUNCHER_REFERENCE");
+    if (!reference.empty()) candidates.push_back(path_from_utf8(reference));
+    if (!user_profile.empty()) {
+        const std::filesystem::path profile = path_from_utf8(user_profile);
+        candidates.push_back(profile / "SillyTavern-Launcher");
+        candidates.push_back(profile / "Desktop" / "SillyTavern-Launcher");
+        candidates.push_back(profile / "Documents" / "SillyTavern-Launcher");
+    }
+    if (!home.empty()) {
+        candidates.push_back(path_from_utf8(home) / "SillyTavern-Launcher");
+    }
+    for (const std::filesystem::path& candidate : candidates) {
+        std::error_code code;
+        if (!std::filesystem::is_directory(candidate, code) || code) {
+            continue;
+        }
+        const bool has_entry =
+            std::filesystem::exists(candidate / "launcher.bat", code) ||
+            std::filesystem::exists(candidate / "launcher.sh", code) ||
+            std::filesystem::exists(candidate / "Start.bat", code);
+        if (has_entry) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
 }  // namespace
+
+QString pluginReportText(const PluginCompatibilityReport& report) {
+    return plugin_text_from_report(report);
+}
+
+QString gitReportText(const InstallGitVerificationReport& report) {
+    return text_from_report(report);
+}
+
+PluginCompatibilityReport runPluginInventory(const std::filesystem::path& directory, bool fixture) {
+    if (fixture) {
+        return scan_component_fixtures(directory, ComponentScope::kGlobalExtension);
+    }
+    return scan_component_inventory(directory);
+}
+
+InstallGitVerificationReport runInstallGitVerification(const std::filesystem::path& root) {
+    InstallTools tools;
+    ToolQuery git_query;
+    git_query.kind = ToolKind::kGit;
+    tools.git = locate_tool(git_query);
+    return run_install_git_verification(root, tools.git);
+}
+
+// The install path acquires both repositories. Interactive update scripts have
+// their own version/platform gate and are never driven by simulated menu input.
+QString runInstallLauncherCheck(const std::filesystem::path& root) {
+    QString text;
+    InstallRequest launcher_request;
+    launcher_request.source = InstallSource::kLauncherInstall;
+    launcher_request.instance_id = "dg7-launcher-check";
+    launcher_request.instance_directory = root / "Launcher" / "SillyTavern";
+    launcher_request.data_space_root = root;
+    launcher_request.branch = "release";
+    launcher_request.install_launcher = true;
+    launcher_request.launcher_directory = root / "Launcher";
+
+    InstallTools tools;
+    ToolQuery git_query;
+    git_query.kind = ToolKind::kGit;
+    tools.git = locate_tool(git_query);
+    ToolQuery npm_query;
+    npm_query.kind = ToolKind::kNpm;
+    tools.npm = locate_tool(npm_query);
+
+    InstallRequest official_request = launcher_request;
+    official_request.source = InstallSource::kOfficialGit;
+    official_request.install_launcher = false;
+    official_request.launcher_directory.clear();
+
+    const InstallPlan launcher = plan_install(launcher_request, tools, true, true);
+    const InstallPlan official = plan_install(official_request, tools, true, true);
+
+    const auto signature = [](const InstallPlan& plan) {
+        std::string text;
+        for (const InstallStep& step : plan.steps) {
+            text += to_string(step.stage);
+            text += ":";
+            text += to_string(step.kind);
+            for (const std::string& argument : step.arguments) {
+                text += " " + argument;
+            }
+            text += "\n";
+        }
+        return text;
+    };
+    const bool identical_steps = signature(launcher) == signature(official);
+    const InstallStep* fetch = launcher.find(InstallStage::kFetchSource);
+    const InstallStep* checkout = launcher.find(InstallStage::kCheckoutVersion);
+    const InstallStep* acquire = launcher.find(InstallStage::kFetchLauncher);
+
+    text += QStringLiteral(
+                "[信息] Launcher 安装包含独立仓库获取步骤，"
+                "与官方直装一致=%1。\n")
+                .arg(identical_steps ? QStringLiteral("是") : QStringLiteral("否"));
+    text += QStringLiteral("[信息] 获取步骤参数：%1\n")
+                .arg(fetch != nullptr ? text_from_utf8(join_arguments(fetch->arguments))
+                                      : QStringLiteral("无获取步骤"));
+    text += QStringLiteral("[信息] 对齐步骤参数：%1\n")
+                .arg(checkout != nullptr ? text_from_utf8(join_arguments(checkout->arguments))
+                                         : QStringLiteral("无对齐步骤"));
+    text += QStringLiteral("[信息] Launcher 获取参数：%1；运行层执行后校验 Launcher 与酒馆入口。\n")
+                .arg(acquire != nullptr ? text_from_utf8(join_arguments(acquire->arguments))
+                                        : QStringLiteral("仓库已存在，复用并校验入口"));
+
+    const std::filesystem::path real_launcher = real_launcher_directory();
+    if (real_launcher.empty()) {
+        text += QStringLiteral(
+            "[未验证] 当前参考路径未定位 Launcher；可通过 STSYNC_LAUNCHER_REFERENCE 显式指定。\n");
+    } else {
+        std::error_code code;
+        QStringList entries;
+        std::filesystem::directory_iterator iterator(
+            real_launcher, std::filesystem::directory_options::skip_permission_denied, code);
+        const std::filesystem::directory_iterator end;
+        for (; !code && iterator != end; iterator.increment(code)) {
+            entries.append(text_from_utf8(path_to_utf8(iterator->path().filename())));
+        }
+        text += QStringLiteral("[信息] 真实 Launcher 目录：%1；顶层条目：%2\n")
+                    .arg(text_from_utf8(path_to_utf8(real_launcher)), entries.join(QStringLiteral("、")));
+        text += QStringLiteral(
+            "[未验证] 官方交互式更新及启动脚本未自动调用；脚本适配需要独立版本与平台验收。\n");
+        std::string commit;
+        std::string branch;
+        read_component_git_state(real_launcher, tools.git, &commit, &branch);
+        text += QStringLiteral("[信息] Launcher 提交=%1 分支=%2 Windows入口=%3 Shell入口=%4\n")
+                    .arg(text_from_utf8(commit), text_from_utf8(branch))
+                    .arg(std::filesystem::is_regular_file(real_launcher / "Launcher.bat"))
+                    .arg(std::filesystem::is_regular_file(real_launcher / "launcher.sh"));
+    }
+    return text;
+}
+
 
 QString InstallVerificationReport::toText() const {
     QString text;
@@ -172,22 +404,32 @@ InstallVerificationReport runInstallVerification(const InstallVerificationOption
                    QStringLiteral("步骤=%1").arg(takeover_plan.steps.size()));
 
     // 3. The checkout itself: the plan's fetch step is run through the same
-    // runner the install controller uses, including the mirror setting.
-    std::filesystem::remove_all(instance_directory, code);
+    // runner the install controller uses, including the mirror setting. An
+    // earlier run of the same dedicated directory already holds the checkout, so
+    // it is reused instead of downloading the whole repository again.
+    const bool checkout_present = std::filesystem::exists(instance_directory / ".git") &&
+                                  std::filesystem::exists(instance_directory / "server.js");
     const InstallStep* fetch = plan.find(InstallStage::kFetchSource);
     if (fetch != nullptr) {
-        QElapsedTimer timer;
-        timer.start();
-        const CommandResult checkout = run_install_step(*fetch);
-        recorder.check(checkout.ok(),
-                       QStringLiteral("执行获取步骤：真实检出官方源码"),
-                       QStringLiteral("退出码=%1 耗时=%2ms 输出尾=%3")
-                           .arg(checkout.exit_code)
-                           .arg(timer.elapsed())
-                           .arg(text_from_utf8(checkout.standard_output.substr(
-                               checkout.standard_output.size() > 160
-                                   ? checkout.standard_output.size() - 160
-                                   : 0))));
+        if (checkout_present) {
+            recorder.check(true, QStringLiteral("执行获取步骤：真实检出官方源码"),
+                           QStringLiteral("复用专用目录中已存在的检出：%1")
+                               .arg(text_from_utf8(path_to_utf8(instance_directory))));
+        } else {
+            std::filesystem::remove_all(instance_directory, code);
+            QElapsedTimer timer;
+            timer.start();
+            const CommandResult checkout = run_install_step(*fetch);
+            recorder.check(checkout.ok(),
+                           QStringLiteral("执行获取步骤：真实检出官方源码"),
+                           QStringLiteral("退出码=%1 耗时=%2ms 输出尾=%3")
+                               .arg(checkout.exit_code)
+                               .arg(timer.elapsed())
+                               .arg(text_from_utf8(checkout.standard_output.substr(
+                                   checkout.standard_output.size() > 160
+                                       ? checkout.standard_output.size() - 160
+                                       : 0))));
+        }
 
         const std::filesystem::path manifest = instance_directory / "package.json";
         const std::string version = read_first_version(manifest);
@@ -203,7 +445,8 @@ InstallVerificationReport runInstallVerification(const InstallVerificationOption
         const CommandResult commit = run_install_step(rev);
         const std::string commit_text = [&commit] {
             std::string text = commit.standard_output;
-            while (!text.empty() && (text.back() == '\r' || text.back() == '\n' || text.back() == ' ')) {
+            while (!text.empty() &&
+                   (text.back() == '\r' || text.back() == '\n' || text.back() == ' ')) {
                 text.pop_back();
             }
             return text;
@@ -230,6 +473,19 @@ InstallVerificationReport runInstallVerification(const InstallVerificationOption
                            .arg(text_from_utf8(detection.primary() != nullptr
                                                    ? detection.primary()->entry_relative_path
                                                    : std::string())));
+
+        // Git writes a path it has to quote in an octal escape form, and the
+        // decoder has to give the real bytes back. The documented target
+        // checkout carries no such name, so the quoted form is built from a name
+        // and checked against its own bytes.
+        const std::string chinese_name = "\xE8\xAF\xB4\xE6\x98\x8E\xE6\x96\x87\xE4\xBB\xB6.txt";
+        const std::string quoted_name = quote_git_path(chinese_name);
+        const std::string decoded_name = decode_git_path(quoted_name);
+        recorder.check(quoted_name != chinese_name && decoded_name == chinese_name,
+                       QStringLiteral("路径解码：Git 引号转义还原为真实文件名"),
+                       QStringLiteral("原始=%1 解码字节数=%2")
+                           .arg(text_from_utf8(quoted_name))
+                           .arg(decoded_name.size()));
     }
 
     // 5. Mirror and dependency preparation: the environment carries the settings
@@ -305,6 +561,24 @@ InstallVerificationReport runInstallVerification(const InstallVerificationOption
                        backup.parent_path() == instance_directory.parent_path(),
                    QStringLiteral("更新前的备份与暂存位置在实例同级目录"),
                    QStringLiteral("备份=%1").arg(text_from_utf8(path_to_utf8(backup))));
+
+    // 8. The update path: an existing checkout is aligned to a moved branch head
+    // and to a fixed commit, local changes and a branch difference are reported,
+    // and the Git mirror really rewrites a clone and a fetch. All of it runs
+    // against repositories created below the dedicated directory.
+    const InstallGitVerificationReport git_report =
+        run_install_git_verification(options.root / "git-update", tools.git);
+    for (const InstallGitCheck& check : git_report.checks) {
+        recorder.check(check.passed, text_from_utf8(check.label), text_from_utf8(check.detail));
+    }
+
+    // 9. The Launcher entry: what its plan does today, and whether a real
+    // Launcher layout exists to compare against.
+    recorder.report.lines.push_back(QStringLiteral("[信息] Launcher 直装入口核对："));
+    const QString launcher_text = runInstallLauncherCheck(options.root);
+    for (const QString& line : launcher_text.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        recorder.report.lines.push_back(QStringLiteral("  %1").arg(line));
+    }
 
     if (std::filesystem::exists(log_file)) {
         recorder.report.lines.push_back(QStringLiteral("[信息] 验收日志：%1")

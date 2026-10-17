@@ -1,6 +1,7 @@
 #include "main_window.hpp"
 
 #include <QCloseEvent>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
@@ -59,6 +60,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_runner = new TavernRunner(RunStore(path_from_utf8(default_run_store_directory().toStdString())),
                                 this);
     m_installController = new InstallController(m_taskController, this);
+    // The sync controller runs the engine on its own worker thread and owns the
+    // baseline of the current mapping; the window only creates it and forwards
+    // what it reports.
+    m_syncController = new SyncController(this);
     buildUi();
     wireTaskController();
     wireInstallController();
@@ -160,8 +165,46 @@ bool MainWindow::reloadProfile() {
     if (!m_profileLoadError.isEmpty()) {
         m_settings->setProfileSaveError(m_profileLoadError);
     }
+    // The sync controller follows the loaded data space, and the unfinished
+    // transactions of that space are recovered before any new task can write.
+    const QString dataSpace = QString::fromStdString(m_profile.data_space_root);
+    if (m_syncController != nullptr) {
+        m_syncController->set_data_space(dataSpace);
+        if (!dataSpace.isEmpty() && dataSpace != m_recoveredDataSpace) {
+            recoverSyncTransactions();
+        }
+    }
     refreshProfileFooter();
     return !m_profile.data_space_root.empty();
+}
+
+QStringList MainWindow::recoverSyncTransactions() {
+    if (m_syncController == nullptr) {
+        return {};
+    }
+    const QString dataSpace = QString::fromStdString(m_profile.data_space_root);
+    m_syncController->set_data_space(dataSpace);
+    m_recoveredDataSpace = dataSpace;
+    const QStringList notes = m_syncController->recover_pending();
+    if (m_sync != nullptr) {
+        m_sync->setRecoveryNotes(notes);
+    }
+    if (m_logs != nullptr && !notes.isEmpty()) {
+        const QString stamp =
+            QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        QStringList lines;
+        lines.reserve(notes.size());
+        for (const QString& note : notes) {
+            // Long recovery reports are logged as warnings: they need a human.
+            const bool needsAttention = note.contains(QStringLiteral("需要人工处理"));
+            lines.append(QStringLiteral("[%1] [%2] [同步] %3")
+                             .arg(stamp, needsAttention ? QStringLiteral("警告")
+                                                        : QStringLiteral("信息"),
+                                  note.trimmed()));
+        }
+        m_logs->appendLines(lines, true);
+    }
+    return notes;
 }
 
 bool MainWindow::saveProfile(const Profile& profile) {
@@ -197,6 +240,9 @@ void MainWindow::applyProfileToPages() {
     m_tavern->setProfile(m_profile);
     m_install->setProfile(m_profile);
     m_settings->setProfile(m_profile);
+    // The sync page reads the scope and the mapping set from the same profile,
+    // so what it offers to scan is what the profile actually manages.
+    m_sync->setProfile(m_profile);
 }
 
 QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executable, quint16 port) {
@@ -404,6 +450,7 @@ void MainWindow::registerPage(Page* page) {
     } else if (auto* settings = qobject_cast<SettingsPage*>(page)) {
         connect(settings, &SettingsPage::profileSaveRequested, this, &MainWindow::saveProfile);
     } else if (auto* sync = qobject_cast<SyncPage*>(page)) {
+        sync->setController(m_syncController);
         connect(sync, &SyncPage::taskRequested, this, &MainWindow::enqueuePreviewTask);
     }
 }
@@ -545,12 +592,17 @@ void MainWindow::refreshProfileFooter() {
 void MainWindow::refreshConnectionStatus() {
     const AppSettings& settings = AppSettings::instance();
     const QString state = settings.connectionState();
+    // The sync page names its own connection state: with a peer directory chosen
+    // it runs the local two-directory case, which is not "connected" yet.
+    const bool peerConfigured = m_sync != nullptr && !m_sync->peerRoot().isEmpty();
     if (state == QLatin1String("connected")) {
         m_sidebar->setConnection(QStringLiteral("已连接"), StatusPill::Tone::kSuccess);
         m_toolbar->setConnectionSummary(QStringLiteral("已连接"), StatusPill::Tone::kSuccess);
+        m_sync->setConnectionState(QStringLiteral("已连接"), StatusPill::Tone::kSuccess);
     } else if (state == QLatin1String("unpaired")) {
         m_sidebar->setConnection(QStringLiteral("未配对"), StatusPill::Tone::kWarning);
         m_toolbar->setConnectionSummary(QStringLiteral("未配对"), StatusPill::Tone::kWarning);
+        m_sync->setConnectionState(QStringLiteral("未配对"), StatusPill::Tone::kWarning);
     } else {
         m_sidebar->setConnection(m_demoLoaded ? QStringLiteral("预览数据") : QStringLiteral("未连接"),
                                  m_demoLoaded ? StatusPill::Tone::kWarning : StatusPill::Tone::kNeutral);
@@ -558,6 +610,10 @@ void MainWindow::refreshConnectionStatus() {
                                                      : QStringLiteral("未连接"),
                                         m_demoLoaded ? StatusPill::Tone::kWarning
                                                      : StatusPill::Tone::kNeutral);
+        m_sync->setConnectionState(peerConfigured ? QStringLiteral("本机对端目录")
+                                                  : QStringLiteral("未连接"),
+                                   peerConfigured ? StatusPill::Tone::kInfo
+                                                  : StatusPill::Tone::kNeutral);
     }
 }
 

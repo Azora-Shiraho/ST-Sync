@@ -31,6 +31,16 @@
       }
     },
     {
+      "name": "windows-msvc-strict",
+      "inherits": "windows-msvc",
+      "displayName": "Windows / MSVC 2022 / Ninja (warnings as errors)",
+      "description": "Same sources with STSYNC_WARNINGS_AS_ERRORS=ON in a separate directory, used for the warning free evidence of each stage.",
+      "binaryDir": "${sourceDir}/build/strict-p3",
+      "cacheVariables": {
+        "STSYNC_WARNINGS_AS_ERRORS": "ON"
+      }
+    },
+    {
       "name": "core-only",
       "displayName": "Core and protocol only (no Qt required)",
       "description": "Used for the shared-core build evidence and for hosts without a Qt SDK.",
@@ -55,6 +65,10 @@
       "configurePreset": "windows-msvc-debug"
     },
     {
+      "name": "windows-msvc-strict",
+      "configurePreset": "windows-msvc-strict"
+    },
+    {
       "name": "core-only",
       "configurePreset": "core-only"
     }
@@ -63,6 +77,13 @@
     {
       "name": "windows-msvc",
       "configurePreset": "windows-msvc",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-msvc-strict",
+      "configurePreset": "windows-msvc-strict",
       "output": {
         "outputOnFailure": true
       }

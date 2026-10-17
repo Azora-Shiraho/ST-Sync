@@ -11,6 +11,8 @@
 [CmdletBinding()]
 param(
     [string]$Preset = 'windows-msvc',
+    [ValidatePattern('^[A-Za-z0-9_-]+$')]
+    [string[]]$Targets = @(),
     [string]$VsDevShell = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat',
     [switch]$SkipTests
 )
@@ -56,7 +58,8 @@ Write-Host "== configure ($Preset) =="
 if ($LASTEXITCODE -ne 0) { throw "configure failed with exit code $LASTEXITCODE" }
 
 Write-Host "== build ($Preset) =="
-& cmd.exe /c "$consoleCodePage`"$cmake`" --build --preset $Preset"
+$targetArguments = if ($Targets.Count -gt 0) { ' --target ' + ($Targets -join ' ') } else { '' }
+& cmd.exe /c "$consoleCodePage`"$cmake`" --build --preset $Preset$targetArguments"
 if ($LASTEXITCODE -ne 0) { throw "build failed with exit code $LASTEXITCODE" }
 
 Write-Host "== verify header dependency tracking =="

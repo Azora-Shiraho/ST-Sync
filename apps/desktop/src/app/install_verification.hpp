@@ -17,6 +17,8 @@
 #include <filesystem>
 #include <vector>
 
+#include "engine/install_plan.hpp"
+
 namespace stsync::desktop {
 
 struct InstallVerificationOptions {
@@ -41,5 +43,18 @@ struct InstallVerificationReport {
 };
 
 InstallVerificationReport runInstallVerification(const InstallVerificationOptions& options);
+
+// The DG7 part that covers the update of an existing checkout, the branch and
+// local-change report, and the real rewriting of the Git mirror.
+InstallGitVerificationReport runInstallGitVerification(const std::filesystem::path& root);
+
+// Checks acquisition of the Launcher repository and reads the reference layout.
+QString runInstallLauncherCheck(const std::filesystem::path& root);
+
+// Read-only component inventory of a tavern directory or of a fixture directory.
+PluginCompatibilityReport runPluginInventory(const std::filesystem::path& directory, bool fixture);
+
+QString pluginReportText(const PluginCompatibilityReport& report);
+QString gitReportText(const InstallGitVerificationReport& report);
 
 }  // namespace stsync::desktop

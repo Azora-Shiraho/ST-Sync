@@ -42,6 +42,7 @@ enum class InstallStage : std::uint8_t {
     kPrepareDependencies,
     kValidate,
     kRecordProfile,
+    kFetchLauncher,
 };
 
 const char* to_string(InstallStage stage);
@@ -82,6 +83,7 @@ struct InstallRequest {
     std::string entry_relative_path;
     bool install_launcher{false};
     std::filesystem::path launcher_directory;
+    std::string launcher_repository_url{"https://github.com/SillyTavern/SillyTavern-Launcher"};
 };
 
 // Tools the plan needs. Missing tools turn into a blocking report instead of a
@@ -139,6 +141,199 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
 
 // Command that reads the current commit of an existing checkout.
 InstallStep plan_rev_parse(const InstallRequest& request, const ToolInfo& git);
+
+// Command that reads the branch, the commit and the local changes of an existing
+// checkout before an update replaces its content.
+InstallStep plan_workspace_state(const InstallRequest& request, const ToolInfo& git);
+
+// The revision an update checks out. A fixed commit wins over the branch, and a
+// branch is taken from the remote tracking ref, because a local branch may be
+// behind the head that was just fetched.
+std::string align_reference(const InstallRequest& request);
+
+// ---------------------------------------------------------------------------
+// State of an existing Git checkout
+// ---------------------------------------------------------------------------
+//
+// An update aligns the working tree with a branch head or a fixed commit, so
+// before it runs the plan has to know what the tree currently holds: the branch
+// that is checked out, the commit it points at, and whether tracked or untracked
+// content would be overwritten by `git checkout --force`. `git checkout --force`
+// discards local modifications to tracked files, which is a data risk the
+// interface must report before the update instead of discovering afterwards.
+struct WorkspaceState {
+    bool inspected{false};
+    bool repository{false};
+    std::string branch;                  // empty when HEAD is detached
+    std::string head_commit;
+    bool detached{false};
+    std::vector<std::string> modified_files;   // tracked files with local changes
+    std::vector<std::string> untracked_files;  // files Git does not track yet
+    std::string expected_branch;  // branch the plan would align to, empty if none
+    std::string expected_commit;  // fixed commit the plan would deploy, empty if none
+    std::string error;            // Simplified Chinese, set when Git could not report
+
+    // The branch that is checked out is not the branch this request would align.
+    // A fixed-commit request or a checkout that already sits on the aligned
+    // commit has no branch to compare, so the difference is only reported when a
+    // branch is actually checked out and differs.
+    bool branch_differs() const {
+        return expected_commit.empty() && !expected_branch.empty() && !branch.empty() &&
+               branch != expected_branch;
+    }
+    bool has_local_changes() const {
+        return !modified_files.empty() || !untracked_files.empty();
+    }
+    // Tracked modifications are discarded by the alignment, whichever target is
+    // used: a pinned commit replaces the content just like a branch head does.
+    bool risky_update() const { return !modified_files.empty(); }
+};
+
+// Human readable summary of the inspected state, in Simplified Chinese. The
+// interface and the acceptance report both show it, so the wording lives here.
+std::string summarize_workspace_state(const WorkspaceState& state);
+
+// Reads the state of an existing checkout. It runs `git status --porcelain=v1
+// --branch` once and changes nothing.
+WorkspaceState inspect_git_workspace(const InstallRequest& request, const ToolInfo& git);
+
+// ---------------------------------------------------------------------------
+// Git mirror rewriting
+// ---------------------------------------------------------------------------
+
+// The environment variables that make Git rewrite the official repository URL to
+// a mirror prefix. Exposed because the acceptance run proves the rewrite with a
+// real repository instead of trusting the plan text.
+std::vector<std::pair<std::string, std::string>> git_mirror_environment(
+    const InstallRequest& request);
+
+// ---------------------------------------------------------------------------
+// Acceptance result of the Git update path
+// ---------------------------------------------------------------------------
+
+struct InstallGitCheck {
+    std::string label;  // Simplified Chinese
+    bool passed{false};
+    std::string detail;
+};
+
+struct InstallGitVerificationReport {
+    std::vector<InstallGitCheck> checks;
+    int passed{0};
+    int failed{0};
+    std::string root;  // dedicated directory the run wrote to
+    bool ok() const { return failed == 0; }
+};
+
+// Runs the update alignment and mirror rewriting of the install path against
+// real repositories created inside `root`:
+//
+//   * a checkout that already exists is aligned to a branch head that moved, and
+//     to a fixed commit that is not the head;
+//   * a local modification and an untracked file are reported instead of being
+//     silently discarded;
+//   * a branch difference is reported as such;
+//   * `url.<prefix>.insteadOf` really rewrites a clone and a fetch, proved with a
+//     local bare repository that acts as the mirror.
+//
+// Everything is created below `root`; nothing outside it is touched.
+InstallGitVerificationReport run_install_git_verification(const std::filesystem::path& root,
+                                                          const ToolInfo& git);
+
+// ---------------------------------------------------------------------------
+// Component inventory of a tavern installation
+// ---------------------------------------------------------------------------
+//
+// The tavern keeps frontend extensions in two places: the built-in directory
+// next to the program and a per-user directory that takes precedence, plus a
+// server side plugin directory. Each component is inspected read-only so the
+// compatibility record can name its installation scope, manifest version, real
+// commit and the storage entries its source declares. Boxes map the documented
+// sample names onto the folder names they install under.
+
+enum class ComponentScope : std::uint8_t {
+    kBuiltinGlobal = 0,  // shipped with the program
+    kGlobalExtension,    // third party extension installed for every user
+    kUserExtension,      // extension installed for one user
+    kServerPlugin,       // loaded by the server
+};
+
+const char* to_string(ComponentScope scope);
+
+enum class ComponentCapability : std::uint8_t {
+    kSupported = 0,      // identity and storage entries are known from source
+    kFileCoverageOnly,   // only whole file coverage can be guaranteed
+    kAdaptationRequired, // a data store or service needs its own adapter
+    kUnknown,            // not enough source was available to decide
+};
+
+const char* to_string(ComponentCapability capability);
+
+struct ComponentBox {
+    std::string name;    // the name used by the design record, e.g. "shujuku"
+    std::string folder;  // folder name the component installs under
+};
+
+// The boxes the design record measures, in the order it lists them.
+std::vector<ComponentBox> component_boxes();
+
+struct ComponentStorageEntry {
+    std::string kind;  // e.g. "extension_settings", "user_files", "indexeddb"
+    std::string path;  // relative file the entry was read from
+};
+
+struct ComponentInventory {
+    std::string folder_name;
+    std::string box_name;  // matched box, empty when no box matches
+    ComponentScope scope{ComponentScope::kBuiltinGlobal};
+    bool present{false};
+    std::string manifest_path;
+    std::string display_name;
+    std::string manifest_version;
+    std::string declared_js;
+    std::string commit;  // real commit when the component has Git data
+    std::string branch;
+    bool has_git{false};
+    std::vector<ComponentStorageEntry> storage_entries;
+    ComponentCapability capability{ComponentCapability::kUnknown};
+    std::string note;  // Simplified Chinese
+};
+
+struct PluginCompatibilityReport {
+    std::vector<ComponentInventory> components;
+    std::vector<std::string> scanned_roots;
+    std::vector<std::string> missing;
+    std::string error;
+    bool ok() const { return error.empty(); }
+};
+
+// Reads the component inventory below one tavern directory. Nothing is written.
+PluginCompatibilityReport scan_component_inventory(const std::filesystem::path& tavern_directory);
+
+// Reads the inventory of components kept outside a tavern directory, for example
+// checkouts in a fixture directory: every direct child carrying a manifest.json
+// is inspected with the given scope.
+PluginCompatibilityReport scan_component_fixtures(const std::filesystem::path& fixture_directory,
+                                                   ComponentScope scope);
+
+// Reads the commit and branch of one component checkout. Empty values mean the
+// directory has no Git data or Git was not available.
+void read_component_git_state(const std::filesystem::path& component_directory,
+                              const ToolInfo& git, std::string* commit, std::string* branch);
+
+// The inventory as UTF-8 text, with one line per component and its storage
+// entries. The acceptance run writes it as evidence.
+std::string plugin_inventory_text(const PluginCompatibilityReport& report);
+
+// Value of an environment variable as UTF-8, empty when it is not set. The
+// engine reads the environment here so the application layer does not have to
+// touch the CRT's getenv directly.
+std::string environment_value(const char* name);
+
+// Decodes one path of `git status --porcelain` output. Git quotes a path that
+// contains a byte outside printable ASCII and writes the byte as an octal
+// escape, so the raw form is turned back into the real UTF-8 name.
+std::string decode_git_path(const std::string& text);
 
 // Arguments for the dependency stage: the lock file is preferred when it exists.
 std::vector<std::string> dependency_arguments(bool lock_file_present);

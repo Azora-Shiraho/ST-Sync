@@ -2,6 +2,7 @@
 
 #include <QMainWindow>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <memory>
@@ -17,6 +18,7 @@
 #include "pages/sync_page.hpp"
 #include "pages/tavern_page.hpp"
 #include "runtime/install_controller.hpp"
+#include "runtime/sync_controller.hpp"
 #include "runtime/tavern_runner.hpp"
 #include "runtime/task_controller.hpp"
 #include "widgets/context_toolbar.hpp"
@@ -81,6 +83,12 @@ public:
     TaskController* taskController() const { return m_taskController; }
     InstallController* installController() const { return m_installController; }
     TavernRunner* tavernRunner() const { return m_runner; }
+    SyncController* syncController() const { return m_syncController; }
+
+    // Transaction recovery of the loaded profile's data space. Called once after
+    // a profile is loaded, before any new sync task can write; the notes go to
+    // the sync page and to the log.
+    QStringList recoverSyncTransactions();
 
     // Preparation of the runner from the active instance: the caller decides which
     // executable and port to use. `status` describes what was prepared.
@@ -130,6 +138,10 @@ private:
     TaskController* m_taskController = nullptr;
     InstallController* m_installController = nullptr;
     TavernRunner* m_runner = nullptr;
+    SyncController* m_syncController = nullptr;
+    // Data space whose unfinished transactions were already recovered, so the
+    // recovery pass runs once per loaded profile instead of once per reload.
+    QString m_recoveredDataSpace;
 
     SpringAnimator* m_pageFade = nullptr;
     QGraphicsOpacityEffect* m_pageEffect = nullptr;
