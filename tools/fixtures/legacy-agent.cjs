@@ -22,7 +22,26 @@ const http = require('node:http');
     await fs.mkdir(dataRoot, { recursive: true });
     const agent = new Agent(cfg, { log: () => {} });
     await agent.init();
-    const server = http.createServer((req, res) => {
+    const server = http.createServer(async (req, res) => {
+        // Dedicated fixture fault: close one real file response mid-stream.
+        // The marker lives under the excluded test metadata directory.
+        if (req.url.startsWith('/api/v1/file?')) {
+            try {
+                await fs.unlink(path.join(dataRoot, '.stsync/fixture-disconnect'));
+                const write = res.write.bind(res);
+                res.write = (...args) => {
+                    const result = write(...args);
+                    setImmediate(() => res.destroy());
+                    return result;
+                };
+            } catch (error) {
+                if (error.code !== 'ENOENT') {
+                    res.writeHead(500);
+                    res.end();
+                    return;
+                }
+            }
+        }
         agent.handle(req, res).catch(() => {
             if (!res.headersSent) res.writeHead(500);
             res.end();

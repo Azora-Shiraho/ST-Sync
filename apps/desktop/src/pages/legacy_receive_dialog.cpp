@@ -1,0 +1,268 @@
+#include "pages/legacy_receive_dialog.hpp"
+
+#include <QAbstractTableModel>
+#include <QComboBox>
+#include <QElapsedTimer>
+#include <QFormLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QProgressBar>
+#include <QTableView>
+#include <QThread>
+#include <QVBoxLayout>
+#include "app/theme.hpp"
+#include "widgets/primitives.hpp"
+
+namespace stsync::desktop {
+
+class LegacyManifestModel : public QAbstractTableModel {
+public:
+    explicit LegacyManifestModel(QObject* parent) : QAbstractTableModel(parent) {}
+    void set_manifest(const Manifest& manifest) {
+        beginResetModel();
+        m_manifest = manifest;
+        endResetModel();
+    }
+    int rowCount(const QModelIndex& parent = {}) const override {
+        return parent.isValid() ? 0 : static_cast<int>(m_manifest.entries.size());
+    }
+    int columnCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : 2; }
+    QVariant data(const QModelIndex& index, int role) const override {
+        if (!index.isValid() || index.row() < 0 || index.row() >= rowCount() ||
+            (role != Qt::DisplayRole && role != Qt::ToolTipRole)) return {};
+        const auto& entry = m_manifest.entries[static_cast<std::size_t>(index.row())];
+        return index.column() == 0 ? QVariant(QString::fromStdString(entry.path))
+            : QVariant(QString::number(entry.size_bytes) + QStringLiteral(" 字节"));
+    }
+    QVariant headerData(int section, Qt::Orientation orientation, int role) const override {
+        if (orientation != Qt::Horizontal || role != Qt::DisplayRole) return {};
+        return section == 0 ? QStringLiteral("文件路径") : QStringLiteral("大小");
+    }
+private:
+    Manifest m_manifest;
+};
+
+LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id, QWidget* parent)
+    : QDialog(parent), m_space(std::move(data_space)), m_mapping(std::move(mapping_id)) {
+    setObjectName(QStringLiteral("legacyReceiveDialog"));
+    setWindowTitle(QStringLiteral("从既有服务接收"));
+    resize(780, 620);
+    auto* layout = new QVBoxLayout(this);
+    const auto& theme = Theme::instance();
+    const int margin = theme.scaled(theme.tokens().spaceLg);
+    layout->setContentsMargins(margin, margin, margin, margin);
+    layout->setSpacing(theme.scaled(theme.tokens().spaceMd));
+    auto* explanation = new Label(
+        QStringLiteral("核对节点后，将选中文件接收到本机任务暂存区。接收结果可供后续部署核对。"),
+        TextRole::kBody, this);
+    explanation->setWordWrap(true);
+    layout->addWidget(explanation);
+    auto* form = new QFormLayout();
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    m_address = new QLineEdit(this);
+    m_address->setObjectName(QStringLiteral("legacyAddress"));
+    m_address->setAccessibleName(QStringLiteral("服务地址"));
+    m_address->setPlaceholderText(QStringLiteral("http://手机地址:端口/"));
+    m_username = new QLineEdit(this);
+    m_username->setObjectName(QStringLiteral("legacyUsername"));
+    m_username->setAccessibleName(QStringLiteral("用户名"));
+    m_password = new QLineEdit(this);
+    m_password->setObjectName(QStringLiteral("legacyPassword"));
+    m_password->setAccessibleName(QStringLiteral("密码"));
+    m_password->setEchoMode(QLineEdit::Password);
+    form->addRow(QStringLiteral("服务地址"), m_address);
+    form->addRow(QStringLiteral("用户名"), m_username);
+    form->addRow(QStringLiteral("密码"), m_password);
+    m_tasks = new QComboBox(this);
+    m_tasks->setObjectName(QStringLiteral("legacyRecoveryTasks"));
+    m_tasks->setAccessibleName(QStringLiteral("接收任务"));
+    m_tasks->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    form->addRow(QStringLiteral("接收任务"), m_tasks);
+    layout->addLayout(form);
+    m_table = new QTableView(this);
+    m_table->setObjectName(QStringLiteral("legacyManifest"));
+    m_table->setAccessibleName(QStringLiteral("节点文件清单"));
+    m_model = new LegacyManifestModel(this);
+    m_table->setModel(m_model);
+    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_table->verticalHeader()->hide();
+    layout->addWidget(m_table, 1);
+    m_status = new Label(QStringLiteral("请输入既有服务地址并核对节点。"), TextRole::kBody, this);
+    m_status->setObjectName(QStringLiteral("legacyStatus"));
+    m_status->setWordWrap(true);
+    m_status->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    layout->addWidget(m_status);
+    m_progress = new QProgressBar(this);
+    m_progress->setAccessibleName(QStringLiteral("接收进度"));
+    m_progress->setRange(0, 1000);
+    layout->addWidget(m_progress);
+    auto* actions = new QHBoxLayout();
+    m_inspect = new Button(QStringLiteral("核对节点"), this);
+    m_inspect->setObjectName(QStringLiteral("legacyInspect"));
+    m_receive = new Button(QStringLiteral("接收到暂存区"), this);
+    m_receive->setObjectName(QStringLiteral("legacyReceive"));
+    m_receive->setVariant(Button::Variant::kPrimary);
+    m_cancelButton = new Button(QStringLiteral("取消任务"), this);
+    auto* close = new Button(QStringLiteral("关闭"), this);
+    actions->addWidget(m_inspect);
+    actions->addWidget(m_receive);
+    actions->addStretch();
+    actions->addWidget(m_cancelButton);
+    actions->addWidget(close);
+    layout->addLayout(actions);
+    connect(m_inspect, &QAbstractButton::clicked, this, [this] { inspect_node(); });
+    connect(m_receive, &QAbstractButton::clicked, this, [this] { receive_selected(); });
+    connect(m_cancelButton, &QAbstractButton::clicked, this, &LegacyReceiveDialog::cancel);
+    connect(close, &QAbstractButton::clicked, this, &LegacyReceiveDialog::reject);
+    connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+            [this] { refresh_actions(); });
+    for (auto* edit : {m_address, m_username, m_password})
+        connect(edit, &QLineEdit::textEdited, this, [this] { invalidate(); });
+    connect(m_tasks, &QComboBox::currentIndexChanged, this, [this] {
+        invalidate();
+        const QString id = m_tasks->currentData().toString();
+        if (id.isEmpty()) return;
+        LegacyReceiveTask task;
+        if (load_legacy_receive_task(m_space, id, &task, nullptr))
+            m_address->setText(task.endpoint.toString());
+    });
+    refresh_tasks();
+    refresh_actions();
+}
+
+LegacyReceiveDialog::~LegacyReceiveDialog() {
+    m_cancel.store(true);
+    if (m_worker) m_worker->wait();
+}
+
+void LegacyReceiveDialog::run(std::function<void()> work, std::function<void()> complete) {
+    m_cancel.store(false);
+    m_worker = QThread::create(std::move(work));
+    m_worker->setParent(this);
+    connect(m_worker, &QThread::finished, this, [this, complete = std::move(complete)] {
+        m_worker->deleteLater();
+        m_worker = nullptr;
+        m_progress->setRange(0, 1000);
+        complete();
+        refresh_actions();
+    });
+    refresh_actions();
+    m_worker->start();
+}
+
+void LegacyReceiveDialog::refresh_actions() {
+    const bool idle = !busy();
+    for (auto* edit : {m_address, m_username, m_password}) edit->setEnabled(idle);
+    m_tasks->setEnabled(idle);
+    m_inspect->setEnabled(idle);
+    m_receive->setEnabled(idle && m_inspection.ok && m_inspection.capabilities.file_read &&
+                         m_table->currentIndex().isValid() && !m_space.isEmpty());
+    m_cancelButton->setEnabled(!idle);
+}
+
+void LegacyReceiveDialog::invalidate() {
+    if (busy()) return;
+    m_inspection = {};
+    m_client.reset();
+    m_model->set_manifest({});
+    m_status->setText(QStringLiteral("连接信息已就绪，请核对节点。"));
+    refresh_actions();
+}
+
+void LegacyReceiveDialog::refresh_tasks() {
+    const QString selected = m_tasks->currentData().toString();
+    const QSignalBlocker blocker(m_tasks);
+    m_tasks->clear();
+    m_tasks->addItem(QStringLiteral("新接收任务"), QString());
+    for (const auto& task : legacy_receive_tasks(m_space)) {
+        if (task.mapping_id != m_mapping) continue;
+        m_tasks->addItem((task.received ? QStringLiteral("已接收 · ") : QStringLiteral("待恢复 · ")) +
+            QString::fromStdString(task.entry.path) + QStringLiteral(" · ") + task.id.left(8), task.id);
+    }
+    const int index = m_tasks->findData(selected);
+    if (index >= 0) m_tasks->setCurrentIndex(index);
+}
+
+bool LegacyReceiveDialog::inspect_node() {
+    if (busy()) return false;
+    invalidate();
+    m_endpoint = QUrl(m_address->text().trimmed(), QUrl::StrictMode);
+    m_client = std::make_unique<LegacyHttpClient>(m_endpoint);
+    const QString username = m_username->text();
+    QByteArray password = m_password->text().toUtf8();
+    m_password->clear();
+    const auto report = std::make_shared<LegacyInspection>();
+    m_status->setText(QStringLiteral("正在认证并读取节点清单…"));
+    m_progress->setRange(0, 0);
+    run([this, report, username, password = std::move(password)]() mutable {
+        *report = m_client->inspect(username, password, m_mapping.toStdString(),
+                                   [this] { return m_cancel.load(); });
+        password.fill('\0');
+    }, [this, report] {
+        m_inspection = *report;
+        m_model->set_manifest(report->manifest);
+        if (report->ok) {
+            m_status->setText(QStringLiteral("节点核对成功 · %1 项 · 可读取清单和文件。运行资料部署等待保存、暂停与关联验证。")
+                .arg(report->manifest.entries.size()));
+            if (m_model->rowCount() > 0) m_table->selectRow(0);
+            const QString id = m_tasks->currentData().toString();
+            LegacyReceiveTask task;
+            if (!id.isEmpty() && load_legacy_receive_task(m_space, id, &task, nullptr)) {
+                for (std::size_t i = 0; i < report->manifest.entries.size(); ++i)
+                    if (report->manifest.entries[i].path == task.entry.path)
+                        m_table->selectRow(static_cast<int>(i));
+            }
+        } else m_status->setText(report->error);
+        emit operationFinished(report->ok);
+    });
+    return true;
+}
+
+bool LegacyReceiveDialog::receive_selected() {
+    const int row = m_table->currentIndex().row();
+    if (busy() || !m_client || !m_inspection.ok || !m_inspection.capabilities.file_read ||
+        m_space.isEmpty() || row < 0 || row >= m_model->rowCount()) return false;
+    const auto entry = m_inspection.manifest.entries[static_cast<std::size_t>(row)];
+    const QString resume = m_tasks->currentData().toString();
+    struct Result { bool ok{false}; QString id; QString output; QString error; };
+    const auto result = std::make_shared<Result>();
+    m_status->setText(QStringLiteral("正在接收到任务暂存区…"));
+    m_progress->setValue(0);
+    run([this, entry, resume, result] {
+        QElapsedTimer throttle;
+        throttle.start();
+        result->ok = receive_legacy_task(*m_client, m_endpoint, m_inspection, entry, m_space, resume,
+            &result->id, &result->output, &result->error, [this] { return m_cancel.load(); },
+            [this, &throttle](std::uint64_t done, std::uint64_t total) {
+                if (throttle.elapsed() < 100 && done != total) return;
+                throttle.restart();
+                QMetaObject::invokeMethod(this, [this, done, total] {
+                    m_progress->setValue(total == 0 ? 1000 :
+                        static_cast<int>(static_cast<double>(done) / static_cast<double>(total) * 1000));
+                    m_status->setText(QStringLiteral("接收 %1 / %2 字节").arg(done).arg(total));
+                }, Qt::QueuedConnection);
+            });
+    }, [this, result] {
+        m_status->setText(result->ok ? QStringLiteral("已校验并暂存：%1").arg(result->output) :
+            result->error + QStringLiteral("。可在接收任务中重新核对节点后恢复。"));
+        if (result->ok) m_progress->setValue(1000);
+        refresh_tasks();
+        emit operationFinished(result->ok);
+    });
+    return true;
+}
+
+void LegacyReceiveDialog::cancel() { m_cancel.store(true); }
+void LegacyReceiveDialog::reject() {
+    if (busy()) { cancel(); m_status->setText(QStringLiteral("正在取消，请稍后关闭。")); return; }
+    QDialog::reject();
+}
+int LegacyReceiveDialog::entry_count() const { return m_model->rowCount(); }
+QString LegacyReceiveDialog::status_text() const { return m_status->text(); }
+
+}  // namespace stsync::desktop

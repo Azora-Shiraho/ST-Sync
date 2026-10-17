@@ -81,6 +81,11 @@ void LegacyHttpClient::forget_credentials() {
     m_verified = false;
 }
 
+bool LegacyHttpClient::authenticated_for(const QUrl& endpoint) const {
+    constexpr auto flags = QUrl::NormalizePathSegments | QUrl::StripTrailingSlash;
+    return m_verified && endpoint.adjusted(flags) == m_base.adjusted(flags);
+}
+
 LegacyHttpClient::Reply LegacyHttpClient::request(const QString& relative, const QByteArray& body,
     const QByteArray& authorization, const std::function<bool()>& cancelled) {
     Reply result;
@@ -187,28 +192,78 @@ LegacyInspection LegacyHttpClient::inspect(const QString& username, const QByteA
 }
 
 bool LegacyHttpClient::fetch_verified(const ManifestEntry& entry, const QString& staging_file,
-    QString* error, const std::function<bool()>& cancelled) {
+    QString* error, const std::function<bool()>& cancelled,
+    const std::function<void(std::uint64_t, std::uint64_t)>& progress) {
+    if (error) error->clear();
     const auto fail = [error](const QString& message) { if (error) *error = message; return false; };
     if (!m_verified) return fail(QStringLiteral("请先认证并核对节点"));
-    if (entry.size_bytes > m_limits.file_bytes ||
-        !core::normalize_relative_path(entry.path, core::PathRules::windows()).ok()) {
+    const auto path = core::normalize_relative_path(entry.path, core::PathRules::windows());
+    if (entry.size_bytes > m_limits.file_bytes || !path.ok() || path.path.value != entry.path ||
+        !core::ContentDigest::from_hex(entry.digest).valid()) {
         return fail(QStringLiteral("文件路径或大小不在兼容读取范围内"));
     }
+    if (cancelled && cancelled()) return fail(QStringLiteral("接收已取消"));
+    QSaveFile output(staging_file);
+    output.setDirectWriteFallback(false);
+    if (!output.open(QIODevice::WriteOnly)) return fail(QStringLiteral("无法写入专用暂存文件"));
     QUrl relative(QStringLiteral("api/v1/file"));
     QUrlQuery query;
     query.addQueryItem(QStringLiteral("p"), QString::fromStdString(entry.path));
     relative.setQuery(query);
-    const auto reply = request(relative.toString(QUrl::FullyEncoded), {},
-                               QByteArray("Bearer ") + m_token, cancelled);
-    if (!reply.ok) return fail(reply.error);
-    const auto digest = core::sha256_hex(reply.body.constData(),
-                                        static_cast<std::size_t>(reply.body.size()));
-    if (static_cast<std::uint64_t>(reply.body.size()) != entry.size_bytes || digest != entry.digest)
+    QNetworkAccessManager manager;
+    QNetworkRequest request(m_base.resolved(relative));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setRawHeader("Authorization", QByteArray("Bearer ") + m_token);
+    auto* reply = manager.get(request);
+    reply->setReadBufferSize(512 * 1024);
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QTimer cancel_poll;
+    QString failure;
+    std::uint64_t received = 0;
+    core::Sha256 hash;
+    const auto abort = [&](const QString& message) {
+        if (!failure.isEmpty()) return;
+        failure = message;
+        reply->abort();
+    };
+    const auto consume = [&] {
+        while (failure.isEmpty() && reply->bytesAvailable() > 0) {
+            if (cancelled && cancelled()) { abort(QStringLiteral("接收已取消")); break; }
+            const auto chunk = reply->read(256 * 1024);
+            if (chunk.isEmpty()) break;
+            const auto count = static_cast<std::uint64_t>(chunk.size());
+            if (count > entry.size_bytes - received) {
+                abort(QStringLiteral("接收内容超过清单长度"));
+                break;
+            }
+            if (output.write(chunk) != chunk.size()) {
+                abort(QStringLiteral("暂存文件写入失败"));
+                break;
+            }
+            hash.update(chunk.constData(), static_cast<std::size_t>(chunk.size()));
+            received += count;
+            timeout.start(m_limits.timeout_ms);  // idle timeout, not total transfer duration
+            if (progress) progress(received, entry.size_bytes);
+        }
+    };
+    QObject::connect(reply, &QNetworkReply::readyRead, &loop, consume);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QObject::connect(&timeout, &QTimer::timeout, &loop, [&] { abort(QStringLiteral("接收等待数据超时")); });
+    QObject::connect(&cancel_poll, &QTimer::timeout, &loop, [&] {
+        if (cancelled && cancelled()) abort(QStringLiteral("接收已取消"));
+    });
+    timeout.start(m_limits.timeout_ms);
+    cancel_poll.start(25);
+    if (!reply->isFinished()) loop.exec();
+    consume();
+    if (!failure.isEmpty()) return fail(failure);
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (reply->error() != QNetworkReply::NoError || status != 200)
+        return fail(QStringLiteral("兼容文件接收失败，HTTP %1").arg(status));
+    if (received != entry.size_bytes || core::to_lower_hex(hash.finish()) != entry.digest)
         return fail(QStringLiteral("接收内容的长度或摘要与清单不符"));
-    QSaveFile output(staging_file);
-    output.setDirectWriteFallback(false);
-    if (!output.open(QIODevice::WriteOnly) || output.write(reply.body) != reply.body.size())
-        return fail(QStringLiteral("无法写入专用暂存文件"));
     if (cancelled && cancelled()) return fail(QStringLiteral("接收已取消"));
     if (!output.commit()) return fail(QStringLiteral("暂存文件原子保存失败"));
     return true;

@@ -1,6 +1,11 @@
 #include "app/self_check.hpp"
 
 #include <QApplication>
+#include <QComboBox>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLineEdit>
+#include <QProcess>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
@@ -38,6 +43,7 @@
 #include "onboarding/setup_dialog.hpp"
 #include "pages/logs_page.hpp"
 #include "pages/sync_page.hpp"
+#include "pages/legacy_receive_dialog.hpp"
 #include "runtime/sync_controller.hpp"
 #include "runtime/tavern_runner.hpp"
 #include "sync/diff_model.hpp"
@@ -86,7 +92,7 @@ QString evidence_path(const QString& relative) {
     std::filesystem::path candidate = std::filesystem::current_path(code);
     for (int level = 0; level < 6 && !code; ++level) {
         if (is_repository_root(candidate)) {
-            return QDir(QString::fromStdString(candidate.string())).filePath(relative);
+            return QDir(QString::fromStdString(path_to_utf8(candidate))).filePath(relative);
         }
         if (!candidate.has_parent_path()) {
             break;
@@ -1324,6 +1330,120 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         pump(60);
     }
 
+    // P4a's receive surface has a separate task store and never supplies a
+    // remote filesystem path to the P3 executor.
+    {
+        QTemporaryDir workspace;
+        LegacyReceiveDialog receiveDialog(workspace.path(), QStringLiteral("ui-legacy"), window);
+        receiveDialog.show();
+        pump(60);
+        auto* address = receiveDialog.findChild<QLineEdit*>(QStringLiteral("legacyAddress"));
+        auto* username = receiveDialog.findChild<QLineEdit*>(QStringLiteral("legacyUsername"));
+        auto* password = receiveDialog.findChild<QLineEdit*>(QStringLiteral("legacyPassword"));
+        auto* receive = receiveDialog.findChild<Button*>(QStringLiteral("legacyReceive"));
+        recorder.check(window->findChild<Button*>(QStringLiteral("legacyReceiveEntry")) &&
+                       receive && !receive->isEnabled() && !receiveDialog.receive_selected(),
+                       QStringLiteral("P4a：正式接收入口与读取能力门槛"));
+        address->setFocus();
+        pump(20);
+        QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+        QApplication::sendEvent(address, &tab);
+        pump(20);
+        recorder.check(receiveDialog.focusWidget() == username && password->echoMode() == QLineEdit::Password,
+                       QStringLiteral("P4a：原生表单键盘导航与密码遮蔽"));
+        bool geometry = true;
+        for (int variant = 0; variant < 3; ++variant) {
+            theme.apply(variant == 1 ? ThemeMode::kDark : ThemeMode::kLight,
+                        MotionOverride::kOn, TransparencyOverride::kOn, variant == 2 ? 1.5 : 1.0);
+            pump(40);
+            const QRect addressRect(address->mapTo(&receiveDialog, QPoint(0, 0)), address->size());
+            const QRect receiveRect(receive->mapTo(&receiveDialog, QPoint(0, 0)), receive->size());
+            geometry = geometry && receiveDialog.rect().contains(addressRect) &&
+                receiveDialog.rect().contains(receiveRect) && address->height() >= address->sizeHint().height();
+            const QString shot = evidence_path(QStringLiteral("build/evidence/desktop/p4a-receive-%1.png").arg(variant));
+            QDir().mkpath(QFileInfo(shot).absolutePath());
+            geometry = receiveDialog.grab().save(shot) && geometry;
+        }
+        recorder.check(geometry && theme.reduceMotion(),
+                       QStringLiteral("P4a：深浅色、150% 文字缩放与减少动态的窗口证据"));
+        address->setText(QStringLiteral("file:///invalid"));
+        password->setText(QStringLiteral("transient-test-password"));
+        const bool receiveStarted = receiveDialog.inspect_node();
+        QElapsedTimer wait;
+        wait.start();
+        while (receiveDialog.busy() && wait.elapsed() < 5000) pump(5);
+        recorder.check(receiveStarted && !receiveDialog.busy() && password->text().isEmpty() &&
+                       receiveDialog.entry_count() == 0 && !receive->isEnabled(),
+                       QStringLiteral("P4a：非法节点异步失败并清空密码输入"));
+        receiveDialog.close();
+
+        // Opt-in real service run. The source path is read-only; all server
+        // configuration and data live in this test's dedicated directory.
+        const QString reference = qEnvironmentVariable("STSYNC_LEGACY_REFERENCE");
+        if (!reference.isEmpty()) {
+            const QString source = workspace.filePath(QStringLiteral("source"));
+            QDir().mkpath(source);
+            QFile file(source + QStringLiteral("/手机样本.txt"));
+            const QByteArray payload("native-window-receive\n");
+            const bool prepared = file.open(QIODevice::WriteOnly) && file.write(payload) == payload.size();
+            file.close();
+            QProcess service;
+            service.setProgram(QStringLiteral("C:/Program Files/nodejs/node.exe"));
+            service.setArguments({evidence_path(QStringLiteral("tools/fixtures/legacy-agent.cjs")), reference, source});
+            service.start();
+            const bool serviceRunning = prepared && service.waitForStarted(5000) && service.waitForReadyRead(10000);
+            const auto credentials = QJsonDocument::fromJson(service.readLine()).object();
+            const QString endpoint = QStringLiteral("http://127.0.0.1:%1/").arg(credentials.value("port").toInt());
+            const auto awaitDialog = [](LegacyReceiveDialog& surface) {
+                QElapsedTimer timeout;
+                timeout.start();
+                while (surface.busy() && timeout.elapsed() < 15000) pump(5);
+                return !surface.busy();
+            };
+            LegacyReceiveDialog connected(workspace.path(), QStringLiteral("ui-legacy"), window);
+            connected.show();
+            auto* node = connected.findChild<QLineEdit*>(QStringLiteral("legacyAddress"));
+            auto* user = connected.findChild<QLineEdit*>(QStringLiteral("legacyUsername"));
+            auto* secret = connected.findChild<QLineEdit*>(QStringLiteral("legacyPassword"));
+            node->setText(endpoint);
+            user->setText(credentials.value("username").toString());
+            secret->setText(QStringLiteral("wrong"));
+            const bool rejected = serviceRunning && connected.inspect_node() && awaitDialog(connected);
+            recorder.check(rejected && connected.entry_count() == 0 && !connected.receive_selected(),
+                           QStringLiteral("P4a：真实窗口拒绝错误认证并阻止接收"));
+            secret->setText(credentials.value("password").toString());
+            const bool inspected = connected.inspect_node() && awaitDialog(connected);
+            recorder.check(inspected && connected.entry_count() == 1 && secret->text().isEmpty(),
+                           QStringLiteral("P4a：真实窗口读取专用服务清单"));
+            const bool received = connected.receive_selected() && awaitDialog(connected);
+            const auto tasks = legacy_receive_tasks(workspace.path());
+            bool saved = false;
+            if (!tasks.isEmpty()) {
+                QFile result(workspace.path() + "/.stsync/legacy-receive/" + tasks.front().id + "/content");
+                saved = result.open(QIODevice::ReadOnly) && result.readAll() == payload && tasks.front().received;
+            }
+            recorder.check(received && saved && connected.status_text().contains(QStringLiteral("已校验")),
+                           QStringLiteral("P4a：真实窗口完成暂存且保存接收回执"));
+            connected.close();
+            LegacyReceiveDialog reopened(workspace.path(), QStringLiteral("ui-legacy"), window);
+            reopened.show();
+            auto* selector = reopened.findChild<QComboBox*>(QStringLiteral("legacyRecoveryTasks"));
+            const bool listed = selector->count() == 2;
+            if (listed) selector->setCurrentIndex(1);
+            reopened.findChild<QLineEdit*>(QStringLiteral("legacyUsername"))->setText(credentials.value("username").toString());
+            reopened.findChild<QLineEdit*>(QStringLiteral("legacyPassword"))->setText(credentials.value("password").toString());
+            const bool resumed = listed && reopened.inspect_node() && awaitDialog(reopened) &&
+                reopened.receive_selected() && awaitDialog(reopened);
+            recorder.check(resumed && reopened.status_text().contains(QStringLiteral("已校验")),
+                           QStringLiteral("P4a：重开窗口后核对节点并恢复已有任务"));
+            const QString shot = evidence_path(QStringLiteral("build/evidence/desktop/p4a-receive-result.png"));
+            recorder.check(reopened.grab().save(shot),
+                           QStringLiteral("P4a：真实接收结果窗口截图"));
+            reopened.close();
+            service.kill();
+            service.waitForFinished(5000);
+        }
+    }
     window->switchToPage(0, false);
     pump(60);
     return recorder.report;

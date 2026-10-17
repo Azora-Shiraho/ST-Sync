@@ -57,7 +57,9 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
 
 list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/legacy_http_client.hpp
-    src/runtime/legacy_http_client.cpp)
+    src/runtime/legacy_http_client.cpp
+    src/runtime/legacy_receive_task.hpp
+    src/runtime/legacy_receive_task.cpp)
 
 # src/runtime/sync_controller.cpp is the P3 sync orchestration: it runs the Qt
 # free engine off the window thread and publishes the preview and the run result.
@@ -125,6 +127,8 @@ set(STSYNC_DESKTOP_SOURCES
     src/pages/install_page.cpp
     src/pages/sync_page.hpp
     src/pages/sync_page.cpp
+    src/pages/legacy_receive_dialog.hpp
+    src/pages/legacy_receive_dialog.cpp
     src/pages/settings_page.hpp
     src/pages/settings_page.cpp
     src/pages/logs_page.hpp

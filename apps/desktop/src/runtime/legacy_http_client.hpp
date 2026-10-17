@@ -34,7 +34,7 @@ struct LegacyLimits {
     int timeout_ms{15000};
     qsizetype response_bytes{32 * 1024 * 1024};
     std::size_t manifest_entries{200000};
-    std::uint64_t file_bytes{64 * 1024 * 1024};
+    std::uint64_t file_bytes{8ULL * 1024 * 1024 * 1024};
 };
 
 Manifest parse_legacy_manifest(const QByteArray& body, const std::string& mapping_id,
@@ -49,8 +49,10 @@ public:
     // Verified downloads only. Existing staging content survives a failed hash,
     // truncation, cancellation or HTTP error. No deployment API is exposed.
     bool fetch_verified(const ManifestEntry& entry, const QString& staging_file,
-                        QString* error, const std::function<bool()>& cancelled = {});
+                        QString* error, const std::function<bool()>& cancelled = {},
+                        const std::function<void(std::uint64_t, std::uint64_t)>& progress = {});
     void forget_credentials();
+    bool authenticated_for(const QUrl& endpoint) const;
 
 private:
     struct Reply { bool ok{false}; QByteArray body; QString error; };

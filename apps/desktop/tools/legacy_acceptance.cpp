@@ -8,6 +8,7 @@
 #include <QTextStream>
 
 #include "runtime/legacy_http_client.hpp"
+#include "runtime/legacy_receive_task.hpp"
 #include "stsync/core/sha256.hpp"
 
 int main(int argc, char** argv) {
@@ -23,6 +24,16 @@ int main(int argc, char** argv) {
     const QString relative = QString::fromUtf8("说明😀.txt");
     const QByteArray content("legacy-file\n");
     if (!write(root + QStringLiteral("/source/") + relative, content)) return 2;
+    const QString largePath = root + QStringLiteral("/source/large.bin");
+    const QByteArray block(1024 * 1024, 'L');
+    const auto makeLarge = [&] {
+        QFile file(largePath);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+        for (int i = 0; i < 40; ++i)
+            if (file.write(block) != block.size()) return false;
+        return true;
+    };
+    if (!makeLarge()) return 2;
     QProcess service;
     service.setProgram(QStringLiteral("C:/Program Files/nodejs/node.exe"));
     service.setArguments({args[2], args[1], root + QStringLiteral("/source")});
@@ -44,7 +55,7 @@ int main(int argc, char** argv) {
     const auto report = client.inspect(credentials.value("username").toString(),
                                        credentials.value("password").toString().toUtf8(), "m1");
     check(report.ok, QStringLiteral("真实既有服务完成身份、认证、状态与清单读取"));
-    check(report.manifest.entries.size() == 1, QStringLiteral("专用目录的中文与表情文件清单完整"));
+    check(report.manifest.entries.size() == 2, QStringLiteral("专用目录的中文、表情与大文件清单完整"));
     check(report.capabilities.manifest_read && report.capabilities.file_read &&
         !report.capabilities.file_write && !report.capabilities.saved_state_ack &&
         !report.capabilities.maintenance_pause && !report.capabilities.program_alignment,
@@ -64,9 +75,135 @@ int main(int argc, char** argv) {
               QStringLiteral("校验失败后已保存内容保持完整"));
         check(!client.fetch_verified(*entry, output, &error, [] { return true; }),
               QStringLiteral("取消请求阻止接收"));
-        client.forget_credentials();
-        check(!client.fetch_verified(*entry, output, &error), QStringLiteral("清除认证后停止读取"));
     }
+    const auto* large = report.manifest.find("large.bin");
+    check(large != nullptr, QStringLiteral("大文件清单可读"));
+    if (large) {
+        const QString output = root + QStringLiteral("/large-received.bin");
+        QString error;
+        std::uint64_t last = 0;
+        bool bounded = true;
+        int updates = 0;
+        check(client.fetch_verified(*large, output, &error, {},
+            [&](std::uint64_t done, std::uint64_t total) {
+                bounded = bounded && done > last && done - last <= 256 * 1024 &&
+                    total == large->size_bytes;
+                last = done;
+                ++updates;
+            }), QStringLiteral("40 MiB 文件流式接收超过控制响应上限"));
+        check(bounded && updates > 1 && last == large->size_bytes,
+              QStringLiteral("进度按有界分块递增且总长度正确"));
+        const auto savedIsLarge = [&] {
+            QFile saved(output);
+            if (!saved.open(QIODevice::ReadOnly)) return false;
+            stsync::core::Sha256 hash;
+            while (!saved.atEnd()) {
+                const auto chunk = saved.read(256 * 1024);
+                hash.update(chunk.constData(), static_cast<std::size_t>(chunk.size()));
+            }
+            return static_cast<std::uint64_t>(saved.size()) == large->size_bytes &&
+                stsync::core::to_lower_hex(hash.finish()) == large->digest;
+        };
+        check(savedIsLarge(), QStringLiteral("大文件暂存结果经独立分块摘要复核"));
+        bool stop = false;
+        check(!client.fetch_verified(*large, output, &error, [&] { return stop; },
+            [&](std::uint64_t, std::uint64_t) { stop = true; }) &&
+            error.contains(QStringLiteral("取消")) && savedIsLarge(),
+            QStringLiteral("传输中取消保留原有完整暂存文件"));
+        {
+            QFile source(largePath);
+            if (!source.open(QIODevice::ReadWrite) || !source.resize(1024 * 1024)) return 2;
+        }
+        check(!client.fetch_verified(*large, output, &error) && savedIsLarge(),
+              QStringLiteral("预览后源文件截短拒绝提交并保留原件"));
+        {
+            QFile source(largePath);
+            if (!source.open(QIODevice::ReadWrite) || !source.resize(41 * 1024 * 1024)) return 2;
+        }
+        check(!client.fetch_verified(*large, output, &error) && savedIsLarge(),
+              QStringLiteral("响应超过清单长度时中止并保留原件"));
+        if (!makeLarge()) return 2;
+        check(client.fetch_verified(*large, output, &error) && savedIsLarge(),
+              QStringLiteral("失败后重新读取完整文件并通过校验"));
+        auto invalid = *large;
+        invalid.path = "folder/../large.bin";
+        check(!client.fetch_verified(invalid, output, &error), QStringLiteral("非规范下载路径被拒绝"));
+        LegacyLimits smallLimit;
+        smallLimit.file_bytes = 1024;
+        LegacyHttpClient limited(endpoint, smallLimit);
+        const auto limitedReport = limited.inspect(credentials.value("username").toString(),
+            credentials.value("password").toString().toUtf8(), "m1");
+        check(limitedReport.ok && !limited.fetch_verified(*large, output, &error) && savedIsLarge(),
+              QStringLiteral("文件独立容量上限在接收前生效"));
+        const QString space = root + QStringLiteral("/disconnect-task");
+        QString interruptedId, interruptedOutput;
+        if (!write(root + "/source/.stsync/fixture-disconnect", "drop")) return 2;
+        check(!receive_legacy_task(client, endpoint, report, *large, space, {},
+            &interruptedId, &interruptedOutput, &error) && !interruptedId.isEmpty(),
+            QStringLiteral("真实 HTTP 响应中途断线时接收失败"));
+        LegacyReceiveTask interrupted;
+        check(load_legacy_receive_task(space, interruptedId, &interrupted, &error) &&
+            !interrupted.received && !QFile::exists(interruptedOutput),
+            QStringLiteral("断线保留待恢复记录且不提交残缺文件"));
+        LegacyHttpClient reconnect(endpoint);
+        const auto reconnected = reconnect.inspect(credentials.value("username").toString(),
+            credentials.value("password").toString().toUtf8(), "m1");
+        check(receive_legacy_task(reconnect, endpoint, reconnected, *large, space, interruptedId,
+            nullptr, &interruptedOutput, &error) &&
+            load_legacy_receive_task(space, interruptedId, &interrupted, &error) && interrupted.received,
+            QStringLiteral("断线后新会话重新认证并恢复同一任务"));
+    }
+    if (entry) {
+        const QString space = root + QStringLiteral("/tasks");
+        QString id, output, error;
+        bool stop = false;
+        check(!receive_legacy_task(client, endpoint, report, *entry, space, {}, &id, &output, &error,
+            [&] { return stop; }, [&](std::uint64_t, std::uint64_t) { stop = true; }) && !id.isEmpty(),
+            QStringLiteral("中断接收前持久保存任务身份"));
+        LegacyReceiveTask pending;
+        check(load_legacy_receive_task(space, id, &pending, &error) && !pending.received &&
+            pending.entry.path == entry->path && pending.entry.digest == entry->digest,
+            QStringLiteral("待恢复记录保留来源与内容身份"));
+        LegacyHttpClient restarted(endpoint);
+        const auto fresh = restarted.inspect(credentials.value("username").toString(),
+            credentials.value("password").toString().toUtf8(), "m1");
+        check(receive_legacy_task(restarted, endpoint, fresh, *entry, space, id, nullptr, &output, &error),
+              QStringLiteral("新客户端重新认证后恢复中断任务"));
+        LegacyReceiveTask completed;
+        check(load_legacy_receive_task(space, id, &completed, &error) && completed.received,
+              QStringLiteral("校验成功后原子保存接收回执"));
+        int transferUpdates = 0;
+        check(receive_legacy_task(restarted, endpoint, fresh, *entry, space, id, nullptr, &output, &error,
+            {}, [&](std::uint64_t, std::uint64_t) { ++transferUpdates; }) && transferUpdates == 0,
+            QStringLiteral("重复恢复核验已有内容并复用完成结果"));
+        auto changed = fresh;
+        changed.manifest.entries.front().digest = stsync::core::sha256_hex("changed");
+        auto changedEntry = *entry;
+        changedEntry.digest = stsync::core::sha256_hex("changed");
+        // Locate the same source path regardless of manifest ordering.
+        for (auto& item : changed.manifest.entries)
+            if (item.path == changedEntry.path) item.digest = changedEntry.digest;
+        check(!receive_legacy_task(restarted, endpoint, changed, changedEntry, space, id,
+            nullptr, nullptr, &error), QStringLiteral("恢复拒绝已变化的来源内容身份"));
+        check(!receive_legacy_task(restarted, QUrl("http://127.0.0.1:1/"), fresh, *entry,
+            space, id, nullptr, nullptr, &error), QStringLiteral("恢复拒绝不同节点地址"));
+        QFile journal(space + "/.stsync/legacy-receive/" + id + "/task.json");
+        check(journal.open(QIODevice::ReadOnly) &&
+            !journal.readAll().contains(credentials.value("password").toString().toUtf8()),
+            QStringLiteral("接收任务记录不保存认证密码"));
+        journal.close();
+        check(write(output, "damaged") && receive_legacy_task(restarted, endpoint, fresh, *entry,
+            space, id, nullptr, &output, &error), QStringLiteral("已接收内容损坏后重新获取并校验"));
+        restarted.forget_credentials();
+        check(!receive_legacy_task(restarted, endpoint, fresh, *entry, space, id,
+            nullptr, nullptr, &error), QStringLiteral("恢复已有结果仍要求有效认证"));
+        check(!load_legacy_receive_task(space, "../escape", &pending, &error),
+              QStringLiteral("任务身份越界被拒绝"));
+    }
+    client.forget_credentials();
+    QString forgottenError;
+    check(entry && !client.fetch_verified(*entry, root + "/received.txt", &forgottenError),
+          QStringLiteral("清除认证后停止读取"));
     const auto digest = QByteArray::fromStdString(stsync::core::sha256_hex("x"));
     const auto line = QByteArray("{\"p\":\"a.txt\",\"s\":1,\"m\":1,\"h\":\"") + digest + "\"}\n";
     check(parse_legacy_manifest(line, "m1").ok(), QStringLiteral("固定清单数值与摘要解析"));

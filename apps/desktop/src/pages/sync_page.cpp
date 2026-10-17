@@ -22,6 +22,7 @@
 #include "app/theme.hpp"
 #include "engine/toolchain.hpp"
 #include "engine/transaction.hpp"
+#include "pages/legacy_receive_dialog.hpp"
 #include "sync/demo_data.hpp"
 
 using stsync::core::DecisionChoice;
@@ -123,6 +124,16 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     m_cancelButton->setVisible(false);
     connect(m_cancelButton, &QAbstractButton::clicked, this, [this] { cancelCurrentTask(); });
 
+    m_legacyButton = new Button(QStringLiteral("既有服务接收"), this);
+    m_legacyButton->setObjectName(QStringLiteral("legacyReceiveEntry"));
+    m_legacyButton->setVariant(Button::Variant::kSecondary);
+    connect(m_legacyButton, &QAbstractButton::clicked, this, [this] {
+        if (m_controller && m_controller->busy()) return;
+        LegacyReceiveDialog dialog(QString::fromStdString(m_profile.data_space_root),
+                                   currentMappingId(), this);
+        dialog.exec();
+    });
+
     m_model = new DiffTableModel(this);
     m_proxy = new DiffFilterProxy(this);
     m_proxy->setSourceModel(m_model);
@@ -201,7 +212,7 @@ QString SyncPage::pageSubtitle() const {
 }
 
 QVector<QWidget*> SyncPage::secondaryActions() {
-    return {m_executeButton, m_cancelButton};
+    return {m_executeButton, m_legacyButton, m_cancelButton};
 }
 
 void SyncPage::activate() {
