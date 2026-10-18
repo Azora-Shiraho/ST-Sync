@@ -19,6 +19,8 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTableView>
+#include <QTcpServer>
+#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -44,6 +46,7 @@
 #include "pages/logs_page.hpp"
 #include "pages/sync_page.hpp"
 #include "pages/legacy_receive_dialog.hpp"
+#include "pages/native_connection_dialog.hpp"
 #include "runtime/sync_controller.hpp"
 #include "runtime/tavern_runner.hpp"
 #include "sync/diff_model.hpp"
@@ -1461,6 +1464,90 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
             service.kill();
             service.waitForFinished(5000);
         }
+    }
+    {
+        QTemporaryDir workspace;
+        const auto identityPath = workspace.filePath("client.identity");
+        NativeConnectionDialog nativeDialog(identityPath, window);
+        nativeDialog.show();
+        pump(60);
+        auto* connectButton = nativeDialog.findChild<Button*>("nativeConnect");
+        auto* confirm = nativeDialog.findChild<Button*>("nativeConfirmPairing");
+        auto* host = nativeDialog.findChild<QLineEdit*>("nativeHost");
+        auto* pin = nativeDialog.findChild<QLineEdit*>("nativePeerFingerprint");
+        auto* port = nativeDialog.findChild<QSpinBox*>("nativePort");
+        recorder.check(window->findChild<Button*>("nativeConnectionEntry") &&
+            !connectButton->isEnabled() && !confirm->isEnabled() && !nativeDialog.connect_node(),
+            QStringLiteral("P4b：正式连接入口在身份准备与配对前保持能力门槛"));
+        const auto waitFor = [](const std::function<bool()>& predicate) {
+            QElapsedTimer timer; timer.start();
+            while (!predicate() && timer.elapsed() < 10000) pump(5);
+            return predicate();
+        };
+        NativeIdentity local;
+        QString error;
+        const bool prepared = nativeDialog.prepare_identity() && waitFor([&] { return !nativeDialog.preparing(); }) &&
+            load_native_identity(identityPath, &local, &error);
+        recorder.check(prepared && connectButton->isEnabled() &&
+            nativeDialog.findChild<QLabel*>("nativeLocalIdentity")->text().contains(native_fingerprint(local.certificate)),
+            QStringLiteral("P4b：真实窗口异步生成并显示受保护的本机身份"));
+        host->setFocus();
+        QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+        QApplication::sendEvent(host, &tab);
+        pump(20);
+        recorder.check((port->hasFocus() || port->isAncestorOf(nativeDialog.focusWidget())) && pin->maxLength() == 64,
+            QStringLiteral("P4b：手动连接表单键盘导航与完整指纹输入"));
+        host->setText("127.0.0.1");
+        pin->setText("invalid");
+        recorder.check(!nativeDialog.connect_node() && !nativeDialog.authenticated(),
+            QStringLiteral("P4b：非法指纹在建立连接前被拒绝"));
+        class Server : public QTcpServer {
+        public:
+            QString path, pin;
+            NativeSession* session{nullptr};
+            void incomingConnection(qintptr descriptor) override {
+                auto* socket = new QSslSocket(this);
+                session = new NativeSession(*socket, path, pin, false, socket);
+                if (socket->setSocketDescriptor(descriptor)) socket->startServerEncryption();
+            }
+        } server;
+        server.path = workspace.filePath("server.identity");
+        server.pin = native_fingerprint(local.certificate);
+        NativeIdentity peer;
+        const bool peerReady = ensure_native_identity(server.path, &peer, &error) && server.listen(QHostAddress::LocalHost, 0);
+        pin->setText(native_fingerprint(peer.certificate));
+        port->setValue(server.serverPort());
+        const bool waiting = peerReady && nativeDialog.connect_node() && waitFor([&] {
+            return confirm->isEnabled() && server.session &&
+                server.session->state() == NativeSession::State::AwaitingConfirmation;
+        });
+        recorder.check(waiting && !nativeDialog.authenticated() &&
+            nativeDialog.findChild<QLabel*>("nativeVerifiedPeer")->text().contains(native_fingerprint(peer.certificate)),
+            QStringLiteral("P4b：实际 TLS 核对后双方确认前保持等待"));
+        if (waiting) { confirm->click(); server.session->confirm_pairing(true); }
+        const bool verified = waitFor([&] { return nativeDialog.authenticated() &&
+            nativeDialog.status_text().contains(QStringLiteral("探测通过")); });
+        recorder.check(verified, QStringLiteral("P4b：真实窗口双方配对与原生会话探测完成"));
+        recorder.check(load_native_identity(identityPath, &local, &error) &&
+            local.peers.contains(peer.device_id()), QStringLiteral("P4b：窗口配对结果写入受保护凭据"));
+        bool geometry = true;
+        for (int variant = 0; variant < 3; ++variant) {
+            theme.apply(variant == 1 ? ThemeMode::kDark : ThemeMode::kLight,
+                MotionOverride::kOn, TransparencyOverride::kOn, variant == 2 ? 1.5 : 1.0);
+            pump(60);
+            for (QWidget* widget : {static_cast<QWidget*>(host), static_cast<QWidget*>(pin), static_cast<QWidget*>(connectButton)}) {
+                geometry = geometry && nativeDialog.rect().contains(QRect(widget->mapTo(&nativeDialog, QPoint(0, 0)), widget->size())) &&
+                    widget->height() >= widget->minimumSizeHint().height();
+            }
+            const auto shot = evidence_path(QStringLiteral("build/evidence/desktop/p4b-connect-%1.png").arg(variant));
+            geometry = nativeDialog.grab().save(shot) && geometry;
+        }
+        recorder.check(geometry && theme.reduceMotion(),
+            QStringLiteral("P4b：深浅色、150% 文字缩放与减少动态的连接窗口证据"));
+        nativeDialog.disconnect_node();
+        recorder.check(!nativeDialog.authenticated() && !confirm->isEnabled(),
+            QStringLiteral("P4b：主动断开收回会话能力并保留设备身份"));
+        nativeDialog.close();
     }
     window->switchToPage(0, false);
     pump(60);

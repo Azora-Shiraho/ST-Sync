@@ -185,6 +185,7 @@ private:
     Button* m_executeButton = nullptr;
     Button* m_cancelButton = nullptr;
     Button* m_legacyButton = nullptr;
+    Button* m_nativeButton = nullptr;
 
     QWidget* m_progressRow = nullptr;
     Label* m_progressLabel = nullptr;

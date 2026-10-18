@@ -30,7 +30,7 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
         for (const auto& error : errors) {
             if (error.error() != QSslError::SelfSignedCertificate &&
                 error.error() != QSslError::HostNameMismatch) {
-                fail(QStringLiteral("设备证书校验失败"));
+                fail(QStringLiteral("设备证书校验失败：%1").arg(error.errorString()));
                 return;
             }
         }
@@ -193,7 +193,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         fail(QStringLiteral("原生会话身份不符")); return;
     }
     if (type == p::MessageType::kPairRequest && m_state == State::AwaitingConfirmation) {
-        if (m_local_confirmed) send_envelope(p::MessageType::kPairConfirm);
+        send_pair_confirmation();
     } else if (type == p::MessageType::kPairConfirm && m_state == State::AwaitingConfirmation) {
         m_remote_confirmed = true;
         complete_pairing();
@@ -212,7 +212,7 @@ void NativeSession::confirm_pairing(bool accepted) {
     if (!accepted) { fail(QStringLiteral("本机拒绝配对")); return; }
     if (!m_local_confirmed) {
         m_local_confirmed = true;
-        send_envelope(p::MessageType::kPairConfirm);
+        send_pair_confirmation();
     }
     complete_pairing();
 }
@@ -225,6 +225,12 @@ void NativeSession::complete_pairing() {
     }
     m_state = State::Ready;
     m_timer.start(static_cast<int>(p::kInactivityTimeoutMs));
+}
+
+void NativeSession::send_pair_confirmation() {
+    if (!m_local_confirmed || m_confirm_sent) return;
+    m_confirm_sent = true;
+    send_envelope(p::MessageType::kPairConfirm);
 }
 
 bool NativeSession::ping() {

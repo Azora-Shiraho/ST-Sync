@@ -45,4 +45,6 @@ P3 文件同步由清单、会话、执行器、事务和共识存储组成，�
 
 专项验收入口为 tools/scripts/acceptance-p4a.ps1，记录专用既有服务、真实连接中断、进程异常退出、批次恢复与原生窗口结果。
 
-原生运行层提供 Windows DPAPI 身份与配对存储、TLS 双向身份核对、双方确认和存活探测，专项入口为 tools/scripts/acceptance-native.ps1。stsync_native_probe 提供显式身份导入与按完整证书指纹手动连接，属于联调工具。正式连接界面、发现消费、映射授权和 Android 真机互通按 DG5 验收。
+同步页的原生设备连接窗口提供本机身份准备、候选设备地址、手动连接、双方指纹确认和连接状态。Windows 通过系统 CNG 生成设备密钥与自签证书，并用账户绑定的 DPAPI 保存身份与配对回执。附近设备使用 IPv4 mDNS 查询，候选地址须继续核对完整证书指纹。
+
+原生运行层提供 TLS 双向身份核对、双方确认和存活探测，专项入口为 tools/scripts/acceptance-native.ps1；窗口专项入口为 tools/scripts/acceptance-p4b.ps1。stsync_native_probe 保留显式身份导入与手动连接的联调入口。原生文件任务、映射授权和 Android 真机互通按 DG5 验收。

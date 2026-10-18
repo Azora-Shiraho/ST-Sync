@@ -58,8 +58,11 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
 list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/native_identity.hpp
     src/runtime/native_identity.cpp
+    src/runtime/native_identity_windows.cpp
     src/runtime/native_session.hpp
     src/runtime/native_session.cpp
+    src/runtime/native_discovery.hpp
+    src/runtime/native_discovery.cpp
     src/runtime/legacy_http_client.hpp
     src/runtime/legacy_http_client.cpp
     src/runtime/legacy_receive_task.hpp
@@ -90,7 +93,7 @@ target_link_libraries(stsync_desktop_support
 # variable, and the project builds with warnings as errors in the strict run.
 target_compile_definitions(stsync_desktop_support PRIVATE _CRT_SECURE_NO_WARNINGS)
 if(WIN32)
-    target_link_libraries(stsync_desktop_support PRIVATE Crypt32)
+    target_link_libraries(stsync_desktop_support PRIVATE Crypt32 Ncrypt)
 endif()
 
 set_target_properties(stsync_desktop_support PROPERTIES
@@ -136,6 +139,8 @@ set(STSYNC_DESKTOP_SOURCES
     src/pages/sync_page.cpp
     src/pages/legacy_receive_dialog.hpp
     src/pages/legacy_receive_dialog.cpp
+    src/pages/native_connection_dialog.hpp
+    src/pages/native_connection_dialog.cpp
     src/pages/settings_page.hpp
     src/pages/settings_page.cpp
     src/pages/logs_page.hpp

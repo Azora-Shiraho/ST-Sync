@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPair>
+#include <QStandardPaths>
 #include <QTableView>
 #include <QVBoxLayout>
 
@@ -23,6 +24,7 @@
 #include "engine/toolchain.hpp"
 #include "engine/transaction.hpp"
 #include "pages/legacy_receive_dialog.hpp"
+#include "pages/native_connection_dialog.hpp"
 #include "sync/demo_data.hpp"
 
 using stsync::core::DecisionChoice;
@@ -135,6 +137,16 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     });
 
     m_model = new DiffTableModel(this);
+    m_nativeButton = new Button(QStringLiteral("原生设备连接"), this);
+    m_nativeButton->setObjectName("nativeConnectionEntry");
+    m_nativeButton->setVariant(Button::Variant::kSecondary);
+    connect(m_nativeButton, &QAbstractButton::clicked, this, [this] {
+        if (m_controller && m_controller->busy()) return;
+        const auto path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
+            .absoluteFilePath("native/identity.dpapi");
+        NativeConnectionDialog dialog(path, this);
+        dialog.exec();
+    });
     m_proxy = new DiffFilterProxy(this);
     m_proxy->setSourceModel(m_model);
 
@@ -212,7 +224,7 @@ QString SyncPage::pageSubtitle() const {
 }
 
 QVector<QWidget*> SyncPage::secondaryActions() {
-    return {m_executeButton, m_legacyButton, m_cancelButton};
+    return {m_executeButton, m_legacyButton, m_nativeButton, m_cancelButton};
 }
 
 void SyncPage::activate() {

@@ -29,12 +29,14 @@ private:
     void send(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body);
     void send_envelope(stsync::protocol::MessageType type);
     void complete_pairing();
+    void send_pair_confirmation();
     void fail(const QString& error);
     QSslSocket& m_socket;
     QString m_path, m_expected, m_error;
     NativeIdentity m_identity;
     State m_state{State::Connecting};
     bool m_initiator, m_hello{false}, m_local_confirmed{false}, m_remote_confirmed{false};
+    bool m_confirm_sent{false};
     QByteArray m_buffer;
     QTimer m_timer;
     stsync::protocol::ControlEnvelope m_envelope;
