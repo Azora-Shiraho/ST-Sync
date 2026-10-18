@@ -54,7 +54,7 @@ LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id,
     layout->setContentsMargins(margin, margin, margin, margin);
     layout->setSpacing(theme.scaled(theme.tokens().spaceMd));
     auto* explanation = new Label(
-        QStringLiteral("核对节点后，将选中文件接收到本机任务暂存区。接收结果可供后续部署核对。"),
+        QStringLiteral("核对节点后，将选中文件接收到本机任务暂存区。使用 Ctrl 或 Shift 选择多个文件。"),
         TextRole::kBody, this);
     explanation->setWordWrap(true);
     layout->addWidget(explanation);
@@ -86,7 +86,7 @@ LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id,
     m_model = new LegacyManifestModel(this);
     m_table->setModel(m_model);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
@@ -159,9 +159,10 @@ void LegacyReceiveDialog::refresh_actions() {
     const bool idle = !busy();
     for (auto* edit : {m_address, m_username, m_password}) edit->setEnabled(idle);
     m_tasks->setEnabled(idle);
+    m_table->setEnabled(idle);
     m_inspect->setEnabled(idle);
     m_receive->setEnabled(idle && m_inspection.ok && m_inspection.capabilities.file_read &&
-                         m_table->currentIndex().isValid() && !m_space.isEmpty());
+                         !m_table->selectionModel()->selectedRows().isEmpty() && !m_space.isEmpty());
     m_cancelButton->setEnabled(!idle);
 }
 
@@ -214,8 +215,10 @@ bool LegacyReceiveDialog::inspect_node() {
             LegacyReceiveTask task;
             if (!id.isEmpty() && load_legacy_receive_task(m_space, id, &task, nullptr)) {
                 for (std::size_t i = 0; i < report->manifest.entries.size(); ++i)
-                    if (report->manifest.entries[i].path == task.entry.path)
+                    if (report->manifest.entries[i].path == task.entry.path) {
+                        m_table->clearSelection();
                         m_table->selectRow(static_cast<int>(i));
+                    }
             }
         } else m_status->setText(report->error);
         emit operationFinished(report->ok);
@@ -224,29 +227,47 @@ bool LegacyReceiveDialog::inspect_node() {
 }
 
 bool LegacyReceiveDialog::receive_selected() {
-    const int row = m_table->currentIndex().row();
+    const auto rows = m_table->selectionModel()->selectedRows();
     if (busy() || !m_client || !m_inspection.ok || !m_inspection.capabilities.file_read ||
-        m_space.isEmpty() || row < 0 || row >= m_model->rowCount()) return false;
-    const auto entry = m_inspection.manifest.entries[static_cast<std::size_t>(row)];
+        m_space.isEmpty() || rows.isEmpty()) return false;
+    std::vector<ManifestEntry> entries;
+    for (const auto& row : rows) {
+        if (row.row() < 0 || row.row() >= m_model->rowCount()) return false;
+        entries.push_back(m_inspection.manifest.entries[static_cast<std::size_t>(row.row())]);
+    }
     const QString resume = m_tasks->currentData().toString();
+    if (!resume.isEmpty() && entries.size() != 1) {
+        m_status->setText(QStringLiteral("恢复单项任务时请选择对应文件；批量接收请选择新接收任务。"));
+        return false;
+    }
     struct Result { bool ok{false}; QString id; QString output; QString error; };
     const auto result = std::make_shared<Result>();
     m_status->setText(QStringLiteral("正在接收到任务暂存区…"));
     m_progress->setValue(0);
-    run([this, entry, resume, result] {
+    run([this, entries, resume, result] {
         QElapsedTimer throttle;
         throttle.start();
-        result->ok = receive_legacy_task(*m_client, m_endpoint, m_inspection, entry, m_space, resume,
-            &result->id, &result->output, &result->error, [this] { return m_cancel.load(); },
-            [this, &throttle](std::uint64_t done, std::uint64_t total) {
+        const auto progress = [this, &throttle](std::size_t index, std::size_t count,
+                                               std::uint64_t done, std::uint64_t total) {
                 if (throttle.elapsed() < 100 && done != total) return;
                 throttle.restart();
-                QMetaObject::invokeMethod(this, [this, done, total] {
-                    m_progress->setValue(total == 0 ? 1000 :
-                        static_cast<int>(static_cast<double>(done) / static_cast<double>(total) * 1000));
-                    m_status->setText(QStringLiteral("接收 %1 / %2 字节").arg(done).arg(total));
+                QMetaObject::invokeMethod(this, [this, index, count, done, total] {
+                    const double fraction = total == 0 ? 0.0 : static_cast<double>(done) / static_cast<double>(total);
+                    m_progress->setValue(static_cast<int>((static_cast<double>(index) + fraction) /
+                        static_cast<double>(count) * 1000));
+                    m_status->setText(QStringLiteral("已完成 %1 / %2 项 · 当前文件 %3 / %4 字节")
+                        .arg(index).arg(count).arg(done).arg(total));
                 }, Qt::QueuedConnection);
-            });
+            };
+        if (resume.isEmpty()) {
+            result->ok = receive_legacy_batch(*m_client, m_endpoint, m_inspection, entries, m_space,
+                &result->error, [this] { return m_cancel.load(); }, progress);
+            result->output = QStringLiteral("%1 个文件").arg(entries.size());
+        } else {
+            result->ok = receive_legacy_task(*m_client, m_endpoint, m_inspection, entries.front(), m_space, resume,
+                &result->id, &result->output, &result->error, [this] { return m_cancel.load(); },
+                [&](std::uint64_t done, std::uint64_t total) { progress(0, 1, done, total); });
+        }
     }, [this, result] {
         m_status->setText(result->ok ? QStringLiteral("已校验并暂存：%1").arg(result->output) :
             result->error + QStringLiteral("。可在接收任务中重新核对节点后恢复。"));

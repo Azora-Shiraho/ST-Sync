@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,16 +36,22 @@ import stsync.bridge.StsyncBridge
 // through the JNI bridge and runs the shared-sample verification on the device.
 // The interface stage replaces this screen.
 class MainActivity : ComponentActivity() {
+    private lateinit var nativeNode: NativeNode
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        nativeNode = NativeNode(applicationContext)
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    BridgeStatusScreen(applicationContext)
+                    BridgeStatusScreen(applicationContext, nativeNode)
                 }
             }
         }
+    }
+    override fun onDestroy() {
+        nativeNode.close()
+        super.onDestroy()
     }
 }
 
@@ -58,11 +65,12 @@ private data class BridgeStatus(
 )
 
 @Composable
-private fun BridgeStatusScreen(context: Context) {
+private fun BridgeStatusScreen(context: Context, nativeNode: NativeNode) {
     val status = remember { readBridgeStatus() }
     var summary by remember { mutableStateOf<OnDeviceCheck.Summary?>(null) }
     var running by remember { mutableStateOf(true) }
     var runCount by remember { mutableIntStateOf(0) }
+    val node by nativeNode.status.collectAsState()
 
     LaunchedEffect(runCount) {
         running = true
@@ -114,6 +122,19 @@ private fun BridgeStatusScreen(context: Context) {
         ) {
             Text(text = "重新核对")
         }
+        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+        Text(node.detail)
+        if (node.port != 0) {
+            Text("端口：${node.port}")
+            Text("本机证书指纹：${node.fingerprint}", style = MaterialTheme.typography.bodySmall)
+        }
+        if (node.pendingPeer.isNotEmpty()) {
+            Text("对端证书指纹：${node.pendingPeer}", style = MaterialTheme.typography.bodySmall)
+            Button(onClick = { nativeNode.confirm(true) }) { Text("确认配对") }
+            Button(onClick = { nativeNode.confirm(false) }) { Text("拒绝配对") }
+        }
+        Button(onClick = { nativeNode.start() }, enabled = node.port == 0) { Text("启动原生验证节点") }
+        Button(onClick = { nativeNode.close() }, enabled = node.port != 0) { Text("停止节点") }
     }
 }
 

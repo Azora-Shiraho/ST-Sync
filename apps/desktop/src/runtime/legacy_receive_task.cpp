@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QUuid>
+#include <algorithm>
 #include "stsync/core/sha256.hpp"
 
 namespace stsync::desktop {
@@ -108,6 +109,60 @@ QList<LegacyReceiveTask> legacy_receive_tasks(const QString& data_space) {
         if (load_legacy_receive_task(data_space, id, &task, nullptr)) tasks.append(task);
     }
     return tasks;
+}
+
+bool receive_legacy_batch(LegacyHttpClient& client, const QUrl& endpoint,
+                          const LegacyInspection& inspection, const std::vector<ManifestEntry>& entries,
+                          const QString& data_space, QString* error,
+                          const std::function<bool()>& cancelled,
+                          const std::function<void(std::size_t, std::size_t, std::uint64_t, std::uint64_t)>& progress) {
+    const auto fail = [&](const QString& message) { if (error) *error = message; return false; };
+    if (entries.empty() || data_space.isEmpty() || !QFileInfo(data_space).isAbsolute() ||
+        !inspection.ok || !inspection.capabilities.file_read || !client.authenticated_for(endpoint))
+        return fail(QStringLiteral("批量接收条件无效"));
+    const auto source = endpoint.adjusted(QUrl::NormalizePathSegments | QUrl::StripTrailingSlash);
+    const auto mapping = QString::fromStdString(inspection.manifest.mapping_id);
+    std::vector<std::string> paths;
+    for (const auto& entry : entries) {
+        const auto* current = inspection.manifest.find(entry.path);
+        if (!current || current->digest != entry.digest || current->size_bytes != entry.size_bytes ||
+            std::find(paths.begin(), paths.end(), entry.path) != paths.end())
+            return fail(QStringLiteral("批量接收项与清单不符或存在重复路径"));
+        paths.push_back(entry.path);
+    }
+    const auto existing = legacy_receive_tasks(data_space);
+    QList<QString> ids;
+    for (const auto& entry : entries) {
+        if (cancelled && cancelled()) return fail(QStringLiteral("批量接收已取消"));
+        QString id;
+        for (const auto& task : existing) {
+            if (task.endpoint == source && task.mapping_id == mapping && task.entry.path == entry.path &&
+                task.entry.digest == entry.digest && task.entry.size_bytes == entry.size_bytes) {
+                id = task.id; break;
+            }
+        }
+        if (id.isEmpty()) {
+            LegacyReceiveTask task;
+            task.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            task.endpoint = source;
+            task.mapping_id = mapping;
+            task.entry = entry;
+            if (!QDir().mkpath(task_root(data_space) + '/' + task.id))
+                return fail(QStringLiteral("无法建立批量接收暂存目录"));
+            if (!save_task(data_space, task, error)) return false;
+            id = task.id;
+        }
+        ids.append(id);
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (!receive_legacy_task(client, endpoint, inspection, entries[i], data_space,
+            ids[static_cast<qsizetype>(i)], nullptr, nullptr, error, cancelled,
+            [&](std::uint64_t done, std::uint64_t total) {
+                if (progress) progress(i, entries.size(), done, total);
+            })) return false;
+        if (progress) progress(i + 1, entries.size(), 0, 0);
+    }
+    return true;
 }
 
 bool receive_legacy_task(LegacyHttpClient& client, const QUrl& endpoint,

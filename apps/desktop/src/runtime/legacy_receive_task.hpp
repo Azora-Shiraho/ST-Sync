@@ -19,6 +19,12 @@ struct LegacyReceiveTask {
 QList<LegacyReceiveTask> legacy_receive_tasks(const QString& data_space);
 bool load_legacy_receive_task(const QString& data_space, const QString& id,
                               LegacyReceiveTask* task, QString* error);
+// Persist all selected items before any transfer; reuse matching receipts.
+bool receive_legacy_batch(LegacyHttpClient& client, const QUrl& endpoint,
+                          const LegacyInspection& inspection, const std::vector<ManifestEntry>& entries,
+                          const QString& data_space, QString* error,
+                          const std::function<bool()>& cancelled = {},
+                          const std::function<void(std::size_t, std::size_t, std::uint64_t, std::uint64_t)>& progress = {});
 bool receive_legacy_task(LegacyHttpClient& client, const QUrl& endpoint,
                          const LegacyInspection& inspection, const ManifestEntry& entry,
                          const QString& data_space, const QString& resume_id,

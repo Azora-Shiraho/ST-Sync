@@ -1387,11 +1387,15 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
             const QByteArray payload("native-window-receive\n");
             const bool prepared = file.open(QIODevice::WriteOnly) && file.write(payload) == payload.size();
             file.close();
+            QFile additional(source + QStringLiteral("/追加样本.txt"));
+            const bool additionalPrepared = additional.open(QIODevice::WriteOnly) &&
+                additional.write(payload) == payload.size();
+            additional.close();
             QProcess service;
             service.setProgram(QStringLiteral("C:/Program Files/nodejs/node.exe"));
             service.setArguments({evidence_path(QStringLiteral("tools/fixtures/legacy-agent.cjs")), reference, source});
             service.start();
-            const bool serviceRunning = prepared && service.waitForStarted(5000) && service.waitForReadyRead(10000);
+            const bool serviceRunning = prepared && additionalPrepared && service.waitForStarted(5000) && service.waitForReadyRead(10000);
             const auto credentials = QJsonDocument::fromJson(service.readLine()).object();
             const QString endpoint = QStringLiteral("http://127.0.0.1:%1/").arg(credentials.value("port").toInt());
             const auto awaitDialog = [](LegacyReceiveDialog& surface) {
@@ -1413,7 +1417,7 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                            QStringLiteral("P4a：真实窗口拒绝错误认证并阻止接收"));
             secret->setText(credentials.value("password").toString());
             const bool inspected = connected.inspect_node() && awaitDialog(connected);
-            recorder.check(inspected && connected.entry_count() == 1 && secret->text().isEmpty(),
+            recorder.check(inspected && connected.entry_count() == 2 && secret->text().isEmpty(),
                            QStringLiteral("P4a：真实窗口读取专用服务清单"));
             const bool received = connected.receive_selected() && awaitDialog(connected);
             const auto tasks = legacy_receive_tasks(workspace.path());
@@ -1424,11 +1428,25 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
             }
             recorder.check(received && saved && connected.status_text().contains(QStringLiteral("已校验")),
                            QStringLiteral("P4a：真实窗口完成暂存且保存接收回执"));
+            auto* table = connected.findChild<QTableView*>(QStringLiteral("legacyManifest"));
+            table->setFocus();
+            QKeyEvent selectAll(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
+            QApplication::sendEvent(table, &selectAll);
+            recorder.check(table->selectionModel()->selectedRows().size() == 2,
+                           QStringLiteral("P4a：键盘全选可同时选择多个文件"));
+            const bool batchReceived = connected.receive_selected() && awaitDialog(connected);
+            const auto batchTasks = legacy_receive_tasks(workspace.path());
+            bool batchSaved = batchReceived && batchTasks.size() == 2;
+            for (const auto& task : batchTasks) {
+                QFile result(workspace.path() + "/.stsync/legacy-receive/" + task.id + "/content");
+                batchSaved = batchSaved && task.received && result.open(QIODevice::ReadOnly) && result.readAll() == payload;
+            }
+            recorder.check(batchSaved, QStringLiteral("P4a：真实窗口多文件接收逐项校验并复用已有任务"));
             connected.close();
             LegacyReceiveDialog reopened(workspace.path(), QStringLiteral("ui-legacy"), window);
             reopened.show();
             auto* selector = reopened.findChild<QComboBox*>(QStringLiteral("legacyRecoveryTasks"));
-            const bool listed = selector->count() == 2;
+            const bool listed = selector->count() == 3;
             if (listed) selector->setCurrentIndex(1);
             reopened.findChild<QLineEdit*>(QStringLiteral("legacyUsername"))->setText(credentials.value("username").toString());
             reopened.findChild<QLineEdit*>(QStringLiteral("legacyPassword"))->setText(credentials.value("password").toString());

@@ -53,6 +53,15 @@ MessageType type_from_kind(const std::string& kind) {
 }
 
 bool validate_and_reencode(const std::string& kind, const JsonValue& value, std::string& output) {
+    for (const auto type : {MessageType::kPairRequest, MessageType::kPairConfirm,
+                            MessageType::kPing, MessageType::kPong}) {
+        if (kind == to_string(type)) {
+            ControlEnvelope envelope;
+            if (!from_json(value, envelope)) return false;
+            output = canonical_payload(to_json(envelope, type));
+            return true;
+        }
+    }
     if (kind == to_string(MessageType::kHello)) {
         HelloMessage message;
         if (!from_json(value, message)) {
@@ -427,7 +436,7 @@ STSYNC_TEST(protocol_fixtures_are_canonical_and_parse) {
             STSYNC_FAIL(name + ": fixture is not the canonical encoder output");
         }
     }
-    STSYNC_CHECK_EQ(examined, static_cast<std::size_t>(8));
+    STSYNC_CHECK_EQ(examined, static_cast<std::size_t>(12));
 }
 
 STSYNC_TEST(manifest_fixture_keeps_large_values) {

@@ -300,7 +300,7 @@ object OnDeviceCheck {
         val names = (assets.list(PROTOCOL_DIR) ?: emptyArray())
             .filter { it.endsWith(".json") }
             .sorted()
-        checkEquals(names.size, 8, "protocol fixture count")
+        checkEquals(names.size, 12, "protocol fixture count")
 
         for (name in names) {
             val expected = readAsset(assets, "$PROTOCOL_DIR/$name").trimEnd()

@@ -56,6 +56,10 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/sync_controller.cpp)
 
 list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
+    src/runtime/native_identity.hpp
+    src/runtime/native_identity.cpp
+    src/runtime/native_session.hpp
+    src/runtime/native_session.cpp
     src/runtime/legacy_http_client.hpp
     src/runtime/legacy_http_client.cpp
     src/runtime/legacy_receive_task.hpp
@@ -85,6 +89,9 @@ target_link_libraries(stsync_desktop_support
 # CRT deprecation warning for it is about a risk that does not apply to reading a
 # variable, and the project builds with warnings as errors in the strict run.
 target_compile_definitions(stsync_desktop_support PRIVATE _CRT_SECURE_NO_WARNINGS)
+if(WIN32)
+    target_link_libraries(stsync_desktop_support PRIVATE Crypt32)
+endif()
 
 set_target_properties(stsync_desktop_support PROPERTIES
     CXX_STANDARD 20

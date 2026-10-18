@@ -173,6 +173,11 @@ int main(int argc, char** argv) {
     bool ok = true;
     ok = write_fixture(directory, "hello", to_json(hello)) && ok;
     ok = write_fixture(directory, "hello_ack", to_json(ack)) && ok;
+    const auto session = envelope("req-0001", "sess-0001", {});
+    ok = write_fixture(directory, "pair_request", to_json(session, MessageType::kPairRequest)) && ok;
+    ok = write_fixture(directory, "pair_confirm", to_json(session, MessageType::kPairConfirm)) && ok;
+    ok = write_fixture(directory, "ping", to_json(session, MessageType::kPing)) && ok;
+    ok = write_fixture(directory, "pong", to_json(session, MessageType::kPong)) && ok;
     ok = write_fixture(directory, "capability_report", to_json(report)) && ok;
     ok = write_fixture(directory, "error_pairing_required", to_json(pairing)) && ok;
     ok = write_fixture(directory, "error_content_mismatch", to_json(mismatch)) && ok;

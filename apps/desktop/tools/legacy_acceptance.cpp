@@ -6,6 +6,7 @@
 #include <QProcess>
 #include <QSslSocket>
 #include <QTextStream>
+#include <QThread>
 
 #include "runtime/legacy_http_client.hpp"
 #include "runtime/legacy_receive_task.hpp"
@@ -14,6 +15,29 @@
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     const auto args = app.arguments();
+    if (args.size() == 3 && args[1] == "--crash-worker") {
+        // Credentials travel through an anonymous pipe, never argv or evidence.
+        QFile input;
+        if (!input.open(stdin, QIODevice::ReadOnly)) return 2;
+        const auto request = QJsonDocument::fromJson(input.readLine()).object();
+        using namespace stsync::desktop;
+        const QUrl endpoint(request.value("endpoint").toString());
+        LegacyHttpClient client(endpoint);
+        const auto report = client.inspect(request.value("username").toString(),
+            request.value("password").toString().toUtf8(), "m1");
+        const auto* entry = report.manifest.find("large.bin");
+        if (!report.ok || !entry) return 3;
+        QString id, output, error;
+        const bool result = receive_legacy_task(client, endpoint, report, *entry, args[2], {},
+            &id, &output, &error, {}, [&](std::uint64_t, std::uint64_t) {
+                QTextStream stream(stdout);
+                stream << id << '\n';
+                stream.flush();
+                // Parent terminates this process while QSaveFile is uncommitted.
+                QThread::sleep(30);
+            });
+        return result ? 0 : 4;
+    }
     if (args.size() != 4) return 2;  // legacy root, fixture script, dedicated work
     const QString root = QDir(args[3]).absolutePath();
     if (!QDir().mkpath(root + QStringLiteral("/source"))) return 2;
@@ -61,8 +85,78 @@ int main(int argc, char** argv) {
         !report.capabilities.maintenance_pause && !report.capabilities.program_alignment,
         QStringLiteral("兼容能力报告保留保存确认、暂停与版本对齐门槛"));
     const auto* entry = report.manifest.find(relative.toStdString());
+    const auto* large = report.manifest.find("large.bin");
     check(entry != nullptr && entry->digest == stsync::core::sha256_hex(content.toStdString()),
           QStringLiteral("清单摘要与公共 SHA-256 一致"));
+    if (entry) {
+        if (large) {
+            const QString batchSpace = root + "/durable-batch";
+            QString error;
+            bool stop = false;
+            const std::vector<ManifestEntry> selected{*entry, *large};
+            check(!receive_legacy_batch(client, endpoint, report, selected, batchSpace, &error,
+                [&] { return stop; }, [&](std::size_t index, std::size_t, std::uint64_t, std::uint64_t) {
+                    if (index == 1) stop = true;
+                }), QStringLiteral("真实多文件接收可在首文件完成后取消"));
+            const auto pending = legacy_receive_tasks(batchSpace);
+            int completed = 0;
+            for (const auto& task : pending) if (task.received) ++completed;
+            check(pending.size() == 2 && completed == 1,
+                QStringLiteral("传输前已持久保存全部选项且取消保留未开始文件"));
+            int smallUpdates = 0;
+            check(receive_legacy_batch(client, endpoint, report, selected, batchSpace, &error, {},
+                [&](std::size_t index, std::size_t, std::uint64_t, std::uint64_t total) {
+                    if (index == 0 && total > 0) ++smallUpdates;
+                }) && smallUpdates == 0, QStringLiteral("重新提交多选项复用已完成文件并接收剩余内容"));
+            const auto finished = legacy_receive_tasks(batchSpace);
+            check(finished.size() == 2 && finished[0].received && finished[1].received,
+                QStringLiteral("批量恢复使用原任务身份且两项回执完成"));
+            check(!receive_legacy_batch(client, endpoint, report, {*entry, *entry}, batchSpace, &error) &&
+                legacy_receive_tasks(batchSpace).size() == 2,
+                QStringLiteral("重复批量路径在创建或接收前被拒绝"));
+        }
+        const QString space = root + QStringLiteral("/multi-crash-tasks");
+        QString firstId, firstOutput, error;
+        check(receive_legacy_task(client, endpoint, report, *entry, space, {},
+            &firstId, &firstOutput, &error), QStringLiteral("多文件批次首文件独立校验并保存回执"));
+        QProcess worker;
+        worker.setProgram(QCoreApplication::applicationFilePath());
+        worker.setArguments({"--crash-worker", space});
+        worker.start();
+        if (!worker.waitForStarted(10000)) return 3;
+        QJsonObject request = credentials;
+        request.insert("endpoint", endpoint.toString());
+        worker.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+        worker.closeWriteChannel();
+        const bool progressed = worker.waitForReadyRead(15000);
+        const QString crashedId = QString::fromUtf8(worker.readLine()).trimmed();
+        worker.kill();
+        const bool exited = worker.waitForFinished(10000);
+        check(progressed && exited && worker.exitStatus() == QProcess::CrashExit &&
+            !crashedId.isEmpty(), QStringLiteral("独立接收进程在第二文件传输中被强制终止"));
+        LegacyReceiveTask crashed;
+        check(load_legacy_receive_task(space, crashedId, &crashed, &error) &&
+            !crashed.received && !QFile::exists(space + "/.stsync/legacy-receive/" + crashedId + "/content"),
+            QStringLiteral("异常退出保留任务记录且残缺内容未提交"));
+        LegacyHttpClient restart(endpoint);
+        const auto fresh = restart.inspect(credentials.value("username").toString(),
+            credentials.value("password").toString().toUtf8(), "m1");
+        int firstTransfers = 0;
+        check(receive_legacy_task(restart, endpoint, fresh, *entry, space, firstId,
+            nullptr, nullptr, &error, {}, [&](std::uint64_t, std::uint64_t) { ++firstTransfers; }) &&
+            firstTransfers == 0, QStringLiteral("进程重开复用批次中已完成的首文件"));
+        QString secondOutput;
+        check(large && receive_legacy_task(restart, endpoint, fresh, *large, space, crashedId,
+            nullptr, &secondOutput, &error), QStringLiteral("进程重开重新认证后恢复第二文件"));
+        const auto tasks = legacy_receive_tasks(space);
+        check(tasks.size() == 2 && tasks[0].received && tasks[1].received,
+            QStringLiteral("多文件恢复后两个持久回执均为完成"));
+        QFile first(firstOutput), second(secondOutput);
+        check(first.open(QIODevice::ReadOnly) && first.readAll() == content &&
+            second.open(QIODevice::ReadOnly) && large &&
+            stsync::core::sha256_hex(second.readAll().toStdString()) == large->digest,
+            QStringLiteral("多文件批次逐项独立复核最终内容"));
+    }
     if (entry) {
         const QString output = root + QStringLiteral("/received.txt");
         QString error;
@@ -76,7 +170,6 @@ int main(int argc, char** argv) {
         check(!client.fetch_verified(*entry, output, &error, [] { return true; }),
               QStringLiteral("取消请求阻止接收"));
     }
-    const auto* large = report.manifest.find("large.bin");
     check(large != nullptr, QStringLiteral("大文件清单可读"));
     if (large) {
         const QString output = root + QStringLiteral("/large-received.bin");

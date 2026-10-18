@@ -279,7 +279,7 @@ public final class JniVerification {
                     .sorted(Comparator.comparing(path -> path.getFileName().toString()))
                     .forEach(files::add);
         }
-        checkEquals(files.size(), 8, "protocol fixture count");
+        checkEquals(files.size(), 12, "protocol fixture count");
 
         for (Path file : files) {
             final String name = file.getFileName().toString();
