@@ -104,7 +104,7 @@ private:
                       const stsync::protocol::TaskStatusMessage& request);
     bool share_mapping(NativeShareMapping* mapping) const;
     void upsert_receive_record(const QString& task_id, const QString& state,
-                               quint64 transferred);
+                               quint64 transferred, const QString& staged_content_path = {});
     QSslSocket& m_socket;
     QString m_path, m_expected, m_error;
     NativeIdentity m_identity;

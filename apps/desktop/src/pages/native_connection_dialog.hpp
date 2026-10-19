@@ -3,6 +3,7 @@
 #include <QDialog>
 #include <QTimer>
 #include <memory>
+#include "engine/profile.hpp"
 #include "runtime/native_discovery.hpp"
 #include "runtime/native_session.hpp"
 #include "runtime/native_share.hpp"
@@ -18,6 +19,8 @@ class QThread;
 namespace stsync::desktop {
 class Button;
 class StatusPill;
+class Card;
+class TavernRunner;
 class NativeConnectionDialog : public QDialog {
     Q_OBJECT
 public:
@@ -29,6 +32,7 @@ public:
     bool authenticated() const;
     QString status_text() const;
     void disconnect_node();
+    void setDeploymentContext(const Profile& profile, TavernRunner* runner);
     QString connection_summary() const { return m_summary; }
     QString device_name() const { return m_service.isEmpty() ? QStringLiteral("手机") : m_service.section("._stsync", 0, 0); }
 
@@ -47,6 +51,7 @@ private:
     void refresh();
     void refreshShareSection();
     void applyRemoteTasks();
+    void refreshStagedTasks();
     void begin_connection();
     void select_saved_peer(const QString& id);
     QString m_path;
@@ -92,6 +97,13 @@ private:
     Button* m_query_tasks = nullptr;
     QListWidget* m_remote_tasks = nullptr;
     QLabel* m_remote_tasks_empty = nullptr;
+    Card* m_staged_card = nullptr;
+    QLabel* m_staged_status = nullptr;
+    QListWidget* m_staged_tasks = nullptr;
+    Button* m_deploy_received = nullptr;
+    QString m_staged_fingerprint;
+    Profile m_profile;
+    TavernRunner* m_runner{nullptr};
     QString m_share_event;
     QString m_share_error;
     bool m_share_completed{false};

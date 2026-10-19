@@ -38,7 +38,12 @@ New-Item -ItemType Directory -Path $evidence -Force | Out-Null
 
 $exe = Join-Path $repo 'build/agent-ui/apps/desktop/stsync_desktop.exe'
 if ($Preset -ne 'windows-msvc-agent-ui') {
-    $exe = Join-Path $repo ('build/' + ($Preset -replace '^windows-msvc-', '') + '/apps/desktop/stsync_desktop.exe')
+    $binaryDirectory = switch ($Preset) {
+        'windows-msvc-strict' { 'strict-p3' }
+        'windows-msvc' { 'windows-msvc-release' }
+        default { $Preset -replace '^windows-msvc-', '' }
+    }
+    $exe = Join-Path $repo ('build/' + $binaryDirectory + '/apps/desktop/stsync_desktop.exe')
 }
 if (-not (Test-Path -LiteralPath $exe)) {
     throw "Desktop binary not found: $exe. Build it with tools/scripts/build-windows.ps1 -Preset $Preset first."
@@ -71,6 +76,8 @@ function Invoke-Desktop {
     $start.Environment.Remove('QT_SCALE_FACTOR') | Out-Null
     $start.Environment.Remove('QT_SCREEN_SCALE_FACTORS') | Out-Null
     $start.Environment['STSYNC_UI_EXPECTED_DPR'] = $SystemScale.ToString([Globalization.CultureInfo]::InvariantCulture)
+    $start.Environment['APPDATA'] = Join-Path $directory 'appdata'
+    $start.Environment['LOCALAPPDATA'] = Join-Path $directory 'local-appdata'
     $start.Environment['STSYNC_SETTINGS_FILE'] = Join-Path $directory 'settings.ini'
     $start.Environment['STSYNC_NATIVE_IDENTITY_FILE'] = Join-Path $directory 'identity'
     foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }

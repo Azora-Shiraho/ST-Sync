@@ -18,6 +18,7 @@ struct NativeTaskRecord {
     QString root_id;
     QString path;
     QString digest;      // "sha256:<hex>" or empty
+    QString staged_content_path;  // local-only path to a verified receive buffer
     QString state;
     quint64 size_bytes{0};
     quint64 transferred_bytes{0};

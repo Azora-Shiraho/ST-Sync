@@ -235,10 +235,18 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
 void SyncPage::ensureNativeConnection() {
     if (m_nativeDialog) return;
     m_nativeDialog = new NativeConnectionDialog(native_identity_path(), this);
+    m_nativeDialog->setDeploymentContext(m_profile, m_runner);
     connect(m_nativeDialog, &NativeConnectionDialog::connectionStateChanged, this, [this] {
         refreshScopeLabels();
         emit nativeConnectionChanged();
     });
+}
+
+void SyncPage::setDeploymentRunner(TavernRunner* runner) {
+    m_runner = runner;
+    if (m_nativeDialog != nullptr) {
+        m_nativeDialog->setDeploymentContext(m_profile, m_runner);
+    }
 }
 
 QString SyncPage::nativeConnectionSummary() const {
@@ -613,6 +621,9 @@ const ProfileMapping* SyncPage::currentMapping() const {
 
 void SyncPage::setProfile(const Profile& profile) {
     m_profile = profile;
+    if (m_nativeDialog != nullptr) {
+        m_nativeDialog->setDeploymentContext(m_profile, m_runner);
+    }
     rebuildMappingSelector();
     refreshScopeLabels();
     refreshSummary();

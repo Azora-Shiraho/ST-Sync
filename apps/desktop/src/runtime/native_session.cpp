@@ -492,7 +492,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         }
         m_receiving = false;
         upsert_receive_record(from_std(m_receive->id().toStdString()), QStringLiteral("verified"),
-                              m_receiving_entry.size_bytes);
+                              m_receiving_entry.size_bytes, m_receive->path());
         if (m_terminal_receipt) {
             p::TaskResultMessage receipt;
             receipt.envelope = m_envelope;
@@ -591,10 +591,11 @@ bool NativeSession::receive_file(std::size_t index, const QString& data_space) {
         m_receiving_entry, &m_transfer_error)) { m_receive.reset(); return false; }
     if (m_receive->complete()) {
         upsert_receive_record(from_std(m_receive->id().toStdString()), QStringLiteral("verified"),
-                              m_receiving_entry.size_bytes);
+                              m_receiving_entry.size_bytes, m_receive->path());
         return m_transfer_error.isEmpty();
     }
-    upsert_receive_record(from_std(m_receive->id().toStdString()), QStringLiteral("pending"), 0);
+    upsert_receive_record(from_std(m_receive->id().toStdString()), QStringLiteral("pending"), 0,
+                          m_receive->path());
     if (!m_transfer_error.isEmpty()) { m_receive.reset(); return false; }
     auto envelope = m_envelope; envelope.task_id = m_receive->id().toStdString();
     auto object = p::to_json(envelope, p::MessageType::kFileRequest).as_object();
@@ -618,7 +619,8 @@ bool NativeSession::cancel_transfer() {
     object.emplace_back("mapping_id", p::JsonValue::string(m_manifest.mapping_id));
     send(p::MessageType::kTaskCancel, p::JsonValue::object(std::move(object)));
     upsert_receive_record(task_id, QStringLiteral("interrupted"),
-                          m_receive ? m_receive->bytes() : 0);
+                          m_receive ? m_receive->bytes() : 0,
+                          m_receive ? m_receive->path() : QString{});
     m_receiving = false;
     m_chunk_sequence = 0;
     m_receive.reset();
@@ -651,7 +653,8 @@ bool NativeSession::share_mapping(NativeShareMapping* mapping) const {
 }
 
 void NativeSession::upsert_receive_record(const QString& task_id, const QString& state,
-                                          quint64 transferred) {
+                                          quint64 transferred,
+                                          const QString& staged_content_path) {
     if (m_tasks == nullptr || task_id.isEmpty()) return;
     NativeTaskRecord record;
     record.task_id = task_id;
@@ -661,6 +664,7 @@ void NativeSession::upsert_receive_record(const QString& task_id, const QString&
     record.root_id = m_root_id;
     record.path = from_std(m_receiving_entry.path);
     record.digest = QStringLiteral("sha256:") + from_std(m_receiving_entry.digest);
+    record.staged_content_path = staged_content_path;
     record.state = state;
     record.size_bytes = m_receiving_entry.size_bytes;
     record.transferred_bytes = transferred;

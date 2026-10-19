@@ -1,0 +1,96 @@
+#pragma once
+
+#include <QDialog>
+
+#include <atomic>
+#include <memory>
+#include <optional>
+#include <thread>
+
+#include "engine/deploy_gate.hpp"
+#include "engine/profile.hpp"
+#include "runtime/native_task_store.hpp"
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QProgressBar;
+
+namespace stsync::desktop {
+class Button;
+class TavernRunner;
+struct TavernStatus;
+
+// Reviews one verified receive task against the active Tavern data root and
+// invokes the existing deployment gate and transaction controller.
+class NativeDeploymentDialog : public QDialog {
+public:
+    NativeDeploymentDialog(QString identity_path, QString peer, QString device_name,
+                           QString staging_root, NativeTaskStore* tasks, Profile profile,
+                           TavernRunner* runner, QWidget* parent = nullptr);
+    ~NativeDeploymentDialog() override;
+
+private:
+    struct RuntimeSnapshot;
+
+    void reloadTasks();
+    void chooseTargetRoot();
+    void refreshPreview();
+    void refreshRuntimeSnapshot();
+    void updateRuntimeSnapshot(const TavernStatus& status);
+    bool selectedTask(NativeTaskRecord* record) const;
+    bool buildGateInput(const NativeTaskRecord& record, DeployGateInput* input,
+                        QString* failure) const;
+    QString targetRootFor(const NativeTaskRecord& record, bool* associated) const;
+    QString mappingSettingPrefix(const NativeTaskRecord& record) const;
+    void deploySelected();
+    void finishDeployment(const QString& task_id, const QString& detail, bool success,
+                          bool cancelled);
+    void setBusy(bool busy);
+
+    QString m_identity_path;
+    QString m_peer;
+    QString m_device_name;
+    QString m_staging_root;
+    QString m_material_root;
+    QString m_instance_id;
+    QString m_data_root;
+    QString m_instance_label;
+    NativeTaskStore* m_tasks{nullptr};
+    Profile m_profile;
+    TavernRunner* m_runner{nullptr};
+
+    QComboBox* m_task_selector{nullptr};
+    QLabel* m_task_summary{nullptr};
+    QLabel* m_target_summary{nullptr};
+    QLabel* m_existing_summary{nullptr};
+    QLabel* m_runtime_summary{nullptr};
+    QLabel* m_gate_summary{nullptr};
+    QCheckBox* m_saved_confirmation{nullptr};
+    QCheckBox* m_closed_pages_confirmation{nullptr};
+    QCheckBox* m_backup_confirmation{nullptr};
+    QProgressBar* m_progress{nullptr};
+    Button* m_choose_target{nullptr};
+    Button* m_check_gate{nullptr};
+    Button* m_deploy{nullptr};
+    Button* m_cancel{nullptr};
+
+    std::shared_ptr<RuntimeSnapshot> m_runtime_snapshot;
+    std::atomic<bool> m_cancel_requested{false};
+    std::thread m_worker;
+    QString m_save_receipt_id;
+    QString m_save_confirmed_utc;
+    QString m_selected_target_root;
+    QString m_target_file;
+    QString m_selected_task_id;
+    QString m_last_gate_error;
+    std::optional<DeployGateInput> m_current_gate_input;
+    DeployGateResult m_current_gate;
+    bool m_target_exists{false};
+    bool m_target_invalid{false};
+    bool m_target_conflict{false};
+    bool m_task_already_deployed{false};
+    bool m_task_recovery_blocked{false};
+    bool m_busy{false};
+};
+}  // namespace stsync::desktop

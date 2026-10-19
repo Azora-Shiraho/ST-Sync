@@ -157,6 +157,8 @@ set(STSYNC_DESKTOP_SOURCES
     src/pages/legacy_receive_dialog.cpp
     src/pages/native_connection_dialog.hpp
     src/pages/native_connection_dialog.cpp
+    src/pages/native_deployment_dialog.hpp
+    src/pages/native_deployment_dialog.cpp
     src/pages/settings_page.hpp
     src/pages/settings_page.cpp
     src/pages/logs_page.hpp

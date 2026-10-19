@@ -178,6 +178,15 @@ Baseline make_baseline() {
     return baseline;
 }
 
+BaselineEntry present_entry(const std::string& content, std::uint64_t revision = 1) {
+    BaselineEntry entry;
+    entry.state = EntryState::kPresent;
+    entry.content.size_bytes = content.size();
+    entry.content.digest = ContentDigest::from_hex(stsync::core::sha256_hex(content));
+    entry.revision = revision;
+    return entry;
+}
+
 DeploymentOptions options_for(const DeployFixture& fixture, Baseline* baseline) {
     DeploymentOptions options;
     options.data_space_root = fixture.space();
@@ -347,6 +356,7 @@ STSYNC_TEST(deployment_controller_deploys_backs_up_and_advances_consensus) {
     write_text(fixture.target("tavern/data/a.json"), old_content);
 
     Baseline baseline = make_baseline();
+    baseline.entries.emplace("data/a.json", present_entry(old_content));
     BaselineEntry untouched;
     untouched.state = EntryState::kPresent;
     untouched.content.size_bytes = 5;
@@ -383,6 +393,16 @@ STSYNC_TEST(deployment_controller_deploys_backs_up_and_advances_consensus) {
     STSYNC_CHECK(baseline.entries.size() == std::size_t{2});
     STSYNC_CHECK(receipt.consensus_advanced);
 
+    stsync::desktop::BaselineStore baseline_store(fixture.space());
+    std::string baseline_error;
+    const Baseline persisted = baseline_store.load("mapping-a", "device-a", &baseline_error);
+    STSYNC_CHECK(baseline_error.empty());
+    const auto persisted_entry = persisted.entries.find("data/a.json");
+    STSYNC_CHECK(persisted_entry != persisted.entries.end());
+    if (persisted_entry != persisted.entries.end()) {
+        STSYNC_CHECK_EQ(persisted_entry->second.content.digest.hex, value.task.digest);
+    }
+
     const auto loaded = load_deployment_receipt(fixture.space(), value.task.task_id);
     STSYNC_CHECK(loaded.has_value());
     if (loaded.has_value()) {
@@ -401,10 +421,12 @@ STSYNC_TEST(deployment_controller_detects_tampered_staging) {
     write_text(path_from_utf8(value.task.staged_content_path), "tampered");
 
     Baseline baseline = make_baseline();
+    baseline.entries.emplace("data/a.json", present_entry("existing"));
     const DeploymentReceipt receipt = execute_deployment(value, options_for(fixture, &baseline));
     STSYNC_CHECK_EQ(receipt.status, DeploymentStatus::kFailed);
     STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), "existing"));
-    STSYNC_CHECK(baseline.entries.empty());
+    STSYNC_CHECK_EQ(baseline.entries.at("data/a.json").content.digest.hex,
+                    stsync::core::sha256_hex("existing"));
     STSYNC_CHECK(!receipt.consensus_advanced);
 }
 
@@ -414,6 +436,7 @@ STSYNC_TEST(deployment_controller_aborts_when_intent_version_changes) {
     write_text(fixture.target("tavern/data/a.json"), old_content);
     DeployGateInput value = fixture.input("data/a.json", "new");
     Baseline baseline = make_baseline();
+    baseline.entries.emplace("data/a.json", present_entry(old_content));
 
     InstanceSnapshot changed = value.instance;
     changed.intent_version = 4;
@@ -429,14 +452,16 @@ STSYNC_TEST(deployment_controller_aborts_when_intent_version_changes) {
     STSYNC_CHECK(receipt.aborted);
     STSYNC_CHECK(receipt.failure.find("意图版本") != std::string::npos);
     STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), old_content));
-    STSYNC_CHECK(baseline.entries.empty());
+    STSYNC_CHECK_EQ(baseline.entries.at("data/a.json").content.digest.hex,
+                    stsync::core::sha256_hex(old_content));
     STSYNC_CHECK(fs::exists(deployment_journal_path(fixture.space(), value.task.task_id)));
 
     const DeploymentReceipt recovery =
         recover_deployment(fixture.space(), value.task.task_id);
     STSYNC_CHECK_EQ(recovery.status, DeploymentStatus::kRecovered);
     STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), old_content));
-    STSYNC_CHECK(baseline.entries.empty());
+    STSYNC_CHECK_EQ(baseline.entries.at("data/a.json").content.digest.hex,
+                    stsync::core::sha256_hex(old_content));
 }
 
 STSYNC_TEST(deployment_controller_is_idempotent_and_reports_conflict) {
@@ -459,6 +484,65 @@ STSYNC_TEST(deployment_controller_is_idempotent_and_reports_conflict) {
     STSYNC_CHECK_EQ(conflict.status, DeploymentStatus::kConflict);
     STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), "first"));
     STSYNC_CHECK_EQ(baseline.entries.size(), baseline_size);
+}
+
+STSYNC_TEST(deployment_controller_blocks_concurrent_local_edits) {
+    DeployFixture fixture("controller-local-conflict");
+    const std::string previous = "last shared version";
+    const std::string local_edit = "local edit";
+    const std::string received = "phone edit";
+    write_text(fixture.target("tavern/data/a.json"), local_edit);
+    DeployGateInput value = fixture.input("data/a.json", received);
+    Baseline baseline = make_baseline();
+    baseline.entries.emplace("data/a.json", present_entry(previous));
+
+    const DeploymentReceipt receipt = execute_deployment(value, options_for(fixture, &baseline));
+
+    STSYNC_CHECK_EQ(receipt.status, DeploymentStatus::kConflict);
+    STSYNC_CHECK(receipt.failure.find("修改") != std::string::npos);
+    STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), local_edit));
+    STSYNC_CHECK(file_equals(path_from_utf8(value.task.staged_content_path), received));
+    STSYNC_CHECK(baseline.entries.at("data/a.json").content.digest.hex ==
+                 stsync::core::sha256_hex(previous));
+    STSYNC_CHECK(!fs::exists(deployment_journal_path(fixture.space(), value.task.task_id)));
+}
+
+STSYNC_TEST(deployment_controller_blocks_delete_modify_conflict) {
+    DeployFixture fixture("controller-delete-conflict");
+    DeployGateInput value = fixture.input("data/a.json", "phone edit");
+    Baseline baseline = make_baseline();
+    baseline.entries.emplace("data/a.json", present_entry("last shared version"));
+
+    const DeploymentReceipt receipt = execute_deployment(value, options_for(fixture, &baseline));
+
+    STSYNC_CHECK_EQ(receipt.status, DeploymentStatus::kConflict);
+    STSYNC_CHECK(receipt.failure.find("删除") != std::string::npos);
+    STSYNC_CHECK(!fs::exists(fixture.target("tavern/data/a.json")));
+    STSYNC_CHECK(file_equals(path_from_utf8(value.task.staged_content_path), "phone edit"));
+    STSYNC_CHECK(!fs::exists(deployment_journal_path(fixture.space(), value.task.task_id)));
+}
+
+STSYNC_TEST(deployment_controller_keeps_distinct_character_cards) {
+    DeployFixture fixture("controller-distinct-cards");
+    const std::string first_card =
+        "{\"name\":\"phone card\",\"extension_data\":{\"custom\":\"kept\"}}";
+    const std::string second_card =
+        "{\"name\":\"desktop card\",\"unknown_field\":[1,2,3]}";
+    Baseline baseline = make_baseline();
+    const DeploymentOptions options = options_for(fixture, &baseline);
+
+    const auto first = fixture.input("characters/phone-card.json", first_card, "task-phone-card");
+    const auto second =
+        fixture.input("characters/desktop-card.json", second_card, "task-desktop-card");
+    const DeploymentReceipt first_result = execute_deployment(first, options);
+    const DeploymentReceipt second_result = execute_deployment(second, options);
+
+    STSYNC_CHECK_EQ(first_result.status, DeploymentStatus::kDeployed);
+    STSYNC_CHECK_EQ(second_result.status, DeploymentStatus::kDeployed);
+    STSYNC_CHECK(file_equals(fixture.target("tavern/characters/phone-card.json"), first_card));
+    STSYNC_CHECK(file_equals(fixture.target("tavern/characters/desktop-card.json"), second_card));
+    STSYNC_CHECK(baseline.entries.contains("characters/phone-card.json"));
+    STSYNC_CHECK(baseline.entries.contains("characters/desktop-card.json"));
 }
 
 STSYNC_TEST(deploy_recovery_restores_interrupted_transaction) {

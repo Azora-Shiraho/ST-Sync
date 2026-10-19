@@ -18,6 +18,7 @@
 #endif
 
 #include "engine/executor.hpp"
+#include "engine/baseline_store.hpp"
 #include "engine/toolchain.hpp"
 #include "engine/transaction.hpp"
 #include "stsync/core/sha256.hpp"
@@ -661,7 +662,7 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
     const fs::path receipt_file =
         deployment_receipt_path(options.data_space_root, receipt.task_id);
     const auto write_receipt = [&receipt_file, &receipt]() {
-        write_receipt_file(receipt_file, receipt);
+        return write_receipt_file(receipt_file, receipt);
     };
 
     // Idempotency and conflict: the task identity is the receipt identity.
@@ -719,6 +720,57 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
         }
         receipt.finished_utc = utc_now();
         item.status = receipt.status;
+        item.detail = receipt.failure;
+        receipt.items.push_back(std::move(item));
+        return receipt;
+    }
+
+    // A backup is a recovery path, not conflict resolution. When the current
+    // target differs from both the incoming bytes and the last shared baseline,
+    // stop before creating a transaction so a concurrent local edit is kept.
+    const core::BaselineEntry* previous =
+        options.baseline != nullptr ? options.baseline->find(gate.relative_path) : nullptr;
+    std::error_code target_code;
+    const bool target_exists = fs::exists(target_path, target_code);
+    bool target_conflict = static_cast<bool>(target_code);
+    std::string target_conflict_detail = target_conflict ? "无法核对目标文件状态" : std::string{};
+    if (target_exists && !target_code) {
+        if (!fs::is_regular_file(target_path, target_code) || target_code) {
+            target_conflict = true;
+            target_conflict_detail = "目标位置不是可核对的普通文件";
+        } else {
+            std::uint64_t current_size = 0;
+            std::string current_digest;
+            std::string read_error;
+            if (!hash_file(target_path, &current_size, &current_digest, &read_error)) {
+                target_conflict = true;
+                target_conflict_detail = "无法读取目标文件进行冲突核对";
+            } else {
+                const bool matches_incoming = current_size == input.task.size_bytes &&
+                                              lower_digest(current_digest) == receipt.digest;
+                const bool matches_baseline = previous != nullptr &&
+                                              previous->state == core::EntryState::kPresent &&
+                                              previous->content.size_bytes == current_size &&
+                                              lower_digest(previous->content.digest.hex) ==
+                                                  lower_digest(current_digest);
+                if (!matches_incoming && !matches_baseline) {
+                    target_conflict = true;
+                    target_conflict_detail = previous == nullptr
+                                                 ? "目标已有内容，但没有可比较的同步记录"
+                                                 : "目标文件已在上次同步后修改";
+                }
+            }
+        }
+    } else if (!target_exists && !target_code && previous != nullptr &&
+               previous->state == core::EntryState::kPresent) {
+        target_conflict = true;
+        target_conflict_detail = "目标文件在上次同步后被删除";
+    }
+    if (target_conflict) {
+        receipt.status = DeploymentStatus::kConflict;
+        receipt.failure = target_conflict_detail + "，已阻止覆盖；暂存文件仍保留";
+        receipt.finished_utc = utc_now();
+        item.status = DeploymentStatus::kConflict;
         item.detail = receipt.failure;
         receipt.items.push_back(std::move(item));
         return receipt;
@@ -959,8 +1011,6 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
         }
     }
 
-    append_tx_finish(journal, header, false, "");
-
     // Only an item that was deployed and post-verified advances the consensus.
     if (options.baseline != nullptr) {
         core::TaskResultSet result_set;
@@ -986,6 +1036,31 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
                                    change.outcome == core::ConsensusOutcome::kUpdated ||
                                    change.outcome == core::ConsensusOutcome::kCleared;
                         });
+        std::string baseline_error;
+        const BaselineStore baseline_store(options.data_space_root);
+        if (!baseline_store.save(*options.baseline, &baseline_error)) {
+            receipt.status = DeploymentStatus::kNeedsRecovery;
+            receipt.failure = "文件已写入并通过复验，但同步共识未能保存：" + baseline_error;
+            receipt.finished_utc = utc_now();
+            item.status = DeploymentStatus::kNeedsRecovery;
+            item.post_verified = true;
+            item.detail = receipt.failure;
+            receipt.items.push_back(std::move(item));
+            write_receipt();
+            return receipt;
+        }
+    }
+
+    if (!append_tx_finish(journal, header, false, "")) {
+        receipt.status = DeploymentStatus::kNeedsRecovery;
+        receipt.failure = "文件已写入并复验，但事务完成记录未能保存；请执行恢复核对";
+        receipt.finished_utc = utc_now();
+        item.status = DeploymentStatus::kNeedsRecovery;
+        item.post_verified = true;
+        item.detail = receipt.failure;
+        receipt.items.push_back(std::move(item));
+        write_receipt();
+        return receipt;
     }
 
     receipt.status = DeploymentStatus::kDeployed;
@@ -995,7 +1070,15 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
     item.post_verified = true;
     item.detail = "已部署并通过摘要复验";
     receipt.items.push_back(std::move(item));
-    write_receipt();
+    if (!write_receipt()) {
+        receipt.status = DeploymentStatus::kNeedsRecovery;
+        receipt.committed = false;
+        receipt.failure = "文件已写入、复验并更新共识，但完成回执未能保存；请重新核对任务记录";
+        if (!receipt.items.empty()) {
+            receipt.items.back().status = DeploymentStatus::kNeedsRecovery;
+            receipt.items.back().detail = receipt.failure;
+        }
+    }
     if (progress) {
         progress(gate.relative_path, "已部署并通过摘要复验");
     }

@@ -4,7 +4,10 @@
 #include <QDir>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QHideEvent>
+#include <QShowEvent>
 #include <QStringList>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include "app/settings.hpp"
@@ -237,6 +240,13 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
 
     connect(&AppSettings::instance(), &AppSettings::profileChanged, this, &TavernPage::refresh);
     connect(&Theme::instance(), &Theme::changed, this, [this] { updateGeometry(); });
+    m_statusPoll = new QTimer(this);
+    m_statusPoll->setInterval(1000);
+    connect(m_statusPoll, &QTimer::timeout, this, [this] {
+        if (m_runner != nullptr) {
+            m_runner->refresh();
+        }
+    });
     refresh();
 }
 
@@ -246,7 +256,24 @@ void TavernPage::setProfile(const Profile& profile) {
 }
 
 void TavernPage::activate() {
+    if (m_runner != nullptr) {
+        m_runner->refresh();
+    }
     refresh();
+}
+
+void TavernPage::showEvent(QShowEvent* event) {
+    Page::showEvent(event);
+    if (m_statusPoll != nullptr) {
+        m_statusPoll->start();
+    }
+}
+
+void TavernPage::hideEvent(QHideEvent* event) {
+    if (m_statusPoll != nullptr) {
+        m_statusPoll->stop();
+    }
+    Page::hideEvent(event);
 }
 
 void TavernPage::setRunner(TavernRunner* runner) {

@@ -87,6 +87,8 @@ bool NativeTaskStore::load(QString* error) {
             record.root_id = object.value(QStringLiteral("root_id")).toString();
             record.path = object.value(QStringLiteral("path")).toString();
             record.digest = object.value(QStringLiteral("digest")).toString();
+            record.staged_content_path =
+                object.value(QStringLiteral("staged_content_path")).toString();
             record.state = object.value(QStringLiteral("state")).toString();
             if (!read_decimal_uint64(object, "size_bytes", &record.size_bytes) ||
                 !read_decimal_uint64(object, "transferred_bytes", &record.transferred_bytes) ||
@@ -148,6 +150,9 @@ bool NativeTaskStore::save(QString* error) {
         object.insert(QStringLiteral("root_id"), record.root_id);
         object.insert(QStringLiteral("path"), record.path);
         object.insert(QStringLiteral("digest"), record.digest);
+        if (!record.staged_content_path.isEmpty()) {
+            object.insert(QStringLiteral("staged_content_path"), record.staged_content_path);
+        }
         object.insert(QStringLiteral("state"), record.state);
         object.insert(QStringLiteral("size_bytes"), decimal_uint64(record.size_bytes));
         object.insert(QStringLiteral("transferred_bytes"),

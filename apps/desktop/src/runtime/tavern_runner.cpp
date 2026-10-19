@@ -10,6 +10,7 @@
 #include <chrono>
 #include <fstream>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -123,6 +124,42 @@ ServiceProbe wait_for_service(std::uint16_t port, std::uint32_t timeout_ms) {
         probe = probe_http(local_service_url(port), 400);
     }
     return probe;
+}
+
+QString prepare_data_root(const TavernLaunchSpec& spec) {
+    if (spec.data_directory.empty()) return {};
+
+    std::error_code error;
+    std::filesystem::create_directories(spec.data_directory, error);
+    if (error) {
+        return to_qstring("无法准备酒馆独立资料目录：" + error.message());
+    }
+    const std::filesystem::path config_file = spec.data_directory / "config.yaml";
+    if (std::filesystem::exists(config_file, error)) {
+        if (error || std::filesystem::is_symlink(config_file, error) || error ||
+            !std::filesystem::is_regular_file(config_file, error) || error) {
+            return QStringLiteral("酒馆独立运行配置不是可安全读取的普通文件。");
+        }
+        return {};
+    }
+    if (error) {
+        return to_qstring("无法检查酒馆独立运行配置：" + error.message());
+    }
+
+    std::ofstream stream(config_file, std::ios::binary | std::ios::trunc);
+    if (!stream) {
+        return to_qstring("无法创建酒馆独立运行配置：" + path_to_utf8(config_file));
+    }
+    stream << "dataRoot: " << path_to_utf8(spec.data_directory) << "\n";
+    stream << "port: " << spec.port << "\n";
+    // A verification or host run must not pull third-party content: that is a
+    // user decision on their own installation.
+    stream << "skipContentCheck: true\n";
+    stream.flush();
+    if (!stream) {
+        return to_qstring("无法完整写入酒馆独立运行配置：" + path_to_utf8(config_file));
+    }
+    return {};
 }
 
 }  // namespace
@@ -324,6 +361,12 @@ QString TavernRunner::start(bool automatic) {
         return to_qstring(detail);
     }
 
+    const QString data_root_error = prepare_data_root(*m_spec);
+    if (!data_root_error.isEmpty()) {
+        apply_state(InstanceState::kFaulted, data_root_error.toStdString());
+        return data_root_error;
+    }
+
     // A start is a launch request; a user start advances the intent version, an
     // automatic restore keeps it, and the generation is always new.
     m_intent = apply_intent(m_intent, RunIntent::kRunning, !automatic);
@@ -340,21 +383,9 @@ QString TavernRunner::start(bool automatic) {
     request.executable = m_spec->executable;
     request.arguments = m_spec->arguments;
     if (!m_spec->data_directory.empty()) {
-        // The official entry accepts a data root and a configuration file as
-        // separate arguments. Handing it a configuration file inside the run's
-        // own data directory keeps the instance's configuration untouched, which
-        // is what a host that separates code and data needs.
         const std::filesystem::path config_file = m_spec->data_directory / "config.yaml";
-        if (!std::filesystem::exists(config_file)) {
-            std::ofstream stream(config_file, std::ios::binary | std::ios::trunc);
-            if (stream) {
-                stream << "dataRoot: " << path_to_utf8(m_spec->data_directory) << "\n";
-                stream << "port: " << m_spec->port << "\n";
-                // A verification or host run must not pull third-party content:
-                // that is a user decision on their own installation.
-                stream << "skipContentCheck: true\n";
-            }
-        }
+        // Both arguments point into the selected instance's dedicated data
+        // root, leaving installation and other user data outside this run.
         request.arguments.push_back("--configPath");
         request.arguments.push_back(path_to_utf8(config_file));
         request.arguments.push_back("--dataRoot");

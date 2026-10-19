@@ -803,6 +803,8 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         write_text(QDir(tavernRoot).filePath(QStringLiteral("package.json")),
                    "{\n  \"name\": \"sillytavern\",\n  \"version\": \"1.19.0\"\n}\n");
         write_text(QDir(tavernRoot).filePath(QStringLiteral("config.yaml")), "port: 8000\n");
+        write_text(QDir(tavernRoot).filePath(QStringLiteral("data/config.yaml")),
+                   "port: 18766 # isolated runtime\n");
         write_text(QDir(tavernRoot).filePath(QStringLiteral("public/index.html")), "<html></html>\n");
         write_text(QDir(tavernRoot).filePath(QStringLiteral("data/default-user/settings.json")), "{}\n");
         write_text(QDir(tavernRoot).filePath(QStringLiteral("node_modules/left-pad/index.js")),
@@ -873,9 +875,15 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         // child so no real service is started during a check run.
         const QString pingExecutable =
             QStandardPaths::findExecutable(QStringLiteral("ping.exe"));
-        const QString prepared = window->prepareRunnerForActiveInstance(QString(), 18765);
+        const QString prepared = window->prepareRunnerForActiveInstance(QString(), 0);
         TavernRunner* runner = window->tavernRunner();
         const bool specReady = runner->spec().has_value();
+        const std::filesystem::path expectedDataDirectory =
+            detected.active_instance() != nullptr
+                ? path_from_utf8(resolve_relative(
+                      detected.data_space_root,
+                      detected.active_instance()->data_relative_path))
+                : std::filesystem::path();
         const ToolInfo node = [&] {
             ToolQuery query;
             query.kind = ToolKind::kNode;
@@ -883,16 +891,20 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         }();
         const bool preparationOk =
             specReady && runner->spec()->instance_id == detected.active_instance_id() &&
-            runner->spec()->port == 18765 &&
+            runner->spec()->port == 18766 &&
+            runner->spec()->data_directory == expectedDataDirectory &&
             std::filesystem::exists(runner->spec()->instance_directory) &&
             (!node.ok() ? !prepared.isEmpty() : prepared.isEmpty());
         recorder.check(preparationOk,
-                       QStringLiteral("运行准备：由活动实例生成启动描述并核对运行组件"),
-                       QStringLiteral("描述=%1 实例=%2 端口=%3 目录存在=%4 Node=%5 说明=%6")
+                       QStringLiteral("运行准备：资料根、监听端口与运行组件对应活动实例"),
+                       QStringLiteral("描述=%1 实例=%2 端口=%3 资料根=%4 目录存在=%5 Node=%6 说明=%7")
                            .arg(specReady)
                            .arg(QString::fromStdString(specReady ? runner->spec()->instance_id
                                                                  : std::string()))
                            .arg(specReady ? runner->spec()->port : 0)
+                           .arg(specReady ? QString::fromStdString(path_to_utf8(
+                                                runner->spec()->data_directory))
+                                          : QStringLiteral("(无)"))
                            .arg(specReady &&
                                 std::filesystem::exists(runner->spec()->instance_directory))
                            .arg(node.ok())
@@ -904,6 +916,7 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
             // process layer, the real store and the real identity rules.
             TavernLaunchSpec spec = *runner->spec();
             spec.executable = path_from_utf8(pingExecutable.toStdString());
+            spec.data_directory.clear();
             // A controlled child that lives a few seconds: long enough for the
             // identity, generation and recovery checks, short enough to keep the
             // check run bounded.

@@ -21,6 +21,8 @@
 #include <QThread>
 #include <QVBoxLayout>
 #include "app/theme.hpp"
+#include "pages/native_deployment_dialog.hpp"
+#include "runtime/tavern_runner.hpp"
 #include "widgets/primitives.hpp"
 
 namespace stsync::desktop {
@@ -256,6 +258,39 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     files->addWidget(m_file_status);
     scopeCard->body()->addWidget(m_files);
     layout->addWidget(scopeCard);
+
+    // Verified receive tasks remain available after the phone disconnects.
+    // This is the user-facing entry to the separate deployment gate.
+    m_staged_card = new Card(content);
+    m_staged_card->setObjectName(QStringLiteral("nativeStagedTasksCard"));
+    m_staged_card->body()->addWidget(new SectionHeader(
+        QStringLiteral("电脑上的已接收资料"),
+        QStringLiteral("已校验暂存仍未写入酒馆"), nullptr, m_staged_card));
+    m_staged_card->body()->addWidget(new Divider(m_staged_card));
+    m_staged_status = new Label(QStringLiteral("暂无已校验暂存。"), TextRole::kBody,
+                                m_staged_card);
+    m_staged_status->setObjectName(QStringLiteral("nativeStagedTasksStatus"));
+    m_staged_status->setWordWrap(true);
+    m_staged_card->body()->addWidget(m_staged_status);
+    m_staged_tasks = new QListWidget(m_staged_card);
+    m_staged_tasks->setObjectName(QStringLiteral("nativeStagedTasks"));
+    m_staged_tasks->setAccessibleName(QStringLiteral("电脑上的已校验接收文件"));
+    m_staged_tasks->setMinimumHeight(theme.scaled(72));
+    m_staged_tasks->setMaximumHeight(theme.scaled(140));
+    m_staged_card->body()->addWidget(m_staged_tasks);
+    m_deploy_received = new Button(QStringLiteral("同步到酒馆"), m_staged_card);
+    m_deploy_received->setObjectName(QStringLiteral("nativeDeployReceived"));
+    m_deploy_received->setVariant(Button::Variant::kPrimary);
+    m_staged_card->body()->addWidget(m_deploy_received);
+    connect(m_deploy_received, &QAbstractButton::clicked, this, [this] {
+        if (m_target_peer.isEmpty() || m_tasks == nullptr || !m_tasks->usable()) return;
+        NativeDeploymentDialog deployment(m_path, m_target_peer, device_name(), m_destination,
+                                           m_tasks.get(), m_profile, m_runner, this);
+        deployment.exec();
+        refresh();
+    });
+    layout->addWidget(m_staged_card);
+
     connect(choose, &QAbstractButton::clicked, this, [this] {
         const auto path = QFileDialog::getExistingDirectory(this, QStringLiteral("选择接收位置"), m_destination);
         if (path.isEmpty()) return;
@@ -703,6 +738,61 @@ void NativeConnectionDialog::applyRemoteTasks() {
     m_share_event = QStringLiteral("手机上共 %1 项接收任务。").arg(records.size());
 }
 
+void NativeConnectionDialog::setDeploymentContext(const Profile& profile, TavernRunner* runner) {
+    m_profile = profile;
+    m_runner = runner;
+    refreshStagedTasks();
+}
+
+void NativeConnectionDialog::refreshStagedTasks() {
+    if (m_staged_tasks == nullptr || m_staged_status == nullptr ||
+        m_deploy_received == nullptr) {
+        return;
+    }
+    QVector<NativeTaskRecord> verified;
+    if (m_tasks != nullptr && m_tasks->usable() && !m_target_peer.isEmpty()) {
+        const QVector<NativeTaskRecord> records =
+            m_tasks->query(m_target_peer, {}, QStringLiteral("receive"), 256);
+        for (const NativeTaskRecord& record : records) {
+            if (record.state == QStringLiteral("verified")) verified.push_back(record);
+        }
+    }
+
+    QStringList fingerprint_parts;
+    for (const NativeTaskRecord& record : verified) {
+        fingerprint_parts.push_back(record.task_id);
+        fingerprint_parts.push_back(record.path);
+    }
+    const QString fingerprint = fingerprint_parts.join(QLatin1Char('|'));
+    if (fingerprint != m_staged_fingerprint) {
+        m_staged_fingerprint = fingerprint;
+        m_staged_tasks->clear();
+        for (const NativeTaskRecord& record : verified) {
+            const double size = static_cast<double>(record.size_bytes);
+            const QString size_text =
+                size >= 1024.0 * 1024.0
+                    ? QStringLiteral("%1 MB").arg(size / (1024.0 * 1024.0), 0, 'f', 1)
+                    : size >= 1024.0
+                          ? QStringLiteral("%1 KB").arg(size / 1024.0, 0, 'f', 1)
+                          : QStringLiteral("%1 字节").arg(record.size_bytes);
+            auto* item = new QListWidgetItem(
+                QStringLiteral("%1 · %2 · 已校验").arg(record.path, size_text), m_staged_tasks);
+            item->setData(Qt::UserRole, record.task_id);
+        }
+    }
+
+    if (verified.isEmpty()) {
+        m_staged_status->setText(QStringLiteral("暂无已校验暂存。接收成功只代表文件已校验并保留在暂存区。"));
+        m_staged_tasks->hide();
+    } else {
+        m_staged_status->setText(
+            QStringLiteral("%1 项已校验暂存，尚未写入酒馆。选择一项后查看目标和保存条件。")
+                .arg(verified.size()));
+        m_staged_tasks->show();
+    }
+    m_deploy_received->setEnabled(!verified.isEmpty());
+}
+
 void NativeConnectionDialog::refreshShareSection() {
     if (m_share_status == nullptr) {
         return;
@@ -904,6 +994,7 @@ void NativeConnectionDialog::refresh() {
         else m_file_status->setText(m_destination.isEmpty() ? QStringLiteral("请先在手机上选择同步内容，再选择电脑接收位置。") :
             QStringLiteral("接收位置：%1\n请选择要接收的文件。").arg(m_destination));
     }
+    refreshStagedTasks();
     m_local->setText(QStringLiteral("本机证书指纹：%1").arg(native_fingerprint(m_identity.certificate)));
     m_peer->setText(m_socket ? QStringLiteral("对端证书指纹：%1").arg(native_fingerprint(m_socket->peerCertificate())) : QString{});
     m_code->setVisible(waiting);

@@ -17,12 +17,15 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
+#include <fstream>
 
 #include "app/settings.hpp"
 #include "app/theme.hpp"
 #include "engine/toolchain.hpp"
 #include "onboarding/setup_dialog.hpp"
+#include "runtime/deployment_controller.hpp"
 
 namespace stsync::desktop {
 namespace {
@@ -39,11 +42,47 @@ QString default_run_store_directory() {
     return QDir(directory).filePath(QStringLiteral("run"));
 }
 
-// Port the instance is expected to serve on. The stored configuration is not
-// parsed here; a value is taken from the profile when it has one, otherwise the
-// official default is used.
+// Keep status probes and launched instances on the same port as their selected
+// data root. SillyTavern stores this as a top-level integer in config.yaml.
 quint16 instance_port(const Profile& profile) {
-    Q_UNUSED(profile);
+    const TavernInstance* instance = profile.active_instance();
+    if (instance == nullptr || profile.data_space_root.empty() ||
+        instance->data_relative_path.empty() ||
+        !is_safe_relative_path(instance->data_relative_path)) {
+        return 8000;
+    }
+    const std::filesystem::path config_path = path_from_utf8(resolve_relative(
+        resolve_relative(profile.data_space_root, instance->data_relative_path), "config.yaml"));
+    std::ifstream config(config_path, std::ios::binary);
+    std::string line;
+    while (std::getline(config, line)) {
+        const std::size_t key_start = line.find_first_not_of(" \t");
+        if (key_start == std::string::npos || line.compare(key_start, 5, "port:") != 0) {
+            continue;
+        }
+        std::string value = line.substr(key_start + 5);
+        const std::size_t comment = value.find('#');
+        if (comment != std::string::npos) value.erase(comment);
+        const std::size_t value_start = value.find_first_not_of(" \t\r\n");
+        if (value_start == std::string::npos) continue;
+        value.erase(0, value_start);
+        while (!value.empty() &&
+               (value.back() == ' ' || value.back() == '\t' || value.back() == '\r' ||
+                value.back() == '\n')) {
+            value.pop_back();
+        }
+        if (value.size() >= 2 &&
+            ((value.front() == '\'' && value.back() == '\'') ||
+             (value.front() == '"' && value.back() == '"'))) {
+            value = value.substr(1, value.size() - 2);
+        }
+        unsigned int parsed = 0;
+        const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
+        if (result.ec == std::errc{} && result.ptr == value.data() + value.size() && parsed > 0 &&
+            parsed <= 65535) {
+            return static_cast<quint16>(parsed);
+        }
+    }
     return 8000;
 }
 
@@ -191,7 +230,18 @@ QStringList MainWindow::recoverSyncTransactions() {
     const QString dataSpace = QString::fromStdString(m_profile.data_space_root);
     m_syncController->set_data_space(dataSpace);
     m_recoveredDataSpace = dataSpace;
-    const QStringList notes = m_syncController->recover_pending();
+    QStringList notes = m_syncController->recover_pending();
+    const std::vector<DeploymentReceipt> deployment_recovery =
+        recover_pending_deployments(path_from_utf8(dataSpace.toStdString()));
+    for (const DeploymentReceipt& receipt : deployment_recovery) {
+        if (receipt.status == DeploymentStatus::kRecovered) {
+            notes.append(QStringLiteral(
+                "上次资料写入事务已恢复核对。该任务仍未计为同步完成；请重新接收文件、核对目标后再同步。"));
+        } else {
+            notes.append(QStringLiteral(
+                "上次资料写入需要人工核对。暂存仍保留；请查看同步页面的恢复提示并检查开发诊断。"));
+        }
+    }
     if (m_sync != nullptr) {
         m_sync->setRecoveryNotes(notes);
     }
@@ -249,6 +299,9 @@ void MainWindow::applyProfileToPages() {
     // The sync page reads the scope and the mapping set from the same profile,
     // so what it offers to scan is what the profile actually manages.
     m_sync->setProfile(m_profile);
+    if (m_profile.active_instance() != nullptr) {
+        prepareRunnerForActiveInstance(QString(), instance_port(m_profile));
+    }
 }
 
 QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executable, quint16 port) {
@@ -266,10 +319,6 @@ QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executabl
         query.explicit_path = node_executable.toStdString();
     }
     const ToolInfo node = locate_tool(query);
-    if (!node.ok()) {
-        // Reported as 宿主不可用: the instance exists, its runtime does not.
-        return QStringLiteral("未找到 Node.js，实例可以记录但无法在本机运行。");
-    }
 
     const std::string instance_directory =
         resolve_relative(m_profile.data_space_root, instance->relative_path);
@@ -284,8 +333,16 @@ QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executabl
                                                             : instance->entry_relative_path};
     spec.entry_relative_path = instance->entry_relative_path;
     spec.port = port == 0 ? instance_port(m_profile) : port;
+    if (!instance->data_relative_path.empty()) {
+        if (!is_safe_relative_path(instance->data_relative_path)) {
+            return QStringLiteral("活动酒馆资料根路径无效，无法安全准备运行。");
+        }
+        spec.data_directory = path_from_utf8(resolve_relative(
+            m_profile.data_space_root, instance->data_relative_path));
+    }
     m_runner->set_spec(spec);
-    return QString();
+    return node.ok() ? QString()
+                     : QStringLiteral("未找到 Node.js，实例状态仍可核对，但无法启动。");
 }
 
 ReconciledRun MainWindow::recoverRunIntent() {
@@ -454,6 +511,7 @@ void MainWindow::registerPage(Page* page) {
         connect(settings, &SettingsPage::profileSaveRequested, this, &MainWindow::saveProfile);
     } else if (auto* sync = qobject_cast<SyncPage*>(page)) {
         sync->setController(m_syncController);
+        sync->setDeploymentRunner(m_runner);
         connect(sync, &SyncPage::taskRequested, this, &MainWindow::enqueuePreviewTask);
     }
 }

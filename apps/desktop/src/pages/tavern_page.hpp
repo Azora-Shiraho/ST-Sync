@@ -8,6 +8,9 @@
 #include "runtime/tavern_runner.hpp"
 
 class QLabel;
+class QHideEvent;
+class QShowEvent;
+class QTimer;
 
 namespace stsync::desktop {
 
@@ -46,6 +49,10 @@ public:
     QString instanceDirectory() const { return m_instanceDirectory; }
     QString processDetail() const { return m_processDetailText; }
     QString lastError() const { return m_lastError; }
+
+protected:
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 
 signals:
     // The window turns this into a task entry so the task area is exercised.
@@ -87,6 +94,7 @@ private:
     QString m_instanceDirectory;
     QString m_processDetailText;
     QString m_lastError;
+    QTimer* m_statusPoll = nullptr;
 };
 
 }  // namespace stsync::desktop
