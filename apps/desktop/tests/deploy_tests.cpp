@@ -1,0 +1,551 @@
+// Deployment gate and transactional deployment cases (DG6).
+//
+// These run without a window and only use dedicated temporary trees: the target
+// material space is a fresh directory, so a real tavern directory is never
+// touched. Every case removes its tree afterwards.
+
+#include <test_support.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include "engine/baseline_store.hpp"
+#include "engine/deploy_gate.hpp"
+#include "engine/toolchain.hpp"
+#include "engine/transaction.hpp"
+#include "runtime/deployment_controller.hpp"
+#include "stsync/core/consensus.hpp"
+#include "stsync/core/sha256.hpp"
+
+namespace {
+
+namespace fs = std::filesystem;
+
+using stsync::core::Baseline;
+using stsync::core::BaselineEntry;
+using stsync::core::ContentDigest;
+using stsync::core::EntryState;
+using stsync::desktop::DeployGateCheckKind;
+using stsync::desktop::DeployGateCheckStatus;
+using stsync::desktop::DeployGateDecision;
+using stsync::desktop::DeployGateInput;
+using stsync::desktop::DeployGateResult;
+using stsync::desktop::DeployInstancePhase;
+using stsync::desktop::DeploymentOptions;
+using stsync::desktop::DeploymentReceipt;
+using stsync::desktop::DeploymentSnapshotProvider;
+using stsync::desktop::DeploymentStatus;
+using stsync::desktop::InstanceSnapshot;
+using stsync::desktop::MaintenancePauseConfirmation;
+using stsync::desktop::RunIntent;
+using stsync::desktop::SaveConfirmation;
+using stsync::desktop::TargetSpaceFacts;
+using stsync::desktop::TxEntry;
+using stsync::desktop::TxHeader;
+using stsync::desktop::TxPhase;
+using stsync::desktop::append_tx_entry;
+using stsync::desktop::append_tx_header;
+using stsync::desktop::backup_path_for;
+using stsync::desktop::deployment_journal_path;
+using stsync::desktop::deployment_receipt_path;
+using stsync::desktop::deployment_receipts;
+using stsync::desktop::evaluate_deploy_gate;
+using stsync::desktop::execute_deployment;
+using stsync::desktop::load_deployment_receipt;
+using stsync::desktop::observe_target_space;
+using stsync::desktop::path_from_utf8;
+using stsync::desktop::path_to_utf8;
+using stsync::desktop::recover_deployment;
+using stsync::desktop::recover_pending_deployments;
+using stsync::desktop::staging_file_path;
+using stsync::desktop::tx_backup_root;
+using stsync::desktop::tx_journal_path;
+using stsync::desktop::tx_staging_root;
+
+std::string read_text(const fs::path& file) {
+    std::ifstream stream(file, std::ios::binary);
+    if (!stream) {
+        return {};
+    }
+    std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    return text;
+}
+
+void write_text(const fs::path& file, const std::string& content) {
+    std::error_code code;
+    fs::create_directories(file.parent_path(), code);
+    std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+    stream << content;
+}
+
+bool file_equals(const fs::path& file, const std::string& expected) {
+    std::error_code code;
+    if (!fs::is_regular_file(file, code)) {
+        return false;
+    }
+    return read_text(file) == expected;
+}
+
+class DeployFixture {
+public:
+    explicit DeployFixture(const std::string& name) {
+        std::error_code code;
+        m_root = fs::temp_directory_path(code) / path_from_utf8("sts-deploy-test-" + name);
+        fs::remove_all(m_root, code);
+        fs::create_directories(m_root, code);
+        m_space = m_root / "material";
+        m_staging = m_root / "staging";
+        fs::create_directories(m_space, code);
+        fs::create_directories(m_staging, code);
+    }
+
+    ~DeployFixture() {
+        std::error_code code;
+        fs::remove_all(m_root, code);
+    }
+
+    DeployFixture(const DeployFixture&) = delete;
+    DeployFixture& operator=(const DeployFixture&) = delete;
+
+    const fs::path& root() const { return m_root; }
+    const fs::path& space() const { return m_space; }
+    std::string space_utf8() const { return path_to_utf8(m_space); }
+    fs::path target(const std::string& relative) const {
+        return m_space / path_from_utf8(relative);
+    }
+
+    DeployGateInput input(const std::string& relative_path, const std::string& content,
+                          const std::string& task_id = "task-deploy-1") {
+        DeployGateInput value;
+        value.task.task_id = task_id;
+        value.task.device_pair = "device-a";
+        value.task.mapping_id = "mapping-a";
+        value.task.mapping_relative_root = "tavern";
+        value.task.relative_path = relative_path;
+        value.task.size_bytes = content.size();
+        value.task.digest = stsync::core::sha256_hex(content);
+        const fs::path staged = m_staging / path_from_utf8(task_id + ".bin");
+        write_text(staged, content);
+        value.task.staged_content_path = path_to_utf8(staged);
+        value.task.verified_utc = "2026-10-19T10:00:00Z";
+
+        value.association.valid = true;
+        value.association.device_authorized = true;
+        value.association.mapping_enabled = true;
+        value.association.mapping_id = "mapping-a";
+
+        value.target_space.root = space_utf8();
+        value.target_space.exists = true;
+        value.target_space.directory = true;
+        value.target_space.writable = true;
+
+        value.instance.phase = DeployInstancePhase::kMaintenancePaused;
+        value.instance.process_live = false;
+        value.instance.service_reachable = false;
+        value.instance.generation = 7;
+        value.instance.intent_version = 3;
+        value.instance.intent = RunIntent::kStopped;
+
+        value.save.present = true;
+        value.save.saved = true;
+        value.save.receipt_id = "save-1";
+        value.save.task_id = task_id;
+        value.save.confirmed_utc = "2026-10-19T10:05:00Z";
+
+        value.pause.paused = true;
+        value.pause.generation = 7;
+        value.pause.intent_version = 3;
+        value.pause.confirmed_utc = "2026-10-19T10:06:00Z";
+        return value;
+    }
+
+private:
+    fs::path m_root;
+    fs::path m_space;
+    fs::path m_staging;
+};
+
+Baseline make_baseline() {
+    Baseline baseline;
+    baseline.mapping_id = "mapping-a";
+    baseline.device_pair = "device-a";
+    return baseline;
+}
+
+DeploymentOptions options_for(const DeployFixture& fixture, Baseline* baseline) {
+    DeploymentOptions options;
+    options.data_space_root = fixture.space();
+    options.baseline = baseline;
+    return options;
+}
+
+const stsync::desktop::DeployGateCheck* check_of(const DeployGateResult& result,
+                                                 DeployGateCheckKind kind) {
+    return result.find(kind);
+}
+
+}  // namespace
+
+STSYNC_TEST(deploy_gate_blocks_missing_or_old_save_confirmation) {
+    DeployFixture fixture("gate-save");
+    DeployGateInput value = fixture.input("data/a.json", "{\"a\":1}");
+    value.save = SaveConfirmation{};
+
+    const DeployGateResult blocked = evaluate_deploy_gate(value);
+    STSYNC_CHECK_EQ(blocked.decision, DeployGateDecision::kBlocked);
+    const auto* check = check_of(blocked, DeployGateCheckKind::kSaveConfirmation);
+    STSYNC_CHECK(check != nullptr);
+    if (check != nullptr) {
+        STSYNC_CHECK_EQ(check->status, DeployGateCheckStatus::kBlocked);
+        STSYNC_CHECK(check->detail.find("保存") != std::string::npos);
+    }
+    STSYNC_CHECK(!blocked.summary.empty());
+    STSYNC_CHECK(!blocked.next_step.empty());
+    const auto* pause = check_of(blocked, DeployGateCheckKind::kMaintenancePause);
+    STSYNC_CHECK(pause != nullptr);
+    if (pause != nullptr) {
+        STSYNC_CHECK_EQ(pause->status, DeployGateCheckStatus::kNotReached);
+    }
+
+    value.save.present = true;
+    value.save.saved = true;
+    value.save.task_id = value.task.task_id;
+    value.save.confirmed_utc = "2026-10-19T09:00:00Z";
+    const DeployGateResult stale = evaluate_deploy_gate(value);
+    STSYNC_CHECK_EQ(stale.decision, DeployGateDecision::kBlocked);
+    const auto* stale_check = check_of(stale, DeployGateCheckKind::kSaveConfirmation);
+    STSYNC_CHECK(stale_check != nullptr);
+    if (stale_check != nullptr) {
+        STSYNC_CHECK(stale_check->detail.find("早于") != std::string::npos);
+    }
+
+    value.save.confirmed_utc = "2026-10-19T10:05:00Z";
+    STSYNC_CHECK_EQ(evaluate_deploy_gate(value).decision, DeployGateDecision::kDeploy);
+}
+
+STSYNC_TEST(deploy_gate_requires_maintenance_pause_while_running) {
+    DeployFixture fixture("gate-pause");
+    DeployGateInput value = fixture.input("data/a.json", "data");
+    value.instance.phase = DeployInstancePhase::kRunning;
+    value.instance.process_live = true;
+    value.instance.service_reachable = true;
+    value.pause = MaintenancePauseConfirmation{};
+
+    const DeployGateResult running = evaluate_deploy_gate(value);
+    STSYNC_CHECK_EQ(running.decision, DeployGateDecision::kBlocked);
+    const auto* check = check_of(running, DeployGateCheckKind::kMaintenancePause);
+    STSYNC_CHECK(check != nullptr);
+    if (check != nullptr) {
+        STSYNC_CHECK_EQ(check->status, DeployGateCheckStatus::kBlocked);
+        STSYNC_CHECK(check->detail.find("运行") != std::string::npos);
+    }
+
+    value.instance.phase = DeployInstancePhase::kMaintenancePaused;
+    value.instance.process_live = false;
+    value.instance.service_reachable = false;
+    value.pause.paused = true;
+    value.pause.generation = 6;
+    value.pause.intent_version = 3;
+    const DeployGateResult stale = evaluate_deploy_gate(value);
+    STSYNC_CHECK_EQ(stale.decision, DeployGateDecision::kBlocked);
+    const auto* stale_check = check_of(stale, DeployGateCheckKind::kMaintenancePause);
+    STSYNC_CHECK(stale_check != nullptr);
+    if (stale_check != nullptr) {
+        STSYNC_CHECK(stale_check->detail.find("代次") != std::string::npos);
+    }
+
+    value.pause = MaintenancePauseConfirmation{};
+    value.instance.phase = DeployInstancePhase::kStopped;
+    STSYNC_CHECK_EQ(evaluate_deploy_gate(value).decision, DeployGateDecision::kDeploy);
+}
+
+STSYNC_TEST(deploy_gate_blocks_traversal_and_excluded_paths) {
+    DeployFixture fixture("gate-paths");
+
+    const DeployGateResult traversal = evaluate_deploy_gate(fixture.input("../outside.json", "x"));
+    STSYNC_CHECK_EQ(traversal.decision, DeployGateDecision::kBlocked);
+    const auto* path_check = check_of(traversal, DeployGateCheckKind::kRelativePath);
+    STSYNC_CHECK(path_check != nullptr);
+    if (path_check != nullptr) {
+        STSYNC_CHECK_EQ(path_check->status, DeployGateCheckStatus::kBlocked);
+    }
+
+    const DeployGateResult default_excluded =
+        evaluate_deploy_gate(fixture.input(".stsync/state.json", "x"));
+    STSYNC_CHECK_EQ(default_excluded.decision, DeployGateDecision::kBlocked);
+    const auto* exclusion = check_of(default_excluded, DeployGateCheckKind::kExclusion);
+    STSYNC_CHECK(exclusion != nullptr);
+    if (exclusion != nullptr) {
+        STSYNC_CHECK_EQ(exclusion->status, DeployGateCheckStatus::kBlocked);
+    }
+
+    STSYNC_CHECK_EQ(evaluate_deploy_gate(fixture.input("node_modules/pkg/index.js", "x")).decision,
+                    DeployGateDecision::kBlocked);
+
+    DeployGateInput mapping_excluded = fixture.input("secret/key.txt", "x");
+    mapping_excluded.mapping_exclusions = {"secret"};
+    STSYNC_CHECK_EQ(evaluate_deploy_gate(mapping_excluded).decision,
+                    DeployGateDecision::kBlocked);
+
+    // Association failures are reported before the later checks run.
+    DeployGateInput invalid_association = fixture.input("data/a.json", "x");
+    invalid_association.association.valid = false;
+    const DeployGateResult association = evaluate_deploy_gate(invalid_association);
+    const auto* not_reached = check_of(association, DeployGateCheckKind::kExclusion);
+    STSYNC_CHECK(not_reached != nullptr);
+    if (not_reached != nullptr) {
+        STSYNC_CHECK_EQ(not_reached->status, DeployGateCheckStatus::kNotReached);
+    }
+}
+
+STSYNC_TEST(deploy_gate_blocks_unwritable_or_missing_target_space) {
+    DeployFixture fixture("gate-target");
+    DeployGateInput value = fixture.input("data/a.json", "data");
+    value.target_space.writable = false;
+    const DeployGateResult unwritable = evaluate_deploy_gate(value);
+    STSYNC_CHECK_EQ(unwritable.decision, DeployGateDecision::kBlocked);
+    const auto* check = check_of(unwritable, DeployGateCheckKind::kTargetSpace);
+    STSYNC_CHECK(check != nullptr);
+    if (check != nullptr) {
+        STSYNC_CHECK(check->detail.find("不可写") != std::string::npos);
+    }
+
+    const TargetSpaceFacts missing =
+        observe_target_space(path_to_utf8(fixture.root() / "missing"));
+    STSYNC_CHECK(!missing.exists);
+    STSYNC_CHECK(!missing.writable);
+    value.target_space = missing;
+    STSYNC_CHECK_EQ(evaluate_deploy_gate(value).decision, DeployGateDecision::kBlocked);
+
+    const TargetSpaceFacts real = observe_target_space(fixture.space_utf8());
+    STSYNC_CHECK(real.exists);
+    STSYNC_CHECK(real.directory);
+    STSYNC_CHECK(real.writable);
+}
+
+STSYNC_TEST(deployment_controller_writes_nothing_when_gate_blocks) {
+    DeployFixture fixture("controller-blocked");
+    DeployGateInput value = fixture.input("data/a.json", "new");
+    value.save.present = false;
+
+    const DeploymentReceipt receipt = execute_deployment(value, options_for(fixture, nullptr));
+    STSYNC_CHECK_EQ(receipt.status, DeploymentStatus::kBlocked);
+    STSYNC_CHECK(!fs::exists(fixture.target("tavern/data/a.json")));
+    STSYNC_CHECK(!fs::exists(deployment_receipt_path(fixture.space(), value.task.task_id)));
+    STSYNC_CHECK(!fs::exists(deployment_journal_path(fixture.space(), value.task.task_id)));
+}
+
+STSYNC_TEST(deployment_controller_deploys_backs_up_and_advances_consensus) {
+    DeployFixture fixture("controller-success");
+    const std::string old_content = "{\"user\":\"old\"}";
+    write_text(fixture.target("tavern/data/a.json"), old_content);
+
+    Baseline baseline = make_baseline();
+    BaselineEntry untouched;
+    untouched.state = EntryState::kPresent;
+    untouched.content.size_bytes = 5;
+    untouched.content.digest = ContentDigest::from_hex(stsync::core::sha256_hex("other"));
+    untouched.revision = 9;
+    baseline.entries.emplace("settings/other.json", untouched);
+    baseline.revision = 2;
+
+    DeployGateInput value = fixture.input("data/a.json", "{\"user\":\"new\"}");
+    const DeploymentReceipt receipt = execute_deployment(value, options_for(fixture, &baseline));
+
+    STSYNC_CHECK_EQ(receipt.status, DeploymentStatus::kDeployed);
+    STSYNC_CHECK(receipt.committed);
+    STSYNC_CHECK_EQ(receipt.items.size(), std::size_t{1});
+    if (!receipt.items.empty()) {
+        STSYNC_CHECK(receipt.items.front().post_verified);
+        STSYNC_CHECK_EQ(receipt.items.front().digest, value.task.digest);
+        STSYNC_CHECK(file_equals(path_from_utf8(receipt.items.front().backup_path), old_content));
+    }
+    STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), "{\"user\":\"new\"}"));
+
+    const auto entry = baseline.entries.find("data/a.json");
+    STSYNC_CHECK(entry != baseline.entries.end());
+    if (entry != baseline.entries.end()) {
+        STSYNC_CHECK_EQ(entry->second.state, EntryState::kPresent);
+        STSYNC_CHECK_EQ(entry->second.content.digest.hex, value.task.digest);
+        STSYNC_CHECK_EQ(entry->second.content.size_bytes, value.task.size_bytes);
+    }
+    const auto other = baseline.entries.find("settings/other.json");
+    STSYNC_CHECK(other != baseline.entries.end());
+    if (other != baseline.entries.end()) {
+        STSYNC_CHECK_EQ(other->second.revision, std::uint64_t{9});
+    }
+    STSYNC_CHECK(baseline.entries.size() == std::size_t{2});
+    STSYNC_CHECK(receipt.consensus_advanced);
+
+    const auto loaded = load_deployment_receipt(fixture.space(), value.task.task_id);
+    STSYNC_CHECK(loaded.has_value());
+    if (loaded.has_value()) {
+        STSYNC_CHECK_EQ(loaded->status, DeploymentStatus::kDeployed);
+        STSYNC_CHECK_EQ(loaded->digest, value.task.digest);
+        STSYNC_CHECK_EQ(loaded->generation, value.instance.generation);
+        STSYNC_CHECK_EQ(loaded->intent_version, value.instance.intent_version);
+    }
+    STSYNC_CHECK_EQ(deployment_receipts(fixture.space()).size(), std::size_t{1});
+}
+
+STSYNC_TEST(deployment_controller_detects_tampered_staging) {
+    DeployFixture fixture("controller-tampered");
+    write_text(fixture.target("tavern/data/a.json"), "existing");
+    DeployGateInput value = fixture.input("data/a.json", "verified");
+    write_text(path_from_utf8(value.task.staged_content_path), "tampered");
+
+    Baseline baseline = make_baseline();
+    const DeploymentReceipt receipt = execute_deployment(value, options_for(fixture, &baseline));
+    STSYNC_CHECK_EQ(receipt.status, DeploymentStatus::kFailed);
+    STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), "existing"));
+    STSYNC_CHECK(baseline.entries.empty());
+    STSYNC_CHECK(!receipt.consensus_advanced);
+}
+
+STSYNC_TEST(deployment_controller_aborts_when_intent_version_changes) {
+    DeployFixture fixture("controller-abort");
+    const std::string old_content = "old";
+    write_text(fixture.target("tavern/data/a.json"), old_content);
+    DeployGateInput value = fixture.input("data/a.json", "new");
+    Baseline baseline = make_baseline();
+
+    InstanceSnapshot changed = value.instance;
+    changed.intent_version = 4;
+    int calls = 0;
+    const DeploymentSnapshotProvider provider = [&value, &changed, &calls]() {
+        ++calls;
+        return calls == 1 ? value.instance : changed;
+    };
+    const DeploymentReceipt receipt =
+        execute_deployment(value, options_for(fixture, &baseline), provider);
+
+    STSYNC_CHECK_EQ(receipt.status, DeploymentStatus::kAborted);
+    STSYNC_CHECK(receipt.aborted);
+    STSYNC_CHECK(receipt.failure.find("意图版本") != std::string::npos);
+    STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), old_content));
+    STSYNC_CHECK(baseline.entries.empty());
+    STSYNC_CHECK(fs::exists(deployment_journal_path(fixture.space(), value.task.task_id)));
+
+    const DeploymentReceipt recovery =
+        recover_deployment(fixture.space(), value.task.task_id);
+    STSYNC_CHECK_EQ(recovery.status, DeploymentStatus::kRecovered);
+    STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), old_content));
+    STSYNC_CHECK(baseline.entries.empty());
+}
+
+STSYNC_TEST(deployment_controller_is_idempotent_and_reports_conflict) {
+    DeployFixture fixture("controller-idempotent");
+    DeployGateInput value = fixture.input("data/a.json", "first");
+    Baseline baseline = make_baseline();
+    const DeploymentOptions options = options_for(fixture, &baseline);
+
+    STSYNC_CHECK_EQ(execute_deployment(value, options).status, DeploymentStatus::kDeployed);
+    const std::size_t baseline_size = baseline.entries.size();
+    const std::string task_id = value.task.task_id;
+
+    const DeploymentReceipt repeat = execute_deployment(value, options);
+    STSYNC_CHECK_EQ(repeat.status, DeploymentStatus::kAlreadyDeployed);
+    STSYNC_CHECK_EQ(baseline.entries.size(), baseline_size);
+    STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), "first"));
+
+    DeployGateInput different = fixture.input("data/a.json", "second", task_id);
+    const DeploymentReceipt conflict = execute_deployment(different, options);
+    STSYNC_CHECK_EQ(conflict.status, DeploymentStatus::kConflict);
+    STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), "first"));
+    STSYNC_CHECK_EQ(baseline.entries.size(), baseline_size);
+}
+
+STSYNC_TEST(deploy_recovery_restores_interrupted_transaction) {
+    DeployFixture fixture("recover-interrupted");
+    const std::string old_content = "original";
+    const std::string relative = "tavern/data/a.json";
+    write_text(fixture.target(relative), old_content);
+
+    const std::string task_id = "task-recover";
+    const std::string journal_id = task_id + "-deploy";
+    const fs::path journal = tx_journal_path(fixture.space(), journal_id);
+    TxHeader header;
+    header.task_id = task_id;
+    header.mapping_id = "mapping-a";
+    header.device_pair = "device-a";
+    header.target_root = fixture.space_utf8();
+    header.created_utc = "2026-10-19T10:00:00Z";
+    header.generation = 7;
+    STSYNC_CHECK(append_tx_header(journal, header));
+
+    const fs::path backup = backup_path_for(tx_backup_root(fixture.space(), journal_id), relative);
+    write_text(backup, old_content);
+    TxEntry backed_up;
+    backed_up.path = relative;
+    backed_up.action = "deploy_target";
+    backed_up.phase = TxPhase::kBackedUp;
+    backed_up.backup_path = path_to_utf8(backup);
+    STSYNC_CHECK(append_tx_entry(journal, header, backed_up));
+
+    const fs::path staged = staging_file_path(tx_staging_root(fixture.space(), journal_id), relative);
+    write_text(staged, "new content");
+    TxEntry staged_entry;
+    staged_entry.path = relative;
+    staged_entry.action = "deploy_target";
+    staged_entry.phase = TxPhase::kStaged;
+    staged_entry.staged_path = path_to_utf8(staged);
+    staged_entry.digest = "digest";
+    staged_entry.size_bytes = 11;
+    STSYNC_CHECK(append_tx_entry(journal, header, staged_entry));
+
+    std::error_code code;
+    fs::remove(fixture.target(relative), code);
+
+    const DeploymentReceipt recovery = recover_deployment(fixture.space(), task_id);
+    STSYNC_CHECK_EQ(recovery.status, DeploymentStatus::kRecovered);
+    STSYNC_CHECK(file_equals(fixture.target(relative), old_content));
+    STSYNC_CHECK(!fs::exists(staged));
+    const auto loaded = load_deployment_receipt(fixture.space(), task_id);
+    STSYNC_CHECK(loaded.has_value());
+    if (loaded.has_value()) {
+        STSYNC_CHECK(loaded->recovered);
+        STSYNC_CHECK_EQ(loaded->status, DeploymentStatus::kRecovered);
+    }
+}
+
+STSYNC_TEST(deploy_recovery_skips_other_task_families) {
+    DeployFixture fixture("recover-pending");
+
+    const fs::path sync_journal = tx_journal_path(fixture.space(), "task-sync");
+    TxHeader sync_header;
+    sync_header.task_id = "task-sync";
+    sync_header.mapping_id = "mapping-a";
+    sync_header.device_pair = "device-a";
+    sync_header.target_root = fixture.space_utf8();
+    STSYNC_CHECK(append_tx_header(sync_journal, sync_header));
+    TxEntry sync_entry;
+    sync_entry.path = "tavern/data/a.json";
+    sync_entry.action = "copy";
+    sync_entry.phase = TxPhase::kFailed;
+    STSYNC_CHECK(append_tx_entry(sync_journal, sync_header, sync_entry));
+
+    const fs::path deploy_journal = tx_journal_path(fixture.space(), "task-pending-deploy");
+    TxHeader deploy_header;
+    deploy_header.task_id = "task-pending";
+    deploy_header.mapping_id = "mapping-a";
+    deploy_header.device_pair = "device-a";
+    deploy_header.target_root = fixture.space_utf8();
+    STSYNC_CHECK(append_tx_header(deploy_journal, deploy_header));
+
+    const std::vector<DeploymentReceipt> recovered = recover_pending_deployments(fixture.space());
+    STSYNC_CHECK_EQ(recovered.size(), std::size_t{1});
+    if (!recovered.empty()) {
+        STSYNC_CHECK_EQ(recovered.front().task_id, std::string("task-pending"));
+    }
+    const auto sync_record = stsync::desktop::read_tx_journal(sync_journal);
+    STSYNC_CHECK(sync_record.has_value());
+    if (sync_record.has_value()) {
+        STSYNC_CHECK(!sync_record->finished);
+    }
+}

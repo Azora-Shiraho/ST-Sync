@@ -69,6 +69,32 @@ bool get_digest(const JsonValue& object, std::string_view key, std::string& dige
     return true;
 }
 
+// 64-bit values travel as decimal strings (§5); a JSON integer is accepted too.
+bool get_decimal_u64(const JsonValue& object, std::string_view key, std::uint64_t& out) {
+    const JsonValue* value = object.find(key);
+    if (value == nullptr) {
+        return false;
+    }
+    const std::int64_t parsed = json_int64(value, -1);
+    if (parsed < 0) {
+        return false;
+    }
+    out = static_cast<std::uint64_t>(parsed);
+    return true;
+}
+
+bool is_task_direction(std::string_view direction) {
+    return direction.empty() || direction == "receive" || direction == "serve";
+}
+
+bool is_query_record_state(std::string_view state) {
+    return state == "pending" || state == "verified" || state == "complete" ||
+           state == "failed" || state == "interrupted";
+}
+
+constexpr std::uint64_t kMaxQueryTaskBytes = 8ull * 1024 * 1024 * 1024;  // §14.2 per file
+constexpr std::size_t kMaxQueryTaskIds = 64;
+
 }  // namespace
 
 std::string ProtocolVersion::text() const {
@@ -246,6 +272,23 @@ JsonValue to_json(const ErrorMessage& message) {
 
 JsonValue to_json(const TaskStatusMessage& message) {
     JsonObject object = to_json(message.envelope, MessageType::kTaskStatus).as_object();
+    // §14.7: a query request carries only its filter, never transfer state. The
+    // query fields stay absent on a plain chunk acknowledgement, so the pre-§14
+    // canonical form of task_status does not change.
+    if (message.request == "query") {
+        put_string(object, "request", message.request, false);
+        put_string(object, "query_id", message.query_id, false);
+        put_string(object, "direction", message.direction);
+        if (!message.task_ids.empty()) {
+            JsonArray ids;
+            ids.reserve(message.task_ids.size());
+            for (const std::string& id : message.task_ids) {
+                ids.push_back(JsonValue::string(id));
+            }
+            object.emplace_back("task_ids", JsonValue::array(std::move(ids)));
+        }
+        return JsonValue::object(std::move(object));
+    }
     put_string(object, "mapping_id", message.mapping_id);
     put_u32(object, "state", static_cast<std::uint32_t>(message.state));
     put_string(object, "state_name", to_string(message.state), false);
@@ -270,6 +313,37 @@ JsonValue to_json(const TaskResultMessage& message) {
     put_u32(object, "pending_items", message.pending_items);
     set_int64(object, "generation", static_cast<std::int64_t>(message.generation));
     put_string(object, "detail", message.detail);
+    // §14.4 content receipt and §14.7 task query fields stay absent when unused,
+    // which keeps the pre-§14 canonical form byte identical.
+    put_string(object, "outcome", message.outcome);
+    put_string(object, "digest", message.digest);
+    if (!message.outcome.empty()) {
+        set_int64(object, "size_bytes", static_cast<std::int64_t>(message.size_bytes));
+        set_int64(object, "transferred_bytes",
+                  static_cast<std::int64_t>(message.transferred_bytes));
+    }
+    put_string(object, "query_id", message.query_id);
+    if (!message.query_id.empty()) {
+        JsonArray records;
+        records.reserve(message.tasks.size());
+        for (const TaskQueryRecord& record : message.tasks) {
+            JsonObject item;
+            put_string(item, "task_id", record.task_id, false);
+            put_string(item, "direction", record.direction, false);
+            put_string(item, "mapping_id", record.mapping_id);
+            put_string(item, "root_id", record.root_id);
+            put_string(item, "path", record.path);
+            put_string(item, "digest", record.digest);
+            put_string(item, "state", record.state, false);
+            set_int64(item, "size_bytes", static_cast<std::int64_t>(record.size_bytes));
+            set_int64(item, "transferred_bytes",
+                      static_cast<std::int64_t>(record.transferred_bytes));
+            set_int64(item, "generation", static_cast<std::int64_t>(record.generation));
+            set_int64(item, "updated_utc", static_cast<std::int64_t>(record.updated_utc));
+            records.push_back(JsonValue::object(std::move(item)));
+        }
+        object.emplace_back("tasks", JsonValue::array(std::move(records)));
+    }
     return JsonValue::object(std::move(object));
 }
 
@@ -393,11 +467,19 @@ bool from_json(const JsonValue& value, TaskStatusMessage& message) {
     if (get_string(value, "kind") != to_string(MessageType::kTaskStatus)) {
         return false;
     }
-    const std::uint32_t state = get_u32(value, "state", 0);
-    if (state < 1 || state > 12) {
+    // §14.7: a query request is read-only and carries no transfer state, so the
+    // state field is optional only for that shape.
+    message.request = get_string(value, "request");
+    if (!message.request.empty() && message.request != "query") {
         return false;
     }
-    message.state = static_cast<TaskState>(state);
+    const bool query = message.request == "query";
+    const JsonValue* state_value = value.find("state");
+    const std::uint32_t state = get_u32(value, "state", 0);
+    if ((state_value == nullptr) ? !query : (state < 1 || state > 12)) {
+        return false;
+    }
+    message.state = state_value == nullptr ? TaskState::kPreTransfer : static_cast<TaskState>(state);
     message.mapping_id = get_string(value, "mapping_id");
     message.progress_percent = static_cast<std::uint8_t>(get_u32(value, "progress_percent", 0));
     if (message.progress_percent > 100) {
@@ -408,6 +490,33 @@ bool from_json(const JsonValue& value, TaskStatusMessage& message) {
     message.generation = get_u64(value, "generation");
     message.run_intent_revision = get_u64(value, "run_intent_revision");
     message.detail = get_string(value, "detail");
+    message.query_id = get_string(value, "query_id");
+    message.direction = get_string(value, "direction");
+    message.task_ids.clear();
+    const JsonValue* task_ids = value.find("task_ids");
+    if (task_ids != nullptr) {
+        if (!task_ids->is_array() || task_ids->as_array().size() > kMaxQueryTaskIds) {
+            return false;
+        }
+        for (const JsonValue& id : task_ids->as_array()) {
+            if (!id.is_string() || id.as_string().empty() || id.as_string().size() > 128) {
+                return false;
+            }
+            message.task_ids.emplace_back(id.as_string());
+        }
+    }
+    if (!is_task_direction(message.direction)) {
+        return false;
+    }
+    if (query) {
+        if (message.query_id.empty() || message.query_id.size() > 128 ||
+            !message.mapping_id.empty() && message.mapping_id.size() > 128) {
+            return false;
+        }
+    } else if (!message.query_id.empty() || !message.task_ids.empty() ||
+               !message.direction.empty()) {
+        return false;
+    }
     return true;
 }
 
@@ -430,6 +539,68 @@ bool from_json(const JsonValue& value, TaskResultMessage& message) {
     message.pending_items = get_u32(value, "pending_items");
     message.generation = get_u64(value, "generation");
     message.detail = get_string(value, "detail");
+
+    // §14.4 content terminal receipt: a verified outcome must bind size and the
+    // content digest, otherwise the receipt proves nothing.
+    message.outcome = get_string(value, "outcome");
+    message.digest = get_string(value, "digest");
+    message.size_bytes = 0;
+    message.transferred_bytes = 0;
+    if (!message.outcome.empty()) {
+        if (message.outcome != "verified" ||
+            !get_decimal_u64(value, "size_bytes", message.size_bytes) ||
+            !get_decimal_u64(value, "transferred_bytes", message.transferred_bytes) ||
+            message.transferred_bytes != message.size_bytes ||
+            message.size_bytes > kMaxQueryTaskBytes ||
+            !get_digest(value, "digest", message.digest) || message.digest.empty()) {
+            return false;
+        }
+    } else if (!message.digest.empty()) {
+        return false;
+    }
+
+    // §14.7 task query response: query_id and the tasks array travel together.
+    message.query_id = get_string(value, "query_id");
+    message.tasks.clear();
+    const JsonValue* tasks = value.find("tasks");
+    if (!message.query_id.empty()) {
+        if (message.query_id.size() > 128 || tasks == nullptr || !tasks->is_array() ||
+            tasks->as_array().size() > kMaxQueryTaskIds) {
+            return false;
+        }
+        for (const JsonValue& item : tasks->as_array()) {
+            if (!item.is_object()) {
+                return false;
+            }
+            TaskQueryRecord record;
+            record.task_id = get_string(item, "task_id");
+            record.direction = get_string(item, "direction");
+            record.mapping_id = get_string(item, "mapping_id");
+            record.root_id = get_string(item, "root_id");
+            record.path = get_string(item, "path");
+            record.digest = get_string(item, "digest");
+            record.state = get_string(item, "state");
+            if (record.task_id.empty() || record.task_id.size() > 128 ||
+                (record.direction != "receive" && record.direction != "serve") ||
+                record.mapping_id.size() > 128 || record.root_id.size() > 128 ||
+                record.path.size() > kMaxPathBytes || record.state.empty() ||
+                record.state.size() > 32 || !is_query_record_state(record.state) ||
+                !get_digest(item, "digest", record.digest)) {
+                return false;
+            }
+            if (!get_decimal_u64(item, "size_bytes", record.size_bytes) ||
+                record.size_bytes > kMaxQueryTaskBytes ||
+                !get_decimal_u64(item, "transferred_bytes", record.transferred_bytes) ||
+                record.transferred_bytes > record.size_bytes ||
+                !get_decimal_u64(item, "generation", record.generation) ||
+                !get_decimal_u64(item, "updated_utc", record.updated_utc)) {
+                return false;
+            }
+            message.tasks.push_back(std::move(record));
+        }
+    } else if (tasks != nullptr) {
+        return false;
+    }
     return true;
 }
 

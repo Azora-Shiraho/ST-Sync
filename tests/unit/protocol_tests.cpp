@@ -391,7 +391,7 @@ STSYNC_TEST(capability_negotiation) {
 
     peer.canonicalize();
     STSYNC_CHECK(std::is_sorted(peer.names.begin(), peer.names.end()));
-    STSYNC_CHECK_EQ(known_capability_count(), static_cast<std::size_t>(12));
+    STSYNC_CHECK_EQ(known_capability_count(), static_cast<std::size_t>(13));
     STSYNC_CHECK(is_known_capability(known_capability(0)));
     STSYNC_CHECK(!is_known_capability("unknown.capability"));
 }

@@ -68,7 +68,21 @@ list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/legacy_http_client.hpp
     src/runtime/legacy_http_client.cpp
     src/runtime/legacy_receive_task.hpp
-    src/runtime/legacy_receive_task.cpp)
+    src/runtime/legacy_receive_task.cpp
+    # §14 reverse share service and cross-end task query.
+    src/runtime/native_share.hpp
+    src/runtime/native_share.cpp
+    src/runtime/native_task_store.hpp
+    src/runtime/native_task_store.cpp)
+
+# DG6: verified staging -> runtime material deployment. The gate is Qt free and
+# the controller reuses the transaction journal and the shared consensus.
+list(APPEND STSYNC_DESKTOP_ENGINE_SOURCES
+    src/engine/deploy_gate.hpp
+    src/engine/deploy_gate.cpp)
+list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
+    src/runtime/deployment_controller.hpp
+    src/runtime/deployment_controller.cpp)
 
 # src/runtime/sync_controller.cpp is the P3 sync orchestration: it runs the Qt
 # free engine off the window thread and publishes the preview and the run result.
@@ -195,6 +209,7 @@ add_executable(stsync_desktop_tests
     tests/engine_tests.cpp
     tests/runtime_tests.cpp
     tests/sync_tests.cpp
+    tests/deploy_tests.cpp
     tests/desktop_test_main.cpp)
 target_include_directories(stsync_desktop_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"

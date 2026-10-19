@@ -1,16 +1,67 @@
 #include "runtime/native_session.hpp"
 
 #include <QDateTime>
+#include <QFileInfo>
 #include <QNetworkProxy>
 #include <QUuid>
+#include <algorithm>
 #include "stsync/protocol/frame.hpp"
 #include "stsync/protocol/confirmation.hpp"
 #include "stsync/core/content.hpp"
 #include "stsync/core/relative_path.hpp"
+#include "stsync/core/sha256.hpp"
 #include "stsync/core/tavern_layout.hpp"
 
 namespace stsync::desktop {
 namespace p = stsync::protocol;
+namespace {
+
+constexpr std::size_t kChunkBytes = 64 * 1024;
+constexpr std::size_t kManifestBatchEntries = 32;
+constexpr std::uint64_t kProgressSaveBytes = 4ull * 1024 * 1024;
+constexpr qint64 kProgressSaveMs = 1000;
+
+quint64 now_utc_ns() {
+    return static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()) * 1000000ull;
+}
+
+QString from_std(const std::string& text) { return QString::fromStdString(text); }
+
+std::string field_string(const p::JsonValue& body, const char* name) {
+    const p::JsonValue* value = body.find(name);
+    if (value == nullptr || !value->is_string()) return {};
+    return std::string(value->as_string());
+}
+
+p::ErrorCategory classify_share_error(const QString& error) {
+    if (error.contains(QStringLiteral("上限")) || error.contains(QStringLiteral("过大"))) {
+        return p::ErrorCategory::kQuotaExceeded;
+    }
+    if (error.contains(QStringLiteral("冲突")) || error.contains(QStringLiteral("不兼容")) ||
+        error.contains(QStringLiteral("路径"))) {
+        return p::ErrorCategory::kPathRejected;
+    }
+    if (error.contains(QStringLiteral("失效")) || error.contains(QStringLiteral("没有")) ||
+        error.contains(QStringLiteral("授权"))) {
+        return p::ErrorCategory::kAuthorizationDenied;
+    }
+    return p::ErrorCategory::kStorageUnavailable;
+}
+
+}  // namespace
+
+struct NativeSession::ServeFile {
+    bool active{true};
+    QString task_id, mapping_id, root_id, path, digest_hex;
+    quint64 size{0}, sent{0}, saved_sent{0}, generation{0};
+    std::uint32_t stream{0}, sequence{0};
+    QFile file;
+    stsync::core::Sha256 hash;
+    bool hash_done{false};
+    bool awaiting_ack{false};
+    bool awaiting_result{false};
+    qint64 last_save_ms{0};
+};
 
 NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     const QString& expected_fingerprint, bool initiator, QObject* parent)
@@ -48,7 +99,9 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     QObject::connect(&m_socket, &QSslSocket::readyRead, this, [this] { read(); });
     QObject::connect(&m_socket, &QSslSocket::disconnected, this, [this] {
         m_timer.stop();
+        m_reply_timer.stop();
         if (m_state != State::Failed) m_state = State::Closed;
+        if (serving()) finish_serve(QStringLiteral("interrupted"), QStringLiteral("连接已断开"));
     });
     QObject::connect(&m_socket, &QSslSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
         if (m_state != State::Closed && m_state != State::Failed)
@@ -57,6 +110,39 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     m_timer.setSingleShot(true);
     QObject::connect(&m_timer, &QTimer::timeout, this, [this] { fail(QStringLiteral("原生会话等待超时")); });
     m_timer.start(static_cast<int>(p::kAckTimeoutMs));
+    // §14.4/§14.7: chunk acknowledgement, terminal receipt and task query all use
+    // the public fifteen second reply bound, independent of session inactivity.
+    m_reply_timer.setSingleShot(true);
+    QObject::connect(&m_reply_timer, &QTimer::timeout, this, [this] {
+        if (m_serve != nullptr && (m_serve->awaiting_ack || m_serve->awaiting_result)) {
+            send_error(m_envelope, p::ErrorCategory::kTransferInterrupted,
+                       QStringLiteral("文件块确认等待超时。"));
+            m_transfer_error = QStringLiteral("文件传输等待确认超时，请重试。");
+            publish_event(QStringLiteral("文件中断：task=%1 等待确认超时").arg(serving_task_id()));
+            finish_serve(QStringLiteral("interrupted"), QStringLiteral("等待确认超时"));
+        } else if (m_query_pending) {
+            m_query_pending = false;
+            m_query_error = QStringLiteral("任务查询等待应答超时。");
+            publish_event(m_query_error);
+        }
+    });
+}
+
+NativeSession::~NativeSession() = default;
+
+void NativeSession::attach_share(NativeShareStore* shares, NativeShareSource* source) {
+    m_shares = shares;
+    m_source = source;
+}
+
+void NativeSession::attach_task_store(NativeTaskStore* tasks) { m_tasks = tasks; }
+
+void NativeSession::set_event_handler(std::function<void(const QString&)> handler) {
+    m_event = std::move(handler);
+}
+
+void NativeSession::publish_event(const QString& text) {
+    if (m_event) m_event(text);
 }
 
 void NativeSession::fail(const QString& error) {
@@ -64,7 +150,22 @@ void NativeSession::fail(const QString& error) {
     m_error = error;
     m_state = State::Failed;
     m_timer.stop();
+    m_reply_timer.stop();
     m_socket.abort();
+}
+
+p::CapabilitySet NativeSession::advertised_capabilities() const {
+    p::CapabilitySet capabilities;
+    capabilities.add("protocol.native");
+    capabilities.add("identity.compare.v1");
+    // §14.1: the serve side is advertised once a share exists; a later grant or
+    // revoke is published with capability_report.
+    if (m_shares != nullptr && m_shares->any_active()) {
+        capabilities.add("file.read.manifest");
+        capabilities.add("file.read.content");
+    }
+    if (m_tasks != nullptr) capabilities.add("task.query");
+    return capabilities;
 }
 
 void NativeSession::encrypted() {
@@ -94,8 +195,7 @@ void NativeSession::encrypted() {
         hello.platform = "windows";
         hello.app_version = "0.1.0";
         hello.nonce = m_nonce;
-        hello.capabilities.add("protocol.native");
-        hello.capabilities.add("identity.compare.v1");
+        hello.capabilities = advertised_capabilities();
         send(p::MessageType::kHello, p::to_json(hello));
     }
 }
@@ -119,6 +219,40 @@ void NativeSession::send(p::MessageType type, const p::JsonValue& body) {
     if (m_socket.write(bytes) != bytes.size()) fail(QStringLiteral("原生控制发送失败"));
 }
 
+void NativeSession::send_binary(quint32 stream, quint32 sequence, const QByteArray& payload) {
+    if (m_state != State::Ready || !m_socket.isEncrypted() || payload.isEmpty() ||
+        static_cast<std::size_t>(payload.size()) > p::kMaxFileChunkPayload) {
+        fail(QStringLiteral("原生文件块发送状态无效"));
+        return;
+    }
+    p::FrameHeader header;
+    header.type = p::MessageType::kFileChunk;
+    header.flags = static_cast<std::uint16_t>(p::MessageFlag::kBinaryPayload);
+    header.stream_id = stream;
+    header.sequence = sequence;
+    header.payload_length = static_cast<std::uint64_t>(payload.size());
+    header.payload_crc32 = p::crc32(reinterpret_cast<const std::uint8_t*>(payload.constData()),
+                                   static_cast<std::size_t>(payload.size()));
+    const auto encoded = p::encode_header(header);
+    QByteArray bytes(reinterpret_cast<const char*>(encoded.data()), static_cast<qsizetype>(encoded.size()));
+    bytes.append(payload);
+    if (m_socket.write(bytes) != bytes.size()) {
+        fail(QStringLiteral("原生文件块发送失败"));
+        return;
+    }
+    if (m_socket.bytesToWrite() > static_cast<qint64>(p::kMaxInflightBytes))
+        fail(QStringLiteral("原生文件发送队列超出上限"));
+}
+
+void NativeSession::send_error(const p::ControlEnvelope& envelope, p::ErrorCategory category,
+                               const QString& detail) {
+    p::ErrorMessage message;
+    message.envelope = envelope;
+    message.category = category;
+    message.detail = detail.toStdString();
+    send(p::MessageType::kError, p::to_json(message));
+}
+
 void NativeSession::send_envelope(p::MessageType type) { send(type, p::to_json(m_envelope, type)); }
 
 void NativeSession::read() {
@@ -132,13 +266,16 @@ void NativeSession::read() {
             fail(QStringLiteral("原生控制帧头无效")); return;
         }
         const bool binary = header.type == p::MessageType::kFileChunk;
-        if (binary ? (m_state != State::Ready || !m_receiving || header.stream_id != m_stream ||
-                header.sequence != m_chunk_sequence || header.payload_length == 0 ||
+        if (binary) {
+            if (m_state != State::Ready || header.payload_length == 0 ||
                 header.payload_length > p::kMaxFileChunkPayload ||
-                header.flags != static_cast<std::uint16_t>(p::MessageFlag::kBinaryPayload)) :
-            (header.payload_length > p::kMaxControlPayload || header.stream_id != 0 ||
-                header.sequence != m_received || header.flags != static_cast<std::uint16_t>(p::MessageFlag::kControlJson))) {
-            fail(QStringLiteral("原生文件或控制流无效")); return;
+                header.flags != static_cast<std::uint16_t>(p::MessageFlag::kBinaryPayload)) {
+                fail(QStringLiteral("原生文件流无效")); return;
+            }
+        } else if (header.payload_length > p::kMaxControlPayload || header.stream_id != 0 ||
+                   header.sequence != m_received ||
+                   header.flags != static_cast<std::uint16_t>(p::MessageFlag::kControlJson)) {
+            fail(QStringLiteral("原生控制流无效")); return;
         }
         const auto size = static_cast<qsizetype>(p::kHeaderSize + header.payload_length);
         if (m_buffer.size() < size) {
@@ -153,7 +290,14 @@ void NativeSession::read() {
             fail(QStringLiteral("原生控制内容校验失败")); return;
         }
         if (binary) {
-            m_buffer.remove(0, size); ++m_chunk_sequence;
+            m_buffer.remove(0, size);
+            // A chunk for a cancelled or finished receive stream is consumed
+            // without failing the session: cancel races with one queued chunk.
+            if (!m_receiving || header.stream_id != m_stream ||
+                header.sequence != m_chunk_sequence) {
+                continue;
+            }
+            ++m_chunk_sequence;
             if (!m_receive->append(payload, &m_transfer_error)) { fail(m_transfer_error); return; }
             p::TaskStatusMessage acknowledgement;
             acknowledgement.envelope = m_envelope;
@@ -162,8 +306,9 @@ void NativeSession::read() {
             acknowledgement.state = p::TaskState::kPreTransfer;
             acknowledgement.transferred_bytes = m_receive->bytes();
             acknowledgement.total_bytes = m_receiving_entry.size_bytes;
-            acknowledgement.progress_percent = static_cast<std::uint8_t>(
-                acknowledgement.transferred_bytes * 100 / acknowledgement.total_bytes);
+            acknowledgement.progress_percent = m_receiving_entry.size_bytes == 0 ? 100 :
+                static_cast<std::uint8_t>(acknowledgement.transferred_bytes * 100 /
+                                          acknowledgement.total_bytes);
             send(p::MessageType::kTaskStatus, p::to_json(acknowledgement));
             m_timer.start(static_cast<int>(p::kInactivityTimeoutMs));
             continue;
@@ -205,8 +350,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
             ack.platform = "windows";
             ack.accepted_nonce = hello.nonce;
             ack.pairing_required = !m_local_confirmed;
-            ack.capabilities.add("protocol.native");
-            ack.capabilities.add("identity.compare.v1");
+            ack.capabilities = advertised_capabilities();
             send(p::MessageType::kHelloAck, p::to_json(ack));
         } else if (m_initiator && type == p::MessageType::kHelloAck) {
             p::HelloAckMessage ack;
@@ -246,6 +390,15 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         send_envelope(p::MessageType::kPong);
     } else if (type == p::MessageType::kPong && m_state == State::Ready) {
         ++m_pongs;
+    } else if (type == p::MessageType::kCapabilityReport && m_state == State::Ready) {
+        p::CapabilityReportMessage report;
+        if (!p::from_json(body, report) ||
+            !report.required_capabilities.unknown_names().empty()) {
+            fail(QStringLiteral("原生能力报告无效")); return;
+        }
+        m_remote_capabilities = report.capabilities;
+        publish_event(QStringLiteral("对端能力已刷新：%1")
+            .arg(static_cast<int>(m_remote_capabilities.names.size())));
     } else if (type == p::MessageType::kManifestResponse && m_state == State::Ready && m_manifest_busy) {
         p::ManifestBatchMessage batch;
         if (!p::from_json(body, batch) || batch.sequence != m_manifest_sequence++ ||
@@ -269,21 +422,110 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
             m_manifest.entries.push_back({item.path, item.size_bytes, digest, item.mtime_ns});
         }
         if (!batch.more) { m_manifest_busy = false; m_manifest_ready = true; }
+    } else if (type == p::MessageType::kManifestRequest && m_state == State::Ready) {
+        serve_manifest(envelope, body);
+    } else if (type == p::MessageType::kFileRequest && m_state == State::Ready) {
+        serve_file(envelope, body);
+    } else if (type == p::MessageType::kTaskStatus && m_state == State::Ready) {
+        p::TaskStatusMessage status;
+        if (!p::from_json(body, status)) { fail(QStringLiteral("原生任务状态消息无效")); return; }
+        if (status.request == "query") {
+            answer_query(envelope, status);
+        } else {
+            handle_ack(status);
+        }
+    } else if (type == p::MessageType::kTaskResult && m_state == State::Ready) {
+        p::TaskResultMessage result;
+        if (!p::from_json(body, result)) { fail(QStringLiteral("原生任务结果消息无效")); return; }
+        if (!result.query_id.empty() && m_query_pending &&
+            from_std(result.query_id) == m_query_id) {
+            m_query_pending = false;
+            m_reply_timer.stop();
+            m_query_result.clear();
+            for (const p::TaskQueryRecord& item : result.tasks) {
+                NativeTaskRecord record;
+                record.task_id = from_std(item.task_id);
+                record.peer = peer_id();
+                record.direction = from_std(item.direction);
+                record.mapping_id = from_std(item.mapping_id);
+                record.root_id = from_std(item.root_id);
+                record.path = from_std(item.path);
+                record.digest = from_std(item.digest);
+                record.state = from_std(item.state);
+                record.size_bytes = item.size_bytes;
+                record.transferred_bytes = item.transferred_bytes;
+                record.generation = item.generation;
+                record.updated_utc = item.updated_utc;
+                m_query_result.push_back(record);
+            }
+            publish_event(QStringLiteral("任务查询应答：query_id=%1 tasks=%2")
+                .arg(m_query_id).arg(m_query_result.size()));
+        } else if (serving()) {
+            handle_result(result);
+        } else {
+            fail(QStringLiteral("原生会话状态或操作能力不符"));
+        }
+    } else if (type == p::MessageType::kTaskCancel && m_state == State::Ready) {
+        const std::string task_id = field_string(body, "task_id");
+        if (serving() && from_std(task_id) == serving_task_id()) {
+            publish_event(QStringLiteral("文件中断：task=%1 接收方已取消").arg(serving_task_id()));
+            finish_serve(QStringLiteral("failed"), QStringLiteral("接收方已取消"));
+        } else {
+            send_error(envelope, p::ErrorCategory::kTaskNotFound,
+                       QStringLiteral("没有匹配的进行中任务。"));
+        }
     } else if (type == p::MessageType::kFileEnd && m_state == State::Ready && m_receiving) {
         const auto field = [&](const char* name) { const auto* v = body.find(name); return v ? std::string(v->as_string()) : std::string{}; };
         const auto* stream = body.find("stream_id");
-        if (field("task_id") != m_receive->id().toStdString() || field("mapping_id") != m_manifest.mapping_id ||
-            field("root_id") != m_root_id.toStdString() || field("path") != m_receiving_entry.path ||
-            field("digest") != "sha256:" + m_receiving_entry.digest || field("size_bytes") != std::to_string(m_receiving_entry.size_bytes) ||
-            !stream || stream->as_int(-1) != m_stream || !m_receive->finish(&m_transfer_error)) {
+        const bool matches = field("task_id") == m_receive->id().toStdString() &&
+            field("mapping_id") == m_manifest.mapping_id &&
+            field("root_id") == m_root_id.toStdString() &&
+            field("path") == m_receiving_entry.path &&
+            field("digest") == "sha256:" + m_receiving_entry.digest &&
+            field("size_bytes") == std::to_string(m_receiving_entry.size_bytes) &&
+            stream != nullptr && stream->as_int(-1) == static_cast<std::int64_t>(m_stream);
+        if (!matches || !m_receive->finish(&m_transfer_error)) {
+            if (m_terminal_receipt)
+                send_error(m_envelope, p::ErrorCategory::kContentMismatch,
+                           QStringLiteral("接收内容未通过校验，请重新接收。"));
             fail(QStringLiteral("接收结果未通过校验，请重新接收。")); return;
         }
         m_receiving = false;
-    } else if (type == p::MessageType::kError && m_state == State::Ready && file_busy()) {
+        upsert_receive_record(from_std(m_receive->id().toStdString()), QStringLiteral("verified"),
+                              m_receiving_entry.size_bytes);
+        if (m_terminal_receipt) {
+            p::TaskResultMessage receipt;
+            receipt.envelope = m_envelope;
+            receipt.envelope.task_id = m_receive->id().toStdString();
+            receipt.mapping_id = m_manifest.mapping_id;
+            receipt.state = p::TaskState::kCompleted;
+            receipt.generation = 0;
+            receipt.outcome = "verified";
+            receipt.digest = "sha256:" + m_receiving_entry.digest;
+            receipt.size_bytes = m_receiving_entry.size_bytes;
+            receipt.transferred_bytes = m_receiving_entry.size_bytes;
+            send(p::MessageType::kTaskResult, p::to_json(receipt));
+        }
+    } else if (type == p::MessageType::kError && m_state == State::Ready &&
+               (serving() || m_manifest_busy || m_receiving || m_query_pending)) {
         p::ErrorMessage error;
         if (!p::from_json(body, error)) { fail(QStringLiteral("文件操作返回无效错误")); return; }
-        m_transfer_error = QStringLiteral("无法读取手机共享内容。请在手机上允许访问，并重新读取清单。");
-        m_manifest_busy = false; m_manifest_ready = false; m_receiving = false; m_receive.reset();
+        const QString detail = QStringLiteral("对端返回错误：%1")
+            .arg(QString::fromStdString(p::to_string(error.category)));
+        if (serving()) {
+            m_transfer_error = detail;
+            finish_serve(QStringLiteral("failed"), detail);
+        }
+        if (m_manifest_busy || m_receiving) {
+            m_transfer_error = QStringLiteral("无法读取手机共享内容。请在手机上允许访问，并重新读取清单。");
+            m_manifest_busy = false; m_manifest_ready = false; m_receiving = false; m_receive.reset();
+        }
+        if (m_query_pending) {
+            m_query_pending = false;
+            m_reply_timer.stop();
+            m_query_error = detail;
+            publish_event(m_query_error);
+        }
     } else if (type == p::MessageType::kSessionClose) {
         m_state = State::Closed;
         m_socket.disconnectFromHost();
@@ -347,7 +589,13 @@ bool NativeSession::receive_file(std::size_t index, const QString& data_space) {
     m_receiving_entry = m_manifest.entries[index];
     if (!m_receive->begin(data_space, peer_id(), QString::fromStdString(m_manifest.mapping_id), m_root_id,
         m_receiving_entry, &m_transfer_error)) { m_receive.reset(); return false; }
-    if (m_receive->complete()) return true;
+    if (m_receive->complete()) {
+        upsert_receive_record(from_std(m_receive->id().toStdString()), QStringLiteral("verified"),
+                              m_receiving_entry.size_bytes);
+        return m_transfer_error.isEmpty();
+    }
+    upsert_receive_record(from_std(m_receive->id().toStdString()), QStringLiteral("pending"), 0);
+    if (!m_transfer_error.isEmpty()) { m_receive.reset(); return false; }
     auto envelope = m_envelope; envelope.task_id = m_receive->id().toStdString();
     auto object = p::to_json(envelope, p::MessageType::kFileRequest).as_object();
     object.emplace_back("mapping_id", p::JsonValue::string(m_manifest.mapping_id));
@@ -360,4 +608,416 @@ bool NativeSession::receive_file(std::size_t index, const QString& data_space) {
     send(p::MessageType::kFileRequest, p::JsonValue::object(std::move(object)));
     return m_state == State::Ready;
 }
+
+bool NativeSession::cancel_transfer() {
+    if (m_state != State::Ready || !m_receiving) return false;
+    p::ControlEnvelope envelope = m_envelope;
+    const QString task_id = m_receive ? m_receive->id() : QString{};
+    envelope.task_id = task_id.toStdString();
+    auto object = p::to_json(envelope, p::MessageType::kTaskCancel).as_object();
+    object.emplace_back("mapping_id", p::JsonValue::string(m_manifest.mapping_id));
+    send(p::MessageType::kTaskCancel, p::JsonValue::object(std::move(object)));
+    upsert_receive_record(task_id, QStringLiteral("interrupted"),
+                          m_receive ? m_receive->bytes() : 0);
+    m_receiving = false;
+    m_chunk_sequence = 0;
+    m_receive.reset();
+    publish_event(QStringLiteral("接收中断：task=%1 已取消").arg(task_id));
+    return m_state == State::Ready;
+}
+
+bool NativeSession::report_capabilities() {
+    if (m_state != State::Ready) return false;
+    p::CapabilityReportMessage report;
+    report.envelope = m_envelope;
+    report.revision = ++m_capability_revision;
+    report.capabilities = advertised_capabilities();
+    send(p::MessageType::kCapabilityReport, p::to_json(report));
+    return m_state == State::Ready;
+}
+
+bool NativeSession::peer_can(std::string_view capability) const {
+    return m_state == State::Ready && m_remote_capabilities.has(capability);
+}
+
+bool NativeSession::serving() const { return m_serve != nullptr && m_serve->active; }
+
+QString NativeSession::serving_task_id() const {
+    return m_serve != nullptr ? m_serve->task_id : QString{};
+}
+
+bool NativeSession::share_mapping(NativeShareMapping* mapping) const {
+    return m_shares != nullptr && m_shares->mapping(peer_id(), mapping);
+}
+
+void NativeSession::upsert_receive_record(const QString& task_id, const QString& state,
+                                          quint64 transferred) {
+    if (m_tasks == nullptr || task_id.isEmpty()) return;
+    NativeTaskRecord record;
+    record.task_id = task_id;
+    record.peer = peer_id();
+    record.direction = QStringLiteral("receive");
+    record.mapping_id = from_std(m_manifest.mapping_id);
+    record.root_id = m_root_id;
+    record.path = from_std(m_receiving_entry.path);
+    record.digest = QStringLiteral("sha256:") + from_std(m_receiving_entry.digest);
+    record.state = state;
+    record.size_bytes = m_receiving_entry.size_bytes;
+    record.transferred_bytes = transferred;
+    record.generation = 0;
+    record.updated_utc = now_utc_ns();
+    QString error;
+    if (!m_tasks->upsert(record, &error)) m_transfer_error = error;
+}
+
+void NativeSession::serve_manifest(const p::ControlEnvelope& envelope, const p::JsonValue& body) {
+    if (serving()) {
+        send_error(envelope, p::ErrorCategory::kServiceBusy,
+                   QStringLiteral("文件传输进行中，请稍后重新读取清单。"));
+        return;
+    }
+    NativeShareMapping mapping;
+    if (m_shares == nullptr || m_source == nullptr || !share_mapping(&mapping)) {
+        send_error(envelope, p::ErrorCategory::kAuthorizationDenied,
+                   QStringLiteral("当前设备没有可用的共享范围。"));
+        return;
+    }
+    const std::string requested_mapping = field_string(body, "mapping_id");
+    const std::string requested_root = field_string(body, "root_id");
+    if ((!requested_mapping.empty() &&
+         from_std(requested_mapping) != mapping.mapping_id) ||
+        (!requested_root.empty() && from_std(requested_root) != mapping.root_id)) {
+        send_error(envelope, p::ErrorCategory::kStaleGeneration,
+                   QStringLiteral("共享范围已变化，请重新读取清单。"));
+        return;
+    }
+    Manifest manifest;
+    QString error;
+    if (!NativeShareSource::scan(mapping, &manifest, &error)) {
+        send_error(envelope, classify_share_error(error), error);
+        publish_event(QStringLiteral("清单失败：%1").arg(error));
+        return;
+    }
+    m_shared_manifest = manifest;
+    m_shared_mapping_id = mapping.mapping_id;
+    m_shared_root_id = mapping.root_id;
+    m_shared_manifest_ready = true;
+    m_shared_batches = 0;
+    m_shared_entries = static_cast<quint64>(manifest.entries.size());
+    std::size_t offset = 0;
+    std::uint64_t sequence = 0;
+    while (true) {
+        p::ManifestBatchMessage batch;
+        batch.envelope = envelope;
+        batch.mapping_id = mapping.mapping_id.toStdString();
+        batch.root_id = mapping.root_id.toStdString();
+        batch.sequence = sequence++;
+        const std::size_t end = std::min(offset + kManifestBatchEntries, manifest.entries.size());
+        for (std::size_t index = offset; index < end; ++index) {
+            const ManifestEntry& entry = manifest.entries[index];
+            p::ManifestEntry item;
+            item.path = entry.path;
+            item.present = true;
+            item.size_bytes = entry.size_bytes;
+            item.digest = "sha256:" + entry.digest;
+            item.mtime_ns = entry.mtime_ns;
+            batch.entries.push_back(std::move(item));
+        }
+        batch.more = end < manifest.entries.size();
+        send(p::MessageType::kManifestResponse, p::to_json(batch));
+        if (m_state == State::Failed) return;
+        ++m_shared_batches;
+        if (!batch.more) break;
+        offset = end;
+    }
+    publish_event(QStringLiteral("清单应答：batches=%1 entries=%2")
+        .arg(m_shared_batches).arg(m_shared_entries));
+}
+
+void NativeSession::serve_file(const p::ControlEnvelope& envelope, const p::JsonValue& body) {
+    p::FileReadMessage request;
+    if (!p::from_json(body, request, p::MessageType::kFileRequest)) {
+        send_error(envelope, p::ErrorCategory::kInvalidFrame,
+                   QStringLiteral("文件请求字段无效。"));
+        return;
+    }
+    if (serving()) {
+        send_error(envelope, p::ErrorCategory::kServiceBusy,
+                   QStringLiteral("同一方向已有文件在传输，请稍后重试。"));
+        return;
+    }
+    NativeShareMapping mapping;
+    if (m_shares == nullptr || m_source == nullptr || !share_mapping(&mapping)) {
+        send_error(envelope, p::ErrorCategory::kAuthorizationDenied,
+                   QStringLiteral("当前设备没有可用的共享范围。"));
+        return;
+    }
+    if (from_std(request.mapping_id) != mapping.mapping_id ||
+        from_std(request.root_id) != mapping.root_id) {
+        send_error(envelope, p::ErrorCategory::kStaleGeneration,
+                   QStringLiteral("共享范围已变化，请重新读取清单。"));
+        return;
+    }
+    if (!m_shared_manifest_ready || m_shared_mapping_id != mapping.mapping_id ||
+        m_shared_root_id != mapping.root_id) {
+        send_error(envelope, p::ErrorCategory::kStaleGeneration,
+                   QStringLiteral("请先读取共享清单再请求文件。"));
+        return;
+    }
+    const ManifestEntry* entry = m_shared_manifest.find(request.path);
+    if (entry == nullptr) {
+        send_error(envelope, p::ErrorCategory::kPathRejected,
+                   QStringLiteral("文件不在共享清单中。"));
+        return;
+    }
+    if (entry->size_bytes != request.size_bytes ||
+        "sha256:" + entry->digest != request.digest) {
+        send_error(envelope, p::ErrorCategory::kStaleGeneration,
+                   QStringLiteral("共享文件已变化，请重新读取清单。"));
+        return;
+    }
+    auto serve = std::make_unique<ServeFile>();
+    serve->task_id = from_std(request.envelope.task_id);
+    serve->mapping_id = mapping.mapping_id;
+    serve->root_id = mapping.root_id;
+    serve->path = from_std(entry->path);
+    serve->digest_hex = from_std(entry->digest);
+    serve->size = entry->size_bytes;
+    serve->generation = 0;
+    serve->stream = request.stream_id;
+    serve->last_save_ms = QDateTime::currentMSecsSinceEpoch();
+    QString error;
+    if (!NativeShareSource::open(mapping, serve->path, *entry, &serve->file, &error)) {
+        send_error(envelope, p::ErrorCategory::kStorageUnavailable, error);
+        return;
+    }
+    m_serve = std::move(serve);
+    if (!save_serve_record(QStringLiteral("pending"))) {
+        const QString message = m_transfer_error;
+        send_error(envelope, p::ErrorCategory::kStorageUnavailable, message);
+        m_serve.reset();
+        return;
+    }
+    publish_event(QStringLiteral("文件请求：task=%1 path=%2 size=%3 stream=%4")
+        .arg(m_serve->task_id, m_serve->path).arg(m_serve->size).arg(m_serve->stream));
+    continue_serve();
+}
+
+bool NativeSession::save_serve_record(const QString& state) {
+    if (m_tasks == nullptr || m_serve == nullptr) return true;
+    NativeTaskRecord record;
+    record.task_id = m_serve->task_id;
+    record.peer = peer_id();
+    record.direction = QStringLiteral("serve");
+    record.mapping_id = m_serve->mapping_id;
+    record.root_id = m_serve->root_id;
+    record.path = m_serve->path;
+    record.digest = QStringLiteral("sha256:") + m_serve->digest_hex;
+    record.state = state;
+    record.size_bytes = m_serve->size;
+    record.transferred_bytes = state == QStringLiteral("verified") ? m_serve->size : m_serve->sent;
+    record.generation = m_serve->generation;
+    record.updated_utc = now_utc_ns();
+    QString error;
+    if (!m_tasks->upsert(record, &error)) {
+        m_transfer_error = error;
+        return false;
+    }
+    m_serve->saved_sent = m_serve->sent;
+    m_serve->last_save_ms = QDateTime::currentMSecsSinceEpoch();
+    return true;
+}
+
+void NativeSession::continue_serve() {
+    if (!serving()) return;
+    NativeShareMapping mapping;
+    if (!share_mapping(&mapping) || from_std(mapping.mapping_id.toStdString()) != m_serve->mapping_id ||
+        from_std(mapping.root_id.toStdString()) != m_serve->root_id) {
+        send_error(m_envelope, p::ErrorCategory::kAuthorizationDenied,
+                   QStringLiteral("共享范围已撤销，传输已停止。"));
+        publish_event(QStringLiteral("文件中断：task=%1 共享已撤销").arg(serving_task_id()));
+        finish_serve(QStringLiteral("interrupted"), QStringLiteral("共享已撤销"));
+        return;
+    }
+    if (m_serve->sent < m_serve->size) {
+        const quint64 amount = std::min<quint64>(m_serve->size - m_serve->sent, kChunkBytes);
+        QByteArray data;
+        QString error;
+        if (!NativeShareSource::read(&m_serve->file, m_serve->sent, amount, &data, &error)) {
+            send_error(m_envelope, p::ErrorCategory::kStorageUnavailable, error);
+            finish_serve(QStringLiteral("interrupted"), error);
+            return;
+        }
+        m_serve->hash.update(data.constData(), static_cast<std::size_t>(data.size()));
+        send_binary(m_serve->stream, m_serve->sequence++, data);
+        if (m_state == State::Failed) { finish_serve(QStringLiteral("failed"), m_error); return; }
+        m_serve->sent += static_cast<quint64>(data.size());
+        m_serve->awaiting_ack = true;
+        m_reply_timer.start(static_cast<int>(p::kAckTimeoutMs));
+        return;
+    }
+    if (!m_serve->hash_done) {
+        m_serve->hash_done = true;
+        const std::string hex = core::to_lower_hex(m_serve->hash.finish());
+        if (hex != m_serve->digest_hex.toStdString()) {
+            send_error(m_envelope, p::ErrorCategory::kContentMismatch,
+                       QStringLiteral("共享文件内容已变化，请重新读取清单。"));
+            finish_serve(QStringLiteral("failed"), QStringLiteral("共享文件内容已变化"));
+            return;
+        }
+    }
+    p::FileReadMessage end;
+    end.envelope = m_envelope;
+    end.envelope.task_id = m_serve->task_id.toStdString();
+    end.mapping_id = m_serve->mapping_id.toStdString();
+    end.root_id = m_serve->root_id.toStdString();
+    end.path = m_serve->path.toStdString();
+    end.digest = "sha256:" + m_serve->digest_hex.toStdString();
+    end.size_bytes = m_serve->size;
+    end.stream_id = m_serve->stream;
+    send(p::MessageType::kFileEnd, p::to_json(end, p::MessageType::kFileEnd));
+    if (m_state == State::Failed) { finish_serve(QStringLiteral("failed"), m_error); return; }
+    m_serve->awaiting_ack = false;
+    m_serve->awaiting_result = true;
+    m_reply_timer.start(static_cast<int>(p::kAckTimeoutMs));
+}
+
+void NativeSession::handle_ack(const p::TaskStatusMessage& message) {
+    if (!serving()) { fail(QStringLiteral("原生会话状态或操作能力不符")); return; }
+    if (!m_serve->awaiting_ack) { fail(QStringLiteral("文件块确认状态不符")); return; }
+    if (from_std(message.envelope.task_id) != m_serve->task_id ||
+        from_std(message.mapping_id) != m_serve->mapping_id ||
+        message.state != p::TaskState::kPreTransfer ||
+        message.transferred_bytes != m_serve->sent || message.total_bytes != m_serve->size ||
+        message.generation != 0) {
+        fail(QStringLiteral("文件块确认不符")); return;
+    }
+    m_serve->awaiting_ack = false;
+    ++m_serve_chunks_acked;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (m_serve->sent - m_serve->saved_sent >= kProgressSaveBytes ||
+        now - m_serve->last_save_ms >= kProgressSaveMs) {
+        if (!save_serve_record(QStringLiteral("pending"))) {
+            const QString error = m_transfer_error;
+            send_error(m_envelope, p::ErrorCategory::kStorageUnavailable, error);
+            finish_serve(QStringLiteral("interrupted"), error);
+            return;
+        }
+    }
+    publish_event(QStringLiteral("块确认：task=%1 transferred=%2/%3")
+        .arg(m_serve->task_id).arg(m_serve->sent).arg(m_serve->size));
+    continue_serve();
+}
+
+void NativeSession::handle_result(const p::TaskResultMessage& message) {
+    if (!m_serve->awaiting_result) { fail(QStringLiteral("文件结束确认状态不符")); return; }
+    if (from_std(message.envelope.task_id) != m_serve->task_id ||
+        from_std(message.mapping_id) != m_serve->mapping_id) {
+        fail(QStringLiteral("文件结束确认不符")); return;
+    }
+    if (message.outcome != "verified" || message.state != p::TaskState::kCompleted ||
+        message.size_bytes != m_serve->size || message.transferred_bytes != m_serve->size ||
+        message.digest != "sha256:" + m_serve->digest_hex.toStdString()) {
+        send_error(m_envelope, p::ErrorCategory::kContentMismatch,
+                   QStringLiteral("接收内容未通过校验，请重新接收。"));
+        finish_serve(QStringLiteral("failed"), QStringLiteral("对端校验未通过"));
+        return;
+    }
+    finish_serve(QStringLiteral("verified"), QStringLiteral("内容已校验"));
+}
+
+void NativeSession::finish_serve(const QString& state, const QString& detail) {
+    if (m_serve == nullptr) return;
+    m_reply_timer.stop();
+    if (m_serve->file.isOpen()) m_serve->file.close();
+    const QString task_id = m_serve->task_id;
+    const QString path = m_serve->path;
+    m_serve->active = false;
+    save_serve_record(state);
+    publish_event(QStringLiteral("%1：task=%2 path=%3 %4")
+        .arg(state == QStringLiteral("verified") ? QStringLiteral("文件完成")
+                                                 : QStringLiteral("文件未完成"),
+             task_id, path, detail));
+    m_serve.reset();
+}
+
+void NativeSession::answer_query(const p::ControlEnvelope& envelope,
+                                 const p::TaskStatusMessage& request) {
+    if (m_tasks == nullptr || !m_tasks->usable()) {
+        send_error(envelope, p::ErrorCategory::kUnsupportedCapability,
+                   QStringLiteral("本机任务查询不可用。"));
+        return;
+    }
+    QStringList task_ids;
+    for (const std::string& id : request.task_ids) task_ids.push_back(from_std(id));
+    const QString direction = from_std(request.direction);
+    QVector<NativeTaskRecord> records = m_tasks->query(peer_id(), task_ids, direction, 64);
+    p::TaskResultMessage response;
+    response.envelope = envelope;
+    response.state = p::TaskState::kCompleted;
+    response.generation = 0;
+    response.query_id = request.query_id;
+    for (const NativeTaskRecord& record : records) {
+        p::TaskQueryRecord item;
+        item.task_id = record.task_id.toStdString();
+        item.direction = record.direction.toStdString();
+        item.mapping_id = record.mapping_id.toStdString();
+        item.root_id = record.root_id.toStdString();
+        item.path = record.path.toStdString();
+        item.digest = record.digest.toStdString();
+        item.state = record.state.toStdString();
+        item.size_bytes = record.size_bytes;
+        item.transferred_bytes = record.transferred_bytes;
+        item.generation = record.generation;
+        item.updated_utc = record.updated_utc;
+        response.tasks.push_back(std::move(item));
+    }
+    send(p::MessageType::kTaskResult, p::to_json(response));
+    publish_event(QStringLiteral("任务查询应答：query_id=%1 tasks=%2")
+        .arg(from_std(request.query_id)).arg(response.tasks.size()));
+}
+
+bool NativeSession::query_tasks(const QString& query_id, const QStringList& task_ids,
+                                const QString& direction, QString* error) {
+    const auto fail_query = [error](const QString& message) {
+        if (error != nullptr) *error = message;
+        return false;
+    };
+    if (m_state != State::Ready) return fail_query(QStringLiteral("会话尚未就绪。"));
+    if (m_tasks == nullptr || !m_tasks->usable())
+        return fail_query(QStringLiteral("本机任务记录不可用。"));
+    if (!m_remote_capabilities.has("task.query"))
+        return fail_query(QStringLiteral("对方未声明任务查询能力。"));
+    if (serving()) return fail_query(QStringLiteral("文件传输进行中，请完成后再查询。"));
+    if (m_query_pending) return fail_query(QStringLiteral("已有任务查询等待应答。"));
+    if (query_id.isEmpty() || query_id.size() > 128)
+        return fail_query(QStringLiteral("查询标识无效。"));
+    if (task_ids.size() > 64)
+        return fail_query(QStringLiteral("一次最多查询六十四项任务。"));
+    if (!direction.isEmpty() && direction != QStringLiteral("receive") &&
+        direction != QStringLiteral("serve")) {
+        return fail_query(QStringLiteral("任务方向无效。"));
+    }
+    p::TaskStatusMessage request;
+    request.envelope = m_envelope;
+    request.request = "query";
+    request.query_id = query_id.toStdString();
+    request.direction = direction.toStdString();
+    for (const QString& id : task_ids) {
+        if (id.isEmpty() || id.size() > 128) return fail_query(QStringLiteral("任务标识无效。"));
+        request.task_ids.push_back(id.toStdString());
+    }
+    m_query_id = query_id;
+    m_query_pending = true;
+    m_query_result.clear();
+    m_query_error.clear();
+    send(p::MessageType::kTaskStatus, p::to_json(request));
+    if (m_state != State::Ready) {
+        m_query_pending = false;
+        return fail_query(m_error);
+    }
+    m_reply_timer.start(static_cast<int>(p::kAckTimeoutMs));
+    return true;
+}
+
 }  // namespace stsync::desktop

@@ -31,6 +31,11 @@ if(TARGET stsync_desktop_support)
     target_link_libraries(stsync_legacy_acceptance PRIVATE stsync_desktop_support Qt6::Network)
     add_executable(stsync_tls_acceptance EXCLUDE_FROM_ALL tls_acceptance.cpp)
     target_link_libraries(stsync_tls_acceptance PRIVATE stsync::protocol Qt6::Network)
+
+    # DG6 end-to-end acceptance: deploy gate, transactional deployment and
+    # recovery against a real managed Node instance.
+    add_executable(stsync_deploy_acceptance EXCLUDE_FROM_ALL deploy_acceptance.cpp)
+    target_link_libraries(stsync_deploy_acceptance PRIVATE stsync_desktop_support Qt6::Network)
 endif()
 option(STSYNC_DG1_STANDALONE "Build the DG1 tools as their own project"
        ${STSYNC_DG1_STANDALONE_DEFAULT})

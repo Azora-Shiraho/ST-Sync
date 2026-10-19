@@ -143,6 +143,7 @@ inline constexpr std::string_view kIdentityCompare = "identity.compare.v1";
 inline constexpr std::string_view kFileReadManifest = "file.read.manifest";
 inline constexpr std::string_view kFileReadContent = "file.read.content";
 inline constexpr std::string_view kFileReceiveStage = "file.receive.stage";
+inline constexpr std::string_view kTaskQuery = "task.query";  // §14: query the peer's task records
 inline constexpr std::string_view kContentDeploy = "content.deploy";
 inline constexpr std::string_view kRunManage = "run.manage";
 inline constexpr std::string_view kSaveCoordinate = "save.coordinate";

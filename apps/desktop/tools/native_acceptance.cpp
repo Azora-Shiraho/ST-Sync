@@ -2,6 +2,8 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
+#include <QHash>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QLockFile>
@@ -14,15 +16,21 @@
 #include "runtime/native_identity.hpp"
 #include "runtime/native_session.hpp"
 #include "runtime/native_discovery.hpp"
+#include "runtime/native_share.hpp"
+#include "runtime/native_task_store.hpp"
+#include "stsync/core/content.hpp"
 
 using namespace stsync::desktop;
 namespace {
-bool wait_for(const std::function<bool()>& predicate) {
+bool wait_for(const std::function<bool()>& predicate, int timeout_ms = 6000) {
     QElapsedTimer time;
     time.start();
-    while (!predicate() && time.elapsed() < 6000) {
+    while (!predicate() && time.elapsed() < timeout_ms) {
         QCoreApplication::processEvents();
-        QThread::msleep(1);
+        // Windows timer granularity makes a one millisecond sleep far coarser than
+        // its name suggests, which bounds a 16 MiB chunk-confirmed transfer; yield
+        // instead of sleeping so the loop back run stays bounded in wall time.
+        QThread::yieldCurrentThread();
     }
     return predicate();
 }
@@ -33,11 +41,16 @@ QByteArray bytes(const QString& path) {
 class Listener : public QTcpServer {
 public:
     QString identity, pin;
+    NativeShareStore* shares{nullptr};
+    NativeShareSource* source{nullptr};
+    NativeTaskStore* tasks{nullptr};
     QSslSocket* socket{nullptr};
     NativeSession* session{nullptr};
     void incomingConnection(qintptr descriptor) override {
         socket = new QSslSocket(this);
         session = new NativeSession(*socket, identity, pin, false, socket);
+        if (shares != nullptr) session->attach_share(shares, source);
+        if (tasks != nullptr) session->attach_task_store(tasks);
         if (!socket->setSocketDescriptor(descriptor)) return;
         socket->startServerEncryption();
     }
@@ -199,6 +212,340 @@ int main(int argc, char** argv) {
     file.write(bytes(pathA).left(48));
     file.close();
     check(!load_native_identity(damaged, &identityA, &error), "损坏凭据拒绝读取并保持身份待核验");
+    // -----------------------------------------------------------------------
+    // §14 reverse share service: two local nodes over the loopback interface.
+    // The provider exposes a dedicated share; the reader behaves like the phone:
+    // every chunk is acknowledged with task_status and file_end is answered with
+    // a verified task_result. All samples live under the supplied build root.
+    // -----------------------------------------------------------------------
+    {
+        const auto write_bytes = [](const QString& path, const QByteArray& content) {
+            if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly)) return false;
+            return file.write(content) == content.size();
+        };
+        const QString share_first = root + "/share-source";
+        const QString share_second = root + "/share-source-second";
+        const QString stage = root + "/share-stage";
+        QDir().mkpath(share_first);
+        QDir().mkpath(share_second);
+        QDir().mkpath(stage);
+        QByteArray big;
+        big.reserve(16 * 1024 * 1024);
+        for (int index = 0; index < 16 * 1024 * 1024; ++index)
+            big.append(static_cast<char>((index * 31) % 251));
+        const QByteArray role = QStringLiteral("角色卡样本内容").toUtf8();
+        QHash<QString, QByteArray> expected;
+        expected.insert(QStringLiteral("角色卡/爱丽丝.txt"), role);
+        expected.insert(QStringLiteral("空文件.txt"), QByteArray{});
+        expected.insert(QStringLiteral("大文件.bin"), big);
+        bool samples = write_bytes(share_first + QStringLiteral("/角色卡/爱丽丝.txt"), role) &&
+            write_bytes(share_first + QStringLiteral("/空文件.txt"), QByteArray{}) &&
+            write_bytes(share_first + QStringLiteral("/大文件.bin"), big) &&
+            write_bytes(share_first + QStringLiteral("/.git/config"), QByteArray("ignored")) &&
+            write_bytes(share_first + QStringLiteral("/node_modules/依赖.txt"), QByteArray("ignored")) &&
+            write_bytes(share_first + QStringLiteral("/_sync-report/report.json"), QByteArray("ignored"));
+        for (int index = 1; index <= 40 && samples; ++index) {
+            const QString name = QStringLiteral("批量/样本%1.txt").arg(index, 2, 10, QChar('0'));
+            const QByteArray content = QStringLiteral("样本%1\n").arg(index).toUtf8();
+            expected.insert(name, content);
+            samples = write_bytes(share_first + QLatin1Char('/') + name, content);
+        }
+        samples = samples &&
+            write_bytes(share_second + QStringLiteral("/第二个范围/a.txt"), QByteArray("a")) &&
+            write_bytes(share_second + QStringLiteral("/第二个范围/b.txt"), QByteArray("b"));
+        check(samples, "§14 专用共享样本与暂存目录准备");
+
+        NativeShareStore share_store(root + "/share-store");
+        NativeTaskStore reader_tasks(root + "/tasks-reader");
+        NativeTaskStore provider_tasks(root + "/tasks-provider");
+        QString store_error;
+        const QString device_a = native_device_id(certA);
+        NativeShareMapping mapping;
+        const bool stores_ready = share_store.load(&store_error) &&
+            reader_tasks.load(&store_error) && provider_tasks.load(&store_error);
+        check(stores_ready, "§14 共享与任务记录可加载");
+        check(share_store.grant(device_a, share_first, &mapping, &store_error) &&
+              mapping.mapping_id.size() == 36 && mapping.root_id.size() == 36 &&
+              share_store.mapping(device_a, &mapping), "§14 按设备授权的共享目录记录可保存");
+
+        NativeShareSource source;
+        Listener provider;
+        provider.identity = pathB;
+        provider.pin = native_fingerprint(certA);
+        provider.shares = &share_store;
+        provider.source = &source;
+        provider.tasks = &provider_tasks;
+        const bool listening = provider.listen(QHostAddress::LocalHost, 0);
+        check(listening, "§14 共享服务监听本地回环");
+        QSslSocket socket;
+        NativeSession reader(socket, pathA, native_fingerprint(certB), true);
+        reader.attach_task_store(&reader_tasks);
+        reader.set_terminal_receipt(true);
+        socket.connectToHostEncrypted("127.0.0.1", provider.serverPort());
+        const bool paired = listening && wait_for([&] {
+            return provider.session != nullptr &&
+                reader.state() == NativeSession::State::AwaitingConfirmation &&
+                provider.session->state() == NativeSession::State::AwaitingConfirmation;
+        });
+        if (paired) {
+            reader.confirm_pairing(true);
+            provider.session->confirm_pairing(true);
+        }
+        const bool ready = paired && wait_for([&] {
+            return reader.state() == NativeSession::State::Ready &&
+                provider.session != nullptr &&
+                provider.session->state() == NativeSession::State::Ready;
+        });
+        check(ready, "§14 共享服务完成双方确认并进入可操作状态");
+        if (ready) {
+            QStringList provider_events;
+            provider.session->set_event_handler([&](const QString& text) {
+                provider_events.push_back(text);
+            });
+            check(reader.request_manifest(), "§14 读取方发起清单请求");
+            check(wait_for([&] { return reader.manifest_ready(); }) &&
+                  reader.manifest().entries.size() == 43, "§14 清单包含全部共享文件");
+            check(provider.session->shared_manifest_batches() == 2,
+                  "§14 清单按每批至多 32 项分批");
+            bool excluded = false;
+            bool digest_ok = true;
+            for (const auto& entry : reader.manifest().entries) {
+                const QString path = QString::fromStdString(entry.path);
+                if (path.startsWith(QStringLiteral(".git")) ||
+                    path.startsWith(QStringLiteral("node_modules")) ||
+                    path.startsWith(QStringLiteral("_sync-report"))) {
+                    excluded = true;
+                }
+                const auto expected_content = expected.value(path);
+                const auto digest = stsync::core::ContentDigest::from_bytes(
+                    std::string_view(expected_content.constData(),
+                                     static_cast<std::size_t>(expected_content.size())));
+                if (entry.digest != digest.hex) digest_ok = false;
+            }
+            check(!excluded, "§14 清单应用公共默认排除规则");
+            check(digest_ok, "§14 清单摘要与实际内容一致");
+
+            bool all_received = true;
+            std::uint64_t expected_chunks = 0;
+            QString staged_role, staged_big;
+            for (std::size_t index = 0; index < reader.manifest().entries.size(); ++index) {
+                const auto& entry = reader.manifest().entries[index];
+                const QString path = QString::fromStdString(entry.path);
+                if (entry.size_bytes > 0)
+                    expected_chunks += (entry.size_bytes + 65535) / 65536;
+                if (!reader.receive_file(index, stage)) {
+                    QTextStream(stdout) << "接收诊断：发起失败 index=" << index
+                        << " path=" << path << " size=" << entry.size_bytes
+                        << " error=" << reader.transfer_error()
+                        << " busy=" << reader.file_busy()
+                        << " manifest=" << reader.manifest_ready()
+                        << " stream_cap=" << reader.can_read_files() << '\n';
+                    all_received = false;
+                    break;
+                }
+                if (!wait_for([&] { return !reader.file_busy(); }, 60000)) {
+                    QTextStream(stdout) << "接收诊断：等待超时 index=" << index
+                        << " path=" << path << " size=" << entry.size_bytes
+                        << " received=" << reader.received_bytes()
+                        << " busy=" << reader.file_busy()
+                        << " error=" << reader.transfer_error()
+                        << " reader_state=" << static_cast<int>(reader.state())
+                        << " provider_state=" << static_cast<int>(provider.session->state())
+                        << " serving=" << provider.session->serving()
+                        << " chunks=" << provider.session->serve_chunks_acked() << '\n';
+                    all_received = false;
+                    break;
+                }
+                const QString received = reader.received_path();
+                QFile content(received);
+                if (received.isEmpty() || !reader.transfer_error().isEmpty() ||
+                    !content.open(QIODevice::ReadOnly) ||
+                    content.readAll() != expected.value(path)) {
+                    QTextStream(stdout) << "接收诊断：index=" << index
+                        << " path=" << path << " size=" << entry.size_bytes
+                        << " busy=" << reader.file_busy()
+                        << " received=" << reader.received_bytes()
+                        << " staged=" << received
+                        << " error=" << reader.transfer_error()
+                        << " reader_state=" << static_cast<int>(reader.state())
+                        << " provider_state=" << static_cast<int>(provider.session->state())
+                        << " provider_error=" << provider.session->error()
+                        << " serving=" << provider.session->serving()
+                        << " chunks=" << provider.session->serve_chunks_acked() << '\n';
+                    all_received = false;
+                    break;
+                }
+                if (path == QStringLiteral("角色卡/爱丽丝.txt")) staged_role = received;
+                if (path == QStringLiteral("大文件.bin")) staged_big = received;
+            }
+            check(all_received, "§14 逐块确认并暂存全部共享文件");
+            check(provider.session->serve_chunks_acked() == static_cast<int>(expected_chunks),
+                  "§14 每个文件块都得到读取方确认");
+            // The reader sends the verified receipt after it has the last byte, so
+            // the provider records the last task slightly later: wait for the
+            // terminal state instead of sampling the store mid-write.
+            const bool records_settled = wait_for([&] {
+                const auto current = provider_tasks.query(device_a, {},
+                                                         QStringLiteral("serve"), 100);
+                if (current.size() != 43) return false;
+                for (const auto& record : current)
+                    if (record.state != QStringLiteral("verified")) return false;
+                return true;
+            }, 15000);
+            const auto served = provider_tasks.query(device_a, {}, QStringLiteral("serve"), 100);
+            const auto staged = reader_tasks.query(native_device_id(certB), {},
+                                                   QStringLiteral("receive"), 100);
+            bool records_ok = records_settled && served.size() == 43 && staged.size() == 43;
+            for (const auto& record : served) records_ok = records_ok &&
+                record.state == QStringLiteral("verified") && record.direction == QStringLiteral("serve");
+            for (const auto& record : staged) records_ok = records_ok &&
+                record.state == QStringLiteral("verified") && record.direction == QStringLiteral("receive");
+            if (!records_ok) {
+                QTextStream(stdout) << "任务记录诊断：served=" << served.size()
+                    << " staged=" << staged.size() << '\n';
+                for (const auto& record : served)
+                    QTextStream(stdout) << "  served: " << record.task_id << ' ' << record.state
+                        << ' ' << record.path << '\n';
+                for (const auto& record : staged)
+                    QTextStream(stdout) << "  staged: " << record.task_id << ' ' << record.state
+                        << ' ' << record.path << '\n';
+            }
+            check(records_ok, "§14 双向任务记录原子保存并绑定设备、映射与内容身份");
+
+            std::size_t big_index = 0;
+            std::size_t role_index = 0;
+            for (std::size_t index = 0; index < reader.manifest().entries.size(); ++index) {
+                if (reader.manifest().entries[index].path == "大文件.bin") big_index = index;
+                if (reader.manifest().entries[index].path == "角色卡/爱丽丝.txt") role_index = index;
+            }
+            // Cancel immediately after the request, before the reader processes a
+            // single chunk: the control messages are ordered, so the provider can
+            // serve at most one chunk and then stops at the next boundary. Waiting
+            // first would let the whole file finish inside one event loop turn.
+            // Remove the staged copy of the same content identity first, otherwise
+            // the reader would reuse it and no byte stream would start.
+            check(!staged_big.isEmpty() &&
+                  QDir(QFileInfo(staged_big).absolutePath()).removeRecursively(),
+                  "§14 清除大文件暂存以验证取消");
+            const int events_before_cancel = provider_events.size();
+            check(reader.receive_file(big_index, stage), "§14 取消测试发起文件请求");
+            check(reader.cancel_transfer(), "§14 读取方取消当前文件请求");
+            check(wait_for([&] {
+                      return provider_events.size() > events_before_cancel &&
+                          !provider.session->serving();
+                  }, 15000),
+                  "§14 读取方取消后共享端停止当前文件流");
+            QString cancelled_state;
+            for (const auto& record : provider_tasks.query(device_a, {}, QStringLiteral("serve"), 100))
+                if (record.path == QStringLiteral("大文件.bin")) cancelled_state = record.state;
+            if (cancelled_state != QStringLiteral("failed")) {
+                QTextStream(stdout) << "取消记录诊断：state=" << cancelled_state << '\n';
+                for (const auto& record : provider_tasks.query(device_a, {}, QStringLiteral("serve"), 100))
+                    if (record.path == QStringLiteral("大文件.bin"))
+                        QTextStream(stdout) << "  大文件记录：" << record.task_id << ' '
+                            << record.state << " transferred=" << record.transferred_bytes << '\n';
+            }
+            check(cancelled_state == QStringLiteral("failed"), "§14 取消保存终止记录");
+            check(reader.receive_file(big_index, stage) &&
+                  wait_for([&] { return !reader.file_busy(); }) &&
+                  !reader.received_path().isEmpty() && reader.transfer_error().isEmpty(),
+                  "§14 取消后同一内容身份可重试接收");
+            // The provider's verified receipt arrives after the reader finishes.
+            check(wait_for([&] {
+                      for (const auto& record : provider_tasks.query(device_a, {},
+                                                                    QStringLiteral("serve"), 100))
+                          if (record.path == QStringLiteral("大文件.bin") &&
+                              record.state == QStringLiteral("verified"))
+                              return true;
+                      return false;
+                  }, 15000),
+                  "§14 重试终态持久保存");
+            int big_records = 0;
+            for (const auto& record : provider_tasks.query(device_a, {}, QStringLiteral("serve"), 100))
+                if (record.path == QStringLiteral("大文件.bin")) {
+                    ++big_records;
+                    check(record.state == QStringLiteral("verified"), "§14 重试后任务记录为已验证");
+                }
+            check(big_records == 1, "§14 相同内容身份重试不重复建立任务");
+
+            // Same length, different bytes: the size check passes and the served
+            // content hash must stop the transfer with a retryable error. The
+            // staged copy of the same content identity is removed first, otherwise
+            // the reader would legitimately reuse it instead of downloading.
+            check(!staged_role.isEmpty() &&
+                  QDir(QFileInfo(staged_role).absolutePath()).removeRecursively(),
+                  "§14 清除已暂存内容以验证源端内容变化");
+            const QByteArray tampered(role.size(), 'X');
+            check(write_bytes(share_first + QStringLiteral("/角色卡/爱丽丝.txt"), tampered),
+                  "§14 内容变化样本准备");
+            check(reader.receive_file(role_index, stage), "§14 内容变化发起文件请求");
+            const bool mismatch_ended = wait_for([&] { return !reader.file_busy(); });
+            if (!mismatch_ended || reader.transfer_error().isEmpty()) {
+                QTextStream(stdout) << "内容变化诊断：busy=" << mismatch_ended
+                    << " error=" << reader.transfer_error()
+                    << " state=" << static_cast<int>(reader.state())
+                    << " received=" << reader.received_path() << '\n';
+                check(false, "§14 内容变化以可重试错误终止（诊断见上）");
+            } else {
+                check(true, "§14 内容变化以可重试错误终止");
+            }
+            check(reader.received_path().isEmpty(), "§14 未校验内容不作为完成记录");
+            check(write_bytes(share_first + QStringLiteral("/角色卡/爱丽丝.txt"), role),
+                  "§14 样本恢复");
+            check(reader.request_manifest() && wait_for([&] { return reader.manifest_ready(); }),
+                  "§14 内容恢复后重新读取清单");
+            check(reader.receive_file(role_index, stage) &&
+                  wait_for([&] { return !reader.file_busy(); }) &&
+                  !reader.received_path().isEmpty(),
+                  "§14 恢复后重新接收同一文件");
+
+            QString query_error;
+            check(reader.query_tasks(QStringLiteral("query-serve"), {}, QStringLiteral("serve"),
+                                     &query_error) &&
+                  wait_for([&] { return !reader.query_pending(); }) &&
+                  reader.query_error().isEmpty(), "§14 读取方查询对端服务任务");
+            const auto remote_tasks = reader.query_result();
+            bool directions_ok = remote_tasks.size() == 43;
+            for (const auto& record : remote_tasks)
+                directions_ok = directions_ok &&
+                    record.direction == QStringLiteral("serve") &&
+                    record.state == QStringLiteral("verified");
+            check(directions_ok, "§14 任务查询返回对端记录且不改状态");
+            check(provider.session->query_tasks(QStringLiteral("query-receive"), {},
+                                                QStringLiteral("receive"), &query_error) &&
+                  wait_for([&] { return !provider.session->query_pending(); }) &&
+                  provider.session->query_error().isEmpty() &&
+                  provider.session->query_result().size() == 43,
+                  "§14 共享服务方向查询读取方接收任务");
+            check(reader.query_tasks(QStringLiteral("query-missing"),
+                                     {QStringLiteral("no-such-task")}, {}, &query_error) &&
+                  wait_for([&] { return !reader.query_pending(); }) &&
+                  reader.query_error().isEmpty() && reader.query_result().isEmpty(),
+                  "§14 未知任务标识返回空列表且不报错");
+
+            check(share_store.revoke(device_a, &store_error), "§14 撤销共享记录");
+            check(provider.session->report_capabilities(), "§14 撤销后发布能力报告");
+            check(wait_for([&] { return !reader.peer_can("file.read.manifest"); }),
+                  "§14 读取方按能力报告撤销读取能力");
+            check(!reader.request_manifest(), "§14 撤销后拒绝清单请求");
+            NativeShareMapping second;
+            check(share_store.grant(device_a, share_second, &second, &store_error) &&
+                  second.mapping_id == mapping.mapping_id && second.root_id != mapping.root_id,
+                  "§14 更换共享目录保持映射身份并更换根身份");
+            check(provider.session->report_capabilities() &&
+                  wait_for([&] { return reader.peer_can("file.read.manifest"); }),
+                  "§14 重新授权后发布能力报告");
+            check(reader.request_manifest() &&
+                  wait_for([&] { return reader.manifest_ready(); }) &&
+                  reader.manifest().entries.size() == 2,
+                  "§14 更换目录后按新范围返回清单");
+        }
+        socket.abort();
+        wait_for([&] { return reader.state() != NativeSession::State::Ready; });
+    }
+
     QTextStream(stdout) << "合计：通过 " << passed << " 项，失败 " << failed << " 项\n";
     return failed == 0 ? 0 : 1;
 }

@@ -91,6 +91,28 @@ struct TaskStatusMessage {
     std::uint64_t generation{0};
     std::uint64_t run_intent_revision{0};
     std::string detail;
+    // §14.7 task query request: "query" marks the message as a read-only query
+    // instead of a chunk acknowledgement. The remaining fields carry the filter.
+    std::string request;
+    std::string query_id;
+    std::vector<std::string> task_ids;
+    std::string direction;  // "receive", "serve" or empty for both
+};
+
+// One task record returned by a §14.7 task query. The state is the local receipt
+// state, not the transfer state enumeration: the two answer different questions.
+struct TaskQueryRecord {
+    std::string task_id;
+    std::string direction;  // "receive" or "serve", relative to the queried node
+    std::string mapping_id;
+    std::string root_id;
+    std::string path;
+    std::string digest;
+    std::string state;  // pending, verified, complete, failed, interrupted
+    std::uint64_t size_bytes{0};
+    std::uint64_t transferred_bytes{0};
+    std::uint64_t generation{0};
+    std::uint64_t updated_utc{0};  // UTC Unix epoch nanoseconds
 };
 
 struct TaskResultMessage {
@@ -103,6 +125,14 @@ struct TaskResultMessage {
     std::uint32_t pending_items{0};
     std::uint64_t generation{0};
     std::string detail;
+    // §14.4 content terminal receipt.
+    std::string outcome;  // "verified" when the reader checked length and digest
+    std::string digest;
+    std::uint64_t size_bytes{0};
+    std::uint64_t transferred_bytes{0};
+    // §14.7 task query response.
+    std::string query_id;
+    std::vector<TaskQueryRecord> tasks;
 };
 
 struct ManifestEntry {

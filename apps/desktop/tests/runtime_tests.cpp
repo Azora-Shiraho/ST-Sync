@@ -27,6 +27,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include "runtime/native_receive.hpp"
+#include "runtime/native_share.hpp"
+#include "runtime/native_task_store.hpp"
+#include <QDir>
 #include <QString>
 
 #include "engine/install_plan.hpp"
@@ -37,6 +40,7 @@
 #include "runtime/service_probe.hpp"
 #include "runtime/task_controller.hpp"
 #include "runtime/tavern_runner.hpp"
+#include "stsync/core/content.hpp"
 #include "stsync/protocol/json.hpp"
 
 namespace protocol = stsync::protocol;
@@ -1698,3 +1702,186 @@ STSYNC_TEST(native_receive_preserves_content_and_recovers_from_bytes) {
     QFile verified(original); STSYNC_CHECK(verified.open(QIODevice::ReadOnly));
     STSYNC_CHECK(verified.readAll() == content);
 }
+
+namespace {
+
+QString path_text(const std::filesystem::path& path) {
+    const auto utf8 = path.u8string();
+    return QString::fromUtf8(reinterpret_cast<const char*>(utf8.c_str()),
+                             static_cast<int>(utf8.size()));
+}
+
+// Qt strings carry the Unicode path directly; building a std::filesystem::path
+// from a UTF-8 literal would go through the host code page and throw on a
+// non-UTF-8 locale (the repository lives under a Chinese directory name).
+bool write_qt(const QString& path, const QByteArray& content) {
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(content) == content.size();
+}
+
+NativeTaskRecord task_record(const QString& id, const QString& peer, const QString& direction,
+                             const QString& state, quint64 updated) {
+    NativeTaskRecord record;
+    record.task_id = id;
+    record.peer = peer;
+    record.direction = direction;
+    record.mapping_id = QStringLiteral("mapping");
+    record.root_id = QStringLiteral("root");
+    record.path = QStringLiteral("样本/") + id + QStringLiteral(".txt");
+    record.digest = QStringLiteral("sha256:") + QString(64, QLatin1Char('a'));
+    record.state = state;
+    record.size_bytes = 12;
+    record.transferred_bytes = state == QStringLiteral("verified") ? 12 : 0;
+    record.generation = 0;
+    record.updated_utc = updated;
+    return record;
+}
+
+}  // namespace
+
+// §14.2: a share record is bound to one paired device. Re-granting the same
+// directory keeps mapping and root identity; a different directory rotates the
+// root identity while the mapping identity stays; revocation is immediate and
+// survives a reload.
+STSYNC_TEST(native_share_store_binds_a_device_and_rotates_the_root_identity) {
+    test_application();
+    const fs::path root = make_temp_directory("native-share-store");
+    const fs::path first = root / "first";
+    const fs::path second = root / "second";
+    STSYNC_CHECK(QDir().mkpath(path_text(first)));
+    STSYNC_CHECK(QDir().mkpath(path_text(second)));
+    NativeShareStore store(path_text(root / "store"));
+    QString error;
+    STSYNC_CHECK(store.load(&error));
+    STSYNC_CHECK(!store.any_active());
+    NativeShareMapping mapping;
+    STSYNC_CHECK(store.grant("peer-a", path_text(first), &mapping, &error));
+    STSYNC_CHECK(mapping.active);
+    STSYNC_CHECK_EQ(mapping.mapping_id.size(), 36);
+    STSYNC_CHECK_EQ(mapping.root_id.size(), 36);
+    const QString mapping_id = mapping.mapping_id;
+    const QString root_id = mapping.root_id;
+    STSYNC_CHECK(store.any_active());
+    NativeShareMapping other;
+    STSYNC_CHECK(store.grant("peer-b", path_text(first), &other, &error));
+    STSYNC_CHECK(other.mapping_id != mapping_id);
+    STSYNC_CHECK(store.mapping("peer-a", &mapping) && mapping.root_id == root_id);
+    STSYNC_CHECK(store.mapping("peer-b", &other));
+    STSYNC_CHECK(store.grant("peer-a", path_text(first), &mapping, &error));
+    STSYNC_CHECK(mapping.mapping_id == mapping_id && mapping.root_id == root_id);
+    STSYNC_CHECK(store.grant("peer-a", path_text(second), &mapping, &error));
+    STSYNC_CHECK(mapping.mapping_id == mapping_id && mapping.root_id != root_id);
+    STSYNC_CHECK(!store.grant("peer-c", path_text(root / "missing"), &mapping, &error));
+    NativeShareStore restored(path_text(root / "store"));
+    NativeShareMapping reloaded;
+    STSYNC_CHECK(restored.load(&error) && restored.mapping("peer-a", &reloaded));
+    STSYNC_CHECK(reloaded.root_id == mapping.root_id &&
+                 reloaded.root_path == QFileInfo(path_text(second)).canonicalFilePath());
+    STSYNC_CHECK(restored.revoke("peer-a", &error));
+    STSYNC_CHECK(!restored.mapping("peer-a", &mapping));
+    NativeShareStore after(path_text(root / "store"));
+    STSYNC_CHECK(after.load(&error));
+    STSYNC_CHECK(!after.mapping("peer-a", &mapping) && after.mapping("peer-b", &other));
+}
+
+// §14.2/§14.3: the shared scan reuses the engine walk and the default exclusion
+// rules; reads are bounded to the authorized root.
+STSYNC_TEST(native_share_source_scans_exclusions_and_bounds_reads) {
+    test_application();
+    const fs::path root = make_temp_directory("native-share-source");
+    const fs::path share = root / "share";
+    const QString share_text = path_text(share);
+    const QByteArray body = QStringLiteral("角色卡内容").toUtf8();
+    STSYNC_CHECK(write_qt(share_text + QStringLiteral("/角色卡/爱丽丝.txt"), body));
+    STSYNC_CHECK(write_qt(share_text + QStringLiteral("/空文件.txt"), QByteArray{}));
+    QByteArray big(200000, 'x');
+    STSYNC_CHECK(write_qt(share_text + QStringLiteral("/大.bin"), big));
+    STSYNC_CHECK(write_qt(share_text + QStringLiteral("/.git/config"), QByteArray("ignored")));
+    STSYNC_CHECK(write_qt(share_text + QStringLiteral("/node_modules/x.txt"), QByteArray("ignored")));
+    NativeShareMapping mapping;
+    mapping.peer = QStringLiteral("peer");
+    mapping.mapping_id = QStringLiteral("mapping-1");
+    mapping.root_id = QStringLiteral("root-1");
+    mapping.root_path = path_text(share);
+    mapping.active = true;
+    Manifest manifest;
+    QString error;
+    STSYNC_CHECK(NativeShareSource::scan(mapping, &manifest, &error));
+    STSYNC_CHECK_EQ(manifest.entries.size(), static_cast<std::size_t>(3));
+    STSYNC_CHECK(manifest.find("角色卡/爱丽丝.txt") != nullptr);
+    STSYNC_CHECK(manifest.find(".git/config") == nullptr);
+    STSYNC_CHECK(manifest.find("node_modules/x.txt") == nullptr);
+    const auto* entry = manifest.find("角色卡/爱丽丝.txt");
+    STSYNC_CHECK(entry != nullptr && entry->digest ==
+        stsync::core::ContentDigest::from_bytes(
+            std::string_view(body.constData(), static_cast<std::size_t>(body.size()))).hex);
+    const auto* big_entry = manifest.find("大.bin");
+    STSYNC_CHECK(big_entry != nullptr && big_entry->size_bytes == 200000);
+    QFile file;
+    STSYNC_CHECK(NativeShareSource::open(mapping, QStringLiteral("大.bin"), *big_entry, &file, &error));
+    QByteArray data;
+    STSYNC_CHECK(NativeShareSource::read(&file, 0, 65536, &data, &error) && data.size() == 65536);
+    STSYNC_CHECK(NativeShareSource::read(&file, 196608, 65536, &data, &error) && data.size() == 3392);
+    STSYNC_CHECK(!NativeShareSource::read(&file, 200000, 65536, &data, &error));
+    STSYNC_CHECK(!NativeShareSource::read(&file, 0, 2 * 1024 * 1024, &data, &error));
+    file.close();
+    QFile escaped;
+    ManifestEntry escaped_entry = *big_entry;
+    escaped_entry.path = "../escape";
+    STSYNC_CHECK(!NativeShareSource::open(mapping, QStringLiteral("../escape"), escaped_entry,
+                                          &escaped, &error));
+    QFile changed;
+    ManifestEntry changed_entry = *big_entry;
+    changed_entry.size_bytes = 199999;
+    STSYNC_CHECK(!NativeShareSource::open(mapping, QStringLiteral("大.bin"), changed_entry,
+                                          &changed, &error));
+    mapping.active = false;
+    STSYNC_CHECK(!NativeShareSource::scan(mapping, &manifest, &error));
+}
+
+// §14.5/§14.7: receipts are atomic, replace by task identity, prune the oldest
+// terminal records and are queried read-only by peer, direction and task id.
+STSYNC_TEST(native_task_store_is_bounded_and_queried_read_only) {
+    test_application();
+    const fs::path root = make_temp_directory("native-task-store");
+    NativeTaskStore store(path_text(root), 3);
+    QString error;
+    STSYNC_CHECK(store.load(&error));
+    STSYNC_CHECK(store.usable());
+    STSYNC_CHECK(store.upsert(task_record("t1", "peer", "serve", "verified", 100), &error));
+    STSYNC_CHECK(store.upsert(task_record("t2", "peer", "serve", "verified", 200), &error));
+    STSYNC_CHECK(store.upsert(task_record("t3", "peer", "serve", "verified", 300), &error));
+    STSYNC_CHECK(store.upsert(task_record("t4", "peer", "serve", "verified", 400), &error));
+    STSYNC_CHECK(store.upsert(task_record("t5", "peer", "receive", "pending", 50), &error));
+    // The bound drops the oldest terminal record; the pending one is kept.
+    STSYNC_CHECK_EQ(store.size(), 3);
+    const auto peer_records = store.query("peer", {}, {}, 10);
+    STSYNC_CHECK_EQ(peer_records.size(), 3);
+    STSYNC_CHECK(peer_records[0].task_id == "t4" && peer_records[1].task_id == "t3" &&
+                 peer_records[2].task_id == "t5");
+    const auto serve = store.query("peer", {}, QStringLiteral("serve"), 10);
+    STSYNC_CHECK_EQ(serve.size(), 2);
+    STSYNC_CHECK(serve[0].task_id == "t4" && serve[1].task_id == "t3");
+    const auto receive = store.query("peer", {}, QStringLiteral("receive"), 10);
+    STSYNC_CHECK_EQ(receive.size(), 1);
+    STSYNC_CHECK(receive[0].task_id == "t5" && receive[0].state == QStringLiteral("pending"));
+    const auto one = store.query("peer", {QStringLiteral("t3")}, {}, 10);
+    STSYNC_CHECK_EQ(one.size(), 1);
+    STSYNC_CHECK(store.query("missing", {}, {}, 10).isEmpty());
+    STSYNC_CHECK(store.query("peer", {}, {}, 1).size() == 1);
+    NativeTaskStore other_store(path_text(root / "other"));
+    STSYNC_CHECK(other_store.load(&error) &&
+                 other_store.upsert(task_record("t7", "other", "serve", "verified", 900), &error));
+    STSYNC_CHECK(other_store.query("peer", {}, {}, 10).isEmpty());
+    // Same task identity replaces the receipt instead of adding a duplicate.
+    STSYNC_CHECK(store.upsert(task_record("t4", "peer", "serve", "failed", 500), &error));
+    NativeTaskRecord found;
+    STSYNC_CHECK(store.find("t4", &found) && found.state == QStringLiteral("failed"));
+    STSYNC_CHECK_EQ(store.size(), 3);
+    NativeTaskStore restored(path_text(root), 3);
+    STSYNC_CHECK(restored.load(&error) && restored.size() == 3);
+    NativeTaskRecord invalid = task_record("bad", "peer", "sideways", "verified", 1);
+    STSYNC_CHECK(!store.upsert(invalid, &error));
+}
+

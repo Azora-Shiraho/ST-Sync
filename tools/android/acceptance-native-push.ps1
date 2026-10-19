@@ -1,0 +1,464 @@
+#Requires -Version 7.0
+# Phone acceptance for protocol section 14: the Windows probe serves a dedicated
+# shared directory, the phone reads the manifest, receives and verifies staged
+# content, then the run interrupts the phone process and (optionally) the network
+# to prove the task records and retry path. Everything lives under repository
+# build: dedicated identity, sample directory, share, task store and the
+# application private staging area. ADB is used for development verification only.
+# Example:
+#   pwsh -File tools/android/acceptance-native-push.ps1 -Serial 505d3612 -PhoneAddress 192.168.0.125 -InstallApk
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Serial,
+    [Parameter(Mandatory)][string]$PhoneAddress,
+    [string]$Pin = "",
+    [int]$Port = 0,
+    [string]$EvidenceRoot = "build/evidence/android-push-20261019",
+    [string]$BuildDir = "build/agent-transfer",
+    [string]$Adb = "D:/Android/Sdk/platform-tools/adb.exe",
+    [string]$Package = "stsync.android",
+    [int]$LargeFileMiB = 32,
+    [string]$RunLabel = "run1",
+    [int]$ProbeHoldSeconds = 300,
+    [switch]$InstallApk,
+    [switch]$ExerciseNetworkSwitch,
+    [switch]$SkipRecovery,
+    [switch]$AppendEvidence,
+    [switch]$ResetPhoneStaging,
+    [switch]$RecoveryOnly,
+    [switch]$RecoveryFinal
+)
+$ErrorActionPreference = "Stop"
+$repo = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
+$evidence = [IO.Path]::GetFullPath((Join-Path $repo $EvidenceRoot))
+$buildPrefix = (Join-Path $repo "build") + [IO.Path]::DirectorySeparatorChar
+if (-not $evidence.StartsWith($buildPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "EvidenceRoot must be inside repository build." }
+if ((Test-Path -LiteralPath $evidence) -and -not $AppendEvidence) { throw "Use a fresh evidence directory." }
+New-Item -ItemType Directory -Force $evidence | Out-Null
+$probe = Join-Path $repo ($BuildDir + "/apps/desktop/tools/stsync_native_probe.exe")
+if (-not (Test-Path -LiteralPath $probe)) { throw "Missing probe: $probe" }
+$identity = Join-Path $evidence "windows.identity"
+$sampleRoot = Join-Path $evidence "share-sample"
+$taskStore = Join-Path $evidence "tasks"
+$taskStoreQuery = Join-Path $evidence "tasks-query"
+$savedPath = $env:PATH
+$checks = [Collections.Generic.List[string]]::new()
+$processes = [Collections.Generic.List[Diagnostics.Process]]::new()
+$script:snapshot = 0
+$script:restoreWifi = $false
+function Check([bool]$Ok, [string]$Name) {
+    $line = $(if ($Ok) { "[通过] " } else { "[失败] " }) + $Name
+    $checks.Add($line)
+    $checks | Set-Content -LiteralPath (Join-Path $evidence ("checks-" + $RunLabel + ".txt")) -Encoding utf8
+    $checks | Set-Content -LiteralPath (Join-Path $evidence "checks.txt") -Encoding utf8
+    Write-Host $line
+    if (-not $Ok) { throw $Name }
+}
+function Adb-Run([string[]]$Arguments) {
+    $result = & $Adb -s $Serial @Arguments 2>&1
+    if ($LASTEXITCODE -ne 0) { throw ("adb " + ($Arguments -join " ") + " failed: " + (($result | Out-String).Trim())) }
+    return $result
+}
+function Start-App {
+    & $Adb -s $Serial shell am force-stop $Package 2>&1 | Out-Null
+    Adb-Run @("shell", "am", "start", "-W", "-n", ($Package + "/.MainActivity")) | Out-Null
+    Start-Sleep -Milliseconds 900
+}
+function Read-Ui {
+    $script:snapshot++
+    Adb-Run @("shell", "uiautomator", "dump", "/sdcard/stsync-push.xml") | Out-Null
+    $path = Join-Path $evidence ("ui-" + $RunLabel + "-{0:d3}.xml" -f $script:snapshot)
+    Adb-Run @("pull", "/sdcard/stsync-push.xml", $path) | Out-Null
+    return [xml](Get-Content -LiteralPath $path -Raw)
+}
+function Ui-Texts([xml]$Ui) { return @($Ui.SelectNodes("//node[@text!='']") | ForEach-Object { $_.text }) }
+function Ui-Has([xml]$Ui, [string]$Pattern) { foreach ($text in (Ui-Texts $Ui)) { if ($text -like $Pattern) { return $true } } return $false }
+function Find-Node([xml]$Ui, [string]$Text) {
+    $nodes = @($Ui.SelectNodes("//node") | Where-Object { $_.text -eq $Text -and $_.package -eq $Package })
+    if ($nodes.Count -eq 0) { return $null }
+    return $nodes[0]
+}
+function Tap-Node($Node) {
+    $bounds = [regex]::Match($Node.bounds, "^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$")
+    if (-not $bounds.Success) { throw "Invalid UI bounds." }
+    $tapX = ([int]$bounds.Groups[1].Value + [int]$bounds.Groups[3].Value) / 2
+    $tapY = ([int]$bounds.Groups[2].Value + [int]$bounds.Groups[4].Value) / 2
+    Adb-Run @("shell", "input", "tap", [string][int]$tapX, [string][int]$tapY) | Out-Null
+    Start-Sleep -Milliseconds 350
+}
+function Scroll-Down { Adb-Run @("shell", "input", "swipe", "540", "1700", "540", "700", "250") | Out-Null; Start-Sleep -Milliseconds 300 }
+function Find-LastNode([xml]$Ui, [string]$Text) {
+    $nodes = @($Ui.SelectNodes("//node") | Where-Object { $_.text -eq $Text -and $_.package -eq $Package -and $_.enabled -ne "false" })
+    if ($nodes.Count -eq 0) { return $null }
+    return $nodes[$nodes.Count - 1]
+}
+function Tap-Text([string]$Text, [int]$TimeoutSeconds = 30) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $swipes = 0
+    while ((Get-Date) -lt $deadline) {
+        $ui = Read-Ui
+        # Compose exposes section titles and buttons as separate text nodes with the
+        # same label; the actionable control is laid out after its title.
+        $node = Find-LastNode $ui $Text
+        if ($null -ne $node) {
+            Tap-Node $node
+            return
+        }
+        if ($swipes -lt 4) { $swipes++; Scroll-Down } else { Start-Sleep -Milliseconds 500 }
+    }
+    throw ("UI target is missing: " + $Text)
+}
+function Wait-Text([string]$Pattern, [int]$TimeoutSeconds = 40) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $ui = Read-Ui
+        if (Ui-Has $ui $Pattern) { return $ui }
+        Start-Sleep -Milliseconds 600
+    }
+    throw ("UI text not reached: " + $Pattern)
+}
+function Wait-OptionalText([string]$Pattern, [int]$TimeoutSeconds = 20) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $ui = Read-Ui
+        if (Ui-Has $ui $Pattern) { return $ui }
+        Start-Sleep -Milliseconds 500
+    }
+    return $null
+}
+function Wait-UiRegex([string]$Pattern, [int]$TimeoutSeconds = 60) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $ui = Read-Ui
+        $texts = (Ui-Texts $ui) -join [Environment]::NewLine
+        if ($texts -match $Pattern) { return $texts }
+        Start-Sleep -Milliseconds 700
+    }
+    return ""
+}
+function Read-Diagnostics {
+    $ui = Read-Ui
+    $texts = (Ui-Texts $ui) -join [Environment]::NewLine
+    $pinMatch = [regex]::Match($texts, "本机证书指纹：([a-f0-9]{64})")
+    $portMatch = [regex]::Match($texts, "端口：(\d+)")
+    if (-not $pinMatch.Success) {
+        Tap-Text "开发诊断"
+        $all = ""
+        for ($scroll = 0; $scroll -lt 6; $scroll++) {
+            $ui = Read-Ui
+            $all += (((Ui-Texts $ui) -join [Environment]::NewLine) + [Environment]::NewLine)
+            $pinMatch = [regex]::Match($all, "本机证书指纹：([a-f0-9]{64})")
+            $portMatch = [regex]::Match($all, "端口：(\d+)")
+            if ($pinMatch.Success -and $portMatch.Success) { break }
+            Scroll-Down
+        }
+    }
+    if (-not $pinMatch.Success) { throw "Android diagnostics did not report the certificate fingerprint." }
+    Adb-Run @("shell", "input", "keyevent", "4") | Out-Null
+    Start-Sleep -Milliseconds 500
+    $port = 0
+    if ($portMatch.Success) { $port = [int]$portMatch.Groups[1].Value }
+    return @{ Pin = $pinMatch.Groups[1].Value; Port = $port }
+}
+function Resolve-DiscoveredPort {
+    # Some builds do not render the ephemeral port in diagnostics; the node always
+    # publishes it through NSD, so the probe discovery result is the fallback.
+    $run = Start-Probe @("--discover")
+    $result = Finish-Probe $run ("discovery-" + $RunLabel + "-" + $script:snapshot) 30000
+    foreach ($line in ($result.Text -split "`r?`n")) {
+        $match = [regex]::Match($line, "([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s+(\d+)\s*$")
+        if ($match.Success -and $match.Groups[1].Value -eq $PhoneAddress) { return [int]$match.Groups[2].Value }
+    }
+    return 0
+}
+function Start-Listener {
+    $ui = Read-Ui
+    if (Ui-Has $ui "*允许电脑连接*") { Tap-Text "允许电脑连接" 20 }
+    $null = Wait-Text "*暂停连接*" 25
+    # Every listener start takes a fresh ephemeral port; refresh the endpoint the
+    # probe must dial instead of reusing the first round port.
+    $diagnostics = Read-Diagnostics
+    $script:Pin = $diagnostics.Pin
+    $resolvedPort = $diagnostics.Port
+    if ($resolvedPort -le 0) { $resolvedPort = Resolve-DiscoveredPort }
+    if ($resolvedPort -le 0) { throw "Phone listener port discovery failed." }
+    $script:Port = $resolvedPort
+    $script:shareArgs = @("--share", $identity, $PhoneAddress, [string]$script:Port, $script:Pin, $sampleRoot, $taskStore, [string]$ProbeHoldSeconds)
+}
+function Start-Probe([string[]]$Arguments) {
+    $info = [Diagnostics.ProcessStartInfo]::new($probe)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+    foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $info
+    [void]$process.Start()
+    $processes.Add($process)
+    return @{ Process = $process; Out = $process.StandardOutput.ReadToEndAsync(); Err = $process.StandardError.ReadToEndAsync() }
+}
+function Probe-Text($Run) { return ($Run.Out.GetAwaiter().GetResult() + $Run.Err.GetAwaiter().GetResult()) }
+function Finish-Probe($Run, [string]$Name, [int]$TimeoutMs = 240000) {
+    if (-not $Run.Process.WaitForExit($TimeoutMs)) { $Run.Process.Kill(); $Run.Process.WaitForExit() }
+    $text = Probe-Text $Run
+    $text | Set-Content -LiteralPath (Join-Path $evidence ($Name + ".txt")) -Encoding utf8
+    return @{ Exit = $Run.Process.ExitCode; Text = $text }
+}
+function Stop-Probe($Run, [string]$Name) {
+    if (-not $Run.Process.HasExited) { $Run.Process.Kill(); $Run.Process.WaitForExit() }
+    $text = Probe-Text $Run
+    $text | Set-Content -LiteralPath (Join-Path $evidence ($Name + ".txt")) -Encoding utf8
+    return @{ Exit = $Run.Process.ExitCode; Text = $text }
+}
+function Approve-IfPending {
+    $ui = Wait-OptionalText "*允许此电脑连接*" 20
+    if ($null -ne $ui) { Tap-Text "允许此电脑连接" 20 }
+}
+function Open-ReceivePage {
+    $null = Wait-Text "*接收电脑文件*" 45
+    for ($attempt = 0; $attempt -lt 5; $attempt++) {
+        Tap-Text "接收电脑文件" 30
+        $deadline = (Get-Date).AddSeconds(12)
+        while ((Get-Date) -lt $deadline) {
+            $ui = Read-Ui
+            if (Ui-Has $ui "*电脑共享范围*") { return }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    throw "Receive page did not open."
+}
+function Receive-All {
+    $ui = Read-Ui
+    if (Ui-Has $ui "*查看清单*") { Tap-Text "查看清单" 30 }
+    $null = Wait-Text "*清单已就绪*" 90
+    Tap-Text "全部接收" 30
+}
+function Read-PhoneRecords {
+    $result = @()
+    $listing = & $Adb -s $Serial shell run-as $Package ls files/receive 2>&1
+    if ($LASTEXITCODE -ne 0) { return $result }
+    foreach ($directory in @($listing | Where-Object { $_ -match "^[0-9a-f]{40}$" })) {
+        $relative = "files/receive/" + $directory
+        $jsonText = (& $Adb -s $Serial shell run-as $Package cat ($relative + "/task.json") 2>&1) -join "`n"
+        if (-not $jsonText.Contains("task_id")) { continue }
+        $record = $jsonText | ConvertFrom-Json
+        $sha = ""
+        $hashText = (& $Adb -s $Serial shell run-as $Package sha256sum ($relative + "/content.bin") 2>&1) -join " "
+        $match = [regex]::Match($hashText, "([0-9a-f]{64})")
+        if ($match.Success) { $sha = $match.Groups[1].Value }
+        $result += [pscustomobject]@{ Path = $record.path; PeerId = $record.peer_id; State = $record.state; Received = [bool]$record.received; Size = $record.size_bytes; Digest = $record.digest; Sha256 = $sha }
+    }
+    return $result
+}
+function Current-PhoneRecords([string[]]$Paths) {
+    return @(Read-PhoneRecords | Where-Object { $Paths -contains $_.Path -and $_.PeerId -eq $script:WindowsId })
+}
+function Wait-PhoneRecords([string[]]$Paths, [int]$TimeoutSeconds = 180) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $records = Current-PhoneRecords $Paths
+        $verified = @($records | Where-Object { $_.Received -and $_.State -eq "verified" })
+        if ($verified.Count -eq $Paths.Count) { return $records }
+        Start-Sleep -Milliseconds 700
+    }
+    return Current-PhoneRecords $Paths
+}
+function Clear-AllPhoneStaging {
+    # Focused recovery test: the dedicated test phone only carries acceptance
+    # staging, so clearing the whole inbox guarantees the big file returns to the
+    # unverified state before the interruption round.
+    $listing = & $Adb -s $Serial shell run-as $Package ls files/receive 2>&1
+    foreach ($directory in @($listing | Where-Object { $_ -match "^[0-9a-f]{40}$" })) {
+        & $Adb -s $Serial shell run-as $Package rm -rf ("files/receive/" + $directory) 2>&1 | Out-Null
+    }
+    $left = @((& $Adb -s $Serial shell run-as $Package ls files/receive 2>&1) | Where-Object { $_ -match "^[0-9a-f]{40}$" })
+    return ($left.Count -eq 0)
+}
+function Clear-CurrentPhoneStaging {
+    # A repeated run with the same dedicated identity would otherwise reuse the
+    # verified staging and skip every byte stream; clearing the current peer's
+    # records makes each acceptance run transfer the samples again.
+    $listing = & $Adb -s $Serial shell run-as $Package ls files/receive 2>&1
+    foreach ($directory in @($listing | Where-Object { $_ -match "^[0-9a-f]{40}$" })) {
+        $relative = "files/receive/" + $directory
+        $jsonText = (& $Adb -s $Serial shell run-as $Package cat ($relative + "/task.json") 2>&1) -join "`n"
+        if ($jsonText.Contains("`"peer_id`":`"" + $script:WindowsId + "`"")) {
+            & $Adb -s $Serial shell run-as $Package rm -rf $relative 2>&1 | Out-Null
+        }
+    }
+}
+function Remove-PhoneRecord([string]$Path) {
+    $listing = & $Adb -s $Serial shell run-as $Package ls files/receive 2>&1
+    foreach ($directory in @($listing | Where-Object { $_ -match "^[0-9a-f]{40}$" })) {
+        $relative = "files/receive/" + $directory
+        $jsonText = (& $Adb -s $Serial shell run-as $Package cat ($relative + "/task.json") 2>&1) -join "`n"
+        if ($jsonText.Contains(""" + $Path + """)) { & $Adb -s $Serial shell run-as $Package rm -rf $relative 2>&1 | Out-Null }
+    }
+}
+function Write-LocalSamples {
+    New-Item -ItemType Directory -Force (Join-Path $sampleRoot "角色卡") | Out-Null
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    [IO.File]::WriteAllText((Join-Path $sampleRoot "角色卡/爱丽丝.txt"), "角色卡样本内容", $utf8)
+    [IO.File]::WriteAllBytes((Join-Path $sampleRoot "空文件.txt"), [byte[]]::new(0))
+    $large = [byte[]]::new($LargeFileMiB * 1MB)
+    for ($index = 0; $index -lt $large.Length; $index++) { $large[$index] = [byte](($index * 31) % 251) }
+    [IO.File]::WriteAllBytes((Join-Path $sampleRoot "大文件.bin"), $large)
+    New-Item -ItemType Directory -Force (Join-Path $sampleRoot ".git") | Out-Null
+    [IO.File]::WriteAllText((Join-Path $sampleRoot ".git/config"), "ignored", $utf8)
+}
+function Assert-SampleRecords($Records) {
+    Check ($Records.Count -eq $expectedPaths.Count) ("手机隔离暂存记录数量：" + $Records.Count)
+    foreach ($record in $Records) {
+        $local = Join-Path $sampleRoot ($record.Path -replace "/", "\")
+        $localHash = (Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash.ToLowerInvariant()
+        Check ($record.Received -and $record.State -eq "verified" -and $record.Sha256 -eq $localHash -and $record.Digest -eq ("sha256:" + $localHash)) ("暂存内容 SHA-256 与样本一致：" + $record.Path)
+    }
+}
+try {
+    $env:PATH = "D:/Qt/6.11.2/msvc2022_64/bin;" + $env:PATH
+    # Normalise the display state left by earlier UI acceptance so the same
+    # controls are at stable positions; the original value is restored at the end.
+    $script:originalFontScale = ((& $Adb -s $Serial shell settings get system font_scale 2>&1) -join "").Trim()
+    & $Adb -s $Serial shell settings put system font_scale 1.0 2>&1 | Out-Null
+    Write-LocalSamples
+    $expectedPaths = @(Get-ChildItem -LiteralPath $sampleRoot -Recurse -File | Where-Object { $_.FullName -notmatch "[\\/]\.git[\\/]" } | ForEach-Object { $_.FullName.Substring($sampleRoot.Length + 1).Replace("\", "/") })
+    Check ($expectedPaths.Count -eq 3 -and (Get-Item (Join-Path $sampleRoot "大文件.bin")).Length -eq ($LargeFileMiB * 1MB)) "专用样本目录已准备且位于 build 下"
+    if ($InstallApk) {
+        Adb-Run @("install", "-r", (Join-Path $repo "apps/android/app/build/outputs/apk/debug/app-debug.apk")) | Set-Content -LiteralPath (Join-Path $evidence "install.txt")
+    }
+    Check (((Adb-Run @("get-state")) -join "").Trim() -eq "device") "ADB 设备在线"
+    $identityText = (& $probe --identity $identity) -join [Environment]::NewLine
+    Check ($LASTEXITCODE -eq 0) "专用 Windows 身份生成"
+    $identityText | Set-Content -LiteralPath (Join-Path $evidence "windows-identity.txt") -Encoding utf8
+    $script:WindowsId = [regex]::Match($identityText, "设备身份：([a-f0-9]{64})").Groups[1].Value
+    $windowsId = $script:WindowsId
+    if ($ResetPhoneStaging) { Clear-CurrentPhoneStaging }
+    Start-App
+    Start-Listener
+    Check ($script:Pin.Length -eq 64 -and $script:Port -gt 0) ("手机本机身份与监听端口：" + $script:Port)
+    if (-not $RecoveryOnly) {
+        $run = Start-Probe $script:shareArgs
+        Approve-IfPending
+        Open-ReceivePage
+        Receive-All
+        $records = Wait-PhoneRecords $expectedPaths 240
+        Assert-SampleRecords $records
+        Scroll-Down; Scroll-Down
+        Tap-Text "刷新任务" 30
+        $taskTexts = Wait-UiRegex "电脑任务 \d+ 项" 60
+        if (-not $taskTexts) { $taskTexts = Wait-UiRegex "电脑端暂无任务记录" 10 }
+        Check ([bool]$taskTexts) "手机查询电脑端任务记录"
+        $runResult = Stop-Probe $run "share-round-1"
+        $completedLines = ([regex]::Matches($runResult.Text, "文件完成")).Count
+        Check ($completedLines -ge 3 -and $runResult.Text -match "清单应答" -and $runResult.Text -match "文件请求") ("探针记录清单与文件完成：" + $completedLines)
+        $queryRun = Start-Probe @("--query-tasks", $identity, $PhoneAddress, [string]$script:Port, $script:Pin, $taskStoreQuery, "receive")
+        $queryResult = Finish-Probe $queryRun "query-phone-tasks" 120000
+        Check ($queryResult.Exit -eq 0 -and $queryResult.Text -match "任务查询应答" -and $queryResult.Text -match "direction=receive") "Windows 查询手机任务记录"
+    }
+    if ($RecoveryFinal) {
+        Check (Clear-AllPhoneStaging) "手机暂存记录已清空并回到待接收"
+    }
+    if (-not $SkipRecovery) {
+        Start-App
+        Start-Listener
+        if (-not $RecoveryFinal) { Remove-PhoneRecord "大文件.bin" }
+        $recoveryRun = Start-Probe $script:shareArgs
+        Approve-IfPending
+        Open-ReceivePage
+        Tap-Text "查看清单" 30
+        $null = Wait-Text "*清单已就绪*" 90
+        Tap-Text "全部接收" 30
+        # The sample keeps the transfer in flight; waiting for the UI progress line
+        # would race a fast link, so stop mid-stream after a fixed window.
+        $interruptDelayMs = if ($RecoveryFinal) { 900 } else { 500 }
+        Start-Sleep -Milliseconds $interruptDelayMs
+        Adb-Run @("shell", "am", "force-stop", $Package) | Out-Null
+        Start-Sleep -Milliseconds 600
+        $interrupted = Finish-Probe $recoveryRun "share-round-interrupted" 90000
+        Check ($interrupted.Exit -ne 0) "手机进程异常退出使会话中断"
+        $interruptedRecord = $null
+        for ($wait = 0; $wait -lt 25; $wait++) {
+            $candidate = @(Current-PhoneRecords @("大文件.bin") | Where-Object { $_.Path -eq "大文件.bin" }) | Select-Object -First 1
+            if ($null -ne $candidate -and -not $candidate.Received -and $candidate.State -ne "verified") { $interruptedRecord = $candidate; break }
+            Start-Sleep -Milliseconds 400
+        }
+        Check ($null -ne $interruptedRecord) ("未校验文件保持待恢复：state=" + $(if ($interruptedRecord) { $interruptedRecord.State } else { "missing" }))
+        if ($RecoveryFinal) {
+            $interruptedText = Get-Content -LiteralPath (Join-Path $evidence "share-round-interrupted.txt") -Raw
+            Check ($interruptedText -match "块确认" -and $interruptedText -match "大文件.bin") "中断前已进入 64 KiB 逐块传输"
+        }
+        Start-App
+        Start-Listener
+        $recoveryRun2 = Start-Probe $script:shareArgs
+        Approve-IfPending
+        Open-ReceivePage
+        Receive-All
+        $recovered = Wait-PhoneRecords @("大文件.bin") 240
+        $recoveryResult = Stop-Probe $recoveryRun2 "share-round-recovered"
+        Check ($recoveryResult.Text -match "文件完成" -and $recoveryResult.Text -match "大文件.bin") "重连后重新服务并完成"
+        $largeRecord = @($recovered | Where-Object { $_.Path -eq "大文件.bin" }) | Select-Object -First 1
+        $sampleHash = (Get-FileHash -LiteralPath (Join-Path $sampleRoot "大文件.bin") -Algorithm SHA256).Hash.ToLowerInvariant()
+        Check ($null -ne $largeRecord -and $largeRecord.Received -and $largeRecord.Sha256 -eq $sampleHash) "恢复后大文件校验一致"
+        if ($RecoveryFinal) {
+            $recoveredText = Get-Content -LiteralPath (Join-Path $evidence "share-round-recovered.txt") -Raw
+            Check ($recoveredText -match "块确认：task=\S+ transferred=65536/33554432") "恢复后从起点块 0 重新传输"
+            Check ($recoveredText -match "文件完成" -and $recoveredText -match "大文件.bin") "恢复轮服务端记录文件完成"
+            Check ($largeRecord.Received -and $largeRecord.State -eq "verified") "恢复后 task.json received=true 且 verified"
+        }
+    }
+    if ($ExerciseNetworkSwitch) {
+        $script:restoreWifi = $true
+        Start-App
+        Start-Listener
+        Remove-PhoneRecord "大文件.bin"
+        $networkRun = Start-Probe $script:shareArgs
+        Approve-IfPending
+        Open-ReceivePage
+        Tap-Text "查看清单" 30
+        $null = Wait-Text "*清单已就绪*" 90
+        Tap-Text "全部接收" 30
+        Start-Sleep -Milliseconds 500
+        Adb-Run @("shell", "svc", "wifi", "disable") | Out-Null
+        $dropped = Finish-Probe $networkRun "share-round-network-drop" 90000
+        Check ($dropped.Exit -ne 0) "切网后会话中断"
+        Adb-Run @("shell", "svc", "wifi", "enable") | Out-Null
+        $restored = $false
+        for ($attempt = 0; $attempt -lt 40; $attempt++) {
+            $addresses = (& $Adb -s $Serial shell ip -4 addr show wlan0 2>&1) -join "`n"
+            if ($addresses.Contains("inet " + $PhoneAddress + "/")) { $restored = $true; break }
+            Start-Sleep -Milliseconds 500
+        }
+        Check $restored "Wi-Fi 恢复到指定测试网络"
+        $script:restoreWifi = $false
+        Start-Sleep -Seconds 2
+        Start-App
+        Start-Listener
+        $networkRetry = Start-Probe $script:shareArgs
+        Approve-IfPending
+        Open-ReceivePage
+        Receive-All
+        $networkRecovered = Wait-PhoneRecords @("大文件.bin") 240
+        $networkResult = Stop-Probe $networkRetry "share-round-network-retry"
+        Check ($networkResult.Text -match "文件完成") "网络恢复后有限重试完成接收"
+        $networkRecord = @($networkRecovered | Where-Object { $_.Path -eq "大文件.bin" }) | Select-Object -First 1
+        $sampleHash = (Get-FileHash -LiteralPath (Join-Path $sampleRoot "大文件.bin") -Algorithm SHA256).Hash.ToLowerInvariant()
+        Check ($null -ne $networkRecord -and $networkRecord.Received -and $networkRecord.Sha256 -eq $sampleHash) "网络恢复后大文件校验一致"
+    }
+    Adb-Run @("shell", "screencap", "-p", "/sdcard/stsync-push.png") | Out-Null
+    Adb-Run @("pull", "/sdcard/stsync-push.png", (Join-Path $evidence "phone.png")) | Out-Null
+    $summary = [ordered]@{ generated = (Get-Date).ToString("s"); serial = $Serial; package = $Package; run = $RunLabel; checks = $checks.Count; result = "passed" }
+    ($summary | ConvertTo-Json -Depth 3) | Set-Content -LiteralPath (Join-Path $evidence ("summary-" + $RunLabel + ".json")) -Encoding utf8
+    try { & $probe --forget $identity $windowsId | Out-Null } catch { }
+    Write-Host ("通过 {0} 项；证据：{1}" -f $checks.Count, $evidence)
+} finally {
+    if ($script:restoreWifi) { try { Adb-Run @("shell", "svc", "wifi", "enable") | Out-Null } catch { } }
+    foreach ($process in $processes) { if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() } }
+    try { Adb-Run @("shell", "logcat", "-d", "-s", "STSYNC-NATIVE:W") | Set-Content -LiteralPath (Join-Path $evidence "android-push-log.txt") } catch { }
+    if ($script:originalFontScale) {
+        try { & $Adb -s $Serial shell settings put system font_scale $script:originalFontScale 2>&1 | Out-Null } catch { }
+    }
+    $env:PATH = $savedPath
+}

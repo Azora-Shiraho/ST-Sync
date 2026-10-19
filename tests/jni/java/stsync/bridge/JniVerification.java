@@ -128,7 +128,7 @@ public final class JniVerification {
         checkEquals(StsyncBridge.maxPayloadFor(0), 0L, "invalid type payload bound");
 
         final String[] capabilities = StsyncBridge.knownCapabilities();
-        checkEquals(capabilities.length, 12, "known capability count");
+        checkEquals(capabilities.length, 13, "known capability count");
         boolean sorted = true;
         boolean unique = true;
         for (int index = 1; index < capabilities.length; ++index) {

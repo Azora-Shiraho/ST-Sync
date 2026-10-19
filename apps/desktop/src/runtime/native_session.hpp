@@ -1,22 +1,39 @@
 #pragma once
 
+#include <QByteArray>
 #include <QObject>
+#include <QStringList>
 #include <QSslSocket>
 #include <QTimer>
+#include <QVector>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <set>
+#include <string_view>
 #include "runtime/native_identity.hpp"
 #include "runtime/native_receive.hpp"
-#include <set>
+#include "runtime/native_share.hpp"
+#include "runtime/native_task_store.hpp"
 #include "stsync/protocol/messages.hpp"
 
 namespace stsync::desktop {
 
 // Authenticated control and read-to-staging session. Deployment stays unavailable.
 // The caller owns the socket and starts TLS after constructing this object.
+//
+// The same session can carry both directions defined by the protocol:
+//   * §13 read side: this node requests the phone's authorized directory and
+//     receives file chunks into an isolated staging area.
+//   * §14 serve side: this node answers the phone's manifest_request and
+//     file_request from a locally authorized share, chunk by chunk, and records
+//     the resulting tasks for task.query.
 class NativeSession : public QObject {
 public:
     enum class State { Connecting, AwaitingConfirmation, Ready, Closed, Failed };
     NativeSession(QSslSocket& socket, const QString& identity_path,
                   const QString& expected_fingerprint, bool initiator, QObject* parent = nullptr);
+    ~NativeSession() override;
     void confirm_pairing(bool accepted);
     bool ping();
     State state() const { return m_state; }
@@ -28,22 +45,66 @@ public:
     bool request_manifest();
     bool can_read_files() const { return m_state == State::Ready && m_remote_capabilities.has("file.read.manifest") && m_remote_capabilities.has("file.read.content"); }
     bool receive_file(std::size_t index, const QString& data_space);
-    bool file_busy() const { return m_manifest_busy || m_receiving; }
+    bool file_busy() const { return m_manifest_busy || m_receiving || serving(); }
     bool manifest_ready() const { return m_manifest_ready; }
     const Manifest& manifest() const { return m_manifest; }
     QString transfer_error() const { return m_transfer_error; }
     QString received_path() const { return m_receive && m_receive->complete() ? m_receive->path() : QString{}; }
     quint64 received_bytes() const { return m_receive ? m_receive->bytes() : 0; }
 
+    // §14 serve side and task query. The caller keeps the stores alive for the
+    // lifetime of the session.
+    void attach_share(NativeShareStore* shares, NativeShareSource* source);
+    void attach_task_store(NativeTaskStore* tasks);
+    void set_event_handler(std::function<void(const QString&)> handler);
+    // §14.4: a reader answers file_end with a verified task_result. The §13 read
+    // side leaves this off because the phone sender does not expect a receipt.
+    void set_terminal_receipt(bool enabled) { m_terminal_receipt = enabled; }
+    bool report_capabilities();
+    bool peer_can(std::string_view capability) const;
+    bool serving() const;
+    QString serving_task_id() const;
+    int serve_chunks_acked() const { return m_serve_chunks_acked; }
+    int shared_manifest_batches() const { return m_shared_batches; }
+    quint64 shared_manifest_entries() const { return m_shared_entries; }
+    bool query_tasks(const QString& query_id, const QStringList& task_ids,
+                     const QString& direction, QString* error);
+    bool query_pending() const { return m_query_pending; }
+    QVector<NativeTaskRecord> query_result() const { return m_query_result; }
+    QString query_error() const { return m_query_error; }
+    // §14.4/14.8: stop the current file request. Late chunks are consumed without
+    // failing the session; the provider stops at the next message boundary.
+    bool cancel_transfer();
+
 private:
+    struct ServeFile;
     void encrypted();
     void read();
     void receive(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body);
     void send(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body);
+    void send_binary(quint32 stream, quint32 sequence, const QByteArray& payload);
     void send_envelope(stsync::protocol::MessageType type);
+    void send_error(const stsync::protocol::ControlEnvelope& envelope,
+                    stsync::protocol::ErrorCategory category, const QString& detail);
     void complete_pairing();
     void send_pair_confirmation();
     void fail(const QString& error);
+    stsync::protocol::CapabilitySet advertised_capabilities() const;
+    void publish_event(const QString& text);
+    void serve_manifest(const stsync::protocol::ControlEnvelope& envelope,
+                        const stsync::protocol::JsonValue& body);
+    void serve_file(const stsync::protocol::ControlEnvelope& envelope,
+                    const stsync::protocol::JsonValue& body);
+    void continue_serve();
+    void handle_ack(const stsync::protocol::TaskStatusMessage& message);
+    void handle_result(const stsync::protocol::TaskResultMessage& message);
+    void finish_serve(const QString& state, const QString& detail);
+    bool save_serve_record(const QString& state);
+    void answer_query(const stsync::protocol::ControlEnvelope& envelope,
+                      const stsync::protocol::TaskStatusMessage& request);
+    bool share_mapping(NativeShareMapping* mapping) const;
+    void upsert_receive_record(const QString& task_id, const QString& state,
+                               quint64 transferred);
     QSslSocket& m_socket;
     QString m_path, m_expected, m_error;
     NativeIdentity m_identity;
@@ -53,6 +114,7 @@ private:
     bool m_compare{false};
     QByteArray m_buffer;
     QTimer m_timer;
+    QTimer m_reply_timer;
     stsync::protocol::ControlEnvelope m_envelope;
     std::string m_nonce;
     std::uint32_t m_sent{0}, m_received{0};
@@ -66,5 +128,22 @@ private:
     std::uint32_t m_stream{0}, m_chunk_sequence{0};
     std::unique_ptr<NativeReceive> m_receive;
     ManifestEntry m_receiving_entry;
+
+    NativeShareStore* m_shares{nullptr};
+    NativeShareSource* m_source{nullptr};
+    NativeTaskStore* m_tasks{nullptr};
+    std::function<void(const QString&)> m_event;
+    bool m_terminal_receipt{false};
+    Manifest m_shared_manifest;
+    QString m_shared_mapping_id, m_shared_root_id;
+    bool m_shared_manifest_ready{false};
+    int m_shared_batches{0};
+    quint64 m_shared_entries{0};
+    std::unique_ptr<ServeFile> m_serve;
+    int m_serve_chunks_acked{0};
+    std::uint64_t m_capability_revision{0};
+    bool m_query_pending{false};
+    QString m_query_id, m_query_error;
+    QVector<NativeTaskRecord> m_query_result;
 };
 }  // namespace stsync::desktop
