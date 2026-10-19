@@ -1,4 +1,5 @@
 #include "pages/logs_page.hpp"
+#include <QScrollArea>
 
 #include <QClipboard>
 #include <QFileDialog>
@@ -59,7 +60,11 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     layout->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceLg),
                                theme.scaled(t.contentMargin), theme.scaled(t.spaceXl));
     layout->setSpacing(theme.scaled(t.spaceMd));
-    outer->addWidget(container, 1);
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(container);
+    outer->addWidget(scroll, 1);
 
     m_locateButton = new Button(QStringLiteral("定位错误"), this);
     m_locateButton->setVariant(Button::Variant::kPrimary);

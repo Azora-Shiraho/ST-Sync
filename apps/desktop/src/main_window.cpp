@@ -318,7 +318,6 @@ void MainWindow::buildUi() {
     rightLayout->setSpacing(0);
 
     m_toolbar = new ContextToolbar(rightColumn);
-    m_toolbar->setFixedHeight(theme.scaled(t.toolbarHeight));
     connect(m_toolbar, &ContextToolbar::demoDataRequested, this, [this] {
         loadDemoData(true);
         showPageByKey(QStringLiteral("sync"));
@@ -421,7 +420,6 @@ void MainWindow::buildUi() {
     connect(&Theme::instance(), &Theme::changed, this, [this] {
         const Theme& current = Theme::instance();
         const ThemeTokens& tokens = current.tokens();
-        m_toolbar->setFixedHeight(current.scaled(tokens.toolbarHeight));
         m_splitter->setHandleWidth(current.scaled(3.0));
         m_splitter->setSizes({current.scaled(tokens.sidebarWidth),
                               qMax(current.scaled(400.0), width() - current.scaled(tokens.sidebarWidth))});

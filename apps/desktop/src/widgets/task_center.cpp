@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QShowEvent>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -195,7 +196,7 @@ void TaskRow::paintEvent(QPaintEvent*) {
     const StateVisual visual = visualFor(m_state);
     const QColor color = toneColor(t, visual.tone);
     const int size = t.iconMd;
-    const QPixmap pixmap = iconPixmap(visual.icon, size, color);
+    const QPixmap pixmap = iconPixmap(visual.icon, size, color, devicePixelRatioF());
     const double drawW = pixmap.width() / pixmap.devicePixelRatio();
     const double drawH = pixmap.height() / pixmap.devicePixelRatio();
     const double x = Theme::instance().scaled(Theme::instance().tokens().spaceLg) - 2.0;
@@ -220,6 +221,7 @@ void TaskRow::leaveEvent(QEvent* event) {
 // ---------------------------------------------------------------------------
 
 TaskCenter::TaskCenter(QWidget* parent) : QWidget(parent) {
+    if (parent != nullptr) parent->installEventFilter(this);
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -291,7 +293,7 @@ int TaskCenter::expandedHeight() const {
     const int preferred = theme.scaled(theme.tokens().taskExpandedHeight);
     QWidget* host = parentWidget();
     const int available = host != nullptr ? host->height() : preferred;
-    return std::clamp(preferred, collapsedHeight(), qMax(collapsedHeight(), available - theme.scaled(220.0)));
+    return std::clamp(preferred, collapsedHeight(), qMax(collapsedHeight(), available / 3));
 }
 
 void TaskCenter::updateBounds() {
@@ -470,6 +472,9 @@ void TaskCenter::paintEvent(QPaintEvent*) {
 }
 
 bool TaskCenter::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == parentWidget() && event->type() == QEvent::Resize) {
+        QTimer::singleShot(0, this, [this] { updateBounds(); });
+    }
     if (watched != m_header) {
         return QWidget::eventFilter(watched, event);
     }

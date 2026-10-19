@@ -8,6 +8,7 @@
 #include <QVBoxLayout>
 
 #include "app/theme.hpp"
+#include "widgets/flow_layout.hpp"
 
 namespace stsync::desktop {
 
@@ -16,7 +17,11 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     const ThemeTokens& t = theme.tokens();
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
-    auto* layout = new QHBoxLayout(this);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+    auto* layout = new FlowLayout();
+    root->addLayout(layout);
     layout->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceSm),
                                theme.scaled(t.contentMargin), theme.scaled(t.spaceSm));
     layout->setSpacing(theme.scaled(t.spaceSm));
@@ -29,21 +34,21 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     titleColumn->addWidget(m_title);
     titleColumn->addWidget(m_subtitle);
     layout->addLayout(titleColumn);
-    layout->addStretch(1);
 
     m_status = new StatusPill(this);
     m_status->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
-    layout->addWidget(m_status, 0, Qt::AlignVCenter);
+    layout->addWidget(m_status);
 
     m_primarySlot = new QHBoxLayout();
     m_primarySlot->setContentsMargins(0, 0, 0, 0);
     m_primarySlot->setSpacing(theme.scaled(t.spaceSm));
     layout->addLayout(m_primarySlot);
 
-    m_secondarySlot = new QHBoxLayout();
-    m_secondarySlot->setContentsMargins(0, 0, 0, 0);
+    m_secondarySlot = new FlowLayout();
+    m_secondarySlot->setContentsMargins(theme.scaled(t.contentMargin), 0,
+        theme.scaled(t.contentMargin), theme.scaled(t.spaceSm));
     m_secondarySlot->setSpacing(theme.scaled(t.spaceSm));
-    layout->addLayout(m_secondarySlot);
+    root->addLayout(m_secondarySlot);
 
     m_demoButton = new Button(QStringLiteral("演示数据"), this);
     m_demoButton->setVariant(Button::Variant::kGhost);
@@ -62,7 +67,7 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     connect(loadAction, &QAction::triggered, this, &ContextToolbar::demoDataRequested);
     connect(clearAction, &QAction::triggered, this, &ContextToolbar::demoDataCleared);
     connect(setupAction, &QAction::triggered, this, &ContextToolbar::onboardingRequested);
-    layout->addWidget(m_demoButton, 0, Qt::AlignVCenter);
+    layout->addWidget(m_demoButton);
 
     m_themeButton = new Button(QString(), this);
     m_themeButton->setVariant(Button::Variant::kGhost);
@@ -71,7 +76,7 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     m_themeButton->setCompact(true);
     m_themeButton->setTooltipAndName(QStringLiteral("切换外观：跟随系统 / 浅色 / 深色（Ctrl+D）"));
     connect(m_themeButton, &QAbstractButton::clicked, this, &ContextToolbar::themeQuickSwitchRequested);
-    layout->addWidget(m_themeButton, 0, Qt::AlignVCenter);
+    layout->addWidget(m_themeButton);
 
     m_setupButton = new Button(QString(), this);
     m_setupButton->setVariant(Button::Variant::kGhost);
@@ -80,7 +85,7 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     m_setupButton->setCompact(true);
     m_setupButton->setTooltipAndName(QStringLiteral("首次设置"));
     connect(m_setupButton, &QAbstractButton::clicked, this, &ContextToolbar::onboardingRequested);
-    layout->addWidget(m_setupButton, 0, Qt::AlignVCenter);
+    layout->addWidget(m_setupButton);
 
     m_taskButton = new Button(QString(), this);
     m_taskButton->setVariant(Button::Variant::kGhost);
@@ -89,7 +94,7 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     m_taskButton->setCompact(true);
     m_taskButton->setTooltipAndName(QStringLiteral("展开或收起任务区（Ctrl+T）"));
     connect(m_taskButton, &QAbstractButton::clicked, this, &ContextToolbar::tasksToggleRequested);
-    layout->addWidget(m_taskButton, 0, Qt::AlignVCenter);
+    layout->addWidget(m_taskButton);
 
     connect(&Theme::instance(), &Theme::changed, this, [this] {
         updateGeometry();
@@ -133,7 +138,7 @@ void ContextToolbar::setSecondaryActions(const QVector<QWidget*>& actions) {
             continue;
         }
         action->setParent(this);
-        m_secondarySlot->addWidget(action, 0, Qt::AlignVCenter);
+        m_secondarySlot->addWidget(action);
         action->show();
         m_secondary.append(action);
     }

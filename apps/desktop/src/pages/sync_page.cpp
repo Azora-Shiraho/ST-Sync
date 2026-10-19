@@ -1,4 +1,5 @@
 #include "pages/sync_page.hpp"
+#include "widgets/flow_layout.hpp"
 
 #include <QComboBox>
 #include <QDateTime>
@@ -209,7 +210,9 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
                 }
                 refreshSummary();
             });
-    connect(m_detail, &SyncDetailPanel::closed, this, [this] { m_table->setFocus(); });
+    connect(m_detail, &SyncDetailPanel::closed, this, [this] {
+        refreshColumnGeometry(); m_table->setFocus();
+    });
 
     outer->addWidget(content, 1);
 
@@ -267,7 +270,7 @@ QWidget* SyncPage::buildContextStrip() {
     m_contextCard = card;
 
     auto* headerRow = new QWidget(card);
-    auto* headerLayout = new QHBoxLayout(headerRow);
+    auto* headerLayout = new FlowLayout(headerRow);
     headerLayout->setContentsMargins(0, 0, 0, 0);
     headerLayout->setSpacing(theme.scaled(t.spaceSm));
     auto* sectionTitle = new Label(QStringLiteral("连接与范围"), TextRole::kSection, headerRow);
@@ -275,7 +278,6 @@ QWidget* SyncPage::buildContextStrip() {
     // tooltip instead of a caption that only fits at wide widths.
     sectionTitle->setToolTip(QStringLiteral("设备、连接方式与目录范围"));
     headerLayout->addWidget(sectionTitle);
-    headerLayout->addStretch(1);
     m_connectionPill = new StatusPill(headerRow);
     m_connectionPill->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
     headerLayout->addWidget(m_connectionPill);
@@ -1015,6 +1017,14 @@ void SyncPage::refreshColumnGeometry() {
     if (m_leftColumn == nullptr) {
         return;
     }
+    const auto& theme = Theme::instance();
+    if (m_detail != nullptr && m_leftScroll != nullptr) {
+        const bool narrow = width() < theme.scaled(900);
+        const bool detailShown = m_detail->isVisible() && m_detail->isRecordShown();
+        m_leftScroll->setVisible(!narrow || !detailShown);
+        const int available = width() - theme.scaled(2 * theme.tokens().contentMargin);
+        m_detail->setTargetWidth(narrow ? available : theme.scaled(theme.tokens().detailWidth));
+    }
     // The scope card states its own required height: a profile or theme change can
     // make its rows need more room than the previous layout pass granted, and a
     // short card would draw two of its rows on top of each other.
@@ -1553,6 +1563,7 @@ void SyncPage::openDetailForProxyRow(int proxyRow) {
     const QRect rect = m_table->visualRect(proxyIndex);
     const double anchor = m_table->mapTo(m_detail->parentWidget(), rect.center()).x();
     m_detail->showRecord(m_model->record(sourceIndex.row()), sourceIndex.row(), anchor, true);
+    refreshColumnGeometry();
 }
 
 void SyncPage::selectRows(const QVector<int>& proxyRows) {

@@ -10,6 +10,7 @@
 | scripts/acceptance-p4a.ps1 | 兼容服务流式接收、持久任务恢复与原生窗口验收 | 严格桌面应用、两项网络验收工具与既有服务源码 | 专用目录完成认证、真实断线、接收和重开恢复，保存报告与窗口截图 |
 | scripts/acceptance-native.ps1 | Windows 持久身份、TLS 配对与发现报文解析验收 | 严格构建的原生验收工具、Qt 与测试证书生成工具 | 专用凭据目录完成逐项核对，明文测试私钥在导入后清理 |
 | scripts/acceptance-p4b.ps1 | 原生运行层与真实连接窗口验收 | 严格桌面应用与原生验收工具 | 专用配置、回环节点与窗口截图分别记录，真机结果独立验收 |
+| scripts/acceptance-ui.ps1 | 控件、主题、字号、窗口尺寸与按钮状态矩阵 | 严格桌面应用，系统显示设置与 SystemScale 指定比例一致 | 独立配置和身份，实际比例断言、控件几何、SVG 边界、逐页截图与报告 |
 | fixtures/legacy-agent.cjs | 启动专用既有服务副本 | 通过参数提供只读服务源码与专用数据目录 | 临时认证与随机回环端口供父验收进程使用 |
 | qt/install-qt-windows.py | 从 Qt 官方仓库获取固定版本 SDK | Python 与 py7zr；可访问 Qt 官方下载站 | SDK 安装到指定位置的版本与架构目录，可复现构建基准 |
 | android/install-android-tools.ps1 | 从 Android 官方仓库获取命令行工具、平台、构建工具、NDK、SDK CMake 与 Gradle | JDK 21；可访问 Android 官方仓库与 Gradle 分发站 | SDK 安装到指定目录，用户级环境变量指向该 SDK，可复现 Android 构建基准 |

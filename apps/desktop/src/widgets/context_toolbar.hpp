@@ -10,6 +10,7 @@ class QHBoxLayout;
 class QPaintEvent;
 
 namespace stsync::desktop {
+class FlowLayout;
 
 // Top context bar: the current page title, its primary action and the global
 // controls that must stay reachable from every page. The title and the primary
@@ -49,7 +50,7 @@ private:
     Label* m_subtitle = nullptr;
     StatusPill* m_status = nullptr;
     QHBoxLayout* m_primarySlot = nullptr;
-    QHBoxLayout* m_secondarySlot = nullptr;
+    FlowLayout* m_secondarySlot = nullptr;
     QWidget* m_primary = nullptr;
     QVector<QWidget*> m_secondary;
     Button* m_demoButton = nullptr;

@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
+#include <QScrollArea>
 #include <QTableView>
 #include <QThread>
 #include <QVBoxLayout>
@@ -48,7 +49,14 @@ LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id,
     setObjectName(QStringLiteral("legacyReceiveDialog"));
     setWindowTitle(QStringLiteral("从旧版手机服务接收"));
     resize(780, 620);
-    auto* layout = new QVBoxLayout(this);
+    auto* outer = new QVBoxLayout(this);
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* content = new QWidget(scroll);
+    auto* layout = new QVBoxLayout(content);
+    scroll->setWidget(content);
+    outer->addWidget(scroll);
     const auto& theme = Theme::instance();
     const int margin = theme.scaled(theme.tokens().spaceLg);
     layout->setContentsMargins(margin, margin, margin, margin);
@@ -81,6 +89,7 @@ LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id,
     form->addRow(QStringLiteral("接收任务"), m_tasks);
     layout->addLayout(form);
     m_table = new QTableView(this);
+    m_table->setMinimumHeight(theme.scaled(160));
     m_table->setObjectName(QStringLiteral("legacyManifest"));
     m_table->setAccessibleName(QStringLiteral("共享文件"));
     m_model = new LegacyManifestModel(this);

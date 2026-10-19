@@ -34,7 +34,7 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         const QPixmap pixmap =
-            iconPixmap(m_icon, Theme::instance().scaled(m_size), Theme::instance().tokens().accent);
+            iconPixmap(m_icon, Theme::instance().scaled(m_size), Theme::instance().tokens().accent, devicePixelRatioF());
         QPainter painter(this);
         const double drawW = pixmap.width() / pixmap.devicePixelRatio();
         const double drawH = pixmap.height() / pixmap.devicePixelRatio();
@@ -312,7 +312,7 @@ void SidebarNav::paintEvent(QPaintEvent*) {
             color = t.textDisabled;
         }
         const int inset = theme.scaled(t.spaceMd) + (selected ? theme.scaled(2.0) : 0.0);
-        const QPixmap pixmap = iconPixmap(item.icon, t.iconMd, color);
+        const QPixmap pixmap = iconPixmap(item.icon, t.iconMd, color, devicePixelRatioF());
         paintIconText(painter, item.rect.adjusted(inset, 0, -theme.scaled(t.spaceSm), 0), pixmap, true,
                       item.title, font, color, Qt::AlignLeft | Qt::AlignVCenter, theme.scaled(8),
                       true);

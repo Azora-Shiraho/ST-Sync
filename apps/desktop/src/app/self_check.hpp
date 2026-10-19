@@ -20,5 +20,6 @@ struct SelfCheckReport {
 // the interruptible detail spring, instant press feedback, the task area,
 // keyboard navigation, selectable text and the setup field validation.
 SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData);
+SelfCheckReport runVisualCheck(MainWindow* window, const QString& directory);
 
 }  // namespace stsync::desktop

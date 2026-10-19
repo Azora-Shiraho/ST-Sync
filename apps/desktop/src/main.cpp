@@ -136,6 +136,8 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption selfCheckOption(QStringLiteral("self-check"),
                                              QStringLiteral("Write interaction check results"),
                                              QStringLiteral("path"));
+    const QCommandLineOption visualCheckOption(QStringLiteral("visual-check"),
+        QStringLiteral("Capture native UI matrix and check control geometry"), QStringLiteral("directory"));
     const QCommandLineOption selectOption(QStringLiteral("select"),
                                           QStringLiteral("Select a diff row and open its detail"),
                                           QStringLiteral("row"));
@@ -208,7 +210,7 @@ int main(int argc, char* argv[]) {
                        "instead of a tavern directory"));
     parser.addOptions({themeOption, pageOption, demoOption, onboardingOption, noOnboardingOption,
                        profileOption, profileFileOption, scaleOption, motionOption, captureOption,
-                       captureDelayOption, exitAfterOption, selfCheckOption, selectOption,
+                       captureDelayOption, exitAfterOption, selfCheckOption, visualCheckOption, selectOption,
                        tasksOption, menuOption, captureScreenOption, auditOption, verifyRunOption,
                        verifyInstanceOption, verifyDataOption, verifyPortOption,
                        verifyTimeoutOption, verifyInstallOption, verifyInstallRootOption,
@@ -374,6 +376,18 @@ int main(int argc, char* argv[]) {
         });
     }
 
+    if (parser.isSet(visualCheckOption)) {
+        const QString directory = parser.value(visualCheckOption);
+        QTimer::singleShot(600, &window, [&window, directory] {
+            const auto report = stsync::desktop::runVisualCheck(&window, directory);
+            QFile file(directory + QStringLiteral("/checks.txt"));
+            if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                QTextStream stream(&file); stream << report.toText();
+            }
+            QTextStream(stdout) << report.toText();
+            QCoreApplication::exit(report.ok() ? 0 : 2);
+        });
+    }
     if (parser.isSet(selfCheckOption)) {
         const QString path = parser.value(selfCheckOption);
         QTimer::singleShot(600, &window, [&window, path, demo = parser.isSet(demoOption)] {

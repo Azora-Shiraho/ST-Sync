@@ -91,7 +91,7 @@ protected:
         painter.setBrush(t.neutralSoft);
         painter.drawEllipse(outer);
         const int iconSize = Theme::instance().scaled(22);
-        const QPixmap pixmap = iconPixmap(m_icon, iconSize, t.textSecondary);
+        const QPixmap pixmap = iconPixmap(m_icon, iconSize, t.textSecondary, devicePixelRatioF());
         const double drawW = pixmap.width() / pixmap.devicePixelRatio();
         const double drawH = pixmap.height() / pixmap.devicePixelRatio();
         painter.drawPixmap(QRectF(outer.center().x() - drawW / 2.0, outer.center().y() - drawH / 2.0,
@@ -338,18 +338,13 @@ QSize Button::sizeHint() const {
             width += qRound(metrics.horizontalAdvance(text()));
         }
     }
-    const int height = m_compact ? theme.scaled(26.0) : theme.scaled(t.controlHeight);
+    const int height = qMax(m_compact ? theme.scaled(26.0) : theme.scaled(t.controlHeight),
+                           static_cast<int>(std::ceil(metrics.height())) + theme.scaled(12));
     return QSize(width, height);
 }
 
 QSize Button::minimumSizeHint() const {
-    if (m_iconOnly) {
-        return sizeHint();
-    }
-    const Theme& theme = Theme::instance();
-    const int iconSize = m_compact ? theme.tokens().iconSm : theme.tokens().iconMd;
-    return QSize(iconSize + theme.scaled(2 * theme.tokens().spaceSm),
-                 m_compact ? theme.scaled(26.0) : theme.scaled(theme.tokens().controlHeight));
+    return sizeHint();
 }
 
 void Button::paintEvent(QPaintEvent*) {
@@ -411,9 +406,9 @@ void Button::paintEvent(QPaintEvent*) {
 
     QPixmap icon;
     if (m_hasIcon) {
-        icon = iconPixmap(m_icon, m_compact ? t.iconSm : t.iconMd, foreground);
+        icon = iconPixmap(m_icon, m_compact ? t.iconSm : t.iconMd, foreground, devicePixelRatioF());
     }
-    paintIconText(painter, QRectF(rect()), icon, m_hasIcon, text(), theme.fontBody(), foreground,
+    paintIconText(painter, QRectF(rect()), icon, m_hasIcon, m_iconOnly ? QString() : text(), theme.fontBody(), foreground,
                   Qt::AlignCenter, theme.scaled(6), true);
     painter.restore();
 }
@@ -584,6 +579,7 @@ void SectionHeader::setTitle(const QString& title) {
 // ---------------------------------------------------------------------------
 
 StatusPill::StatusPill(QWidget* parent) : QWidget(parent) {
+    setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     setAttribute(Qt::WA_TransparentForMouseEvents, true);
     connect(&Theme::instance(), &Theme::changed, this, [this] {
         updateGeometry();
@@ -654,9 +650,10 @@ void StatusPill::paintEvent(QPaintEvent*) {
     const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     painter.setPen(Qt::NoPen);
     painter.setBrush(soft);
-    painter.drawRoundedRect(r, t.radiusPill, t.radiusPill);
+    const double radius = qMin(t.radiusPill, r.height() / 2.0);
+    painter.drawRoundedRect(r, radius, radius);
 
-    const QPixmap pixmap = iconPixmap(m_icon, t.iconSm, tone);
+    const QPixmap pixmap = iconPixmap(m_icon, t.iconSm, tone, devicePixelRatioF());
     paintIconText(painter, r.adjusted(theme.scaled(t.spaceSm), 0, -theme.scaled(t.spaceSm), 0), pixmap,
                   true, m_text, theme.fontCaption(), tone, Qt::AlignCenter, theme.scaled(5), true);
 }

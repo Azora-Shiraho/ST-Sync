@@ -1359,10 +1359,14 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
             theme.apply(variant == 1 ? ThemeMode::kDark : ThemeMode::kLight,
                         MotionOverride::kOn, TransparencyOverride::kOn, variant == 2 ? 1.5 : 1.0);
             pump(40);
-            const QRect addressRect(address->mapTo(&receiveDialog, QPoint(0, 0)), address->size());
-            const QRect receiveRect(receive->mapTo(&receiveDialog, QPoint(0, 0)), receive->size());
-            geometry = geometry && receiveDialog.rect().contains(addressRect) &&
-                receiveDialog.rect().contains(receiveRect) && address->height() >= address->sizeHint().height();
+            auto* scroll = receiveDialog.findChild<QScrollArea*>();
+            for (QWidget* control : {static_cast<QWidget*>(address), static_cast<QWidget*>(receive)}) {
+                scroll->ensureWidgetVisible(control); pump(30);
+                const QRect bounds(control->mapTo(scroll->viewport(), QPoint()), control->size());
+                geometry = geometry && scroll->viewport()->rect().contains(bounds) &&
+                    control->height() >= control->sizeHint().height();
+            }
+            scroll->verticalScrollBar()->setValue(0); pump(30);
             const QString shot = evidence_path(QStringLiteral("build/evidence/desktop/p4a-receive-%1.png").arg(variant));
             QDir().mkpath(QFileInfo(shot).absolutePath());
             geometry = receiveDialog.grab().save(shot) && geometry;
@@ -1567,6 +1571,136 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
     }
     window->switchToPage(0, false);
     pump(60);
+    return recorder.report;
+}
+
+SelfCheckReport runVisualCheck(MainWindow* window, const QString& directory) {
+    Recorder recorder;
+    QDir().mkpath(directory);
+    Theme& theme = Theme::instance();
+    QTemporaryDir workspace;
+    const double requestedDpr = qEnvironmentVariable("STSYNC_UI_EXPECTED_DPR",
+        qEnvironmentVariable("QT_SCALE_FACTOR")).toDouble();
+    recorder.check(requestedDpr > 0 && qAbs(window->devicePixelRatioF() - requestedDpr) < 0.01,
+        QStringLiteral("实际窗口像素比例与请求一致"),
+        QStringLiteral("requested=%1 actual=%2").arg(requestedDpr).arg(window->devicePixelRatioF()));
+    window->loadDemoData(true);
+    window->enqueuePreviewTask(QStringLiteral("visual-check"), QStringLiteral("检查任务结果"), QStringLiteral("专用界面验证"));
+    window->taskCenter()->setExpanded(true);
+    const auto capture = [&](QWidget* target, const QString& name) {
+        target->show(); target->raise(); target->activateWindow(); pump(100);
+        QStringList problems;
+        for (auto* card : target->findChildren<Card*>()) {
+            if (card->isVisible() && card->height() < card->minimumSizeHint().height())
+                problems.append(QStringLiteral("card-height:%1<%2").arg(card->height()).arg(card->minimumSizeHint().height()));
+        }
+        for (auto* button : target->findChildren<Button*>()) {
+            if (!button->isVisible()) continue;
+            const auto minimum = button->minimumSizeHint();
+            if (button->width() < minimum.width() || button->height() < minimum.height())
+                problems.append(QStringLiteral("%1:%2x%3<%4x%5").arg(button->text())
+                    .arg(button->width()).arg(button->height()).arg(minimum.width()).arg(minimum.height()));
+        }
+        if (target == window) {
+            for (auto* button : window->toolbar()->findChildren<Button*>()) {
+                if (!button->isVisible()) continue;
+                const QRect bounds(button->mapTo(window->toolbar(), QPoint()), button->size());
+                if (!window->toolbar()->rect().contains(bounds)) problems.append("toolbar:" + button->text());
+            }
+        }
+        recorder.check(problems.isEmpty(), name + QStringLiteral(" 控件完整尺寸"), problems.join("; "));
+        recorder.check(target->grab().save(directory + "/" + name + ".png"), name + QStringLiteral(" 原生窗口截图"));
+    };
+    for (const auto mode : {ThemeMode::kLight, ThemeMode::kDark}) {
+        for (double scale : {1.0, 1.5}) {
+            theme.apply(mode, MotionOverride::kOn, TransparencyOverride::kOff, scale);
+            for (const QSize size : {QSize(1024, 680), QSize(1440, 1000)}) {
+                window->resize(size); pump(100);
+                const auto prefix = QStringLiteral("%1-text%2-%3x%4")
+                    .arg(mode == ThemeMode::kDark ? "dark" : "light")
+                    .arg(qRound(scale * 100)).arg(size.width()).arg(size.height());
+                for (const auto& page : {QStringLiteral("tavern"), QStringLiteral("install"),
+                     QStringLiteral("sync"), QStringLiteral("settings"), QStringLiteral("logs")}) {
+                    window->showPageByKey(page);
+                    if (page == "sync") {
+                        window->syncPage()->selectRows({0});
+                        window->syncPage()->openDetailForProxyRow(0);
+                    }
+                    capture(window, prefix + "-" + page);
+                    if (page == "sync") {
+                        window->syncPage()->detailPanel()->closePanel(false);
+                        pump(100);
+                        auto* scroll = window->findChild<QScrollArea*>("syncLeftScroll");
+                        recorder.check(scroll && scroll->isVisible() &&
+                            scroll->viewport()->width() >= theme.scaled(300) &&
+                            scroll->viewport()->height() >= theme.scaled(140),
+                            prefix + QStringLiteral(" 关闭详情后列表保留可用宽度"));
+                        capture(window, prefix + "-sync-list");
+                    }
+                }
+                SetupDialog setup(window); setup.show(); capture(&setup, prefix + "-setup"); setup.close();
+                LegacyReceiveDialog receive(workspace.path(), "visual-check", window);
+                capture(&receive, prefix + "-receive");
+                receive.findChild<QScrollArea*>()->verticalScrollBar()->setValue(
+                    receive.findChild<QScrollArea*>()->verticalScrollBar()->maximum());
+                capture(&receive, prefix + "-receive-actions"); receive.close();
+                NativeConnectionDialog connection(workspace.filePath("identity"), window);
+                capture(&connection, prefix + "-connection");
+                connection.findChild<QScrollArea*>()->verticalScrollBar()->setValue(
+                    connection.findChild<QScrollArea*>()->verticalScrollBar()->maximum());
+                capture(&connection, prefix + "-connection-actions"); connection.close();
+            }
+        }
+    }
+    // An icon-only button must render identically whether its accessible label
+    // is also stored as button text or supplied separately.
+    Button icon(QStringLiteral("复制完整文件路径"));
+    icon.setIcon(Icon::kCopy); icon.setIconOnly(true);
+    icon.setTooltipAndName(QStringLiteral("复制完整文件路径"));
+    icon.resize(icon.sizeHint());
+    const auto labelled = icon.grab().toImage();
+    icon.setText(QString());
+    recorder.check(labelled == icon.grab().toImage(), QStringLiteral("图标按钮隐藏文字不参与绘制与居中"));
+    recorder.check(!icon.toolTip().isEmpty() && !icon.accessibleName().isEmpty(),
+        QStringLiteral("图标按钮具备提示与无障碍名称"));
+    icon.setIconOnly(false); icon.setText(QStringLiteral("接收到暂存区"));
+    recorder.check(icon.minimumSizeHint() == icon.sizeHint(), QStringLiteral("操作按钮最小宽度保留完整文字"));
+    for (const auto mode : {ThemeMode::kLight, ThemeMode::kDark}) {
+      theme.apply(mode, MotionOverride::kOn, TransparencyOverride::kOff, 1.5);
+      for (bool iconOnly : {false, true}) {
+       icon.setIconOnly(iconOnly);
+       icon.show();
+       for (const auto& state : {QStringLiteral("default"), QStringLiteral("hover"),
+          QStringLiteral("pressed"), QStringLiteral("disabled"), QStringLiteral("focus")}) {
+        icon.setEnabled(state != "disabled");
+        icon.clearFocus();
+        QEvent leave(QEvent::Leave); QApplication::sendEvent(&icon, &leave);
+        if (state == "hover") { QEvent enter(QEvent::Enter); QApplication::sendEvent(&icon, &enter); pump(200); }
+        if (state == "pressed") sendMouse(&icon, QEvent::MouseButtonPress, icon.rect().center());
+        if (state == "focus") icon.setFocus(Qt::TabFocusReason);
+        icon.resize(icon.sizeHint());
+        const auto name = QStringLiteral("%1-%2-%3").arg(mode == ThemeMode::kDark ? "dark" : "light")
+            .arg(iconOnly ? "icon" : "button", state);
+        recorder.check(icon.grab().save(directory + "/" + name + ".png"), name + QStringLiteral(" 按钮状态截图"));
+        if (state == "pressed") sendMouse(&icon, QEvent::MouseButtonRelease, icon.rect().center());
+       }
+      }
+    }
+    icon.close();
+    bool glyphs = true;
+    for (int value = 0; value <= static_cast<int>(Icon::kArrowRight); ++value) {
+        const auto glyph = iconPixmap(static_cast<Icon>(value), 24, Qt::black).toImage();
+        int ink = 0;
+        bool edge = false;
+        for (int y = 0; y < glyph.height(); ++y) for (int x = 0; x < glyph.width(); ++x) {
+            if (qAlpha(glyph.pixel(x, y)) == 0) continue;
+            ++ink;
+            edge = edge || x == 0 || y == 0 || x == glyph.width() - 1 || y == glyph.height() - 1;
+        }
+        glyphs = glyphs && ink > 0 && !edge;
+        glyph.save(directory + QStringLiteral("/icon-%1.png").arg(value));
+    }
+    recorder.check(glyphs, QStringLiteral("全部 SVG 图标在当前像素比例下有内容且笔画未触及裁切边界"));
     return recorder.report;
 }
 

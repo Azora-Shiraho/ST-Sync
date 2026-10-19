@@ -123,8 +123,8 @@ QString iconSvg(Icon icon, const QColor& color) {
         .arg(color.name(QColor::HexRgb), QString::fromUtf8(pathData(icon)));
 }
 
-QPixmap iconPixmap(Icon icon, int size, const QColor& color) {
-    const double dpr = screenDpr();
+QPixmap iconPixmap(Icon icon, int size, const QColor& color, double devicePixelRatio) {
+    const double dpr = devicePixelRatio > 0.0 ? devicePixelRatio : screenDpr();
     const int pixels = qMax(1, qRound(size * dpr));
     QPixmap pixmap(pixels, pixels);
     pixmap.setDevicePixelRatio(dpr);
@@ -133,7 +133,7 @@ QPixmap iconPixmap(Icon icon, int size, const QColor& color) {
     QSvgRenderer renderer(iconSvg(icon, color).toUtf8());
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    renderer.render(&painter);
+    renderer.render(&painter, QRectF(0, 0, size, size));
     return pixmap;
 }
 
@@ -143,10 +143,11 @@ QIcon themedIcon(Icon icon, int size) {
 
 QIcon themedIcon(Icon icon, int size, const QColor& color) {
     static QHash<QString, QIcon> cache;
-    const QString key = QStringLiteral("%1|%2|%3")
+    const QString key = QStringLiteral("%1|%2|%3|%4")
                             .arg(static_cast<int>(icon))
                             .arg(size)
-                            .arg(color.rgba());
+                            .arg(color.rgba())
+                            .arg(screenDpr());
     const auto found = cache.constFind(key);
     if (found != cache.constEnd()) {
         return found.value();
