@@ -55,8 +55,10 @@ int main(int argc, char** argv) {
         QTextStream(stdout) << "设备身份：" << stsync::desktop::native_device_id(certificate) << '\n';
         return 0;
     }
-    if (args.size() != 6 || (args[1] != "--connect" && args[1] != "--connect-unconfirmed" &&
-        args[1] != "--monitor")) return 2;
+    const bool manifestMode = args.size() == 6 && args[1] == "--manifest";
+    const bool receiveMode = args.size() == 7 && args[1] == "--receive";
+    if (!manifestMode && !receiveMode && (args.size() != 6 || (args[1] != "--connect" &&
+        args[1] != "--connect-unconfirmed" && args[1] != "--monitor"))) return 2;
     bool numeric = false;
     const auto port = args[4].toUShort(&numeric);
     if (!numeric || port == 0) return 2;
@@ -65,16 +67,43 @@ int main(int argc, char** argv) {
     QTextStream(stdout) << "本机证书指纹：" << stsync::desktop::native_fingerprint(identity.certificate)
         << "\n已指定对端指纹：" << args[5] << "\n请在对端核对本机指纹并确认配对。\n";
     QSslSocket socket;
-    stsync::desktop::NativeSession session(socket, args[2], args[5], true);
+    stsync::desktop::NativeSession session(socket, args[2], args[5] == "-" ? QString{} : args[5], true);
     QTimer timer;
     QElapsedTimer elapsed;
     elapsed.start();
     qint64 lastPing = -1000;
     bool pinged = false;
     bool reported = false;
+    bool requested = false, receiving = false;
+    std::size_t fileIndex = 0;
     QObject::connect(&timer, &QTimer::timeout, &app, [&] {
         using State = stsync::desktop::NativeSession::State;
-        if (session.state() == State::AwaitingConfirmation && args[1] != "--connect-unconfirmed") session.confirm_pairing(true);
+        if (session.state() == State::AwaitingConfirmation && args[1] != "--connect-unconfirmed" && args[5] != "-") session.confirm_pairing(true);
+        if ((manifestMode || receiveMode) && session.state() == State::Ready) {
+            if (!requested) { requested = session.request_manifest(); if (!requested) app.exit(4); }
+            if (!session.transfer_error().isEmpty()) { QTextStream(stderr) << session.transfer_error() << '\n'; app.exit(5); }
+            if (session.manifest_ready() && !session.file_busy()) {
+                const auto& manifest = session.manifest();
+                if (manifestMode) {
+                    for (const auto& entry : manifest.entries)
+                        QTextStream(stdout) << QString::fromStdString(entry.path) << " size=" << entry.size_bytes
+                            << " digest=" << QString::fromStdString(entry.digest) << '\n';
+                    QTextStream(stdout) << "清单条目：" << manifest.entries.size() << '\n'; app.exit(0);
+                } else {
+                    if (receiving) {
+                        if (session.received_path().isEmpty()) { app.exit(6); return; }
+                        QTextStream(stdout) << "已校验暂存：" << session.received_path() << '\n';
+                        ++fileIndex; receiving = false;
+                    }
+                    if (fileIndex >= manifest.entries.size()) {
+                        QTextStream(stdout) << "接收完成：" << fileIndex << '\n'; app.exit(0);
+                    } else {
+                        receiving = session.receive_file(fileIndex, args[6]);
+                        if (!receiving) { QTextStream(stderr) << session.transfer_error() << '\n'; app.exit(7); }
+                    }
+                }
+            }
+        }
         if (session.state() == State::Ready && (!pinged || (args[1] == "--monitor" && elapsed.elapsed() - lastPing >= 1000))) {
             pinged = session.ping();
             lastPing = elapsed.elapsed();
@@ -82,7 +111,7 @@ int main(int argc, char** argv) {
         if (session.pong_count() > 0) {
             if (!reported) QTextStream(stdout) << "原生身份、双方确认与会话探测完成。\n";
             reported = true;
-            if (args[1] != "--monitor") app.exit(0);
+            if (args[1] != "--monitor" && !manifestMode && !receiveMode) app.exit(0);
         }
         if (session.state() == State::Failed || session.state() == State::Closed) {
             QTextStream(stderr) << session.error() << '\n'; app.exit(1);

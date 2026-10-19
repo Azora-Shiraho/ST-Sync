@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFontMetrics>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -31,6 +32,13 @@ using stsync::core::DecisionChoice;
 
 namespace stsync::desktop {
 namespace {
+QString native_identity_path() {
+    const auto explicitPath = qEnvironmentVariable("STSYNC_NATIVE_IDENTITY_FILE");
+    if (!explicitPath.isEmpty()) return explicitPath;
+    const auto isolated = qEnvironmentVariable("STSYNC_SETTINGS_FILE");
+    if (!isolated.isEmpty()) return QDir(QFileInfo(isolated).absolutePath()).absoluteFilePath("native/identity.dpapi");
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).absoluteFilePath("native/identity.dpapi");
+}
 
 QString describe_tone(StatusPill::Tone tone) {
     switch (tone) {
@@ -137,15 +145,15 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     });
 
     m_model = new DiffTableModel(this);
-    m_nativeButton = new Button(QStringLiteral("原生设备连接"), this);
+    m_nativeButton = new Button(QStringLiteral("连接手机"), this);
     m_nativeButton->setObjectName("nativeConnectionEntry");
     m_nativeButton->setVariant(Button::Variant::kSecondary);
     connect(m_nativeButton, &QAbstractButton::clicked, this, [this] {
         if (m_controller && m_controller->busy()) return;
-        const auto path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
-            .absoluteFilePath("native/identity.dpapi");
-        NativeConnectionDialog dialog(path, this);
-        dialog.exec();
+        ensureNativeConnection();
+        m_nativeDialog->show();
+        m_nativeDialog->raise();
+        m_nativeDialog->activateWindow();
     });
     m_proxy = new DiffFilterProxy(this);
     m_proxy->setSourceModel(m_model);
@@ -217,6 +225,20 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     refreshSummary();
     reflowFilterRow();
     refreshColumnGeometry();
+    if (QFileInfo::exists(native_identity_path())) ensureNativeConnection();
+}
+
+void SyncPage::ensureNativeConnection() {
+    if (m_nativeDialog) return;
+    m_nativeDialog = new NativeConnectionDialog(native_identity_path(), this);
+    connect(m_nativeDialog, &NativeConnectionDialog::connectionStateChanged, this, [this] {
+        refreshScopeLabels();
+        emit nativeConnectionChanged();
+    });
+}
+
+QString SyncPage::nativeConnectionSummary() const {
+    return m_nativeDialog ? m_nativeDialog->connection_summary() : QString{};
 }
 
 QString SyncPage::pageSubtitle() const {
@@ -306,7 +328,7 @@ QWidget* SyncPage::buildContextStrip() {
     sourceLayout->setContentsMargins(0, 0, 0, 0);
     sourceLayout->setHorizontalSpacing(theme.scaled(t.spaceSm));
     sourceLayout->setVerticalSpacing(theme.scaled(t.spaceXs));
-    sourceLayout->addWidget(new Label(QStringLiteral("同步映射"), TextRole::kCaption, sourceRow), 0,
+    sourceLayout->addWidget(new Label(QStringLiteral("同步内容"), TextRole::kCaption, sourceRow), 0,
                             0);
     m_mappingCombo = new QComboBox(sourceRow);
     m_mappingCombo->setObjectName(QStringLiteral("syncMappingCombo"));
@@ -316,7 +338,7 @@ QWidget* SyncPage::buildContextStrip() {
     // card has instead of asking for the width of their text.
     m_mappingCombo->setMinimumWidth(theme.scaled(160.0));
     m_mappingCombo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    m_mappingCombo->setAccessibleName(QStringLiteral("同步映射"));
+    m_mappingCombo->setAccessibleName(QStringLiteral("同步内容"));
     connect(m_mappingCombo, &QComboBox::currentIndexChanged, this, [this](int) {
         // A different mapping is a different preview; the old rows stay visible
         // for reference but must not be executed.
@@ -329,16 +351,16 @@ QWidget* SyncPage::buildContextStrip() {
     });
     sourceLayout->addWidget(m_mappingCombo, 0, 1, 1, 2);
 
-    sourceLayout->addWidget(new Label(QStringLiteral("对端映射目录"), TextRole::kCaption, sourceRow),
+    sourceLayout->addWidget(new Label(QStringLiteral("验证用目标文件夹"), TextRole::kCaption, sourceRow),
                             1, 0);
     m_peerEdit = new QLineEdit(sourceRow);
     m_peerEdit->setObjectName(QStringLiteral("syncPeerEdit"));
     m_peerEdit->setPlaceholderText(
-        QStringLiteral("本机联调时选择另一端的映射目录（对接手机后由连接适配器提供）"));
+        QStringLiteral("选择专用测试目录"));
     m_peerEdit->setClearButtonEnabled(true);
     m_peerEdit->setMinimumWidth(theme.scaled(160.0));
     m_peerEdit->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    m_peerEdit->setAccessibleName(QStringLiteral("对端映射目录"));
+    m_peerEdit->setAccessibleName(QStringLiteral("验证用目标文件夹"));
     connect(m_peerEdit, &QLineEdit::textChanged, this, [this](const QString&) {
         m_previewStale = true;
         refreshScopeLabels();
@@ -352,7 +374,7 @@ QWidget* SyncPage::buildContextStrip() {
     connect(browseButton, &QAbstractButton::clicked, this, [this] {
         const QString start = m_peerEdit->text().isEmpty() ? QDir::homePath() : m_peerEdit->text();
         const QString chosen = QFileDialog::getExistingDirectory(
-            this, QStringLiteral("选择对端映射目录"), start);
+            this, QStringLiteral("选择验证用目标文件夹"), start);
         if (!chosen.isEmpty()) {
             setPeerRoot(chosen);
         }
@@ -374,7 +396,13 @@ QWidget* SyncPage::buildContextStrip() {
     skipLayout->addStretch(1);
     // The debug switch rides on the header line: a third grid row would cost the
     // scope card more height than the two real source rows need.
-    card->body()->addWidget(skipRow);
+    auto* validation = new Button(QStringLiteral("开发验证：本机文件夹"), card);
+    validation->setObjectName("syncLocalValidationToggle");
+    validation->setCheckable(true);
+    card->body()->addWidget(validation);
+    skipRow->hide(); sourceRow->hide();
+    connect(validation, &QAbstractButton::toggled, skipRow, &QWidget::setVisible);
+    connect(validation, &QAbstractButton::toggled, sourceRow, &QWidget::setVisible);
     sourceLayout->setColumnStretch(1, 1);
     card->body()->addWidget(sourceRow);
 
@@ -405,7 +433,7 @@ void SyncPage::rebuildMappingSelector() {
         m_mappingCombo->addItem(label, QString::fromStdString(mapping.mapping_id));
     }
     if (enabled == 0) {
-        m_mappingCombo->addItem(QStringLiteral("尚未配置同步映射"), QString());
+        m_mappingCombo->addItem(QStringLiteral("尚未配置同步内容"), QString());
         m_mappingCombo->setEnabled(false);
     } else {
         m_mappingCombo->setEnabled(true);
@@ -417,13 +445,13 @@ void SyncPage::rebuildMappingSelector() {
 void SyncPage::refreshScopeLabels() {
     const ProfileMapping* mapping = currentMapping();
     if (mapping == nullptr) {
-        m_deviceLabel->setText(m_profile.mappings.empty()
-                                   ? QStringLiteral("未配对设备（等待首次设置或配对）")
+        m_deviceLabel->setText(m_nativeDialog && m_nativeDialog->authenticated() ? m_nativeDialog->device_name() : m_profile.mappings.empty()
+                                   ? QStringLiteral("尚未选择设备")
                                    : QStringLiteral("映射已停用"));
         m_localScopeText = m_profile.data_space_root.empty()
                                ? QStringLiteral("尚未选择资料空间")
                                : QString::fromStdString(m_profile.data_space_root);
-        m_peerScopeText = QStringLiteral("对端目录未选择");
+        m_peerScopeText = m_nativeDialog && m_nativeDialog->authenticated() ? QStringLiteral("在设备窗口中选择共享内容") : QStringLiteral("尚未选择共享内容");
         updateScopeElide();
         return;
     }
@@ -480,6 +508,9 @@ QString SyncPage::peerRoot() const {
 }
 
 void SyncPage::setPeerRoot(const QString& path) {
+    if (!path.isEmpty()) {
+        if (auto* toggle = findChild<Button*>("syncLocalValidationToggle")) toggle->setChecked(true);
+    }
     if (m_peerEdit == nullptr) {
         return;
     }
@@ -1020,8 +1051,7 @@ QWidget* SyncPage::buildTableArea() {
 
     m_empty = new EmptyState(
         Icon::kSync, QStringLiteral("尚未扫描"),
-        QStringLiteral("正式页面在此展示真实业务状态：扫描结果、范围与待裁决冲突。"
-                       "预览数据请使用顶部「演示数据」菜单，二者互不影响。"),
+        QStringLiteral("连接手机并选择同步内容后，查看共享文件。同步差异将在预览后显示。"),
         nullptr, m_tableArea);
     layout->addWidget(m_empty, 1);
 
@@ -1207,13 +1237,13 @@ bool SyncPage::requestPreview() {
     }
     const SyncPreviewRequest request = previewRequest();
     if (request.mappingId.isEmpty() || request.sourceRoot.isEmpty()) {
-        showMessage(QStringLiteral("请先在「设置」中完成目录档案并选择同步映射。"),
+        showMessage(QStringLiteral("请先在「设置」中选择资料位置和同步内容。"),
                     StatusPill::Tone::kWarning);
         setProgress(m_lastMessage);
         return false;
     }
     if (!request.skipPeer && request.targetRoot.isEmpty()) {
-        showMessage(QStringLiteral("请先选择对端映射目录，或打开「仅预览本端（调试）」。"),
+        showMessage(QStringLiteral("请先连接手机并选择同步内容。本机文件夹测试请打开开发验证。"),
                     StatusPill::Tone::kWarning);
         setProgress(m_lastMessage);
         return false;
@@ -1417,6 +1447,7 @@ void SyncPage::refreshSummary() {
     m_empty->setVisible(!loaded);
     m_table->setVisible(loaded);
 
+    m_demoPill->setVisible(m_demoMode);
     if (m_demoMode) {
         m_demoPill->setStatus(Icon::kInfo, QStringLiteral("演示数据 %1 条").arg(total),
                               StatusPill::Tone::kWarning);

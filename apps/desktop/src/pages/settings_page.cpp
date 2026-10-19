@@ -549,7 +549,7 @@ void SettingsPage::addMappingRow(const ProfileMapping& mapping) {
     headLayout->setSpacing(theme.scaled(t.spaceSm));
     auto* device = new QLineEdit(head);
     device->setText(text_from_utf8(mapping.device_name));
-    device->setPlaceholderText(QStringLiteral("对端设备名称（配对属于 P4，这里只登记本地关系）"));
+    device->setPlaceholderText(QStringLiteral("对端设备名称"));
     device->setAccessibleName(QStringLiteral("对端设备"));
     headLayout->addWidget(device, 1);
     headLayout->addWidget(new Label(QStringLiteral("启用"), TextRole::kCaption, head));

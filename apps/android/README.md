@@ -12,8 +12,9 @@ Gradle/Compose 工程通过 JNI 接入公共核心与共享样本核对，提供
 | `app/src/main/AndroidManifest.xml` | 启动 Activity |
 | `app/src/main/kotlin/stsync/bridge/StsyncBridge.kt` | JNI 声明（`object` 加 `@JvmStatic external fun`，与 JVM 验证程序同名同签名） |
 | `app/src/main/kotlin/stsync/bridge/OnDeviceCheck.kt` | 设备侧核对：读取打包进 APK 的共享样本，经 JNI 逐项核对核心与协议 |
-| `app/src/main/kotlin/stsync/android/MainActivity.kt` | Compose 壳，显示协议版本、构建信息、能力数量与设备侧核对通过数 |
-| `app/src/main/kotlin/stsync/android/NativeNode.kt` | Keystore 设备身份、前台 TLS 监听、双方配对与 NSD 服务发布 |
+| `app/src/main/kotlin/stsync/android/MainActivity.kt` | 设备连接首页、确认码、文件夹授权与独立开发诊断 |
+| `app/src/main/kotlin/stsync/android/NativeShares.kt` | 按设备保存系统文件夹读取许可，复用公共路径与默认排除规则 |
+| `app/src/main/kotlin/stsync/android/NativeNode.kt` | Keystore 身份、前台 TLS 连接、双方确认、NSD、授权清单与文件读取 |
 | `app/src/main/cpp/CMakeLists.txt` | Android 原生入口，直接构建仓库的 `core`、`protocol`、`jni` |
 | `build-debug.ps1` | 构建辅助脚本，见下节 |
 

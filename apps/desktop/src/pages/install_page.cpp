@@ -169,7 +169,7 @@ void InstallPage::buildDetectionCard(QWidget* container, QVBoxLayout* content) {
     m_modeBox = new QComboBox(card);
     m_modeBox->addItem(QStringLiteral("接管已有目录"));
     m_modeBox->addItem(QStringLiteral("安装官方 ST（直接获取）"));
-    m_modeBox->addItem(QStringLiteral("安装官方 Launcher（DG7 验证中）"));
+    m_modeBox->addItem(QStringLiteral("安装官方 Launcher（部分操作仍在验证）"));
     connect(m_modeBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         updateSourceVisibility();
         refresh();

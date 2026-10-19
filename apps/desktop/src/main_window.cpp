@@ -338,6 +338,7 @@ void MainWindow::buildUi() {
     m_tavern = new TavernPage(m_stack);
     m_install = new InstallPage(m_stack);
     m_sync = new SyncPage(m_stack);
+    connect(m_sync, &SyncPage::nativeConnectionChanged, this, &MainWindow::refreshConnectionStatus);
     m_settings = new SettingsPage(m_stack);
     m_logs = new LogsPage(m_stack);
     registerPage(m_tavern);
@@ -590,6 +591,13 @@ void MainWindow::refreshProfileFooter() {
 }
 
 void MainWindow::refreshConnectionStatus() {
+    const auto native = m_sync ? m_sync->nativeConnectionSummary() : QString{};
+    if (!native.isEmpty()) {
+        const auto tone = native == QStringLiteral("已连接") ? StatusPill::Tone::kSuccess :
+            native == QStringLiteral("未连接") ? StatusPill::Tone::kNeutral : StatusPill::Tone::kInfo;
+        m_sidebar->setConnection(native, tone); m_toolbar->setConnectionSummary(native, tone);
+        m_sync->setConnectionState(native, tone); return;
+    }
     const AppSettings& settings = AppSettings::instance();
     const QString state = settings.connectionState();
     // The sync page names its own connection state: with a peer directory chosen
@@ -600,9 +608,9 @@ void MainWindow::refreshConnectionStatus() {
         m_toolbar->setConnectionSummary(QStringLiteral("已连接"), StatusPill::Tone::kSuccess);
         m_sync->setConnectionState(QStringLiteral("已连接"), StatusPill::Tone::kSuccess);
     } else if (state == QLatin1String("unpaired")) {
-        m_sidebar->setConnection(QStringLiteral("未配对"), StatusPill::Tone::kWarning);
-        m_toolbar->setConnectionSummary(QStringLiteral("未配对"), StatusPill::Tone::kWarning);
-        m_sync->setConnectionState(QStringLiteral("未配对"), StatusPill::Tone::kWarning);
+        m_sidebar->setConnection(QStringLiteral("等待允许连接"), StatusPill::Tone::kWarning);
+        m_toolbar->setConnectionSummary(QStringLiteral("等待允许连接"), StatusPill::Tone::kWarning);
+        m_sync->setConnectionState(QStringLiteral("等待允许连接"), StatusPill::Tone::kWarning);
     } else {
         m_sidebar->setConnection(m_demoLoaded ? QStringLiteral("预览数据") : QStringLiteral("未连接"),
                                  m_demoLoaded ? StatusPill::Tone::kWarning : StatusPill::Tone::kNeutral);

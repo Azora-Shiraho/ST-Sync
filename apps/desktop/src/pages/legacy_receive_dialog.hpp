@@ -51,6 +51,7 @@ private:
     QTableView* m_table;
     LegacyManifestModel* m_model;
     QLabel* m_status;
+    QLabel* m_diagnostics;
     QProgressBar* m_progress;
     Button* m_inspect;
     Button* m_receive;

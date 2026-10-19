@@ -57,7 +57,7 @@ function Tap-Text([xml]$Ui, [string]$Text) {
 }
 function Launch-Node {
     Adb-Run @('shell','am','force-stop','stsync.android') | Out-Null
-    Adb-Run @('shell','am','start','-W','-n','stsync.android/.MainActivity') | Out-Null
+    Adb-Run @('shell','am','start','-W','-n','stsync.android/.MainActivity','--ez','stsync.diagnostics','true') | Out-Null
     $ui = Read-Ui
     Tap-Text $ui '启动原生验证节点'
     for ($i = 0; $i -lt 5; $i++) {
@@ -118,11 +118,13 @@ try {
     $originalPin = $script:node.Pin
     $report = Adb-Run @('shell','run-as','stsync.android','cat','files/on-device-check.txt')
     $report | Set-Content (Join-Path $evidence 'on-device-check.txt')
-    Check (($report -join "`n") -match 'total: 322, passed: 322, failed: 0') '当前共享样本设备侧 322 项通过'
+    Check (($report -join "`n") -match 'total: (?<count>\d+), passed: \k<count>, failed: 0' -and [int]$matches['count'] -ge 327) '当前共享样本设备侧全部通过'
     Connect-Probe '错误指纹被拒绝' '' $false ('0' * 64)
     Connect-Probe '手机拒绝首次配对' '拒绝配对' $false
     Connect-Probe '跨端 TLS 双方确认和探测' '确认配对'
     Connect-Probe '持久配对免重复确认重连'
+    $denied = Start-Probe @('--manifest',$identity,$PhoneAddress,$script:node.Port,$script:node.Pin)
+    Finish-Probe $denied '已连接设备未获目录授权时拒绝读取' $false | Out-Null
     $identityText = & $probe --identity $identity
     $peerId = [regex]::Match(($identityText -join "`n"), '对端设备：([a-f0-9]{64})').Groups[1].Value
     Check ($peerId.Length -eq 64) 'Windows 配对回执可重读'

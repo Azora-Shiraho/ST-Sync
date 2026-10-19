@@ -139,6 +139,7 @@ const char* to_string(ErrorCategory category);
 // Capability names fixed at S0. Unknown required capability keeps the matching
 // operation unavailable instead of silently degrading.
 namespace capability {
+inline constexpr std::string_view kIdentityCompare = "identity.compare.v1";
 inline constexpr std::string_view kFileReadManifest = "file.read.manifest";
 inline constexpr std::string_view kFileReadContent = "file.read.content";
 inline constexpr std::string_view kFileReceiveStage = "file.receive.stage";

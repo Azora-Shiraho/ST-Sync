@@ -68,6 +68,8 @@ private:
     Label* m_processDetail = nullptr;
     Label* m_identityDetail = nullptr;
     Label* m_errorLabel = nullptr;
+    Label* m_userError = nullptr;
+    QString m_versionDetails;
     StatusPill* m_profilePill = nullptr;
     StatusPill* m_processPill = nullptr;
     StatusPill* m_servicePill = nullptr;

@@ -128,7 +128,7 @@ public final class JniVerification {
         checkEquals(StsyncBridge.maxPayloadFor(0), 0L, "invalid type payload bound");
 
         final String[] capabilities = StsyncBridge.knownCapabilities();
-        checkEquals(capabilities.length, 11, "known capability count");
+        checkEquals(capabilities.length, 12, "known capability count");
         boolean sorted = true;
         boolean unique = true;
         for (int index = 1; index < capabilities.length; ++index) {
@@ -272,6 +272,20 @@ public final class JniVerification {
 
     private static void runJsonAndMessageChecks(Path fixtures) throws IOException {
         section("control messages and shared protocol fixtures");
+        final Map<String, Object> c = Json.asObject(Json.parse(Files.readString(fixtures.resolve("identity/confirmation.json"), StandardCharsets.UTF_8)));
+        final String a = Json.string(c, "initiator_pin"), b = Json.string(c, "responder_pin");
+        final String s = Json.string(c, "session"), r = Json.string(c, "request"), n = Json.string(c, "nonce");
+        final String code = StsyncBridge.confirmationCode(a, b, s, r, n);
+        checkEquals(code, Json.string(c, "expected"), "shared confirmation code");
+        check(StsyncBridge.nativePathAllowed("角色卡/样本.png"), "native path keeps Chinese");
+        for (String path : new String[]{"../x", "/x", "C:/x", "NUL.txt", "a\\b", ".stsync/x", "a/.git/x", "node_modules/x", "a//b"})
+            check(!StsyncBridge.nativePathAllowed(path), "native path rejects " + path);
+
+        check(!code.equals(StsyncBridge.confirmationCode(b, a, s, r, n)), "confirmation binds certificate order");
+        check(!code.equals(StsyncBridge.confirmationCode(a, b, s, r, n + "x")), "confirmation binds nonce");
+        check(StsyncBridge.confirmationCode(a, a, s, r, n) == null, "confirmation rejects self");
+        check(StsyncBridge.confirmationCode(a, b, "", r, n) == null, "confirmation rejects missing session");
+
         final Path directory = fixtures.resolve("protocol");
         final List<Path> files = new ArrayList<>();
         try (Stream<Path> stream = Files.list(directory)) {
@@ -279,7 +293,7 @@ public final class JniVerification {
                     .sorted(Comparator.comparing(path -> path.getFileName().toString()))
                     .forEach(files::add);
         }
-        checkEquals(files.size(), 12, "protocol fixture count");
+        checkEquals(files.size(), 16, "protocol fixture count");
 
         for (Path file : files) {
             final String name = file.getFileName().toString();

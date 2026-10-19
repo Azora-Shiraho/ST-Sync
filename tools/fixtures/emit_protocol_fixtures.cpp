@@ -36,6 +36,7 @@ ControlEnvelope envelope(std::string request_id, std::string session_id, std::st
 CapabilitySet desktop_capabilities() {
     CapabilitySet set;
     set.add(capability::kProtocolNative);
+    set.add(capability::kIdentityCompare);
     set.add(capability::kFileReadManifest);
     set.add(capability::kFileReadContent);
     set.add(capability::kFileReceiveStage);
@@ -51,6 +52,7 @@ CapabilitySet desktop_capabilities() {
 CapabilitySet android_capabilities() {
     CapabilitySet set;
     set.add(capability::kProtocolNative);
+    set.add(capability::kIdentityCompare);
     set.add(capability::kFileReadManifest);
     set.add(capability::kFileReadContent);
     set.add(capability::kFileReceiveStage);
@@ -184,6 +186,25 @@ int main(int argc, char** argv) {
     ok = write_fixture(directory, "task_status", to_json(status)) && ok;
     ok = write_fixture(directory, "task_result", to_json(result)) && ok;
     ok = write_fixture(directory, "manifest_batch", to_json(manifest)) && ok;
+
+    ok = write_fixture(directory, "native_manifest_request", to_json(session, MessageType::kManifestRequest)) && ok;
+    for (const auto type : {MessageType::kFileRequest, MessageType::kFileEnd}) {
+        auto fileEnvelope = session; fileEnvelope.task_id = "native-task-0001";
+        auto file = to_json(fileEnvelope, type).as_object();
+        file.emplace_back("mapping_id", JsonValue::string("mapping-0001"));
+        file.emplace_back("root_id", JsonValue::string("root-grant-0001"));
+        file.emplace_back("path", JsonValue::string("角色卡/样本.png"));
+        file.emplace_back("digest", JsonValue::string(digest('a')));
+        file.emplace_back("size_bytes", JsonValue::string("1234"));
+        file.emplace_back("stream_id", JsonValue::integer(1));
+        ok = write_fixture(directory, type == MessageType::kFileRequest ? "native_file_request" : "native_file_end", JsonValue::object(std::move(file))) && ok;
+    }
+
+    TaskStatusMessage chunk;
+    chunk.envelope = session; chunk.envelope.task_id = "native-task-0001";
+    chunk.mapping_id = "mapping-0001"; chunk.state = TaskState::kPreTransfer;
+    chunk.transferred_bytes = 65536; chunk.total_bytes = 131072; chunk.progress_percent = 50;
+    ok = write_fixture(directory, "native_chunk_ack", to_json(chunk)) && ok;
 
     return ok ? 0 : 1;
 }

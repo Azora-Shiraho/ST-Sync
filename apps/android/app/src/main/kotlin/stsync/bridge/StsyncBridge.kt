@@ -121,6 +121,13 @@ object StsyncBridge {
     external fun normalizeControlMessage(payload: ByteArray?): String?
 
     @JvmStatic
+    external fun nativePathAllowed(path: String): Boolean
+
+    @JvmStatic
+    external fun confirmationCode(initiator: String, responder: String, session: String,
+                                  request: String, nonce: String): String?
+
+    @JvmStatic
     external fun judgeItem(baselineState: Int, baselineSize: Long, baselineDigest: String,
                            localState: Int, localSize: Long, localDigest: String,
                            remoteState: Int, remoteSize: Long, remoteDigest: String,

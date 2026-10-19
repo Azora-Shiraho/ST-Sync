@@ -23,6 +23,10 @@
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QObject>
+#include <QTemporaryDir>
+#include <QFile>
+#include <QFileInfo>
+#include "runtime/native_receive.hpp"
 #include <QString>
 
 #include "engine/install_plan.hpp"
@@ -1648,4 +1652,49 @@ STSYNC_TEST(install_controller_reports_required_blocker) {
     STSYNC_CHECK(outcome.failed_stage == InstallStage::kRecordProfile);
     STSYNC_CHECK(outcome.error.endsWith(QStringLiteral("。")));
     STSYNC_CHECK(!controller.running());
+}
+
+STSYNC_TEST(native_receive_preserves_content_and_recovers_from_bytes) {
+    using namespace stsync::desktop;
+    QTemporaryDir root;
+    QString error;
+    const QByteArray content("native staging data");
+    ManifestEntry entry;
+    entry.path = "cards/test.png"; entry.size_bytes = static_cast<std::uint64_t>(content.size());
+    entry.digest = stsync::core::sha256_hex(content.constData(), static_cast<std::size_t>(content.size()));
+    NativeReceive first;
+    STSYNC_CHECK(first.begin(root.path(), "peer", "mapping", "grant", entry, &error));
+    STSYNC_CHECK(first.append(content, &error)); STSYNC_CHECK(first.finish(&error));
+    const auto original = first.path();
+    NativeReceive recovered;
+    STSYNC_CHECK(recovered.begin(root.path(), "peer", "mapping", "grant", entry, &error));
+    STSYNC_CHECK(recovered.complete()); STSYNC_CHECK(recovered.path() == original);
+    {
+        QFile receipt(QFileInfo(original).absolutePath() + "/task.json");
+        STSYNC_CHECK(receipt.open(QIODevice::WriteOnly)); receipt.write("damaged receipt");
+    }
+    NativeReceive lostAck;
+    STSYNC_CHECK(lostAck.begin(root.path(), "peer", "mapping", "grant", entry, &error));
+    STSYNC_CHECK(lostAck.complete());
+    NativeReceive denied;
+    auto invalid = entry; invalid.path = "../escape";
+    STSYNC_CHECK(!denied.begin(root.path(), "peer", "mapping", "grant", invalid, &error));
+    NativeReceive otherPeer;
+    STSYNC_CHECK(otherPeer.begin(root.path(), "other-peer", "mapping", "grant", entry, &error));
+    STSYNC_CHECK(!otherPeer.complete()); STSYNC_CHECK(otherPeer.path() != original);
+    NativeReceive changedGrant;
+    STSYNC_CHECK(changedGrant.begin(root.path(), "peer", "mapping", "new-grant", entry, &error));
+    STSYNC_CHECK(!changedGrant.complete()); STSYNC_CHECK(changedGrant.path() != original);
+    {
+        NativeReceive interrupted;
+        STSYNC_CHECK(interrupted.begin(root.path(), "peer", "mapping", "interrupted", entry, &error));
+        STSYNC_CHECK(interrupted.append(content.left(4), &error));
+    }
+    NativeReceive retry;
+    STSYNC_CHECK(retry.begin(root.path(), "peer", "mapping", "interrupted", entry, &error));
+    STSYNC_CHECK(!retry.complete()); STSYNC_CHECK(retry.bytes() == 0);
+    STSYNC_CHECK(retry.append(QByteArray(content.size(), '!'), &error));
+    STSYNC_CHECK(!retry.finish(&error));
+    QFile verified(original); STSYNC_CHECK(verified.open(QIODevice::ReadOnly));
+    STSYNC_CHECK(verified.readAll() == content);
 }

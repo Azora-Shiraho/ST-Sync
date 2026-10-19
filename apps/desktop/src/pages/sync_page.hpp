@@ -18,6 +18,7 @@ class QScrollArea;
 class QTableView;
 
 namespace stsync::desktop {
+class NativeConnectionDialog;
 
 // Sync workspace: device and scope strip, status filters, difference table,
 // file detail region and the batch decision bar.
@@ -64,6 +65,7 @@ public:
     QString peerRoot() const;
     void setPeerRoot(const QString& path);
     bool skipPeer() const;
+    QString nativeConnectionSummary() const;
 
     // The three actions the interface offers. They return false when the request
     // was refused (no mapping, no peer root, pending decisions, changed items).
@@ -103,12 +105,14 @@ public:
     void reflowFilterRow();
 
 signals:
+    void nativeConnectionChanged();
     void taskRequested(const QString& id, const QString& title, const QString& detail);
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
+    void ensureNativeConnection();
     QWidget* buildContextStrip();
     QWidget* buildFilterRow();
     QWidget* buildProgressRow();
@@ -186,6 +190,7 @@ private:
     Button* m_cancelButton = nullptr;
     Button* m_legacyButton = nullptr;
     Button* m_nativeButton = nullptr;
+    NativeConnectionDialog* m_nativeDialog = nullptr;
 
     QWidget* m_progressRow = nullptr;
     Label* m_progressLabel = nullptr;

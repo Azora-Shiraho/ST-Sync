@@ -35,8 +35,11 @@
 #include "stsync/core/content.hpp"
 #include "stsync/core/judgement.hpp"
 #include "stsync/core/utf8.hpp"
+#include "stsync/core/relative_path.hpp"
+#include "stsync/core/tavern_layout.hpp"
 #include "stsync/jni/status.hpp"
 #include "stsync/protocol/frame.hpp"
+#include "stsync/protocol/confirmation.hpp"
 #include "stsync/protocol/json.hpp"
 #include "stsync/protocol/limits.hpp"
 #include "stsync/protocol/messages.hpp"
@@ -400,6 +403,12 @@ bool normalise_digest(std::string text, core::ContentDigest& out) {
 // the payload and re-encode to the same canonical bytes.
 bool recode_control(proto::MessageType type, const proto::JsonValue& value, std::string& out) {
     switch (type) {
+        case proto::MessageType::kFileRequest:
+        case proto::MessageType::kFileEnd: {
+            proto::FileReadMessage message;
+            if (!proto::from_json(value, message, type)) return false;
+            out = proto::canonical_payload(proto::to_json(message, type)); return true;
+        }
         case proto::MessageType::kHello: {
             proto::HelloMessage message;
             if (!proto::from_json(value, message)) {
@@ -1040,6 +1049,35 @@ extern "C" JNIEXPORT jint JNICALL Java_stsync_bridge_StsyncBridge_crc32(JNIEnv* 
 // ---------------------------------------------------------------------------
 // JSON and control messages
 // ---------------------------------------------------------------------------
+
+extern "C" JNIEXPORT jboolean JNICALL Java_stsync_bridge_StsyncBridge_nativePathAllowed(
+    JNIEnv* env, jclass, jstring path) {
+    return guarded<jboolean>([&]() -> jboolean {
+        std::string value;
+        if (!read_jstring(env, path, value)) return JNI_FALSE;
+        const auto normalized = core::normalize_relative_path(value, core::PathRules::windows());
+        return normalized.ok() && normalized.path.value == value &&
+            value.find('\\') == std::string::npos &&
+            !core::is_excluded(value, core::default_exclusion_rules()) ? JNI_TRUE : JNI_FALSE;
+    }, JNI_FALSE);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_confirmationCode(
+    JNIEnv* env, jclass, jstring initiator, jstring responder, jstring session,
+    jstring request, jstring nonce) {
+    return guarded<jstring>([&]() -> jstring {
+        std::string a, b, s, r, n;
+        if (!read_jstring(env, initiator, a) || !read_jstring(env, responder, b) ||
+            !read_jstring(env, session, s) || !read_jstring(env, request, r) ||
+            !read_jstring(env, nonce, n)) return nullptr;
+        const auto code = proto::confirmation_code(a, b, s, r, n);
+        if (code.empty()) {
+            set_failure(jni::BridgeStatus::kInvalidArgument, "invalid confirmation transcript");
+            return nullptr;
+        }
+        return make_jstring(env, code);
+    }, nullptr);
+}
 
 extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_canonicalizeJson(JNIEnv* env,
                                                                                      jclass,

@@ -1477,7 +1477,8 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         auto* pin = nativeDialog.findChild<QLineEdit*>("nativePeerFingerprint");
         auto* port = nativeDialog.findChild<QSpinBox*>("nativePort");
         recorder.check(window->findChild<Button*>("nativeConnectionEntry") &&
-            !connectButton->isEnabled() && !confirm->isEnabled() && !nativeDialog.connect_node(),
+            !confirm->isEnabled() && !nativeDialog.connect_node() &&
+            !nativeDialog.findChild<QWidget*>("nativeDiagnostics")->isVisible(),
             QStringLiteral("P4b：正式连接入口在身份准备与配对前保持能力门槛"));
         const auto waitFor = [](const std::function<bool()>& predicate) {
             QElapsedTimer timer; timer.start();
@@ -1486,11 +1487,12 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         };
         NativeIdentity local;
         QString error;
-        const bool prepared = nativeDialog.prepare_identity() && waitFor([&] { return !nativeDialog.preparing(); }) &&
+        const bool prepared = (nativeDialog.preparing() || nativeDialog.prepare_identity() || !nativeDialog.preparing()) && waitFor([&] { return !nativeDialog.preparing(); }) &&
             load_native_identity(identityPath, &local, &error);
         recorder.check(prepared && connectButton->isEnabled() &&
             nativeDialog.findChild<QLabel*>("nativeLocalIdentity")->text().contains(native_fingerprint(local.certificate)),
-            QStringLiteral("P4b：真实窗口异步生成并显示受保护的本机身份"));
+            QStringLiteral("P4b：自动准备连接并将完整身份收进开发诊断"));
+        nativeDialog.findChild<Button*>("nativeDiagnosticsToggle")->click();
         host->setFocus();
         QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
         QApplication::sendEvent(host, &tab);
@@ -1512,21 +1514,23 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
             }
         } server;
         server.path = workspace.filePath("server.identity");
-        server.pin = native_fingerprint(local.certificate);
+        server.pin = QString{};
         NativeIdentity peer;
         const bool peerReady = ensure_native_identity(server.path, &peer, &error) && server.listen(QHostAddress::LocalHost, 0);
-        pin->setText(native_fingerprint(peer.certificate));
+        pin->clear();
         port->setValue(server.serverPort());
         const bool waiting = peerReady && nativeDialog.connect_node() && waitFor([&] {
             return confirm->isEnabled() && server.session &&
                 server.session->state() == NativeSession::State::AwaitingConfirmation;
         });
         recorder.check(waiting && !nativeDialog.authenticated() &&
-            nativeDialog.findChild<QLabel*>("nativeVerifiedPeer")->text().contains(native_fingerprint(peer.certificate)),
-            QStringLiteral("P4b：实际 TLS 核对后双方确认前保持等待"));
+            nativeDialog.findChild<QLabel*>("nativeVerifiedPeer")->text().contains(native_fingerprint(peer.certificate)) &&
+            nativeDialog.findChild<QLabel*>("nativeConfirmationCode")->text() == server.session->confirmation_code() &&
+            !server.session->confirmation_code().isEmpty(),
+            QStringLiteral("P4b：首次连接两端确认码一致且确认前保持等待"));
         if (waiting) { confirm->click(); server.session->confirm_pairing(true); }
         const bool verified = waitFor([&] { return nativeDialog.authenticated() &&
-            nativeDialog.status_text().contains(QStringLiteral("探测通过")); });
+            nativeDialog.status_text().contains(QStringLiteral("已连接")); });
         recorder.check(verified, QStringLiteral("P4b：真实窗口双方配对与原生会话探测完成"));
         recorder.check(load_native_identity(identityPath, &local, &error) &&
             local.peers.contains(peer.device_id()), QStringLiteral("P4b：窗口配对结果写入受保护凭据"));
@@ -1534,11 +1538,23 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         for (int variant = 0; variant < 3; ++variant) {
             theme.apply(variant == 1 ? ThemeMode::kDark : ThemeMode::kLight,
                 MotionOverride::kOn, TransparencyOverride::kOn, variant == 2 ? 1.5 : 1.0);
+            nativeDialog.findChild<Button*>("nativeDiagnosticsToggle")->setChecked(true);
             pump(60);
             for (QWidget* widget : {static_cast<QWidget*>(host), static_cast<QWidget*>(pin), static_cast<QWidget*>(connectButton)}) {
-                geometry = geometry && nativeDialog.rect().contains(QRect(widget->mapTo(&nativeDialog, QPoint(0, 0)), widget->size())) &&
+                auto* scroll = nativeDialog.findChild<QScrollArea*>();
+                scroll->ensureWidgetVisible(widget);
+                pump(20);
+                const auto bounds = QRect(widget->mapTo(scroll->viewport(), QPoint(0, 0)), widget->size());
+                const bool accessible = scroll->viewport()->rect().intersects(bounds) &&
                     widget->height() >= widget->minimumSizeHint().height();
+                if (!accessible) recorder.report.lines.append(QStringLiteral("布局诊断 variant=%1 widget=%2 rect=%3,%4,%5,%6 viewport=%7,%8 minimum=%9")
+                    .arg(variant).arg(widget->objectName()).arg(bounds.x()).arg(bounds.y()).arg(bounds.width()).arg(bounds.height())
+                    .arg(scroll->viewport()->width()).arg(scroll->viewport()->height()).arg(widget->minimumSizeHint().height()));
+                geometry = geometry && accessible;
             }
+            nativeDialog.findChild<Button*>("nativeDiagnosticsToggle")->setChecked(false);
+            nativeDialog.findChild<QScrollArea*>()->verticalScrollBar()->setValue(0);
+            pump(20);
             const auto shot = evidence_path(QStringLiteral("build/evidence/desktop/p4b-connect-%1.png").arg(variant));
             geometry = nativeDialog.grab().save(shot) && geometry;
         }

@@ -172,7 +172,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     processHeaderLayout->setContentsMargins(0, 0, 0, 0);
     processHeaderLayout->setSpacing(theme.scaled(t.spaceSm));
     processHeaderLayout->addWidget(
-        new SectionHeader(QStringLiteral("进程与服务"), QStringLiteral("受管理实例"), nullptr,
+        new SectionHeader(QStringLiteral("酒馆运行"), QStringLiteral("本机酒馆"), nullptr,
                           processHeader),
         1);
     m_processPill = new StatusPill(processHeader);
@@ -185,11 +185,13 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_processDetail = new Label(QString(), TextRole::kSecondary, processCard);
     m_processDetail->setWordWrap(true);
     m_processDetail->setSelectable(true);
+    m_processDetail->hide();
     processCard->body()->addWidget(m_processDetail);
 
     m_identityDetail = new Label(QString(), TextRole::kCaption, processCard);
     m_identityDetail->setWordWrap(true);
     m_identityDetail->setSelectable(true);
+    m_identityDetail->hide();
     processCard->body()->addWidget(m_identityDetail);
 
     m_addressValue = new Label(QString(), TextRole::kPath, processCard);
@@ -217,7 +219,17 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_errorLabel = new Label(QString(), TextRole::kDanger, m_details);
     m_errorLabel->setWordWrap(true);
     m_errorLabel->setSelectable(true);
+    m_errorLabel->hide();
+    auto* diagnostics = new Button(QStringLiteral("开发诊断"), m_details);
+    diagnostics->setCheckable(true);
+    detailsLayout->addWidget(diagnostics);
+    connect(diagnostics, &QAbstractButton::toggled, m_processDetail, &QWidget::setVisible);
+    connect(diagnostics, &QAbstractButton::toggled, m_identityDetail, &QWidget::setVisible);
+    connect(diagnostics, &QAbstractButton::toggled, m_errorLabel, &QWidget::setVisible);
     detailsLayout->addWidget(m_errorLabel);
+    m_userError = new Label({}, TextRole::kDanger, m_details);
+    m_userError->setWordWrap(true);
+    detailsLayout->addWidget(m_userError);
     detailsLayout->addStretch(1);
 
     content->insertWidget(qMax(0, content->count() - 1), m_details);
@@ -268,7 +280,7 @@ QString TavernPage::pageSubtitle() const {
         default:
             break;
     }
-    return QStringLiteral("目录接管、进程与服务");
+    return QStringLiteral("安装位置、版本与运行状态");
 }
 
 QVector<QWidget*> TavernPage::secondaryActions() {
@@ -279,6 +291,9 @@ void TavernPage::showError(const QString& message) {
     m_lastError = message;
     if (m_errorLabel != nullptr) {
         m_errorLabel->setText(message);
+        m_userError->setText(message.contains(QStringLiteral("端口")) ?
+            QStringLiteral("酒馆使用的地址正忙。请关闭占用它的应用，或更换端口后重试。") :
+            QStringLiteral("本次操作未完成。请检查安装位置和访问权限后重试，详细原因可查看开发诊断。"));
     }
 }
 
@@ -286,6 +301,7 @@ void TavernPage::startProcess() {
     m_lastError.clear();
     if (m_errorLabel != nullptr) {
         m_errorLabel->setText(QString());
+        m_userError->clear();
     }
     if (m_runner == nullptr) {
         showError(QStringLiteral("运行层尚未接入，无法启动；请重新打开应用后再试。"));
@@ -303,6 +319,7 @@ void TavernPage::stopProcess() {
     m_lastError.clear();
     if (m_errorLabel != nullptr) {
         m_errorLabel->setText(QString());
+        m_userError->clear();
     }
     if (m_runner == nullptr) {
         showError(QStringLiteral("运行层尚未接入，无法停止。"));
@@ -377,7 +394,8 @@ void TavernPage::refresh() {
     if (!instance->data_relative_path.empty()) {
         version += QStringLiteral(" · 资料根 %1").arg(text_from_utf8(instance->data_relative_path));
     }
-    m_versionValue->setText(version);
+    m_versionDetails = version;
+    m_versionValue->setText(instance->version_hint.empty() ? QStringLiteral("未记录版本") : text_from_utf8(instance->version_hint));
 
     std::uint16_t port = 8000;
     if (m_runner != nullptr && m_runner->spec().has_value()) {
@@ -429,6 +447,7 @@ void TavernPage::refresh() {
     m_processDetail->setText(processLines.join(QLatin1Char('\n')));
 
     QStringList identity;
+    identity.append(m_versionDetails);
     if (has_status) {
         identity.append(QStringLiteral("PID %1 · 启动代次 %2 · 意图版本 %3")
                             .arg(status.pid)

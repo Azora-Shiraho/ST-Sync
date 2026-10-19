@@ -1,4 +1,5 @@
 add_library(stsync_protocol STATIC
+    src/confirmation.cpp
     src/frame.cpp
     src/json.cpp
     src/limits.cpp

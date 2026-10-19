@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "stsync/protocol/frame.hpp"
+#include "stsync/protocol/confirmation.hpp"
 #include "stsync/protocol/json.hpp"
 #include "stsync/protocol/limits.hpp"
 #include "stsync/protocol/messages.hpp"
@@ -53,8 +54,14 @@ MessageType type_from_kind(const std::string& kind) {
 }
 
 bool validate_and_reencode(const std::string& kind, const JsonValue& value, std::string& output) {
+    for (const auto type : {MessageType::kFileRequest, MessageType::kFileEnd}) {
+        if (kind != to_string(type)) continue;
+        FileReadMessage message;
+        if (!from_json(value, message, type)) return false;
+        output = canonical_payload(to_json(message, type)); return true;
+    }
     for (const auto type : {MessageType::kPairRequest, MessageType::kPairConfirm,
-                            MessageType::kPing, MessageType::kPong}) {
+                            MessageType::kPing, MessageType::kPong, MessageType::kManifestRequest}) {
         if (kind == to_string(type)) {
             ControlEnvelope envelope;
             if (!from_json(value, envelope)) return false;
@@ -384,7 +391,7 @@ STSYNC_TEST(capability_negotiation) {
 
     peer.canonicalize();
     STSYNC_CHECK(std::is_sorted(peer.names.begin(), peer.names.end()));
-    STSYNC_CHECK_EQ(known_capability_count(), static_cast<std::size_t>(11));
+    STSYNC_CHECK_EQ(known_capability_count(), static_cast<std::size_t>(12));
     STSYNC_CHECK(is_known_capability(known_capability(0)));
     STSYNC_CHECK(!is_known_capability("unknown.capability"));
 }
@@ -436,7 +443,7 @@ STSYNC_TEST(protocol_fixtures_are_canonical_and_parse) {
             STSYNC_FAIL(name + ": fixture is not the canonical encoder output");
         }
     }
-    STSYNC_CHECK_EQ(examined, static_cast<std::size_t>(12));
+    STSYNC_CHECK_EQ(examined, static_cast<std::size_t>(16));
 }
 
 STSYNC_TEST(manifest_fixture_keeps_large_values) {
@@ -459,4 +466,50 @@ STSYNC_TEST(manifest_fixture_keeps_large_values) {
     STSYNC_CHECK_EQ(message.entries[0].digest.size(), static_cast<std::size_t>(71));
     STSYNC_CHECK(!message.entries[1].present);
     STSYNC_CHECK(message.more);
+}
+
+STSYNC_TEST(confirmation_code_binds_both_certificates_and_transcript) {
+    const auto fixture = parse_json(read_text_file(fixture_path("identity/confirmation.json")));
+    STSYNC_CHECK(fixture.has_value());
+    if (!fixture) return;
+    const auto field = [&](const char* key) { return std::string(fixture->find(key)->as_string()); };
+    const auto a = field("initiator_pin"), b = field("responder_pin");
+    const auto s = field("session"), r = field("request"), n = field("nonce");
+    const auto code = confirmation_code(a, b, s, r, n);
+    STSYNC_CHECK_EQ(code, field("expected"));
+    STSYNC_CHECK(code != confirmation_code(b, a, s, r, n));
+    STSYNC_CHECK(code != confirmation_code(a, b, s + "x", r, n));
+    STSYNC_CHECK(code != confirmation_code(a, b, s, r + "x", n));
+    STSYNC_CHECK(code != confirmation_code(a, b, s, r, n + "x"));
+    STSYNC_CHECK(confirmation_code(a, a, s, r, n).empty());
+    STSYNC_CHECK(confirmation_code("invalid", b, s, r, n).empty());
+    STSYNC_CHECK(confirmation_code(a, b, "", r, n).empty());
+    STSYNC_CHECK(confirmation_code(a, b, s, r, std::string(129, 'n')).empty());
+}
+
+STSYNC_TEST(native_file_contract_rejects_stale_or_unsafe_requests) {
+    FileReadMessage request;
+    request.envelope.session_id = "session"; request.envelope.request_id = "request";
+    request.envelope.task_id = "task"; request.mapping_id = "mapping"; request.root_id = "root";
+    request.path = "cards/test.png"; request.digest = "sha256:" + std::string(64, 'a');
+    request.size_bytes = 12; request.stream_id = 1;
+    FileReadMessage parsed;
+    STSYNC_CHECK(from_json(to_json(request, MessageType::kFileRequest), parsed, MessageType::kFileRequest));
+    STSYNC_CHECK(!from_json(to_json(request, MessageType::kFileRequest), parsed, MessageType::kFileEnd));
+    for (const auto& path : {"../escape", "C:/escape", "/escape", "cards/.git/config", "NUL", "cards//x"}) {
+        auto invalid = request; invalid.path = path;
+        STSYNC_CHECK(!from_json(to_json(invalid, MessageType::kFileRequest), parsed, MessageType::kFileRequest));
+    }
+    auto invalid = request; invalid.digest = "sha256:" + std::string(64, 'z');
+    STSYNC_CHECK(!from_json(to_json(invalid, MessageType::kFileRequest), parsed, MessageType::kFileRequest));
+    invalid = request; invalid.root_id.clear();
+    STSYNC_CHECK(!from_json(to_json(invalid, MessageType::kFileRequest), parsed, MessageType::kFileRequest));
+    invalid = request; invalid.envelope.task_id.clear();
+    STSYNC_CHECK(!from_json(to_json(invalid, MessageType::kFileRequest), parsed, MessageType::kFileRequest));
+    invalid = request; invalid.stream_id = 0;
+    STSYNC_CHECK(!from_json(to_json(invalid, MessageType::kFileRequest), parsed, MessageType::kFileRequest));
+    invalid = request; invalid.stream_id = 4097;
+    STSYNC_CHECK(!from_json(to_json(invalid, MessageType::kFileRequest), parsed, MessageType::kFileRequest));
+    invalid = request; invalid.size_bytes = 8ULL * 1024 * 1024 * 1024 + 1;
+    STSYNC_CHECK(!from_json(to_json(invalid, MessageType::kFileRequest), parsed, MessageType::kFileRequest));
 }

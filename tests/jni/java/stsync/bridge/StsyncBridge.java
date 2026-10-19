@@ -99,6 +99,9 @@ public final class StsyncBridge {
     // typed model and re-encode canonically. 64-bit fields survive as decimal
     // strings.
     public static native String normalizeControlMessage(byte[] payload);
+    public static native boolean nativePathAllowed(String path);
+    public static native String confirmationCode(String initiator, String responder, String session,
+                                                 String request, String nonce);
 
     // Three-state judgement. Digests are 64 lowercase hexadecimal characters or
     // an empty string; sizes are byte counts.

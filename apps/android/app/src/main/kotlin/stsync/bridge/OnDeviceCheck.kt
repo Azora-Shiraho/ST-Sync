@@ -132,7 +132,7 @@ object OnDeviceCheck {
         checkEquals(StsyncBridge.maxPayloadFor(0), 0L, "invalid type payload bound")
 
         val capabilities = StsyncBridge.knownCapabilities()
-        checkEquals(capabilities.size, 11, "known capability count")
+        checkEquals(capabilities.size, 12, "known capability count")
         var sorted = true
         for (index in 1 until capabilities.size) {
             sorted = sorted && capabilities[index - 1] < capabilities[index]
@@ -297,10 +297,24 @@ object OnDeviceCheck {
         record: (String) -> Unit,
     ) {
         section("control messages and shared protocol fixtures")
+        val c = JSONObject(assets.open("identity/confirmation.json").bufferedReader(Charsets.UTF_8).use { it.readText() })
+        val a = c.getString("initiator_pin"); val b = c.getString("responder_pin")
+        val s = c.getString("session"); val r = c.getString("request"); val n = c.getString("nonce")
+        val code = StsyncBridge.confirmationCode(a, b, s, r, n)
+        checkEquals(code, c.getString("expected"), "shared confirmation code")
+        check(StsyncBridge.nativePathAllowed("角色卡/样本.png"), "native path keeps Chinese")
+        for (path in listOf("../x", "/x", "C:/x", "NUL.txt", "a\\b", ".stsync/x", "a/.git/x", "node_modules/x", "a//b"))
+            check(!StsyncBridge.nativePathAllowed(path), "native path rejects $path")
+
+        check(code != StsyncBridge.confirmationCode(b, a, s, r, n), "confirmation binds certificate order")
+        check(code != StsyncBridge.confirmationCode(a, b, s, r, n + "x"), "confirmation binds nonce")
+        check(StsyncBridge.confirmationCode(a, a, s, r, n) == null, "confirmation rejects self")
+        check(StsyncBridge.confirmationCode(a, b, "", r, n) == null, "confirmation rejects missing session")
+
         val names = (assets.list(PROTOCOL_DIR) ?: emptyArray())
             .filter { it.endsWith(".json") }
             .sorted()
-        checkEquals(names.size, 12, "protocol fixture count")
+        checkEquals(names.size, 16, "protocol fixture count")
 
         for (name in names) {
             val expected = readAsset(assets, "$PROTOCOL_DIR/$name").trimEnd()

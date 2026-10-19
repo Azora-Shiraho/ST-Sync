@@ -60,6 +60,8 @@ list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/native_identity.cpp
     src/runtime/native_identity_windows.cpp
     src/runtime/native_session.hpp
+    src/runtime/native_receive.hpp
+    src/runtime/native_receive.cpp
     src/runtime/native_session.cpp
     src/runtime/native_discovery.hpp
     src/runtime/native_discovery.cpp

@@ -122,6 +122,17 @@ struct ManifestBatchMessage {
     std::vector<ManifestEntry> entries;
 };
 
+// Authorized source read and matching terminal receipt. The same facts bind
+// every byte stream; local filesystem paths never cross this boundary.
+struct FileReadMessage {
+    ControlEnvelope envelope;
+    std::string mapping_id, root_id, path, digest;
+    std::uint64_t size_bytes{0};
+    std::uint32_t stream_id{0};
+};
+JsonValue to_json(const FileReadMessage& message, MessageType type);
+bool from_json(const JsonValue& value, FileReadMessage& message, MessageType type);
+
 JsonValue to_json(const ProtocolVersion& version);
 JsonValue to_json(const CapabilitySet& capabilities);
 JsonValue to_json(const ControlEnvelope& envelope, MessageType type);

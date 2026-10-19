@@ -46,7 +46,7 @@ private:
 LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id, QWidget* parent)
     : QDialog(parent), m_space(std::move(data_space)), m_mapping(std::move(mapping_id)) {
     setObjectName(QStringLiteral("legacyReceiveDialog"));
-    setWindowTitle(QStringLiteral("从既有服务接收"));
+    setWindowTitle(QStringLiteral("从旧版手机服务接收"));
     resize(780, 620);
     auto* layout = new QVBoxLayout(this);
     const auto& theme = Theme::instance();
@@ -54,7 +54,7 @@ LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id,
     layout->setContentsMargins(margin, margin, margin, margin);
     layout->setSpacing(theme.scaled(theme.tokens().spaceMd));
     auto* explanation = new Label(
-        QStringLiteral("核对节点后，将选中文件接收到本机任务暂存区。使用 Ctrl 或 Shift 选择多个文件。"),
+        QStringLiteral("连接服务后，将选中文件接收到本机任务暂存区。使用 Ctrl 或 Shift 选择多个文件。"),
         TextRole::kBody, this);
     explanation->setWordWrap(true);
     layout->addWidget(explanation);
@@ -82,7 +82,7 @@ LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id,
     layout->addLayout(form);
     m_table = new QTableView(this);
     m_table->setObjectName(QStringLiteral("legacyManifest"));
-    m_table->setAccessibleName(QStringLiteral("节点文件清单"));
+    m_table->setAccessibleName(QStringLiteral("共享文件"));
     m_model = new LegacyManifestModel(this);
     m_table->setModel(m_model);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -92,17 +92,27 @@ LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id,
     m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_table->verticalHeader()->hide();
     layout->addWidget(m_table, 1);
-    m_status = new Label(QStringLiteral("请输入既有服务地址并核对节点。"), TextRole::kBody, this);
+    m_status = new Label(QStringLiteral("请输入既有服务地址并连接服务。"), TextRole::kBody, this);
     m_status->setObjectName(QStringLiteral("legacyStatus"));
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     layout->addWidget(m_status);
+    auto* diagnostics = new Button(QStringLiteral("开发诊断"), this);
+    diagnostics->setCheckable(true);
+    layout->addWidget(diagnostics);
+    m_diagnostics = new Label({}, TextRole::kBody, this);
+    m_diagnostics->setWordWrap(true);
+    m_diagnostics->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    layout->addWidget(m_diagnostics);
+    m_diagnostics->hide();
+    connect(diagnostics, &QAbstractButton::toggled, m_diagnostics, &QWidget::setVisible);
+
     m_progress = new QProgressBar(this);
     m_progress->setAccessibleName(QStringLiteral("接收进度"));
     m_progress->setRange(0, 1000);
     layout->addWidget(m_progress);
     auto* actions = new QHBoxLayout();
-    m_inspect = new Button(QStringLiteral("核对节点"), this);
+    m_inspect = new Button(QStringLiteral("连接服务"), this);
     m_inspect->setObjectName(QStringLiteral("legacyInspect"));
     m_receive = new Button(QStringLiteral("接收到暂存区"), this);
     m_receive->setObjectName(QStringLiteral("legacyReceive"));
@@ -171,7 +181,7 @@ void LegacyReceiveDialog::invalidate() {
     m_inspection = {};
     m_client.reset();
     m_model->set_manifest({});
-    m_status->setText(QStringLiteral("连接信息已就绪，请核对节点。"));
+    m_status->setText(QStringLiteral("连接信息已就绪，请连接服务。"));
     refresh_actions();
 }
 
@@ -198,7 +208,7 @@ bool LegacyReceiveDialog::inspect_node() {
     QByteArray password = m_password->text().toUtf8();
     m_password->clear();
     const auto report = std::make_shared<LegacyInspection>();
-    m_status->setText(QStringLiteral("正在认证并读取节点清单…"));
+    m_status->setText(QStringLiteral("正在认证并读取共享清单…"));
     m_progress->setRange(0, 0);
     run([this, report, username, password = std::move(password)]() mutable {
         *report = m_client->inspect(username, password, m_mapping.toStdString(),
@@ -208,7 +218,7 @@ bool LegacyReceiveDialog::inspect_node() {
         m_inspection = *report;
         m_model->set_manifest(report->manifest);
         if (report->ok) {
-            m_status->setText(QStringLiteral("节点核对成功 · %1 项 · 可读取清单和文件。运行资料部署等待保存、暂停与关联验证。")
+            m_status->setText(QStringLiteral("已连接 · %1 项 · 可读取清单和文件。运行资料部署等待保存、暂停与关联验证。")
                 .arg(report->manifest.entries.size()));
             if (m_model->rowCount() > 0) m_table->selectRow(0);
             const QString id = m_tasks->currentData().toString();
@@ -220,7 +230,10 @@ bool LegacyReceiveDialog::inspect_node() {
                         m_table->selectRow(static_cast<int>(i));
                     }
             }
-        } else m_status->setText(report->error);
+        } else {
+            m_diagnostics->setText(report->error);
+            m_status->setText(QStringLiteral("无法连接手机服务。请检查地址、账户和密码，保持手机应用打开后重试。"));
+        }
         emit operationFinished(report->ok);
     });
     return true;
@@ -269,8 +282,9 @@ bool LegacyReceiveDialog::receive_selected() {
                 [&](std::uint64_t done, std::uint64_t total) { progress(0, 1, done, total); });
         }
     }, [this, result] {
-        m_status->setText(result->ok ? QStringLiteral("已校验并暂存：%1").arg(result->output) :
-            result->error + QStringLiteral("。可在接收任务中重新核对节点后恢复。"));
+        m_diagnostics->setText(result->ok ? result->output : result->error);
+        m_status->setText(result->ok ? QStringLiteral("已校验并暂存。文件保存在接收位置的任务中。") :
+            QStringLiteral("接收未完成。请检查手机连接、接收位置和剩余空间，重新连接服务后恢复。"));
         if (result->ok) m_progress->setValue(1000);
         refresh_tasks();
         emit operationFinished(result->ok);

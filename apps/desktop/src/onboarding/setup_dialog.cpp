@@ -269,7 +269,7 @@ void SetupDialog::buildSourceStep() {
           QStringLiteral("记录安装位置与下载源，随后在安装页执行真实安装与依赖准备。")}},
         {kPeer,
          {QStringLiteral("从另一端同步"),
-          QStringLiteral("接收、范围与合并预览属于 P4 阶段，当前版本不可用。")}},
+          QStringLiteral("从手机创建酒馆尚未开放。可先在同步页连接手机并接收共享文件。")}},
     };
     for (const auto& entry : branches) {
         const bool available = entry.first != kPeer;
@@ -419,7 +419,7 @@ void SetupDialog::buildConfigStep() {
     peerLayout->setContentsMargins(0, 0, 0, 0);
     peerLayout->setSpacing(theme.scaled(t.spaceMd));
     m_peerPill = new StatusPill(peer);
-    m_peerPill->setStatus(Icon::kAlert, QStringLiteral("P4 阶段能力，当前不可用"),
+    m_peerPill->setStatus(Icon::kAlert, QStringLiteral("从手机创建酒馆尚未开放"),
                           StatusPill::Tone::kWarning);
     peerLayout->addWidget(m_peerPill, 0, Qt::AlignLeft);
     m_peerAddress = new QLineEdit(peer);
@@ -427,12 +427,12 @@ void SetupDialog::buildConfigStep() {
     m_peerField = new FormField(QStringLiteral("另一端地址"), m_peerAddress, peer);
     peerLayout->addWidget(m_peerField);
     m_peerPath = new QLineEdit(peer);
-    m_peerPath->setPlaceholderText(QStringLiteral("本机映射目录"));
-    m_peerPathField = new FormField(QStringLiteral("本机映射"), m_peerPath, peer);
+    m_peerPath->setPlaceholderText(QStringLiteral("本机接收位置"));
+    m_peerPathField = new FormField(QStringLiteral("接收位置"), m_peerPath, peer);
     peerLayout->addWidget(m_peerPathField);
     auto* peerNote = new Label(
-        QStringLiteral("接收需要局域网配对、范围协商与合并预览，属于 P4 阶段；"
-                       "在通过对应门槛前，本页不会写入档案。"),
+        QStringLiteral("请先在同步页连接手机，选择共享内容并接收文件。"
+                       "从手机创建酒馆会在功能准备好后开放。"),
         TextRole::kCaption, peer);
     peerNote->setWordWrap(true);
     peerLayout->addWidget(peerNote);
@@ -682,13 +682,13 @@ void SetupDialog::validateAndDetect() {
     const QString address = m_peerAddress->text().trimmed();
     const QString path = m_peerPath->text().trimmed();
     if (!address.isEmpty() && path.isEmpty()) {
-        m_peerPathField->setError(QStringLiteral("请选择本机映射目录。"));
+        m_peerPathField->setError(QStringLiteral("请选择本机接收位置。"));
         updateNavigation();
         return;
     }
     m_peerField->setError(
-        QStringLiteral("从另一端接收需要局域网配对与范围协商，属于 P4 阶段；"
-                       "当前版本不可用，请选择“已有文件夹”或“GitHub 下载”。"));
+        QStringLiteral("请先在同步页连接手机并接收文件。"
+                       "创建酒馆时请选择“已有文件夹”或“GitHub 下载”。"));
     m_peerAddress->setFocus();
     m_session = Session::kIdle;
     updateNavigation();

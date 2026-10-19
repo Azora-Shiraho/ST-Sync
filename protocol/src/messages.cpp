@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <charconv>
+#include "stsync/core/content.hpp"
+#include "stsync/core/relative_path.hpp"
+#include "stsync/core/tavern_layout.hpp"
 
 namespace stsync::protocol {
 namespace {
@@ -471,6 +474,35 @@ bool from_json(const JsonValue& value, ManifestBatchMessage& message) {
 
 std::string canonical_payload(const JsonValue& body) {
     return write_canonical(body);
+}
+
+JsonValue to_json(const FileReadMessage& message, MessageType type) {
+    auto object = to_json(message.envelope, type).as_object();
+    put_string(object, "mapping_id", message.mapping_id, false);
+    put_string(object, "root_id", message.root_id, false);
+    put_string(object, "path", message.path, false);
+    put_string(object, "digest", message.digest, false);
+    set_int64(object, "size_bytes", static_cast<std::int64_t>(message.size_bytes));
+    put_u32(object, "stream_id", message.stream_id);
+    return JsonValue::object(std::move(object));
+}
+bool from_json(const JsonValue& value, FileReadMessage& message, MessageType type) {
+    if ((type != MessageType::kFileRequest && type != MessageType::kFileEnd) ||
+        !from_json(value, message.envelope) || get_string(value, "kind") != to_string(type)) return false;
+    message.mapping_id = get_string(value, "mapping_id"); message.root_id = get_string(value, "root_id");
+    message.path = get_string(value, "path"); message.digest = get_string(value, "digest");
+    const auto size = json_int64(value.find("size_bytes"), -1);
+    const auto* stream = value.find("stream_id");
+    if (message.envelope.task_id.empty() || message.envelope.task_id.size() > 128 ||
+        message.mapping_id.empty() || message.mapping_id.size() > 128 || message.root_id.empty() || message.root_id.size() > 128 ||
+        size < 0 || size > 8LL * 1024 * 1024 * 1024 || !stream || !stream->is_int() ||
+        stream->as_int() < 1 || stream->as_int() > 4096 || !message.digest.starts_with("sha256:") ||
+        !core::ContentDigest::from_hex(message.digest.substr(7)).valid()) return false;
+    const auto path = core::normalize_relative_path(message.path, core::PathRules::windows());
+    if (!path.ok() || path.path.value != message.path || message.path.find('\\') != std::string::npos ||
+        core::is_excluded(message.path, core::default_exclusion_rules())) return false;
+    message.size_bytes = static_cast<std::uint64_t>(size);
+    message.stream_id = static_cast<std::uint32_t>(stream->as_int()); return true;
 }
 
 std::string encode_control(MessageType type, const JsonValue& body) {

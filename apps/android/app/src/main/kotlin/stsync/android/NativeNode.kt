@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.security.keystore.KeyGenParameterSpec
@@ -22,7 +23,6 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.util.Date
-import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.KeyManagerFactory
@@ -33,11 +33,26 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 import javax.security.auth.x500.X500Principal
 
-// Foreground, control-only development node. No file or deployment APIs.
+// Foreground authenticated connections and scoped file reads. No deployment APIs.
 class NativeNode(private val context: Context) : AutoCloseable {
-    data class Status(val detail: String = "原生节点已停止", val fingerprint: String = "",
-                      val port: Int = 0, val pendingPeer: String = "", val peers: List<String> = emptyList())
+    data class Status(val detail: String = "连接已暂停", val fingerprint: String = "",
+                      val port: Int = 0, val pendingPeer: String = "", val peers: List<String> = emptyList(),
+                      val confirmationCode: String = "", val pendingName: String = "电脑",
+                      val connectedPeer: String = "", val sharesRevision: Int = 0)
     private val prefs = context.getSharedPreferences("native-pairs", Context.MODE_PRIVATE)
+    private val shares = NativeShares(context)
+    fun sharedName(peer: String): String = shares.grant(peer)?.name ?: "尚未选择"
+    @Synchronized fun shareFolder(peer: String, uri: Uri) {
+        require(prefs.contains(peer))
+        shares.allow(peer, uri)
+        state.value = state.value.copy(sharesRevision = state.value.sharesRevision + 1)
+    }
+    @Synchronized fun removeShare(peer: String) {
+        shares.remove(peer)
+        state.value = state.value.copy(sharesRevision = state.value.sharesRevision + 1)
+    }
+    private val names = context.getSharedPreferences("native-peer-names", Context.MODE_PRIVATE)
+    fun peerName(id: String): String = names.getString(id, "已保存的电脑") ?: "已保存的电脑"
     private val state = MutableStateFlow(Status(peers = prefs.all.keys.sorted()))
     val status = state.asStateFlow()
     @Volatile private var server: SSLServerSocket? = null
@@ -99,7 +114,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                     if (stopped) { listener.close(); return@Thread }
                     server = listener
                 }
-                val base = Status("原生节点监听中，仅提供配对与会话探测", digest(certificate.encoded),
+                val base = Status("请在电脑上选择这部手机", digest(certificate.encoded),
                     listener.localPort, peers = prefs.all.keys.sorted())
                 state.value = base
                 watchNetwork()
@@ -110,31 +125,47 @@ class NativeNode(private val context: Context) : AutoCloseable {
                     try { socket.use { handle(it, certificate, base) } }
                     catch (error: Exception) {
                         Log.w("STSYNC-NATIVE", "Native session failed", error)
-                        if (!listener.isClosed) state.value = base.copy(detail = "会话已断开，可重新连接",
+                        if (!listener.isClosed) state.value = base.copy(detail = "连接已断开，正在等待电脑重新连接",
                             peers = prefs.all.keys.sorted())
                     }
                     finally { connection = null; approval = null }
                 }
             } catch (error: Exception) {
-                Log.e("STSYNC-NATIVE", "Native node startup failed", error)
-                close()
-                state.value = state.value.copy(detail = "原生节点不可用，请核对密钥与网络权限", pendingPeer = "")
+                synchronized(this) {
+                    // Closing accept() is expected after pause or revocation.
+                    // Preserve that user action instead of reporting a failure.
+                    if (!stopped) {
+                        Log.e("STSYNC-NATIVE", "Native node startup failed", error)
+                        close()
+                        state.value = state.value.copy(detail = "暂时无法准备连接，请点击“允许电脑连接”重试", pendingPeer = "")
+                    }
+                }
             } finally {
-                if (!stopped) close()
-                started = false
+                synchronized(this) {
+                    if (!stopped) close()
+                    started = false
+                }
             }
         }, "stsync-native-node").start()
     }
 
-    fun confirm(allow: Boolean) { accepted = allow; approval?.countDown() }
+    @Synchronized fun confirm(allow: Boolean, expectedPeer: String = state.value.pendingPeer,
+                             expectedCode: String = state.value.confirmationCode) {
+        if (expectedPeer.isEmpty() || state.value.pendingPeer != expectedPeer ||
+            state.value.confirmationCode != expectedCode) return
+        accepted = allow; approval?.countDown()
+    }
 
     @Synchronized fun revoke(peerId: String) {
         // Stop the active session before dropping trust. No in-flight handler
         // may persist a new receipt after the revocation has completed.
         close()
-        if (prefs.edit().remove(peerId).commit())
-            state.value = state.value.copy(detail = "已撤销配对，请重新启动节点并核对身份",
+        if (prefs.edit().remove(peerId).commit()) {
+            runCatching { shares.remove(peerId) }.onFailure { Log.w("STSYNC-NATIVE", "Grant cleanup failed after revocation", it) }
+            names.edit().remove(peerId).apply()
+            state.value = state.value.copy(detail = "设备已移除，再次连接需要重新允许",
                 peers = prefs.all.keys.sorted())
+        }
     }
 
     @Synchronized fun resetUnpairedIdentity() {
@@ -162,14 +193,14 @@ class NativeNode(private val context: Context) : AutoCloseable {
             val raw = ByteArray(StsyncBridge.headerSize())
             input.readFully(raw)
             val header = requireNotNull(StsyncBridge.decodeHeader(raw))
-            require(header[1] == type.toLong() && header[2] == 8L && header[4] == 0L && header[5] == received++.toLong())
+            require((type == 0 || header[1] == type.toLong()) && header[2] == 8L && header[4] == 0L && header[5] == received++.toLong())
             require(header[6] in 0..StsyncBridge.maxControlPayload().toLong())
             val bytes = ByteArray(header[6].toInt())
             input.readFully(bytes)
             require(StsyncBridge.validatePayload(header, bytes) == 0)
             val body = JSONObject(requireNotNull(StsyncBridge.normalizeControlMessage(bytes)))
             require(body.getString("protocol").substringBefore('.') == "1")
-            require(body.getString("kind") == StsyncBridge.messageTypeName(type))
+            require(body.getString("kind") == StsyncBridge.messageTypeName(header[1].toInt()))
             if (session.isNotEmpty()) require(body.getString("session_id") == session && body.getString("request_id") == request)
             return body
         }
@@ -189,7 +220,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
         require(previousPin == null || previousPin == pin)
         send(2, JSONObject().put("device_id", ownId).put("device_name", "ST-Sync Android")
             .put("app_version", "0.1.0").put("platform", "android").put("accepted_nonce", hello.getString("nonce"))
-            .put("pairing_required", previousPin == null).put("capabilities", org.json.JSONArray(listOf("protocol.native")))
+            .put("pairing_required", previousPin == null).put("capabilities", org.json.JSONArray(listOf("protocol.native", "identity.compare.v1", "file.read.manifest", "file.read.content")))
             .put("required_capabilities", org.json.JSONArray()).put("run_intent_revision", "0"))
         send(3)
         read(3)
@@ -198,7 +229,13 @@ class NativeNode(private val context: Context) : AutoCloseable {
             accepted = false
             val latch = CountDownLatch(1)
             approval = latch
-            state.value = base.copy(detail = "核对电脑端显示的身份指纹后确认配对", pendingPeer = pin)
+            val supportsCode = (0 until hello.getJSONArray("capabilities").length()).any {
+                hello.getJSONArray("capabilities").getString(it) == "identity.compare.v1"
+            }
+            val code = if (supportsCode) requireNotNull(StsyncBridge.confirmationCode(pin,
+                digest(own.encoded), session, request, hello.getString("nonce"))) else ""
+            state.value = base.copy(detail = "允许此电脑连接", pendingPeer = pin,
+                confirmationCode = code, pendingName = hello.getString("device_name").take(80))
             require(latch.await(60, TimeUnit.SECONDS) && accepted)
         }
         send(4)
@@ -206,10 +243,90 @@ class NativeNode(private val context: Context) : AutoCloseable {
         synchronized(this) {
             require(!stopped && connection === socket)
             require(prefs.edit().putString(peerId, pin).commit())
-            state.value = base.copy(detail = "原生会话已认证，仅提供存活探测", peers = prefs.all.keys.sorted())
+            names.edit().putString(peerId, hello.getString("device_name").take(80)).apply()
+            state.value = base.copy(detail = "已连接", peers = prefs.all.keys.sorted(), connectedPeer = peerId)
         }
         socket.soTimeout = StsyncBridge.inactivityTimeoutMs()
-        while (!socket.isClosed) { read(16); send(17) }
+        var manifest: List<JSONObject> = emptyList()
+        var grant: NativeShares.Grant? = null
+        val streams = mutableSetOf<Int>()
+        while (!socket.isClosed) {
+            val command = read(0)
+            try {
+                require(prefs.getString(peerId, null) == pin)
+                when (command.getString("kind")) {
+                    "ping" -> send(17)
+                    "manifest_request" -> {
+                        val g = requireNotNull(shares.grant(peerId))
+                        grant = null; manifest = emptyList()
+                        val observed = shares.manifest(peerId, g)
+                        shares.current(peerId, g)
+                        val batches = observed.chunked(32).ifEmpty { listOf(emptyList()) }
+                        batches.forEachIndexed { index, entries ->
+                            shares.current(peerId, g)
+                            send(7, JSONObject().put("mapping_id", g.mapping).put("root_id", g.root)
+                                .put("sequence", index.toString()).put("more", index != batches.lastIndex)
+                                .put("entries", org.json.JSONArray(entries)))
+                        }
+                        grant = g; manifest = observed
+                    }
+                    "file_request" -> {
+                        val g = requireNotNull(grant)
+                        shares.current(peerId, g)
+                        require(command.getString("mapping_id") == g.mapping && command.getString("root_id") == g.root)
+                        val entry = manifest.single { it.getString("path") == command.getString("path") }
+                        require(command.getString("digest") == entry.getString("digest") &&
+                            command.getString("size_bytes") == entry.getString("size_bytes"))
+                        val stream = command.getInt("stream_id")
+                        require(stream > 0 && streams.size < 4096 && streams.add(stream))
+                        val hash = MessageDigest.getInstance("SHA-256")
+                        var length = 0L; var sequence = 0
+                        shares.open(peerId, g, entry.getString("path")).use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val count = input.read(buffer); if (count < 0) break
+                                shares.current(peerId, g); require(prefs.getString(peerId, null) == pin)
+                                length += count; require(length <= entry.getString("size_bytes").toLong())
+                                val bytes = buffer.copyOf(count)
+                                hash.update(bytes)
+                                val header = requireNotNull(StsyncBridge.encodeHeader(StsyncBridge.headerVersion(),
+                                    9, 16, StsyncBridge.headerSize(), stream, sequence++, count.toLong(), StsyncBridge.crc32(bytes)))
+                                output.write(header); output.write(bytes); output.flush()
+                                // One bounded chunk in flight. TCP delivery does
+                                // not replace the receiver's staging receipt.
+                                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(StsyncBridge.ackTimeoutMs().toLong())
+                                while (true) {
+                                    val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+                                    require(remaining > 0)
+                                    socket.soTimeout = remaining.coerceAtMost(StsyncBridge.ackTimeoutMs().toLong()).toInt().coerceAtLeast(1)
+                                    val ack = read(0)
+                                    if (ack.getString("kind") == "ping") { send(17); continue }
+                                    require(ack.getString("kind") == "task_status" &&
+                                        ack.getString("task_id") == command.getString("task_id") &&
+                                        ack.getString("mapping_id") == g.mapping && ack.getInt("state") == 3 &&
+                                        ack.getString("transferred_bytes").toLong() == length &&
+                                        ack.getString("total_bytes") == entry.getString("size_bytes") &&
+                                        ack.getString("generation") == "0")
+                                    break
+                                }
+                                socket.soTimeout = StsyncBridge.inactivityTimeoutMs()
+                            }
+                        }
+                        val digest = "sha256:" + hash.digest().joinToString("") { "%02x".format(it) }
+                        require(length == entry.getString("size_bytes").toLong() && digest == entry.getString("digest"))
+                        shares.current(peerId, g)
+                        send(10, JSONObject().put("task_id", command.getString("task_id"))
+                            .put("mapping_id", g.mapping).put("root_id", g.root).put("path", entry.getString("path"))
+                            .put("size_bytes", length.toString()).put("digest", digest).put("stream_id", stream))
+                    }
+                    else -> error("Unsupported operation")
+                }
+            } catch (error: Exception) {
+                Log.w("STSYNC-NATIVE", "Authorized file operation rejected", error)
+                send(15, JSONObject().put("category", 5).put("category_name", "authorization_denied").put("retryable", false)
+                    .put("detail", "请在手机上选择共享文件夹，并重新读取清单"))
+            }
+        }
     }
 
     @Synchronized private fun publish(port: Int) {
@@ -217,14 +334,14 @@ class NativeNode(private val context: Context) : AutoCloseable {
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {}
             override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {
-                state.value = state.value.copy(detail = "发现发布失败，可使用手动地址连接")
+                state.value = state.value.copy(detail = "附近设备查找暂不可用，请检查 Wi-Fi 后重试")
             }
             override fun onServiceUnregistered(info: NsdServiceInfo) {}
             override fun onUnregistrationFailed(info: NsdServiceInfo, errorCode: Int) {}
         }
         registration = listener
         nsd.registerService(NsdServiceInfo().apply {
-            serviceName = "ST-Sync-${UUID.randomUUID().toString().take(8)}"
+            serviceName = "${android.os.Build.MODEL.take(32)} · ST-Sync"
             serviceType = "_stsync._tcp."
             this.port = port
         }, NsdManager.PROTOCOL_DNS_SD, listener)
@@ -240,7 +357,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                     // must not occupy the single foreground node after a switch.
                     approval?.countDown()
                     runCatching { connection?.close() }
-                    state.value = state.value.copy(detail = "Wi-Fi 已断开，网络恢复后重新连接", pendingPeer = "")
+                    state.value = state.value.copy(detail = "Wi-Fi 已断开，请恢复网络并保持应用打开", pendingPeer = "", confirmationCode = "", connectedPeer = "")
                 }
             }
         }
@@ -256,7 +373,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
         runCatching { server?.close() }; server = null
         registration?.let { runCatching { nsd.unregisterService(it) } }; registration = null
         networkCallback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }; networkCallback = null
-        state.value = state.value.copy(detail = "原生节点已停止", port = 0, pendingPeer = "")
+        state.value = state.value.copy(detail = "连接已暂停", port = 0, pendingPeer = "", confirmationCode = "", connectedPeer = "")
     }
 
     companion object {

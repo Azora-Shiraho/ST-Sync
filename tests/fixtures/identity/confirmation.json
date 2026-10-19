@@ -1,0 +1,8 @@
+{
+  "initiator_pin": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "responder_pin": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "session": "session-确认",
+  "request": "request-1",
+  "nonce": "nonce-1",
+  "expected": "EC7B CDC3 05E0"
+}
