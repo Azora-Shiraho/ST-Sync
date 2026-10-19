@@ -5,6 +5,7 @@
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QLockFile>
+#include <QNetworkProxy>
 #include <QTcpServer>
 #include <QTextStream>
 #include <QThread>
@@ -45,6 +46,8 @@ public:
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
+    // LAN transport must work even when system/download traffic uses HTTP proxy.
+    QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", 1));
     const auto args = app.arguments();
     if (args.size() != 6) return 2;
     const QSslCertificate certA(bytes(args[1])), certB(bytes(args[3]));
@@ -59,6 +62,8 @@ int main(int argc, char** argv) {
     };
     {
         NativeDiscovery discovery;
+        check(discovery.start(), "HTTP 代理开启时发现套接字直接绑定本地接口");
+        discovery.stop();
         const auto encodeName = [](const QByteArray& value) {
             QByteArray encoded;
             for (const auto& label : value.split('.')) { encoded.append(static_cast<char>(label.size())); encoded += label; }
@@ -130,7 +135,7 @@ int main(int argc, char** argv) {
         socket.connectToHostEncrypted("127.0.0.1", server.serverPort());
         if (wrongPin) {
             return wait_for([&] { return client.state() == NativeSession::State::Failed; }) &&
-                client.pong_count() == 0;
+                client.pong_count() == 0 && client.error().contains(QStringLiteral("指纹"));
         }
         if (!wait_for([&] { return server.session &&
             (client.state() == NativeSession::State::AwaitingConfirmation ||

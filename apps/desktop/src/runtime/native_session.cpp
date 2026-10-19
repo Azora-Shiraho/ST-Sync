@@ -1,6 +1,7 @@
 #include "runtime/native_session.hpp"
 
 #include <QDateTime>
+#include <QNetworkProxy>
 #include <QUuid>
 #include "stsync/protocol/frame.hpp"
 
@@ -11,6 +12,8 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     const QString& expected_fingerprint, bool initiator, QObject* parent)
     : QObject(parent), m_socket(socket), m_path(identity_path), m_expected(expected_fingerprint),
       m_initiator(initiator) {
+    // Native peer traffic uses local interfaces independently of download proxies.
+    m_socket.setProxy(QNetworkProxy::NoProxy);
     if (!load_native_identity(m_path, &m_identity, &m_error) ||
         m_expected.size() != 64 || QByteArray::fromHex(m_expected.toLatin1()).toHex() != m_expected.toLatin1()) {
         fail(QStringLiteral("原生身份或待核对指纹无效"));
@@ -43,7 +46,8 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
         if (m_state != State::Failed) m_state = State::Closed;
     });
     QObject::connect(&m_socket, &QSslSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
-        if (m_state != State::Closed) fail(QStringLiteral("原生连接中断，请重新建立会话"));
+        if (m_state != State::Closed && m_state != State::Failed)
+            fail(QStringLiteral("原生连接中断：%1").arg(m_socket.errorString()));
     });
     m_timer.setSingleShot(true);
     QObject::connect(&m_timer, &QTimer::timeout, this, [this] { fail(QStringLiteral("原生会话等待超时")); });
@@ -51,6 +55,7 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
 }
 
 void NativeSession::fail(const QString& error) {
+    if (m_state == State::Failed) return;
     m_error = error;
     m_state = State::Failed;
     m_timer.stop();

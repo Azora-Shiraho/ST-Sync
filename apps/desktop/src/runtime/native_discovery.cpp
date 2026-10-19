@@ -1,6 +1,8 @@
 #include "runtime/native_discovery.hpp"
 
 #include <QDateTime>
+#include <QNetworkProxy>
+#include <QNetworkInterface>
 #include <QRandomGenerator>
 #include <QStringDecoder>
 #include <QtEndian>
@@ -51,6 +53,7 @@ void append16(QByteArray& packet, quint16 value) {
 
 NativeDiscovery::NativeDiscovery(QObject* parent) : QObject(parent),
     m_id(static_cast<quint16>(QRandomGenerator::global()->bounded(1, 65536))) {
+    m_socket.setProxy(QNetworkProxy::NoProxy);
     connect(&m_socket, &QUdpSocket::readyRead, this, [this] {
         int budget = 64;
         while (m_socket.hasPendingDatagrams() && budget-- > 0) {
@@ -74,7 +77,15 @@ bool NativeDiscovery::start() {
     m_queries = 0;
     m_id = static_cast<quint16>(QRandomGenerator::global()->bounded(1, 65536));
     emit changed();
-    if (!m_socket.bind(QHostAddress::AnyIPv4, 0)) return false;
+    if (m_socket.bind(QHostAddress::AnyIPv4, 5353, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
+        m_id = 0;
+        for (const auto& interface : QNetworkInterface::allInterfaces()) {
+            if (interface.flags().testFlag(QNetworkInterface::IsUp) &&
+                interface.flags().testFlag(QNetworkInterface::CanMulticast) &&
+                !interface.flags().testFlag(QNetworkInterface::IsLoopBack))
+                m_socket.joinMulticastGroup(QHostAddress("224.0.0.251"), interface);
+        }
+    } else if (!m_socket.bind(QHostAddress::AnyIPv4, 0)) return false;
     m_socket.setSocketOption(QAbstractSocket::MulticastTtlOption, 255);
     query();
     m_timer.start(3000);
@@ -94,7 +105,19 @@ void NativeDiscovery::query() {
     }
     packet.append('\0');
     append16(packet, 12); append16(packet, 1);
-    m_socket.writeDatagram(packet, QHostAddress("224.0.0.251"), 5353);
+    // A VPN or virtual adapter can own the default multicast route. Query each
+    // active IPv4 multicast interface so physical LAN discovery remains usable.
+    for (const auto& interface : QNetworkInterface::allInterfaces()) {
+        const auto flags = interface.flags();
+        if (!flags.testFlag(QNetworkInterface::IsUp) || !flags.testFlag(QNetworkInterface::IsRunning) ||
+            !flags.testFlag(QNetworkInterface::CanMulticast) || flags.testFlag(QNetworkInterface::IsLoopBack)) continue;
+        bool ipv4 = false;
+        for (const auto& entry : interface.addressEntries())
+            if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol) ipv4 = true;
+        if (!ipv4) continue;
+        m_socket.setMulticastInterface(interface);
+        m_socket.writeDatagram(packet, QHostAddress("224.0.0.251"), 5353);
+    }
     ++m_queries;
 }
 

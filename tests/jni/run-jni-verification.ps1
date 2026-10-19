@@ -58,8 +58,18 @@ function Write-Log {
 }
 
 function Invoke-Logged {
-    param([string]$Label, [string]$LogPath, [scriptblock]$Action, [string]$Note = '')
+    param([string]$Label, [string]$LogPath, [scriptblock]$Action, [string]$Note = '', [switch]$Direct)
     Write-Host "== $Label =="
+    if ($Direct) {
+        # Native compiler output must retain its console for /showIncludes.
+        Start-Transcript -LiteralPath $LogPath -Force | Out-Null
+        try {
+            & $Action
+            $code = $LASTEXITCODE
+        } finally { Stop-Transcript | Out-Null }
+        if ($code -ne 0) { throw "$Label failed with exit code $code (log: $LogPath)" }
+        return
+    }
     $output = & $Action 2>&1 | Out-String
     $code = $LASTEXITCODE
     $header = "[$Label] exit code $code" + $(if ($Note) { "`n$Note" } else { '' }) +
@@ -174,8 +184,8 @@ $systemInfo.Add("cl               : " + ((& cl.exe 2>&1 | Select-Object -First 1
 $systemInfo.Add("cmake            : " + ((& $CMake --version 2>&1 | Select-Object -First 1) -join ' '))
 $systemInfo.Add("ninja            : " + ((& $Ninja --version 2>&1 | Select-Object -First 1) -join ' '))
 $systemInfo.Add("android sdk      : " + ($(if ($env:ANDROID_HOME -or $env:ANDROID_SDK_ROOT) { 'present in the environment' } else { 'not installed on this host' })))
-$systemInfo.Add("android ndk      : not installed on this host")
-$systemInfo.Add("kotlinc/gradle   : not installed on this host")
+$systemInfo.Add("android ndk      : outside JVM verification scope")
+$systemInfo.Add("kotlinc/gradle   : outside JVM verification scope")
 Write-Log -Path (Join-Path $EvidenceDir 'system-info.log') -Text ($systemInfo -join [Environment]::NewLine)
 Write-Host ($systemInfo -join [Environment]::NewLine)
 
@@ -188,22 +198,22 @@ if (-not $SkipBuild) {
     if (-not $SkipConfigure) {
         Invoke-Logged -Label 'configure (STSYNC_BUILD_JNI=ON)' `
             -LogPath (Join-Path $EvidenceDir 'configure.log') `
-            -Note ("cmake -S $RepoRoot -B $BuildDir -G Ninja -DSTSYNC_BUILD_JNI=ON " +
+            -Direct -Note ("cmake -S $RepoRoot -B $BuildDir -G Ninja -DSTSYNC_BUILD_JNI=ON " +
                    "-DSTSYNC_JAVA_HOME=$JavaHome") -Action {
-            & $CMake -S $RepoRoot -B $BuildDir -G Ninja `
-                -DCMAKE_BUILD_TYPE=Release `
-                -DSTSYNC_BUILD_DESKTOP=OFF `
-                -DSTSYNC_BUILD_TESTS=OFF `
-                -DSTSYNC_BUILD_JNI=ON `
-                -DSTSYNC_WARNINGS_AS_ERRORS=OFF `
-                "-DSTSYNC_JAVA_HOME=$($JavaHome -replace '\\', '/')" `
-                "-DCMAKE_MAKE_PROGRAM=$Ninja"
-        } | Out-Null
+            & cmd.exe /c "chcp 65001 >nul && `"$CMake`" -S `"$RepoRoot`" -B `"$BuildDir`" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTSYNC_BUILD_DESKTOP=OFF -DSTSYNC_BUILD_TESTS=OFF -DSTSYNC_BUILD_JNI=ON -DSTSYNC_WARNINGS_AS_ERRORS=OFF `"-DSTSYNC_JAVA_HOME=$($JavaHome -replace '\\', '/')`" `"-DCMAKE_MAKE_PROGRAM=$Ninja`""
+        }
     }
     Invoke-Logged -Label 'build stsync_jni' -LogPath (Join-Path $EvidenceDir 'build.log') `
-        -Note "cmake --build $BuildDir" -Action {
-        & $CMake --build $BuildDir
-    } | Out-Null
+        -Direct -Note "cmake --build $BuildDir" -Action {
+        & cmd.exe /c "chcp 65001 >nul && `"$CMake`" --build `"$BuildDir`""
+    }
+    $deps = & $Ninja -C $BuildDir -t deps
+    $counts = @($deps | ForEach-Object { if ($_ -match '#deps (\d+)') { [int]$matches[1] } })
+    if ($LASTEXITCODE -ne 0 -or $counts.Count -eq 0 -or ($counts | Measure-Object -Maximum).Maximum -le 0) {
+        throw 'JNI header dependency tracking is missing or empty; use a fresh build directory.'
+    }
+    Write-Log -Path (Join-Path $EvidenceDir 'header-dependencies.log') -Text ($deps -join "`n")
+    Write-Host ("dependency tracking: {0} objects, max {1} headers" -f $counts.Count, ($counts | Measure-Object -Maximum).Maximum)
 }
 
 $library = Get-ChildItem -Path $BuildDir -Recurse -Filter $libraryName -File -ErrorAction SilentlyContinue |
@@ -228,21 +238,29 @@ if ($CheckAndroidWiring) {
     $wiringBuild = Join-Path $EvidenceDir 'android-wiring-build'
     Invoke-Logged -Label 'android cpp entry wiring (host compiler, not an NDK build)' `
         -LogPath (Join-Path $EvidenceDir 'android-cmake-wiring.log') `
-        -Note ("cmake -S $wiringSource -B $wiringBuild -G Ninja`n" +
+        -Direct -Note ("cmake -S $wiringSource -B $wiringBuild -G Ninja`n" +
                "note: hosted compiler check of the Android entry point wiring only") -Action {
-        & $CMake -S $wiringSource -B $wiringBuild -G Ninja `
-            -DCMAKE_BUILD_TYPE=Release `
-            "-DSTSYNC_JAVA_HOME=$($JavaHome -replace '\\', '/')" `
-            "-DCMAKE_MAKE_PROGRAM=$Ninja"
+        & cmd.exe /c "chcp 65001 >nul && `"$CMake`" -S `"$wiringSource`" -B `"$wiringBuild`" -G Ninja -DCMAKE_BUILD_TYPE=Release `"-DSTSYNC_JAVA_HOME=$($JavaHome -replace '\\', '/')`" `"-DCMAKE_MAKE_PROGRAM=$Ninja`""
         if ($LASTEXITCODE -eq 0) {
-            & $CMake --build $wiringBuild
+            & cmd.exe /c "chcp 65001 >nul && `"$CMake`" --build `"$wiringBuild`""
         }
-    } | Out-Null
+    }
+    $wiringDeps = & $Ninja -C $wiringBuild -t deps
+    $wiringCounts = @($wiringDeps | ForEach-Object { if ($_ -match '#deps (\d+)') { [int]$matches[1] } })
+    if ($LASTEXITCODE -ne 0 -or $wiringCounts.Count -eq 0 -or
+        ($wiringCounts | Measure-Object -Maximum).Maximum -le 0) {
+        throw 'Android host wiring header dependencies are empty; use a fresh wiring build directory.'
+    }
+    Write-Log -Path (Join-Path $EvidenceDir 'android-wiring-dependencies.log') -Text ($wiringDeps -join "`n")
 }
 
 # -------------------------------------------------------------- java build ---
 
-Remove-Item -Recurse -Force $ClassesDir -ErrorAction SilentlyContinue
+if (-not ([IO.Path]::GetFullPath($ClassesDir)).StartsWith(
+    (Join-Path $RepoRoot 'build') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Class output must remain inside repository build.'
+}
+Remove-Item -LiteralPath $ClassesDir -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $ClassesDir | Out-Null
 $javaSources = Get-ChildItem -Path (Join-Path $RepoRoot 'tests\jni\java') -Recurse -Filter *.java |
     Select-Object -ExpandProperty FullName

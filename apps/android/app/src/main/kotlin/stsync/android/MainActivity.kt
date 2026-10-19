@@ -4,10 +4,13 @@ import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -40,6 +43,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         nativeNode = NativeNode(applicationContext)
         setContent {
             MaterialTheme {
@@ -81,6 +85,7 @@ private fun BridgeStatusScreen(context: Context, nativeNode: NativeNode) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -126,15 +131,22 @@ private fun BridgeStatusScreen(context: Context, nativeNode: NativeNode) {
         Text(node.detail)
         if (node.port != 0) {
             Text("端口：${node.port}")
-            Text("本机证书指纹：${node.fingerprint}", style = MaterialTheme.typography.bodySmall)
+            SelectionContainer { Text("本机证书指纹：${node.fingerprint}", style = MaterialTheme.typography.bodySmall) }
         }
         if (node.pendingPeer.isNotEmpty()) {
-            Text("对端证书指纹：${node.pendingPeer}", style = MaterialTheme.typography.bodySmall)
+            SelectionContainer { Text("对端证书指纹：${node.pendingPeer}", style = MaterialTheme.typography.bodySmall) }
             Button(onClick = { nativeNode.confirm(true) }) { Text("确认配对") }
             Button(onClick = { nativeNode.confirm(false) }) { Text("拒绝配对") }
         }
         Button(onClick = { nativeNode.start() }, enabled = node.port == 0) { Text("启动原生验证节点") }
         Button(onClick = { nativeNode.close() }, enabled = node.port != 0) { Text("停止节点") }
+        node.peers.forEach { peer ->
+            SelectionContainer { Text("已配对设备：$peer", style = MaterialTheme.typography.bodySmall) }
+            Button(onClick = { nativeNode.revoke(peer) }) { Text("撤销配对 ${peer.take(12)}") }
+        }
+        Button(onClick = { nativeNode.resetUnpairedIdentity() }, enabled = node.port == 0 && node.peers.isEmpty()) {
+            Text("清除未配对的验证身份")
+        }
     }
 }
 

@@ -13,8 +13,8 @@ struct NativeCandidate {
     quint16 port{0};
 };
 
-// RFC 6762 one-shot IPv4 queries using an ephemeral local UDP port. Results are
-// untrusted connection hints; no fingerprint or authorization comes from DNS.
+// Bounded RFC 6762 IPv4 discovery on active interfaces, with an ephemeral-port
+// fallback. DNS only supplies connection hints, never fingerprint or authority.
 class NativeDiscovery : public QObject {
     Q_OBJECT
 public:

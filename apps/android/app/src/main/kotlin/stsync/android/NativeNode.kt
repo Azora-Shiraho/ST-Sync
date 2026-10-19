@@ -1,10 +1,15 @@
 package stsync.android
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
@@ -31,8 +36,9 @@ import javax.security.auth.x500.X500Principal
 // Foreground, control-only development node. No file or deployment APIs.
 class NativeNode(private val context: Context) : AutoCloseable {
     data class Status(val detail: String = "原生节点已停止", val fingerprint: String = "",
-                      val port: Int = 0, val pendingPeer: String = "")
-    private val state = MutableStateFlow(Status())
+                      val port: Int = 0, val pendingPeer: String = "", val peers: List<String> = emptyList())
+    private val prefs = context.getSharedPreferences("native-pairs", Context.MODE_PRIVATE)
+    private val state = MutableStateFlow(Status(peers = prefs.all.keys.sorted()))
     val status = state.asStateFlow()
     @Volatile private var server: SSLServerSocket? = null
     @Volatile private var connection: SSLSocket? = null
@@ -42,7 +48,8 @@ class NativeNode(private val context: Context) : AutoCloseable {
     @Volatile private var stopped = false
     private var registration: NsdManager.RegistrationListener? = null
     private val nsd = context.getSystemService(NsdManager::class.java)
-    private val prefs = context.getSharedPreferences("native-pairs", Context.MODE_PRIVATE)
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     @Synchronized fun start() {
         if (started) return
@@ -57,9 +64,13 @@ class NativeNode(private val context: Context) : AutoCloseable {
                     val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
                     generator.initialize(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_DECRYPT)
                         .setKeySize(2048)
-                        .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
+                        .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256,
+                            KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
                         .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
-                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1, KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
+                        // Conscrypt performs the TLS 1.3 PSS encoding before its
+                        // Keystore raw RSA upcall; that operation needs NoPadding.
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE,
+                            KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1)
                         .setCertificateSubject(X500Principal("CN=ST-Sync Android"))
                         .setCertificateSerialNumber(BigInteger.ONE)
                         .setCertificateNotBefore(Date(System.currentTimeMillis() - 60000))
@@ -88,17 +99,24 @@ class NativeNode(private val context: Context) : AutoCloseable {
                     if (stopped) { listener.close(); return@Thread }
                     server = listener
                 }
-                val base = Status("原生节点监听中，仅提供配对与会话探测", digest(certificate.encoded), listener.localPort)
+                val base = Status("原生节点监听中，仅提供配对与会话探测", digest(certificate.encoded),
+                    listener.localPort, peers = prefs.all.keys.sorted())
                 state.value = base
+                watchNetwork()
                 publish(listener.localPort)
                 while (!listener.isClosed) {
                     val socket = listener.accept() as SSLSocket
                     connection = socket
                     try { socket.use { handle(it, certificate, base) } }
-                    catch (_: Exception) { if (!listener.isClosed) state.value = base.copy(detail = "会话已断开，可重新连接") }
+                    catch (error: Exception) {
+                        Log.w("STSYNC-NATIVE", "Native session failed", error)
+                        if (!listener.isClosed) state.value = base.copy(detail = "会话已断开，可重新连接",
+                            peers = prefs.all.keys.sorted())
+                    }
                     finally { connection = null; approval = null }
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                Log.e("STSYNC-NATIVE", "Native node startup failed", error)
                 close()
                 state.value = state.value.copy(detail = "原生节点不可用，请核对密钥与网络权限", pendingPeer = "")
             } finally {
@@ -109,6 +127,22 @@ class NativeNode(private val context: Context) : AutoCloseable {
     }
 
     fun confirm(allow: Boolean) { accepted = allow; approval?.countDown() }
+
+    @Synchronized fun revoke(peerId: String) {
+        // Stop the active session before dropping trust. No in-flight handler
+        // may persist a new receipt after the revocation has completed.
+        close()
+        if (prefs.edit().remove(peerId).commit())
+            state.value = state.value.copy(detail = "已撤销配对，请重新启动节点并核对身份",
+                peers = prefs.all.keys.sorted())
+    }
+
+    @Synchronized fun resetUnpairedIdentity() {
+        // Explicit maintenance for this foreground validation node only.
+        if (started || prefs.all.isNotEmpty()) return
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("stsync-native-v1") }
+        state.value = Status(detail = "验证身份已清除，下次启动生成新身份")
+    }
 
     private fun handle(socket: SSLSocket, own: X509Certificate, base: Status) {
         socket.soTimeout = StsyncBridge.ackTimeoutMs()
@@ -159,6 +193,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
             .put("required_capabilities", org.json.JSONArray()).put("run_intent_revision", "0"))
         send(3)
         read(3)
+        socket.soTimeout = StsyncBridge.inactivityTimeoutMs()
         if (previousPin == null) {
             accepted = false
             val latch = CountDownLatch(1)
@@ -168,8 +203,11 @@ class NativeNode(private val context: Context) : AutoCloseable {
         }
         send(4)
         read(4)
-        require(prefs.edit().putString(peerId, pin).commit())
-        state.value = base.copy(detail = "原生会话已认证，仅提供存活探测")
+        synchronized(this) {
+            require(!stopped && connection === socket)
+            require(prefs.edit().putString(peerId, pin).commit())
+            state.value = base.copy(detail = "原生会话已认证，仅提供存活探测", peers = prefs.all.keys.sorted())
+        }
         socket.soTimeout = StsyncBridge.inactivityTimeoutMs()
         while (!socket.isClosed) { read(16); send(17) }
     }
@@ -192,12 +230,32 @@ class NativeNode(private val context: Context) : AutoCloseable {
         }, NsdManager.PROTOCOL_DNS_SD, listener)
     }
 
+    @Synchronized private fun watchNetwork() {
+        if (stopped) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) {
+                synchronized(this@NativeNode) {
+                    if (stopped) return
+                    // Discard the old TLS session immediately. A blocked read
+                    // must not occupy the single foreground node after a switch.
+                    approval?.countDown()
+                    runCatching { connection?.close() }
+                    state.value = state.value.copy(detail = "Wi-Fi 已断开，网络恢复后重新连接", pendingPeer = "")
+                }
+            }
+        }
+        connectivity.registerNetworkCallback(NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback)
+        networkCallback = callback
+    }
+
     @Synchronized override fun close() {
         stopped = true
         approval?.countDown()
         runCatching { connection?.close() }; connection = null
         runCatching { server?.close() }; server = null
         registration?.let { runCatching { nsd.unregisterService(it) } }; registration = null
+        networkCallback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }; networkCallback = null
         state.value = state.value.copy(detail = "原生节点已停止", port = 0, pendingPeer = "")
     }
 
