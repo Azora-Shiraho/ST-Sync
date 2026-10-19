@@ -3,12 +3,17 @@
 #include <QFile>
 #include <algorithm>
 #include <QDateTime>
+#include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
+#include <QProgressBar>
 #include <QScrollArea>
 #include <QSettings>
 #include <QSet>
@@ -23,45 +28,206 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     : QDialog(parent), m_path(std::move(identity_path)) {
     setObjectName("nativeConnectionDialog");
     setWindowTitle(QStringLiteral("连接手机"));
-    resize(720, 680);
+    const auto& theme = Theme::instance();
+    const auto& t = theme.tokens();
+    // The sheet grows with the text scale so the grouped cards keep a readable
+    // width instead of producing a horizontal scrollbar at 150%.
+    resize(qMax(720, theme.scaled(560.0)), qMax(680, theme.scaled(440.0)));
+    const int margin = theme.scaled(t.spaceLg);
+    // §14 stores live next to the identity file: share grants and both
+    // directions of task records survive a dialog closure and a reconnect.
+    m_shares = std::make_unique<NativeShareStore>(m_path + QStringLiteral(".shares"));
+    m_tasks = std::make_unique<NativeTaskStore>(m_path + QStringLiteral(".tasks"));
+    QString store_error;
+    if (!m_shares->load(&store_error) || !store_error.isEmpty()) {
+        m_diagnostic = store_error;
+    }
+    store_error.clear();
+    if (!m_tasks->load(&store_error) || !store_error.isEmpty()) {
+        m_diagnostic = m_diagnostic.isEmpty() ? store_error
+                                              : m_diagnostic + QStringLiteral("\n") + store_error;
+    }
     auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    // Sheet header: title, current step and a labeled close. The step line is
+    // the wayfinding for the three-step connection flow.
+    auto* header = new QWidget(this);
+    auto* headerLayout = new QHBoxLayout(header);
+    headerLayout->setContentsMargins(margin, theme.scaled(t.spaceMd), margin,
+                                     theme.scaled(t.spaceSm));
+    headerLayout->setSpacing(theme.scaled(t.spaceSm));
+    auto* titleColumn = new QVBoxLayout();
+    titleColumn->setContentsMargins(0, 0, 0, 0);
+    titleColumn->setSpacing(theme.scaled(2.0));
+    titleColumn->addWidget(new Label(QStringLiteral("连接手机"), TextRole::kTitle, header));
+    m_step_label = new Label(QStringLiteral("第 1 步 / 共 3 步 · 选择设备"), TextRole::kCaption,
+                             header);
+    m_step_label->setObjectName(QStringLiteral("nativeStepLabel"));
+    titleColumn->addWidget(m_step_label);
+    headerLayout->addLayout(titleColumn, 1);
+    m_authorization = new StatusPill(header);
+    m_authorization->setObjectName(QStringLiteral("nativeAuthorization"));
+    m_authorization->setStatus(Icon::kLink, QStringLiteral("未授权"), StatusPill::Tone::kNeutral);
+    headerLayout->addWidget(m_authorization, 0, Qt::AlignVCenter);
+    auto* close = new Button(QStringLiteral("关闭"), header);
+    close->setVariant(Button::Variant::kGhost);
+    close->setCompact(true);
+    headerLayout->addWidget(close, 0, Qt::AlignVCenter);
+    outer->addWidget(header);
+
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     auto* content = new QWidget(scroll);
     auto* layout = new QVBoxLayout(content);
-    const auto& theme = Theme::instance();
-    const int margin = theme.scaled(theme.tokens().spaceLg);
-    layout->setContentsMargins(margin, margin, margin, margin);
-    layout->setSpacing(theme.scaled(theme.tokens().spaceMd));
-    auto* introduction = new Label(QStringLiteral("选择设备 → 在手机上允许连接 → 选择同步内容"), TextRole::kBody, content);
-    introduction->setWordWrap(true);
-    layout->addWidget(introduction);
-    auto* help = new Label(QStringLiteral("请在同一 Wi-Fi 下打开手机上的 ST-Sync。首次连接时核对两端确认码，允许后会记住此设备。"), TextRole::kBody, content);
+    layout->setContentsMargins(margin, theme.scaled(t.spaceSm), margin, margin);
+    layout->setSpacing(theme.scaled(t.spaceLg));
+    auto* help = new Label(
+        QStringLiteral("在同一 Wi-Fi 下打开手机上的 ST-Sync。首次连接时核对两端确认码，"
+                       "允许后会记住此设备。"),
+        TextRole::kBody, content);
     help->setWordWrap(true);
     layout->addWidget(help);
-    m_discover = new Button(QStringLiteral("查找附近设备"), content);
+    // 1) Device: saved and nearby devices in one grouped card, with an empty
+    // state instead of a large blank list.
+    auto* deviceCard = new Card(content);
+    deviceCard->body()->addWidget(new SectionHeader(QStringLiteral("设备"),
+                                                    QStringLiteral("附近设备与已保存的设备"),
+                                                    nullptr, deviceCard));
+    deviceCard->body()->addWidget(new Divider(deviceCard));
+    m_device_info = new Label(QStringLiteral("设备：尚未选择"), TextRole::kBody, deviceCard);
+    m_device_info->setObjectName(QStringLiteral("nativeDeviceSummary"));
+    deviceCard->body()->addWidget(m_device_info);
+    m_discover = new Button(QStringLiteral("查找附近设备"), deviceCard);
     m_discover->setObjectName("nativeDiscover");
-    layout->addWidget(m_discover);
-    m_candidates = new QListWidget(content);
+    deviceCard->body()->addWidget(m_discover);
+    m_candidates = new QListWidget(deviceCard);
     m_candidates->setObjectName("nativeCandidates");
     m_candidates->setAccessibleName(QStringLiteral("选择手机"));
-    m_candidates->setMinimumHeight(theme.scaled(120));
-    layout->addWidget(m_candidates);
-    m_status = new Label({}, TextRole::kBody, content);
+    m_candidates->setMinimumHeight(theme.scaled(96));
+    m_candidates->setMaximumHeight(theme.scaled(150));
+    deviceCard->body()->addWidget(m_candidates);
+    layout->addWidget(deviceCard);
+
+    // 2) Confirmation: the code is the one thing the user must compare, so it is
+    // a large centred element inside its own card.
+    auto* confirmCard = new Card(content);
+    confirmCard->body()->addWidget(new SectionHeader(
+        QStringLiteral("连接确认"), QStringLiteral("两端显示相同确认码时再允许连接"), nullptr,
+        confirmCard));
+    confirmCard->body()->addWidget(new Divider(confirmCard));
+    m_status = new Label({}, TextRole::kBody, confirmCard);
     m_status->setObjectName("nativeConnectionStatus");
     m_status->setWordWrap(true);
-    layout->addWidget(m_status);
-    m_code = new Label({}, TextRole::kTitle, content);
+    confirmCard->body()->addWidget(m_status);
+    m_code = new Label({}, TextRole::kTitle, confirmCard);
     m_code->setObjectName("nativeConfirmationCode");
     m_code->setWordWrap(true);
+    m_code->setAlignment(Qt::AlignCenter);
     m_code->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    layout->addWidget(m_code);
-    auto* scope = new Label(QStringLiteral("共享内容由手机上的“选择同步内容”授权。接收文件会先校验并暂存。"), TextRole::kBody, content);
+    confirmCard->body()->addWidget(m_code);
+    auto* confirmHint = new Label(QStringLiteral("两端一致后再允许；不同请拒绝。"),
+                                  TextRole::kCaption, confirmCard);
+    confirmHint->setWordWrap(true);
+    confirmCard->body()->addWidget(confirmHint);
+    layout->addWidget(confirmCard);
+
+    // 3) Share this computer's folder with the paired phone (§14 serve side).
+    auto* shareCard = new Card(content);
+    shareCard->body()->addWidget(new SectionHeader(
+        QStringLiteral("共享给手机"), QStringLiteral("按设备授权一个文件夹；撤销后立即失效"),
+        nullptr, shareCard));
+    shareCard->body()->addWidget(new Divider(shareCard));
+    m_share_status = new Label(QStringLiteral("连接手机后可授权共享文件夹。"), TextRole::kBody,
+                               shareCard);
+    m_share_status->setObjectName(QStringLiteral("nativeShareStatus"));
+    m_share_status->setWordWrap(true);
+    shareCard->body()->addWidget(m_share_status);
+    m_share_detail = new Label(QString(), TextRole::kCaption, shareCard);
+    m_share_detail->setObjectName(QStringLiteral("nativeShareDetail"));
+    m_share_detail->setWordWrap(true);
+    shareCard->body()->addWidget(m_share_detail);
+    auto* shareButtons = new QHBoxLayout();
+    shareButtons->setContentsMargins(0, 0, 0, 0);
+    shareButtons->setSpacing(theme.scaled(t.spaceSm));
+    m_share_choose = new Button(QStringLiteral("选择共享文件夹"), shareCard);
+    m_share_choose->setObjectName(QStringLiteral("nativeShareChoose"));
+    m_share_choose->setVariant(Button::Variant::kSecondary);
+    connect(m_share_choose, &QAbstractButton::clicked, this, [this] {
+        const QString path = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("选择共享给手机的文件夹"), QString());
+        if (!path.isEmpty()) {
+            grant_share(path);
+        }
+    });
+    m_share_stop = new Button(QStringLiteral("停止共享"), shareCard);
+    m_share_stop->setObjectName(QStringLiteral("nativeShareStop"));
+    m_share_stop->setVariant(Button::Variant::kGhost);
+    connect(m_share_stop, &QAbstractButton::clicked, this, [this] { stop_sharing(); });
+    shareButtons->addWidget(m_share_choose);
+    shareButtons->addWidget(m_share_stop);
+    shareButtons->addStretch(1);
+    shareCard->body()->addLayout(shareButtons);
+    m_share_progress = new QProgressBar(shareCard);
+    m_share_progress->setObjectName(QStringLiteral("nativeShareProgress"));
+    m_share_progress->setAccessibleName(QStringLiteral("手机接收进度"));
+    m_share_progress->setTextVisible(false);
+    m_share_progress->setFixedHeight(theme.scaled(5.0));
+    m_share_progress->setVisible(false);
+    shareCard->body()->addWidget(m_share_progress);
+    m_share_progress_label = new Label(QString(), TextRole::kCaption, shareCard);
+    m_share_progress_label->setObjectName(QStringLiteral("nativeShareProgressLabel"));
+    m_share_progress_label->setWordWrap(true);
+    shareCard->body()->addWidget(m_share_progress_label);
+    m_share_result = new Label(QString(), TextRole::kBody, shareCard);
+    m_share_result->setObjectName(QStringLiteral("nativeShareResult"));
+    m_share_result->setWordWrap(true);
+    m_share_result->setTextInteractionFlags(Qt::TextSelectableByMouse |
+                                             Qt::TextSelectableByKeyboard);
+    shareCard->body()->addWidget(m_share_result);
+
+    // Cross-device task query: the phone's received-task list, on demand.
+    auto* queryRow = new QHBoxLayout();
+    queryRow->setContentsMargins(0, 0, 0, 0);
+    queryRow->setSpacing(theme.scaled(t.spaceSm));
+    m_query_tasks = new Button(QStringLiteral("查询手机任务"), shareCard);
+    m_query_tasks->setObjectName(QStringLiteral("nativeQueryTasks"));
+    m_query_tasks->setVariant(Button::Variant::kSecondary);
+    connect(m_query_tasks, &QAbstractButton::clicked, this, [this] { query_remote_tasks(); });
+    queryRow->addWidget(m_query_tasks);
+    queryRow->addStretch(1);
+    shareCard->body()->addLayout(queryRow);
+    m_remote_tasks = new QListWidget(shareCard);
+    m_remote_tasks->setObjectName(QStringLiteral("nativeRemoteTasks"));
+    m_remote_tasks->setAccessibleName(QStringLiteral("手机接收任务"));
+    m_remote_tasks->setMinimumHeight(theme.scaled(80));
+    m_remote_tasks->setMaximumHeight(theme.scaled(150));
+    m_remote_tasks->hide();
+    shareCard->body()->addWidget(m_remote_tasks);
+    m_remote_tasks_empty = new Label(QStringLiteral("尚未查询手机任务。"), TextRole::kCaption,
+                                     shareCard);
+    m_remote_tasks_empty->setObjectName(QStringLiteral("nativeRemoteTasksEmpty"));
+    m_remote_tasks_empty->setWordWrap(true);
+    shareCard->body()->addWidget(m_remote_tasks_empty);
+    layout->addWidget(shareCard);
+
+    // 4) Receive side: the phone authorizes its own content for this computer.
+    auto* scopeCard = new Card(content);
+    scopeCard->body()->addWidget(new SectionHeader(
+        QStringLiteral("从手机接收"), QStringLiteral("由手机授权；接收文件先校验并暂存"), nullptr,
+        scopeCard));
+    scopeCard->body()->addWidget(new Divider(scopeCard));
+    auto* scope = new Label(
+        QStringLiteral("共享内容由手机上的“选择同步内容”授权。接收文件会先校验并暂存。"),
+        TextRole::kBody, scopeCard);
     scope->setWordWrap(true);
-    layout->addWidget(scope);
-    m_files = new QWidget(content);
+    scopeCard->body()->addWidget(scope);
+    m_files = new QWidget(scopeCard);
     auto* files = new QVBoxLayout(m_files);
+    files->setContentsMargins(0, 0, 0, 0);
+    files->setSpacing(theme.scaled(t.spaceSm));
     auto* choose = new Button(QStringLiteral("选择电脑接收位置"), m_files);
     files->addWidget(choose);
     m_read_files = new Button(QStringLiteral("查看手机共享内容"), m_files);
@@ -71,7 +237,16 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_file_list->setObjectName("nativeFiles");
     m_file_list->setAccessibleName(QStringLiteral("手机共享文件"));
     m_file_list->setMinimumHeight(theme.scaled(120));
+    m_file_list->setMaximumHeight(theme.scaled(200));
     files->addWidget(m_file_list);
+    m_receive_progress = new QProgressBar(m_files);
+    m_receive_progress->setObjectName(QStringLiteral("nativeReceiveProgress"));
+    m_receive_progress->setAccessibleName(QStringLiteral("接收进度"));
+    m_receive_progress->setRange(0, 1000);
+    m_receive_progress->setTextVisible(false);
+    m_receive_progress->setFixedHeight(theme.scaled(5.0));
+    m_receive_progress->setVisible(false);
+    files->addWidget(m_receive_progress);
     m_receive_file = new Button(QStringLiteral("接收选中文件"), m_files);
     m_receive_file->setObjectName("nativeReceiveFile");
     files->addWidget(m_receive_file);
@@ -79,7 +254,8 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_file_status->setWordWrap(true);
     m_file_status->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     files->addWidget(m_file_status);
-    layout->addWidget(m_files);
+    scopeCard->body()->addWidget(m_files);
+    layout->addWidget(scopeCard);
     connect(choose, &QAbstractButton::clicked, this, [this] {
         const auto path = QFileDialog::getExistingDirectory(this, QStringLiteral("选择接收位置"), m_destination);
         if (path.isEmpty()) return;
@@ -99,21 +275,18 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         if (m_session && row >= 0) m_session->receive_file(static_cast<std::size_t>(row), m_destination);
         refresh();
     });
-    auto* actions = new QGridLayout();
     m_connect = new Button(QStringLiteral("连接手机"), content);
     m_connect->setObjectName("nativeConnect");
     m_connect->setVariant(Button::Variant::kPrimary);
     m_confirm = new Button(QStringLiteral("确认码一致，允许连接"), content);
     m_confirm->setObjectName("nativeConfirmPairing");
+    m_confirm->setVariant(Button::Variant::kPrimary);
     m_reject = new Button(QStringLiteral("拒绝连接"), content);
     m_disconnect = new Button(QStringLiteral("取消连接"), content);
     m_disconnect->setObjectName("nativeDisconnect");
-    m_remove = new Button(QStringLiteral("移除设备"), content);
+    m_remove = new Button(QStringLiteral("移除设备…"), content);
     m_remove->setObjectName("nativeRemoveDevice");
-    auto* close = new Button(QStringLiteral("完成"), content);
-    const QList<Button*> buttons{m_connect, m_confirm, m_reject, m_disconnect, m_remove, close};
-    for (int i = 0; i < buttons.size(); ++i) actions->addWidget(buttons[i], i / 2, i % 2);
-    layout->addLayout(actions);
+    m_remove->setVariant(Button::Variant::kGhost);
     auto* advancedToggle = new Button(QStringLiteral("手动连接与开发诊断"), content);
     advancedToggle->setObjectName("nativeDiagnosticsToggle");
     advancedToggle->setCheckable(true);
@@ -157,7 +330,26 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_advanced->hide();
     connect(advancedToggle, &QAbstractButton::toggled, m_advanced, &QWidget::setVisible);
     scroll->setWidget(content);
-    outer->addWidget(scroll);
+    outer->addWidget(scroll, 1);
+
+    // Sticky footer: secondary actions left, the step's primary action right.
+    // The footer is outside the scroll area so the primary action is reachable at
+    // 150% text scale without scrolling to the end of the form.
+    auto* footer = new QWidget(this);
+    auto* footerLayout = new QHBoxLayout(footer);
+    footerLayout->setContentsMargins(margin, theme.scaled(t.spaceSm), margin,
+                                     theme.scaled(t.spaceMd));
+    footerLayout->setSpacing(theme.scaled(t.spaceSm));
+    for (Button* secondary : {m_disconnect, m_reject, m_remove}) {
+        secondary->setParent(footer);
+        footerLayout->addWidget(secondary);
+    }
+    footerLayout->addStretch(1);
+    m_confirm->setParent(footer);
+    footerLayout->addWidget(m_confirm);
+    m_connect->setParent(footer);
+    footerLayout->addWidget(m_connect);
+    outer->addWidget(footer);
     connect(m_prepare, &QAbstractButton::clicked, this, [this] { prepare_identity(); });
     connect(m_connect, &QAbstractButton::clicked, this, [this] { connect_node(); });
     connect(m_confirm, &QAbstractButton::clicked, this, [this] {
@@ -173,6 +365,14 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     connect(m_disconnect, &QAbstractButton::clicked, this, &NativeConnectionDialog::disconnect_node);
     connect(m_remove, &QAbstractButton::clicked, this, [this] {
         const auto id = m_target_peer;
+        // Removing a device revokes its credentials and shared authorization, so
+        // the destructive action is confirmed instead of firing on one click.
+        if (QMessageBox::question(this, QStringLiteral("移除设备"),
+                                  QStringLiteral("移除后需要重新允许连接，且该设备的共享授权一并撤销。"
+                                                 "确定移除吗？"),
+                                  QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes) {
+            return;
+        }
         disconnect_node();
         QString error;
         if (!forget_native_peer(m_path, id, &error)) {
@@ -224,6 +424,12 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
             item->setData(Qt::UserRole + 1, candidate.port);
             item->setData(Qt::UserRole + 3, candidate.service);
         }
+        if (m_candidates->count() == 0) {
+            auto* empty = new QListWidgetItem(
+                QStringLiteral("尚未发现设备：点击“查找附近设备”，或展开开发诊断手动连接。"),
+                m_candidates);
+            empty->setFlags(Qt::NoItemFlags);
+        }
     });
     connect(m_candidates, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         if (!item->data(Qt::UserRole + 2).toString().isEmpty()) {
@@ -255,6 +461,9 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
 NativeConnectionDialog::~NativeConnectionDialog() {
     m_discovery.stop();
     if (m_worker) m_worker->wait();
+    // The session is owned by the socket; drop it before the stores it points at
+    // are destroyed with this dialog.
+    m_session = nullptr;
     m_socket.reset();
 }
 
@@ -310,8 +519,29 @@ void NativeConnectionDialog::begin_connection() {
     m_session = nullptr; m_socket.reset();
     m_socket = std::make_unique<QSslSocket>();
     m_session = new NativeSession(*m_socket, m_path, m_pin->text().trimmed().toLower(), true, m_socket.get());
+    // Attach before the TLS handshake so the hello advertises the serve side
+    // (task.query) from the first message; grants later publish a capability
+    // report.
+    m_session->attach_share(m_shares.get(), &m_share_source);
+    m_session->attach_task_store(m_tasks.get());
+    m_session->set_event_handler([this](const QString& text) {
+        m_share_event = text;
+        if (text.contains(QStringLiteral("文件完成"))) {
+            m_share_completed = true;
+        }
+        refresh();
+    });
     m_report.clear(); m_last_ping = 0; m_confirmed = false; m_saved = false;
     m_list_loaded = false; m_file_list->clear();
+    m_share_event.clear();
+    m_share_completed = false;
+    m_share_error.clear();
+    m_query_was_pending = false;
+    m_task_list_loaded = false;
+    m_remote_tasks->clear();
+    m_remote_tasks->hide();
+    m_remote_tasks_empty->setText(QStringLiteral("尚未查询手机任务。"));
+    m_remote_tasks_empty->show();
     m_socket->connectToHostEncrypted(m_host->text().trimmed(), static_cast<quint16>(m_port->value()));
 }
 
@@ -325,6 +555,246 @@ void NativeConnectionDialog::disconnect_node() {
     m_session = nullptr; m_socket.reset();
     m_report = QStringLiteral("已取消连接。此设备仍保留在列表中，可随时重新连接。");
     refresh();
+}
+
+bool NativeConnectionDialog::share_active() const {
+    if (!authenticated() || m_shares == nullptr) {
+        return false;
+    }
+    NativeShareMapping mapping;
+    return m_shares->mapping(m_session->peer_id(), &mapping) && mapping.active;
+}
+
+QString NativeConnectionDialog::share_status_text() const {
+    return m_share_status != nullptr ? m_share_status->text() : QString();
+}
+
+bool NativeConnectionDialog::task_query_pending() const {
+    return m_session != nullptr && m_session->query_pending();
+}
+
+QString NativeConnectionDialog::task_query_error() const {
+    return m_session != nullptr ? m_session->query_error() : QString();
+}
+
+int NativeConnectionDialog::remote_task_count() const {
+    return m_remote_tasks != nullptr ? m_remote_tasks->count() : 0;
+}
+
+bool NativeConnectionDialog::grant_share(const QString& path) {
+    if (!authenticated() || m_shares == nullptr || path.isEmpty()) {
+        m_share_error = QStringLiteral("请先连接这台手机，再选择要共享的文件夹。");
+        refresh();
+        return false;
+    }
+    NativeShareMapping mapping;
+    QString error;
+    if (!m_shares->grant(m_session->peer_id(), path, &mapping, &error)) {
+        m_share_error = error;
+        refresh();
+        return false;
+    }
+    m_share_error.clear();
+    m_share_event.clear();
+    m_share_completed = false;
+    if (!m_session->report_capabilities()) {
+        m_share_error = QStringLiteral("共享已保存，但能力发布失败：%1").arg(m_session->error());
+    } else {
+        m_share_event = QStringLiteral("已授权共享：%1").arg(QFileInfo(path).fileName());
+    }
+    refresh();
+    return true;
+}
+
+bool NativeConnectionDialog::stop_sharing() {
+    if (!authenticated() || m_shares == nullptr) {
+        return false;
+    }
+    QString error;
+    if (!m_shares->revoke(m_session->peer_id(), &error)) {
+        m_share_error = error;
+        refresh();
+        return false;
+    }
+    m_share_error.clear();
+    m_share_event = QStringLiteral("已停止共享；此前的授权立即失效。");
+    m_share_completed = false;
+    m_session->report_capabilities();
+    refresh();
+    return true;
+}
+
+void NativeConnectionDialog::query_remote_tasks() {
+    if (!authenticated() || m_session == nullptr) {
+        m_share_error = QStringLiteral("请先连接这台手机，再查询其接收任务。");
+        refresh();
+        return;
+    }
+    const QString query_id = QStringLiteral("ui-") +
+                             QString::number(QDateTime::currentMSecsSinceEpoch());
+    QString error;
+    if (!m_session->query_tasks(query_id, {}, QStringLiteral("receive"), &error)) {
+        m_share_error = error;
+        m_remote_tasks->hide();
+        m_remote_tasks_empty->setText(QStringLiteral("查询不可用：%1").arg(error));
+        m_remote_tasks_empty->show();
+        refresh();
+        return;
+    }
+    m_share_error.clear();
+    m_query_was_pending = true;
+    m_remote_tasks_empty->setText(QStringLiteral("正在查询手机任务…"));
+    m_remote_tasks_empty->show();
+    m_remote_tasks->hide();
+    refresh();
+}
+
+void NativeConnectionDialog::applyRemoteTasks() {
+    if (m_remote_tasks == nullptr || m_session == nullptr) {
+        return;
+    }
+    m_remote_tasks->clear();
+    const QString error = m_session->query_error();
+    if (!error.isEmpty()) {
+        m_remote_tasks->hide();
+        m_remote_tasks_empty->setText(QStringLiteral("查询失败：%1").arg(error));
+        m_remote_tasks_empty->show();
+        return;
+    }
+    const QVector<NativeTaskRecord> records = m_session->query_result();
+    if (records.isEmpty()) {
+        m_remote_tasks->hide();
+        m_remote_tasks_empty->setText(QStringLiteral("手机没有接收任务。"));
+        m_remote_tasks_empty->show();
+        return;
+    }
+    m_remote_tasks_empty->hide();
+    m_remote_tasks->show();
+    for (const NativeTaskRecord& record : records) {
+        QString state;
+        if (record.state == QStringLiteral("verified")) {
+            state = QStringLiteral("已校验");
+        } else if (record.state == QStringLiteral("complete")) {
+            state = QStringLiteral("已完成");
+        } else if (record.state == QStringLiteral("pending")) {
+            state = QStringLiteral("接收中");
+        } else if (record.state == QStringLiteral("failed")) {
+            state = QStringLiteral("失败");
+        } else if (record.state == QStringLiteral("interrupted")) {
+            state = QStringLiteral("已中断");
+        } else {
+            state = record.state;
+        }
+        const double bytes = static_cast<double>(record.size_bytes);
+        QString size;
+        if (bytes >= 1024.0 * 1024.0) {
+            size = QStringLiteral("%1 MB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 1);
+        } else if (bytes >= 1024.0) {
+            size = QStringLiteral("%1 KB").arg(bytes / 1024.0, 0, 'f', 1);
+        } else {
+            size = QStringLiteral("%1 字节").arg(record.size_bytes);
+        }
+        auto* item = new QListWidgetItem(
+            QStringLiteral("%1 · %2 · %3").arg(record.path, state, size), m_remote_tasks);
+        item->setToolTip(QStringLiteral("task=%1\nmapping=%2\nroot=%3\n摘要=%4")
+                             .arg(record.task_id, record.mapping_id, record.root_id,
+                                  record.digest));
+    }
+    m_share_event = QStringLiteral("手机上共 %1 项接收任务。").arg(records.size());
+}
+
+void NativeConnectionDialog::refreshShareSection() {
+    if (m_share_status == nullptr) {
+        return;
+    }
+    const bool ready = authenticated();
+    NativeShareMapping mapping;
+    const bool granted = ready && m_shares != nullptr &&
+                         m_shares->mapping(m_session->peer_id(), &mapping) && mapping.active;
+    m_share_choose->setEnabled(ready && !granted);
+    m_share_stop->setEnabled(granted);
+    m_query_tasks->setEnabled(ready && m_session != nullptr &&
+                              !m_session->query_pending() && !m_session->serving());
+    if (!ready) {
+        m_share_status->setText(QStringLiteral("连接手机后可授权共享文件夹。"));
+        if (!m_share_error.isEmpty()) {
+            m_share_result->setText(m_share_error);
+        } else if (!m_share_event.isEmpty()) {
+            m_share_result->setText(m_share_event);
+        } else {
+            m_share_result->clear();
+        }
+        m_share_detail->clear();
+        m_share_progress->hide();
+        m_share_progress_label->clear();
+        if (m_remote_tasks != nullptr && m_remote_tasks->isVisible()) {
+            m_remote_tasks->hide();
+            m_remote_tasks_empty->setText(QStringLiteral("连接手机后可查询任务。"));
+            m_remote_tasks_empty->show();
+        }
+        return;
+    }
+    if (granted) {
+        m_share_status->setText(
+            QStringLiteral("共享已开启：%1").arg(QFileInfo(mapping.root_path).fileName()));
+        m_share_detail->setText(QStringLiteral("授权设备：%1 · 映射 %2 · 根 %3")
+                                    .arg(device_name(), mapping.mapping_id.left(8),
+                                         mapping.root_id.left(8)));
+    } else {
+        m_share_status->setText(QStringLiteral("尚未共享文件夹。"));
+        m_share_detail->setText(
+            QStringLiteral("选择文件夹后，手机会看到清单；文件只读，撤销共享立即失效。"));
+    }
+    const bool serving = m_session != nullptr && m_session->serving();
+    m_share_progress->setVisible(serving);
+    if (serving) {
+        m_share_progress->setRange(0, 0);
+        m_share_progress_label->setText(
+            QStringLiteral("手机接收中：任务 %1 · 已确认 %2 块%3")
+                .arg(m_session->serving_task_id().left(8))
+                .arg(m_session->serve_chunks_acked())
+                .arg(m_share_event.isEmpty() ? QString()
+                                             : QStringLiteral(" · ") + m_share_event));
+    } else {
+        m_share_progress_label->clear();
+    }
+    // Result: prefer a direct error, then the newest local serve record, then the
+    // last protocol event. The record store is what proves the phone's receipt.
+    QString result;
+    if (!m_share_error.isEmpty()) {
+        result = m_share_error;
+    } else if (m_tasks != nullptr && m_tasks->usable() && m_session != nullptr) {
+        const QVector<NativeTaskRecord> records =
+            m_tasks->query(m_session->peer_id(), {}, QStringLiteral("serve"), 1);
+        if (!records.isEmpty()) {
+            const NativeTaskRecord& record = records.first();
+            if (record.state == QStringLiteral("verified")) {
+                result = QStringLiteral("最近结果：手机已校验暂存「%1」（%2 字节），尚未部署。")
+                             .arg(record.path)
+                             .arg(record.size_bytes);
+            } else if (record.state == QStringLiteral("pending")) {
+                result = QStringLiteral("最近任务：手机接收中「%1」已传输 %2 / %3 字节。")
+                             .arg(record.path)
+                             .arg(record.transferred_bytes)
+                             .arg(record.size_bytes);
+            } else if (record.state == QStringLiteral("failed") ||
+                       record.state == QStringLiteral("interrupted")) {
+                result = QStringLiteral("最近任务未完成「%1」，可在手机上重新接收。")
+                             .arg(record.path);
+            }
+        }
+    }
+    if (result.isEmpty() && !m_share_event.isEmpty()) {
+        result = m_share_event;
+    }
+    m_share_result->setText(result);
+
+    const bool pending = m_session != nullptr && m_session->query_pending();
+    if (m_query_was_pending && !pending) {
+        applyRemoteTasks();
+        m_task_list_loaded = true;
+    }
+    m_query_was_pending = pending;
 }
 
 void NativeConnectionDialog::refresh() {
@@ -351,6 +821,71 @@ void NativeConnectionDialog::refresh() {
     m_disconnect->setEnabled(active || m_retry_at != 0);
     m_disconnect->setText(authenticated() ? QStringLiteral("断开连接") : QStringLiteral("取消连接"));
     m_remove->setEnabled(!m_target_peer.isEmpty() && m_identity.peers.contains(m_target_peer));
+    // Grouped status: step, device and authorization are visible without opening
+    // the diagnostics, and each state shows only the action that applies.
+    if (m_step_label != nullptr) {
+        m_step_label->setText(
+            authenticated()
+                ? QStringLiteral("第 3 步 / 共 3 步 · 选择共享内容与接收")
+                : waiting ? QStringLiteral("第 2 步 / 共 3 步 · 两端核对确认码")
+                          : active ? QStringLiteral("第 2 步 / 共 3 步 · 建立连接…")
+                                   : QStringLiteral("第 1 步 / 共 3 步 · 选择设备"));
+    }
+    if (m_authorization != nullptr) {
+        if (authenticated()) {
+            m_authorization->setStatus(Icon::kCheck, QStringLiteral("已允许连接"),
+                                       StatusPill::Tone::kSuccess);
+        } else if (waiting) {
+            m_authorization->setStatus(Icon::kAlert, QStringLiteral("等待手机允许"),
+                                       StatusPill::Tone::kWarning);
+        } else if (active) {
+            m_authorization->setStatus(Icon::kRefresh, QStringLiteral("正在连接"),
+                                       StatusPill::Tone::kInfo);
+        } else {
+            m_authorization->setStatus(Icon::kLink, QStringLiteral("未授权"),
+                                       StatusPill::Tone::kNeutral);
+        }
+    }
+    if (m_device_info != nullptr) {
+        QString device = m_target_peer.isEmpty()
+                             ? (m_service.isEmpty()
+                                    ? QStringLiteral("尚未选择设备")
+                                    : m_service.section(QStringLiteral("._stsync"), 0, 0))
+                             : device_name();
+        if (authenticated()) {
+            device += QStringLiteral(" · 共享内容由手机授权");
+        }
+        m_device_info->setText(QStringLiteral("设备：%1").arg(device));
+    }
+    if (m_receive_progress != nullptr) {
+        const bool receiving = authenticated() && m_session != nullptr && m_session->file_busy();
+        m_receive_progress->setVisible(receiving);
+        if (receiving) {
+            std::uint64_t total = 0;
+            const int row = m_file_list->currentRow();
+            if (m_session->manifest_ready() && row >= 0 &&
+                row < static_cast<int>(m_session->manifest().entries.size())) {
+                total = m_session->manifest().entries[static_cast<std::size_t>(row)].size_bytes;
+            }
+            const std::uint64_t received = m_session->received_bytes();
+            m_receive_progress->setRange(0, total == 0 ? 0 : 1000);
+            m_receive_progress->setValue(
+                total == 0 ? 0
+                           : static_cast<int>(std::min<std::uint64_t>(1000, received * 1000 / total)));
+        }
+    }
+    if (m_confirm != nullptr) {
+        m_confirm->setVisible(waiting);
+    }
+    if (m_connect != nullptr) {
+        m_connect->setVisible(!active);
+    }
+    if (m_reject != nullptr) {
+        m_reject->setVisible(waiting);
+    }
+    if (m_disconnect != nullptr) {
+        m_disconnect->setVisible(active || m_retry_at != 0);
+    }
     m_files->setVisible(authenticated());
     m_read_files->setEnabled(authenticated() && m_session->can_read_files() && !m_session->file_busy());
     m_receive_file->setEnabled(authenticated() && !m_session->file_busy() &&
@@ -395,7 +930,8 @@ void NativeConnectionDialog::refresh() {
                 m_discovery.start();
             }
             if (now - m_last_ping >= 15000) { m_session->ping(); m_last_ping = now; }
-            m_status->setText(QStringLiteral("已连接。请在手机上选择同步内容。"));
+            m_status->setText(
+                QStringLiteral("已连接。可在“共享给手机”授权文件夹，或选择手机的共享内容。"));
         } else if (ended) {
             m_diagnostic = error;
             m_status->setText(m_retry_at != 0 ? QStringLiteral("正在重新连接，请保持手机应用打开…") :
@@ -403,7 +939,27 @@ void NativeConnectionDialog::refresh() {
                 QStringLiteral("未能确认连接。请在两端重新检查设备，必要时移除设备后重试。")));
         } else m_status->setText(m_retries > 0 ? QStringLiteral("正在重新连接…") : QStringLiteral("正在连接手机…"));
     } else m_status->setText(QStringLiteral("请选择手机。"));
-    m_diagnostics->setText(m_diagnostic);
+    // Technical details stay in the development diagnostics: full mapping/root
+    // identities and the persisted store locations.
+    QString diagnostics = m_diagnostic;
+    if (m_shares != nullptr) {
+        diagnostics += QStringLiteral("\n共享记录：%1").arg(m_shares->record_path());
+        if (authenticated()) {
+            NativeShareMapping mapping;
+            if (m_shares->mapping(m_session->peer_id(), &mapping)) {
+                diagnostics += QStringLiteral("\n共享映射：%1").arg(mapping.mapping_id);
+                diagnostics += QStringLiteral("\n共享根：%1（%2）")
+                                   .arg(mapping.root_id, mapping.root_path);
+            }
+        }
+    }
+    if (m_tasks != nullptr) {
+        diagnostics += QStringLiteral("\n任务记录：%1（%2 条）")
+                           .arg(m_tasks->record_path())
+                           .arg(m_tasks->size());
+    }
+    m_diagnostics->setText(diagnostics.trimmed());
+    refreshShareSection();
     const auto summary = authenticated() ? QStringLiteral("已连接") : (m_retry_at != 0 || (m_retries > 0 && active)) ?
         QStringLiteral("正在重新连接") : active ? QStringLiteral("正在连接") : QStringLiteral("未连接");
     if (summary != m_summary) { m_summary = summary; emit connectionStateChanged(summary); }

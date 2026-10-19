@@ -20,9 +20,18 @@ class PageBody : public QScrollArea {
 public:
     explicit PageBody(QWidget* parent = nullptr);
     QVBoxLayout* content() const { return m_content; }
+    // Limits the readable column and centres it in a wide window. Structural
+    // chrome stays full width; only the content column narrows.
+    void setContentMaxWidth(int width);
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
+    void updateContentMargins();
+
     QVBoxLayout* m_content = nullptr;
+    int m_maxContentWidth = 0;
 };
 
 // Base class for the five navigation pages. The window reads the title, the

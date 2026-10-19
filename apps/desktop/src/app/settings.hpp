@@ -28,13 +28,14 @@ public:
     double textScale() const;
     void setTextScale(double scale);
 
-    // Experimental translucent materials. Solid surfaces stay the default.
-    bool experimentalMaterials() const;
-    void setExperimentalMaterials(bool enabled);
-
     // In-app high contrast: solid surfaces with explicit boundaries.
     bool highContrastOverride() const;
     void setHighContrastOverride(bool enabled);
+
+    // Remembered task-area expansion. The default is collapsed; a task starting
+    // or an explicit user action expands it.
+    bool taskCenterExpanded() const;
+    void setTaskCenterExpanded(bool expanded);
 
     bool onboardingCompleted() const;
     void setOnboardingCompleted(bool completed);

@@ -17,6 +17,7 @@
 #include "app/settings.hpp"
 #include "app/theme.hpp"
 #include "sync/demo_data.hpp"
+#include "widgets/flow_layout.hpp"
 
 namespace stsync::desktop {
 namespace {
@@ -63,7 +64,17 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidget(container);
+    // Keep a readable column: the log itself may be wide, but the controls and
+    // the reading measure stay centred instead of stretching to the window edge.
+    auto* centring = new QWidget(scroll);
+    auto* centringLayout = new QHBoxLayout(centring);
+    centringLayout->setContentsMargins(0, 0, 0, 0);
+    centringLayout->addStretch(1);
+    centringLayout->addWidget(container, 1000);
+    centringLayout->addStretch(1);
+    container->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    container->setMaximumWidth(theme.scaled(760.0 + 2.0 * t.contentMargin));
+    scroll->setWidget(centring);
     outer->addWidget(scroll, 1);
 
     m_locateButton = new Button(QStringLiteral("定位错误"), this);
@@ -110,15 +121,15 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     m_levelControl->addSegment(QStringLiteral("错误"));
     connect(m_levelControl, &SegmentedControl::currentChanged, this,
             [this](int) { applyFilter(false); });
-    auto* levelRow = new QWidget(filterCard);
-    auto* levelLayout = new QHBoxLayout(levelRow);
-    levelLayout->setContentsMargins(0, 0, 0, 0);
-    levelLayout->setSpacing(theme.scaled(t.spaceMd));
-    levelLayout->addWidget(new Label(QStringLiteral("级别"), TextRole::kCaption, levelRow));
-    m_levelControl->setParent(levelRow);
-    levelLayout->addWidget(m_levelControl);
-    levelLayout->addStretch(1);
-    filterCard->body()->addWidget(levelRow);
+    auto* filterRow = new QWidget(filterCard);
+    auto* filterLayout = new FlowLayout(filterRow);
+    filterLayout->setContentsMargins(0, 0, 0, 0);
+    filterLayout->setSpacing(theme.scaled(t.spaceMd));
+    filterLayout->addWidget(new Label(QStringLiteral("级别"), TextRole::kCaption, filterRow));
+    m_levelControl->setParent(filterRow);
+    filterLayout->addWidget(m_levelControl);
+    filterLayout->addWidget(new Label(QStringLiteral("来源"), TextRole::kCaption, filterRow));
+    filterCard->body()->addWidget(filterRow);
 
     m_sourceControl = new SegmentedControl(filterCard);
     m_sourceControl->addSegment(QStringLiteral("全部"));
@@ -128,15 +139,8 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     m_sourceControl->addSegment(QStringLiteral("界面"));
     connect(m_sourceControl, &SegmentedControl::currentChanged, this,
             [this](int) { applyFilter(false); });
-    auto* sourceRow = new QWidget(filterCard);
-    auto* sourceLayout = new QHBoxLayout(sourceRow);
-    sourceLayout->setContentsMargins(0, 0, 0, 0);
-    sourceLayout->setSpacing(theme.scaled(t.spaceMd));
-    sourceLayout->addWidget(new Label(QStringLiteral("来源"), TextRole::kCaption, sourceRow));
-    m_sourceControl->setParent(sourceRow);
-    sourceLayout->addWidget(m_sourceControl);
-    sourceLayout->addStretch(1);
-    filterCard->body()->addWidget(sourceRow);
+    m_sourceControl->setParent(filterRow);
+    filterLayout->addWidget(m_sourceControl);
 
     m_searchEdit = new QLineEdit(filterCard);
     m_searchEdit->setPlaceholderText(QStringLiteral("搜索路径、错误信息或文件名"));
@@ -152,16 +156,8 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     m_view = new SelectableText(logCard);
     m_view->setMinimumHeight(theme.scaled(240.0));
     logCard->body()->addWidget(m_view, 1);
-    auto* actions = new QWidget(logCard);
-    auto* actionLayout = new QHBoxLayout(actions);
-    actionLayout->setContentsMargins(0, 0, 0, 0);
-    actionLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_copyButton->setParent(actions);
-    m_exportButton->setParent(actions);
-    actionLayout->addWidget(m_copyButton);
-    actionLayout->addWidget(m_exportButton);
-    actionLayout->addStretch(1);
-    logCard->body()->addWidget(actions);
+    // Copy and export live once, in the page header; the log card only holds the
+    // scrollable content.
     layout->addWidget(logCard, 1);
 
     appendLines(QStringList{

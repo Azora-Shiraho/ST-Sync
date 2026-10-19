@@ -70,6 +70,7 @@ struct ThemeTokens {
     int taskCollapsedHeight = 44;
     int taskExpandedHeight = 236;
     int controlHeight = 32;
+    int controlHeightCompact = 28;
 
     double radiusControl = 7.0;
     double radiusLayer = 11.0;

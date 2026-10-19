@@ -143,6 +143,7 @@ private:
     void showMessage(const QString& message, StatusPill::Tone tone);
     void rebuildMappingSelector();
     void refreshScopeLabels();
+    void updateScopeChips();
     void updateScopeElide();
     // Re-applies the column's required height after a state card appears or
     // disappears: the scroll area keeps a stale content size otherwise, and the
@@ -163,6 +164,10 @@ private:
     EmptyState* m_empty = nullptr;
     QWidget* m_tableArea = nullptr;
     QWidget* m_contextCard = nullptr;
+    QWidget* m_contextDetails = nullptr;
+    Button* m_contextToggle = nullptr;
+    StatusPill* m_deviceChip = nullptr;
+    StatusPill* m_scopeChip = nullptr;
     QWidget* m_leftColumn = nullptr;
     QScrollArea* m_leftScroll = nullptr;
 

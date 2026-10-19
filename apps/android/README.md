@@ -12,7 +12,11 @@ Gradle/Compose 工程通过 JNI 接入公共核心与共享样本核对，提供
 | `app/src/main/AndroidManifest.xml` | 启动 Activity |
 | `app/src/main/kotlin/stsync/bridge/StsyncBridge.kt` | JNI 声明（`object` 加 `@JvmStatic external fun`，与 JVM 验证程序同名同签名） |
 | `app/src/main/kotlin/stsync/bridge/OnDeviceCheck.kt` | 设备侧核对：读取打包进 APK 的共享样本，经 JNI 逐项核对核心与协议 |
-| `app/src/main/kotlin/stsync/android/MainActivity.kt` | 设备连接首页、确认码、文件夹授权与独立开发诊断 |
+| `app/src/main/kotlin/stsync/android/MainActivity.kt` | 设备首页、确认码、文件夹授权、接收与独立开发诊断 |
+| `app/src/main/kotlin/stsync/android/ui/` | 顶栏、分组行、确认码、设置与设备详情等界面组件 |
+| `app/src/main/kotlin/stsync/android/AppPreferences.kt` | 界面材质等本机偏好，默认经典实色 |
+| `app/src/main/kotlin/stsync/android/NativeInbox.kt` | 电脑到手机的隔离暂存、摘要校验与完成记录 |
+| `app/src/main/kotlin/stsync/android/NativePush.kt` | 清单请求、分块接收确认、任务查询与恢复 |
 | `app/src/main/kotlin/stsync/android/NativeShares.kt` | 按设备保存系统文件夹读取许可，复用公共路径与默认排除规则 |
 | `app/src/main/kotlin/stsync/android/NativeNode.kt` | Keystore 身份、前台 TLS 连接、双方确认、NSD、授权清单与文件读取 |
 | `app/src/main/cpp/CMakeLists.txt` | Android 原生入口，直接构建仓库的 `core`、`protocol`、`jni` |
@@ -79,5 +83,5 @@ AGP 8.7.3、Kotlin 2.0.21、Compose BOM 2024.10.01、Gradle 8.11.1，运行在 J
 - 低版本设备（接口 26）上的启动结果；
 - `x86_64` 真机与模拟器结果（当前仅构建出该 ABI 的库）；
 - 大小写敏感存储、Android 17 局域网运行时授权与不同网络之间的漫游；
-- 映射授权、原生清单、文件暂存、任务恢复、后台保活与正式连接工作区；
+- 电脑到手机接收、任务查询、进程异常退出恢复已在真机验证；切网恢复、更多设备、后台保活与运行资料部署待验证；
 - 独立宿主、Termux 接入与保活属于后续阶段，未开始。

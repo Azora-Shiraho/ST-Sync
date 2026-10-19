@@ -67,6 +67,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     buildUi();
     wireTaskController();
     wireInstallController();
+    // The task area starts collapsed unless the user expanded it before; a task
+    // starting still expands it automatically.
+    m_tasks->setExpanded(AppSettings::instance().taskCenterExpanded(), false);
+    connect(m_tasks, &TaskCenter::expandedChanged, this, [](bool expanded) {
+        AppSettings::instance().setTaskCenterExpanded(expanded);
+    });
     reloadProfile();
 }
 
@@ -288,7 +294,6 @@ ReconciledRun MainWindow::recoverRunIntent() {
 
 void MainWindow::buildUi() {
     const Theme& theme = Theme::instance();
-    const ThemeTokens& t = theme.tokens();
 
     m_splitter = new QSplitter(Qt::Horizontal, this);
     m_splitter->setChildrenCollapsible(false);
@@ -364,7 +369,7 @@ void MainWindow::buildUi() {
     m_splitter->addWidget(rightColumn);
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
-    m_splitter->setSizes({theme.scaled(t.sidebarWidth), theme.scaled(1000.0)});
+    m_splitter->setSizes({theme.sidebarWidth(), theme.scaled(1000.0)});
     setCentralWidget(m_splitter);
 
     m_pageFade = new SpringAnimator(this);
@@ -419,10 +424,9 @@ void MainWindow::buildUi() {
             &MainWindow::refreshConnectionStatus);
     connect(&Theme::instance(), &Theme::changed, this, [this] {
         const Theme& current = Theme::instance();
-        const ThemeTokens& tokens = current.tokens();
         m_splitter->setHandleWidth(current.scaled(3.0));
-        m_splitter->setSizes({current.scaled(tokens.sidebarWidth),
-                              qMax(current.scaled(400.0), width() - current.scaled(tokens.sidebarWidth))});
+        m_splitter->setSizes({current.sidebarWidth(),
+                              qMax(current.scaled(400.0), width() - current.sidebarWidth())});
         refreshProfileFooter();
         refreshConnectionStatus();
     });
@@ -589,11 +593,16 @@ void MainWindow::refreshProfileFooter() {
 }
 
 void MainWindow::refreshConnectionStatus() {
+    if (m_toolbar != nullptr) {
+        m_toolbar->setDemoActive(m_demoLoaded);
+    }
     const auto native = m_sync ? m_sync->nativeConnectionSummary() : QString{};
     if (!native.isEmpty()) {
         const auto tone = native == QStringLiteral("已连接") ? StatusPill::Tone::kSuccess :
             native == QStringLiteral("未连接") ? StatusPill::Tone::kNeutral : StatusPill::Tone::kInfo;
-        m_sidebar->setConnection(native, tone); m_toolbar->setConnectionSummary(native, tone);
+        // The connection state lives in one fixed place: the sidebar footer. The
+        // page context strip repeats it only where the page needs it.
+        m_sidebar->setConnection(native, tone);
         m_sync->setConnectionState(native, tone); return;
     }
     const AppSettings& settings = AppSettings::instance();
@@ -603,19 +612,14 @@ void MainWindow::refreshConnectionStatus() {
     const bool peerConfigured = m_sync != nullptr && !m_sync->peerRoot().isEmpty();
     if (state == QLatin1String("connected")) {
         m_sidebar->setConnection(QStringLiteral("已连接"), StatusPill::Tone::kSuccess);
-        m_toolbar->setConnectionSummary(QStringLiteral("已连接"), StatusPill::Tone::kSuccess);
         m_sync->setConnectionState(QStringLiteral("已连接"), StatusPill::Tone::kSuccess);
     } else if (state == QLatin1String("unpaired")) {
         m_sidebar->setConnection(QStringLiteral("等待允许连接"), StatusPill::Tone::kWarning);
-        m_toolbar->setConnectionSummary(QStringLiteral("等待允许连接"), StatusPill::Tone::kWarning);
         m_sync->setConnectionState(QStringLiteral("等待允许连接"), StatusPill::Tone::kWarning);
     } else {
-        m_sidebar->setConnection(m_demoLoaded ? QStringLiteral("预览数据") : QStringLiteral("未连接"),
-                                 m_demoLoaded ? StatusPill::Tone::kWarning : StatusPill::Tone::kNeutral);
-        m_toolbar->setConnectionSummary(m_demoLoaded ? QStringLiteral("预览数据")
-                                                     : QStringLiteral("未连接"),
-                                        m_demoLoaded ? StatusPill::Tone::kWarning
-                                                     : StatusPill::Tone::kNeutral);
+        // The connection strip states the business connection only; the single
+        // preview entry in the toolbar states whether preview data is loaded.
+        m_sidebar->setConnection(QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
         m_sync->setConnectionState(peerConfigured ? QStringLiteral("本机对端目录")
                                                   : QStringLiteral("未连接"),
                                    peerConfigured ? StatusPill::Tone::kInfo

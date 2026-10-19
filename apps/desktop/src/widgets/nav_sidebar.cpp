@@ -8,6 +8,8 @@
 #include <QPainter>
 #include <QVBoxLayout>
 
+#include "widgets/flow_layout.hpp"
+
 #include <algorithm>
 
 #include "app/theme.hpp"
@@ -54,7 +56,7 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);
     setAttribute(Qt::WA_Hover, true);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    setMinimumWidth(Theme::instance().scaled(Theme::instance().tokens().sidebarMin));
+    setMinimumWidth(Theme::instance().sidebarMinWidth());
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -80,6 +82,9 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     layout->addWidget(m_header);
     layout->addStretch(1);
 
+    // The footer carries one compact information block (material space name and
+    // path, the path only when one exists) and one status row with a labeled
+    // action. Nothing that is already visible elsewhere is repeated here.
     m_footer = new QWidget(this);
     auto* footerLayout = new QVBoxLayout(m_footer);
     footerLayout->setContentsMargins(theme.scaled(theme.tokens().spaceMd), 0,
@@ -98,22 +103,23 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     m_profileName = new Label(QStringLiteral("未选择目录"), TextRole::kBody, m_footer);
     m_profilePath = new Label(QString(), TextRole::kPath, m_footer);
     m_profilePath->setSelectable(true);
+    m_profilePath->hide();
     profileColumn->addWidget(m_profileName);
     profileColumn->addWidget(m_profilePath);
     profileRow->addLayout(profileColumn, 1);
     footerLayout->addLayout(profileRow);
 
-    auto* connectionRow = new QHBoxLayout();
+    // A wrapping row: a narrow sidebar stacks the status and its action instead
+    // of squeezing the labeled button below its own text.
+    auto* connectionRow = new FlowLayout();
     connectionRow->setContentsMargins(0, 0, 0, 0);
     connectionRow->setSpacing(theme.scaled(theme.tokens().spaceSm));
     m_connection = new StatusPill(m_footer);
     m_connection->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
     connectionRow->addWidget(m_connection);
-    connectionRow->addStretch(1);
-    auto* checkButton = new Button(QString(), m_footer);
+    auto* checkButton = new Button(QStringLiteral("检测"), m_footer);
     checkButton->setVariant(Button::Variant::kGhost);
     checkButton->setIcon(Icon::kRefresh);
-    checkButton->setIconOnly(true);
     checkButton->setCompact(true);
     checkButton->setTooltipAndName(QStringLiteral("重新检测连接"));
     connect(checkButton, &QAbstractButton::clicked, this, &SidebarNav::connectionCheckRequested);
@@ -169,7 +175,7 @@ void SidebarNav::refreshTheme() {
             item.hover->setImmediate(theme.reduceMotion());
         }
     }
-    setMinimumWidth(theme.scaled(t.sidebarMin));
+    setMinimumWidth(theme.sidebarMinWidth());
     updateProfileElide();
     relayoutItems();
     updateGeometry();
@@ -177,7 +183,7 @@ void SidebarNav::refreshTheme() {
 }
 
 QSize SidebarNav::sizeHint() const {
-    return QSize(Theme::instance().scaled(Theme::instance().tokens().sidebarWidth), 0);
+    return QSize(Theme::instance().sidebarWidth(), 0);
 }
 
 void SidebarNav::setCurrentIndex(int index) {
@@ -213,10 +219,12 @@ void SidebarNav::updateProfileElide() {
     const int available = qMax(theme.scaled(60.0), width() - theme.scaled(72.0));
     const QFontMetricsF metrics(theme.fontMono());
     if (m_profilePathFull.isEmpty()) {
-        m_profilePath->setText(QStringLiteral("未创建目录档案"));
+        m_profilePath->clear();
         m_profilePath->setToolTip(QString());
+        m_profilePath->hide();
         return;
     }
+    m_profilePath->show();
     m_profilePath->setText(metrics.elidedText(m_profilePathFull, Qt::ElideMiddle, available));
     m_profilePath->setToolTip(m_profilePathFull);
 }
@@ -275,7 +283,9 @@ void SidebarNav::paintEvent(QPaintEvent*) {
         const double y = m_itemArea.top() + m_indicatorIndex * itemHeight;
         const QRectF indicator(m_itemArea.left(), y, m_itemArea.width(), itemHeight - 2.0);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(t.accentSoft);
+        // Neutral selection surface: the accent lives in the left bar and the
+        // label colour, so a whole saturated block never dominates the sidebar.
+        painter.setBrush(blend(t.sidebar, t.neutralSoft, 1.0));
         painter.drawRoundedRect(indicator, t.radiusControl, t.radiusControl);
     }
 

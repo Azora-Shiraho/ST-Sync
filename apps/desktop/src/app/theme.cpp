@@ -215,6 +215,13 @@ int Theme::scaled(double base) const {
     return qMax(1, value);
 }
 
+int Theme::layoutWidth(double base) const {
+    // Widths follow the text scale at roughly one third of the rate: enough to
+    // keep labels readable, without letting structural chrome take over.
+    const double widened = base * m_textScale;
+    return qMax(1, qRound(base + (widened - base) * 0.35));
+}
+
 QFont Theme::fontBody() const {
     QFont font = QApplication::font();
     font.setPixelSize(scaled(13.5));

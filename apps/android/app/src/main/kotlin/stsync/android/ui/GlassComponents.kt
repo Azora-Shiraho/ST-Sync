@@ -1,0 +1,772 @@
+package stsync.android.ui
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Shape as FoundationShape
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+// Reusable translucent material. Three tiers encode hierarchy: structure bars,
+// content cards and floating surfaces. API 31+ blurs a sampled copy of the
+// aurora background through RenderEffect; older versions fall back to the same
+// gradient plus a stronger tint and highlight edge.
+@Composable
+fun GlassSurface(
+    tier: GlassTier,
+    modifier: Modifier = Modifier,
+    shape: FoundationShape = RoundedCornerShape(tier.corner.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val palette = LocalGlassPalette.current
+    val material = LocalUiMaterial.current
+    if (material == UiMaterial.Classic) {
+        // Classic solid material: no background sampling, no blur, no highlight.
+        val classicShape = RoundedCornerShape(16.dp)
+        Box(
+            modifier
+                .shadow(
+                    elevation = 3.dp,
+                    shape = classicShape,
+                    clip = false,
+                    ambientColor = palette.shadow,
+                    spotColor = palette.shadow,
+                )
+                .clip(classicShape)
+                .background(palette.solidSurface)
+                .border(1.dp, palette.hairline, classicShape),
+        ) {
+            Column(modifier = Modifier.padding(contentPadding), content = content)
+        }
+        return
+    }
+    val blurSupported = LocalBlurSupported.current
+    val rootSize = LocalAuroraSize.current
+    var position by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        modifier
+            .onGloballyPositioned { position = it.localToRoot(Offset.Zero) }
+            .shadow(
+                elevation = tier.elevation.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = palette.shadow,
+                spotColor = palette.shadow,
+            )
+            .clip(shape),
+    ) {
+        val backdrop = Modifier.matchParentSize()
+        val blurred = if (blurSupported) {
+            backdrop.blur(tier.blur.dp, BlurredEdgeTreatment.Unbounded)
+        } else {
+            backdrop
+        }
+        Box(blurred) {
+            Canvas(Modifier.fillMaxSize()) {
+                translate(-position.x, -position.y) {
+                    drawAuroraBackground(rootSize, palette)
+                }
+            }
+        }
+        val tint = when (tier) {
+            GlassTier.Structure -> palette.structureTint
+            GlassTier.Content -> palette.contentTint
+            GlassTier.Floating -> palette.floatingTint
+        }
+        Box(Modifier.matchParentSize().background(tint))
+        Box(
+            Modifier.matchParentSize().background(
+                Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = if (palette.dark) 0.10f else 0.24f),
+                    0.32f to Color.Transparent,
+                    1f to if (palette.dark) Color.Black.copy(alpha = 0.16f) else Color(0x0D1B3355),
+                ),
+            ),
+        )
+        Box(
+            Modifier.matchParentSize().border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(listOf(palette.borderTop, palette.borderBottom)),
+                shape = shape,
+            ),
+        )
+        Column(modifier = Modifier.padding(contentPadding), content = content)
+    }
+}
+
+@Composable
+fun AuroraBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+    val palette = LocalGlassPalette.current
+    val material = LocalUiMaterial.current
+    if (material == UiMaterial.Classic) {
+        Box(modifier.fillMaxSize().background(palette.solidBackground)) { content() }
+        return
+    }
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val size = with(density) { Size(maxWidth.toPx(), maxHeight.toPx()) }
+        CompositionLocalProvider(LocalAuroraSize provides size) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(palette.backgroundTop, palette.backgroundBottom))),
+            ) {
+                Canvas(Modifier.fillMaxSize()) { drawAuroraGlow(size, palette) }
+                content()
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawAuroraGlow(size: Size, palette: GlassPalette) {
+    drawRect(Brush.verticalGradient(listOf(palette.backgroundTop, palette.backgroundBottom), endY = size.height))
+    fun glow(color: Color, x: Float, y: Float, radius: Float) {
+        if (radius <= 0f) return
+        drawRect(Brush.radialGradient(listOf(color, Color.Transparent), center = Offset(x, y), radius = radius))
+    }
+    val extent = maxOf(size.width, size.height)
+    glow(palette.auroraA, size.width * 0.16f, size.height * 0.08f, extent * 0.85f)
+    glow(palette.auroraB, size.width * 0.98f, size.height * 0.28f, extent * 0.72f)
+    glow(palette.auroraC, size.width * 0.28f, size.height * 0.98f, extent * 0.80f)
+}
+
+private fun DrawScope.drawAuroraBackground(size: Size, palette: GlassPalette) {
+    if (size.width <= 0f || size.height <= 0f) return
+    drawRect(Brush.verticalGradient(listOf(palette.backgroundTop, palette.backgroundBottom), endY = size.height))
+    fun glow(color: Color, x: Float, y: Float, radius: Float) {
+        if (radius <= 0f) return
+        drawRect(Brush.radialGradient(listOf(color, Color.Transparent), center = Offset(x, y), radius = radius))
+    }
+    val extent = maxOf(size.width, size.height)
+    glow(palette.auroraA, size.width * 0.16f, size.height * 0.08f, extent * 0.85f)
+    glow(palette.auroraB, size.width * 0.98f, size.height * 0.28f, extent * 0.72f)
+    glow(palette.auroraC, size.width * 0.28f, size.height * 0.98f, extent * 0.80f)
+}
+
+enum class StatusTone { Connected, Waiting, Idle, Error }
+
+@Composable
+fun StatusPill(text: String, tone: StatusTone) {
+    val palette = LocalGlassPalette.current
+    val color = when (tone) {
+        StatusTone.Connected -> palette.success
+        StatusTone.Waiting -> palette.warning
+        StatusTone.Idle -> palette.textSecondary
+        StatusTone.Error -> palette.danger
+    }
+    Surface(
+        shape = CircleShape,
+        color = if (LocalUiMaterial.current == UiMaterial.Classic) palette.solidSurface else palette.pillBackground,
+        border = androidx.compose.foundation.BorderStroke(1.dp, palette.hairline),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(8.dp).background(color, CircleShape))
+            Spacer(Modifier.width(7.dp))
+            Text(text, style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
+        }
+    }
+}
+
+@Composable
+fun GlassHeader(
+    title: String,
+    subtitle: String? = null,
+    statusText: String? = null,
+    statusTone: StatusTone = StatusTone.Idle,
+    onBack: (() -> Unit)? = null,
+) {
+    val palette = LocalGlassPalette.current
+    GlassSurface(
+        tier = GlassTier.Structure,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        if (onBack != null) {
+            TextButton(
+                onClick = onBack,
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp),
+            ) {
+                Text("返回", style = MaterialTheme.typography.labelLarge, color = palette.accent)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = palette.textPrimary,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (statusText != null) {
+                Spacer(Modifier.width(10.dp))
+                StatusPill(statusText, statusTone)
+            }
+        }
+        if (subtitle != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+        }
+    }
+}
+
+@Composable
+fun GlassScaffold(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    AuroraBackground {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            GlassTopAppBar(title = title, onBack = onBack, actions = actions)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                content = content,
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+fun GlassTopAppBar(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    val palette = LocalGlassPalette.current
+    GlassSurface(
+        tier = GlassTier.Structure,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBack)
+                        .semantics { contentDescription = "返回" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.size(22.dp)) { drawChevron(palette.textPrimary, forward = false) }
+                }
+            }
+            Text(
+                text = title,
+                style = if (onBack == null) {
+                    MaterialTheme.typography.headlineMedium
+                } else {
+                    MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp)
+                },
+                color = palette.textPrimary,
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+        }
+    }
+}
+
+@Composable
+fun SettingsAction(onClick: () -> Unit) {
+    val palette = LocalGlassPalette.current
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = "设置" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(24.dp)) { drawSettingsGlyph(palette.textPrimary) }
+    }
+}
+
+@Composable
+fun SectionHeader(title: String, actionText: String? = null, onAction: (() -> Unit)? = null) {
+    val palette = LocalGlassPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = palette.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        if (actionText != null && onAction != null) {
+            GlassTextButton(text = actionText, onClick = onAction)
+        }
+    }
+}
+
+@Composable
+fun SectionCaption(text: String) {
+    val palette = LocalGlassPalette.current
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = palette.textSecondary,
+        modifier = Modifier.padding(start = 4.dp),
+    )
+}
+
+@Composable
+fun ListGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    GlassSurface(
+        tier = GlassTier.Content,
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+        content = content,
+    )
+}
+
+@Composable
+fun RowDivider() {
+    val palette = LocalGlassPalette.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp)
+            .height(1.dp)
+            .background(palette.hairline),
+    )
+}
+
+@Composable
+fun ListRow(
+    title: String,
+    subtitle: String? = null,
+    onClick: (() -> Unit)? = null,
+    danger: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val palette = LocalGlassPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (danger) palette.danger else palette.textPrimary,
+            )
+            if (subtitle != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+            }
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(10.dp))
+            trailing()
+        }
+    }
+}
+
+@Composable
+fun TrailingChevron() {
+    val palette = LocalGlassPalette.current
+    Canvas(Modifier.size(16.dp)) { drawChevron(palette.textSecondary, forward = true) }
+}
+
+@Composable
+fun StatusDot(tone: StatusTone, size: Dp = 10.dp) {
+    val palette = LocalGlassPalette.current
+    val color = when (tone) {
+        StatusTone.Connected -> palette.success
+        StatusTone.Waiting -> palette.warning
+        StatusTone.Idle -> palette.textSecondary
+        StatusTone.Error -> palette.danger
+    }
+    Box(Modifier.size(size).background(color, CircleShape))
+}
+
+@Composable
+fun EmptyState(text: String, actionText: String? = null, onAction: (() -> Unit)? = null) {
+    val palette = LocalGlassPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StatusDot(StatusTone.Idle, 8.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.textSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        if (actionText != null && onAction != null) {
+            GlassTextButton(text = actionText, onClick = onAction)
+        }
+    }
+}
+
+@Composable
+fun CodeGrid(code: String) {
+    val palette = LocalGlassPalette.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        code.chunked(4).forEach { group ->
+            Text(
+                text = group.map { it }.joinToString(" "),
+                style = MaterialTheme.typography.headlineMedium.copy(letterSpacing = 4.sp),
+                color = palette.textPrimary,
+                modifier = Modifier.padding(vertical = 2.dp),
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawChevron(color: Color, forward: Boolean) {
+    val stroke = size.minDimension * 0.12f
+    val left = if (forward) size.width * 0.32f else size.width * 0.62f
+    val right = if (forward) size.width * 0.66f else size.width * 0.38f
+    val top = size.height * 0.30f
+    val bottom = size.height * 0.70f
+    drawLine(color, Offset(left, top), Offset(right, size.height / 2), strokeWidth = stroke)
+    drawLine(color, Offset(right, size.height / 2), Offset(left, bottom), strokeWidth = stroke)
+}
+
+private fun DrawScope.drawSettingsGlyph(color: Color) {
+    val center = Offset(size.width / 2, size.height / 2)
+    val outer = size.minDimension * 0.30f
+    val stroke = size.minDimension * 0.085f
+    drawCircle(color, radius = outer, center = center, style = Stroke(stroke))
+    drawCircle(color, radius = outer * 0.38f, center = center, style = Stroke(stroke))
+    for (index in 0 until 8) {
+        rotate(degrees = index * 45f, pivot = center) {
+            drawLine(
+                color,
+                start = Offset(center.x, center.y - outer - stroke),
+                end = Offset(center.x, center.y - outer * 0.75f),
+                strokeWidth = stroke,
+            )
+        }
+    }
+}
+
+@Composable
+fun SectionTitle(text: String, subtitle: String? = null) {
+    val palette = LocalGlassPalette.current
+    Column {
+        Text(text, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+        if (subtitle != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+        }
+    }
+}
+
+@Composable
+fun GlassPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val palette = LocalGlassPalette.current
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = palette.accent,
+            contentColor = palette.onAccent,
+            disabledContainerColor = palette.hairline,
+            disabledContentColor = palette.textSecondary,
+        ),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        modifier = modifier.defaultMinSize(minHeight = 48.dp),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+fun GlassSecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val palette = LocalGlassPalette.current
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            contentColor = palette.accent,
+            disabledContentColor = palette.textSecondary,
+        ),
+        border = androidx.compose.foundation.BorderStroke(1.dp, palette.hairline),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+        modifier = modifier.defaultMinSize(minHeight = 48.dp),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+fun GlassTextButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+) {
+    val palette = LocalGlassPalette.current
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.defaultMinSize(minHeight = 48.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            color = when {
+                !enabled -> palette.textSecondary
+                danger -> palette.danger
+                else -> palette.accent
+            },
+        )
+    }
+}
+
+@Composable
+fun StateChip(text: String, tone: StatusTone) {
+    val palette = LocalGlassPalette.current
+    val color = when (tone) {
+        StatusTone.Connected -> palette.success
+        StatusTone.Waiting -> palette.warning
+        StatusTone.Idle -> palette.textSecondary
+        StatusTone.Error -> palette.danger
+    }
+    Surface(
+        shape = CircleShape,
+        color = color.copy(alpha = 0.12f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, color.copy(alpha = 0.25f)),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+fun GlassFileRow(
+    title: String,
+    subtitle: String,
+    stateText: String,
+    tone: StatusTone,
+    selected: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+) {
+    val palette = LocalGlassPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onToggle)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = selected,
+            onCheckedChange = { onToggle() },
+            enabled = enabled,
+            colors = CheckboxDefaults.colors(
+                checkedColor = palette.accent,
+                uncheckedColor = palette.textSecondary,
+                checkmarkColor = palette.onAccent,
+            ),
+        )
+        Spacer(Modifier.width(6.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+        }
+        Spacer(Modifier.width(8.dp))
+        StateChip(stateText, tone)
+    }
+}
+
+@Composable
+fun GlassTaskRow(title: String, detail: String, stateText: String, tone: StatusTone) {
+    val palette = LocalGlassPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+            if (detail.isNotEmpty()) {
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        StateChip(stateText, tone)
+    }
+}
+
+@Composable
+fun GlassProgressBar(progress: Float, modifier: Modifier = Modifier) {
+    val palette = LocalGlassPalette.current
+    LinearProgressIndicator(
+        progress = { progress.coerceIn(0f, 1f) },
+        modifier = modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+        color = palette.accent,
+        trackColor = palette.hairline,
+    )
+}
+
+@Composable
+fun GlassDivider() {
+    val palette = LocalGlassPalette.current
+    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = palette.hairline)
+}
+
+// Materialize entry: the surface scales and fades in from its current value.
+// With reduced motion enabled only a short fade remains.
+@Composable
+fun GlassEnter(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val palette = LocalGlassPalette.current
+    val reducedMotion = LocalReducedMotion.current
+    var visible by remember { mutableStateOf(false) }
+    val progress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = if (reducedMotion) {
+            tween(durationMillis = 140)
+        } else {
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+        },
+        label = "glass-materialize",
+    )
+    LaunchedEffect(Unit) { visible = true }
+    Box(
+        modifier.graphicsLayer {
+            alpha = progress
+            val scale = if (reducedMotion) 1f else 0.985f + 0.015f * progress
+            scaleX = scale
+            scaleY = scale
+            transformOrigin = TransformOrigin(0.5f, 0f)
+        },
+    ) {
+        content()
+    }
+}
+
+@Composable
+fun KeyValueRow(label: String, value: String, selectable: Boolean = false) {
+    val palette = LocalGlassPalette.current
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+        if (selectable) {
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(value, style = MaterialTheme.typography.bodySmall, color = palette.textPrimary)
+            }
+        } else {
+            Text(value, style = MaterialTheme.typography.bodySmall, color = palette.textPrimary)
+        }
+    }
+}

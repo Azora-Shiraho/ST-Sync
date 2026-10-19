@@ -25,6 +25,7 @@
 #include "app/theme.hpp"
 #include "engine/toolchain.hpp"
 #include "main_window.hpp"
+#include "onboarding/setup_dialog.hpp"
 
 using stsync::desktop::AppSettings;
 using stsync::desktop::MainWindow;
@@ -111,6 +112,15 @@ int main(int argc, char* argv[]) {
                                         QStringLiteral("Load the separate preview data set"));
     const QCommandLineOption onboardingOption(QStringLiteral("onboarding"),
                                               QStringLiteral("Open the first-run setup dialog"));
+    const QCommandLineOption openConnectionOption(
+        QStringLiteral("open-connection"),
+        QStringLiteral("Open the native phone connection dialog (evidence run)"));
+    const QCommandLineOption openReceiveOption(
+        QStringLiteral("open-receive"),
+        QStringLiteral("Open the receive-from-existing-service dialog (evidence run)"));
+    const QCommandLineOption openSetupOption(
+        QStringLiteral("open-setup"),
+        QStringLiteral("Show the first-run setup sheet without blocking (evidence run)"));
     const QCommandLineOption noOnboardingOption(
         QStringLiteral("no-onboarding"), QStringLiteral("Skip the first-run setup dialog"));
     const QCommandLineOption profileOption(QStringLiteral("profile"),
@@ -124,6 +134,9 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption motionOption(QStringLiteral("motion"),
                                           QStringLiteral("system | on | off"),
                                           QStringLiteral("value"));
+    const QCommandLineOption windowSizeOption(
+        QStringLiteral("window-size"), QStringLiteral("Window client size, e.g. 1024x680"),
+        QStringLiteral("size"));
     const QCommandLineOption captureOption(QStringLiteral("capture"),
                                            QStringLiteral("Save a window screenshot"),
                                            QStringLiteral("path"));
@@ -209,8 +222,10 @@ int main(int argc, char* argv[]) {
         QStringLiteral("Treat the directory as a fixture directory of component checkouts "
                        "instead of a tavern directory"));
     parser.addOptions({themeOption, pageOption, demoOption, onboardingOption, noOnboardingOption,
-                       profileOption, profileFileOption, scaleOption, motionOption, captureOption,
-                       captureDelayOption, exitAfterOption, selfCheckOption, visualCheckOption, selectOption,
+                       profileOption, profileFileOption, scaleOption, motionOption, windowSizeOption,
+                       captureOption,
+                       captureDelayOption, exitAfterOption, selfCheckOption, visualCheckOption,
+                       openConnectionOption, openReceiveOption, openSetupOption, selectOption,
                        tasksOption, menuOption, captureScreenOption, auditOption, verifyRunOption,
                        verifyInstanceOption, verifyDataOption, verifyPortOption,
                        verifyTimeoutOption, verifyInstallOption, verifyInstallRootOption,
@@ -242,6 +257,17 @@ int main(int argc, char* argv[]) {
     }
     window.show();
 
+    if (parser.isSet(windowSizeOption)) {
+        const QStringList parts = parser.value(windowSizeOption).split(QLatin1Char('x'));
+        if (parts.size() == 2) {
+            const int width = parts.at(0).toInt();
+            const int height = parts.at(1).toInt();
+            if (width > 0 && height > 0) {
+                window.resize(width, height);
+            }
+        }
+    }
+
     if (parser.isSet(pageOption)) {
         window.showPageByKey(parser.value(pageOption));
     }
@@ -260,6 +286,32 @@ int main(int argc, char* argv[]) {
     }
     if (parser.isSet(menuOption)) {
         QTimer::singleShot(900, &window, [&window] { window.toolbar()->popupDemoMenu(); });
+    }
+    if (parser.isSet(openSetupOption)) {
+        QTimer::singleShot(700, &window, [&window] {
+            auto* sheet = new stsync::desktop::SetupDialog(&window);
+            sheet->setProfileFile(window.profileFile());
+            sheet->setAttribute(Qt::WA_DeleteOnClose);
+            sheet->show();
+            sheet->raise();
+            sheet->activateWindow();
+        });
+    }
+    if (parser.isSet(openConnectionOption)) {
+        QTimer::singleShot(700, &window, [&window] {
+            window.showPageByKey(QStringLiteral("sync"));
+            if (auto* entry = window.findChild<QAbstractButton*>(QStringLiteral("nativeConnectionEntry"))) {
+                entry->click();
+            }
+        });
+    }
+    if (parser.isSet(openReceiveOption)) {
+        QTimer::singleShot(700, &window, [&window] {
+            window.showPageByKey(QStringLiteral("sync"));
+            if (auto* entry = window.findChild<QAbstractButton*>(QStringLiteral("legacyReceiveEntry"))) {
+                entry->click();
+            }
+        });
     }
     if (parser.isSet(onboardingOption)) {
         QTimer::singleShot(300, &window, [&window] { window.openSetupDialog(); });

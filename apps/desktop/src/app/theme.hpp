@@ -35,6 +35,11 @@ public:
 
     double textScale() const { return m_textScale; }
     int scaled(double base) const;
+    // Structural widths grow more slowly than text: a 150% text size must not
+    // hand the navigation a third of the window and squeeze the content.
+    int layoutWidth(double base) const;
+    int sidebarWidth() const { return layoutWidth(m_tokens.sidebarWidth); }
+    int sidebarMinWidth() const { return layoutWidth(m_tokens.sidebarMin); }
 
     // Typography scale: body 13-14 px, title 22-24 px, caption 11-12 px.
     QFont fontBody() const;

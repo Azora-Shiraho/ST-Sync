@@ -2,6 +2,9 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QGuiApplication>
+#include <QPixmap>
+#include <QScreen>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -66,6 +69,20 @@ void pump(int milliseconds) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
         QThread::msleep(2);
     }
+}
+
+// Captures the real top-level window (frame included). The widget render is only
+// the fallback for windows the platform does not let us grab.
+QPixmap captureWindow(QWidget* target) {
+    QPixmap shot;
+    QScreen* screen = target->screen() != nullptr ? target->screen() : QGuiApplication::primaryScreen();
+    if (screen != nullptr && target->winId() != 0) {
+        shot = screen->grabWindow(target->winId());
+    }
+    if (shot.isNull()) {
+        shot = target->grab();
+    }
+    return shot;
 }
 
 void sendMouse(QWidget* widget, QEvent::Type type, const QPointF& local) {
@@ -167,6 +184,26 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         }
     }
     recorder.check(pagesOk, QStringLiteral("五个页面可切换且标题与主操作始终可见"), pageDetail);
+
+    // 1b. Header structure: exactly one primary action, global tools carried by
+    // labeled text buttons, and no unlabeled icon button left in the chrome.
+    bool labeledTools = window->toolbar()->globalToolsVisible();
+    QStringList unlabeledChrome;
+    for (auto* button : window->toolbar()->findChildren<Button*>()) {
+        if (button->isVisible() && button->text().trimmed().isEmpty()) {
+            unlabeledChrome.append(button->accessibleName().isEmpty()
+                                       ? QStringLiteral("(no-name)")
+                                       : button->accessibleName());
+        }
+    }
+    const bool entryStates =
+        window->toolbar()->findChild<Button*>(QStringLiteral("previewDataEntry")) != nullptr &&
+        window->toolbar()->findChild<Button*>(QStringLiteral("moreToolsEntry")) != nullptr;
+    recorder.check(labeledTools && entryStates && unlabeledChrome.isEmpty(),
+                   QStringLiteral("页头：唯一主操作，次要工具均有可见文字"),
+                   unlabeledChrome.isEmpty()
+                       ? QStringLiteral("无未标记图标按钮")
+                       : QStringLiteral("无文字按钮：%1").arg(unlabeledChrome.join(QStringLiteral("; "))));
 
     // 2. Keyboard navigation inside the sidebar.
     window->sidebar()->setFocus(Qt::OtherFocusReason);
@@ -339,12 +376,37 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
     pump(420);
     const bool expanded = window->taskCenter()->isExpanded();
     const int expandedHeight = window->taskCenter()->height();
+    const QWidget* contentArea = window->pageStack();
+    const int contentHeight = window->taskCenter()->parentWidget() != nullptr
+                                  ? window->taskCenter()->parentWidget()->height()
+                                  : window->height();
+    auto* toggle = window->taskCenter()->findChild<Button*>(QStringLiteral("taskCenterToggle"));
+    const bool toggleLabel = toggle != nullptr && toggle->text() == QStringLiteral("收起");
+    const bool persistedExpanded = AppSettings::instance().taskCenterExpanded();
+    // The page stack must never be covered: both share the same column layout, so
+    // the task area starts at or below the stack's bottom edge.
+    const bool stackAboveTasks =
+        contentArea != nullptr &&
+        contentArea->mapTo(window->taskCenter()->parentWidget(), QPoint(0, contentArea->height())).y() <=
+            window->taskCenter()->geometry().top() + 1;
     window->taskCenter()->setExpanded(false);
     pump(420);
     const int collapsedHeight = window->taskCenter()->height();
-    recorder.check(hasTask && summaryOk && expanded && expandedHeight > collapsedHeight,
-                   QStringLiteral("任务区可展开：状态文本 + 图标 + 结果入口"),
-                   QStringLiteral("展开 %1 px -> 收起 %2 px").arg(expandedHeight).arg(collapsedHeight));
+    const bool collapsedToggle = toggle != nullptr && toggle->text() == QStringLiteral("展开");
+    const bool persistedCollapsed = !AppSettings::instance().taskCenterExpanded();
+    const int allowedHeight = qMax(collapsedHeight, contentHeight / 3) + 1;
+    recorder.check(hasTask && summaryOk && expanded && expandedHeight > collapsedHeight &&
+                       expandedHeight <= allowedHeight && stackAboveTasks && toggleLabel &&
+                       collapsedToggle && persistedExpanded && persistedCollapsed,
+                   QStringLiteral("任务区：默认折叠摘要、展开不超过内容区 1/3、不遮挡内容并可记住状态"),
+                   QStringLiteral("展开 %1 px / 内容区 %2 px，收起 %3 px，按钮 %4/%5，记忆 %6/%7")
+                       .arg(expandedHeight)
+                       .arg(contentHeight)
+                       .arg(collapsedHeight)
+                       .arg(toggleLabel)
+                       .arg(collapsedToggle)
+                       .arg(persistedExpanded)
+                       .arg(persistedCollapsed));
 
     // 11. Menu: it must appear, and the reveal must stay inside its budget.
     SpringMenu menu(window);
@@ -1010,31 +1072,50 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                            .arg(profileLoaded)
                            .arg(page->currentMappingId()));
 
-        // 24a2. Layout: the scope card keeps its own height (the column scrolls
-        // when the window is short) and its three source controls never overlap.
+        // 24a2. Layout: the connection strip is compact by default, its scope
+        // details are one labeled toggle away, and the editable source controls
+        // never overlap inside the expanded card.
         {
             QWidget* card = page->contextCard();
+            auto* contextToggle = page->findChild<Button*>(QStringLiteral("syncContextToggle"));
+            QWidget* details = page->findChild<QWidget*>(QStringLiteral("syncContextDetails"));
             QWidget* mappingCombo = page->findChild<QWidget*>(QStringLiteral("syncMappingCombo"));
             QWidget* peerEdit = page->findChild<QWidget*>(QStringLiteral("syncPeerEdit"));
             QWidget* skipSwitch = page->findChild<QWidget*>(QStringLiteral("syncSkipPeerSwitch"));
-            const bool controlsPresent = card != nullptr && mappingCombo != nullptr &&
+            const Theme& currentTheme = Theme::instance();
+            const bool controlsPresent = card != nullptr && contextToggle != nullptr &&
+                                         details != nullptr && mappingCombo != nullptr &&
                                          peerEdit != nullptr && skipSwitch != nullptr;
+            const bool compactByDefault =
+                controlsPresent && !details->isVisible() && !contextToggle->isChecked() &&
+                card->height() <= currentTheme.scaled(220.0);
             bool whole = controlsPresent;
             QString layoutDetail;
             if (controlsPresent) {
+                contextToggle->setChecked(true);
+                auto* validation =
+                    page->findChild<Button*>(QStringLiteral("syncLocalValidationToggle"));
+                if (validation != nullptr && !validation->isChecked()) {
+                    validation->setChecked(true);
+                }
+                pump(90);
                 const auto rectInCard = [card](QWidget* widget) {
                     return QRect(widget->mapTo(card, QPoint(0, 0)), widget->size());
                 };
                 const QRect comboRect = rectInCard(mappingCombo);
                 const QRect peerRect = rectInCard(peerEdit);
                 const QRect skipRect = rectInCard(skipSwitch);
-                whole = card->height() >= card->minimumSizeHint().height() &&
+                whole = compactByDefault && details->isVisible() &&
+                        card->height() >= card->minimumSizeHint().height() &&
                         card->width() <= page->width() &&
                         !comboRect.intersects(peerRect) && !comboRect.intersects(skipRect) &&
                         !peerRect.intersects(skipRect) && card->rect().contains(comboRect) &&
                         card->rect().contains(peerRect) && card->rect().contains(skipRect);
-                layoutDetail = QStringLiteral("卡片 %1x%2（最小高 %3，页宽 %4）；组合框 %5,%6 %7x%8 "
-                                              "对端框 %9,%10 %11x%12 开关 %13,%14 %15x%16")
+                layoutDetail = QStringLiteral("默认紧凑=%1 展开可见=%2 卡片 %3x%4（最小高 %5，页宽 %6）；"
+                                              "组合框 %7,%8 %9x%10 对端框 %11,%12 %13x%14 "
+                                              "开关 %15,%16 %17x%18")
+                                   .arg(compactByDefault)
+                                   .arg(details->isVisible())
                                    .arg(card->width())
                                    .arg(card->height())
                                    .arg(card->minimumSizeHint().height())
@@ -1051,9 +1132,11 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                                    .arg(skipRect.y())
                                    .arg(skipRect.width())
                                    .arg(skipRect.height());
+                contextToggle->setChecked(false);
+                pump(40);
             }
             recorder.check(whole,
-                           QStringLiteral("P3：来源选择卡片保持自身高度且三个控件不重叠"),
+                           QStringLiteral("P3：连接区默认紧凑、范围详情可展开且来源控件不重叠"),
                            layoutDetail);
         }
 
@@ -1360,11 +1443,21 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                         MotionOverride::kOn, TransparencyOverride::kOn, variant == 2 ? 1.5 : 1.0);
             pump(40);
             auto* scroll = receiveDialog.findChild<QScrollArea*>();
-            for (QWidget* control : {static_cast<QWidget*>(address), static_cast<QWidget*>(receive)}) {
+            for (QWidget* control : {static_cast<QWidget*>(address), static_cast<QWidget*>(username),
+                                     static_cast<QWidget*>(password)}) {
                 scroll->ensureWidgetVisible(control); pump(30);
                 const QRect bounds(control->mapTo(scroll->viewport(), QPoint()), control->size());
                 geometry = geometry && scroll->viewport()->rect().contains(bounds) &&
                     control->height() >= control->sizeHint().height();
+            }
+            // The committed action lives in the sticky footer outside the scroll
+            // area: it must stay inside the window at every text scale.
+            for (QWidget* action : {static_cast<QWidget*>(receive),
+                                    static_cast<QWidget*>(receiveDialog.findChild<Button*>(
+                                        QStringLiteral("legacyInspect")))}) {
+                const QRect bounds(action->mapTo(&receiveDialog, QPoint()), action->size());
+                geometry = geometry && receiveDialog.rect().contains(bounds) &&
+                    action->height() >= action->minimumSizeHint().height() && action->isVisible();
             }
             scroll->verticalScrollBar()->setValue(0); pump(30);
             const QString shot = evidence_path(QStringLiteral("build/evidence/desktop/p4a-receive-%1.png").arg(variant));
@@ -1484,6 +1577,18 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
             !confirm->isEnabled() && !nativeDialog.connect_node() &&
             !nativeDialog.findChild<QWidget*>("nativeDiagnostics")->isVisible(),
             QStringLiteral("P4b：正式连接入口在身份准备与配对前保持能力门槛"));
+        auto* shareChoose = nativeDialog.findChild<Button*>("nativeShareChoose");
+        auto* shareStop = nativeDialog.findChild<Button*>("nativeShareStop");
+        auto* queryButton = nativeDialog.findChild<Button*>("nativeQueryTasks");
+        auto* shareStatus = nativeDialog.findChild<QLabel*>("nativeShareStatus");
+        auto* shareProgress = nativeDialog.findChild<QWidget*>("nativeShareProgress");
+        auto* remoteTasksEmpty = nativeDialog.findChild<QLabel*>("nativeRemoteTasksEmpty");
+        recorder.check(shareChoose != nullptr && shareStop != nullptr && queryButton != nullptr &&
+                           shareStatus != nullptr && shareProgress != nullptr &&
+                           remoteTasksEmpty != nullptr && !shareChoose->isEnabled() &&
+                           !shareStop->isEnabled() && !shareProgress->isVisible() &&
+                           shareStatus->text().contains(QStringLiteral("连接手机后")),
+                       QStringLiteral("P4b：共享给手机区块在连接前保持门槛、进度隐藏并有空状态"));
         const auto waitFor = [](const std::function<bool()>& predicate) {
             QElapsedTimer timer; timer.start();
             while (!predicate() && timer.elapsed() < 10000) pump(5);
@@ -1538,13 +1643,99 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         recorder.check(verified, QStringLiteral("P4b：真实窗口双方配对与原生会话探测完成"));
         recorder.check(load_native_identity(identityPath, &local, &error) &&
             local.peers.contains(peer.device_id()), QStringLiteral("P4b：窗口配对结果写入受保护凭据"));
+
+        // §14 serve side: grant a folder, show the authorization, then stop it.
+        const QString shareRoot = workspace.filePath("shared-folder");
+        QDir().mkpath(shareRoot);
+        {
+            QFile sample(QDir(shareRoot).filePath(QStringLiteral("共享样本.txt")));
+            if (sample.open(QIODevice::WriteOnly)) sample.write("shared-content\n");
+        }
+        const bool granted = nativeDialog.grant_share(shareRoot);
+        const bool shareShown = granted && nativeDialog.share_active() &&
+            nativeDialog.share_status_text().contains(QStringLiteral("共享已开启")) &&
+            shareStop->isEnabled() && !shareChoose->isEnabled() &&
+            !shareProgress->isVisible();
+        if (shareShown) {
+            // Evidence of the authorized state: the share card scrolled to its top.
+            auto* shareScroll = nativeDialog.findChild<QScrollArea*>();
+            QWidget* cardWidget = nativeDialog.findChild<QWidget*>("nativeShareStatus");
+            while (cardWidget != nullptr && qobject_cast<Card*>(cardWidget) == nullptr) {
+                cardWidget = cardWidget->parentWidget();
+            }
+            if (shareScroll != nullptr && cardWidget != nullptr) {
+                shareScroll->ensureWidgetVisible(cardWidget);
+                shareScroll->verticalScrollBar()->setValue(
+                    qMax(0, cardWidget->mapTo(shareScroll->widget(), QPoint()).y() - 8));
+                pump(40);
+                const QString shot = evidence_path(QStringLiteral(
+                    "build/evidence/ui-hig-20261019/share/connection-share-granted.png"));
+                QDir().mkpath(QFileInfo(shot).absolutePath());
+                nativeDialog.grab().save(shot);
+            }
+        }
+        // Cross-device task query needs the peer to declare task.query. Before the
+        // peer attaches a task store the dialog must explain the missing ability.
+        nativeDialog.query_remote_tasks();
+        const bool missingCapabilityDone =
+            waitFor([&] { return !nativeDialog.task_query_pending(); });
+        const bool missingCapabilityExplained =
+            missingCapabilityDone &&
+            (nativeDialog.task_query_error().contains(QStringLiteral("任务查询")) ||
+             (remoteTasksEmpty != nullptr &&
+              remoteTasksEmpty->text().contains(QStringLiteral("任务查询"))));
+        // Now attach a peer task store: an empty result first, then one record.
+        NativeTaskStore serverTasks(workspace.filePath("server-tasks"));
+        QString taskError;
+        bool peerTasks = serverTasks.load(&taskError) && server.session != nullptr;
+        if (peerTasks) {
+            server.session->attach_task_store(&serverTasks);
+            peerTasks = server.session->report_capabilities();
+            pump(200);
+        }
+        nativeDialog.query_remote_tasks();
+        const bool emptyQueried = waitFor([&] { return !nativeDialog.task_query_pending(); }) && peerTasks;
+        const bool emptyShown = emptyQueried && nativeDialog.remote_task_count() == 0 &&
+                                remoteTasksEmpty != nullptr && remoteTasksEmpty->isVisible();
+        bool recordSaved = false;
+        if (peerTasks) {
+            NativeTaskRecord record;
+            record.task_id = QStringLiteral("phone-task-1");
+            record.peer = local.device_id();
+            record.direction = QStringLiteral("receive");
+            record.mapping_id = QStringLiteral("phone-mapping");
+            record.root_id = QStringLiteral("phone-root");
+            record.path = QStringLiteral("手机资料/接收.txt");
+            record.digest = QStringLiteral("sha256:") + QString(64, QLatin1Char('a'));
+            record.state = QStringLiteral("verified");
+            record.size_bytes = 12;
+            record.transferred_bytes = 12;
+            record.updated_utc = static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()) * 1000000ULL;
+            recordSaved = serverTasks.upsert(record, &taskError);
+        }
+        nativeDialog.query_remote_tasks();
+        const bool recordQueried = waitFor([&] { return !nativeDialog.task_query_pending(); }) && recordSaved;
+        const bool recordListed = recordQueried && nativeDialog.remote_task_count() == 1 &&
+                                  remoteTasksEmpty != nullptr && !remoteTasksEmpty->isVisible();
+        const bool stopped = nativeDialog.stop_sharing();
+        const bool stopShown = stopped && !nativeDialog.share_active() &&
+                               nativeDialog.share_status_text().contains(QStringLiteral("尚未共享"));
+        recorder.check(shareShown && missingCapabilityExplained && emptyShown && recordListed && stopShown,
+                       QStringLiteral("P4b：共享授权/停止、接收进度区域与跨端任务查询"),
+                       QStringLiteral("授权=%1 能力缺失说明=%2 空态=%3 记录=%4 停止=%5")
+                           .arg(shareShown)
+                           .arg(missingCapabilityExplained)
+                           .arg(emptyShown)
+                           .arg(recordListed)
+                           .arg(stopShown));
         bool geometry = true;
         for (int variant = 0; variant < 3; ++variant) {
             theme.apply(variant == 1 ? ThemeMode::kDark : ThemeMode::kLight,
                 MotionOverride::kOn, TransparencyOverride::kOn, variant == 2 ? 1.5 : 1.0);
             nativeDialog.findChild<Button*>("nativeDiagnosticsToggle")->setChecked(true);
             pump(60);
-            for (QWidget* widget : {static_cast<QWidget*>(host), static_cast<QWidget*>(pin), static_cast<QWidget*>(connectButton)}) {
+            // The manual form scrolls; the connection action is a sticky footer.
+            for (QWidget* widget : {static_cast<QWidget*>(host), static_cast<QWidget*>(pin)}) {
                 auto* scroll = nativeDialog.findChild<QScrollArea*>();
                 scroll->ensureWidgetVisible(widget);
                 pump(20);
@@ -1555,6 +1746,40 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                     .arg(variant).arg(widget->objectName()).arg(bounds.x()).arg(bounds.y()).arg(bounds.width()).arg(bounds.height())
                     .arg(scroll->viewport()->width()).arg(scroll->viewport()->height()).arg(widget->minimumSizeHint().height()));
                 geometry = geometry && accessible;
+            }
+            // Whichever footer action is currently shown stays inside the sheet.
+            for (QWidget* action : {static_cast<QWidget*>(connectButton), static_cast<QWidget*>(confirm),
+                                    static_cast<QWidget*>(nativeDialog.findChild<Button*>(
+                                        QStringLiteral("nativeDisconnect")))}) {
+                if (!action->isVisible()) {
+                    continue;
+                }
+                const auto bounds = QRect(action->mapTo(&nativeDialog, QPoint(0, 0)), action->size());
+                const bool accessible = nativeDialog.rect().contains(bounds) &&
+                    action->height() >= action->minimumSizeHint().height();
+                if (!accessible) recorder.report.lines.append(QStringLiteral("布局诊断 variant=%1 footer=%2 rect=%3,%4,%5,%6 sheet=%7,%8")
+                    .arg(variant).arg(action->objectName()).arg(bounds.x()).arg(bounds.y()).arg(bounds.width()).arg(bounds.height())
+                    .arg(nativeDialog.width()).arg(nativeDialog.height()));
+                geometry = geometry && accessible;
+            }
+            // Evidence for the new share section: scroll it into view and capture
+            // the real dialog at each theme/text-scale variant.
+            auto* shareStatusWidget = nativeDialog.findChild<QWidget*>("nativeShareStatus");
+            if (shareStatusWidget != nullptr) {
+                auto* dialogScroll = nativeDialog.findChild<QScrollArea*>();
+                QWidget* shareCard = shareStatusWidget;
+                while (shareCard != nullptr && qobject_cast<Card*>(shareCard) == nullptr) {
+                    shareCard = shareCard->parentWidget();
+                }
+                QWidget* cardTarget = shareCard != nullptr ? shareCard : shareStatusWidget;
+                dialogScroll->ensureWidgetVisible(cardTarget);
+                dialogScroll->verticalScrollBar()->setValue(
+                    qMax(0, cardTarget->mapTo(dialogScroll->widget(), QPoint()).y() - 8));
+                pump(40);
+                const QString shareShot = evidence_path(QStringLiteral(
+                    "build/evidence/ui-hig-20261019/share/connection-share-variant%1.png").arg(variant));
+                QDir().mkpath(QFileInfo(shareShot).absolutePath());
+                geometry = nativeDialog.grab().save(shareShot) && geometry;
             }
             nativeDialog.findChild<Button*>("nativeDiagnosticsToggle")->setChecked(false);
             nativeDialog.findChild<QScrollArea*>()->verticalScrollBar()->setValue(0);
@@ -1609,7 +1834,10 @@ SelfCheckReport runVisualCheck(MainWindow* window, const QString& directory) {
             }
         }
         recorder.check(problems.isEmpty(), name + QStringLiteral(" 控件完整尺寸"), problems.join("; "));
-        recorder.check(target->grab().save(directory + "/" + name + ".png"), name + QStringLiteral(" 原生窗口截图"));
+        const QPixmap shot = captureWindow(target);
+        recorder.check(!shot.isNull() && shot.save(directory + "/" + name + ".png"),
+                       name + QStringLiteral(" 真实原生窗口截图"),
+                       QStringLiteral("%1x%2").arg(shot.width()).arg(shot.height()));
     };
     for (const auto mode : {ThemeMode::kLight, ThemeMode::kDark}) {
         for (double scale : {1.0, 1.5}) {

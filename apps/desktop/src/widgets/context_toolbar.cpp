@@ -5,6 +5,7 @@
 #include <QLinearGradient>
 #include <QMenu>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QVBoxLayout>
 
 #include "app/theme.hpp"
@@ -17,15 +18,18 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     const ThemeTokens& t = theme.tokens();
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
-    auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(0);
-    auto* layout = new FlowLayout();
-    root->addLayout(layout);
-    layout->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceSm),
+    m_root = new QVBoxLayout(this);
+    m_root->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceSm),
                                theme.scaled(t.contentMargin), theme.scaled(t.spaceSm));
-    layout->setSpacing(theme.scaled(t.spaceSm));
+    m_root->setSpacing(theme.scaled(t.spaceSm));
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
+    // Row 1: where the user is (title + subtitle) and the single primary action
+    // of the current page on the right.
+    auto* topRow = new QHBoxLayout();
+    m_topRow = topRow;
+    topRow->setContentsMargins(0, 0, 0, 0);
+    topRow->setSpacing(theme.scaled(t.spaceMd));
     auto* titleColumn = new QVBoxLayout();
     titleColumn->setContentsMargins(0, 0, 0, 0);
     titleColumn->setSpacing(theme.scaled(2.0));
@@ -33,79 +37,82 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     m_subtitle = new Label(QString(), TextRole::kCaption, this);
     titleColumn->addWidget(m_title);
     titleColumn->addWidget(m_subtitle);
-    layout->addLayout(titleColumn);
-
-    m_status = new StatusPill(this);
-    m_status->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
-    layout->addWidget(m_status);
+    topRow->addLayout(titleColumn);
+    topRow->addStretch(1);
 
     m_primarySlot = new QHBoxLayout();
     m_primarySlot->setContentsMargins(0, 0, 0, 0);
     m_primarySlot->setSpacing(theme.scaled(t.spaceSm));
-    layout->addLayout(m_primarySlot);
+    topRow->addLayout(m_primarySlot);
+    m_root->addLayout(topRow);
 
-    m_secondarySlot = new FlowLayout();
-    m_secondarySlot->setContentsMargins(theme.scaled(t.contentMargin), 0,
-        theme.scaled(t.contentMargin), theme.scaled(t.spaceSm));
+    // Row 2: one labeled toolbar. Page actions stay on the left and wrap as a
+    // whole; the global tools keep their fixed place on the right so they are
+    // never hidden by a wrapping page-action row.
+    auto* actionRow = new QHBoxLayout();
+    actionRow->setContentsMargins(0, 0, 0, 0);
+    actionRow->setSpacing(theme.scaled(t.spaceSm));
+    m_actionHost = new QWidget(this);
+    m_actionHost->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_secondarySlot = new FlowLayout(m_actionHost);
+    m_secondarySlot->setContentsMargins(0, 0, 0, 0);
     m_secondarySlot->setSpacing(theme.scaled(t.spaceSm));
-    root->addLayout(m_secondarySlot);
+    actionRow->addWidget(m_actionHost, 1);
+    m_toolRow = new QHBoxLayout();
+    m_toolRow->setContentsMargins(0, 0, 0, 0);
+    m_toolRow->setSpacing(theme.scaled(t.spaceSm));
+    actionRow->addLayout(m_toolRow, 0);
+    m_root->addLayout(actionRow);
 
-    m_demoButton = new Button(QStringLiteral("演示数据"), this);
+    m_demoButton = new Button(QStringLiteral("预览数据"), this);
+    m_demoButton->setObjectName(QStringLiteral("previewDataEntry"));
     m_demoButton->setVariant(Button::Variant::kGhost);
     m_demoButton->setIcon(Icon::kInfo);
-    m_demoButton->setTooltipAndName(QStringLiteral("预览数据入口（与正式业务状态分开）"));
+    m_demoButton->setCompact(true);
+    m_demoButton->setTooltipAndName(QStringLiteral("载入或清空预览数据（不写入业务状态）"));
     auto* demoMenu = new SpringMenu(m_demoButton);
     m_demoMenu = demoMenu;
-    QAction* loadAction = demoMenu->addAction(QStringLiteral("载入 32000 条模拟差异"));
-    QAction* clearAction = demoMenu->addAction(QStringLiteral("清空模拟差异"));
+    QAction* loadAction = demoMenu->addAction(QStringLiteral("载入预览数据（32000 条模拟差异）"));
+    QAction* clearAction = demoMenu->addAction(QStringLiteral("清空预览数据"));
     demoMenu->addSeparator();
-    QAction* setupAction = demoMenu->addAction(QStringLiteral("打开首次设置流程"));
-    demoMenu->addAction(QStringLiteral("（预览入口不写入业务状态）"))->setEnabled(false);
+    demoMenu->addAction(QStringLiteral("（预览数据不写入业务状态）"))->setEnabled(false);
     // Button is not a QToolButton, so the menu is opened from the click handler
     // and follows the instant press feedback of every other button.
     connect(m_demoButton, &QAbstractButton::clicked, this, &ContextToolbar::popupDemoMenu);
     connect(loadAction, &QAction::triggered, this, &ContextToolbar::demoDataRequested);
     connect(clearAction, &QAction::triggered, this, &ContextToolbar::demoDataCleared);
+    m_toolRow->addWidget(m_demoButton, 0, Qt::AlignVCenter);
+
+    m_moreButton = new Button(QStringLiteral("更多"), this);
+    m_moreButton->setObjectName(QStringLiteral("moreToolsEntry"));
+    m_moreButton->setVariant(Button::Variant::kGhost);
+    m_moreButton->setCompact(true);
+    auto* moreMenu = new SpringMenu(m_moreButton);
+    m_moreMenu = moreMenu;
+    QAction* themeAction = moreMenu->addAction(QStringLiteral("切换外观（Ctrl+D）"));
+    QAction* setupAction = moreMenu->addAction(QStringLiteral("首次设置…"));
+    connect(themeAction, &QAction::triggered, this, &ContextToolbar::themeQuickSwitchRequested);
     connect(setupAction, &QAction::triggered, this, &ContextToolbar::onboardingRequested);
-    layout->addWidget(m_demoButton);
-
-    m_themeButton = new Button(QString(), this);
-    m_themeButton->setVariant(Button::Variant::kGhost);
-    m_themeButton->setIcon(Icon::kShield);
-    m_themeButton->setIconOnly(true);
-    m_themeButton->setCompact(true);
-    m_themeButton->setTooltipAndName(QStringLiteral("切换外观：跟随系统 / 浅色 / 深色（Ctrl+D）"));
-    connect(m_themeButton, &QAbstractButton::clicked, this, &ContextToolbar::themeQuickSwitchRequested);
-    layout->addWidget(m_themeButton);
-
-    m_setupButton = new Button(QString(), this);
-    m_setupButton->setVariant(Button::Variant::kGhost);
-    m_setupButton->setIcon(Icon::kFolder);
-    m_setupButton->setIconOnly(true);
-    m_setupButton->setCompact(true);
-    m_setupButton->setTooltipAndName(QStringLiteral("首次设置"));
-    connect(m_setupButton, &QAbstractButton::clicked, this, &ContextToolbar::onboardingRequested);
-    layout->addWidget(m_setupButton);
-
-    m_taskButton = new Button(QString(), this);
-    m_taskButton->setVariant(Button::Variant::kGhost);
-    m_taskButton->setIcon(Icon::kTask);
-    m_taskButton->setIconOnly(true);
-    m_taskButton->setCompact(true);
-    m_taskButton->setTooltipAndName(QStringLiteral("展开或收起任务区（Ctrl+T）"));
-    connect(m_taskButton, &QAbstractButton::clicked, this, &ContextToolbar::tasksToggleRequested);
-    layout->addWidget(m_taskButton);
+    connect(m_moreButton, &QAbstractButton::clicked, this, [this] {
+        if (m_moreMenu != nullptr && m_moreButton != nullptr) {
+            m_moreMenu->popup(m_moreButton->mapToGlobal(QPoint(0, m_moreButton->height())));
+        }
+    });
+    m_toolRow->addWidget(m_moreButton, 0, Qt::AlignVCenter);
 
     connect(&Theme::instance(), &Theme::changed, this, [this] {
+        updateHeight();
         updateGeometry();
         update();
     });
+    updateHeight();
 }
 
 void ContextToolbar::setPage(const QString& title, const QString& subtitle) {
     m_title->setText(title);
     m_subtitle->setText(subtitle);
     m_subtitle->setVisible(!subtitle.isEmpty());
+    updateHeight();
 }
 
 void ContextToolbar::setPrimaryAction(QWidget* action) {
@@ -124,6 +131,7 @@ void ContextToolbar::setPrimaryAction(QWidget* action) {
         action->show();
         m_primary = action;
     }
+    updateHeight();
 }
 
 void ContextToolbar::setSecondaryActions(const QVector<QWidget*>& actions) {
@@ -142,10 +150,24 @@ void ContextToolbar::setSecondaryActions(const QVector<QWidget*>& actions) {
         action->show();
         m_secondary.append(action);
     }
+    updateHeight();
 }
 
-void ContextToolbar::setConnectionSummary(const QString& text, StatusPill::Tone tone) {
-    m_status->setStatus(tone == StatusPill::Tone::kSuccess ? Icon::kLink : Icon::kAlert, text, tone);
+void ContextToolbar::setDemoActive(bool active) {
+    if (m_demoButton == nullptr) {
+        return;
+    }
+    m_demoButton->setText(active ? QStringLiteral("预览数据 · 已载入")
+                                 : QStringLiteral("预览数据"));
+    m_demoButton->setTooltipAndName(
+        active ? QStringLiteral("预览数据已载入；从菜单清空，不影响业务状态")
+               : QStringLiteral("载入或清空预览数据（不写入业务状态）"));
+}
+
+bool ContextToolbar::globalToolsVisible() const {
+    return m_demoButton != nullptr && !m_demoButton->text().isEmpty() &&
+           m_moreButton != nullptr && !m_moreButton->text().isEmpty() &&
+           m_moreMenu != nullptr && !m_moreMenu->actions().isEmpty();
 }
 
 int ContextToolbar::primaryActionCount() const {
@@ -154,6 +176,51 @@ int ContextToolbar::primaryActionCount() const {
 
 QString ContextToolbar::titleText() const {
     return m_title->text();
+}
+
+void ContextToolbar::updateHeight() {
+    if (m_root == nullptr || m_topRow == nullptr || m_secondarySlot == nullptr ||
+        m_toolRow == nullptr || m_actionHost == nullptr) {
+        return;
+    }
+    const Theme& theme = Theme::instance();
+    const auto margins = m_root->contentsMargins();
+    const int inner = qMax(1, width() - margins.left() - margins.right());
+    int topHeight = 0;
+    if (m_title != nullptr) {
+        topHeight += m_title->sizeHint().height();
+    }
+    if (m_subtitle != nullptr && m_subtitle->isVisible()) {
+        topHeight += m_subtitle->sizeHint().height() + theme.scaled(2.0);
+    }
+    if (m_primary != nullptr) {
+        topHeight = qMax(topHeight, m_primary->sizeHint().height());
+    }
+    int toolsWidth = 0;
+    for (int i = 0; i < m_toolRow->count(); ++i) {
+        if (QLayoutItem* item = m_toolRow->itemAt(i)) {
+            toolsWidth += item->sizeHint().width();
+        }
+    }
+    if (m_toolRow->count() > 1) {
+        toolsWidth += (m_toolRow->count() - 1) * m_toolRow->spacing();
+    }
+    const int actionWidth = qMax(theme.scaled(120.0),
+                                 inner - toolsWidth - theme.scaled(theme.tokens().spaceSm));
+    const int actionHeight =
+        qMax(m_secondarySlot->heightForWidth(actionWidth),
+             theme.scaled(theme.tokens().controlHeightCompact));
+    m_actionHost->setFixedHeight(actionHeight);
+    const int total =
+        margins.top() + margins.bottom() + topHeight + m_root->spacing() + actionHeight;
+    if (height() != total) {
+        setFixedHeight(total);
+    }
+}
+
+void ContextToolbar::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    updateHeight();
 }
 
 void ContextToolbar::popupDemoMenu() {

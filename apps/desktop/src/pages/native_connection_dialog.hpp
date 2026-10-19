@@ -5,15 +5,19 @@
 #include <memory>
 #include "runtime/native_discovery.hpp"
 #include "runtime/native_session.hpp"
+#include "runtime/native_share.hpp"
+#include "runtime/native_task_store.hpp"
 
 class QLineEdit;
 class QLabel;
 class QListWidget;
+class QProgressBar;
 class QSpinBox;
 class QThread;
 
 namespace stsync::desktop {
 class Button;
+class StatusPill;
 class NativeConnectionDialog : public QDialog {
     Q_OBJECT
 public:
@@ -27,10 +31,22 @@ public:
     void disconnect_node();
     QString connection_summary() const { return m_summary; }
     QString device_name() const { return m_service.isEmpty() ? QStringLiteral("手机") : m_service.section("._stsync", 0, 0); }
+
+    // §14 serve side and cross-device task query, exposed for the check run.
+    bool grant_share(const QString& path);
+    bool stop_sharing();
+    void query_remote_tasks();
+    bool share_active() const;
+    QString share_status_text() const;
+    bool task_query_pending() const;
+    QString task_query_error() const;
+    int remote_task_count() const;
 signals:
     void connectionStateChanged(const QString& summary);
 private:
     void refresh();
+    void refreshShareSection();
+    void applyRemoteTasks();
     void begin_connection();
     void select_saved_peer(const QString& id);
     QString m_path;
@@ -54,8 +70,33 @@ private:
     Button* m_reject;
     Button* m_disconnect;
     Button* m_remove;
+    QLabel* m_step_label;
+    QLabel* m_device_info;
+    StatusPill* m_authorization;
+    QProgressBar* m_receive_progress;
     QLabel* m_code;
     QLabel* m_diagnostics;
+
+    // §14 serve side: share records, the shared source and task records are
+    // owned by the dialog and attached to the live session only.
+    std::unique_ptr<NativeShareStore> m_shares;
+    std::unique_ptr<NativeTaskStore> m_tasks;
+    NativeShareSource m_share_source;
+    QLabel* m_share_status = nullptr;
+    QLabel* m_share_detail = nullptr;
+    QLabel* m_share_progress_label = nullptr;
+    QLabel* m_share_result = nullptr;
+    QProgressBar* m_share_progress = nullptr;
+    Button* m_share_choose = nullptr;
+    Button* m_share_stop = nullptr;
+    Button* m_query_tasks = nullptr;
+    QListWidget* m_remote_tasks = nullptr;
+    QLabel* m_remote_tasks_empty = nullptr;
+    QString m_share_event;
+    QString m_share_error;
+    bool m_share_completed{false};
+    bool m_query_was_pending{false};
+    bool m_task_list_loaded{false};
     QWidget* m_advanced;
     QWidget* m_files;
     QListWidget* m_file_list;

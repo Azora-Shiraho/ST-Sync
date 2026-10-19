@@ -1,0 +1,944 @@
+package stsync.android
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import stsync.bridge.StsyncBridge
+import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+
+// Computer-to-phone receive engine (protocol section 14).
+//
+// The desktop is the authenticated session initiator and the provider; this
+// engine is the requester. All protocol work (manifest batches, one chunk in
+// flight with a task_status receipt per chunk, terminal file_end verification
+// and task queries) runs on one worker thread so the staging area is only
+// touched by a single writer. Public methods only post events to that worker.
+class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String) -> String) {
+    interface Transport {
+        val peerId: String
+        fun sendControl(type: Int, taskId: String, extra: JSONObject)
+    }
+
+    data class FileView(
+        val path: String,
+        val sizeBytes: Long,
+        val digest: String,
+        val state: String,
+        val transferredBytes: Long,
+        val taskId: String,
+    )
+
+    data class TaskView(
+        val taskId: String,
+        val peerName: String,
+        val path: String,
+        val state: String,
+        val sizeBytes: Long,
+        val transferredBytes: Long,
+        val updatedUtc: String,
+        val remote: Boolean,
+    )
+
+    data class State(
+        val attached: Boolean = false,
+        val peerName: String = "",
+        val manifestAvailable: Boolean = false,
+        val queryAvailable: Boolean = false,
+        val manifestState: String = "尚未获取清单",
+        val scopeReady: Boolean = false,
+        val entries: List<FileView> = emptyList(),
+        val receiving: Boolean = false,
+        val paused: Boolean = false,
+        val currentPath: String = "",
+        val currentTransferred: Long = 0L,
+        val currentTotal: Long = 0L,
+        val results: List<FileView> = emptyList(),
+        val localTasks: List<TaskView> = emptyList(),
+        val remoteTasks: List<TaskView> = emptyList(),
+        val taskQuery: String = "尚未查询电脑任务",
+        val message: String = "",
+        val lastError: String = "",
+        val stagedCount: Int = 0,
+        val stagedBytes: Long = 0L,
+    )
+
+    private sealed interface Event {
+        data class Attached(
+            val transport: Transport,
+            val peerId: String,
+            val peerName: String,
+            val capabilities: Set<String>,
+        ) : Event
+
+        object Detached : Event
+        data class Caps(val capabilities: Set<String>) : Event
+        data class ManifestBatch(val body: JSONObject) : Event
+        data class Chunk(val streamId: Int, val sequence: Int, val bytes: ByteArray) : Event
+        data class FileEnd(val body: JSONObject) : Event
+        data class TaskResult(val body: JSONObject) : Event
+        data class Failure(val body: JSONObject) : Event
+        object Refresh : Event
+        data class Receive(val paths: List<String>) : Event
+        object Pause : Event
+        object Resume : Event
+        object RetryFailed : Event
+        object QueryRemote : Event
+        object LoadLocal : Event
+        object Shutdown : Event
+    }
+
+    private enum class Mode { IDLE, MANIFEST, QUERY }
+
+    private class Transfer(
+        val entry: NativeInbox.Entry,
+        val writer: NativeInbox.Writer,
+        val streamId: Int,
+    ) {
+        var expectedSequence: Int = 0
+        var written: Long = 0L
+    }
+
+    private val state = MutableStateFlow(State())
+    val stateFlow: StateFlow<State> = state.asStateFlow()
+
+    private val queue = LinkedBlockingQueue<Event>()
+    private val worker = Thread({ run() }, "stsync-push")
+    private var transport: Transport? = null
+    private var peerId = ""
+    private var peerName = ""
+    private var capabilities: Set<String> = emptySet()
+    private var mode = Mode.IDLE
+    private var current: Transfer? = null
+    private val pending = ArrayDeque<NativeInbox.Entry>()
+    private var manifestEntries: List<NativeInbox.Entry> = emptyList()
+    private var manifestMapping = ""
+    private var manifestRoot = ""
+    private var expectedSequence = 0L
+    private var manifestBytes = 0L
+    private var manifestAttempts = 0
+    private var streamCounter = 0
+    private var queryId = ""
+    private var queryAttempts = 0
+
+    init {
+        worker.start()
+    }
+
+    fun attach(transport: Transport, peerName: String, capabilities: Set<String>) =
+        post(Event.Attached(transport, transport.peerId, peerName, capabilities))
+
+    fun detach() = post(Event.Detached)
+    fun updateCapabilities(capabilities: Set<String>) = post(Event.Caps(capabilities))
+    fun onManifestResponse(body: JSONObject) = post(Event.ManifestBatch(body))
+    fun onChunk(streamId: Int, sequence: Int, bytes: ByteArray) = post(Event.Chunk(streamId, sequence, bytes))
+    fun onFileEnd(body: JSONObject) = post(Event.FileEnd(body))
+    fun onTaskResult(body: JSONObject) = post(Event.TaskResult(body))
+    fun onError(body: JSONObject) = post(Event.Failure(body))
+    fun refresh() = post(Event.Refresh)
+    fun receive(paths: List<String>) = post(Event.Receive(paths))
+    fun pause() = post(Event.Pause)
+    fun resume() = post(Event.Resume)
+    fun retryFailed() = post(Event.RetryFailed)
+    fun queryRemoteTasks() = post(Event.QueryRemote)
+    fun loadLocalTasks() = post(Event.LoadLocal)
+    fun shutdown() = post(Event.Shutdown)
+
+    private fun post(event: Event) {
+        queue.put(event)
+    }
+
+    private fun run() {
+        while (true) {
+            val event = try {
+                queue.take()
+            } catch (error: InterruptedException) {
+                return
+            }
+            if (event === Event.Shutdown) return
+            try {
+                handle(event)
+            } catch (error: Exception) {
+                current?.writer?.abort("failed")
+                current = null
+                mode = Mode.IDLE
+                publish {
+                    it.copy(
+                        receiving = false,
+                        paused = true,
+                        lastError = "接收引擎错误：" + (error.message ?: error.javaClass.simpleName),
+                    )
+                }
+                loadLocal()
+            }
+        }
+    }
+
+    private fun handle(event: Event) {
+        when (event) {
+            is Event.Attached -> attachSession(event)
+            Event.Detached -> detachSession()
+            is Event.Caps -> refreshCapabilities(event.capabilities)
+            is Event.ManifestBatch -> handleManifestBatch(event.body)
+            is Event.Chunk -> handleChunk(event)
+            is Event.FileEnd -> handleFileEnd(event.body)
+            is Event.TaskResult -> handleTaskResult(event.body)
+            is Event.Failure -> handleFailure(event.body)
+            Event.Refresh -> beginManifest()
+            is Event.Receive -> beginReceive(event.paths)
+            Event.Pause -> pauseReceive()
+            Event.Resume -> resumeReceive()
+            Event.RetryFailed -> resumeReceive()
+            Event.QueryRemote -> beginTaskQuery()
+            Event.LoadLocal -> loadLocal()
+            Event.Shutdown -> Unit
+        }
+    }
+
+    // ---------------------------------------------------------------- session ---
+
+    private fun attachSession(event: Event.Attached) {
+        abortCurrent("interrupted")
+        pending.clear()
+        transport = event.transport
+        peerId = event.peerId
+        peerName = event.peerName
+        capabilities = event.capabilities
+        manifestEntries = emptyList()
+        manifestMapping = ""
+        manifestRoot = ""
+        expectedSequence = 0
+        manifestBytes = 0
+        manifestAttempts = 0
+        mode = Mode.IDLE
+        queryId = ""
+        queryAttempts = 0
+        publish {
+            it.copy(
+                attached = true,
+                peerName = peerName,
+                manifestAvailable = hasManifest(),
+                queryAvailable = hasQuery(),
+                manifestState = "尚未获取清单",
+                scopeReady = false,
+                entries = emptyList(),
+                receiving = false,
+                paused = false,
+                currentPath = "",
+                currentTransferred = 0L,
+                currentTotal = 0L,
+                results = emptyList(),
+                remoteTasks = emptyList(),
+                taskQuery = "尚未查询电脑任务",
+                message = "",
+                lastError = "",
+            )
+        }
+        refreshViews()
+        loadLocal()
+        if (hasManifest()) beginManifest()
+    }
+
+    private fun detachSession() {
+        abortCurrent("interrupted")
+        pending.clear()
+        transport = null
+        mode = Mode.IDLE
+        publish {
+            it.copy(
+                attached = false,
+                receiving = false,
+                paused = false,
+                currentPath = "",
+                currentTransferred = 0L,
+                currentTotal = 0L,
+                message = "连接已断开，已校验的内容保留在暂存区，可重新连接后继续",
+            )
+        }
+        loadLocal()
+    }
+
+    private fun refreshCapabilities(capabilities: Set<String>) {
+        this.capabilities = capabilities
+        val manifestAvailable = hasManifest()
+        val queryAvailable = hasQuery()
+        publish { it.copy(manifestAvailable = manifestAvailable, queryAvailable = queryAvailable) }
+        if (manifestAvailable && state.value.entries.isEmpty() && mode == Mode.IDLE) beginManifest()
+    }
+
+    private fun hasManifest(): Boolean =
+        capabilities.contains(CAPABILITY_READ_MANIFEST) && capabilities.contains(CAPABILITY_READ_CONTENT)
+
+    private fun hasQuery(): Boolean = capabilities.contains(CAPABILITY_TASK_QUERY)
+
+    // --------------------------------------------------------------- manifest ---
+
+    private fun beginManifest() {
+        val link = transport
+        if (link == null) {
+            publish { it.copy(manifestState = "连接已断开，请重新连接后查看清单") }
+            return
+        }
+        if (!hasManifest()) {
+            publish {
+                it.copy(
+                    manifestAvailable = false,
+                    manifestState = "电脑尚未配置共享目录，或对方版本暂不支持",
+                    message = "电脑尚未配置共享目录，或对方版本暂不支持",
+                )
+            }
+            return
+        }
+        if (mode == Mode.MANIFEST) return
+        pending.clear()
+        manifestEntries = emptyList()
+        manifestMapping = ""
+        manifestRoot = ""
+        expectedSequence = 0
+        manifestBytes = 0
+        mode = Mode.MANIFEST
+        publish { it.copy(manifestState = "正在获取清单", message = "", lastError = "") }
+        link.sendControl(TYPE_MANIFEST_REQUEST, "", JSONObject().put("mapping_id", "").put("root_id", ""))
+    }
+
+    private fun handleManifestBatch(body: JSONObject) {
+        if (mode != Mode.MANIFEST) return
+        val mapping = body.optString("mapping_id")
+        val root = body.optString("root_id")
+        if (mapping.isEmpty() || root.isEmpty() || mapping.length > 128 || root.length > 128) {
+            failManifest("电脑返回的共享范围无效")
+            return
+        }
+        if (manifestMapping.isEmpty()) {
+            manifestMapping = mapping
+            manifestRoot = root
+        } else if (mapping != manifestMapping || root != manifestRoot) {
+            failManifest("共享范围在获取清单过程中发生变化")
+            return
+        }
+        val sequence = NativeInbox.longValue(body, "sequence")
+        if (sequence != expectedSequence) {
+            failManifest("清单批次序号不连续")
+            return
+        }
+        val array = body.optJSONArray("entries") ?: JSONArray()
+        if (array.length() > MAX_ENTRIES_PER_BATCH) {
+            failManifest("清单批次超过上限")
+            return
+        }
+        val batch = mutableListOf<NativeInbox.Entry>()
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: run { failManifest("清单条目格式错误"); return }
+            val entry = parseEntry(item) ?: return
+            batch += entry
+        }
+        val nextSize = manifestEntries.size + batch.size
+        if (nextSize > MAX_MANIFEST_ENTRIES) {
+            failManifest("共享清单超过 4096 项上限")
+            return
+        }
+        for (entry in batch) manifestBytes += entry.sizeBytes
+        if (manifestBytes > MAX_TOTAL_BYTES) {
+            failManifest("共享内容超过 64 GiB 上限")
+            return
+        }
+        manifestEntries = manifestEntries + batch
+        expectedSequence += 1
+        publish {
+            it.copy(
+                manifestState = "正在获取清单（第 " + expectedSequence + " 批，已取得 " +
+                    manifestEntries.size + " 项）",
+            )
+        }
+        if (!body.optBoolean("more", false)) finalizeManifest()
+    }
+
+    private fun parseEntry(item: JSONObject): NativeInbox.Entry? {
+        val path = item.optString("path")
+        if (path.isEmpty() || path.length > 4096 || !StsyncBridge.nativePathAllowed(path)) {
+            failManifest("电脑共享清单包含越界路径")
+            return null
+        }
+        if (item.has("present") && !item.optBoolean("present", true)) {
+            failManifest("电脑共享清单包含无效条目")
+            return null
+        }
+        val size = NativeInbox.longValue(item, "size_bytes")
+        val digest = item.optString("digest")
+        if (size < 0 || size > NativeInbox.MAX_FILE_BYTES || !NativeInbox.isSha256Digest(digest)) {
+            failManifest("电脑共享清单包含不支持的条目")
+            return null
+        }
+        val mtime = NativeInbox.longValue(item, "mtime_ns")
+        return NativeInbox.Entry(path, size, digest, mtime)
+    }
+
+    private fun finalizeManifest() {
+        val distinct = manifestEntries.map { it.path }.toSet()
+        if (distinct.size != manifestEntries.size) {
+            failManifest("电脑共享清单包含重复路径")
+            return
+        }
+        manifestEntries = manifestEntries.sortedBy { it.path }
+        manifestAttempts = 0
+        mode = Mode.IDLE
+        publish {
+            it.copy(
+                scopeReady = true,
+                manifestState = "清单已就绪：共 " + manifestEntries.size + " 项，" +
+                    NativeInbox.formatBytes(manifestBytes),
+                manifestAvailable = true,
+            )
+        }
+        refreshViews()
+        loadLocal()
+    }
+
+    private fun failManifest(detail: String) {
+        mode = Mode.IDLE
+        if (manifestAttempts < 1 && transport != null) {
+            manifestAttempts += 1
+            beginManifest()
+            return
+        }
+        manifestAttempts = 0
+        publish {
+            it.copy(
+                manifestState = "获取清单失败：" + detail,
+                message = "获取清单失败：" + detail + "。可重新查看清单。",
+                lastError = detail,
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------- receive ---
+
+    private fun beginReceive(paths: List<String>) {
+        val link = transport
+        if (link == null) {
+            publish { it.copy(message = "连接已断开，请重新连接后继续接收") }
+            return
+        }
+        if (!hasManifest()) {
+            publish { it.copy(message = "对方版本暂不支持从电脑接收文件") }
+            return
+        }
+        if (!state.value.scopeReady) {
+            publish { it.copy(message = "请先查看清单") }
+            return
+        }
+        val wanted = paths.toSet()
+        val verified = state.value.entries.filter { it.state == "verified" }.map { it.path }.toSet()
+        val selected = manifestEntries.filter { it.path in wanted && it.path !in verified }
+        if (selected.isEmpty()) {
+            publish {
+                it.copy(
+                    message = if (wanted.isEmpty()) "请选择要接收的文件" else "选中的内容已校验暂存，无需重复接收",
+                )
+            }
+            return
+        }
+        pending.clear()
+        selected.forEach { pending.addLast(it) }
+        publish { it.copy(paused = false, receiving = true, message = "", lastError = "") }
+        startNext()
+    }
+
+    private fun startNext() {
+        if (current != null) return
+        val link = transport
+        if (link == null) {
+            pending.clear()
+            publish { it.copy(receiving = false) }
+            return
+        }
+        if (state.value.paused) {
+            publish { it.copy(receiving = pending.isNotEmpty()) }
+            return
+        }
+        val entry = pending.removeFirstOrNull()
+        if (entry == null) {
+            publish {
+                it.copy(
+                    receiving = false,
+                    currentPath = "",
+                    currentTransferred = 0L,
+                    currentTotal = 0L,
+                    message = if (it.results.any { row -> row.state == "verified" }) "接收完成" else it.message,
+                )
+            }
+            refreshViews()
+            loadLocal()
+            return
+        }
+        streamCounter = (streamCounter % 4096) + 1
+        val writer = try {
+            inbox.begin(peerId, manifestMapping, manifestRoot, entry, streamCounter)
+        } catch (error: Exception) {
+            pending.clear()
+            publish {
+                it.copy(
+                    receiving = false,
+                    paused = true,
+                    message = "无法写入隔离暂存区：" + (error.message ?: error.javaClass.simpleName),
+                    lastError = "staging unavailable",
+                )
+            }
+            return
+        }
+        val transfer = Transfer(entry, writer, streamCounter)
+        current = transfer
+        publish {
+            it.copy(
+                receiving = true,
+                currentPath = entry.path,
+                currentTransferred = 0L,
+                currentTotal = entry.sizeBytes,
+                message = "",
+            )
+        }
+        try {
+            link.sendControl(
+                TYPE_FILE_REQUEST,
+                writer.record.taskId,
+                JSONObject()
+                    .put("mapping_id", manifestMapping)
+                    .put("root_id", manifestRoot)
+                    .put("path", entry.path)
+                    .put("size_bytes", entry.sizeBytes.toString())
+                    .put("digest", entry.digest)
+                    .put("stream_id", transfer.streamId),
+            )
+        } catch (error: Exception) {
+            writer.abort("interrupted")
+            current = null
+            pending.clear()
+            publish {
+                it.copy(
+                    receiving = false,
+                    paused = true,
+                    message = "发送接收请求失败，请重试",
+                    lastError = error.message ?: error.javaClass.simpleName,
+                )
+            }
+        }
+    }
+
+    private fun handleChunk(event: Event.Chunk) {
+        val transfer = current ?: return
+        val link = transport ?: return
+        if (event.streamId != transfer.streamId) return
+        if (event.sequence != transfer.expectedSequence) {
+            failCurrent("接收中断，可重试")
+            return
+        }
+        if (event.bytes.size > MAX_FILE_CHUNK || transfer.written + event.bytes.size > transfer.entry.sizeBytes) {
+            failCurrent("校验失败：接收内容与清单大小不一致")
+            return
+        }
+        transfer.writer.append(event.bytes)
+        transfer.written += event.bytes.size
+        transfer.expectedSequence += 1
+        val taskId = transfer.writer.record.taskId
+        val total = transfer.entry.sizeBytes
+        val percent = if (total <= 0) 100 else ((transfer.written * 100) / total).toInt()
+        try {
+            link.sendControl(
+                TYPE_TASK_STATUS,
+                taskId,
+                JSONObject()
+                    .put("mapping_id", manifestMapping)
+                    .put("state", TASK_STATE_PRE_TRANSFER)
+                    .put("state_name", "pre_transfer")
+                    .put("progress_percent", percent)
+                    .put("transferred_bytes", transfer.written.toString())
+                    .put("total_bytes", total.toString())
+                    .put("generation", "0"),
+            )
+        } catch (error: Exception) {
+            failCurrent("接收中断，可重试")
+            return
+        }
+        val path = transfer.entry.path
+        val written = transfer.written
+        publish { view ->
+            view.copy(
+                currentTransferred = written,
+                currentTotal = total,
+                entries = view.entries.map {
+                    if (it.path == path) it.copy(transferredBytes = written, state = "receiving") else it
+                },
+            )
+        }
+    }
+
+    private fun handleFileEnd(body: JSONObject) {
+        val transfer = current ?: return
+        val link = transport
+        if (link == null) {
+            transfer.writer.abort("interrupted")
+            current = null
+            return
+        }
+        val taskId = transfer.writer.record.taskId
+        val streamMatches = body.optInt("stream_id", 0) == transfer.streamId
+        val pathMatches = body.optString("path") == transfer.entry.path
+        val sizeMatches = NativeInbox.longValue(body, "size_bytes") == transfer.entry.sizeBytes
+        val digestMatches = body.optString("digest") == transfer.entry.digest
+        val mappingMatches = body.optString("mapping_id") == manifestMapping &&
+            body.optString("root_id") == manifestRoot
+        if (body.optString("task_id", taskId) != taskId || !streamMatches || !pathMatches ||
+            !sizeMatches || !digestMatches || !mappingMatches
+        ) {
+            transfer.writer.abort("failed")
+            current = null
+            pending.clear()
+            sendError(link, taskId, 13, "content_mismatch", true, "接收结束消息与请求不一致，已保留暂存，可重试")
+            publish {
+                it.copy(
+                    receiving = false,
+                    paused = true,
+                    currentPath = "",
+                    currentTransferred = 0L,
+                    currentTotal = 0L,
+                    message = "校验失败：接收结束消息与请求不一致，可重试",
+                    lastError = "content_mismatch",
+                )
+            }
+            refreshViews()
+            loadLocal()
+            return
+        }
+        val record = transfer.writer.finish(transfer.entry.digest)
+        current = null
+        if (record.received) {
+            try {
+                link.sendControl(
+                    TYPE_TASK_RESULT,
+                    taskId,
+                    JSONObject()
+                        .put("mapping_id", manifestMapping)
+                        .put("outcome", "verified")
+                        .put("state", TASK_STATE_COMPLETED)
+                        .put("state_name", "completed")
+                        .put("size_bytes", record.sizeBytes.toString())
+                        .put("digest", record.digest)
+                        .put("transferred_bytes", record.transferredBytes.toString())
+                        .put("generation", "0"),
+                )
+            } catch (error: Exception) {
+                publish { it.copy(lastError = "已校验但回执发送失败，可刷新任务") }
+            }
+            publish {
+                it.copy(
+                    receiving = pending.isNotEmpty() && !it.paused,
+                    currentPath = "",
+                    currentTransferred = 0L,
+                    currentTotal = 0L,
+                    message = "已校验暂存：" + record.path + "（未部署）",
+                    lastError = "",
+                )
+            }
+            refreshViews()
+            loadLocal()
+            startNext()
+        } else {
+            sendError(link, taskId, 13, "content_mismatch", true, "接收内容与清单摘要不一致，已保留暂存，可重试")
+            publish {
+                it.copy(
+                    receiving = false,
+                    paused = true,
+                    currentPath = "",
+                    currentTransferred = 0L,
+                    currentTotal = 0L,
+                    message = "校验失败：接收内容与清单摘要不一致，已保留暂存，可重试",
+                    lastError = "content_mismatch",
+                )
+            }
+            refreshViews()
+            loadLocal()
+        }
+    }
+
+    private fun failCurrent(detail: String) {
+        current?.writer?.abort("failed")
+        current = null
+        pending.clear()
+        publish {
+            it.copy(
+                receiving = false,
+                paused = true,
+                currentPath = "",
+                currentTransferred = 0L,
+                currentTotal = 0L,
+                message = detail,
+                lastError = detail,
+            )
+        }
+        refreshViews()
+        loadLocal()
+    }
+
+    private fun pauseReceive() {
+        pending.clear()
+        publish { it.copy(paused = true, receiving = current != null, message = "已暂停接收，已校验的内容保留在暂存区") }
+    }
+
+    private fun resumeReceive() {
+        if (current != null) {
+            publish { it.copy(paused = false) }
+            return
+        }
+        val failed = state.value.entries.filter { it.state == "failed" || it.state == "interrupted" }
+        val unverified = state.value.entries.filter { it.state == "none" }
+        val candidates = (failed + unverified).distinctBy { it.path }
+        if (candidates.isEmpty()) {
+            publish { it.copy(paused = false, message = "没有需要继续接收的内容") }
+            return
+        }
+        pending.clear()
+        manifestEntries.filter { entry -> candidates.any { it.path == entry.path } }
+            .forEach { pending.addLast(it) }
+        publish { it.copy(paused = false, receiving = true, message = "") }
+        startNext()
+    }
+
+    // ------------------------------------------------------------ task query ---
+
+    private fun beginTaskQuery() {
+        val link = transport
+        if (link == null) {
+            publish { it.copy(taskQuery = "连接已断开，无法查询电脑任务") }
+            return
+        }
+        if (!hasQuery()) {
+            publish { it.copy(queryAvailable = false, taskQuery = "对方版本暂不支持任务查询") }
+            return
+        }
+        if (mode == Mode.QUERY) return
+        queryId = UUID.randomUUID().toString()
+        queryAttempts = 0
+        sendQuery(link)
+    }
+
+    private fun sendQuery(link: Transport) {
+        mode = Mode.QUERY
+        publish {
+            it.copy(
+                taskQuery = if (queryAttempts == 0) "正在查询电脑任务" else
+                    "正在重试查询电脑任务（" + (queryAttempts + 1) + "/" + QUERY_ATTEMPTS + "）",
+            )
+        }
+        link.sendControl(
+            TYPE_TASK_STATUS,
+            "",
+            JSONObject()
+                .put("request", "query")
+                .put("query_id", queryId)
+                .put("task_ids", JSONArray())
+                .put("direction", "serve"),
+        )
+    }
+
+    private fun handleTaskResult(body: JSONObject) {
+        val returned = body.optString("query_id")
+        if (returned.isEmpty() || returned != queryId) return
+        val array = body.optJSONArray("tasks") ?: JSONArray()
+        val views = mutableListOf<TaskView>()
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            views += TaskView(
+                taskId = item.optString("task_id"),
+                peerName = peerName,
+                path = item.optString("path"),
+                state = item.optString("state", "pending"),
+                sizeBytes = NativeInbox.longValue(item, "size_bytes"),
+                transferredBytes = NativeInbox.longValue(item, "transferred_bytes"),
+                updatedUtc = item.optString("updated_utc"),
+                remote = true,
+            )
+        }
+        mode = Mode.IDLE
+        queryAttempts = 0
+        publish {
+            it.copy(
+                remoteTasks = views.take(MAX_TASK_ROWS),
+                taskQuery = if (views.isEmpty()) "电脑端暂无任务记录" else "电脑任务 " + views.size + " 项",
+            )
+        }
+    }
+
+    // ----------------------------------------------------------------- errors ---
+
+    private fun handleFailure(body: JSONObject) {
+        val category = body.optInt("category", 18)
+        val categoryName = body.optString("category_name")
+        val retryable = body.optBoolean("retryable", false)
+        val detail = body.optString("detail")
+        val friendly = when (categoryName) {
+            "authorization_denied" -> "电脑端未授权共享或共享范围已失效，请重新查看清单"
+            "content_mismatch" -> "校验失败：接收内容与摘要不一致，可重试"
+            "transfer_interrupted" -> "接收中断，可重试"
+            "service_busy" -> "电脑端正忙，请稍后重试"
+            "quota_exceeded" -> "暂存空间不足，请清理后重试"
+            "storage_unavailable" -> "暂存位置暂时不可用，请稍后重试"
+            "not_implemented" -> "对方版本暂不支持此操作"
+            "task_not_found" -> "电脑端找不到此任务记录"
+            "unsupported_capability" -> "对方版本暂不支持此操作"
+            else -> "接收失败" + if (detail.isNotEmpty()) "：" + detail else "（类别 " + category + "）"
+        }
+        if (mode == Mode.QUERY) {
+            if (retryable && queryAttempts + 1 < QUERY_ATTEMPTS) {
+                queryAttempts += 1
+                Thread.sleep(400L * queryAttempts)
+                val link = transport
+                if (link != null) {
+                    sendQuery(link)
+                    return
+                }
+            }
+            mode = Mode.IDLE
+            publish { it.copy(taskQuery = "查询电脑任务失败：" + friendly) }
+            return
+        }
+        if (current != null) {
+            current?.writer?.abort("failed")
+            current = null
+        }
+        pending.clear()
+        mode = Mode.IDLE
+        publish {
+            it.copy(
+                receiving = false,
+                paused = true,
+                currentPath = "",
+                currentTransferred = 0L,
+                currentTotal = 0L,
+                lastError = categoryName.ifEmpty { friendly },
+                message = friendly,
+                manifestState = if (it.manifestState.startsWith("正在获取")) "获取清单失败：" + friendly else it.manifestState,
+            )
+        }
+        refreshViews()
+        loadLocal()
+    }
+
+    // ------------------------------------------------------------------ views ---
+
+    private fun refreshViews() {
+        val records = inbox.records().filter {
+            it.peerId == peerId && it.mappingId == manifestMapping && it.rootId == manifestRoot
+        }.associateBy { it.path }
+        val entryViews = manifestEntries.map { entry ->
+            val record = records[entry.path]
+            FileView(
+                path = entry.path,
+                sizeBytes = entry.sizeBytes,
+                digest = entry.digest,
+                state = recordState(record),
+                transferredBytes = record?.transferredBytes ?: 0L,
+                taskId = record?.taskId ?: "",
+            )
+        }
+        val resultViews = inbox.records()
+            .filter { it.peerId == peerId }
+            .sortedByDescending { it.updatedUtc }
+            .take(MAX_TASK_ROWS)
+            .map {
+                FileView(it.path, it.sizeBytes, it.digest, recordState(it), it.transferredBytes, it.taskId)
+            }
+        val summary = inbox.summary()
+        publish {
+            it.copy(
+                entries = entryViews,
+                results = resultViews,
+                stagedCount = summary.first,
+                stagedBytes = summary.second,
+            )
+        }
+    }
+
+    private fun recordState(record: NativeInbox.Record?): String = when {
+        record == null -> "none"
+        record.received -> "verified"
+        record.state == "failed" -> "failed"
+        record.state == "interrupted" -> "interrupted"
+        else -> "pending"
+    }
+
+    private fun loadLocal() {
+        val summary = inbox.summary()
+        val views = inbox.records()
+            .sortedByDescending { it.updatedUtc }
+            .take(MAX_TASK_ROWS)
+            .map {
+                TaskView(
+                    taskId = it.taskId,
+                    peerName = peerNameOf(it.peerId),
+                    path = it.path,
+                    state = recordState(it),
+                    sizeBytes = it.sizeBytes,
+                    transferredBytes = it.transferredBytes,
+                    updatedUtc = it.updatedUtc,
+                    remote = false,
+                )
+            }
+        publish { it.copy(localTasks = views, stagedCount = summary.first, stagedBytes = summary.second) }
+    }
+
+    private fun abortCurrent(state: String) {
+        val transfer = current ?: return
+        runCatching { transfer.writer.abort(state) }
+        current = null
+        publish { it.copy(receiving = false, currentPath = "", currentTransferred = 0L, currentTotal = 0L) }
+    }
+
+    private fun sendError(
+        link: Transport,
+        taskId: String,
+        category: Int,
+        name: String,
+        retryable: Boolean,
+        detail: String,
+    ) {
+        runCatching {
+            link.sendControl(
+                TYPE_ERROR,
+                taskId,
+                JSONObject()
+                    .put("category", category)
+                    .put("category_name", name)
+                    .put("retryable", retryable)
+                    .put("detail", detail),
+            )
+        }
+    }
+
+    private fun publish(block: (State) -> State) {
+        state.value = block(state.value)
+    }
+
+    companion object {
+        const val CAPABILITY_READ_MANIFEST = "file.read.manifest"
+        const val CAPABILITY_READ_CONTENT = "file.read.content"
+        const val CAPABILITY_RECEIVE_STAGE = "file.receive.stage"
+        const val CAPABILITY_TASK_QUERY = "task.query"
+
+        private const val TYPE_MANIFEST_REQUEST = 6
+        private const val TYPE_FILE_REQUEST = 8
+        private const val TYPE_TASK_STATUS = 12
+        private const val TYPE_TASK_RESULT = 13
+        private const val TYPE_ERROR = 15
+
+        private const val TASK_STATE_PRE_TRANSFER = 3
+        private const val TASK_STATE_COMPLETED = 9
+        private const val MAX_ENTRIES_PER_BATCH = 32
+        private const val MAX_MANIFEST_ENTRIES = 4096
+        private const val MAX_TOTAL_BYTES = 64L * 1024 * 1024 * 1024
+        private const val MAX_FILE_CHUNK = 1024 * 1024
+        private const val MAX_TASK_ROWS = 64
+        private const val QUERY_ATTEMPTS = 3
+    }
+}

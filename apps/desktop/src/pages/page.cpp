@@ -1,5 +1,6 @@
 #include "pages/page.hpp"
 
+#include <QResizeEvent>
 #include <QVBoxLayout>
 
 #include "app/theme.hpp"
@@ -23,11 +24,35 @@ PageBody::PageBody(QWidget* parent) : QScrollArea(parent) {
 
     connect(&Theme::instance(), &Theme::changed, this, [this] {
         const Theme& current = Theme::instance();
-        const ThemeTokens& tokens = current.tokens();
-        m_content->setContentsMargins(current.scaled(tokens.contentMargin), current.scaled(tokens.spaceLg),
-                                      current.scaled(tokens.contentMargin), current.scaled(tokens.spaceXl));
-        m_content->setSpacing(current.scaled(tokens.spaceLg));
+        m_content->setSpacing(current.scaled(current.tokens().spaceLg));
+        updateContentMargins();
     });
+    updateContentMargins();
+}
+
+void PageBody::setContentMaxWidth(int width) {
+    m_maxContentWidth = width;
+    updateContentMargins();
+}
+
+void PageBody::updateContentMargins() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& tokens = theme.tokens();
+    int side = theme.scaled(tokens.contentMargin);
+    if (m_maxContentWidth > 0 && viewport() != nullptr) {
+        const int maximum = theme.scaled(m_maxContentWidth);
+        const int extra = viewport()->width() - 2 * side - maximum;
+        if (extra > 0) {
+            side += extra / 2;
+        }
+    }
+    m_content->setContentsMargins(side, theme.scaled(tokens.spaceLg), side,
+                                  theme.scaled(tokens.spaceXl));
+}
+
+void PageBody::resizeEvent(QResizeEvent* event) {
+    QScrollArea::resizeEvent(event);
+    updateContentMargins();
 }
 
 Page::Page(QWidget* parent) : QWidget(parent) {

@@ -86,6 +86,15 @@ SyncDetailPanel::SyncDetailPanel(QWidget* parent) : QWidget(parent) {
     auto* headerRow = new QHBoxLayout();
     headerRow->setContentsMargins(0, 0, 0, 0);
     headerRow->setSpacing(theme.scaled(t.spaceSm));
+    // The detail replaces the list in a narrow window; this text entry is the
+    // way back, instead of relying on the small close glyph alone.
+    m_backButton = new Button(QStringLiteral("‹ 返回列表"), m_body);
+    m_backButton->setObjectName(QStringLiteral("syncDetailBack"));
+    m_backButton->setVariant(Button::Variant::kGhost);
+    m_backButton->setCompact(true);
+    m_backButton->setTooltipAndName(QStringLiteral("返回到差异列表（Esc）"));
+    connect(m_backButton, &QAbstractButton::clicked, this, [this] { closePanel(true); });
+    headerRow->addWidget(m_backButton, 0, Qt::AlignVCenter);
     headerRow->addWidget(new Label(QStringLiteral("文件详情"), TextRole::kSection, m_body));
     headerRow->addStretch(1);
     m_closeButton = new Button(QString(), m_body);

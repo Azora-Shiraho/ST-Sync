@@ -132,7 +132,7 @@ object OnDeviceCheck {
         checkEquals(StsyncBridge.maxPayloadFor(0), 0L, "invalid type payload bound")
 
         val capabilities = StsyncBridge.knownCapabilities()
-        checkEquals(capabilities.size, 12, "known capability count")
+        checkEquals(capabilities.size, 13, "known capability count")
         var sorted = true
         for (index in 1 until capabilities.size) {
             sorted = sorted && capabilities[index - 1] < capabilities[index]
@@ -142,6 +142,7 @@ object OnDeviceCheck {
         check(capabilities.contains("protocol.native"), "protocol.native is known")
         check(capabilities.contains("content.deploy"), "content.deploy is known")
         check(capabilities.contains("privilege.helper"), "privilege.helper is known")
+        check(capabilities.contains("task.query"), "task.query is known")
 
         val messageTypes = StsyncBridge.messageTypeNames()
         checkEquals(messageTypes.size, 21, "message type name count")

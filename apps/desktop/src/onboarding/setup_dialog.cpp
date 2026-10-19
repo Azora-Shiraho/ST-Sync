@@ -185,6 +185,7 @@ SetupDialog::SetupDialog(QWidget* parent) : QDialog(parent) {
     buildResultStep();
     layout->addWidget(m_stack, 1);
 
+    layout->addWidget(new Divider(this));
     auto* navigation = new QHBoxLayout();
     navigation->setContentsMargins(0, 0, 0, 0);
     navigation->setSpacing(theme.scaled(t.spaceSm));
@@ -277,6 +278,7 @@ void SetupDialog::buildSourceStep() {
         choose->setVariant(entry.first == kExisting ? Button::Variant::kPrimary
                                                     : Button::Variant::kSecondary);
         choose->setEnabled(available);
+        choose->setVisible(available);
         if (!available) {
             choose->setTooltipAndName(QStringLiteral("该能力未通过门槛，当前版本不可用"));
         }
@@ -298,8 +300,12 @@ void SetupDialog::buildSourceStep() {
                             StatusPill::Tone::kWarning);
             card->body()->addWidget(pill, 0, Qt::AlignLeft);
         }
-        choose->setParent(card);
-        card->body()->addWidget(choose, 0, Qt::AlignLeft);
+        // A branch that has not passed its gate keeps its explanation and its
+        // status but offers no primary action.
+        if (available) {
+            choose->setParent(card);
+            card->body()->addWidget(choose, 0, Qt::AlignLeft);
+        }
         columns->addWidget(card, 1);
     }
     layout->addLayout(columns);

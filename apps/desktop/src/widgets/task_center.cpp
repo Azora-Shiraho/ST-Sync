@@ -233,22 +233,23 @@ TaskCenter::TaskCenter(QWidget* parent) : QWidget(parent) {
     m_header = new QWidget(this);
     m_header->setFixedHeight(theme.scaled(t.taskCollapsedHeight));
     m_header->setCursor(Qt::SizeVerCursor);
+    m_header->setToolTip(QStringLiteral("点击标题或“展开/收起”按钮切换任务区；拖动调整高度"));
     auto* headerLayout = new QHBoxLayout(m_header);
     headerLayout->setContentsMargins(theme.scaled(t.contentMargin), 0, theme.scaled(t.contentMargin), 0);
     headerLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_chevron = new Button(QString(), m_header);
-    m_chevron->setVariant(Button::Variant::kGhost);
-    m_chevron->setIcon(Icon::kChevronUp);
-    m_chevron->setIconOnly(true);
-    m_chevron->setCompact(true);
-    m_chevron->setTooltipAndName(QStringLiteral("展开或收起任务区（Ctrl+T）"));
-    connect(m_chevron, &QAbstractButton::clicked, this, &TaskCenter::toggleExpanded);
-    headerLayout->addWidget(m_chevron);
     m_summary = new Label(QString(), TextRole::kBody, m_header);
-    headerLayout->addWidget(m_summary);
-    headerLayout->addStretch(1);
-    auto* hint = new Label(QStringLiteral("拖动此处调整高度"), TextRole::kCaption, m_header);
-    headerLayout->addWidget(hint);
+    m_summary->setObjectName(QStringLiteral("taskCenterSummary"));
+    headerLayout->addWidget(m_summary, 1);
+    // One explicit text button is the collapse/expand affordance; an unlabeled
+    // chevron alone is not a sufficient control at any text scale.
+    m_toggle = new Button(QStringLiteral("展开"), m_header);
+    m_toggle->setObjectName(QStringLiteral("taskCenterToggle"));
+    m_toggle->setVariant(Button::Variant::kGhost);
+    m_toggle->setCompact(true);
+    m_toggle->setIcon(Icon::kChevronUp);
+    m_toggle->setTooltipAndName(QStringLiteral("展开或收起任务区（Ctrl+T）"));
+    connect(m_toggle, &QAbstractButton::clicked, this, &TaskCenter::toggleExpanded);
+    headerLayout->addWidget(m_toggle, 0, Qt::AlignVCenter);
     layout->addWidget(m_header);
 
     m_scroll = new QScrollArea(this);
@@ -293,7 +294,18 @@ int TaskCenter::expandedHeight() const {
     const int preferred = theme.scaled(theme.tokens().taskExpandedHeight);
     QWidget* host = parentWidget();
     const int available = host != nullptr ? host->height() : preferred;
-    return std::clamp(preferred, collapsedHeight(), qMax(collapsedHeight(), available / 3));
+    // Never more than one third of the content column, and never more than the
+    // few rows actually present: one finished task must not reserve a full sheet.
+    const int ceiling = qMax(collapsedHeight() + 1, available / 3);
+    int content = preferred;
+    if (m_list != nullptr && m_list->layout() != nullptr) {
+        const int listHeight = m_list->sizeHint().height();
+        if (listHeight > 0) {
+            content = qMin(content, collapsedHeight() + listHeight +
+                                        theme.scaled(theme.tokens().spaceSm));
+        }
+    }
+    return std::clamp(content, collapsedHeight() + 1, ceiling);
 }
 
 void TaskCenter::updateBounds() {
@@ -328,7 +340,10 @@ void TaskCenter::applyAnimatedHeight(double value) {
 
 void TaskCenter::setExpanded(bool expanded, bool animate) {
     m_expanded = expanded;
-    m_chevron->setIcon(m_expanded ? Icon::kChevronDown : Icon::kChevronUp);
+    if (m_toggle != nullptr) {
+        m_toggle->setText(m_expanded ? QStringLiteral("收起") : QStringLiteral("展开"));
+        m_toggle->setIcon(m_expanded ? Icon::kChevronDown : Icon::kChevronUp);
+    }
     const int target = expanded ? expandedHeight() : collapsedHeight();
     const Theme& theme = Theme::instance();
     if (!animate || theme.reduceMotion()) {
@@ -349,12 +364,14 @@ void TaskCenter::toggleExpanded() {
 QString TaskCenter::summaryText() const {
     const int active = activeCount();
     if (m_entries.isEmpty()) {
-        return QStringLiteral("暂无任务");
+        return QStringLiteral("任务区 · 暂无任务");
     }
     if (active > 0) {
-        return QStringLiteral("%1 个任务 · %2 个进行中").arg(m_entries.size()).arg(active);
+        return QStringLiteral("任务区 · %1 个任务 · %2 个进行中")
+            .arg(m_entries.size())
+            .arg(active);
     }
-    return QStringLiteral("%1 个任务 · 全部结束").arg(m_entries.size());
+    return QStringLiteral("任务区 · %1 个任务 · 全部结束").arg(m_entries.size());
 }
 
 int TaskCenter::activeCount() const {
@@ -539,6 +556,10 @@ bool TaskCenter::eventFilter(QObject* watched, QEvent* event) {
             const double max = expandedHeight();
             const bool grow = projected > (min + max) / 2.0;
             m_expanded = grow;
+            if (m_toggle != nullptr) {
+                m_toggle->setText(m_expanded ? QStringLiteral("收起") : QStringLiteral("展开"));
+                m_toggle->setIcon(m_expanded ? Icon::kChevronDown : Icon::kChevronUp);
+            }
             const double target = grow ? max : min;
             const Theme& theme = Theme::instance();
             m_height.setImmediate(theme.reduceMotion());

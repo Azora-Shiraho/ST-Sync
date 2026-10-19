@@ -101,6 +101,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     outer->setSpacing(0);
 
     auto* body = new PageBody(this);
+    body->setContentMaxWidth(760);
     outer->addWidget(body);
     QWidget* container = body->widget();
     QVBoxLayout* content = body->content();

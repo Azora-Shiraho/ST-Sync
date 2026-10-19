@@ -338,7 +338,8 @@ QSize Button::sizeHint() const {
             width += qRound(metrics.horizontalAdvance(text()));
         }
     }
-    const int height = qMax(m_compact ? theme.scaled(26.0) : theme.scaled(t.controlHeight),
+    const int height = qMax(m_compact ? theme.scaled(t.controlHeightCompact)
+                                           : theme.scaled(t.controlHeight),
                            static_cast<int>(std::ceil(metrics.height())) + theme.scaled(12));
     return QSize(width, height);
 }

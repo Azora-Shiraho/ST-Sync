@@ -17,6 +17,7 @@
 #include <QPair>
 #include <QStandardPaths>
 #include <QTableView>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -249,7 +250,10 @@ QString SyncPage::pageSubtitle() const {
 }
 
 QVector<QWidget*> SyncPage::secondaryActions() {
-    return {m_executeButton, m_legacyButton, m_nativeButton, m_cancelButton};
+    // The connection entries live in the compact context strip; the header keeps
+    // only the execution step so the primary (scan) and the next step do not
+    // compete with four equally weighted buttons.
+    return {m_executeButton, m_cancelButton};
 }
 
 void SyncPage::activate() {
@@ -290,6 +294,52 @@ QWidget* SyncPage::buildContextStrip() {
     card->body()->addWidget(headerRow);
     card->body()->addWidget(new Divider(card));
 
+    // Compact context: which device and which shared content, plus the
+    // connection entry. The editable details stay one level down behind a
+    // labeled toggle instead of filling the card on every visit.
+    auto* summaryRow = new QWidget(card);
+    auto* summaryLayout = new QHBoxLayout(summaryRow);
+    summaryLayout->setContentsMargins(0, 0, 0, 0);
+    summaryLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_deviceChip = new StatusPill(summaryRow);
+    m_deviceChip->setObjectName(QStringLiteral("syncDeviceChip"));
+    m_deviceChip->setStatus(Icon::kDevice, QStringLiteral("尚未选择设备"),
+                            StatusPill::Tone::kNeutral);
+    m_scopeChip = new StatusPill(summaryRow);
+    m_scopeChip->setObjectName(QStringLiteral("syncScopeChip"));
+    m_scopeChip->setStatus(Icon::kFolder, QStringLiteral("尚未选择共享内容"),
+                           StatusPill::Tone::kNeutral);
+    summaryLayout->addWidget(m_deviceChip);
+    summaryLayout->addWidget(m_scopeChip);
+    summaryLayout->addStretch(1);
+    m_nativeButton->setParent(summaryRow);
+    // The page's single primary action stays 扫描差异; connecting is the
+    // prerequisite step next to the device chips.
+    m_nativeButton->setVariant(Button::Variant::kSecondary);
+    m_nativeButton->setCompact(true);
+    summaryLayout->addWidget(m_nativeButton);
+    m_legacyButton->setParent(summaryRow);
+    m_legacyButton->setVariant(Button::Variant::kGhost);
+    m_legacyButton->setCompact(true);
+    summaryLayout->addWidget(m_legacyButton);
+    m_contextToggle = new Button(QStringLiteral("范围详情"), summaryRow);
+    m_contextToggle->setObjectName(QStringLiteral("syncContextToggle"));
+    m_contextToggle->setVariant(Button::Variant::kGhost);
+    m_contextToggle->setCompact(true);
+    m_contextToggle->setCheckable(true);
+    m_contextToggle->setTooltipAndName(QStringLiteral("展开或收起同步范围与开发验证选项"));
+    summaryLayout->addWidget(m_contextToggle);
+    card->body()->addWidget(summaryRow);
+
+    m_contextDetails = new QWidget(card);
+    m_contextDetails->setObjectName(QStringLiteral("syncContextDetails"));
+    auto* detailsLayout = new QVBoxLayout(m_contextDetails);
+    detailsLayout->setContentsMargins(0, 0, 0, 0);
+    detailsLayout->setSpacing(theme.scaled(t.spaceMd));
+    connect(m_contextToggle, &QAbstractButton::toggled, m_contextDetails, &QWidget::setVisible);
+    m_contextDetails->hide();
+    card->body()->addWidget(m_contextDetails);
+
     auto* infoRow = new QWidget(card);
     auto* infoLayout = new QHBoxLayout(infoRow);
     infoLayout->setContentsMargins(0, 0, 0, 0);
@@ -319,8 +369,8 @@ QWidget* SyncPage::buildContextStrip() {
     m_peerScopeLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     scopeColumn->addWidget(m_peerScopeLabel);
     infoLayout->addLayout(scopeColumn, 1);
-    card->body()->addWidget(infoRow);
-    card->body()->addWidget(new Divider(card));
+    detailsLayout->addWidget(infoRow);
+    detailsLayout->addWidget(new Divider(card));
 
     // Real source selection: the scope and the mapping come from the loaded
     // profile, never from a typed path alone.
@@ -398,15 +448,16 @@ QWidget* SyncPage::buildContextStrip() {
     skipLayout->addStretch(1);
     // The debug switch rides on the header line: a third grid row would cost the
     // scope card more height than the two real source rows need.
-    auto* validation = new Button(QStringLiteral("开发验证：本机文件夹"), card);
+    auto* validation = new Button(QStringLiteral("开发验证：本机文件夹"), m_contextDetails);
     validation->setObjectName("syncLocalValidationToggle");
     validation->setCheckable(true);
-    card->body()->addWidget(validation);
+    validation->setVariant(Button::Variant::kGhost);
+    detailsLayout->addWidget(validation);
     skipRow->hide(); sourceRow->hide();
     connect(validation, &QAbstractButton::toggled, skipRow, &QWidget::setVisible);
     connect(validation, &QAbstractButton::toggled, sourceRow, &QWidget::setVisible);
     sourceLayout->setColumnStretch(1, 1);
-    card->body()->addWidget(sourceRow);
+    detailsLayout->addWidget(sourceRow);
 
     rebuildMappingSelector();
     refreshScopeLabels();
@@ -455,6 +506,7 @@ void SyncPage::refreshScopeLabels() {
                                : QString::fromStdString(m_profile.data_space_root);
         m_peerScopeText = m_nativeDialog && m_nativeDialog->authenticated() ? QStringLiteral("在设备窗口中选择共享内容") : QStringLiteral("尚未选择共享内容");
         updateScopeElide();
+        updateScopeChips();
         return;
     }
     const QString device = !mapping->device_name.empty()
@@ -468,6 +520,28 @@ void SyncPage::refreshScopeLabels() {
                                    ? m_peerEdit->text()
                                    : QStringLiteral("（未选择对端目录）"));
     updateScopeElide();
+    updateScopeChips();
+}
+
+void SyncPage::updateScopeChips() {
+    if (m_deviceChip == nullptr || m_scopeChip == nullptr || m_deviceLabel == nullptr) {
+        return;
+    }
+    const ProfileMapping* mapping = currentMapping();
+    const bool connected = m_nativeDialog != nullptr && m_nativeDialog->authenticated();
+    const QString device = m_deviceLabel->text().isEmpty() ? QStringLiteral("尚未选择设备")
+                                                            : m_deviceLabel->text();
+    m_deviceChip->setStatus(Icon::kDevice, device,
+                            connected ? StatusPill::Tone::kSuccess
+                                      : (mapping != nullptr ? StatusPill::Tone::kInfo
+                                                            : StatusPill::Tone::kNeutral));
+    const QString scope = m_peerScopeText.isEmpty() ? QStringLiteral("尚未选择共享内容")
+                                                    : m_peerScopeText;
+    m_scopeChip->setStatus(Icon::kFolder, scope,
+                           (mapping != nullptr || connected) ? StatusPill::Tone::kInfo
+                                                             : StatusPill::Tone::kNeutral);
+    m_scopeChip->setToolTip(
+        QStringLiteral("本端：%1\n另一端：%2").arg(m_localScopeText, m_peerScopeText));
 }
 
 void SyncPage::updateScopeElide() {
@@ -972,7 +1046,11 @@ void SyncPage::reflowFilterRow() {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     const int gap = theme.scaled(t.spaceSm);
-    const int available = m_filterRow->width();
+    // The grid can ask for more width than the page grants; measuring its own
+    // (possibly clipped) width would keep the search box on a line that cannot
+    // hold it. Bound the decision by the page's real content width.
+    const int pageContent = width() - theme.scaled(2 * theme.tokens().contentMargin);
+    const int available = qMin(m_filterRow->width(), pageContent);
     const int statusWidth = m_statusFilter->sizeHint().width();
     const int directionWidth = m_directionFilter->sizeHint().width();
     const int searchWidth = theme.scaled(150.0);
@@ -982,14 +1060,23 @@ void SyncPage::reflowFilterRow() {
     const bool searchOnFilterLine =
         filtersSideBySide && available >= statusWidth + directionWidth + searchWidth + 2 * gap;
     if (searchOnFilterLine) {
-        // One line for both filters and the search, then the summary.
+        // One line for both filters, the search and (when the text is short
+        // enough) the result count, so the filter block costs one line only.
+        const int countWidth = m_countLabel->fontMetrics().horizontalAdvance(m_countLabel->text()) + 8;
+        const bool countOnLine = available >= statusWidth + directionWidth + searchWidth +
+                                                  countWidth + 3 * gap;
         m_filterGrid->addWidget(m_statusFilter, 0, 0);
         m_filterGrid->addWidget(m_directionFilter, 0, 1);
         m_filterGrid->addWidget(m_searchEdit, 0, 2);
-        m_filterGrid->addWidget(m_countLabel, 1, 0, 1, 3);
+        if (countOnLine) {
+            m_filterGrid->addWidget(m_countLabel, 0, 3);
+        } else {
+            m_filterGrid->addWidget(m_countLabel, 1, 0, 1, 3);
+        }
         m_filterGrid->setColumnStretch(0, 0);
         m_filterGrid->setColumnStretch(1, 0);
         m_filterGrid->setColumnStretch(2, 1);
+        m_filterGrid->setColumnStretch(3, 0);
         return;
     }
     if (filtersSideBySide) {
@@ -1019,11 +1106,15 @@ void SyncPage::refreshColumnGeometry() {
     }
     const auto& theme = Theme::instance();
     if (m_detail != nullptr && m_leftScroll != nullptr) {
-        const bool narrow = width() < theme.scaled(900);
+        // At a large text scale the side-by-side arrangement cannot give the
+        // table a readable path column, so the detail takes the content area and
+        // offers the labeled way back. At normal text size the wide window keeps
+        // both columns side by side.
+        const bool narrow = width() < theme.scaled(1100.0);
         const bool detailShown = m_detail->isVisible() && m_detail->isRecordShown();
         m_leftScroll->setVisible(!narrow || !detailShown);
         const int available = width() - theme.scaled(2 * theme.tokens().contentMargin);
-        m_detail->setTargetWidth(narrow ? available : theme.scaled(theme.tokens().detailWidth));
+        m_detail->setTargetWidth(narrow ? available : theme.scaled(340.0));
     }
     // The scope card states its own required height: a profile or theme change can
     // make its rows need more room than the previous layout pass granted, and a
@@ -1047,6 +1138,9 @@ void SyncPage::refreshColumnGeometry() {
 void SyncPage::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     reflowFilterRow();
+    // The filter row's own width is updated by the layout after this event, so
+    // re-evaluate the wrapping once the geometry is final.
+    QTimer::singleShot(0, this, [this] { reflowFilterRow(); });
     updateScopeElide();
     refreshColumnGeometry();
 }
@@ -1092,11 +1186,13 @@ QWidget* SyncPage::buildTableArea() {
     header->setStretchLastSection(false);
     header->setSortIndicatorShown(true);
     // ResizeToContents would scan every row, which is unusable at 32000 rows.
-    header->resizeSection(DiffTableModel::kStatus, 168);
-    header->resizeSection(DiffTableModel::kDirection, 132);
-    header->resizeSection(DiffTableModel::kLocal, 150);
-    header->resizeSection(DiffTableModel::kRemote, 150);
-    header->resizeSection(DiffTableModel::kDecision, 128);
+    // Fixed columns stay compact and scale with the text size so the path column
+    // keeps a readable share of the remaining width.
+    header->resizeSection(DiffTableModel::kStatus, theme.scaled(132.0));
+    header->resizeSection(DiffTableModel::kDirection, theme.scaled(104.0));
+    header->resizeSection(DiffTableModel::kLocal, theme.scaled(124.0));
+    header->resizeSection(DiffTableModel::kRemote, theme.scaled(124.0));
+    header->resizeSection(DiffTableModel::kDecision, theme.scaled(104.0));
     m_table->verticalHeader()->setVisible(false);
     m_table->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
     m_table->verticalHeader()->setDefaultSectionSize(scaledRowHeight());

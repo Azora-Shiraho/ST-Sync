@@ -108,7 +108,7 @@ private:
 
     QWidget* m_header = nullptr;
     Label* m_summary = nullptr;
-    Button* m_chevron = nullptr;
+    Button* m_toggle = nullptr;
     QScrollArea* m_scroll = nullptr;
     QWidget* m_list = nullptr;
     QVBoxLayout* m_listLayout = nullptr;

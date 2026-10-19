@@ -7,7 +7,10 @@
 #include "widgets/primitives.hpp"
 
 class QHBoxLayout;
+class QMenu;
 class QPaintEvent;
+class QResizeEvent;
+class QVBoxLayout;
 
 namespace stsync::desktop {
 class FlowLayout;
@@ -25,10 +28,15 @@ public:
     void setPage(const QString& title, const QString& subtitle);
     void setPrimaryAction(QWidget* action);
     void setSecondaryActions(const QVector<QWidget*>& actions);
-    void setConnectionSummary(const QString& text, StatusPill::Tone tone);
+    // Reflects the preview-data state on the single preview entry instead of
+    // repeating it as another badge or button.
+    void setDemoActive(bool active);
 
     int primaryActionCount() const;
     QString titleText() const;
+    // Global tools menu contents, exposed so the check run can verify that every
+    // global action is reachable with a visible label.
+    bool globalToolsVisible() const;
 
     // Opens the preview data menu. Also used by the evidence run so the menu
     // reveal can be captured from the real window.
@@ -44,20 +52,24 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
+    void updateHeight();
+    QVBoxLayout* m_root = nullptr;
+    QHBoxLayout* m_topRow = nullptr;
+    QWidget* m_actionHost = nullptr;
+    QHBoxLayout* m_toolRow = nullptr;
     Label* m_title = nullptr;
     Label* m_subtitle = nullptr;
-    StatusPill* m_status = nullptr;
     QHBoxLayout* m_primarySlot = nullptr;
     FlowLayout* m_secondarySlot = nullptr;
     QWidget* m_primary = nullptr;
     QVector<QWidget*> m_secondary;
     Button* m_demoButton = nullptr;
     SpringMenu* m_demoMenu = nullptr;
-    Button* m_themeButton = nullptr;
-    Button* m_taskButton = nullptr;
-    Button* m_setupButton = nullptr;
+    Button* m_moreButton = nullptr;
+    SpringMenu* m_moreMenu = nullptr;
 };
 
 }  // namespace stsync::desktop

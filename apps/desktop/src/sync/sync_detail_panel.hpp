@@ -81,6 +81,7 @@ private:
     Label* m_noteLabel = nullptr;
     Label* m_digestLabel = nullptr;
     StatusPill* m_statePill = nullptr;
+    Button* m_backButton = nullptr;
     Button* m_closeButton = nullptr;
     Button* m_copyButton = nullptr;
     QGridLayout* m_decisionGrid = nullptr;

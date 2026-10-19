@@ -47,49 +47,80 @@ private:
 LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id, QWidget* parent)
     : QDialog(parent), m_space(std::move(data_space)), m_mapping(std::move(mapping_id)) {
     setObjectName(QStringLiteral("legacyReceiveDialog"));
-    setWindowTitle(QStringLiteral("从旧版手机服务接收"));
+    setWindowTitle(QStringLiteral("接收暂存"));
     resize(780, 620);
+    const auto& theme = Theme::instance();
+    const int margin = theme.scaled(theme.tokens().spaceLg);
     auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    // Sheet header: what this window does plus a labeled close.
+    auto* header = new QWidget(this);
+    auto* headerLayout = new QHBoxLayout(header);
+    headerLayout->setContentsMargins(margin, theme.scaled(theme.tokens().spaceMd), margin,
+                                     theme.scaled(theme.tokens().spaceSm));
+    headerLayout->setSpacing(theme.scaled(theme.tokens().spaceSm));
+    auto* titleColumn = new QVBoxLayout();
+    titleColumn->setContentsMargins(0, 0, 0, 0);
+    titleColumn->setSpacing(theme.scaled(2.0));
+    titleColumn->addWidget(new Label(QStringLiteral("接收暂存"), TextRole::kTitle, header));
+    titleColumn->addWidget(new Label(
+        QStringLiteral("从既有手机服务接收文件到本机任务暂存区；接收内容先校验再暂存。"),
+        TextRole::kCaption, header));
+    headerLayout->addLayout(titleColumn, 1);
+    auto* close = new Button(QStringLiteral("关闭"), header);
+    close->setVariant(Button::Variant::kGhost);
+    close->setCompact(true);
+    headerLayout->addWidget(close, 0, Qt::AlignVCenter);
+    outer->addWidget(header);
+
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     auto* content = new QWidget(scroll);
     auto* layout = new QVBoxLayout(content);
     scroll->setWidget(content);
-    outer->addWidget(scroll);
-    const auto& theme = Theme::instance();
-    const int margin = theme.scaled(theme.tokens().spaceLg);
-    layout->setContentsMargins(margin, margin, margin, margin);
-    layout->setSpacing(theme.scaled(theme.tokens().spaceMd));
-    auto* explanation = new Label(
-        QStringLiteral("连接服务后，将选中文件接收到本机任务暂存区。使用 Ctrl 或 Shift 选择多个文件。"),
-        TextRole::kBody, this);
-    explanation->setWordWrap(true);
-    layout->addWidget(explanation);
+    layout->setContentsMargins(margin, theme.scaled(theme.tokens().spaceSm), margin, margin);
+    layout->setSpacing(theme.scaled(theme.tokens().spaceLg));
+
+    // Service connection: one grouped card with its form and inline status.
+    auto* connectCard = new Card(content);
+    connectCard->body()->addWidget(new SectionHeader(
+        QStringLiteral("服务连接"), QStringLiteral("连接后读取手机共享清单"), nullptr, connectCard));
+    connectCard->body()->addWidget(new Divider(connectCard));
     auto* form = new QFormLayout();
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    m_address = new QLineEdit(this);
+    m_address = new QLineEdit(connectCard);
     m_address->setObjectName(QStringLiteral("legacyAddress"));
     m_address->setAccessibleName(QStringLiteral("服务地址"));
     m_address->setPlaceholderText(QStringLiteral("http://手机地址:端口/"));
-    m_username = new QLineEdit(this);
+    m_username = new QLineEdit(connectCard);
     m_username->setObjectName(QStringLiteral("legacyUsername"));
     m_username->setAccessibleName(QStringLiteral("用户名"));
-    m_password = new QLineEdit(this);
+    m_password = new QLineEdit(connectCard);
     m_password->setObjectName(QStringLiteral("legacyPassword"));
     m_password->setAccessibleName(QStringLiteral("密码"));
     m_password->setEchoMode(QLineEdit::Password);
     form->addRow(QStringLiteral("服务地址"), m_address);
     form->addRow(QStringLiteral("用户名"), m_username);
     form->addRow(QStringLiteral("密码"), m_password);
-    m_tasks = new QComboBox(this);
+    m_tasks = new QComboBox(connectCard);
     m_tasks->setObjectName(QStringLiteral("legacyRecoveryTasks"));
     m_tasks->setAccessibleName(QStringLiteral("接收任务"));
     m_tasks->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     form->addRow(QStringLiteral("接收任务"), m_tasks);
-    layout->addLayout(form);
-    m_table = new QTableView(this);
-    m_table->setMinimumHeight(theme.scaled(160));
+    connectCard->body()->addLayout(form);
+    layout->addWidget(connectCard);
+
+    // File list and the receive result, in their own card.
+    auto* listCard = new Card(content);
+    listCard->body()->addWidget(new SectionHeader(
+        QStringLiteral("文件清单"),
+        QStringLiteral("使用 Ctrl 或 Shift 选择多个文件，接收后先校验"), nullptr, listCard));
+    listCard->body()->addWidget(new Divider(listCard));
+    m_table = new QTableView(listCard);
+    m_table->setMinimumHeight(theme.scaled(140));
     m_table->setObjectName(QStringLiteral("legacyManifest"));
     m_table->setAccessibleName(QStringLiteral("共享文件"));
     m_model = new LegacyManifestModel(this);
@@ -100,40 +131,51 @@ LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id,
     m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_table->verticalHeader()->hide();
-    layout->addWidget(m_table, 1);
-    m_status = new Label(QStringLiteral("请输入既有服务地址并连接服务。"), TextRole::kBody, this);
+    listCard->body()->addWidget(m_table, 1);
+    m_status = new Label(QStringLiteral("请输入既有服务地址并连接服务。"), TextRole::kBody,
+                         listCard);
     m_status->setObjectName(QStringLiteral("legacyStatus"));
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    layout->addWidget(m_status);
-    auto* diagnostics = new Button(QStringLiteral("开发诊断"), this);
-    diagnostics->setCheckable(true);
-    layout->addWidget(diagnostics);
-    m_diagnostics = new Label({}, TextRole::kBody, this);
-    m_diagnostics->setWordWrap(true);
-    m_diagnostics->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    layout->addWidget(m_diagnostics);
-    m_diagnostics->hide();
-    connect(diagnostics, &QAbstractButton::toggled, m_diagnostics, &QWidget::setVisible);
-
-    m_progress = new QProgressBar(this);
+    listCard->body()->addWidget(m_status);
+    m_progress = new QProgressBar(listCard);
     m_progress->setAccessibleName(QStringLiteral("接收进度"));
     m_progress->setRange(0, 1000);
-    layout->addWidget(m_progress);
-    auto* actions = new QHBoxLayout();
-    m_inspect = new Button(QStringLiteral("连接服务"), this);
+    listCard->body()->addWidget(m_progress);
+    auto* diagnostics = new Button(QStringLiteral("开发诊断"), listCard);
+    diagnostics->setCheckable(true);
+    diagnostics->setVariant(Button::Variant::kGhost);
+    listCard->body()->addWidget(diagnostics);
+    m_diagnostics = new Label({}, TextRole::kBody, listCard);
+    m_diagnostics->setWordWrap(true);
+    m_diagnostics->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    listCard->body()->addWidget(m_diagnostics);
+    m_diagnostics->hide();
+    connect(diagnostics, &QAbstractButton::toggled, m_diagnostics, &QWidget::setVisible);
+    layout->addWidget(listCard);
+    layout->addStretch(1);
+    outer->addWidget(scroll, 1);
+
+    // Sticky footer: connect is the preparation step, receive is the committed
+    // primary action, cancel stays on the left.
+    auto* footer = new QWidget(this);
+    auto* footerLayout = new QHBoxLayout(footer);
+    footerLayout->setContentsMargins(margin, theme.scaled(theme.tokens().spaceSm), margin,
+                                     theme.scaled(theme.tokens().spaceMd));
+    footerLayout->setSpacing(theme.scaled(theme.tokens().spaceSm));
+    m_inspect = new Button(QStringLiteral("连接服务"), footer);
     m_inspect->setObjectName(QStringLiteral("legacyInspect"));
-    m_receive = new Button(QStringLiteral("接收到暂存区"), this);
+    m_inspect->setVariant(Button::Variant::kSecondary);
+    m_receive = new Button(QStringLiteral("接收到暂存区"), footer);
     m_receive->setObjectName(QStringLiteral("legacyReceive"));
     m_receive->setVariant(Button::Variant::kPrimary);
-    m_cancelButton = new Button(QStringLiteral("取消任务"), this);
-    auto* close = new Button(QStringLiteral("关闭"), this);
-    actions->addWidget(m_inspect);
-    actions->addWidget(m_receive);
-    actions->addStretch();
-    actions->addWidget(m_cancelButton);
-    actions->addWidget(close);
-    layout->addLayout(actions);
+    m_cancelButton = new Button(QStringLiteral("取消任务"), footer);
+    m_cancelButton->setVariant(Button::Variant::kGhost);
+    footerLayout->addWidget(m_cancelButton);
+    footerLayout->addStretch(1);
+    footerLayout->addWidget(m_inspect);
+    footerLayout->addWidget(m_receive);
+    outer->addWidget(footer);
     connect(m_inspect, &QAbstractButton::clicked, this, [this] { inspect_node(); });
     connect(m_receive, &QAbstractButton::clicked, this, [this] { receive_selected(); });
     connect(m_cancelButton, &QAbstractButton::clicked, this, &LegacyReceiveDialog::cancel);

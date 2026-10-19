@@ -53,6 +53,32 @@ std::string profile_root_text(const QString& path) {
     return utf8_from_text(QDir::toNativeSeparators(QDir::cleanPath(path)));
 }
 
+// One settings row: description on the left, its control on the right. This is
+// the grouped-row pattern the settings page uses instead of a label stacked on
+// top of every control.
+QWidget* settingRow(const QString& label, const QString& hint, QWidget* control,
+                    QWidget* parent) {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* row = new QWidget(parent);
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(theme.scaled(t.spaceLg));
+    auto* textColumn = new QVBoxLayout();
+    textColumn->setContentsMargins(0, 0, 0, 0);
+    textColumn->setSpacing(theme.scaled(2.0));
+    textColumn->addWidget(new Label(label, TextRole::kBody, row));
+    if (!hint.isEmpty()) {
+        auto* hintLabel = new Label(hint, TextRole::kCaption, row);
+        hintLabel->setWordWrap(true);
+        textColumn->addWidget(hintLabel);
+    }
+    layout->addLayout(textColumn, 1);
+    control->setParent(row);
+    layout->addWidget(control, 0, Qt::AlignVCenter);
+    return row;
+}
+
 }  // namespace
 
 SettingsPage::SettingsPage(QWidget* parent) : Page(parent) {
@@ -60,6 +86,7 @@ SettingsPage::SettingsPage(QWidget* parent) : Page(parent) {
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
     auto* body = new PageBody(this);
+    body->setContentMaxWidth(760);
     outer->addWidget(body);
     QWidget* container = body->widget();
     QVBoxLayout* content = body->content();
@@ -107,7 +134,9 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         AppSettings::instance().setThemeMode(static_cast<ThemeMode>(index));
         refreshSystemFacts();
     });
-    card->body()->addWidget(new FormField(QStringLiteral("主题"), m_themeControl, card));
+    card->body()->addWidget(settingRow(QStringLiteral("主题"),
+                                       QStringLiteral("跟随系统时监听系统颜色方案"),
+                                       m_themeControl, card));
 
     m_motionControl = new SegmentedControl(card);
     m_motionControl->addSegment(QStringLiteral("跟随系统"));
@@ -120,9 +149,9 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         AppSettings::instance().setMotionOverride(static_cast<MotionOverride>(index));
         refreshSystemFacts();
     });
-    auto* motionField = new FormField(QStringLiteral("动态效果"), m_motionControl, card);
-    motionField->setHint(QStringLiteral("减少动态时改用直接切换或短淡入，不移动位置。"));
-    card->body()->addWidget(motionField);
+    card->body()->addWidget(settingRow(
+        QStringLiteral("动态效果"),
+        QStringLiteral("减少动态时改用直接切换或短淡入，不移动位置。"), m_motionControl, card));
 
     m_transparencyControl = new SegmentedControl(card);
     m_transparencyControl->addSegment(QStringLiteral("跟随系统"));
@@ -135,9 +164,10 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         AppSettings::instance().setTransparencyOverride(static_cast<TransparencyOverride>(index));
         refreshSystemFacts();
     });
-    auto* transparencyField = new FormField(QStringLiteral("透明度"), m_transparencyControl, card);
-    transparencyField->setHint(QStringLiteral("减少透明度或高对比度时使用实色表面与明确边界。"));
-    card->body()->addWidget(transparencyField);
+    card->body()->addWidget(settingRow(
+        QStringLiteral("透明度"),
+        QStringLiteral("减少透明度或高对比度时使用实色表面与明确边界。"),
+        m_transparencyControl, card));
 
     m_textScaleControl = new SegmentedControl(card);
     m_textScaleControl->addSegment(QStringLiteral("85%"));
@@ -152,36 +182,10 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         AppSettings::instance().setTextScale(kTextScaleSteps[clamped]);
         refreshSystemFacts();
     });
-    auto* textField = new FormField(QStringLiteral("文字大小"), m_textScaleControl, card);
-    textField->setHint(QStringLiteral("布局随文字缩放调整，行高与间距按同一比例变化。"));
-    card->body()->addWidget(textField);
-
-    auto* materialsRow = new QWidget(card);
-    auto* materialsLayout = new QHBoxLayout(materialsRow);
-    materialsLayout->setContentsMargins(0, 0, 0, 0);
-    materialsLayout->setSpacing(theme.scaled(t.spaceMd));
-    auto* materialsText = new QVBoxLayout();
-    materialsText->setContentsMargins(0, 0, 0, 0);
-    materialsText->setSpacing(theme.scaled(2.0));
-    materialsText->addWidget(
-        new Label(QStringLiteral("材料半透明（实验）"), TextRole::kBody, materialsRow));
-    auto* materialsHint = new Label(
-        QStringLiteral("当前实现为色调层次，真实背景模糊待性能与辅助功能验证后再作为增强效果。"),
-        TextRole::kCaption, materialsRow);
-    materialsHint->setWordWrap(true);
-    materialsText->addWidget(materialsHint);
-    materialsLayout->addLayout(materialsText, 1);
-    m_materialsSwitch = new Switch(materialsRow);
-    m_materialsSwitch->setAccessibleName(QStringLiteral("材料半透明"));
-    connect(m_materialsSwitch, &QAbstractButton::toggled, this, [this](bool checked) {
-        if (m_updating) {
-            return;
-        }
-        AppSettings::instance().setExperimentalMaterials(checked);
-        refreshSystemFacts();
-    });
-    materialsLayout->addWidget(m_materialsSwitch, 0, Qt::AlignVCenter);
-    card->body()->addWidget(materialsRow);
+    card->body()->addWidget(settingRow(
+        QStringLiteral("文字大小"),
+        QStringLiteral("布局随文字缩放调整，行高与间距按同一比例变化。"),
+        m_textScaleControl, card));
 
     auto* contrastRow = new QWidget(card);
     auto* contrastLayout = new QHBoxLayout(contrastRow);
@@ -751,7 +755,6 @@ void SettingsPage::syncFromSettings() {
         }
     }
     m_textScaleControl->setCurrentIndex(scaleIndex);
-    m_materialsSwitch->setChecked(settings.experimentalMaterials());
     m_contrastSwitch->setChecked(settings.highContrastOverride() ||
                                 Theme::instance().highContrast());
     m_sourceBox->setCurrentIndex(settings.downloadSource() == QLatin1String("mirror")   ? 1

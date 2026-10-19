@@ -111,6 +111,7 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
     auto* body = new PageBody(this);
+    body->setContentMaxWidth(760);
     outer->addWidget(body);
     QWidget* container = body->widget();
     QVBoxLayout* content = body->content();
