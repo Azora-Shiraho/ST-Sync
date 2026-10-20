@@ -26,10 +26,14 @@
 #include "engine/toolchain.hpp"
 #include "main_window.hpp"
 #include "onboarding/setup_dialog.hpp"
+#include "pages/native_deployment_dialog.hpp"
+#include "runtime/native_task_store.hpp"
 
 using stsync::desktop::AppSettings;
 using stsync::desktop::MainWindow;
 using stsync::desktop::MotionOverride;
+using stsync::desktop::NativeDeploymentDialog;
+using stsync::desktop::NativeTaskStore;
 using stsync::desktop::SelfCheckReport;
 using stsync::desktop::Theme;
 using stsync::desktop::ThemeMode;
@@ -118,6 +122,16 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption openReceiveOption(
         QStringLiteral("open-receive"),
         QStringLiteral("Open the receive-from-existing-service dialog (evidence run)"));
+    const QCommandLineOption openDeploymentEvidenceOption(
+        QStringLiteral("open-deployment-evidence"),
+        QStringLiteral("Open the formal deployment dialog with an isolated received-task store"),
+        QStringLiteral("identity-path"));
+    const QCommandLineOption deploymentPeerOption(
+        QStringLiteral("deployment-peer"),
+        QStringLiteral("Paired device identity in the isolated task store"), QStringLiteral("id"));
+    const QCommandLineOption deploymentStagingOption(
+        QStringLiteral("deployment-staging"),
+        QStringLiteral("Dedicated verified receive staging root"), QStringLiteral("path"));
     const QCommandLineOption openSetupOption(
         QStringLiteral("open-setup"),
         QStringLiteral("Show the first-run setup sheet without blocking (evidence run)"));
@@ -226,6 +240,7 @@ int main(int argc, char* argv[]) {
                        captureOption,
                        captureDelayOption, exitAfterOption, selfCheckOption, visualCheckOption,
                        openConnectionOption, openReceiveOption, openSetupOption, selectOption,
+                       openDeploymentEvidenceOption, deploymentPeerOption, deploymentStagingOption,
                        tasksOption, menuOption, captureScreenOption, auditOption, verifyRunOption,
                        verifyInstanceOption, verifyDataOption, verifyPortOption,
                        verifyTimeoutOption, verifyInstallOption, verifyInstallRootOption,
@@ -311,6 +326,20 @@ int main(int argc, char* argv[]) {
             if (auto* entry = window.findChild<QAbstractButton*>(QStringLiteral("legacyReceiveEntry"))) {
                 entry->click();
             }
+        });
+    }
+    if (parser.isSet(openDeploymentEvidenceOption)) {
+        const QString identityPath = parser.value(openDeploymentEvidenceOption);
+        const QString peer = parser.value(deploymentPeerOption);
+        const QString stagingRoot = parser.value(deploymentStagingOption);
+        QTimer::singleShot(700, &window, [&window, identityPath, peer, stagingRoot] {
+            NativeTaskStore tasks(identityPath + QStringLiteral(".tasks"));
+            QString loadError;
+            tasks.load(&loadError);
+            NativeDeploymentDialog deployment(identityPath, peer, QStringLiteral("验收设备"),
+                                               stagingRoot, &tasks, window.profile(),
+                                               window.tavernRunner(), &window);
+            deployment.exec();
         });
     }
     if (parser.isSet(onboardingOption)) {

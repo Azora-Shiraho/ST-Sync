@@ -106,8 +106,32 @@ if ($ninja -and $binaryDir -and (Test-Path $binaryDir)) {
 
 if (-not $SkipTests) {
     Write-Host "== test ($Preset) =="
-    & cmd.exe /c "$consoleCodePage ctest --preset $Preset"
-    if ($LASTEXITCODE -ne 0) { throw "tests failed with exit code $LASTEXITCODE" }
+    $testRun = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+    $testRoot = Join-Path $repoRoot "build/evidence/windows-ctest-$Preset-$testRun"
+    $testEnvironment = @{
+        STSYNC_RUN_STORE_DIR = Join-Path $testRoot 'run-store'
+        STSYNC_SETTINGS_FILE = Join-Path $testRoot 'settings.ini'
+        APPDATA = Join-Path $testRoot 'appdata-roaming'
+        LOCALAPPDATA = Join-Path $testRoot 'appdata-local'
+    }
+    foreach ($path in @($testEnvironment.Values | Where-Object { $_ -ne $testEnvironment.STSYNC_SETTINGS_FILE })) {
+        New-Item -ItemType Directory -Force -Path $path | Out-Null
+    }
+    $previousEnvironment = @{}
+    foreach ($name in $testEnvironment.Keys) {
+        $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $testEnvironment[$name], 'Process')
+    }
+    $testExitCode = 1
+    try {
+        & cmd.exe /c "$consoleCodePage ctest --preset $Preset"
+        $testExitCode = $LASTEXITCODE
+    } finally {
+        foreach ($name in $previousEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name], 'Process')
+        }
+    }
+    if ($testExitCode -ne 0) { throw "tests failed with exit code $testExitCode" }
 }
 
 Write-Host "== done =="

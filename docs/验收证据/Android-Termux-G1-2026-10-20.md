@@ -35,6 +35,7 @@
 - [命令成功与 Node 版本](Android-Termux-G1-2026-10-20/命令成功与Node版本.png)
 - [固定命令入口失败](Android-Termux-G1-2026-10-20/固定命令入口失败.png)
 - [系统拒绝后的权限状态](Android-Termux-G1-2026-10-20/系统拒绝后的权限状态.png)
+- 本轮 ADB 现场核对：独立 `layoutQa` 的 `com.termux.permission.RUN_COMMAND` 为 `granted=true`；从运行环境页重新提交固定中文参数探测，界面显示退出状态 0。截图与权限状态位于 `build/evidence/android-termux-g1-20261020/current-adb-check`。
 - `:app:assembleLayoutQa` 构建成功；安装与操作范围仅为独立 `layoutQa` 包。
 
 ## 尚未验证
