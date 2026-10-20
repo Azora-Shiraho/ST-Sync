@@ -45,6 +45,12 @@ android {
         release {
             isMinifyEnabled = false
         }
+        create("layoutQa") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".layoutqa"
+            matchingFallbacks += listOf("debug")
+            isDebuggable = true
+        }
     }
 
     externalNativeBuild {
@@ -55,6 +61,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

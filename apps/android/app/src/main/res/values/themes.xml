@@ -2,5 +2,7 @@
 <!-- Platform theme so the P0 shell does not pull in a design library before the
      interface stage selects one. -->
 <resources>
-    <style name="Theme.Stsync" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Stsync" parent="android:Theme.Material.NoActionBar">
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
 </resources>

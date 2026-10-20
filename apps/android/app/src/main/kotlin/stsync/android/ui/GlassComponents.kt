@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +39,12 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -68,12 +76,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Shape as FoundationShape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 
 // Reusable translucent material. Three tiers encode hierarchy: structure bars,
 // content cards and floating surfaces. API 31+ blurs a sampled copy of the
@@ -91,7 +102,7 @@ fun GlassSurface(
     val material = LocalUiMaterial.current
     if (material == UiMaterial.Classic) {
         // Classic solid material: no background sampling, no blur, no highlight.
-        val classicShape = RoundedCornerShape(16.dp)
+        val classicShape = shape
         Box(
             modifier
                 .shadow(
@@ -286,21 +297,38 @@ fun GlassScaffold(
     title: String,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
+    bottomActions: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     AuroraBackground {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            GlassTopAppBar(title = title, onBack = onBack, actions = actions)
+        Column(Modifier.fillMaxSize()) {
+            GlassTopAppBar(
+                title = title,
+                onBack = onBack,
+                actions = actions,
+                modifier = Modifier.fillMaxWidth().statusBarsPadding(),
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
                 content = content,
             )
-            Spacer(Modifier.height(12.dp))
+            if (bottomActions != null) {
+                GlassSurface(
+                    tier = GlassTier.Structure,
+                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                    modifier = Modifier.fillMaxWidth().imePadding(),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                ) {
+                    bottomActions()
+                }
+            } else {
+                Spacer(Modifier.height(8.dp))
+            }
         }
     }
 }
@@ -310,41 +338,33 @@ fun GlassTopAppBar(
     title: String,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalGlassPalette.current
-    GlassSurface(
-        tier = GlassTier.Structure,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+    Row(
+        modifier = modifier.padding(horizontal = 20.dp, vertical = 8.dp).heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onBack)
-                        .semantics { contentDescription = "返回" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(Modifier.size(22.dp)) { drawChevron(palette.textPrimary, forward = false) }
-                }
+        if (onBack != null) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = "返回", onClick = onBack)
+                    .semantics { contentDescription = "返回" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(22.dp)) { drawChevron(palette.textPrimary, forward = false) }
             }
-            Text(
-                text = title,
-                style = if (onBack == null) {
-                    MaterialTheme.typography.headlineMedium
-                } else {
-                    MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp)
-                },
-                color = palette.textPrimary,
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
         }
+        Text(
+            text = title,
+            style = if (onBack == null) MaterialTheme.typography.headlineMedium
+            else MaterialTheme.typography.titleLarge,
+            color = palette.textPrimary,
+            modifier = Modifier.weight(1f).padding(start = if (onBack == null) 0.dp else 4.dp, end = 8.dp),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, content = actions)
     }
 }
 
@@ -355,7 +375,7 @@ fun SettingsAction(onClick: () -> Unit) {
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = "设置", onClick = onClick)
             .semantics { contentDescription = "设置" },
         contentAlignment = Alignment.Center,
     ) {
@@ -364,10 +384,97 @@ fun SettingsAction(onClick: () -> Unit) {
 }
 
 @Composable
+fun AppBottomNavigation(
+    selected: String,
+    attentionCount: Int,
+    onSelect: (String) -> Unit,
+) {
+    val palette = LocalGlassPalette.current
+    GlassSurface(
+        tier = GlassTier.Structure,
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(0.dp),
+    ) {
+        NavigationBar(
+            containerColor = Color.Transparent,
+            contentColor = palette.textPrimary,
+            tonalElevation = 0.dp,
+            windowInsets = NavigationBarDefaults.windowInsets,
+        ) {
+            val items = listOf("devices" to "设备", "activity" to "活动", "settings" to "设置")
+            items.forEach { (key, label) ->
+                val isSelected = selected == key
+                NavigationBarItem(
+                    selected = isSelected,
+                    onClick = { onSelect(key) },
+                    icon = {
+                        if (key == "activity" && attentionCount > 0) {
+                            BadgedBox(badge = {
+                                Badge { Text(if (attentionCount > 9) "9+" else attentionCount.toString()) }
+                            }) {
+                                TabGlyph(key, isSelected)
+                            }
+                        } else {
+                            TabGlyph(key, isSelected)
+                        }
+                    },
+                    label = { Text(label) },
+                    alwaysShowLabel = true,
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = palette.accent,
+                        selectedTextColor = palette.accent,
+                        indicatorColor = palette.accent.copy(alpha = 0.14f),
+                        unselectedIconColor = palette.textSecondary,
+                        unselectedTextColor = palette.textSecondary,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabGlyph(section: String, selected: Boolean) {
+    val palette = LocalGlassPalette.current
+    val color = if (selected) palette.accent else palette.textSecondary
+    Canvas(Modifier.size(24.dp)) {
+        when (section) {
+            "devices" -> {
+                val stroke = size.minDimension * 0.09f
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(size.width * 0.16f, size.height * 0.14f),
+                    size = Size(size.width * 0.68f, size.height * 0.57f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension * 0.08f),
+                    style = Stroke(stroke),
+                )
+                drawLine(color, Offset(size.width * 0.5f, size.height * 0.72f), Offset(size.width * 0.5f, size.height * 0.84f), stroke)
+                drawLine(color, Offset(size.width * 0.32f, size.height * 0.87f), Offset(size.width * 0.68f, size.height * 0.87f), stroke)
+            }
+            "activity" -> {
+                val points = listOf(
+                    Offset(size.width * 0.10f, size.height * 0.56f),
+                    Offset(size.width * 0.31f, size.height * 0.56f),
+                    Offset(size.width * 0.43f, size.height * 0.28f),
+                    Offset(size.width * 0.58f, size.height * 0.75f),
+                    Offset(size.width * 0.72f, size.height * 0.43f),
+                    Offset(size.width * 0.90f, size.height * 0.43f),
+                )
+                points.zipWithNext().forEach { (from, to) ->
+                    drawLine(color, from, to, strokeWidth = size.minDimension * 0.10f)
+                }
+            }
+            else -> drawSettingsGlyph(color)
+        }
+    }
+}
+
+@Composable
 fun SectionHeader(title: String, actionText: String? = null, onAction: (() -> Unit)? = null) {
     val palette = LocalGlassPalette.current
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -389,16 +496,20 @@ fun SectionCaption(text: String) {
         text = text,
         style = MaterialTheme.typography.bodySmall,
         color = palette.textSecondary,
-        modifier = Modifier.padding(start = 4.dp),
+        modifier = Modifier.padding(horizontal = 16.dp),
     )
 }
 
 @Composable
 fun ListGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    GlassSurface(
-        tier = GlassTier.Content,
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+    val palette = LocalGlassPalette.current
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.solidSurface)
+            .border(1.dp, palette.hairline, shape),
         content = content,
     )
 }
@@ -409,7 +520,7 @@ fun RowDivider() {
     Box(
         Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp)
+            .padding(start = 16.dp, end = 16.dp)
             .height(1.dp)
             .background(palette.hairline),
     )
@@ -425,32 +536,48 @@ fun ListRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalGlassPalette.current
-    Row(
+    val largeText = LocalDensity.current.fontScale >= 1.7f
+    androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (leading != null) {
-            leading()
-            Spacer(Modifier.width(12.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (danger) palette.danger else palette.textPrimary,
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = title, onClick = onClick)
+                } else Modifier,
             )
-            if (subtitle != null) {
-                Spacer(Modifier.height(2.dp))
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        val stackTrailing = largeText || maxWidth < 320.dp
+        val rowContent: @Composable RowScope.() -> Unit = {
+            if (leading != null) {
+                leading()
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (danger) palette.danger else palette.textPrimary,
+                )
+                if (subtitle != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                }
+            }
+            if (!stackTrailing && trailing != null) {
+                Spacer(Modifier.width(10.dp))
+                trailing()
             }
         }
-        if (trailing != null) {
-            Spacer(Modifier.width(10.dp))
-            trailing()
+        if (stackTrailing && trailing != null) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically, content = rowContent)
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { trailing() }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = rowContent)
         }
     }
 }

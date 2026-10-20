@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,213 +15,220 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import stsync.android.NativeInbox
 import stsync.android.NativeNode
 
-// Receive screen: remote scope as list rows, selection, progress, results and
-// task records. Technical identities stay out of this page.
 @Composable
-fun ReceivePage(node: NativeNode, onBack: () -> Unit) {
+fun ReceivePage(
+    node: NativeNode,
+    sourcePeer: String,
+    onBack: () -> Unit,
+    onOpenTask: (String) -> Unit,
+) {
     val status by node.status.collectAsState()
     val received by node.push.stateFlow.collectAsState()
     val palette = LocalGlassPalette.current
-    val connected = status.connectedPeer.isNotEmpty()
-    var selected by remember { mutableStateOf(setOf<String>()) }
-
-    val notVerified = received.entries.filter { it.state != "verified" }
+    val connected = status.connectedPeer.isNotEmpty() && received.attached
+    val sourceName = if (connected && received.peerName.isNotEmpty()) received.peerName else node.peerName(sourcePeer)
+    var selectedPaths by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val entryPaths = received.entries.map { it.path }.toSet()
-    LaunchedEffect(entryPaths) { selected = selected.intersect(entryPaths) }
+    val notVerified = received.entries.filter { it.state != "verified" }
+    val selectablePaths = notVerified.map { it.path }.toSet()
+    val selected = selectedPaths.toSet().intersect(selectablePaths)
 
-    GlassScaffold(title = "接收电脑文件", onBack = onBack) {
-        if (!connected) {
-            ListGroup {
-                EmptyState("电脑连接已断开，请返回设备页允许电脑连接。")
+    LaunchedEffect(entryPaths) {
+        selectedPaths = selectedPaths.filter { it in entryPaths }
+    }
+
+    val canRetry = received.paused && received.entries.any {
+        it.state == "failed" || it.state == "interrupted" || it.state == "none"
+    }
+
+    GlassScaffold(
+        title = "接收文件",
+        onBack = onBack,
+        bottomActions = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("已选 ${selected.size} 项", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Text(
+                        if (received.stagedCount > 0) "已校验暂存 ${received.stagedCount} 项" else "选择要接收的文件",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                }
+                GlassPrimaryButton(
+                    text = when {
+                        received.currentPath.isNotEmpty() -> "正在接收"
+                        canRetry -> "重试失败项"
+                        else -> "接收"
+                    },
+                    enabled = when {
+                        received.currentPath.isNotEmpty() -> false
+                        canRetry -> connected
+                        else -> connected && received.scopeReady && selected.isNotEmpty()
+                    },
+                    onClick = {
+                        if (canRetry) node.push.retryFailed()
+                        else {
+                            node.push.receive(selected.toList())
+                            selectedPaths = emptyList()
+                        }
+                    },
+                )
             }
-            GlassPrimaryButton(text = "返回设备连接", onClick = onBack)
-            return@GlassScaffold
-        }
-
-        SectionHeader(
-            title = "电脑共享范围",
-            actionText = if (received.manifestAvailable) "查看清单" else null,
-            onAction = { node.push.refresh() },
-        )
+        },
+    ) {
+        SectionHeader("来源电脑")
         ListGroup {
             ListRow(
-                title = "共享清单",
-                subtitle = if (received.manifestAvailable) {
-                    received.manifestState
-                } else {
-                    "电脑尚未配置共享目录，或对方版本暂不支持从电脑接收文件。"
-                },
+                title = sourceName,
+                subtitle = "电脑端已授权的共享文件夹 · 列表显示范围内相对路径",
                 trailing = {
                     StateChip(
-                        text = if (received.scopeReady) "已就绪" else if (received.manifestAvailable) "获取中" else "不可用",
-                        tone = if (received.scopeReady) StatusTone.Connected else StatusTone.Idle,
+                        text = if (connected) "已连接" else "已断开",
+                        tone = if (connected) StatusTone.Connected else StatusTone.Idle,
                     )
                 },
             )
         }
 
-        if (received.entries.isNotEmpty()) {
-            SectionHeader("电脑共享内容")
+        if (received.currentPath.isNotEmpty()) {
+            SectionHeader("正在接收")
             ListGroup {
-                received.entries.forEachIndexed { index, entry ->
-                    if (index > 0) RowDivider()
-                    ListRow(
-                        title = entry.path,
-                        subtitle = NativeInbox.formatBytes(entry.sizeBytes),
-                        leading = {
-                            Checkbox(
-                                checked = entry.path in selected && entry.state != "verified",
-                                onCheckedChange = null,
-                                enabled = entry.state != "verified",
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = palette.accent,
-                                    uncheckedColor = palette.textSecondary,
-                                    checkmarkColor = palette.onAccent,
-                                ),
-                            )
-                        },
-                        onClick = if (entry.state == "verified") {
-                            null
-                        } else {
-                            {
-                                selected = if (entry.path in selected) {
-                                    selected - entry.path
-                                } else {
-                                    selected + entry.path
-                                }
-                            }
-                        },
-                        trailing = {
-                            StateChip(taskStateLabel(entry.state), taskStateTone(entry.state))
-                        },
-                    )
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassPrimaryButton(
-                    text = "接收选中文件",
-                    enabled = selected.any { path -> notVerified.any { it.path == path } },
-                    onClick = {
-                        node.push.receive(selected.toList())
-                        selected = emptySet()
-                    },
-                )
-                GlassSecondaryButton(
-                    text = "全部接收",
-                    onClick = {
-                        node.push.receive(notVerified.map { it.path })
-                        selected = emptySet()
-                    },
-                )
-            }
-        }
-
-        SectionHeader("接收进度")
-        ListGroup {
-            if (received.currentPath.isNotEmpty()) {
+                val fraction = if (received.currentTotal > 0) {
+                    (received.currentTransferred.toDouble() / received.currentTotal.toDouble()).coerceIn(0.0, 1.0)
+                } else 0.0
                 ListRow(
-                    title = "正在接收：" + received.currentPath,
+                    title = received.currentPath.substringAfterLast('/'),
                     subtitle = NativeInbox.formatBytes(received.currentTransferred) + " / " +
                         NativeInbox.formatBytes(received.currentTotal),
                 )
-                val fraction = if (received.currentTotal > 0) {
-                    received.currentTransferred.toFloat() / received.currentTotal
-                } else {
-                    0f
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+                    GlassProgressBar(fraction.toFloat())
                 }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    GlassProgressBar(progress = fraction)
-                }
-            } else {
-                EmptyState("尚未开始接收。")
-            }
-            if (received.message.isNotEmpty()) {
                 RowDivider()
-                ListRow(
-                    title = received.message,
-                    danger = received.lastError.isNotEmpty(),
+                GlassTextButton(
+                    text = "取消接收",
+                    danger = true,
+                    onClick = { node.push.cancel() },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (received.receiving || received.paused) {
-                RowDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (received.receiving && !received.paused) {
-                        GlassSecondaryButton(text = "取消本次接收", onClick = { node.push.cancel() })
-                    }
-                    if (received.paused) {
-                        GlassPrimaryButton(text = "继续接收", onClick = { node.push.resume() })
-                        GlassSecondaryButton(text = "重试", onClick = { node.push.retryFailed() })
-                    }
-                }
+            SectionHeader("任务详情")
+            ListGroup {
+                ListRow(
+                    title = "查看此任务",
+                    subtitle = "进度、设备状态和恢复操作",
+                    onClick = { onOpenTask(received.currentTaskId) },
+                    trailing = { TrailingChevron() },
+                )
             }
         }
 
-        SectionHeader("接收结果")
-        ListGroup {
-            ListRow(
-                title = "已暂存 " + received.stagedCount + " 项",
-                subtitle = NativeInbox.formatBytes(received.stagedBytes) + " · 未部署",
-            )
-            if (received.results.isEmpty()) {
+        if (!connected) {
+            SectionHeader("连接已中断")
+            ListGroup {
+                EmptyState("电脑连接已断开。已校验的文件保留在暂存区；重新连接后可以恢复接收。")
                 RowDivider()
-                EmptyState("尚未接收内容。")
-            } else {
-                received.results.forEach { row ->
+                ListRow(title = "下一步", subtitle = "返回设备详情，等待电脑重新连接后再查看共享清单。")
+            }
+            GlassSecondaryButton(text = "返回设备详情", onClick = onBack, modifier = Modifier.fillMaxWidth())
+        } else if (!received.manifestAvailable) {
+            SectionHeader("接收能力不可用")
+            ListGroup {
+                EmptyState("这台电脑当前未开放文件接收能力。请检查电脑端共享设置和应用版本。")
+            }
+        } else if (!received.scopeReady) {
+            val failed = received.manifestState.startsWith("获取清单失败")
+            SectionHeader(if (failed) "读取共享清单失败" else "正在读取共享清单")
+            ListGroup {
+                ListRow(
+                    title = if (failed) "无法读取文件列表" else "请稍候",
+                    subtitle = if (failed) received.message.ifEmpty { "检查连接和共享权限后重试。" }
+                    else received.manifestState.ifEmpty { "正在读取电脑已授权的共享文件夹。" },
+                    danger = failed,
+                )
+                if (failed) {
                     RowDivider()
+                    GlassTextButton(
+                        text = "重新读取",
+                        onClick = { node.push.refresh() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        } else if (received.entries.isEmpty()) {
+            SectionHeader("共享文件")
+            ListGroup {
+                EmptyState("这个共享文件夹中没有可接收的文件。")
+            }
+        } else {
+            SectionHeader(
+                title = "共享文件（${received.entries.size} 项）",
+                actionText = if (notVerified.isNotEmpty()) {
+                    if (selected.size == selectablePaths.size) "取消全选" else "全选"
+                } else null,
+                onAction = {
+                    selectedPaths = if (selected.size == selectablePaths.size) emptyList() else selectablePaths.toList()
+                }.takeIf { notVerified.isNotEmpty() },
+            )
+            ListGroup {
+                received.entries.forEachIndexed { index, file ->
+                    if (index > 0) RowDivider()
+                    val checked = file.path in selected
+                    val enabled = file.state != "verified" && received.currentPath.isEmpty()
                     ListRow(
-                        title = row.path,
-                        subtitle = NativeInbox.formatBytes(row.sizeBytes),
-                        trailing = { StateChip(taskStateLabel(row.state), taskStateTone(row.state)) },
+                        title = file.path,
+                        subtitle = NativeInbox.formatBytes(file.sizeBytes) + " · " + taskStateLabel(file.state),
+                        onClick = if (enabled) {
+                            { selectedPaths = if (checked) selectedPaths - file.path else selectedPaths + file.path }
+                        } else null,
+                        trailing = {
+                            if (file.state == "verified") {
+                                StateChip("已暂存", StatusTone.Connected)
+                            } else {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = if (enabled) { value ->
+                                        selectedPaths = if (value) selectedPaths + file.path else selectedPaths - file.path
+                                    } else null,
+                                    enabled = enabled,
+                                )
+                            }
+                        },
                     )
                 }
             }
         }
 
-        SectionHeader(
-            title = "任务",
-            actionText = if (received.queryAvailable) "刷新任务" else null,
-            onAction = { node.push.queryRemoteTasks() },
-        )
-        ListGroup {
-            ListRow(
-                title = "本机接收任务",
-                subtitle = if (received.localTasks.isEmpty()) "暂无任务记录" else
-                    received.localTasks.size.toString() + " 项",
-            )
-            received.localTasks.take(5).forEach { task ->
-                RowDivider()
+        if (received.lastError.isNotEmpty() && !received.manifestState.startsWith("获取清单失败")) {
+            SectionHeader("接收状态")
+            ListGroup {
                 ListRow(
-                    title = "任务：" + task.path + " · " + taskStateLabel(task.state),
-                    subtitle = task.peerName + " · " + NativeInbox.formatBytes(task.sizeBytes),
-                    trailing = { StateChip(taskStateLabel(task.state), taskStateTone(task.state)) },
+                    title = received.message.ifEmpty { "接收失败" },
+                    subtitle = if (received.stagedCount > 0) "已校验的文件仍保留在暂存区。" else null,
+                    danger = true,
                 )
             }
-            RowDivider()
-            ListRow(
-                title = "电脑任务",
-                subtitle = received.taskQuery,
-            )
-            received.remoteTasks.take(5).forEach { task ->
-                RowDivider()
+        } else if (received.stagedCount > 0 && received.currentPath.isEmpty()) {
+            SectionHeader("已接收")
+            ListGroup {
                 ListRow(
-                    title = "任务：" + task.path + " · " + taskStateLabel(task.state),
-                    subtitle = NativeInbox.formatBytes(task.sizeBytes) + " · " +
-                        NativeInbox.formatBytes(task.transferredBytes) + " 已服务",
-                    trailing = { StateChip(taskStateLabel(task.state), taskStateTone(task.state)) },
+                    title = "已校验暂存 ${received.stagedCount} 项",
+                    subtitle = NativeInbox.formatBytes(received.stagedBytes) + " · 文件已接收，尚未写入酒馆",
+                    onClick = { onOpenTask(received.results.firstOrNull()?.taskId.orEmpty()) },
+                    trailing = { TrailingChevron() },
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
     }
 }

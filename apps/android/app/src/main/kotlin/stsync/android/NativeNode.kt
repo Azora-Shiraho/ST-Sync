@@ -60,6 +60,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
     private val names = context.getSharedPreferences("native-peer-names", Context.MODE_PRIVATE)
 
     fun sharedName(peer: String): String = shares.grant(peer)?.name ?: "尚未选择"
+    fun sharedPath(peer: String): String = shares.displayPath(peer) ?: sharedName(peer)
     fun hasShare(peer: String): Boolean = shares.grant(peer) != null
     fun peerName(id: String): String = names.getString(id, "已保存的电脑") ?: "已保存的电脑"
 

@@ -19,6 +19,19 @@ class NativeShares(private val context: Context) {
         val o = JSONObject(it)
         Grant(Uri.parse(o.getString("uri")), o.getString("mapping"), o.getString("root"), o.getString("name"))
     } }.getOrNull()
+    fun displayPath(peer: String): String? = grant(peer)?.let { saved ->
+        runCatching {
+            val documentId = Documents.getTreeDocumentId(saved.uri)
+            val volume = documentId.substringBefore(':')
+            val relative = documentId.substringAfter(':', "")
+            val root = if (volume.equals("primary", ignoreCase = true)) {
+                "/storage/emulated/0"
+            } else {
+                "/storage/" + volume
+            }
+            if (relative.isEmpty()) root else "$root/$relative"
+        }.getOrNull()
+    }
     @Synchronized fun allow(peer: String, uri: Uri) {
         require(uri.scheme == "content" && uri.authority == "com.android.externalstorage.documents")
         val name = document(uri, Documents.getTreeDocumentId(uri)).second

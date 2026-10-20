@@ -2,6 +2,7 @@ package stsync.android.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,14 +20,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import stsync.android.NativeNode
+import stsync.android.NativePush
 
-// Per-computer detail: connection state, shared folder authorization, receiving,
-// task query and the destructive removal action in its own section.
 @Composable
 fun DeviceDetailPage(
     node: NativeNode,
     peer: String,
     onReceive: () -> Unit,
+    onOpenTask: (String) -> Unit,
+    onOpenActivity: () -> Unit,
     onBack: () -> Unit,
 ) {
     val status by node.status.collectAsState()
@@ -45,126 +47,134 @@ fun DeviceDetailPage(
     }
 
     GlassScaffold(title = node.peerName(peer), onBack = onBack) {
-        SectionHeader("连接")
+        SectionHeader("设备")
         ListGroup {
             ListRow(
-                title = "状态",
+                title = "连接状态",
+                subtitle = if (connected) "电脑已连接到这部手机。" else "连接已中断。请在电脑重新选择这部手机。",
                 trailing = {
-                    StatusPill(
-                        text = if (connected) "已连接" else "可重新连接",
+                    StateChip(
+                        text = if (connected) "已连接" else "已断开",
                         tone = if (connected) StatusTone.Connected else StatusTone.Idle,
                     )
                 },
             )
             RowDivider()
+            ListRow(title = "最近连接", subtitle = node.lastSeen(peer))
+        }
+
+        SectionHeader("共享给这台电脑的文件夹")
+        ListGroup {
             ListRow(
-                title = "最近连接",
+                title = "共享状态",
+                subtitle = if (node.hasShare(peer)) {
+                    node.sharedName(peer) + " · 允许此电脑只读访问"
+                } else {
+                    "尚未选择。电脑只能读取你授权的文件夹。"
+                },
                 trailing = {
-                    Text(
-                        text = node.lastSeen(peer),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
+                    StateChip(
+                        text = if (node.hasShare(peer)) "已授权" else "未选择",
+                        tone = if (node.hasShare(peer)) StatusTone.Connected else StatusTone.Idle,
                     )
                 },
             )
-        }
-
-        SectionHeader("共享文件夹")
-        ListGroup {
-            ListRow(
-                title = "共享文件夹",
-                subtitle = if (node.hasShare(peer)) {
-                    node.sharedName(peer) + " · 已授予读取权限"
-                } else {
-                    "尚未选择。电脑只能读取你选中的文件夹。"
-                },
-                trailing = {
-                    if (node.hasShare(peer)) {
-                        GlassTextButton(
-                            text = "停止共享",
-                            onClick = {
-                                shareError = runCatching { node.removeShare(peer) }.exceptionOrNull()?.let {
-                                    "未能停止共享，请重试。"
-                                }
-                            },
-                        )
-                    }
-                },
-            )
+            if (node.hasShare(peer)) {
+                RowDivider()
+                ListRow(title = "完整位置", subtitle = node.sharedPath(peer))
+            }
             RowDivider()
             ListRow(
-                title = "选择同步内容",
-                subtitle = "通过系统文件夹选择器授予只读访问。",
+                title = if (node.hasShare(peer)) "更换共享文件夹" else "选择共享文件夹",
+                subtitle = "通过 Android 文件夹选择器授予读取权限。",
                 onClick = {
                     shareError = null
                     folderPicker.launch(null)
                 },
                 trailing = { TrailingChevron() },
             )
+            if (node.hasShare(peer)) {
+                RowDivider()
+                ListRow(
+                    title = "停止共享",
+                    subtitle = "撤销这台电脑的后续读取权限。",
+                    onClick = {
+                        shareError = runCatching { node.removeShare(peer) }.exceptionOrNull()?.let {
+                            "未能停止共享，请重试。"
+                        }
+                    },
+                    danger = true,
+                )
+            }
         }
         shareError?.let {
             Text(
                 text = it,
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.danger,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
         }
 
-        SectionHeader("接收")
+        SectionHeader("从这台电脑接收文件")
         ListGroup {
             ListRow(
-                title = "接收电脑文件",
+                title = "查看共享文件",
                 subtitle = when {
-                    !connected -> "电脑连接已断开，连接后可接收"
-                    !push.manifestAvailable -> "电脑尚未配置共享目录，或对方版本暂不支持"
-                    else -> push.manifestState
+                    !connected -> "电脑连接已中断。重新连接后可以读取清单。"
+                    !push.manifestAvailable -> "电脑尚未开放文件接收能力。请检查电脑端共享设置。"
+                    push.scopeReady -> push.manifestState
+                    else -> "查看电脑共享文件夹中的内容。"
                 },
                 onClick = onReceive,
                 trailing = { TrailingChevron() },
             )
         }
 
-        SectionHeader("任务")
+        val tasks = remember(push.localTasks, push.remoteTasks, peer) {
+            (push.localTasks + push.remoteTasks)
+                .filter { it.peerId == peer }
+                .distinctBy { it.taskId.ifEmpty { it.path + it.updatedUtc } }
+                .sortedByDescending { it.updatedUtc }
+                .take(3)
+        }
+        SectionHeader("最近活动", if (tasks.isNotEmpty()) "查看全部" else null, onOpenActivity.takeIf { tasks.isNotEmpty() })
         ListGroup {
-            ListRow(
-                title = "刷新任务",
-                subtitle = push.taskQuery,
-                onClick = if (push.queryAvailable) {
-                    { node.push.queryRemoteTasks() }
-                } else {
-                    null
-                },
-                trailing = if (push.queryAvailable) {
-                    { TrailingChevron() }
-                } else {
-                    null
-                },
-            )
+            if (tasks.isEmpty()) {
+                EmptyState("与这台电脑有关的任务会显示在这里。")
+            } else {
+                tasks.forEachIndexed { index, task ->
+                    if (index > 0) RowDivider()
+                    val state = if (task.taskId == push.currentTaskId) "receiving" else task.state
+                    ListRow(
+                        title = task.path.substringAfterLast('/'),
+                        subtitle = taskStateLabel(state),
+                        onClick = { onOpenTask(task.taskId) },
+                        trailing = { StateChip(taskStateLabel(state), taskStateTone(state)) },
+                    )
+                }
+            }
         }
 
-        SectionHeader("危险操作")
+        Spacer(Modifier.height(8.dp))
+        SectionHeader("移除设备")
         ListGroup {
             ListRow(
-                title = "移除设备",
-                subtitle = "移除后再次连接需要重新允许，手机上的文件会保留。",
+                title = "移除此电脑",
+                subtitle = "撤销连接与共享授权。手机上的文件会保留。",
                 danger = true,
                 onClick = { confirmRemove = true },
                 trailing = { TrailingChevron() },
             )
         }
-        Spacer(Modifier.height(8.dp))
     }
 
     if (confirmRemove) {
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
-            title = { Text("移除设备") },
+            title = { Text("移除此电脑") },
             text = {
-                Text(
-                    "移除 " + node.peerName(peer) +
-                        " 的连接权限。再次连接时需要重新允许，手机上的文件会保留。",
-                )
+                Text("移除 " + node.peerName(peer) + " 的连接和共享授权。再次连接时需要重新允许，手机上的文件会保留。")
             },
             confirmButton = {
                 TextButton(onClick = {

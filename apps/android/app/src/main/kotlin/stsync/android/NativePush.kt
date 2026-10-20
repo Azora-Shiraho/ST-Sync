@@ -40,6 +40,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         val transferredBytes: Long,
         val updatedUtc: String,
         val remote: Boolean,
+        val peerId: String = "",
     )
 
     data class State(
@@ -53,6 +54,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         val receiving: Boolean = false,
         val paused: Boolean = false,
         val currentPath: String = "",
+        val currentTaskId: String = "",
         val currentTransferred: Long = 0L,
         val currentTotal: Long = 0L,
         val results: List<FileView> = emptyList(),
@@ -501,6 +503,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             it.copy(
                 receiving = true,
                 currentPath = entry.path,
+                currentTaskId = writer.record.taskId,
                 currentTransferred = 0L,
                 currentTotal = entry.sizeBytes,
                 message = "",
@@ -815,6 +818,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                 transferredBytes = NativeInbox.longValue(item, "transferred_bytes"),
                 updatedUtc = item.optString("updated_utc"),
                 remote = true,
+                peerId = peerId,
             )
         }
         mode = Mode.IDLE
@@ -946,6 +950,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                     transferredBytes = it.transferredBytes,
                     updatedUtc = it.updatedUtc,
                     remote = false,
+                    peerId = it.peerId,
                 )
             }
         publish { it.copy(localTasks = views, stagedCount = summary.first, stagedBytes = summary.second) }
