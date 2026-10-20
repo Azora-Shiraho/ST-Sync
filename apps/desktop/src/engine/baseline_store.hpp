@@ -74,12 +74,14 @@ std::string baseline_stream_fingerprint(const core::Baseline& baseline);
 
 class BaselineStore {
 public:
-    explicit BaselineStore(std::filesystem::path data_space_root);
+    explicit BaselineStore(std::filesystem::path data_space_root,
+                           std::string scope_id = {});
 
     const std::filesystem::path& data_space_root() const { return m_root; }
     std::filesystem::path directory() const;
     std::filesystem::path baseline_path(const std::string& mapping_id) const;
     std::filesystem::path history_path() const;
+    const std::string& scope_id() const { return m_scope_id; }
 
     // Loads the stored baseline of one mapping, or an empty baseline that carries
     // the identity when nothing was stored yet. A damaged file is reported
@@ -99,6 +101,7 @@ public:
 
 private:
     std::filesystem::path m_root;
+    std::string m_scope_id;
 };
 
 }  // namespace stsync::desktop

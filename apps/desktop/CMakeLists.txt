@@ -82,7 +82,9 @@ list(APPEND STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/deploy_gate.cpp)
 list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/deployment_controller.hpp
-    src/runtime/deployment_controller.cpp)
+    src/runtime/deployment_controller.cpp
+    src/runtime/tavern_card.hpp
+    src/runtime/tavern_card.cpp)
 
 # src/runtime/sync_controller.cpp is the P3 sync orchestration: it runs the Qt
 # free engine off the window thread and publishes the preview and the run result.

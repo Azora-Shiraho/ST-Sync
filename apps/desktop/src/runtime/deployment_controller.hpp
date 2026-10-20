@@ -79,6 +79,8 @@ struct DeploymentItemResult {
 // sync metadata directory and can be read back after a restart.
 struct DeploymentReceipt {
     std::string task_id;
+    std::string source_task_id;
+    std::string scope_id;
     std::string device_pair;
     std::string mapping_id;
     std::uint64_t generation{0};

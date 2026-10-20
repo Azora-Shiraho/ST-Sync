@@ -159,7 +159,7 @@ fun ReceivePage(node: NativeNode, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (received.receiving && !received.paused) {
-                        GlassSecondaryButton(text = "暂停接收", onClick = { node.push.pause() })
+                        GlassSecondaryButton(text = "取消本次接收", onClick = { node.push.cancel() })
                     }
                     if (received.paused) {
                         GlassPrimaryButton(text = "继续接收", onClick = { node.push.resume() })

@@ -173,7 +173,7 @@ fun DiagnosticsPage(node: NativeNode, onBack: () -> Unit) {
             KeyValueRow("已校验暂存", push.stagedCount.toString() + " 项")
             KeyValueRow("清单状态", push.manifestState)
             KeyValueRow("最近查询", push.taskQuery)
-            KeyValueRow("最近错误", push.lastError.ifEmpty { "（无）" }, selectable = true)
+            KeyValueRow("最近错误", push.diagnosticError.ifEmpty { "（无）" }, selectable = true)
             KeyValueRow("本机任务记录", push.localTasks.size.toString() + " 项")
             KeyValueRow("电脑任务记录", push.remoteTasks.size.toString() + " 项")
         }

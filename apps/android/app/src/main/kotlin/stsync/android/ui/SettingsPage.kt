@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import stsync.android.TermuxHost
 
 // Preferences: material choice, accessibility notes and the diagnostics entry.
 @Composable
@@ -19,6 +20,9 @@ fun SettingsPage(
     material: UiMaterial,
     onMaterialChange: (UiMaterial) -> Unit,
     onDiagnostics: () -> Unit,
+    termuxStatus: TermuxHost.Status,
+    onRefreshTermux: () -> Unit,
+    onOpenAppPermissions: () -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = LocalGlassPalette.current
@@ -66,6 +70,27 @@ fun SettingsPage(
             style = MaterialTheme.typography.bodySmall,
             color = palette.textSecondary,
             modifier = Modifier.padding(horizontal = 4.dp),
+        )
+
+        SectionHeader("Termux 运行环境", "重新检查", onRefreshTermux)
+        ListGroup {
+            ListRow(
+                title = termuxStatus.title,
+                subtitle = termuxStatus.description +
+                    (termuxStatus.versionName?.let { "\n版本 $it" } ?: ""),
+            )
+            if (termuxStatus.canRequestAuthorization) {
+                RowDivider()
+                ListRow(
+                    title = "打开 ST-Sync 应用信息",
+                    subtitle = "在系统页面检查并授予 Termux 命令权限。",
+                    onClick = onOpenAppPermissions,
+                    trailing = { TrailingChevron() },
+                )
+            }
+        }
+        SectionCaption(
+            "首次使用还需在 Termux 中允许外部应用调用。检查过程只读取安装、命令服务和权限状态，不会向 Termux 发送命令。",
         )
 
         SectionHeader("辅助功能")

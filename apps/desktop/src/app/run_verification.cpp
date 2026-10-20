@@ -162,15 +162,20 @@ RunVerificationReport runRunVerification(MainWindow& window,
     const ProfileReport profile_report = validate_profile(profile);
     const bool stored = window.saveProfile(profile);
     const bool reloaded = window.reloadProfile();
+    const std::filesystem::path loaded_root = path_from_utf8(window.profile().data_space_root);
+    const std::filesystem::path expected_root = options.instance_directory.parent_path();
+    const bool active_instance_matches =
+        window.profile().active_instance_id() == instance.instance_id;
+    const bool root_matches = loaded_root == expected_root;
     const bool profile_ok = profile_report.ok() && stored && reloaded &&
-                            window.profile().active_instance_id() == instance.instance_id &&
-                            std::filesystem::path(window.profile().data_space_root) ==
-                                options.instance_directory.parent_path();
+                            active_instance_matches && root_matches;
     recorder.check(profile_ok, QStringLiteral("目录档案原子保存并读回（活动实例与根目录一致）"),
-                   QStringLiteral("校验=%1 保存=%2 读回=%3 根=%4")
+                   QStringLiteral("校验=%1 保存=%2 读回=%3 实例=%4 根匹配=%5 根=%6")
                        .arg(profile_report.ok())
                        .arg(stored)
                        .arg(reloaded)
+                       .arg(active_instance_matches)
+                       .arg(root_matches)
                        .arg(text_from_utf8(window.profile().data_space_root)));
 
     TavernRunner* runner = window.tavernRunner();

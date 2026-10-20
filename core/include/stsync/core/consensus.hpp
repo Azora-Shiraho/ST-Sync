@@ -48,6 +48,9 @@ struct BaselineEntry {
 struct Baseline {
     std::string mapping_id;
     std::string device_pair;
+    // Optional local scope for a mapping whose target user/directory changed.
+    // Empty keeps the shared file-sync baseline behavior unchanged.
+    std::string scope_id;
     std::uint64_t revision{0};
     std::map<std::string, BaselineEntry, std::less<>> entries;
 

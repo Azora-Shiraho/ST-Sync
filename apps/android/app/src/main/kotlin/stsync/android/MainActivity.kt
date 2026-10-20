@@ -1,6 +1,9 @@
 package stsync.android
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -25,11 +28,22 @@ import stsync.android.ui.UiMaterial
 // preferences and an explicitly opened development diagnostics screen.
 class MainActivity : ComponentActivity() {
     private lateinit var nativeNode: NativeNode
+    private var termuxStatus by mutableStateOf(
+        TermuxHost.Status(
+            installed = false,
+            serviceAvailable = false,
+            commandPermissionGranted = false,
+            versionName = null,
+            title = "正在检查",
+            description = "正在读取本机 Termux 能力。",
+        ),
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         nativeNode = NativeNode(applicationContext)
+        termuxStatus = TermuxHost.inspect(applicationContext)
         val diagnosticStart = intent.getBooleanExtra("stsync.diagnostics", false)
         setContent {
             val preferences = remember { AppPreferences(applicationContext) }
@@ -90,6 +104,17 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onDiagnostics = { screen = Screen.Diagnostics },
+                            termuxStatus = termuxStatus,
+                            onRefreshTermux = {
+                                termuxStatus = TermuxHost.inspect(applicationContext)
+                            },
+                            onOpenAppPermissions = {
+                                startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.fromParts("package", packageName, null)
+                                    },
+                                )
+                            },
                             onBack = { screen = Screen.Device },
                         )
                         Screen.Diagnostics -> DiagnosticsPage(nativeNode, onBack = { screen = Screen.Device })
@@ -105,6 +130,11 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         nativeNode.release()
         super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        termuxStatus = TermuxHost.inspect(applicationContext)
     }
 
     private enum class Screen { Device, Detail, Receive, Settings, Diagnostics }

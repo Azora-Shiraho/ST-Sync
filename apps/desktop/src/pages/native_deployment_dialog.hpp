@@ -14,6 +14,7 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QPlainTextEdit;
 class QProgressBar;
 
 namespace stsync::desktop {
@@ -38,14 +39,18 @@ private:
     void refreshPreview();
     void refreshRuntimeSnapshot();
     void updateRuntimeSnapshot(const TavernStatus& status);
+    void confirmSavedMaterials();
     bool selectedTask(NativeTaskRecord* record) const;
     bool buildGateInput(const NativeTaskRecord& record, DeployGateInput* input,
                         QString* failure) const;
     QString targetRootFor(const NativeTaskRecord& record, bool* associated) const;
     QString mappingSettingPrefix(const NativeTaskRecord& record) const;
+    std::string baselineScopeFor(const NativeTaskRecord& record) const;
     void deploySelected();
+    void recoverSelected();
     void finishDeployment(const QString& task_id, const QString& detail, bool success,
-                          bool cancelled);
+                          bool cancelled, const QString& technical_detail = QString());
+    void setTechnicalDetails(const QString& detail);
     void setBusy(bool busy);
 
     QString m_identity_path;
@@ -66,6 +71,8 @@ private:
     QLabel* m_existing_summary{nullptr};
     QLabel* m_runtime_summary{nullptr};
     QLabel* m_gate_summary{nullptr};
+    QCheckBox* m_diagnostics_toggle{nullptr};
+    QPlainTextEdit* m_diagnostics_text{nullptr};
     QCheckBox* m_saved_confirmation{nullptr};
     QCheckBox* m_closed_pages_confirmation{nullptr};
     QCheckBox* m_backup_confirmation{nullptr};
@@ -73,17 +80,21 @@ private:
     Button* m_choose_target{nullptr};
     Button* m_check_gate{nullptr};
     Button* m_deploy{nullptr};
+    Button* m_recover{nullptr};
     Button* m_cancel{nullptr};
 
     std::shared_ptr<RuntimeSnapshot> m_runtime_snapshot;
     std::atomic<bool> m_cancel_requested{false};
     std::thread m_worker;
+    std::thread m_save_check_worker;
+    std::atomic<bool> m_save_check_cancelled{false};
+    bool m_save_checking{false};
     QString m_save_receipt_id;
     QString m_save_confirmed_utc;
     QString m_selected_target_root;
     QString m_target_file;
     QString m_selected_task_id;
-    QString m_last_gate_error;
+    QString m_technical_details;
     std::optional<DeployGateInput> m_current_gate_input;
     DeployGateResult m_current_gate;
     bool m_target_exists{false};
@@ -91,6 +102,7 @@ private:
     bool m_target_conflict{false};
     bool m_task_already_deployed{false};
     bool m_task_recovery_blocked{false};
+    QString m_recovery_task_id;
     bool m_busy{false};
 };
 }  // namespace stsync::desktop

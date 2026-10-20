@@ -38,6 +38,10 @@ QString default_profile_file() {
 }
 
 QString default_run_store_directory() {
+    const QString isolated = qEnvironmentVariable("STSYNC_RUN_STORE_DIR");
+    if (!isolated.isEmpty()) {
+        return isolated;
+    }
     const QString directory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     return QDir(directory).filePath(QStringLiteral("run"));
 }

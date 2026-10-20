@@ -207,6 +207,7 @@ protocol::JsonValue baseline_to_json(const core::Baseline& baseline) {
     root.emplace_back("schema_version", protocol::JsonValue::integer(1));
     root.emplace_back("mapping_id", protocol::JsonValue::string(baseline.mapping_id));
     root.emplace_back("device_pair", protocol::JsonValue::string(baseline.device_pair));
+    root.emplace_back("scope_id", protocol::JsonValue::string(baseline.scope_id));
     protocol::set_int64(root, "revision", static_cast<std::int64_t>(baseline.revision));
 
     protocol::JsonArray entries;
@@ -244,6 +245,9 @@ std::optional<core::Baseline> baseline_from_json(const protocol::JsonValue& valu
     }
     if (const protocol::JsonValue* field = value.find("device_pair")) {
         baseline.device_pair = std::string(field->as_string());
+    }
+    if (const protocol::JsonValue* field = value.find("scope_id")) {
+        baseline.scope_id = std::string(field->as_string());
     }
     if (const protocol::JsonValue* field = value.find("revision")) {
         baseline.revision = static_cast<std::uint64_t>(protocol::json_int64(field, 0));
@@ -500,15 +504,17 @@ AppliedTask record_execution(core::Baseline& baseline, const ExecuteOutcome& out
     return applied;
 }
 
-BaselineStore::BaselineStore(std::filesystem::path data_space_root)
-    : m_root(std::move(data_space_root)) {}
+BaselineStore::BaselineStore(std::filesystem::path data_space_root, std::string scope_id)
+    : m_root(std::move(data_space_root)), m_scope_id(std::move(scope_id)) {}
 
 std::filesystem::path BaselineStore::directory() const {
     return m_root / kBaselineDirectory / kBaselinesSubdirectory;
 }
 
 std::filesystem::path BaselineStore::baseline_path(const std::string& mapping_id) const {
-    return directory() / (sanitize_mapping_id(mapping_id) + ".json");
+    const std::string scope = m_scope_id.empty() ? std::string{} :
+        "-" + core::sha256_hex(m_scope_id).substr(0, 24);
+    return directory() / (sanitize_mapping_id(mapping_id) + scope + ".json");
 }
 
 std::filesystem::path BaselineStore::history_path() const {
@@ -528,15 +534,18 @@ core::Baseline BaselineStore::load(const std::string& mapping_id, const std::str
         core::Baseline empty;
         empty.mapping_id = mapping_id;
         empty.device_pair = device_pair;
+        empty.scope_id = m_scope_id;
         return empty;
     }
     core::Baseline baseline = *loaded;
     if ((!baseline.mapping_id.empty() && baseline.mapping_id != mapping_id) ||
-        (!baseline.device_pair.empty() && baseline.device_pair != device_pair)) {
+        (!baseline.device_pair.empty() && baseline.device_pair != device_pair) ||
+        (!baseline.scope_id.empty() && baseline.scope_id != m_scope_id)) {
         if (error) *error = "基线身份与当前映射或设备关系不一致";
         core::Baseline empty;
         empty.mapping_id = mapping_id;
         empty.device_pair = device_pair;
+        empty.scope_id = m_scope_id;
         return empty;
     }
     if (baseline.mapping_id.empty()) {
@@ -545,11 +554,19 @@ core::Baseline BaselineStore::load(const std::string& mapping_id, const std::str
     if (baseline.device_pair.empty()) {
         baseline.device_pair = device_pair;
     }
+    if (baseline.scope_id.empty()) {
+        baseline.scope_id = m_scope_id;
+    }
     return baseline;
 }
 
 bool BaselineStore::save(const core::Baseline& baseline, std::string* error) const {
-    const fs::path path = baseline_path(baseline.mapping_id);
+    if (!m_scope_id.empty() && baseline.scope_id != m_scope_id) {
+        if (error != nullptr) *error = "基线资料范围与当前存储身份不一致";
+        return false;
+    }
+    const BaselineStore scoped_store(m_root, baseline.scope_id);
+    const fs::path path = scoped_store.baseline_path(baseline.mapping_id);
     if (save_baseline_file(path, baseline)) {
         return true;
     }
@@ -615,6 +632,7 @@ std::string baseline_stream_fingerprint(const core::Baseline& baseline) {
     lines.reserve(baseline.entries.size() + 2);
     lines.push_back(baseline.mapping_id);
     lines.push_back(baseline.device_pair);
+    lines.push_back(baseline.scope_id);
     for (const auto& [path, entry] : baseline.entries) {
         lines.push_back(path + "|" + (entry.state == core::EntryState::kDeleted ? "d" : "p") + "|" +
                         entry.content.digest.hex + "|" + std::to_string(entry.content.size_bytes));

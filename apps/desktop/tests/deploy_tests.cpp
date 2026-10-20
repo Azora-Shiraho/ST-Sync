@@ -6,11 +6,19 @@
 
 #include <test_support.hpp>
 
+#include <QByteArray>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -20,6 +28,7 @@
 #include "engine/toolchain.hpp"
 #include "engine/transaction.hpp"
 #include "runtime/deployment_controller.hpp"
+#include "runtime/tavern_card.hpp"
 #include "stsync/core/consensus.hpp"
 #include "stsync/core/sha256.hpp"
 
@@ -75,6 +84,48 @@ std::string read_text(const fs::path& file) {
     }
     std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
     return text;
+}
+
+void append_png_chunk(QByteArray* png, const QByteArray& type, const QByteArray& data) {
+    const auto size = static_cast<std::uint32_t>(data.size());
+    png->append(static_cast<char>((size >> 24) & 0xff));
+    png->append(static_cast<char>((size >> 16) & 0xff));
+    png->append(static_cast<char>((size >> 8) & 0xff));
+    png->append(static_cast<char>(size & 0xff));
+    png->append(type);
+    png->append(data);
+    QByteArray crc_input = type + data;
+    std::uint32_t crc = 0xffffffffu;
+    for (const char value : crc_input) {
+        crc ^= static_cast<std::uint8_t>(value);
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = (crc & 1u) != 0u ? (crc >> 1) ^ 0xedb88320u : crc >> 1;
+        }
+    }
+    crc ^= 0xffffffffu;
+    png->append(static_cast<char>((crc >> 24) & 0xff));
+    png->append(static_cast<char>((crc >> 16) & 0xff));
+    png->append(static_cast<char>((crc >> 8) & 0xff));
+    png->append(static_cast<char>(crc & 0xff));
+}
+
+QString write_card_png(const QString& path, const QJsonObject& chara,
+                       const std::optional<QJsonObject>& ccv3 = std::nullopt) {
+    QByteArray png = QByteArray::fromHex("89504e470d0a1a0a");
+    append_png_chunk(&png, QByteArrayLiteral("IHDR"), QByteArray(13, '\0'));
+    const auto append_text = [&png](const char* keyword, const QJsonObject& card) {
+        QByteArray metadata(keyword);
+        metadata.append('\0');
+        metadata.append(QJsonDocument(card).toJson(QJsonDocument::Compact).toBase64());
+        append_png_chunk(&png, QByteArrayLiteral("tEXt"), metadata);
+    };
+    append_text("chara", chara);
+    if (ccv3.has_value()) append_text("ccv3", *ccv3);
+    append_png_chunk(&png, QByteArrayLiteral("IEND"), {});
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return {};
+    if (file.write(png) != png.size()) return {};
+    return path;
 }
 
 void write_text(const fs::path& file, const std::string& content) {
@@ -200,6 +251,88 @@ const stsync::desktop::DeployGateCheck* check_of(const DeployGateResult& result,
 }
 
 }  // namespace
+
+STSYNC_TEST(tavern_character_card_validator_accepts_supported_specs) {
+    QTemporaryDir temporary;
+    STSYNC_CHECK(temporary.isValid());
+    if (!temporary.isValid()) return;
+
+    const QJsonObject v1{{"name", "Sample"}, {"description", ""},
+                         {"personality", ""}, {"scenario", ""},
+                         {"first_mes", ""}, {"mes_example", ""}};
+    const QString v1_path = write_card_png(temporary.filePath("v1.png"), v1);
+    STSYNC_CHECK(!v1_path.isEmpty());
+    STSYNC_CHECK(stsync::desktop::is_supported_tavern_character_card_png(v1_path));
+
+    const QJsonObject v2_data{
+        {"name", "Sample"}, {"description", ""}, {"personality", ""},
+        {"scenario", ""}, {"first_mes", ""}, {"mes_example", ""},
+        {"creator_notes", ""}, {"system_prompt", ""},
+        {"post_history_instructions", ""}, {"alternate_greetings", QJsonArray{}},
+        {"tags", QJsonArray{}}, {"creator", ""}, {"character_version", ""},
+        {"extensions", QJsonObject{}},
+    };
+    const QJsonObject v2{{"spec", "chara_card_v2"}, {"spec_version", "2.0"},
+                         {"data", v2_data}};
+    const QString v2_path = write_card_png(temporary.filePath("v2.png"), v2);
+    STSYNC_CHECK(!v2_path.isEmpty());
+    STSYNC_CHECK(stsync::desktop::is_supported_tavern_character_card_png(v2_path));
+
+    const QJsonObject v3{{"spec", "chara_card_v3"}, {"spec_version", "3.0"},
+                         {"data", QJsonObject{}}};
+    const QString v3_path = write_card_png(temporary.filePath("v3.png"), {}, v3);
+    STSYNC_CHECK(!v3_path.isEmpty());
+    STSYNC_CHECK(stsync::desktop::is_supported_tavern_character_card_png(v3_path));
+}
+
+STSYNC_TEST(tavern_character_card_validator_rejects_generic_json_and_honors_ccv3_priority) {
+    QTemporaryDir temporary;
+    STSYNC_CHECK(temporary.isValid());
+    if (!temporary.isValid()) return;
+
+    const QJsonObject unrelated{{"name", "not a card"}, {"custom", true}};
+    const QString unrelated_path = write_card_png(temporary.filePath("unrelated.png"), unrelated);
+    STSYNC_CHECK(!unrelated_path.isEmpty());
+    STSYNC_CHECK(!stsync::desktop::is_supported_tavern_character_card_png(unrelated_path));
+
+    const QJsonObject v1{{"name", "Sample"}, {"description", ""},
+                         {"personality", ""}, {"scenario", ""},
+                         {"first_mes", ""}, {"mes_example", ""}};
+    const QJsonObject invalid_v3{{"spec", "chara_card_v3"}, {"spec_version", "2.0"},
+                                 {"data", QJsonObject{}}};
+    const QString preferred_v3_path =
+        write_card_png(temporary.filePath("preferred-v3.png"), v1, invalid_v3);
+    STSYNC_CHECK(!preferred_v3_path.isEmpty());
+    STSYNC_CHECK(!stsync::desktop::is_supported_tavern_character_card_png(preferred_v3_path));
+
+    const QString damaged_path = write_card_png(temporary.filePath("damaged.png"), v1);
+    QFile damaged_file(damaged_path);
+    STSYNC_CHECK(damaged_file.open(QIODevice::ReadOnly));
+    const QByteArray valid_png = damaged_file.readAll();
+    damaged_file.close();
+    const qsizetype text_type = valid_png.indexOf(QByteArrayLiteral("tEXt"));
+    STSYNC_CHECK(text_type >= 4);
+    if (text_type >= 4) {
+        const auto byte = [&valid_png](qsizetype index) {
+            return static_cast<std::uint32_t>(static_cast<unsigned char>(valid_png.at(index)));
+        };
+        const std::uint32_t length = (byte(text_type - 4) << 24) |
+                                     (byte(text_type - 3) << 16) |
+                                     (byte(text_type - 2) << 8) | byte(text_type - 1);
+        const qsizetype crc_index = text_type + 4 + static_cast<qsizetype>(length);
+        QByteArray damaged_png = valid_png;
+        STSYNC_CHECK(crc_index < damaged_png.size());
+        if (crc_index < damaged_png.size()) {
+            damaged_png[crc_index] = static_cast<char>(damaged_png.at(crc_index) ^ 1);
+            QFile output(temporary.filePath("damaged-crc.png"));
+            STSYNC_CHECK(output.open(QIODevice::WriteOnly));
+            STSYNC_CHECK_EQ(output.write(damaged_png), damaged_png.size());
+            output.close();
+            STSYNC_CHECK(!stsync::desktop::is_supported_tavern_character_card_png(
+                temporary.filePath("damaged-crc.png")));
+        }
+    }
+}
 
 STSYNC_TEST(deploy_gate_blocks_missing_or_old_save_confirmation) {
     DeployFixture fixture("gate-save");
@@ -408,6 +541,7 @@ STSYNC_TEST(deployment_controller_deploys_backs_up_and_advances_consensus) {
     if (loaded.has_value()) {
         STSYNC_CHECK_EQ(loaded->status, DeploymentStatus::kDeployed);
         STSYNC_CHECK_EQ(loaded->digest, value.task.digest);
+        STSYNC_CHECK_EQ(loaded->source_task_id, value.task.task_id);
         STSYNC_CHECK_EQ(loaded->generation, value.instance.generation);
         STSYNC_CHECK_EQ(loaded->intent_version, value.instance.intent_version);
     }
@@ -632,4 +766,31 @@ STSYNC_TEST(deploy_recovery_skips_other_task_families) {
     if (sync_record.has_value()) {
         STSYNC_CHECK(!sync_record->finished);
     }
+}
+
+STSYNC_TEST(deployment_baseline_isolated_by_target_scope) {
+    DeployFixture fixture("baseline-scope");
+    stsync::desktop::BaselineStore user_a(fixture.space(), "profile-a/default-user/characters");
+    stsync::desktop::BaselineStore user_b(fixture.space(), "profile-a/second-user/characters");
+    std::string error;
+    Baseline first = user_a.load("mapping-a", "device-a", &error);
+    STSYNC_CHECK(error.empty());
+    first.entries.emplace("characters/one.png", present_entry("user-a"));
+    STSYNC_CHECK(user_a.save(first, &error));
+
+    Baseline second = user_b.load("mapping-a", "device-a", &error);
+    STSYNC_CHECK(error.empty());
+    STSYNC_CHECK(second.entries.empty());
+    STSYNC_CHECK_EQ(second.scope_id, std::string("profile-a/second-user/characters"));
+    second.entries.emplace("characters/one.png", present_entry("user-b"));
+    STSYNC_CHECK(user_b.save(second, &error));
+
+    const Baseline reloaded_a = user_a.load("mapping-a", "device-a", &error);
+    const Baseline reloaded_b = user_b.load("mapping-a", "device-a", &error);
+    STSYNC_CHECK(error.empty());
+    STSYNC_CHECK_EQ(reloaded_a.entries.at("characters/one.png").content.digest.hex,
+                    stsync::core::sha256_hex("user-a"));
+    STSYNC_CHECK_EQ(reloaded_b.entries.at("characters/one.png").content.digest.hex,
+                    stsync::core::sha256_hex("user-b"));
+    STSYNC_CHECK(user_a.baseline_path("mapping-a") != user_b.baseline_path("mapping-a"));
 }

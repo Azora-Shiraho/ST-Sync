@@ -61,6 +61,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         val taskQuery: String = "尚未查询电脑任务",
         val message: String = "",
         val lastError: String = "",
+        val diagnosticError: String = "",
         val stagedCount: Int = 0,
         val stagedBytes: Long = 0L,
     )
@@ -83,6 +84,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         object Refresh : Event
         data class Receive(val paths: List<String>) : Event
         object Pause : Event
+        object Cancel : Event
         object Resume : Event
         object RetryFailed : Event
         object QueryRemote : Event
@@ -140,6 +142,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
     fun refresh() = post(Event.Refresh)
     fun receive(paths: List<String>) = post(Event.Receive(paths))
     fun pause() = post(Event.Pause)
+    fun cancel() = post(Event.Cancel)
     fun resume() = post(Event.Resume)
     fun retryFailed() = post(Event.RetryFailed)
     fun queryRemoteTasks() = post(Event.QueryRemote)
@@ -168,7 +171,8 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                     it.copy(
                         receiving = false,
                         paused = true,
-                        lastError = "接收引擎错误：" + (error.message ?: error.javaClass.simpleName),
+                        lastError = "接收过程出现问题，请检查任务状态后重试",
+                        diagnosticError = error.message ?: error.javaClass.simpleName,
                     )
                 }
                 loadLocal()
@@ -189,6 +193,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             Event.Refresh -> beginManifest()
             is Event.Receive -> beginReceive(event.paths)
             Event.Pause -> pauseReceive()
+            Event.Cancel -> cancelReceive()
             Event.Resume -> resumeReceive()
             Event.RetryFailed -> resumeReceive()
             Event.QueryRemote -> beginTaskQuery()
@@ -407,8 +412,9 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         publish {
             it.copy(
                 manifestState = "获取清单失败：" + detail,
-                message = "获取清单失败：" + detail + "。可重新查看清单。",
-                lastError = detail,
+                message = "获取共享清单失败。已暂存的内容仍保留，请检查连接后重试。",
+                lastError = "共享清单获取失败",
+                diagnosticError = detail,
             )
         }
     }
@@ -482,8 +488,9 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                 it.copy(
                     receiving = false,
                     paused = true,
-                    message = "无法写入隔离暂存区：" + (error.message ?: error.javaClass.simpleName),
-                    lastError = "staging unavailable",
+                    message = "无法写入隔离暂存区。已校验的内容仍保留，请检查存储空间和应用权限后重试。",
+                    lastError = "暂存位置不可用",
+                    diagnosticError = error.message ?: error.javaClass.simpleName,
                 )
             }
             return
@@ -520,7 +527,8 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                     receiving = false,
                     paused = true,
                     message = "发送接收请求失败，请重试",
-                    lastError = error.message ?: error.javaClass.simpleName,
+                    lastError = "接收请求未发出，请检查连接后重试",
+                    diagnosticError = error.message ?: error.javaClass.simpleName,
                 )
             }
         }
@@ -604,7 +612,8 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                     currentTransferred = 0L,
                     currentTotal = 0L,
                     message = "校验失败：接收结束消息与请求不一致，可重试",
-                    lastError = "content_mismatch",
+                    lastError = "接收内容与请求不匹配，可重试",
+                    diagnosticError = "content_mismatch",
                 )
             }
             refreshViews()
@@ -629,7 +638,13 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                         .put("generation", "0"),
                 )
             } catch (error: Exception) {
-                publish { it.copy(lastError = "已校验但回执发送失败，可刷新任务") }
+                publish {
+                    it.copy(
+                        message = "文件已安全暂存并通过校验；电脑端回执未送达，可刷新任务。",
+                        lastError = "回执未送达",
+                        diagnosticError = error.message ?: error.javaClass.simpleName,
+                    )
+                }
             }
             publish {
                 it.copy(
@@ -654,7 +669,8 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                     currentTransferred = 0L,
                     currentTotal = 0L,
                     message = "校验失败：接收内容与清单摘要不一致，已保留暂存，可重试",
-                    lastError = "content_mismatch",
+                    lastError = "接收内容校验失败，可重试",
+                    diagnosticError = "content_mismatch",
                 )
             }
             refreshViews()
@@ -675,6 +691,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                 currentTotal = 0L,
                 message = detail,
                 lastError = detail,
+                diagnosticError = detail,
             )
         }
         refreshViews()
@@ -683,7 +700,47 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
 
     private fun pauseReceive() {
         pending.clear()
-        publish { it.copy(paused = true, receiving = current != null, message = "已暂停接收，已校验的内容保留在暂存区") }
+        cancelCurrentTransfer("已暂停接收。当前文件可从头重试，已校验的其他内容仍保留在暂存区。")
+    }
+
+    private fun cancelReceive() {
+        pending.clear()
+        cancelCurrentTransfer("本次接收已取消。已校验的内容仍保留在暂存区，未完成文件可重试。")
+    }
+
+    private fun cancelCurrentTransfer(message: String) {
+        val transfer = current
+        if (transfer == null) {
+            publish { it.copy(paused = true, receiving = false, message = "没有正在传输的文件。") }
+            return
+        }
+        val taskId = transfer.writer.record.taskId
+        val link = transport
+        if (link != null) {
+            runCatching {
+                link.sendControl(TYPE_TASK_CANCEL, taskId, JSONObject().put("mapping_id", manifestMapping))
+            }.onFailure { error ->
+                publish {
+                    it.copy(diagnosticError = error.message ?: error.javaClass.simpleName)
+                }
+            }
+        }
+        runCatching { transfer.writer.abort("interrupted") }
+        current = null
+        mode = Mode.IDLE
+        publish {
+            it.copy(
+                receiving = false,
+                paused = true,
+                currentPath = "",
+                currentTransferred = 0L,
+                currentTotal = 0L,
+                message = message,
+                lastError = "",
+            )
+        }
+        refreshViews()
+        loadLocal()
     }
 
     private fun resumeReceive() {
@@ -787,7 +844,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             "not_implemented" -> "对方版本暂不支持此操作"
             "task_not_found" -> "电脑端找不到此任务记录"
             "unsupported_capability" -> "对方版本暂不支持此操作"
-            else -> "接收失败" + if (detail.isNotEmpty()) "：" + detail else "（类别 " + category + "）"
+            else -> "接收失败，已校验的内容和原有暂存仍保留；请查看任务状态后重试"
         }
         if (mode == Mode.QUERY) {
             if (retryable && queryAttempts + 1 < QUERY_ATTEMPTS) {
@@ -800,7 +857,12 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                 }
             }
             mode = Mode.IDLE
-            publish { it.copy(taskQuery = "查询电脑任务失败：" + friendly) }
+            publish {
+                it.copy(
+                    taskQuery = "查询电脑任务失败：" + friendly,
+                    diagnosticError = "$categoryName ($category): $detail",
+                )
+            }
             return
         }
         if (current != null) {
@@ -816,7 +878,8 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                 currentPath = "",
                 currentTransferred = 0L,
                 currentTotal = 0L,
-                lastError = categoryName.ifEmpty { friendly },
+                lastError = friendly,
+                diagnosticError = "$categoryName ($category): $detail",
                 message = friendly,
                 manifestState = if (it.manifestState.startsWith("正在获取")) "获取清单失败：" + friendly else it.manifestState,
             )
@@ -928,6 +991,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
 
         private const val TYPE_MANIFEST_REQUEST = 6
         private const val TYPE_FILE_REQUEST = 8
+        private const val TYPE_TASK_CANCEL = 14
         private const val TYPE_TASK_STATUS = 12
         private const val TYPE_TASK_RESULT = 13
         private const val TYPE_ERROR = 15

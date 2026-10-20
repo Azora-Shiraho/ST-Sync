@@ -372,6 +372,8 @@ protocol::JsonValue deployment_receipt_to_json(const DeploymentReceipt& receipt)
     object.emplace_back("schema_version",
                         protocol::JsonValue::integer(kReceiptSchemaVersion));
     object.emplace_back("task_id", protocol::JsonValue::string(receipt.task_id));
+    object.emplace_back("source_task_id", protocol::JsonValue::string(receipt.source_task_id));
+    object.emplace_back("scope_id", protocol::JsonValue::string(receipt.scope_id));
     object.emplace_back("device_pair", protocol::JsonValue::string(receipt.device_pair));
     object.emplace_back("mapping_id", protocol::JsonValue::string(receipt.mapping_id));
     protocol::set_int64(object, "generation", static_cast<std::int64_t>(receipt.generation));
@@ -448,6 +450,8 @@ std::optional<DeploymentReceipt> deployment_receipt_from_json(
         return fallback;
     };
     receipt.task_id = read_string("task_id");
+    receipt.source_task_id = read_string("source_task_id");
+    receipt.scope_id = read_string("scope_id");
     receipt.device_pair = read_string("device_pair");
     receipt.mapping_id = read_string("mapping_id");
     receipt.generation =
@@ -592,6 +596,10 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
                                      const DeploymentCancelFn& cancelled) {
     DeploymentReceipt receipt;
     receipt.task_id = input.task.task_id;
+    receipt.source_task_id = input.task.source_task_id.empty()
+                                 ? input.task.task_id
+                                 : input.task.source_task_id;
+    receipt.scope_id = input.task.scope_id;
     receipt.device_pair = input.task.device_pair;
     receipt.mapping_id = input.task.mapping_id;
     receipt.generation = input.instance.generation;
@@ -1089,6 +1097,12 @@ DeploymentReceipt recover_deployment(const std::filesystem::path& data_space_roo
                                      const std::string& task_id) {
     DeploymentReceipt receipt;
     receipt.task_id = task_id;
+    if (const auto previous = load_deployment_receipt(data_space_root, task_id)) {
+        receipt.source_task_id = previous->source_task_id.empty()
+                                     ? previous->task_id
+                                     : previous->source_task_id;
+        receipt.scope_id = previous->scope_id;
+    }
     receipt.recovered = true;
     receipt.started_utc = utc_now();
     receipt.journal = path_to_utf8(deployment_journal_path(data_space_root, task_id));

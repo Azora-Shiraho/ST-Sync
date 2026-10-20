@@ -22,6 +22,7 @@ param(
     [int]$ProbeHoldSeconds = 300,
     [switch]$InstallApk,
     [switch]$ExerciseNetworkSwitch,
+    [switch]$ExerciseActiveCancel,
     [switch]$SkipRecovery,
     [switch]$AppendEvidence,
     [switch]$ResetPhoneStaging,
@@ -295,7 +296,11 @@ function Remove-PhoneRecord([string]$Path) {
     foreach ($directory in @($listing | Where-Object { $_ -match "^[0-9a-f]{40}$" })) {
         $relative = "files/receive/" + $directory
         $jsonText = (& $Adb -s $Serial shell run-as $Package cat ($relative + "/task.json") 2>&1) -join "`n"
-        if ($jsonText.Contains(""" + $Path + """)) { & $Adb -s $Serial shell run-as $Package rm -rf $relative 2>&1 | Out-Null }
+        $record = $null
+        try { $record = $jsonText | ConvertFrom-Json } catch { }
+        if ($null -ne $record -and $record.path -eq $Path -and $record.peer_id -eq $script:WindowsId) {
+            & $Adb -s $Serial shell run-as $Package rm -rf $relative 2>&1 | Out-Null
+        }
     }
 }
 function Write-LocalSamples {
@@ -304,7 +309,11 @@ function Write-LocalSamples {
     [IO.File]::WriteAllText((Join-Path $sampleRoot "角色卡/爱丽丝.txt"), "角色卡样本内容", $utf8)
     [IO.File]::WriteAllBytes((Join-Path $sampleRoot "空文件.txt"), [byte[]]::new(0))
     $large = [byte[]]::new($LargeFileMiB * 1MB)
-    for ($index = 0; $index -lt $large.Length; $index++) { $large[$index] = [byte](($index * 31) % 251) }
+    $pattern = [byte[]]::new(65536)
+    for ($index = 0; $index -lt $pattern.Length; $index++) { $pattern[$index] = [byte](($index * 31) % 251) }
+    for ($offset = 0; $offset -lt $large.Length; $offset += $pattern.Length) {
+        [Array]::Copy($pattern, 0, $large, $offset, [Math]::Min($pattern.Length, $large.Length - $offset))
+    }
     [IO.File]::WriteAllBytes((Join-Path $sampleRoot "大文件.bin"), $large)
     New-Item -ItemType Directory -Force (Join-Path $sampleRoot ".git") | Out-Null
     [IO.File]::WriteAllText((Join-Path $sampleRoot ".git/config"), "ignored", $utf8)
@@ -370,22 +379,36 @@ try {
         Open-ReceivePage
         Tap-Text "查看清单" 30
         $null = Wait-Text "*清单已就绪*" 90
-        Tap-Text "全部接收" 30
-        # The sample keeps the transfer in flight; waiting for the UI progress line
-        # would race a fast link, so stop mid-stream after a fixed window.
-        $interruptDelayMs = if ($RecoveryFinal) { 900 } else { 500 }
-        Start-Sleep -Milliseconds $interruptDelayMs
-        Adb-Run @("shell", "am", "force-stop", $Package) | Out-Null
-        Start-Sleep -Milliseconds 600
-        $interrupted = Finish-Probe $recoveryRun "share-round-interrupted" 90000
-        Check ($interrupted.Exit -ne 0) "手机进程异常退出使会话中断"
+        if ($ExerciseActiveCancel) {
+            if ($LargeFileMiB -lt 64) { throw "Use LargeFileMiB 64 or greater for the active-cancel case." }
+            Tap-Text "大文件.bin" 30
+            Tap-Text "接收选中文件" 30
+            $null = Wait-Text "*正在接收：大文件.bin*" 40
+            Start-Sleep -Milliseconds 250
+            Tap-Text "取消本次接收" 30
+            $cancelledUi = Wait-Text "*本次接收已取消*" 30
+            Check ([bool]$cancelledUi) "正式接收页面显示主动取消结果"
+            Start-Sleep -Milliseconds 350
+            $interrupted = Stop-Probe $recoveryRun "share-round-cancelled"
+            Check ($interrupted.Text -match "接收方已取消" -or $interrupted.Text -match "文件未完成") "电脑端记录接收方主动取消"
+        } else {
+            Tap-Text "全部接收" 30
+            # The sample keeps the transfer in flight; waiting for the UI progress line
+            # would race a fast link, so stop mid-stream after a fixed window.
+            $interruptDelayMs = if ($RecoveryFinal) { 900 } else { 500 }
+            Start-Sleep -Milliseconds $interruptDelayMs
+            Adb-Run @("shell", "am", "force-stop", $Package) | Out-Null
+            Start-Sleep -Milliseconds 600
+            $interrupted = Finish-Probe $recoveryRun "share-round-interrupted" 90000
+            Check ($interrupted.Exit -ne 0) "手机进程异常退出使会话中断"
+        }
         $interruptedRecord = $null
         for ($wait = 0; $wait -lt 25; $wait++) {
             $candidate = @(Current-PhoneRecords @("大文件.bin") | Where-Object { $_.Path -eq "大文件.bin" }) | Select-Object -First 1
             if ($null -ne $candidate -and -not $candidate.Received -and $candidate.State -ne "verified") { $interruptedRecord = $candidate; break }
             Start-Sleep -Milliseconds 400
         }
-        Check ($null -ne $interruptedRecord) ("未校验文件保持待恢复：state=" + $(if ($interruptedRecord) { $interruptedRecord.State } else { "missing" }))
+        Check ($null -ne $interruptedRecord -and $interruptedRecord.State -eq "interrupted") ("未校验文件保持待恢复：state=" + $(if ($interruptedRecord) { $interruptedRecord.State } else { "missing" }))
         if ($RecoveryFinal) {
             $interruptedText = Get-Content -LiteralPath (Join-Path $evidence "share-round-interrupted.txt") -Raw
             Check ($interruptedText -match "块确认" -and $interruptedText -match "大文件.bin") "中断前已进入 64 KiB 逐块传输"

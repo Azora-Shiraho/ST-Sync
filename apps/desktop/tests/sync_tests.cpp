@@ -13,6 +13,7 @@
 #include <iostream>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace stsync::desktop {
@@ -411,6 +412,92 @@ STSYNC_TEST(p3_independent_additions_copy_in_both_directions) {
     STSYNC_CHECK_EQ(pull_outcome.copied, std::size_t{1});
     STSYNC_CHECK(read_text(pull_case.local_file_dir() / "cards" / "bob.png") == "bob-remote");
     STSYNC_CHECK(read_text(pull_case.remote_file_dir() / "cards" / "bob.png") == "bob-remote");
+}
+
+STSYNC_TEST(p3_tavern_material_files_keep_full_versions_and_repeat_idempotently) {
+    Case item = make_case("tavern-material-complete-files");
+    constexpr char phone_card_data[] =
+        "PNG-phone-card-bytes\0chara:{\"name\":\"Phone\",\"future_field\":{\"x\":1}}";
+    constexpr char desktop_card_data[] =
+        "PNG-desktop-card-bytes\0ccv3:{\"name\":\"Desktop\",\"unknown\":[1,2,3]}";
+    const std::string phone_card(phone_card_data, sizeof(phone_card_data) - 1);
+    const std::string desktop_card(desktop_card_data, sizeof(desktop_card_data) - 1);
+    const std::string phone_branch = "{\"mes\":\"phone branch\",\"swipe_id\":7}\n";
+    const std::string desktop_branch = "{\"mes\":\"desktop branch\",\"swipe_id\":11}\n";
+    const std::string phone_plugin =
+        "{\"vendor_setting\":{\"future_option\":[\"a\",2,true]}}\n";
+    const std::string desktop_plugin =
+        "{\"extension_unknown\":{\"nested\":{\"keep\":\"desktop\"}}}\n";
+
+    write_text(item.local_file_dir() / "characters" / "phone-card.png", phone_card);
+    write_text(item.remote_file_dir() / "characters" / "desktop-card.png", desktop_card);
+    write_text(item.local_file_dir() / "chats" / "conversation" / "branch-phone.jsonl",
+               phone_branch);
+    write_text(item.remote_file_dir() / "chats" / "conversation" / "branch-desktop.jsonl",
+               desktop_branch);
+    write_text(item.local_file_dir() / "plugins" / "extensions" / "phone-plugin" / "settings.json",
+               phone_plugin);
+    write_text(item.remote_file_dir() / "plugins" / "extensions" / "desktop-plugin" / "settings.json",
+               desktop_plugin);
+
+    auto baseline = empty_baseline(item.mapping_id(), item.device_pair());
+    SyncSession session = build(item, baseline);
+    STSYNC_CHECK_EQ(session.plan.summary.pending_decisions, std::size_t{0});
+    ExecutePlan plan = plan_execution(session, item.task_stamp + "-material-files",
+                                      item.local_root(), item.remote_root());
+    STSYNC_CHECK_EQ(plan.count(ExecuteOpKind::kCopy), std::size_t{6});
+    const ExecuteOutcome outcome = execute_plan(plan, item.local_space);
+    STSYNC_CHECK(outcome.ok);
+    record_execution(baseline, outcome, "2026-10-20T00:00:00Z");
+
+    for (const auto& [relative, expected] : std::vector<std::pair<std::string, std::string>>{
+             {"characters/phone-card.png", phone_card},
+             {"characters/desktop-card.png", desktop_card},
+             {"chats/conversation/branch-phone.jsonl", phone_branch},
+             {"chats/conversation/branch-desktop.jsonl", desktop_branch},
+             {"plugins/extensions/phone-plugin/settings.json", phone_plugin},
+             {"plugins/extensions/desktop-plugin/settings.json", desktop_plugin}}) {
+        STSYNC_CHECK_EQ(read_text(item.local_file_dir() / relative), expected);
+        STSYNC_CHECK_EQ(read_text(item.remote_file_dir() / relative), expected);
+    }
+
+    SyncSession repeated = build(item, baseline);
+    ExecutePlan repeated_plan = plan_execution(repeated, item.task_stamp + "-material-repeat",
+                                               item.local_root(), item.remote_root());
+    STSYNC_CHECK_EQ(repeated_plan.count(ExecuteOpKind::kCopy), std::size_t{0});
+    STSYNC_CHECK_EQ(repeated_plan.count(ExecuteOpKind::kDelete), std::size_t{0});
+    const ExecuteOutcome repeated_outcome = execute_plan(repeated_plan, item.local_space);
+    STSYNC_CHECK(repeated_outcome.ok);
+
+    Case settings = make_case("tavern-settings-unknown-fields-conflict");
+    const std::string original_settings = "{\"theme\":\"base\",\"future\":{\"seed\":1}}\n";
+    const std::string desktop_settings =
+        "{\"theme\":\"dark\",\"plugin_unknown\":{\"vendor\":[\"d\",4]}}\n";
+    const std::string phone_settings =
+        "{\"theme\":\"light\",\"future_extension\":{\"nested\":{\"keep\":true}}}\n";
+    write_text(settings.local_file_dir() / "settings.json", desktop_settings);
+    write_text(settings.remote_file_dir() / "settings.json", phone_settings);
+    const core::Baseline settings_baseline = baseline_with(
+        settings.mapping_id(), settings.device_pair(), "settings.json", original_settings);
+    SyncSession settings_session = build(settings, settings_baseline);
+    const SyncItem* changed_settings = item_for(settings_session, "settings.json");
+    STSYNC_CHECK(changed_settings != nullptr);
+    if (changed_settings != nullptr) {
+        STSYNC_CHECK_EQ(changed_settings->judgement.action, core::SyncAction::kConflictContent);
+        STSYNC_CHECK_EQ(changed_settings->judgement.reason_code, std::string("content_conflict"));
+        STSYNC_CHECK(changed_settings->judgement.requires_decision);
+    }
+    STSYNC_CHECK_EQ(settings_session.plan.summary.pending_decisions, std::size_t{1});
+    STSYNC_CHECK(decide(settings_session, "settings.json", core::DecisionChoice::kKeepBothRenamed,
+                        "settings.desktop.json"));
+    const ExecuteOutcome settings_outcome = execute_plan(
+        plan_execution(settings_session, settings.task_stamp + "-settings-keep-both",
+                       settings.local_root(), settings.remote_root()),
+        settings.remote_space);
+    STSYNC_CHECK(settings_outcome.ok);
+    STSYNC_CHECK_EQ(read_text(settings.remote_file_dir() / "settings.json"), phone_settings);
+    STSYNC_CHECK_EQ(read_text(settings.remote_file_dir() / "settings.desktop.json"), desktop_settings);
+    STSYNC_CHECK_EQ(read_text(settings.local_file_dir() / "settings.json"), desktop_settings);
 }
 
 STSYNC_TEST(p3_pull_writes_into_this_end_and_never_back_into_the_peer) {

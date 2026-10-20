@@ -65,6 +65,8 @@ const char* to_string(DeployGateDecision decision);
 // never the target path and is only read.
 struct StagedDeployTask {
     std::string task_id;
+    std::string source_task_id;  // original receive task when this is a retry attempt
+    std::string scope_id;        // local target identity used by the material baseline
     std::string device_pair;  // source device identity
     std::string mapping_id;
     std::string mapping_relative_root;  // mapping target root inside the material space
