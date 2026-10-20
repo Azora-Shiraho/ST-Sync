@@ -10,12 +10,14 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import stsync.android.BuildConfig
 import stsync.android.TermuxHost
 import stsync.android.TermuxProxyStatus
+import stsync.android.TermuxBusinessTask
 
 @Composable
 fun SettingsHomePage(
@@ -164,7 +166,11 @@ fun AccessibilitySettingsPage(onBack: () -> Unit, onOpenSystemSettings: () -> Un
 fun RuntimeSettingsPage(
     status: TermuxHost.Status,
     proxyStatus: TermuxProxyStatus,
+    businessTasks: List<TermuxBusinessTask>,
     onRefresh: () -> Unit,
+    onRefreshTasks: () -> Unit,
+    onSubmitRuntimeInspection: () -> Unit,
+    onCancelBusinessTask: (String) -> Unit,
     onOpenAppPermissions: () -> Unit,
     commandText: String,
     onRequestCommandPermission: () -> Unit,
@@ -176,6 +182,9 @@ fun RuntimeSettingsPage(
     onBack: () -> Unit,
 ) {
     val palette = LocalGlassPalette.current
+    LaunchedEffect(proxyStatus.ready) {
+        if (proxyStatus.ready) onRefreshTasks()
+    }
     GlassScaffold(
         title = "运行环境",
         onBack = onBack,
@@ -382,8 +391,49 @@ fun RuntimeSettingsPage(
                 trailing = { StateChip("未接入", StatusTone.Idle) },
             )
         }
+        if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa")) {
+            SectionHeader("宿主任务")
+            ListGroup {
+                ListRow(
+                    title = "提交运行环境检查",
+                    subtitle = "提交后由 Termux 返回独立任务回执。",
+                    onClick = if (proxyStatus.ready) onSubmitRuntimeInspection else null,
+                )
+                RowDivider()
+                ListRow(
+                    title = "刷新任务记录",
+                    subtitle = if (businessTasks.isEmpty()) "当前没有可显示的任务记录。" else "已记录 ${businessTasks.size} 项任务。",
+                    onClick = if (proxyStatus.ready) onRefreshTasks else null,
+                )
+                businessTasks.forEach { task ->
+                    RowDivider()
+                    ListRow(
+                        title = "${termuxTaskStateLabel(task.state)} · ${taskOperationLabel(task.operation)}",
+                        subtitle = task.detail + if (task.nodeVersion.isNotEmpty()) "\nNode.js ${task.nodeVersion}" else "",
+                        trailing = if (task.state == "submitted") ({
+                            GlassTextButton(text = "取消任务", onClick = { onCancelBusinessTask(task.id) })
+                        }) else null,
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
     }
+}
+
+private fun termuxTaskStateLabel(state: String): String = when (state) {
+    "submitted" -> "已提交"
+    "running" -> "正在运行"
+    "succeeded" -> "已完成"
+    "failed" -> "失败"
+    "cancelled" -> "已取消"
+    "waiting_recovery" -> "等待核对"
+    else -> "状态未知"
+}
+
+private fun taskOperationLabel(operation: String): String = when (operation) {
+    "runtime.inspect" -> "检查运行环境"
+    else -> "运行任务"
 }
 
 @Composable

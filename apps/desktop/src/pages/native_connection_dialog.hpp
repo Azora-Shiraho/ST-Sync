@@ -31,6 +31,7 @@ public:
     bool preparing() const { return m_worker != nullptr; }
     bool authenticated() const;
     QString status_text() const;
+    QString connection_diagnostic() const;
     void disconnect_node();
     void setDeploymentContext(const Profile& profile, TavernRunner* runner);
     QString connection_summary() const { return m_summary; }

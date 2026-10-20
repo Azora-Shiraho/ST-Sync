@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
     private var termuxCommandText by mutableStateOf("尚未提交测试命令")
     private var termuxCommandJob: Job? = null
     private var termuxProxyState by mutableStateOf(TermuxProxyStatus(false, false, "代理尚未检查。"))
+    private var termuxBusinessTasks by mutableStateOf<List<TermuxBusinessTask>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -209,7 +210,25 @@ class MainActivity : ComponentActivity() {
                                         "runtime" -> RuntimeSettingsPage(
                                             status = termuxStatus,
                                             proxyStatus = termuxProxyState,
+                                            businessTasks = termuxBusinessTasks,
                                             onRefresh = { termuxStatus = TermuxHost.inspect(applicationContext) },
+                                            onRefreshTasks = {
+                                                coroutineScope.launch {
+                                                    termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
+                                                }
+                                            },
+                                            onSubmitRuntimeInspection = {
+                                                coroutineScope.launch {
+                                                    TermuxProxyClient.submitRuntimeInspection(applicationContext)
+                                                    termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
+                                                }
+                                            },
+                                            onCancelBusinessTask = { taskId ->
+                                                coroutineScope.launch {
+                                                    TermuxProxyClient.cancelTask(applicationContext, taskId)
+                                                    termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
+                                                }
+                                            },
                                             commandText = termuxCommandText,
                                             onRequestCommandPermission = {
                                                 permissionLauncher.launch(TermuxHost.RUN_COMMAND_PERMISSION)
@@ -266,6 +285,9 @@ class MainActivity : ComponentActivity() {
                                                 coroutineScope.launch {
                                                     termuxProxyState = runCatching { TermuxProxyClient.ensure(applicationContext) }
                                                         .getOrElse { TermuxProxyStatus(false, false, "代理检查失败：${it.javaClass.simpleName}") }
+                                                    if (termuxProxyState.ready) {
+                                                        termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
+                                                    }
                                                 }
                                             },
                                             onStopProxy = {

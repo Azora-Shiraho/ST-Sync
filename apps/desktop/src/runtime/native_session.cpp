@@ -78,7 +78,10 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     m_socket.setLocalCertificate(m_identity.certificate);
     m_socket.setPrivateKey(m_identity.private_key);
     m_socket.setProtocol(QSsl::TlsV1_2OrLater);
-    m_socket.setPeerVerifyMode(initiator ? QSslSocket::VerifyPeer : QSslSocket::QueryPeer);
+    // Require a certificate from both ends. On Windows, Schannel maps
+    // server-side QueryPeer to VerifyNone, which silently omits the client
+    // certificate request and leaves the session without a peer identity.
+    m_socket.setPeerVerifyMode(QSslSocket::VerifyPeer);
     m_socket.setReadBufferSize(static_cast<qint64>(p::kMaxFileChunkPayload + p::kHeaderSize));
     QObject::connect(&m_socket, &QSslSocket::sslErrors, this, [this](const QList<QSslError>& errors) {
         // Pinning replaces address-based trust, never certificate validity checks.
@@ -87,8 +90,20 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
             return;
         }
         for (const auto& error : errors) {
-            if (error.error() != QSslError::SelfSignedCertificate &&
-                error.error() != QSslError::HostNameMismatch) {
+            // Native peers use self-signed device certificates. OS trust-chain
+            // and TLS-purpose decisions do not establish their identity; first
+            // contact is confirmed by the shared code, later contacts are pinned
+            // to the saved certificate fingerprint. Keep cryptographic and time
+            // validity errors fatal.
+            const auto kind = error.error();
+            const bool device_identity_trust_error =
+                kind == QSslError::SelfSignedCertificate ||
+                kind == QSslError::SelfSignedCertificateInChain ||
+                kind == QSslError::CertificateUntrusted ||
+                kind == QSslError::InvalidCaCertificate ||
+                kind == QSslError::InvalidPurpose ||
+                kind == QSslError::HostNameMismatch;
+            if (!device_identity_trust_error) {
                 fail(QStringLiteral("设备证书校验失败：%1").arg(error.errorString()));
                 return;
             }
@@ -171,10 +186,21 @@ p::CapabilitySet NativeSession::advertised_capabilities() const {
 void NativeSession::encrypted() {
     const auto certificate = m_socket.peerCertificate();
     const auto pin = native_fingerprint(certificate);
-    if (certificate.isNull() || (!m_expected.isEmpty() && pin != m_expected) ||
-        certificate.effectiveDate() > QDateTime::currentDateTimeUtc() ||
-        certificate.expiryDate() <= QDateTime::currentDateTimeUtc() || peer_id() == m_identity.device_id()) {
-        fail(QStringLiteral("设备身份或证书有效期无效"));
+    const auto now = QDateTime::currentDateTimeUtc();
+    if (certificate.isNull()) {
+        fail(QStringLiteral("未收到对端设备证书"));
+        return;
+    }
+    if (!m_expected.isEmpty() && pin != m_expected) {
+        fail(QStringLiteral("设备证书指纹不符"));
+        return;
+    }
+    if (certificate.effectiveDate() > now || certificate.expiryDate() <= now) {
+        fail(QStringLiteral("设备证书尚未生效或已经过期"));
+        return;
+    }
+    if (peer_id() == m_identity.device_id()) {
+        fail(QStringLiteral("对端设备身份与本机相同"));
         return;
     }
     if (m_identity.peers.contains(peer_id())) {

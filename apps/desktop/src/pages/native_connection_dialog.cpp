@@ -584,6 +584,23 @@ bool NativeConnectionDialog::authenticated() const {
     return m_session && m_session->state() == NativeSession::State::Ready;
 }
 QString NativeConnectionDialog::status_text() const { return m_status->text(); }
+QString NativeConnectionDialog::connection_diagnostic() const {
+    QString state = QStringLiteral("missing");
+    if (m_session != nullptr) {
+        switch (m_session->state()) {
+        case NativeSession::State::Connecting: state = QStringLiteral("connecting"); break;
+        case NativeSession::State::AwaitingConfirmation: state = QStringLiteral("awaiting_confirmation"); break;
+        case NativeSession::State::Ready: state = QStringLiteral("ready"); break;
+        case NativeSession::State::Failed: state = QStringLiteral("failed"); break;
+        case NativeSession::State::Closed: state = QStringLiteral("closed"); break;
+        }
+    }
+    return QStringLiteral("session=%1 sessionError=%2 socketState=%3 socketError=%4")
+        .arg(state)
+        .arg(m_session != nullptr ? m_session->error() : QStringLiteral("no session"))
+        .arg(m_socket != nullptr ? static_cast<int>(m_socket->state()) : -1)
+        .arg(m_socket != nullptr ? m_socket->errorString() : QStringLiteral("no socket"));
+}
 
 void NativeConnectionDialog::disconnect_node() {
     m_reconnect = false; m_retry_at = 0;

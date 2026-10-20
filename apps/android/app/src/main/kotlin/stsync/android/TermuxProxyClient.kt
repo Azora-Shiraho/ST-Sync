@@ -34,6 +34,16 @@ data class TermuxProxyStatus(
     val runtime: String = "",
 )
 
+data class TermuxBusinessTask(
+    val id: String,
+    val operation: String,
+    val state: String,
+    val detail: String,
+    val submittedAt: String,
+    val updatedAt: String,
+    val nodeVersion: String = "",
+)
+
 object TermuxProxyClient {
     private const val KEY_ALIAS = "stsync.termux.proxy.token.v4"
     private const val PREFS = "termux_proxy_v4"
@@ -91,6 +101,25 @@ object TermuxProxyClient {
         }
     }
 
+    suspend fun submitRuntimeInspection(context: Context): TermuxBusinessTask? = withContext(Dispatchers.IO) {
+        val token = savedToken(context.applicationContext) ?: return@withContext null
+        val result = request(token, "POST", "/v1/tasks", JSONObject().put("operation", "runtime.inspect"))
+            ?: return@withContext null
+        result.takeIf { it.has("id") }?.let(::parseTask)
+    }
+
+    suspend fun queryTasks(context: Context): List<TermuxBusinessTask> = withContext(Dispatchers.IO) {
+        val token = savedToken(context.applicationContext) ?: return@withContext emptyList()
+        val result = request(token, "GET", "/v1/tasks") ?: return@withContext emptyList()
+        val items = result.optJSONArray("tasks") ?: return@withContext emptyList()
+        List(items.length()) { index -> parseTask(items.getJSONObject(index)) }
+    }
+
+    suspend fun cancelTask(context: Context, taskId: String): Boolean = withContext(Dispatchers.IO) {
+        val token = savedToken(context.applicationContext) ?: return@withContext false
+        request(token, "DELETE", "/v1/tasks/$taskId")?.optString("state") == "cancelled"
+    }
+
     suspend fun stopAfterAuthorizationRevoked(context: Context): TermuxProxyStatus = gate.withLock {
         val app = context.applicationContext
         val savedToken = savedToken(app)
@@ -124,15 +153,19 @@ object TermuxProxyClient {
         )
     }
 
-    private fun request(token: String, method: String, route: String): JSONObject? = try {
+    private fun request(token: String, method: String, route: String, body: JSONObject? = null): JSONObject? = try {
         val connection = (URL("http://127.0.0.1:${TermuxHost.PROXY_PORT}$route").openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 700
             readTimeout = 700
             setRequestProperty("Authorization", "Bearer $token")
-            if (method == "POST") doOutput = true
+            if (method == "POST") {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
         }
         try {
+            if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (connection.responseCode in 200..299) JSONObject(text) else null
@@ -143,6 +176,16 @@ object TermuxProxyClient {
         if (BuildConfig.DEBUG) Log.w("TermuxProxy", "Local proxy request failed: ${error.javaClass.simpleName}: ${error.message}")
         null
     }
+
+    private fun parseTask(value: JSONObject): TermuxBusinessTask = TermuxBusinessTask(
+        id = value.optString("id"),
+        operation = value.optString("operation"),
+        state = value.optString("state"),
+        detail = value.optString("detail"),
+        submittedAt = value.optString("submittedAt"),
+        updatedAt = value.optString("updatedAt"),
+        nodeVersion = value.optJSONObject("result")?.optString("node").orEmpty(),
+    )
 
     private fun saveToken(context: Context, value: String) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

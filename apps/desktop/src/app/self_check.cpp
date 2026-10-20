@@ -1645,11 +1645,33 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
             return confirm->isEnabled() && server.session &&
                 server.session->state() == NativeSession::State::AwaitingConfirmation;
         });
+        const auto sessionState = [](const NativeSession* session) {
+            if (session == nullptr) return QStringLiteral("missing");
+            switch (session->state()) {
+            case NativeSession::State::Connecting: return QStringLiteral("connecting");
+            case NativeSession::State::AwaitingConfirmation: return QStringLiteral("awaiting_confirmation");
+            case NativeSession::State::Ready: return QStringLiteral("ready");
+            case NativeSession::State::Failed: return QStringLiteral("failed");
+            case NativeSession::State::Closed: return QStringLiteral("closed");
+            }
+            return QStringLiteral("unknown");
+        };
+        const QString pairingDetail = QStringLiteral(
+            "peerReady=%1 listen=%2 port=%3 button=%4 client=%5 "
+            "serverState=%6 serverError=%7 codeLength=%8")
+            .arg(peerReady)
+            .arg(server.isListening())
+            .arg(server.serverPort())
+            .arg(confirm->isEnabled())
+            .arg(nativeDialog.connection_diagnostic())
+            .arg(sessionState(server.session))
+            .arg(server.session != nullptr ? server.session->error() : QStringLiteral("no server session"))
+            .arg(server.session != nullptr ? server.session->confirmation_code().size() : 0);
         recorder.check(waiting && !nativeDialog.authenticated() &&
             nativeDialog.findChild<QLabel*>("nativeVerifiedPeer")->text().contains(native_fingerprint(peer.certificate)) &&
             nativeDialog.findChild<QLabel*>("nativeConfirmationCode")->text() == server.session->confirmation_code() &&
             !server.session->confirmation_code().isEmpty(),
-            QStringLiteral("P4b：首次连接两端确认码一致且确认前保持等待"));
+            QStringLiteral("P4b：首次连接两端确认码一致且确认前保持等待"), pairingDetail);
         if (waiting) { confirm->click(); server.session->confirm_pairing(true); }
         const bool verified = waitFor([&] { return nativeDialog.authenticated() &&
             nativeDialog.status_text().contains(QStringLiteral("已连接")); });
