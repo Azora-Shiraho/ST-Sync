@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import stsync.android.BuildConfig
 import stsync.android.TermuxHost
+import stsync.android.TermuxProxyStatus
 
 @Composable
 fun SettingsHomePage(
@@ -162,8 +163,16 @@ fun AccessibilitySettingsPage(onBack: () -> Unit, onOpenSystemSettings: () -> Un
 @Composable
 fun RuntimeSettingsPage(
     status: TermuxHost.Status,
+    proxyStatus: TermuxProxyStatus,
     onRefresh: () -> Unit,
     onOpenAppPermissions: () -> Unit,
+    commandText: String,
+    onRequestCommandPermission: () -> Unit,
+    onOpenTermux: () -> Unit,
+    onRunProbe: (TermuxHost.Probe) -> Unit,
+    onCancelProbe: () -> Unit,
+    onEnsureProxy: () -> Unit,
+    onStopProxy: () -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = LocalGlassPalette.current
@@ -204,9 +213,9 @@ fun RuntimeSettingsPage(
             if (status.canRequestAuthorization) {
                 RowDivider()
                 ListRow(
-                    title = "打开 ST-Sync 应用权限",
-                    subtitle = "在 Android 系统页面授予 Termux 命令权限。",
-                    onClick = onOpenAppPermissions,
+                    title = "请求 Termux 命令权限",
+                    subtitle = "由 Android 系统显示授权确认。",
+                    onClick = onRequestCommandPermission,
                     trailing = { TrailingChevron() },
                 )
             }
@@ -216,12 +225,154 @@ fun RuntimeSettingsPage(
                 !status.installed -> "下一步：安装 Termux 后重新检查。"
                 !status.serviceAvailable -> "下一步：安装提供受支持命令服务的 Termux 版本。"
                 !status.commandPermissionGranted -> "下一步：在系统应用权限页面授予 ST-Sync 命令权限。"
-                else -> "Termux 外部调用设置、命令回执与酒馆启停尚未验证。"
+                else -> "命令权限已就绪。代理可按需启动；酒馆运行管理尚未接入。"
             },
             style = MaterialTheme.typography.bodySmall,
             color = palette.textSecondary,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
+
+        SectionHeader("外部应用调用")
+        ListGroup {
+            ListRow(
+                title = "在 Termux 中允许外部调用",
+                subtitle = "打开 Termux 后，在设置文件中启用 allow-external-apps。ST-Sync 不会修改此设置。",
+                onClick = onOpenTermux,
+                trailing = { TrailingChevron() },
+            )
+        }
+        Text(
+            text = "完成设置后，可发送一个只输出固定文本的短命令检查参数与回执。命令位于 Termux 私有目录，不读取用户文件。",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.textSecondary,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        ListGroup {
+            ListRow(
+                title = "验证中文参数与成功回执",
+                subtitle = "使用 Termux printf 接收固定中文文本和独立参数。",
+                onClick = if (status.installed && status.serviceAvailable && status.commandPermissionGranted) {
+                    { onRunProbe(TermuxHost.Probe.RECEIPT) }
+                } else null,
+                trailing = { StateChip(if (status.commandPermissionGranted) "可提交" else "未授权", if (status.commandPermissionGranted) StatusTone.Connected else StatusTone.Idle) },
+            )
+            if (status.commandPermissionGranted) {
+                RowDivider()
+                ListRow(
+                    title = "准备中文测试路径",
+                    subtitle = "只在 Termux 专用测试目录创建子目录。",
+                    onClick = { onRunProbe(TermuxHost.Probe.PREPARE_PATH) },
+                )
+                RowDivider()
+                ListRow(
+                    title = "验证非零退出状态",
+                    subtitle = "执行固定的 false 命令并读取退出状态。",
+                    onClick = { onRunProbe(TermuxHost.Probe.NONZERO) },
+                )
+                RowDivider()
+                ListRow(
+                    title = "验证命令启动错误",
+                    subtitle = "请求一个固定的不存在入口并显示 Termux 返回原因。",
+                    onClick = { onRunProbe(TermuxHost.Probe.MISSING_EXECUTABLE) },
+                )
+                RowDivider()
+                ListRow(
+                    title = "验证超时与取消等待",
+                    subtitle = "超时测试进程由 Termux 在 3 秒后自行结束。",
+                    onClick = { onRunProbe(TermuxHost.Probe.BOUNDED_TIMEOUT) },
+                )
+                RowDivider()
+                ListRow(
+                    title = "检查 Node.js",
+                    subtitle = "读取 Termux 中 Node.js 的版本，不启动酒馆。",
+                    onClick = { onRunProbe(TermuxHost.Probe.NODE_VERSION) },
+                )
+                RowDivider()
+                ListRow(
+                    title = "检查 Git",
+                    subtitle = "读取 Termux 中 Git 的版本。",
+                    onClick = { onRunProbe(TermuxHost.Probe.GIT_VERSION) },
+                )
+                RowDivider()
+                ListRow(
+                    title = "检查 npm",
+                    subtitle = "读取 Termux 中 npm 的版本。",
+                    onClick = { onRunProbe(TermuxHost.Probe.NPM_VERSION) },
+                )
+                RowDivider()
+                ListRow(
+                    title = "停止等待回执",
+                    subtitle = "仅取消本机等待；受限测试命令仍会自行结束。",
+                    onClick = onCancelProbe,
+                )
+            }
+            if (!status.commandPermissionGranted && status.installed) {
+                RowDivider()
+                ListRow(
+                    title = "打开系统权限页面",
+                    subtitle = "检查或撤销 ST-Sync 的 Termux 命令权限。",
+                    onClick = onOpenAppPermissions,
+                    trailing = { TrailingChevron() },
+                )
+            }
+        }
+        Text(
+            text = "最近回执：$commandText",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.textSecondary,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+
+        SectionHeader("本机代理")
+        ListGroup {
+            ListRow(
+                title = if (proxyStatus.ready) "代理已就绪" else "代理尚未就绪",
+                subtitle = proxyStatus.message,
+                trailing = {
+                    StateChip(
+                        if (proxyStatus.ready) "已连接" else "未连接",
+                        if (proxyStatus.ready) StatusTone.Connected else StatusTone.Idle,
+                    )
+                },
+            )
+            if (proxyStatus.ready) {
+                RowDivider()
+                ListRow(
+                    title = "当前能力",
+                    subtitle = "检查运行环境、认证关闭代理。",
+                )
+                RowDivider()
+                ListRow(
+                    title = "停止本机代理",
+                    subtitle = "通过认证的本机操作结束该代理进程。",
+                    onClick = onStopProxy,
+                )
+            }
+            RowDivider()
+            ListRow(
+                title = if (proxyStatus.ready) "重新检查代理" else "启动或复用本机代理",
+                subtitle = "只在 Termux 私有工作目录运行固定代理服务。",
+                onClick = if (status.installed && status.serviceAvailable && status.commandPermissionGranted) onEnsureProxy else null,
+            )
+            if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa")) {
+                RowDivider()
+                ListRow(
+                    title = "读取专用代理日志",
+                    subtitle = "只读取 layoutQa 专用目录中的受限日志。",
+                    onClick = if (status.installed && status.serviceAvailable && status.commandPermissionGranted) {
+                        { onRunProbe(TermuxHost.Probe.PROXY_LOG) }
+                    } else null,
+                )
+                RowDivider()
+                ListRow(
+                    title = "核验代理文件权限",
+                    subtitle = "仅读取 layoutQa 专用目录的 Unix 访问权限。",
+                    onClick = if (status.installed && status.serviceAvailable && status.commandPermissionGranted) {
+                        { onRunProbe(TermuxHost.Probe.PROXY_PERMISSIONS) }
+                    } else null,
+                )
+            }
+        }
 
         SectionHeader("酒馆运行状态")
         ListGroup {
