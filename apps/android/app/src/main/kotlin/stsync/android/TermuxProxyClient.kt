@@ -42,6 +42,22 @@ data class TermuxBusinessTask(
     val submittedAt: String,
     val updatedAt: String,
     val nodeVersion: String = "",
+    val resultText: String = "",
+)
+
+data class TermuxTavernStatus(
+    val managed: Boolean = false,
+    val state: String = "not_prepared",
+    val desiredState: String = "stopped",
+    val version: String = "",
+    val installPath: String = "",
+    val dataRoot: String = "",
+    val logPath: String = "",
+    val port: Int = 18882,
+    val processId: Long? = null,
+    val processStartTicks: String = "",
+    val httpReady: Boolean = false,
+    val detail: String = "尚未准备专用酒馆。",
 )
 
 object TermuxProxyClient {
@@ -102,10 +118,17 @@ object TermuxProxyClient {
     }
 
     suspend fun submitRuntimeInspection(context: Context): TermuxBusinessTask? = withContext(Dispatchers.IO) {
-        val token = savedToken(context.applicationContext) ?: return@withContext null
-        val result = request(token, "POST", "/v1/tasks", JSONObject().put("operation", "runtime.inspect"))
-            ?: return@withContext null
-        result.takeIf { it.has("id") }?.let(::parseTask)
+        submitOperationInternal(context, "runtime.inspect")
+    }
+
+    suspend fun submitOperation(context: Context, operation: String): TermuxBusinessTask? = withContext(Dispatchers.IO) {
+        submitOperationInternal(context, operation)
+    }
+
+    private fun submitOperationInternal(context: Context, operation: String): TermuxBusinessTask? {
+        val token = savedToken(context.applicationContext) ?: return null
+        val result = request(token, "POST", "/v1/tasks", JSONObject().put("operation", operation)) ?: return null
+        return result.takeIf { it.has("id") }?.let(::parseTask)
     }
 
     suspend fun queryTasks(context: Context): List<TermuxBusinessTask> = withContext(Dispatchers.IO) {
@@ -113,6 +136,32 @@ object TermuxProxyClient {
         val result = request(token, "GET", "/v1/tasks") ?: return@withContext emptyList()
         val items = result.optJSONArray("tasks") ?: return@withContext emptyList()
         List(items.length()) { index -> parseTask(items.getJSONObject(index)) }
+    }
+
+    suspend fun tavernStatus(context: Context): TermuxTavernStatus = withContext(Dispatchers.IO) {
+        val token = savedToken(context.applicationContext) ?: return@withContext TermuxTavernStatus(detail = "需要先连接本机运行环境。")
+        val value = request(token, "GET", "/v1/tavern/status") ?: return@withContext TermuxTavernStatus(detail = "无法读取酒馆状态；请检查 Termux 与本机服务。")
+        TermuxTavernStatus(
+            managed = value.optBoolean("managed"),
+            state = value.optString("state", "not_prepared"),
+            desiredState = value.optString("desiredState", "stopped"),
+            version = value.optString("version"),
+            installPath = value.optString("installPath"),
+            dataRoot = value.optString("dataRoot"),
+            logPath = value.optString("logPath"),
+            port = value.optInt("port", 18882),
+            processId = value.optJSONObject("process")?.optLong("pid")?.takeIf { it > 0 },
+            processStartTicks = value.optJSONObject("process")?.optString("startTicks").orEmpty(),
+            httpReady = value.optBoolean("httpReady"),
+            detail = value.optString("detail"),
+        )
+    }
+
+    suspend fun tavernLogs(context: Context): List<String> = withContext(Dispatchers.IO) {
+        val token = savedToken(context.applicationContext) ?: return@withContext emptyList()
+        val response = request(token, "GET", "/v1/tavern/logs") ?: return@withContext emptyList()
+        val lines = response.optJSONArray("lines") ?: return@withContext emptyList()
+        List(lines.length()) { lines.optString(it) }.filter { it.isNotBlank() }
     }
 
     suspend fun cancelTask(context: Context, taskId: String): Boolean = withContext(Dispatchers.IO) {
@@ -139,10 +188,11 @@ object TermuxProxyClient {
 
     private fun handshake(token: String): TermuxProxyStatus? {
         val health = request(token, "GET", "/v1/health") ?: return null
-        if (health.optString("service") != "stsync-termux-proxy" || health.optInt("protocol") != 1 || !health.optBoolean("ready")) return null
+        if (health.optString("service") != "stsync-termux-proxy" || health.optInt("protocol") != 2 || !health.optBoolean("ready")) return null
         val capabilities = request(token, "GET", "/v1/capabilities") ?: return null
         val runtime = request(token, "GET", "/v1/runtime") ?: return null
         val operations = capabilities.optJSONArray("operations") ?: return null
+        if (capabilities.optInt("protocol") != 2 || !operations.toString().contains("tavern.prepare") || !operations.toString().contains("tavern.start")) return null
         return TermuxProxyStatus(
             ready = true,
             reused = true,
@@ -185,6 +235,11 @@ object TermuxProxyClient {
         submittedAt = value.optString("submittedAt"),
         updatedAt = value.optString("updatedAt"),
         nodeVersion = value.optJSONObject("result")?.optString("node").orEmpty(),
+        resultText = value.optJSONObject("result")?.let { result ->
+            listOf("version", "commit", "installPath", "dataRoot", "configPath", "logPath", "port", "state", "detail")
+                .mapNotNull { key -> result.optString(key).takeIf { it.isNotBlank() && it != "null" }?.let { "$key=$it" } }
+                .joinToString("\n")
+        }.orEmpty(),
     )
 
     private fun saveToken(context: Context, value: String) {

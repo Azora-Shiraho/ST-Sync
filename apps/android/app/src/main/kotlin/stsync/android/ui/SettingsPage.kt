@@ -18,6 +18,7 @@ import stsync.android.BuildConfig
 import stsync.android.TermuxHost
 import stsync.android.TermuxProxyStatus
 import stsync.android.TermuxBusinessTask
+import stsync.android.TermuxTavernStatus
 
 @Composable
 fun SettingsHomePage(
@@ -49,11 +50,11 @@ fun SettingsHomePage(
             )
         }
 
-        SectionHeader("运行环境")
+        SectionHeader("酒馆")
         ListGroup {
             ListRow(
-                title = "Termux 与酒馆状态",
-                subtitle = "查看安装、授权、命令入口和运行状态",
+                title = "酒馆管理",
+                subtitle = "准备、启动、打开和停止本机酒馆",
                 onClick = { onOpen("runtime") },
                 trailing = { TrailingChevron() },
             )
@@ -166,8 +167,17 @@ fun AccessibilitySettingsPage(onBack: () -> Unit, onOpenSystemSettings: () -> Un
 fun RuntimeSettingsPage(
     status: TermuxHost.Status,
     proxyStatus: TermuxProxyStatus,
+    tavernStatus: TermuxTavernStatus,
+    tavernLogs: List<String>,
     businessTasks: List<TermuxBusinessTask>,
     onRefresh: () -> Unit,
+    onPrepareTavern: () -> Unit,
+    onStartTavern: () -> Unit,
+    onStopTavern: () -> Unit,
+    onRefreshTavern: () -> Unit,
+    onOpenTavern: () -> Unit,
+    onRefreshTavernLogs: () -> Unit,
+    onStopWaiting: () -> Unit,
     onRefreshTasks: () -> Unit,
     onSubmitRuntimeInspection: () -> Unit,
     onCancelBusinessTask: (String) -> Unit,
@@ -182,244 +192,163 @@ fun RuntimeSettingsPage(
     onBack: () -> Unit,
 ) {
     val palette = LocalGlassPalette.current
-    LaunchedEffect(proxyStatus.ready) {
-        if (proxyStatus.ready) onRefreshTasks()
+    LaunchedEffect(proxyStatus.ready, tavernStatus.state) {
+        if (proxyStatus.ready) {
+            onRefreshTavern()
+            onRefreshTasks()
+        }
     }
     GlassScaffold(
-        title = "运行环境",
+        title = "酒馆管理",
         onBack = onBack,
-        actions = { GlassTextButton(text = "重新检查", onClick = onRefresh) },
+        actions = { GlassTextButton(text = "刷新状态", onClick = onRefresh) },
     ) {
-        SectionHeader("Termux")
+        SectionHeader("我的酒馆")
         ListGroup {
             ListRow(
-                title = "安装状态",
-                subtitle = if (status.installed) "已安装" + (status.versionName?.let { " · 版本 $it" } ?: "") else "未安装",
-                trailing = { StateChip(if (status.installed) "已安装" else "未安装", if (status.installed) StatusTone.Connected else StatusTone.Idle) },
-            )
-            RowDivider()
-            ListRow(
-                title = "命令权限",
-                subtitle = if (status.commandPermissionGranted) "已授予 ST-Sync 调用权限" else "尚未授予 ST-Sync 调用权限",
-                trailing = {
-                    StateChip(
-                        if (status.commandPermissionGranted) "已授予" else "未授予",
-                        if (status.commandPermissionGranted) StatusTone.Connected else StatusTone.Waiting,
-                    )
+                title = tavernStatusLabel(tavernStatus),
+                subtitle = buildString {
+                    if (tavernStatus.version.isNotBlank()) append("版本 ${tavernStatus.version} · ")
+                    append(tavernStatus.detail)
                 },
+                trailing = { StateChip(tavernStatusChip(tavernStatus), tavernStatusTone(tavernStatus)) },
             )
-            RowDivider()
-            ListRow(
-                title = "命令入口",
-                subtitle = if (status.serviceAvailable) "已发现 Termux 命令服务" else "当前没有可用的命令服务",
-                trailing = {
-                    StateChip(
-                        if (status.serviceAvailable) "可用" else "不可用",
-                        if (status.serviceAvailable) StatusTone.Connected else StatusTone.Idle,
-                    )
-                },
-            )
-            if (status.canRequestAuthorization) {
+            if (!tavernStatus.managed) {
                 RowDivider()
                 ListRow(
-                    title = "请求 Termux 命令权限",
-                    subtitle = "由 Android 系统显示授权确认。",
-                    onClick = onRequestCommandPermission,
+                    title = "准备专用酒馆",
+                    subtitle = "获取固定版本源码并在本机安装运行依赖。",
+                    onClick = if (status.installed && status.serviceAvailable && status.commandPermissionGranted && proxyStatus.ready) onPrepareTavern else null,
+                    trailing = { TrailingChevron() },
+                )
+            } else if (tavernStatus.httpReady) {
+                RowDivider()
+                ListRow(
+                    title = "打开酒馆",
+                    subtitle = "在浏览器中打开本机服务。",
+                    onClick = onOpenTavern,
+                    trailing = { TrailingChevron() },
+                )
+                RowDivider()
+                ListRow(title = "停止酒馆", subtitle = "核验酒馆进程后安全停止。", onClick = onStopTavern)
+            } else {
+                RowDivider()
+                ListRow(
+                    title = "启动酒馆",
+                    subtitle = if (tavernStatus.state == "starting") "正在等待网页服务就绪。" else "启动已准备的隔离实例。",
+                    onClick = if (tavernStatus.state == "starting") null else onStartTavern,
                     trailing = { TrailingChevron() },
                 )
             }
-        }
-        Text(
-            text = when {
-                !status.installed -> "下一步：安装 Termux 后重新检查。"
-                !status.serviceAvailable -> "下一步：安装提供受支持命令服务的 Termux 版本。"
-                !status.commandPermissionGranted -> "下一步：在系统应用权限页面授予 ST-Sync 命令权限。"
-                else -> "命令权限已就绪。代理可按需启动；酒馆运行管理尚未接入。"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textSecondary,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-
-        SectionHeader("外部应用调用")
-        ListGroup {
-            ListRow(
-                title = "在 Termux 中允许外部调用",
-                subtitle = "打开 Termux 后，在设置文件中启用 allow-external-apps。ST-Sync 不会修改此设置。",
-                onClick = onOpenTermux,
-                trailing = { TrailingChevron() },
-            )
-        }
-        Text(
-            text = "完成设置后，可发送一个只输出固定文本的短命令检查参数与回执。命令位于 Termux 私有目录，不读取用户文件。",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textSecondary,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-        ListGroup {
-            ListRow(
-                title = "验证中文参数与成功回执",
-                subtitle = "使用 Termux printf 接收固定中文文本和独立参数。",
-                onClick = if (status.installed && status.serviceAvailable && status.commandPermissionGranted) {
-                    { onRunProbe(TermuxHost.Probe.RECEIPT) }
-                } else null,
-                trailing = { StateChip(if (status.commandPermissionGranted) "可提交" else "未授权", if (status.commandPermissionGranted) StatusTone.Connected else StatusTone.Idle) },
-            )
-            if (status.commandPermissionGranted) {
+            if (tavernStatus.managed) {
                 RowDivider()
-                ListRow(
-                    title = "准备中文测试路径",
-                    subtitle = "只在 Termux 专用测试目录创建子目录。",
-                    onClick = { onRunProbe(TermuxHost.Probe.PREPARE_PATH) },
-                )
+                ListRow(title = "刷新运行状态", subtitle = "重新核对进程身份、停止意图和网页服务。", onClick = onRefreshTavern)
                 RowDivider()
-                ListRow(
-                    title = "验证非零退出状态",
-                    subtitle = "执行固定的 false 命令并读取退出状态。",
-                    onClick = { onRunProbe(TermuxHost.Probe.NONZERO) },
-                )
-                RowDivider()
-                ListRow(
-                    title = "验证命令启动错误",
-                    subtitle = "请求一个固定的不存在入口并显示 Termux 返回原因。",
-                    onClick = { onRunProbe(TermuxHost.Probe.MISSING_EXECUTABLE) },
-                )
-                RowDivider()
-                ListRow(
-                    title = "验证超时与取消等待",
-                    subtitle = "超时测试进程由 Termux 在 3 秒后自行结束。",
-                    onClick = { onRunProbe(TermuxHost.Probe.BOUNDED_TIMEOUT) },
-                )
-                RowDivider()
-                ListRow(
-                    title = "检查 Node.js",
-                    subtitle = "读取 Termux 中 Node.js 的版本，不启动酒馆。",
-                    onClick = { onRunProbe(TermuxHost.Probe.NODE_VERSION) },
-                )
-                RowDivider()
-                ListRow(
-                    title = "检查 Git",
-                    subtitle = "读取 Termux 中 Git 的版本。",
-                    onClick = { onRunProbe(TermuxHost.Probe.GIT_VERSION) },
-                )
-                RowDivider()
-                ListRow(
-                    title = "检查 npm",
-                    subtitle = "读取 Termux 中 npm 的版本。",
-                    onClick = { onRunProbe(TermuxHost.Probe.NPM_VERSION) },
-                )
-                RowDivider()
-                ListRow(
-                    title = "停止等待回执",
-                    subtitle = "仅取消本机等待；受限测试命令仍会自行结束。",
-                    onClick = onCancelProbe,
-                )
-            }
-            if (!status.commandPermissionGranted && status.installed) {
-                RowDivider()
-                ListRow(
-                    title = "打开系统权限页面",
-                    subtitle = "检查或撤销 ST-Sync 的 Termux 命令权限。",
-                    onClick = onOpenAppPermissions,
-                    trailing = { TrailingChevron() },
-                )
-            }
-        }
-        Text(
-            text = "最近回执：$commandText",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textSecondary,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-
-        SectionHeader("本机代理")
-        ListGroup {
-            ListRow(
-                title = if (proxyStatus.ready) "代理已就绪" else "代理尚未就绪",
-                subtitle = proxyStatus.message,
-                trailing = {
-                    StateChip(
-                        if (proxyStatus.ready) "已连接" else "未连接",
-                        if (proxyStatus.ready) StatusTone.Connected else StatusTone.Idle,
-                    )
-                },
-            )
-            if (proxyStatus.ready) {
-                RowDivider()
-                ListRow(
-                    title = "当前能力",
-                    subtitle = "检查运行环境、认证关闭代理。",
-                )
-                RowDivider()
-                ListRow(
-                    title = "停止本机代理",
-                    subtitle = "通过认证的本机操作结束该代理进程。",
-                    onClick = onStopProxy,
-                )
-            }
-            RowDivider()
-            ListRow(
-                title = if (proxyStatus.ready) "重新检查代理" else "启动或复用本机代理",
-                subtitle = "只在 Termux 私有工作目录运行固定代理服务。",
-                onClick = if (status.installed && status.serviceAvailable && status.commandPermissionGranted) onEnsureProxy else null,
-            )
-            if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa")) {
-                RowDivider()
-                ListRow(
-                    title = "读取专用代理日志",
-                    subtitle = "只读取 layoutQa 专用目录中的受限日志。",
-                    onClick = if (status.installed && status.serviceAvailable && status.commandPermissionGranted) {
-                        { onRunProbe(TermuxHost.Probe.PROXY_LOG) }
-                    } else null,
-                )
-                RowDivider()
-                ListRow(
-                    title = "核验代理文件权限",
-                    subtitle = "仅读取 layoutQa 专用目录的 Unix 访问权限。",
-                    onClick = if (status.installed && status.serviceAvailable && status.commandPermissionGranted) {
-                        { onRunProbe(TermuxHost.Probe.PROXY_PERMISSIONS) }
-                    } else null,
-                )
+                ListRow(title = "查看运行日志", subtitle = "读取此专用实例最近的服务记录。", onClick = onRefreshTavernLogs)
             }
         }
 
-        SectionHeader("酒馆运行状态")
-        ListGroup {
-            ListRow(
-                title = "未检测",
-                subtitle = "当前应用没有读取或启动酒馆进程的运行接口。文件暂存不能表示酒馆已运行或同步完成。",
-                trailing = { StateChip("未接入", StatusTone.Idle) },
-            )
-        }
-        if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa")) {
-            SectionHeader("宿主任务")
+        if (!status.installed || !status.serviceAvailable || !status.commandPermissionGranted) {
+            SectionHeader("需要完成的设置")
             ListGroup {
-                ListRow(
-                    title = "提交运行环境检查",
-                    subtitle = "提交后由 Termux 返回独立任务回执。",
-                    onClick = if (proxyStatus.ready) onSubmitRuntimeInspection else null,
-                )
-                RowDivider()
-                ListRow(
-                    title = "刷新任务记录",
-                    subtitle = if (businessTasks.isEmpty()) "当前没有可显示的任务记录。" else "已记录 ${businessTasks.size} 项任务。",
-                    onClick = if (proxyStatus.ready) onRefreshTasks else null,
-                )
-                businessTasks.forEach { task ->
+                when {
+                    !status.installed -> ListRow(title = "需要安装 Termux", subtitle = "安装受支持版本后返回此页刷新状态。", trailing = { StateChip("未安装", StatusTone.Waiting) })
+                    !status.serviceAvailable -> ListRow(title = "Termux 命令服务不可用", subtitle = "请安装提供 RUN_COMMAND 服务的 Termux 版本。", trailing = { StateChip("不可用", StatusTone.Waiting) })
+                    else -> ListRow(title = "需要授权", subtitle = "请按 Android 系统提示授予本应用命令权限。", onClick = onRequestCommandPermission, trailing = { TrailingChevron() })
+                }
+                if (status.installed && !status.commandPermissionGranted) {
                     RowDivider()
-                    ListRow(
-                        title = "${termuxTaskStateLabel(task.state)} · ${taskOperationLabel(task.operation)}",
-                        subtitle = task.detail + if (task.nodeVersion.isNotEmpty()) "\nNode.js ${task.nodeVersion}" else "",
-                        trailing = if (task.state == "submitted") ({
-                            GlassTextButton(text = "取消任务", onClick = { onCancelBusinessTask(task.id) })
-                        }) else null,
-                    )
+                    ListRow(title = "打开系统权限页面", subtitle = "检查本应用的 Termux 命令授权。", onClick = onOpenAppPermissions, trailing = { TrailingChevron() })
+                }
+                if (status.installed && status.commandPermissionGranted) {
+                    RowDivider()
+                    ListRow(title = "打开 Termux", subtitle = "检查 Termux 是否允许受控的外部应用调用。", onClick = onOpenTermux, trailing = { TrailingChevron() })
                 }
             }
+        }
+
+        if (termuxTaskWaitLabel(businessTasks).isNotBlank()) {
+            ListGroup {
+                ListRow(title = "停止等待", subtitle = "只停止本页等待回执；Termux 中的宿主任务继续运行。", onClick = onStopWaiting)
+            }
+        }
+        SectionHeader("任务记录")
+        ListGroup {
+            ListRow(title = "刷新任务记录", subtitle = "已记录 ${businessTasks.size} 项任务。", onClick = onRefreshTasks)
+            businessTasks.takeLast(8).asReversed().forEach { task ->
+                RowDivider()
+                ListRow(
+                    title = "${termuxTaskStateLabel(task.state)} · ${taskOperationLabel(task.operation)}",
+                    subtitle = task.detail,
+                    trailing = if (task.state == "submitted" || task.state == "running") ({
+                        GlassTextButton(text = "取消宿主任务", onClick = { onCancelBusinessTask(task.id) })
+                    }) else null,
+                )
+            }
+        }
+        if (BuildConfig.DEBUG) {
+            SectionHeader("开发诊断")
+            ListGroup {
+                ListRow(
+                    title = if (proxyStatus.ready) "本机服务已连接" else "本机服务未连接",
+                    subtitle = if (status.installed) "${status.versionName ?: "Termux"} · ${proxyStatus.runtime}" else "未检测到 Termux。",
+                    trailing = { StateChip(if (proxyStatus.ready) "就绪" else "未连接", if (proxyStatus.ready) StatusTone.Connected else StatusTone.Idle) },
+                )
+                if (proxyStatus.ready) {
+                    RowDivider()
+                    ListRow(title = "检查运行环境版本", subtitle = commandText, onClick = { onRunProbe(TermuxHost.Probe.NODE_VERSION) })
+                    RowDivider()
+                    ListRow(title = "停止本机管理服务", subtitle = "不会停止酒馆进程。", onClick = onStopProxy)
+                } else {
+                    RowDivider()
+                    ListRow(title = "连接本机管理服务", subtitle = "只在应用专用目录启动受控服务。", onClick = if (status.commandPermissionGranted) onEnsureProxy else null)
+                }
+                if (tavernStatus.installPath.isNotBlank()) {
+                    RowDivider()
+                    ListRow(title = "隔离实例路径", subtitle = tavernStatus.installPath)
+                    RowDivider()
+                    ListRow(title = "独立资料与配置", subtitle = "${tavernStatus.dataRoot}\n${tavernStatus.logPath}\n端口 ${tavernStatus.port}")
+                    RowDivider()
+                    ListRow(
+                        title = "进程与服务核验",
+                        subtitle = "${if (tavernStatus.processId != null) "PID ${tavernStatus.processId} · 启动代次 ${tavernStatus.processStartTicks}" else "无已核验进程"}\nHTTP ${if (tavernStatus.httpReady) "就绪" else "未就绪"} · 用户意图 ${if (tavernStatus.desiredState == "running") "运行" else "停止"}",
+                    )
+                }
+                if (tavernLogs.isNotEmpty()) {
+                    RowDivider()
+                    ListRow(title = "最近服务日志", subtitle = tavernLogs.takeLast(12).joinToString("\n"))
+                }
+            }
+        }
+        if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa")) {
+            ListGroup { ListRow(title = "验证受限环境回执", subtitle = "仅读取 Node.js 版本。", onClick = onSubmitRuntimeInspection) }
         }
         Spacer(Modifier.height(8.dp))
     }
 }
+
+private fun tavernStatusLabel(status: TermuxTavernStatus): String = when (status.state) {
+    "ready" -> "酒馆正在运行"
+    "starting" -> "酒馆正在启动"
+    "not_prepared" -> "尚未准备专用酒馆"
+    else -> if (status.managed) "酒馆已停止" else "尚未接管酒馆"
+}
+
+private fun tavernStatusChip(status: TermuxTavernStatus): String = when (status.state) {
+    "ready" -> "运行中"
+    "starting" -> "启动中"
+    "not_prepared" -> "未准备"
+    else -> "已停止"
+}
+
+private fun tavernStatusTone(status: TermuxTavernStatus): StatusTone = when (status.state) {
+    "ready" -> StatusTone.Connected
+    "starting" -> StatusTone.Waiting
+    else -> StatusTone.Idle
+}
+
+private fun termuxTaskWaitLabel(tasks: List<TermuxBusinessTask>): String =
+    tasks.lastOrNull { it.state == "submitted" || it.state == "running" }?.id.orEmpty()
 
 private fun termuxTaskStateLabel(state: String): String = when (state) {
     "submitted" -> "已提交"
@@ -433,6 +362,11 @@ private fun termuxTaskStateLabel(state: String): String = when (state) {
 
 private fun taskOperationLabel(operation: String): String = when (operation) {
     "runtime.inspect" -> "检查运行环境"
+    "tavern.prepare" -> "准备专用酒馆"
+    "tavern.start" -> "启动酒馆"
+    "tavern.stop" -> "停止酒馆"
+    "tavern.status" -> "检查酒馆状态"
+    "tavern.logs" -> "读取酒馆日志"
     else -> "运行任务"
 }
 

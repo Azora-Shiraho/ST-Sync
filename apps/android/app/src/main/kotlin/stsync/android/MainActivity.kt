@@ -52,6 +52,7 @@ import stsync.android.ui.HelpSettingsPage
 import stsync.android.ui.UiMaterial
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 
 class NativeNodeViewModel(application: Application) : AndroidViewModel(application) {
     val node = NativeNode(application)
@@ -78,6 +79,9 @@ class MainActivity : ComponentActivity() {
     private var termuxCommandJob: Job? = null
     private var termuxProxyState by mutableStateOf(TermuxProxyStatus(false, false, "代理尚未检查。"))
     private var termuxBusinessTasks by mutableStateOf<List<TermuxBusinessTask>>(emptyList())
+    private var termuxTavernState by mutableStateOf(TermuxTavernStatus())
+    private var termuxTavernLogs by mutableStateOf<List<String>>(emptyList())
+    private var termuxTaskWaitJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -210,18 +214,48 @@ class MainActivity : ComponentActivity() {
                                         "runtime" -> RuntimeSettingsPage(
                                             status = termuxStatus,
                                             proxyStatus = termuxProxyState,
+                                            tavernStatus = termuxTavernState,
+                                            tavernLogs = termuxTavernLogs,
                                             businessTasks = termuxBusinessTasks,
-                                            onRefresh = { termuxStatus = TermuxHost.inspect(applicationContext) },
+                                            onRefresh = {
+                                                coroutineScope.launch {
+                                                    termuxStatus = TermuxHost.inspect(applicationContext)
+                                                    if (termuxStatus.commandPermissionGranted) {
+                                                        termuxProxyState = runCatching { TermuxProxyClient.ensure(applicationContext) }
+                                                            .getOrElse { TermuxProxyStatus(false, false, "本机运行服务暂不可用。") }
+                                                    }
+                                                    if (termuxProxyState.ready) {
+                                                        termuxTavernState = TermuxProxyClient.tavernStatus(applicationContext)
+                                                        termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
+                                                    }
+                                                }
+                                            },
+                                            onPrepareTavern = { submitTavernTask("tavern.prepare", coroutineScope) },
+                                            onStartTavern = { submitTavernTask("tavern.start", coroutineScope) },
+                                            onStopTavern = { submitTavernTask("tavern.stop", coroutineScope) },
+                                            onRefreshTavern = {
+                                                coroutineScope.launch {
+                                                    termuxTavernState = TermuxProxyClient.tavernStatus(applicationContext)
+                                                    termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
+                                                }
+                                            },
+                                            onOpenTavern = {
+                                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${termuxTavernState.port}/")))
+                                            },
+                                            onRefreshTavernLogs = {
+                                                coroutineScope.launch { termuxTavernLogs = TermuxProxyClient.tavernLogs(applicationContext) }
+                                            },
+                                            onStopWaiting = {
+                                                termuxTaskWaitJob?.cancel()
+                                                termuxTaskWaitJob = null
+                                            },
                                             onRefreshTasks = {
                                                 coroutineScope.launch {
                                                     termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
                                                 }
                                             },
                                             onSubmitRuntimeInspection = {
-                                                coroutineScope.launch {
-                                                    TermuxProxyClient.submitRuntimeInspection(applicationContext)
-                                                    termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
-                                                }
+                                                submitTavernTask("runtime.inspect", coroutineScope)
                                             },
                                             onCancelBusinessTask = { taskId ->
                                                 coroutineScope.launch {
@@ -287,6 +321,7 @@ class MainActivity : ComponentActivity() {
                                                         .getOrElse { TermuxProxyStatus(false, false, "代理检查失败：${it.javaClass.simpleName}") }
                                                     if (termuxProxyState.ready) {
                                                         termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
+                                                        termuxTavernState = TermuxProxyClient.tavernStatus(applicationContext)
                                                     }
                                                 }
                                             },
@@ -341,12 +376,41 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun submitTavernTask(operation: String, scope: kotlinx.coroutines.CoroutineScope) {
+        termuxTaskWaitJob?.cancel()
+        termuxTaskWaitJob = scope.launch {
+            val submitted = TermuxProxyClient.submitOperation(applicationContext, operation)
+            if (submitted == null) {
+                termuxTavernState = termuxTavernState.copy(detail = "任务未能提交，请检查 Termux 授权和本机服务。")
+                termuxTaskWaitJob = null
+                return@launch
+            }
+            termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
+            while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                kotlinx.coroutines.delay(750)
+                termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
+                termuxTavernState = TermuxProxyClient.tavernStatus(applicationContext)
+                val current = termuxBusinessTasks.firstOrNull { it.id == submitted.id }
+                if (current == null || current.state in setOf("succeeded", "failed", "cancelled", "waiting_recovery")) break
+            }
+            termuxTavernLogs = TermuxProxyClient.tavernLogs(applicationContext)
+            termuxTaskWaitJob = null
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         termuxStatus = TermuxHost.inspect(applicationContext)
-        if (!termuxStatus.commandPermissionGranted) {
-            lifecycleScope.launch {
+        lifecycleScope.launch {
+            if (!termuxStatus.commandPermissionGranted) {
                 termuxProxyState = TermuxProxyClient.stopAfterAuthorizationRevoked(applicationContext)
+                return@launch
+            }
+            termuxProxyState = runCatching { TermuxProxyClient.ensure(applicationContext) }
+                .getOrElse { TermuxProxyStatus(false, false, "本机运行服务暂不可用。") }
+            if (termuxProxyState.ready) {
+                termuxTavernState = TermuxProxyClient.tavernStatus(applicationContext)
+                termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
             }
         }
     }
