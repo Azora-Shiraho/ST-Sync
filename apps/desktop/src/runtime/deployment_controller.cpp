@@ -809,6 +809,15 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
         }
     }
 
+    // Persist task association before the first journal entry: an abrupt exit
+    // must not lose the source identity or the scope needed by the native UI.
+    receipt.status = DeploymentStatus::kNeedsRecovery;
+    if (!write_receipt()) {
+        receipt.status = DeploymentStatus::kFailed;
+        receipt.failure = "无法保存部署任务记录，尚未写入目标";
+        return receipt;
+    }
+
     TxHeader header;
     header.task_id = receipt.task_id;
     header.mapping_id = receipt.mapping_id;
@@ -1102,6 +1111,13 @@ DeploymentReceipt recover_deployment(const std::filesystem::path& data_space_roo
                                      ? previous->task_id
                                      : previous->source_task_id;
         receipt.scope_id = previous->scope_id;
+        receipt.relative_path = previous->relative_path;
+        receipt.mapping_relative_root = previous->mapping_relative_root;
+        receipt.digest = previous->digest;
+        receipt.size_bytes = previous->size_bytes;
+        receipt.intent_version = previous->intent_version;
+        receipt.instance_phase = previous->instance_phase;
+        receipt.gate_summary = previous->gate_summary;
     }
     receipt.recovered = true;
     receipt.started_utc = utc_now();

@@ -1200,6 +1200,14 @@ RecoveryOutcome recover_transaction(const std::filesystem::path& data_space_root
 std::vector<RecoveryOutcome> recover_pending(const std::filesystem::path& data_space_root) {
     std::vector<RecoveryOutcome> outcomes;
     for (const fs::path& journal : find_unfinished_journals(data_space_root)) {
+        // Deployment recovery also owns its durable receipt and source scope.
+        // Leave these journals to the deployment controller.
+        const std::string name = path_to_utf8(journal.filename());
+        const std::string suffix = "-deploy.jsonl";
+        if (name.size() >= suffix.size() &&
+            name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
+            continue;
+        }
         outcomes.push_back(recover_transaction(data_space_root, journal));
     }
     return outcomes;

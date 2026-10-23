@@ -25,6 +25,7 @@
 
 #include "engine/baseline_store.hpp"
 #include "engine/deploy_gate.hpp"
+#include "engine/executor.hpp"
 #include "engine/toolchain.hpp"
 #include "engine/transaction.hpp"
 #include "runtime/deployment_controller.hpp"
@@ -756,6 +757,13 @@ STSYNC_TEST(deploy_recovery_skips_other_task_families) {
     deploy_header.target_root = fixture.space_utf8();
     STSYNC_CHECK(append_tx_header(deploy_journal, deploy_header));
 
+    // Startup runs the generic recovery first; it must preserve deployment
+    // journals so their owning controller can produce the recovery receipt.
+    const auto generic = stsync::desktop::recover_pending(fixture.space());
+    STSYNC_CHECK_EQ(generic.size(), std::size_t{1});
+    const auto pending = stsync::desktop::read_tx_journal(deploy_journal);
+    STSYNC_CHECK(pending.has_value());
+    if (pending) STSYNC_CHECK(!pending->finished);
     const std::vector<DeploymentReceipt> recovered = recover_pending_deployments(fixture.space());
     STSYNC_CHECK_EQ(recovered.size(), std::size_t{1});
     if (!recovered.empty()) {
@@ -764,7 +772,7 @@ STSYNC_TEST(deploy_recovery_skips_other_task_families) {
     const auto sync_record = stsync::desktop::read_tx_journal(sync_journal);
     STSYNC_CHECK(sync_record.has_value());
     if (sync_record.has_value()) {
-        STSYNC_CHECK(!sync_record->finished);
+        STSYNC_CHECK(sync_record->finished);
     }
 }
 
