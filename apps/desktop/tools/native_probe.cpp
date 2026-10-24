@@ -96,11 +96,14 @@ int main(int argc, char** argv) {
         shareMode ? args[7] + QStringLiteral("/shares") : QString{});
     stsync::desktop::NativeShareSource source;
     stsync::desktop::NativeTaskStore tasks(
-        shareMode ? args[7] : (queryMode ? args[6] : QString{}));
+        shareMode ? args[7] : (queryMode ? args[6] : (receiveMode ? args[2] + QStringLiteral(".tasks") : QString{})));
     if (shareMode && (!shares.load(&error) || !tasks.load(&error))) {
         QTextStream(stderr) << error << '\n'; return 2;
     }
     if (queryMode && !tasks.load(&error)) {
+        QTextStream(stderr) << error << '\n'; return 2;
+    }
+    if (receiveMode && !tasks.load(&error)) {
         QTextStream(stderr) << error << '\n'; return 2;
     }
 
@@ -114,6 +117,7 @@ int main(int argc, char** argv) {
         QTextStream(stdout) << "共享目录：" << args[6] << '\n';
     }
     if (queryMode) session.attach_task_store(&tasks);
+    if (receiveMode) session.attach_task_store(&tasks);
 
     QTimer timer;
     QElapsedTimer elapsed;
