@@ -48,6 +48,8 @@ Redmi 23049RAD8C、Android 16、arm64 上保留既有 layoutQa 数据升级安�
 
 本项使用 APK 自己的运行库和工作目录，保留 Termux 安装、授权及资料。真机结果与实际未安装 Termux 的模拟器结果分别成立。真机重新启动、短时锁屏与完整资料联合流程仍待验。
 
+2026-10-24 在 Redmi 的 Layout QA 专用数据根以最新 APK 复验内置宿主生命周期。APK SHA-256 为 10ad1720871bbd0697246e84f74ba925739cef154e3a3c227de7e419c78a2b66。首次启动与再次启动均返回 HTTP 200，两个酒馆进程身份不同，运行代次从 3 增至 5；原有角色文件摘要保持一致，结束后酒馆处于 stopped。设备侧报告为 build/evidence/batch1-redmi-20261023/latest-embedded-lifecycle-20261024.json。该结果使用保留 Termux 的 Redmi，独立验证 APK 内置进程，不替代最新包在实际缺少 Termux 环境的复验。
+
 ## 可丢弃模拟器的宿主状态矩阵
 
 初始缺包运行与资料接收验收结束后，模拟器安装 Termux 0.118.3。完成首次初始化，在 Termux 终端执行固定文本输出，截图为 termux-used.png。该环境的操作独立于 Redmi，真实手机的 Termux 安装、授权与资料保持原样。
