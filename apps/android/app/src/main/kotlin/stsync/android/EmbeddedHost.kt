@@ -1,0 +1,184 @@
+package stsync.android
+
+import android.content.Context
+import android.content.Intent
+import android.content.ComponentName
+import android.content.ServiceConnection
+import android.os.IBinder
+import java.io.File
+import java.util.zip.ZipInputStream
+
+object EmbeddedHost {
+    fun prepare(context: Context) {
+        val store = RuntimeStore(context, "embedded")
+        val task = store.operation("tavern.prepare", "running")
+        try {
+            prepareComponents(context)
+            val root = File(context.filesDir, "embedded")
+            store.update { it.copy(managed = true, state = "stopped", version = "1.19.0", installPath = File(root, "tavern").path,
+                dataRoot = File(root, "data").path, logPath = File(root, "runtime.log").path, port = 18884) }
+            store.operation("tavern.prepare", "succeeded", task)
+        } catch (error: Exception) { store.operation("tavern.prepare", "failed", task); throw error }
+    }
+    private fun prepareComponents(context: Context) = RuntimeLease.exclusive(context) {
+        val root = File(context.filesDir, "embedded").apply { mkdirs() }
+        require(!ready()) { "runtime must be stopped before preparing components" }
+        require(File(root, "desired-state").takeIf { it.isFile }?.readText() != "running") { "runtime intent must be stopped" }
+        val manifest = org.json.JSONObject(context.assets.open("embedded-components.json").bufferedReader().use { it.readText().removePrefix("\uFEFF") })
+        require(manifest.getString("node") == "24.22.1" && manifest.getString("mobile") == "24.22.1-0")
+        require(manifest.getString("sourceCommit") == "06bde939fb1e9c4c8d8641d810f0a916b5bce127")
+        val hasher = java.security.MessageDigest.getInstance("SHA-256")
+        context.assets.open("embedded-tavern.zip").use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) { val count = input.read(buffer); if (count < 0) break; hasher.update(buffer, 0, count) }
+        }
+        require(hasher.digest().joinToString("") { "%02x".format(it) }.equals(manifest.getString("bundleDigest"), true)) { "component checksum mismatch" }
+        val source = File(root, "prepare-${java.util.UUID.randomUUID()}").apply { mkdirs() }
+        ZipInputStream(context.assets.open("embedded-tavern.zip")).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.name == "./" || entry.name == ".") continue
+                val target = File(source, entry.name)
+                require(target.canonicalPath.startsWith(source.canonicalPath + File.separator))
+                if (entry.isDirectory) target.mkdirs() else {
+                    target.parentFile?.mkdirs()
+                    target.outputStream().use { zip.copyTo(it) }
+                }
+            }
+        }
+        require(File(source, "server.js").isFile && File(source, "package-lock.json").isFile) { "incomplete runtime components" }
+        val active = File(root, "tavern")
+        val previous = File(root, "previous-${java.util.UUID.randomUUID()}")
+        if (active.exists()) require(active.renameTo(previous)) { "cannot preserve existing components" }
+        if (!source.renameTo(active)) {
+            if (previous.exists()) previous.renameTo(active)
+            error("cannot activate prepared components")
+        }
+        File(root, "host.js").writeText("""
+            const fs=require('node:fs'),path=require('node:path');
+            const root=__dirname,log=fs.openSync(path.join(root,'runtime.log'),'a');
+            for(const name of ['log','warn','error']){const original=console[name];console[name]=(...args)=>{fs.writeSync(log,args.map(String).join(' ')+'\n');original(...args)}}
+            process.env.NODE_ENV='production';
+            const originalFetch=globalThis.fetch;
+            globalThis.fetch=async function(resource,options){
+                const address=typeof resource==='string'?resource:resource instanceof URL?resource.href:resource.url;
+                if(address&&address.startsWith('file:')){
+                    const file=fs.realpathSync(require('node:url').fileURLToPath(address));
+                    const allowed=fs.realpathSync(path.join(root,'tavern/node_modules'))+path.sep;
+                    if(!file.startsWith(allowed)||!file.endsWith('.wasm'))throw new Error('local resource rejected');
+                    return new Response(fs.readFileSync(file),{headers:{'Content-Type':'application/wasm'}});
+                }
+                return originalFetch(resource,options);
+            };
+            process.env.SILLYTAVERN_PRIVATEADDRESSWHITELIST_ENABLED='true';
+            process.env.SILLYTAVERN_PRIVATEADDRESSWHITELIST_WHITELIST='127.0.0.0/8,::1/128';
+            process.argv=['node',path.join(root,'tavern/server.js'),'--port','18884','--dataRoot',path.join(root,'data'),'--configPath',path.join(root,'config.yaml'),'--browserLaunchEnabled','false'];
+            (async()=>{
+                const result={node:process.version,mobile:process.versions.mobile,platform:process.platform,arch:process.arch};
+                try {
+                    const probe=path.join(root,'file-check.tmp');fs.writeFileSync(probe,'ST-Sync');
+                    result.file=fs.readFileSync(probe,'utf8')==='ST-Sync';fs.unlinkSync(probe);
+                    const {default:Jimp}=await import(require('node:url').pathToFileURL(path.join(root,'tavern/src/jimp.js')).href);
+                    const image=new Jimp({width:2,height:2,color:0xff0000ff});
+                    const png=await image.getBuffer('image/png');const decoded=await Jimp.read(png);
+                    result.image=decoded.bitmap.width===2&&decoded.bitmap.height===2;
+                } catch(e) {result.localError=String(e.stack)}
+                try {
+                    result.https=await new Promise((resolve,reject)=>{const req=require('node:https').get('https://nodejs.org/',res=>{res.resume();resolve(res.statusCode)});req.setTimeout(10000,()=>req.destroy(new Error('timeout')));req.on('error',reject)});
+                } catch(e) {result.httpsError=String(e.message)}
+                fs.writeFileSync(path.join(root,'runtime-check.json'),JSON.stringify(result,null,2));
+            })();
+            import(require('node:url').pathToFileURL(process.argv[1]).href).catch(e=>{console.error(e.stack);process.exitCode=1});
+        """.trimIndent())
+    }
+    fun start(context: Context) {
+        if (snapshot(context).httpReady) return
+        RuntimeLease.exclusive(context) { requestStart(context) }
+    }
+    private fun requestStart(context: Context) {
+        val root = File(context.filesDir, "embedded")
+        require(File(root, "host.js").isFile) { "prepare components first" }
+        val store = RuntimeStore(context, "embedded")
+        val current = snapshot(context)
+        if (current.httpReady) return
+        require(current.state != "starting") { "a start task is already pending" }
+        require(current.processId == null) { "wait for the previous instance to stop" }
+        File(root, "desired-state").writeText("running")
+        store.update { it.copy(desiredState = "running", state = "starting", intentVersion = it.intentVersion + 1) }
+        val task = store.operation("tavern.start", "submitted")
+        try { context.startForegroundService(Intent(context, EmbeddedHostService::class.java).putExtra("task", task)) }
+        catch (error: Exception) { store.operation("tavern.start", "failed", task); throw error }
+    }
+    internal fun processTicks(pid: Long): String = runCatching {
+        File("/proc/$pid/stat").readText().substringAfterLast(") ").split(' ')[19]
+    }.getOrDefault("")
+    fun snapshot(context: Context): RuntimeInstance {
+        val store = RuntimeStore(context, "embedded")
+        val previous = store.instance()
+        val root = File(context.filesDir, "embedded")
+        val desired = File(root, "desired-state").let { if (it.isFile) it.readText() else "stopped" }
+        val process = context.getSystemService(android.app.ActivityManager::class.java).runningAppProcesses.orEmpty()
+            .firstOrNull { it.uid == android.os.Process.myUid() && it.processName == "${context.packageName}:tavern" }
+        val pid = process?.pid?.toLong()
+        val ticks = pid?.let(::processTicks).orEmpty()
+        val identity = pid != null && ticks.isNotEmpty() && (previous.processId == null ||
+            (pid == previous.processId && ticks == previous.processStartTicks))
+        val http = identity && ready()
+        val tasks = store.tasks()
+        fun recent(task: RuntimeTask): Boolean = runCatching {
+            java.time.Duration.between(java.time.Instant.parse(task.updatedAt), java.time.Instant.now()).seconds < 60
+        }.getOrDefault(false)
+        val startPending = tasks.any { it.operation == "tavern.start" && it.state in listOf("submitted", "running") && recent(it) }
+        val phase = when {
+            !File(root, "host.js").isFile -> "not_prepared"
+            desired == "stopped" && !identity -> "stopped"
+            desired == "stopped" -> "stopping"
+            http -> "ready"
+            identity -> "starting"
+            startPending -> "starting"
+            else -> "waiting_recovery"
+        }
+        if (phase == "waiting_recovery") tasks.filter { it.operation == "tavern.start" && it.state in listOf("submitted", "running") }
+            .forEach { store.operation(it.operation, "waiting_recovery", it.id) }
+        if (!identity) runCatching { RuntimeLease.exclusive(context) {
+            tasks.filter { it.operation == "tavern.prepare" && it.state == "running" && !recent(it) }
+                .forEach { store.operation(it.operation, "waiting_recovery", it.id) }
+        } }
+        if (http || phase == "stopped") {
+            store.tasks().filter { it.operation == (if (http) "tavern.start" else "tavern.stop") && it.state in listOf("submitted", "running") }
+                .forEach { store.operation(it.operation, "succeeded", it.id) }
+        }
+        store.update { it.copy(state = phase, httpReady = http) }
+        return previous.copy(managed = File(root, "host.js").isFile, state = phase, desiredState = desired,
+            processId = if (identity) pid else null, processStartTicks = if (identity) ticks else "", httpReady = http, host = "embedded", port = 18884)
+    }
+    fun ready(): Boolean = runCatching {
+        val connection = java.net.URL("http://127.0.0.1:18884/").openConnection() as java.net.HttpURLConnection
+        try {
+            connection.connectTimeout = 700
+            connection.readTimeout = 700
+            connection.responseCode == 200
+        } finally { connection.disconnect() }
+    }.getOrDefault(false)
+    fun stop(context: Context) {
+        val root = File(context.filesDir, "embedded").apply { mkdirs() }
+        val current = snapshot(context)
+        val store = RuntimeStore(context, "embedded")
+        val task = store.operation("tavern.stop", "submitted")
+        File(root, "desired-state").writeText("stopped")
+        store.update { it.copy(desiredState = "stopped", state = "stopping", intentVersion = it.intentVersion + 1) }
+        if (current.processId == null) {
+            store.operation("tavern.stop", "succeeded", task)
+            store.update { it.copy(state = "stopped", processId = null, processStartTicks = "", httpReady = false) }
+            return
+        }
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                try { android.os.Messenger(binder).send(android.os.Message.obtain(null, 1)) }
+                finally { context.unbindService(this) }
+            }
+            override fun onServiceDisconnected(name: ComponentName) = Unit
+        }
+        context.bindService(Intent(context, EmbeddedHostService::class.java), connection, 0)
+    }
+}

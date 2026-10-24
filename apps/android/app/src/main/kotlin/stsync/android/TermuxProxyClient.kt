@@ -17,6 +17,8 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URL
+import java.io.File
+import java.io.IOException
 import java.security.KeyStore
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -34,31 +36,8 @@ data class TermuxProxyStatus(
     val runtime: String = "",
 )
 
-data class TermuxBusinessTask(
-    val id: String,
-    val operation: String,
-    val state: String,
-    val detail: String,
-    val submittedAt: String,
-    val updatedAt: String,
-    val nodeVersion: String = "",
-    val resultText: String = "",
-)
-
-data class TermuxTavernStatus(
-    val managed: Boolean = false,
-    val state: String = "not_prepared",
-    val desiredState: String = "stopped",
-    val version: String = "",
-    val installPath: String = "",
-    val dataRoot: String = "",
-    val logPath: String = "",
-    val port: Int = 18882,
-    val processId: Long? = null,
-    val processStartTicks: String = "",
-    val httpReady: Boolean = false,
-    val detail: String = "尚未准备专用酒馆。",
-)
+typealias TermuxBusinessTask = RuntimeTask
+typealias TermuxTavernStatus = RuntimeInstance
 
 object TermuxProxyClient {
     private const val KEY_ALIAS = "stsync.termux.proxy.token.v4"
@@ -132,15 +111,20 @@ object TermuxProxyClient {
     }
 
     suspend fun queryTasks(context: Context): List<TermuxBusinessTask> = withContext(Dispatchers.IO) {
-        val token = savedToken(context.applicationContext) ?: return@withContext emptyList()
-        val result = request(token, "GET", "/v1/tasks") ?: return@withContext emptyList()
-        val items = result.optJSONArray("tasks") ?: return@withContext emptyList()
-        List(items.length()) { index -> parseTask(items.getJSONObject(index)) }
+        val store = RuntimeStore(context, "termux")
+        val token = savedToken(context.applicationContext) ?: return@withContext store.tasks()
+        val result = request(token, "GET", "/v1/tasks") ?: return@withContext store.tasks()
+        val items = result.optJSONArray("tasks") ?: return@withContext store.tasks()
+        List(items.length()) { index -> parseTask(items.getJSONObject(index)) }.also { store.saveTasks(it) }
     }
 
     suspend fun tavernStatus(context: Context): TermuxTavernStatus = withContext(Dispatchers.IO) {
-        val token = savedToken(context.applicationContext) ?: return@withContext TermuxTavernStatus(detail = "需要先连接本机运行环境。")
-        val value = request(token, "GET", "/v1/tavern/status") ?: return@withContext TermuxTavernStatus(detail = "无法读取酒馆状态；请检查 Termux 与本机服务。")
+        val store = RuntimeStore(context, "termux")
+        fun unavailable(): RuntimeInstance = store.instance().copy(state = "environment_unavailable", httpReady = false,
+            processId = null, processStartTicks = "", detail = "运行环境暂不可用，实例与任务记录已保留。")
+        val token = savedToken(context.applicationContext) ?: return@withContext unavailable()
+        if (!TermuxHost.inspect(context).commandPermissionGranted) return@withContext unavailable()
+        val value = request(token, "GET", "/v1/tavern/status") ?: return@withContext unavailable()
         TermuxTavernStatus(
             managed = value.optBoolean("managed"),
             state = value.optString("state", "not_prepared"),
@@ -154,7 +138,9 @@ object TermuxProxyClient {
             processStartTicks = value.optJSONObject("process")?.optString("startTicks").orEmpty(),
             httpReady = value.optBoolean("httpReady"),
             detail = value.optString("detail"),
-        )
+        ).also { observed -> store.update { observed.copy(
+            generation = it.generation + if (observed.processId != null && observed.processStartTicks != it.processStartTicks) 1 else 0,
+            intentVersion = it.intentVersion + if (observed.desiredState != it.desiredState) 1 else 0) } }
     }
 
     suspend fun tavernLogs(context: Context): List<String> = withContext(Dispatchers.IO) {
@@ -167,6 +153,150 @@ object TermuxProxyClient {
     suspend fun cancelTask(context: Context, taskId: String): Boolean = withContext(Dispatchers.IO) {
         val token = savedToken(context.applicationContext) ?: return@withContext false
         request(token, "DELETE", "/v1/tasks/$taskId")?.optString("state") == "cancelled"
+    }
+
+    suspend fun previewCharacter(
+        context: Context,
+        taskId: String,
+        name: String? = null,
+        cancelled: () -> Boolean = { false },
+    ): CharacterDeployment.Preview {
+        val app = context.applicationContext
+        val proxy = ensure(app)
+        check(proxy.ready) { proxy.message }
+        return withContext(Dispatchers.IO) {
+            check(!cancelled()) { "写入已取消。" }
+            val token = savedToken(app) ?: error("Termux 运行服务暂不可用。")
+            val (record, content) = NativeInbox(app).verifiedContent(taskId)
+            val filename = name ?: record.path.substringAfterLast('/')
+            uploadCharacter(token, taskId, record.digest, content, cancelled)
+            check(!cancelled()) { "写入已取消。" }
+            val request = JSONObject()
+                .put("taskId", taskId).put("name", filename).put("digest", record.digest)
+                .put("size", record.sizeBytes).put("peerId", record.peerId)
+                .put("mappingId", record.mappingId).put("rootId", record.rootId)
+            val value = requestStrict(token, "POST", "/v1/characters/preview", request)
+            check(value.optString("digest") == record.digest && value.optLong("size") == record.sizeBytes)
+            CharacterDeployment.Preview(
+                taskId = taskId,
+                name = value.getString("name"),
+                receivedDigest = value.getString("digest"),
+                targetDigest = if (value.isNull("targetDigest")) null else value.getString("targetDigest"),
+                scope = value.getString("scope"),
+                host = "termux",
+            )
+        }
+    }
+
+    suspend fun deployCharacter(
+        context: Context,
+        preview: CharacterDeployment.Preview,
+        savedAndClosed: Boolean,
+        overwrite: Boolean,
+        cancelled: () -> Boolean,
+    ): String {
+        require(preview.host == "termux" && savedAndClosed)
+        check(!cancelled()) { "写入已取消。" }
+        val refreshed = previewCharacter(context, preview.taskId, preview.name, cancelled)
+        check(refreshed == preview) { "预览内容或酒馆目标已变化，请重新预览。" }
+        check(!cancelled()) { "写入已取消。" }
+        return withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val token = savedToken(app) ?: error("Termux 运行服务暂不可用。")
+            val record = requireNotNull(NativeInbox(app).record(preview.taskId))
+            val request = JSONObject()
+                .put("taskId", preview.taskId).put("name", preview.name)
+                .put("digest", preview.receivedDigest).put("size", record.sizeBytes)
+                .put("targetDigest", preview.targetDigest ?: JSONObject.NULL)
+                .put("scope", preview.scope).put("peerId", record.peerId)
+                .put("mappingId", record.mappingId).put("rootId", record.rootId)
+                .put("savedAndClosed", savedAndClosed).put("overwrite", overwrite)
+            val result = requestStrict(token, "POST", "/v1/characters/deploy", request)
+            check(result.optString("state") == "verified" && result.optString("digest") == preview.receivedDigest)
+            result.getString("attempt")
+        }
+    }
+
+    suspend fun characterVerified(context: Context, taskId: String): Boolean = withContext(Dispatchers.IO) {
+        val token = savedToken(context.applicationContext) ?: return@withContext false
+        val result = request(token, "GET", "/v1/characters/state/$taskId") ?: return@withContext false
+        val transactions = result.optJSONArray("transactions") ?: return@withContext false
+        (0 until transactions.length()).any { index ->
+            transactions.optJSONObject(index)?.let { it.optString("state") == "verified" && it.optBoolean("verified") } == true
+        }
+    }
+
+    suspend fun recoverCharacter(context: Context, taskId: String, savedAndClosed: Boolean): String = withContext(Dispatchers.IO) {
+        require(savedAndClosed)
+        val proxy = ensure(context.applicationContext)
+        check(proxy.ready) { proxy.message }
+        val token = savedToken(context.applicationContext) ?: error("Termux 运行服务暂不可用。")
+        val state = requestStrict(token, "GET", "/v1/characters/state/$taskId")
+        val transactions = state.optJSONArray("transactions") ?: error("没有可恢复的角色写入。")
+        val pending = (0 until transactions.length()).mapNotNull { transactions.optJSONObject(it) }
+            .filter { it.optString("state") !in setOf("verified", "aborted") }
+        check(pending.size == 1) { "需要唯一的未完成事务才能恢复。" }
+        val result = requestStrict(token, "POST", "/v1/characters/recover", JSONObject()
+            .put("taskId", taskId).put("attempt", pending.single().getString("attempt"))
+            .put("savedAndClosed", true))
+        if (result.optBoolean("restored")) "restored:${result.optString("attempt")}" else result.optString("attempt")
+    }
+
+    suspend fun cancelCharacter(context: Context, taskId: String): Boolean = withContext(Dispatchers.IO) {
+        val token = savedToken(context.applicationContext) ?: return@withContext false
+        request(token, "DELETE", "/v1/characters/deployments/$taskId")?.optBoolean("accepted") == true
+    }
+
+    private fun uploadCharacter(token: String, taskId: String, digest: String, file: File, cancelled: () -> Boolean) {
+        check(file.length() in 45..(32L * 1024 * 1024)) { "角色卡大小超出允许范围。" }
+        val connection = (URL("http://127.0.0.1:${TermuxHost.PROXY_PORT}/v1/characters/staging/$taskId").openConnection() as HttpURLConnection).apply {
+            requestMethod = "PUT"
+            connectTimeout = 10_000
+            readTimeout = 30_000
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/octet-stream")
+            setRequestProperty("X-Content-SHA256", digest)
+            setFixedLengthStreamingMode(file.length())
+        }
+        try {
+            connection.outputStream.use { output -> file.inputStream().use { input ->
+                val buffer = ByteArray(128 * 1024)
+                while (true) {
+                    check(!cancelled()) { "写入已取消。" }
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                }
+            } }
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) throw IOException(runCatching { JSONObject(body).optString("error") }.getOrNull().orEmpty().ifBlank { "Termux 暂存角色卡失败。" })
+            val result = JSONObject(body)
+            check(result.optString("digest") == digest && result.optLong("size") == file.length()) { "Termux 暂存角色卡校验失败。" }
+        } finally { connection.disconnect() }
+    }
+
+    private fun requestStrict(token: String, method: String, route: String, body: JSONObject? = null): JSONObject {
+        val connection = (URL("http://127.0.0.1:${TermuxHost.PROXY_PORT}$route").openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 10_000
+            readTimeout = 30_000
+            setRequestProperty("Authorization", "Bearer $token")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+        }
+        try {
+            if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val text = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) throw IOException(runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty().ifBlank { "Termux 角色写入服务暂不可用。" })
+            return JSONObject(text)
+        } finally { connection.disconnect() }
     }
 
     suspend fun stopAfterAuthorizationRevoked(context: Context): TermuxProxyStatus = gate.withLock {
@@ -192,7 +322,9 @@ object TermuxProxyClient {
         val capabilities = request(token, "GET", "/v1/capabilities") ?: return null
         val runtime = request(token, "GET", "/v1/runtime") ?: return null
         val operations = capabilities.optJSONArray("operations") ?: return null
-        if (capabilities.optInt("protocol") != 2 || !operations.toString().contains("tavern.prepare") || !operations.toString().contains("tavern.start")) return null
+        if (capabilities.optInt("protocol") != 2 || !operations.toString().contains("tavern.prepare") || !operations.toString().contains("tavern.start") ||
+            !operations.toString().contains("characters.preview") || !operations.toString().contains("characters.deploy") ||
+            !operations.toString().contains("characters.recover")) return null
         return TermuxProxyStatus(
             ready = true,
             reused = true,

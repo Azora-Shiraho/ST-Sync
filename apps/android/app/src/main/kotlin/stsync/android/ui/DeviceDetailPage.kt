@@ -84,6 +84,10 @@ fun DeviceDetailPage(
                 ListRow(title = "完整位置", subtitle = node.sharedPath(peer))
             }
             RowDivider()
+            ListRow(title = "共享内置酒馆角色", onClick = {
+                shareError = runCatching { node.shareEmbeddedCharacters(peer) }.exceptionOrNull()?.let { "请先准备内置酒馆" }
+            })
+            RowDivider()
             ListRow(
                 title = if (node.hasShare(peer)) "更换共享文件夹" else "选择共享文件夹",
                 subtitle = "通过 Android 文件夹选择器授予读取权限。",

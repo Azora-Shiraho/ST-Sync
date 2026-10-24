@@ -40,8 +40,8 @@ object TermuxHost {
                 serviceAvailable = false,
                 commandPermissionGranted = false,
                 versionName = null,
-                title = "未安装 Termux",
-                description = "安装 Termux 后可再次检查本机运行环境。",
+                title = "未检测到 Termux",
+                description = "可继续使用内置运行；选择 Termux 时再检查安装状态。",
             )
         }
 
@@ -79,7 +79,7 @@ object TermuxHost {
                 commandPermissionGranted = true,
                 versionName = version,
                 title = "命令入口已授权",
-                description = "命令调用可提交；酒馆运行管理尚未接入。",
+                description = "可连接本机服务并检查酒馆状态。",
             )
         }
     }
@@ -133,9 +133,11 @@ object TermuxHost {
             fs.closeSync(fs.openSync(path.join(root,'proxy.log'),'a',0o600));fs.chmodSync(path.join(root,'proxy.log'),0o600);
             function handoff(){const socket=net.createConnection({host:'127.0.0.1',port:receiverPort},()=>socket.end(token+'\n'));socket.on('error',()=>{console.error('credential handoff failed');process.exitCode=1})}
             function health(){return new Promise(resolve=>{let body='';const req=http.get({host:'127.0.0.1',port,path:'/v1/health',headers:{authorization:'Bearer '+token}},res=>{res.setEncoding('utf8');res.on('data',x=>body+=x);res.on('end',()=>{try{resolve(res.statusCode===200?JSON.parse(body):null)}catch(_){resolve(null)}})});req.setTimeout(700,()=>req.destroy());req.on('error',()=>resolve(null))})}
+            function compatible(){return new Promise(resolve=>{let body='';const req=http.get({host:'127.0.0.1',port,path:'/v1/capabilities',headers:{authorization:'Bearer '+token}},res=>{res.setEncoding('utf8');res.on('data',x=>body+=x);res.on('end',()=>{try{const value=JSON.parse(body),ops=value.operations||[];resolve(res.statusCode===200&&['characters.preview','characters.deploy','characters.recover'].every(x=>ops.includes(x)))}catch(_){resolve(false)}})});req.setTimeout(700,()=>req.destroy());req.on('error',()=>resolve(false))})}
             function shutdown(){return new Promise(resolve=>{const req=http.request({host:'127.0.0.1',port,path:'/v1/shutdown',method:'POST',headers:{authorization:'Bearer '+token}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode===202))});req.setTimeout(700,()=>req.destroy());req.on('error',()=>resolve(false));req.end()})}
             const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-            (async()=>{const prior=await health();if(prior&&prior.protocol!==2){if(!await shutdown())throw new Error('已有代理版本无法通过认证停止。');let stopped=false;for(let i=0;i<30;i++){await wait(100);if(!await health()){stopped=true;break}}if(!stopped)throw new Error('旧代理未在期限内停止。')}else if(prior&&prior.protocol===2){handoff();return}const child=cp.spawn(process.execPath,[path.join(root,'termux-proxy.js')],{cwd:root,detached:true,stdio:'ignore',env:{...process.env,STSYNC_PROXY_PORT:String(port),HOME:process.env.HOME||'',PREFIX:prefix}});child.unref();handoff()})().catch(error=>{console.error('proxy bootstrap failed: '+error.message);process.exitCode=1});
+            async function stopPrior(){if(!await shutdown())throw new Error('已有代理版本无法通过认证停止。');let stopped=false;for(let i=0;i<30;i++){await wait(100);if(!await health()){stopped=true;break}}if(!stopped)throw new Error('旧代理未在期限内停止。')}
+            (async()=>{const prior=await health();if(prior&&prior.protocol===2&&await compatible()){handoff();return}if(prior)await stopPrior();const child=cp.spawn(process.execPath,[path.join(root,'termux-proxy.js')],{cwd:root,detached:true,stdio:'ignore',env:{...process.env,STSYNC_PROXY_PORT:String(port),HOME:process.env.HOME||'',PREFIX:prefix}});child.unref();handoff()})().catch(error=>{console.error('proxy bootstrap failed: '+error.message);process.exitCode=1});
         """.trimIndent()
         return Intent(RUN_COMMAND_ACTION).setComponent(ComponentName(PACKAGE_NAME, RUN_COMMAND_SERVICE)).apply {
             putExtra("com.termux.RUN_COMMAND_PATH", "$PREFIX/bin/node")

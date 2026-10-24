@@ -27,6 +27,7 @@ __pycache__/
 # Local archives and downloaded packages
 *.7z
 *.zip
+apps/android/app/src/main/assets/embedded-components.json
 !tests/fixtures/**/*.zip
 
 # OS metadata

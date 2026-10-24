@@ -52,9 +52,10 @@ fun SettingsHomePage(
 
         SectionHeader("酒馆")
         ListGroup {
+            ListRow(title = "内置运行", subtitle = "验证中", onClick = { onOpen("embedded") }, trailing = { TrailingChevron() })
             ListRow(
-                title = "酒馆管理",
-                subtitle = "准备、启动、打开和停止本机酒馆",
+                title = "Termux 运行",
+                subtitle = "可选运行方式",
                 onClick = { onOpen("runtime") },
                 trailing = { TrailingChevron() },
             )
@@ -236,7 +237,7 @@ fun RuntimeSettingsPage(
                 ListRow(
                     title = "启动酒馆",
                     subtitle = if (tavernStatus.state == "starting") "正在等待网页服务就绪。" else "启动已准备的隔离实例。",
-                    onClick = if (tavernStatus.state == "starting") null else onStartTavern,
+                    onClick = if (tavernStatus.state == "starting" || !status.commandPermissionGranted || !proxyStatus.ready) null else onStartTavern,
                     trailing = { TrailingChevron() },
                 )
             }
@@ -252,7 +253,7 @@ fun RuntimeSettingsPage(
             SectionHeader("需要完成的设置")
             ListGroup {
                 when {
-                    !status.installed -> ListRow(title = "需要安装 Termux", subtitle = "安装受支持版本后返回此页刷新状态。", trailing = { StateChip("未安装", StatusTone.Waiting) })
+                    !status.installed -> ListRow(title = "未检测到 Termux", subtitle = "可使用内置运行，或安装后返回此页检查。", trailing = { StateChip("待检查", StatusTone.Waiting) })
                     !status.serviceAvailable -> ListRow(title = "Termux 命令服务不可用", subtitle = "请安装提供 RUN_COMMAND 服务的 Termux 版本。", trailing = { StateChip("不可用", StatusTone.Waiting) })
                     else -> ListRow(title = "需要授权", subtitle = "请按 Android 系统提示授予本应用命令权限。", onClick = onRequestCommandPermission, trailing = { TrailingChevron() })
                 }
@@ -328,6 +329,7 @@ fun RuntimeSettingsPage(
 }
 
 private fun tavernStatusLabel(status: TermuxTavernStatus): String = when (status.state) {
+    "environment_unavailable" -> "运行环境暂不可用"
     "ready" -> "酒馆正在运行"
     "starting" -> "酒馆正在启动"
     "not_prepared" -> "尚未准备专用酒馆"
@@ -335,6 +337,7 @@ private fun tavernStatusLabel(status: TermuxTavernStatus): String = when (status
 }
 
 private fun tavernStatusChip(status: TermuxTavernStatus): String = when (status.state) {
+    "environment_unavailable" -> "待检查"
     "ready" -> "运行中"
     "starting" -> "启动中"
     "not_prepared" -> "未准备"

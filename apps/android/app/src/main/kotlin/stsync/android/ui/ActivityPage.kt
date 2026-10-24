@@ -207,8 +207,9 @@ fun TaskDetailPage(
         } else if (task?.state == "verified") {
             SectionHeader("接收结果")
             ListGroup {
-                EmptyState("文件已接收，尚未写入酒馆。")
+                EmptyState("文件已接收并校验。写入结果见下方。")
             }
+            if (isLocal) CharacterDeploymentSection(taskId)
         } else if (task?.state == "failed" || task?.state == "interrupted") {
             SectionHeader("恢复")
             ListGroup {

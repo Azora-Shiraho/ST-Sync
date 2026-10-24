@@ -18,6 +18,10 @@ const instanceDir = path.join(tavernRoot, 'SillyTavern-1.19.0');
 const dataRoot = path.join(tavernRoot, 'data');
 const configRoot = path.join(tavernRoot, 'config');
 const logsRoot = path.join(tavernRoot, 'logs');
+const characterStageRoot = path.join(tavernRoot, 'material-staging');
+const deploymentRoot = path.join(tavernRoot, 'material-deployments');
+const characterRoot = path.join(dataRoot, 'default-user', 'characters');
+const maxCharacterBytes = 32 * 1024 * 1024;
 const servicePort = 18882;
 const releaseTag = '1.19.0';
 const releaseCommitPrefix = '7e8663c';
@@ -30,6 +34,8 @@ const activeChildren = new Map();
 const activeProcesses = new Map();
 const cancelledTasks = new Set();
 const proxyProtocol = 2;
+const activeCharacterDeployments = new Map();
+let characterDeploymentBusy = false;
 
 function log(message) {
   try { fs.appendFileSync(logPath, `${new Date().toISOString()} ${message}\n`, { mode: 0o600 }); } catch (_) {}
@@ -176,6 +182,368 @@ async function assertPrivateRoot() {
   if ((stat.mode & 0o077) !== 0) throw new Error('Termux 专用测试根权限必须限制为当前应用用户。');
 }
 
+function ensureManagedDirectory(directory, privateOnly = false) {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(directory);
+  if (stat.isSymbolicLink() || !stat.isDirectory() || fs.realpathSync(directory) !== path.resolve(directory)) throw new Error('专用资料目录无法安全核验。');
+  if (privateOnly && (stat.mode & 0o077) !== 0) throw new Error('专用事务目录权限过宽。');
+}
+
+function isTaskId(value) { return typeof value === 'string' && /^[a-f0-9]{32}$/i.test(value); }
+
+function characterName(value) {
+  if (typeof value !== 'string' || value.length < 5 || value.length > 200 || !value.toLowerCase().endsWith('.png') || value === '.' || value === '..' || /[\\/\x00-\x1f\x7f]/.test(value)) {
+    throw new Error('角色卡文件名无效。');
+  }
+  return value;
+}
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function validateCharacterBytes(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 45 || bytes.length > maxCharacterBytes) throw new Error('角色卡大小超出允许范围。');
+  if (!bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new Error('文件不是有效 PNG 角色卡。');
+  let offset = 8;
+  let first = true;
+  let ended = false;
+  const metadata = new Map();
+  while (!ended) {
+    if (offset + 12 > bytes.length) throw new Error('PNG 数据不完整。');
+    const length = bytes.readUInt32BE(offset);
+    if (length > maxCharacterBytes || offset + 12 + length > bytes.length) throw new Error('PNG 区块长度无效。');
+    const type = bytes.toString('ascii', offset + 4, offset + 8);
+    if (first && (type !== 'IHDR' || length !== 13)) throw new Error('PNG 首区块无效。');
+    if (!first && type === 'IHDR') throw new Error('PNG 包含重复图像头。');
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + length;
+    if (bytes.readUInt32BE(dataEnd) !== crc32(bytes.subarray(offset + 4, dataEnd))) throw new Error('PNG 校验码不匹配。');
+    if (type === 'tEXt') {
+      const data = bytes.subarray(dataStart, dataEnd);
+      const separator = data.indexOf(0);
+      if (separator > 0) {
+        const key = data.toString('latin1', 0, separator);
+        if (key === 'chara' || key === 'ccv3') {
+          if (metadata.has(key)) throw new Error('PNG 包含重复角色信息。');
+          metadata.set(key, data.toString('ascii', separator + 1));
+        }
+      }
+    }
+    if (type === 'IEND') {
+      if (length !== 0 || dataEnd + 4 !== bytes.length) throw new Error('PNG 结束区块无效。');
+      ended = true;
+    }
+    first = false;
+    offset = dataEnd + 4;
+  }
+  const encoded = metadata.get('ccv3') || metadata.get('chara');
+  if (!encoded || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) throw new Error('PNG 缺少酒馆角色信息。');
+  let card;
+  try { card = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')); } catch (_) { throw new Error('角色信息无法读取。'); }
+  if (card.spec === 'chara_card_v3') {
+    const version = Number(card.spec_version);
+    if (!(version >= 3 && version < 4) || !card.data || typeof card.data !== 'object' || Array.isArray(card.data)) throw new Error('V3 角色信息无效。');
+  } else if (card.spec === 'chara_card_v2') {
+    const fields = ['name', 'description', 'personality', 'scenario', 'first_mes', 'mes_example', 'creator_notes', 'system_prompt', 'post_history_instructions', 'alternate_greetings', 'tags', 'creator', 'character_version', 'extensions'];
+    if (card.spec_version !== '2.0' || !fields.every(key => Object.hasOwn(card.data || {}, key)) || !Array.isArray(card.data.alternate_greetings) || !Array.isArray(card.data.tags) || !card.data.extensions || typeof card.data.extensions !== 'object') throw new Error('V2 角色信息无效。');
+    if (card.data.character_book && (!Array.isArray(card.data.character_book.entries) || !card.data.character_book.extensions)) throw new Error('角色世界书信息无效。');
+  } else if (!['name', 'description', 'personality', 'scenario', 'first_mes', 'mes_example'].every(key => Object.hasOwn(card, key))) throw new Error('角色信息格式不受支持。');
+  return { digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`, size: bytes.length };
+}
+
+function readJsonRequest(request, limit = 8192) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    request.on('data', chunk => {
+      size += chunk.length;
+      if (size > limit) { reject(Object.assign(new Error('请求内容过大。'), { statusCode: 413 })); request.destroy(); return; }
+      chunks.push(chunk);
+    });
+    request.on('end', () => {
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
+      catch (_) { reject(Object.assign(new Error('请求内容格式无效。'), { statusCode: 400 })); }
+    });
+    request.on('error', reject);
+    request.on('aborted', () => reject(Object.assign(new Error('请求已中断。'), { statusCode: 400 })));
+  });
+}
+
+function checkedCharacterPaths(name) {
+  const instance = readInstance();
+  if (!instance || path.resolve(instance.dataRoot) !== dataRoot) throw new Error('Termux 专用酒馆尚未准备完成。');
+  if (fs.realpathSync(tavernRoot) !== path.resolve(tavernRoot)) throw new Error('Termux 酒馆目录无法安全核验。');
+  for (const directory of [tavernRoot, dataRoot, path.join(dataRoot, 'default-user'), characterRoot]) {
+    const stat = fs.lstatSync(directory);
+    if (stat.isSymbolicLink() || !stat.isDirectory() || fs.realpathSync(directory) !== path.resolve(directory)) throw new Error('酒馆资料目录无法安全核验。');
+  }
+  const settings = path.join(dataRoot, 'default-user', 'settings.json');
+  if (fs.lstatSync(settings).isSymbolicLink() || !fs.lstatSync(settings).isFile()) throw new Error('酒馆用户资料尚未初始化。');
+  const destination = path.join(characterRoot, characterName(name));
+  try {
+    const stat = fs.lstatSync(destination);
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('角色卡目标不是普通文件。');
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  return destination;
+}
+
+function fileDigest(file) {
+  try {
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('目标文件类型不安全。');
+    return `sha256:${crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')}`;
+  } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+function materialScope(input) {
+  for (const key of ['peerId', 'mappingId', 'rootId']) {
+    if (typeof input[key] !== 'string' || input[key].length < 1 || input[key].length > 160 || /[\x00-\x1f]/.test(input[key])) throw new Error('同步来源标识无效。');
+  }
+  return `sha256:${crypto.createHash('sha256').update(['termux', tavernRoot, dataRoot, input.peerId, input.mappingId, input.rootId].join('\0')).digest('hex')}`;
+}
+
+function characterStagingFile(taskId) {
+  ensureManagedDirectory(tavernRoot);
+  ensureManagedDirectory(characterStageRoot, true);
+  const file = path.join(characterStageRoot, `${taskId}.png`);
+  const stat = fs.lstatSync(file);
+  if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('Termux 暂存角色卡无法安全核验。');
+  return file;
+}
+
+function writeFileSynced(file, bytes) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const descriptor = fs.openSync(file, 'wx', 0o600);
+  try { fs.writeFileSync(descriptor, bytes); fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
+  fs.chmodSync(file, 0o600);
+}
+
+function writeMaterialJournal(directory, record) {
+  ensureManagedDirectory(directory, true);
+  writeJsonAtomic(path.join(directory, 'transaction.json'), record);
+}
+
+function materialJournalFile(attempt) {
+  if (typeof attempt !== 'string' || !/^[a-f0-9-]{36}$/i.test(attempt)) throw new Error('事务标识无效。');
+  ensureManagedDirectory(deploymentRoot, true);
+  const directory = path.join(deploymentRoot, attempt);
+  const directoryStat = fs.lstatSync(directory);
+  if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory() || fs.realpathSync(directory) !== path.resolve(directory)) throw new Error('事务目录无法安全核验。');
+  const file = path.join(directory, 'transaction.json');
+  const fileStat = fs.lstatSync(file);
+  if (fileStat.isSymbolicLink() || !fileStat.isFile()) throw new Error('事务记录无法安全核验。');
+  return file;
+}
+
+function materialRecords(taskId) {
+  if (!isTaskId(taskId)) throw new Error('同步任务标识无效。');
+  if (!fs.existsSync(deploymentRoot)) return [];
+  ensureManagedDirectory(deploymentRoot, true);
+  return fs.readdirSync(deploymentRoot, { withFileTypes: true }).filter(entry => entry.isDirectory() && entry.name !== 'baselines').map(entry => {
+    const file = path.join(deploymentRoot, entry.name, 'transaction.json');
+    try {
+      const stat = fs.lstatSync(file);
+      if (stat.isSymbolicLink() || !stat.isFile()) return null;
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (_) { return null; }
+  }).filter(record => record && record.source_task_id === taskId);
+}
+
+async function assertCharacterStopped() {
+  const status = await tavernStatus();
+  if (!status.managed || status.desiredState !== 'stopped' || status.httpReady || status.process) throw new Error('请先保存并停止 Termux 酒馆，再写入角色卡。');
+}
+
+function saveCharacterBaseline(record) {
+  ensureManagedDirectory(deploymentRoot, true);
+  ensureManagedDirectory(path.join(deploymentRoot, 'baselines'), true);
+  ensureManagedDirectory(path.join(deploymentRoot, 'baselines', record.scope_id.slice(7)), true);
+  const baseline = path.join(deploymentRoot, 'baselines', record.scope_id.slice(7), record.name + '.json');
+  writeJsonAtomic(baseline, { ...record, state: 'verified', updated_at: new Date().toISOString() });
+}
+
+async function receiveCharacter(request, response, taskId) {
+  if (!isTaskId(taskId)) return send(response, 400, { error: '任务标识无效。' });
+  const chunks = [];
+  let size = 0;
+  try {
+    for await (const chunk of request) {
+      size += chunk.length;
+      if (size > maxCharacterBytes) throw Object.assign(new Error('角色卡超过 32 MiB 限制。'), { statusCode: 413 });
+      chunks.push(chunk);
+    }
+    const bytes = Buffer.concat(chunks);
+    const info = validateCharacterBytes(bytes);
+    const expected = request.headers['x-content-sha256'];
+    if (expected !== info.digest) throw new Error('暂存角色卡摘要不匹配。');
+    await assertPrivateRoot();
+    ensureManagedDirectory(tavernRoot);
+    ensureManagedDirectory(characterStageRoot, true);
+    const staging = path.join(characterStageRoot, `${taskId}.png`);
+    const temporary = `${staging}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    writeFileSynced(temporary, bytes);
+    fs.renameSync(temporary, staging);
+    return send(response, 200, { taskId, digest: info.digest, size: info.size });
+  } catch (error) {
+    return send(response, error.statusCode || 400, { error: String(error.message || error).slice(0, 400) });
+  }
+}
+
+async function previewCharacter(request, response) {
+  try {
+    const input = await readJsonRequest(request);
+    if (!isTaskId(input.taskId)) throw new Error('同步任务标识无效。');
+    const name = characterName(input.name);
+    await assertPrivateRoot();
+    ensureManagedDirectory(tavernRoot);
+    ensureManagedDirectory(characterStageRoot, true);
+    const staging = characterStagingFile(input.taskId);
+    const info = validateCharacterBytes(fs.readFileSync(staging));
+    if (info.digest !== input.digest || info.size !== input.size) throw new Error('Termux 暂存文件与手机校验摘要不一致。');
+    const target = checkedCharacterPaths(name);
+    const targetDigest = fileDigest(target);
+    return send(response, 200, { taskId: input.taskId, name, digest: info.digest, size: info.size, targetDigest, scope: materialScope(input), host: 'termux' });
+  } catch (error) { return send(response, error.statusCode || 400, { error: String(error.message || error).slice(0, 400) }); }
+}
+
+async function deployCharacter(request, response) {
+  if (characterDeploymentBusy) return send(response, 409, { error: '已有资料写入正在处理。' });
+  characterDeploymentBusy = true;
+  let input;
+  try { input = await readJsonRequest(request); } catch (error) {
+    characterDeploymentBusy = false;
+    return send(response, error.statusCode || 400, { error: error.message });
+  }
+  if (!isTaskId(input.taskId) || !input.savedAndClosed) {
+    characterDeploymentBusy = false;
+    return send(response, 400, { error: '请先确认已保存并关闭酒馆页面。' });
+  }
+  const operation = { cancelled: false };
+  activeCharacterDeployments.set(input.taskId, operation);
+  response.on('close', () => { if (!response.writableEnded) operation.cancelled = true; });
+  let record = null;
+  let journalFile = '';
+  try {
+    const name = characterName(input.name);
+    const scope = materialScope(input);
+    const source = characterStagingFile(input.taskId);
+    const info = validateCharacterBytes(fs.readFileSync(source));
+    if (info.digest !== input.digest || info.size !== input.size || scope !== input.scope) throw new Error('预览内容已变化，请重新预览。');
+    await assertCharacterStopped();
+    const destination = checkedCharacterPaths(name);
+    const before = fileDigest(destination);
+    if (before !== (input.targetDigest || null)) throw new Error('酒馆目标已变化，请重新预览并处理同名角色。');
+    if (before && before !== info.digest && !input.overwrite) throw new Error('同名角色需要选择保留两份或备份并替换。');
+    if (materialRecords(input.taskId).some(item => item.name === name && !['verified', 'aborted'].includes(item.state))) throw new Error('该角色仍有未完成事务，请先恢复。');
+    ensureManagedDirectory(deploymentRoot, true);
+    await new Promise(resolve => setTimeout(resolve, 900));
+    if (operation.cancelled) throw new Error('写入已取消。');
+    await assertCharacterStopped();
+    if (fileDigest(destination) !== before) throw new Error('酒馆目标在确认期间发生变化，请重新预览。');
+    const attempt = crypto.randomUUID();
+    const directory = path.join(deploymentRoot, attempt);
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    record = { attempt, source_task_id: input.taskId, scope_id: scope, name, source_digest: info.digest,
+      target_digest: before, state: 'prepared', created_at: new Date().toISOString() };
+    journalFile = path.join(directory, 'transaction.json');
+    writeMaterialJournal(directory, record);
+    if (before) {
+      const backup = path.join(directory, 'backup.png');
+      fs.copyFileSync(destination, backup, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(backup, 0o600);
+      const descriptor = fs.openSync(backup, 'r');
+      try { fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
+      if (fileDigest(backup) !== before) throw new Error('原角色备份校验失败。');
+    }
+    const pending = path.join(directory, 'pending.png');
+    fs.copyFileSync(source, pending, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(pending, 0o600);
+    const pendingDescriptor = fs.openSync(pending, 'r');
+    try { fs.fsyncSync(pendingDescriptor); } finally { fs.closeSync(pendingDescriptor); }
+    if (fileDigest(pending) !== info.digest) throw new Error('待写入角色卡摘要不匹配。');
+    if (operation.cancelled) throw new Error('写入已取消。');
+    await assertCharacterStopped();
+    if (fileDigest(destination) !== before) throw new Error('酒馆目标已变化，写入已取消。');
+    record = { ...record, state: 'writing', updated_at: new Date().toISOString() };
+    writeMaterialJournal(directory, record);
+    if (operation.cancelled) throw new Error('写入已取消。');
+    fs.renameSync(pending, destination);
+    record = { ...record, state: 'written', updated_at: new Date().toISOString() };
+    writeMaterialJournal(directory, record);
+    const finalInfo = validateCharacterBytes(fs.readFileSync(destination));
+    if (finalInfo.digest !== info.digest || fileDigest(destination) !== info.digest) throw new Error('写入后角色卡复验失败。');
+    record = { ...record, state: 'verified', updated_at: new Date().toISOString() };
+    saveCharacterBaseline(record);
+    writeMaterialJournal(directory, record);
+    return send(response, 200, { attempt, taskId: input.taskId, state: 'verified', digest: info.digest, scope });
+  } catch (error) {
+    if (record && journalFile) {
+      try {
+        const destination = checkedCharacterPaths(record.name);
+        const current = fileDigest(destination);
+        if (current === record.source_digest) {
+          validateCharacterBytes(fs.readFileSync(destination));
+          record = { ...record, state: 'verified', updated_at: new Date().toISOString() };
+          saveCharacterBaseline(record);
+        } else if (current === record.target_digest) record = { ...record, state: 'aborted', updated_at: new Date().toISOString() };
+        else record = { ...record, state: 'needs_recovery', updated_at: new Date().toISOString() };
+        writeMaterialJournal(path.dirname(journalFile), record);
+      } catch (_) {}
+    }
+    return send(response, 409, { error: String(error.message || error).slice(0, 400), state: record?.state || 'unchanged' });
+  } finally {
+    activeCharacterDeployments.delete(input.taskId);
+    characterDeploymentBusy = false;
+  }
+}
+
+async function characterState(response, taskId) {
+  try {
+    const transactions = materialRecords(taskId).map(record => {
+      let verified = false;
+      if (record.state === 'verified') {
+        try { verified = fileDigest(checkedCharacterPaths(record.name)) === record.source_digest; } catch (_) {}
+      }
+      return { attempt: record.attempt, name: record.name, state: record.state, sourceDigest: record.source_digest,
+        targetDigest: record.target_digest, scope: record.scope_id, verified };
+    });
+    return send(response, 200, { taskId, transactions });
+  } catch (error) { return send(response, 400, { error: String(error.message || error).slice(0, 400) }); }
+}
+
+async function recoverCharacter(request, response) {
+  let input;
+  try { input = await readJsonRequest(request); } catch (error) { return send(response, error.statusCode || 400, { error: error.message }); }
+  if (!isTaskId(input.taskId) || typeof input.attempt !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.attempt) || !input.savedAndClosed) return send(response, 400, { error: '恢复前请确认已保存并关闭酒馆页面。' });
+  try {
+    await assertCharacterStopped();
+    const file = materialJournalFile(input.attempt);
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (record.attempt !== input.attempt || record.source_task_id !== input.taskId) throw new Error('事务与同步任务不匹配。');
+    const destination = checkedCharacterPaths(record.name);
+    const current = fileDigest(destination);
+    if (record.state === 'verified' && current === record.source_digest) return send(response, 200, { attempt: record.attempt, state: 'verified', verified: true });
+    if (current === record.target_digest) {
+      writeMaterialJournal(path.dirname(file), { ...record, state: 'aborted', updated_at: new Date().toISOString() });
+      return send(response, 200, { attempt: record.attempt, state: 'aborted', restored: true, verified: false });
+    }
+    if (current === record.source_digest) {
+      validateCharacterBytes(fs.readFileSync(destination));
+      const next = { ...record, state: 'verified', updated_at: new Date().toISOString() };
+      saveCharacterBaseline(next);
+      writeMaterialJournal(path.dirname(file), next);
+      return send(response, 200, { attempt: record.attempt, state: 'verified', verified: true });
+    }
+    return send(response, 409, { error: '目标已有第三方变化，请重新预览并裁决。', state: 'needs_recovery' });
+  } catch (error) { return send(response, 409, { error: String(error.message || error).slice(0, 400) }); }
+}
+
 async function prepareTavern(task) {
   await assertPrivateRoot();
   const nodeMajor = Number(process.versions.node.split('.')[0]);
@@ -237,6 +605,7 @@ async function prepareTavern(task) {
 
 async function startTavern(task) {
   ensureNotCancelled(task);
+  if (characterDeploymentBusy || activeCharacterDeployments.size) throw new Error('角色资料正在写入，请稍后启动酒馆。');
   let instance = readInstance();
   if (!instance) instance = await prepareTavern(task);
   const current = await tavernStatus();
@@ -411,8 +780,22 @@ const server = http.createServer(async (request, response) => {
     return send(response, 401, { error: 'unauthorized' });
   }
   if (request.method === 'GET' && request.url === '/v1/health') return send(response, 200, { service: 'stsync-termux-proxy', protocol: proxyProtocol, pid: process.pid, ready: true });
-  if (request.method === 'GET' && request.url === '/v1/capabilities') return send(response, 200, { protocol: proxyProtocol, operations: ['runtime.inspect', 'task.submit', 'task.query', 'task.cancel', 'tavern.prepare', 'tavern.status', 'tavern.start', 'tavern.stop', 'tavern.logs', 'proxy.shutdown'] });
+  if (request.method === 'GET' && request.url === '/v1/capabilities') return send(response, 200, { protocol: proxyProtocol, operations: ['runtime.inspect', 'task.submit', 'task.query', 'task.cancel', 'tavern.prepare', 'tavern.status', 'tavern.start', 'tavern.stop', 'tavern.logs', 'characters.preview', 'characters.deploy', 'characters.recover', 'proxy.shutdown'] });
   if (request.method === 'GET' && request.url === '/v1/runtime') return send(response, 200, { node: process.version, architecture: process.arch, home: process.env.HOME || '', prefix: process.env.PREFIX || '', workingDirectory: root, port });
+  const characterUpload = request.url.match(/^\/v1\/characters\/staging\/([a-f0-9]{32})$/i);
+  if (characterUpload && request.method === 'PUT') return receiveCharacter(request, response, characterUpload[1]);
+  if (request.method === 'POST' && request.url === '/v1/characters/preview') return previewCharacter(request, response);
+  if (request.method === 'POST' && request.url === '/v1/characters/deploy') return deployCharacter(request, response);
+  if (request.method === 'POST' && request.url === '/v1/characters/recover') return recoverCharacter(request, response);
+  const characterStateRoute = request.url.match(/^\/v1\/characters\/state\/([a-f0-9]{32})$/i);
+  if (characterStateRoute && request.method === 'GET') return characterState(response, characterStateRoute[1]);
+  const characterCancelRoute = request.url.match(/^\/v1\/characters\/deployments\/([a-f0-9]{32})$/i);
+  if (characterCancelRoute && request.method === 'DELETE') {
+    const operation = activeCharacterDeployments.get(characterCancelRoute[1]);
+    if (!operation) return send(response, 409, { accepted: false, detail: '当前没有可取消的角色写入。' });
+    operation.cancelled = true;
+    return send(response, 202, { accepted: true, detail: '已请求在提交前取消角色写入。' });
+  }
   if (request.method === 'GET' && request.url === '/v1/logs') {
     const lines = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8').trimEnd().split('\n').slice(-100) : [];
     return send(response, 200, { lines });

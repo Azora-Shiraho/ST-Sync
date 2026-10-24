@@ -122,6 +122,15 @@ class NativeInbox(private val context: Context) {
     fun record(taskId: String): Record? = records().firstOrNull { it.taskId == taskId }
 
     @Synchronized
+    fun verifiedContent(taskId: String): Pair<Record, File> {
+        val record = requireNotNull(record(taskId)) { "receive task unavailable" }
+        require(record.received)
+        val content = File(directoryFor(record.peerId, record.mappingId, record.rootId, record.path), "content.bin")
+        require(content.isFile && content.length() == record.sizeBytes && sha256File(content) == record.digest)
+        return record to content
+    }
+
+    @Synchronized
     fun begin(peerId: String, mappingId: String, rootId: String, entry: Entry, streamId: Int): Writer {
         require(entry.path.isNotEmpty() && entry.path.length <= 4096 && StsyncBridge.nativePathAllowed(entry.path)) {
             "remote path rejected"

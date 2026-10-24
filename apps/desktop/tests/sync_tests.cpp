@@ -889,12 +889,15 @@ STSYNC_TEST(p3_interrupted_transaction_is_recovered_from_its_journal) {
     }
     STSYNC_CHECK(find_unfinished_journals(state).empty());
 
-    // A run that stopped after the backup restored the previous content.
+    // A run that stopped after the backup and before the atomic replacement
+    // leaves the target absent; recovery restores the verified backup.
     Case second = make_case("recovery-backup");
     const fs::path state2 = second.remote_space;
     const std::string task_id2 = second.task_stamp + "-crash2";
     const fs::path target2 = second.remote_file_dir() / "presets" / "main.json";
-    write_text(target2, "half-written");
+    std::error_code remove_code;
+    fs::remove(target2, remove_code);
+    STSYNC_CHECK(!remove_code);
     const fs::path backup2 = backup_path_for(tx_backup_root(state2, task_id2), "presets/main.json");
     write_text(backup2, "old-content");
 

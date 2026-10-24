@@ -1140,8 +1140,40 @@ RecoveryOutcome recover_transaction(const std::filesystem::path& data_space_root
                     consistent = false;
                     break;
                 }
-                fs::create_directories(target.parent_path(), code);
-                fs::copy_file(backup, target, fs::copy_options::overwrite_existing, code);
+                std::uint64_t backup_size = 0;
+                std::string backup_digest;
+                if (!hash_file(backup, &backup_size, &backup_digest, nullptr)) {
+                    item.action = RecoveryAction::kNeedsAttention;
+                    item.detail = "备份文件无法核验，需要人工核对";
+                    consistent = false;
+                    break;
+                }
+                const bool target_exists = fs::exists(target, code);
+                if (code) {
+                    item.action = RecoveryAction::kNeedsAttention;
+                    item.detail = "目标状态无法核验，需要人工核对";
+                    consistent = false;
+                    break;
+                }
+                if (target_exists) {
+                    std::uint64_t target_size = 0;
+                    std::string target_digest;
+                    if (!hash_file(target, &target_size, &target_digest, nullptr)) {
+                        item.action = RecoveryAction::kNeedsAttention;
+                        item.detail = "现有目标无法读取，保留现场等待人工核对";
+                        consistent = false;
+                        break;
+                    }
+                    if (target_size != backup_size || target_digest != backup_digest) {
+                        item.action = RecoveryAction::kNeedsAttention;
+                        item.detail = "目标在恢复期间发生变化，保留现场等待人工核对";
+                        consistent = false;
+                        break;
+                    }
+                } else {
+                    fs::create_directories(target.parent_path(), code);
+                    if (!code) fs::copy_file(backup, target, fs::copy_options::none, code);
+                }
                 if (code) {
                     item.action = RecoveryAction::kNeedsAttention;
                     item.detail = "无法从备份恢复，需要人工核对";

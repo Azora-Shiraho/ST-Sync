@@ -53,6 +53,9 @@ import stsync.android.ui.UiMaterial
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NativeNodeViewModel(application: Application) : AndroidViewModel(application) {
     val node = NativeNode(application)
@@ -64,6 +67,12 @@ class NativeNodeViewModel(application: Application) : AndroidViewModel(applicati
 }
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        private val qaChecks = CoroutineScope(SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        private val termuxCharacterCheckStarted = AtomicBoolean(false)
+        private val termuxCharacterListCheckStarted = AtomicBoolean(false)
+    }
+
     private val nodeModel: NativeNodeViewModel by viewModels()
     private var termuxStatus by mutableStateOf(
         TermuxHost.Status(
@@ -85,6 +94,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa") && intent.getBooleanExtra("stsync.embeddedCheck", false)) {
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { EmbeddedHostCheck.run(applicationContext) }
+        }
+        if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa") && intent.getBooleanExtra("stsync.termuxCharacterCheck", false) &&
+            termuxCharacterCheckStarted.compareAndSet(false, true)) {
+            qaChecks.launch { TermuxCharacterCheck.run(applicationContext) }
+        }
+        if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa") && intent.getBooleanExtra("stsync.termuxCharacterListCheck", false) &&
+            termuxCharacterListCheckStarted.compareAndSet(false, true)) {
+            qaChecks.launch { TermuxCharacterCheck.readOnlyCharacterList(applicationContext) }
+        }
+        if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa") && intent.getBooleanExtra("stsync.hostCheck", false)) {
+            lifecycleScope.launch { HostCheck.run(applicationContext) }
+        }
+        if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa") && intent.getBooleanExtra("stsync.deploymentCheck", false)) {
+            Thread { DeploymentCheck.run(applicationContext) }.start()
+        }
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.decorView.setForceDarkAllowed(false)
@@ -211,6 +237,7 @@ class MainActivity : ComponentActivity() {
                                                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                                             },
                                         )
+                                        "embedded" -> stsync.android.ui.EmbeddedSettingsPage(onBack = { pop(settingsStack) })
                                         "runtime" -> RuntimeSettingsPage(
                                             status = termuxStatus,
                                             proxyStatus = termuxProxyState,
@@ -224,10 +251,8 @@ class MainActivity : ComponentActivity() {
                                                         termuxProxyState = runCatching { TermuxProxyClient.ensure(applicationContext) }
                                                             .getOrElse { TermuxProxyStatus(false, false, "本机运行服务暂不可用。") }
                                                     }
-                                                    if (termuxProxyState.ready) {
-                                                        termuxTavernState = TermuxProxyClient.tavernStatus(applicationContext)
-                                                        termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
-                                                    }
+                                                    termuxTavernState = TermuxProxyClient.tavernStatus(applicationContext)
+                                                    termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
                                                 }
                                             },
                                             onPrepareTavern = { submitTavernTask("tavern.prepare", coroutineScope) },
@@ -404,14 +429,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             if (!termuxStatus.commandPermissionGranted) {
                 termuxProxyState = TermuxProxyClient.stopAfterAuthorizationRevoked(applicationContext)
-                return@launch
             }
-            termuxProxyState = runCatching { TermuxProxyClient.ensure(applicationContext) }
-                .getOrElse { TermuxProxyStatus(false, false, "本机运行服务暂不可用。") }
-            if (termuxProxyState.ready) {
-                termuxTavernState = TermuxProxyClient.tavernStatus(applicationContext)
-                termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
-            }
+            termuxTavernState = TermuxProxyClient.tavernStatus(applicationContext)
+            termuxBusinessTasks = TermuxProxyClient.queryTasks(applicationContext)
         }
     }
 }

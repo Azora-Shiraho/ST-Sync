@@ -733,6 +733,41 @@ STSYNC_TEST(deploy_recovery_restores_interrupted_transaction) {
     }
 }
 
+STSYNC_TEST(deploy_recovery_preserves_target_changed_after_backup) {
+    DeployFixture fixture("recover-target-changed");
+    const std::string relative = "tavern/data/a.json";
+    const std::string original = "original";
+    const std::string concurrent = "concurrent edit";
+    write_text(fixture.target(relative), original);
+
+    const std::string task_id = "task-recover-target-changed";
+    const std::string journal_id = task_id + "-deploy";
+    const fs::path journal = tx_journal_path(fixture.space(), journal_id);
+    TxHeader header;
+    header.task_id = task_id;
+    header.mapping_id = "mapping-a";
+    header.device_pair = "device-a";
+    header.target_root = fixture.space_utf8();
+    STSYNC_CHECK(append_tx_header(journal, header));
+
+    const fs::path backup = backup_path_for(tx_backup_root(fixture.space(), journal_id), relative);
+    write_text(backup, original);
+    TxEntry backed_up;
+    backed_up.path = relative;
+    backed_up.action = "deploy_target";
+    backed_up.phase = TxPhase::kBackedUp;
+    backed_up.backup_path = path_to_utf8(backup);
+    STSYNC_CHECK(append_tx_entry(journal, header, backed_up));
+    write_text(fixture.target(relative), concurrent);
+
+    const DeploymentReceipt recovery = recover_deployment(fixture.space(), task_id);
+    STSYNC_CHECK_EQ(recovery.status, DeploymentStatus::kNeedsRecovery);
+    STSYNC_CHECK(file_equals(fixture.target(relative), concurrent));
+    const auto record = stsync::desktop::read_tx_journal(journal);
+    STSYNC_CHECK(record.has_value());
+    if (record) STSYNC_CHECK(!record->finished);
+}
+
 STSYNC_TEST(deploy_recovery_skips_other_task_families) {
     DeployFixture fixture("recover-pending");
 

@@ -13,6 +13,22 @@ import java.util.UUID
 // Local grants are keyed by the authenticated device. Remote messages never
 // choose a local path or URI. A new selection rotates the root identity.
 class NativeShares(private val context: Context) {
+    private val embeddedUri = Uri.parse("stsync-private://embedded-characters")
+    private fun embeddedRoot(): java.io.File {
+        val root = java.io.File(context.filesDir, "embedded/data/default-user/characters")
+        var part: java.io.File? = root
+        while (part != null && part != context.filesDir) { require(!java.nio.file.Files.isSymbolicLink(part.toPath())); part = part.parentFile }
+        require(root.isDirectory)
+        return root
+    }
+    @Synchronized fun allowEmbedded(peer: String) {
+        embeddedRoot()
+        val previous = grant(peer)
+        val record = JSONObject().put("uri", embeddedUri.toString()).put("name", "内置酒馆角色")
+            .put("mapping", previous?.mapping ?: UUID.randomUUID().toString()).put("root", UUID.randomUUID().toString())
+        require(prefs.edit().putString(peer, record.toString()).commit())
+        previous?.let { releaseUnused(it.uri) }
+    }
     data class Grant(val uri: Uri, val mapping: String, val root: String, val name: String)
     private val prefs = context.getSharedPreferences("native-shares", Context.MODE_PRIVATE)
     @Synchronized fun grant(peer: String): Grant? = runCatching { prefs.getString(peer, null)?.let {
@@ -70,10 +86,18 @@ class NativeShares(private val context: Context) {
     }
     fun current(peer: String, expected: Grant) {
         require(grant(peer) == expected)
+        if (expected.uri == embeddedUri) { embeddedRoot(); return }
         require(context.contentResolver.persistedUriPermissions.any { it.uri == expected.uri && it.isReadPermission })
     }
     fun manifest(peer: String, g: Grant): List<JSONObject> {
         current(peer, g)
+        if (g.uri == embeddedUri) return embeddedRoot().listFiles().orEmpty().filter {
+            it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) && it.name.endsWith(".png", true) && StsyncBridge.nativePathAllowed(it.name)
+        }.also { require(it.size <= 4096) }.map { file ->
+            current(peer, g)
+            JSONObject().put("path", file.name).put("present", true).put("size_bytes", file.length().toString())
+                .put("mtime_ns", "0").put("digest", NativeInbox.sha256File(file))
+        }
         val result = mutableListOf<JSONObject>()
         val visited = mutableSetOf<String>()
         var total = 0L
@@ -107,6 +131,12 @@ class NativeShares(private val context: Context) {
     fun open(peer: String, g: Grant, path: String): InputStream {
         current(peer, g)
         require(StsyncBridge.nativePathAllowed(path))
+        if (g.uri == embeddedUri) {
+            require(!path.contains('/') && !path.contains('\\') && path.endsWith(".png", true))
+            val file = java.io.File(embeddedRoot(), path)
+            require(file.isFile && !java.nio.file.Files.isSymbolicLink(file.toPath()))
+            return file.inputStream()
+        }
         var id = Documents.getTreeDocumentId(g.uri)
         val parts = path.split('/')
         for ((index, part) in parts.withIndex()) {

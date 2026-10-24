@@ -1,0 +1,43 @@
+param()
+$ErrorActionPreference = 'Stop'
+$repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+$components = Join-Path $repo 'build/components'
+$node = Join-Path $components 'node24'
+New-Item -ItemType Directory -Force $node | Out-Null
+$archive = Join-Path $node 'runtime.zip'
+if (!(Test-Path -LiteralPath $archive)) {
+    Invoke-WebRequest 'https://github.com/fogtape/nodejs-mobile/releases/download/v24.22.1-0/nodejs-mobile-android-24.22.1-0.zip' -OutFile $archive
+}
+if ((Get-FileHash -LiteralPath $archive).Hash -ne 'd6fd9f610fe5d81fede8f0d400c5a62723247725a19831835f15abf4f0604250') { throw 'Runtime checksum mismatch.' }
+& tar.exe -xf $archive -C $node
+if ($LASTEXITCODE) { throw 'Runtime extraction failed.' }
+$commit = '06bde939fb1e9c4c8d8641d810f0a916b5bce127'
+$tavern = Join-Path $components 'tavern'
+New-Item -ItemType Directory -Force $tavern | Out-Null
+$sourceArchive = Join-Path $tavern 'source.zip'
+if (!(Test-Path -LiteralPath $sourceArchive)) {
+    Invoke-WebRequest "https://codeload.github.com/SillyTavern/SillyTavern/zip/$commit" -OutFile $sourceArchive
+}
+$source = Join-Path $tavern "SillyTavern-$commit"
+if ((Get-FileHash -LiteralPath $sourceArchive).Hash -ne 'c1fd49f2b4a2ccc6731c901e04a7696eb8f91c66abba22df56ccd8bffa8d56bd') { throw 'Source checksum mismatch.' }
+if (!(Test-Path -LiteralPath $source)) {
+    & tar.exe -xf $sourceArchive -C $tavern
+    if ($LASTEXITCODE) { throw 'Source extraction failed.' }
+}
+Push-Location $source
+try {
+    & npm.cmd ci --omit=dev --ignore-scripts --os=android --cpu=x64 --no-audit --no-fund
+    if ($LASTEXITCODE) { throw 'Dependency preparation failed.' }
+} finally { Pop-Location }
+$bundle = Join-Path $tavern 'embedded-tavern.zip'
+& tar.exe -a -cf $bundle -C $source .
+if ($LASTEXITCODE) { throw 'Component packaging failed.' }
+Copy-Item -LiteralPath $bundle -Destination (Join-Path $repo 'apps/android/app/src/main/assets/embedded-tavern.zip')
+[ordered]@{
+    node = '24.22.1'; mobile = '24.22.1-0'; sourceCommit = $commit
+    runtimeDigest = (Get-FileHash -LiteralPath $archive).Hash
+    sourceDigest = (Get-FileHash -LiteralPath $sourceArchive).Hash
+    lockDigest = (Get-FileHash -LiteralPath (Join-Path $source 'package-lock.json')).Hash
+    bundleDigest = (Get-FileHash -LiteralPath $bundle).Hash
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $tavern 'component-manifest.json') -Encoding UTF8
+Copy-Item -LiteralPath (Join-Path $tavern 'component-manifest.json') -Destination (Join-Path $repo 'apps/android/app/src/main/assets/embedded-components.json')

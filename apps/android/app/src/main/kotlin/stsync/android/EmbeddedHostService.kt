@@ -1,0 +1,52 @@
+package stsync.android
+
+import android.app.Service
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.Messenger
+import android.os.IBinder
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+// One runtime per process. Restarting creates a fresh V8 lifecycle.
+class EmbeddedHostService : Service() {
+    private val started = AtomicBoolean(false)
+    private val control = Messenger(Handler(Looper.getMainLooper()) {
+        if (it.what == 1) {
+            File(filesDir, "embedded/desired-state").writeText("stopped")
+            runCatching { EmbeddedNode.requestStop() }
+            Handler(Looper.getMainLooper()).postDelayed({
+                stopSelf()
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }, 8000)
+        }
+        true
+    })
+    override fun onBind(intent: Intent): IBinder = control.binder
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val notifications = getSystemService(android.app.NotificationManager::class.java)
+        notifications.createNotificationChannel(android.app.NotificationChannel("tavern", "酒馆运行", android.app.NotificationManager.IMPORTANCE_LOW))
+        val open = android.app.PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
+        startForeground(18884, android.app.Notification.Builder(this, "tavern")
+            .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("酒馆运行中")
+            .setContentIntent(open).setOngoing(true).build())
+        if (!started.compareAndSet(false, true)) return START_NOT_STICKY
+        val root = File(filesDir, "embedded").apply { mkdirs() }
+        val entry = File(root, "host.js")
+        if (!entry.isFile || File(root, "desired-state").readText() != "running") { stopSelf(); return START_NOT_STICKY }
+        val store = RuntimeStore(this, "embedded")
+        val task = intent?.getStringExtra("task") ?: store.operation("tavern.start", "submitted")
+        store.update { it.copy(generation = it.generation + 1, state = "starting", processId = android.os.Process.myPid().toLong(),
+            processStartTicks = EmbeddedHost.processTicks(android.os.Process.myPid().toLong())) }
+        store.operation("tavern.start", "running", task)
+        Thread({
+            val result = runCatching { RuntimeLease.exclusive(this) { EmbeddedNode.run(root.absolutePath, entry.absolutePath) } }
+            File(root, "exit-state").writeText(result.fold({ "exit:$it" }, { "failed:${it.javaClass.simpleName}" }))
+            store.operation("tavern.start", "failed", task)
+            stopSelf()
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }, "embedded-node").start()
+        return START_NOT_STICKY
+    }
+}
