@@ -2,6 +2,7 @@
 
 #include <QDialog>
 #include <QTimer>
+#include <QVector>
 #include <memory>
 #include "engine/profile.hpp"
 #include "runtime/native_discovery.hpp"
@@ -28,6 +29,8 @@ public:
     ~NativeConnectionDialog() override;
     bool prepare_identity();
     bool connect_node();
+    void setReceiveDestination(const QString& path);
+    QVector<NativeTaskRecord> latestVerifiedReceivedTasks() const;
     bool preparing() const { return m_worker != nullptr; }
     bool authenticated() const;
     QString status_text() const;
@@ -53,6 +56,8 @@ private:
     void refreshShareSection();
     void applyRemoteTasks();
     void refreshStagedTasks();
+    void receive_next_batch_file();
+    void advance_batch_receive();
     void begin_connection();
     void select_saved_peer(const QString& id);
     QString m_path;
@@ -115,9 +120,19 @@ private:
     QListWidget* m_file_list;
     QLabel* m_file_status;
     Button* m_read_files;
+    Button* m_select_all_files;
     Button* m_receive_file;
+    QVector<int> m_receive_queue;
+    int m_receive_queue_cursor{0};
+    int m_receive_queue_completed{0};
+    int m_receive_queue_failed{0};
+    int m_receive_current_index{-1};
+    bool m_batch_receiving{false};
+    bool m_batch_waiting_file{false};
     QString m_destination;
+    QString m_forced_destination;
     QString m_summary;
+    QString m_batch_result;
     bool m_list_loaded{false};
     QString m_target_peer, m_service, m_diagnostic;
     qint64 m_retry_at{0};

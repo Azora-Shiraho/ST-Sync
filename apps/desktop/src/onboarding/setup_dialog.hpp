@@ -102,6 +102,7 @@ private:
     void previousStep();
     void validateAndDetect();
     void finishSetup();
+    bool importFromPhone();
 
     void startDetection(const QString& root);
     void pollDetection();
@@ -131,12 +132,11 @@ private:
     QLineEdit* m_githubMirror = nullptr;
     FormField* m_githubMirrorField = nullptr;
 
-    // Receive branch: a later stage, kept visible but reported as unavailable.
-    QLineEdit* m_peerAddress = nullptr;
-    FormField* m_peerField = nullptr;
+    // Receive branch: authenticated staging followed by a separate import.
     QLineEdit* m_peerPath = nullptr;
     FormField* m_peerPathField = nullptr;
     StatusPill* m_peerPill = nullptr;
+    bool m_receivedFromPeer{false};
 
     // Detection.
     Session m_session = Session::kIdle;

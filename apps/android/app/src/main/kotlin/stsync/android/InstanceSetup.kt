@@ -1,0 +1,818 @@
+package stsync.android
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.util.AtomicFile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.time.Instant
+import java.util.UUID
+import java.util.zip.ZipInputStream
+import kotlin.coroutines.coroutineContext
+
+data class SetupTask(
+    val id: String,
+    val source: String,
+    val operation: String,
+    val state: String,
+    val stage: String,
+    val detail: String,
+    val sourceUri: String = "",
+    val sourcePath: String = "",
+    val peerId: String = "",
+    val mappingId: String = "",
+    val rootId: String = "",
+    val mirror: String = "",
+    val npmRegistry: String = "",
+    val commit: String = "",
+    val stagingPath: String = "",
+    val recoveryPath: String = "",
+    val localChanges: Int = 0,
+    val allowLocalChanges: Boolean = false,
+    val cancelRequested: Boolean = false,
+    val updatedAt: String = Instant.now().toString(),
+)
+
+/** Durable setup/update requests. Interrupted work remains visible and can be resumed. */
+class SetupTaskStore(context: Context) {
+    private val directory = File(context.filesDir, "setup").apply { mkdirs() }
+    private val atomic = AtomicFile(File(directory, "tasks.json"))
+
+    @Synchronized
+    fun tasks(): List<SetupTask> = read().optJSONArray("tasks").let { rows ->
+        if (rows == null) emptyList() else List(rows.length()) { index -> decode(rows.getJSONObject(index)) }
+    }.sortedByDescending { it.updatedAt }
+
+    @Synchronized
+    fun get(id: String): SetupTask? = tasks().firstOrNull { it.id == id }
+
+    @Synchronized
+    fun create(task: SetupTask): SetupTask = mutate { rows ->
+        rows.removeAll { it.id == task.id }
+        rows += task
+        task
+    }
+
+    @Synchronized
+    fun update(id: String, transform: (SetupTask) -> SetupTask): SetupTask? = mutate { rows ->
+        val index = rows.indexOfFirst { it.id == id }
+        if (index < 0) null else transform(rows[index]).copy(updatedAt = Instant.now().toString()).also { rows[index] = it }
+    }
+
+    @Synchronized
+    fun recoverInterrupted() {
+        mutate { rows ->
+            rows.indices.forEach { index ->
+                val task = rows[index]
+                if (task.state in ACTIVE_STATES) {
+                    rows[index] = task.copy(
+                        state = "interrupted",
+                        stage = "recovery",
+                        detail = "应用已重新启动。已保存的文件仍可继续准备。",
+                        cancelRequested = false,
+                        updatedAt = Instant.now().toString(),
+                    )
+                }
+            }
+            Unit
+        }
+    }
+
+    private fun read(): JSONObject = runCatching {
+        atomic.openRead().use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
+    }.getOrElse { JSONObject().put("schema", 1).put("tasks", JSONArray()) }
+
+    private fun <T> mutate(action: (MutableList<SetupTask>) -> T): T {
+        val rows = tasks().toMutableList()
+        val result = action(rows)
+        val encoded = JSONObject().put("schema", 1).put("tasks", JSONArray().apply {
+            rows.takeLast(128).forEach { put(encode(it)) }
+        }).toString().toByteArray(Charsets.UTF_8)
+        var output: FileOutputStream? = null
+        try {
+            output = atomic.startWrite()
+            output.write(encoded)
+            atomic.finishWrite(output)
+        } catch (error: Exception) {
+            if (output != null) atomic.failWrite(output)
+            throw error
+        }
+        return result
+    }
+
+    private fun encode(task: SetupTask) = JSONObject()
+        .put("id", task.id).put("source", task.source).put("operation", task.operation)
+        .put("state", task.state).put("stage", task.stage).put("detail", task.detail)
+        .put("sourceUri", task.sourceUri).put("sourcePath", task.sourcePath)
+        .put("peerId", task.peerId).put("mappingId", task.mappingId).put("rootId", task.rootId)
+        .put("mirror", task.mirror).put("npmRegistry", task.npmRegistry).put("commit", task.commit)
+        .put("stagingPath", task.stagingPath).put("recoveryPath", task.recoveryPath)
+        .put("localChanges", task.localChanges).put("allowLocalChanges", task.allowLocalChanges)
+        .put("cancelRequested", task.cancelRequested).put("updatedAt", task.updatedAt)
+
+    private fun decode(value: JSONObject) = SetupTask(
+        id = value.optString("id"), source = value.optString("source"), operation = value.optString("operation"),
+        state = value.optString("state"), stage = value.optString("stage"), detail = value.optString("detail"),
+        sourceUri = value.optString("sourceUri"), sourcePath = value.optString("sourcePath"),
+        peerId = value.optString("peerId"), mappingId = value.optString("mappingId"), rootId = value.optString("rootId"),
+        mirror = value.optString("mirror"), npmRegistry = value.optString("npmRegistry"), commit = value.optString("commit"),
+        stagingPath = value.optString("stagingPath"), recoveryPath = value.optString("recoveryPath"),
+        localChanges = value.optInt("localChanges"), allowLocalChanges = value.optBoolean("allowLocalChanges"),
+        cancelRequested = value.optBoolean("cancelRequested"), updatedAt = value.optString("updatedAt"),
+    )
+
+    companion object {
+        private val ACTIVE_STATES = setOf("queued", "running", "downloading", "importing", "dependencies", "switching")
+    }
+}
+
+data class SafTavernCandidate(val relativePath: String, val uri: Uri)
+
+data class ComputerSourceGroup(
+    val peerId: String,
+    val mappingId: String,
+    val rootId: String,
+    val files: List<NativeInbox.Record>,
+) {
+    val totalBytes: Long get() = files.sumOf { it.sizeBytes }
+}
+
+/** One controller owns initialization, package preparation, updates and recovery. */
+class AndroidSetupManager(private val context: Context) {
+    val store = SetupTaskStore(context)
+    private val inbox = NativeInbox(context)
+    private val runtime = RuntimeStore(context, "embedded")
+    private val root = File(context.filesDir, "embedded")
+    private val activeSource = File(root, "tavern")
+    private val setupRoot = File(context.filesDir, "setup").apply { mkdirs() }
+
+    fun createGithubInstall(mirror: String, npmRegistry: String) = create(
+        source = "github", operation = "install", mirror = mirror.trim(), npmRegistry = npmRegistry.trim(),
+    )
+
+    fun createSafImport(treeUri: Uri, relativePath: String) = create(
+        source = "folder", operation = "install", sourceUri = treeUri.toString(), sourcePath = relativePath,
+    )
+
+    fun createComputerImport(group: ComputerSourceGroup, rootPath: String) = create(
+        source = "computer", operation = "install", sourcePath = rootPath,
+        peerId = group.peerId, mappingId = group.mappingId, rootId = group.rootId,
+    )
+
+    fun createGithubUpdate(mirror: String, npmRegistry: String, allowLocalChanges: Boolean = false) = create(
+        source = "github", operation = "update", mirror = mirror.trim(), npmRegistry = npmRegistry.trim(),
+        allowLocalChanges = allowLocalChanges,
+    )
+
+    private fun create(
+        source: String,
+        operation: String,
+        sourceUri: String = "",
+        sourcePath: String = "",
+        peerId: String = "",
+        mappingId: String = "",
+        rootId: String = "",
+        mirror: String = "",
+        npmRegistry: String = "",
+        allowLocalChanges: Boolean = false,
+    ): SetupTask = store.create(SetupTask(
+        id = UUID.randomUUID().toString(), source = source, operation = operation, state = "queued",
+        stage = "queued", detail = "等待开始", sourceUri = sourceUri, sourcePath = sourcePath,
+        peerId = peerId, mappingId = mappingId, rootId = rootId, mirror = mirror, npmRegistry = npmRegistry,
+        allowLocalChanges = allowLocalChanges,
+    ))
+
+    fun cancel(id: String) { store.update(id) { it.copy(cancelRequested = true, detail = "正在取消") } }
+
+    fun resume(id: String, mirror: String, npmRegistry: String): SetupTask? = store.update(id) { task ->
+        task.copy(
+            mirror = if (task.source == "github") mirror.trim() else task.mirror,
+            npmRegistry = npmRegistry.trim(),
+            state = "queued",
+            stage = "queued",
+            detail = "正在继续上次任务",
+            cancelRequested = false,
+        )
+    }
+
+    fun requestLocalChangeConfirmation(id: String) {
+        store.update(id) { it.copy(allowLocalChanges = true, state = "queued", stage = "queued", detail = "已确认建立恢复点后继续更新", cancelRequested = false) }
+    }
+
+    suspend fun run(id: String) = withContext(Dispatchers.IO) {
+        val task = requireNotNull(store.get(id)) { "任务记录已失效" }
+        try {
+            update(id, "running", "checking", "正在检查运行状态和存储位置")
+            checkCancelled(id)
+            if (task.operation == "restore") {
+                restore(task)
+                update(id, "succeeded", "complete", "已恢复所选版本")
+                return@withContext
+            }
+            if (task.operation == "update" && task.stagingPath.isBlank()) {
+                val currentInstance = runtime.instance()
+                require(activeSource.isDirectory) { "当前没有可更新的酒馆实例" }
+                require(currentInstance.source in UPDATEABLE_SOURCES) {
+                    "当前实例来源暂不支持官方版本更新"
+                }
+                if (!File(setupRoot, "baseline-${currentInstance.commit}.json").isFile) {
+                    update(id, "running", "baseline", "正在保存当前源码版本基准")
+                    writeBaseline(activeSource, currentInstance.commit)
+                }
+                val changed = localChanges(activeSource)
+                store.update(id) { it.copy(localChanges = changed, detail = "发现 $changed 处本地改动") }
+                if (changed > 0 && !task.allowLocalChanges) {
+                    update(id, "needs_confirmation", "local_changes", "发现 $changed 处本地改动。确认后会先保存恢复点。", changes = changed)
+                    return@withContext
+                }
+            }
+            stopRuntime(id)
+            val incoming = when {
+                task.stagingPath.isNotBlank() && File(task.stagingPath).isDirectory -> File(task.stagingPath)
+                task.source == "github" -> downloadGithub(id, task)
+                task.source == "folder" -> importSaf(id, task)
+                task.source == "computer" -> importComputer(id, task)
+                else -> error("不支持的初始化来源")
+            }
+            checkCancelled(id)
+            require(File(incoming, "server.js").isFile && File(incoming, "package-lock.json").isFile) {
+                "选定内容不是完整的酒馆源码目录"
+            }
+            val version = readVersion(incoming)
+            if (!hasDependencyTree(incoming)) {
+                update(id, "dependencies", "dependencies", "正在为本机架构准备酒馆依赖")
+                prepareNpm(id, incoming, task.npmRegistry)
+            }
+            checkCancelled(id)
+            require(hasDependencyTree(incoming)) { "依赖准备未生成有效目录" }
+            update(id, "switching", "verify", "正在核对入口并保存恢复点")
+            val dataRoot = importDataIfPresent(id, incoming)
+            findSourceRootAndBaseline(incoming, store.get(id) ?: task)
+            switchSource(id, incoming, version, task)
+            val existing = runtime.instance()
+            runtime.update {
+                it.copy(
+                    managed = true, state = "stopped", desiredState = "stopped", version = version,
+                    installPath = activeSource.absolutePath, dataRoot = dataRoot.absolutePath,
+                    logPath = File(root, "runtime.log").absolutePath, port = 18884, httpReady = false,
+                    processId = null, processStartTicks = "", host = "embedded",
+                    source = task.source, commit = store.get(id)?.commit.orEmpty(),
+                    recoveryPath = store.get(id)?.recoveryPath.orEmpty(), accessUri = task.sourceUri,
+                    detail = "源码与本机依赖已准备，可以启动酒馆",
+                )
+            }
+            EmbeddedHost.configure(context)
+            update(id, "succeeded", "complete", "酒馆源码、依赖和运行位置已核验")
+            runtime.operation("tavern.install", "succeeded", id, "首次设置已完成")
+        } catch (error: CancellationException) {
+            update(id, "cancelled", "cancelled", "已取消；已完成的文件保留，可重新开始")
+            runtime.operation("tavern.install", "cancelled", id, "初始化任务已取消")
+            throw error
+        } catch (error: Exception) {
+            val current = store.get(id)
+            if (current?.state !in setOf("needs_confirmation", "failed")) {
+                update(id, "failed", current?.stage ?: "failed", error.message ?: "任务未完成")
+            }
+            runtime.operation("tavern.install", "failed", id, error.message.orEmpty().take(500))
+            throw error
+        }
+    }
+
+    suspend fun restoreRecovery(recoveryPath: String): SetupTask = withContext(Dispatchers.IO) {
+        val task = create("recovery", "restore", sourcePath = recoveryPath)
+        run(task.id)
+        store.get(task.id) ?: task
+    }
+
+    suspend fun scanSaf(treeUri: Uri): List<SafTavernCandidate> = withContext(Dispatchers.IO) {
+        val found = mutableListOf<SafTavernCandidate>()
+        val visited = hashSetOf<String>()
+        fun scan(directory: Uri, relative: String, depth: Int) {
+            if (depth > 8 || visited.size > 20_000) return
+            val rows = children(treeUri, directory)
+            val names = rows.mapTo(hashSetOf()) { it.name }
+            if ("server.js" in names && "package-lock.json" in names && "package.json" in names) {
+                found += SafTavernCandidate(relative, directory)
+                return
+            }
+            rows.filter { it.isDirectory && it.name !in SKIP_DIRECTORIES }.forEach { child ->
+                if (visited.add(child.uri.toString())) {
+                    scan(child.uri, if (relative.isEmpty()) child.name else "$relative/${child.name}", depth + 1)
+                }
+            }
+        }
+        scan(treeUri, "", 0)
+        found
+    }
+
+    fun computerGroups(): List<ComputerSourceGroup> {
+        val received = inbox.records().filter { it.received }
+        return received.groupBy { Triple(it.peerId, it.mappingId, it.rootId) }
+            .mapNotNull { (key, _) ->
+                val records = inbox.completeManifestRecords(key.first, key.second, key.third, received)
+                    ?: return@mapNotNull null
+                ComputerSourceGroup(key.first, key.second, key.third, records)
+            }
+            .filter { group -> computerRoots(group).isNotEmpty() }
+    }
+
+    fun computerRoots(group: ComputerSourceGroup): List<String> {
+        val paths = group.files.map { it.path }.toSet()
+        val roots = linkedSetOf<String>()
+        if ("server.js" in paths && "package-lock.json" in paths && "package.json" in paths) roots += ""
+        for (path in paths) {
+            var parent = path.substringBeforeLast('/', "")
+            while (parent.isNotEmpty()) {
+                if ("$parent/server.js" in paths && "$parent/package-lock.json" in paths && "$parent/package.json" in paths) roots += parent
+                parent = parent.substringBeforeLast('/', "")
+            }
+        }
+        return roots.toList()
+    }
+
+    private suspend fun downloadGithub(id: String, task: SetupTask): File {
+        val commit = requestCommit(id)
+        checkCancelled(id)
+        val official = "https://github.com/SillyTavern/SillyTavern/archive/$commit.zip"
+        val url = if (task.mirror.isBlank()) {
+            "https://codeload.github.com/SillyTavern/SillyTavern/zip/$commit"
+        } else {
+            task.mirror.trimEnd('/') + "/" + official
+        }
+        val archive = File(context.cacheDir, "stsync-$id.zip")
+        update(id, "downloading", "download", "正在从 ${if (task.mirror.isBlank()) "GitHub" else "镜像"}获取酒馆源码")
+        download(id, url, archive)
+        checkCancelled(id)
+        val stage = File(root, "prepare-$id").apply { deleteRecursively(); mkdirs() }
+        update(id, "importing", "extract", "正在校验并解压源码")
+        extractArchive(id, archive, stage)
+        archive.delete()
+        val selected = findSourceRoot(stage)
+        if (selected != stage) {
+            val normalized = File(root, "source-$id")
+            if (normalized.exists()) normalized.deleteRecursively()
+            require(selected.renameTo(normalized)) { "无法准备源码目录" }
+            stage.deleteRecursively()
+            store.update(id) { it.copy(stagingPath = normalized.absolutePath, commit = commit) }
+            return normalized
+        }
+        store.update(id) { it.copy(stagingPath = stage.absolutePath, commit = commit) }
+        return stage
+    }
+
+    private suspend fun requestCommit(id: String): String {
+        update(id, "downloading", "version", "正在读取官方 release 版本")
+        val json = requestText(id, "https://api.github.com/repos/SillyTavern/SillyTavern/commits/release")
+        val commit = JSONObject(json).getString("sha")
+        require(commit.matches(Regex("[0-9a-fA-F]{40}"))) { "官方版本信息格式无效" }
+        store.update(id) { it.copy(commit = commit.lowercase()) }
+        return commit.lowercase()
+    }
+
+    private suspend fun importSaf(id: String, task: SetupTask): File {
+        val tree = Uri.parse(task.sourceUri)
+        val base = File(root, "prepare-$id").apply { deleteRecursively(); mkdirs() }
+        val selected = resolveSaf(tree, task.sourcePath)
+        update(id, "importing", "import", "正在把可访问文件导入内置运行目录")
+        copySafTree(id, tree, selected, base)
+        store.update(id) { it.copy(stagingPath = base.absolutePath) }
+        return findSourceRoot(base)
+    }
+
+    private suspend fun importComputer(id: String, task: SetupTask): File {
+        val group = inbox.completeManifestRecords(task.peerId, task.mappingId, task.rootId)
+            ?: error("电脑共享目录尚未全部接收，请完成接收后重试")
+        val prefix = task.sourcePath.trim('/').let { if (it.isEmpty()) "" else "$it/" }
+        require(group.any { it.path == "${prefix}server.js" } && group.any { it.path == "${prefix}package-lock.json" } &&
+            group.any { it.path == "${prefix}package.json" }) { "共享内容尚未包含完整的酒馆源码，请接收整个实例目录" }
+        val base = File(root, "prepare-$id").apply { deleteRecursively(); mkdirs() }
+        update(id, "importing", "import", "正在核对电脑接收内容并导入内置运行目录")
+        val importFiles = group.filter { record ->
+            if (!record.path.startsWith(prefix)) return@filter false
+            val relative = record.path.removePrefix(prefix)
+            relative.isNotEmpty() && relative.split('/').none { it in SKIP_DIRECTORIES || it == ".." || it.isEmpty() }
+        }
+        var importedBytes = 0L
+        for ((index, record) in importFiles.withIndex()) {
+            checkCancelled(id)
+            val relative = record.path.removePrefix(prefix)
+            val target = File(base, relative)
+            require(target.canonicalPath.startsWith(base.canonicalPath + File.separator)) { "接收路径超出目标目录" }
+            target.parentFile?.mkdirs()
+            val (verified, content) = inbox.verifiedContent(record)
+            require(verified.digest == record.digest)
+            FileInputStream(content).use { input -> FileOutputStream(target).use { output -> input.copyTo(output) } }
+            importedBytes += record.sizeBytes
+            if ((index + 1) % 64 == 0 || index + 1 == importFiles.size) {
+                update(id, "importing", "import", "已导入 ${index + 1} / ${importFiles.size} 个文件 · ${NativeInbox.formatBytes(importedBytes)}")
+            }
+        }
+        val selected = findSourceRoot(base)
+        store.update(id) { it.copy(stagingPath = selected.absolutePath) }
+        return selected
+    }
+
+    private fun resolveSaf(tree: Uri, relativePath: String): Uri {
+        if (relativePath.isEmpty()) return tree
+        var current = tree
+        for (part in relativePath.split('/')) {
+            current = children(tree, current).firstOrNull { it.name == part && it.isDirectory }?.uri
+                ?: error("所选目录授权已失效，请重新选择")
+        }
+        return current
+    }
+
+    private data class SafEntry(val name: String, val uri: Uri, val isDirectory: Boolean)
+
+    private fun children(tree: Uri, directory: Uri): List<SafEntry> {
+        val resolver = context.contentResolver
+        val documentId = if (directory == tree) DocumentsContract.getTreeDocumentId(tree)
+            else DocumentsContract.getDocumentId(directory)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
+        val result = mutableListOf<SafEntry>()
+        resolver.query(childrenUri, arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        ), null, null, null)?.use { cursor ->
+            val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val typeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(nameColumn) ?: continue
+                val id = cursor.getString(idColumn) ?: continue
+                if (name == "." || name == ".." || name.contains('/') || name.contains('\\')) continue
+                val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                result += SafEntry(name, uri, cursor.getString(typeColumn) == DocumentsContract.Document.MIME_TYPE_DIR)
+            }
+        }
+        return result
+    }
+
+    private suspend fun copySafTree(id: String, tree: Uri, source: Uri, destination: File) {
+        var files = 0
+        var bytes = 0L
+        suspend fun copy(directory: Uri, target: File, depth: Int) {
+            coroutineContext.ensureActive()
+            checkCancelled(id)
+            require(depth <= 32) { "目录层级超过限制" }
+            for (entry in children(tree, directory)) {
+                coroutineContext.ensureActive()
+                checkCancelled(id)
+                if (entry.name in SKIP_DIRECTORIES) continue
+                val out = File(target, entry.name)
+                require(out.canonicalPath.startsWith(destination.canonicalPath + File.separator)) { "所选目录包含无效路径" }
+                if (entry.isDirectory) {
+                    require(out.isDirectory || out.mkdirs()) { "无法创建导入目录" }
+                    copy(entry.uri, out, depth + 1)
+                } else {
+                    require(++files <= MAX_IMPORT_FILES) { "目录文件数量超过限制" }
+                    out.parentFile?.mkdirs()
+                    context.contentResolver.openInputStream(entry.uri)?.use { input ->
+                        FileOutputStream(out).use { output ->
+                            val buffer = ByteArray(128 * 1024)
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                checkCancelled(id)
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                bytes += read
+                                require(bytes <= MAX_IMPORT_BYTES) { "导入内容超过 20 GiB 限制" }
+                                output.write(buffer, 0, read)
+                            }
+                        }
+                    } ?: error("无法读取所选文件：${entry.name}")
+                    if (files % 32 == 0) update(id, "importing", "import", "已导入 $files 个文件 · ${NativeInbox.formatBytes(bytes)}")
+                }
+            }
+        }
+        copy(source, destination, 0)
+    }
+
+    private suspend fun download(id: String, address: String, destination: File) {
+        val connection = URL(address).openConnection() as HttpURLConnection
+        connection.connectTimeout = 20_000
+        connection.readTimeout = 45_000
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty("User-Agent", "ST-Sync/0.1 Android")
+        connection.setRequestProperty("Accept", "application/zip, application/json")
+        try {
+            require(connection.responseCode == 200) { "下载失败，HTTP ${connection.responseCode}" }
+            val length = connection.contentLengthLong
+            if (length > 2L * 1024 * 1024 * 1024) error("下载文件超过 2 GiB 限制")
+            connection.inputStream.use { input -> FileOutputStream(destination).use { output ->
+                val buffer = ByteArray(128 * 1024)
+                var received = 0L
+                var nextUpdate = System.nanoTime()
+                while (true) {
+                    coroutineContext.ensureActive()
+                    checkCancelled(id)
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    received += count
+                    require(received <= 2L * 1024 * 1024 * 1024) { "下载文件超过 2 GiB 限制" }
+                    output.write(buffer, 0, count)
+                    if (System.nanoTime() >= nextUpdate) {
+                        val progress = if (length > 0) "${NativeInbox.formatBytes(received)} / ${NativeInbox.formatBytes(length)}" else NativeInbox.formatBytes(received)
+                        update(id, "downloading", "download", "正在下载 $progress")
+                        nextUpdate = System.nanoTime() + 500_000_000L
+                    }
+                }
+                output.fd.sync()
+            } }
+        } finally { connection.disconnect() }
+    }
+
+    private suspend fun requestText(id: String, address: String): String {
+        val connection = URL(address).openConnection() as HttpURLConnection
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 25_000
+        connection.setRequestProperty("User-Agent", "ST-Sync/0.1 Android")
+        connection.setRequestProperty("Accept", "application/vnd.github+json")
+        try {
+            coroutineContext.ensureActive()
+            checkCancelled(id)
+            require(connection.responseCode == 200) { "无法读取官方版本信息，HTTP ${connection.responseCode}" }
+            return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally { connection.disconnect() }
+    }
+
+    private suspend fun extractArchive(id: String, archive: File, destination: File) {
+        val prefix = arrayOfNulls<String>(1)
+        var count = 0
+        var expanded = 0L
+        ZipInputStream(archive.inputStream().buffered()).use { zip ->
+            while (true) {
+                coroutineContext.ensureActive()
+                checkCancelled(id)
+                val entry = zip.nextEntry ?: break
+                val raw = entry.name.replace('\\', '/')
+                require(!raw.startsWith('/') && !raw.contains('\u0000') && raw.split('/').none { it == ".." }) { "压缩包包含越界路径" }
+                val components = raw.split('/').filter { it.isNotEmpty() }
+                if (components.isEmpty()) continue
+                if (prefix[0] == null) prefix[0] = components.first()
+                if (components.first() != prefix[0] || components.size == 1) continue
+                val relative = components.drop(1).joinToString("/")
+                if (relative.split('/').any { it in SKIP_DIRECTORIES }) continue
+                val out = File(destination, relative)
+                require(out.canonicalPath.startsWith(destination.canonicalPath + File.separator)) { "压缩包包含越界路径" }
+                if (entry.isDirectory) out.mkdirs() else {
+                    require(++count <= MAX_IMPORT_FILES) { "源码文件数量超过限制" }
+                    out.parentFile?.mkdirs()
+                    FileOutputStream(out).use { output ->
+                        val buffer = ByteArray(128 * 1024)
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            checkCancelled(id)
+                            val read = zip.read(buffer)
+                            if (read < 0) break
+                            expanded += read
+                            require(expanded <= MAX_IMPORT_BYTES) { "解压内容超过 20 GiB 限制" }
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                }
+                if (count % 256 == 0) update(id, "importing", "extract", "已展开 $count 个文件")
+            }
+        }
+        require(count > 0) { "下载内容为空" }
+    }
+
+    private fun findSourceRoot(directory: File): File {
+        if (File(directory, "server.js").isFile && File(directory, "package.json").isFile &&
+            File(directory, "package-lock.json").isFile) return directory
+        val candidates = directory.walkTopDown().maxDepth(5).filter { it.isDirectory &&
+            File(it, "server.js").isFile && File(it, "package.json").isFile &&
+            File(it, "package-lock.json").isFile }.take(4).toList()
+        require(candidates.size == 1) { if (candidates.isEmpty()) "所选内容中没有完整的酒馆源码" else "所选内容包含多个酒馆目录，请选择具体实例" }
+        return candidates.single()
+    }
+
+    private suspend fun prepareNpm(id: String, source: File, registry: String) {
+        val archive = File(context.filesDir, "npm/npm.zip")
+        val manifest = JSONObject(context.assets.open("embedded-components.json").bufferedReader().use { it.readText().removePrefix("\uFEFF") })
+        if (!archive.isFile) {
+            archive.parentFile?.mkdirs()
+            context.assets.open("npm.zip").use { input -> FileOutputStream(archive).use { input.copyTo(it) } }
+        }
+        require(manifest.optString("npm") == "11.6.2" && sha256(archive).equals(manifest.getString("npmDigest"), true)) {
+            "依赖准备组件校验失败，请重新安装当前版本"
+        }
+        val npmRoot = File(context.filesDir, "npm/runtime")
+        if (!File(npmRoot, "bin/npm-cli.js").isFile) {
+            npmRoot.deleteRecursively()
+            npmRoot.mkdirs()
+            ZipInputStream(archive.inputStream().buffered()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val raw = entry.name.replace('\\', '/')
+                    require(!raw.startsWith('/') && raw.split('/').none { it == ".." }) { "依赖组件包路径无效" }
+                    val target = File(npmRoot, raw)
+                    require(target.canonicalPath.startsWith(npmRoot.canonicalPath + File.separator))
+                    if (entry.isDirectory) target.mkdirs() else {
+                        target.parentFile?.mkdirs()
+                        target.outputStream().use { zip.copyTo(it) }
+                    }
+                }
+            }
+        }
+        val cpu = when (android.os.Build.SUPPORTED_ABIS.firstOrNull()?.lowercase()) {
+            "arm64-v8a", "aarch64" -> "arm64"
+            "armeabi-v7a", "armeabi" -> "arm"
+            "x86_64", "amd64" -> "x64"
+            "x86", "i686" -> "ia32"
+            else -> error("当前设备架构暂不支持安装酒馆依赖")
+        }
+        val wrapper = File(setupRoot, "npm-runner.cjs")
+        wrapper.writeText("""
+            const fs=require('node:fs'),path=require('node:path');
+            const cli=path.join('$npmRoot/bin/npm-cli.js');
+            const args=JSON.parse(fs.readFileSync(path.join('$setupRoot/npm-args.json'),'utf8'));
+            process.argv=['node',cli,...args];
+            process.exit=(code)=>{process.exitCode=Number.isInteger(code)?code:0};
+            require(cli);
+        """.trimIndent())
+        File(setupRoot, "npm-args.json").writeText(JSONArray(listOf(
+            "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund",
+            "--os=android", "--cpu=$cpu", "--registry=${registry.ifBlank { "https://registry.npmjs.org" }}",
+            "--replace-registry-host=always",
+        )).toString())
+        val outcome = EmbeddedHost.runTool(context, id, source, wrapper)
+        if (store.get(id)?.cancelRequested == true) throw CancellationException("依赖准备已取消")
+        require(outcome == 0) { "依赖准备失败，退出状态 $outcome。可重试此阶段或恢复上一个版本。" }
+    }
+
+    private suspend fun stopRuntime(id: String) {
+        val status = EmbeddedHost.snapshot(context)
+        if (status.processId != null || status.desiredState == "running" ||
+            status.state in setOf("ready", "starting", "stopping", "waiting_recovery")) {
+            update(id, "running", "stop", "正在停止酒馆以保护运行中的资料")
+            EmbeddedHost.stop(context)
+            repeat(80) {
+                coroutineContext.ensureActive()
+                checkCancelled(id)
+                if (EmbeddedHost.snapshot(context).state == "stopped") return
+                kotlinx.coroutines.delay(250)
+            }
+            error("酒馆尚未停止，未切换源码")
+        }
+    }
+
+    private suspend fun switchSource(id: String, incoming: File, version: String, task: SetupTask) {
+        checkCancelled(id)
+        require(incoming.isDirectory && incoming.canonicalPath.startsWith(root.canonicalPath + File.separator))
+        val recovery = File(root, "recovery/$id")
+        require(recovery.mkdirs() || recovery.isDirectory) { "无法创建恢复点" }
+        var movedOld = false
+        if (activeSource.exists()) {
+            val local = File(recovery, "tavern")
+            val previous = runtime.instance()
+            File(recovery, "runtime.json").writeText(JSONObject()
+                .put("source", previous.source).put("commit", previous.commit).put("version", previous.version)
+                .put("dataRoot", previous.dataRoot).put("accessUri", previous.accessUri)
+                .put("installPath", previous.installPath).toString())
+            require(activeSource.renameTo(local)) { "无法保存当前酒馆恢复点" }
+            movedOld = true
+            store.update(id) { it.copy(recoveryPath = local.absolutePath) }
+        }
+        if (!incoming.renameTo(activeSource)) {
+            if (movedOld) File(recovery, "tavern").renameTo(activeSource)
+            error("无法启用新酒馆目录，已恢复原版本")
+        }
+        File(root, "instance.json").writeText(JSONObject()
+            .put("source", task.source).put("commit", store.get(id)?.commit.orEmpty()).put("version", version)
+            .put("installPath", activeSource.absolutePath).put("updatedAt", Instant.now().toString()).toString())
+    }
+
+    private suspend fun importDataIfPresent(id: String, source: File): File {
+        val incoming = File(source, "data")
+        val current = runtime.instance().dataRoot.takeIf { it.isNotBlank() }?.let(::File)
+        if (!incoming.isDirectory) return current?.takeIf { it.isDirectory } ?: File(root, "data")
+        val destination = File(root, "data-imports/$id")
+        require(destination.mkdirs() || destination.isDirectory) { "无法创建独立资料目录" }
+        update(id, "importing", "data", "正在把原有酒馆资料放入独立用户目录")
+        incoming.copyRecursively(destination, overwrite = false)
+        incoming.deleteRecursively()
+        return destination
+    }
+
+    private suspend fun restore(task: SetupTask) {
+        stopRuntime(task.id)
+        val backup = File(task.sourcePath)
+        require(backup.isDirectory && File(backup, "server.js").isFile) { "恢复点不可用" }
+        val displaced = File(root, "recovery/before-restore-${task.id}/tavern")
+        displaced.parentFile?.mkdirs()
+        if (activeSource.exists()) require(activeSource.renameTo(displaced)) { "无法保存当前版本" }
+        if (!backup.renameTo(activeSource)) {
+            if (displaced.exists()) displaced.renameTo(activeSource)
+            error("恢复失败，当前版本已保留")
+        }
+        val info = JSONObject(File(backup.parentFile, "runtime.json").takeIf { it.isFile }?.readText() ?: "{}")
+        runtime.update { it.copy(
+            managed = true, state = "stopped", desiredState = "stopped", version = info.optString("version", readVersion(activeSource)),
+            installPath = activeSource.absolutePath, httpReady = false, processId = null, processStartTicks = "",
+            detail = "已恢复保存的酒馆版本", source = info.optString("source"), commit = info.optString("commit"),
+            dataRoot = info.optString("dataRoot", File(root, "data").absolutePath),
+            recoveryPath = displaced.absolutePath, accessUri = info.optString("accessUri"),
+        ) }
+        EmbeddedHost.configure(context)
+    }
+
+    private fun localChanges(source: File): Int {
+        val baseline = File(setupRoot, "baseline-${runtime.instance().commit}.json")
+        if (!baseline.isFile) return 1
+        val expected = runCatching {
+            val json = JSONObject(baseline.readText())
+            buildMap<String, String> {
+                val keys = json.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    put(key, json.optString(key))
+                }
+            }
+        }.getOrElse { emptyMap() }
+        val actual = hashTree(source)
+        return (expected.keys + actual.keys).count { expected[it] != actual[it] }
+    }
+
+    private fun hashTree(source: File): Map<String, String> = source.walkTopDown()
+        .filter { it.isFile && it.relativeTo(source).invariantSeparatorsPath.split('/').none { part -> part in SNAPSHOT_IGNORES } }
+        .associate { file ->
+            val relative = file.relativeTo(source).invariantSeparatorsPath
+            relative to sha256(file)
+        }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun readVersion(source: File): String = runCatching {
+        JSONObject(File(source, "package.json").readText()).optString("version", "unknown")
+    }.getOrDefault("unknown")
+
+    private fun hasDependencyTree(source: File): Boolean = File(source, "node_modules").isDirectory &&
+        File(source, "node_modules/.package-lock.json").isFile
+
+    private fun update(
+        id: String,
+        state: String,
+        stage: String,
+        detail: String,
+        changes: Int? = null,
+    ) {
+        store.update(id) { old -> old.copy(
+            state = state, stage = stage, detail = detail,
+            localChanges = changes ?: old.localChanges,
+        ) }
+    }
+
+    private fun checkCancelled(id: String) {
+        if (store.get(id)?.cancelRequested == true) throw CancellationException("任务已取消")
+    }
+
+    private fun findSourceRootAndBaseline(source: File, task: SetupTask) {
+        val current = store.get(task.id) ?: task
+        writeBaseline(source, current.commit)
+    }
+
+    private fun writeBaseline(source: File, commit: String) {
+        val atomic = android.util.AtomicFile(File(setupRoot, "baseline-$commit.json"))
+        var output: FileOutputStream? = null
+        try {
+            output = atomic.startWrite()
+            output.write(JSONObject(hashTree(source)).toString().toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(output)
+        } catch (error: Exception) {
+            if (output != null) atomic.failWrite(output)
+            throw error
+        }
+    }
+
+    private fun File.renameToRequired(target: File, detail: String) {
+        require(renameTo(target)) { detail }
+    }
+
+    companion object {
+        private const val MAX_IMPORT_FILES = 100_000
+        private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024 * 1024
+        val UPDATEABLE_SOURCES = setOf("github", "bundled", "computer", "folder")
+        private val SKIP_DIRECTORIES = setOf(".git", "node_modules", ".stsync", "logs", ".cache", "npm-cache")
+        private val SNAPSHOT_IGNORES = SKIP_DIRECTORIES + setOf("data", "backups", "runtime.log", ".npm")
+    }
+}

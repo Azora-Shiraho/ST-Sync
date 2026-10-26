@@ -235,9 +235,18 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_read_files = new Button(QStringLiteral("查看手机共享内容"), m_files);
     m_read_files->setObjectName("nativeReadFiles");
     files->addWidget(m_read_files);
+    m_select_all_files = new Button(QStringLiteral("全选"), m_files);
+    m_select_all_files->setObjectName("nativeSelectAllFiles");
+    m_select_all_files->setVariant(Button::Variant::kGhost);
+    files->addWidget(m_select_all_files);
+    connect(m_select_all_files, &QAbstractButton::clicked, this, [this] {
+        m_file_list->selectAll();
+        refresh();
+    });
     m_file_list = new QListWidget(m_files);
     m_file_list->setObjectName("nativeFiles");
     m_file_list->setAccessibleName(QStringLiteral("手机共享文件"));
+    m_file_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_file_list->setMinimumHeight(theme.scaled(120));
     m_file_list->setMaximumHeight(theme.scaled(200));
     files->addWidget(m_file_list);
@@ -249,7 +258,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_receive_progress->setFixedHeight(theme.scaled(5.0));
     m_receive_progress->setVisible(false);
     files->addWidget(m_receive_progress);
-    m_receive_file = new Button(QStringLiteral("接收选中文件"), m_files);
+    m_receive_file = new Button(QStringLiteral("接收选中内容"), m_files);
     m_receive_file->setObjectName("nativeReceiveFile");
     files->addWidget(m_receive_file);
     m_file_status = new Label({}, TextRole::kBody, m_files);
@@ -301,13 +310,28 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     });
     connect(m_read_files, &QAbstractButton::clicked, this, [this] {
         m_list_loaded = false; m_file_list->clear();
+        m_batch_result.clear();
         if (!m_session || !m_session->request_manifest())
             m_file_status->setText(QStringLiteral("当前手机版本暂不支持读取，请更新手机应用。"));
         refresh();
     });
     connect(m_receive_file, &QAbstractButton::clicked, this, [this] {
-        const int row = m_file_list->currentRow();
-        if (m_session && row >= 0) m_session->receive_file(static_cast<std::size_t>(row), m_destination);
+        QVector<int> selected;
+        for (QListWidgetItem* item : m_file_list->selectedItems()) {
+            const int row = m_file_list->row(item);
+            if (row >= 0) selected.push_back(row);
+        }
+        std::sort(selected.begin(), selected.end());
+        if (!selected.isEmpty() && m_session && !m_batch_receiving) {
+            m_receive_queue = selected;
+            m_receive_queue_cursor = 0;
+            m_receive_queue_completed = 0;
+            m_receive_queue_failed = 0;
+            m_batch_receiving = true;
+            m_batch_waiting_file = false;
+            m_batch_result.clear();
+            receive_next_batch_file();
+        }
         refresh();
     });
     m_connect = new Button(QStringLiteral("连接手机"), content);
@@ -502,6 +526,80 @@ NativeConnectionDialog::~NativeConnectionDialog() {
     m_socket.reset();
 }
 
+void NativeConnectionDialog::setReceiveDestination(const QString& path) {
+    m_forced_destination = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    m_destination = m_forced_destination;
+}
+
+QVector<NativeTaskRecord> NativeConnectionDialog::latestVerifiedReceivedTasks() const {
+    if (m_target_peer.isEmpty() || m_tasks == nullptr || !m_tasks->usable()) return {};
+    const QVector<NativeTaskRecord> records =
+        m_tasks->query(m_target_peer, {}, QStringLiteral("receive"), 4096);
+    const auto newest = std::find_if(records.cbegin(), records.cend(), [](const auto& record) {
+        return record.state == QStringLiteral("verified");
+    });
+    if (newest == records.cend()) return {};
+    QVector<NativeTaskRecord> result;
+    for (const NativeTaskRecord& record : records) {
+        if (record.state == QStringLiteral("verified") &&
+            record.mapping_id == newest->mapping_id && record.root_id == newest->root_id) {
+            result.push_back(record);
+        }
+    }
+    return result;
+}
+
+void NativeConnectionDialog::receive_next_batch_file() {
+    if (!m_batch_receiving || m_session == nullptr ||
+        m_session->state() != NativeSession::State::Ready) {
+        m_batch_receiving = false;
+        m_batch_waiting_file = false;
+        m_receive_current_index = -1;
+        m_batch_result = QStringLiteral("已校验暂存 %1 项，失败 %2 项。接收内容仍在暂存区。")
+                             .arg(m_receive_queue_completed).arg(m_receive_queue_failed);
+        m_file_status->setText(m_batch_result);
+        return;
+    }
+    if (m_session->file_busy()) return;
+    while (m_receive_queue_cursor < m_receive_queue.size()) {
+        const int row = m_receive_queue.at(m_receive_queue_cursor++);
+        if (row < 0 || row >= static_cast<int>(m_session->manifest().entries.size())) {
+            ++m_receive_queue_failed;
+            continue;
+        }
+        m_receive_current_index = row;
+        m_file_list->setCurrentRow(row);
+        if (m_session->receive_file(static_cast<std::size_t>(row), m_destination)) {
+            m_batch_waiting_file = true;
+            m_file_status->setText(QStringLiteral("正在接收第 %1 / %2 项…")
+                                      .arg(m_receive_queue_cursor).arg(m_receive_queue.size()));
+            return;
+        }
+        ++m_receive_queue_failed;
+    }
+    m_batch_receiving = false;
+    m_batch_waiting_file = false;
+    m_receive_current_index = -1;
+    m_batch_result = QStringLiteral("已校验暂存 %1 项，失败 %2 项。接收内容仍在暂存区。")
+                         .arg(m_receive_queue_completed).arg(m_receive_queue_failed);
+    m_file_status->setText(m_batch_result);
+}
+
+void NativeConnectionDialog::advance_batch_receive() {
+    if (!m_batch_receiving || m_session == nullptr || m_session->file_busy()) return;
+    if (!m_batch_waiting_file) {
+        receive_next_batch_file();
+        return;
+    }
+    if (!m_session->received_path().isEmpty()) {
+        ++m_receive_queue_completed;
+    } else {
+        ++m_receive_queue_failed;
+    }
+    m_batch_waiting_file = false;
+    receive_next_batch_file();
+}
+
 void NativeConnectionDialog::select_saved_peer(const QString& id) {
     QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
     m_target_peer = id;
@@ -568,6 +666,11 @@ void NativeConnectionDialog::begin_connection() {
     });
     m_report.clear(); m_last_ping = 0; m_confirmed = false; m_saved = false;
     m_list_loaded = false; m_file_list->clear();
+    m_receive_queue.clear();
+    m_batch_receiving = false;
+    m_batch_waiting_file = false;
+    m_receive_current_index = -1;
+    m_batch_result.clear();
     m_share_event.clear();
     m_share_completed = false;
     m_share_error.clear();
@@ -604,6 +707,10 @@ QString NativeConnectionDialog::connection_diagnostic() const {
 
 void NativeConnectionDialog::disconnect_node() {
     m_reconnect = false; m_retry_at = 0;
+    m_receive_queue.clear();
+    m_batch_receiving = false;
+    m_batch_waiting_file = false;
+    m_receive_current_index = -1;
     m_session = nullptr; m_socket.reset();
     m_report = QStringLiteral("已取消连接。此设备仍保留在列表中，可随时重新连接。");
     refresh();
@@ -995,8 +1102,10 @@ void NativeConnectionDialog::refresh() {
     }
     m_files->setVisible(authenticated());
     m_read_files->setEnabled(authenticated() && m_session->can_read_files() && !m_session->file_busy());
-    m_receive_file->setEnabled(authenticated() && !m_session->file_busy() &&
-        m_session->manifest_ready() && m_file_list->currentRow() >= 0 && !m_destination.isEmpty());
+    m_receive_file->setEnabled(authenticated() && !m_batch_receiving && !m_session->file_busy() &&
+        m_session->manifest_ready() && !m_file_list->selectedItems().isEmpty() && !m_destination.isEmpty());
+    m_select_all_files->setEnabled(authenticated() && m_session->manifest_ready() &&
+                                   !m_session->file_busy() && m_file_list->count() > 0);
     if (authenticated()) {
         if (m_session->manifest_ready() && !m_list_loaded) {
             for (const auto& entry : m_session->manifest().entries)
@@ -1005,12 +1114,24 @@ void NativeConnectionDialog::refresh() {
         }
         if (!m_session->can_read_files()) m_file_status->setText(QStringLiteral("这部手机暂未开放文件共享。请更新手机应用后重试。"));
         else if (!m_session->transfer_error().isEmpty()) m_file_status->setText(m_session->transfer_error());
-        else if (m_session->file_busy()) m_file_status->setText(QStringLiteral("正在读取或接收… 已接收 %1 字节。可随时取消连接。").arg(m_session->received_bytes()));
+        else if (m_session->file_busy()) {
+            if (m_batch_receiving) {
+                m_file_status->setText(QStringLiteral("正在接收第 %1 / %2 项… 已接收 %3 字节。")
+                    .arg(m_receive_queue_cursor).arg(m_receive_queue.size())
+                    .arg(m_session->received_bytes()));
+            } else {
+                m_file_status->setText(QStringLiteral("正在读取或接收… 已接收 %1 字节。可随时取消连接。")
+                    .arg(m_session->received_bytes()));
+            }
+        }
         else if (!m_session->received_path().isEmpty())
             m_file_status->setText(QStringLiteral("文件已校验并暂存。接收位置：%1\n文件尚未写入酒馆资料。").arg(m_destination));
-        else m_file_status->setText(m_destination.isEmpty() ? QStringLiteral("请先在手机上选择同步内容，再选择电脑接收位置。") :
-            QStringLiteral("接收位置：%1\n请选择要接收的文件。").arg(m_destination));
+        else if (m_batch_result.isEmpty())
+            m_file_status->setText(m_destination.isEmpty() ? QStringLiteral("请先在手机上选择同步内容，再选择电脑接收位置。") :
+                QStringLiteral("接收位置：%1\n请选择要接收的文件。").arg(m_destination));
     }
+    if (!m_batch_receiving && !m_batch_result.isEmpty()) m_file_status->setText(m_batch_result);
+    advance_batch_receive();
     refreshStagedTasks();
     m_local->setText(QStringLiteral("本机证书指纹：%1").arg(native_fingerprint(m_identity.certificate)));
     m_peer->setText(m_socket ? QStringLiteral("对端证书指纹：%1").arg(native_fingerprint(m_socket->peerCertificate())) : QString{});
@@ -1033,7 +1154,9 @@ void NativeConnectionDialog::refresh() {
                 settings.setValue(m_target_peer + "/port", m_port->value());
                 settings.setValue(m_target_peer + "/service", m_service);
                 settings.setValue(m_target_peer + "/name", m_service.isEmpty() ? QStringLiteral("已保存的手机") : m_service.section("._stsync", 0, 0));
-                m_destination = settings.value(m_target_peer + "/destination").toString();
+                m_destination = m_forced_destination.isEmpty()
+                                    ? settings.value(m_target_peer + "/destination").toString()
+                                    : m_forced_destination;
                 m_saved = true; m_reconnect = true; m_retries = 0;
                 m_discovery.start();
             }

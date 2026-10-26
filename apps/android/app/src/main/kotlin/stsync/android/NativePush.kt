@@ -389,6 +389,10 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             return
         }
         manifestEntries = manifestEntries.sortedBy { it.path }
+        if (!inbox.rememberManifest(peerId, manifestMapping, manifestRoot, manifestEntries)) {
+            failManifest("无法保存共享清单")
+            return
+        }
         manifestAttempts = 0
         mode = Mode.IDLE
         publish {

@@ -33,8 +33,17 @@ $bundle = Join-Path $tavern 'embedded-tavern.zip'
 & tar.exe -a -cf $bundle -C $source .
 if ($LASTEXITCODE) { throw 'Component packaging failed.' }
 Copy-Item -LiteralPath $bundle -Destination (Join-Path $repo 'apps/android/app/src/main/assets/embedded-tavern.zip')
+$npmSource = Join-Path $env:ProgramFiles 'nodejs/node_modules/npm'
+$npmPackage = Get-Content -LiteralPath (Join-Path $npmSource 'package.json') -Raw | ConvertFrom-Json
+if ($npmPackage.version -ne '11.6.2') { throw "Expected the pinned npm 11.6.2 package; found $($npmPackage.version)." }
+$npmBundle = Join-Path $components 'npm-runtime.zip'
+if (Test-Path -LiteralPath $npmBundle) { Remove-Item -LiteralPath $npmBundle -Force }
+Compress-Archive -Path (Join-Path $npmSource '*') -DestinationPath $npmBundle -CompressionLevel Optimal
+$npmDigest = (Get-FileHash -LiteralPath $npmBundle -Algorithm SHA256).Hash
+Copy-Item -LiteralPath $npmBundle -Destination (Join-Path $repo 'apps/android/app/src/main/assets/npm.zip')
 [ordered]@{
     node = '24.22.1'; mobile = '24.22.1-0'; sourceCommit = $commit
+    npm = $npmPackage.version; npmDigest = $npmDigest
     runtimeDigest = (Get-FileHash -LiteralPath $archive).Hash
     sourceDigest = (Get-FileHash -LiteralPath $sourceArchive).Hash
     lockDigest = (Get-FileHash -LiteralPath (Join-Path $source 'package-lock.json')).Hash

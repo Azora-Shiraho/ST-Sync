@@ -32,7 +32,7 @@
         </activity>
         <service android:name="stsync.android.EmbeddedHostService"
             android:process=":tavern" android:exported="false" android:foregroundServiceType="specialUse">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started local SillyTavern server" />
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started SillyTavern installation, updates, and local server" />
         </service>
         <receiver
             android:name="stsync.android.TermuxCommandResultReceiver"

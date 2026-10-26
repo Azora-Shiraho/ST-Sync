@@ -9,14 +9,21 @@ import java.io.File
 import java.util.zip.ZipInputStream
 
 object EmbeddedHost {
+    const val ACTION_TOOL = "stsync.android.action.RUN_TOOL"
+    const val ACTION_CANCEL_TOOL = "stsync.android.action.CANCEL_TOOL"
+
     fun prepare(context: Context) {
         val store = RuntimeStore(context, "embedded")
         val task = store.operation("tavern.prepare", "running")
         try {
             prepareComponents(context)
             val root = File(context.filesDir, "embedded")
+            val manifest = org.json.JSONObject(context.assets.open("embedded-components.json").bufferedReader().use { it.readText() })
             store.update { it.copy(managed = true, state = "stopped", version = "1.19.0", installPath = File(root, "tavern").path,
-                dataRoot = File(root, "data").path, logPath = File(root, "runtime.log").path, port = 18884) }
+                dataRoot = File(root, "data").path, logPath = File(root, "runtime.log").path, port = 18884,
+                source = "bundled", commit = manifest.getString("sourceCommit"), detail = "随包酒馆组件已准备") }
+            configure(context)
+            writeBaseline(context, File(root, "tavern"), manifest.getString("sourceCommit"))
             store.operation("tavern.prepare", "succeeded", task)
         } catch (error: Exception) { store.operation("tavern.prepare", "failed", task); throw error }
     }
@@ -54,9 +61,22 @@ object EmbeddedHost {
             if (previous.exists()) previous.renameTo(active)
             error("cannot activate prepared components")
         }
+    }
+
+    fun configure(context: Context) {
+        val root = File(context.filesDir, "embedded").apply { mkdirs() }
+        val instance = RuntimeStore(context, "embedded").instance()
+        val tavern = instance.installPath.takeIf { it.isNotBlank() }?.let(::File) ?: File(root, "tavern")
+        val data = instance.dataRoot.takeIf { it.isNotBlank() }?.let(::File) ?: File(root, "data")
+        val config = File(root, "config.yaml")
+        File(root, "instance-config.json").writeText(org.json.JSONObject()
+            .put("installPath", tavern.absolutePath).put("dataRoot", data.absolutePath)
+            .put("configPath", config.absolutePath).put("port", instance.port.takeIf { it > 0 } ?: 18884)
+            .toString())
         File(root, "host.js").writeText("""
             const fs=require('node:fs'),path=require('node:path');
             const root=__dirname,log=fs.openSync(path.join(root,'runtime.log'),'a');
+            const instance=JSON.parse(fs.readFileSync(path.join(root,'instance-config.json'),'utf8'));
             for(const name of ['log','warn','error']){const original=console[name];console[name]=(...args)=>{fs.writeSync(log,args.map(String).join(' ')+'\n');original(...args)}}
             process.env.NODE_ENV='production';
             const originalFetch=globalThis.fetch;
@@ -64,7 +84,7 @@ object EmbeddedHost {
                 const address=typeof resource==='string'?resource:resource instanceof URL?resource.href:resource.url;
                 if(address&&address.startsWith('file:')){
                     const file=fs.realpathSync(require('node:url').fileURLToPath(address));
-                    const allowed=fs.realpathSync(path.join(root,'tavern/node_modules'))+path.sep;
+                    const allowed=fs.realpathSync(path.join(instance.installPath,'node_modules'))+path.sep;
                     if(!file.startsWith(allowed)||!file.endsWith('.wasm'))throw new Error('local resource rejected');
                     return new Response(fs.readFileSync(file),{headers:{'Content-Type':'application/wasm'}});
                 }
@@ -72,13 +92,13 @@ object EmbeddedHost {
             };
             process.env.SILLYTAVERN_PRIVATEADDRESSWHITELIST_ENABLED='true';
             process.env.SILLYTAVERN_PRIVATEADDRESSWHITELIST_WHITELIST='127.0.0.0/8,::1/128';
-            process.argv=['node',path.join(root,'tavern/server.js'),'--port','18884','--dataRoot',path.join(root,'data'),'--configPath',path.join(root,'config.yaml'),'--browserLaunchEnabled','false'];
+            process.argv=['node',path.join(instance.installPath,'server.js'),'--port',String(instance.port),'--dataRoot',instance.dataRoot,'--configPath',instance.configPath,'--browserLaunchEnabled','false'];
             (async()=>{
                 const result={node:process.version,mobile:process.versions.mobile,platform:process.platform,arch:process.arch};
                 try {
                     const probe=path.join(root,'file-check.tmp');fs.writeFileSync(probe,'ST-Sync');
                     result.file=fs.readFileSync(probe,'utf8')==='ST-Sync';fs.unlinkSync(probe);
-                    const {default:Jimp}=await import(require('node:url').pathToFileURL(path.join(root,'tavern/src/jimp.js')).href);
+                    const {default:Jimp}=await import(require('node:url').pathToFileURL(path.join(instance.installPath,'src/jimp.js')).href);
                     const image=new Jimp({width:2,height:2,color:0xff0000ff});
                     const png=await image.getBuffer('image/png');const decoded=await Jimp.read(png);
                     result.image=decoded.bitmap.width===2&&decoded.bitmap.height===2;
@@ -90,6 +110,66 @@ object EmbeddedHost {
             })();
             import(require('node:url').pathToFileURL(process.argv[1]).href).catch(e=>{console.error(e.stack);process.exitCode=1});
         """.trimIndent())
+    }
+
+    fun runTool(context: Context, taskId: String, working: File, script: File): Int {
+        require(working.isDirectory && script.isFile)
+        val resultFile = File(context.filesDir, "setup/tool-results/$taskId.json").apply {
+            parentFile?.mkdirs(); delete()
+        }
+        context.startForegroundService(Intent(context, EmbeddedHostService::class.java)
+            .setAction(ACTION_TOOL).putExtra("task", taskId)
+            .putExtra("working", working.absolutePath).putExtra("script", script.absolutePath))
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        repeat(14_400) {
+            val task = SetupTaskStore(context).get(taskId)
+            if (task?.cancelRequested == true) {
+                cancelTool(context)
+                throw kotlinx.coroutines.CancellationException("依赖准备已取消")
+            }
+            if (resultFile.isFile) {
+                val result = org.json.JSONObject(resultFile.readText())
+                require(result.optString("failure").isEmpty()) {
+                    result.optString("failure", "依赖准备工具未能启动")
+                }
+                return result.optInt("exitCode", -1)
+            }
+            if (android.os.SystemClock.elapsedRealtime() - startedAt > 15_000) {
+                val manager = context.getSystemService(android.app.ActivityManager::class.java)
+                val alive = manager.runningAppProcesses.orEmpty().any {
+                    it.processName == "${context.packageName}:tavern"
+                }
+                if (!alive) error("依赖准备工具进程已退出，未生成完成回执")
+            }
+            Thread.sleep(250)
+        }
+        cancelTool(context)
+        error("依赖准备超时，已停止相关任务")
+    }
+
+    fun cancelTool(context: Context) {
+        runCatching { context.startService(Intent(context, EmbeddedHostService::class.java).setAction(ACTION_CANCEL_TOOL)) }
+    }
+
+    private fun writeBaseline(context: Context, source: File, commit: String) {
+        val ignored = setOf(".git", "node_modules", ".stsync", "logs", ".cache", "npm-cache", "data", "backups", "runtime.log", ".npm")
+        val values = org.json.JSONObject()
+        source.walkTopDown().filter { file -> file.isFile &&
+            file.relativeTo(source).invariantSeparatorsPath.split('/').none { it in ignored } }
+            .forEach { file ->
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                file.inputStream().use { input ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+                }
+                values.put(file.relativeTo(source).invariantSeparatorsPath,
+                    digest.digest().joinToString("") { "%02x".format(it) })
+            }
+        val directory = File(context.filesDir, "setup").apply { mkdirs() }
+        val file = File(directory, "baseline-$commit.json")
+        val temporary = File(directory, "baseline-$commit.tmp")
+        temporary.writeText(values.toString())
+        require(temporary.renameTo(file) || file.exists()) { "无法保存版本基准" }
     }
     fun start(context: Context) {
         if (snapshot(context).httpReady) return
@@ -131,7 +211,7 @@ object EmbeddedHost {
         val startPending = tasks.any { it.operation == "tavern.start" && it.state in listOf("submitted", "running") && recent(it) }
         val phase = when {
             !File(root, "host.js").isFile -> "not_prepared"
-            desired == "stopped" && !identity -> "stopped"
+            desired == "stopped" && process == null -> "stopped"
             desired == "stopped" -> "stopping"
             http -> "ready"
             identity -> "starting"
@@ -148,7 +228,8 @@ object EmbeddedHost {
             store.tasks().filter { it.operation == (if (http) "tavern.start" else "tavern.stop") && it.state in listOf("submitted", "running") }
                 .forEach { store.operation(it.operation, "succeeded", it.id) }
         }
-        store.update { it.copy(state = phase, httpReady = http) }
+        store.update { it.copy(state = phase, httpReady = http,
+            processId = if (identity) pid else null, processStartTicks = if (identity) ticks else "") }
         return previous.copy(managed = File(root, "host.js").isFile, state = phase, desiredState = desired,
             processId = if (identity) pid else null, processStartTicks = if (identity) ticks else "", httpReady = http, host = "embedded", port = 18884)
     }
@@ -162,12 +243,14 @@ object EmbeddedHost {
     }.getOrDefault(false)
     fun stop(context: Context) {
         val root = File(context.filesDir, "embedded").apply { mkdirs() }
-        val current = snapshot(context)
+        snapshot(context)
         val store = RuntimeStore(context, "embedded")
         val task = store.operation("tavern.stop", "submitted")
         File(root, "desired-state").writeText("stopped")
         store.update { it.copy(desiredState = "stopped", state = "stopping", intentVersion = it.intentVersion + 1) }
-        if (current.processId == null) {
+        val process = context.getSystemService(android.app.ActivityManager::class.java).runningAppProcesses.orEmpty()
+            .firstOrNull { it.uid == android.os.Process.myUid() && it.processName == "${context.packageName}:tavern" }
+        if (process == null) {
             store.operation("tavern.stop", "succeeded", task)
             store.update { it.copy(state = "stopped", processId = null, processStartTicks = "", httpReady = false) }
             return

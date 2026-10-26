@@ -170,7 +170,11 @@ class MainActivity : ComponentActivity() {
                             stateHolder.SaveableStateProvider(currentRoute) {
                                 val parsed = splitRoute(currentRoute)
                                 when (section) {
-                                    "tavern" -> stsync.android.ui.EmbeddedSettingsPage(onBack = { section = "devices" })
+                                    "tavern" -> stsync.android.ui.EmbeddedSettingsPage(
+                                        node = node,
+                                        onOpenDevices = { section = "devices" },
+                                        onBack = { section = "devices" },
+                                    )
                                     "devices" -> when (parsed.first) {
                                         "device-detail" -> DeviceDetailPage(
                                             node = node,
@@ -238,7 +242,11 @@ class MainActivity : ComponentActivity() {
                                                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                                             },
                                         )
-                                        "embedded" -> stsync.android.ui.EmbeddedSettingsPage(onBack = { pop(settingsStack) })
+                                        "embedded" -> stsync.android.ui.EmbeddedSettingsPage(
+                                            node = node,
+                                            onOpenDevices = { section = "devices" },
+                                            onBack = { pop(settingsStack) },
+                                        )
                                         "runtime" -> RuntimeSettingsPage(
                                             status = termuxStatus,
                                             proxyStatus = termuxProxyState,

@@ -367,6 +367,13 @@ void InstallPage::beginFirstInstall(const QString& data_space_root) {
     refresh();
 }
 
+void InstallPage::beginPeerInstall(const QString& instance_directory) {
+    m_firstInstallPending = true;
+    m_pathEdit->setText(QDir::toNativeSeparators(QDir::cleanPath(instance_directory)));
+    m_modeBox->setCurrentIndex(0);
+    refresh();
+}
+
 void InstallPage::confirmFirstInstallProfileStored(bool stored, const QString& error) {
     if (!stored) {
         m_resultText->setText(QStringLiteral("安装已完成，但目录档案没有保存：%1\n"

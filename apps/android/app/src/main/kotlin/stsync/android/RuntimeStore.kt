@@ -20,6 +20,7 @@ data class RuntimeInstance(
     val port: Int = 18882, val processId: Long? = null, val processStartTicks: String = "",
     val httpReady: Boolean = false, val detail: String = "尚未准备专用酒馆。",
     val host: String = "termux", val generation: Long = 0, val intentVersion: Long = 0,
+    val source: String = "", val commit: String = "", val recoveryPath: String = "", val accessUri: String = "",
 )
 
 // Both host adapters keep durable observations; unavailable hosts retain their
@@ -49,7 +50,8 @@ class RuntimeStore(context: Context, private val host: String) {
             j.optString("version"), j.optString("installPath"), j.optString("dataRoot"), j.optString("logPath"),
             j.optInt("port", if (host == "embedded") 18884 else 18882), j.optLong("pid").takeIf { it > 0 },
             j.optString("startTicks"), j.optBoolean("httpReady"), j.optString("detail"), host,
-            j.optLong("generation"), j.optLong("intentVersion"))
+            j.optLong("generation"), j.optLong("intentVersion"), j.optString("source"), j.optString("commit"),
+            j.optString("recoveryPath"), j.optString("accessUri"))
     }
     fun instance(): RuntimeInstance = access { decodeInstance(it) }
     fun update(transform: (RuntimeInstance) -> RuntimeInstance) = access(true) { value ->
@@ -59,7 +61,9 @@ class RuntimeStore(context: Context, private val host: String) {
             .put("version", next.version).put("installPath", next.installPath).put("dataRoot", next.dataRoot)
             .put("logPath", next.logPath).put("port", next.port).put("pid", next.processId ?: JSONObject.NULL)
             .put("startTicks", next.processStartTicks).put("httpReady", next.httpReady).put("detail", next.detail)
-            .put("generation", next.generation).put("intentVersion", next.intentVersion))
+            .put("generation", next.generation).put("intentVersion", next.intentVersion)
+            .put("source", next.source).put("commit", next.commit).put("recoveryPath", next.recoveryPath)
+            .put("accessUri", next.accessUri))
         Unit
     }
     private fun decodeTasks(value: JSONObject): List<RuntimeTask> {

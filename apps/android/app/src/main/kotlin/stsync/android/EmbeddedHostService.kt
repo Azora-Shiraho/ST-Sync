@@ -20,6 +20,8 @@ class EmbeddedHostService : Service() {
                 stopSelf()
                 android.os.Process.killProcess(android.os.Process.myPid())
             }, 8000)
+        } else if (it.what == 2) {
+            runCatching { EmbeddedNode.requestStop() }
         }
         true
     })
@@ -27,7 +29,39 @@ class EmbeddedHostService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notifications = getSystemService(android.app.NotificationManager::class.java)
         notifications.createNotificationChannel(android.app.NotificationChannel("tavern", "酒馆运行", android.app.NotificationManager.IMPORTANCE_LOW))
+        notifications.createNotificationChannel(android.app.NotificationChannel("setup", "酒馆安装与更新", android.app.NotificationManager.IMPORTANCE_LOW))
         val open = android.app.PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
+        if (intent?.action == EmbeddedHost.ACTION_CANCEL_TOOL) {
+            runCatching { EmbeddedNode.requestStop() }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == EmbeddedHost.ACTION_TOOL) {
+            if (!started.compareAndSet(false, true)) return START_NOT_STICKY
+            startForeground(18885, android.app.Notification.Builder(this, "setup")
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("正在准备酒馆依赖")
+                .setContentText("可以留在 ST-Sync 查看任务进度")
+                .setContentIntent(open).setOngoing(true).build())
+            val task = intent.getStringExtra("task").orEmpty()
+            val working = intent.getStringExtra("working").orEmpty()
+            val script = intent.getStringExtra("script").orEmpty()
+            Thread({
+                val result = runCatching { RuntimeLease.exclusive(this) {
+                    EmbeddedNode.run(working, script)
+                } }
+                val exitCode = result.getOrElse { -1 }
+                val resultFile = File(filesDir, "setup/tool-results/$task.json")
+                resultFile.parentFile?.mkdirs()
+                resultFile.writeText(org.json.JSONObject()
+                    .put("exitCode", exitCode)
+                    .put("failure", result.exceptionOrNull()?.message.orEmpty())
+                    .toString())
+                stopSelf()
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }, "embedded-npm").start()
+            return START_NOT_STICKY
+        }
         startForeground(18884, android.app.Notification.Builder(this, "tavern")
             .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("酒馆运行中")
             .setContentIntent(open).setOngoing(true).build())

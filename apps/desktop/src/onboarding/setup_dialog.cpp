@@ -10,9 +10,13 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
+#include <QSaveFile>
+#include <QSet>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QHash>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -27,6 +31,9 @@
 #include "engine/profile_store.hpp"
 #include "engine/scope_names.hpp"
 #include "engine/toolchain.hpp"
+#include "pages/native_connection_dialog.hpp"
+#include "runtime/native_task_store.hpp"
+#include "stsync/core/relative_path.hpp"
 #include "stsync/core/sha256.hpp"
 #include "stsync/core/utf8.hpp"
 
@@ -80,6 +87,17 @@ QString human_bytes(std::size_t bytes) {
         return QStringLiteral("%1 MB").arg(value / (1024.0 * 1024.0), 0, 'f', 1);
     }
     return QStringLiteral("%1 GB").arg(value / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+}
+
+bool path_is_within(const QString& child, const QString& parent) {
+    QString normalized_parent = QDir::fromNativeSeparators(QDir::cleanPath(parent));
+    if (!normalized_parent.endsWith(QLatin1Char('/'))) normalized_parent += QLatin1Char('/');
+    const QString normalized_child = QDir::fromNativeSeparators(QDir::cleanPath(child));
+#if defined(Q_OS_WIN)
+    return normalized_child.startsWith(normalized_parent, Qt::CaseInsensitive);
+#else
+    return normalized_child.startsWith(normalized_parent, Qt::CaseSensitive);
+#endif
 }
 
 QString describe_relative(const std::string& relative_path) {
@@ -269,19 +287,16 @@ void SetupDialog::buildSourceStep() {
          {QStringLiteral("GitHub 下载"),
           QStringLiteral("记录安装位置与下载源，随后在安装页执行真实安装与依赖准备。")}},
         {kPeer,
-         {QStringLiteral("从另一端同步"),
-          QStringLiteral("从手机创建酒馆尚未开放。可先在同步页连接手机并接收共享文件。")}},
+         {QStringLiteral("从手机接收"),
+          QStringLiteral("从已授权手机接收酒馆目录。")}},
     };
     for (const auto& entry : branches) {
-        const bool available = entry.first != kPeer;
+        const bool available = true;
         auto* choose = new Button(QStringLiteral("选择"), page);
         choose->setVariant(entry.first == kExisting ? Button::Variant::kPrimary
                                                     : Button::Variant::kSecondary);
         choose->setEnabled(available);
         choose->setVisible(available);
-        if (!available) {
-            choose->setTooltipAndName(QStringLiteral("该能力未通过门槛，当前版本不可用"));
-        }
         connect(choose, &QAbstractButton::clicked, this, [this, branch = entry.first] {
             selectBranch(branch);
             m_stack->setCurrentIndex(1);
@@ -294,18 +309,8 @@ void SetupDialog::buildSourceStep() {
         text->setWordWrap(true);
         card->body()->addWidget(text);
         card->body()->addStretch(1);
-        if (!available) {
-            auto* pill = new StatusPill(card);
-            pill->setStatus(Icon::kAlert, QStringLiteral("未通过门槛"),
-                            StatusPill::Tone::kWarning);
-            card->body()->addWidget(pill, 0, Qt::AlignLeft);
-        }
-        // A branch that has not passed its gate keeps its explanation and its
-        // status but offers no primary action.
-        if (available) {
-            choose->setParent(card);
-            card->body()->addWidget(choose, 0, Qt::AlignLeft);
-        }
+        choose->setParent(card);
+        card->body()->addWidget(choose, 0, Qt::AlignLeft);
         columns->addWidget(card, 1);
     }
     layout->addLayout(columns);
@@ -437,26 +442,40 @@ void SetupDialog::buildConfigStep() {
     githubLayout->addStretch(1);
     branchStack->addWidget(github);
 
-    // Receive from the other end: reported as unavailable instead of pretending.
+    // Receive from a paired phone into a private staging area first.
     auto* peer = new QWidget(branchStack);
     auto* peerLayout = new QVBoxLayout(peer);
     peerLayout->setContentsMargins(0, 0, 0, 0);
     peerLayout->setSpacing(theme.scaled(t.spaceMd));
     m_peerPill = new StatusPill(peer);
-    m_peerPill->setStatus(Icon::kAlert, QStringLiteral("从手机创建酒馆尚未开放"),
-                          StatusPill::Tone::kWarning);
+    m_peerPill->setStatus(Icon::kInfo, QStringLiteral("接收内容会先校验，再导入所选目录"),
+                          StatusPill::Tone::kInfo);
     peerLayout->addWidget(m_peerPill, 0, Qt::AlignLeft);
-    m_peerAddress = new QLineEdit(peer);
-    m_peerAddress->setPlaceholderText(QStringLiteral("例如 192.168.1.20:8443"));
-    m_peerField = new FormField(QStringLiteral("另一端地址"), m_peerAddress, peer);
-    peerLayout->addWidget(m_peerField);
+    auto* peerRow = new QWidget(peer);
+    auto* peerRowLayout = new QHBoxLayout(peerRow);
+    peerRowLayout->setContentsMargins(0, 0, 0, 0);
+    peerRowLayout->setSpacing(theme.scaled(t.spaceSm));
     m_peerPath = new QLineEdit(peer);
-    m_peerPath->setPlaceholderText(QStringLiteral("本机接收位置"));
-    m_peerPathField = new FormField(QStringLiteral("接收位置"), m_peerPath, peer);
+    m_peerPath->setPlaceholderText(QStringLiteral("选择空的酒馆目录"));
+    m_peerPath->setAccessibleName(QStringLiteral("酒馆目录"));
+    peerRowLayout->addWidget(m_peerPath, 1);
+    auto* peerBrowse = new Button(QStringLiteral("浏览"), peerRow);
+    peerBrowse->setVariant(Button::Variant::kSecondary);
+    peerBrowse->setIcon(Icon::kFolder);
+    connect(peerBrowse, &QAbstractButton::clicked, this, [this] {
+        const QString chosen = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("选择空的酒馆目录"), m_peerPath->text());
+        if (!chosen.isEmpty()) {
+            m_peerPath->setText(chosen);
+            m_peerPathField->clearError();
+        }
+    });
+    peerRowLayout->addWidget(peerBrowse);
+    m_peerPathField = new FormField(QStringLiteral("酒馆目录"), peerRow, peer);
+    m_peerPathField->setErrorTarget(m_peerPath);
     peerLayout->addWidget(m_peerPathField);
     auto* peerNote = new Label(
-        QStringLiteral("请先在同步页连接手机，选择共享内容并接收文件。"
-                       "从手机创建酒馆会在功能准备好后开放。"),
+        QStringLiteral("下一步会连接手机并接收共享文件。"),
         TextRole::kCaption, peer);
     peerNote->setWordWrap(true);
     peerLayout->addWidget(peerNote);
@@ -538,7 +557,8 @@ void SetupDialog::updateNavigation() {
         case 1:
             m_stepLabel->setText(QStringLiteral("第 2 步 / 共 4 步 · 配置"));
             m_nextButton->setText(m_branch == kExisting ? QStringLiteral("开始检测")
-                                                        : QStringLiteral("确认配置"));
+                                      : m_branch == kPeer ? QStringLiteral("连接并接收")
+                                                         : QStringLiteral("确认配置"));
             m_nextButton->setEnabled(true);
             break;
         case 2:
@@ -567,7 +587,7 @@ void SetupDialog::selectBranch(int branch) {
         branchStack->setCurrentIndex(m_branch);
     }
     for (int i = 0; i < m_branchCards.size(); ++i) {
-        const bool available = i != kPeer;
+        const bool available = true;
         m_branchCards[i]->setVariant(i == m_branch ? Button::Variant::kPrimary
                                                    : Button::Variant::kSecondary);
         m_branchCards[i]->setEnabled(available);
@@ -584,6 +604,9 @@ void SetupDialog::setFolderPath(const QString& path) {
 QString SetupDialog::folderPath() const {
     if (m_branch == kGithub && m_githubPath != nullptr) {
         return m_githubPath->text().trimmed();
+    }
+    if (m_branch == kPeer && m_peerPath != nullptr) {
+        return m_peerPath->text().trimmed();
     }
     if (m_existingPath != nullptr && !m_existingPath->text().trimmed().isEmpty()) {
         return m_existingPath->text().trimmed();
@@ -604,9 +627,8 @@ void SetupDialog::previousStep() {
 bool SetupDialog::hasFieldError() const {
     const bool existingError = m_existingField != nullptr && m_existingField->hasError();
     const bool githubError = m_githubField != nullptr && m_githubField->hasError();
-    const bool peerError = m_peerField != nullptr && m_peerField->hasError();
     const bool peerPathError = m_peerPathField != nullptr && m_peerPathField->hasError();
-    return existingError || githubError || peerError || peerPathError;
+    return existingError || githubError || peerPathError;
 }
 
 bool SetupDialog::detectionRunning() const {
@@ -630,7 +652,6 @@ QString SetupDialog::activeCandidateRelativePath() const {
 void SetupDialog::validateAndDetect() {
     m_existingField->clearError();
     m_githubField->clearError();
-    m_peerField->clearError();
     m_peerPathField->clearError();
     m_profileError.clear();
     if (m_resultError != nullptr) {
@@ -712,19 +733,213 @@ void SetupDialog::validateAndDetect() {
         return;
     }
 
-    const QString address = m_peerAddress->text().trimmed();
-    const QString path = m_peerPath->text().trimmed();
-    if (!address.isEmpty() && path.isEmpty()) {
-        m_peerPathField->setError(QStringLiteral("请选择本机接收位置。"));
+    importFromPhone();
+}
+
+bool SetupDialog::importFromPhone() {
+    const QString requested = QDir::cleanPath(
+        QFileInfo(m_peerPath->text().trimmed()).absoluteFilePath());
+    if (m_peerPath->text().trimmed().isEmpty() || QDir(requested).isRoot()) {
+        m_peerPathField->setError(QStringLiteral("请选择酒馆目录。"));
+        m_peerPath->setFocus();
         updateNavigation();
-        return;
+        return false;
     }
-    m_peerField->setError(
-        QStringLiteral("请先在同步页连接手机并接收文件。"
-                       "创建酒馆时请选择“已有文件夹”或“GitHub 下载”。"));
-    m_peerAddress->setFocus();
-    m_session = Session::kIdle;
-    updateNavigation();
+    const QFileInfo targetInfo(requested);
+    if (targetInfo.isSymLink() || (targetInfo.exists() && !targetInfo.isDir())) {
+        m_peerPathField->setError(QStringLiteral("目标位置不可用，请选择普通文件夹。"));
+        updateNavigation();
+        return false;
+    }
+    if (targetInfo.exists()) {
+        QStringList preview;
+        const QFileInfoList entries = QDir(requested).entryInfoList(
+            QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+        for (int index = 0; index < qMin(entries.size(), 8); ++index) {
+            preview.append(entries.at(index).fileName());
+        }
+        if (!entries.isEmpty()) {
+            m_peerPathField->setError(
+                QStringLiteral("目标已有内容，现场已保留。请预览后选择空目录：%1")
+                    .arg(preview.join(QStringLiteral("、"))));
+            updateNavigation();
+            return false;
+        }
+    }
+
+    const QString parent = QFileInfo(requested).absolutePath();
+    const QFileInfo parentInfo(parent);
+    if (!parentInfo.isDir() || parentInfo.isSymLink() || !parentInfo.isWritable()) {
+        m_peerPathField->setError(QStringLiteral("目标所在文件夹不可写，请选择其他位置。"));
+        updateNavigation();
+        return false;
+    }
+
+    QString identityPath = qEnvironmentVariable("STSYNC_NATIVE_IDENTITY_FILE");
+    if (identityPath.isEmpty()) {
+        const QString isolatedSettings = qEnvironmentVariable("STSYNC_SETTINGS_FILE");
+        identityPath = isolatedSettings.isEmpty()
+                           ? QDir(QStandardPaths::writableLocation(
+                                      QStandardPaths::AppLocalDataLocation))
+                                 .absoluteFilePath(QStringLiteral("native/identity.dpapi"))
+                           : QDir(QFileInfo(isolatedSettings).absolutePath())
+                                 .absoluteFilePath(QStringLiteral("native/identity.dpapi"));
+    }
+    const QString receiveRoot = QDir(QStandardPaths::writableLocation(
+                                         QStandardPaths::AppLocalDataLocation))
+                                    .absoluteFilePath(QStringLiteral("setup/phone-receive"));
+    if (!QDir().mkpath(receiveRoot)) {
+        m_peerPathField->setError(QStringLiteral("无法准备接收位置，请检查应用存储空间。"));
+        updateNavigation();
+        return false;
+    }
+
+    NativeConnectionDialog connection(identityPath, this);
+    connection.setReceiveDestination(receiveRoot);
+    connection.exec();
+    const QVector<NativeTaskRecord> records = connection.latestVerifiedReceivedTasks();
+    if (records.isEmpty()) {
+        m_peerPill->setStatus(Icon::kAlert, QStringLiteral("尚未收到已校验文件"),
+                              StatusPill::Tone::kWarning);
+        updateNavigation();
+        return false;
+    }
+
+    const QString receiveRootCanonical = QDir::fromNativeSeparators(
+        QFileInfo(receiveRoot).canonicalFilePath());
+    if (receiveRootCanonical.isEmpty()) {
+        m_peerPathField->setError(QStringLiteral("接收位置不可访问，请重试连接。"));
+        updateNavigation();
+        return false;
+    }
+    QTemporaryDir staging(QDir(parent).filePath(QStringLiteral(".stsync-phone-XXXXXX")));
+    if (!staging.isValid()) {
+        m_peerPathField->setError(QStringLiteral("无法创建导入暂存，请检查磁盘空间和权限。"));
+        updateNavigation();
+        return false;
+    }
+    QHash<QString, QString> seenPaths;
+    for (const NativeTaskRecord& record : records) {
+        if (record.mapping_id != records.first().mapping_id ||
+            record.root_id != records.first().root_id || record.state != QStringLiteral("verified")) {
+            m_peerPathField->setError(QStringLiteral("接收内容包含不同共享目录，请重新选择一组内容。"));
+            updateNavigation();
+            return false;
+        }
+        const QByteArray pathBytes = record.path.toUtf8();
+        const std::string relative(pathBytes.constData(), static_cast<std::size_t>(pathBytes.size()));
+        const auto normalized = core::normalize_relative_path(relative, core::PathRules::windows());
+        if (!normalized.ok() || normalized.path.value != relative || relative.find('\\') != std::string::npos) {
+            m_peerPathField->setError(QStringLiteral("接收清单包含无效路径，未导入任何文件。"));
+            updateNavigation();
+            return false;
+        }
+        const QString relativeText = QString::fromUtf8(relative.c_str());
+        const QString key = relativeText.toCaseFolded();
+        if (seenPaths.contains(key)) {
+            if (seenPaths.value(key) != record.digest) {
+                m_peerPathField->setError(QStringLiteral("接收清单含有重名冲突，目标目录保持原样。"));
+                updateNavigation();
+                return false;
+            }
+            continue;
+        }
+        seenPaths.insert(key, record.digest);
+
+        const QString sourcePath = QDir::fromNativeSeparators(
+            QFileInfo(record.staged_content_path).canonicalFilePath());
+        if (sourcePath.isEmpty() || !path_is_within(sourcePath, receiveRootCanonical) ||
+            QFileInfo(record.staged_content_path).isSymLink() ||
+            !QFileInfo(sourcePath).isFile() || QFileInfo(sourcePath).isSymLink() ||
+            record.size_bytes > 8ULL * 1024 * 1024 * 1024 ||
+            !record.digest.startsWith(QStringLiteral("sha256:"))) {
+            m_peerPathField->setError(QStringLiteral("已校验暂存已失效，请重新接收该目录。"));
+            updateNavigation();
+            return false;
+        }
+
+        QString digest = record.digest.mid(QStringLiteral("sha256:").size()).toLower();
+        if (digest.size() != 64) {
+            m_peerPathField->setError(QStringLiteral("接收记录摘要无效，未导入任何文件。"));
+            updateNavigation();
+            return false;
+        }
+        const QString outputPath = QDir(staging.path()).filePath(relativeText);
+        const QFileInfo outputInfo(outputPath);
+        if (!QDir().mkpath(outputInfo.absolutePath()) || outputInfo.isSymLink() ||
+            !path_is_within(outputInfo.absolutePath(), staging.path())) {
+            m_peerPathField->setError(QStringLiteral("无法安全准备导入文件，请检查接收路径。"));
+            updateNavigation();
+            return false;
+        }
+        QFile input(sourcePath);
+        QSaveFile output(outputPath);
+        output.setDirectWriteFallback(false);
+        if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) {
+            m_peerPathField->setError(QStringLiteral("无法读取或写入接收文件，请检查磁盘空间和权限。"));
+            updateNavigation();
+            return false;
+        }
+        core::Sha256 hash;
+        quint64 copied = 0;
+        while (!input.atEnd()) {
+            const QByteArray bytes = input.read(256 * 1024);
+            if (bytes.isEmpty() && input.error() != QFileDevice::NoError) break;
+            hash.update(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+            copied += static_cast<quint64>(bytes.size());
+            if (output.write(bytes) != bytes.size()) break;
+        }
+        const QString actual = QString::fromStdString(core::to_lower_hex(hash.finish()));
+        if (input.error() != QFileDevice::NoError || output.error() != QFileDevice::NoError ||
+            copied != record.size_bytes || actual != digest || !output.commit()) {
+            m_peerPathField->setError(QStringLiteral("接收文件复验失败，目标目录保持原样。"));
+            updateNavigation();
+            return false;
+        }
+    }
+
+    ScanOptions scanOptions;
+    const ScanResult scan = scan_directory_tree(path_from_utf8(utf8_from_text(staging.path())),
+                                                scanOptions);
+    const core::DetectionResult detection = core::detect_tavern_layout(
+        to_directory_observations(scan));
+    if (!scan.ok() || detection.candidates.empty()) {
+        m_peerPill->setStatus(Icon::kAlert, QStringLiteral("接收内容尚未组成完整酒馆目录"),
+                              StatusPill::Tone::kWarning);
+        m_peerPathField->setError(QStringLiteral("暂存内容缺少完整酒馆入口，目标未修改。"
+                                                 "返回连接窗口接收剩余文件后重试。"));
+        updateNavigation();
+        return false;
+    }
+
+    // Recheck the destination after the network transfer so a concurrent local
+    // edit is preserved and reported as a conflict.
+    if (QFileInfo::exists(requested)) {
+        const QFileInfoList entries = QDir(requested).entryInfoList(
+            QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+        if (QFileInfo(requested).isSymLink() || !entries.isEmpty() || !QDir().rmdir(requested)) {
+            m_peerPathField->setError(QStringLiteral("导入期间目标出现了内容，现场已保留。请复查后选择空目录。"));
+            updateNavigation();
+            return false;
+        }
+    }
+    const QString stageName = QFileInfo(staging.path()).fileName();
+    const QString targetName = QFileInfo(requested).fileName();
+    if (targetName.isEmpty() || !QDir(parent).rename(stageName, targetName)) {
+        if (targetInfo.exists()) QDir().mkpath(requested);
+        m_peerPathField->setError(QStringLiteral("导入未完成，目标内容保持原样。请检查磁盘空间和权限。"));
+        updateNavigation();
+        return false;
+    }
+
+    m_receivedFromPeer = true;
+    m_existingPath->setText(QDir::toNativeSeparators(requested));
+    selectBranch(kExisting);
+    m_peerPill->setStatus(Icon::kCheck,
+                          QStringLiteral("已导入并校验 %1 项文件").arg(seenPaths.size()),
+                          StatusPill::Tone::kSuccess);
+    startDetection(requested);
+    return true;
 }
 
 void SetupDialog::beginDetection() {
@@ -1212,8 +1427,9 @@ void SetupDialog::finishSetup() {
         settings.setProfilePath(QDir::toNativeSeparators(
             text_from_utf8(m_profile.data_space_root)));
         settings.setProfileName(text_from_utf8(m_profile.display_name));
-        settings.setProfileOrigin(QStringLiteral("existing"));
-        settings.setOnboardingCompleted(true);
+        settings.setProfileOrigin(m_receivedFromPeer ? QStringLiteral("peer")
+                                                     : QStringLiteral("existing"));
+        settings.setOnboardingCompleted(!m_receivedFromPeer);
         m_profileSaved = true;
         emit profileStored(m_profile);
         emit completed(QDir::toNativeSeparators(text_from_utf8(m_profile.data_space_root)));
@@ -1234,8 +1450,7 @@ void SetupDialog::finishSetup() {
         return;
     }
 
-    // Receiving is a later stage: no archive is written and the flow stays here.
-    m_peerField->setError(QStringLiteral("该能力未通过门槛，无法完成；请改用其他来源。"));
+    m_peerPathField->setError(QStringLiteral("请先完成手机目录接收和检测。"));
     m_stack->setCurrentIndex(1);
     updateNavigation();
 }

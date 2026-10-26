@@ -1,6 +1,7 @@
 package stsync.android
 
 import android.content.Context
+import android.util.AtomicFile
 import org.json.JSONObject
 import stsync.bridge.StsyncBridge
 import java.io.File
@@ -92,6 +93,7 @@ class NativeInbox(private val context: Context) {
     }
 
     private val root = File(context.filesDir, "receive")
+    private val manifests = File(context.filesDir, "receive-manifests")
     private val random = SecureRandom()
 
     fun inboxRoot(): String = root.absolutePath
@@ -124,10 +126,99 @@ class NativeInbox(private val context: Context) {
     @Synchronized
     fun verifiedContent(taskId: String): Pair<Record, File> {
         val record = requireNotNull(record(taskId)) { "receive task unavailable" }
-        require(record.received)
-        val content = File(directoryFor(record.peerId, record.mappingId, record.rootId, record.path), "content.bin")
-        require(content.isFile && content.length() == record.sizeBytes && sha256File(content) == record.digest)
-        return record to content
+        return verifiedContent(record)
+    }
+
+    @Synchronized
+    fun verifiedContent(record: Record): Pair<Record, File> {
+        val directory = directoryFor(record.peerId, record.mappingId, record.rootId, record.path)
+        val current = requireNotNull(readRecord(directory)) { "receive task unavailable" }
+        require(current.taskId == record.taskId && current.peerId == record.peerId &&
+            current.mappingId == record.mappingId && current.rootId == record.rootId &&
+            current.path == record.path && current.received && current.digest == record.digest &&
+            current.sizeBytes == record.sizeBytes)
+        val content = File(directory, "content.bin")
+        require(content.isFile && content.length() == current.sizeBytes && sha256File(content) == current.digest)
+        return current to content
+    }
+
+    @Synchronized
+    fun rememberManifest(peerId: String, mappingId: String, rootId: String, entries: List<Entry>): Boolean {
+        if (peerId.isBlank() || mappingId.isBlank() || rootId.isBlank() || entries.isEmpty()) return false
+        if (entries.size > 4096 || entries.map { it.path }.toSet().size != entries.size) return false
+        if (!manifests.isDirectory && !manifests.mkdirs()) return false
+        val atomic = AtomicFile(manifestFile(peerId, mappingId, rootId))
+        val encoded = JSONObject()
+            .put("peer_id", peerId)
+            .put("mapping_id", mappingId)
+            .put("root_id", rootId)
+            .put("entries", org.json.JSONArray().apply {
+                entries.forEach { entry ->
+                    put(JSONObject()
+                        .put("path", entry.path)
+                        .put("size_bytes", entry.sizeBytes.toString())
+                        .put("digest", entry.digest)
+                        .put("mtime_ns", entry.mtimeNs.toString()))
+                }
+            })
+            .toString().toByteArray(Charsets.UTF_8)
+        var output: FileOutputStream? = null
+        return try {
+            output = atomic.startWrite()
+            output.write(encoded)
+            atomic.finishWrite(output)
+            true
+        } catch (_: Exception) {
+            if (output != null) runCatching { atomic.failWrite(output) }
+            false
+        }
+    }
+
+    @Synchronized
+    fun completeManifestRecords(
+        peerId: String,
+        mappingId: String,
+        rootId: String,
+        receivedRecords: List<Record>? = null,
+    ): List<Record>? {
+        val expected = readManifest(peerId, mappingId, rootId) ?: return null
+        if (expected.isEmpty()) return null
+        val available = (receivedRecords ?: records()).asSequence()
+            .filter { it.peerId == peerId && it.mappingId == mappingId && it.rootId == rootId && it.received }
+            .associateBy { it.path }
+        return expected.map { entry ->
+            val record = available[entry.path] ?: return null
+            if (record.sizeBytes != entry.sizeBytes || record.digest != entry.digest) return null
+            record
+        }
+    }
+
+    private fun manifestFile(peerId: String, mappingId: String, rootId: String) = File(
+        manifests,
+        sha256Hex("$peerId\u0000$mappingId\u0000$rootId".toByteArray(Charsets.UTF_8)) + ".json",
+    )
+
+    private fun readManifest(peerId: String, mappingId: String, rootId: String): List<Entry>? {
+        val file = manifestFile(peerId, mappingId, rootId)
+        if (!file.isFile) return null
+        return runCatching {
+            val value = AtomicFile(file).openRead().use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
+            require(value.getString("peer_id") == peerId && value.getString("mapping_id") == mappingId &&
+                value.getString("root_id") == rootId)
+            val rows = value.getJSONArray("entries")
+            require(rows.length() in 1..4096)
+            val entries = List(rows.length()) { index ->
+                val item = rows.getJSONObject(index)
+                val path = item.getString("path")
+                val size = longValue(item, "size_bytes")
+                val digest = item.getString("digest")
+                require(path.isNotBlank() && StsyncBridge.nativePathAllowed(path))
+                require(size in 0..MAX_FILE_BYTES && isSha256Digest(digest))
+                Entry(path, size, digest, longValue(item, "mtime_ns"))
+            }
+            require(entries.map { it.path }.toSet().size == entries.size)
+            entries
+        }.getOrNull()
     }
 
     @Synchronized

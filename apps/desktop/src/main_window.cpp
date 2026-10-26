@@ -636,6 +636,16 @@ void MainWindow::openSetupDialog() {
             return;
         }
         reloadProfile();
+        if (AppSettings::instance().profileOrigin() == QLatin1String("peer")) {
+            const TavernInstance* active = m_profile.active_instance();
+            if (active != nullptr) {
+                const QString instancePath = QDir::toNativeSeparators(QString::fromStdString(
+                    resolve_relative(m_profile.data_space_root, active->relative_path)));
+                m_install->beginPeerInstall(instancePath);
+                showPageByKey(QStringLiteral("install"));
+                return;
+            }
+        }
         m_settings->activate();
         m_install->activate();
         m_tavern->activate();
@@ -650,6 +660,17 @@ void MainWindow::openOnboardingIfNeeded() {
             m_install->beginFirstInstall(AppSettings::instance().profilePath());
             showPageByKey(QStringLiteral("install"));
             return;
+        }
+        if (AppSettings::instance().profileOrigin() == QLatin1String("peer")) {
+            reloadProfile();
+            const TavernInstance* active = m_profile.active_instance();
+            if (active != nullptr) {
+                const QString instancePath = QDir::toNativeSeparators(QString::fromStdString(
+                    resolve_relative(m_profile.data_space_root, active->relative_path)));
+                m_install->beginPeerInstall(instancePath);
+                showPageByKey(QStringLiteral("install"));
+                return;
+            }
         }
         openSetupDialog();
     }
