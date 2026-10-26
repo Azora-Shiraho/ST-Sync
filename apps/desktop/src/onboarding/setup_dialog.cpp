@@ -383,7 +383,8 @@ void SetupDialog::buildConfigStep() {
     existingLayout->addStretch(1);
     branchStack->addWidget(existing);
 
-    // Download: the location and the source; the install page runs the real plan.
+    // Download: collect the destination and source, then hand off to the real
+    // install task, which records the profile only after validation.
     auto* github = new QWidget(branchStack);
     auto* githubLayout = new QVBoxLayout(github);
     githubLayout->setContentsMargins(0, 0, 0, 0);
@@ -415,7 +416,24 @@ void SetupDialog::buildConfigStep() {
     m_sourceBox = new QComboBox(github);
     m_sourceBox->addItem(QStringLiteral("官方源"));
     m_sourceBox->addItem(QStringLiteral("镜像源"));
+    m_sourceBox->setCurrentIndex(AppSettings::instance().downloadSource() == QLatin1String("mirror") ? 1 : 0);
+    connect(m_sourceBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+        if (m_githubMirrorField != nullptr) m_githubMirrorField->setVisible(index == 1);
+        updateNavigation();
+    });
     githubLayout->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, github));
+    m_githubMirror = new QLineEdit(github);
+    m_githubMirror->setText(AppSettings::instance().gitMirror());
+    m_githubMirror->setPlaceholderText(QStringLiteral("https://镜像地址/官方仓库路径"));
+    m_githubMirror->setAccessibleName(QStringLiteral("GitHub 镜像地址"));
+    connect(m_githubMirror, &QLineEdit::textEdited, this, [this](const QString&) {
+        m_githubMirrorField->clearError();
+        updateNavigation();
+    });
+    m_githubMirrorField = new FormField(QStringLiteral("镜像地址"), m_githubMirror, github);
+    m_githubMirrorField->setHint(QStringLiteral("镜像用于获取官方酒馆源码；档案仍记录官方来源。"));
+    m_githubMirrorField->setVisible(m_sourceBox->currentIndex() == 1);
+    githubLayout->addWidget(m_githubMirrorField);
     githubLayout->addStretch(1);
     branchStack->addWidget(github);
 
@@ -532,9 +550,11 @@ void SetupDialog::updateNavigation() {
             m_stepLabel->setText(QStringLiteral("第 4 步 / 共 4 步 · 完成"));
             const bool existing = m_branch == kExisting;
             const bool ready = existing ? (!m_candidates.empty() && m_profileError.isEmpty())
-                                        : (m_branch == kGithub && m_detectionError.isEmpty());
+                                        : (m_branch == kGithub && m_detectionError.isEmpty() &&
+                                           (m_sourceBox->currentIndex() == 0 ||
+                                            !m_githubMirror->text().trimmed().isEmpty()));
             m_nextButton->setText(existing ? QStringLiteral("完成并保存档案")
-                                           : QStringLiteral("完成"));
+                                           : QStringLiteral("继续安装"));
             m_nextButton->setEnabled(ready);
             break;
         }
@@ -663,9 +683,16 @@ void SetupDialog::validateAndDetect() {
             updateNavigation();
             return;
         }
+        if (m_sourceBox->currentIndex() == 1 && m_githubMirror->text().trimmed().isEmpty()) {
+            m_githubMirrorField->setError(QStringLiteral("请输入镜像地址，或选择官方源。"));
+            m_githubMirror->setFocus();
+            updateNavigation();
+            return;
+        }
         AppSettings::instance().setDownloadSource(m_sourceBox->currentIndex() == 1
                                                       ? QStringLiteral("mirror")
                                                       : QStringLiteral("official"));
+        AppSettings::instance().setGitMirror(m_githubMirror->text().trimmed());
         m_session = Session::kIdle;
         m_cancelled = false;
         m_detectionError.clear();
@@ -673,7 +700,7 @@ void SetupDialog::validateAndDetect() {
         m_detection = core::DetectionResult{};
         m_summary = QStringLiteral(
                         "安装位置：%1\n下载源：%2\n\n配置已确认。真实源码获取、依赖准备与版本对齐"
-                        "在“安装”页执行；档案由安装步骤校验通过后写入。")
+                        "将在安装页获取源码、准备依赖并验证运行条件；任务成功后写入档案。")
                         .arg(QDir::toNativeSeparators(canonical_directory(path)),
                              m_sourceBox->currentText());
         m_candidateField->setVisible(false);
@@ -1200,7 +1227,8 @@ void SetupDialog::finishSetup() {
         settings.setProfileOrigin(QStringLiteral("github"));
         settings.setDownloadSource(m_sourceBox->currentIndex() == 1 ? QStringLiteral("mirror")
                                                                     : QStringLiteral("official"));
-        settings.setOnboardingCompleted(true);
+        settings.setGitMirror(m_githubMirror->text().trimmed());
+        settings.setOnboardingCompleted(false);
         emit completed(path);
         accept();
         return;

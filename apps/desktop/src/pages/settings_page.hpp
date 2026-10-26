@@ -46,6 +46,7 @@ public:
     void setProfile(const stsync::desktop::Profile& profile);
     // A refusal from the writer; shown next to the archive fields.
     void setProfileSaveError(const QString& message);
+    QString profileSaveError() const { return m_profileSaveError; }
 
     // Read-only hooks for the interactive check run.
     int mappingCount() const { return m_mappingRows.size(); }
@@ -104,6 +105,7 @@ private:
     Profile m_profile;
     bool m_profileInjected = false;
     bool m_saveRequested = false;
+    QString m_profileSaveError;
     QString m_validationText;
     int m_blockingCount = 0;
     int m_advisoryCount = 0;

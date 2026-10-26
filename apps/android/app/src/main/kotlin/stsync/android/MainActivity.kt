@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
             val node = nodeModel.node
             GlassTheme(material = material) {
                 var section by rememberSaveable {
-                    mutableStateOf(if (diagnosticStart) "settings" else "devices")
+                    mutableStateOf(if (diagnosticStart) "settings" else "tavern")
                 }
                 val deviceStack = rememberSaveable(saver = routeStackSaver()) {
                     mutableStateListOf("devices")
@@ -170,6 +170,7 @@ class MainActivity : ComponentActivity() {
                             stateHolder.SaveableStateProvider(currentRoute) {
                                 val parsed = splitRoute(currentRoute)
                                 when (section) {
+                                    "tavern" -> stsync.android.ui.EmbeddedSettingsPage(onBack = { section = "devices" })
                                     "devices" -> when (parsed.first) {
                                         "device-detail" -> DeviceDetailPage(
                                             node = node,

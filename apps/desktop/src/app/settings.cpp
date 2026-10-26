@@ -15,6 +15,7 @@ constexpr auto kKeyHighContrast = "appearance/highContrast";
 constexpr auto kKeyTaskCenter = "ui/taskCenterExpanded";
 constexpr auto kKeyOnboarding = "appearance/onboardingCompleted";
 constexpr auto kKeyDownloadSource = "network/downloadSource";
+constexpr auto kKeyGitMirror = "network/gitMirror";
 constexpr auto kKeyProxy = "network/proxy";
 constexpr auto kKeyProfilePath = "profile/path";
 constexpr auto kKeyProfileName = "profile/name";
@@ -125,6 +126,15 @@ QString AppSettings::downloadSource() const {
 
 void AppSettings::setDownloadSource(const QString& value) {
     m_store.setValue(QString::fromUtf8(kKeyDownloadSource), value);
+    emit changed();
+}
+
+QString AppSettings::gitMirror() const {
+    return m_store.value(QString::fromUtf8(kKeyGitMirror), QString()).toString();
+}
+
+void AppSettings::setGitMirror(const QString& value) {
+    m_store.setValue(QString::fromUtf8(kKeyGitMirror), value.trimmed());
     emit changed();
 }
 

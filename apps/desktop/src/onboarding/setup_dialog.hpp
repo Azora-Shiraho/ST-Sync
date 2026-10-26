@@ -124,11 +124,12 @@ private:
     FormField* m_existingField = nullptr;
     Switch* m_wholeSpace = nullptr;
 
-    // Download branch. The install page runs the real plan; this step records the
-    // location and the source.
+    // Download branch. Successful setup hands off to the real install plan.
     QLineEdit* m_githubPath = nullptr;
     FormField* m_githubField = nullptr;
     QComboBox* m_sourceBox = nullptr;
+    QLineEdit* m_githubMirror = nullptr;
+    FormField* m_githubMirrorField = nullptr;
 
     // Receive branch: a later stage, kept visible but reported as unavailable.
     QLineEdit* m_peerAddress = nullptr;

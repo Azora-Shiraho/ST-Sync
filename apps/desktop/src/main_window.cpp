@@ -510,9 +510,18 @@ void MainWindow::registerPage(Page* page) {
         });
     } else if (auto* install = qobject_cast<InstallPage*>(page)) {
         install->setControllers(m_taskController, m_installController);
-        connect(install, &InstallPage::profileSaveRequested, this, &MainWindow::saveProfile);
+        install->setRunner(m_runner);
+        connect(install, &InstallPage::profileSaveRequested, this,
+                [this, install](const Profile& profile) {
+                    const bool stored = saveProfile(profile);
+                    install->confirmFirstInstallProfileStored(
+                        stored, stored ? QString() : m_settings->profileSaveError());
+                });
     } else if (auto* settings = qobject_cast<SettingsPage*>(page)) {
-        connect(settings, &SettingsPage::profileSaveRequested, this, &MainWindow::saveProfile);
+        connect(settings, &SettingsPage::profileSaveRequested, this,
+                [this](const Profile& profile) {
+                    if (saveProfile(profile)) m_install->confirmFirstInstallProfileStored(true);
+                });
     } else if (auto* sync = qobject_cast<SyncPage*>(page)) {
         sync->setController(m_syncController);
         sync->setDeploymentRunner(m_runner);
@@ -620,7 +629,12 @@ void MainWindow::openSetupDialog() {
     dialog.setProfileFile(m_profileFile);
     connect(&dialog, &SetupDialog::profileStored, this,
             [this](const Profile& profile) { saveProfile(profile); });
-    connect(&dialog, &SetupDialog::completed, this, [this](const QString&) {
+    connect(&dialog, &SetupDialog::completed, this, [this](const QString& path) {
+        if (AppSettings::instance().profileOrigin() == QLatin1String("github")) {
+            m_install->beginFirstInstall(path);
+            showPageByKey(QStringLiteral("install"));
+            return;
+        }
         reloadProfile();
         m_settings->activate();
         m_install->activate();
@@ -631,6 +645,12 @@ void MainWindow::openSetupDialog() {
 
 void MainWindow::openOnboardingIfNeeded() {
     if (!AppSettings::instance().onboardingCompleted()) {
+        if (AppSettings::instance().profileOrigin() == QLatin1String("github") &&
+            !AppSettings::instance().profilePath().trimmed().isEmpty()) {
+            m_install->beginFirstInstall(AppSettings::instance().profilePath());
+            showPageByKey(QStringLiteral("install"));
+            return;
+        }
         openSetupDialog();
     }
 }

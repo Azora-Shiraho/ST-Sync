@@ -3,6 +3,8 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
+
 #include "engine/install_plan.hpp"
 #include "engine/profile.hpp"
 #include "pages/page.hpp"
@@ -16,6 +18,7 @@ class QProgressBar;
 namespace stsync::desktop {
 
 class InstallController;
+class TavernRunner;
 
 // One row of the install stage list: the stage, its state pill and the detail the
 // controller reported for it.
@@ -49,6 +52,9 @@ public:
     // perform the work. InstallController also needs a TaskController.
     void setProfile(const stsync::desktop::Profile& profile);
     void setControllers(TaskController* tasks, InstallController* install);
+    void setRunner(TavernRunner* runner);
+    void beginFirstInstall(const QString& data_space_root);
+    void confirmFirstInstallProfileStored(bool stored, const QString& error = QString());
 
     // Read-only hooks for the interactive check run.
     bool installRunning() const { return m_running; }
@@ -83,6 +89,7 @@ private:
     void showStageDetail(const QString& stage_id, const QString& detail);
     int index_for_stage_id(const QString& stage_id) const;
     void updateSourceVisibility();
+    QString restoreServiceAfterMaintenance(bool updateSucceeded);
 
     QLineEdit* m_pathEdit = nullptr;
     QComboBox* m_modeBox = nullptr;
@@ -110,6 +117,7 @@ private:
     Profile m_profile;
     TaskController* m_tasks = nullptr;
     InstallController* m_install = nullptr;
+    TavernRunner* m_runner = nullptr;
     InstallPlan m_plan;
     bool m_running = false;
     int m_activeStep = -1;
@@ -119,6 +127,9 @@ private:
     QString m_blockersText;
     QString m_planSummary;
     bool m_updating = false;
+    bool m_firstInstallPending = false;
+    bool m_serviceWasRunning = false;
+    std::uint64_t m_maintenanceIntentVersion = 0;
 };
 
 }  // namespace stsync::desktop

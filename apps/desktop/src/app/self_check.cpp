@@ -46,6 +46,7 @@
 #include "engine/transaction.hpp"
 #include "main_window.hpp"
 #include "onboarding/setup_dialog.hpp"
+#include "pages/install_page.hpp"
 #include "pages/logs_page.hpp"
 #include "pages/sync_page.hpp"
 #include "pages/legacy_receive_dialog.hpp"
@@ -777,6 +778,53 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                        .arg(fieldError)
                        .arg(started)
                        .arg(!dialog.detectionRunning()));
+
+    // 13b. Download targets with existing contents are previewed and left
+    // untouched before the install controller can create or replace anything.
+    bool nonEmptyTargetProtected = false;
+    QTemporaryDir installSandbox;
+    if (installSandbox.isValid()) {
+        const QString installRoot = installSandbox.filePath(QStringLiteral("资料空间"));
+        const QString target = QDir(installRoot).filePath(QStringLiteral("SillyTavern"));
+        QDir().mkpath(target);
+        const QString sentinel = QDir(target).filePath(QStringLiteral("已有资料.txt"));
+        QFile preserved(sentinel);
+        if (preserved.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            preserved.write("keep-existing-content");
+            preserved.close();
+        }
+
+        InstallPage installPage;
+        QLineEdit* directoryEdit = nullptr;
+        for (QLineEdit* edit : installPage.findChildren<QLineEdit*>()) {
+            if (edit->accessibleName() == QStringLiteral("酒馆目录")) directoryEdit = edit;
+        }
+        QComboBox* installMode = nullptr;
+        for (QComboBox* combo : installPage.findChildren<QComboBox*>()) {
+            if (combo->findText(QStringLiteral("安装官方 ST（直接获取）")) >= 0) installMode = combo;
+        }
+        if (directoryEdit != nullptr && installMode != nullptr) {
+            directoryEdit->setText(installRoot);
+            installMode->setCurrentIndex(installMode->findText(QStringLiteral("安装官方 ST（直接获取）")));
+            auto* startButton = qobject_cast<QAbstractButton*>(installPage.primaryAction());
+            if (startButton != nullptr) startButton->click();
+            FormField* directoryField = nullptr;
+            for (FormField* field : installPage.findChildren<FormField*>()) {
+                if (field->findChild<QLineEdit*>() == directoryEdit) directoryField = field;
+            }
+            QFile verify(sentinel);
+            const bool filePreserved = verify.open(QIODevice::ReadOnly) &&
+                                       verify.readAll() == QByteArray("keep-existing-content");
+            nonEmptyTargetProtected = directoryField != nullptr && directoryField->hasError() &&
+                                      directoryField->errorText().contains(QStringLiteral("已有内容")) &&
+                                      directoryField->errorText().contains(QStringLiteral("已有资料.txt")) &&
+                                      filePreserved;
+        }
+    }
+    recorder.check(nonEmptyTargetProtected,
+                   QStringLiteral("首次安装：非空目标显示内容预览并保持原文件"),
+                   nonEmptyTargetProtected ? QStringLiteral("目标内容未修改，安装任务未启动")
+                                           : QStringLiteral("目标预览或保留检查未通过"));
 
     // Restore the user's stored appearance.
     settings.applyAppearance();

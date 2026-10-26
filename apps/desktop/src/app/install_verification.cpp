@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
@@ -549,6 +550,17 @@ InstallVerificationReport runInstallVerification(const InstallVerificationOption
                            .arg(cancelled.started)
                            .arg(cancelled.exit_code)
                            .arg(text_from_utf8(cancelled.failure)));
+
+        const auto cancel_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+        const CommandResult interrupted =
+            run_install_step(slow, [cancel_at] { return std::chrono::steady_clock::now() >= cancel_at; });
+        recorder.check(interrupted.started && interrupted.cancelled &&
+                            interrupted.failure.find("取消") != std::string::npos,
+                        QStringLiteral("取消：运行中的安装命令结束并报告为取消"),
+                        QStringLiteral("已启动=%1 已取消=%2 退出码=%3")
+                            .arg(interrupted.started)
+                            .arg(interrupted.cancelled)
+                            .arg(interrupted.exit_code));
     }
 
     // 7. Backup and staging locations: an update keeps a recoverable copy of the

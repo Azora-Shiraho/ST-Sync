@@ -42,6 +42,8 @@ public:
 
     QString downloadSource() const;
     void setDownloadSource(const QString& value);
+    QString gitMirror() const;
+    void setGitMirror(const QString& value);
 
     QString proxy() const;
     void setProxy(const QString& value);

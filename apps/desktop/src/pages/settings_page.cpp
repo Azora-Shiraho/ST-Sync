@@ -413,6 +413,7 @@ void SettingsPage::setProfile(const Profile& profile) {
 
 void SettingsPage::setProfileSaveError(const QString& message) {
     m_saveRequested = false;
+    m_profileSaveError = message.trimmed();
     if (message.trimmed().isEmpty()) {
         m_saveStatus->setText(QStringLiteral("档案已保存。"));
         return;

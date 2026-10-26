@@ -13,12 +13,14 @@
 #include <QVBoxLayout>
 
 #include <optional>
+#include <filesystem>
 
 #include "app/settings.hpp"
 #include "app/theme.hpp"
 #include "engine/install_plan.hpp"
 #include "engine/toolchain.hpp"
 #include "runtime/install_controller.hpp"
+#include "runtime/tavern_runner.hpp"
 #include "runtime/task_controller.hpp"
 #include "stsync/core/sha256.hpp"
 #include "stsync/core/utf8.hpp"
@@ -213,6 +215,10 @@ void InstallPage::buildSourceCard(QWidget* container, QVBoxLayout* content) {
     m_mirrorEdit = new QLineEdit(m_mirrorRow);
     m_mirrorEdit->setPlaceholderText(QStringLiteral("镜像或自定义地址，例如 https://镜像/git/ST.git"));
     m_mirrorEdit->setAccessibleName(QStringLiteral("镜像地址"));
+    m_mirrorEdit->setText(AppSettings::instance().gitMirror());
+    connect(m_mirrorEdit, &QLineEdit::textEdited, this, [](const QString& value) {
+        AppSettings::instance().setGitMirror(value);
+    });
     mirrorLayout->addWidget(m_mirrorEdit, 1);
     m_mirrorField = new FormField(QStringLiteral("地址"), m_mirrorRow, card);
     card->body()->addWidget(m_mirrorField);
@@ -352,6 +358,27 @@ void InstallPage::setProfile(const Profile& profile) {
     refresh();
 }
 
+void InstallPage::beginFirstInstall(const QString& data_space_root) {
+    m_firstInstallPending = true;
+    m_pathEdit->setText(QDir::toNativeSeparators(QDir::cleanPath(data_space_root)));
+    m_modeBox->setCurrentIndex(1);
+    m_sourceBox->setCurrentIndex(AppSettings::instance().downloadSource() == QLatin1String("mirror") ? 1 : 0);
+    m_mirrorEdit->setText(AppSettings::instance().gitMirror());
+    refresh();
+}
+
+void InstallPage::confirmFirstInstallProfileStored(bool stored, const QString& error) {
+    if (!stored) {
+        m_resultText->setText(QStringLiteral("安装已完成，但目录档案没有保存：%1\n"
+                                             "请处理档案错误后重试保存；首次设置仍保持未完成。")
+                                  .arg(error.isEmpty() ? QStringLiteral("未知保存错误") : error));
+        return;
+    }
+    if (!m_firstInstallPending) return;
+    m_firstInstallPending = false;
+    AppSettings::instance().setOnboardingCompleted(true);
+}
+
 void InstallPage::setControllers(TaskController* tasks, InstallController* install) {
     m_tasks = tasks;
     if (m_install == install) {
@@ -383,6 +410,34 @@ void InstallPage::setControllers(TaskController* tasks, InstallController* insta
                 [this](const QString&, const TaskController::Outcome&) { refresh(); });
     }
     refresh();
+}
+
+void InstallPage::setRunner(TavernRunner* runner) {
+    m_runner = runner;
+}
+
+QString InstallPage::restoreServiceAfterMaintenance(bool updateSucceeded) {
+    if (!m_serviceWasRunning) return QString();
+    m_serviceWasRunning = false;
+    if (!updateSucceeded || m_runner == nullptr) {
+        return QStringLiteral("更新结束后酒馆保持停止；请核对程序和依赖后再启动。\n");
+    }
+    if (m_runner->intent().intent_version != m_maintenanceIntentVersion ||
+        m_runner->intent().wants_running()) {
+        return QStringLiteral("运行状态已由使用者调整，已保留当前选择。\n");
+    }
+    const QString error = m_runner->start(false);
+    if (!error.isEmpty()) {
+        return QStringLiteral("更新已完成，自动恢复启动未完成：%1\n").arg(error);
+    }
+    const TavernStatus status = m_runner->refresh();
+    if (status.service_reachable) {
+        return QStringLiteral("更新后酒馆已启动，网页服务检查通过。\n");
+    }
+    if (status.process_live) {
+        return QStringLiteral("更新后进程已启动，网页服务仍未就绪；请在运行页复查。\n");
+    }
+    return QStringLiteral("更新已完成，酒馆未恢复运行；请在运行页检查后启动。\n");
 }
 
 void InstallPage::setBlockers(const InstallPlan& plan) {
@@ -553,6 +608,11 @@ void InstallPage::startInstall() {
     request.proxy = utf8_from_text(AppSettings::instance().proxy());
     if (m_sourceBox->currentIndex() == 1) {
         request.mirror_url = utf8_from_text(m_mirrorEdit->text().trimmed());
+        if (request.mirror_url.empty()) {
+            m_mirrorField->setError(QStringLiteral("请输入镜像地址，或选择官方源。"));
+            m_mirrorEdit->setFocus();
+            return;
+        }
     } else if (m_sourceBox->currentIndex() == 2) {
         request.repository_url = utf8_from_text(m_mirrorEdit->text().trimmed());
     }
@@ -574,8 +634,10 @@ void InstallPage::startInstall() {
         if (active != nullptr) {
             const QString resolved = QDir::toNativeSeparators(
                 text_from_utf8(resolve_relative(m_profile.data_space_root, active->relative_path)));
+            const auto active_within_root =
+                relative_inside(utf8_from_text(native_root), utf8_from_text(resolved));
             if (!resolved.isEmpty() && QFileInfo(resolved).isDir() &&
-                resolved.startsWith(native_root, Qt::CaseInsensitive)) {
+                active_within_root.has_value()) {
                 instance_directory = resolved;
             }
         }
@@ -592,9 +654,49 @@ void InstallPage::startInstall() {
         }
     }
 
+    if (request.source != InstallSource::kExistingDirectory) {
+        std::error_code directory_error;
+        const bool existing_repository =
+            std::filesystem::is_directory(request.instance_directory / ".git", directory_error) &&
+            !directory_error;
+        if (!existing_repository &&
+            std::filesystem::is_directory(request.instance_directory, directory_error) &&
+            !directory_error) {
+            QStringList entries;
+            std::error_code iterator_error;
+            for (std::filesystem::directory_iterator it(request.instance_directory, iterator_error), end;
+                 !iterator_error && it != end && entries.size() < 8; it.increment(iterator_error)) {
+                entries.append(text_from_utf8(path_to_utf8(it->path().filename())));
+            }
+            if (iterator_error || !entries.isEmpty()) {
+                m_pathField->setError(
+                    QStringLiteral("安装目标已有内容，现场已保留。请选择空目录；预览：%1")
+                        .arg(entries.isEmpty() ? QStringLiteral("目录内容无法完整读取")
+                                               : entries.join(QStringLiteral("、"))));
+                m_pathEdit->setFocus();
+                m_resultText->setText(QStringLiteral("尚未开始安装，目标内容未修改。"));
+                return;
+            }
+        }
+    }
+
     const QString relative_root = QDir::toNativeSeparators(
         text_from_utf8(path_to_utf8(request.data_space_root)));
+    bool updates_active_instance = false;
     if (active != nullptr && !active->relative_path.empty()) {
+        const QString active_path = QDir::cleanPath(QFileInfo(QDir::toNativeSeparators(
+            text_from_utf8(resolve_relative(m_profile.data_space_root, active->relative_path))))
+                                                                  .absoluteFilePath());
+        const QString request_path = QDir::cleanPath(QFileInfo(QDir::toNativeSeparators(
+            text_from_utf8(path_to_utf8(request.instance_directory))))
+                                                                    .absoluteFilePath());
+#if defined(Q_OS_WIN)
+        updates_active_instance = QString::compare(active_path, request_path, Qt::CaseInsensitive) == 0;
+#else
+        updates_active_instance = active_path == request_path;
+#endif
+    }
+    if (updates_active_instance) {
         request.instance_id = active->instance_id;
     } else {
         request.instance_id = utf8_from_text(stable_id(
@@ -624,11 +726,27 @@ void InstallPage::startInstall() {
         return;
     }
 
+    if (updates_active_instance && m_runner != nullptr && m_runner->spec().has_value() &&
+        m_runner->spec()->instance_id == request.instance_id) {
+        const TavernStatus status = m_runner->refresh();
+        if (status.process_live) {
+            const QString stopError = m_runner->stop(false);
+            if (!stopError.isEmpty()) {
+                m_resultText->setText(QStringLiteral("酒馆未能安全停止，更新尚未开始：%1").arg(stopError));
+                refresh();
+                return;
+            }
+            m_serviceWasRunning = true;
+            m_maintenanceIntentVersion = m_runner->intent().intent_version;
+        }
+    }
+
     resetStepStates();
     m_running = true;
     if (!m_install->start(request)) {
         m_running = false;
-        m_resultText->setText(QStringLiteral("已有任务在运行，本次安装未启动。"));
+        const QString resumed = restoreServiceAfterMaintenance(true);
+        m_resultText->setText(QStringLiteral("已有任务在运行，本次安装未启动。\n") + resumed);
         refresh();
         return;
     }
@@ -757,6 +875,8 @@ void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, 
             result.append(QStringLiteral(
                 "未能确定实例相对路径或资料空间根目录，未请求写入档案；请在设置页确认根目录。"));
         }
+        const QString resumed = restoreServiceAfterMaintenance(true);
+        if (!resumed.isEmpty()) result.append(resumed.trimmed());
         m_resultText->setText(result.join(QStringLiteral(" · ")));
         if (can_record) {
             emit profileSaveRequested(m_profile);
@@ -770,7 +890,8 @@ void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, 
             setStepState(m_activeStep, TaskStageState::kCancelled, QString());
         }
         m_resultText->setText(
-            QStringLiteral("任务已取消：本任务启动的进程已结束，未完成的阶段可以安全重跑。"));
+            QStringLiteral("任务已取消：本任务启动的进程已结束，未完成的阶段可以安全重跑。\n") +
+            restoreServiceAfterMaintenance(false));
         refresh();
         return;
     }
@@ -806,6 +927,7 @@ void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, 
     if (!error.isEmpty()) {
         lines.append(error);
     }
+    lines.append(restoreServiceAfterMaintenance(false));
     m_resultText->setText(lines.join(QLatin1Char('\n')));
     refresh();
 }

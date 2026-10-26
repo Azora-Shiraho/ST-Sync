@@ -1,6 +1,6 @@
 # ST-Sync Android 应用
 
-Gradle/Compose 工程通过 JNI 接入公共核心与共享样本核对，提供原生会话的前台验证节点。公共模型、消息与限额来自仓库的 core、protocol 与 jni。
+Gradle/Compose 工程通过 JNI 接入公共核心与共享样本核对，提供默认进入的内置酒馆管理页，以及设备、活动和设置入口。内置宿主在 APK 专属工作目录准备源码与匹配依赖，不调用 Termux；Termux 保留为可选宿主。公共模型、消息与限额来自仓库的 core、protocol 与 jni。
 
 ## 结构
 

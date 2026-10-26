@@ -128,6 +128,7 @@ int main(int argc, char** argv) {
     bool requested = false, receiving = false;
     std::size_t fileIndex = 0;
     bool granted = false, completed = false, queried = false;
+    bool confirmationCodeRecorded = false;
     const QString shareDirectory = shareMode ? args[6] : QString{};
     const bool holdGiven = args.size() == 9;
     const int holdSeconds = holdGiven ? args[8].toInt() : 180;
@@ -159,6 +160,21 @@ int main(int argc, char** argv) {
     });
     QObject::connect(&timer, &QTimer::timeout, &app, [&] {
         using State = stsync::desktop::NativeSession::State;
+        if (session.state() == State::AwaitingConfirmation && !confirmationCodeRecorded) {
+            const auto codePath = qEnvironmentVariable("STSYNC_PROBE_CONFIRMATION_CODE_FILE");
+            if (!codePath.isEmpty()) {
+                QFile codeFile(codePath);
+                const auto code = session.confirmation_code();
+                if (codeFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                    codeFile.write(code.toUtf8());
+                    codeFile.write("\n");
+                    codeFile.flush();
+                    confirmationCodeRecorded = !code.isEmpty();
+                }
+            } else {
+                confirmationCodeRecorded = true;
+            }
+        }
         if (session.state() == State::AwaitingConfirmation && args[1] != "--connect-unconfirmed" && args[5] != "-") session.confirm_pairing(true);
         if (shareMode && session.state() == State::Ready && !granted) {
             stsync::desktop::NativeShareMapping mapping;

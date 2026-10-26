@@ -402,7 +402,7 @@ fun AppBottomNavigation(
             tonalElevation = 0.dp,
             windowInsets = NavigationBarDefaults.windowInsets,
         ) {
-            val items = listOf("devices" to "设备", "activity" to "活动", "settings" to "设置")
+            val items = listOf("devices" to "设备", "tavern" to "酒馆", "activity" to "活动", "settings" to "设置")
             items.forEach { (key, label) ->
                 val isSelected = selected == key
                 NavigationBarItem(
@@ -464,6 +464,18 @@ private fun TabGlyph(section: String, selected: Boolean) {
                 points.zipWithNext().forEach { (from, to) ->
                     drawLine(color, from, to, strokeWidth = size.minDimension * 0.10f)
                 }
+            }
+            "tavern" -> {
+                val stroke = size.minDimension * 0.09f
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(size.width * 0.18f, size.height * 0.24f),
+                    size = Size(size.width * 0.64f, size.height * 0.61f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension * 0.08f),
+                    style = Stroke(stroke),
+                )
+                drawLine(color, Offset(size.width * 0.18f, size.height * 0.45f), Offset(size.width * 0.82f, size.height * 0.45f), stroke)
+                drawLine(color, Offset(size.width * 0.5f, size.height * 0.45f), Offset(size.width * 0.5f, size.height * 0.85f), stroke)
             }
             else -> drawSettingsGlyph(color)
         }
@@ -628,7 +640,7 @@ fun CodeGrid(code: String) {
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        code.chunked(4).forEach { group ->
+        code.filterNot { it.isWhitespace() }.chunked(4).forEach { group ->
             Text(
                 text = group.map { it }.joinToString(" "),
                 style = MaterialTheme.typography.headlineMedium.copy(letterSpacing = 4.sp),
