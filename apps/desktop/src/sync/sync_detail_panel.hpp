@@ -74,6 +74,7 @@ private:
     QScrollArea* m_scroll = nullptr;
     QWidget* m_body = nullptr;
     Label* m_pathLabel = nullptr;
+    Label* m_contentKindLabel = nullptr;
     Label* m_statusLabel = nullptr;
     Label* m_directionLabel = nullptr;
     Label* m_localLabel = nullptr;

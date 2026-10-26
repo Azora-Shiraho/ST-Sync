@@ -19,6 +19,7 @@
 #include "engine/profile.hpp"
 #include "engine/profile_store.hpp"
 #include "engine/scope_names.hpp"
+#include "engine/tavern_content.hpp"
 #include "engine/toolchain.hpp"
 
 STSYNC_TEST(git_quoted_paths_decode_known_utf8_and_controls) {
@@ -265,6 +266,23 @@ STSYNC_TEST(scope_names_cover_every_persisted_enum) {
           ExclusionReason::kRebuildableCache, ExclusionReason::kDependencyTree}) {
         STSYNC_CHECK(!stsync::desktop::label_for_exclusion_reason(reason).empty());
     }
+}
+
+STSYNC_TEST(tavern_content_paths_are_classified_from_the_mapped_user_root) {
+    using stsync::desktop::TavernContentKind;
+    using stsync::desktop::classify_tavern_content;
+    STSYNC_CHECK_EQ(classify_tavern_content("data/default-user/chats/Alice/20261026.jsonl"),
+                    TavernContentKind::kChat);
+    STSYNC_CHECK_EQ(classify_tavern_content("default-user/worlds/Forest.json"),
+                    TavernContentKind::kWorldbook);
+    STSYNC_CHECK_EQ(classify_tavern_content("default-user/QuickReplies/Default.json"),
+                    TavernContentKind::kPreset);
+    STSYNC_CHECK_EQ(classify_tavern_content("default-user/settings.json"),
+                    TavernContentKind::kSettings);
+    STSYNC_CHECK_EQ(classify_tavern_content("characters/Hero.png"),
+                    TavernContentKind::kCharacter);
+    STSYNC_CHECK_EQ(classify_tavern_content("public/scripts/extensions/example/index.js"),
+                    TavernContentKind::kOther);
 }
 
 STSYNC_TEST(directory_scan_finds_tavern_markers_and_reads_manifest) {

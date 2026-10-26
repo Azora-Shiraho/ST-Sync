@@ -271,7 +271,7 @@ fun EmbeddedSettingsPage(
                 title = "打开酒馆",
                 subtitle = if (instance?.httpReady == true) "在浏览器中打开本机服务" else "服务就绪后可打开",
                 onClick = if (instance?.httpReady == true) ({
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:18884/")))
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
                 }) else null,
             )
         }
@@ -367,6 +367,9 @@ fun EmbeddedSettingsPage(
                             "tavern.start" -> "启动酒馆"
                             "tavern.stop" -> "停止酒馆"
                             "tavern.install" -> "初始化酒馆"
+                            "material.write" -> "写入酒馆资料"
+                            "material.recover" -> "核对资料写入"
+                            "tavern.reload" -> "重新加载酒馆"
                             else -> "酒馆任务"
                         },
                         subtitle = task.detail.ifEmpty { task.state },

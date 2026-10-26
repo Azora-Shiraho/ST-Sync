@@ -259,8 +259,9 @@ QVariant DiffTableModel::data(const QModelIndex& index, int role) const {
             }
             return static_cast<int>(Qt::AlignLeft | Qt::AlignVCenter);
         case Qt::ToolTipRole: {
-            QString tip = QStringLiteral("%1\n状态：%2（core: %3）\n方向：%4\n本机：%5\n另一端：%6")
-                              .arg(record.path, describeAction(record.action),
+            QString tip = QStringLiteral("%1\n资料类型：%2\n状态：%3（core: %4）\n方向：%5\n本机：%6\n另一端：%7")
+                              .arg(record.path, QString::fromUtf8(tavern_content_label(record.contentKind)),
+                                   describeAction(record.action),
                                    QString::fromUtf8(stsync::core::to_string(record.action)),
                                    describeDirection(record.direction),
                                    formatBytes(record.localSize), formatBytes(record.remoteSize));

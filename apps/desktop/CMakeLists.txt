@@ -30,6 +30,8 @@ set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/install_plan.cpp
     src/engine/manifest.hpp
     src/engine/manifest.cpp
+    src/engine/tavern_content.hpp
+    src/engine/tavern_content.cpp
     src/engine/sync_session.hpp
     src/engine/sync_session.cpp
     src/engine/transaction.hpp
@@ -235,6 +237,7 @@ set(STSYNC_SYNC_TEST_ENGINE_SOURCES
     src/engine/scope_names.cpp
     src/engine/toolchain.cpp
     src/engine/manifest.cpp
+    src/engine/tavern_content.cpp
     src/engine/sync_session.cpp
     src/engine/transaction.cpp
     src/engine/executor.cpp

@@ -260,12 +260,12 @@ class AndroidSetupManager(private val context: Context) {
             val dataRoot = importDataIfPresent(id, incoming)
             findSourceRootAndBaseline(incoming, store.get(id) ?: task)
             switchSource(id, incoming, version, task)
-            val existing = runtime.instance()
+            val port = EmbeddedHost.reserveFreshPort(context, runtime.instance().port)
             runtime.update {
                 it.copy(
                     managed = true, state = "stopped", desiredState = "stopped", version = version,
                     installPath = activeSource.absolutePath, dataRoot = dataRoot.absolutePath,
-                    logPath = File(root, "runtime.log").absolutePath, port = 18884, httpReady = false,
+                    logPath = File(root, "runtime.log").absolutePath, port = port, httpReady = false,
                     processId = null, processStartTicks = "", host = "embedded",
                     source = task.source, commit = store.get(id)?.commit.orEmpty(),
                     recoveryPath = store.get(id)?.recoveryPath.orEmpty(), accessUri = task.sourceUri,
@@ -719,12 +719,13 @@ class AndroidSetupManager(private val context: Context) {
             error("恢复失败，当前版本已保留")
         }
         val info = JSONObject(File(backup.parentFile, "runtime.json").takeIf { it.isFile }?.readText() ?: "{}")
+        val port = EmbeddedHost.reserveFreshPort(context, runtime.instance().port)
         runtime.update { it.copy(
             managed = true, state = "stopped", desiredState = "stopped", version = info.optString("version", readVersion(activeSource)),
             installPath = activeSource.absolutePath, httpReady = false, processId = null, processStartTicks = "",
             detail = "已恢复保存的酒馆版本", source = info.optString("source"), commit = info.optString("commit"),
             dataRoot = info.optString("dataRoot", File(root, "data").absolutePath),
-            recoveryPath = displaced.absolutePath, accessUri = info.optString("accessUri"),
+            recoveryPath = displaced.absolutePath, accessUri = info.optString("accessUri"), port = port,
         ) }
         EmbeddedHost.configure(context)
     }

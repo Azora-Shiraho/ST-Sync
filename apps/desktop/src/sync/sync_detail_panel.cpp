@@ -125,6 +125,8 @@ SyncDetailPanel::SyncDetailPanel(QWidget* parent) : QWidget(parent) {
     });
     pathRow->addWidget(m_copyButton, 0, Qt::AlignTop);
     layout->addLayout(pathRow);
+    m_contentKindLabel = new Label(QString(), TextRole::kCaption, m_body);
+    layout->addWidget(m_contentKindLabel);
     layout->addWidget(new Divider(m_body));
 
     m_statePill = new StatusPill(m_body);
@@ -273,6 +275,8 @@ void SyncDetailPanel::closePanel(bool animate) {
 void SyncDetailPanel::updateContent() {
     m_pathLabel->setText(m_record.path);
     m_pathLabel->setToolTip(m_record.path);
+    m_contentKindLabel->setText(QStringLiteral("资料类型：%1")
+                                     .arg(QString::fromUtf8(tavern_content_label(m_record.contentKind))));
     // Same text the difference table shows for this row, from the same function.
     m_decisionText = decisionText(m_record);
     const bool conflict = isConflictAction(m_record.action);

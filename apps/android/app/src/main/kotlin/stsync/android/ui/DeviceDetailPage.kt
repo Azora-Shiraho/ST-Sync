@@ -81,12 +81,24 @@ fun DeviceDetailPage(
             )
             if (node.hasShare(peer)) {
                 RowDivider()
-                ListRow(title = "完整位置", subtitle = node.sharedPath(peer))
+                ListRow(title = "共享来源", subtitle = node.sharedPath(peer))
             }
             RowDivider()
-            ListRow(title = "共享内置酒馆角色", onClick = {
-                shareError = runCatching { node.shareEmbeddedCharacters(peer) }.exceptionOrNull()?.let { "请先准备内置酒馆" }
-            })
+            ListRow(
+                title = "共享内置酒馆资料",
+                subtitle = "角色、聊天、世界书与预设；切换当前共享来源",
+                onClick = {
+                    shareError = runCatching { node.shareEmbeddedData(peer) }.exceptionOrNull()?.let { "请先准备内置酒馆资料" }
+                },
+            )
+            RowDivider()
+            ListRow(
+                title = "作为电脑初始化来源",
+                subtitle = "电脑首次设置用；切换当前共享来源",
+                onClick = {
+                    shareError = runCatching { node.shareEmbeddedSetup(peer) }.exceptionOrNull()?.let { "请先准备内置酒馆与资料" }
+                },
+            )
             RowDivider()
             ListRow(
                 title = if (node.hasShare(peer)) "更换共享文件夹" else "选择共享文件夹",

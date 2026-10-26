@@ -22,7 +22,7 @@ const characterStageRoot = path.join(tavernRoot, 'material-staging');
 const deploymentRoot = path.join(tavernRoot, 'material-deployments');
 const characterRoot = path.join(dataRoot, 'default-user', 'characters');
 const maxCharacterBytes = 32 * 1024 * 1024;
-const servicePort = 18882;
+let servicePort = 18882;
 const releaseTag = '1.19.0';
 const releaseCommitPrefix = '7e8663c';
 const repositoryUrl = 'https://github.com/SillyTavern/SillyTavern.git';
@@ -152,6 +152,7 @@ function requestReady() {
 async function tavernStatus() {
   const instance = readInstance();
   if (!instance) return { managed: false, desiredState: 'stopped', state: 'not_prepared', detail: '专用酒馆尚未准备。', port: servicePort };
+  servicePort = Number(instance.port || servicePort);
   const processIdentity = verifiedServerProcess(instance);
   const ready = processIdentity ? await requestReady() : false;
   const state = ready ? 'ready' : processIdentity ? 'starting' : 'stopped';
@@ -358,6 +359,39 @@ function materialRecords(taskId) {
 async function assertCharacterStopped() {
   const status = await tavernStatus();
   if (!status.managed || status.desiredState !== 'stopped' || status.httpReady || status.process) throw new Error('请先保存并停止 Termux 酒馆，再写入角色卡。');
+}
+
+async function allocateServicePort(excluded) {
+  for (let attempt = 0; attempt < 128; attempt += 1) {
+    const candidate = await new Promise((resolve, reject) => {
+      const probe = net.createServer();
+      probe.once('error', reject);
+      probe.listen(0, '127.0.0.1', () => {
+        const value = probe.address().port;
+        probe.close(error => error ? reject(error) : resolve(value));
+      });
+    });
+    if (!excluded.has(candidate)) return candidate;
+  }
+  throw new Error('无法为 Termux 酒馆分配新的本机端口。');
+}
+
+async function rotateServicePort() {
+  await assertCharacterStopped();
+  const instance = readInstance();
+  if (!instance) throw new Error('Termux 酒馆实例记录不可用。');
+  const previous = Number(instance.port || servicePort);
+  const retired = new Set((Array.isArray(instance.retiredPorts) ? instance.retiredPorts : [])
+    .filter(value => Number.isInteger(value) && value > 0 && value <= 65535));
+  retired.add(previous);
+  const next = await allocateServicePort(retired);
+  retired.add(next);
+  instance.retiredPorts = [...retired].sort((left, right) => left - right);
+  instance.port = next;
+  instance.updatedAt = new Date().toISOString();
+  writeJsonAtomic(instancePath, instance);
+  servicePort = next;
+  return { previousPort: previous, port: next };
 }
 
 function saveCharacterBaseline(record) {
@@ -608,6 +642,7 @@ async function startTavern(task) {
   if (characterDeploymentBusy || activeCharacterDeployments.size) throw new Error('角色资料正在写入，请稍后启动酒馆。');
   let instance = readInstance();
   if (!instance) instance = await prepareTavern(task);
+  servicePort = Number(instance.port || servicePort);
   const current = await tavernStatus();
   if (current.httpReady) {
     instance.desiredState = 'running';
@@ -680,6 +715,7 @@ async function stopTavern(stopTask = null) {
   if (cancelledPriorTask) persistTasks();
   const instance = readInstance();
   if (!instance) return { managed: false, state: 'not_prepared', desiredState: 'stopped', detail: '没有已接管的专用实例。' };
+  servicePort = Number(instance.port || servicePort);
   instance.desiredState = 'stopped';
   instance.updatedAt = new Date().toISOString();
   writeJsonAtomic(instancePath, instance);
@@ -780,7 +816,7 @@ const server = http.createServer(async (request, response) => {
     return send(response, 401, { error: 'unauthorized' });
   }
   if (request.method === 'GET' && request.url === '/v1/health') return send(response, 200, { service: 'stsync-termux-proxy', protocol: proxyProtocol, pid: process.pid, ready: true });
-  if (request.method === 'GET' && request.url === '/v1/capabilities') return send(response, 200, { protocol: proxyProtocol, operations: ['runtime.inspect', 'task.submit', 'task.query', 'task.cancel', 'tavern.prepare', 'tavern.status', 'tavern.start', 'tavern.stop', 'tavern.logs', 'characters.preview', 'characters.deploy', 'characters.recover', 'proxy.shutdown'] });
+  if (request.method === 'GET' && request.url === '/v1/capabilities') return send(response, 200, { protocol: proxyProtocol, operations: ['runtime.inspect', 'task.submit', 'task.query', 'task.cancel', 'tavern.prepare', 'tavern.status', 'tavern.start', 'tavern.stop', 'tavern.rotate-port', 'tavern.logs', 'characters.preview', 'characters.deploy', 'characters.recover', 'proxy.shutdown'] });
   if (request.method === 'GET' && request.url === '/v1/runtime') return send(response, 200, { node: process.version, architecture: process.arch, home: process.env.HOME || '', prefix: process.env.PREFIX || '', workingDirectory: root, port });
   const characterUpload = request.url.match(/^\/v1\/characters\/staging\/([a-f0-9]{32})$/i);
   if (characterUpload && request.method === 'PUT') return receiveCharacter(request, response, characterUpload[1]);
@@ -826,6 +862,10 @@ const server = http.createServer(async (request, response) => {
     return send(response, 200, task);
   }
   if (request.method === 'GET' && request.url === '/v1/tavern/status') return send(response, 200, await tavernStatus());
+  if (request.method === 'POST' && request.url === '/v1/tavern/rotate-port') {
+    try { return send(response, 200, await rotateServicePort()); }
+    catch (error) { return send(response, 409, { error: String(error.message || error).slice(0, 400) }); }
+  }
   if (request.method === 'GET' && request.url === '/v1/tavern/logs') {
     const file = path.join(logsRoot, 'sillytavern.log');
     const lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').slice(-120) : [];

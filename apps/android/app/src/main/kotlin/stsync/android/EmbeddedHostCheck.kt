@@ -2,6 +2,10 @@ package stsync.android
 
 import android.content.Context
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -36,12 +40,52 @@ object EmbeddedHostCheck {
                 EmbeddedHost.prepare(context)
                 observe("prepared")
             }
+            val dataRoot = File(context.filesDir, "embedded/data/default-user").apply { mkdirs() }
+            File(dataRoot, "settings.json").let { if (!it.isFile) it.writeText("{}") }
             EmbeddedHost.start(context); val first = waitFor(true); observe("started")
             before = hashes()
             EmbeddedHost.stop(context); waitFor(false); observe("stopped_again")
             EmbeddedHost.start(context); val second = waitFor(true); observe("restarted")
             require(first.processId != second.processId && second.generation > first.generation)
             require(before == hashes()) { "character data changed during lifecycle" }
+
+            val stamp = System.currentTimeMillis().toString()
+            val filename = "STSync QA $stamp.png"
+            val card = context.assets.open("characters/termux-material-card.png").use { it.readBytes() }
+            val chatPath = "chats/${filename.removeSuffix(".png")}/接续验收.jsonl"
+            val chat = "{\"user_name\":\"STSync QA\",\"character_name\":\"STSync QA\",\"chat_metadata\":{}}\n" +
+                "{\"name\":\"STSync QA\",\"is_user\":false,\"mes\":\"QA continuation\",\"extra\":{\"qa\":true}}\n"
+            val inbox = NativeInbox(context)
+            fun receive(path: String, bytes: ByteArray): String {
+                val digest = "sha256:" + NativeInbox.sha256Hex(bytes)
+                val writer = inbox.begin("qa-embedded-peer", "qa-embedded-map-$stamp", "qa-embedded-root-$stamp",
+                    NativeInbox.Entry(path, bytes.size.toLong(), digest, System.currentTimeMillis() * 1_000_000L), 1)
+                writer.append(bytes)
+                return writer.finish(digest).taskId
+            }
+            val cardTask = receive("characters/$filename", card)
+            val chatTask = receive(chatPath, chat.toByteArray(Charsets.UTF_8))
+            val oldPort = second.port
+            EmbeddedHost.pauseForDeployment(context)
+            val deployment = CharacterDeployment(context)
+            val cardPreview = deployment.preview(cardTask)
+            val chatPreview = deployment.preview(chatTask)
+            deployment.deploy(cardPreview, true, false)
+            deployment.deploy(chatPreview, true, false)
+            require(File(dataRoot, "characters/$filename").readBytes().contentEquals(card))
+            require(File(dataRoot, chatPath).readText(Charsets.UTF_8) == chat)
+            val newPort = EmbeddedHost.reloadAfterDeployment(context)
+            require(newPort != oldPort && !EmbeddedHost.ready(oldPort)) { "旧页面地址仍可连接。" }
+            require(runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", oldPort), 500) } }.isFailure)
+            val loaded = awaitCharacter(newPort, filename)
+            require(loaded.first) { "SillyTavern 未在角色列表中加载新角色。" }
+            result.put("materialWriteVerified", true).put("chatPath", chatPath)
+                .put("oldPort", oldPort).put("newPort", newPort)
+                .put("oldPageRejected", true).put("characterLoadedByOfficialApi", true)
+                .put("loadedCharacterName", loaded.second)
+            require(NativeInbox.sha256File(File(dataRoot, chatPath)) ==
+                "sha256:" + NativeInbox.sha256Hex(chat.toByteArray(Charsets.UTF_8)))
+
             EmbeddedHost.stop(context); waitFor(false); observe("final_stopped")
             result.put("passed", true).put("charactersPreserved", true)
         } catch (error: Exception) {
@@ -50,5 +94,51 @@ object EmbeddedHostCheck {
         }
         result.put("observations", observations).put("tasks", RuntimeStore(context, "embedded").tasks().size)
         File(context.filesDir, "embedded-lifecycle-check.json").writeText(result.toString(2))
+    }
+
+    private fun awaitCharacter(port: Int, filename: String): Pair<Boolean, String> {
+        var lastName = ""
+        repeat(30) {
+            val base = "http://127.0.0.1:$port"
+            val csrf = (URL("$base/csrf-token").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3000
+                readTimeout = 5000
+            }
+            val token: String
+            val cookie: String
+            try {
+                val status = csrf.responseCode
+                val body = (if (status == 200) csrf.inputStream else csrf.errorStream)?.bufferedReader()
+                    ?.use { it.readText() }.orEmpty()
+                if (status != 200) return@repeat
+                token = JSONObject(body).getString("token")
+                cookie = csrf.getHeaderFields()["Set-Cookie"].orEmpty().joinToString("; ") { it.substringBefore(';') }
+            } finally { csrf.disconnect() }
+
+            val connection = (URL("$base/api/characters/all").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 3000
+                readTimeout = 5000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("X-CSRF-Token", token)
+                if (cookie.isNotBlank()) setRequestProperty("Cookie", cookie)
+            }
+            try {
+                connection.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+                val status = connection.responseCode
+                val body = (if (status == 200) connection.inputStream else connection.errorStream)?.bufferedReader()
+                    ?.use { it.readText() }.orEmpty()
+                if (status != 200) return@repeat
+                val values = JSONArray(body)
+                val match = List(values.length()) { values.optJSONObject(it) }
+                    .firstOrNull { it?.optString("avatar") == filename }
+                if (match != null) return true to match.optString("name")
+                lastName = List(values.length()) { values.optJSONObject(it)?.optString("name") }
+                    .filterNotNull().filter(String::isNotBlank).joinToString(", ")
+            } finally { connection.disconnect() }
+            Thread.sleep(500)
+        }
+        return false to lastName
     }
 }

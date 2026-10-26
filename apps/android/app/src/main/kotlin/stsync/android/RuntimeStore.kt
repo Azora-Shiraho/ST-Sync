@@ -81,7 +81,9 @@ class RuntimeStore(context: Context, private val host: String) {
     }
     fun saveTasks(tasks: List<RuntimeTask>) = access(true) { value ->
         val remoteIds = tasks.mapTo(mutableSetOf()) { it.id }
-        val local = decodeTasks(value).filter { it.operation.startsWith("character.") && it.id !in remoteIds }
+        val local = decodeTasks(value).filter {
+            (it.operation.startsWith("character.") || it.operation.startsWith("material.")) && it.id !in remoteIds
+        }
         encodeTasks(value, tasks + local)
     }
     fun operation(

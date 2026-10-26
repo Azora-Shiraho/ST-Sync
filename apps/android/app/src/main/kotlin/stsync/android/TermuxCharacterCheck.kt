@@ -5,6 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URL
 import java.security.MessageDigest
 import java.time.Instant
@@ -127,16 +129,25 @@ object TermuxCharacterCheck {
                 .put("scopeSame", repeatedPreview.scope == preview.scope)
                 .put("hostSame", repeatedPreview.host == preview.host))
 
-            val attempt = CharacterDeploymentCoordinator(app, "termux").deploy(preview, true, false) { false }
-            check(TermuxProxyClient.characterVerified(app, received.taskId))
-            result.put("transaction", attempt).put("writeVerified", true)
-
+            val oldPort = stopped.port
             awaitOperation(app, "tavern.start")
+            val runningBeforeWrite = awaitRuntime(app, true)
+            check(runningBeforeWrite.port == oldPort)
+            val deployment = CharacterDeploymentCoordinator(app, "termux").deploy(preview, true, false) { false }
+            check(deployment.reloaded) { "资料已写入，但酒馆没有重新加载。" }
+            check(TermuxProxyClient.characterVerified(app, received.taskId))
+            result.put("transaction", deployment.attempt).put("writeVerified", true)
+                .put("pausedAndReloaded", deployment.reloaded).put("previousPort", oldPort)
+
             val running = awaitRuntime(app, true)
+            check(running.port != oldPort) { "旧页面端口被重复使用。" }
+            check(runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", oldPort), 500) } }.isFailure) {
+                "旧页面仍能连接到酒馆。"
+            }
             val loaded = awaitCharacter(running.port, filename)
             check(loaded.first) { "SillyTavern 未在角色列表中加载验收卡。" }
             result.put("loadedByOfficialApi", true).put("loadedName", loaded.second)
-                .put("runningGeneration", running.generation)
+                .put("runningGeneration", running.generation).put("newPort", running.port)
             result.put("passed", true)
         } catch (error: Exception) {
             result.put("failure", "${error.javaClass.simpleName}: ${error.message.orEmpty()}")

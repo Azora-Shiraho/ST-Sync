@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "app/icons.hpp"
+#include "engine/tavern_content.hpp"
 #include "engine/sync_session.hpp"
 #include "stsync/core/judgement.hpp"
 #include "stsync/core/plan.hpp"
@@ -19,6 +20,7 @@ namespace stsync::desktop {
 // disagree about what an entry means.
 struct DiffRecord {
     QString path;
+    TavernContentKind contentKind{TavernContentKind::kOther};
     stsync::core::SyncAction action{stsync::core::SyncAction::kNone};
     stsync::core::SyncDirection direction{stsync::core::SyncDirection::kNone};
     stsync::core::DecisionChoice decision{stsync::core::DecisionChoice::kUnresolved};
@@ -54,6 +56,7 @@ struct DiffRecord {
 inline DiffRecord record_from_session_item(const SyncItem& item) {
     DiffRecord record;
     record.path = QString::fromStdString(item.path);
+    record.contentKind = classify_tavern_content(item.path);
     record.action = item.judgement.action;
     record.direction = item.judgement.direction;
     record.decision = item.entry.decision;

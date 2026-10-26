@@ -5,6 +5,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import stsync.android.CharacterDeployment
 import stsync.android.CharacterDeploymentCoordinator
+import stsync.android.TavernMaterial
 
 @Composable
 fun CharacterDeploymentSection(taskId: String) {
@@ -20,7 +21,7 @@ fun CharacterDeploymentSection(taskId: String) {
     LaunchedEffect(taskId, host) {
         if (CharacterDeploymentCoordinator(context, host).verified(taskId)) message = "已写入并核验"
     }
-    SectionHeader("写入酒馆")
+    SectionHeader("写入酒馆资料")
     ListGroup {
         ListRow(title = "内置酒馆", subtitle = if (host == "embedded") "当前目标" else "选择后写入独立运行环境", onClick = {
             if (!busy && host != "embedded") { host = "embedded"; preview = null; confirmed = false; message = "" }
@@ -33,30 +34,43 @@ fun CharacterDeploymentSection(taskId: String) {
                 busy = true
                 runCatching { CharacterDeploymentCoordinator(context, host).preview(taskId) }
                     .onSuccess { preview = it; message = ""; confirmed = false }
-                    .onFailure { message = if (host == "termux") "Termux 酒馆暂不可用，请检查设置中的授权与运行状态" else "暂存已保留，请检查角色卡与酒馆资料" }
+                    .onFailure { message = it.message?.takeIf { detail -> detail.contains("暂存") }
+                        ?: if (host == "termux") "Termux 酒馆暂不可用，请检查设置中的授权与运行状态" else "暂存已保留，请检查资料类型与酒馆状态" }
                 busy = false
             }
         })
         preview?.let { current ->
-            ListRow(title = current.name, subtitle = if (current.targetDigest == null) "新增角色" else "已有同名角色")
-            ListRow(title = "已保存并关闭酒馆页面", subtitle = if (confirmed) "已确认" else "保存后停止酒馆，再确认此项", onClick = { confirmed = !confirmed })
+            ListRow(
+                title = current.relativePath,
+                subtitle = "${current.kind.label} · ${if (current.targetDigest == null) "新增" else "目标已有内容"}",
+            )
+            ListRow(
+                title = "已保存资料并关闭酒馆页面",
+                subtitle = if (confirmed) "已确认；写入时会暂停酒馆并重新加载" else "保存并关闭页面后确认",
+                onClick = { confirmed = !confirmed },
+            )
             fun write(overwrite: Boolean) {
                 if (busy || !confirmed) return
                 scope.launch {
                     busy = true
                     cancelRequested.set(false)
                     runCatching { CharacterDeploymentCoordinator(context, host).deploy(current, confirmed, overwrite) { cancelRequested.get() } }
-                        .onSuccess { message = "已写入并核验"; preview = null; confirmed = false }
-                        .onFailure { message = if (host == "termux") "写入未完成，暂存与备份已保留。请检查酒馆状态后重新预览" else "写入未完成，暂存与备份已保留。请停止酒馆并重新预览" }
+                        .onSuccess {
+                            message = if (it.reloaded) "已写入、核验并重新加载" else if (host == "embedded") {
+                                "资料已写入并核验；酒馆启动未完成，可在设置中重新打开"
+                            } else "资料已写入并核验；酒馆启动未完成，可在设置中重新打开"
+                            preview = null
+                            confirmed = false
+                        }
+                        .onFailure { message = "写入暂未完成，暂存与备份已保留。请处理后重新预览" }
                     busy = false
                 }
             }
             if (current.targetDigest != null && current.targetDigest != current.receivedDigest) {
-                ListRow(title = "保留两份", onClick = {
+                if (TavernMaterial.canFork(current.relativePath)) ListRow(title = "保留两份", onClick = {
                     if (!busy) scope.launch {
                         busy = true
-                        val name = current.name.removeSuffix(".png") + "-" + java.util.UUID.randomUUID().toString().take(8) + ".png"
-                        runCatching { CharacterDeploymentCoordinator(context, host).preview(taskId, name) }
+                        runCatching { CharacterDeploymentCoordinator(context, host).previewFork(taskId, current.relativePath) }
                             .onSuccess { preview = it; confirmed = false }
                             .onFailure { message = "请重新预览" }
                         busy = false

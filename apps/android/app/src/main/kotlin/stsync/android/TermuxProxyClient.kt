@@ -1,5 +1,7 @@
 package stsync.android
 
+import android.content.Intent
+import android.net.Uri
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -110,6 +112,27 @@ object TermuxProxyClient {
         return result.takeIf { it.has("id") }?.let(::parseTask)
     }
 
+    suspend fun pauseForDeployment(context: Context) = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val token = savedToken(app) ?: error("Termux 运行服务暂不可用。")
+        val initial = tavernStatus(app)
+        check(initial.managed) { "Termux 酒馆尚未准备。" }
+        if (initial.state == "stopped" && initial.desiredState == "stopped" &&
+            initial.processId == null && !initial.httpReady) return@withContext
+        val task = submitOperationInternal(app, "tavern.stop") ?: error("未能提交酒馆暂停任务。")
+        repeat(120) {
+            val current = tavernStatus(app)
+            if (current.state == "stopped" && current.desiredState == "stopped" &&
+                current.processId == null && !current.httpReady) return@withContext
+            val latest = request(token, "GET", "/v1/tasks/${task.id}")
+            if (latest != null && latest.optString("state") in setOf("failed", "cancelled", "waiting_recovery")) {
+                error(latest.optString("detail").ifBlank { "酒馆暂停未完成。" })
+            }
+            kotlinx.coroutines.delay(250)
+        }
+        error("酒馆仍在停止，暂存资料已保留。")
+    }
+
     suspend fun queryTasks(context: Context): List<TermuxBusinessTask> = withContext(Dispatchers.IO) {
         val store = RuntimeStore(context, "termux")
         val token = savedToken(context.applicationContext) ?: return@withContext store.tasks()
@@ -215,6 +238,29 @@ object TermuxProxyClient {
             check(result.optString("state") == "verified" && result.optString("digest") == preview.receivedDigest)
             result.getString("attempt")
         }
+    }
+
+    suspend fun reloadAfterDeployment(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val token = savedToken(app) ?: error("Termux 运行服务暂不可用。")
+        val rotated = requestStrict(token, "POST", "/v1/tavern/rotate-port")
+        val expectedPort = rotated.getInt("port")
+        require(expectedPort in 1..65535 && expectedPort != rotated.getInt("previousPort"))
+        val task = submitOperationInternal(app, "tavern.start") ?: error("未能重新启动酒馆。")
+        repeat(120) {
+            val status = tavernStatus(app)
+            if (status.httpReady && status.port == expectedPort) {
+                app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:$expectedPort/"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return@withContext true
+            }
+            val current = request(token, "GET", "/v1/tasks/${task.id}")
+            if (current != null && current.optString("state") in setOf("failed", "cancelled", "waiting_recovery")) {
+                error(current.optString("detail").ifBlank { "酒馆启动未完成。" })
+            }
+            kotlinx.coroutines.delay(500)
+        }
+        false
     }
 
     suspend fun characterVerified(context: Context, taskId: String): Boolean = withContext(Dispatchers.IO) {
@@ -324,7 +370,8 @@ object TermuxProxyClient {
         val operations = capabilities.optJSONArray("operations") ?: return null
         if (capabilities.optInt("protocol") != 2 || !operations.toString().contains("tavern.prepare") || !operations.toString().contains("tavern.start") ||
             !operations.toString().contains("characters.preview") || !operations.toString().contains("characters.deploy") ||
-            !operations.toString().contains("characters.recover")) return null
+            !operations.toString().contains("characters.recover") ||
+            !operations.toString().contains("tavern.rotate-port")) return null
         return TermuxProxyStatus(
             ready = true,
             reused = true,

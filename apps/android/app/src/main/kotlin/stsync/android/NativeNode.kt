@@ -79,9 +79,16 @@ class NativeNode(private val context: Context) : AutoCloseable {
         state.value = state.value.copy(sharesRevision = state.value.sharesRevision + 1)
     }
     @Synchronized
-    fun shareEmbeddedCharacters(peer: String) {
+    fun shareEmbeddedData(peer: String) {
         require(prefs.contains(peer))
-        shares.allowEmbedded(peer)
+        shares.allowEmbeddedData(peer)
+        state.value = state.value.copy(sharesRevision = state.value.sharesRevision + 1)
+    }
+
+    @Synchronized
+    fun shareEmbeddedSetup(peer: String) {
+        require(prefs.contains(peer))
+        shares.allowEmbeddedSetup(peer)
         state.value = state.value.copy(sharesRevision = state.value.sharesRevision + 1)
     }
 

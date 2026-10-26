@@ -4,8 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.ComponentName
 import android.content.ServiceConnection
+import android.net.Uri
 import android.os.IBinder
 import java.io.File
+import java.io.FileOutputStream
+import java.net.ServerSocket
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import org.json.JSONArray
 import java.util.zip.ZipInputStream
 
 object EmbeddedHost {
@@ -18,9 +24,10 @@ object EmbeddedHost {
         try {
             prepareComponents(context)
             val root = File(context.filesDir, "embedded")
+            val port = reserveFreshPort(context, store.instance().port)
             val manifest = org.json.JSONObject(context.assets.open("embedded-components.json").bufferedReader().use { it.readText() })
             store.update { it.copy(managed = true, state = "stopped", version = "1.19.0", installPath = File(root, "tavern").path,
-                dataRoot = File(root, "data").path, logPath = File(root, "runtime.log").path, port = 18884,
+                dataRoot = File(root, "data").path, logPath = File(root, "runtime.log").path, port = port,
                 source = "bundled", commit = manifest.getString("sourceCommit"), detail = "随包酒馆组件已准备") }
             configure(context)
             writeBaseline(context, File(root, "tavern"), manifest.getString("sourceCommit"))
@@ -29,7 +36,7 @@ object EmbeddedHost {
     }
     private fun prepareComponents(context: Context) = RuntimeLease.exclusive(context) {
         val root = File(context.filesDir, "embedded").apply { mkdirs() }
-        require(!ready()) { "runtime must be stopped before preparing components" }
+            require(!ready(RuntimeStore(context, "embedded").instance().port)) { "runtime must be stopped before preparing components" }
         require(File(root, "desired-state").takeIf { it.isFile }?.readText() != "running") { "runtime intent must be stopped" }
         val manifest = org.json.JSONObject(context.assets.open("embedded-components.json").bufferedReader().use { it.readText().removePrefix("\uFEFF") })
         require(manifest.getString("node") == "24.22.1" && manifest.getString("mobile") == "24.22.1-0")
@@ -110,6 +117,56 @@ object EmbeddedHost {
             })();
             import(require('node:url').pathToFileURL(process.argv[1]).href).catch(e=>{console.error(e.stack);process.exitCode=1});
         """.trimIndent())
+    }
+
+    private fun retiredPortFile(context: Context) = File(context.filesDir, "embedded/retired-ports.json")
+
+    internal fun reserveFreshPort(context: Context, currentPort: Int): Int {
+        val retiredFile = retiredPortFile(context)
+        val retired: MutableSet<Int> = if (retiredFile.isFile) {
+            val values = JSONArray(retiredFile.readText())
+            MutableList(values.length()) { values.getInt(it) }.toMutableSet()
+        } else mutableSetOf()
+        if (currentPort in 1..65535) retired += currentPort
+        repeat(128) {
+            val candidate = ServerSocket(0).use { it.localPort }
+            if (candidate !in retired) {
+                retired += candidate
+                val temporary = File(retiredFile.parentFile, retiredFile.name + ".tmp")
+                FileOutputStream(temporary).use { output ->
+                    output.write(JSONArray(retired.sorted()).toString().toByteArray())
+                    output.fd.sync()
+                }
+                Files.move(temporary.toPath(), retiredFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                RuntimeStore(context, "embedded").update { it.copy(port = candidate, httpReady = false) }
+                return candidate
+            }
+        }
+        error("无法为酒馆分配新的本机端口")
+    }
+
+    fun rotatePort(context: Context): Int = RuntimeLease.exclusive(context) {
+        val instance = snapshot(context)
+        require(instance.desiredState == "stopped" && instance.state == "stopped" && instance.processId == null) {
+            "酒馆仍在停止，请稍后重试"
+        }
+        val port = reserveFreshPort(context, instance.port)
+        configure(context)
+        port
+    }
+
+    fun reloadAfterDeployment(context: Context): Int {
+        val port = rotatePort(context)
+        start(context)
+        repeat(120) {
+            if (snapshot(context).httpReady) {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:$port/"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return port
+            }
+            Thread.sleep(250)
+        }
+        error("资料已写入，酒馆仍在启动；可在设置中再次打开酒馆")
     }
 
     fun runTool(context: Context, taskId: String, working: File, script: File): Int {
@@ -203,7 +260,8 @@ object EmbeddedHost {
         val ticks = pid?.let(::processTicks).orEmpty()
         val identity = pid != null && ticks.isNotEmpty() && (previous.processId == null ||
             (pid == previous.processId && ticks == previous.processStartTicks))
-        val http = identity && ready()
+        val port = previous.port.takeIf { it in 1..65535 } ?: 18884
+        val http = identity && ready(port)
         val tasks = store.tasks()
         fun recent(task: RuntimeTask): Boolean = runCatching {
             java.time.Duration.between(java.time.Instant.parse(task.updatedAt), java.time.Instant.now()).seconds < 60
@@ -231,16 +289,17 @@ object EmbeddedHost {
         store.update { it.copy(state = phase, httpReady = http,
             processId = if (identity) pid else null, processStartTicks = if (identity) ticks else "") }
         return previous.copy(managed = File(root, "host.js").isFile, state = phase, desiredState = desired,
-            processId = if (identity) pid else null, processStartTicks = if (identity) ticks else "", httpReady = http, host = "embedded", port = 18884)
+            processId = if (identity) pid else null, processStartTicks = if (identity) ticks else "", httpReady = http, host = "embedded", port = port)
     }
-    fun ready(): Boolean = runCatching {
-        val connection = java.net.URL("http://127.0.0.1:18884/").openConnection() as java.net.HttpURLConnection
+    fun ready(port: Int = 18884): Boolean = runCatching {
+        val connection = java.net.URL("http://127.0.0.1:$port/").openConnection() as java.net.HttpURLConnection
         try {
             connection.connectTimeout = 700
             connection.readTimeout = 700
             connection.responseCode == 200
         } finally { connection.disconnect() }
     }.getOrDefault(false)
+    fun ready(context: Context): Boolean = ready(RuntimeStore(context, "embedded").instance().port)
     fun stop(context: Context) {
         val root = File(context.filesDir, "embedded").apply { mkdirs() }
         snapshot(context)
@@ -263,5 +322,19 @@ object EmbeddedHost {
             override fun onServiceDisconnected(name: ComponentName) = Unit
         }
         context.bindService(Intent(context, EmbeddedHostService::class.java), connection, 0)
+    }
+
+    fun pauseForDeployment(context: Context) {
+        val initial = snapshot(context)
+        if (initial.state == "stopped" && initial.desiredState == "stopped" &&
+            initial.processId == null && !ready(initial.port)) return
+        stop(context)
+        repeat(120) {
+            val current = snapshot(context)
+            if (current.state == "stopped" && current.desiredState == "stopped" &&
+                current.processId == null && !ready(current.port)) return
+            Thread.sleep(250)
+        }
+        error("酒馆仍在停止，暂存资料已保留。")
     }
 }

@@ -573,6 +573,27 @@ STSYNC_TEST(p3_same_name_conflict_needs_a_decision_and_can_keep_both) {
     STSYNC_CHECK(read_text(item.remote_file_dir() / "cards" / "hero (2).png") == "local-version");
 }
 
+STSYNC_TEST(p3_diverged_chat_is_preserved_as_two_complete_files) {
+    Case item = make_case("chat-fork");
+    const std::string local_chat = "{\"user_name\":\"QA\"}\n{\"mes\":\"local branch\",\"extra\":{\"keep\":true}}\n";
+    const std::string remote_chat = "{\"user_name\":\"QA\"}\n{\"mes\":\"remote branch\",\"extra\":{\"keep\":true}}\n";
+    write_text(item.local_file_dir() / "chats" / "alice" / "20261026.jsonl", local_chat);
+    write_text(item.remote_file_dir() / "chats" / "alice" / "20261026.jsonl", remote_chat);
+
+    SyncSession session = build(item, empty_baseline(item.mapping_id(), item.device_pair()));
+    const std::string fork_path = "chats/alice/20261026 (2).jsonl";
+    STSYNC_CHECK(decide(session, "chats/alice/20261026.jsonl",
+                        core::DecisionChoice::kKeepBothRenamed, fork_path));
+    const ExecuteOutcome outcome = execute_plan(
+        plan_execution(session, item.task_stamp + "-fork", item.local_root(), item.remote_root()),
+        item.remote_space);
+    STSYNC_CHECK(outcome.ok);
+    STSYNC_CHECK_EQ(read_text(item.remote_file_dir() / "chats" / "alice" / "20261026.jsonl"),
+                    remote_chat);
+    STSYNC_CHECK_EQ(read_text(item.remote_file_dir() / "chats" / "alice" / "20261026 (2).jsonl"),
+                    local_chat);
+}
+
 STSYNC_TEST(p3_delete_versus_modify_conflict_resolves_by_decision) {
     Case item = make_case("delete-modify");
     const std::string original = "original-content";
