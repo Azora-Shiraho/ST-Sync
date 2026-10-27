@@ -46,6 +46,7 @@ class CharacterDeploymentCoordinator(context: Context, private val host: String)
         preview: CharacterDeployment.Preview,
         savedAndClosed: Boolean,
         overwrite: Boolean,
+        openBrowser: Boolean = true,
         cancelled: () -> Boolean,
     ): DeploymentResult {
         require(preview.host == host)
@@ -75,7 +76,7 @@ class CharacterDeploymentCoordinator(context: Context, private val host: String)
             throw error
         }
         val reloaded = runCatching { withContext(Dispatchers.IO) {
-            if (host == "embedded") EmbeddedHost.reloadAfterDeployment(app)
+            if (host == "embedded") EmbeddedHost.reloadAfterDeployment(app, openBrowser)
             else check(TermuxProxyClient.reloadAfterDeployment(app)) { "酒馆启动未完成" }
         } }
             .onFailure { store.operation("tavern.reload", "failed", preview.taskId, it.message.orEmpty().take(600)) }

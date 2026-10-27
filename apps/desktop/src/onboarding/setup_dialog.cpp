@@ -596,9 +596,17 @@ void SetupDialog::selectBranch(int branch) {
 }
 
 void SetupDialog::setFolderPath(const QString& path) {
-    if (m_existingPath != nullptr) {
+    if (m_branch == kPeer && m_peerPath != nullptr) {
+        m_peerPath->setText(path);
+        if (m_peerPathField != nullptr) m_peerPathField->clearError();
+    } else if (m_branch == kGithub && m_githubPath != nullptr) {
+        m_githubPath->setText(path);
+        if (m_githubField != nullptr) m_githubField->clearError();
+    } else if (m_existingPath != nullptr) {
         m_existingPath->setText(path);
+        if (m_existingField != nullptr) m_existingField->clearError();
     }
+    updateNavigation();
 }
 
 QString SetupDialog::folderPath() const {
@@ -785,9 +793,12 @@ bool SetupDialog::importFromPhone() {
                            : QDir(QFileInfo(isolatedSettings).absolutePath())
                                  .absoluteFilePath(QStringLiteral("native/identity.dpapi"));
     }
-    const QString receiveRoot = QDir(QStandardPaths::writableLocation(
-                                         QStandardPaths::AppLocalDataLocation))
-                                    .absoluteFilePath(QStringLiteral("setup/phone-receive"));
+    QString appDataRoot = qEnvironmentVariable("STSYNC_DATA_DIR");
+    if (appDataRoot.isEmpty()) {
+        appDataRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    }
+    const QString receiveRoot = QDir(appDataRoot).absoluteFilePath(
+        QStringLiteral("setup/phone-receive"));
     if (!QDir().mkpath(receiveRoot)) {
         m_peerPathField->setError(QStringLiteral("无法准备接收位置，请检查应用存储空间。"));
         updateNavigation();
@@ -797,9 +808,9 @@ bool SetupDialog::importFromPhone() {
     NativeConnectionDialog connection(identityPath, this);
     connection.setReceiveDestination(receiveRoot);
     connection.exec();
-    const QVector<NativeTaskRecord> records = connection.latestVerifiedReceivedTasks();
+    QVector<NativeTaskRecord> records = connection.latestVerifiedReceivedTasks();
     if (records.isEmpty()) {
-        m_peerPill->setStatus(Icon::kAlert, QStringLiteral("尚未收到已校验文件"),
+        m_peerPill->setStatus(Icon::kAlert, QStringLiteral("手机共享内容尚未完整接收并校验"),
                               StatusPill::Tone::kWarning);
         updateNavigation();
         return false;
@@ -812,6 +823,21 @@ bool SetupDialog::importFromPhone() {
         updateNavigation();
         return false;
     }
+    QVector<NativeTaskRecord> currentReceiveRecords;
+    currentReceiveRecords.reserve(records.size());
+    for (const NativeTaskRecord& record : records) {
+        const QString stagedPath = QDir::fromNativeSeparators(
+            QFileInfo(record.staged_content_path).canonicalFilePath());
+        if (!stagedPath.isEmpty() && path_is_within(stagedPath, receiveRootCanonical)) {
+            currentReceiveRecords.push_back(record);
+        }
+    }
+    if (currentReceiveRecords.isEmpty()) {
+        m_peerPathField->setError(QStringLiteral("当前接收位置没有可导入的完整资料，请重新接收。"));
+        updateNavigation();
+        return false;
+    }
+    records = std::move(currentReceiveRecords);
     QTemporaryDir staging(QDir(parent).filePath(QStringLiteral(".stsync-phone-XXXXXX")));
     if (!staging.isValid()) {
         m_peerPathField->setError(QStringLiteral("无法创建导入暂存，请检查磁盘空间和权限。"));
@@ -866,8 +892,10 @@ bool SetupDialog::importFromPhone() {
         }
         const QString outputPath = QDir(staging.path()).filePath(relativeText);
         const QFileInfo outputInfo(outputPath);
+        const QString outputParent = QDir::cleanPath(outputInfo.absolutePath());
+        const QString stagingRoot = QDir::cleanPath(staging.path());
         if (!QDir().mkpath(outputInfo.absolutePath()) || outputInfo.isSymLink() ||
-            !path_is_within(outputInfo.absolutePath(), staging.path())) {
+            (outputParent != stagingRoot && !path_is_within(outputParent, stagingRoot))) {
             m_peerPathField->setError(QStringLiteral("无法安全准备导入文件，请检查接收路径。"));
             updateNavigation();
             return false;
@@ -893,6 +921,51 @@ bool SetupDialog::importFromPhone() {
         if (input.error() != QFileDevice::NoError || output.error() != QFileDevice::NoError ||
             copied != record.size_bytes || actual != digest || !output.commit()) {
             m_peerPathField->setError(QStringLiteral("接收文件复验失败，目标目录保持原样。"));
+            updateNavigation();
+            return false;
+        }
+    }
+
+    for (const QString& requiredFile :
+         {QStringLiteral("server.js"), QStringLiteral("package.json"),
+          QStringLiteral("package-lock.json"), QStringLiteral("default/config.yaml")}) {
+        const QFileInfo requiredInfo(QDir(staging.path()).filePath(requiredFile));
+        if (!requiredInfo.isFile() || requiredInfo.isSymLink()) {
+            m_peerPathField->setError(QStringLiteral(
+                "接收内容缺少酒馆运行所需文件。请在手机更新共享内容后重新接收。"));
+            updateNavigation();
+            return false;
+        }
+    }
+
+    const QString user_data_root = QDir(staging.path()).filePath(QStringLiteral("data/default-user"));
+    QFileInfo user_data_info(user_data_root);
+    if (user_data_info.exists() && (user_data_info.isSymLink() || !user_data_info.isDir())) {
+        m_peerPathField->setError(QStringLiteral("初始化资料目录无法安全使用，接收内容仍保留在暂存区。"));
+        updateNavigation();
+        return false;
+    }
+    if (!user_data_info.exists() && !QDir().mkpath(user_data_root)) {
+        m_peerPathField->setError(QStringLiteral("无法准备首次运行资料，接收内容仍保留在暂存区。"));
+        updateNavigation();
+        return false;
+    }
+    const QString initial_settings_path = QDir(user_data_root).filePath(QStringLiteral("settings.json"));
+    const QFileInfo initial_settings_info(initial_settings_path);
+    if (initial_settings_info.exists()) {
+        if (initial_settings_info.isSymLink() || !initial_settings_info.isFile()) {
+            m_peerPathField->setError(QStringLiteral("初始化资料无法安全使用，接收内容仍保留在暂存区。"));
+            updateNavigation();
+            return false;
+        }
+    } else {
+        QSaveFile initial_settings(initial_settings_path);
+        initial_settings.setDirectWriteFallback(false);
+        const QByteArray empty_settings = QByteArrayLiteral("{}");
+        if (!initial_settings.open(QIODevice::WriteOnly) ||
+            initial_settings.write(empty_settings) != empty_settings.size() ||
+            !initial_settings.commit()) {
+            m_peerPathField->setError(QStringLiteral("无法准备首次运行资料，接收内容仍保留在暂存区。"));
             updateNavigation();
             return false;
         }
@@ -1316,7 +1389,9 @@ void SetupDialog::buildProfile() {
         }
         instance.entry_relative_path = entry;
         instance.data_relative_path =
-            candidate.has_data_root ? instance.relative_path + "/data" : std::string();
+            candidate.has_data_root || m_receivedFromPeer
+                ? instance.relative_path + "/data"
+                : std::string();
         instance.version_hint = candidate.version;
         if (candidate.kind == core::LayoutKind::kTavernInLauncher) {
             instance.launcher_relative_path = m_detection.launcher_root;

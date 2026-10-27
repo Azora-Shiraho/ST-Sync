@@ -233,6 +233,19 @@ void TavernRunner::set_spec(const TavernLaunchSpec& spec) {
     refresh();
 }
 
+QString TavernRunner::set_service_port(std::uint16_t port) {
+    if (!m_spec.has_value() || port == 0) {
+        return QStringLiteral("酒馆实例尚未配置有效端口。");
+    }
+    const TavernStatus current = status();
+    if (current.process_live || current.service_reachable || m_starting || m_stopping) {
+        return QStringLiteral("酒馆仍在运行，暂时不能更换端口。");
+    }
+    m_spec->port = port;
+    refresh();
+    return QString();
+}
+
 TavernStatus TavernRunner::status() const {
     TavernStatus status;
     status.state = m_state;

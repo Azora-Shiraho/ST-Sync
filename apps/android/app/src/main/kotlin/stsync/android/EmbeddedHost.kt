@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.ServerSocket
 import java.nio.file.Files
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.StandardCopyOption
 import org.json.JSONArray
 import java.util.zip.ZipInputStream
@@ -155,13 +156,15 @@ object EmbeddedHost {
         port
     }
 
-    fun reloadAfterDeployment(context: Context): Int {
+    fun reloadAfterDeployment(context: Context, openBrowser: Boolean = true): Int {
         val port = rotatePort(context)
         start(context)
         repeat(120) {
             if (snapshot(context).httpReady) {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:$port/"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (openBrowser) {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:$port/"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
                 return port
             }
             Thread.sleep(250)
@@ -230,7 +233,48 @@ object EmbeddedHost {
     }
     fun start(context: Context) {
         if (snapshot(context).httpReady) return
-        RuntimeLease.exclusive(context) { requestStart(context) }
+        RuntimeLease.exclusive(context) {
+            ensureInitialUserSettings(context)
+            requestStart(context)
+        }
+    }
+    private fun ensureInitialUserSettings(context: Context) {
+        val instance = RuntimeStore(context, "embedded").instance()
+        val dataRoot = instance.dataRoot.takeIf { it.isNotBlank() }?.let(::File)
+            ?: File(context.filesDir, "embedded/data")
+        require(!Files.isSymbolicLink(dataRoot.toPath())) { "资料目录无法安全使用" }
+        require(dataRoot.isDirectory || dataRoot.mkdirs()) { "无法准备酒馆资料目录" }
+        val privateRoot = context.filesDir.canonicalFile.toPath()
+        val canonicalDataRoot = dataRoot.canonicalFile.toPath()
+        require(canonicalDataRoot.startsWith(privateRoot) && canonicalDataRoot != privateRoot) {
+            "酒馆资料目录超出应用存储范围"
+        }
+        val userRoot = File(dataRoot, "default-user")
+        require(!Files.isSymbolicLink(userRoot.toPath())) { "用户资料目录无法安全使用" }
+        require(userRoot.isDirectory || userRoot.mkdirs()) { "无法准备用户资料目录" }
+        val settings = File(userRoot, "settings.json")
+        if (settings.exists()) {
+            require(settings.isFile && !Files.isSymbolicLink(settings.toPath())) {
+                "用户设置无法安全使用"
+            }
+            return
+        }
+        val temporary = File(userRoot, ".settings-${java.util.UUID.randomUUID()}.tmp")
+        try {
+            FileOutputStream(temporary).use { output ->
+                output.write("{}".toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            try {
+                Files.move(temporary.toPath(), settings.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: FileAlreadyExistsException) {
+                require(settings.isFile && !Files.isSymbolicLink(settings.toPath())) {
+                    "用户设置无法安全使用"
+                }
+            }
+        } finally {
+            if (temporary.exists()) require(temporary.delete()) { "无法清理临时设置文件" }
+        }
     }
     private fun requestStart(context: Context) {
         val root = File(context.filesDir, "embedded")

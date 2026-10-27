@@ -299,6 +299,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             return
         }
         if (mode == Mode.MANIFEST) return
+        if (state.value.receiving) return
         pending.clear()
         manifestEntries = emptyList()
         manifestMapping = ""
@@ -306,7 +307,15 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         expectedSequence = 0
         manifestBytes = 0
         mode = Mode.MANIFEST
-        publish { it.copy(manifestState = "正在获取清单", message = "", lastError = "") }
+        publish {
+            it.copy(
+                manifestState = "正在获取清单",
+                scopeReady = false,
+                entries = emptyList(),
+                message = "",
+                lastError = "",
+            )
+        }
         link.sendControl(TYPE_MANIFEST_REQUEST, "", JSONObject().put("mapping_id", "").put("root_id", ""))
     }
 

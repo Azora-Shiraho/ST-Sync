@@ -33,7 +33,8 @@ struct SetupDetectionRun;
 // tavern, or receiving from the other end. The existing-folder branch performs a
 // real directory scan and asks the core what the directory is; the download
 // branch records where the installation goes and lets the install page run the
-// real plan; receiving is a later stage and is reported as unavailable.
+// real plan; receiving imports authenticated, verified files into an empty
+// selected directory.
 //
 // The profile is written atomically through ProfileStore and only after
 // validate_profile accepts it. Every failure is shown next to the field it

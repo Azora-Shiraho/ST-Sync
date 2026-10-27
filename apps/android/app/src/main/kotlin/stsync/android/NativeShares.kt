@@ -150,6 +150,7 @@ class NativeShares(private val context: Context) {
     }
 
     fun current(peer: String, expected: Grant) {
+        require(!Thread.currentThread().isInterrupted) { "共享读取已取消" }
         require(grant(peer) == expected)
         when (expected.uri) {
             embeddedUri -> embeddedRoot()
@@ -198,7 +199,8 @@ class NativeShares(private val context: Context) {
         val normalized = TavernMaterial.normalize(path) ?: return false
         val parts = normalized.split('/')
         val lower = parts.map { it.lowercase(Locale.ROOT) }
-        if (lower.any { it in sourceExcluded } || lower.any {
+        val shippedDefaultConfig = lower == listOf("default", "config.yaml")
+        if ((lower.any { it in sourceExcluded } && !shippedDefaultConfig) || lower.any {
                 it.endsWith(".pem") || it.endsWith(".key") || it.endsWith(".p12") || it.endsWith(".pfx")
             }) return false
         if (lower.firstOrNull() == "public" && lower.getOrNull(1)?.let { it in publicUserDirectories } == true) return false

@@ -329,6 +329,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
             m_receive_queue_failed = 0;
             m_batch_receiving = true;
             m_batch_waiting_file = false;
+            m_batch_incomplete = false;
             m_batch_result.clear();
             receive_next_batch_file();
         }
@@ -532,7 +533,8 @@ void NativeConnectionDialog::setReceiveDestination(const QString& path) {
 }
 
 QVector<NativeTaskRecord> NativeConnectionDialog::latestVerifiedReceivedTasks() const {
-    if (m_target_peer.isEmpty() || m_tasks == nullptr || !m_tasks->usable()) return {};
+    if (m_batch_receiving || m_batch_incomplete || m_target_peer.isEmpty() ||
+        m_tasks == nullptr || !m_tasks->usable()) return {};
     const QVector<NativeTaskRecord> records =
         m_tasks->query(m_target_peer, {}, QStringLiteral("receive"), 4096);
     const auto newest = std::find_if(records.cbegin(), records.cend(), [](const auto& record) {
@@ -555,6 +557,7 @@ void NativeConnectionDialog::receive_next_batch_file() {
         m_batch_receiving = false;
         m_batch_waiting_file = false;
         m_receive_current_index = -1;
+        m_batch_incomplete = true;
         m_batch_result = QStringLiteral("已校验暂存 %1 项，失败 %2 项。接收内容仍在暂存区。")
                              .arg(m_receive_queue_completed).arg(m_receive_queue_failed);
         m_file_status->setText(m_batch_result);
@@ -580,6 +583,7 @@ void NativeConnectionDialog::receive_next_batch_file() {
     m_batch_receiving = false;
     m_batch_waiting_file = false;
     m_receive_current_index = -1;
+    m_batch_incomplete = m_receive_queue_failed > 0;
     m_batch_result = QStringLiteral("已校验暂存 %1 项，失败 %2 项。接收内容仍在暂存区。")
                          .arg(m_receive_queue_completed).arg(m_receive_queue_failed);
     m_file_status->setText(m_batch_result);
@@ -649,6 +653,7 @@ bool NativeConnectionDialog::connect_node() {
 }
 
 void NativeConnectionDialog::begin_connection() {
+    if (m_batch_receiving) m_batch_incomplete = true;
     m_session = nullptr; m_socket.reset();
     m_socket = std::make_unique<QSslSocket>();
     m_session = new NativeSession(*m_socket, m_path, m_pin->text().trimmed().toLower(), true, m_socket.get());
@@ -707,6 +712,7 @@ QString NativeConnectionDialog::connection_diagnostic() const {
 
 void NativeConnectionDialog::disconnect_node() {
     m_reconnect = false; m_retry_at = 0;
+    if (m_batch_receiving) m_batch_incomplete = true;
     m_receive_queue.clear();
     m_batch_receiving = false;
     m_batch_waiting_file = false;

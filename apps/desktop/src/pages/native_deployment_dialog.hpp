@@ -36,6 +36,8 @@ private:
 
     void reloadTasks();
     void chooseTargetRoot();
+    void chooseForkTarget();
+    void pauseForDeployment();
     void refreshPreview();
     void refreshRuntimeSnapshot();
     void updateRuntimeSnapshot(const TavernStatus& status);
@@ -52,6 +54,7 @@ private:
                           bool cancelled, const QString& technical_detail = QString());
     void setTechnicalDetails(const QString& detail);
     void setBusy(bool busy);
+    bool rotatePortAndRestart(QString* detail);
 
     QString m_identity_path;
     QString m_peer;
@@ -78,6 +81,8 @@ private:
     QCheckBox* m_backup_confirmation{nullptr};
     QProgressBar* m_progress{nullptr};
     Button* m_choose_target{nullptr};
+    Button* m_fork_target{nullptr};
+    Button* m_pause_service{nullptr};
     Button* m_check_gate{nullptr};
     Button* m_deploy{nullptr};
     Button* m_recover{nullptr};
@@ -93,6 +98,7 @@ private:
     QString m_save_confirmed_utc;
     QString m_selected_target_root;
     QString m_target_file;
+    QString m_fork_relative_path;
     QString m_selected_task_id;
     QString m_technical_details;
     std::optional<DeployGateInput> m_current_gate_input;
@@ -104,5 +110,7 @@ private:
     bool m_task_recovery_blocked{false};
     QString m_recovery_task_id;
     bool m_busy{false};
+    bool m_pause_transition_expected{false};
+    bool m_restart_after_deploy{false};
 };
 }  // namespace stsync::desktop

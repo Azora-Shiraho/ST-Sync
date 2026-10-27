@@ -181,6 +181,15 @@ fun ReceivePage(
                     selectedPaths = if (selected.size == selectablePaths.size) emptyList() else selectablePaths.toList()
                 }.takeIf { notVerified.isNotEmpty() },
             )
+            GlassTextButton(
+                text = "重新读取",
+                onClick = {
+                    selectedPaths = emptyList()
+                    node.push.refresh()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = connected && !received.receiving,
+            )
             ListGroup {
                 received.entries.forEachIndexed { index, file ->
                     if (index > 0) RowDivider()

@@ -83,6 +83,8 @@ public:
     // a matching identity is adopted; a foreign process on the port is reported
     // and left alone.
     void set_spec(const TavernLaunchSpec& spec);
+    // Changes the managed service port while the instance is stopped.
+    QString set_service_port(std::uint16_t port);
     const std::optional<TavernLaunchSpec>& spec() const { return m_spec; }
 
     RunIntentState intent() const { return m_intent; }

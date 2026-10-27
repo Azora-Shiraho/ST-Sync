@@ -32,6 +32,10 @@ object DeploymentCheck {
         val source = File(runtime, "tavern").apply { mkdirs() }
         File(source, "server.js").writeText("server entry")
         File(source, "package-lock.json").writeText("{}")
+        File(source, "default/config.yaml").apply {
+            parentFile?.mkdirs()
+            writeText("# shipped default configuration\n")
+        }
         File(source, ".npmrc").writeText("ignore-scripts=true\nmin-release-age=7\n")
         File(source, "config.yaml").writeText("device-only: true")
         File(source, "secrets.json").writeText("{\"token\":\"private\"}")
@@ -183,6 +187,7 @@ object DeploymentCheck {
             val grant = requireNotNull(shares.grant("qa-peer"))
             val manifest = shares.manifest("qa-peer", grant).associateBy { it.getString("path") }
             require("server.js" in manifest && "package-lock.json" in manifest)
+            require("default/config.yaml" in manifest)
             require(".npmrc" in manifest)
             require("data/default-user/chats/alice/seed.jsonl" in manifest)
             require("data/default-user/settings.json" !in manifest)
@@ -190,6 +195,8 @@ object DeploymentCheck {
             require("config.yaml" !in manifest && "secrets.json" !in manifest &&
                 "public/characters/legacy.png" !in manifest)
             require(shares.open("qa-peer", grant, "server.js").bufferedReader().use { it.readText() } == "server entry")
+            require(shares.open("qa-peer", grant, "default/config.yaml").bufferedReader().use { it.readText() }
+                .contains("shipped default configuration"))
             require(shares.open("qa-peer", grant, "data/default-user/chats/alice/seed.jsonl").use { it.readBytes() }
                 .contentEquals(userChat.readBytes()))
             File(source, ".npmrc").writeText("//registry.npmjs.org/:_authToken=private\n")
@@ -201,6 +208,7 @@ object DeploymentCheck {
             val daily = requireNotNull(shares.grant("qa-peer"))
             val dailyManifest = shares.manifest("qa-peer", daily).map { it.getString("path") }.toSet()
             require("server.js" !in dailyManifest && "chats/alice/seed.jsonl" in dailyManifest)
+            require("default/config.yaml" !in dailyManifest)
             require("settings.json" !in dailyManifest)
             lines += "daily-share-files=${dailyManifest.size}"
         }

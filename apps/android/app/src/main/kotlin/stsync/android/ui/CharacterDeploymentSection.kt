@@ -54,7 +54,7 @@ fun CharacterDeploymentSection(taskId: String) {
                 scope.launch {
                     busy = true
                     cancelRequested.set(false)
-                    runCatching { CharacterDeploymentCoordinator(context, host).deploy(current, confirmed, overwrite) { cancelRequested.get() } }
+                    runCatching { CharacterDeploymentCoordinator(context, host).deploy(current, confirmed, overwrite, openBrowser = false) { cancelRequested.get() } }
                         .onSuccess {
                             message = if (it.reloaded) "已写入、核验并重新加载" else if (host == "embedded") {
                                 "资料已写入并核验；酒馆启动未完成，可在设置中重新打开"

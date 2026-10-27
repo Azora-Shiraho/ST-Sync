@@ -27,6 +27,7 @@ import java.security.cert.X509Certificate
 import java.util.Date
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -411,12 +412,17 @@ class NativeNode(private val context: Context) : AutoCloseable {
         try {
             shares.current(peerId, grant)
             require(command.getString("mapping_id") == grant.mapping && command.getString("root_id") == grant.root)
-            val observed = shares.manifest(peerId, grant)
-            val entry = observed.single { it.getString("path") == command.getString("path") }
-            require(
-                command.getString("digest") == entry.getString("digest") &&
-                    command.getString("size_bytes") == entry.getString("size_bytes"),
-            )
+            val path = command.getString("path")
+            val digestValue = command.getString("digest")
+            require(digestValue.matches(Regex("sha256:[0-9a-f]{64}")))
+            val sizeBytes = command.getString("size_bytes").toLong()
+            require(sizeBytes in 0..NativeInbox.MAX_FILE_BYTES)
+            // Reopen only the requested authorized path. The final digest is
+            // checked while streaming, so a changed file never receives a
+            // successful terminal receipt.
+            val entry = JSONObject().put("path", path).put("digest", digestValue)
+                .put("size_bytes", sizeBytes.toString())
+            shares.open(peerId, grant, path).close()
             val stream = command.getInt("stream_id")
             require(stream in 1..4096)
             val taskId = command.getString("task_id")
@@ -503,6 +509,10 @@ class NativeNode(private val context: Context) : AutoCloseable {
         private val input = DataInputStream(socket.inputStream)
         private val output = DataOutputStream(socket.outputStream)
         private val writeLock = Any()
+        private val manifestRunning = AtomicBoolean(false)
+
+        @Volatile
+        private var manifestWorker: Thread? = null
 
         @Volatile
         override var peerId: String = ""
@@ -526,6 +536,24 @@ class NativeNode(private val context: Context) : AutoCloseable {
 
         @Volatile
         private var closed = false
+
+        fun startManifestWorker(base: Status): Boolean {
+            if (!manifestRunning.compareAndSet(false, true)) return false
+            val worker = Thread({
+                try {
+                    serveManifest(this, base)
+                } catch (error: Exception) {
+                    if (!closed) Log.w("STSYNC-NATIVE", "Manifest delivery failed", error)
+                } finally {
+                    manifestWorker = null
+                    manifestRunning.set(false)
+                }
+            }, "stsync-native-manifest")
+            worker.isDaemon = true
+            manifestWorker = worker
+            worker.start()
+            return true
+        }
 
         override fun sendControl(type: Int, taskId: String, extra: JSONObject) {
             sendControlEnvelope(type, taskId, extra, requestId)
@@ -720,7 +748,11 @@ class NativeNode(private val context: Context) : AutoCloseable {
                             updatePeerCapabilities(peerId, peerCapabilities)
                             push.updateCapabilities(peerCapabilities)
                         }
-                        "manifest_request" -> serveManifest(this, state.value)
+                        "manifest_request" -> {
+                            if (!startManifestWorker(state.value)) {
+                                sendError(15, "service_busy", true, "正在读取共享内容，请稍后重试")
+                            }
+                        }
                         "file_request" -> serveFile(this, state.value, body)
                         "manifest_response" -> push.onManifestResponse(body)
                         "file_end" -> push.onFileEnd(body)
@@ -737,6 +769,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
 
         override fun close() {
             closed = true
+            manifestWorker?.interrupt()
             runCatching { output.flush() }
             runCatching { socket.close() }
         }

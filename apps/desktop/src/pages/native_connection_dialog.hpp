@@ -129,6 +129,7 @@ private:
     int m_receive_current_index{-1};
     bool m_batch_receiving{false};
     bool m_batch_waiting_file{false};
+    bool m_batch_incomplete{false};
     QString m_destination;
     QString m_forced_destination;
     QString m_summary;

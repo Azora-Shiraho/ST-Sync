@@ -30,7 +30,10 @@ object EmbeddedHostCheck {
             }
             error("runtime state deadline exceeded")
         }
-        val characters = File(context.filesDir, "embedded/data/default-user/characters")
+        val dataDirectory = File(context.filesDir,
+            "embedded-check-${java.util.UUID.randomUUID()}/data")
+        val dataRoot = File(dataDirectory, "default-user")
+        val characters = File(dataRoot, "characters")
         fun hashes() = characters.listFiles().orEmpty().filter { it.isFile }.associate { it.name to NativeInbox.sha256File(it) }
         var before = emptyMap<String, String>()
         try {
@@ -40,9 +43,13 @@ object EmbeddedHostCheck {
                 EmbeddedHost.prepare(context)
                 observe("prepared")
             }
-            val dataRoot = File(context.filesDir, "embedded/data/default-user").apply { mkdirs() }
-            File(dataRoot, "settings.json").let { if (!it.isFile) it.writeText("{}") }
+            RuntimeStore(context, "embedded").update { it.copy(dataRoot = dataDirectory.absolutePath) }
+            EmbeddedHost.configure(context)
+            require(!File(dataRoot, "settings.json").exists())
             EmbeddedHost.start(context); val first = waitFor(true); observe("started")
+            require(File(dataRoot, "settings.json").readText() == "{}") {
+                "first start did not create isolated default settings"
+            }
             before = hashes()
             EmbeddedHost.stop(context); waitFor(false); observe("stopped_again")
             EmbeddedHost.start(context); val second = waitFor(true); observe("restarted")
@@ -74,7 +81,7 @@ object EmbeddedHostCheck {
             deployment.deploy(chatPreview, true, false)
             require(File(dataRoot, "characters/$filename").readBytes().contentEquals(card))
             require(File(dataRoot, chatPath).readText(Charsets.UTF_8) == chat)
-            val newPort = EmbeddedHost.reloadAfterDeployment(context)
+            val newPort = EmbeddedHost.reloadAfterDeployment(context, openBrowser = false)
             require(newPort != oldPort && !EmbeddedHost.ready(oldPort)) { "旧页面地址仍可连接。" }
             require(runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", oldPort), 500) } }.isFailure)
             val loaded = awaitCharacter(newPort, filename)
