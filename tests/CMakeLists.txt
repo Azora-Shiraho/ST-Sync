@@ -20,6 +20,15 @@ target_compile_definitions(stsync_protocol_tests PRIVATE
     STSYNC_FIXTURE_DIR="${STSYNC_FIXTURE_DIR}")
 set_target_properties(stsync_protocol_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
+add_executable(stsync_material_tests
+    unit/material_tests.cpp
+    unit/test_main.cpp)
+target_link_libraries(stsync_material_tests PRIVATE stsync::material)
+target_include_directories(stsync_material_tests PRIVATE unit)
+target_compile_definitions(stsync_material_tests PRIVATE
+    STSYNC_FIXTURE_DIR="${STSYNC_FIXTURE_DIR}")
+set_target_properties(stsync_material_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+
 add_executable(stsync_integration_tests
     integration/integration_tests.cpp
     unit/test_main.cpp)
@@ -33,6 +42,7 @@ set_target_properties(stsync_integration_tests PROPERTIES
 
 add_test(NAME core COMMAND stsync_core_tests)
 add_test(NAME protocol COMMAND stsync_protocol_tests)
+add_test(NAME material COMMAND stsync_material_tests)
 add_test(NAME integration COMMAND stsync_integration_tests)
 
 # Repeatable part of the interface acceptance check: the desktop application

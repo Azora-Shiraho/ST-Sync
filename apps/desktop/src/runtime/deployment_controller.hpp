@@ -63,6 +63,12 @@ struct DeploymentOptions {
     core::Baseline* baseline{nullptr};
     // Chunk size of the streaming copy.
     std::size_t copy_chunk_bytes{1u << 20};
+    // The caller has resolved the complete group/member/chat association and
+    // the user confirmed backup before replacing staged bundle members.
+    bool allow_group_bundle_replacements{false};
+    // A field-aware settings merge has retained the target credentials and
+    // device fields, and every shared-field conflict has an explicit choice.
+    bool allow_settings_merge_replacement{false};
 };
 
 struct DeploymentItemResult {

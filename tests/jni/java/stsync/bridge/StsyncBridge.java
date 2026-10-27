@@ -95,6 +95,12 @@ public final class StsyncBridge {
     // JSON: parse and re-encode with the protocol's canonical writer.
     public static native String canonicalizeJson(byte[] json);
 
+    public static native String mergeTavernSettings(String baselineJson, String targetJson,
+                                                     String incomingJson, String resolutionsJson);
+
+    public static native String planGroupBundle(String groupPath, String groupJson,
+                                                 String targetPathsJson, String stagedPathsJson);
+
     // Control message: parse, check the kind against the frame type, validate the
     // typed model and re-encode canonically. 64-bit fields survive as decimal
     // strings.

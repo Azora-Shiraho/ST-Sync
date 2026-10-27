@@ -38,6 +38,7 @@ target_compile_features(stsync_platform_flags INTERFACE cxx_std_20)
 
 add_subdirectory(core)
 add_subdirectory(protocol)
+add_subdirectory(material)
 
 if(STSYNC_BUILD_JNI)
     add_subdirectory(jni)

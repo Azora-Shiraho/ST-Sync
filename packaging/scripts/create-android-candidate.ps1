@@ -1,0 +1,75 @@
+[CmdletBinding()]
+param(
+    [string]$OutputDirectory = 'build/candidates/2026-10-27',
+    [string]$ApkSigner = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$android = Join-Path $repo 'apps/android'
+$output = Join-Path $repo $OutputDirectory
+New-Item -ItemType Directory -Path $output -Force | Out-Null
+
+$names = @(
+    'STSYNC_ANDROID_KEYSTORE_FILE',
+    'STSYNC_ANDROID_KEY_ALIAS',
+    'STSYNC_ANDROID_KEYSTORE_PASSWORD',
+    'STSYNC_ANDROID_KEY_PASSWORD'
+)
+$missing = @($names | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) })
+$storePath = [Environment]::GetEnvironmentVariable('STSYNC_ANDROID_KEYSTORE_FILE')
+if (-not [string]::IsNullOrWhiteSpace($storePath) -and -not (Test-Path -LiteralPath $storePath -PathType Leaf)) {
+    $missing += 'STSYNC_ANDROID_KEYSTORE_FILE (文件路径不存在)'
+}
+
+Push-Location $android
+try {
+    & .\gradlew.bat :app:assembleRelease --no-daemon
+    if ($LASTEXITCODE -ne 0) { throw "Android Release build failed with exit code $LASTEXITCODE" }
+} finally { Pop-Location }
+
+$apk = Join-Path $android 'app/build/outputs/apk/release/app-release.apk'
+if (-not (Test-Path -LiteralPath $apk -PathType Leaf)) {
+    $apk = Join-Path $android 'app/build/outputs/apk/release/app-release-unsigned.apk'
+}
+if (-not (Test-Path -LiteralPath $apk -PathType Leaf)) { throw 'Release APK output was not produced.' }
+
+$signingSuffix = if ($missing.Count -eq 0) { 'signed' } else { 'unsigned' }
+$candidate = Join-Path $output "ST-Sync-0.1.0-Android-$signingSuffix.apk"
+Copy-Item -LiteralPath $apk -Destination $candidate -Force
+$sdkRoot = $env:ANDROID_SDK_ROOT
+if ([string]::IsNullOrWhiteSpace($sdkRoot)) { $sdkRoot = $env:ANDROID_HOME }
+if ([string]::IsNullOrWhiteSpace($ApkSigner) -and -not [string]::IsNullOrWhiteSpace($sdkRoot)) {
+    $ApkSigner = Get-ChildItem -LiteralPath (Join-Path $sdkRoot 'build-tools') -Filter apksigner.bat -Recurse -File |
+        Sort-Object { [version]$_.Directory.Name } -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+$signature = '签名工具未找到，未核对 APK 证书。'
+if (-not [string]::IsNullOrWhiteSpace($ApkSigner)) {
+    if (-not (Test-Path -LiteralPath $ApkSigner -PathType Leaf)) { throw "apksigner not found: $ApkSigner" }
+    $signatureOutput = & $ApkSigner verify --verbose --print-certs $candidate 2>&1
+    $signatureExit = $LASTEXITCODE
+    if ($signingSuffix -eq 'signed') {
+        if ($signatureExit -ne 0) { throw ('Signed candidate verification failed: ' + ($signatureOutput -join ' ')) }
+        $signature = '证书校验通过。' + (($signatureOutput | Where-Object { $_ -match 'Signer #|certificate SHA-256 digest' }) -join '；')
+    } else {
+        if ($signatureExit -eq 0) { throw 'The candidate is signed although release signing inputs are incomplete.' }
+        $signature = 'apksigner 未验证签名，候选包保持未签名。'
+    }
+}
+$sha256 = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant()
+$note = @(
+    '# ST-Sync Android 候选包',
+    '',
+    '交付类型：Android Release APK；ABI：arm64-v8a、x86_64。',
+    "候选文件：$(Split-Path -Leaf $candidate)",
+    '',
+    '发布签名状态：' + $(if ($missing.Count -eq 0) { 'Release 签名配置已提供。' } else { '未签名，不能作为发布安装包分发。' }),
+    '签名核对：' + $signature,
+    "SHA-256：$sha256",
+    $(if ($missing.Count -eq 0) { '' } else { '签名阻塞项：' + ($missing -join '、') }),
+    '',
+    'Release 候选不含调试入口。真机资料适配检查使用独立 layoutQa 包与隔离数据，不清理 Termux 或酒馆资料。'
+) -join "`n"
+Set-Content -LiteralPath (Join-Path $output 'Android-候选说明.md') -Value $note -Encoding utf8
+Get-Item -LiteralPath $candidate | Select-Object FullName, Length
+if ($missing.Count -gt 0) { Write-Warning ('Release 签名待提供：' + ($missing -join '、')) }

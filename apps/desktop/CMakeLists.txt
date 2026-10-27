@@ -101,6 +101,7 @@ target_link_libraries(stsync_desktop_support
     PUBLIC
         stsync::core
         stsync::protocol
+        stsync::material
         # The runtime layer now carries the sync model types the pages consume,
         # and those header-only display helpers use QColor and QIcon; the support
         # library therefore needs Qt Gui as well as Qt Core.

@@ -79,6 +79,7 @@ public final class JniVerification {
         runMetadataChecks();
         runFrameChecks();
         runJsonAndMessageChecks(fixtures);
+        runMaterialChecks(fixtures);
         runJudgementChecks(fixtures);
         runConsensusChecks();
 
@@ -401,6 +402,56 @@ public final class JniVerification {
                         .getBytes(StandardCharsets.UTF_8)) == null,
                 "incomplete typed message is rejected");
         checkEquals(StsyncBridge.lastErrorName(), "message_rejected", "incomplete message status");
+    }
+
+    private static void runMaterialChecks(Path fixtures) throws IOException {
+        section("shared material adapters");
+        final Path settings = fixtures.resolve("materials/settings");
+        final String baseline = Files.readString(settings.resolve("baseline.json"), StandardCharsets.UTF_8);
+        final String target = Files.readString(settings.resolve("target.json"), StandardCharsets.UTF_8);
+        final String incoming = Files.readString(settings.resolve("incoming.json"), StandardCharsets.UTF_8);
+        final String mergedText = StsyncBridge.mergeTavernSettings(baseline, target, incoming, "{}");
+        check(mergedText != null, "settings three-way merge returns a report");
+        if (mergedText != null) {
+            final Map<String, Object> report = Json.asObject(Json.parse(mergedText));
+            checkEquals(report.get("valid"), Boolean.TRUE, "settings merge validates all JSON objects");
+            checkEquals(report.get("ready"), Boolean.TRUE, "independent settings fields merge without a conflict");
+            final String merged = Json.string(report, "merged_json");
+            check(merged.contains("targetOnly") && merged.contains("incomingOnly"),
+                    "independent settings additions are both retained");
+            check(merged.contains("target-secret") && !merged.contains("incoming-secret"),
+                    "target credentials are retained");
+        }
+
+        final String conflict = StsyncBridge.mergeTavernSettings(
+                "{\"shared\":{\"voice\":\"base\"}}",
+                "{\"shared\":{\"voice\":\"desktop\"}}",
+                "{\"shared\":{\"voice\":\"phone\"}}", "{}");
+        final Map<String, Object> conflictReport = Json.asObject(Json.parse(conflict));
+        checkEquals(conflictReport.get("ready"), Boolean.FALSE,
+                "same-field changes require an explicit decision");
+        final List<Object> conflicts = Json.asArray(conflictReport.get("conflicts"));
+        checkEquals(Json.string(Json.asObject(conflicts.get(0)), "path"), "/shared/voice",
+                "settings conflict identifies the exact field path");
+        final String resolved = StsyncBridge.mergeTavernSettings(
+                "{\"shared\":{\"voice\":\"base\"}}",
+                "{\"shared\":{\"voice\":\"desktop\"}}",
+                "{\"shared\":{\"voice\":\"phone\"}}",
+                "{\"/shared/voice\":\"incoming\"}");
+        final Map<String, Object> resolvedReport = Json.asObject(Json.parse(resolved));
+        checkEquals(resolvedReport.get("ready"), Boolean.TRUE, "explicit settings decision resolves conflict");
+
+        final String group = Files.readString(fixtures.resolve("materials/group/group.json"), StandardCharsets.UTF_8);
+        final String groupPlan = StsyncBridge.planGroupBundle("groups/g1.json", group,
+                "[\"characters/alice.png\",\"group chats/c1.jsonl\"]",
+                "[\"groups/g1.json\",\"characters/bob.png\",\"group chats/c2.jsonl\"]");
+        final Map<String, Object> readyGroup = Json.asObject(Json.parse(groupPlan));
+        checkEquals(readyGroup.get("valid"), Boolean.TRUE, "group references are parsed");
+        checkEquals(readyGroup.get("ready"), Boolean.TRUE, "all member and chat paths resolve");
+        final String pendingGroup = StsyncBridge.planGroupBundle("groups/g1.json", group,
+                "[\"characters/alice.png\"]", "[\"groups/g1.json\"]");
+        final Map<String, Object> pending = Json.asObject(Json.parse(pendingGroup));
+        checkEquals(pending.get("ready"), Boolean.FALSE, "missing group dependencies remain pending");
     }
 
     private static void runJudgementChecks(Path fixtures) throws IOException {

@@ -45,8 +45,8 @@ object TavernMaterial {
         return when {
             parts.size == 1 && first.endsWith(".png") -> TavernMaterialKind.CHARACTER
             first == "characters" -> TavernMaterialKind.CHARACTER
-            first == "chats" -> TavernMaterialKind.CHAT
-            first == "groups" || first == "group chats" -> TavernMaterialKind.GROUP
+            first == "chats" || first == "group chats" -> TavernMaterialKind.CHAT
+            first == "groups" -> TavernMaterialKind.GROUP
             first == "worlds" -> TavernMaterialKind.WORLDBOOK
             first in presets -> TavernMaterialKind.PRESET
             first == "settings.json" -> TavernMaterialKind.SETTINGS
@@ -66,20 +66,18 @@ object TavernMaterial {
         return when (kind(path)) {
             TavernMaterialKind.CHARACTER,
             TavernMaterialKind.CHAT,
+            TavernMaterialKind.GROUP,
             TavernMaterialKind.WORLDBOOK,
             TavernMaterialKind.PRESET,
+            TavernMaterialKind.SETTINGS,
             TavernMaterialKind.USER_FILE,
             TavernMaterialKind.MEDIA -> true
-            TavernMaterialKind.GROUP,
-            TavernMaterialKind.SETTINGS,
             TavernMaterialKind.EXTENSION,
             TavernMaterialKind.OTHER -> false
         }
     }
 
     fun deploymentBlockReason(relativePath: String): String? = when (kind(relativePath)) {
-        TavernMaterialKind.SETTINGS -> "设置需要字段级合并，暂存已保留。"
-        TavernMaterialKind.GROUP -> "群组与群聊需要联合校验，暂存已保留。"
         TavernMaterialKind.EXTENSION -> "扩展资料需要核对版本与引用，暂存已保留。"
         TavernMaterialKind.OTHER -> "此资料类型尚未适配，暂存已保留。"
         else -> null

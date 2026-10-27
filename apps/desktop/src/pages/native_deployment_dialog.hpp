@@ -4,12 +4,15 @@
 
 #include <atomic>
 #include <memory>
+#include <map>
 #include <optional>
 #include <thread>
+#include <vector>
 
 #include "engine/deploy_gate.hpp"
 #include "engine/profile.hpp"
 #include "runtime/native_task_store.hpp"
+#include "stsync/material/settings_merge.hpp"
 
 class QCheckBox;
 class QComboBox;
@@ -45,13 +48,18 @@ private:
     bool selectedTask(NativeTaskRecord* record) const;
     bool buildGateInput(const NativeTaskRecord& record, DeployGateInput* input,
                         QString* failure) const;
+    bool prepareGroupInputs(const NativeTaskRecord& record, const DeployGateInput& input,
+                            QString* failure);
+    bool prepareSettingsMerge(const NativeTaskRecord& record, DeployGateInput* input,
+                              QString* failure);
     QString targetRootFor(const NativeTaskRecord& record, bool* associated) const;
     QString mappingSettingPrefix(const NativeTaskRecord& record) const;
     std::string baselineScopeFor(const NativeTaskRecord& record) const;
     void deploySelected();
     void recoverSelected();
     void finishDeployment(const QString& task_id, const QString& detail, bool success,
-                          bool cancelled, const QString& technical_detail = QString());
+                          bool cancelled, const QString& technical_detail = QString(),
+                          const QString& recovery_attempt_id = QString());
     void setTechnicalDetails(const QString& detail);
     void setBusy(bool busy);
     bool rotatePortAndRestart(QString* detail);
@@ -79,6 +87,9 @@ private:
     QCheckBox* m_saved_confirmation{nullptr};
     QCheckBox* m_closed_pages_confirmation{nullptr};
     QCheckBox* m_backup_confirmation{nullptr};
+    QComboBox* m_settings_field_selector{nullptr};
+    Button* m_settings_keep_target{nullptr};
+    Button* m_settings_use_incoming{nullptr};
     QProgressBar* m_progress{nullptr};
     Button* m_choose_target{nullptr};
     Button* m_fork_target{nullptr};
@@ -106,6 +117,13 @@ private:
     bool m_target_exists{false};
     bool m_target_invalid{false};
     bool m_target_conflict{false};
+    bool m_group_bundle_mode{false};
+    std::vector<DeployGateInput> m_group_gate_inputs;
+    std::map<std::string, material::SettingsSide> m_settings_resolutions;
+    std::vector<material::SettingsConflict> m_settings_conflicts;
+    QString m_settings_resolution_task;
+    QString m_settings_resolution_target_digest;
+    bool m_settings_merge_ready{false};
     bool m_task_already_deployed{false};
     bool m_task_recovery_blocked{false};
     QString m_recovery_task_id;

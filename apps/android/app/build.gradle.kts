@@ -10,6 +10,14 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val releaseSigning = listOf(
+    System.getenv("STSYNC_ANDROID_KEYSTORE_FILE"),
+    System.getenv("STSYNC_ANDROID_KEY_ALIAS"),
+    System.getenv("STSYNC_ANDROID_KEYSTORE_PASSWORD"),
+    System.getenv("STSYNC_ANDROID_KEY_PASSWORD"),
+).all { !it.isNullOrBlank() } &&
+    System.getenv("STSYNC_ANDROID_KEYSTORE_FILE")?.let { file(it).isFile } == true
+
 android {
     namespace = "stsync.android"
     compileSdk = 35
@@ -44,6 +52,12 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = if (releaseSigning) signingConfigs.create("candidateRelease") {
+                storeFile = file(requireNotNull(System.getenv("STSYNC_ANDROID_KEYSTORE_FILE")))
+                storePassword = requireNotNull(System.getenv("STSYNC_ANDROID_KEYSTORE_PASSWORD"))
+                keyAlias = requireNotNull(System.getenv("STSYNC_ANDROID_KEY_ALIAS"))
+                keyPassword = requireNotNull(System.getenv("STSYNC_ANDROID_KEY_PASSWORD"))
+            } else null
         }
         create("layoutQa") {
             initWith(getByName("debug"))

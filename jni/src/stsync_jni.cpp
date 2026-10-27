@@ -37,6 +37,8 @@
 #include "stsync/core/utf8.hpp"
 #include "stsync/core/relative_path.hpp"
 #include "stsync/core/tavern_layout.hpp"
+#include "stsync/material/group_bundle.hpp"
+#include "stsync/material/settings_merge.hpp"
 #include "stsync/jni/status.hpp"
 #include "stsync/protocol/frame.hpp"
 #include "stsync/protocol/confirmation.hpp"
@@ -1097,6 +1099,109 @@ extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_canonicaliz
             return make_jstring(env, proto::write_canonical(*parsed));
         },
         nullptr);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_mergeTavernSettings(
+    JNIEnv* env, jclass, jstring baseline_json, jstring target_json, jstring incoming_json,
+    jstring resolutions_json) {
+    return guarded<jstring>([&]() -> jstring {
+        std::string baseline;
+        std::string target;
+        std::string incoming;
+        std::string resolutions_text;
+        if (!read_jstring(env, baseline_json, baseline) ||
+            !read_jstring(env, target_json, target) ||
+            !read_jstring(env, incoming_json, incoming) ||
+            !read_jstring(env, resolutions_json, resolutions_text)) return nullptr;
+
+        std::vector<stsync::material::SettingsResolution> resolutions;
+        proto::JsonError parse_error;
+        const auto parsed_resolutions = proto::parse_json(resolutions_text, &parse_error);
+        if (!parsed_resolutions || !parsed_resolutions->is_object()) {
+            set_json_failure(parse_error);
+            return nullptr;
+        }
+        for (const auto& member : parsed_resolutions->as_object()) {
+            if (!member.second.is_string()) continue;
+            const std::string side(member.second.as_string());
+            if (side == "target") {
+                resolutions.push_back({member.first, stsync::material::SettingsSide::kTarget});
+            } else if (side == "incoming") {
+                resolutions.push_back({member.first, stsync::material::SettingsSide::kIncoming});
+            }
+        }
+
+        const auto merged = stsync::material::merge_tavern_settings(
+            baseline, target, incoming, resolutions);
+        proto::JsonObject response;
+        response.emplace_back("valid", proto::JsonValue::boolean(merged.valid));
+        response.emplace_back("ready", proto::JsonValue::boolean(merged.ready));
+        response.emplace_back("merged_json", proto::JsonValue::string(merged.merged_json));
+        response.emplace_back("error", proto::JsonValue::string(merged.error));
+        proto::JsonArray conflicts;
+        for (const auto& conflict : merged.conflicts) {
+            proto::JsonObject item;
+            item.emplace_back("path", proto::JsonValue::string(conflict.path));
+            item.emplace_back("resolution", proto::JsonValue::string(
+                conflict.resolution ? stsync::material::to_string(*conflict.resolution) : ""));
+            conflicts.push_back(proto::JsonValue::object(std::move(item)));
+        }
+        response.emplace_back("conflicts", proto::JsonValue::array(std::move(conflicts)));
+        proto::JsonArray preserved;
+        for (const std::string& path : merged.preserved_target_fields) {
+            preserved.push_back(proto::JsonValue::string(path));
+        }
+        response.emplace_back("preserved_target_fields", proto::JsonValue::array(std::move(preserved)));
+        return make_jstring(env, proto::write_canonical(proto::JsonValue::object(std::move(response))));
+    }, nullptr);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_planGroupBundle(
+    JNIEnv* env, jclass, jstring group_path, jstring group_json, jstring target_paths_json,
+    jstring staged_paths_json) {
+    return guarded<jstring>([&]() -> jstring {
+        std::string path;
+        std::string group;
+        std::string targets_text;
+        std::string staged_text;
+        if (!read_jstring(env, group_path, path) || !read_jstring(env, group_json, group) ||
+            !read_jstring(env, target_paths_json, targets_text) ||
+            !read_jstring(env, staged_paths_json, staged_text)) return nullptr;
+
+        const auto read_paths = [](const std::string& text, std::vector<std::string>* output) {
+            proto::JsonError error;
+            const auto parsed = proto::parse_json(text, &error);
+            if (!parsed || !parsed->is_array()) {
+                set_json_failure(error);
+                return false;
+            }
+            for (const proto::JsonValue& value : parsed->as_array()) {
+                if (!value.is_string()) {
+                    set_failure(jni::BridgeStatus::kInvalidArgument, "group path inventory must contain strings");
+                    return false;
+                }
+                output->emplace_back(value.as_string());
+            }
+            return true;
+        };
+        std::vector<std::string> target_paths;
+        std::vector<std::string> staged_paths;
+        if (!read_paths(targets_text, &target_paths) || !read_paths(staged_text, &staged_paths)) return nullptr;
+        const auto plan = stsync::material::plan_group_bundle(path, group, target_paths, staged_paths);
+        proto::JsonObject response;
+        response.emplace_back("valid", proto::JsonValue::boolean(plan.valid));
+        response.emplace_back("ready", proto::JsonValue::boolean(plan.ready));
+        response.emplace_back("error", proto::JsonValue::string(plan.error));
+        const auto to_array = [](const std::vector<std::string>& values) {
+            proto::JsonArray result;
+            for (const std::string& value : values) result.push_back(proto::JsonValue::string(value));
+            return result;
+        };
+        response.emplace_back("staged_paths", proto::JsonValue::array(to_array(plan.staged_paths)));
+        response.emplace_back("already_present_paths", proto::JsonValue::array(to_array(plan.already_present_paths)));
+        response.emplace_back("unresolved_references", proto::JsonValue::array(to_array(plan.unresolved_references)));
+        return make_jstring(env, proto::write_canonical(proto::JsonValue::object(std::move(response))));
+    }, nullptr);
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_normalizeControlMessage(

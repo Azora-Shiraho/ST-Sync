@@ -13,8 +13,15 @@ class CharacterDeploymentCoordinator(context: Context, private val host: String)
 
     init { require(host == "embedded" || host == "termux") }
 
-    suspend fun preview(taskId: String, name: String? = null, cancelled: () -> Boolean = { false }): CharacterDeployment.Preview {
-        if (host == "embedded") return withContext(Dispatchers.IO) { embedded.preview(taskId, name) }
+    suspend fun preview(
+        taskId: String,
+        name: String? = null,
+        settingsResolutions: Map<String, String> = emptyMap(),
+        cancelled: () -> Boolean = { false },
+    ): CharacterDeployment.Preview {
+        if (host == "embedded") return withContext(Dispatchers.IO) {
+            embedded.preview(taskId, name, settingsResolutions)
+        }
         val record = NativeInbox(app).verifiedContent(taskId).first
         val recordPath = requireNotNull(TavernMaterial.normalize(record.path))
         val sourceParts = recordPath.split('/')

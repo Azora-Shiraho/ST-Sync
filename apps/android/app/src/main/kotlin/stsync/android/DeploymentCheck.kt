@@ -22,12 +22,16 @@ object DeploymentCheck {
         val testContext = object : ContextWrapper(context) { override fun getFilesDir(): File = root }
         val lines = mutableListOf<String>()
         fun check(name: String, action: () -> Unit) {
-            runCatching(action).onSuccess { lines += "PASS $name" }.onFailure { lines += "FAIL $name ${it.javaClass.simpleName}: ${it.message}" }
+            runCatching(action).onSuccess { lines += "PASS $name" }.onFailure {
+                lines += "FAIL $name ${it.javaClass.simpleName}: ${it.message}\n${it.stackTraceToString()}"
+            }
         }
         val runtime = File(root, "embedded")
         val userRoot = File(runtime, "data/default-user").apply { mkdirs() }
         val characters = File(userRoot, "characters").apply { mkdirs() }
-        File(userRoot, "settings.json").writeText("{\"device_pref\":true}")
+        File(userRoot, "settings.json").writeText(
+            "{\"device_pref\":true,\"theme\":\"dark\",\"api_key\":\"device-secret\",\"shared\":{\"mode\":\"desktop\"}}",
+        )
         File(runtime, "desired-state").writeText("stopped")
         val source = File(runtime, "tavern").apply { mkdirs() }
         File(source, "server.js").writeText("server entry")
@@ -80,11 +84,12 @@ object DeploymentCheck {
         check("valid card") { require(CharacterCard.validate(inbox.verifiedContent(task).second)) }
         check("material paths identify safe supported categories") {
             require(TavernMaterial.kind("chats/alice/session.jsonl") == TavernMaterialKind.CHAT)
+            require(TavernMaterial.kind("group chats/session.jsonl") == TavernMaterialKind.CHAT)
             require(TavernMaterial.kind("default-user/worlds/lore.json") == TavernMaterialKind.WORLDBOOK)
             require(TavernMaterial.kind("context/default.json") == TavernMaterialKind.PRESET)
             require(TavernMaterial.isShareable("user/files/notes.txt"))
-            require(!TavernMaterial.isShareable("settings.json"))
-            require(!TavernMaterial.isShareable("groups/friends.jsonl"))
+            require(TavernMaterial.isShareable("settings.json"))
+            require(TavernMaterial.isShareable("groups/friends.json"))
             require(!TavernMaterial.isShareable("chats/.hidden.jsonl"))
         }
         check("save confirmation required") { require(runCatching { deployment.deploy(deployment.preview(task), false, false) }.isFailure) }
@@ -173,10 +178,92 @@ object DeploymentCheck {
             require(File(userRoot, "worlds/lorebook.json").readBytes().contentEquals(worldbook))
             require(File(userRoot, "context/creative.json").readBytes().contentEquals(preset))
         }
-        check("settings remain staged pending field-aware merge") {
-            val settingsTask = receive("{\"unknown\":true}".toByteArray(), "settings.json")
-            require(runCatching { deployment.preview(settingsTask) }.isFailure)
-            require(TavernMaterial.deploymentBlockReason("settings.json")?.contains("字段级合并") == true)
+        check("settings merge preserves device fields and requires conflict choices") {
+            val settingsTask = receive(
+                "{\"theme\":\"light\",\"api_key\":\"incoming-secret\",\"shared\":{\"mode\":\"phone\",\"phone_only\":true},\"unknown\":{\"future\":[1,2]}}".toByteArray(),
+                "settings.json",
+            )
+            val pending = deployment.preview(settingsTask)
+            require(!pending.ready && pending.conflicts.any { it.path == "/shared/mode" })
+            val selected = deployment.preview(settingsTask, settingsResolutions = mapOf("/shared/mode" to "incoming"))
+            require(selected.ready && selected.writeDigest != selected.receivedDigest)
+            require(selected.preservedTargetFields.contains("/api_key") && selected.preservedTargetFields.contains("/theme"))
+            deployment.deploy(selected, true, true)
+            val saved = org.json.JSONObject(File(userRoot, "settings.json").readText())
+            require(saved.getString("api_key") == "device-secret" && saved.getString("theme") == "dark")
+            require(saved.getJSONObject("shared").getString("mode") == "phone")
+            require(saved.getJSONObject("shared").getBoolean("phone_only"))
+            require(saved.getJSONObject("unknown").getJSONArray("future").length() == 2)
+            require(File(runtime, "deployments/settings-baselines/${selected.scope}/" +
+                NativeInbox.sha256Hex(selected.relativePath.toByteArray()) + ".json").isFile)
+        }
+        check("fixed plugin settings sample preserves target secrets") {
+            val base = context.assets.open("materials/plugins/settings-baseline.json").bufferedReader().use { it.readText() }
+            val target = context.assets.open("materials/plugins/settings-target.json").bufferedReader().use { it.readText() }
+            val incoming = context.assets.open("materials/plugins/settings-incoming.json").bufferedReader().use { it.readText() }
+            val pendingText = requireNotNull(stsync.bridge.StsyncBridge.mergeTavernSettings(base, target, incoming, "{}"))
+            val pending = org.json.JSONObject(pendingText)
+            require(!pending.getBoolean("ready"))
+            require(pending.getJSONArray("conflicts").getJSONObject(0).getString("path") == "/extensions/sample-extension")
+            val resolutions = "{\"/extensions/sample-extension\":\"incoming\"}"
+            val resolved = org.json.JSONObject(requireNotNull(
+                stsync.bridge.StsyncBridge.mergeTavernSettings(base, target, incoming, resolutions),
+            ))
+            require(resolved.getBoolean("ready"))
+            val merged = resolved.getString("merged_json")
+            require(merged.contains("device-secret") && !merged.contains("source-secret"))
+            require(merged.contains("incoming_only") && merged.contains("\"theme\":\"dark\""))
+            require(merged.contains("\"future\":[1,{\"keep\":true}]"))
+        }
+        check("fixed plugin chat sample survives a real isolated deployment") {
+            val bytes = context.assets.open("materials/plugins/chat.jsonl").use { it.readBytes() }
+            val chatTask = receive(bytes, "chats/alice/plugin-fixture.jsonl")
+            val preview = deployment.preview(chatTask)
+            deployment.deploy(preview, true, false)
+            require(File(userRoot, preview.relativePath).readBytes().contentEquals(bytes))
+        }
+        check("fixed plugin card sample retains extension fields through deployment") {
+            val bytes = context.assets.open("materials/plugins/card.png").use { it.readBytes() }
+            val cardTask = receive(bytes, "characters/plugin-fixture.png")
+            val preview = deployment.preview(cardTask)
+            deployment.deploy(preview, true, false)
+            val deployed = File(characters, "plugin-fixture.png")
+            require(deployed.readBytes().contentEquals(bytes) && CharacterCard.validate(deployed))
+        }
+        check("fixed plugin user file survives Android isolated deployment") {
+            val bytes = context.assets.open("materials/plugins/user-file.json").use { it.readBytes() }
+            val fileTask = receive(bytes, "user/files/plugin-fixture.json")
+            val preview = deployment.preview(fileTask)
+            deployment.deploy(preview, true, false)
+            require(File(userRoot, preview.relativePath).readBytes().contentEquals(bytes))
+        }
+        check("group deployment writes the definition, member, and referenced chats") {
+            val groupBytes = "{\"id\":\"friends\",\"members\":[\"bob.png\"],\"chat_id\":\"g-chat-2\",\"chats\":[\"g-chat-1\",\"g-chat-2\"]}".toByteArray()
+            val memberBytes = card
+            val firstChat = "{\"mes\":\"first\"}\n".toByteArray()
+            val secondChat = "{\"mes\":\"second\"}\n".toByteArray()
+            val groupTask = receive(groupBytes, "groups/friends.json")
+            receive(memberBytes, "characters/bob.png")
+            receive(firstChat, "group chats/g-chat-1.jsonl")
+            receive(secondChat, "group chats/g-chat-2.jsonl")
+            val preview = deployment.preview(groupTask)
+            require(preview.ready && preview.bundleItems.size == 4)
+            deployment.deploy(preview, true, false)
+            require(File(userRoot, "groups/friends.json").readBytes().contentEquals(groupBytes))
+            require(File(userRoot, "characters/bob.png").readBytes().contentEquals(memberBytes))
+            require(File(userRoot, "group chats/g-chat-1.jsonl").readBytes().contentEquals(firstChat))
+            require(File(userRoot, "group chats/g-chat-2.jsonl").readBytes().contentEquals(secondChat))
+            require(deployment.verified(groupTask))
+        }
+        check("group with missing references remains pending") {
+            val groupTask = receive(
+                "{\"id\":\"pending\",\"members\":[\"missing.png\"],\"chat_id\":\"missing-chat\",\"chats\":[\"missing-chat\"]}".toByteArray(),
+                "groups/pending.json",
+            )
+            val preview = deployment.preview(groupTask)
+            require(!preview.ready && preview.unresolvedReferences.isNotEmpty())
+            require(runCatching { deployment.deploy(preview, true, true) }.isFailure)
+            require(!File(userRoot, "groups/pending.json").exists())
         }
         check("initialization share contains source and safe user data") {
             val userChat = File(userRoot, "chats/alice/seed.jsonl").apply {
@@ -190,7 +277,7 @@ object DeploymentCheck {
             require("default/config.yaml" in manifest)
             require(".npmrc" in manifest)
             require("data/default-user/chats/alice/seed.jsonl" in manifest)
-            require("data/default-user/settings.json" !in manifest)
+            require("data/default-user/settings.json" in manifest)
             require(manifest.keys.none { it.startsWith("node_modules/") || it.startsWith("data/default-user/not-shared") })
             require("config.yaml" !in manifest && "secrets.json" !in manifest &&
                 "public/characters/legacy.png" !in manifest)
@@ -209,7 +296,7 @@ object DeploymentCheck {
             val dailyManifest = shares.manifest("qa-peer", daily).map { it.getString("path") }.toSet()
             require("server.js" !in dailyManifest && "chats/alice/seed.jsonl" in dailyManifest)
             require("default/config.yaml" !in dailyManifest)
-            require("settings.json" !in dailyManifest)
+            require("settings.json" in dailyManifest)
             lines += "daily-share-files=${dailyManifest.size}"
         }
         check("CRC damage rejected") {

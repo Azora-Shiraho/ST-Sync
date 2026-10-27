@@ -1,0 +1,1 @@
+{"shared":{"mode":"desktop","stable":1,"targetOnly":true},"extensions":{"sample":{"enabled":false,"api_key":"base-secret"}},"theme":"light","api_key":"target-secret","device_id":"desktop-qa","unknown":{"future":[1,2]}}

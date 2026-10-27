@@ -32,6 +32,7 @@ endif()
 
 add_subdirectory("${STSYNC_REPO_ROOT}/core" "${CMAKE_CURRENT_BINARY_DIR}/stsync-core")
 add_subdirectory("${STSYNC_REPO_ROOT}/protocol" "${CMAKE_CURRENT_BINARY_DIR}/stsync-protocol")
+add_subdirectory("${STSYNC_REPO_ROOT}/material" "${CMAKE_CURRENT_BINARY_DIR}/stsync-material")
 add_subdirectory("${STSYNC_REPO_ROOT}/jni" "${CMAKE_CURRENT_BINARY_DIR}/stsync-jni")
 
 set(STSYNC_NODE_ROOT "${STSYNC_REPO_ROOT}/build/components/node24")

@@ -1,0 +1,2 @@
+{"user_name":"QA","character_name":"QA","chat_metadata":{"sample-extension":{"record":{"unknown":"keep"}}}}
+{"name":"QA","is_user":false,"mes":"fixed plugin attachment sample","extra":{"sample-extension":{"memory":["one","two"],"template":"preserve"}},"unknown_message_field":{"keep":true}}

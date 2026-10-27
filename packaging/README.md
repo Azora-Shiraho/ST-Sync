@@ -1,20 +1,30 @@
-# 交付配置
+# 候选包制作
 
-本目录维护 Windows、macOS、Linux 与 Android 的打包与交付配置。当前处于 P0—P1，交付配置随对应阶段加入。
+候选文件与校验摘要保存在 `build/candidates/2026-10-27/`。该目录是本机生成产物，不提交到版本库。
 
-## 1. 计划内容
+## Windows x64 便携包
 
-| 平台 | 交付形式 | 阶段 |
-| --- | --- | --- |
-| Windows | 安装包，含 Qt 插件、SQLite 驱动、TLS 后端、Node 与 Git 组件 | P5 |
-| macOS | 应用包与 ZIP 或 DMG，含临时签名与嵌套组件 | P5 |
-| Linux | 按发行版基线的包，含系统库与发现服务依赖 | P5 |
-| Android | APK，声明宿主、权限与 ABI 范围 | A8 |
+运行 `packaging/scripts/create-windows-portable.ps1`，从 Release 构建生成 `ST-Sync-0.1.0-Windows-x64-portable.zip`。包内含桌面程序、Qt 运行组件、MSVC 运行库、Node.js 24.22.1/npm 11.19.1、Git 和使用说明。Node.js 使用仓库环境记录中的固定 Windows 运行库；缺少该运行库时脚本会停止打包。该文件是解压即用的便携 ZIP，不含安装器或卸载器。
 
-组件来源、版本与许可以及干净环境验证方法见[电脑端实施计划](../docs/desktop/电脑端实施计划.md#3-验收方法)与[双端协同实施约定](../docs/shared/双端协同实施约定.md)。
+候选资料范围：角色卡、单人聊天、世界书、`settings.json`、群组定义及已识别成员和群聊。设置保留未知字段，合并双方独立变化，保护目标端凭据与设备偏好；同一共享字段冲突由操作者选择。群组引用不完整时保持待处理。卡片、聊天和设置文件中的插件附属字段随原文件保留。预设、独立用户文件、插件目录、数据库和浏览器状态不列为 Windows 当前支持内容。
 
-## 2. 交付条件
+## Android Release APK
 
-安装包只在所声明平台与架构通过构建、干净环境启动与升级验证后列入交付范围。交付清单记录 Qt 插件、SQLite 驱动、TLS 后端、OpenSSL、Node、Git、系统运行库及各自许可，并明确协议最低兼容范围与实际通过的能力。
+运行 `packaging/scripts/create-android-candidate.ps1`，生成双 ABI Release APK 和 `Android-候选说明.md`。未配置 Release 签名时，输出文件名带 `unsigned`，`apksigner` 不会验证签名，文件不可作为发布 APK 分发。
 
-打包脚本与清单加入本目录后，在[工程实施状态](../docs/工程实施状态.md)记录对应的验证结果。
+签名需要设置以下环境变量：
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `STSYNC_ANDROID_KEYSTORE_FILE` | Android Release keystore 文件路径 |
+| `STSYNC_ANDROID_KEY_ALIAS` | 签名密钥别名 |
+| `STSYNC_ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| `STSYNC_ANDROID_KEY_PASSWORD` | 密钥密码 |
+
+配置完整后重新生成候选 APK；脚本使用 `apksigner` 验证签名，并在说明文件记录 SHA-256。密钥与密码不应写入仓库。
+
+## 验收边界
+
+生成成功只说明构建产物已输出。干净安装、首次配置保存、任务迁移、升级后保留资料与卸载行为按候选包类型分别验收。Windows 便携包不执行安装器或卸载器流程。Android Release APK 在签名后执行安装和升级核对；真机资料适配可由独立 Layout QA 包按隔离数据验证。
+
+插件固定文件样本用于核对原始字段和文件保真，不表示插件实际加载、插件业务迁移、外部数据库或浏览器状态已通过。

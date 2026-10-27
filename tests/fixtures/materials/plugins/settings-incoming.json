@@ -1,0 +1,1 @@
+{"extensions":{"sample-extension":{"api_key":"source-secret","enabled":true,"unknown":{"keep":[1,2]},"incoming_only":true}},"unknown":{"future":[1,{"keep":true}]},"theme":"light"}

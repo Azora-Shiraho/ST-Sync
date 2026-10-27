@@ -738,6 +738,8 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
     // stop before creating a transaction so a concurrent local edit is kept.
     const core::BaselineEntry* previous =
         options.baseline != nullptr ? options.baseline->find(gate.relative_path) : nullptr;
+    const bool settings_merge_replacement = options.allow_settings_merge_replacement &&
+                                            gate.relative_path == "settings.json";
     std::error_code target_code;
     const bool target_exists = fs::exists(target_path, target_code);
     bool target_conflict = static_cast<bool>(target_code);
@@ -761,7 +763,8 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
                                               previous->content.size_bytes == current_size &&
                                               lower_digest(previous->content.digest.hex) ==
                                                   lower_digest(current_digest);
-                if (!matches_incoming && !matches_baseline) {
+                if (!matches_incoming && !matches_baseline &&
+                    !options.allow_group_bundle_replacements && !settings_merge_replacement) {
                     target_conflict = true;
                     target_conflict_detail = previous == nullptr
                                                  ? "目标已有内容，但没有可比较的同步记录"
@@ -770,6 +773,8 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
             }
         }
     } else if (!target_exists && !target_code && previous != nullptr &&
+               !options.allow_group_bundle_replacements &&
+               !settings_merge_replacement &&
                previous->state == core::EntryState::kPresent) {
         target_conflict = true;
         target_conflict_detail = "目标文件在上次同步后被删除";

@@ -1,0 +1,1 @@
+{"shared":{"mode":"base","stable":1,"incomingOnly":true},"extensions":{"sample":{"enabled":false,"api_key":"base-secret"}},"theme":"dark","api_key":"incoming-secret","device_id":"phone-qa","unknown":{"future":[1,2]}}

@@ -5,13 +5,17 @@
 // so the interactive check run can execute without a human at the keyboard.
 
 #include <QApplication>
+#include <QCoreApplication>
+#include <QDir>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QFile>
+#include <QFileInfo>
 #include <QScreen>
 #include <QStyleFactory>
 #include <QTextStream>
 #include <QTimer>
+#include <QStringList>
 
 #include <algorithm>
 #include <functional>
@@ -39,6 +43,28 @@ using stsync::desktop::Theme;
 using stsync::desktop::ThemeMode;
 
 namespace {
+
+void configure_bundled_runtime() {
+#ifdef Q_OS_WIN
+    const QString runtime = QDir(QCoreApplication::applicationDirPath()).filePath(
+        QStringLiteral("runtime"));
+    const QStringList bundled = {
+        QDir(runtime).filePath(QStringLiteral("nodejs")),
+        QDir(runtime).filePath(QStringLiteral("git/cmd")),
+        QDir(runtime).filePath(QStringLiteral("git/mingw64/bin")),
+        QDir(runtime).filePath(QStringLiteral("git/usr/bin")),
+    };
+    QStringList available;
+    for (const QString& path : bundled) {
+        if (QFileInfo(path).isDir()) available.push_back(QDir::toNativeSeparators(path));
+    }
+    if (!available.isEmpty()) {
+        const QString current = QString::fromLocal8Bit(qgetenv("PATH"));
+        if (!current.isEmpty()) available.push_back(current);
+        qputenv("PATH", available.join(QLatin1Char(';')).toLocal8Bit());
+    }
+#endif
+}
 
 ThemeMode parseTheme(const QString& value, ThemeMode fallback) {
     if (value == QLatin1String("light")) {
@@ -95,6 +121,7 @@ bool saveWindowShot(QWidget& window, const QString& path) {
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
+    configure_bundled_runtime();
     QApplication::setOrganizationName(QStringLiteral("ST-Sync"));
     QApplication::setApplicationName(QStringLiteral("ST-Sync Desktop"));
     QApplication::setApplicationVersion(QStringLiteral(STSYNC_DESKTOP_VERSION));

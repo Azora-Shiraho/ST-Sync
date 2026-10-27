@@ -118,6 +118,14 @@ object StsyncBridge {
     external fun canonicalizeJson(json: ByteArray?): String?
 
     @JvmStatic
+    external fun mergeTavernSettings(baselineJson: String, targetJson: String,
+                                     incomingJson: String, resolutionsJson: String): String?
+
+    @JvmStatic
+    external fun planGroupBundle(groupPath: String, groupJson: String,
+                                 targetPathsJson: String, stagedPathsJson: String): String?
+
+    @JvmStatic
     external fun normalizeControlMessage(payload: ByteArray?): String?
 
     @JvmStatic

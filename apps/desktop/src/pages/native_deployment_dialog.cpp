@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
+#include <QDirIterator>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -42,6 +43,7 @@
 #include "runtime/native_identity.hpp"
 #include "runtime/tavern_runner.hpp"
 #include "runtime/tavern_card.hpp"
+#include "stsync/material/group_bundle.hpp"
 #include "widgets/primitives.hpp"
 
 namespace stsync::desktop {
@@ -154,6 +156,42 @@ bool is_chat_path(const QString& relative_path) {
     const QStringList parts = relative_path.split(QLatin1Char('/'), Qt::KeepEmptyParts);
     return parts.size() >= 3 && parts.first() == QLatin1String("chats") &&
            relative_path.endsWith(QStringLiteral(".jsonl"), Qt::CaseInsensitive);
+}
+
+bool is_group_chat_path(const QString& relative_path) {
+    const QStringList parts = relative_path.split(QLatin1Char('/'), Qt::KeepEmptyParts);
+    return parts.size() == 2 && parts.first() == QLatin1String("group chats") &&
+           parts.last().endsWith(QStringLiteral(".jsonl"), Qt::CaseInsensitive);
+}
+
+bool valid_group_json(const QString& path, QString* reason) {
+    QFile input(path);
+    if (!input.open(QIODevice::ReadOnly)) {
+        if (reason != nullptr) *reason = QStringLiteral("无法读取群组定义。");
+        return false;
+    }
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(input.readAll(), &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        if (reason != nullptr) *reason = QStringLiteral("群组定义不是有效的 JSON 对象。");
+        return false;
+    }
+    return true;
+}
+
+bool valid_settings_json(const QString& path, QString* reason) {
+    QFile input(path);
+    if (!input.open(QIODevice::ReadOnly) || input.size() > 64LL * 1024 * 1024) {
+        if (reason != nullptr) *reason = QStringLiteral("设置文件无法读取或超过 64 MB。");
+        return false;
+    }
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(input.readAll(), &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        if (reason != nullptr) *reason = QStringLiteral("设置文件不是有效的 JSON 对象。");
+        return false;
+    }
+    return true;
 }
 
 bool valid_chat_jsonl(const QString& path, QString* reason) {
@@ -273,6 +311,16 @@ QString pretty_size(quint64 bytes) {
         return QStringLiteral("%1 KB").arg(value / 1024.0, 0, 'f', 1);
     }
     return QStringLiteral("%1 字节").arg(bytes);
+}
+
+QString settings_baseline_path(const QString& material_root, const std::string& scope) {
+    QByteArray identity = QByteArray::fromStdString(scope);
+    identity.append('\0');
+    identity.append("settings.json");
+    const QString key = QString::fromLatin1(
+        QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex());
+    return QDir(material_root).filePath(
+        QStringLiteral(".stsync/material-baselines/settings/%1.json").arg(key));
 }
 
 struct FileFingerprint {
@@ -472,6 +520,23 @@ NativeDeploymentDialog::NativeDeploymentDialog(QString identity_path, QString pe
     m_existing_summary->setObjectName(QStringLiteral("nativeDeploymentExisting"));
     m_existing_summary->setWordWrap(true);
     body->addWidget(m_existing_summary);
+    auto* settings_choices = new QHBoxLayout();
+    m_settings_field_selector = new QComboBox(this);
+    m_settings_field_selector->setObjectName(QStringLiteral("nativeSettingsConflictField"));
+    m_settings_field_selector->setAccessibleName(QStringLiteral("选择需要裁决的设置字段"));
+    settings_choices->addWidget(m_settings_field_selector, 1);
+    m_settings_keep_target = new Button(QStringLiteral("保留此设备"), this);
+    m_settings_keep_target->setObjectName(QStringLiteral("nativeSettingsKeepTarget"));
+    m_settings_keep_target->setVariant(Button::Variant::kSecondary);
+    settings_choices->addWidget(m_settings_keep_target);
+    m_settings_use_incoming = new Button(QStringLiteral("采用接收内容"), this);
+    m_settings_use_incoming->setObjectName(QStringLiteral("nativeSettingsUseIncoming"));
+    m_settings_use_incoming->setVariant(Button::Variant::kSecondary);
+    settings_choices->addWidget(m_settings_use_incoming);
+    m_settings_field_selector->hide();
+    m_settings_keep_target->hide();
+    m_settings_use_incoming->hide();
+    body->addLayout(settings_choices);
     m_backup_confirmation = new QCheckBox(
         QStringLiteral("我已核对同名内容，并确认先备份后替换"), this);
     m_backup_confirmation->setObjectName(QStringLiteral("nativeDeploymentBackupConfirmation"));
@@ -603,6 +668,19 @@ NativeDeploymentDialog::NativeDeploymentDialog(QString identity_path, QString pe
             [update_save_receipt](bool) { update_save_receipt(); });
     connect(m_backup_confirmation, &QCheckBox::toggled, this,
             [this](bool) { refreshPreview(); });
+    const auto resolve_settings = [this](material::SettingsSide side) {
+        const std::string path = m_settings_field_selector->currentData().toString().toUtf8().toStdString();
+        if (path.empty()) return;
+        const auto current = fingerprint_file(m_target_file);
+        if (!current) return;
+        m_settings_resolutions[path] = side;
+        m_settings_resolution_target_digest = current->sha256;
+        refreshPreview();
+    };
+    connect(m_settings_keep_target, &QAbstractButton::clicked, this,
+            [resolve_settings] { resolve_settings(material::SettingsSide::kTarget); });
+    connect(m_settings_use_incoming, &QAbstractButton::clicked, this,
+            [resolve_settings] { resolve_settings(material::SettingsSide::kIncoming); });
     connect(m_deploy, &QAbstractButton::clicked, this,
             &NativeDeploymentDialog::deploySelected);
     connect(m_recover, &QAbstractButton::clicked, this,
@@ -874,13 +952,18 @@ bool NativeDeploymentDialog::buildGateInput(const NativeTaskRecord& record,
         !staging_layout_valid) {
         return fail(QStringLiteral("已校验暂存文件已经不可用，请重新接收后再同步。"));
     }
-    const QString relative_path = m_fork_relative_path.isEmpty() ? record.path
-                                                                  : m_fork_relative_path;
+    QString relative_path = m_fork_relative_path.isEmpty() ? record.path
+                                                            : m_fork_relative_path;
     const QStringList path_parts = record.path.split(QLatin1Char('/'), Qt::KeepEmptyParts);
-    const bool character_path = path_parts.size() == 2 &&
+    const bool flat_character = path_parts.size() == 1 &&
+                                path_parts.first().endsWith(QStringLiteral(".png"),
+                                                            Qt::CaseInsensitive);
+    const bool character_path = flat_character || (path_parts.size() == 2 &&
                                 path_parts.first() == QLatin1String("characters") &&
-                                path_parts.last().endsWith(QStringLiteral(".png"),
-                                                           Qt::CaseInsensitive);
+                                path_parts.last().endsWith(QStringLiteral(".png"), Qt::CaseInsensitive));
+    if (flat_character && m_fork_relative_path.isEmpty()) {
+        relative_path.prepend(QStringLiteral("characters/"));
+    }
     if (character_path) {
         if (!is_supported_tavern_character_card_png(canonical_staged)) {
             return fail(QStringLiteral("角色 PNG 不包含可用的角色资料。文件已安全留在暂存区。"));
@@ -895,6 +978,22 @@ bool NativeDeploymentDialog::buildGateInput(const NativeTaskRecord& record,
         QString chat_error;
         if (!valid_chat_jsonl(canonical_staged, &chat_error)) {
             return fail(chat_error + QStringLiteral("文件已安全留在暂存区。"));
+        }
+    } else if (is_group_chat_path(record.path)) {
+        QString chat_error;
+        if (!valid_chat_jsonl(canonical_staged, &chat_error)) {
+            return fail(chat_error + QStringLiteral("文件已安全留在暂存区。"));
+        }
+    } else if (path_parts.size() == 2 && path_parts.first() == QLatin1String("groups") &&
+               path_parts.last().endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
+        QString group_error;
+        if (!valid_group_json(canonical_staged, &group_error)) {
+            return fail(group_error + QStringLiteral("文件已安全留在暂存区。"));
+        }
+    } else if (record.path == QLatin1String("settings.json")) {
+        QString settings_error;
+        if (!valid_settings_json(canonical_staged, &settings_error)) {
+            return fail(settings_error + QStringLiteral("文件已安全留在暂存区。"));
         }
     } else if (path_parts.size() == 2 && path_parts.first() == QLatin1String("worlds") &&
                path_parts.last().endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
@@ -986,6 +1085,223 @@ bool NativeDeploymentDialog::buildGateInput(const NativeTaskRecord& record,
         value.save.confirmed_utc = m_save_confirmed_utc.toStdString();
     }
     *input = std::move(value);
+    return true;
+}
+
+bool NativeDeploymentDialog::prepareSettingsMerge(const NativeTaskRecord& record,
+                                                  DeployGateInput* input,
+                                                  QString* failure) {
+    m_settings_merge_ready = false;
+    m_settings_conflicts.clear();
+    m_settings_field_selector->clear();
+    m_settings_field_selector->hide();
+    m_settings_keep_target->hide();
+    m_settings_use_incoming->hide();
+    if (input == nullptr || record.path != QLatin1String("settings.json")) {
+        if (failure != nullptr) *failure = QStringLiteral("设置任务路径无效。");
+        return false;
+    }
+    const QString source_path = from_utf8(input->task.staged_content_path);
+    QFile incoming_file(source_path);
+    QFile target_file(m_target_file);
+    if (!incoming_file.open(QIODevice::ReadOnly) || !target_file.open(QIODevice::ReadOnly)) {
+        if (failure != nullptr) *failure = QStringLiteral("无法读取设置内容或当前设备资料。");
+        return false;
+    }
+    constexpr qint64 maximum_settings_bytes = 64LL * 1024 * 1024;
+    if (incoming_file.size() > maximum_settings_bytes || target_file.size() > maximum_settings_bytes) {
+        if (failure != nullptr) *failure = QStringLiteral("设置文件超过 64 MB，暂不写入。");
+        return false;
+    }
+    const QByteArray incoming = incoming_file.readAll();
+    const QByteArray target = target_file.readAll();
+    const QString baseline_file = settings_baseline_path(m_material_root, input->task.scope_id);
+    QByteArray baseline("{}");
+    if (QFileInfo::exists(baseline_file)) {
+        if (QFileInfo(baseline_file).isSymLink()) {
+            if (failure != nullptr) *failure = QStringLiteral("设置共同快照路径经过链接，已阻止写入。");
+            return false;
+        }
+        QFile saved_baseline(baseline_file);
+        if (!saved_baseline.open(QIODevice::ReadOnly) || saved_baseline.size() > maximum_settings_bytes) {
+            if (failure != nullptr) *failure = QStringLiteral("设置共同快照无法安全读取。");
+            return false;
+        }
+        baseline = saved_baseline.readAll();
+    }
+
+    std::vector<material::SettingsResolution> resolutions;
+    resolutions.reserve(m_settings_resolutions.size());
+    for (const auto& [path, side] : m_settings_resolutions) resolutions.push_back({path, side});
+    const material::SettingsMergeResult merged = material::merge_tavern_settings(
+        std::string_view(baseline.constData(), static_cast<std::size_t>(baseline.size())),
+        std::string_view(target.constData(), static_cast<std::size_t>(target.size())),
+        std::string_view(incoming.constData(), static_cast<std::size_t>(incoming.size())),
+        resolutions);
+    if (!merged.valid) {
+        if (failure != nullptr) *failure = from_utf8(merged.error);
+        return false;
+    }
+    for (const material::SettingsConflict& conflict : merged.conflicts) {
+        if (conflict.resolution) continue;
+        m_settings_conflicts.push_back(conflict);
+        const QString path = from_utf8(conflict.path);
+        m_settings_field_selector->addItem(path, path);
+    }
+    if (!m_settings_conflicts.empty()) {
+        m_settings_field_selector->show();
+        m_settings_keep_target->show();
+        m_settings_use_incoming->show();
+        m_existing_summary->setText(QStringLiteral("设置有 %1 个字段需要选择保留内容。设备偏好和凭据保留在此设备。")
+            .arg(m_settings_conflicts.size()));
+        if (failure != nullptr) *failure = QStringLiteral("请选择每个冲突字段的保留内容。");
+        return false;
+    }
+    if (!merged.ready) {
+        if (failure != nullptr) *failure = QStringLiteral("设置字段仍需裁决。");
+        return false;
+    }
+
+    const QString task_directory = QFileInfo(source_path).absolutePath();
+    if (QFileInfo(task_directory).isSymLink() || has_symlink_below(m_staging_root, task_directory)) {
+        if (failure != nullptr) *failure = QStringLiteral("设置暂存位置经过链接，已阻止写入。");
+        return false;
+    }
+    QByteArray prepared_identity = QByteArray::fromStdString(input->task.source_task_id);
+    prepared_identity.append('\0');
+    prepared_identity.append(input->task.digest);
+    for (const auto& [path, side] : m_settings_resolutions) {
+        prepared_identity.append('\0');
+        prepared_identity.append(path.data(), static_cast<qsizetype>(path.size()));
+        prepared_identity.append(side == material::SettingsSide::kIncoming ? "incoming" : "target");
+    }
+    const QString prepared_path = QDir(task_directory).filePath(QStringLiteral("settings-merged-%1.json")
+        .arg(QString::fromLatin1(QCryptographicHash::hash(
+            prepared_identity, QCryptographicHash::Sha256).toHex())));
+    QSaveFile prepared(prepared_path);
+    prepared.setDirectWriteFallback(false);
+    if (!prepared.open(QIODevice::WriteOnly) ||
+        prepared.write(merged.merged_json.data(), static_cast<qint64>(merged.merged_json.size())) !=
+            static_cast<qint64>(merged.merged_json.size()) || !prepared.commit()) {
+        if (failure != nullptr) *failure = QStringLiteral("无法安全准备合并后的设置。");
+        return false;
+    }
+    const QByteArray merged_digest = QCryptographicHash::hash(
+        QByteArray(merged.merged_json.data(), static_cast<qsizetype>(merged.merged_json.size())),
+        QCryptographicHash::Sha256).toHex().toLower();
+    input->task.staged_content_path = prepared_path.toUtf8().toStdString();
+    input->task.size_bytes = static_cast<std::uint64_t>(merged.merged_json.size());
+    input->task.digest = merged_digest.toStdString();
+    m_settings_merge_ready = true;
+    return true;
+}
+
+bool NativeDeploymentDialog::prepareGroupInputs(const NativeTaskRecord& record,
+                                               const DeployGateInput& input,
+                                               QString* failure) {
+    m_group_gate_inputs.clear();
+    if (m_tasks == nullptr || !m_tasks->usable()) {
+        if (failure != nullptr) *failure = QStringLiteral("群组任务记录无法读取，关联内容仍保留在暂存区。");
+        return false;
+    }
+    QFile group_file(from_utf8(input.task.staged_content_path));
+    if (!group_file.open(QIODevice::ReadOnly)) {
+        if (failure != nullptr) *failure = QStringLiteral("群组定义暂存内容无法读取。");
+        return false;
+    }
+
+    std::vector<std::string> target_paths;
+    QDirIterator target_iterator(m_selected_target_root, QDir::Files | QDir::NoDotAndDotDot,
+                                 QDirIterator::Subdirectories);
+    while (target_iterator.hasNext()) {
+        const QString absolute = target_iterator.next();
+        const QFileInfo info = target_iterator.fileInfo();
+        if (info.isSymLink() || has_symlink_below(m_selected_target_root, absolute)) continue;
+        QString relative = QDir(m_selected_target_root).relativeFilePath(absolute);
+        relative.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        target_paths.push_back(relative.toUtf8().toStdString());
+        if (target_paths.size() > 100000) {
+            if (failure != nullptr) *failure = QStringLiteral("目标资料目录过大，群组关联暂不可完整核对。");
+            return false;
+        }
+    }
+
+    const QVector<NativeTaskRecord> received =
+        m_tasks->query(record.peer, {}, QStringLiteral("receive"), 4096);
+    const auto staged_path = [](const NativeTaskRecord& staged) {
+        QString path = staged.path;
+        if (!path.contains(QLatin1Char('/')) &&
+            path.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)) {
+            path.prepend(QStringLiteral("characters/"));
+        }
+        return path;
+    };
+    std::vector<std::string> staged_paths;
+    QVector<NativeTaskRecord> matching;
+    for (const NativeTaskRecord& staged : received) {
+        if (staged.state != QLatin1String("verified") || staged.mapping_id != record.mapping_id ||
+            staged.root_id != record.root_id) continue;
+        matching.push_back(staged);
+        staged_paths.push_back(staged_path(staged).toUtf8().toStdString());
+    }
+
+    const auto plan = material::plan_group_bundle(record.path.toUtf8().toStdString(),
+        group_file.readAll().toStdString(), target_paths, staged_paths);
+    if (!plan.valid || !plan.ready) {
+        QStringList pending;
+        for (const std::string& path : plan.unresolved_references) pending.push_back(from_utf8(path));
+        const QString detail = !plan.error.empty() ? from_utf8(plan.error)
+            : QStringLiteral("群组关联资料未齐全：%1").arg(pending.join(QStringLiteral("、")));
+        if (failure != nullptr) *failure = detail + QStringLiteral("内容仍保留在暂存区。");
+        return false;
+    }
+
+    for (const std::string& planned_path : plan.staged_paths) {
+        const QString path = from_utf8(planned_path);
+        QVector<NativeTaskRecord> candidates;
+        for (const NativeTaskRecord& staged : matching) {
+            if (staged_path(staged) == path) candidates.push_back(staged);
+        }
+        if (candidates.size() != 1) {
+            if (failure != nullptr) {
+                *failure = QStringLiteral("群组资料“%1”在暂存区存在多个来源或缺少唯一来源，已保留待处理。")
+                               .arg(path);
+            }
+            return false;
+        }
+        DeployGateInput item_input;
+        QString item_failure;
+        if (!buildGateInput(candidates.front(), &item_input, &item_failure)) {
+            if (failure != nullptr) *failure = item_failure;
+            return false;
+        }
+        const QString destination = QDir(m_selected_target_root).filePath(path);
+        const QFileInfo target_info(destination);
+        if (target_info.isSymLink() || (target_info.exists() && !target_info.isFile()) ||
+            has_symlink_below(m_data_root, destination)) {
+            if (failure != nullptr) {
+                *failure = QStringLiteral("群组关联目标“%1”经过链接或不是普通文件，已阻止整组写入。")
+                               .arg(path);
+            }
+            return false;
+        }
+        m_target_exists = m_target_exists || target_info.exists();
+        m_group_gate_inputs.push_back(std::move(item_input));
+    }
+    if (m_group_gate_inputs.empty()) {
+        if (failure != nullptr) *failure = QStringLiteral("群组没有可部署的关联资料。");
+        return false;
+    }
+    m_task_summary->setText(QStringLiteral("来源设备：%1\n群组：%2 · 关联资料 %3 项")
+        .arg(m_device_name, record.path).arg(m_group_gate_inputs.size()));
+    int existing_count = 0;
+    for (const DeployGateInput& item : m_group_gate_inputs) {
+        const QString destination = QDir(m_selected_target_root).filePath(
+            from_utf8(item.task.relative_path));
+        if (QFileInfo(destination).exists()) ++existing_count;
+    }
+    m_existing_summary->setText(QStringLiteral("关联资料已按名称和路径核对 · 目标已有 %1 项 · 每项单独备份并复验")
+        .arg(existing_count));
     return true;
 }
 
@@ -1217,6 +1533,13 @@ void NativeDeploymentDialog::refreshPreview() {
     m_target_exists = false;
     m_target_invalid = false;
     m_target_conflict = false;
+    m_group_bundle_mode = false;
+    m_group_gate_inputs.clear();
+    m_settings_merge_ready = false;
+    m_settings_conflicts.clear();
+    m_settings_field_selector->hide();
+    m_settings_keep_target->hide();
+    m_settings_use_incoming->hide();
     m_target_file.clear();
     m_fork_target->hide();
     m_existing_summary->clear();
@@ -1237,6 +1560,13 @@ void NativeDeploymentDialog::refreshPreview() {
         return;
     }
     m_selected_task_id = record.task_id;
+    if (m_settings_resolution_task != record.task_id) {
+        m_settings_resolutions.clear();
+        m_settings_resolution_target_digest.clear();
+        m_settings_resolution_task = record.task_id;
+    }
+    m_group_bundle_mode = record.path.startsWith(QStringLiteral("groups/"), Qt::CaseInsensitive) &&
+                          record.path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive);
     m_task_summary->setText(QStringLiteral("来源设备：%1\n文件：%2 · %3")
                                 .arg(m_device_name, record.path, pretty_size(record.size_bytes)));
     const std::filesystem::path material_root = path_from_utf8(m_profile.data_space_root);
@@ -1308,6 +1638,7 @@ void NativeDeploymentDialog::refreshPreview() {
     m_target_invalid = target_info.isSymLink() || (m_target_exists && !target_info.isFile()) ||
                       has_symlink_below(m_data_root, m_selected_target_root) ||
                       !relative_target.has_value();
+    const bool settings_task = record.path == QLatin1String("settings.json");
     if (!m_target_invalid) {
         BaselineStore baseline_store(path_from_utf8(m_material_root.toStdString()),
                                      baselineScopeFor(record));
@@ -1335,11 +1666,21 @@ void NativeDeploymentDialog::refreshPreview() {
                                                   previous->content.size_bytes == current->size_bytes &&
                                                   previous->content.digest.hex ==
                                                       current->sha256.toStdString();
-                    m_target_conflict = !matches_incoming && !matches_previous;
+                    m_target_conflict = !m_group_bundle_mode && !settings_task &&
+                                        !matches_incoming && !matches_previous;
                 }
-            } else if (previous != nullptr && previous->state == core::EntryState::kPresent) {
+            } else if (!m_group_bundle_mode && !settings_task && previous != nullptr &&
+                       previous->state == core::EntryState::kPresent) {
                 m_target_conflict = true;
             }
+        }
+    }
+    if (settings_task && !m_settings_resolutions.empty()) {
+        const auto current = fingerprint_file(m_target_file);
+        const QString current_digest = current ? current->sha256 : QString{};
+        if (current_digest.isEmpty() || current_digest != m_settings_resolution_target_digest) {
+            m_settings_resolutions.clear();
+            m_settings_resolution_target_digest.clear();
         }
     }
     QString target_user;
@@ -1366,7 +1707,12 @@ void NativeDeploymentDialog::refreshPreview() {
     } else {
         m_existing_summary->setText(QStringLiteral("目标位置目前没有同名文件。"));
     }
-    m_backup_confirmation->setVisible(m_target_exists && !m_target_invalid && !m_target_conflict);
+    m_backup_confirmation->setVisible((m_target_exists || m_group_bundle_mode) &&
+                                      !m_target_invalid && !m_target_conflict);
+    m_backup_confirmation->setText(m_group_bundle_mode
+        ? QStringLiteral("我已核对整组资料，并确认先备份再替换同名文件")
+        : settings_task ? QStringLiteral("我已核对本机设置，并确认先备份再应用合并结果")
+                        : QStringLiteral("我已核对同名内容，并确认先备份后替换"));
     if (!m_target_exists) m_backup_confirmation->setChecked(false);
 
     if (m_runner != nullptr) refreshRuntimeSnapshot();
@@ -1379,6 +1725,18 @@ void NativeDeploymentDialog::refreshPreview() {
         m_deploy->setEnabled(false);
         return;
     }
+    if (settings_task && !prepareSettingsMerge(record, &input, &failure)) {
+        m_gate_summary->setText(failure);
+        m_deploy->setEnabled(false);
+        return;
+    }
+    if (m_group_bundle_mode && !prepareGroupInputs(record, input, &failure)) {
+        m_gate_summary->setText(failure);
+        m_deploy->setEnabled(false);
+        return;
+    }
+    m_backup_confirmation->setVisible((m_target_exists || m_group_bundle_mode) &&
+                                      !m_target_invalid && !m_target_conflict);
     const DeployGateResult gate = evaluate_deploy_gate(input);
     m_current_gate = gate;
     m_current_gate_input = std::move(input);
@@ -1387,6 +1745,34 @@ void NativeDeploymentDialog::refreshPreview() {
         material_root, record.task_id.toStdString(),
         baselineScopeFor(record));
     m_task_already_deployed = existing && existing->ok();
+    bool group_gates_ready = true;
+    if (m_group_bundle_mode) {
+        m_task_already_deployed = !m_group_gate_inputs.empty();
+        for (const DeployGateInput& item : m_group_gate_inputs) {
+            group_gates_ready = group_gates_ready && evaluate_deploy_gate(item).deployable();
+            const auto item_receipt = latest_deployment_for(
+                material_root, item.task.source_task_id, baselineScopeFor(record));
+            const QString item_target = QDir(m_selected_target_root).filePath(
+                from_utf8(item.task.relative_path));
+            const auto current_fingerprint = fingerprint_file(item_target);
+            const bool target_matches_received = current_fingerprint.has_value() &&
+                current_fingerprint->size_bytes == item.task.size_bytes &&
+                current_fingerprint->sha256 == QString::fromStdString(item.task.digest).toLower();
+            if (!item_receipt || !item_receipt->ok() || !target_matches_received) {
+                m_task_already_deployed = false;
+            }
+            if (item_receipt &&
+                (item_receipt->status == DeploymentStatus::kNeedsRecovery ||
+                 item_receipt->status == DeploymentStatus::kAborted) &&
+                std::filesystem::exists(deployment_journal_path(material_root,
+                                                                 item_receipt->task_id))) {
+                m_task_recovery_blocked = true;
+                m_recovery_task_id = from_utf8(item_receipt->task_id);
+                m_existing_summary->setText(QStringLiteral("群组中的“%1”需要先恢复核对。")
+                    .arg(from_utf8(item.task.relative_path)));
+            }
+        }
+    }
     if (existing && !existing->ok()) {
         int completed = 0;
         for (const DeploymentItemResult& item : existing->items) {
@@ -1418,7 +1804,7 @@ void NativeDeploymentDialog::refreshPreview() {
     } else if (m_target_conflict) {
         m_gate_summary->setText(
             QStringLiteral("同一资料存在不同修改。选择“保留完整副本”后，可完整保留收到的角色或聊天内容。"));
-    } else if (!gate.deployable()) {
+    } else if (!gate.deployable() || !group_gates_ready) {
         m_gate_summary->setText(QStringLiteral("%1\n下一步：%2")
                                     .arg(from_utf8(gate.summary), from_utf8(gate.next_step)));
     } else if (m_target_exists && !m_backup_confirmation->isChecked()) {
@@ -1430,7 +1816,7 @@ void NativeDeploymentDialog::refreshPreview() {
                 .arg(relative_path));
     }
 
-    const bool ready = gate.deployable() && !m_target_invalid &&
+    const bool ready = gate.deployable() && group_gates_ready && !m_target_invalid &&
                        !m_target_conflict &&
                        (!m_target_exists || m_backup_confirmation->isChecked()) &&
                        !m_task_already_deployed && !m_task_recovery_blocked;
@@ -1444,13 +1830,15 @@ void NativeDeploymentDialog::deploySelected() {
     refreshPreview();
     if (!m_current_gate_input.has_value() || !m_deploy->isEnabled()) return;
 
-    DeployGateInput input = *m_current_gate_input;
+    const DeployGateInput input = *m_current_gate_input;
+    const bool grouped = m_group_bundle_mode;
+    const bool settings_merged = m_settings_merge_ready;
+    const QString settings_target_file = m_target_file;
+    const QString settings_baseline = settings_baseline_path(m_material_root,
+        m_current_gate_input->task.scope_id);
+    const std::vector<DeployGateInput> deployment_inputs = grouped
+        ? m_group_gate_inputs : std::vector<DeployGateInput>{input};
     const QString task_id = record.task_id;
-    const std::string attempt_id = next_deployment_attempt_id(
-        path_from_utf8(m_profile.data_space_root), record.task_id.toStdString());
-    input.task.task_id = attempt_id;
-    input.task.source_task_id = record.task_id.toStdString();
-    input.save.task_id = attempt_id;
     const QString data_root = m_material_root;
     const std::string mapping_id = record.mapping_id.toStdString();
     const std::string device_pair = record.peer.toStdString();
@@ -1459,8 +1847,9 @@ void NativeDeploymentDialog::deploySelected() {
     m_cancel_requested.store(false);
     setBusy(true);
 
-    m_worker = std::thread([dialog, input, task_id, data_root, mapping_id, device_pair,
-                            snapshot_state] {
+    m_worker = std::thread([dialog, input, deployment_inputs, grouped, settings_merged,
+                            settings_target_file, settings_baseline, task_id, data_root,
+                            mapping_id, device_pair, snapshot_state] {
         BaselineStore baseline_store(path_from_utf8(data_root.toStdString()),
                                      input.task.scope_id);
         std::string baseline_error;
@@ -1481,6 +1870,8 @@ void NativeDeploymentDialog::deploySelected() {
         DeploymentOptions options;
         options.data_space_root = path_from_utf8(data_root.toStdString());
         options.baseline = &baseline;
+        options.allow_group_bundle_replacements = grouped;
+        options.allow_settings_merge_replacement = settings_merged;
         const DeploymentSnapshotProvider snapshot = [snapshot_state] {
             std::lock_guard<std::mutex> lock(snapshot_state->mutex);
             return snapshot_state->value;
@@ -1502,22 +1893,52 @@ void NativeDeploymentDialog::deploySelected() {
             return dialog->m_cancel_requested.load();
         };
 
-        DeploymentReceipt receipt =
-            execute_deployment(input, options, snapshot, progress, cancelled);
-        if (receipt.ok()) {
-            if (receipt.status == DeploymentStatus::kAlreadyDeployed) {
+        DeploymentReceipt receipt;
+        bool first_item = true;
+        QString recovery_attempt;
+        for (DeployGateInput item_input : deployment_inputs) {
+            if (dialog->m_cancel_requested.load()) {
+                receipt.status = DeploymentStatus::kAborted;
+                receipt.aborted = true;
+                receipt.failure = "用户取消了群组资料写入";
+                break;
+            }
+            const std::string source_task = item_input.task.source_task_id.empty()
+                ? item_input.task.task_id : item_input.task.source_task_id;
+            const std::string attempt_id = next_deployment_attempt_id(
+                path_from_utf8(data_root.toStdString()), source_task);
+            item_input.task.task_id = attempt_id;
+            item_input.task.source_task_id = source_task;
+            item_input.save.task_id = attempt_id;
+            DeploymentReceipt current = execute_deployment(
+                item_input, options, snapshot, progress, cancelled);
+            if (first_item) {
+                receipt = current;
+                first_item = false;
+            } else {
+                receipt.items.insert(receipt.items.end(), current.items.begin(), current.items.end());
+                receipt.consensus_changes.insert(receipt.consensus_changes.end(),
+                    current.consensus_changes.begin(), current.consensus_changes.end());
+                receipt.consensus_advanced = receipt.consensus_advanced || current.consensus_advanced;
+                receipt.finished_utc = current.finished_utc;
+            }
+            if (current.status == DeploymentStatus::kNeedsRecovery ||
+                current.status == DeploymentStatus::kAborted) {
+                recovery_attempt = from_utf8(current.task_id);
+            }
+            if (current.ok() && current.status == DeploymentStatus::kAlreadyDeployed) {
                 core::TaskResultSet result;
-                result.task_id = receipt.task_id;
-                result.mapping_id = receipt.mapping_id;
-                result.device_pair = receipt.device_pair;
-                result.generation = receipt.generation;
-                for (const DeploymentItemResult& deployed : receipt.items) {
+                result.task_id = current.task_id;
+                result.mapping_id = current.mapping_id;
+                result.device_pair = current.device_pair;
+                result.generation = current.generation;
+                for (const DeploymentItemResult& deployed : current.items) {
                     if (!deployed.post_verified ||
                         deployed.status != DeploymentStatus::kDeployed) {
                         continue;
                     }
                     core::ItemResult item;
-                    item.path = receipt.relative_path;
+                    item.path = current.relative_path;
                     item.outcome = core::VerificationOutcome::kDeployed;
                     item.detail = "已部署并通过摘要复验";
                     core::ContentId content;
@@ -1528,9 +1949,11 @@ void NativeDeploymentDialog::deploySelected() {
                     break;
                 }
                 if (!result.items.empty()) {
-                    receipt.consensus_changes = core::apply_task_result(baseline, result);
-                    receipt.consensus_advanced = std::any_of(
-                        receipt.consensus_changes.begin(), receipt.consensus_changes.end(),
+                    const auto changes = core::apply_task_result(baseline, result);
+                    receipt.consensus_changes.insert(receipt.consensus_changes.end(),
+                        changes.begin(), changes.end());
+                    receipt.consensus_advanced = receipt.consensus_advanced || std::any_of(
+                        changes.begin(), changes.end(),
                         [](const core::ConsensusChange& change) {
                             return change.outcome == core::ConsensusOutcome::kAdded ||
                                    change.outcome == core::ConsensusOutcome::kUpdated ||
@@ -1540,7 +1963,36 @@ void NativeDeploymentDialog::deploySelected() {
                 std::string persist_error;
                 if (!result.items.empty() && !baseline_store.save(baseline, &persist_error)) {
                     receipt.failure = "已有同步回执，但同步共识无法重新读取保存：" + persist_error;
+                    receipt.status = DeploymentStatus::kFailed;
                 }
+            }
+            if (!current.ok() || !receipt.failure.empty()) {
+                receipt.status = current.status;
+                receipt.failure = current.failure.empty() ? receipt.failure : current.failure;
+                receipt.aborted = current.aborted;
+                receipt.task_id = current.task_id;
+                break;
+            }
+        }
+
+        if (grouped && receipt.failure.empty() && receipt.status != DeploymentStatus::kAborted &&
+            !first_item) {
+            receipt.status = DeploymentStatus::kDeployed;
+            receipt.committed = true;
+            receipt.source_task_id = task_id.toStdString();
+        }
+        if (settings_merged && receipt.ok()) {
+            QFile merged_target(settings_target_file);
+            const QFileInfo baseline_info(settings_baseline);
+            const QByteArray contents = merged_target.open(QIODevice::ReadOnly)
+                ? merged_target.readAll() : QByteArray{};
+            QSaveFile baseline_output(settings_baseline);
+            baseline_output.setDirectWriteFallback(false);
+            if (contents.isEmpty() || has_symlink_below(data_root, settings_baseline) ||
+                !QDir().mkpath(baseline_info.absolutePath()) ||
+                !baseline_output.open(QIODevice::WriteOnly) ||
+                baseline_output.write(contents) != contents.size() || !baseline_output.commit()) {
+                receipt.failure = "设置已写入并复验，但共同设置快照未能安全保存；后续合并会重新要求核对。";
             }
         }
 
@@ -1549,7 +2001,10 @@ void NativeDeploymentDialog::deploySelected() {
             receipt.status == DeploymentStatus::kAborted ||
             dialog->m_cancel_requested.load();
         QString detail;
-        if (success && receipt.status == DeploymentStatus::kAlreadyDeployed) {
+        if (success && grouped) {
+            detail = QStringLiteral("群组及关联资料 %1 项已写入并复验。酒馆保持停止，可返回酒馆页重新启动。")
+                .arg(receipt.items.size());
+        } else if (success && receipt.status == DeploymentStatus::kAlreadyDeployed) {
             detail = QStringLiteral("此文件已完成同步，未重复写入。");
         } else if (success) {
             detail = QStringLiteral(
@@ -1574,9 +2029,9 @@ void NativeDeploymentDialog::deploySelected() {
         const QString technical_detail = from_utf8(receipt.failure);
         QMetaObject::invokeMethod(
             dialog,
-            [dialog, task_id, detail, technical_detail, success, cancelled_result] {
+            [dialog, task_id, detail, technical_detail, success, cancelled_result, recovery_attempt] {
                 dialog->finishDeployment(task_id, detail, success, cancelled_result,
-                                         technical_detail);
+                                         technical_detail, recovery_attempt);
             },
             Qt::QueuedConnection);
     });
@@ -1613,8 +2068,13 @@ void NativeDeploymentDialog::recoverSelected() {
 
 void NativeDeploymentDialog::finishDeployment(const QString& task_id, const QString& detail,
                                               bool success, bool cancelled,
-                                              const QString& technical_detail) {
+                                              const QString& technical_detail,
+                                              const QString& recovery_attempt_id) {
     if (m_worker.joinable()) m_worker.join();
+    if (!success && !recovery_attempt_id.isEmpty()) {
+        m_recovery_task_id = recovery_attempt_id;
+        m_task_recovery_blocked = true;
+    }
     setBusy(false);
     reloadTasks();
     setTechnicalDetails(technical_detail);
@@ -1658,6 +2118,9 @@ void NativeDeploymentDialog::setBusy(bool busy) {
     m_saved_confirmation->setEnabled(!busy);
     m_closed_pages_confirmation->setEnabled(!busy);
     m_backup_confirmation->setEnabled(!busy && m_target_exists);
+    m_settings_field_selector->setEnabled(!busy);
+    m_settings_keep_target->setEnabled(!busy);
+    m_settings_use_incoming->setEnabled(!busy);
     m_deploy->setEnabled(false);
     m_cancel->setText(busy ? QStringLiteral("取消同步") : QStringLiteral("关闭"));
     m_cancel->setEnabled(true);

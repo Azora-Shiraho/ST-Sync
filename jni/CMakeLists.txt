@@ -24,7 +24,8 @@ target_include_directories(stsync_jni
 
 target_link_libraries(stsync_jni
     PRIVATE
-        stsync::protocol)
+        stsync::protocol
+        stsync::material)
 
 set_target_properties(stsync_jni PROPERTIES
     CXX_STANDARD 20
