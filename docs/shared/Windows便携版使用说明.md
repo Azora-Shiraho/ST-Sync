@@ -1,6 +1,6 @@
 # Windows 便携版使用说明
 
-ST-Sync Windows 版本以 x64 便携 ZIP 交付。解压后运行 `stsync_desktop.exe`，首次启动时选择酒馆资料目录并完成设置。
+ST-Sync Windows 首版以 x64 便携 ZIP 交付。将压缩包解压到可写目录，运行 `stsync_desktop.exe`，首次启动时选择酒馆资料目录并完成设置。
 
 ## 文件位置
 
