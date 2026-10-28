@@ -4,7 +4,10 @@ param(
     [string]$ApkSigner = '',
     [string]$VersionName = '',
     [int]$VersionCode = 0,
-    [string]$ReleaseQaOutputDirectory = ''
+    [string]$ReleaseQaOutputDirectory = '',
+    [ValidateSet('releaseQa', 'releaseQaArm64')]
+    [string]$ReleaseQaVariant = 'releaseQa',
+    [switch]$QaOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,20 +55,25 @@ try {
             if (-not $codeMatch.Success) { throw 'Unable to read the Android application version code.' }
             $VersionCode = [int]$codeMatch.Groups[1].Value
         }
+        $taskSuffix = $ReleaseQaVariant.Substring(0, 1).ToUpperInvariant() + $ReleaseQaVariant.Substring(1)
         Push-Location (Join-Path $repo 'apps/android')
         try {
-            & .\gradlew.bat ':app:assembleReleaseQa' '--no-daemon' `
+            & .\gradlew.bat ":app:assemble$taskSuffix" '--no-daemon' `
                 "-PstsyncVersionName=$VersionName" "-PstsyncVersionCode=$VersionCode"
             if ($LASTEXITCODE -ne 0) { throw "Android Release QA build failed with exit code $LASTEXITCODE" }
         } finally { Pop-Location }
 
-        $qaApk = Join-Path $repo 'apps/android/app/build/outputs/apk/releaseQa/app-releaseQa.apk'
+        $qaApk = Join-Path $repo "apps/android/app/build/outputs/apk/$ReleaseQaVariant/app-$ReleaseQaVariant.apk"
         if (-not (Test-Path -LiteralPath $qaApk -PathType Leaf)) { throw 'Signed Android Release QA APK was not produced.' }
         $qaOutput = Join-Path $repo $ReleaseQaOutputDirectory
         New-Item -ItemType Directory -Path $qaOutput -Force | Out-Null
-        $qaCandidate = Join-Path $qaOutput "ST-Sync-$VersionName-Android-releaseQa.apk"
+        $qaCandidate = Join-Path $qaOutput "ST-Sync-$VersionName-Android-$ReleaseQaVariant.apk"
         if (Test-Path -LiteralPath $qaCandidate) { throw "Release QA output already exists: $qaCandidate" }
         Copy-Item -LiteralPath $qaApk -Destination $qaCandidate
+        if ($QaOnly) {
+            Get-Item -LiteralPath $qaCandidate | Select-Object FullName, Length
+            return
+        }
     }
 
     $candidateScript = Join-Path $PSScriptRoot 'create-android-candidate.ps1'

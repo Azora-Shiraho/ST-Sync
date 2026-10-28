@@ -71,6 +71,12 @@ android {
             matchingFallbacks += listOf("release")
             isDebuggable = true
         }
+        create("releaseQaArm64") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".releaseqa.arm64"
+            matchingFallbacks += listOf("release")
+            isDebuggable = true
+        }
     }
 
     externalNativeBuild {
