@@ -1,12 +1,16 @@
 [CmdletBinding()]
 param(
     [string]$BuildDirectory = 'build/windows-msvc-release',
-    [string]$OutputDirectory = 'build/candidates/2026-10-27'
+    [string]$OutputDirectory = 'build/candidates/2026-10-28'
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $repo
+$versionMatch = [regex]::Match((Get-Content -Raw (Join-Path $repo 'CMakeLists.txt')),
+    '(?m)^\s*VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$')
+if (-not $versionMatch.Success) { throw 'Unable to read the Windows application version.' }
+$version = $versionMatch.Groups[1].Value
 $output = Join-Path $repo $OutputDirectory
 $build = Join-Path $repo $BuildDirectory
 $app = Join-Path $build 'apps/desktop/stsync_desktop.exe'
@@ -70,26 +74,21 @@ Copy-Item -LiteralPath $gitRoot -Destination $gitDestination -Recurse
 $readme = @'
 # ST-Sync Windows 候选包
 
-交付类型：Windows x64 便携 ZIP。解压后运行 `stsync_desktop.exe`，首次启动按界面完成酒馆位置配置。
+交付类型：Windows x64 便携 ZIP。解压后运行 `stsync_desktop.exe`，首次启动按界面选择酒馆资料目录。
 
 包内包含 Qt 运行组件、MSVC 运行库、Node.js 24.22.1/npm 与 Git。程序从包内运行目录调用 Node.js 与 Git。
 
-角色卡、单人聊天、世界书和设置文件按逐文件事务处理。设置支持基于共同快照合并，凭据与设备偏好保留目标端值；群组定义、成员关联及已列出的群聊文件按关联计划成组写入，群聊引用不完整时保持待处理。设置同字段冲突由用户选择。卡片、聊天与设置中的插件附属字段随原文件保留；预设、独立用户文件、插件目录、数据库和浏览器数据保持待适配。
+角色卡、聊天、世界书、预设 JSON、`user/files` 独立文件、设置和已识别的群组资料使用接收暂存与逐文件事务。预设与用户文件保留原始字节；设置字段和群组关联按应用界面核对。插件目录、外部数据库和浏览器状态需要专项适配。
 
-本包为解压即用的便携包，不包含安装器。首次启动按界面配置酒馆目录。候选包还需在干净 Windows 用户目录检查首次启动、配置保存、任务迁移、升级后用户资料保留及卸载/删除程序时的用户资料处理，之后再进入发布流程。
+本包为解压即用的便携包，不包含安装器。配置、设备身份和任务记录保存在 Windows 用户数据目录；酒馆资料保存在所选酒馆目录。升级前关闭应用，解压新版到独立目录并启动；应用会读取现有配置，酒馆资料保留在原目录。
 '@
 Set-Content -LiteralPath (Join-Path $appDirectory '使用说明.md') -Value $readme -Encoding utf8
 Copy-Item -LiteralPath (Join-Path $nodeRoot 'LICENSE') -Destination (Join-Path $appDirectory 'NODE-LICENSE.txt') -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $gitRoot 'LICENSE.txt') -Destination (Join-Path $appDirectory 'GIT-LICENSE.txt') -ErrorAction SilentlyContinue
 
-$version = '0.1.0'
 $archive = Join-Path $output "ST-Sync-$version-Windows-x64-portable.zip"
 if (Test-Path -LiteralPath $archive) {
-    $archiveFull = [IO.Path]::GetFullPath($archive)
-    if (-not $archiveFull.StartsWith($outputFull, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Candidate archive path escaped the output directory.'
-    }
-    Remove-Item -LiteralPath $archiveFull -Force
+    throw "Candidate already exists; select a new output directory: $archive"
 }
 Compress-Archive -LiteralPath $appDirectory -DestinationPath $archive -CompressionLevel Optimal
 $stageResolved = (Resolve-Path -LiteralPath $stage).Path

@@ -18,6 +18,7 @@ enum class TavernContentKind {
 };
 
 TavernContentKind classify_tavern_content(std::string_view relative_path);
+bool is_supported_tavern_deployment_path(std::string_view relative_path);
 const char* tavern_content_label(TavernContentKind kind);
 
 }  // namespace stsync::desktop

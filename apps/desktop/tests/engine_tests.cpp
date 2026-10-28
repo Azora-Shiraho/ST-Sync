@@ -271,6 +271,7 @@ STSYNC_TEST(scope_names_cover_every_persisted_enum) {
 STSYNC_TEST(tavern_content_paths_are_classified_from_the_mapped_user_root) {
     using stsync::desktop::TavernContentKind;
     using stsync::desktop::classify_tavern_content;
+    using stsync::desktop::is_supported_tavern_deployment_path;
     STSYNC_CHECK_EQ(classify_tavern_content("data/default-user/chats/Alice/20261026.jsonl"),
                     TavernContentKind::kChat);
     STSYNC_CHECK_EQ(classify_tavern_content("default-user/worlds/Forest.json"),
@@ -283,6 +284,15 @@ STSYNC_TEST(tavern_content_paths_are_classified_from_the_mapped_user_root) {
                     TavernContentKind::kCharacter);
     STSYNC_CHECK_EQ(classify_tavern_content("public/scripts/extensions/example/index.js"),
                     TavernContentKind::kOther);
+    STSYNC_CHECK(is_supported_tavern_deployment_path("presets/Default.json"));
+    STSYNC_CHECK(is_supported_tavern_deployment_path("QuickReplies/Default.json"));
+    STSYNC_CHECK(is_supported_tavern_deployment_path("user/files/notes.txt"));
+    STSYNC_CHECK(is_supported_tavern_deployment_path("user/files/nested/notes.dat"));
+    STSYNC_CHECK(!is_supported_tavern_deployment_path("presets/Default.txt"));
+    STSYNC_CHECK(!is_supported_tavern_deployment_path("user/files/../settings.json"));
+    STSYNC_CHECK(!is_supported_tavern_deployment_path("user/files/.stsync/state.json"));
+    STSYNC_CHECK(!is_supported_tavern_deployment_path("extensions/example/settings.json"));
+    STSYNC_CHECK(!is_supported_tavern_deployment_path("data/default-user/presets/Default.json"));
 }
 
 STSYNC_TEST(directory_scan_finds_tavern_markers_and_reads_manifest) {

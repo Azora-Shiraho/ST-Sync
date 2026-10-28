@@ -38,6 +38,7 @@
 
 #include "app/theme.hpp"
 #include "engine/baseline_store.hpp"
+#include "engine/tavern_content.hpp"
 #include "engine/toolchain.hpp"
 #include "runtime/deployment_controller.hpp"
 #include "runtime/native_identity.hpp"
@@ -246,6 +247,22 @@ bool valid_worldbook_json(const QString& path, QString* reason) {
     const QJsonDocument document = QJsonDocument::fromJson(input.readAll(), &error);
     if (error.error != QJsonParseError::NoError || !document.isObject()) {
         if (reason != nullptr) *reason = QStringLiteral("世界书不是有效的 JSON 对象。");
+        return false;
+    }
+    return true;
+}
+
+bool valid_structured_material_json(const QString& path, QString* reason) {
+    QFile input(path);
+    if (!input.open(QIODevice::ReadOnly) || input.size() > 64LL * 1024 * 1024) {
+        if (reason != nullptr) *reason = QStringLiteral("预设文件无法读取或超过 64 MB。");
+        return false;
+    }
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(input.readAll(), &error);
+    if (error.error != QJsonParseError::NoError ||
+        (!document.isObject() && !document.isArray())) {
+        if (reason != nullptr) *reason = QStringLiteral("预设文件不是有效的 JSON 对象或数组。");
         return false;
     }
     return true;
@@ -1000,6 +1017,13 @@ bool NativeDeploymentDialog::buildGateInput(const NativeTaskRecord& record,
         QString worldbook_error;
         if (!valid_worldbook_json(canonical_staged, &worldbook_error)) {
             return fail(worldbook_error + QStringLiteral("文件已安全留在暂存区。"));
+        }
+    } else if (is_supported_tavern_deployment_path(record.path.toStdString())) {
+        if (classify_tavern_content(record.path.toStdString()) == TavernContentKind::kPreset) {
+            QString preset_error;
+            if (!valid_structured_material_json(canonical_staged, &preset_error)) {
+                return fail(preset_error + QStringLiteral("文件已安全留在暂存区。"));
+            }
         }
     } else {
         return fail(QStringLiteral("此资料类型暂未适配部署，文件仍保留在暂存区。"));

@@ -1,0 +1,91 @@
+[CmdletBinding()]
+param(
+    [string]$OutputDirectory = 'build/candidates/2026-10-28',
+    [string]$ApkSigner = '',
+    [string]$VersionName = '',
+    [int]$VersionCode = 0,
+    [string]$ReleaseQaOutputDirectory = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$secretsPath = Join-Path $env:LOCALAPPDATA 'ST-Sync/signing/android-release.secrets.dpapi'
+$keystorePath = Join-Path $env:LOCALAPPDATA 'ST-Sync/signing/stsync-android-release.p12'
+if (-not (Test-Path -LiteralPath $secretsPath -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $keystorePath -PathType Leaf)) {
+    throw 'Android 发布签名材料未在本机安全目录中找到。'
+}
+
+$entropy = [Text.Encoding]::UTF8.GetBytes('ST-Sync Android release signing v1')
+$plain = [Security.Cryptography.ProtectedData]::Unprotect(
+    [IO.File]::ReadAllBytes($secretsPath), $entropy,
+    [Security.Cryptography.DataProtectionScope]::CurrentUser)
+$secrets = [Text.Encoding]::UTF8.GetString($plain) | ConvertFrom-Json
+if ($secrets.keystore -ne $keystorePath -or $secrets.alias -ne 'stsync-release') {
+    [Array]::Clear($plain, 0, $plain.Length)
+    throw 'Android 发布签名配置与本机密钥位置不一致。'
+}
+
+$names = @(
+    'STSYNC_ANDROID_KEYSTORE_FILE',
+    'STSYNC_ANDROID_KEY_ALIAS',
+    'STSYNC_ANDROID_KEYSTORE_PASSWORD',
+    'STSYNC_ANDROID_KEY_PASSWORD'
+)
+$previous = @{}
+foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
+try {
+    $env:STSYNC_ANDROID_KEYSTORE_FILE = $secrets.keystore
+    $env:STSYNC_ANDROID_KEY_ALIAS = $secrets.alias
+    $env:STSYNC_ANDROID_KEYSTORE_PASSWORD = $secrets.storePassword
+    $env:STSYNC_ANDROID_KEY_PASSWORD = $secrets.keyPassword
+
+    if (-not [string]::IsNullOrWhiteSpace($ReleaseQaOutputDirectory)) {
+        $gradleSource = Get-Content -Raw (Join-Path $repo 'apps/android/app/build.gradle.kts')
+        if ([string]::IsNullOrWhiteSpace($VersionName)) {
+            $versionMatch = [regex]::Match($gradleSource, 'versionName\s*=\s*providers\.gradleProperty\("stsyncVersionName"\)\.getOrElse\("([^"]+)"\)')
+            if (-not $versionMatch.Success) { throw 'Unable to read the Android application version name.' }
+            $VersionName = $versionMatch.Groups[1].Value
+        }
+        if ($VersionCode -le 0) {
+            $codeMatch = [regex]::Match($gradleSource, 'versionCode\s*=\s*providers\.gradleProperty\("stsyncVersionCode"\)\.getOrElse\("(\d+)"\)')
+            if (-not $codeMatch.Success) { throw 'Unable to read the Android application version code.' }
+            $VersionCode = [int]$codeMatch.Groups[1].Value
+        }
+        Push-Location (Join-Path $repo 'apps/android')
+        try {
+            & .\gradlew.bat ':app:assembleReleaseQa' '--no-daemon' `
+                "-PstsyncVersionName=$VersionName" "-PstsyncVersionCode=$VersionCode"
+            if ($LASTEXITCODE -ne 0) { throw "Android Release QA build failed with exit code $LASTEXITCODE" }
+        } finally { Pop-Location }
+
+        $qaApk = Join-Path $repo 'apps/android/app/build/outputs/apk/releaseQa/app-releaseQa.apk'
+        if (-not (Test-Path -LiteralPath $qaApk -PathType Leaf)) { throw 'Signed Android Release QA APK was not produced.' }
+        $qaOutput = Join-Path $repo $ReleaseQaOutputDirectory
+        New-Item -ItemType Directory -Path $qaOutput -Force | Out-Null
+        $qaCandidate = Join-Path $qaOutput "ST-Sync-$VersionName-Android-releaseQa.apk"
+        if (Test-Path -LiteralPath $qaCandidate) { throw "Release QA output already exists: $qaCandidate" }
+        Copy-Item -LiteralPath $qaApk -Destination $qaCandidate
+    }
+
+    $candidateScript = Join-Path $PSScriptRoot 'create-android-candidate.ps1'
+    $arguments = @{
+        OutputDirectory = $OutputDirectory
+        RequireSigned = $true
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ApkSigner)) { $arguments.ApkSigner = $ApkSigner }
+    if (-not [string]::IsNullOrWhiteSpace($VersionName)) { $arguments.VersionName = $VersionName }
+    if ($VersionCode -gt 0) { $arguments.VersionCode = $VersionCode }
+    & $candidateScript @arguments
+} finally {
+    foreach ($name in $names) {
+        if ($null -eq $previous[$name]) {
+            Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue
+        } else {
+            [Environment]::SetEnvironmentVariable($name, $previous[$name])
+        }
+    }
+    [Array]::Clear($plain, 0, $plain.Length)
+    $secrets = $null
+    $previous = $null
+}

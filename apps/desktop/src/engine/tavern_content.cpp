@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "stsync/core/relative_path.hpp"
+
 namespace stsync::desktop {
 namespace {
 
@@ -63,6 +65,37 @@ TavernContentKind classify_tavern_content(std::string_view relative_path) {
         return TavernContentKind::kMedia;
     }
     return TavernContentKind::kOther;
+}
+
+bool is_supported_tavern_deployment_path(std::string_view relative_path) {
+    const core::PathValidation validation =
+        core::normalize_relative_path(relative_path, core::PathRules::windows());
+    if (!validation.ok() || validation.path.value != relative_path) return false;
+
+    const std::vector<std::string>& parts = validation.path.components;
+    if (parts.size() < 2) return false;
+    for (const std::string& part : parts) {
+        const std::string folded = lower_ascii(part);
+        if (folded.starts_with('.') || folded == "backups" || folded == "thumbnails" ||
+            folded == "vectors" || folded == "_storage" || folded == "secrets" ||
+            folded == "credentials" || folded == "accounts" || folded == "tokens" ||
+            folded == ".git" || folded == ".stsync") {
+            return false;
+        }
+    }
+
+    const std::string first = lower_ascii(parts.front());
+    static const std::vector<std::string> preset_directories = {
+        "context", "instruct", "sysprompt", "reasoning", "quickreplies", "presets",
+        "koboldai settings", "novelai settings", "openai settings", "textgen settings",
+    };
+    if (std::find(preset_directories.begin(), preset_directories.end(), first) !=
+        preset_directories.end()) {
+        const std::string filename = lower_ascii(parts.back());
+        return filename.size() > 5 && filename.ends_with(".json");
+    }
+    return first == "user" && parts.size() >= 3 &&
+           lower_ascii(parts[1]) == "files";
 }
 
 const char* tavern_content_label(TavernContentKind kind) {

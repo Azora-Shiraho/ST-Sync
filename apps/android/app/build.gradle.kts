@@ -26,8 +26,8 @@ android {
         applicationId = "stsync.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("stsyncVersionCode").getOrElse("2").toInt()
+        versionName = providers.gradleProperty("stsyncVersionName").getOrElse("0.1.1")
 
         ndk {
             // Phones and tablets; add more ABIs only with a matching build check.
@@ -63,6 +63,12 @@ android {
             initWith(getByName("debug"))
             applicationIdSuffix = ".layoutqa"
             matchingFallbacks += listOf("debug")
+            isDebuggable = true
+        }
+        create("releaseQa") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".releaseqa"
+            matchingFallbacks += listOf("release")
             isDebuggable = true
         }
     }

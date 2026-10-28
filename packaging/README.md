@@ -1,16 +1,16 @@
 # 候选包制作
 
-候选文件与校验摘要保存在 `build/candidates/2026-10-27/`。该目录是本机生成产物，不提交到版本库。
+候选文件与校验摘要保存在 `build/candidates/2026-10-28/`。该目录是本机生成产物，不提交到版本库。
 
 ## Windows x64 便携包
 
-运行 `packaging/scripts/create-windows-portable.ps1`，从 Release 构建生成 `ST-Sync-0.1.0-Windows-x64-portable.zip`。包内含桌面程序、Qt 运行组件、MSVC 运行库、Node.js 24.22.1/npm 11.19.1、Git 和使用说明。Node.js 使用仓库环境记录中的固定 Windows 运行库；缺少该运行库时脚本会停止打包。该文件是解压即用的便携 ZIP，不含安装器或卸载器。
+运行 `packaging/scripts/create-windows-portable.ps1`，从 Release 构建生成与项目版本一致的 Windows x64 便携 ZIP。包内含桌面程序、Qt 运行组件、MSVC 运行库、Node.js 24.22.1/npm 11.19.1、Git 和使用说明。Node.js 使用仓库环境记录中的固定 Windows 运行库；缺少该运行库时脚本会停止打包。该文件是解压即用的便携 ZIP，不含安装器或卸载器。使用与升级说明见[Windows 便携版使用说明](../docs/shared/Windows便携版使用说明.md)。
 
-候选资料范围：角色卡、单人聊天、世界书、`settings.json`、群组定义及已识别成员和群聊。设置保留未知字段，合并双方独立变化，保护目标端凭据与设备偏好；同一共享字段冲突由操作者选择。群组引用不完整时保持待处理。卡片、聊天和设置文件中的插件附属字段随原文件保留。预设、独立用户文件、插件目录、数据库和浏览器状态不列为 Windows 当前支持内容。
+候选资料范围：角色卡、聊天、世界书、预设 JSON、`user/files` 独立文件、`settings.json`、群组定义及已识别成员和群聊。预设与用户文件按原始字节接收，经过目标检查、摘要复验、备份和事务写入。设置保留未知字段，合并双方独立变化，保护目标端凭据与设备偏好；同一共享字段冲突由操作者选择。群组引用不完整时保持待处理。卡片、聊天和设置文件中的插件附属字段随原文件保留。插件目录、外部数据库和浏览器状态仍需专项适配。
 
 ## Android Release APK
 
-运行 `packaging/scripts/create-android-candidate.ps1`，生成双 ABI Release APK 和 `Android-候选说明.md`。未配置 Release 签名时，输出文件名带 `unsigned`，`apksigner` 不会验证签名，文件不可作为发布 APK 分发。
+运行 `packaging/scripts/build-android-candidate.ps1`，从当前 Windows 账户的 DPAPI 加密凭据加载本机 Release 密钥，生成双 ABI 签名 Release APK 和 `Android-0.1.1-候选说明.md`。提供隔离 QA 输出目录时，同次构建还会生成使用同一发布密钥的 Release QA APK；该包用于独立 QA 身份，不能作为正式安装包。内部 `create-android-candidate.ps1` 保留未签名构建用途；交付构建要求签名完整并通过 `apksigner` 验证。
 
 签名需要设置以下环境变量：
 
@@ -21,10 +21,10 @@
 | `STSYNC_ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
 | `STSYNC_ANDROID_KEY_PASSWORD` | 密钥密码 |
 
-配置完整后重新生成候选 APK；脚本使用 `apksigner` 验证签名，并在说明文件记录 SHA-256。密钥与密码不应写入仓库。
+本机 Release keystore 位于 `%LOCALAPPDATA%\ST-Sync\signing\stsync-android-release.p12`，口令保存在同目录的 DPAPI 加密文件中。受限访问的 keystore 和加密口令备份位于 `D:\ST-Sync-Key-Backup\AndroidRelease-2026-10-27\`。DPAPI 口令副本绑定创建它的 Windows 账户；恢复到其他电脑时，从账户密码管理器取回口令并在目标账户重新加密保存。密钥与口令不进入仓库或构建日志。离线备份至少保留一份，限制到发布维护者可读。
 
 ## 验收边界
 
-生成成功只说明构建产物已输出。干净安装、首次配置保存、任务迁移、升级后保留资料与卸载行为按候选包类型分别验收。Windows 便携包不执行安装器或卸载器流程。Android Release APK 在签名后执行安装和升级核对；真机资料适配可由独立 Layout QA 包按隔离数据验证。
+生成成功只说明构建产物已输出。Windows 便携 ZIP 按解压运行与版本替换流程验收，不执行安装器或卸载器流程。Android Release APK 在 x86_64 AVD 完成隔离安装和同签名升级核对；ARM64 Release 候选真机安装仍是首版必验待办。真机资料适配使用独立 Layout QA 包与隔离目录。
 
 插件固定文件样本用于核对原始字段和文件保真，不表示插件实际加载、插件业务迁移、外部数据库或浏览器状态已通过。

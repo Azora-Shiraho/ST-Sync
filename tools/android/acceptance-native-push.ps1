@@ -24,6 +24,9 @@ param(
     [switch]$InstallApk,
     [switch]$ExerciseNetworkSwitch,
     [switch]$ExerciseActiveCancel,
+    [switch]$MaterialFixtures,
+    [switch]$SettingsOnly,
+    [string]$SettingsFixturePath = '',
     [switch]$SkipRecovery,
     [switch]$AppendEvidence,
     [switch]$ResetPhoneStaging,
@@ -65,10 +68,11 @@ function Adb-Run([string[]]$Arguments) {
 }
 function Start-App {
     & $Adb -s $Serial shell am force-stop $Package 2>&1 | Out-Null
-    Adb-Run @("shell", "am", "start", "-W", "-n", ($Package + "/.MainActivity")) | Out-Null
+    $activity = if ($Package -eq "stsync.android") { $Package + "/.MainActivity" }
+        else { $Package + "/stsync.android.MainActivity" }
+    Adb-Run @("shell", "am", "start", "-W", "-n", $activity) | Out-Null
     Start-Sleep -Milliseconds 900
-    $ui = Read-Ui
-    if (Ui-Has $ui "*内置酒馆*") { Tap-Text "设备" 20 }
+    Tap-Text "设备" 20
 }
 function Read-Ui {
     $script:snapshot++
@@ -381,19 +385,48 @@ function Remove-PhoneRecord([string]$Path) {
     }
 }
 function Write-LocalSamples {
-    New-Item -ItemType Directory -Force (Join-Path $sampleRoot "角色卡") | Out-Null
     $utf8 = [Text.UTF8Encoding]::new($false)
-    [IO.File]::WriteAllText((Join-Path $sampleRoot "角色卡/爱丽丝.txt"), "角色卡样本内容", $utf8)
-    [IO.File]::WriteAllBytes((Join-Path $sampleRoot "空文件.txt"), [byte[]]::new(0))
-    $large = [byte[]]::new($LargeFileMiB * 1MB)
-    $pattern = [byte[]]::new(65536)
-    for ($index = 0; $index -lt $pattern.Length; $index++) { $pattern[$index] = [byte](($index * 31) % 251) }
-    for ($offset = 0; $offset -lt $large.Length; $offset += $pattern.Length) {
-        [Array]::Copy($pattern, 0, $large, $offset, [Math]::Min($pattern.Length, $large.Length - $offset))
+    New-Item -ItemType Directory -Force $sampleRoot | Out-Null
+    if (-not $SettingsOnly) {
+        New-Item -ItemType Directory -Force (Join-Path $sampleRoot "角色卡") | Out-Null
+        [IO.File]::WriteAllText((Join-Path $sampleRoot "角色卡/爱丽丝.txt"), "角色卡样本内容", $utf8)
+        [IO.File]::WriteAllBytes((Join-Path $sampleRoot "空文件.txt"), [byte[]]::new(0))
+        $large = [byte[]]::new($LargeFileMiB * 1MB)
+        $pattern = [byte[]]::new(65536)
+        for ($index = 0; $index -lt $pattern.Length; $index++) { $pattern[$index] = [byte](($index * 31) % 251) }
+        for ($offset = 0; $offset -lt $large.Length; $offset += $pattern.Length) {
+            [Array]::Copy($pattern, 0, $large, $offset, [Math]::Min($pattern.Length, $large.Length - $offset))
+        }
+        [IO.File]::WriteAllBytes((Join-Path $sampleRoot "大文件.bin"), $large)
+        New-Item -ItemType Directory -Force (Join-Path $sampleRoot ".git") | Out-Null
+        [IO.File]::WriteAllText((Join-Path $sampleRoot ".git/config"), "ignored", $utf8)
     }
-    [IO.File]::WriteAllBytes((Join-Path $sampleRoot "大文件.bin"), $large)
-    New-Item -ItemType Directory -Force (Join-Path $sampleRoot ".git") | Out-Null
-    [IO.File]::WriteAllText((Join-Path $sampleRoot ".git/config"), "ignored", $utf8)
+    if ($SettingsOnly) {
+        $fixture = if ([string]::IsNullOrWhiteSpace($SettingsFixturePath)) {
+            Join-Path $repo "tests/fixtures/materials/plugins/settings-incoming.json"
+        } else { (Resolve-Path -LiteralPath $SettingsFixturePath).Path }
+        if (-not (Test-Path -LiteralPath $fixture -PathType Leaf)) { throw "Settings fixture not found: $fixture" }
+        Copy-Item -LiteralPath $fixture -Destination (Join-Path $sampleRoot "settings.json")
+    } elseif ($MaterialFixtures) {
+        $fixtureRoot = Join-Path $repo "tests/fixtures/materials"
+        $copies = @{
+            "settings.json" = "settings/baseline.json"
+            "groups/g1.json" = "group/group.json"
+            "characters/alice.png" = "plugins/card.png"
+            "characters/bob.png" = "plugins/card.png"
+            "group chats/c1.jsonl" = "plugins/chat.jsonl"
+            "group chats/c2.jsonl" = "plugins/chat.jsonl"
+            "user/files/plugin-fixture.json" = "plugins/user-file.json"
+        }
+        foreach ($entry in $copies.GetEnumerator()) {
+            $destination = Join-Path $sampleRoot ($entry.Key -replace "/", "\")
+            New-Item -ItemType Directory -Force (Split-Path $destination) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $fixtureRoot $entry.Value) -Destination $destination
+        }
+        $preset = Join-Path $sampleRoot "presets/quality.json"
+        New-Item -ItemType Directory -Force (Split-Path $preset) | Out-Null
+        [IO.File]::WriteAllText($preset, '{"temperature":0.7,"top_p":0.9}', $utf8)
+    }
 }
 function Assert-SampleRecords($Records) {
     Check ($Records.Count -eq $expectedPaths.Count) ("手机隔离暂存记录数量：" + $Records.Count)
@@ -411,7 +444,14 @@ try {
     & $Adb -s $Serial shell settings put system font_scale 1.0 2>&1 | Out-Null
     Write-LocalSamples
     $expectedPaths = @(Get-ChildItem -LiteralPath $sampleRoot -Recurse -File | Where-Object { $_.FullName -notmatch "[\\/]\.git[\\/]" } | ForEach-Object { $_.FullName.Substring($sampleRoot.Length + 1).Replace("\", "/") })
-    Check ($expectedPaths.Count -eq 3 -and (Get-Item (Join-Path $sampleRoot "大文件.bin")).Length -eq ($LargeFileMiB * 1MB)) "专用样本目录已准备且位于 build 下"
+    $expectedCount = if ($SettingsOnly) { 1 } elseif ($MaterialFixtures) { 11 } else { 3 }
+    $materialPathsReady = if ($SettingsOnly) { $expectedPaths -contains "settings.json" } elseif ($MaterialFixtures) { @(
+        "settings.json", "groups/g1.json", "characters/alice.png", "characters/bob.png",
+        "group chats/c1.jsonl", "group chats/c2.jsonl", "presets/quality.json",
+        "user/files/plugin-fixture.json"
+    ).Where({ $expectedPaths -contains $_ }).Count -eq 8 } else { $true }
+    $standardSamplesReady = $SettingsOnly -or (Get-Item (Join-Path $sampleRoot "大文件.bin")).Length -eq ($LargeFileMiB * 1MB)
+    Check ($expectedPaths.Count -eq $expectedCount -and $materialPathsReady -and $standardSamplesReady) "专用样本目录已准备且位于 build 下"
     if ($InstallApk) {
         Adb-Run @("install", "-r", (Join-Path $repo "apps/android/app/build/outputs/apk/debug/app-debug.apk")) | Set-Content -LiteralPath (Join-Path $evidence "install.txt")
     }
@@ -436,11 +476,12 @@ try {
         $ui = Read-Ui
         if (Ui-Has $ui "*刷新电脑任务*") { Tap-Text "刷新电脑任务" 30 }
         else { Tap-Text "刷新" 30 }
-        $taskTexts = Wait-UiRegex "电脑任务" 60
-        Check ([bool]$taskTexts) "手机查询电脑端任务记录"
+        $taskTexts = Wait-UiRegex "ST-Sync · 手机接收与电脑传输记录已关联|已校验暂存" 60
+        Check ([bool]$taskTexts) "活动页显示已校验的电脑接收任务"
         $runResult = Stop-Probe $run "share-round-1"
         $completedLines = ([regex]::Matches($runResult.Text, "文件完成")).Count
-        Check ($completedLines -ge 3 -and $runResult.Text -match "清单应答" -and $runResult.Text -match "文件请求") ("探针记录清单与文件完成：" + $completedLines)
+        $minimumCompleted = if ($SettingsOnly) { 1 } else { 3 }
+        Check ($completedLines -ge $minimumCompleted -and $runResult.Text -match "清单应答" -and $runResult.Text -match "文件请求") ("探针记录清单与文件完成：" + $completedLines)
         $queryRun = Start-Probe @("--query-tasks", $identity, $PhoneAddress, [string]$script:Port, $script:Pin, $taskStoreQuery, "receive")
         $queryResult = Finish-Probe $queryRun "query-phone-tasks" 120000
         Check ($queryResult.Exit -eq 0 -and $queryResult.Text -match "任务查询应答" -and $queryResult.Text -match "direction=receive") "Windows 查询手机任务记录"

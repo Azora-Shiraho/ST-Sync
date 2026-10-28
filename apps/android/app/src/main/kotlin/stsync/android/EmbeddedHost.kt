@@ -25,6 +25,8 @@ object EmbeddedHost {
         try {
             prepareComponents(context)
             val root = File(context.filesDir, "embedded")
+            val desiredState = File(root, "desired-state")
+            if (!desiredState.isFile) desiredState.writeText("stopped")
             val port = reserveFreshPort(context, store.instance().port)
             val manifest = org.json.JSONObject(context.assets.open("embedded-components.json").bufferedReader().use { it.readText() })
             store.update { it.copy(managed = true, state = "stopped", version = "1.19.0", installPath = File(root, "tavern").path,
@@ -159,7 +161,7 @@ object EmbeddedHost {
     fun reloadAfterDeployment(context: Context, openBrowser: Boolean = true): Int {
         val port = rotatePort(context)
         start(context)
-        repeat(120) {
+        repeat(240) {
             if (snapshot(context).httpReady) {
                 if (openBrowser) {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:$port/"))
@@ -302,8 +304,14 @@ object EmbeddedHost {
             .firstOrNull { it.uid == android.os.Process.myUid() && it.processName == "${context.packageName}:tavern" }
         val pid = process?.pid?.toLong()
         val ticks = pid?.let(::processTicks).orEmpty()
-        val identity = pid != null && ticks.isNotEmpty() && (previous.processId == null ||
-            (pid == previous.processId && ticks == previous.processStartTicks))
+        // Android can hide /proc/<pid>/stat from the main app process even when
+        // ActivityManager reports our same-UID :tavern service process. The
+        // process list already supplies the live process name and UID; requiring
+        // cross-process start ticks would misclassify a healthy server as lost.
+        val identity = pid != null
+        val verifiedTicks = if (ticks.isNotEmpty()) ticks else if (pid == previous.processId) {
+            previous.processStartTicks
+        } else ""
         val port = previous.port.takeIf { it in 1..65535 } ?: 18884
         val http = identity && ready(port)
         val tasks = store.tasks()
@@ -331,9 +339,9 @@ object EmbeddedHost {
                 .forEach { store.operation(it.operation, "succeeded", it.id) }
         }
         store.update { it.copy(state = phase, httpReady = http,
-            processId = if (identity) pid else null, processStartTicks = if (identity) ticks else "") }
+            processId = if (identity) pid else null, processStartTicks = if (identity) verifiedTicks else "") }
         return previous.copy(managed = File(root, "host.js").isFile, state = phase, desiredState = desired,
-            processId = if (identity) pid else null, processStartTicks = if (identity) ticks else "", httpReady = http, host = "embedded", port = port)
+            processId = if (identity) pid else null, processStartTicks = if (identity) verifiedTicks else "", httpReady = http, host = "embedded", port = port)
     }
     fun ready(port: Int = 18884): Boolean = runCatching {
         val connection = java.net.URL("http://127.0.0.1:$port/").openConnection() as java.net.HttpURLConnection
@@ -371,7 +379,13 @@ object EmbeddedHost {
     fun pauseForDeployment(context: Context) {
         val initial = snapshot(context)
         if (initial.state == "stopped" && initial.desiredState == "stopped" &&
-            initial.processId == null && !ready(initial.port)) return
+            initial.processId == null && !ready(initial.port)) {
+            File(context.filesDir, "embedded/desired-state").apply {
+                parentFile?.mkdirs()
+                writeText("stopped")
+            }
+            return
+        }
         stop(context)
         repeat(120) {
             val current = snapshot(context)
