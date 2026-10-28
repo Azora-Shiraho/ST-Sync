@@ -10,7 +10,7 @@
 
 ## Android Release APK
 
-运行 `packaging/scripts/build-android-candidate.ps1`，从当前 Windows 账户的 DPAPI 加密凭据加载本机 Release 密钥，生成双 ABI 签名 Release APK 和 `Android-0.1.1-候选说明.md`。提供隔离 QA 输出目录时，同次构建还会生成使用同一发布密钥的 Release QA APK；该包用于独立 QA 身份，不能作为正式安装包。内部 `create-android-candidate.ps1` 保留未签名构建用途；交付构建要求签名完整并通过 `apksigner` 验证。
+运行 `packaging/scripts/build-android-candidate.ps1`，从当前 Windows 账户的 DPAPI 加密凭据加载本机 Release 密钥，生成双 ABI 签名 Release APK 和 `Android-0.1.1-候选说明.md`。提供隔离 QA 输出目录时，可生成使用同一发布密钥的独立 Release QA APK；`releaseQaArm64` 使用独立包名，便于在保留现有应用的真机上验收。QA 包仅用于隔离检查，不能作为正式安装包。内部 `create-android-candidate.ps1` 保留未签名构建用途；交付构建要求签名完整并通过 `apksigner` 验证。
 
 签名需要设置以下环境变量：
 
