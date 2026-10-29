@@ -206,9 +206,24 @@ set_target_properties(stsync_desktop PROPERTIES
     AUTOMOC ON
     AUTORCC ON
     AUTOUIC OFF
-    WIN32_EXECUTABLE TRUE)
+    WIN32_EXECUTABLE TRUE
+    MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_BUNDLE_NAME "ST-Sync"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "org.stsync.desktop"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
 
 qt_finalize_executable(stsync_desktop)
+
+# Keep the platform-native bundle layout for macOS and a relocatable lib/bin
+# layout for Linux. Runtime Qt deployment is performed by platform packaging
+# tools after this install step.
+if(APPLE)
+    install(TARGETS stsync_desktop BUNDLE DESTINATION .)
+elseif(UNIX)
+    install(TARGETS stsync_desktop RUNTIME DESTINATION bin)
+    set_property(TARGET stsync_desktop PROPERTY INSTALL_RPATH "$ORIGIN/../lib")
+endif()
 
 # Engine and runtime cases: no window, no Qt widgets. The test target is built
 # with the desktop preset and registered by tests/CMakeLists.txt.
