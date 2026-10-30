@@ -129,9 +129,9 @@ object EmbeddedHostCheck {
             require(newPort != oldPort && !EmbeddedHost.ready(oldPort)) { "旧页面地址仍可连接。" }
             require(runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", oldPort), 500) } }.isFailure)
             val loaded = awaitCharacter(newPort, filename)
-            require(loaded.first) { "SillyTavern 未在角色列表中加载新角色。" }
+            require(loaded.first) { "SillyTavern 未在角色列表中加载新角色：${loaded.second}" }
             val loadedPluginCard = awaitCharacter(newPort, pluginCardName)
-            require(loadedPluginCard.first) { "SillyTavern 未在角色列表中加载附带插件字段的角色卡。" }
+            require(loadedPluginCard.first) { "SillyTavern 未在角色列表中加载附带插件字段的角色卡：${loadedPluginCard.second}" }
             val settingsApi = apiPost(newPort, "/api/settings/get", JSONObject())
             require(settingsApi.first == 200)
             val loadedSettings = JSONObject(JSONObject(settingsApi.second).getString("settings"))
