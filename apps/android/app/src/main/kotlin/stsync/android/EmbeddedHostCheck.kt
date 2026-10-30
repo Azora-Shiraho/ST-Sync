@@ -195,7 +195,10 @@ object EmbeddedHostCheck {
                 val status = csrf.responseCode
                 val body = (if (status == 200) csrf.inputStream else csrf.errorStream)?.bufferedReader()
                     ?.use { it.readText() }.orEmpty()
-                if (status != 200) return@repeat
+                if (status != 200) {
+                    lastName = "csrf-token HTTP $status: ${body.take(240)}"
+                    return@repeat
+                }
                 token = JSONObject(body).getString("token")
                 cookie = csrf.getHeaderFields()["Set-Cookie"].orEmpty().joinToString("; ") { it.substringBefore(';') }
             } finally { csrf.disconnect() }
@@ -214,7 +217,10 @@ object EmbeddedHostCheck {
                 val status = connection.responseCode
                 val body = (if (status == 200) connection.inputStream else connection.errorStream)?.bufferedReader()
                     ?.use { it.readText() }.orEmpty()
-                if (status != 200) return@repeat
+                if (status != 200) {
+                    lastName = "characters/all HTTP $status: ${body.take(240)}"
+                    return@repeat
+                }
                 val values = JSONArray(body)
                 val match = List(values.length()) { values.optJSONObject(it) }
                     .firstOrNull { it?.optString("avatar") == filename }
