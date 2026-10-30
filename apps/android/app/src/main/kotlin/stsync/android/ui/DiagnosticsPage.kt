@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,10 +26,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import stsync.android.NativeNode
 import stsync.android.R
 import stsync.bridge.OnDeviceCheck
 import stsync.bridge.StsyncBridge
+import android.content.pm.PackageManager
+import rikka.shizuku.Shizuku
 
 // Development diagnostics: complete fingerprints, ports, capability names, raw
 // errors and the on-device sample check. Nothing here is needed for daily use.
@@ -42,6 +46,8 @@ fun DiagnosticsPage(node: NativeNode, onBack: () -> Unit) {
     var summary by remember { mutableStateOf<OnDeviceCheck.Summary?>(null) }
     var running by remember { mutableStateOf(true) }
     var runCount by remember { mutableIntStateOf(0) }
+    var privilegeRefresh by remember { mutableIntStateOf(0) }
+    var privilege by remember { mutableStateOf(ShizukuSnapshot(false, false, null, "正在检查")) }
 
     LaunchedEffect(runCount) {
         running = true
@@ -49,7 +55,48 @@ fun DiagnosticsPage(node: NativeNode, onBack: () -> Unit) {
         running = false
     }
 
+    LaunchedEffect(privilegeRefresh) {
+        privilege = withContext(Dispatchers.IO) { readShizukuSnapshot() }
+    }
+    DisposableEffect(Unit) {
+        val binderReceived = Shizuku.OnBinderReceivedListener { privilegeRefresh += 1 }
+        val binderDead = Shizuku.OnBinderDeadListener { privilegeRefresh += 1 }
+        val permissionResult = Shizuku.OnRequestPermissionResultListener { _, _ -> privilegeRefresh += 1 }
+        Shizuku.addBinderReceivedListenerSticky(binderReceived)
+        Shizuku.addBinderDeadListener(binderDead)
+        Shizuku.addRequestPermissionResultListener(permissionResult)
+        onDispose {
+            Shizuku.removeBinderReceivedListener(binderReceived)
+            Shizuku.removeBinderDeadListener(binderDead)
+            Shizuku.removeRequestPermissionResultListener(permissionResult)
+        }
+    }
+
     GlassScaffold(title = "开发诊断", onBack = onBack) {
+        GlassSurface(tier = GlassTier.Content, modifier = Modifier.fillMaxWidth()) {
+            SectionTitle(text = "权限辅助", subtitle = "查看 Shizuku 连接与授权状态。")
+            Spacer(Modifier.height(8.dp))
+            KeyValueRow("Shizuku 服务", if (privilege.available) "已连接" else "未连接")
+            KeyValueRow("应用授权", if (!privilege.available) "等待服务" else if (privilege.granted) "已授权" else "未授权")
+            privilege.uid?.let { uid ->
+                KeyValueRow("服务身份", if (uid == 0) "root (UID 0)" else if (uid == 2000) "shell (UID 2000)" else "UID $uid")
+            }
+            KeyValueRow("状态", privilege.detail)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassPrimaryButton(
+                    text = "请求 Shizuku 授权",
+                    enabled = privilege.available && !privilege.granted,
+                    onClick = {
+                        runCatching { Shizuku.requestPermission(1731) }
+                            .onSuccess { privilege = privilege.copy(detail = "等待授权结果") }
+                            .onFailure { privilege = privilege.copy(detail = it.message ?: "授权请求失败") }
+                    },
+                )
+                GlassSecondaryButton(text = "重新检查", onClick = { privilegeRefresh += 1 })
+            }
+        }
+
         GlassSurface(tier = GlassTier.Content, modifier = Modifier.fillMaxWidth()) {
             SectionTitle(text = "原生桥接", subtitle = "共享核心与协议的 JNI 边界。")
             Spacer(Modifier.height(8.dp))
@@ -177,6 +224,24 @@ fun DiagnosticsPage(node: NativeNode, onBack: () -> Unit) {
             KeyValueRow("本机任务记录", push.localTasks.size.toString() + " 项")
             KeyValueRow("电脑任务记录", push.remoteTasks.size.toString() + " 项")
         }
+    }
+}
+
+private data class ShizukuSnapshot(
+    val available: Boolean,
+    val granted: Boolean,
+    val uid: Int?,
+    val detail: String,
+)
+
+private fun readShizukuSnapshot(): ShizukuSnapshot {
+    if (!Shizuku.pingBinder()) return ShizukuSnapshot(false, false, null, "服务未运行，普通权限功能可继续使用")
+    return try {
+        val granted = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        val uid = if (granted) Shizuku.getUid() else null
+        ShizukuSnapshot(true, granted, uid, if (granted) "授权有效" else "服务已连接，等待应用授权")
+    } catch (error: Throwable) {
+        ShizukuSnapshot(false, false, null, error.message ?: error.javaClass.simpleName)
     }
 }
 
