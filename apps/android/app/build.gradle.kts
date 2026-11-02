@@ -65,6 +65,12 @@ android {
             matchingFallbacks += listOf("debug")
             isDebuggable = true
         }
+        create("recoveryQa") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".recoveryqa20261102"
+            matchingFallbacks += listOf("debug")
+            isDebuggable = true
+        }
         create("releaseQa") {
             initWith(getByName("release"))
             applicationIdSuffix = ".releaseqa"

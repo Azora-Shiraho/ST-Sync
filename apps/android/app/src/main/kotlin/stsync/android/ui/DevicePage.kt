@@ -46,6 +46,7 @@ fun DevicePage(
         confirming -> Triple("等待确认", StatusTone.Waiting, "核对电脑名称和确认码后再允许连接。")
         status.preparing -> Triple("正在准备", StatusTone.Waiting, "正在打开此设备的连接服务。")
         connected -> Triple("已连接", StatusTone.Connected, "电脑已连接到这部手机。")
+        status.certificateIssue.isNotEmpty() -> Triple("证书校验失败", StatusTone.Error, status.certificateIssue)
         status.port == 0 -> Triple("已暂停", StatusTone.Idle, "添加电脑时会按需打开连接服务。")
         else -> Triple("等待电脑", StatusTone.Waiting, "在电脑端选择这部手机即可连接。")
     }

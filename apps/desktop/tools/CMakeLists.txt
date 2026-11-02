@@ -23,6 +23,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 if(TARGET stsync_desktop_support)
+    add_executable(stsync_certificate_clock_check EXCLUDE_FROM_ALL certificate_clock_check.cpp)
+    target_link_libraries(stsync_certificate_clock_check PRIVATE stsync_desktop_support Qt6::Network)
     add_executable(stsync_native_acceptance EXCLUDE_FROM_ALL native_acceptance.cpp)
     target_link_libraries(stsync_native_acceptance PRIVATE stsync_desktop_support Qt6::Network)
     add_executable(stsync_native_probe EXCLUDE_FROM_ALL native_probe.cpp)

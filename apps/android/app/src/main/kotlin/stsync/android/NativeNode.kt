@@ -52,6 +52,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
         val peerCapabilities: List<String> = emptyList(),
         val sharesRevision: Int = 0,
         val preparing: Boolean = false,
+        val certificateIssue: String = "",
     )
 
     private val prefs = context.getSharedPreferences("native-pairs", Context.MODE_PRIVATE)
@@ -211,8 +212,10 @@ class NativeNode(private val context: Context) : AutoCloseable {
                     } catch (error: Exception) {
                         Log.w("STSYNC-NATIVE", "Native session failed", error)
                         if (!listener.isClosed) {
+                            val certificateIssue = NativeCertificateFailure.message(error).orEmpty()
                             state.value = base.copy(
-                                detail = "连接已断开，正在等待电脑重新连接",
+                                detail = certificateIssue.ifEmpty { "连接已断开，正在等待电脑重新连接" },
+                                certificateIssue = certificateIssue,
                                 peers = prefs.all.keys.sorted(),
                             )
                         }
@@ -850,6 +853,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
         state.value = state.value.copy(
             detail = "连接已暂停", port = 0, pendingPeer = "", confirmationCode = "",
             connectedPeer = "", connectedName = "", peerCapabilities = emptyList(),
+            certificateIssue = "",
             preparing = false,
         )
     }
