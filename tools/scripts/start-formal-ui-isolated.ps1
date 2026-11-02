@@ -8,16 +8,22 @@ param(
 )
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+. (Join-Path $PSScriptRoot 'assert-isolated-path.ps1')
 $root=[IO.Path]::GetFullPath($EvidenceRoot)
 $prefix=[IO.Path]::GetFullPath((Join-Path $repo 'build')).TrimEnd('\')+'\'
+$root=Assert-IsolatedPath -Path $root -AllowedRoot $prefix
 if (!$root.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or (!$Resume -and (Test-Path -LiteralPath $root))) { throw 'Use a fresh checkout build directory, or explicitly resume this fixture.' }
 $exe=if ($Executable) { [IO.Path]::GetFullPath($Executable) } else { Join-Path $repo 'build/evidence/phase2-20261102/package-run/extracted/ST-Sync/stsync_desktop.exe' }
+$exe=Assert-IsolatedPath -Path $exe -AllowedRoot $prefix
 if (!$exe.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or (Get-FileHash -LiteralPath $exe).Hash -ne $ExpectedSha256) { throw 'Unexpected candidate.' }
 $profile=Join-Path $root 'settings/profile.json'
+$null=Assert-IsolatedPath -Path $profile -AllowedRoot $root
 if ($Resume) {
     if (!(Test-Path (Join-Path $root 'launch.json')) -or !(Test-Path -LiteralPath $profile)) { throw 'Missing prior fixture launch.' }
     $state=Get-Content -LiteralPath $profile -Raw | ConvertFrom-Json
     if ($state.profile_id -ne 'formal-ui' -or @($state.instances).Count -ne 0) { throw 'Only the empty synthetic UI profile may be resumed.' }
+    $null=Assert-IsolatedPath -Path $state.data_space_root -AllowedRoot $root
+    if ($state.launcher_root -or @($state.mappings).Count -ne 0) { throw 'Synthetic profile must not contain external mappings.' }
 } else {
 New-Item -ItemType Directory -Path $root,(Join-Path $root 'settings'),(Join-Path $root 'pc-share'),(Join-Path $root 'pc-receive') | Out-Null
 [IO.File]::WriteAllText((Join-Path $root 'pc-share/pc-ui.txt'),"Synthetic formal UI Windows sample`n",[Text.UTF8Encoding]::new($false))
@@ -35,6 +41,8 @@ if ($InitialScale) {
 }
 $environment=@{STSYNC_SETTINGS_FILE=(Join-Path $root 'settings/settings.ini');STSYNC_RUN_STORE_DIR=(Join-Path $root 'settings/run-store');STSYNC_NATIVE_IDENTITY_FILE=(Join-Path $root 'settings/identity.dpapi');STSYNC_DATA_DIR=(Join-Path $root 'settings/data');TEMP=(Join-Path $root 'temp');TMP=(Join-Path $root 'temp');APPDATA=(Join-Path $root 'appdata');LOCALAPPDATA=(Join-Path $root 'local-appdata')}
 foreach ($key in $environment.Keys) { $start.Environment[$key]=$environment[$key] }
+foreach ($path in $environment.Values) { $null=Assert-IsolatedPath -Path $path -AllowedRoot $root }
+foreach ($path in @('pc-share','pc-receive')) { $null=Assert-IsolatedPath -Path (Join-Path $root $path) -AllowedRoot $root }
 New-Item -ItemType Directory -Path $environment.TEMP -Force | Out-Null
 $start.Environment['PATH']=(Split-Path $exe)+';'+$env:SystemRoot+'\System32'
 $process=[Diagnostics.Process]::Start($start)

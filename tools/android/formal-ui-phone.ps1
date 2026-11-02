@@ -2,14 +2,18 @@
 param(
     [Parameter(Mandatory)][string]$Serial,
     [ValidateSet('Snapshot','TapText','TapDescription','Back','ScrollDown','ScrollUp')][string]$Action='Snapshot',
-    [string]$Text=''
+    [string]$Text='',
+    [ValidateSet('stsync.android.uiverify20261102','stsync.android')][string]$PackageName='stsync.android.uiverify20261102',
+    [string]$EvidenceRoot=''
 )
 $ErrorActionPreference='Stop'
 $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new()
-$package='stsync.android.uiverify20261102'
+$package=$PackageName
 $adb='D:\Android\Sdk\platform-tools\adb.exe'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$root=Join-Path $repo 'build/evidence/formal-ui-20261102'
+. (Join-Path $repo 'tools/scripts/assert-isolated-path.ps1')
+$root=if ($EvidenceRoot) { $EvidenceRoot } else { Join-Path $repo 'build/evidence/formal-ui-20261102' }
+$root=Assert-IsolatedPath -Path $root -AllowedRoot (Join-Path $repo 'build')
 function Run([string[]]$arguments) {
     $result=& $adb -s $Serial @arguments 2>&1
     if ($LASTEXITCODE) { throw ($result -join ' ') }
