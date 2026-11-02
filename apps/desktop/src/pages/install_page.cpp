@@ -381,6 +381,14 @@ void InstallPage::confirmFirstInstallProfileStored(bool stored, const QString& e
                                   .arg(error.isEmpty() ? QStringLiteral("未知保存错误") : error));
         return;
     }
+    if (m_installAwaitingProfileSave && m_install != nullptr) {
+        QString journal_error;
+        if (!m_install->acknowledge_profile_saved(&journal_error)) {
+            m_resultText->setText(journal_error);
+        }
+    }
+    if (m_installAwaitingProfileSave) m_recoveryRequest.reset();
+    m_installAwaitingProfileSave = false;
     if (!m_firstInstallPending) return;
     m_firstInstallPending = false;
     AppSettings::instance().setOnboardingCompleted(true);
@@ -396,6 +404,24 @@ void InstallPage::setControllers(TaskController* tasks, InstallController* insta
     }
     m_install = install;
     if (m_install != nullptr) {
+        QString recovery_error;
+        m_recoveryRequest = m_install->pending_request(&recovery_error);
+        if (m_recoveryRequest) {
+            m_firstInstallPending = !AppSettings::instance().onboardingCompleted();
+            const auto& r = *m_recoveryRequest;
+            m_modeBox->setCurrentIndex(r.source == InstallSource::kExistingDirectory ? 0 :
+                                      r.source == InstallSource::kLauncherInstall ? 2 : 1);
+            const auto root = r.source == InstallSource::kExistingDirectory ? r.instance_directory : r.data_space_root;
+            m_pathEdit->setText(QDir::toNativeSeparators(text_from_utf8(path_to_utf8(root))));
+            m_branchEdit->setText(text_from_utf8(r.branch));
+            m_commitEdit->setText(text_from_utf8(r.target_commit));
+            m_sourceBox->setCurrentIndex(!r.mirror_url.empty() ? 1 :
+                r.repository_url != "https://github.com/SillyTavern/SillyTavern" ? 2 : 0);
+            m_mirrorEdit->setText(text_from_utf8(!r.mirror_url.empty() ? r.mirror_url : r.repository_url));
+            m_resultText->setText(QStringLiteral("发现上次未完成的安装或更新，已恢复位置与版本。核对后点击继续；不会自动执行。下载暂存与已有内容均保留，连接凭据使用当前设置。"));
+        } else if (!recovery_error.isEmpty()) {
+            m_resultText->setText(recovery_error);
+        }
         connect(m_install, &InstallController::stage_detail, this,
                 [this](const QString& stage_id, const QString& detail) {
                     showStageDetail(stage_id, detail);
@@ -711,6 +737,22 @@ void InstallPage::startInstall() {
             relative_root + QLatin1Char('|') + text_from_utf8(path_to_utf8(request.instance_directory))));
     }
 
+    // Preserve an unfinished task's identity and nonstandard layout only while
+    // the user is still targeting the same recovered directory and method.
+    if (m_recoveryRequest && request.source == m_recoveryRequest->source &&
+        request.data_space_root.lexically_normal() == m_recoveryRequest->data_space_root.lexically_normal() &&
+        (request.source != InstallSource::kExistingDirectory ||
+         request.instance_directory.lexically_normal() == m_recoveryRequest->instance_directory.lexically_normal())) {
+        request.instance_id = m_recoveryRequest->instance_id;
+        request.instance_directory = m_recoveryRequest->instance_directory;
+        request.entry_relative_path = m_recoveryRequest->entry_relative_path;
+        request.launcher_directory = m_recoveryRequest->launcher_directory;
+        request.install_launcher = m_recoveryRequest->install_launcher;
+        request.launcher_repository_url = m_recoveryRequest->launcher_repository_url;
+        request.npm_registry = m_recoveryRequest->npm_registry;
+        request.git_mirror_prefix = m_recoveryRequest->git_mirror_prefix;
+    }
+
     if (m_install == nullptr) {
         m_planPill->setStatus(Icon::kAlert, QStringLiteral("运行层未接入"), StatusPill::Tone::kWarning);
         m_resultText->setText(
@@ -757,6 +799,8 @@ void InstallPage::startInstall() {
         refresh();
         return;
     }
+    m_recoveryRequest = request;
+    m_installAwaitingProfileSave = false;
     AppSettings::instance().setProfilePath(native_root);
     AppSettings::instance().setDownloadSource(
         m_sourceBox->currentIndex() == 1   ? QStringLiteral("mirror")
@@ -886,6 +930,7 @@ void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, 
         if (!resumed.isEmpty()) result.append(resumed.trimmed());
         m_resultText->setText(result.join(QStringLiteral(" · ")));
         if (can_record) {
+            m_installAwaitingProfileSave = true;
             emit profileSaveRequested(m_profile);
         }
         refresh();
@@ -955,7 +1000,8 @@ void InstallPage::refresh() {
                                    StatusPill::Tone::kSuccess);
     }
     m_cancelButton->setVisible(m_running);
-    m_installButton->setText(m_running ? QStringLiteral("安装进行中…") : QStringLiteral("安装或更新"));
+    m_installButton->setText(m_running ? QStringLiteral("安装进行中…") :
+                             m_recoveryRequest ? QStringLiteral("继续安装或更新") : QStringLiteral("安装或更新"));
     m_installButton->setEnabled(!m_running);
     m_modeBox->setEnabled(!m_running);
     m_sourceBox->setEnabled(!m_running);

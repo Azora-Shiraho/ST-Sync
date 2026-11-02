@@ -26,6 +26,7 @@
 #include "engine/toolchain.hpp"
 #include "onboarding/setup_dialog.hpp"
 #include "runtime/deployment_controller.hpp"
+#include "runtime/verification_policy.hpp"
 
 namespace stsync::desktop {
 namespace {
@@ -92,17 +93,19 @@ quint16 instance_port(const Profile& profile) {
 
 }  // namespace
 
-MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
+MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("ST-Sync 电脑端"));
     const Theme& theme = Theme::instance();
     setMinimumSize(theme.scaled(940.0), theme.scaled(620.0));
     resize(theme.scaled(1200.0), theme.scaled(800.0));
-    m_profileFile = default_profile_file();
+    m_profileFile = profile_file.isEmpty() ? default_profile_file() : profile_file;
     m_profileStore = std::make_unique<ProfileStore>(path_from_utf8(m_profileFile.toStdString()));
     m_taskController = new TaskController(this);
     m_runner = new TavernRunner(RunStore(path_from_utf8(default_run_store_directory().toStdString())),
                                 this);
     m_installController = new InstallController(m_taskController, this);
+    m_installController->set_journal_file(
+        QDir(default_run_store_directory()).filePath(QStringLiteral("install-task.json")));
     // The sync controller runs the engine on its own worker thread and owns the
     // baseline of the current mapping; the window only creates it and forwards
     // what it reports.
@@ -506,6 +509,7 @@ void MainWindow::registerPage(Page* page) {
         // controller, so the old preview hook is kept only for the demo path.
         tavern->setRunner(m_runner);
         connect(tavern, &TavernPage::openServiceRequested, this, [](const QString& url) {
+            if (!verification::network_allowed()) return;
             QDesktopServices::openUrl(QUrl(url));
         });
     } else if (auto* install = qobject_cast<InstallPage*>(page)) {
@@ -655,6 +659,10 @@ void MainWindow::openSetupDialog() {
 
 void MainWindow::openOnboardingIfNeeded() {
     if (!AppSettings::instance().onboardingCompleted()) {
+        if (m_installController->pending_request()) {
+            showPageByKey(QStringLiteral("install"));
+            return;
+        }
         if (AppSettings::instance().profileOrigin() == QLatin1String("github") &&
             !AppSettings::instance().profilePath().trimmed().isEmpty()) {
             m_install->beginFirstInstall(AppSettings::instance().profilePath());

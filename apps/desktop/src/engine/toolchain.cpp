@@ -1,4 +1,5 @@
 #include "engine/toolchain.hpp"
+#include "runtime/verification_policy.hpp"
 
 #include <algorithm>
 #include <array>
@@ -314,6 +315,10 @@ std::vector<std::filesystem::path> default_known_locations(ToolKind kind) {
 
 CommandResult run_command_capture(const Command& command) {
     CommandResult result;
+    if (!verification::process_allowed()) {
+        result.failure = "离线自检禁止启动外部命令。";
+        return result;
+    }
     if (command.executable.empty()) {
         result.failure = "未指定要运行的程序。";
         return result;

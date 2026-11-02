@@ -1,4 +1,5 @@
 #include "runtime/legacy_http_client.hpp"
+#include "runtime/verification_policy.hpp"
 
 #include <cmath>
 #include <set>
@@ -89,6 +90,10 @@ bool LegacyHttpClient::authenticated_for(const QUrl& endpoint) const {
 LegacyHttpClient::Reply LegacyHttpClient::request(const QString& relative, const QByteArray& body,
     const QByteArray& authorization, const std::function<bool()>& cancelled) {
     Reply result;
+    if (!verification::network_allowed()) {
+        result.error = QStringLiteral("离线自检禁止网络请求。");
+        return result;
+    }
     if (!m_base.isValid() || m_base.host().isEmpty() || !m_base.userInfo().isEmpty() ||
         m_base.hasQuery() || m_base.hasFragment() ||
         (m_base.scheme() != QStringLiteral("http") && m_base.scheme() != QStringLiteral("https"))) {
@@ -196,6 +201,7 @@ bool LegacyHttpClient::fetch_verified(const ManifestEntry& entry, const QString&
     const std::function<void(std::uint64_t, std::uint64_t)>& progress) {
     if (error) error->clear();
     const auto fail = [error](const QString& message) { if (error) *error = message; return false; };
+    if (!verification::network_allowed()) return fail(QStringLiteral("离线自检禁止网络请求。"));
     if (!m_verified) return fail(QStringLiteral("请先认证并核对节点"));
     const auto path = core::normalize_relative_path(entry.path, core::PathRules::windows());
     if (entry.size_bytes > m_limits.file_bytes || !path.ok() || path.path.value != entry.path ||

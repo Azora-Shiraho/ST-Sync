@@ -10,6 +10,7 @@
 // nothing is sent except one HTTP entry request.
 
 #include "runtime/service_probe.hpp"
+#include "runtime/verification_policy.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -257,6 +258,10 @@ std::string local_service_url(std::uint16_t port) {
 
 PortProbe probe_port(std::uint16_t port, std::uint32_t timeout_ms) {
     PortProbe result;
+    if (!verification::network_allowed()) {
+        result.detail = "离线自检禁止网络探测。";
+        return result;
+    }
     if (port == 0) {
         result.state = PortState::kUnknown;
         result.detail = "实例没有记录端口，无法检测。";
@@ -305,6 +310,10 @@ PortProbe probe_port(std::uint16_t port, std::uint32_t timeout_ms) {
 
 ServiceProbe probe_http(const std::string& url, std::uint32_t timeout_ms) {
     ServiceProbe result;
+    if (!verification::network_allowed()) {
+        result.detail = "离线自检禁止网络探测。";
+        return result;
+    }
     ParsedUrl parsed;
     if (!parse_http_url(url, &parsed)) {
         result.detail = "服务地址无效：" + url + "。";

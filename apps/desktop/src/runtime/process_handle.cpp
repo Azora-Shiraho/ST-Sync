@@ -7,6 +7,7 @@
 // addressing the same process before it ends anything.
 
 #include "runtime/process_handle.hpp"
+#include "runtime/verification_policy.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -457,6 +458,10 @@ std::string build_command_line(const std::filesystem::path& executable,
 
 ProcessStartResult start_process(const ProcessStartRequest& request) {
     ProcessStartResult result;
+    if (!verification::process_allowed()) {
+        result.error = "离线自检禁止启动外部进程。";
+        return result;
+    }
     if (request.executable.empty()) {
         result.error = "没有指定要启动的程序。";
         return result;
@@ -571,6 +576,10 @@ ProcessStartResult start_process(const ProcessStartRequest& request) {
 
 CommandResult run_process_capture(const ProcessStartRequest& request) {
     CommandResult result;
+    if (!verification::process_allowed()) {
+        result.failure = "离线自检禁止启动外部进程。";
+        return result;
+    }
     if (request.executable.empty()) {
         result.failure = "没有指定要运行的程序。";
         return result;
@@ -714,6 +723,10 @@ CommandResult run_process_capture(const ProcessStartRequest& request) {
 
 ProcessStartResult start_process(const ProcessStartRequest& request) {
     ProcessStartResult result;
+    if (!verification::process_allowed()) {
+        result.error = "离线自检禁止启动外部进程。";
+        return result;
+    }
     if (request.executable.empty()) {
         result.error = "没有指定要启动的程序。";
         return result;

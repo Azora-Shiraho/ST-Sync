@@ -1,0 +1,336 @@
+#include <test_support.hpp>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <QCoreApplication>
+#include <QDir>
+#include <QEventLoop>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QTemporaryDir>
+#include "runtime/install_controller.hpp"
+
+namespace {
+using namespace stsync::desktop;
+namespace fs = std::filesystem;
+
+void application() {
+    if (QCoreApplication::instance()) return;
+    static int argc = 1;
+    static char name[] = "install-recovery-tests";
+    static char* argv[] = {name, nullptr};
+    static QCoreApplication app(argc, argv);
+}
+
+void write(const fs::path& file, const std::string& text) {
+    fs::create_directories(file.parent_path());
+    std::ofstream stream(file, std::ios::binary);
+    stream << text;
+    STSYNC_CHECK(stream.good());
+}
+
+std::string read(const fs::path& file) {
+    std::ifstream stream(file, std::ios::binary);
+    return {(std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>()};
+}
+
+InstallRequest request_at(const fs::path& root, bool download) {
+    InstallRequest r;
+    r.source = download ? InstallSource::kOfficialGit : InstallSource::kExistingDirectory;
+    r.instance_id = "recovery-fixture";
+    r.data_space_root = root / "destination";
+    r.instance_directory = r.data_space_root / "SillyTavern";
+    r.repository_url = path_to_utf8(root / "source");
+    r.entry_relative_path = "server.js";
+    return r;
+}
+
+void seed_source(const fs::path& root) {
+    const auto source = root / "source";
+    write(source / "server.js", "// deterministic local fixture\n");
+    write(source / "package.json", "{\"name\":\"fixture\",\"version\":\"1.0.0\"}");
+    write(source / "package-lock.json", "{\"lockfileVersion\":3}");
+    write(source / ".gitignore", "node_modules/\ndata/\n");
+    ToolQuery query;
+    query.kind = ToolKind::kGit;
+    const auto git = locate_tool(query);
+    STSYNC_CHECK(git.ok());
+    for (const std::vector<std::string> args : {
+            std::vector<std::string>{"init", "-q", "-b", "release"},
+            {"add", "."},
+            {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+             "-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture"}}) {
+        Command c;
+        c.executable = git.executable;
+        c.arguments = args;
+        c.working_directory = source;
+        c.environment = {{"GIT_CONFIG_NOSYSTEM", "1"},
+                         {"GIT_CONFIG_GLOBAL", path_to_utf8(root / "empty-gitconfig")}};
+        STSYNC_CHECK(run_command_capture(c).ok());
+    }
+}
+
+CommandResult success() {
+    CommandResult result;
+    result.started = true;
+    result.exit_code = 0;
+    return result;
+}
+
+CommandResult fake_dependencies(const InstallStep& step, const std::function<bool()>& cancel) {
+    if (step.stage != InstallStage::kPrepareDependencies) return run_install_step(step, cancel);
+    write(step.working_directory / "node_modules" / "complete", "ready");
+    return success();
+}
+
+InstallOutcome execute(InstallController& controller, const InstallRequest& request) {
+    InstallOutcome result;
+    bool finished = false;
+    const auto connection = QObject::connect(&controller, &InstallController::finished,
+        [&](const InstallOutcome& outcome) { result = outcome; finished = true; });
+    STSYNC_CHECK(controller.start(request));
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    QObject::disconnect(connection);
+    STSYNC_CHECK(finished);
+    return result;
+}
+
+QString journal_at(const fs::path& root) {
+    return QString::fromStdString(path_to_utf8(root / "state" / "install.json"));
+}
+}
+
+// This mode is only used by the subprocess tests. _Exit models a terminated
+// application without running controller destructors or completion callbacks.
+int run_install_crash_fixture(int argc, char** argv) {
+    if (argc != 4 || std::string(argv[1]) != "--install-crash-fixture") return -1;
+    application();
+    const auto root = path_from_utf8(argv[2]);
+    const bool clone = std::string(argv[3]) == "clone";
+    const bool update = std::string(argv[3]) == "update";
+    TaskController tasks;
+    InstallController controller(&tasks);
+    controller.set_journal_file(journal_at(root));
+    controller.set_step_runner([&](const InstallStep& step, const std::function<bool()>& cancel) {
+        if (clone && !step.arguments.empty() && step.arguments.front() == "clone") {
+            write(path_from_utf8(step.arguments.back()) / "partial", "interrupted download");
+            std::_Exit(73);
+        }
+        if (!clone && step.stage == InstallStage::kPrepareDependencies) {
+            write(step.working_directory / "node_modules" / "partial", "interrupted npm");
+            std::_Exit(73);
+        }
+        return fake_dependencies(step, cancel);
+    });
+    execute(controller, request_at(root, clone || update));
+    return 74;
+}
+
+STSYNC_TEST(install_recovery_download_failure_preserves_partial_and_retries_idempotently) {
+    application();
+    QTemporaryDir temporary;
+    STSYNC_CHECK(temporary.isValid());
+    const auto root = path_from_utf8(temporary.path().toStdString());
+    seed_source(root);
+    const auto request = request_at(root, true);
+    TaskController tasks;
+    fs::path partial;
+    {
+        InstallController failed(&tasks);
+        failed.set_journal_file(journal_at(root));
+        failed.set_step_runner([&](const InstallStep& step, const std::function<bool()>& cancel) {
+            if (!step.arguments.empty() && step.arguments.front() == "clone") {
+                partial = path_from_utf8(step.arguments.back());
+                write(partial / "partial", "failed download");
+                CommandResult result;
+                result.failure = "injected transfer failure";
+                return result;
+            }
+            return fake_dependencies(step, cancel);
+        });
+        const auto outcome = execute(failed, request);
+        STSYNC_CHECK(!outcome.ok && outcome.failed_stage == InstallStage::kFetchSource);
+        STSYNC_CHECK(!fs::exists(request.instance_directory));
+    }
+    InstallController restored(&tasks);
+    restored.set_journal_file(journal_at(root));
+    restored.set_step_runner(fake_dependencies);
+    const auto pending = restored.pending_request();
+    STSYNC_CHECK(pending.has_value());
+    if (!pending) return;
+    STSYNC_CHECK(execute(restored, *pending).ok);
+    STSYNC_CHECK(fs::exists(request.instance_directory / "server.js"));
+    bool retained = false;
+    for (const auto& item : fs::directory_iterator(partial.parent_path())) {
+        if (item.path().filename().string().find(".incomplete-") != std::string::npos) {
+            retained = read(item.path() / "partial") == "failed download";
+        }
+    }
+    STSYNC_CHECK(retained);
+    write(request.instance_directory / "data" / "user.txt", "keep");
+    STSYNC_CHECK(execute(restored, *pending).ok);
+    STSYNC_CHECK_EQ(read(request.instance_directory / "data" / "user.txt"), std::string("keep"));
+    STSYNC_CHECK(restored.pending_request().has_value());
+    STSYNC_CHECK(restored.acknowledge_profile_saved());
+    STSYNC_CHECK(!restored.pending_request().has_value());
+}
+
+STSYNC_TEST(install_recovery_dependency_failure_repairs_partial_tree_after_restart) {
+    application();
+    QTemporaryDir temporary;
+    const auto root = path_from_utf8(temporary.path().toStdString());
+    const auto request = request_at(root, false);
+    write(request.instance_directory / "server.js", "entry");
+    write(request.instance_directory / "package-lock.json", "{\"lockfileVersion\":3}");
+    write(request.instance_directory / "data" / "user.txt", "keep");
+    TaskController tasks;
+    {
+        InstallController failed(&tasks);
+        failed.set_journal_file(journal_at(root));
+        failed.set_step_runner([&](const InstallStep& step, const std::function<bool()>& cancel) {
+            if (step.stage != InstallStage::kPrepareDependencies) return run_install_step(step, cancel);
+            STSYNC_CHECK_EQ(step.arguments.front(), std::string("ci"));
+            write(request.instance_directory / "node_modules" / "partial", "incomplete");
+            CommandResult result;
+            result.started = true;
+            result.exit_code = 1;
+            return result;
+        });
+        STSYNC_CHECK(!execute(failed, request).ok);
+    }
+    InstallController restored(&tasks);
+    restored.set_journal_file(journal_at(root));
+    std::vector<std::string> commands;
+    restored.set_step_runner([&](const InstallStep& step, const std::function<bool()>& cancel) {
+        if (step.stage != InstallStage::kPrepareDependencies) return run_install_step(step, cancel);
+        commands.push_back(step.arguments.front());
+        if (step.arguments.front() == "ls") {
+            CommandResult failure;
+            failure.started = true;
+            failure.exit_code = 1;
+            return failure;
+        }
+        return fake_dependencies(step, cancel);
+    });
+    const auto pending = restored.pending_request();
+    STSYNC_CHECK(pending.has_value());
+    if (!pending) return;
+    STSYNC_CHECK(execute(restored, *pending).ok);
+    STSYNC_CHECK(commands == std::vector<std::string>({"ls", "ci"}));
+    STSYNC_CHECK_EQ(read(request.instance_directory / "data" / "user.txt"), std::string("keep"));
+}
+
+STSYNC_TEST(install_recovery_retry_update_preserves_local_changes_and_unknown_target) {
+    application();
+    QTemporaryDir temporary;
+    const auto root = path_from_utf8(temporary.path().toStdString());
+    seed_source(root);
+    const auto request = request_at(root, true);
+    TaskController tasks;
+    InstallController controller(&tasks);
+    controller.set_journal_file(journal_at(root));
+    controller.set_step_runner(fake_dependencies);
+    STSYNC_CHECK(execute(controller, request).ok);
+    write(request.instance_directory / "server.js", "user modified code");
+    const auto update = execute(controller, request);
+    STSYNC_CHECK(!update.ok && update.failed_stage == InstallStage::kCheckoutVersion);
+    STSYNC_CHECK_EQ(read(request.instance_directory / "server.js"), std::string("user modified code"));
+    auto unknown = request;
+    unknown.instance_directory = request.data_space_root / "unknown";
+    write(unknown.instance_directory / "user.txt", "unknown content");
+    const auto refused = execute(controller, unknown);
+    STSYNC_CHECK(!refused.ok && refused.failed_stage == InstallStage::kFetchSource);
+    STSYNC_CHECK_EQ(read(unknown.instance_directory / "user.txt"), std::string("unknown content"));
+    STSYNC_CHECK(!fs::exists(unknown.instance_directory / ".git"));
+}
+
+STSYNC_TEST(install_recovery_process_exit_at_download_and_dependencies) {
+    application();
+    for (const QString mode : {QStringLiteral("clone"), QStringLiteral("dependencies"), QStringLiteral("update")}) {
+        const bool clone = mode == QLatin1String("clone");
+        const bool update = mode == QLatin1String("update");
+        QTemporaryDir temporary;
+        const auto root = path_from_utf8(temporary.path().toStdString());
+        seed_source(root);
+        const auto request = request_at(root, clone || update);
+        if (update) {
+            TaskController setup_tasks;
+            InstallController setup(&setup_tasks);
+            setup.set_step_runner(fake_dependencies);
+            STSYNC_CHECK(execute(setup, request).ok);
+        }
+        if (!clone) {
+            if (!update) write(request.instance_directory / "server.js", "entry");
+            write(request.instance_directory / "data" / "user.txt", "keep");
+        }
+        QProcess child;
+        child.start(QCoreApplication::applicationFilePath(), {
+            QStringLiteral("--install-crash-fixture"), temporary.path(),
+            mode});
+        STSYNC_CHECK(child.waitForFinished(20000));
+        STSYNC_CHECK_EQ(child.exitCode(), 73);
+        TaskController tasks;
+        InstallController restored(&tasks);
+        restored.set_journal_file(journal_at(root));
+        restored.set_step_runner(fake_dependencies);
+        const auto pending = restored.pending_request();
+        STSYNC_CHECK(pending.has_value());
+        if (!pending) continue;
+        STSYNC_CHECK(!restored.running());
+        STSYNC_CHECK(execute(restored, *pending).ok);
+        STSYNC_CHECK(fs::exists(request.instance_directory / "server.js"));
+        if (!clone) STSYNC_CHECK_EQ(read(request.instance_directory / "data" / "user.txt"), std::string("keep"));
+    }
+}
+
+STSYNC_TEST(install_recovery_journal_failure_blocks_work_and_corruption_is_reported) {
+    application();
+    QTemporaryDir temporary;
+    const auto root = path_from_utf8(temporary.path().toStdString());
+    const auto request = request_at(root, false);
+    write(request.instance_directory / "server.js", "entry");
+    write(root / "not-directory", "keep");
+    TaskController tasks;
+    InstallController controller(&tasks);
+    controller.set_journal_file(QString::fromStdString(path_to_utf8(root / "not-directory" / "install.json")));
+    int commands = 0;
+    controller.set_step_runner([&](const InstallStep&, const std::function<bool()>&) {
+        ++commands;
+        return success();
+    });
+    STSYNC_CHECK(!execute(controller, request).ok);
+    STSYNC_CHECK_EQ(commands, 0);
+    write(root / "state" / "install.json", "{broken");
+    controller.set_journal_file(journal_at(root));
+    QString error;
+    STSYNC_CHECK(!controller.pending_request(&error));
+    STSYNC_CHECK(!error.isEmpty());
+    STSYNC_CHECK_EQ(read(root / "state" / "install.json"), std::string("{broken"));
+}
+
+STSYNC_TEST(install_recovery_cancel_and_journal_never_persist_connection_credentials) {
+    application();
+    QTemporaryDir temporary;
+    const auto root = path_from_utf8(temporary.path().toStdString());
+    auto request = request_at(root, false);
+    write(request.instance_directory / "server.js", "entry");
+    request.repository_url = "https://user:secret@example.invalid/repo?token=secret";
+    request.proxy = "http://user:secret@127.0.0.1:99";
+    TaskController tasks;
+    InstallController controller(&tasks);
+    controller.set_journal_file(journal_at(root));
+    bool cancelled = false;
+    QObject::connect(&controller, &InstallController::finished,
+                     [&](const InstallOutcome& result) { cancelled = result.cancelled; });
+    STSYNC_CHECK(controller.start(request));
+    controller.cancel();
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    STSYNC_CHECK(cancelled);
+    const auto saved = read(root / "state" / "install.json");
+    STSYNC_CHECK(saved.find("secret") == std::string::npos);
+    STSYNC_CHECK(controller.pending_request().has_value());
+    STSYNC_CHECK(!fs::exists(request.instance_directory / "node_modules"));
+}

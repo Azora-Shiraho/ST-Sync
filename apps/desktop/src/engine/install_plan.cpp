@@ -862,7 +862,7 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
         dependencies.timeout_ms = 1800000;
         dependencies.resumable = true;
         dependencies.destructive = true;
-        if (dependencies_present) {
+        if (dependencies_present && request.source == InstallSource::kExistingDirectory) {
             dependencies.title = "核对依赖";
             dependencies.arguments = {"ls", "--depth=0"};
         }

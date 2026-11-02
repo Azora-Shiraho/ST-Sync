@@ -86,6 +86,7 @@ function(stsync_register_desktop_self_check report_path)
             --no-onboarding
             --demo
             --motion on
+            --offline-self-check-root "${CMAKE_BINARY_DIR}/offline-self-check"
             --self-check "${report_path}")
     set_tests_properties(desktop_self_check PROPERTIES
         TIMEOUT 240

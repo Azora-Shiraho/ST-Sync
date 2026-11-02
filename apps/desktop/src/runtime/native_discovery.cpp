@@ -1,4 +1,5 @@
 #include "runtime/native_discovery.hpp"
+#include "runtime/verification_policy.hpp"
 
 #include <QDateTime>
 #include <QNetworkProxy>
@@ -72,6 +73,7 @@ NativeDiscovery::NativeDiscovery(QObject* parent) : QObject(parent),
 }
 
 bool NativeDiscovery::start() {
+    if (!verification::network_allowed()) return false;
     stop();
     m_records.clear();
     m_queries = 0;

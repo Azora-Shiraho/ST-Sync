@@ -1,4 +1,5 @@
 #include "pages/native_deployment_dialog.hpp"
+#include "runtime/verification_policy.hpp"
 
 #include <QCheckBox>
 #include <QByteArrayView>
@@ -313,6 +314,7 @@ bool update_config_port(const QString& data_root, quint16 port, QString* reason)
 }
 
 bool can_bind_loopback_port(quint16 port) {
+    if (!verification::network_allowed()) return false;
     QTcpServer reservation;
     if (!reservation.listen(QHostAddress::LocalHost, port)) return false;
     reservation.close();

@@ -1,4 +1,5 @@
 #include "pages/native_connection_dialog.hpp"
+#include "runtime/verification_policy.hpp"
 
 #include <QFile>
 #include <algorithm>
@@ -640,6 +641,7 @@ bool NativeConnectionDialog::prepare_identity() {
 }
 
 bool NativeConnectionDialog::connect_node() {
+    if (!verification::network_allowed()) return false;
     const auto pin = m_pin->text().trimmed().toLower();
     const auto host = m_host->text().trimmed();
     if (m_worker || m_identity.certificate.isNull() || host.isEmpty() || host.contains('/') ||
@@ -653,6 +655,7 @@ bool NativeConnectionDialog::connect_node() {
 }
 
 void NativeConnectionDialog::begin_connection() {
+    if (!verification::network_allowed()) return;
     if (m_batch_receiving) m_batch_incomplete = true;
     m_session = nullptr; m_socket.reset();
     m_socket = std::make_unique<QSslSocket>();

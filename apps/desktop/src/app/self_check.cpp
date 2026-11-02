@@ -33,6 +33,8 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QFontMetrics>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +46,7 @@
 #include "app/theme.hpp"
 #include "engine/toolchain.hpp"
 #include "engine/transaction.hpp"
+#include "engine/profile_store.hpp"
 #include "main_window.hpp"
 #include "onboarding/setup_dialog.hpp"
 #include "pages/install_page.hpp"
@@ -52,6 +55,11 @@
 #include "pages/legacy_receive_dialog.hpp"
 #include "pages/native_connection_dialog.hpp"
 #include "runtime/sync_controller.hpp"
+#include "runtime/install_controller.hpp"
+#include "runtime/verification_policy.hpp"
+#include "runtime/service_probe.hpp"
+#include "runtime/native_discovery.hpp"
+#include "runtime/legacy_http_client.hpp"
 #include "runtime/tavern_runner.hpp"
 #include "sync/diff_model.hpp"
 #include "sync/demo_data.hpp"
@@ -159,6 +167,50 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
     if (window == nullptr) {
         recorder.check(false, QStringLiteral("窗口已创建"));
         return recorder.report;
+    }
+    if (verification::is_offline()) {
+        const QString root = qEnvironmentVariable("STSYNC_OFFLINE_TEST_ROOT");
+        const QString expected = QDir(root).filePath(QStringLiteral("profile.json"));
+        QFile audit(QDir(root).filePath(QStringLiteral("bootstrap.json")));
+        const bool readable = audit.open(QIODevice::ReadOnly);
+        const auto bootstrap = readable ? QJsonDocument::fromJson(audit.readAll()).object() : QJsonObject{};
+        recorder.check(!root.isEmpty() && window->profileFile() == expected &&
+                           bootstrap.value("profile").toString() == expected &&
+                           bootstrap.value("networkDisabledBeforeWindow").toBool() &&
+                           !bootstrap.value("profileExistedBeforeWindow").toBool() &&
+                           window->profile().data_space_root.empty(),
+                       QStringLiteral("离线启动：首次档案加载使用全新显式路径，策略先于主窗口启用"), root);
+        NativeDiscovery discovery;
+        const auto blockedBefore = verification::denied_network.load();
+        LegacyHttpClient client(QUrl(QStringLiteral("http://203.0.113.1:9")));
+        const bool discoveryRefused = !discovery.start();
+        const auto http = client.inspect(QString(), QByteArray(), "offline-fixture");
+        const auto port = probe_port(9, 1);
+        const auto probe = probe_http("http://203.0.113.1:9/", 1);
+        recorder.check(discoveryRefused && !http.ok && port.state == PortState::kUnknown &&
+                           !probe.reachable && verification::denied_network.load() >= blockedBefore + 4,
+                       QStringLiteral("离线策略：发现、HTTP、端口及服务探测在套接字操作前被拒绝"));
+        ProcessStartRequest processRequest;
+#ifdef Q_OS_WIN
+        processRequest.executable = path_from_utf8(QDir(qEnvironmentVariable("SystemRoot"))
+            .filePath(QStringLiteral("System32/cmd.exe")).toStdString());
+        processRequest.arguments = {"/d", "/c", "exit", "/b", "0"};
+#else
+        processRequest.executable = "/bin/sh";
+        processRequest.arguments = {"-c", "exit 0"};
+#endif
+        Command command;
+        command.executable = processRequest.executable;
+        command.arguments = processRequest.arguments;
+        const auto deniedBefore = verification::denied_process.load();
+        const auto captured = run_command_capture(command);
+        const auto started = start_process(processRequest);
+        const auto processCaptured = run_process_capture(processRequest);
+        recorder.check(std::filesystem::is_regular_file(processRequest.executable) &&
+                           !captured.started && !captured.ok() && !started.ok() &&
+                           !processCaptured.started && !processCaptured.ok() &&
+                           verification::denied_process.load() == deniedBefore + 3,
+                       QStringLiteral("离线策略：有效命令的三个进程入口均在创建前被拒绝"));
     }
     pump(120);
 
@@ -825,6 +877,115 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                    QStringLiteral("首次安装：非空目标显示内容预览并保持原文件"),
                    nonEmptyTargetProtected ? QStringLiteral("目标内容未修改，安装任务未启动")
                                            : QStringLiteral("目标预览或保留检查未通过"));
+
+    // Recovery uses a real native page and an isolated cancelled request. Only
+    // the dependency process is replaced; no source or package is downloaded.
+    QTemporaryDir recoverySandbox;
+    if (recoverySandbox.isValid()) {
+        const QString instanceRoot = recoverySandbox.filePath(QStringLiteral("资料空间/酒馆"));
+        QDir().mkpath(instanceRoot);
+        QFile entry(QDir(instanceRoot).filePath(QStringLiteral("server.js")));
+        if (entry.open(QIODevice::WriteOnly)) { entry.write("// isolated fixture\n"); entry.close(); }
+        InstallRequest request;
+        request.source = InstallSource::kExistingDirectory;
+        request.instance_id = "native-recovery-fixture";
+        request.instance_directory = path_from_utf8(instanceRoot.toStdString());
+        request.data_space_root = request.instance_directory.parent_path();
+        request.entry_relative_path = "server.js";
+        const QString journal = recoverySandbox.filePath(QStringLiteral("install.json"));
+        TaskController recoveryTasks;
+        {
+            InstallController interrupted(&recoveryTasks);
+            interrupted.set_journal_file(journal);
+            interrupted.start(request);
+            interrupted.cancel();
+            pump(30);
+        }
+        InstallController resumed(&recoveryTasks);
+        resumed.set_journal_file(journal);
+        int processCalls = 0;
+        resumed.set_step_runner([&](const InstallStep& step, const std::function<bool()>&) {
+            ++processCalls;
+            if (step.stage == InstallStage::kPrepareDependencies) {
+                std::filesystem::create_directories(request.instance_directory / "node_modules");
+            }
+            CommandResult result;
+            result.started = true;
+            result.exit_code = 0;
+            return result;
+        });
+        QWidget recoveryWindow;
+        auto* recoveryLayout = new QVBoxLayout(&recoveryWindow);
+        auto* recoveryActions = new QHBoxLayout;
+        InstallPage recoveredPage(&recoveryWindow);
+        recoveredPage.setControllers(&recoveryTasks, &resumed);
+        auto* continueButton = qobject_cast<QAbstractButton*>(recoveredPage.primaryAction());
+        recoveryActions->addStretch(1);
+        if (continueButton) recoveryActions->addWidget(continueButton);
+        recoveryLayout->addLayout(recoveryActions);
+        recoveryLayout->addWidget(&recoveredPage);
+        recoveryWindow.resize(1024, 680);
+        recoveryWindow.show();
+        recoveryWindow.raise();
+        recoveryWindow.activateWindow();
+        pump(80);
+        QLineEdit* recoveredPath = nullptr;
+        for (QLineEdit* edit : recoveredPage.findChildren<QLineEdit*>()) {
+            if (edit->accessibleName() == QStringLiteral("酒馆目录")) recoveredPath = edit;
+        }
+        recoveredPage.confirmFirstInstallProfileStored(true);
+        recorder.check(recoveredPath != nullptr &&
+                           QDir::cleanPath(QDir::fromNativeSeparators(recoveredPath->text())) == QDir::cleanPath(instanceRoot) &&
+                           continueButton != nullptr && continueButton->text() == QStringLiteral("继续安装或更新") &&
+                           processCalls == 0 && QFileInfo::exists(journal),
+                       QStringLiteral("安装恢复：重开还原表单，等待确认，普通设置保存不清除任务"));
+        bool recoveryAppearance = continueButton != nullptr;
+        const QString evidence = QDir(qEnvironmentVariable("STSYNC_RUN_STORE_DIR",
+            recoverySandbox.path())).filePath(QStringLiteral("install-recovery-ui"));
+        QDir().mkpath(evidence);
+        for (const auto mode : {ThemeMode::kLight, ThemeMode::kDark}) {
+            theme.apply(mode, MotionOverride::kOff, TransparencyOverride::kOff, 1.5);
+            if (continueButton) continueButton->setFocus(Qt::TabFocusReason);
+            pump(80);
+            const QPixmap shot = captureWindow(&recoveryWindow);
+            const QString imageFile = QDir(evidence).filePath(mode == ThemeMode::kLight ?
+                QStringLiteral("light-150.png") : QStringLiteral("dark-150.png"));
+            recoveryAppearance = recoveryAppearance && continueButton->hasFocus() &&
+                continueButton->isVisible() && continueButton->width() >= continueButton->sizeHint().width() &&
+                !shot.isNull() && shot.save(imageFile);
+        }
+        recorder.check(recoveryAppearance,
+                       QStringLiteral("安装恢复：原生窗口深浅主题、150%字号与继续按钮焦点"), evidence);
+        std::optional<Profile> recoveredProfile;
+        QObject::connect(&recoveredPage, &InstallPage::profileSaveRequested,
+            [&](const Profile& profile) {
+                recoveredProfile = profile;
+                recoveredPage.confirmFirstInstallProfileStored(false, QStringLiteral("isolated injected save failure"));
+            });
+        if (continueButton) continueButton->click();
+        pump(100);
+        recorder.check(recoveredProfile.has_value() && processCalls > 0 &&
+                           !resumed.running() && QFileInfo::exists(journal),
+                       QStringLiteral("安装恢复：显式继续执行，档案保存失败保留任务"));
+        bool acknowledged = false;
+        if (recoveredProfile) {
+            ProfileStore store(path_from_utf8(recoverySandbox.filePath(QStringLiteral("profile.json")).toStdString()));
+            const StoreResult saved = store.save(*recoveredProfile);
+            recoveredPage.confirmFirstInstallProfileStored(saved.ok, QString::fromStdString(saved.message));
+            acknowledged = saved.ok && store.load().has_value() && !QFileInfo::exists(journal);
+        }
+        recorder.check(acknowledged, QStringLiteral("安装恢复：档案原子保存并读回后清除任务"));
+        recoveryWindow.close();
+    } else {
+        recorder.check(false, QStringLiteral("安装恢复：无法创建隔离样本目录"));
+    }
+
+    if (verification::is_offline()) {
+        settings.applyAppearance();
+        recorder.report.lines.append(QStringLiteral(
+            "[未执行] 离线模式跳过运行进程、服务探测、P3 后续集成及 P4a/P4b 网络窗口场景；不等同于普通模式完整矩阵。"));
+        return recorder.report;
+    }
 
     // Restore the user's stored appearance.
     settings.applyAppearance();

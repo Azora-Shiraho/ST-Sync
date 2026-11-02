@@ -6,4 +6,14 @@
 
 #include <test_support.hpp>
 
-int main(int argc, char** argv) { return stsync::test::run_all(argc, argv); }
+#ifdef STSYNC_INSTALL_RECOVERY_TESTS
+int run_install_crash_fixture(int argc, char** argv);
+#endif
+
+int main(int argc, char** argv) {
+#ifdef STSYNC_INSTALL_RECOVERY_TESTS
+    const int fixture = run_install_crash_fixture(argc, argv);
+    if (fixture >= 0) return fixture;
+#endif
+    return stsync::test::run_all(argc, argv);
+}

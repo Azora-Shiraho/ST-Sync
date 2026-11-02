@@ -120,6 +120,7 @@ private:
     InstallController* m_install = nullptr;
     TavernRunner* m_runner = nullptr;
     InstallPlan m_plan;
+    std::optional<InstallRequest> m_recoveryRequest;
     bool m_running = false;
     int m_activeStep = -1;
     int m_failedStage = -1;
@@ -129,6 +130,7 @@ private:
     QString m_planSummary;
     bool m_updating = false;
     bool m_firstInstallPending = false;
+    bool m_installAwaitingProfileSave = false;
     bool m_serviceWasRunning = false;
     std::uint64_t m_maintenanceIntentVersion = 0;
 };

@@ -19,6 +19,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <utility>
 
 #include "engine/install_plan.hpp"
 #include "engine/profile.hpp"
@@ -51,6 +52,14 @@ public:
     bool running() const { return m_running; }
     const InstallRequest& request() const { return m_request; }
 
+    // Opt-in storage, supplied by the window (tests use an isolated file).
+    void set_journal_file(const QString& file) { m_journal_file = file; }
+    std::optional<InstallRequest> pending_request(QString* error = nullptr) const;
+    bool acknowledge_profile_saved(QString* error = nullptr);
+    using StepRunner = std::function<CommandResult(const InstallStep&, const std::function<bool()>&)>;
+    // Enables deterministic process faults in isolated acceptance tests.
+    void set_step_runner(StepRunner runner) { m_run_step = std::move(runner); }
+
 signals:
     void finished(const InstallOutcome& outcome);
     void stage_detail(const QString& stage_id, const QString& detail);
@@ -60,6 +69,9 @@ private:
     InstallRequest m_request;
     bool m_running{false};
     std::string m_read_commit;
+    QString m_journal_file;
+    bool save_pending(InstallStage stage, QString* error);
+    StepRunner m_run_step = run_install_step;
 };
 
 // The command runner of one plan step is declared in engine/install_plan.hpp,

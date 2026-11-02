@@ -23,10 +23,19 @@
 #include <vector>
 
 #include <QString>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QUrl>
+#include <QUuid>
 #include <QTimer>
 #include <QVariant>
 
 #include "engine/toolchain.hpp"
+#include "stsync/core/sha256.hpp"
 
 namespace stsync::desktop {
 
@@ -40,6 +49,69 @@ namespace fs = std::filesystem;
 constexpr const char* kCancelProperty = "stsync_install_cancel_requested";
 
 QString from_utf8(const std::string& text) { return QString::fromUtf8(text); }
+
+// URL credentials and proxy settings are deliberately not persisted. Recovery
+// is explicit and uses the current settings; no command runs on application load.
+QString public_source(const std::string& source) {
+    QUrl url(from_utf8(source));
+    if (url.scheme().size() > 1) {
+        return url.adjusted(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment).toString();
+    }
+    return from_utf8(source);
+}
+
+CommandResult fetch_into_staging(const InstallStep& step,
+                                const std::function<bool()>& cancelled,
+                                const InstallController::StepRunner& run) {
+    if (step.arguments.empty() || step.arguments.front() != "clone") {
+        return run(step, cancelled);
+    }
+    CommandResult failure;
+    const fs::path target = path_from_utf8(step.arguments.back());
+    const fs::path staging = target.parent_path() /
+        (".stsync-download-" + core::sha256_hex(path_to_utf8(target)).substr(0, 20));
+    std::error_code code;
+    // Never merge a fresh download into unknown contents, or follow a link.
+    if (fs::is_symlink(target, code) ||
+        (fs::exists(target, code) && (!fs::is_directory(target, code) || !fs::is_empty(target, code)))) {
+        failure.failure = "下载目标已有内容，已保留现场；请选择空目录或接管已有安装。";
+        return failure;
+    }
+    // Preserve the interrupted attempt rather than deleting partial contents.
+    if (fs::exists(staging, code) || fs::is_symlink(staging, code)) {
+        fs::path retained = staging;
+        retained += ".incomplete-" + QUuid::createUuid().toString(QUuid::Id128).toStdString();
+        fs::rename(staging, retained, code);
+        if (code) {
+            failure.failure = "无法保留上次下载的暂存内容，未开始重试。";
+            return failure;
+        }
+    }
+    InstallStep download = step;
+    download.arguments.back() = path_to_utf8(staging);
+    CommandResult result = run(download, cancelled);
+    if (!result.ok() || cancelled()) return result;
+    InstallRequest verification;
+    verification.instance_directory = staging;
+    ToolInfo git;
+    git.executable = step.executable;
+    const CommandResult verified = run(plan_rev_parse(verification, git), cancelled);
+    if (!verified.ok() || cancelled()) return verified;
+    // Recheck immediately before publishing; remove only an empty directory.
+    if (fs::exists(target, code)) {
+        if (fs::is_symlink(target, code) || !fs::is_directory(target, code) ||
+            !fs::is_empty(target, code) || !fs::remove(target, code)) {
+            failure.failure = "下载目标已变化，已保留下载暂存和目标内容。";
+            return failure;
+        }
+    }
+    fs::rename(staging, target, code);
+    if (code) {
+        failure.failure = "下载完成但无法移入目标目录，暂存内容已保留。";
+        return failure;
+    }
+    return result;
+}
 
 std::string trim(std::string text) {
     const std::size_t first = text.find_first_not_of(" \t\r\n");
@@ -136,6 +208,81 @@ QString command_failure_text(const InstallStep& step, const CommandResult& comma
 InstallController::InstallController(TaskController* tasks, QObject* parent)
     : QObject(parent), m_tasks(tasks) {}
 
+bool InstallController::save_pending(InstallStage stage, QString* error) {
+    if (m_journal_file.isEmpty()) return true;
+    const auto& r = m_request;
+    QJsonObject object{
+        {"schema", 1}, {"stage", from_utf8(to_string(stage))},
+        {"source", from_utf8(to_string(r.source))},
+        {"instance_id", from_utf8(r.instance_id)},
+        {"instance_directory", from_utf8(path_to_utf8(r.instance_directory))},
+        {"data_space_root", from_utf8(path_to_utf8(r.data_space_root))},
+        {"repository_url", public_source(r.repository_url)},
+        {"mirror_url", public_source(r.mirror_url)},
+        {"branch", from_utf8(r.branch)}, {"target_commit", from_utf8(r.target_commit)},
+        {"npm_registry", public_source(r.npm_registry)},
+        {"git_mirror_prefix", public_source(r.git_mirror_prefix)},
+        {"entry_relative_path", from_utf8(r.entry_relative_path)},
+        {"install_launcher", r.install_launcher},
+        {"launcher_directory", from_utf8(path_to_utf8(r.launcher_directory))},
+        {"launcher_repository_url", public_source(r.launcher_repository_url)}};
+    if (!QDir().mkpath(QFileInfo(m_journal_file).absolutePath())) {
+        if (error) *error = QStringLiteral("无法创建安装任务记录目录，未执行后续阶段。");
+        return false;
+    }
+    QSaveFile file(m_journal_file);
+    const QByteArray bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+        if (error) *error = QStringLiteral("无法保存安装任务记录，未执行后续阶段。");
+        return false;
+    }
+    return true;
+}
+
+std::optional<InstallRequest> InstallController::pending_request(QString* error) const {
+    if (error) error->clear();
+    if (m_journal_file.isEmpty() || !QFileInfo::exists(m_journal_file)) return std::nullopt;
+    QFile file(m_journal_file);
+    QJsonParseError parse;
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 128 * 1024) {
+        if (error) *error = QStringLiteral("安装任务记录无法读取，已保留原文件。");
+        return std::nullopt;
+    }
+    const auto object = QJsonDocument::fromJson(file.readAll(), &parse).object();
+    const auto text = [&](const char* key) { return object.value(QLatin1String(key)).toString().toStdString(); };
+    const auto source = parse_install_source(text("source"));
+    if (parse.error != QJsonParseError::NoError || object.value("schema").toInt() != 1 ||
+        !source || text("instance_id").empty() || text("instance_directory").empty() ||
+        text("data_space_root").empty() || text("entry_relative_path").empty()) {
+        if (error) *error = QStringLiteral("安装任务记录无效，已保留原文件；请重新确认安装位置。");
+        return std::nullopt;
+    }
+    InstallRequest r;
+    r.source = *source;
+    r.instance_id = text("instance_id");
+    r.instance_directory = path_from_utf8(text("instance_directory"));
+    r.data_space_root = path_from_utf8(text("data_space_root"));
+    r.repository_url = text("repository_url");
+    r.mirror_url = text("mirror_url");
+    r.branch = text("branch");
+    r.target_commit = text("target_commit");
+    r.npm_registry = text("npm_registry");
+    r.git_mirror_prefix = text("git_mirror_prefix");
+    r.entry_relative_path = text("entry_relative_path");
+    r.install_launcher = object.value("install_launcher").toBool();
+    r.launcher_directory = path_from_utf8(text("launcher_directory"));
+    r.launcher_repository_url = text("launcher_repository_url");
+    return r;
+}
+
+bool InstallController::acknowledge_profile_saved(QString* error) {
+    if (m_running) return false;
+    if (m_journal_file.isEmpty() || !QFileInfo::exists(m_journal_file)) return true;
+    if (QFile::remove(m_journal_file)) return true;
+    if (error) *error = QStringLiteral("档案已保存，但安装任务记录未能清除；重开后请核对状态。");
+    return false;
+}
+
 bool InstallController::start(const InstallRequest& request) {
     if (m_running) {
         return false;
@@ -163,6 +310,11 @@ bool InstallController::start(const InstallRequest& request) {
             m_running = false;
             emit finished(result);
         };
+
+        if (!save_pending(InstallStage::kDetectDirectory, &outcome.error)) {
+            finish(outcome);
+            return;
+        }
 
         if (property(kCancelProperty).toBool()) {
             setProperty(kCancelProperty, false);
@@ -232,6 +384,11 @@ bool InstallController::start(const InstallRequest& request) {
             const InstallStep& plan_step = *found->second;
             current_stage = plan_step.stage;
 
+            if (!save_pending(current_stage, &result.error)) {
+                result.ok = false;
+                return result;
+            }
+
             if (plan_step.kind == InstallStepKind::kInternal) {
                 if (m_tasks->cancel_requested()) {
                     result.cancelled = true;
@@ -286,7 +443,19 @@ bool InstallController::start(const InstallRequest& request) {
                         result.detail = QStringLiteral("未找到 npm，本次未准备依赖。");
                         return result;
                     }
-                    const CommandResult command = run_install_step(plan_step, wait_for_cancel);
+                    // Plan again after checkout: a fresh clone may introduce a
+                    // lockfile, and an update may change the dependency set.
+                    InstallStep dependency_step = plan_step;
+                    dependency_step.arguments = dependency_arguments(has_package_lock(m_request.instance_directory));
+                    if (m_request.source == InstallSource::kExistingDirectory && dependencies_present) {
+                        dependency_step.arguments = {"ls", "--depth=0"};
+                    }
+                    CommandResult command = m_run_step(dependency_step, wait_for_cancel);
+                    if (!command.ok() && !wait_for_cancel() &&
+                        dependency_step.arguments.front() == "ls") {
+                        dependency_step.arguments = dependency_arguments(has_package_lock(m_request.instance_directory));
+                        command = m_run_step(dependency_step, wait_for_cancel);
+                    }
                     if (!command.ok()) {
                         if (wait_for_cancel()) {
                             result.cancelled = true;
@@ -311,7 +480,7 @@ bool InstallController::start(const InstallRequest& request) {
                             return result;
                         }
                     }
-                    const CommandResult command = run_install_step(plan_step, wait_for_cancel);
+                    const CommandResult command = fetch_into_staging(plan_step, wait_for_cancel, m_run_step);
                     if (!command.ok()) {
                         if (wait_for_cancel()) {
                             result.cancelled = true;
@@ -360,7 +529,7 @@ bool InstallController::start(const InstallRequest& request) {
                         // The version identity of a checkout is its commit.
                         const InstallStep read_back = plan_rev_parse(m_request, tools.git);
                         const CommandResult command =
-                            run_install_step(read_back, wait_for_cancel);
+                            m_run_step(read_back, wait_for_cancel);
                         if (command.ok()) {
                             m_read_commit = trim(command.standard_output);
                         } else if (wait_for_cancel()) {

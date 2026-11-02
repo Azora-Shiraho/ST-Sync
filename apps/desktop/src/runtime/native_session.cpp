@@ -1,4 +1,5 @@
 #include "runtime/native_session.hpp"
+#include "runtime/verification_policy.hpp"
 
 #include <QDateTime>
 #include <QFileInfo>
@@ -67,6 +68,10 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     const QString& expected_fingerprint, bool initiator, QObject* parent)
     : QObject(parent), m_socket(socket), m_path(identity_path), m_expected(expected_fingerprint),
       m_initiator(initiator) {
+    if (!verification::network_allowed()) {
+        fail(QStringLiteral("离线自检禁止原生会话。"));
+        return;
+    }
     // Native peer traffic uses local interfaces independently of download proxies.
     m_socket.setProxy(QNetworkProxy::NoProxy);
     if (!load_native_identity(m_path, &m_identity, &m_error) ||

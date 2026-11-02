@@ -215,6 +215,7 @@ qt_finalize_executable(stsync_desktop)
 add_executable(stsync_desktop_tests
     tests/engine_tests.cpp
     tests/runtime_tests.cpp
+    tests/install_recovery_tests.cpp
     tests/sync_tests.cpp
     tests/deploy_tests.cpp
     tests/desktop_test_main.cpp)
@@ -224,6 +225,7 @@ target_include_directories(stsync_desktop_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/tests/unit")
 target_link_libraries(stsync_desktop_tests PRIVATE stsync_desktop_support Qt6::Core Qt6::Network)
 target_compile_definitions(stsync_desktop_tests PRIVATE
+    STSYNC_INSTALL_RECOVERY_TESTS
     STSYNC_DESKTOP_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/tmp")
 set_target_properties(stsync_desktop_tests PROPERTIES
     CXX_STANDARD 20

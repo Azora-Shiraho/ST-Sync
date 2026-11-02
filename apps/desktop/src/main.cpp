@@ -16,6 +16,10 @@
 #include <QTextStream>
 #include <QTimer>
 #include <QStringList>
+#include <QTemporaryDir>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSet>
 
 #include <algorithm>
 #include <functional>
@@ -32,6 +36,7 @@
 #include "onboarding/setup_dialog.hpp"
 #include "pages/native_deployment_dialog.hpp"
 #include "runtime/native_task_store.hpp"
+#include "runtime/verification_policy.hpp"
 
 using stsync::desktop::AppSettings;
 using stsync::desktop::MainWindow;
@@ -190,6 +195,9 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption selfCheckOption(QStringLiteral("self-check"),
                                              QStringLiteral("Write interaction check results"),
                                              QStringLiteral("path"));
+    const QCommandLineOption offlineRootOption(QStringLiteral("offline-self-check-root"),
+        QStringLiteral("Run the non-network self-check in a fresh child of this absolute directory"),
+        QStringLiteral("directory"));
     const QCommandLineOption visualCheckOption(QStringLiteral("visual-check"),
         QStringLiteral("Capture native UI matrix and check control geometry"), QStringLiteral("directory"));
     const QCommandLineOption selectOption(QStringLiteral("select"),
@@ -265,7 +273,7 @@ int main(int argc, char* argv[]) {
     parser.addOptions({themeOption, pageOption, demoOption, onboardingOption, noOnboardingOption,
                        profileOption, profileFileOption, scaleOption, motionOption, windowSizeOption,
                        captureOption,
-                       captureDelayOption, exitAfterOption, selfCheckOption, visualCheckOption,
+                       captureDelayOption, exitAfterOption, selfCheckOption, offlineRootOption, visualCheckOption,
                        openConnectionOption, openReceiveOption, openSetupOption, selectOption,
                        openDeploymentEvidenceOption, deploymentPeerOption, deploymentStagingOption,
                        tasksOption, menuOption, captureScreenOption, auditOption, verifyRunOption,
@@ -275,8 +283,53 @@ int main(int argc, char* argv[]) {
                        verifyPluginsOption, verifyPluginsRootOption, verifyPluginsFixtureOption});
     parser.process(app);
 
+    QString initialProfileFile = parser.value(profileFileOption);
+    if (parser.isSet(offlineRootOption)) {
+        const QSet<QString> allowed = {"offline-self-check-root", "self-check", "demo",
+            "no-onboarding", "theme", "motion", "scale", "window-size"};
+        for (const QString& name : parser.optionNames()) {
+            if (!allowed.contains(name)) {
+                QTextStream(stderr) << "Offline self-check refuses option: " << name << '\n';
+                return 2;
+            }
+        }
+        const QString base = parser.value(offlineRootOption);
+        if (!parser.isSet(selfCheckOption) || !QDir::isAbsolutePath(base) || !QDir().mkpath(base)) {
+            QTextStream(stderr) << "Offline self-check requires --self-check and an absolute writable root\n";
+            return 2;
+        }
+        QTemporaryDir isolated(QDir(base).filePath(QStringLiteral("run-XXXXXX")));
+        if (!isolated.isValid()) return 2;
+        isolated.setAutoRemove(false);
+        const QString root = isolated.path();
+        stsync::desktop::verification::enable_offline();
+        const auto isolate = [&](const char* key, const QString& leaf) {
+            const QString path = QDir(root).filePath(leaf);
+            qputenv(key, path.toUtf8());
+            return path;
+        };
+        isolate("STSYNC_OFFLINE_TEST_ROOT", QString());
+        isolate("STSYNC_SETTINGS_FILE", QStringLiteral("settings.ini"));
+        QDir().mkpath(isolate("STSYNC_RUN_STORE_DIR", QStringLiteral("run-store")));
+        isolate("STSYNC_NATIVE_IDENTITY_FILE", QStringLiteral("identity"));
+        for (const char* key : {"TEMP", "TMP", "TMPDIR"}) {
+            QDir().mkpath(isolate(key, QStringLiteral("temp")));
+        }
+        QDir().mkpath(isolate("APPDATA", QStringLiteral("appdata")));
+        QDir().mkpath(isolate("LOCALAPPDATA", QStringLiteral("local-appdata")));
+        if (!QDir::setCurrent(root)) return 2;
+        initialProfileFile = QDir(root).filePath(QStringLiteral("profile.json"));
+        QFile audit(QDir(root).filePath(QStringLiteral("bootstrap.json")));
+        if (!audit.open(QIODevice::WriteOnly)) return 2;
+        audit.write(QJsonDocument(QJsonObject{{"root", root}, {"profile", initialProfileFile},
+            {"settings", qEnvironmentVariable("STSYNC_SETTINGS_FILE")},
+            {"networkDisabledBeforeWindow", true}, {"externalProcessesDisabled", true},
+            {"profileExistedBeforeWindow", QFileInfo::exists(initialProfileFile)}}).toJson());
+        audit.close();
+    }
+
     AppSettings& settings = AppSettings::instance();
-    if (parser.isSet(noOnboardingOption)) {
+    if (parser.isSet(noOnboardingOption) || stsync::desktop::verification::is_offline()) {
         settings.setOnboardingCompleted(true);
     }
     if (parser.isSet(profileOption)) {
@@ -292,11 +345,8 @@ int main(int argc, char* argv[]) {
                                                    : settings.textScale();
     Theme::instance().apply(mode, motion, settings.transparencyOverride(), scale);
 
-    MainWindow window;
-    // A verification run must never read or write the user's own profile.
-    if (parser.isSet(profileFileOption)) {
-        window.setProfileFile(parser.value(profileFileOption));
-    }
+    // Select the explicit profile before the constructor performs its first load.
+    MainWindow window(nullptr, initialProfileFile);
     window.show();
 
     if (parser.isSet(windowSizeOption)) {
