@@ -12,6 +12,9 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include "runtime/install_controller.hpp"
+#include "engine/profile_store.hpp"
+#include "runtime/run_store.hpp"
+#include "runtime/verification_policy.hpp"
 
 namespace {
 using namespace stsync::desktop;
@@ -127,6 +130,133 @@ int run_install_crash_fixture(int argc, char** argv) {
     });
     execute(controller, request_at(root, clone || update));
     return 74;
+}
+
+// A separate process for every stage: no window, default profile, socket or
+// child process is needed. The initial JSON is frozen schema-1 input rather
+// than output produced by the serializer under test.
+int run_release_state_fixture(int argc, char** argv) {
+    if (argc != 4 || std::string(argv[1]) != "--release-state-fixture") return -1;
+    verification::enable_offline();
+    application();
+    const auto root = path_from_utf8(argv[2]);
+    const std::string mode = argv[3];
+    if (!root.is_absolute() || (mode != "fail" && mode != "recover" && mode != "verify")) return 2;
+    stsync::test::current_case() = "release-state-" + mode;
+    const auto request = request_at(root, false);
+    ProfileStore profiles(root / "state" / "profile.json");
+    RunStore runs(root / "state" / "run");
+    if (mode == "fail") {
+        // Refuse to seed over any existing directory, including user data.
+        if (fs::exists(root)) return 2;
+        write(root / "fixture.marker", "synthetic-release-state-v1");
+        write(request.instance_directory / "server.js", "// locally modified fixture\n");
+        write(request.instance_directory / "package-lock.json", "{\"lockfileVersion\":3}");
+        write(request.instance_directory / "data" / "user.txt", "synthetic data: preserve\n");
+        write(request.instance_directory / "config.yaml", "synthetic: preserve\n");
+        auto legacy = QJsonDocument::fromJson(R"({"schema_version":1,
+          "profile_id":"legacy-fixture","display_name":"Legacy fixture",
+          "created_utc":"2026-10-28T00:00:00Z","updated_utc":"2026-10-28T00:00:00Z",
+          "instances":[{"instance_id":"recovery-fixture","display_name":"Local fixture",
+            "relative_path":"SillyTavern","entry_relative_path":"server.js",
+            "data_relative_path":"data","version_hint":"legacy","active":true}],
+          "scope":{"kind":"tavern","tavern_relative_path":"SillyTavern",
+                   "extras":["extras"],"exclusions":["private"]},"mappings":[]})").object();
+        legacy.insert("data_space_root", QString::fromStdString(path_to_utf8(request.data_space_root)));
+        legacy.insert("launcher_root", "");
+        write(profiles.file(), QJsonDocument(legacy).toJson().toStdString());
+        write(root / "legacy-profile.json", read(profiles.file()));
+        write(runs.file_for(request.instance_id), R"({"schema_version":1,
+          "intent":{"intent":"stopped","intent_version":2,"last_generation":3,
+                    "updated_utc":"2026-10-28T00:00:00Z"}})");
+    } else if (read(root / "fixture.marker") != "synthetic-release-state-v1") {
+        return 2;
+    }
+    const auto loaded = profiles.load();
+    STSYNC_CHECK(loaded.has_value());
+    if (!loaded) return 1;
+    STSYNC_CHECK_EQ(loaded->profile.profile_id, std::string("legacy-fixture"));
+    STSYNC_CHECK_EQ(loaded->profile.data_space_root, path_to_utf8(request.data_space_root));
+    STSYNC_CHECK_EQ(loaded->profile.instances.size(), std::size_t(1));
+    STSYNC_CHECK(loaded->profile.scope.extras == std::vector<std::string>({"extras"}));
+    STSYNC_CHECK(loaded->profile.scope.exclusions == std::vector<std::string>({"private"}));
+    const auto run = runs.load(request.instance_id);
+    STSYNC_CHECK(run.intent_present && !run.record_present);
+    STSYNC_CHECK(!run.intent.wants_running());
+    STSYNC_CHECK_EQ(run.intent.intent_version, std::uint64_t(2));
+    STSYNC_CHECK_EQ(run.intent.last_generation, std::uint64_t(3));
+    TaskController tasks;
+    InstallController controller(&tasks);
+    controller.set_journal_file(journal_at(root));
+    std::vector<std::string> commands;
+    controller.set_step_runner([&](const InstallStep& step, const std::function<bool()>&) {
+        STSYNC_CHECK(step.stage == InstallStage::kPrepareDependencies);
+        CommandResult result;
+        if (step.stage != InstallStage::kPrepareDependencies || step.arguments.empty()) return result;
+        commands.push_back(step.arguments.front());
+        result.started = true;
+        result.exit_code = 1;
+        if (mode == "fail") {
+            write(step.working_directory / "node_modules" / "partial", "incomplete");
+        } else if (step.arguments.front() == "ci") {
+            write(step.working_directory / "node_modules" / "complete", "ready");
+            return success();
+        }
+        return result;
+    });
+    if (mode == "fail") {
+        const auto outcome = execute(controller, request);
+        STSYNC_CHECK(!outcome.ok && outcome.failed_stage == InstallStage::kPrepareDependencies);
+        STSYNC_CHECK(commands == std::vector<std::string>({"ci"}));
+        STSYNC_CHECK(controller.pending_request().has_value());
+        STSYNC_CHECK_EQ(read(profiles.file()), read(root / "legacy-profile.json"));
+    } else if (mode == "recover") {
+        const auto pending = controller.pending_request();
+        STSYNC_CHECK(pending.has_value());
+        if (!pending) return 1;
+        STSYNC_CHECK(pending->instance_directory == request.instance_directory);
+        const auto outcome = execute(controller, *pending);
+        STSYNC_CHECK(outcome.ok && outcome.dependencies_ready);
+        STSYNC_CHECK(commands == std::vector<std::string>({"ls", "ci"}));
+        STSYNC_CHECK(controller.pending_request().has_value());
+        // Saving the loaded legacy profile retains identity and scope; the
+        // controller must not acknowledge completion before this save.
+        STSYNC_CHECK(profiles.save(loaded->profile).ok);
+        STSYNC_CHECK_EQ(read(profiles.backup_file()), read(root / "legacy-profile.json"));
+        STSYNC_CHECK(runs.save_intent(request.instance_id, run.intent));
+        STSYNC_CHECK(controller.acknowledge_profile_saved());
+    } else {
+        STSYNC_CHECK(!controller.pending_request().has_value());
+        STSYNC_CHECK_EQ(read(request.instance_directory / "node_modules" / "complete"), std::string("ready"));
+        STSYNC_CHECK(commands.empty());
+    }
+    STSYNC_CHECK_EQ(read(request.instance_directory / "server.js"), std::string("// locally modified fixture\n"));
+    STSYNC_CHECK_EQ(read(request.instance_directory / "data" / "user.txt"), std::string("synthetic data: preserve\n"));
+    STSYNC_CHECK_EQ(read(request.instance_directory / "config.yaml"), std::string("synthetic: preserve\n"));
+    STSYNC_CHECK_EQ(verification::denied_process.load(), std::uint64_t(0));
+    STSYNC_CHECK_EQ(verification::denied_network.load(), std::uint64_t(0));
+    for (const auto& failure : stsync::test::failures()) std::cerr << failure << '\n';
+    std::cout << "release-state " << mode << ": " << stsync::test::failures().size() << " failure(s)\n";
+    return stsync::test::failures().empty() ? 0 : 1;
+}
+
+STSYNC_TEST(install_recovery_legacy_state_survives_three_processes) {
+    application();
+    QTemporaryDir temporary;
+    STSYNC_CHECK(temporary.isValid());
+    const auto root = temporary.path() + QStringLiteral("/legacy state");
+    for (const QString mode : {QStringLiteral("fail"), QStringLiteral("recover"), QStringLiteral("verify")}) {
+        QProcess child;
+        child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--release-state-fixture"), root, mode});
+        const bool finished = child.waitForFinished(20000);
+        if (!finished) { child.kill(); child.waitForFinished(5000); }
+        STSYNC_CHECK(finished);
+        STSYNC_CHECK_EQ(child.exitCode(), 0);
+        if (child.exitCode() != 0) {
+            std::cerr << child.readAllStandardOutput().toStdString() << child.readAllStandardError().toStdString();
+            break;
+        }
+    }
 }
 
 STSYNC_TEST(install_recovery_download_failure_preserves_partial_and_retries_idempotently) {
