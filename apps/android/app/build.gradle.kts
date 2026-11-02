@@ -71,6 +71,12 @@ android {
             matchingFallbacks += listOf("debug")
             isDebuggable = true
         }
+        create("uiVerify") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".uiverify20261102"
+            matchingFallbacks += listOf("debug")
+            isDebuggable = true
+        }
         create("releaseQa") {
             initWith(getByName("release"))
             applicationIdSuffix = ".releaseqa"

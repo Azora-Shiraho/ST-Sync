@@ -292,6 +292,49 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
     recorder.check(large > base && baseRow > 0,
                    QStringLiteral("文字缩放自适应（间距与行高按比例变化）"),
                    QStringLiteral("24 -> %1, 行高 %2").arg(large).arg(baseRow));
+    // A paired-device label and the normal scope explanation must not force
+    // the connection actions past the viewport at large text sizes.
+    {
+        const QSize previousSize = window->size();
+        auto* device = window->findChild<StatusPill*>(QStringLiteral("syncDeviceChip"));
+        auto* scope = window->findChild<StatusPill*>(QStringLiteral("syncScopeChip"));
+        auto* viewport = window->findChild<QScrollArea*>(QStringLiteral("syncLeftScroll"));
+        const QString oldDevice = device ? device->text() : QString();
+        const QString oldScope = scope ? scope->text() : QString();
+        const auto oldDeviceTone = device ? device->tone() : StatusPill::Tone::kNeutral;
+        const auto oldScopeTone = scope ? scope->tone() : StatusPill::Tone::kNeutral;
+        bool contained = device && scope && viewport;
+        QString details;
+        window->showPageByKey(QStringLiteral("sync"));
+        window->resize(1200, 800);
+        for (const auto mode : {ThemeMode::kLight, ThemeMode::kDark}) {
+            theme.apply(mode, MotionOverride::kOn, TransparencyOverride::kOff, 1.5);
+            if (device) device->setStatus(Icon::kDevice, QStringLiteral("23049rad8c · st-sync"), StatusPill::Tone::kSuccess);
+            if (scope) scope->setStatus(Icon::kFolder, QStringLiteral("在设备窗口中选择共享内容"), StatusPill::Tone::kInfo);
+            pump(160);
+            if (contained) {
+                const auto controls = device->parentWidget()->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
+                for (auto* control : controls) {
+                    const auto position = control->mapTo(viewport->viewport(), QPoint());
+                    const bool fits = position.x() >= 0 &&
+                        position.x() + control->width() <= viewport->viewport()->width() &&
+                        control->width() >= control->minimumSizeHint().width();
+                    if (!fits) details += control->objectName() + QStringLiteral(" x=%1 width=%2 viewport=%3; ")
+                        .arg(position.x()).arg(control->width()).arg(viewport->viewport()->width());
+                    contained = contained && fits;
+                }
+            }
+            if (verification::is_offline()) {
+                const auto image = QDir(qEnvironmentVariable("STSYNC_OFFLINE_TEST_ROOT")).filePath(
+                    mode == ThemeMode::kLight ? QStringLiteral("sync-summary-light-150.png") : QStringLiteral("sync-summary-dark-150.png"));
+                contained = window->grab().save(image) && contained;
+            }
+        }
+        recorder.check(contained, QStringLiteral("同步范围：已配对长标签在深浅色150%字号下不挤出连接操作"), details);
+        if (device) device->setStatus(Icon::kDevice, oldDevice, oldDeviceTone);
+        if (scope) scope->setStatus(Icon::kFolder, oldScope, oldScopeTone);
+        window->resize(previousSize);
+    }
     theme.apply(ThemeMode::kLight, MotionOverride::kOff, TransparencyOverride::kOff, 1.0);
 
     // 5. Reduced motion switches to a direct change.

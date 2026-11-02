@@ -306,7 +306,7 @@ QWidget* SyncPage::buildContextStrip() {
     // connection entry. The editable details stay one level down behind a
     // labeled toggle instead of filling the card on every visit.
     auto* summaryRow = new QWidget(card);
-    auto* summaryLayout = new QHBoxLayout(summaryRow);
+    auto* summaryLayout = new FlowLayout(summaryRow);
     summaryLayout->setContentsMargins(0, 0, 0, 0);
     summaryLayout->setSpacing(theme.scaled(t.spaceSm));
     m_deviceChip = new StatusPill(summaryRow);
@@ -319,7 +319,6 @@ QWidget* SyncPage::buildContextStrip() {
                            StatusPill::Tone::kNeutral);
     summaryLayout->addWidget(m_deviceChip);
     summaryLayout->addWidget(m_scopeChip);
-    summaryLayout->addStretch(1);
     m_nativeButton->setParent(summaryRow);
     // The page's single primary action stays 扫描差异; connecting is the
     // prerequisite step next to the device chips.
