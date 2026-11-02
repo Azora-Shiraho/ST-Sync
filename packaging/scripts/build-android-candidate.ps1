@@ -7,7 +7,9 @@ param(
     [string]$ReleaseQaOutputDirectory = '',
     [ValidateSet('releaseQa', 'releaseQaArm64')]
     [string]$ReleaseQaVariant = 'releaseQa',
-    [switch]$QaOnly
+    [switch]$QaOnly,
+    [switch]$Offline,
+    [string]$GradleExecutable = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,8 +60,13 @@ try {
         $taskSuffix = $ReleaseQaVariant.Substring(0, 1).ToUpperInvariant() + $ReleaseQaVariant.Substring(1)
         Push-Location (Join-Path $repo 'apps/android')
         try {
-            & .\gradlew.bat ":app:assemble$taskSuffix" '--no-daemon' `
-                "-PstsyncVersionName=$VersionName" "-PstsyncVersionCode=$VersionCode"
+            $gradle = if ($GradleExecutable) { $GradleExecutable } else { Join-Path (Get-Location) 'gradlew.bat' }
+            if (!(Test-Path -LiteralPath $gradle -PathType Leaf)) { throw 'Provide an existing Gradle executable; no tool is installed by this script.' }
+            $gradleArguments = @(
+                ":app:assemble$taskSuffix", '--no-daemon', '--max-workers=2',
+                "-PstsyncVersionName=$VersionName", "-PstsyncVersionCode=$VersionCode")
+            if ($Offline) { $gradleArguments += '--offline' }
+            & $gradle @gradleArguments
             if ($LASTEXITCODE -ne 0) { throw "Android Release QA build failed with exit code $LASTEXITCODE" }
         } finally { Pop-Location }
 
@@ -80,6 +87,8 @@ try {
     $arguments = @{
         OutputDirectory = $OutputDirectory
         RequireSigned = $true
+        Offline = $Offline
+        GradleExecutable = $GradleExecutable
     }
     if (-not [string]::IsNullOrWhiteSpace($ApkSigner)) { $arguments.ApkSigner = $ApkSigner }
     if (-not [string]::IsNullOrWhiteSpace($VersionName)) { $arguments.VersionName = $VersionName }

@@ -4,7 +4,9 @@ param(
     [string]$ApkSigner = '',
     [string]$VersionName = '',
     [int]$VersionCode = 0,
-    [switch]$RequireSigned
+    [switch]$RequireSigned,
+    [switch]$Offline,
+    [string]$GradleExecutable = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,8 +44,11 @@ if ($RequireSigned -and $missing.Count -gt 0) {
 
 Push-Location $android
 try {
-    $gradleArguments = @(':app:assembleRelease', '--no-daemon', "-PstsyncVersionName=$VersionName", "-PstsyncVersionCode=$VersionCode")
-    & .\gradlew.bat @gradleArguments
+    $gradleArguments = @(':app:assembleRelease', '--no-daemon', '--max-workers=2', "-PstsyncVersionName=$VersionName", "-PstsyncVersionCode=$VersionCode")
+    if ($Offline) { $gradleArguments += '--offline' }
+    $gradle = if ($GradleExecutable) { $GradleExecutable } else { Join-Path $android 'gradlew.bat' }
+    if (!(Test-Path -LiteralPath $gradle -PathType Leaf)) { throw 'Provide an existing Gradle executable; no tool is installed by this script.' }
+    & $gradle @gradleArguments
     if ($LASTEXITCODE -ne 0) { throw "Android Release build failed with exit code $LASTEXITCODE" }
 } finally { Pop-Location }
 
