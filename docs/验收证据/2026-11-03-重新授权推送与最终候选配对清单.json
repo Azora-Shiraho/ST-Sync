@@ -1,0 +1,120 @@
+{
+  "sourceCommit": "be8e79b79c9c3b3dc449c7ffec04f7c612286b5f",
+  "remoteCommit": "be8e79b79c9c3b3dc449c7ffec04f7c612286b5f",
+  "archiveSha256": "1a63cb1b4ff1050e72cf6cbfa9d2b9616910765673f5f8c0dc2778bd94c78d8a",
+  "fixtureRoot": "build/qa-tavern-20261102/final-candidate-20261103",
+  "temporaryPairingPassed": true,
+  "windowsToPhoneStagingPassed": true,
+  "phoneDeploymentPassed": true,
+  "phoneToWindowsPassed": true,
+  "phoneLocalPairRemovalConfirmed": true,
+  "evidence": [
+    {
+      "file": "reapproved-progress.json",
+      "sha256": "ac1c690bd192a303185151e483a0caa8141f4811abd1339115ecf7fc7f4e83a2"
+    },
+    {
+      "file": "reapproved-connected.ax.txt",
+      "sha256": "6e568f2f6782d915a2c41b43ef6d8f204ac6a8932cc4faa6a62f26d88aff43b6"
+    },
+    {
+      "file": "reapproved-revoked.ax.txt",
+      "sha256": "532f5f6462139a05f092fb7638013126529bcbefa2b8b157a67aebc9fb3c4ee5"
+    },
+    {
+      "file": "reapproved-cleanup.json",
+      "sha256": "2934fe63c2830fc028dd79702142bffd3124ac990d5185ec2a3f56dd9096c684"
+    },
+    {
+      "file": "phone-173612-136.xml",
+      "sha256": "451682c6beec4724990c4af62ee77b3ce0ca2c64e07bd6fa13c7b418d11f84cb"
+    },
+    {
+      "file": "phone-173844-493.xml",
+      "sha256": "cd25fcf94c32ba066fc960c64cd4ba1fdf8bea55b9f0f5f11a809d72e8b31a7a"
+    },
+    {
+      "file": "phone-174022-505.xml",
+      "sha256": "d392b68bb07d2095082405563635118e37a113aeaf9b9736acb07e4f6e02502b"
+    },
+    {
+      "file": "phone-175148-236.xml",
+      "sha256": "41507ccd1eef06bd9c0d44133d91546c29b1d1ced226d7e43baaaf568732ec3d"
+    },
+    {
+      "file": "phone-180959-531.xml",
+      "sha256": "a4604eb3c7240dc418a1509fc8b9095248c406fd91e430614a36f000deb338de"
+    },
+    {
+      "file": "phone-181205-460.xml",
+      "sha256": "57c0ae26b0b0d67d9209041c222a6e6ba4be0aafac733eb708bcf1a03eb7b3e3"
+    },
+    {
+      "file": "cleanup-recovered-and-write-blocked.json",
+      "sha256": "10aaed54908c3a3d822eb51e01d7bbf44c34ed10538e0d6fdf6888ad5c8f69af"
+    },
+    {
+      "file": "phone-201531-013.xml",
+      "sha256": "57c0ae26b0b0d67d9209041c222a6e6ba4be0aafac733eb708bcf1a03eb7b3e3"
+    },
+    {
+      "file": "phone-201619-955.xml",
+      "sha256": "829efd60c814d8ecc5bbf734a89fc37cf1dbd49db55c9d9081be286f774f051f"
+    },
+    {
+      "file": "phone-202019-011.xml",
+      "sha256": "a4604eb3c7240dc418a1509fc8b9095248c406fd91e430614a36f000deb338de"
+    },
+    {
+      "file": "phone-202056-964.xml",
+      "sha256": "6b809fa1726d11d034477b261d2824aff65aa89c6c055fe3f43eee9ec3b02706"
+    },
+    {
+      "file": "write-confirmed-reverse-pairing-blocked.json",
+      "sha256": "b26c6d6ebce90df58e8d881ee5ac3cc68aa9e340699c587019b225348b0c64ea"
+    },
+    {
+      "file": "reverse-receiver-before.json",
+      "sha256": "0b737a499c447a0f9ef88d56995139890b1fd5093357a6661d529f377ef7f46d"
+    },
+    {
+      "file": "reverse-received.ax.txt",
+      "sha256": "c27bf7d6548f7de71678d4c09d1e4be85006bb1511c4802fc8cfadeafffa4e60"
+    },
+    {
+      "file": "reverse-card-hash.json",
+      "sha256": "4d8dde2a78113d8366e9a172fff7f8a0bd864ccc1ec4f3e5b337d5b23f25deae"
+    },
+    {
+      "file": "reverse-final-revoked.ax.txt",
+      "sha256": "6994a119ccb2e865edb5ec3a8cde84f2cc2be25e47c6a1902546ee83ff8546a4"
+    },
+    {
+      "file": "reverse-final-cleanup.json",
+      "sha256": "d90434baefcd6a935773eb894757077d6bf5d76043741dc266d53ce7be5e03bd"
+    },
+    {
+      "file": "phone-202845-632.xml",
+      "sha256": "8f4ab79be4c6f697ef618957be2039defa23fc25e34f259677551e62809b28e6"
+    },
+    {
+      "file": "phone-203000-778.xml",
+      "sha256": "cfe46cebe34b6e08f47f96155f4ffbe19ed8b3e811c65a1e096054d5e8715f58"
+    },
+    {
+      "file": "phone-203403-147.xml",
+      "sha256": "a4604eb3c7240dc418a1509fc8b9095248c406fd91e430614a36f000deb338de"
+    },
+    {
+      "file": "phone-203534-589.xml",
+      "sha256": "6b809fa1726d11d034477b261d2824aff65aa89c6c055fe3f43eee9ec3b02706"
+    }
+  ],
+  "phoneConnectionServicePausedConfirmed": true,
+  "phoneDeploymentDeniedBeforeExecution": true,
+  "reversePairingConfirmationDeniedBeforeExecution": true,
+  "finalStatus": "final-candidate synthetic card deployed to phone and returned with matching bytes; both peers removed and phone service paused",
+  "finalPairingPermissionBlockResolved": true,
+  "windowsRedeploymentPassed": false,
+  "oldBinaryUpgradePassed": false
+}

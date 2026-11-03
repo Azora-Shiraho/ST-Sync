@@ -1,0 +1,87 @@
+{
+  "sourceCommit": "be8e79b79c9c3b3dc449c7ffec04f7c612286b5f",
+  "fixtureRoot": "build\\qa-tavern-20261102\\final-candidate-20261103",
+  "archiveSha256": "1a63cb1b4ff1050e72cf6cbfa9d2b9616910765673f5f8c0dc2778bd94c78d8a",
+  "executableSha256": "704df284df0b1c8572d08e570bcc3a11b0cee4f62a452eb92ddf353114c6fb6f",
+  "actualWindowsFreshInstallPassed": true,
+  "actualGitCancelRestartResumePassed": true,
+  "actualWindowsSaveRestartPassed": true,
+  "newRedmiPairingOrTransferPassed": false,
+  "newRedmiPairingDeniedBeforeExecution": true,
+  "pushDeniedBeforeExecution": true,
+  "remoteBranchObservedCommit": "cbf2ec60ad15c7d8d46fd1f84dbfa61e867de8f7",
+  "evidence": [
+    {
+      "file": "install-request.ax.txt",
+      "sha256": "22b6b4f3aef4d08450842de557d75faeb5f881983235d5fe2561acd032ae78c6"
+    },
+    {
+      "file": "download-running.ax.txt",
+      "sha256": "bc0725b0f1add3b9fe756c6f1dafb0f1cbb4e18542ba9295281efe7df93ebe67"
+    },
+    {
+      "file": "download-cancelled.ax.txt",
+      "sha256": "2fcc7adbf62bd9a770e905873f10ff9f526e0ac2d9e100c8b4997a676033cbc7"
+    },
+    {
+      "file": "cancel-and-restart.json",
+      "sha256": "a8ca4449ac779a968c894b9f4994be857f37cb861bc190222d874e3cfef87a79"
+    },
+    {
+      "file": "after-restart-await-confirmation.ax.txt",
+      "sha256": "dc3f4865ef5cd25cbf26ae6287eb804f7fa62acf9d7f206926d6cd33068a6958"
+    },
+    {
+      "file": "resumed-running.ax.txt",
+      "sha256": "bed942c308127203ee7d4b713bdaa4e95740ab612e965058f2b500fcef5b1795"
+    },
+    {
+      "file": "install-success.ax.txt",
+      "sha256": "a0d0e752a8d655d77480926998aa76f28067e5467ae9d73404ca85481bf195c5"
+    },
+    {
+      "file": "profile-after-install.json",
+      "sha256": "19b75acad44085498338bb1f8d91a1cfc2f58ae7a131157070388cf2ed19b4d2"
+    },
+    {
+      "file": "loopback-config-receipt.json",
+      "sha256": "ccea4c5fa03586ceb701fefd4e79fb6310ae21e479b1f1782283b1378f88fab3"
+    },
+    {
+      "file": "real-start-result.json",
+      "sha256": "9451004677496cfeb831f54ef66c8243a42e866744382d2460e3498ae677a518"
+    },
+    {
+      "file": "saved-card-hash.json",
+      "sha256": "99e971dea0e64dde480a60bcfe424463210b54a291cdc13a1ad67abc1a017a9c"
+    },
+    {
+      "file": "real-restart-result.json",
+      "sha256": "9bd1dfc7ff5603b24ff4e68fb717054308c6056ccb0964c0a989204f354b2a05"
+    },
+    {
+      "file": "final-card-created.png",
+      "sha256": "604aaae45839da2b78361192b4028cbabac8e57c8063b4e8714cfccf036b225c"
+    },
+    {
+      "file": "final-card-after-restart.png",
+      "sha256": "1da68dd0e7a8deb30ce46d1db3ebe9a44e3fd083d25ec9c98234b3cd2ff09f59"
+    },
+    {
+      "file": "final-cleanup.json",
+      "sha256": "6f1eb6a6942477ad132d2deae55acfba207a1c07b583cb972432c536e69cbbdc"
+    },
+    {
+      "file": "phone-172143-272.xml",
+      "sha256": "a4604eb3c7240dc418a1509fc8b9095248c406fd91e430614a36f000deb338de"
+    },
+    {
+      "file": "phone-172308-299.xml",
+      "sha256": "6b809fa1726d11d034477b261d2824aff65aa89c6c055fe3f43eee9ec3b02706"
+    },
+    {
+      "file": "npm-cache\\_logs\\2026-11-03T09_07_26_684Z-debug-0.log",
+      "sha256": "8ff01b1f440e937e028436e0f0c30f9f572fb4f724a9a2d5adab83b4b092ab4d"
+    }
+  ]
+}
