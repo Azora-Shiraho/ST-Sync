@@ -1,0 +1,9 @@
+ST-Sync
+Copyright 2026 Azora-Shiraho
+
+本声明用于ST-Sync项目自有代码与文档。自有部分依照仓库LICENSE中的
+Apache License, Version 2.0提供；第三方代码、资源、运行时、工具及其
+版权和许可不因此改变，也不转归本项目作者。
+
+第三方材料见THIRD_PARTY_NOTICES.md。该材料当前为审阅草案，不表示
+所有二进制分发、对应源码和通知义务已经闭合。

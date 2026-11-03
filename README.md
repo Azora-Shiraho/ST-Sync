@@ -29,6 +29,12 @@ ST-Sync 把酒馆的安装、运行、更新和双端资料同步收进一个原
 
 公共判定与协议库位于 `core` 与 `protocol`，电脑应用位于 `apps/desktop`，Android 应用位于 `apps/android`，固定样本位于 `tests/fixtures`。
 
+## 许可
+
+ST-Sync由Azora-Shiraho拥有权利的自有代码与文档采用[Apache License 2.0](LICENSE)，版权归属见[NOTICE](NOTICE)。这不重新许可第三方代码、素材、运行时或工具；SillyTavern、Qt、Node.js、Git及其他依赖保留各自许可。
+
+[第三方通知草案](THIRD_PARTY_NOTICES.md)和[许可采用与材料缺口](docs/release/0.1.1-许可采用与材料缺口.md)分别列出实际组件、材料和仍待完成的分发核对。项目自有许可已选定不代表整个安装包可以只按Apache-2.0分发。既有冻结候选保持原字节与历史清单，不因本次许可文件提交自动变成正式发布。
+
 ## 代码组织
 
 | 路径 | 内容 |
