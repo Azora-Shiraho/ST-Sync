@@ -18,12 +18,11 @@ $exe=Assert-IsolatedPath -Path $exe -AllowedRoot $prefix
 if (!$exe.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or (Get-FileHash -LiteralPath $exe).Hash -ne $ExpectedSha256) { throw 'Unexpected candidate.' }
 $profile=Join-Path $root 'settings/profile.json'
 $null=Assert-IsolatedPath -Path $profile -AllowedRoot $root
+$instanceCount=0
 if ($Resume) {
     if (!(Test-Path (Join-Path $root 'launch.json')) -or !(Test-Path -LiteralPath $profile)) { throw 'Missing prior fixture launch.' }
     $state=Get-Content -LiteralPath $profile -Raw | ConvertFrom-Json
-    if ($state.profile_id -ne 'formal-ui' -or @($state.instances).Count -ne 0) { throw 'Only the empty synthetic UI profile may be resumed.' }
-    $null=Assert-IsolatedPath -Path $state.data_space_root -AllowedRoot $root
-    if ($state.launcher_root -or @($state.mappings).Count -ne 0) { throw 'Synthetic profile must not contain external mappings.' }
+    $instanceCount=Assert-IsolatedProfile -State $state -AllowedRoot $root
 } else {
 New-Item -ItemType Directory -Path $root,(Join-Path $root 'settings'),(Join-Path $root 'pc-share'),(Join-Path $root 'pc-receive') | Out-Null
 [IO.File]::WriteAllText((Join-Path $root 'pc-share/pc-ui.txt'),"Synthetic formal UI Windows sample`n",[Text.UTF8Encoding]::new($false))
@@ -47,5 +46,5 @@ New-Item -ItemType Directory -Path $environment.TEMP -Force | Out-Null
 $start.Environment['PATH']=(Split-Path $exe)+';'+$env:SystemRoot+'\System32'
 $process=[Diagnostics.Process]::Start($start)
 $receipt=if ($Resume) { 'restart-launch.json' } else { 'launch.json' }
-[ordered]@{pid=$process.Id;executable=$exe;executableSha256=(Get-FileHash -LiteralPath $exe).Hash;profileBeforeWindow=$profile;environment=$environment;workingDirectory=$root;activeInstances=0} | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $root $receipt) -Encoding utf8
+[ordered]@{pid=$process.Id;executable=$exe;executableSha256=(Get-FileHash -LiteralPath $exe).Hash;profileBeforeWindow=$profile;environment=$environment;workingDirectory=$root;validatedInstances=$instanceCount} | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $root $receipt) -Encoding utf8
 Write-Host "Isolated normal UI launched; PID $($process.Id), evidence $root"

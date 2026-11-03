@@ -37,3 +37,44 @@ function Assert-IsolatedPath {
     }
     return $candidate
 }
+
+# Validate saved synthetic profiles without opening or starting any instance.
+function Assert-IsolatedProfile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$State,
+        [Parameter(Mandatory)][string]$AllowedRoot
+    )
+    $root=Assert-IsolatedPath -Path $AllowedRoot -AllowedRoot $AllowedRoot
+    if ($State.schema_version -ne 1 -or $State.profile_id -isnot [string] -or $State.profile_id -ne 'formal-ui') { throw 'Only schema-1 synthetic UI profiles may be resumed.' }
+    if ($State.instances -isnot [Array] -or $State.mappings -isnot [Array]) { throw 'Synthetic profile collections must be JSON arrays.' }
+    if ($State.launcher_root -isnot [string] -or $State.launcher_root -or @($State.mappings).Count -ne 0) { throw 'Synthetic profile must not contain launcher or external mappings.' }
+    if ($State.data_space_root -isnot [string] -or [string]::IsNullOrWhiteSpace($State.data_space_root)) { throw 'Synthetic data space must be a nonempty JSON string.' }
+    $space=Assert-IsolatedPath -Path $State.data_space_root -AllowedRoot $root
+    function Resolve-SyntheticRelative([string]$Base,$Relative) {
+        if ($Relative -isnot [string] -or [string]::IsNullOrWhiteSpace($Relative)) { throw 'Synthetic relative path must be a nonempty JSON string.' }
+        if ($Relative -match '^[\\/]|:' -or
+            @($Relative -split '[\\/]' | Where-Object { $_ -in @('.','..','') }).Count) {
+            throw 'Instance and scope paths must be nonempty relative paths without traversal.'
+        }
+        return Assert-IsolatedPath -Path (Join-Path $Base $Relative) -AllowedRoot $root
+    }
+    $ids=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($instance in $State.instances) {
+        foreach ($field in @('instance_id','relative_path','entry_relative_path','data_relative_path')) {
+            if ($instance.$field -isnot [string] -or [string]::IsNullOrWhiteSpace($instance.$field)) { throw "Synthetic instance $field must be a nonempty JSON string." }
+        }
+        if (!$ids.Add($instance.instance_id)) { throw 'Synthetic instance identity is duplicated.' }
+        $directory=Resolve-SyntheticRelative $space $instance.relative_path
+        $null=Resolve-SyntheticRelative $directory $instance.entry_relative_path
+        # Require an explicit data root so startup cannot fall back to a saved
+        # tavern configuration that chooses some other directory.
+        $null=Resolve-SyntheticRelative $space $instance.data_relative_path
+        if ($instance.launcher_relative_path -isnot [string] -or $instance.launcher_relative_path) { throw 'Launcher instances are outside this direct-install fixture.' }
+    }
+    if ($State.scope.tavern_relative_path -isnot [string] -or $State.scope.extras -isnot [Array]) { throw 'Synthetic scope requires a JSON path string and extras array.' }
+    # Only the original empty-instance fixture may have an explicitly empty scope.
+    if ($State.scope.tavern_relative_path -ne '' -or @($State.instances).Count) { $null=Resolve-SyntheticRelative $space $State.scope.tavern_relative_path }
+    foreach ($extra in $State.scope.extras) { $null=Resolve-SyntheticRelative $space $extra }
+    return @($State.instances).Count
+}
