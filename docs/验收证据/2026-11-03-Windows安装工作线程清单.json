@@ -1,0 +1,82 @@
+{
+  "baseCommit": "cbf2ec60ad15c7d8d46fd1f84dbfa61e867de8f7",
+  "files": [
+    {
+      "path": "apps/desktop/src/app/self_check.cpp",
+      "sha256": "50f8902b9f254412715532b4f310af2d92c11d1e67dfb6764de78e75393d43df"
+    },
+    {
+      "path": "apps/desktop/src/main_window.cpp",
+      "sha256": "8bd0539859b5bfc2033e9d6e31f1679e9657c1f4783c758072b19438a83be340"
+    },
+    {
+      "path": "apps/desktop/src/main_window.hpp",
+      "sha256": "1bd66ef757757442b6f9b51b6c8f67f9c5e50f0998a53b809f1855dcbfed366b"
+    },
+    {
+      "path": "apps/desktop/src/runtime/install_controller.cpp",
+      "sha256": "a7c4b49bc494002e1188118ce82eb12fa5a74eed56b6cc91170f1aa8f7949b1c"
+    },
+    {
+      "path": "apps/desktop/src/runtime/install_controller.hpp",
+      "sha256": "4f8b1ba7fa98045df0a06fc60c2655d07a0772d068e8c3768c841e68fd633467"
+    },
+    {
+      "path": "apps/desktop/src/runtime/task_controller.cpp",
+      "sha256": "0274affa94346abfa452bf2d0f2278fc4cf4fc9c4695bac7ec2cfd702f45d4c5"
+    },
+    {
+      "path": "apps/desktop/src/runtime/task_controller.hpp",
+      "sha256": "bdacd7feb8aaea6008b48a5e6b7dedafa2b4d0878cb84e37c60476443a791038"
+    },
+    {
+      "path": "apps/desktop/tests/install_recovery_tests.cpp",
+      "sha256": "55bf7f6cba1dd9dfda266d41dc6192689f1a85d11c55fbfd01068df9bfa7c499"
+    },
+    {
+      "path": "apps/desktop/tests/runtime_tests.cpp",
+      "sha256": "b59f038a155934ac8e9e97b03f759c9bd51aab0f324aea9bc8e87c11db738d89"
+    },
+    {
+      "path": "tools/scripts/start-formal-ui-isolated.ps1",
+      "sha256": "3d17c8ac76dbdd7dba322c35f976231d790797d2d16152f9677bd26942775737"
+    },
+    {
+      "path": "docs/验收证据/2026-11-03-Windows安装工作线程.md",
+      "sha256": "20c57a1427ff226d7afbd1c9e0bf5f9ecc9ae7153b15e8d7fa2044393f5dd602"
+    },
+    {
+      "path": "docs/验收证据/2026-11-03-真实酒馆新装与双向角色卡.md",
+      "sha256": "7bc894684e1145d4e96552bdda23c1b1c3dcefcbbbfaf8ad3dc04074e3ab520d"
+    },
+    {
+      "path": "docs/验收证据/2026-11-03-真实酒馆新装证据清单.json",
+      "sha256": "e75783bea6f18a005eebc02f7b2b83cf241f1cb928a5bedf32e31467e572e2aa"
+    }
+  ],
+  "evidence": [
+    {
+      "path": "build/qa-tavern-20261102/worker-strict-build.log",
+      "sha256": "cff512001048fd941ce6e5ebc5fd78fc1165faa6c2af6c861fc8a3d10f6c9c10"
+    },
+    {
+      "path": "build/strict-p3/Testing/Temporary/LastTest.log",
+      "sha256": "4040d7ae6976068e6b6fd21b71ee90b00d18381e637fbf72d67a7897ade71b95"
+    },
+    {
+      "path": "build/evidence/install-worker-20261103/offline-self-check.txt",
+      "sha256": "3c96e4c497db99dcb829d07bca2c5b70a268f151a5fa9a0282af520f751ed30e"
+    },
+    {
+      "path": "build/evidence/install-worker-20261103-repeat/offline-self-check.txt",
+      "sha256": "4db403e94c3146f5a33d1752bcaf259e92e6c19b49cc2ab985c326efee803c52"
+    },
+    {
+      "path": "build/evidence/install-worker-20261103-repeat/isolation-gates-result.json",
+      "sha256": "1e00e3c672cb2fe8b1aeb7bb617581af448fcf48d022070d104196330fd12cd5"
+    }
+  ],
+  "archiveSha256": "b047dd191ef566a9ac77508cf93d086a7bdb9f9138dc63cc029a9972f0615619",
+  "executableSha256": "872d0c389dd9864d9a0176147fac011f6c71d7d8dbcb9d17c7d06b63e9dd0b96",
+  "fullPackageSelfCheckPassed": false
+}

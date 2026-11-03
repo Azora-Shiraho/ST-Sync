@@ -22,6 +22,9 @@ class SpringAnimator : public QObject {
 public:
     explicit SpringAnimator(QObject* parent = nullptr);
 
+    // Color feedback follows wall time after delayed frames. Positional
+    // springs retain bounded presentation steps to avoid visible jumps.
+    void setCatchUp(bool enabled) { m_catchUp = enabled; }
     void setResponse(double seconds);
     void setDampingRatio(double ratio);
     // Reduced motion: switch directly to the target instead of moving to it.
@@ -62,6 +65,7 @@ private:
     qint64 m_lastNs = 0;
     bool m_running = false;
     bool m_immediate = false;
+    bool m_catchUp = false;
 };
 
 // Keeps a short position history so a gesture can hand off its release

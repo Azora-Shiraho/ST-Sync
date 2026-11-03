@@ -1,5 +1,9 @@
 #include <test_support.hpp>
 
+#include <atomic>
+#include <QElapsedTimer>
+#include <QThread>
+#include <QTimer>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -89,13 +93,23 @@ CommandResult fake_dependencies(const InstallStep& step, const std::function<boo
     return success();
 }
 
+void wait_install(InstallController& controller) {
+    QElapsedTimer timer;
+    timer.start();
+    while (controller.running() && timer.elapsed() < 30000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
+        QThread::msleep(1);
+    }
+    STSYNC_CHECK(!controller.running());
+}
+
 InstallOutcome execute(InstallController& controller, const InstallRequest& request) {
     InstallOutcome result;
     bool finished = false;
     const auto connection = QObject::connect(&controller, &InstallController::finished,
         [&](const InstallOutcome& outcome) { result = outcome; finished = true; });
     STSYNC_CHECK(controller.start(request));
-    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    wait_install(controller);
     QObject::disconnect(connection);
     STSYNC_CHECK(finished);
     return result;
@@ -457,10 +471,103 @@ STSYNC_TEST(install_recovery_cancel_and_journal_never_persist_connection_credent
                      [&](const InstallOutcome& result) { cancelled = result.cancelled; });
     STSYNC_CHECK(controller.start(request));
     controller.cancel();
-    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    wait_install(controller);
     STSYNC_CHECK(cancelled);
     const auto saved = read(root / "state" / "install.json");
     STSYNC_CHECK(saved.find("secret") == std::string::npos);
     STSYNC_CHECK(controller.pending_request().has_value());
     STSYNC_CHECK(!fs::exists(request.instance_directory / "node_modules"));
+}
+
+STSYNC_TEST(install_worker_keeps_event_loop_live_and_cancels_exclusively) {
+    application();
+    QTemporaryDir temporary;
+    const auto root = path_from_utf8(temporary.path().toStdString());
+    const auto request = request_at(root, false);
+    write(request.instance_directory / "server.js", "// fixture");
+    TaskController tasks;
+    InstallController controller(&tasks);
+    controller.set_journal_file(journal_at(root));
+    std::atomic_bool entered{false};
+    bool workerThread = false;
+    bool callbackOnGui = false;
+    int completions = 0;
+    int stages = 0;
+    controller.set_step_runner([&](const InstallStep&, const std::function<bool()>& cancel) {
+        workerThread = QThread::currentThread() != QCoreApplication::instance()->thread();
+        entered.store(true);
+        QElapsedTimer timer;
+        timer.start();
+        while (!cancel() && timer.elapsed() < 5000) QThread::msleep(1);
+        CommandResult result;
+        result.started = true;
+        result.exit_code = 1;
+        return result;
+    });
+    const auto completionConnection = QObject::connect(&controller, &InstallController::finished, [&](const InstallOutcome& result) {
+        ++completions;
+        callbackOnGui = QThread::currentThread() == QCoreApplication::instance()->thread();
+        STSYNC_CHECK(result.cancelled);
+    });
+    QObject::connect(&tasks, &TaskController::stage_changed, &tasks,
+                     [&](const QString&, const QString&, TaskStageState, const QString&) { ++stages; });
+    STSYNC_CHECK(controller.start(request));
+    STSYNC_CHECK(tasks.busy());
+    STSYNC_CHECK(!controller.start(request));
+    InstallController competing(&tasks);
+    STSYNC_CHECK(!competing.start(request));
+    STSYNC_CHECK(!tasks.run_single(QStringLiteral("competing"), QString(), [] { return TaskStepResult{}; }).ok);
+    QElapsedTimer timer;
+    timer.start();
+    while (!entered.load() && timer.elapsed() < 5000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
+        QThread::msleep(1);
+    }
+    STSYNC_CHECK(entered.load());
+    bool heartbeat = false;
+    QTimer::singleShot(0, &tasks, [&] {
+        heartbeat = true;
+        STSYNC_CHECK(controller.running());
+        tasks.request_cancel(tasks.active_task_id());
+    });
+    wait_install(controller);
+    STSYNC_CHECK(heartbeat && workerThread && callbackOnGui);
+    STSYNC_CHECK(stages > 0 && completions == 1 && !tasks.busy());
+    STSYNC_CHECK(controller.pending_request().has_value());
+    QObject::disconnect(completionConnection);
+    controller.set_step_runner(fake_dependencies);
+    STSYNC_CHECK(execute(controller, request).ok);
+    STSYNC_CHECK(!tasks.busy());
+}
+
+STSYNC_TEST(install_worker_destruction_joins_and_releases_task) {
+    application();
+    QTemporaryDir temporary;
+    const auto root = path_from_utf8(temporary.path().toStdString());
+    const auto request = request_at(root, false);
+    write(request.instance_directory / "server.js", "// fixture");
+    TaskController tasks;
+    std::atomic_bool entered{false};
+    std::atomic_bool exited{false};
+    {
+        InstallController controller(&tasks);
+        controller.set_step_runner([&](const InstallStep&, const std::function<bool()>& cancel) {
+            entered.store(true);
+            QElapsedTimer timer;
+            timer.start();
+            while (!cancel() && timer.elapsed() < 5000) QThread::msleep(1);
+            exited.store(true);
+            CommandResult result;
+            result.started = true;
+            result.exit_code = 1;
+            return result;
+        });
+        STSYNC_CHECK(controller.start(request));
+        QElapsedTimer timer;
+        timer.start();
+        while (!entered.load() && timer.elapsed() < 5000) QThread::msleep(1);
+        STSYNC_CHECK(entered.load());
+    }
+    STSYNC_CHECK(exited.load() && !tasks.busy());
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
 }

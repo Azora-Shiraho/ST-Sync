@@ -9,9 +9,7 @@ namespace stsync::desktop {
 namespace {
 
 constexpr double kTwoPi = 6.283185307179586;
-constexpr double kFixedStep = 1.0 / 240.0;  // seconds, integration substep
 constexpr int kTimerIntervalMs = 8;         // ~120 Hz presentation clock
-constexpr qint64 kMaxFrameNs = 64'000'000;  // clamp long stalls to 64 ms
 
 }  // namespace
 
@@ -65,7 +63,9 @@ void SpringAnimator::animateTo(double target) {
         return;
     }
     if (m_running) {
-        // Already moving: only the target changed, value and velocity continue.
+        // Retarget from the currently displayed value and velocity, not from
+        // an unpresented interval before this input (which may be stalled).
+        if (m_catchUp) m_lastNs = m_clock.nsecsElapsed();
         return;
     }
     if (qFuzzyCompare(m_value + 1.0, target + 1.0) && qAbs(m_velocity) < 1e-6) {
@@ -94,9 +94,9 @@ void SpringAnimator::tick() {
         return;
     }
     const qint64 nowNs = m_clock.nsecsElapsed();
-    qint64 deltaNs = m_lastNs == 0 ? kTimerIntervalMs * 1'000'000 : nowNs - m_lastNs;
+    qint64 deltaNs = !m_catchUp && m_lastNs == 0 ? kTimerIntervalMs * 1'000'000 : nowNs - m_lastNs;
+    deltaNs = m_catchUp ? std::max<qint64>(0, deltaNs) : std::clamp<qint64>(deltaNs, 0, 64'000'000);
     m_lastNs = nowNs;
-    deltaNs = std::clamp<qint64>(deltaNs, 0, kMaxFrameNs);
     integrate(static_cast<double>(deltaNs) / 1e9);
 
     const double scale = std::max(1.0, qAbs(m_target));
@@ -115,20 +115,57 @@ void SpringAnimator::integrate(double dt) {
     if (dt <= 0.0) {
         return;
     }
-    // Mass 1: stiffness and damping follow Apple's two designer parameters.
-    const double omega = kTwoPi / m_response;
-    const double stiffness = omega * omega;
-    const double damping = 4.0 * kTwoPi * m_damping / m_response;
-
-    double remaining = dt;
-    while (remaining > 1e-9) {
-        const double step = std::min(remaining, kFixedStep);
-        remaining -= step;
-        const double acceleration =
-            -stiffness * (m_value - m_target) - damping * m_velocity;
-        m_velocity += acceleration * step;
-        m_value += m_velocity * step;
+    if (!m_catchUp) {
+        // Preserve the original positional path and its bounded frame steps.
+        const double omega = kTwoPi / m_response;
+        const double stiffness = omega * omega;
+        const double damping = 4.0 * kTwoPi * m_damping / m_response;
+        double remaining = dt;
+        while (remaining > 1e-9) {
+            const double step = std::min(remaining, 1.0 / 240.0);
+            remaining -= step;
+            const double acceleration = -stiffness * (m_value - m_target) - damping * m_velocity;
+            m_velocity += acceleration * step;
+            m_value += m_velocity * step;
+        }
+        emit valueChanged(m_value);
+        return;
     }
+    // Solve the existing mass/stiffness/damping equation over the complete
+    // elapsed interval. Substepping with a clamped frame delta permanently
+    // lost time under delayed first frames or a busy GUI event loop.
+    // Stable decaying roots avoid both unbounded catch-up loops and overflow
+    // after long pauses; the response/damping coefficients remain unchanged.
+    const double omega = kTwoPi / m_response;
+    const double alpha = 2.0 * omega * m_damping;
+    const double displacement = m_value - m_target;
+    const double velocity = m_velocity;
+    double next = 0.0;
+    if (qAbs(alpha - omega) <= omega * 1e-6) {
+        const double decay = std::exp(-omega * dt);
+        const double tangent = velocity + omega * displacement;
+        next = decay * (displacement + tangent * dt);
+        m_velocity = decay * (velocity - omega * tangent * dt);
+    } else if (alpha < omega) {
+        const double frequency = std::sqrt(omega * omega - alpha * alpha);
+        const double decay = std::exp(-alpha * dt);
+        const double cosine = std::cos(frequency * dt);
+        const double sine = std::sin(frequency * dt);
+        next = decay * (displacement * cosine + (velocity + alpha * displacement) / frequency * sine);
+        m_velocity = decay * (velocity * cosine -
+            (alpha * velocity + omega * omega * displacement) / frequency * sine);
+    } else {
+        const double root = std::sqrt(alpha * alpha - omega * omega);
+        const double fast = -(alpha + root);
+        const double slow = -omega * omega / (alpha + root);
+        const double slowWeight = (velocity - fast * displacement) / (slow - fast);
+        const double fastWeight = displacement - slowWeight;
+        const double slowPart = slowWeight * std::exp(slow * dt);
+        const double fastPart = fastWeight * std::exp(fast * dt);
+        next = slowPart + fastPart;
+        m_velocity = slow * slowPart + fast * fastPart;
+    }
+    m_value = m_target + next;
     emit valueChanged(m_value);
 }
 

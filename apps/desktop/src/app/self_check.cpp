@@ -1,6 +1,7 @@
 #include "app/self_check.hpp"
 
 #include <QApplication>
+#include <atomic>
 #include <QComboBox>
 #include <QGuiApplication>
 #include <QPixmap>
@@ -1006,7 +1007,10 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                 recoveredPage.confirmFirstInstallProfileStored(false, QStringLiteral("isolated injected save failure"));
             });
         if (continueButton) continueButton->click();
-        pump(100);
+        QElapsedTimer installWait;
+        installWait.start();
+        while (resumed.running() && installWait.elapsed() < 10000) pump(10);
+        pump(10);
         recorder.check(recoveredProfile.has_value() && processCalls > 0 &&
                            !resumed.running() && QFileInfo::exists(journal),
                        QStringLiteral("安装恢复：显式继续执行，档案保存失败保留任务"));
@@ -1019,6 +1023,48 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         }
         recorder.check(acknowledged, QStringLiteral("安装恢复：档案原子保存并读回后清除任务"));
         recoveryWindow.close();
+        // A stalled synthetic dependency verifies real native-window delivery,
+        // task reservation and deferred close without starting any process.
+        if (verification::is_offline()) {
+            MainWindow workerWindow(nullptr, recoverySandbox.filePath(QStringLiteral("profile.json")));
+            workerWindow.resize(1024, 680);
+            workerWindow.show();
+            auto* controller = workerWindow.installController();
+            std::atomic_bool entered{false};
+            std::atomic_bool workerThread{false};
+            controller->set_step_runner([&](const InstallStep&, const std::function<bool()>& cancelled) {
+                workerThread.store(QThread::currentThread() != qApp->thread());
+                entered.store(true);
+                QElapsedTimer timeout;
+                timeout.start();
+                while (!cancelled() && timeout.elapsed() < 5000) QThread::msleep(1);
+                CommandResult result;
+                result.started = true;
+                result.exit_code = 1;
+                return result;
+            });
+            const bool workerStarted = controller->start(request);
+            const bool exclusive = !controller->start(request) && workerWindow.taskController()->busy() &&
+                !workerWindow.pageStack()->isEnabled() && !workerWindow.toolbar()->isEnabled() &&
+                workerWindow.taskCenter()->isEnabled();
+            QElapsedTimer timeout;
+            timeout.start();
+            while (!entered.load() && timeout.elapsed() < 5000) pump(10);
+            const QString screenshot = QDir(evidence).filePath(QStringLiteral("worker-busy.png"));
+            const bool captured = captureWindow(&workerWindow).save(screenshot);
+            bool heartbeat = false;
+            bool deferredClose = false;
+            QTimer::singleShot(0, &workerWindow, [&] {
+                heartbeat = controller->running();
+                deferredClose = !workerWindow.close();
+            });
+            while (controller->running() && timeout.elapsed() < 10000) pump(10);
+            pump(30);
+            recorder.check(workerStarted && exclusive && entered.load() && workerThread.load() &&
+                               heartbeat && deferredClose && !controller->running() &&
+                               !workerWindow.isVisible() && captured,
+                           QStringLiteral("安装工作线程：原生窗口响应、互斥、取消后安全关闭"), screenshot);
+        }
     } else {
         recorder.check(false, QStringLiteral("安装恢复：无法创建隔离样本目录"));
     }

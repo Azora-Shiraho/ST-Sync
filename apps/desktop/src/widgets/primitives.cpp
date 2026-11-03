@@ -245,6 +245,7 @@ Button::Button(const QString& text, QWidget* parent) : QAbstractButton(parent) {
     setAttribute(Qt::WA_Hover, true);
     setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
 
+    m_hover.setCatchUp(true);
     m_hover.setResponse(Theme::instance().tokens().motionHover);
     m_press.setResponse(Theme::instance().tokens().motionPressRelease);
     connect(&m_hover, &SpringAnimator::valueChanged, this, [this](double value) {
@@ -900,6 +901,7 @@ Switch::Switch(QWidget* parent) : QAbstractButton(parent) {
     // A toggle carries a small amount of momentum, so a slight bounce is right
     // here and nowhere else in the settings surface.
     m_knob.setDampingRatio(0.9);
+    m_hover.setCatchUp(true);
     m_hover.setResponse(Theme::instance().tokens().motionHover);
     m_knob.jumpTo(isChecked() ? 1.0 : 0.0);
     connect(&m_knob, &SpringAnimator::valueChanged, this, [this](double) { update(); });

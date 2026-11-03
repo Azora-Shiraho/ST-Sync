@@ -57,14 +57,31 @@ QString task_stage_state_label(TaskStageState state) {
     return QStringLiteral("等待中");
 }
 
-TaskController::TaskController(QObject* parent) : QObject(parent) {}
+TaskController::TaskController(QObject* parent, CancelToken cancellation)
+    : QObject(parent),
+      m_cancel_requested(cancellation ? cancellation : std::make_shared<std::atomic_bool>(false)),
+      m_shared_cancellation(static_cast<bool>(cancellation)) {}
+
+bool TaskController::reserve_external(const QString& task_id) {
+    if (busy() || task_id.isEmpty()) return false;
+    m_active_id = task_id;
+    m_cancel_requested = std::make_shared<std::atomic_bool>(false);
+    return true;
+}
+
+void TaskController::finish_external(const QString& task_id, const Outcome& outcome) {
+    if (!owns(task_id)) return;
+    m_active_id.clear();
+    m_cancel_requested->store(false);
+    emit finished(task_id, outcome);
+}
 
 void TaskController::request_cancel(const QString& task_id) {
     if (m_active_id.isEmpty() || m_active_id != task_id) {
         // A cancel for another task must not stop the task that is running.
         return;
     }
-    m_cancel_requested = true;
+    m_cancel_requested->store(true);
 }
 
 void TaskController::report_progress(int percent, const QString& detail) {
@@ -95,7 +112,7 @@ TaskController::Outcome TaskController::run(const QString& task_id, const QStrin
 
     m_active_id = task_id;
     m_title = title;
-    m_cancel_requested = false;
+    if (!m_shared_cancellation) m_cancel_requested->store(false);
 
     const int total = static_cast<int>(stages.size());
     emit started(task_id, title, total);
@@ -107,7 +124,7 @@ TaskController::Outcome TaskController::run(const QString& task_id, const QStrin
 
     for (int index = 0; index < total; ++index) {
         TaskStage& stage = working[static_cast<std::size_t>(index)];
-        if (m_cancel_requested) {
+        if (cancel_requested()) {
             cancelled = true;
         }
 
@@ -192,7 +209,7 @@ TaskController::Outcome TaskController::run(const QString& task_id, const QStrin
     const QString finished_id = m_active_id;
     m_active_id.clear();
     m_title.clear();
-    m_cancel_requested = false;
+    if (!m_shared_cancellation) m_cancel_requested->store(false);
     emit finished(finished_id, outcome);
     return outcome;
 }

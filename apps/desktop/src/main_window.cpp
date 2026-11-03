@@ -177,8 +177,14 @@ void MainWindow::wireTaskController() {
 }
 
 void MainWindow::wireInstallController() {
-    // The install page connects to its own controller stages and outcome; the
-    // window only owns the controller and the task area.
+    // Only the task area and window close remain actionable during installation.
+    // Previously the blocked event loop accidentally prevented these concurrent
+    // writes; making work asynchronous must not expose profile/run/sync races.
+    connect(m_installController, &InstallController::running_changed, this, [this](bool running) {
+        m_stack->setEnabled(!running);
+        m_sidebar->setEnabled(!running);
+        m_toolbar->setEnabled(!running);
+    });
 }
 
 void MainWindow::setProfileFile(const QString& path) {
@@ -802,7 +808,23 @@ void MainWindow::enqueuePreviewTask(const QString& id, const QString& title, con
     timer->start();
 }
 
+MainWindow::~MainWindow() {
+    // Join before QObject deletes the task controller and the UI children.
+    delete m_installController;
+    m_installController = nullptr;
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (m_installController && m_installController->running()) {
+        if (!m_closeAfterInstall) {
+            m_closeAfterInstall = true;
+            connect(m_installController, &InstallController::finished, this,
+                    [this](const InstallOutcome&) { QTimer::singleShot(0, this, &QWidget::close); });
+        }
+        m_installController->cancel();
+        event->ignore();
+        return;
+    }
     // Explicit exit stops application-managed work: preview timers, whatever the
     // task controller is running, and a tavern this application started. A tavern
     // the user started and wants kept running stays up, because the stored run

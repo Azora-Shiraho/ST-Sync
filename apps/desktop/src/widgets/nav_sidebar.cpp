@@ -146,6 +146,7 @@ void SidebarNav::addItem(Icon icon, const QString& title) {
     item.icon = icon;
     item.title = title;
     item.hover = new SpringAnimator(this);
+    item.hover->setCatchUp(true);
     item.hover->setResponse(Theme::instance().tokens().motionHover);
     connect(item.hover, &SpringAnimator::valueChanged, this, [this](double) { update(); });
     const int index = m_items.size();

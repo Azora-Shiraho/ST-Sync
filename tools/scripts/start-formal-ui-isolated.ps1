@@ -39,11 +39,17 @@ if ($InitialScale) {
     $start.ArgumentList.Add('--scale'); $start.ArgumentList.Add($InitialScale)
 }
 $environment=@{STSYNC_SETTINGS_FILE=(Join-Path $root 'settings/settings.ini');STSYNC_RUN_STORE_DIR=(Join-Path $root 'settings/run-store');STSYNC_NATIVE_IDENTITY_FILE=(Join-Path $root 'settings/identity.dpapi');STSYNC_DATA_DIR=(Join-Path $root 'settings/data');TEMP=(Join-Path $root 'temp');TMP=(Join-Path $root 'temp');APPDATA=(Join-Path $root 'appdata');LOCALAPPDATA=(Join-Path $root 'local-appdata')}
+$environment['npm_config_cache']=Join-Path $root 'npm-cache'
+$environment['npm_config_userconfig']=Join-Path $root 'settings/npm-user.npmrc'
+$environment['npm_config_globalconfig']=Join-Path $root 'settings/npm-global.npmrc'
 foreach ($key in $environment.Keys) { $start.Environment[$key]=$environment[$key] }
 foreach ($path in $environment.Values) { $null=Assert-IsolatedPath -Path $path -AllowedRoot $root }
 foreach ($path in @('pc-share','pc-receive')) { $null=Assert-IsolatedPath -Path (Join-Path $root $path) -AllowedRoot $root }
 New-Item -ItemType Directory -Path $environment.TEMP -Force | Out-Null
 $start.Environment['PATH']=(Split-Path $exe)+';'+$env:SystemRoot+'\System32'
+$start.Environment['npm_config_update_notifier']='false'
+$start.Environment['GIT_CONFIG_NOSYSTEM']='1'
+$start.Environment['GIT_TERMINAL_PROMPT']='0'
 $process=[Diagnostics.Process]::Start($start)
 $receipt=if ($Resume) { 'restart-launch.json' } else { 'launch.json' }
 [ordered]@{pid=$process.Id;executable=$exe;executableSha256=(Get-FileHash -LiteralPath $exe).Hash;profileBeforeWindow=$profile;environment=$environment;workingDirectory=$root;validatedInstances=$instanceCount} | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $root $receipt) -Encoding utf8

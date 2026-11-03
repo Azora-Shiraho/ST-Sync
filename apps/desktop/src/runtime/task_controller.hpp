@@ -15,6 +15,8 @@
 #include <QObject>
 #include <QString>
 
+#include <atomic>
+#include <memory>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -59,7 +61,13 @@ public:
         QString result_text;
     };
 
-    explicit TaskController(QObject* parent = nullptr);
+    using CancelToken = std::shared_ptr<std::atomic_bool>;
+    explicit TaskController(QObject* parent = nullptr, CancelToken cancellation = {});
+
+    // GUI-owned reservation while an external worker runs a private controller.
+    bool reserve_external(const QString& task_id);
+    void finish_external(const QString& task_id, const Outcome& outcome);
+    CancelToken cancellation_token() const { return m_cancel_requested; }
 
     // Identity of the currently running task, empty when none runs.
     QString active_task_id() const { return m_active_id; }
@@ -69,7 +77,7 @@ public:
     // Cooperative cancellation of the running task; a request for another task
     // is ignored.
     void request_cancel(const QString& task_id);
-    bool cancel_requested() const { return m_cancel_requested; }
+    bool cancel_requested() const { return m_cancel_requested->load(); }
 
     // Runs `stages` in order. `step` performs one stage and is called on the
     // event loop, so it may start a child process and wait with a bounded loop
@@ -94,7 +102,8 @@ private:
 
     QString m_active_id;
     QString m_title;
-    bool m_cancel_requested{false};
+    CancelToken m_cancel_requested;
+    bool m_shared_cancellation{false};
 };
 
 }  // namespace stsync::desktop

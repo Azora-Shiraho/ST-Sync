@@ -21,6 +21,8 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QThread>
 #include <QEventLoop>
 #include <QObject>
 #include <QTemporaryDir>
@@ -160,6 +162,16 @@ void pump_events(int rounds = 20) {
     for (int index = 0; index < rounds; ++index) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     }
+}
+
+void wait_install_finished(InstallController& controller) {
+    QElapsedTimer timer;
+    timer.start();
+    while (controller.running() && timer.elapsed() < 30000) {
+        pump_events(1);
+        QThread::msleep(1);
+    }
+    STSYNC_CHECK(!controller.running());
 }
 
 // ---------------------------------------------------------------------------
@@ -1212,7 +1224,7 @@ STSYNC_TEST(install_controller_cancel_before_first_stage) {
     STSYNC_CHECK(controller.running());
     // The cancel arrives before the plan runs on the next event loop turn.
     controller.cancel();
-    pump_events();
+    wait_install_finished(controller);
 
     STSYNC_CHECK_EQ(finished_count, 1);
     STSYNC_CHECK(outcome.cancelled);
@@ -1223,7 +1235,7 @@ STSYNC_TEST(install_controller_cancel_before_first_stage) {
 
     // A second start is refused while no task runs only after the first ended.
     STSYNC_CHECK(controller.start(make_install_request(root, instance)));
-    pump_events();
+    wait_install_finished(controller);
     STSYNC_CHECK(!controller.running());
 }
 
@@ -1260,7 +1272,7 @@ STSYNC_TEST(install_controller_runs_plan_stages_in_order) {
     STSYNC_CHECK(controller.request().instance_id == "install-demo");
     // A second install is refused while the first one runs.
     STSYNC_CHECK(!controller.start(request));
-    pump_events();
+    wait_install_finished(controller);
 
     STSYNC_CHECK_EQ(finished_count, 1);
     STSYNC_CHECK(outcome.ok);
@@ -1318,7 +1330,7 @@ STSYNC_TEST(install_controller_reports_failed_stage) {
                      });
 
     STSYNC_CHECK(controller.start(request));
-    pump_events();
+    wait_install_finished(controller);
 
     STSYNC_CHECK_EQ(finished_count, 1);
     STSYNC_CHECK(!outcome.ok);
@@ -1592,7 +1604,7 @@ STSYNC_TEST(launcher_install_acquires_both_repositories_and_validates_the_result
         finished = true;
     });
     STSYNC_CHECK(controller.start(request));
-    pump_events();
+    wait_install_finished(controller);
     STSYNC_CHECK(finished && outcome.ok);
     STSYNC_CHECK(!outcome.commit.empty());
     STSYNC_CHECK(outcome.instance.sync_method == SyncMethod::kGitSource);
@@ -1647,7 +1659,7 @@ STSYNC_TEST(install_controller_reports_required_blocker) {
                      });
 
     STSYNC_CHECK(controller.start(request));
-    pump_events();
+    wait_install_finished(controller);
 
     STSYNC_CHECK_EQ(finished_count, 1);
     STSYNC_CHECK(!outcome.ok);

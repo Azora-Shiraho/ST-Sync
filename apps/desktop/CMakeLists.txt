@@ -268,3 +268,18 @@ set_target_properties(stsync_sync_tests PROPERTIES
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/CMakeLists.txt")
     add_subdirectory(tools EXCLUDE_FROM_ALL)
 endif()
+
+if(STSYNC_BUILD_TESTS)
+    add_executable(stsync_animation_tests
+        src/app/spring.cpp src/app/spring.hpp
+        tests/spring_tests.cpp tests/desktop_test_main.cpp)
+    target_include_directories(stsync_animation_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_link_libraries(stsync_animation_tests PRIVATE Qt6::Core)
+    set_target_properties(stsync_animation_tests PROPERTIES AUTOMOC ON)
+    add_test(NAME desktop_animation
+        COMMAND "${CMAKE_COMMAND}" -E env
+            "PATH=$<TARGET_FILE_DIR:Qt6::Core>;$ENV{PATH}"
+            "$<TARGET_FILE:stsync_animation_tests>")
+    set_tests_properties(desktop_animation PROPERTIES TIMEOUT 30 LABELS desktop)
+endif()

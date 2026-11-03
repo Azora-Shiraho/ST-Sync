@@ -46,6 +46,8 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget* parent = nullptr, const QString& profile_file = QString());
 
+    ~MainWindow() override;
+
     void showPageByKey(const QString& key);
     void loadDemoData(bool load);
     void openSetupDialog();
@@ -135,6 +137,7 @@ private:
     QString m_profileFile;
     QString m_profileLoadError;
 
+    bool m_closeAfterInstall{false};
     TaskController* m_taskController = nullptr;
     InstallController* m_installController = nullptr;
     TavernRunner* m_runner = nullptr;

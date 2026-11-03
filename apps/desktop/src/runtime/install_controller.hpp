@@ -25,6 +25,8 @@
 #include "engine/profile.hpp"
 #include "runtime/task_controller.hpp"
 
+class QThread;
+
 namespace stsync::desktop {
 
 struct InstallOutcome {
@@ -43,6 +45,7 @@ class InstallController : public QObject {
 
 public:
     explicit InstallController(TaskController* tasks, QObject* parent = nullptr);
+    ~InstallController() override;
 
     // Starts installing. Returns immediately; the outcome arrives through
     // finished(). A second call while a task runs is refused.
@@ -61,10 +64,13 @@ public:
     void set_step_runner(StepRunner runner) { m_run_step = std::move(runner); }
 
 signals:
+    void running_changed(bool running);
     void finished(const InstallOutcome& outcome);
     void stage_detail(const QString& stage_id, const QString& detail);
 
 private:
+    void execute();
+    QThread* m_worker = nullptr;
     TaskController* m_tasks = nullptr;
     InstallRequest m_request;
     bool m_running{false};

@@ -1,0 +1,94 @@
+{
+  "baseCommit": "cbf2ec60ad15c7d8d46fd1f84dbfa61e867de8f7",
+  "workerReviewFilesUnchanged": true,
+  "workerReviewEvidenceUnchanged": true,
+  "workerReviewManifestSha256": "ba0e3aeff77cc46f09e129d4369b135c28acb915fdc0ce249188cbc95c79d899",
+  "files": [
+    {
+      "path": "apps/desktop/CMakeLists.txt",
+      "sha256": "adcb36d5268874b4164c88557cd273efba984f2bec5a42c8934a192a30e820f1"
+    },
+    {
+      "path": "apps/desktop/src/app/spring.cpp",
+      "sha256": "69e32bbc8b45e4cd1836ba4b06469b8bc2b6f507d89dd9bbbff04e47b0caedc1"
+    },
+    {
+      "path": "apps/desktop/src/app/spring.hpp",
+      "sha256": "dbc2f3321c67fb31eeba372b548367bc21a7b2b76a2f3fe5b1e16fb65513029d"
+    },
+    {
+      "path": "apps/desktop/src/widgets/primitives.cpp",
+      "sha256": "8b8599437753b53541483a89906ce5caa303a9dfaeb2ea0572310344da8ad302"
+    },
+    {
+      "path": "apps/desktop/src/widgets/nav_sidebar.cpp",
+      "sha256": "5a40a9b97f5554fe8d76e1fa53ebf42ff23753fe26fb786324785144f94fd46c"
+    },
+    {
+      "path": "apps/desktop/tests/spring_tests.cpp",
+      "sha256": "b02a1316e44930c59a4420a35512d42ab48d8bc975fd64c8d739d4496cf7fe6e"
+    },
+    {
+      "path": "docs/验收证据/2026-11-03-悬停动效时钟诊断.md",
+      "sha256": "199869ad9a57a94a9b304023f179aeb9afc2f589062b47018fe35d137be0d0d4"
+    }
+  ],
+  "evidence": [
+    {
+      "path": "build/hover-clock-diagnostic/baseline.json",
+      "sha256": "79e5e70a27ecd97763bb7204991866841d6ed1b5984fb091b59b08f924dc2065"
+    },
+    {
+      "path": "build/hover-clock-diagnostic/clock-comparison-scoped.txt",
+      "sha256": "8999d93e4e204ef14b0857c554cdb53ad9828c18a5a993a80de61d2d40b3d7d6"
+    },
+    {
+      "path": "build/hover-clock-diagnostic/strict-scoped.log",
+      "sha256": "ab881bae9d73d4400a407232ad9d48385ab61cc717218050bab3aec304ee0dc4"
+    },
+    {
+      "path": "build/hover-clock-diagnostic/LastTest-scoped.log",
+      "sha256": "5bf1ee992a989c5fe57e4d42bad0237d0678f62bd5bc880fdab384a74192be89"
+    },
+    {
+      "path": "build/evidence/hover-fix-20261103-1/offline-self-check.txt",
+      "sha256": "5d1c5f6ee5c22b634ea26b2006454985d2a2396eb7a5b2f3c59fe48537091487"
+    },
+    {
+      "path": "build/evidence/hover-scoped-20261103-1/package-result.json",
+      "sha256": "eaa198aa48b25ac221f996347c1888624e0898abe8bdf27373673700fd714e87"
+    },
+    {
+      "path": "build/evidence/hover-scoped-20261103-1/offline-self-check.txt",
+      "sha256": "ee77e9f8b2634b8fdeedeefb5124eb2beba2457c82edb59ae1c6696e315733d6"
+    },
+    {
+      "path": "build/evidence/hover-scoped-20261103-2/package-result.json",
+      "sha256": "7efa9fbd4afde267dab134e7dd51ec6ded1abde52156f059a6cacab8cdddb3a2"
+    },
+    {
+      "path": "build/evidence/hover-scoped-20261103-2/offline-self-check.txt",
+      "sha256": "fa4213e60b876244f7c41c1b1465baa922d029b925d3dcffdd6f568e44fd5708"
+    }
+  ],
+  "patch": {
+    "path": "build\\hover-clock-diagnostic\\hover-review.patch",
+    "sha256": "6755b66f7fe1123139483274421a246f675ecb501850c767003d9a21b5b133bb"
+  },
+  "archive": {
+    "path": "build/candidates/2026-11-03-install-worker-hover-final/ST-Sync-0.1.1-Windows-x64-portable.zip",
+    "sha256": "1a63cb1b4ff1050e72cf6cbfa9d2b9616910765673f5f8c0dc2778bd94c78d8a"
+  },
+  "executableSha256": "704df284df0b1c8572d08e570bcc3a11b0cee4f62a452eb92ddf353114c6fb6f",
+  "strictCTestPassed": 7,
+  "packageSelfChecks": [
+    {
+      "passed": 35,
+      "failed": 0
+    },
+    {
+      "passed": 35,
+      "failed": 0
+    }
+  ]
+}
