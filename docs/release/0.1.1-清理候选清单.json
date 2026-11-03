@@ -1,0 +1,140 @@
+{
+  "inventoryDate": "2026-11-03",
+  "workspace": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync",
+  "mode": "proposal-only-no-deletion",
+  "candidateBytes": 7819807320,
+  "candidates": [
+    {
+      "path": "apps/android/app/build",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\apps\\android\\app\\build",
+      "kind": "rebuildable",
+      "bytes": 2597236124,
+      "files": 4415,
+      "condition": "Archive final APK and required build evidence first",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    },
+    {
+      "path": "apps/android/.gradle",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\apps\\android\\.gradle",
+      "kind": "rebuildable",
+      "bytes": 4063540,
+      "files": 13,
+      "condition": "Only project-local cache; keep global Gradle/SDK/NDK caches",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    },
+    {
+      "path": "build/qa-tavern-20261102/npm-cache/_cacache",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\build\\qa-tavern-20261102\\npm-cache\\_cacache",
+      "kind": "npm-content-cache",
+      "bytes": 94628104,
+      "files": 1508,
+      "condition": "Keep _logs used by acceptance evidence",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    },
+    {
+      "path": "build/qa-tavern-20261102/final-candidate-20261103/npm-cache/_cacache",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\build\\qa-tavern-20261102\\final-candidate-20261103\\npm-cache\\_cacache",
+      "kind": "npm-content-cache",
+      "bytes": 94628104,
+      "files": 1508,
+      "condition": "Keep _logs used by acceptance evidence",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    },
+    {
+      "path": "build/evidence/phase2-20261102/package-run/extracted",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\build\\evidence\\phase2-20261102\\package-run\\extracted",
+      "kind": "historical-extracted-program",
+      "bytes": 628648279,
+      "files": 11346,
+      "condition": "Archive evidence and retain final hover-scoped-20261103-2 extracted copy",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    },
+    {
+      "path": "build/evidence/offline-entry-capture-fix-20261102/package-run/extracted",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\build\\evidence\\offline-entry-capture-fix-20261102\\package-run\\extracted",
+      "kind": "historical-extracted-program",
+      "bytes": 628648279,
+      "files": 11346,
+      "condition": "Archive evidence and retain final hover-scoped-20261103-2 extracted copy",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    },
+    {
+      "path": "build/evidence/offline-entry-20261102/package-run/extracted",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\build\\evidence\\offline-entry-20261102\\package-run\\extracted",
+      "kind": "historical-extracted-program",
+      "bytes": 628641111,
+      "files": 11346,
+      "condition": "Archive evidence and retain final hover-scoped-20261103-2 extracted copy",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    },
+    {
+      "path": "build/evidence/install-worker-20261103-repeat/extracted",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\build\\evidence\\install-worker-20261103-repeat\\extracted",
+      "kind": "historical-extracted-program",
+      "bytes": 628665351,
+      "files": 11346,
+      "condition": "Archive evidence and retain final hover-scoped-20261103-2 extracted copy",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    },
+    {
+      "path": "build/evidence/install-worker-20261103/extracted",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\build\\evidence\\install-worker-20261103\\extracted",
+      "kind": "historical-extracted-program",
+      "bytes": 628665351,
+      "files": 11346,
+      "condition": "Archive evidence and retain final hover-scoped-20261103-2 extracted copy",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    },
+    {
+      "path": "build/evidence/hover-scoped-20261103-1/extracted",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\build\\evidence\\hover-scoped-20261103-1\\extracted",
+      "kind": "historical-extracted-program",
+      "bytes": 628666375,
+      "files": 11346,
+      "condition": "Archive evidence and retain final hover-scoped-20261103-2 extracted copy",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    },
+    {
+      "path": "build/evidence/hover-fix-20261103-1/extracted",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\build\\evidence\\hover-fix-20261103-1\\extracted",
+      "kind": "historical-extracted-program",
+      "bytes": 628665863,
+      "files": 11346,
+      "condition": "Archive evidence and retain final hover-scoped-20261103-2 extracted copy",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    },
+    {
+      "path": "build/evidence/formal-ui-20261102/package-offline/extracted",
+      "absolutePath": "C:\\Users\\zhiling\\Documents\\Codex\\2026-11-02\\task-3\\ST-Sync\\build\\evidence\\formal-ui-20261102\\package-offline\\extracted",
+      "kind": "historical-extracted-program",
+      "bytes": 628650839,
+      "files": 11346,
+      "condition": "Archive evidence and retain final hover-scoped-20261103-2 extracted copy",
+      "requiresSpecificDeleteApproval": true,
+      "deleted": false
+    }
+  ],
+  "keep": [
+    "build/candidates/2026-11-03-install-worker-hover-final",
+    "build/delivery/0.1.1-windows-android-code3-frozen-20261103",
+    "build/delivery/0.1.1-windows-android-code3-20261102/android",
+    "build/evidence/hover-scoped-20261103-2",
+    "build/evidence/release-freeze-20261103",
+    "all referenced evidence logs/screenshots/manifests",
+    "all signing keys and credentials",
+    "all profiles/identities/tasks/recovery data",
+    "all C:\\RunCode content",
+    "global tool caches and other worktrees"
+  ]
+}
