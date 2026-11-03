@@ -2,6 +2,8 @@
 
 状态：2026-11-03审阅草案。ST-Sync自有部分采用Apache-2.0；下列第三方保留原许可和版权。本文件不是最终分发通知全集，也不改变任何第三方条款。详细原文及摘要材料留在独立本地审阅目录build/evidence/third-party-notices-draft-20261103，未修改冻结包或把原始材料自动加入Git。
 
+后续证据见[第三方许可补充核查](docs/release/0.1.1-第三方许可补充核查.md)：已取得Qt官方源码及XSVG许可、完成QtSvg单模块替换验证、移动Node摘要绑定和Android离线依赖解析。下表保留原草案范围；补充核查列明已补材料与尚未闭合部分。[运行时组件按需下载核查](docs/release/0.1.1-运行时组件按需下载核查.md)仅为设计调查，不代表已经移除或改造内置组件。
+
 本次核对针对Windows ZIP SHA256 `1a63cb1b4ff1050e72cf6cbfa9d2b9616910765673f5f8c0dc2778bd94c78d8a`和Android code3 APK SHA256 `3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662`。
 
 ## Windows
