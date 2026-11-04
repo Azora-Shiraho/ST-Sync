@@ -127,11 +127,12 @@ class DiskManifestIndex private constructor(private val directory: File, val ref
     private val data get() = File(directory, "entries.bin")
     /** Caller must prove this newly built generation was never published or is not journaled. */
     internal fun discardUnreferenced() {
+        val parent = requireNotNull(directory.parentFile) { "Manifest index generation has no parent" }
         require(!Files.isSymbolicLink(directory.toPath()) && !Files.isSymbolicLink(data.toPath()))
         // A completed generation contains exactly this file. Never recursively remove other content.
         Files.delete(data.toPath())
         Files.delete(directory.toPath())
-        FileChannel.open(directory.parentFile.toPath(), StandardOpenOption.READ).use { it.force(true) }
+        FileChannel.open(parent.toPath(), StandardOpenOption.READ).use { it.force(true) }
     }
     fun verify() {
         require(!Files.isSymbolicLink(directory.toPath()) && !Files.isSymbolicLink(data.toPath()))

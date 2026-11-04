@@ -183,12 +183,14 @@ struct IncompleteSnapshotCleanup {
 // not described as a transactional point-in-time snapshot: live applications
 // still require a separately established stop-writing or OS snapshot lease.
 bool verify_source_tree(const NativeShareMapping& mapping, const QString& directory,
-                        quint64 expected_files, const std::atomic<bool>& cancelled) {
+                        quint64 expected_files, quint64 expected_directories,
+                        const std::atomic<bool>& cancelled) {
     namespace fs = std::filesystem;
+    if (cancelled) return false;
     std::error_code ec;
     const auto root = path_from_utf8(mapping.root_path.toUtf8().toStdString());
     fs::recursive_directory_iterator it(root, fs::directory_options::none, ec), end;
-    quint64 files = 0;
+    quint64 files = 0, directories = 0;
     while (!ec && it != end) {
         if (cancelled) return false;
         const auto relative = path_to_utf8(it->path().lexically_relative(root));
@@ -197,12 +199,21 @@ bool verify_source_tree(const NativeShareMapping& mapping, const QString& direct
             const auto path = QString::fromStdString(relative);
             if (it.depth() >= 64 || !safe_path(mapping.root_path, path)) return false;
             const auto status = it->symlink_status(ec); if (ec) return false;
-            if (fs::is_regular_file(status)) {
+            if (fs::is_regular_file(status) || fs::is_directory(status)) {
                 const auto key = path_key(relative);
                 QFile stamp(QDir(directory).filePath("keys/" + key.left(2) + "/" + key));
                 if (!stamp.open(QIODevice::ReadOnly) || stamp.size() > 32768) return false;
                 const auto expected = QJsonDocument::fromJson(stamp.readAll()).object();
                 if (expected["path"].toString() != path) return false;
+                if (fs::is_directory(status)) {
+                    // Membership plus the final count catches renames, new
+                    // directories and removals even without transferred files.
+                    if (expected["kind"] != "directory" || ++directories > expected_directories ||
+                        fs::is_empty(it->path(), ec) || ec) return false;
+                    it.increment(ec);
+                    continue;
+                }
+                if (expected["kind"] != "file" || ++files > expected_files) return false;
                 QFile file(QDir(mapping.root_path).filePath(path));
                 if (!file.open(QIODevice::ReadOnly)) return false;
                 const auto size = expected["size_bytes"].toString().toULongLong();
@@ -215,12 +226,11 @@ bool verify_source_tree(const NativeShareMapping& mapping, const QString& direct
                     hash.update(bytes.constData(), static_cast<std::size_t>(bytes.size())); read += static_cast<quint64>(bytes.size());
                 }
                 if (read != size || "sha256:" + QString::fromStdString(core::to_lower_hex(hash.finish())) != expected["digest"].toString()) return false;
-                ++files;
-            } else if (!fs::is_directory(status)) return false;
+            } else return false;
         }
         it.increment(ec);
     }
-    return !ec && files == expected_files;
+    return !cancelled && !ec && files == expected_files && directories == expected_directories;
 }
 bool read_record(const QString& dir, quint64 index, QJsonObject* object) {
     QFile offsets(QDir(dir).filePath("offsets"));
@@ -242,6 +252,7 @@ struct NativeBootstrapSource::Work {
     NativeShareMapping mapping;
     QString snapshot, directory, error;
     QJsonObject prepare;
+    std::function<void(const QString&)> before_source_verification;
     std::unique_ptr<QLockFile> lease;
     quint64 max_bytes{0}, max_file_bytes{0};
     std::atomic<bool> cancelled{false}, done{false};
@@ -296,6 +307,7 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
     auto work = std::make_shared<Work>();
     work->mapping = mapping;
     work->prepare = prepare;
+    work->before_source_verification = m_before_source_verification;
     bool bytes_ok = false, file_ok = false;
     work->max_bytes = prepare["max_bytes"].toString().toULongLong(&bytes_ok);
     work->max_file_bytes = prepare["max_file_bytes"].toString().toULongLong(&file_ok);
@@ -325,6 +337,7 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
         try {
         QJsonObject category_files{{"source", "0"}, {"user_data", "0"}, {"plugins", "0"}, {"other", "0"}};
         QJsonObject category_bytes = category_files;
+        quint64 directory_count = 0;
         QFile exclusions(QDir(work->directory).filePath("exclusions.jsonl"));
         if (!exclusions.open(QIODevice::WriteOnly)) { finish(QStringLiteral("无法保存初始化排除说明。")); return; }
         QFile records(QDir(work->directory).filePath("unsorted")), offsets(QDir(work->directory).filePath("offsets"));
@@ -385,6 +398,7 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
                         {"digest", "sha256:" + QString::fromStdString(core::to_lower_hex(hash.finish()))},
                         {"category", category(path)}, {"object_id", QString::fromStdString(core::sha256_hex(relative))}, {"entry_id", "0"}};
                     QJsonObject stamp_object = item;
+                    stamp_object["kind"] = "file";
                     stamp_object["mtime_ns"] = QString::number(before.lastModified().toMSecsSinceEpoch() * 1000000);
                     const auto stamp = QJsonDocument(stamp_object).toJson(QJsonDocument::Compact);
                     if (keyfile.write(stamp) != stamp.size() || !keyfile.flush() || !blob.commit() ||
@@ -403,6 +417,9 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
                     if (!QDir().mkpath(keys)) { finish(QStringLiteral("初始化目录索引不可写。")); return; }
                     QFile marker(QDir(keys).filePath(key));
                     if (!marker.open(QIODevice::WriteOnly | QIODevice::NewOnly)) { finish(QStringLiteral("初始化路径层次或大小写冲突：%1").arg(path)); return; }
+                    const auto stamp = QJsonDocument(QJsonObject{{"kind", "directory"}, {"path", path}}).toJson(QJsonDocument::Compact);
+                    if (marker.write(stamp) != stamp.size() || !marker.flush()) { finish(QStringLiteral("初始化目录索引保存失败。")); return; }
+                    ++directory_count;
                 } else { finish(QStringLiteral("初始化包含不支持的内容：%1").arg(path)); return; }
             }
             it.increment(ec);
@@ -411,13 +428,15 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
         records.close(); offsets.close();
         QString index_digest;
         if (!sort_index(work->directory, work->cancelled, &index_digest)) { finish(QStringLiteral("初始化排序失败、路径冲突或已取消。")); return; }
-        if (!verify_source_tree(work->mapping, work->directory, work->entries.load(), work->cancelled)) { finish(QStringLiteral("检测到初始化源树变化，未发布快照。")); return; }
+        if (work->before_source_verification && !work->cancelled) work->before_source_verification(work->directory);
+        if (!verify_source_tree(work->mapping, work->directory, work->entries.load(), directory_count, work->cancelled)) { finish(QStringLiteral("检测到初始化源树变化，未发布快照。")); return; }
         QJsonArray default_exclusions;
         for (const auto& rule : rules) default_exclusions.append(QJsonObject{{"pattern", QString::fromStdString(rule.pattern)}, {"reason", QString::fromLatin1(core::to_string(rule.reason))}});
         QStorageInfo remaining(work->directory); remaining.refresh();
         QJsonObject summary{{"default_exclusion_rules", default_exclusions}, {"category_files", category_files}, {"category_bytes", category_bytes},
             {"excluded_roots", QString::number(work->excluded.load())}, {"excluded_details", "exclusions.jsonl"},
             {"source_snapshot_bytes", QString::number(work->bytes.load())},
+            {"source_directories_verified", QString::number(directory_count)},
             {"source_min_free_reserve_bytes", QString::number(64ull * 1024 * 1024)},
             {"source_free_bytes_after_snapshot", QString::number(remaining.bytesAvailable())},
             {"receiver_budget_bytes", QString::number(work->max_bytes)},

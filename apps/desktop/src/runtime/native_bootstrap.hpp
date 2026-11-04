@@ -33,6 +33,9 @@ public:
     static bool valid_relative_path(const QString& path);
     static bool unchanged(const NativeShareMapping& mapping, const ManifestEntry& entry);
 private:
+    friend struct NativeBootstrapSourceTestAccess;
+    // Per-instance fault injection; ordinary callers cannot alter the scan.
+    std::function<void(const QString&)> m_before_source_verification;
     struct Work;
     QString m_directory;
     std::shared_ptr<Work> m_work;

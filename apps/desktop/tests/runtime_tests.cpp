@@ -2429,3 +2429,152 @@ STSYNC_TEST(native_share_rejects_explicit_nonstring_grant_epochs) {
         STSYNC_CHECK(!store.any_active() && !store.mapping("peer", &mapping));
     }
 }
+
+namespace stsync::desktop {
+struct NativeBootstrapSourceTestAccess {
+    static void before_source_verification(NativeBootstrapSource& source,
+                                          std::function<void(const QString&)> callback) {
+        source.m_before_source_verification = std::move(callback);
+    }
+};
+}
+
+STSYNC_TEST(native_bootstrap_source_directory_changes_never_publish_partial_snapshots) {
+    test_application();
+    // Each mutation runs after capture, on the worker itself, before the final
+    // source verification. No timing-dependent polling or shared global hook.
+    for (const std::string mutation : {"add_empty", "add_excluded_only", "remove", "rename", "empty", "replace_with_file"}) {
+        const auto root = make_temp_directory("bootstrap-directory-change-" + mutation);
+        STSYNC_CHECK(QDir().mkpath(path_text(root / "source/cache-parent/node_modules")));
+        STSYNC_CHECK(write_text_file(root / "source/server.js", "fixture"));
+        STSYNC_CHECK(write_text_file(root / "source/cache-parent/node_modules/local.txt", "excluded"));
+        NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+        STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+        const QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""},
+            {"categories", QJsonArray{"source", "other"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
+        bool mutated = false;
+        NativeBootstrapSource source(path_text(root / "index"));
+        NativeBootstrapSourceTestAccess::before_source_verification(source, [&](const QString&) {
+            std::error_code ec;
+            if (mutation == "add_empty") mutated = fs::create_directory(root / "source/new-empty", ec);
+            else if (mutation == "add_excluded_only") mutated = fs::create_directories(root / "source/new-parent/node_modules", ec);
+            else if (mutation == "remove") mutated = fs::remove_all(root / "source/cache-parent", ec) > 0;
+            else if (mutation == "rename") {
+                fs::rename(root / "source/cache-parent", root / "source/renamed-parent", ec); mutated = !ec;
+            } else if (mutation == "replace_with_file") {
+                mutated = fs::remove_all(root / "source/cache-parent", ec) > 0 && !ec &&
+                    write_text_file(root / "source/cache-parent", "replacement");
+            } else mutated = fs::remove_all(root / "source/cache-parent/node_modules", ec) > 0;
+            mutated = mutated && !ec;
+        });
+        STSYNC_CHECK(source.start(mapping, prepare, &error));
+        const auto snapshot = source.snapshot();
+        QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
+        STSYNC_CHECK(!source.busy());
+        if (source.busy()) { source.cancel(); continue; }
+        STSYNC_CHECK(mutated);
+        QJsonObject page;
+        STSYNC_CHECK(!source.page(mapping, snapshot, 0, &page, &error));
+        STSYNC_CHECK(error.contains(QStringLiteral("源树变化")));
+        STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot + "/complete.json")));
+        STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot)));
+        STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
+        NativeBootstrapSource restored(path_text(root / "index"));
+        STSYNC_CHECK(!restored.page(mapping, snapshot, 0, &page, &error));
+    }
+}
+
+STSYNC_TEST(native_bootstrap_source_verification_preserves_exclusion_boundary) {
+    test_application();
+    const auto root = make_temp_directory("bootstrap-directory-unchanged");
+    STSYNC_CHECK(write_text_file(root / "source/server.js", "fixture"));
+    STSYNC_CHECK(write_text_file(root / "source/src/nested/code.js", "nested"));
+    STSYNC_CHECK(write_text_file(root / "source/cache-parent/node_modules/local.txt", "excluded"));
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    const QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""},
+        {"categories", QJsonArray{"source", "other"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
+    bool changed_excluded = false;
+    NativeBootstrapSource source(path_text(root / "index"));
+    NativeBootstrapSourceTestAccess::before_source_verification(source, [&](const QString&) {
+        changed_excluded = write_text_file(root / "source/cache-parent/node_modules/local.txt", "changed") &&
+            write_text_file(root / "source/cache-parent/node_modules/new/cache.bin", "rebuildable");
+    });
+    STSYNC_CHECK(source.start(mapping, prepare, &error));
+    QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
+    STSYNC_CHECK(!source.busy());
+    if (source.busy()) { source.cancel(); return; }
+    STSYNC_CHECK(changed_excluded);
+    QJsonObject page, summary;
+    STSYNC_CHECK(source.page(mapping, source.snapshot(), 0, &page, &error));
+    STSYNC_CHECK_EQ(page["total_files"].toString().toStdString(), std::string("2"));
+    STSYNC_CHECK(source.summary(mapping, source.snapshot(), &summary, &error));
+    STSYNC_CHECK_EQ(summary["source_directories_verified"].toString().toStdString(), std::string("3"));
+    STSYNC_CHECK(!summary["live_transaction_consistency_proven"].toBool(true));
+    STSYNC_CHECK_EQ(read_text_file(root / "source/src/nested/code.js"), std::string("nested"));
+    NativeBootstrapSource restored(path_text(root / "index"));
+    STSYNC_CHECK(restored.page(mapping, source.snapshot(), 0, &page, &error));
+}
+
+STSYNC_TEST(native_bootstrap_source_directory_stamp_corruption_fails_closed) {
+    test_application();
+    for (const std::string mutation : {"missing", "malformed", "wrong_kind", "wrong_case"}) {
+        const auto root = make_temp_directory("bootstrap-directory-stamp-" + mutation);
+        STSYNC_CHECK(write_text_file(root / "source/server.js", "fixture"));
+        STSYNC_CHECK(write_text_file(root / "source/data/profile.txt", "profile"));
+        NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+        STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+        const QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""},
+            {"categories", QJsonArray{"source", "user_data"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
+        bool mutated = false;
+        NativeBootstrapSource source(path_text(root / "index"));
+        NativeBootstrapSourceTestAccess::before_source_verification(source, [&](const QString& directory) {
+            const auto key = QString::fromStdString(stsync::core::sha256_hex("data"));
+            const auto path = QDir(directory).filePath("keys/" + key.left(2) + "/" + key);
+            if (mutation == "missing") { mutated = QFile::remove(path); return; }
+            QFile stamp(path);
+            if (!stamp.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+            const auto bytes = mutation == "malformed" ? QByteArray("{broken") :
+                QJsonDocument(QJsonObject{{"kind", mutation == "wrong_kind" ? "file" : "directory"},
+                    {"path", mutation == "wrong_case" ? "DATA" : "data"}}).toJson(QJsonDocument::Compact);
+            mutated = stamp.write(bytes) == bytes.size() && stamp.flush();
+        });
+        STSYNC_CHECK(source.start(mapping, prepare, &error));
+        const auto snapshot = source.snapshot();
+        QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
+        STSYNC_CHECK(!source.busy());
+        if (source.busy()) { source.cancel(); continue; }
+        STSYNC_CHECK(mutated);
+        QJsonObject page;
+        STSYNC_CHECK(!source.page(mapping, snapshot, 0, &page, &error));
+        STSYNC_CHECK(error.contains(QStringLiteral("源树变化")));
+        STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot)));
+        STSYNC_CHECK_EQ(read_text_file(root / "source/data/profile.txt"), std::string("profile"));
+    }
+}
+
+STSYNC_TEST(native_bootstrap_cancel_at_source_verification_never_publishes) {
+    test_application();
+    const auto root = make_temp_directory("bootstrap-cancel-at-verification");
+    STSYNC_CHECK(write_text_file(root / "source/server.js", "fixture"));
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    const QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""},
+        {"categories", QJsonArray{"source"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
+    bool cancelled_at_verification = false;
+    NativeBootstrapSource source(path_text(root / "index"));
+    NativeBootstrapSourceTestAccess::before_source_verification(source, [&](const QString&) {
+        cancelled_at_verification = true;
+        source.cancel();
+    });
+    STSYNC_CHECK(source.start(mapping, prepare, &error));
+    const auto snapshot = source.snapshot();
+    QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
+    STSYNC_CHECK(!source.busy());
+    if (source.busy()) { source.cancel(); return; }
+    STSYNC_CHECK(cancelled_at_verification);
+    QJsonObject page;
+    STSYNC_CHECK(!source.page(mapping, snapshot, 0, &page, &error));
+    STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot)));
+    STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
+}
