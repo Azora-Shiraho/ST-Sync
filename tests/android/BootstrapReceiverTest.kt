@@ -61,14 +61,24 @@ private class ReceiverMemoryStore(private val root: File) : BootstrapReceiveStor
         val directory = File(root, "blobs/$id").apply { mkdirs() }
         return File(directory, "$ordinal.${if (partial) "partial" else "blob"}")
     }
-    override fun finish(id: String) {
-        synchronized(this) {
+    @Synchronized override fun finish(id: String, checkCancelled: () -> Unit) {
+        val original = requireNotNull(jobs[id])
+        try {
+            checkCancelled()
             check(!failFinish) { "injected finish persistence failure" }
-            val job = requireNotNull(jobs[id])
-            require(job.sealed && (0 until job.files).all { id to it in verified })
-            jobs[id] = job.copy(state = "ready_for_import")
+            require(original.sealed && (0 until original.files).all { id to it in verified })
+            jobs[id] = original.copy(state = "ready_for_import")
+            duringFinish?.invoke()
+            checkCancelled()
+        } catch (error: Exception) {
+            jobs[id] = original
+            throw error
         }
-        duringFinish?.invoke()
+    }
+    @Synchronized override fun completion(id: String, expected: InstanceBootstrapStore.Job): BootstrapCompletionState {
+        val job = jobs[id] ?: return BootstrapCompletionState.UNKNOWN
+        if (job.copy(state = expected.state) != expected) return BootstrapCompletionState.UNKNOWN
+        return if (job.state == "ready_for_import") BootstrapCompletionState.READY else BootstrapCompletionState.NOT_READY
     }
     override fun close() { closed.countDown() }
 }

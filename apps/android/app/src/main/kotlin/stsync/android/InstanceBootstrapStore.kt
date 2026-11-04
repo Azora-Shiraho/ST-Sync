@@ -2,6 +2,7 @@ package stsync.android
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
@@ -15,6 +16,7 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     @Synchronized override fun close() = helper.close()
     private val privateRoot = context.filesDir
     private val root = File(privateRoot, "instance-bootstrap")
+    private val databasePath = context.getDatabasePath("instance-bootstrap.db")
     private val helper = object : SQLiteOpenHelper(context, "instance-bootstrap.db", null, 1) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE jobs (id TEXT PRIMARY KEY, scope TEXT NOT NULL, snapshot TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, files INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, index_digest TEXT NOT NULL DEFAULT '', next_page INTEGER NOT NULL DEFAULT 0, received_files INTEGER NOT NULL DEFAULT 0, received_bytes INTEGER NOT NULL DEFAULT 0, sealed INTEGER NOT NULL DEFAULT 0)")
@@ -24,7 +26,8 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
         }
         override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { error("unsupported bootstrap schema migration") }
     }
-    private val db get() = helper.writableDatabase
+    private var openedDatabase: SQLiteDatabase? = null
+    private val db get() = helper.writableDatabase.also { openedDatabase = it }
     internal data class Job(val scope: BootstrapProtocol.Scope, val snapshot: String, val state: String,
         val files: Long, val bytes: Long, val indexDigest: String, val nextPage: Long,
         val receivedFiles: Long, val receivedBytes: Long, val sealed: Boolean)
@@ -55,7 +58,8 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
             put("id", scope.job); put("scope", json.toString()); put("state", "preparing")
         })
     }
-    @Synchronized internal fun job(id: String): Job? = db.rawQuery("SELECT * FROM jobs WHERE id=?", arrayOf(id)).use { c ->
+    @Synchronized internal fun job(id: String): Job? = readJob(db, id)
+    private fun readJob(database: SQLiteDatabase, id: String): Job? = database.rawQuery("SELECT * FROM jobs WHERE id=?", arrayOf(id)).use { c ->
         if (!c.moveToFirst()) return@use null
         fun s(name: String) = c.getString(c.getColumnIndexOrThrow(name))
         fun n(name: String) = c.getLong(c.getColumnIndexOrThrow(name))
@@ -153,13 +157,47 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
         require(directory.mkdirs() || directory.isDirectory)
         return BootstrapFiles.child(directory, "$ordinal.${if (partial) "partial" else "blob"}")
     }
-    @Synchronized internal fun finish(id: String) {
-        val job = requireNotNull(job(id)); require(job.sealed && indexDigest(id) == job.indexDigest)
-        db.rawQuery("SELECT COUNT(*) FROM entries WHERE job=? AND verified=1", arrayOf(id)).use {
-            require(it.moveToFirst() && it.getLong(0) == job.files) { "初始化文件尚未全部校验" }
-        }
-        state(id, "ready_for_import")
+    @Synchronized internal fun finish(id: String, checkCancelled: () -> Unit = {}) {
+        db.beginTransaction()
+        try {
+            checkCancelled()
+            val job = requireNotNull(job(id)); require(job.sealed && indexDigest(id) == job.indexDigest)
+            db.rawQuery("SELECT COUNT(*) FROM entries WHERE job=? AND verified=1", arrayOf(id)).use {
+                require(it.moveToFirst() && it.getLong(0) == job.files) { "初始化文件尚未全部校验" }
+            }
+            state(id, "ready_for_import")
+            // An observed cancellation rolls back readiness even if the later
+            // attempt to persist a cancelled state also fails. Once this check
+            // passes and the transaction commits, completion wins late cancels.
+            checkCancelled()
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
+    // A thrown commit/return does not prove rollback. Never use the writer's
+    // potentially uncommitted view, and never create or repair a database here.
+    @Synchronized internal fun completion(id: String, expected: Job): BootstrapCompletionState = try {
+        if (openedDatabase?.let { it.isOpen && it.inTransaction() } == true) BootstrapCompletionState.UNKNOWN else
+            SQLiteDatabase.openDatabase(databasePath.path, null, SQLiteDatabase.OPEN_READONLY,
+                DatabaseErrorHandler { }).use { reader ->
+                val observed = readJob(reader, id) ?: return@use BootstrapCompletionState.UNKNOWN
+                if (observed.copy(state = expected.state) != expected) return@use BootstrapCompletionState.UNKNOWN
+                if (observed.state != "ready_for_import") return@use BootstrapCompletionState.NOT_READY
+                val digest = MessageDigest.getInstance("SHA-256")
+                var files = 0L; var bytes = 0L
+                reader.rawQuery("SELECT canonical,verified FROM entries WHERE job=? ORDER BY ordinal", arrayOf(id)).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        check(cursor.getInt(1) == 1) { "unverified completion readback" }
+                        val canonical = cursor.getString(0)
+                        val entry = BootstrapProtocol.entry(JSONObject(canonical))
+                        check(entry.id == files && entry.size <= observed.bytes - bytes) { "invalid completion readback totals" }
+                        digest.update((canonical + "\n").toByteArray(Charsets.UTF_8))
+                        files++; bytes += entry.size
+                    }
+                }
+                if (files != observed.files || bytes != observed.bytes || BootstrapProtocol.hex(digest) != observed.indexDigest ||
+                    readJob(reader, id) != observed) BootstrapCompletionState.UNKNOWN else BootstrapCompletionState.READY
+            }
+    } catch (_: Exception) { BootstrapCompletionState.UNKNOWN }
     // The caller owns a new private directory. Existing destinations are never reused.
     // Rehash on handoff, not merely when the network transfer ends.
     @Synchronized fun materializeVerified(jobId: String, destination: File, checkCancelled: () -> Unit = {}): File {

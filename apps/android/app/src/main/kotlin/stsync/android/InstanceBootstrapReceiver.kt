@@ -180,12 +180,24 @@ class InstanceBootstrapReceiver internal constructor(
                 require(b.getString("scope_digest") == job.scope.digest() && b.getString("index_digest") == job.indexDigest &&
                     BootstrapProtocol.decimal(b, "total_files") == job.files && BootstrapProtocol.decimal(b, "total_bytes") == job.bytes)
                 check(!cancellation.get()) { "初始化已取消或连接失效" }
-                store.finish(jobId)
-                // A cancellation arriving during the SQLite commit wins before UI/import readiness is published.
-                if (cancellation.get()) {
-                    store.state(jobId, cancellationPhase)
-                    error("初始化已取消或连接失效")
+                try {
+                    store.finish(jobId) { check(!cancellation.get()) { "初始化已取消或连接失效" } }
+                } catch (error: Exception) {
+                    when (runCatching { store.completion(jobId, job) }.getOrDefault(BootstrapCompletionState.UNKNOWN)) {
+                        BootstrapCompletionState.READY -> Unit // Independently confirmed successful commit.
+                        BootstrapCompletionState.NOT_READY -> throw error
+                        BootstrapCompletionState.UNKNOWN -> {
+                            // No best-effort downgrade: it could overwrite a completed job.
+                            active = false; streamOwner = 0
+                            state.value = state.value.copy(phase = "completion_unknown", currentPath = "",
+                                detail = "完成提交结果无法确认，接收已停止；不能确认完成、失败或取消，请重新核对作业。")
+                            return@post
+                        }
+                    }
                 }
+                // Successful completion is now durable. A cancel arriving after
+                // the store's final check must not rewrite it on a best-effort
+                // basis or claim cancellation succeeded when that write fails.
                 active = false; streamOwner = 0
                 state.value = state.value.copy(phase = "ready_for_import", currentPath = "", detail = "全部文件已完整核验，可导入独立实例")
             }
@@ -266,8 +278,18 @@ class InstanceBootstrapReceiver internal constructor(
     private fun interrupt(phase: String, detail: String) {
         runCatching { output?.close() }; output = null; hasher = null; current = null; streamOwner = 0; pagePending = false
         if (active && jobId.isNotEmpty()) {
-            runCatching { store.state(jobId, phase) }
-            state.value = state.value.copy(phase = phase, currentPath = "", detail = detail)
+            try {
+                store.state(jobId, phase)
+                state.value = state.value.copy(phase = phase, currentPath = "", detail = detail)
+            } catch (error: Exception) {
+                val outcome = when (phase) {
+                    "cancelled" -> "不能确认取消成功"
+                    "interrupted" -> "不能确认暂停或中断状态"
+                    else -> "不能确认失败状态已保存"
+                }
+                state.value = state.value.copy(phase = "persistence_failed", currentPath = "",
+                    detail = "接收已停止，但状态保存失败；$outcome，请重新核对作业。" + (error.message ?: ""))
+            }
         }
         active = false
     }

@@ -195,6 +195,23 @@ class InstanceBootstrapStoreTest {
         assertEquals(3L, store.verifiedDescriptor(jobId).files)
     }
 
+    @Test fun independentCompletionReadbackChecksIdentityIndexTotalsAndVerifiedFlags() {
+        prepare(); store.page(jobId, 0, entries, false)
+        entries.forEach { store.content(jobId, it.id).writeText(payloads[it.id.toInt()]); store.markVerified(jobId, it.id) }
+        val expected = requireNotNull(store.job(jobId))
+        assertEquals(BootstrapCompletionState.NOT_READY, store.completion(jobId, expected))
+        store.finish(jobId)
+        assertEquals(BootstrapCompletionState.READY, store.completion(jobId, expected))
+        database { it.execSQL("UPDATE entries SET verified=0 WHERE ordinal=1") }
+        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected))
+        database { it.execSQL("UPDATE entries SET verified=1 WHERE ordinal=1"); it.execSQL("UPDATE jobs SET bytes=bytes+1") }
+        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected))
+        database { it.execSQL("UPDATE jobs SET bytes=bytes-1"); it.execSQL("UPDATE entries SET canonical=? WHERE ordinal=1", arrayOf(entries[1].copy(digest = BootstrapFiles.digest("changed".toByteArray())).canonical())) }
+        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected))
+        database { it.execSQL("UPDATE entries SET canonical=? WHERE ordinal=1", arrayOf(entries[1].canonical())); it.execSQL("UPDATE jobs SET snapshot='changed'") }
+        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected))
+    }
+
     @Test fun changedVerifiedBlobAndCancelledCopyNeverValidateAnImportOrTouchOldData() {
         val old = File(context.filesDir, "old-data/card.json").apply { parentFile!!.mkdirs(); writeText("keep old data") }
         storeAll(); reopen()

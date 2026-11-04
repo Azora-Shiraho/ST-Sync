@@ -2,6 +2,8 @@ package stsync.android
 
 import java.io.File
 
+internal enum class BootstrapCompletionState { READY, NOT_READY, UNKNOWN }
+
 // The receiver owns sequencing; this boundary preserves the durable store's semantics.
 // Host tests can inject failures without substituting the actual receiver or file I/O.
 internal interface BootstrapReceiveStore : AutoCloseable {
@@ -14,7 +16,9 @@ internal interface BootstrapReceiveStore : AutoCloseable {
     fun verified(id: String, ordinal: Long): Boolean
     fun markVerified(id: String, ordinal: Long)
     fun content(id: String, ordinal: Long, partial: Boolean = false): File
-    fun finish(id: String)
+    // Cancellation checked by the store before its atomic completion commit.
+    fun finish(id: String, checkCancelled: () -> Unit = {})
+    fun completion(id: String, expected: InstanceBootstrapStore.Job): BootstrapCompletionState
 }
 
 internal class BootstrapReceiveDatabase(private val store: InstanceBootstrapStore) : BootstrapReceiveStore {
@@ -29,6 +33,7 @@ internal class BootstrapReceiveDatabase(private val store: InstanceBootstrapStor
     override fun verified(id: String, ordinal: Long) = store.verified(id, ordinal)
     override fun markVerified(id: String, ordinal: Long) = store.markVerified(id, ordinal)
     override fun content(id: String, ordinal: Long, partial: Boolean) = store.content(id, ordinal, partial)
-    override fun finish(id: String) = store.finish(id)
+    override fun finish(id: String, checkCancelled: () -> Unit) = store.finish(id, checkCancelled)
+    override fun completion(id: String, expected: InstanceBootstrapStore.Job) = store.completion(id, expected)
     override fun close() = store.close()
 }
