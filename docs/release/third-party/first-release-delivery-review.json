@@ -52,20 +52,25 @@
       "path": "build/delivery/0.1.1-third-party-source-materials-20261104/git-extra-checksum-addendum.zip",
       "bytes": 7961,
       "sha256": "bb2ea395ac552ff4521de374025cc4869773383b82d9c78dbdfa6ba22a93d9ee"
+    },
+    {
+      "path": "build/delivery/0.1.1-portablegit-source-binding-20261104/PortableGit-runtime-gcc-source-binding-addendum.zip",
+      "bytes": 24840177,
+      "sha256": "2823779e808d388305f0a75fc19016e5d342e0d1a027741de588203b2b7cba9f"
     }
   ],
   "fullMaterialRoles": [
     "Original Node/npm/PortableGit notices and index; original texts are also inside the full application ZIP",
-    "Collected PortableGit corresponding-source candidate set, fixed recipes and patches; requires final effective-source correspondence review",
-    "Explicit git-extra recipe checksum correction, distributed alongside unchanged source material archive"
+    "Collected PortableGit source set, fixed recipes and patches; requested MSYS46-patch runtime and GCC15.2 bindings supplemented by separate review/addendum",
+    "Explicit git-extra recipe checksum correction, distributed alongside unchanged source material archive",
+    "MSYS effective source and fixed22c9553 source, full46-patch recipe; GCC15.2 effective recipes/36patches and exact five-DLL official-package bindings"
   ],
   "missingMaterialAssessment": {
     "knownPhysicalNoticeOrSourceArchiveMissing": false,
     "fullCorrespondingSourceReviewComplete": false,
-    "specificOpenReview": [
-      "Confirm msys2-runtime effective upstream tree plus GFW46-patch set against shipped22c9553 revision; materials present, official38-patch recipe alone is insufficient",
-      "Finish per-component effective recipe/source review using inventory and supplements; do not promote candidate mappings into157 certified bindings"
-    ]
+    "requestedOutstandingRuntimeBindingsComplete": true,
+    "specificOpenReview": [],
+    "reviewScope": "Requested outstanding MSYS runtime and GCC15.2 effective-source correspondences reviewed. Aggregate157 historical candidate mappings retain their original evidence grades; this narrow review does not certify every mapping or legal compliance. No newly identified physical material gap."
   },
   "oldBinaryUpgradeSupported": false,
   "runtimeAutoDownloadImplemented": false,

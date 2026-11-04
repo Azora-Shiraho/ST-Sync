@@ -29,3 +29,5 @@
 [精简版子集复核](../0.1.1-精简版首发交付复核-20261104.md)记录5项子集文件，不代表整个首发范围。Graphics-Path-1.0.1-source-binding.json、原始Apache全文和明确标注的原生版权头索引补齐原生材料；MSVC-Runtime-2015-2022-terms.txt补运行库使用条款。animation-timing-review.json保留动效失败及原包对照结论。所有大型归档仍在被忽略的build目录，不进入Git。
 
 [双版本联合复核](../0.1.1-Windows双版本首发交付复核-20261104.md)与first-release-delivery-review.json是当前首发清单，覆盖两个Windows包、Android和各自附件。Windows-full-environment-materials.json列明新增环境原文索引、已备PortableGit源码/修正和具体对应性复核边界；不把157个候选映射统一标为已证明。
+
+最新指定来源复核见[PortableGit运行库源码对应复核](../0.1.1-PortableGit运行库源码对应复核-20261104.md)及runtime-gcc-source-binding.json：记录46补丁所得源码与固定22c9553源码的8个CI/测试差异、五处GCC DLL官方包字节匹配与配方/36补丁摘要，新增独立补充附件。当前联合清单为10项；此前清单与候选映射保留原证据范围。

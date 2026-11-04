@@ -1,6 +1,6 @@
 # Android 版安装与升级说明
 
-Android 首版交付文件为签名 Release APK：`build/candidates/2026-10-28/ST-Sync-0.1.1-Android-signed.apk`。
+当前 Android 新装候选为正式包名 `stsync.android` 的 0.1.1/code3 签名 APK，包含运行环境，尚未正式发布。文件身份见[联合交付清单](../release/third-party/first-release-delivery-review.json)，版本选择与限制见[发布说明草稿](../release/0.1.1-发布说明草稿.md)。
 
 ## 安装
 
@@ -8,8 +8,8 @@ Android 首版交付文件为签名 Release APK：`build/candidates/2026-10-28/S
 
 ## 升级
 
-打开同一发布渠道的新版签名 APK，并选择更新。更新会保留 ST-Sync 的设置、设备身份、任务记录和应用内酒馆资料。已验收 0.1.0 到 0.1.1 的同签名升级。
+本轮 code3 候选在 Redmi 完成的是首次安装与隔离资料联测，首版支持范围为全新安装。历史同签名升级记录绑定当时的旧候选，不能证明当前包覆盖已有版本后的兼容性；当前候选不保证升级保留结果。
 
 升级前保留原应用，不要先卸载或清除应用数据。卸载或清除数据会移除应用私有空间中的内容。通过系统文件夹选择器管理的酒馆目录位于所选位置。
 
-日常安装使用上述 Release APK。独立包名的 Release QA APK 用于隔离验收。
+新装使用上述正式包名签名候选。独立包名的 QA APK 用于隔离验收，不作为交付包。

@@ -36,6 +36,8 @@
 | 修改样本 | `tests/fixtures/README.md` |
 | 构建、测试或环境准备 | `docs/构建与验证环境.md` |
 
+发布资料、许可附件或发布说明任务还须读取 `docs/release/AGENTS.md` 与 `docs/release/README.md`。
+
 ## 4. 约定
 
 - 文档正文、提交信息与发布说明使用简体中文；代码标识符与代码注释使用英文。

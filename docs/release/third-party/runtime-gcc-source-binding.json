@@ -1,0 +1,826 @@
+{
+  "status": "requested-msys-runtime-and-gcc-source-correspondence-reviewed",
+  "windowsFullSha256": "f2254b8b8cefdd73cc7cfadb5459360544399f41df63daf05437164dc36b68b1",
+  "msys": {
+    "upstreamCommit": "2ae6825d022ac4450cef168ce066d68810b3a6e2",
+    "upstreamTag": "cygwin-3.6.5",
+    "upstreamTree": "142e92cc6898ad570c24276ecc984ebb55bf3811",
+    "baseArchiveSha256": "a47fbb6b35c13af8cb95e518a66316615a0e1bade268a42b5cd813cbe247178e",
+    "recipeVcsDigest": "8c563e2cdbb1be14eadd44ff806e5f115575cf6502e4d9aed86070ae644441bc",
+    "verifiedLocalSourceFiles": [
+      {
+        "path": "msys2-runtime.commit",
+        "sha256": "2a6e001efe3aad241d0f8c5d53e05ac00fb823f947406780bf0ba22a3646a49d"
+      },
+      {
+        "path": "0001-Mention-the-extremely-useful-small_printf-function.patch",
+        "sha256": "79b6ee3b769886e49f28d2f8079493e2845f6c14354c6ba42ce9ed47d93147dc"
+      },
+      {
+        "path": "0002-Allow-native-symlinks-to-non-existing-targets-in-nat.patch",
+        "sha256": "b06214c0e66ef3a3ac93485305eb201aa130ecd1b0161b679cd777175c9b05ba"
+      },
+      {
+        "path": "0003-WIP-Handle-8-bit-characters-under-LOCALE-C.patch",
+        "sha256": "86783b1c51cb1c0f483a6e74b1f8a165dff73907939798bbbf8bf06346e491f5"
+      },
+      {
+        "path": "0004-Make-paths-WCS-MBS-conversion-explicit.patch",
+        "sha256": "824050ec952d64e4c54566c8ce7cf2585c6704a6c3cbcb1c5500f3e4777fca0a"
+      },
+      {
+        "path": "0005-Use-MB_CUR_MAX-6-by-default.patch",
+        "sha256": "b3bdb60c6ae7f2e64f2dd6eb54864a5ad840917f3be818d8165cebb0482fd787"
+      },
+      {
+        "path": "0006-msys2-runtime-restore-fast-path-for-current-user-pri.patch",
+        "sha256": "1f62e630e98133772624f60a855ef6c0dd8138e121d5e725e0b52070d4be0618"
+      },
+      {
+        "path": "0007-Fix-msys-library-name-in-import-libraries.patch",
+        "sha256": "36c1cac78144de8cc122bba40ddc11266f8657879fcd3230135ecb04799f63b0"
+      },
+      {
+        "path": "0008-Rename-dll-from-cygwin-to-msys.patch",
+        "sha256": "25b3bec54dac1ecc844f249ac759dade99c8f3005c412bcad2310fef8235be1e"
+      },
+      {
+        "path": "0009-Add-functionality-for-converting-UNIX-paths-in-argum.patch",
+        "sha256": "89e3963ddc270f5bc7ccc8985965c632608ebdce094b841fc32e2a54baa952bf"
+      },
+      {
+        "path": "0010-Add-functionality-for-changing-OS-name-via-MSYSTEM-e.patch",
+        "sha256": "a30bd23b2260bf6fec6ab09f7a19aaf7ce7304b974280b6dc9fc653a668d892b"
+      },
+      {
+        "path": "0011-Move-root-to-usr.-Change-sorting-mount-points.-By-de.patch",
+        "sha256": "0fba87e5c0e82044f076cdd62d34d16cdf52bd126b38791d5c2313aacd7c6d29"
+      },
+      {
+        "path": "0012-Instead-of-creating-Cygwin-symlinks-use-deep-copy-by.patch",
+        "sha256": "7164b5fd2adc20fbf83c133607431bedd93003e9242edf6f6dda700145e6077f"
+      },
+      {
+        "path": "0013-Automatically-rewrite-TERM-msys-to-TERM-cygwin.patch",
+        "sha256": "9176f602f89011c70e0223bb0422c5715b91dbbe287a26206ffcb684d51ca221"
+      },
+      {
+        "path": "0014-Do-not-convert-environment-for-strace.patch",
+        "sha256": "93c28f2820ed8c2c852a1e163567f963ebf0b8328e368f3315fad7bb0a767e53"
+      },
+      {
+        "path": "0015-strace.cc-Don-t-set-MSYS-noglob.patch",
+        "sha256": "3c8baeb37aa0059af479ba1c98c76ee71dc00b70bab4e7fb47cc45361cc01f47"
+      },
+      {
+        "path": "0016-Add-debugging-for-strace-make_command_line.patch",
+        "sha256": "9f21aec99b9a79c8b1a1cc7cf798a1263de61cddf7b6359a55666ab57a4bc38f"
+      },
+      {
+        "path": "0017-strace-quiet-be-really-quiet.patch",
+        "sha256": "d68cd0b7e0c98673abb5a78a6e98daccd2bf575f92b62751db0e462e66247d59"
+      },
+      {
+        "path": "0018-path_conv-special-case-root-directory-to-have-traili.patch",
+        "sha256": "98b694abafe0ff6e9ce9dcbc39a2a9461ff735d897b805650d0f3bdf7bb9bee5"
+      },
+      {
+        "path": "0019-When-converting-to-a-Unix-path-avoid-double-trailing.patch",
+        "sha256": "8e09a938b61b9dcd7b787138bc4e30861be28c584e9afeffdc6ecb6b27d4ff9f"
+      },
+      {
+        "path": "0020-msys2_path_conv-pass-PC_NOFULL-to-path_conv.patch",
+        "sha256": "ae5d77339f3d8c0ff6d1004bce80d7d16c1448454aeed9f7ee978c5e54482de7"
+      },
+      {
+        "path": "0021-path-conversion-Introduce-ability-to-switch-off-conv.patch",
+        "sha256": "16042a109d5bfe1a533c17ed72fb8d9f11ea5df2338f476e2ac7106fabc3ae07"
+      },
+      {
+        "path": "0022-dcrt0.cc-Untangle-allow_glob-from-winshell.patch",
+        "sha256": "7cab0c1d8e3587fd012de29d4784d0ab2d77f44fe31aabb1165eb2568e743d18"
+      },
+      {
+        "path": "0023-dcrt0.cc-globify-Don-t-quote-literal-strings-differe.patch",
+        "sha256": "e543709d287198c3a3130a4e1a866bbbee3c1edc27d2734fe8134235c66a48d2"
+      },
+      {
+        "path": "0024-Add-debugging-for-build_argv.patch",
+        "sha256": "53a6b96372fbf2fee14ddc3a9a6dbe380b279875330365ab7dde4964a1115e17"
+      },
+      {
+        "path": "0025-environ.cc-New-facility-environment-variable-MSYS2_E.patch",
+        "sha256": "2ae3fed25ff0547a2fb31c4e54381b8e54778660efb43103d171eaf49cdb6815"
+      },
+      {
+        "path": "0026-Introduce-the-enable_pcon-value-for-MSYS.patch",
+        "sha256": "784638bc9fbac49868d1a483dee1591dfd16fef3da1f5eda540e49b5c4d36d47"
+      },
+      {
+        "path": "0027-popen-call-usr-bin-sh-instead-of-bin-sh.patch",
+        "sha256": "932e8e25897c3bc567c800a5be1c296555b07dddf9ada052711dbe21030b1115"
+      },
+      {
+        "path": "0028-Expose-full-command-lines-to-other-Win32-processes-b.patch",
+        "sha256": "c102f429d2dba9c14e9d60ba60f7e26ef03c08ffcb4d48f232fb68623d3223eb"
+      },
+      {
+        "path": "0029-Add-a-helper-to-obtain-a-function-s-address-in-kerne.patch",
+        "sha256": "8a9b23e12844f069f0f40e8a436300ca9d8c69f9571d5ae4b997b6c0ef7ff61c"
+      },
+      {
+        "path": "0030-Emulate-GenerateConsoleCtrlEvent-upon-Ctrl-C.patch",
+        "sha256": "957ac2e8b3fbac31bb742feaa3e48ad5a09051c046cae2f5a50af8b7c7ef83b0"
+      },
+      {
+        "path": "0031-kill-kill-Win32-processes-more-gently.patch",
+        "sha256": "82e6b1aab710622fe7aa034769e8150d34b5b0e1bd72705de1ba8bebfdaa9558"
+      },
+      {
+        "path": "0032-Cygwin-make-option-for-native-inner-link-handling.patch",
+        "sha256": "ed15a0910c5d994dc0d4b08407a44f0a97f39392c328b5173fcdd9d0e25a013d"
+      },
+      {
+        "path": "0033-docs-skip-building-texinfo-and-PDF-files.patch",
+        "sha256": "b52b768cb236363286bf8205d0d915162167de4e11a94111ec60d36d3e5d3156"
+      },
+      {
+        "path": "0034-install-libs-depend-on-the-toollibs.patch",
+        "sha256": "ad254dbc2732095247f12eb4f7a00bb6bcac099268a610be7b0bbe782010ee6e"
+      },
+      {
+        "path": "0035-POSIX-ify-the-SHELL-variable.patch",
+        "sha256": "98cc8a2dfd8fbd2b6a2390a16c177583d4d1c77a6fba4d165f65873c8602107e"
+      },
+      {
+        "path": "0036-Handle-ORIGINAL_PATH-just-like-PATH.patch",
+        "sha256": "720c047842771b8c1d269c403bbf2d6c12af3bc858e8b4a47dd40c2d1efdcd1c"
+      },
+      {
+        "path": "0037-uname-allow-setting-the-system-name-to-CYGWIN.patch",
+        "sha256": "9ce2f27543da45c2dd27950f06952dbdadc3ff5b763334b2c1a972ce2e3a7b78"
+      },
+      {
+        "path": "0038-Pass-environment-variables-with-empty-values.patch",
+        "sha256": "56070bf26014f9e90101a653c52b31a2d1ed3194dbee69b9a0b930df90eefd22"
+      },
+      {
+        "path": "0039-Optionally-disallow-empty-environment-values-again.patch",
+        "sha256": "778c696f235d77b4886dcf66ab51120bdc7cb78f7253e3ebaff7853080ec02f5"
+      },
+      {
+        "path": "0040-build_env-respect-the-MSYS-environment-variable.patch",
+        "sha256": "9ae9544bdd9c5b7bbecdd83606bda937795a6474c7daba0b2c032f0122ebff9a"
+      },
+      {
+        "path": "0041-Revert-Cygwin-Enable-dynamicbase-on-the-Cygwin-DLL-b.patch",
+        "sha256": "16d7506a767ffd5f99b4f8be5bb747e7159769e3b58d2896752b3d466411c7a7"
+      },
+      {
+        "path": "0042-Avoid-sharing-cygheaps-across-Cygwin-versions.patch",
+        "sha256": "08b4d3ddf65bf2c823d4f45ee3d79d34ee1f6fa50fa68059523f19c6e0ce64d5"
+      },
+      {
+        "path": "0043-uname-report-msys2-runtime-commit-hash-too.patch",
+        "sha256": "413175606d64a9584309021ed5a70683de24dd4e086280d89c4415f81a42bad7"
+      },
+      {
+        "path": "0044-Cygwin-Adjust-CWD-magic-to-accommodate-for-the-lates.patch",
+        "sha256": "b9b14753b2302e13253f51ca977cb44ce781c1e1f8aae86b3d2357d9133acec4"
+      },
+      {
+        "path": "0045-fixup-Add-functionality-for-converting-UNIX-paths-in.patch",
+        "sha256": "41984c78b1fb7db10cf806f188cb38e2d99d30dbb871931d7c7ea477d7022df8"
+      },
+      {
+        "path": "0046-Change-the-default-base-address-for-x86_64.patch",
+        "sha256": "2154e4dac82db3456fa36c6b0c7d6c1cbc2ef1e69c10e142c4f66e5f7100d9b8"
+      }
+    ],
+    "patches": [
+      {
+        "number": 1,
+        "name": "0001-Mention-the-extremely-useful-small_printf-function.patch",
+        "tree": "de38ce7994ff837018d666983bc5fdf8fb6dc252"
+      },
+      {
+        "number": 2,
+        "name": "0002-Allow-native-symlinks-to-non-existing-targets-in-nat.patch",
+        "tree": "9ba4c4b16c765160a560d09170fd1b748578dfa5"
+      },
+      {
+        "number": 3,
+        "name": "0003-WIP-Handle-8-bit-characters-under-LOCALE-C.patch",
+        "tree": "184bfbb5b3ba276abc6ebc4894a12e22e3006f13"
+      },
+      {
+        "number": 4,
+        "name": "0004-Make-paths-WCS-MBS-conversion-explicit.patch",
+        "tree": "c7a432a6544ebe1954f62b7a3cb96def5b7166d0"
+      },
+      {
+        "number": 5,
+        "name": "0005-Use-MB_CUR_MAX-6-by-default.patch",
+        "tree": "f32852a8bfd18dd4bafd0a7ed374ce75161798d4"
+      },
+      {
+        "number": 6,
+        "name": "0006-msys2-runtime-restore-fast-path-for-current-user-pri.patch",
+        "tree": "6e61a9537ed3f2d07d2fc9c33a1b662a549d195c"
+      },
+      {
+        "number": 7,
+        "name": "0007-Fix-msys-library-name-in-import-libraries.patch",
+        "tree": "d065d9d96311e392a31726d29bc29e3ae13cd7bb"
+      },
+      {
+        "number": 8,
+        "name": "0008-Rename-dll-from-cygwin-to-msys.patch",
+        "tree": "b1b0409175c96ed2c52d278c081c90b44034375b"
+      },
+      {
+        "number": 9,
+        "name": "0009-Add-functionality-for-converting-UNIX-paths-in-argum.patch",
+        "tree": "4a0db712e44d8d089b21ea5e16645f6da0ab6bcb"
+      },
+      {
+        "number": 10,
+        "name": "0010-Add-functionality-for-changing-OS-name-via-MSYSTEM-e.patch",
+        "tree": "c00e5c1ba21cafc34e488c32c900c41fd1cb1f44"
+      },
+      {
+        "number": 11,
+        "name": "0011-Move-root-to-usr.-Change-sorting-mount-points.-By-de.patch",
+        "tree": "9c9f03509f8db7a7a8fcba41e27c3b90e65dd839"
+      },
+      {
+        "number": 12,
+        "name": "0012-Instead-of-creating-Cygwin-symlinks-use-deep-copy-by.patch",
+        "tree": "5fc07f9c3b6547f3e8871ef14ab9b119215fd8b8"
+      },
+      {
+        "number": 13,
+        "name": "0013-Automatically-rewrite-TERM-msys-to-TERM-cygwin.patch",
+        "tree": "9e3f38d672edf98004d99547416c957edd5b08ef"
+      },
+      {
+        "number": 14,
+        "name": "0014-Do-not-convert-environment-for-strace.patch",
+        "tree": "87950712c02d9a032ccdb4ac4b55fa7a1391efb6"
+      },
+      {
+        "number": 15,
+        "name": "0015-strace.cc-Don-t-set-MSYS-noglob.patch",
+        "tree": "3a9a3e0c790508212ba249757e7bb961ac5b7126"
+      },
+      {
+        "number": 16,
+        "name": "0016-Add-debugging-for-strace-make_command_line.patch",
+        "tree": "a915018ab2fe095d6114521387b80322fc00b0e6"
+      },
+      {
+        "number": 17,
+        "name": "0017-strace-quiet-be-really-quiet.patch",
+        "tree": "cb328ebc602e9588b2349f0fd45e23c1d4153df9"
+      },
+      {
+        "number": 18,
+        "name": "0018-path_conv-special-case-root-directory-to-have-traili.patch",
+        "tree": "ea2140ba9b0d436c1eb7efe783bc108e339b6060"
+      },
+      {
+        "number": 19,
+        "name": "0019-When-converting-to-a-Unix-path-avoid-double-trailing.patch",
+        "tree": "cd2165a2936d69f27ef018eb1ec0c8cdab5bd842"
+      },
+      {
+        "number": 20,
+        "name": "0020-msys2_path_conv-pass-PC_NOFULL-to-path_conv.patch",
+        "tree": "be3b1852f7ce03d70d166ff7115a2aaf4cfc9fa2"
+      },
+      {
+        "number": 21,
+        "name": "0021-path-conversion-Introduce-ability-to-switch-off-conv.patch",
+        "tree": "2fe1ac4532c98738007c3ef3ec792a080ea6412a"
+      },
+      {
+        "number": 22,
+        "name": "0022-dcrt0.cc-Untangle-allow_glob-from-winshell.patch",
+        "tree": "605c3888648a721c0bb01392580b04a62fca644f"
+      },
+      {
+        "number": 23,
+        "name": "0023-dcrt0.cc-globify-Don-t-quote-literal-strings-differe.patch",
+        "tree": "a2ccc8a0bc347a18b166b6a38a28a3d272d1cc4f"
+      },
+      {
+        "number": 24,
+        "name": "0024-Add-debugging-for-build_argv.patch",
+        "tree": "a636b5614b44444e8e9377e75f147fb9392b587e"
+      },
+      {
+        "number": 25,
+        "name": "0025-environ.cc-New-facility-environment-variable-MSYS2_E.patch",
+        "tree": "88721a75df5030039b556e345be9ae2da569d723"
+      },
+      {
+        "number": 26,
+        "name": "0026-Introduce-the-enable_pcon-value-for-MSYS.patch",
+        "tree": "2b829c0fd8c29262df7559ff6b9523047827296c"
+      },
+      {
+        "number": 27,
+        "name": "0027-popen-call-usr-bin-sh-instead-of-bin-sh.patch",
+        "tree": "91361e653a4786645995d77867d3a89417e8699b"
+      },
+      {
+        "number": 28,
+        "name": "0028-Expose-full-command-lines-to-other-Win32-processes-b.patch",
+        "tree": "6c908c86a52a0e6b1b8fcc7a7e006c260f0e1b7b"
+      },
+      {
+        "number": 29,
+        "name": "0029-Add-a-helper-to-obtain-a-function-s-address-in-kerne.patch",
+        "tree": "6676bf3d0c32174d3c4b2d53744c09c6dbb35f4e"
+      },
+      {
+        "number": 30,
+        "name": "0030-Emulate-GenerateConsoleCtrlEvent-upon-Ctrl-C.patch",
+        "tree": "d736a65c20ff78763c3ebd478e03f231d719b2d6"
+      },
+      {
+        "number": 31,
+        "name": "0031-kill-kill-Win32-processes-more-gently.patch",
+        "tree": "2312325b1b596f1fcc5868b9e16b86f1ac408276"
+      },
+      {
+        "number": 32,
+        "name": "0032-Cygwin-make-option-for-native-inner-link-handling.patch",
+        "tree": "705851214421821df5a4910cc01da14508f1b11a"
+      },
+      {
+        "number": 33,
+        "name": "0033-docs-skip-building-texinfo-and-PDF-files.patch",
+        "tree": "134e04abe963c16e3f2fac02c2191eeb348a534a"
+      },
+      {
+        "number": 34,
+        "name": "0034-install-libs-depend-on-the-toollibs.patch",
+        "tree": "7b6d654b4f864cd2f0acf4949c516e2e566a4379"
+      },
+      {
+        "number": 35,
+        "name": "0035-POSIX-ify-the-SHELL-variable.patch",
+        "tree": "246cda59588c2774c393b98321b24b299b914c37"
+      },
+      {
+        "number": 36,
+        "name": "0036-Handle-ORIGINAL_PATH-just-like-PATH.patch",
+        "tree": "d22ebd4740c6317ac180713d0bed27a7f0e310a4"
+      },
+      {
+        "number": 37,
+        "name": "0037-uname-allow-setting-the-system-name-to-CYGWIN.patch",
+        "tree": "a1f30ed4bf08179fa511185c6fdbaaa60c07418d"
+      },
+      {
+        "number": 38,
+        "name": "0038-Pass-environment-variables-with-empty-values.patch",
+        "tree": "358781f270c09a3e9b5cf1ae2bfa92a7167e6fb3"
+      },
+      {
+        "number": 39,
+        "name": "0039-Optionally-disallow-empty-environment-values-again.patch",
+        "tree": "84b7eced37901899a4acb19da0eb00fc98af518d"
+      },
+      {
+        "number": 40,
+        "name": "0040-build_env-respect-the-MSYS-environment-variable.patch",
+        "tree": "c04df104e9a12117cf70aa3e67096930e84a5216"
+      },
+      {
+        "number": 41,
+        "name": "0041-Revert-Cygwin-Enable-dynamicbase-on-the-Cygwin-DLL-b.patch",
+        "tree": "332e3264996f5c361b23f4da9af2b1bf632032cb"
+      },
+      {
+        "number": 42,
+        "name": "0042-Avoid-sharing-cygheaps-across-Cygwin-versions.patch",
+        "tree": "e742088322e53f29835d664c15229eba7d184197"
+      },
+      {
+        "number": 43,
+        "name": "0043-uname-report-msys2-runtime-commit-hash-too.patch",
+        "tree": "524bcf790a25a504260b4e1bbf27f2428df279c0"
+      },
+      {
+        "number": 44,
+        "name": "0044-Cygwin-Adjust-CWD-magic-to-accommodate-for-the-lates.patch",
+        "tree": "7023de2ee15b69627a96169d7846b4d86d5c0750"
+      },
+      {
+        "number": 45,
+        "name": "0045-fixup-Add-functionality-for-converting-UNIX-paths-in.patch",
+        "tree": "69eb3a9b5467c04ada7055830b10ad378a2b608a"
+      },
+      {
+        "number": 46,
+        "name": "0046-Change-the-default-base-address-for-x86_64.patch",
+        "tree": "ff9f801ba0558e803b7160b8f7b11bf14e0f66d5"
+      }
+    ],
+    "effectiveTree": "ff9f801ba0558e803b7160b8f7b11bf14e0f66d5",
+    "gfwRecordedCommit": "22c9553388114c3178f1f3e0e24db123c68d313a",
+    "gfwRecordedTree": "281badc2b7f37abb5c3a34e97fc40d3fb825e9f5",
+    "sourceTreeArchive": "effective-msys-runtime.tar",
+    "noRecipeOrBuildExecution": true,
+    "sourceIndexOnly": true,
+    "applicationMethod": "git apply --cached -C1, isolated index; no build or recipe execution",
+    "strictDefaultContext": "Patch11 failed default Git context; one-line context permits all46 patches; final runtime source bytes checked independently",
+    "differencesAgainstRecordedCommit": [
+      {
+        "path": ".github/dependabot.yml",
+        "patchedExists": false,
+        "recordedExists": true
+      },
+      {
+        "path": ".github/workflows/build.yaml",
+        "patchedExists": false,
+        "recordedExists": true
+      },
+      {
+        "path": ".github/workflows/cygwin.yml",
+        "patchedExists": true,
+        "recordedExists": true
+      },
+      {
+        "path": ".github/workflows/ui-tests.yml",
+        "patchedExists": false,
+        "recordedExists": true
+      },
+      {
+        "path": "ui-tests/.gitattributes",
+        "patchedExists": false,
+        "recordedExists": true
+      },
+      {
+        "path": "ui-tests/background-hook.ahk",
+        "patchedExists": false,
+        "recordedExists": true
+      },
+      {
+        "path": "ui-tests/ctrl-c.ahk",
+        "patchedExists": false,
+        "recordedExists": true
+      },
+      {
+        "path": "ui-tests/ui-test-library.ahk",
+        "patchedExists": false,
+        "recordedExists": true
+      }
+    ],
+    "allNonCiAndUiTestEntriesEqual": true,
+    "sourceTreeEntryCount": 6849,
+    "baseArchiveDigestNote": "Git archive bytes differ from historical makepkg VCS digest; immutable tag commit/tree verified; original recipe digest preserved, not overwritten",
+    "shippedDllSha256": "b41bfda735cd7686ab4c2b56b4cc6a6fc6c33992b1739626be94d7ae1e8eed0b",
+    "shippedEmbeddedRevision": "22c9553"
+  },
+  "gcc": [
+    {
+      "binaryPackage": "msys-gcc-libs.pkg.tar.zst",
+      "sourcePackage": "gcc-15.2.0-1.src.tar.zst",
+      "pkginfo": "# Generated by makepkg 6.1.0\npkgname = gcc-libs\npkgbase = gcc\nxdata = pkgtype=split\npkgver = 15.2.0-1\npkgdesc = Runtime libraries shipped by GCC\nurl = https://gcc.gnu.org/\nbuilddate = 1756037706\npackager = CI (msys2/msys2-autobuild/fd77359a/17188528406)\nsize = 3250280\narch = x86_64\nlicense = spdx:GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND GCC-exception-3.1 AND GFDL-1.3-or-later\nmakedepend = gcc\nmakedepend = binutils\nmakedepend = autotools\nmakedepend = isl-devel\nmakedepend = gmp-devel\nmakedepend = mpc-devel\nmakedepend = mpfr-devel\nmakedepend = zlib-devel\nmakedepend = windows-default-manifest\nmakedepend = gperf\n",
+      "buildinfo": "format = 2\npkgname = gcc-libs\npkgbase = gcc\npkgver = 15.2.0-1\npkgarch = x86_64\npkgbuild_sha256sum = 704a388a0a364b40eb1ecb8d9ee32f896bcea1ec5dfedbe0e48610e744b039a6\npackager = CI (msys2/msys2-autobuild/fd77359a/17188528406)\nbuilddate = 1756037706\nbuilddir = /d/S/B\nstartdir = /d/S/B\nbuildtool = makepkg\nbuildtoolver = 6.1.0\nbuildenv = !distcc\nbuildenv = color\nbuildenv = !ccache\nbuildenv = check\nbuildenv = !sign\noptions = strip\noptions = docs\noptions = !libtool\noptions = staticlibs\noptions = emptydirs\noptions = zipman\noptions = purge\noptions = !debug\noptions = !lto\noptions = !autodeps\ninstalled = autoconf-wrapper-20250528-1-any\ninstalled = autoconf2.13-2.13-6-any\ninstalled = autoconf2.69-2.69-4-any\ninstalled = autoconf2.71-2.71-4-any\ninstalled = autoconf2.72-2.72-3-any\ninstalled = automake-wrapper-20250528-1-any\ninstalled = automake1.11-1.11.6-6-any\ninstalled = automake1.12-1.12.6-6-any\ninstalled = automake1.13-1.13.4-7-any\ninstalled = automake1.14-1.14.1-6-any\ninstalled = automake1.15-1.15.1-4-any\ninstalled = automake1.16-1.16.5-1-any\ninstalled = automake1.17-1.17-1-any\ninstalled = automake1.18-1.18.1-1-any\ninstalled = autotools-2022.01.16-2-any\ninstalled = base-2022.06-1-any\ninstalled = base-devel-2024.11-1-any\ninstalled = bash-5.2.037-2-x86_64\ninstalled = bash-completion-2.16.0-1-any\ninstalled = binutils-2.45-1-x86_64\ninstalled = bison-3.8.2-5-x86_64\ninstalled = brotli-1.1.0-2-x86_64\ninstalled = bsdtar-3.8.1-1-x86_64\ninstalled = bzip2-1.0.8-4-x86_64\ninstalled = ca-certificates-20250419-1-any\ninstalled = coreutils-8.32-5-x86_64\ninstalled = curl-8.15.0-1-x86_64\ninstalled = dash-0.5.12-1-x86_64\ninstalled = db-6.2.32-5-x86_64\ninstalled = diffstat-1.68-1-x86_64\ninstalled = diffutils-3.12-1-x86_64\ninstalled = dos2unix-7.5.2-1-x86_64\ninstalled = file-5.46-2-x86_64\ninstalled = filesystem-2025.05.08-2-x86_64\ninstalled = findutils-4.10.0-2-x86_64\ninstalled = flex-2.6.4-4-x86_64\ninstalled = gawk-5.3.2-1-x86_64\ninstalled = gcc-15.1.0-2-x86_64\ninstalled = gcc-libs-15.1.0-2-x86_64\ninstalled = gdbm-1.26-1-x86_64\ninstalled = getent-2.18.90-5-x86_64\ninstalled = gettext-0.22.5-1-x86_64\ninstalled = gmp-6.3.0-2-x86_64\ninstalled = gmp-devel-6.3.0-2-x86_64\ninstalled = gnupg-2.4.8-1-x86_64\ninstalled = gperf-3.1-6-x86_64\ninstalled = grep-1~3.0-7-x86_64\ninstalled = gzip-1.14-1-x86_64\ninstalled = heimdal-libs-7.8.0-5-x86_64\ninstalled = inetutils-2.6-1-x86_64\ninstalled = info-7.2-2-x86_64\ninstalled = isl-0.27-1-x86_64\ninstalled = isl-devel-0.27-1-x86_64\ninstalled = less-679-1-x86_64\ninstalled = libargp-20241207-1-x86_64\ninstalled = libasprintf-0.22.5-1-x86_64\ninstalled = libassuan-3.0.2-1-x86_64\ninstalled = libbz2-1.0.8-4-x86_64\ninstalled = libcurl-8.15.0-1-x86_64\ninstalled = libdb-6.2.32-5-x86_64\ninstalled = libedit-20240808_3.1-1-x86_64\ninstalled = libexpat-2.7.1-1-x86_64\ninstalled = libffi-3.5.1-1-x86_64\ninstalled = libgcrypt-1.11.2-1-x86_64\ninstalled = libgdbm-1.26-1-x86_64\ninstalled = libgettextpo-0.22.5-1-x86_64\ninstalled = libgnutls-3.8.10-1-x86_64\ninstalled = libgpg-error-1.55-1-x86_64\ninstalled = libhogweed-3.10.2-1-x86_64\ninstalled = libiconv-1.18-1-x86_64\ninstalled = libidn2-2.3.8-1-x86_64\ninstalled = libintl-0.22.5-1-x86_64\ninstalled = libksba-1.6.7-1-x86_64\ninstalled = libltdl-2.5.4-3-x86_64\ninstalled = liblz4-1.10.0-1-x86_64\ninstalled = liblzma-5.8.1-1-x86_64\ninstalled = libnettle-3.10.2-1-x86_64\ninstalled = libnghttp2-1.66.0-1-x86_64\ninstalled = libnghttp3-1.11.0-1-x86_64\ninstalled = libngtcp2-1.14.0-1-x86_64\ninstalled = libnpth-1.8-1-x86_64\ninstalled = libopenssl-3.5.2-1-x86_64\ninstalled = libp11-kit-0.25.5-2-x86_64\ninstalled = libpcre-8.45-5-x86_64\ninstalled = libpcre2_8-10.45-1-x86_64\ninstalled = libpsl-0.21.5-2-x86_64\ninstalled = libreadline-8.3.001-1-x86_64\ninstalled = libsqlite-3.50.4-1-x86_64\ninstalled = libssh2-1.11.1-1-x86_64\ninstalled = libtasn1-4.20.0-1-x86_64\ninstalled = libtool-2.5.4-3-x86_64\ninstalled = libunistring-1.3-1-x86_64\ninstalled = libutil-linux-2.40.2-2-x86_64\ninstalled = libxcrypt-4.4.38-1-x86_64\ninstalled = libzstd-1.5.7-1-x86_64\ninstalled = m4-1.4.19-2-x86_64\ninstalled = make-4.4.1-2-x86_64\ninstalled = mintty-1~3.8.0-1-x86_64\ninstalled = mpc-1.3.1-1-x86_64\ninstalled = mpc-devel-1.3.1-1-x86_64\ninstalled = mpfr-4.2.2-1-x86_64\ninstalled = mpfr-devel-4.2.2-1-x86_64\ninstalled = msys2-keyring-1~20250619-1-any\ninstalled = msys2-launcher-1.5-3-x86_64\ninstalled = msys2-runtime-3.6.4-1-x86_64\ninstalled = msys2-runtime-devel-3.6.4-1-x86_64\ninstalled = msys2-w32api-headers-13.0.0.r0.gde62c283f-1-x86_64\ninstalled = msys2-w32api-runtime-13.0.0.r0.gde62c283f-1-x86_64\ninstalled = nano-8.6-1-x86_64\ninstalled = ncurses-6.5.20240831-2-x86_64\ninstalled = nettle-3.10.2-1-x86_64\ninstalled = openssl-3.5.2-1-x86_64\ninstalled = p11-kit-0.25.5-2-x86_64\ninstalled = pacman-6.1.0-18-x86_64\ninstalled = pacman-contrib-1.10.6-1-x86_64\ninstalled = pacman-mirrors-20250607-1-any\ninstalled = patch-2.7.6-3-x86_64\ninstalled = perl-5.40.3-1-x86_64\ninstalled = pinentry-1.3.2-1-x86_64\ninstalled = pkgconf-2.5.1-1-x86_64\ninstalled = rebase-4.5.0-5-x86_64\ninstalled = sed-4.9-1-x86_64\ninstalled = tar-1.35-2-x86_64\ninstalled = texinfo-7.2-2-x86_64\ninstalled = texinfo-tex-7.2-2-x86_64\ninstalled = time-1.9-3-x86_64\ninstalled = tzcode-2025b-1-x86_64\ninstalled = util-linux-2.40.2-2-x86_64\ninstalled = wget-1.25.0-1-x86_64\ninstalled = which-2.23-4-x86_64\ninstalled = windows-default-manifest-6.4-2-x86_64\ninstalled = xz-5.8.1-1-x86_64\ninstalled = zlib-1.3.1-1-x86_64\ninstalled = zlib-devel-1.3.1-1-x86_64\ninstalled = zstd-1.5.7-1-x86_64\n",
+      "sourceRecipeSha256": "704a388a0a364b40eb1ecb8d9ee32f896bcea1ec5dfedbe0e48610e744b039a6",
+      "libraries": [
+        {
+          "path": "ST-Sync/runtime/git/usr/bin/msys-gcc_s-seh-1.dll",
+          "officialSha256": "a9cfd10e2a4bf74f60530fc2f4f8fbe4055b50ff7ccd61b9440ef2fbe9c85aef",
+          "candidateSha256": "a9cfd10e2a4bf74f60530fc2f4f8fbe4055b50ff7ccd61b9440ef2fbe9c85aef",
+          "rawByteIdentical": true
+        }
+      ],
+      "pkgbuildMatchesBuildinfo": true,
+      "sourceArchiveSha256": "711af8f46db0d55c092c2444c13f5e07fed02833944a4852b6b5023ed2eb1604",
+      "sourceFiles": [
+        {
+          "file": "gcc-15.2.0.tar.xz",
+          "expected": "438fd996826b0c82485a29da03a72d71d6e3541a83ec702df4271f6fe025d24e",
+          "sha256": "438fd996826b0c82485a29da03a72d71d6e3541a83ec702df4271f6fe025d24e",
+          "checked": true
+        },
+        {
+          "file": "0001-Always-define-WIN32_LEAN_AND_MEAN-before-windows.h.patch",
+          "expected": "ae993ebe11402172611a9fa1550e0611dfc212ab9250a3eaff1022342c9bde71",
+          "sha256": "ae993ebe11402172611a9fa1550e0611dfc212ab9250a3eaff1022342c9bde71",
+          "checked": true
+        },
+        {
+          "file": "0002-add-m-no-align-vector-insn-option-for-i386.patch",
+          "expected": "707faae90300f04fc48949f74af51f47f7505f44f9813bfc26660511ae93b6c1",
+          "sha256": "707faae90300f04fc48949f74af51f47f7505f44f9813bfc26660511ae93b6c1",
+          "checked": true
+        },
+        {
+          "file": "0003-Cygwin-use-SysV-ABI-on-x86_64.patch",
+          "expected": "40871b6750e393b7627dc039c3460b39894fb7bb2514c71b39a1f163fe8e3f30",
+          "sha256": "40871b6750e393b7627dc039c3460b39894fb7bb2514c71b39a1f163fe8e3f30",
+          "checked": true
+        },
+        {
+          "file": "0004-Cygwin-add-dummy-pthread-tsaware-and-large-address-a.patch",
+          "expected": "de93958671c8230c2df79f7da7c406d4e0dfc53e119e9cb04ca44b8a02806671",
+          "sha256": "de93958671c8230c2df79f7da7c406d4e0dfc53e119e9cb04ca44b8a02806671",
+          "checked": true
+        },
+        {
+          "file": "0005-Cygwin-handle-dllimport-properly-in-medium-model-V2.patch",
+          "expected": "10365122aa55cdc32c4ff502a14229cb50ddf2b6a4b70521665ef2d6cb182c5a",
+          "sha256": "10365122aa55cdc32c4ff502a14229cb50ddf2b6a4b70521665ef2d6cb182c5a",
+          "checked": true
+        },
+        {
+          "file": "0006-Cygwin-fix-some-implicit-declaration-warnings-and-re.patch",
+          "expected": "a843c038042811265d6ce5917b0c76b709e2591822e5cab53a32b7e9c806da29",
+          "sha256": "a843c038042811265d6ce5917b0c76b709e2591822e5cab53a32b7e9c806da29",
+          "checked": true
+        },
+        {
+          "file": "0007-Cygwin-define-RTS_CONTROL_ENABLE-and-DTR_CONTROL_ENA.patch",
+          "expected": "6e9d2575d9897a9b996c3049b1d1dc1176d33e1373a81bee33c04e3954319124",
+          "sha256": "6e9d2575d9897a9b996c3049b1d1dc1176d33e1373a81bee33c04e3954319124",
+          "checked": true
+        },
+        {
+          "file": "0008-Cygwin-__cxa-atexit.patch",
+          "expected": "d9706816609b0154c369b3b8130f2af3e54be8a3e3463aca7eb6060b06cf476c",
+          "sha256": "d9706816609b0154c369b3b8130f2af3e54be8a3e3463aca7eb6060b06cf476c",
+          "checked": true
+        },
+        {
+          "file": "0009-Cygwin-libgomp-soname.patch",
+          "expected": "efb1189f6b6da8ad8a345c567f1f9fe52f76c96a11912f3fc76dfe54cdd189e4",
+          "sha256": "efb1189f6b6da8ad8a345c567f1f9fe52f76c96a11912f3fc76dfe54cdd189e4",
+          "checked": true
+        },
+        {
+          "file": "0010-Cygwin-g-time.patch",
+          "expected": "205cf51c9327f249dc11b20785f0ada2204c1112d5123d6debd124e30f6bf9c7",
+          "sha256": "205cf51c9327f249dc11b20785f0ada2204c1112d5123d6debd124e30f6bf9c7",
+          "checked": true
+        },
+        {
+          "file": "0011-Cygwin-newlib-ftm.patch",
+          "expected": "1f6203d53cb9b4957acfa132f0238bd1e5d9670a53efb4d626ec80fc5cee6646",
+          "sha256": "1f6203d53cb9b4957acfa132f0238bd1e5d9670a53efb4d626ec80fc5cee6646",
+          "checked": true
+        },
+        {
+          "file": "0012-Cygwin-define-STD_UNIX.patch",
+          "expected": "6d037a2da5e1314c6aa76a97bdfdbc6e72d980e62b9e49e947feb70d9346faaa",
+          "sha256": "6d037a2da5e1314c6aa76a97bdfdbc6e72d980e62b9e49e947feb70d9346faaa",
+          "checked": true
+        },
+        {
+          "file": "0101-Cygwin-enable-libgccjit-not-just-for-MingW.patch",
+          "expected": "ec8bc93a2bd10095952a8bee6cd5e43cd3a67022bddbed45c28dde54c504538d",
+          "sha256": "ec8bc93a2bd10095952a8bee6cd5e43cd3a67022bddbed45c28dde54c504538d",
+          "checked": true
+        },
+        {
+          "file": "0102-Cygwin-testsuite-fixes-for-libgccjit.patch",
+          "expected": "b5fa45f9f131db2b1d1d064fcb2c459a1f6baa118e406f6cc7d5fa4aae24c707",
+          "sha256": "b5fa45f9f131db2b1d1d064fcb2c459a1f6baa118e406f6cc7d5fa4aae24c707",
+          "checked": true
+        },
+        {
+          "file": "0301-libstdc-Implement-most-of-locale-features-for-newlib.patch",
+          "expected": "8abcf5ee41507d2814eaf0c0bbfca1a200ccb71833887966ba38378b917fc319",
+          "sha256": "8abcf5ee41507d2814eaf0c0bbfca1a200ccb71833887966ba38378b917fc319",
+          "checked": true
+        },
+        {
+          "file": "0401-fix-build-stage1-now-depends-on-libintl-libiconv.patch",
+          "expected": "4c637318e3cecc7ef6f05c03ec69444b255ee003f745ba3bdd6ca10780426195",
+          "sha256": "4c637318e3cecc7ef6f05c03ec69444b255ee003f745ba3bdd6ca10780426195",
+          "checked": true
+        },
+        {
+          "file": "0403-fix-build-pretty-print.patch",
+          "expected": "2a48b2a29652d7dee5578aed9e56dcd448d9f50b19387dfa462fc2ffb4ad5d9e",
+          "sha256": "2a48b2a29652d7dee5578aed9e56dcd448d9f50b19387dfa462fc2ffb4ad5d9e",
+          "checked": true
+        },
+        {
+          "file": "0404-fix-build-opts.patch",
+          "expected": "25d1b2d4cd985cdf3e140b9724fd0c10590a7d06519aef6391c3f3029bffd6eb",
+          "sha256": "25d1b2d4cd985cdf3e140b9724fd0c10590a7d06519aef6391c3f3029bffd6eb",
+          "checked": true
+        },
+        {
+          "file": "0950-11.2.0-configure-msys2.patch",
+          "expected": "646b6e802e46f932fa793e0e9348c7c98064e46a9bac76f4ad258b66b2b3bba9",
+          "sha256": "646b6e802e46f932fa793e0e9348c7c98064e46a9bac76f4ad258b66b2b3bba9",
+          "checked": true
+        },
+        {
+          "file": "0951-11.2.0-msys2-spec.patch",
+          "expected": "82bc03f43fd7e103c1373433340d6654cbc771723db54430b18eff48a3935a45",
+          "sha256": "82bc03f43fd7e103c1373433340d6654cbc771723db54430b18eff48a3935a45",
+          "checked": true
+        }
+      ],
+      "patchCount": 20,
+      "signatureNote": "Source package detached signature retained in original archive; SKIP digest entry is not a new PGP verification claim"
+    },
+    {
+      "binaryPackage": "mingw-gcc-libs.pkg.tar.zst",
+      "sourcePackage": "mingw-w64-gcc-15.2.0-8.src.tar.zst",
+      "pkginfo": "# Generated by makepkg 6.1.0\npkgname = mingw-w64-x86_64-gcc-libs\npkgbase = mingw-w64-gcc\nxdata = pkgtype=split\npkgver = 15.2.0-8\npkgdesc = GNU Compiler Collection (libraries) for MinGW-w64\nurl = https://gcc.gnu.org\nbuilddate = 1754726051\npackager = CI (msys2/msys2-autobuild/fd77359a/16847127419)\nsize = 3424879\narch = any\nlicense = spdx:GPL-3.0-or-later WITH GCC-exception-3.1 AND LGPL-2.1-or-later\nprovides = mingw-w64-x86_64-omp\nprovides = mingw-w64-x86_64-cc-libs\ndepend = mingw-w64-x86_64-libwinpthread\ndepend = mingw-w64-x86_64-tzdata\nmakedepend = mingw-w64-x86_64-gcc\nmakedepend = mingw-w64-x86_64-gcc-ada\nmakedepend = mingw-w64-x86_64-autotools\nmakedepend = mingw-w64-x86_64-binutils\nmakedepend = mingw-w64-x86_64-crt\nmakedepend = mingw-w64-x86_64-headers\nmakedepend = mingw-w64-x86_64-gmp\nmakedepend = mingw-w64-x86_64-gperf\nmakedepend = mingw-w64-x86_64-isl\nmakedepend = mingw-w64-x86_64-libiconv\nmakedepend = mingw-w64-x86_64-mpc\nmakedepend = mingw-w64-x86_64-mpfr\nmakedepend = mingw-w64-x86_64-python\nmakedepend = mingw-w64-x86_64-windows-default-manifest\nmakedepend = mingw-w64-x86_64-winpthreads\nmakedepend = mingw-w64-x86_64-zlib\nmakedepend = mingw-w64-x86_64-zstd\n",
+      "buildinfo": "format = 2\npkgname = mingw-w64-x86_64-gcc-libs\npkgbase = mingw-w64-gcc\npkgver = 15.2.0-8\npkgarch = any\npkgbuild_sha256sum = fd2dd334e8a522bfa85685a9723f91383ab606cc3addd0057d1de83ce2795462\npackager = CI (msys2/msys2-autobuild/fd77359a/16847127419)\nbuilddate = 1754726051\nbuilddir = /d/W/B\nstartdir = /d/W/B\nbuildtool = makepkg\nbuildtoolver = 6.1.0\nbuildenv = !distcc\nbuildenv = color\nbuildenv = !ccache\nbuildenv = check\nbuildenv = !sign\noptions = strip\noptions = docs\noptions = !libtool\noptions = staticlibs\noptions = emptydirs\noptions = zipman\noptions = purge\noptions = !debug\noptions = !lto\noptions = !autodeps\ninstalled = autoconf-wrapper-20250528-1-any\ninstalled = autoconf2.13-2.13-6-any\ninstalled = autoconf2.69-2.69-4-any\ninstalled = autoconf2.71-2.71-4-any\ninstalled = autoconf2.72-2.72-3-any\ninstalled = automake-wrapper-20250528-1-any\ninstalled = automake1.11-1.11.6-6-any\ninstalled = automake1.12-1.12.6-6-any\ninstalled = automake1.13-1.13.4-7-any\ninstalled = automake1.14-1.14.1-6-any\ninstalled = automake1.15-1.15.1-4-any\ninstalled = automake1.16-1.16.5-1-any\ninstalled = automake1.17-1.17-1-any\ninstalled = automake1.18-1.18.1-1-any\ninstalled = base-2022.06-1-any\ninstalled = base-devel-2024.11-1-any\ninstalled = bash-5.2.037-2-x86_64\ninstalled = bash-completion-2.16.0-1-any\ninstalled = binutils-2.45-1-x86_64\ninstalled = bison-3.8.2-5-x86_64\ninstalled = brotli-1.1.0-2-x86_64\ninstalled = bsdtar-3.8.1-1-x86_64\ninstalled = bzip2-1.0.8-4-x86_64\ninstalled = ca-certificates-20250419-1-any\ninstalled = coreutils-8.32-5-x86_64\ninstalled = curl-8.15.0-1-x86_64\ninstalled = dash-0.5.12-1-x86_64\ninstalled = db-6.2.32-5-x86_64\ninstalled = diffstat-1.68-1-x86_64\ninstalled = diffutils-3.12-1-x86_64\ninstalled = dos2unix-7.5.2-1-x86_64\ninstalled = file-5.46-2-x86_64\ninstalled = filesystem-2025.05.08-2-x86_64\ninstalled = findutils-4.10.0-2-x86_64\ninstalled = flex-2.6.4-4-x86_64\ninstalled = gawk-5.3.2-1-x86_64\ninstalled = gcc-libs-15.1.0-2-x86_64\ninstalled = gdbm-1.25-1-x86_64\ninstalled = getent-2.18.90-5-x86_64\ninstalled = gettext-0.22.5-1-x86_64\ninstalled = gmp-6.3.0-2-x86_64\ninstalled = gnupg-2.4.8-1-x86_64\ninstalled = grep-1~3.0-7-x86_64\ninstalled = gzip-1.14-1-x86_64\ninstalled = heimdal-libs-7.8.0-5-x86_64\ninstalled = inetutils-2.6-1-x86_64\ninstalled = info-7.2-1-x86_64\ninstalled = less-679-1-x86_64\ninstalled = libargp-20241207-1-x86_64\ninstalled = libasprintf-0.22.5-1-x86_64\ninstalled = libassuan-3.0.2-1-x86_64\ninstalled = libbz2-1.0.8-4-x86_64\ninstalled = libcurl-8.15.0-1-x86_64\ninstalled = libdb-6.2.32-5-x86_64\ninstalled = libedit-20240808_3.1-1-x86_64\ninstalled = libexpat-2.7.1-1-x86_64\ninstalled = libffi-3.5.1-1-x86_64\ninstalled = libgcrypt-1.11.1-1-x86_64\ninstalled = libgdbm-1.25-1-x86_64\ninstalled = libgettextpo-0.22.5-1-x86_64\ninstalled = libgnutls-3.8.10-1-x86_64\ninstalled = libgpg-error-1.55-1-x86_64\ninstalled = libhogweed-3.10.2-1-x86_64\ninstalled = libiconv-1.18-1-x86_64\ninstalled = libidn2-2.3.8-1-x86_64\ninstalled = libintl-0.22.5-1-x86_64\ninstalled = libksba-1.6.7-1-x86_64\ninstalled = liblz4-1.10.0-1-x86_64\ninstalled = liblzma-5.8.1-1-x86_64\ninstalled = libnettle-3.10.2-1-x86_64\ninstalled = libnghttp2-1.66.0-1-x86_64\ninstalled = libnghttp3-1.11.0-1-x86_64\ninstalled = libngtcp2-1.14.0-1-x86_64\ninstalled = libnpth-1.8-1-x86_64\ninstalled = libopenssl-3.5.2-1-x86_64\ninstalled = libp11-kit-0.25.5-2-x86_64\ninstalled = libpcre-8.45-5-x86_64\ninstalled = libpcre2_8-10.45-1-x86_64\ninstalled = libpsl-0.21.5-2-x86_64\ninstalled = libreadline-8.3.001-1-x86_64\ninstalled = libsqlite-3.50.3-1-x86_64\ninstalled = libssh2-1.11.1-1-x86_64\ninstalled = libtasn1-4.20.0-1-x86_64\ninstalled = libunistring-1.3-1-x86_64\ninstalled = libutil-linux-2.40.2-2-x86_64\ninstalled = libxcrypt-4.4.38-1-x86_64\ninstalled = libzstd-1.5.7-1-x86_64\ninstalled = m4-1.4.19-2-x86_64\ninstalled = make-4.4.1-2-x86_64\ninstalled = mingw-w64-x86_64-autotools-2023.09.28-2-any\ninstalled = mingw-w64-x86_64-binutils-2.45-2-any\ninstalled = mingw-w64-x86_64-bzip2-1.0.8-3-any\ninstalled = mingw-w64-x86_64-crt-git-13.0.0.r107.ge07d54f4b-1-any\ninstalled = mingw-w64-x86_64-expat-2.7.1-2-any\ninstalled = mingw-w64-x86_64-gcc-15.1.0-8-any\ninstalled = mingw-w64-x86_64-gcc-ada-15.1.0-8-any\ninstalled = mingw-w64-x86_64-gcc-libs-15.1.0-8-any\ninstalled = mingw-w64-x86_64-gettext-libtextstyle-0.26-1-any\ninstalled = mingw-w64-x86_64-gettext-runtime-0.26-1-any\ninstalled = mingw-w64-x86_64-gettext-tools-0.26-1-any\ninstalled = mingw-w64-x86_64-gmp-6.3.0-2-any\ninstalled = mingw-w64-x86_64-gperf-3.3-1-any\ninstalled = mingw-w64-x86_64-headers-git-13.0.0.r107.ge07d54f4b-1-any\ninstalled = mingw-w64-x86_64-isl-0.27-1-any\ninstalled = mingw-w64-x86_64-libffi-3.5.1-1-any\ninstalled = mingw-w64-x86_64-libiconv-1.18-1-any\ninstalled = mingw-w64-x86_64-libltdl-2.5.4-1-any\ninstalled = mingw-w64-x86_64-libsystre-1.0.2-1-any\ninstalled = mingw-w64-x86_64-libtool-2.5.4-1-any\ninstalled = mingw-w64-x86_64-libtre-0.9.0-1-any\ninstalled = mingw-w64-x86_64-libwinpthread-13.0.0.r107.ge07d54f4b-1-any\ninstalled = mingw-w64-x86_64-mpc-1.3.1-2-any\ninstalled = mingw-w64-x86_64-mpdecimal-4.0.1-1-any\ninstalled = mingw-w64-x86_64-mpfr-4.2.2-1-any\ninstalled = mingw-w64-x86_64-ncurses-6.5.20241228-3-any\ninstalled = mingw-w64-x86_64-openssl-3.5.2-1-any\ninstalled = mingw-w64-x86_64-pkgconf-1~2.5.1-1-any\ninstalled = mingw-w64-x86_64-python-3.12.11-1-any\ninstalled = mingw-w64-x86_64-readline-8.3.001-1-any\ninstalled = mingw-w64-x86_64-sqlite3-3.50.4-1-any\ninstalled = mingw-w64-x86_64-tcl-8.6.16-1-any\ninstalled = mingw-w64-x86_64-termcap-1.3.1-7-any\ninstalled = mingw-w64-x86_64-tk-8.6.16-1-any\ninstalled = mingw-w64-x86_64-tzdata-2025b-2-any\ninstalled = mingw-w64-x86_64-windows-default-manifest-6.4-4-any\ninstalled = mingw-w64-x86_64-winpthreads-13.0.0.r107.ge07d54f4b-1-any\ninstalled = mingw-w64-x86_64-xz-5.8.1-2-any\ninstalled = mingw-w64-x86_64-zlib-1.3.1-1-any\ninstalled = mingw-w64-x86_64-zstd-1.5.7-1-any\ninstalled = mintty-1~3.7.8-1-x86_64\ninstalled = mpfr-4.2.2-1-x86_64\ninstalled = msys2-keyring-1~20250619-1-any\ninstalled = msys2-launcher-1.5-3-x86_64\ninstalled = msys2-runtime-3.6.4-1-x86_64\ninstalled = nano-8.5-1-x86_64\ninstalled = ncurses-6.5.20240831-2-x86_64\ninstalled = nettle-3.10.2-1-x86_64\ninstalled = openssl-3.5.2-1-x86_64\ninstalled = p11-kit-0.25.5-2-x86_64\ninstalled = pacman-6.1.0-18-x86_64\ninstalled = pacman-contrib-1.10.6-1-x86_64\ninstalled = pacman-mirrors-20250607-1-any\ninstalled = patch-2.7.6-3-x86_64\ninstalled = perl-5.38.4-2-x86_64\ninstalled = pinentry-1.3.2-1-x86_64\ninstalled = rebase-4.5.0-5-x86_64\ninstalled = sed-4.9-1-x86_64\ninstalled = tar-1.35-2-x86_64\ninstalled = texinfo-7.2-1-x86_64\ninstalled = texinfo-tex-7.2-1-x86_64\ninstalled = time-1.9-3-x86_64\ninstalled = tzcode-2025b-1-x86_64\ninstalled = util-linux-2.40.2-2-x86_64\ninstalled = wget-1.25.0-1-x86_64\ninstalled = which-2.23-4-x86_64\ninstalled = xz-5.8.1-1-x86_64\ninstalled = zlib-1.3.1-1-x86_64\ninstalled = zstd-1.5.7-1-x86_64\n",
+      "sourceRecipeSha256": "fd2dd334e8a522bfa85685a9723f91383ab606cc3addd0057d1de83ce2795462",
+      "libraries": [
+        {
+          "path": "ST-Sync/runtime/git/mingw64/bin/libgcc_s_seh-1.dll",
+          "officialSha256": "2de4355648441db0230a9aba1a149fc829b094f83c14c37ea3f775356d33d8b1",
+          "candidateSha256": "2de4355648441db0230a9aba1a149fc829b094f83c14c37ea3f775356d33d8b1",
+          "rawByteIdentical": true
+        },
+        {
+          "path": "ST-Sync/runtime/git/mingw64/libexec/git-core/libgcc_s_seh-1.dll",
+          "officialSha256": "2de4355648441db0230a9aba1a149fc829b094f83c14c37ea3f775356d33d8b1",
+          "candidateSha256": "2de4355648441db0230a9aba1a149fc829b094f83c14c37ea3f775356d33d8b1",
+          "rawByteIdentical": true
+        },
+        {
+          "path": "ST-Sync/runtime/git/mingw64/bin/libstdc++-6.dll",
+          "officialSha256": "428d22a8a4d25e39edad36851122701b3460c2bcf628884cdd2664530d2dd634",
+          "candidateSha256": "428d22a8a4d25e39edad36851122701b3460c2bcf628884cdd2664530d2dd634",
+          "rawByteIdentical": true
+        },
+        {
+          "path": "ST-Sync/runtime/git/mingw64/libexec/git-core/libstdc++-6.dll",
+          "officialSha256": "428d22a8a4d25e39edad36851122701b3460c2bcf628884cdd2664530d2dd634",
+          "candidateSha256": "428d22a8a4d25e39edad36851122701b3460c2bcf628884cdd2664530d2dd634",
+          "rawByteIdentical": true
+        }
+      ],
+      "pkgbuildMatchesBuildinfo": true,
+      "sourceArchiveSha256": "5c723ca641e699ad06da0a9954b5df50963565529691ee1e7844fe0e4730f369",
+      "sourceFiles": [
+        {
+          "file": "gcc-15.2.0.tar.xz",
+          "expected": "438fd996826b0c82485a29da03a72d71d6e3541a83ec702df4271f6fe025d24e",
+          "sha256": "438fd996826b0c82485a29da03a72d71d6e3541a83ec702df4271f6fe025d24e",
+          "checked": true
+        },
+        {
+          "file": "gcc-15.2.0.tar.xz.sig",
+          "expected": "SKIP",
+          "sha256": "d2b4823f8427cc8d928650a44ef03f7c64f62146a114474adfcfd8428bb20c82",
+          "checked": false
+        },
+        {
+          "file": "gdbinit",
+          "expected": "bce81824fc89e5e62cca350de4c17a27e27a18a1a1ad5ca3492aec1fc5af3234",
+          "sha256": "bce81824fc89e5e62cca350de4c17a27e27a18a1a1ad5ca3492aec1fc5af3234",
+          "checked": true
+        },
+        {
+          "file": "0003-Windows-Follow-Posix-dir-exists-semantics-more-close.patch",
+          "expected": "3fc35067823f87e48dd3bfd265e7593000dc110fa9ad5f16c81b896765fc897a",
+          "sha256": "3fc35067823f87e48dd3bfd265e7593000dc110fa9ad5f16c81b896765fc897a",
+          "checked": true
+        },
+        {
+          "file": "0005-Windows-Don-t-ignore-native-system-header-dir.patch",
+          "expected": "f7da015a69cff58fbc4b39c7072dfff334a01024470bb092ba31ad648899adf0",
+          "sha256": "f7da015a69cff58fbc4b39c7072dfff334a01024470bb092ba31ad648899adf0",
+          "checked": true
+        },
+        {
+          "file": "0007-Build-EXTRA_GNATTOOLS-for-Ada.patch",
+          "expected": "90d5cb570083f9dea4ac0f0f87e3e8d2230f5052e6f9b946061a20a224a9d195",
+          "sha256": "90d5cb570083f9dea4ac0f0f87e3e8d2230f5052e6f9b946061a20a224a9d195",
+          "checked": true
+        },
+        {
+          "file": "0008-Prettify-linking-no-undefined.patch",
+          "expected": "8a40ea004a803b7e6aabd6c58d859502a57c87755dbcfedbdfed161f2fb7eb62",
+          "sha256": "8a40ea004a803b7e6aabd6c58d859502a57c87755dbcfedbdfed161f2fb7eb62",
+          "checked": true
+        },
+        {
+          "file": "0011-Enable-shared-gnat-implib.patch",
+          "expected": "5ef4148acc4a2b7ed648d4fe75fab5545e84b4b93a12d6ba4e4ea6061dd635fa",
+          "sha256": "5ef4148acc4a2b7ed648d4fe75fab5545e84b4b93a12d6ba4e4ea6061dd635fa",
+          "checked": true
+        },
+        {
+          "file": "0012-Handle-spaces-in-path-for-default-manifest.patch",
+          "expected": "e98805ead7d78ee2a92f237894c4b2b7ddc1688e1b517d8c04f28d440202e40f",
+          "sha256": "e98805ead7d78ee2a92f237894c4b2b7ddc1688e1b517d8c04f28d440202e40f",
+          "checked": true
+        },
+        {
+          "file": "0014-gcc-9-branch-clone_function_name_1-Retain-any-stdcall-suffix.patch",
+          "expected": "fd9bdecb2bbc4796bbc9f00b708dac42ef9e3464a06d6d27e5475cee117de5be",
+          "sha256": "fd9bdecb2bbc4796bbc9f00b708dac42ef9e3464a06d6d27e5475cee117de5be",
+          "checked": true
+        },
+        {
+          "file": "0020-libgomp-Don-t-hard-code-MS-printf-attributes.patch",
+          "expected": "ad1f7b5e7afaaec008b7cbd14feea13a10989fa91bda7003af72d457619bb199",
+          "sha256": "ad1f7b5e7afaaec008b7cbd14feea13a10989fa91bda7003af72d457619bb199",
+          "checked": true
+        },
+        {
+          "file": "0021-PR14940-Allow-a-PCH-to-be-mapped-to-a-different-addr.patch",
+          "expected": "a2abb2c2d793b42c457275e5f5c406d21a61ef07441f696d91a775d01072e17c",
+          "sha256": "a2abb2c2d793b42c457275e5f5c406d21a61ef07441f696d91a775d01072e17c",
+          "checked": true
+        },
+        {
+          "file": "0140-gcc-diagnostic-color.patch",
+          "expected": "ba3649f29049f6d4eea4a481975d9f6851c0c2604d847881b46084a943c4c8f2",
+          "sha256": "ba3649f29049f6d4eea4a481975d9f6851c0c2604d847881b46084a943c4c8f2",
+          "checked": true
+        },
+        {
+          "file": "0200-add-m-no-align-vector-insn-option-for-i386.patch",
+          "expected": "1484911163634f30324827619c873a6267b377abba0df8bbedfd128163c53ea4",
+          "sha256": "1484911163634f30324827619c873a6267b377abba0df8bbedfd128163c53ea4",
+          "checked": true
+        },
+        {
+          "file": "2001-fix-building-rust-on-mingw-w64.patch",
+          "expected": "a411f59953553a3d01dd64c79b1acbb91eca092c4cb01bfd26b1c51c3eb798e8",
+          "sha256": "a411f59953553a3d01dd64c79b1acbb91eca092c4cb01bfd26b1c51c3eb798e8",
+          "checked": true
+        },
+        {
+          "file": "3001-fix-codeview-crashes.patch",
+          "expected": "f21f9ab731e9cab8fd4ca8c289497f859ef7004e6fa0507877dc2559ac2071c3",
+          "sha256": "f21f9ab731e9cab8fd4ca8c289497f859ef7004e6fa0507877dc2559ac2071c3",
+          "checked": true
+        },
+        {
+          "file": "9002-native-tls.patch",
+          "expected": "d977683efc6f6b4dd675a8f1978416d22d5b5d1fa53614b9a18bc18efa231391",
+          "sha256": "d977683efc6f6b4dd675a8f1978416d22d5b5d1fa53614b9a18bc18efa231391",
+          "checked": true
+        },
+        {
+          "file": "724f36504aa8573883e1919c6968665f8af28aef.patch",
+          "expected": "8624143d339cfff0be7d8795737b0fb00ca41f2a19915bbf6705a5d7bf9c99a1",
+          "sha256": "8624143d339cfff0be7d8795737b0fb00ca41f2a19915bbf6705a5d7bf9c99a1",
+          "checked": true
+        },
+        {
+          "file": "e28494e08092c4096a015563c0ba0494ce1edf81.patch",
+          "expected": "f4e7f8f5a67fd571453e4d41575455f7e4b5cd7288b5e2d7d3a26a3506bae949",
+          "sha256": "f4e7f8f5a67fd571453e4d41575455f7e4b5cd7288b5e2d7d3a26a3506bae949",
+          "checked": true
+        }
+      ],
+      "patchCount": 16,
+      "signatureNote": "Source package detached signature retained in original archive; SKIP digest entry is not a new PGP verification claim"
+    }
+  ],
+  "scope": "Static source and official binary comparisons; no rebuild, application execution, installation or claim of157 independent reproducible builds",
+  "officialSources": [
+    {
+      "path": "msys-gcc-libs.pkg.tar.zst",
+      "url": "https://repo.msys2.org/msys/x86_64/gcc-libs-15.2.0-1-x86_64.pkg.tar.zst",
+      "bytes": 1081723,
+      "sha256": "d77e7228e596283cb5fbdcba67bbf9c3abd4bc3e21fc225a9752c0c8cdc8b91d",
+      "archiveFiles": 17
+    },
+    {
+      "path": "mingw-gcc-libs.pkg.tar.zst",
+      "url": "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-gcc-libs-15.2.0-8-any.pkg.tar.zst",
+      "bytes": 1076495,
+      "sha256": "4dc1beba0c5ee542d432363514cb800edf8ab081670a48756345443e1fbd1843",
+      "archiveFiles": 17
+    },
+    {
+      "path": "gfw-msys2-runtime-22c9553.tar.gz",
+      "url": "https://codeload.github.com/git-for-windows/msys2-runtime/tar.gz/22c9553388114c3178f1f3e0e24db123c68d313a",
+      "bytes": 12387669,
+      "sha256": "f353799951c4de7aebbde66c01139632ce0c5fed8064a8796e9925f4dceec853",
+      "archiveFiles": 7214
+    },
+    {
+      "path": "gfw-runtime-commit.json",
+      "url": "https://api.github.com/repos/git-for-windows/msys2-runtime/git/commits/22c9553388114c3178f1f3e0e24db123c68d313a",
+      "bytes": 1847,
+      "sha256": "0c2cdeef6def7430a54b5a457ec4b2accc46cb4f890b97710cad2be47268b6fa"
+    }
+  ],
+  "delivery": {
+    "path": "build/delivery/0.1.1-portablegit-source-binding-20261104/PortableGit-runtime-gcc-source-binding-addendum.zip",
+    "bytes": 24840177,
+    "sha256": "2823779e808d388305f0a75fc19016e5d342e0d1a027741de588203b2b7cba9f",
+    "entries": 105
+  }
+}
