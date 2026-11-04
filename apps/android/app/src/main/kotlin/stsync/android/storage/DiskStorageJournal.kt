@@ -44,7 +44,9 @@ class FileDiskStorageJournal(private val directory: File) : DiskStorageJournal {
     }
     override fun load(id: String): DiskStorageTransaction? = locked {
         val file = path(id)
-        if (!file.exists()) return@locked null
+        // File.exists() also returns false when existence cannot be established. Only a confirmed
+        // absence may authorize cleanup after a failed save; inaccessible or broken records must fail.
+        if (Files.notExists(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return@locked null
         try {
             require(!Files.isSymbolicLink(file.toPath()) && file.length() <= MAX_BYTES)
             val fields = mutableMapOf<String, String>()

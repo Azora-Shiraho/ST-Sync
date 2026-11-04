@@ -18,6 +18,7 @@ private class Io(private val root: File, var local: DiskManifestIndex, var remot
     var generation = 1L
     var access = TargetAccess("tree", true, true, true, true, true, true, Long.MAX_VALUE)
     var privateFree: Long? = Long.MAX_VALUE
+    var onBudget: () -> Unit = {}
     var quiescent = true
     var calls = 0
     var crashAt = Int.MAX_VALUE
@@ -30,7 +31,7 @@ private class Io(private val root: File, var local: DiskManifestIndex, var remot
     override fun workingIdentity() = identity
     override fun workingGeneration() = generation
     override fun access() = access
-    override fun privateFreeBytes() = privateFree
+    override fun privateFreeBytes(): Long? { onBudget(); return privateFree }
     override fun currentWorkingIndex() = local
     override fun currentTargetIndex() = remote
     override fun createCandidates(transaction: DiskStorageTransaction) { }
@@ -47,6 +48,24 @@ private class Io(private val root: File, var local: DiskManifestIndex, var remot
     private fun index(map: Map<String, StoredFile>) = DiskManifestIndex.build(root, map.entries.map { IndexedFile(it.key, it.value) }.iterator())
     override fun workingCandidateIndex(transaction: DiskStorageTransaction) = index(workingCandidates)
     override fun targetCandidateIndex(transaction: DiskStorageTransaction) = index(targetCandidates)
+}
+
+private class FailingPrepareJournal(
+    private val delegate: DiskStorageJournal,
+    private val persistBeforeFailure: Boolean,
+    private val readFails: Boolean,
+) : DiskStorageJournal {
+    val failure = java.io.IOException("Injected checkpoint failure")
+    var attempted: DiskStorageTransaction? = null
+    override fun save(transaction: DiskStorageTransaction) {
+        attempted = transaction
+        if (persistBeforeFailure) delegate.save(transaction)
+        throw failure
+    }
+    override fun load(id: String): DiskStorageTransaction? {
+        if (readFails) throw java.io.IOException("Cannot establish checkpoint outcome")
+        return delegate.load(id)
+    }
 }
 
 fun main() {
@@ -89,6 +108,7 @@ fun main() {
         ThreeWayManifestMerge(empty, large, empty).use { var merged = 0L; while (it.hasNext()) { it.next(); merged++ }; verify(merged == seen) }
 
         fun journal() = FileDiskStorageJournal(File(root, "journal-${UUID.randomUUID()}"))
+        fun indexIds() = root.listFiles()!!.filter { File(it, "entries.bin").isFile }.map { it.name }.toSet()
         run {
             val io = Io(root, before, empty); val journal = journal()
             val runner = DiskStorageTransactionRunner(root, journal, io)
@@ -115,6 +135,29 @@ fun main() {
             verify(DiskStorageTransactionRunner(root, journal, io).stageOrRecover(tx.id).phase == StoragePhase.READY_FOR_INTEGRATION)
             verify(io.targetCandidates.size == 260)
         }
+        // Provider loss may invalidate files before the durable cursor on either candidate side.
+        run {
+            val many = DiskManifestIndex.build(root, (0..259).asSequence().map { IndexedFile("lost${it.toString().padStart(4, '0')}", one) }.iterator())
+            val io = Io(root, many, empty); val journal = journal(); val runner = DiskStorageTransactionRunner(root, journal, io)
+            val tx = runner.prepare(empty); io.crashAt = 131
+            try { runner.stageOrRecover(tx.id); error("Expected crash") } catch (_: Crash) { checks++ }
+            verify(journal.load(tx.id)?.lastCopiedPath == "lost0127")
+            io.workingCandidates.remove("lost0000"); io.targetCandidates.remove("lost0001")
+            io.crashAt = Int.MAX_VALUE
+            verify(runner.stageOrRecover(tx.id).phase == StoragePhase.READY_FOR_INTEGRATION)
+            verify(io.workingCandidates.size == 260 && io.targetCandidates.size == 260)
+            verify(io.workingCandidates["lost0000"] == one && io.targetCandidates["lost0001"] == one)
+            // Even a READY checkpoint must not make a subsequently missing candidate unrecoverable.
+            io.workingCandidates.remove("lost0002"); io.targetCandidates.remove("lost0259")
+            verify(runner.stageOrRecover(tx.id).phase == StoragePhase.READY_FOR_INTEGRATION)
+            verify(io.workingCandidates.size == 260 && io.targetCandidates.size == 260)
+            // Rechecking acknowledged candidates must never overwrite conflicting content.
+            io.targetCandidates["lost0000"] = two
+            rejects(StorageFailure.CONFLICT) { runner.stageOrRecover(tx.id) }
+            verify(io.targetCandidates["lost0000"] == two)
+            verify(journal.load(tx.id)?.phase == StoragePhase.BLOCKED)
+            verify(io.local.ref == many.ref && io.remote.ref == empty.ref)
+        }
         for (change in listOf<(Io) -> Unit>(
             { it.identity = "other" }, { it.generation++ }, { it.local = changed }, { it.remote = changed }, { it.access = it.access.copy(identity = "other-tree") },
         )) {
@@ -136,7 +179,76 @@ fun main() {
             StorageFailure.RESTRICTED_DIRECTORY to { it.access = it.access.copy(directoryAllowed = false) },
         )) {
             val io = Io(root, before, empty); mutate(io)
+            val indexesBefore = indexIds()
             rejects(reason) { DiskStorageTransactionRunner(root, journal(), io).prepare(empty) }
+            verify(indexIds() == indexesBefore)
+        }
+        run {
+            val io = Io(root, before, empty); io.privateFree = 0
+            val runner = DiskStorageTransactionRunner(root, journal(), io)
+            val indexesBefore = indexIds()
+            repeat(3) { rejects(StorageFailure.INSUFFICIENT_SPACE) { runner.prepare(empty) } }
+            verify(indexIds() == indexesBefore)
+            DiskManifestIndex.open(root, before.ref); DiskManifestIndex.open(root, empty.ref)
+            checks++
+        }
+        run {
+            val io = Io(root, before, empty); io.onBudget = { io.generation++ }
+            val indexesBefore = indexIds()
+            rejects(StorageFailure.SOURCE_CHANGED) { DiskStorageTransactionRunner(root, journal(), io).prepare(empty) }
+            verify(indexIds() == indexesBefore)
+        }
+        run {
+            val io = Io(root, before, empty)
+            val cancelled = java.util.concurrent.CancellationException("Cancelled after expected index build")
+            io.onBudget = { throw cancelled }
+            val indexesBefore = indexIds()
+            try { DiskStorageTransactionRunner(root, journal(), io).prepare(empty); error("Expected cancellation") }
+            catch (error: java.util.concurrent.CancellationException) { verify(error === cancelled) }
+            verify(indexIds() == indexesBefore)
+        }
+        for (persist in listOf(false, true)) for (readFails in listOf(false, true)) {
+            val io = Io(root, before, empty); val durable = journal()
+            val failing = FailingPrepareJournal(durable, persist, readFails)
+            val indexesBefore = indexIds()
+            try { DiskStorageTransactionRunner(root, failing, io).prepare(empty); error("Expected checkpoint failure") }
+            catch (error: java.io.IOException) {
+                verify(error === failing.failure)
+                verify(error.suppressed.size == if (readFails) 1 else 0)
+            }
+            val attempted = requireNotNull(failing.attempted)
+            val retained = persist || readFails
+            verify(indexIds() == if (retained) indexesBefore + attempted.expected.id else indexesBefore)
+            verify((durable.load(attempted.id) != null) == persist)
+            if (retained) { DiskManifestIndex.open(root, attempted.expected); checks++ }
+            if (persist) verify(DiskStorageTransactionRunner(root, durable, io).stageOrRecover(attempted.id).phase == StoragePhase.READY_FOR_INTEGRATION)
+        }
+        run {
+            val dir = File(root, "dangling-journal").apply { mkdir() }
+            val id = UUID.randomUUID().toString()
+            Files.createSymbolicLink(File(dir, "$id.txn").toPath(), File(dir, "missing-record").toPath())
+            // A broken or inaccessible record must not be reported as authoritative absence.
+            rejects(StorageFailure.JOURNAL_MISMATCH) { FileDiskStorageJournal(dir).load(id) }
+        }
+        run {
+            val io = Io(root, before, empty)
+            val indexesBefore = indexIds()
+            val original = java.io.IOException("Injected prepare failure")
+            var extra: File? = null
+            io.onBudget = {
+                val created = (indexIds() - indexesBefore).single()
+                extra = File(root, "$created/foreign-content").apply { writeText("retain") }
+                throw original
+            }
+            try { DiskStorageTransactionRunner(root, journal(), io).prepare(empty); error("Expected prepare failure") }
+            catch (error: java.io.IOException) {
+                verify(error === original)
+                verify(error.suppressed.single() is java.nio.file.DirectoryNotEmptyException)
+            }
+            verify(extra?.readText() == "retain")
+            verify(indexIds() == indexesBefore)
+            DiskManifestIndex.open(root, before.ref); DiskManifestIndex.open(root, empty.ref)
+            checks++
         }
         run {
             val io = Io(root, before, empty); val journal = journal(); val runner = DiskStorageTransactionRunner(root, journal, io)

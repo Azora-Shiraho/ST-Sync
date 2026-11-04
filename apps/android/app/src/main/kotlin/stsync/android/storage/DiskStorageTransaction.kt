@@ -58,6 +58,7 @@ data class DiskStorageTransaction(
 )
 
 interface DiskStorageJournal {
+    /** Authoritative read under the storage lease: null means no committed descriptor for this ID. */
     fun load(id: String): DiskStorageTransaction?
     /** Must atomically sync a small descriptor; it must never serialize entries. */
     fun save(transaction: DiskStorageTransaction)
@@ -70,7 +71,8 @@ data class CandidatePairReceipt(val working: CandidateReceipt, val target: Candi
  * Real SAF adapter remains unimplemented. Provider-created names must be checked, not inferred.
  * Each receipt must identify the actual returned document and contain a readback hash/size.
  * Candidate directories are created exclusively by transaction identity; an existing unequal file
- * is a conflict, never an overwrite. Old active generations are retained. TargetAccess.freeBytes
+ * is a conflict, never an overwrite. Repeated copies must re-read matching candidates and fill
+ * absent candidates independently on either side. Old active generations are retained. TargetAccess.freeBytes
  * must describe the target volume, not private storage. Unknown capacity blocks copying.
  */
 interface DiskStorageIo {
@@ -129,18 +131,38 @@ class DiskStorageTransactionRunner(
         require(identity.isNotBlank() && generation >= 0)
         val working = io.currentWorkingIndex(); val target = io.currentTargetIndex()
         if (initialMigration && (baseline.ref.count != 0L || target.ref.count != 0L)) reject(StorageFailure.CONFLICT, "Initial migration requires an empty managed target")
-        val expected = ThreeWayManifestMerge(baseline, working, target).use { merge ->
-            DiskManifestIndex.build(indexRoot, object : Iterator<IndexedFile> {
-                override fun hasNext() = merge.hasNext()
-                override fun next() = merge.next().file
-            }, checkCancelled = checkCancelled)
+        val id = UUID.randomUUID().toString()
+        var expected: DiskManifestIndex? = null
+        var saveAttempted = false
+        try {
+            val built = ThreeWayManifestMerge(baseline, working, target).use { merge ->
+                DiskManifestIndex.build(indexRoot, object : Iterator<IndexedFile> {
+                    override fun hasNext() = merge.hasNext()
+                    override fun next() = merge.next().file
+                }, checkCancelled = checkCancelled).also { expected = it }
+            }
+            val tx = DiskStorageTransaction(id, identity, generation, access.identity,
+                baseline.ref, working.ref, target.ref, built.ref, StoragePhase.PREPARED)
+            budget(built.ref)
+            checkSources(tx)
+            saveAttempted = true
+            journal.save(tx)
+            tx
+        } catch (error: Exception) {
+            // save may throw after its atomic replacement. Never delete a possibly referenced index.
+            val unreferenced = if (!saveAttempted) true else try {
+                journal.load(id) == null
+            } catch (readError: Exception) {
+                if (readError !== error) error.addSuppressed(readError)
+                false
+            }
+            if (unreferenced) try {
+                expected?.discardUnreferenced()
+            } catch (cleanupError: Exception) {
+                if (cleanupError !== error) error.addSuppressed(cleanupError)
+            }
+            throw error
         }
-        budget(expected.ref)
-        val tx = DiskStorageTransaction(UUID.randomUUID().toString(), identity, generation, access.identity,
-            baseline.ref, working.ref, target.ref, expected.ref, StoragePhase.PREPARED)
-        checkSources(tx)
-        journal.save(tx)
-        tx
     }
     fun stageOrRecover(id: String): DiskStorageTransaction = io.exclusive {
         var tx = journal.load(id) ?: reject(StorageFailure.JOURNAL_MISMATCH, "Transaction descriptor is missing")
@@ -161,22 +183,21 @@ class DiskStorageTransactionRunner(
                 }
             }
             if (tx.lastCopiedPath != null) {
-                // A cursor is a progress hint, never evidence of copied content. Readback below always
-                // covers both full candidates. Ensure a corrupted cursor cannot skip arbitrary files.
+                // A cursor is a progress hint, never evidence of copied content. Validate the hint,
+                // but recheck every candidate below so lost acknowledged files can be recovered.
                 var found = false
                 expected.cursor().use { cursor ->
                     while (true) { checkCancelled(); val row = cursor.next() ?: break; if (row.path == tx.lastCopiedPath) found = true }
                 }
                 if (!found) reject(StorageFailure.JOURNAL_MISMATCH, "Copy cursor is not in the expected index")
             }
-            tx = tx.copy(phase = StoragePhase.COPYING, failure = null).also(journal::save)
+            tx = tx.copy(phase = StoragePhase.COPYING, lastCopiedPath = null, failure = null).also(journal::save)
             io.createCandidates(tx)
             ThreeWayManifestMerge(baseline, working, target).use { merge ->
                 var sinceCheckpoint = 0
                 while (merge.hasNext()) {
                     checkIdentity(tx)
                     val selected = merge.next()
-                    if (tx.lastCopiedPath?.let { selected.file.path <= it } == true) continue
                     val receipt = io.copyAndReadBack(tx, selected)
                     for (actual in listOf(receipt.working, receipt.target)) {
                         if (actual.actualRelativePath != selected.file.path) reject(StorageFailure.CONFLICT, "Provider renamed or redirected a candidate document")
