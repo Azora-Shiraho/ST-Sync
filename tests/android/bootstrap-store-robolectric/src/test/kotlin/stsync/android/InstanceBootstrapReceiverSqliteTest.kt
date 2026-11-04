@@ -93,11 +93,12 @@ private class SqliteReceiverSession(contents: List<String> = listOf("first conte
         return InstanceBootstrapReceiver(context.filesDir, observed) { true }
     }
     var receiver = receiver()
+    lateinit var token: BootstrapAuthority.Connection
     var id = ""
     init {
         assertFalse(BootstrapProtocol.RELEASE_ENABLED)
         old.forEach { (path, text) -> File(context.filesDir, path).apply { parentFile!!.mkdirs(); writeText(text) } }
-        receiver.attach(transport, setOf(BootstrapProtocol.CAPABILITY))
+        token = receiver.attach(transport, setOf(BootstrapProtocol.CAPABILITY))
     }
     fun await(message: String, condition: () -> Boolean) {
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
@@ -122,19 +123,19 @@ private class SqliteReceiverSession(contents: List<String> = listOf("first conte
             .put("root_id", "root").put("snapshot_id", "snapshot").also { b -> extra.keys().forEach { b.put(it, extra.get(it)) } })
     private fun summary() = JSONObject().put("scope_digest", store.job(id)!!.scope.digest()).put("index_digest", indexDigest)
         .put("total_files", entries.size.toString()).put("total_bytes", payloads.sumOf { it.size.toLong() }.toString())
-    fun ready() { receiver.onControl(13, message("ready", summary())) }
+    fun ready() { receiver.onControl(token, 13, message("ready", summary())) }
     fun page(sequence: Long = 0, items: List<BootstrapProtocol.Entry> = entries, more: Boolean = false) {
-        receiver.onControl(7, message("page", JSONObject().put("sequence", sequence.toString()).put("more", more)
+        receiver.onControl(token, 7, message("page", JSONObject().put("sequence", sequence.toString()).put("more", more)
             .put("entries", JSONArray(items.map { it.json() }))))
     }
     fun receiving(): SqliteSent { start(); ready(); transport.take("page_request"); page(); return transport.take("file_request") }
     fun chunk(request: SqliteSent, bytes: ByteArray, sequence: Int = 0) {
-        receiver.onChunk(request.b.getInt("stream_id"), sequence, bytes)
+        receiver.onChunk(token, request.b.getInt("stream_id"), sequence, bytes)
         val ack = transport.take("file_ack")
         assertEquals(request.b.getInt("stream_id"), ack.b.getInt("stream_id"))
     }
     fun end(request: SqliteSent) {
-        receiver.onControl(10, message("file_end", JSONObject().put("entry", request.b.getJSONObject("entry")).put("stream_id", request.b.getInt("stream_id"))))
+        receiver.onControl(token, 10, message("file_end", JSONObject().put("entry", request.b.getJSONObject("entry")).put("stream_id", request.b.getInt("stream_id"))))
     }
     fun file(request: SqliteSent) {
         val ordinal = request.b.getJSONObject("entry").getString("entry_id").toInt()
@@ -142,7 +143,7 @@ private class SqliteReceiverSession(contents: List<String> = listOf("first conte
         end(request); transport.take("file_verified")
     }
     fun allFiles(first: SqliteSent) { file(first); repeat(entries.size - 1) { file(transport.take("file_request")) }; transport.take("finish") }
-    fun complete() { receiver.onControl(13, message("complete", summary())) }
+    fun complete() { receiver.onControl(token, 13, message("complete", summary())) }
     fun successful() {
         phase("ready_for_import"); assertFalse(receiver.isActive())
         assertEquals("ready_for_import", store.job(id)!!.state)
@@ -166,7 +167,7 @@ private class SqliteReceiverSession(contents: List<String> = listOf("first conte
     fun reopen() {
         stop(); store = InstanceBootstrapStore(context); closed = CountDownLatch(1); closeFailure = null
         afterFinish = null; afterAuthorize = null; beforeFinalCheck = null; afterFinalCheck = null; transport = SqliteTransport(); receiver = receiver()
-        receiver.attach(transport, setOf(BootstrapProtocol.CAPABILITY))
+        token = receiver.attach(transport, setOf(BootstrapProtocol.CAPABILITY))
     }
     fun resume() {
         receiver.resume(id); val request = transport.take("resume")
@@ -199,8 +200,9 @@ class InstanceBootstrapReceiverSqliteTest {
             s.chunk(second, prefix); s.receiver.cancel(); s.failed("cancelled")
             assertFalse(s.receiver.ownsStream(second.b.getInt("stream_id")))
             assertTrue(s.receiver.stateFlow.value.available)
-            s.receiver.onChunk(second.b.getInt("stream_id"), 1, s.payloads[1].copyOfRange(2, s.payloads[1].size))
-            s.receiver.attach(s.transport, emptySet())
+            s.receiver.onChunk(s.token, second.b.getInt("stream_id"), 1, s.payloads[1].copyOfRange(2, s.payloads[1].size))
+            assertTrue(s.receiver.awaitIdle())
+            s.token = s.receiver.attach(s.transport, emptySet())
             s.await("Late chunk must be consumed before the FIFO availability barrier") { !s.receiver.stateFlow.value.available }
             assertArrayEquals(prefix, s.store.content(s.id, 1, true).readBytes())
             s.reopen()
@@ -266,33 +268,35 @@ class InstanceBootstrapReceiverSqliteTest {
         }
     }
 
-    @Test fun lateCancelAfterSuccessfulCommitDoesNotFalselyReportCancelledWhenStateWritesWouldFail() {
+    @Test fun cancelAfterCandidateCommitWithholdsPermitWithoutTryingToDowngrade() {
         SqliteReceiverSession(listOf("content")).use { s ->
             s.allFiles(s.receiving())
             s.sql("CREATE TRIGGER cancelled_state_abort BEFORE UPDATE OF state ON jobs WHEN NEW.state='cancelled' BEGIN SELECT RAISE(ABORT, 'cancelled state abort'); END")
             s.afterFinish = { s.receiver.cancel() }
             s.complete()
-            s.await("Completion/cancel race must settle") { !s.receiver.isActive() && s.receiver.stateFlow.value.phase in setOf("ready_for_import", "cancelled", "persistence_failed") }
-            assertEquals("ready_for_import", s.receiver.stateFlow.value.phase)
-            s.successful()
-            s.receiver.attach(s.transport, emptySet())
+            s.await("Completion/cancel race must settle") { !s.receiver.isActive() && s.receiver.stateFlow.value.phase in setOf("completion_pending", "cancelled", "persistence_failed") }
+            assertEquals("completion_pending", s.receiver.stateFlow.value.phase)
+            s.phase("completion_pending"); assertFalse(s.receiver.isActive()); assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure)
+            assertTrue(s.receiver.awaitIdle())
+            s.token = s.receiver.attach(s.transport, emptySet())
             s.await("Late cancel command must be consumed") { !s.receiver.stateFlow.value.available }
-            assertEquals("ready_for_import", s.receiver.stateFlow.value.phase)
-            s.reopen(); assertEquals("ready_for_import", s.store.job(s.id)!!.state)
-            assertEquals(1L, s.store.verifiedDescriptor(s.id).files)
+            assertEquals("completion_pending", s.receiver.stateFlow.value.phase)
+            s.reopen(); assertEquals("completion_pending", s.store.job(s.id)!!.state)
+            assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure)
         }
     }
 
-    @Test fun cancellationAfterFinalCheckBeforeCommitUsesTheDurableCompletionOutcome() {
+    @Test fun cancelAfterFinalT1CheckPreservesCandidateButWithholdsPermit() {
         SqliteReceiverSession(listOf("content")).use { s ->
             s.allFiles(s.receiving())
             s.afterFinalCheck = { s.receiver.cancel() }
-            s.complete(); s.successful()
-            s.receiver.attach(s.transport, emptySet())
+            s.complete(); s.phase("completion_pending"); assertFalse(s.receiver.isActive()); assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure)
+            assertTrue(s.receiver.awaitIdle())
+            s.token = s.receiver.attach(s.transport, emptySet())
             s.await("Late cancel command must be consumed") { !s.receiver.stateFlow.value.available }
-            assertEquals("ready_for_import", s.receiver.stateFlow.value.phase)
-            s.reopen(); assertEquals("ready_for_import", s.store.job(s.id)!!.state)
-            assertEquals(1L, s.store.verifiedDescriptor(s.id).files)
+            assertEquals("completion_pending", s.receiver.stateFlow.value.phase)
+            s.reopen(); assertEquals("completion_pending", s.store.job(s.id)!!.state)
+            assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure)
         }
     }
 
@@ -328,19 +332,19 @@ class InstanceBootstrapReceiverSqliteTest {
         }
     }
 
-    @Test fun thrownReturnAfterRealCommitIsReadBackWithoutDowngradingTheCompletedJob() {
+    @Test fun thrownT1ReturnAfterCancellationConfirmsCandidateButCannotAuthorize() {
         SqliteReceiverSession(listOf("content")).use { s ->
             s.allFiles(s.receiving())
             s.sql("CREATE TRIGGER no_downgrade BEFORE UPDATE OF state ON jobs WHEN NEW.state NOT IN ('completion_pending','ready_for_import') BEGIN SELECT RAISE(ABORT, 'must not downgrade completed job'); END")
             val writes = s.stateWrites.get()
             s.afterFinish = { s.receiver.cancel(); throw IOException("injected failure after real commit") }
             s.complete()
-            s.await("Commit readback must settle") { !s.receiver.isActive() && s.receiver.stateFlow.value.phase in setOf("ready_for_import", "cancelled", "persistence_failed", "completion_unknown") }
-            assertEquals("ready_for_import", s.receiver.stateFlow.value.phase)
-            s.successful()
+            s.await("Commit readback must settle") { !s.receiver.isActive() && s.receiver.stateFlow.value.phase in setOf("completion_pending", "cancelled", "persistence_failed", "completion_unknown") }
+            assertEquals("completion_pending", s.receiver.stateFlow.value.phase)
+            s.phase("completion_pending"); assertFalse(s.receiver.isActive()); assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure)
             assertEquals(1, s.completionReads.get()); assertEquals(writes, s.stateWrites.get())
-            s.reopen(); assertEquals("ready_for_import", s.store.job(s.id)!!.state)
-            assertEquals(1L, s.store.verifiedDescriptor(s.id).files)
+            s.reopen(); assertEquals("completion_pending", s.store.job(s.id)!!.state)
+            assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure)
         }
     }
 
@@ -388,7 +392,8 @@ class InstanceBootstrapReceiverSqliteTest {
             s.reopen()
             assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure)
             s.receiver.resume(s.id)
-            s.receiver.attach(s.transport, emptySet())
+            assertTrue(s.receiver.awaitIdle())
+            s.token = s.receiver.attach(s.transport, emptySet())
             s.await("Rejected resume must be consumed") { !s.receiver.stateFlow.value.available }
             assertTrue(s.transport.sent.isEmpty()); assertFalse(s.receiver.isActive())
             assertEquals("completion_pending", s.store.job(s.id)!!.state); s.oldUnchanged()

@@ -1,6 +1,6 @@
 # 初始化存储的 Robolectric 验证
 
-本工程在云端 JVM 中直接编译生产 BootstrapFiles、BootstrapProtocol、BootstrapImportAdapter、InstanceBootstrapStore、BootstrapReceiveStore 与 InstanceBootstrapReceiver，使用 Robolectric API 34 的 Native SQLite 模式运行。不是 Android 真机或模拟器验收，不修改正式应用工程或发布开关。
+本工程在云端 JVM 中直接编译生产 BootstrapFiles、BootstrapProtocol、BootstrapImportAdapter、InstanceBootstrapStore、BootstrapAuthority、BootstrapReceiveStore 与 InstanceBootstrapReceiver，使用 Robolectric API 34 的 Native SQLite 模式运行。不是 Android 真机或模拟器验收，不修改正式应用工程或发布开关。
 
 ## 入口与依赖
 
@@ -8,7 +8,7 @@
 
 固定依赖为 Gradle 8.11.1、Android Gradle Plugin 8.7.3、Kotlin 2.0.21、JUnit 4.13.2、Robolectric 4.14.1 和 kotlinx-coroutines-core 1.7.3。编译 SDK 为 35，测试模拟 API 为 34；云端使用 JDK 21.0.9。Robolectric API 34 的运行库版本为 android-all-instrumented 14-robolectric-10818077-i7，原生运行库通过 Robolectric 固定依赖解析。依赖来自 Google Maven 与 Maven Central。Gradle 离线模式不替代 Robolectric 自己的运行库缓存，需要两者都预先准备。
 
-构建脚本只选择六个所需生产 Kotlin 文件，不导入 Compose、服务或设备操作入口，也不维护生产实现副本。测试 Context 只重定向专用临时文件和数据库位置；SQLiteOpenHelper、SQL 事务和文件操作直接使用生产实现与宿主原生 SQLite。每项测试都断言 RELEASE_ENABLED 仍关闭。
+构建脚本明确选择初始化相关类、NativeNode 及其必要依赖，共十四个生产 Kotlin 文件和一个 Java 类型，不导入 Compose 或启动设备服务，也不维护生产实现副本。测试 Context 只重定向专用临时文件和数据库位置；SQLiteOpenHelper、SQL 事务和文件操作直接使用生产实现与宿主原生 SQLite。每项测试都断言 RELEASE_ENABLED 仍关闭。
 
 ## 覆盖
 
@@ -41,3 +41,11 @@ T1 结果 UNKNOWN 时不会进入 T2，重建后依旧无许可。T2 自己提�
 BootstrapPreservingReadTest 覆盖摘要读取时的缺失、旧版、损坏、无效许可和未提交 WAL 视图。BootstrapStoreOpenTest 覆盖写入口对损坏头、损坏数据页、非数据库、零版本与未知版本、孤立旁文件的拒绝，合法 v1 迁移及并发首次打开，并以真实 SQLite DDL 命名冲突验证迁移失败回滚。损坏样本先断言原库和旁文件字节，再断言拒绝，避免默认 handler 已经删库却只因后续异常而通过。随机旁文件仅证明这些样本未被删除，不能作为热日志恢复证据。
 
 全部打开路径使用抛错型非删除 handler。已有数据库写连接不带 CREATE_IF_NECESSARY，只有明确缺失且没有恢复旁文件的新库才由 helper 创建。文件属性或 native open 入口失败同样停用缓存 writer，恢复路径和 close 不会重置拒绝状态；新 Store 的正向创建与核对单独验证。Receiver 的未知完成结果用例不再允许通过旧 inode 读取作业，只在重建 Store 后核对持久状态。原许可事务与导出条件不变。只读 quick_check 是结构筛查，不检查全部 UNIQUE 与表索引对应关系；WAL 的共享内存 bookkeeping 和原生日志管理仍有边界。损坏样本、关闭重开和并发线程不是设备进程崩溃或掉电证明，功能继续关闭。
+
+## 本地授权交错验证
+
+BootstrapAuthorityReceiverTest 使用生产 Receiver、BootstrapAuthority、真实 Store 和私有文件，仅替换 transport 并在真实事务返回边界设置闸门。覆盖 T1 后取消、断开、能力失效和替换连接先到时无许可，T2 先提交时另一线程实际阻塞于授权 monitor，以及独立许可读回仍处于同一屏障。候选无许可时检查数据库许可行数、全部 blob、独立 Store 和重建后的导出拒绝。
+
+其余场景核对旧代次的控制消息、文件块、能力报告和清理不改变新任务，同连接重试拒绝与重新连接后的正向恢复，排队 start/resume 被取消，满数据队列仍关闭活跃流，以及合并的连接替换后立即断开、能力失效后立即恢复。事件消费使用有时限的 FIFO 屏障，锁证据通过宿主 JVM 的线程 monitor 所有者核验，不用延时猜测。
+
+NativeBootstrapLifecycleTest 另用反射注入已构造会话状态与 fake socket，直接执行真实 Session.close、NativeNode.close 与 revoke。它验证阻塞 flush 前已同步失效、T2 独立读回期间关闭等待、满数据队列不能阻塞关闭套接字；不调用 start、authenticate 或 loop，不建立 TLS、发现设备或发起 JNI 操作。默认创建的 Receiver 和测试 NativePush 线程均关闭并等待退出。原生握手、真实设备撤销、跨进程与远端撤销传播顺序仍未验收。每个认证会话仅一次初始化尝试的限制保留，生产功能继续关闭。

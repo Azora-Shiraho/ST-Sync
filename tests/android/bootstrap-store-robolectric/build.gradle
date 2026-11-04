@@ -7,17 +7,27 @@ android {
     namespace 'stsync.bootstrap.store.tests'
     compileSdk 35
     defaultConfig { applicationId 'stsync.bootstrap.store.tests'; minSdk 26; targetSdk 35 }
+    sourceSets.main.java {
+        srcDir '../../../apps/android/app/src/main/java'
+        include 'stsync/android/NativeCertificateFailure.java'
+    }
     testOptions { unitTests.includeAndroidResources = true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 kotlin {
     compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
     sourceSets.main.kotlin {
-        srcDir '../../../apps/android/app/src/main/kotlin/stsync/android'
-        include 'BootstrapFiles.kt', 'BootstrapProtocol.kt', 'BootstrapImportAdapter.kt', 'InstanceBootstrapStore.kt'
+        srcDir '../../../apps/android/app/src/main/kotlin'
+        include 'stsync/android/BootstrapFiles.kt', 'stsync/android/BootstrapProtocol.kt',
+            'stsync/android/BootstrapImportAdapter.kt', 'stsync/android/InstanceBootstrapStore.kt',
+            'stsync/android/BootstrapAuthority.kt', 'stsync/android/BootstrapReceiveStore.kt',
+            'stsync/android/InstanceBootstrapReceiver.kt', 'stsync/android/NativeNode.kt',
+            'stsync/android/NativePush.kt', 'stsync/android/NativeInbox.kt', 'stsync/android/NativeShares.kt',
+            'stsync/android/RuntimeStore.kt', 'stsync/android/TavernMaterial.kt', 'stsync/bridge/StsyncBridge.kt'
     }
 }
 dependencies {
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }

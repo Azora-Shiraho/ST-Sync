@@ -119,13 +119,14 @@ private class ReceiverCase(val payloads: List<ByteArray> = listOf("new content".
     val store = ReceiverMemoryStore(root)
     var receiver = InstanceBootstrapReceiver(root, store) { enabled }
     var transport = ReceiverTransport()
+    lateinit var token: BootstrapAuthority.Connection
     var id = ""
     val entries = payloads.mapIndexed { index, bytes -> BootstrapProtocol.Entry(index.toLong(), "file$index.txt", "source",
         "object-$index", bytes.size.toLong(), BootstrapFiles.digest(bytes)) }
     val indexDigest = BootstrapFiles.digest(entries.joinToString("") { it.canonical() + "\n" }.toByteArray())
     init {
         originals.forEach { (path, text) -> File(root, path).apply { parentFile.mkdirs(); writeText(text) } }
-        receiver.attach(transport, setOf(BootstrapProtocol.CAPABILITY))
+        token = receiver.attach(transport, setOf(BootstrapProtocol.CAPABILITY))
     }
     fun start(): Sent {
         id = receiver.start("mapping", "root", "", setOf("source"), 1, true)
@@ -140,9 +141,9 @@ private class ReceiverCase(val payloads: List<ByteArray> = listOf("new content".
     fun summary() = JSONObject().put("scope_digest", requireNotNull(store.job(id)).scope.digest())
         .put("index_digest", indexDigest).put("total_files", entries.size.toString())
         .put("total_bytes", payloads.sumOf { it.size }.toString())
-    fun ready() { receiver.onControl(13, body("ready", extra = summary())) }
+    fun ready() { receiver.onControl(token, 13, body("ready", extra = summary())) }
     fun page(sequence: Long = 0, selected: List<BootstrapProtocol.Entry> = entries, more: Boolean = false) {
-        receiver.onControl(7, body("page", extra = JSONObject().put("sequence", sequence.toString())
+        receiver.onControl(token, 7, body("page", extra = JSONObject().put("sequence", sequence.toString())
             .put("entries", JSONArray(selected.map { it.json() })).put("more", more)))
     }
     fun receiving(): Sent {
@@ -151,15 +152,15 @@ private class ReceiverCase(val payloads: List<ByteArray> = listOf("new content".
     fun sendFile(request: Sent, content: ByteArray = payloads[request.bootstrap.getJSONObject("entry").getString("entry_id").toInt()]): Sent {
         val stream = request.bootstrap.getInt("stream_id")
         if (content.isNotEmpty()) {
-            receiver.onChunk(stream, 0, content)
+            receiver.onChunk(token, stream, 0, content)
             val ack = transport.take("file_ack")
             check(ack.bootstrap.getString("transferred_bytes") == content.size.toString())
         }
-        receiver.onControl(10, body("file_end", extra = JSONObject().put("entry", request.bootstrap.getJSONObject("entry"))
+        receiver.onControl(token, 10, body("file_end", extra = JSONObject().put("entry", request.bootstrap.getJSONObject("entry"))
             .put("stream_id", stream)))
         return transport.take("file_verified")
     }
-    fun complete() { receiver.onControl(13, body("complete", extra = summary())) }
+    fun complete() { receiver.onControl(token, 13, body("complete", extra = summary())) }
     fun phase(expected: String) {
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (receiver.stateFlow.value.phase != expected && System.nanoTime() < end) Thread.sleep(1)
@@ -178,7 +179,7 @@ private class ReceiverCase(val payloads: List<ByteArray> = listOf("new content".
         store.closed = CountDownLatch(1)
         receiver = InstanceBootstrapReceiver(root, store) { true }
         transport = ReceiverTransport(peer)
-        receiver.attach(transport, setOf(BootstrapProtocol.CAPABILITY))
+        token = receiver.attach(transport, setOf(BootstrapProtocol.CAPABILITY))
     }
     fun oldUnchanged() { originals.forEach { (path, text) -> check(File(root, path).readText() == text) } }
     override fun close() {
@@ -227,15 +228,15 @@ fun main() {
     }
     receiverTest("out-of-order chunk cannot verify or activate") {
         ReceiverCase().use { c ->
-            val r = c.receiving(); c.receiver.onChunk(r.bootstrap.getInt("stream_id"), 1, c.payloads[0]); c.failed()
+            val r = c.receiving(); c.receiver.onChunk(c.token, r.bootstrap.getInt("stream_id"), 1, c.payloads[0]); c.failed()
             check(!c.store.verified(c.id, 0) && c.store.content(c.id, 0, true).length() == 0L)
         }
     }
     receiverTest("duplicate chunk fails without appending duplicate bytes") {
         ReceiverCase().use { c ->
             val r = c.receiving(); val stream = r.bootstrap.getInt("stream_id")
-            c.receiver.onChunk(stream, 0, byteArrayOf(110)); c.transport.take("file_ack")
-            c.receiver.onChunk(stream, 0, byteArrayOf(110)); c.failed()
+            c.receiver.onChunk(c.token, stream, 0, byteArrayOf(110)); c.transport.take("file_ack")
+            c.receiver.onChunk(c.token, stream, 0, byteArrayOf(110)); c.failed()
             check(c.store.content(c.id, 0, true).readBytes().contentEquals(byteArrayOf(110)))
         }
     }
@@ -243,11 +244,11 @@ fun main() {
         for (fault in 0..4) ReceiverCase().use { c ->
             val r = c.receiving(); val stream = r.bootstrap.getInt("stream_id")
             when (fault) {
-                0 -> { c.receiver.onChunk(stream, 0, ByteArray(c.payloads[0].size)); c.transport.take("file_ack")
-                    c.receiver.onControl(10, c.body("file_end", extra = JSONObject().put("entry", c.entries[0].json()).put("stream_id", stream))) }
-                1 -> c.receiver.onChunk(stream + 1, 0, c.payloads[0])
-                2 -> c.receiver.onChunk(stream, 0, ByteArray(c.payloads[0].size + 1))
-                3 -> c.receiver.onControl(10, c.body("file_end", extra = JSONObject().put("entry", c.entries[0].json()).put("stream_id", stream)))
+                0 -> { c.receiver.onChunk(c.token, stream, 0, ByteArray(c.payloads[0].size)); c.transport.take("file_ack")
+                    c.receiver.onControl(c.token, 10, c.body("file_end", extra = JSONObject().put("entry", c.entries[0].json()).put("stream_id", stream))) }
+                1 -> c.receiver.onChunk(c.token, stream + 1, 0, c.payloads[0])
+                2 -> c.receiver.onChunk(c.token, stream, 0, ByteArray(c.payloads[0].size + 1))
+                3 -> c.receiver.onControl(c.token, 10, c.body("file_end", extra = JSONObject().put("entry", c.entries[0].json()).put("stream_id", stream)))
                 4 -> c.complete()
             }
             c.failed(); check(!c.store.verified(c.id, 0))
@@ -258,11 +259,11 @@ fun main() {
             c.start(); val response = c.body("ready", extra = c.summary())
             if (field == "snapshot_id") {
                 c.ready(); c.transport.take("page_request")
-                c.receiver.onControl(7, c.body("page", snapshot = "wrong", extra = JSONObject().put("sequence", "0")
+                c.receiver.onControl(c.token, 7, c.body("page", snapshot = "wrong", extra = JSONObject().put("sequence", "0")
                     .put("entries", JSONArray(c.entries.map { it.json() })).put("more", false)))
             } else {
                 if (field == "task_id") response.put(field, "wrong") else response.getJSONObject("bootstrap").put(field, "wrong")
-                c.receiver.onControl(13, response)
+                c.receiver.onControl(c.token, 13, response)
             }
             c.failed()
         }
@@ -283,14 +284,15 @@ fun main() {
     receiverTest("cancel invalidates stream and queued late bytes never touch prior content") {
         ReceiverCase().use { c ->
             val r = c.receiving(); val stream = r.bootstrap.getInt("stream_id")
-            c.receiver.onChunk(stream, 0, byteArrayOf(110)); c.transport.take("file_ack")
+            c.receiver.onChunk(c.token, stream, 0, byteArrayOf(110)); c.transport.take("file_ack")
             c.receiver.cancel(); c.failed("cancelled"); check(!c.receiver.ownsStream(stream))
             check(c.receiver.stateFlow.value.available)
-            c.receiver.onChunk(stream, 1, c.payloads[0].drop(1).toByteArray())
+            c.receiver.onChunk(c.token, stream, 1, c.payloads[0].drop(1).toByteArray())
             // FIFO barrier: this availability change can only be published after
             // the worker has consumed the preceding late chunk. Do not shut down
             // early, which could discard that chunk without testing rejection.
-            c.receiver.attach(c.transport, emptySet())
+            check(c.receiver.awaitIdle())
+            c.token = c.receiver.attach(c.transport, emptySet())
             val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (c.receiver.stateFlow.value.available && System.nanoTime() < end) Thread.sleep(1)
             check(!c.receiver.stateFlow.value.available) { "late-chunk queue barrier was not processed" }
@@ -301,7 +303,7 @@ fun main() {
     receiverTest("pause, recreate receiver, reauthenticate, rehash verified blob and restart partial at byte zero") {
         ReceiverCase(listOf("first".toByteArray(), "second".toByteArray())).use { c ->
             c.sendFile(c.receiving()); val next = c.transport.take("file_request")
-            c.receiver.onChunk(next.bootstrap.getInt("stream_id"), 0, byteArrayOf(115)); c.transport.take("file_ack")
+            c.receiver.onChunk(c.token, next.bootstrap.getInt("stream_id"), 0, byteArrayOf(115)); c.transport.take("file_ack")
             c.receiver.pause(); c.failed("interrupted"); c.reopen(); c.receiver.resume(c.id)
             val resume = c.transport.take("resume"); check(resume.bootstrap.getString("snapshot_id") == "snapshot")
             c.ready(); val request = c.transport.take("file_request")
@@ -325,10 +327,10 @@ fun main() {
         for (failMark in listOf(false, true)) ReceiverCase().use { c ->
             val request = c.receiving(); val stream = request.bootstrap.getInt("stream_id")
             if (failMark) c.store.failMark = true else c.transport.failOp = "file_ack"
-            c.receiver.onChunk(stream, 0, c.payloads[0])
+            c.receiver.onChunk(c.token, stream, 0, c.payloads[0])
             if (failMark) {
                 c.transport.take("file_ack")
-                c.receiver.onControl(10, c.body("file_end", extra = JSONObject().put("entry", c.entries[0].json()).put("stream_id", stream)))
+                c.receiver.onControl(c.token, 10, c.body("file_end", extra = JSONObject().put("entry", c.entries[0].json()).put("stream_id", stream)))
             }
             c.failed(); check(!c.store.verified(c.id, 0))
             c.store.failMark = false; c.reopen(); c.receiver.resume(c.id); c.transport.take("resume"); c.ready()
@@ -344,7 +346,7 @@ fun main() {
     }
     receiverTest("capability revocation invalidates an active file") {
         ReceiverCase().use { c ->
-            val request = c.receiving(); c.receiver.updateCapabilities(emptySet()); c.failed("interrupted")
+            val request = c.receiving(); c.receiver.updateCapabilities(c.token, emptySet()); c.failed("interrupted")
             check(!c.receiver.ownsStream(request.bootstrap.getInt("stream_id")))
         }
     }
@@ -355,9 +357,9 @@ fun main() {
                 entered.countDown(); check(release.await(5, TimeUnit.SECONDS))
             } }
             try {
-                c.receiver.onChunk(request.bootstrap.getInt("stream_id"), 0, byteArrayOf(110))
+                c.receiver.onChunk(c.token, request.bootstrap.getInt("stream_id"), 0, byteArrayOf(110))
                 check(entered.await(5, TimeUnit.SECONDS))
-                repeat(8) { c.receiver.onControl(13, c.body("complete", extra = c.summary())) }
+                repeat(8) { c.receiver.onControl(c.token, 13, c.body("complete", extra = c.summary())) }
                 c.receiver.cancel()
             } finally { release.countDown() }
             c.failed("cancelled")
@@ -367,6 +369,7 @@ fun main() {
     receiverTest("revocation after cancelled-job resume does not inherit the old cancellation reason") {
         ReceiverCase().use { c ->
             c.receiving(); c.receiver.cancel(); c.failed("cancelled"); c.transport.clear()
+            c.token = c.receiver.attach(c.transport, setOf(BootstrapProtocol.CAPABILITY))
             c.receiver.resume(c.id); c.transport.take("resume"); c.ready()
             val request = c.transport.take("file_request"); val stream = request.bootstrap.getInt("stream_id")
             val entered = CountDownLatch(1); val release = CountDownLatch(1)
@@ -374,9 +377,9 @@ fun main() {
                 entered.countDown(); check(release.await(5, TimeUnit.SECONDS))
             } }
             try {
-                c.receiver.onChunk(stream, 0, byteArrayOf(110)); check(entered.await(5, TimeUnit.SECONDS))
-                c.receiver.onChunk(stream, 1, byteArrayOf(101))
-                c.receiver.updateCapabilities(emptySet())
+                c.receiver.onChunk(c.token, stream, 0, byteArrayOf(110)); check(entered.await(5, TimeUnit.SECONDS))
+                c.receiver.onChunk(c.token, stream, 1, byteArrayOf(101))
+                c.receiver.updateCapabilities(c.token, emptySet())
             } finally { release.countDown() }
             c.failed("interrupted")
             check(c.store.content(c.id, 0, true).length() == 1L)

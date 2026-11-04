@@ -11,8 +11,10 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.atomic.AtomicBoolean
 
 // Independent receive pipeline; no NativeInbox records or all-files UI lists.
 class InstanceBootstrapReceiver internal constructor(
@@ -34,11 +36,15 @@ class InstanceBootstrapReceiver internal constructor(
     private val state = MutableStateFlow(State())
     val stateFlow: StateFlow<State> = state.asStateFlow()
     private val queue = ArrayBlockingQueue<() -> Unit>(8)
+    private val lifecycle = linkedMapOf<String, () -> Unit>()
+    private val wakeup = Semaphore(0)
     @Volatile private var streamOwner = 0
     @Volatile private var active = false
     @Volatile private var stopped = false
     private var link: Transport? = null
-    private var capabilities: Set<String> = emptySet()
+    private val authority = BootstrapAuthority()
+    private var connection: BootstrapAuthority.Connection? = null
+    private var attempt: BootstrapAuthority.Attempt? = null
     private var jobId = ""
     private var current: BootstrapProtocol.Entry? = null
     private var output: FileOutputStream? = null
@@ -47,13 +53,14 @@ class InstanceBootstrapReceiver internal constructor(
     private var sequence = 0
     private var nextEntry = 0L
     private var pagePending = false
-    private val cancellation = AtomicBoolean(false)
-    @Volatile private var cancellationPhase = "interrupted"
     private var streamCounter = 0
     private val worker = Thread({
         try {
             while (!stopped) {
-                try { queue.take().invoke() } catch (_: InterruptedException) { return@Thread }
+                try {
+                    wakeup.acquire()
+                    (takeLifecycle() ?: queue.poll())?.invoke()
+                } catch (_: InterruptedException) { return@Thread }
                 catch (error: Exception) { fail(error.message ?: "初始化接收失败") }
             }
         } finally {
@@ -61,44 +68,74 @@ class InstanceBootstrapReceiver internal constructor(
             runCatching { store.close() }
         }
     }, "stsync-bootstrap").apply { isDaemon = true; start() }
-    private fun post(action: () -> Unit) { if (!stopped) queue.put(action) }
+    private fun post(action: () -> Unit) {
+        while (!stopped) {
+            if (queue.offer(action, 100, TimeUnit.MILLISECONDS)) { wakeup.release(); return }
+        }
+    }
+    // Invalidation cleanup cannot be dropped by a full bounded data queue, or
+    // block NativeNode from closing a socket whose writer is stalled.
+    private fun postLifecycle(kind: String, action: () -> Unit) = synchronized(lifecycle) {
+        if (!stopped) {
+            val wasPending = lifecycle.put(kind, action) != null
+            if (!wasPending) wakeup.release()
+        }
+    }
+    private fun takeLifecycle(): (() -> Unit)? = synchronized(lifecycle) {
+        lifecycle.entries.iterator().let { iterator ->
+            if (!iterator.hasNext()) null else iterator.next().value.also { iterator.remove() }
+        }
+    }
     private fun postCommand(action: () -> Unit) {
-        if (!stopped && !queue.offer(action)) state.value = state.value.copy(detail = "正在处理接收数据，请稍后重试")
+        if (!stopped) {
+            if (queue.offer(action)) wakeup.release()
+            else state.value = state.value.copy(detail = "正在处理接收数据，请稍后重试")
+        }
     }
     fun ownsStream(stream: Int): Boolean = stream != 0 && streamOwner == stream
     fun isActive(): Boolean = active
-    fun attach(transport: Transport, caps: Set<String>) = post {
-        interrupt("interrupted", "连接已变更，请核对原作业后继续")
-        link = transport; capabilities = caps; publishAvailability()
-    }
-    fun updateCapabilities(caps: Set<String>) {
-        if (BootstrapProtocol.CAPABILITY !in caps) {
-            // Queued chunks may observe revocation before its command runs.
-            // Do not reuse a previous cancel reason after resuming that job.
-            cancellationPhase = "interrupted"
-            cancellation.set(true)
+    internal fun attach(transport: Transport, caps: Set<String>): BootstrapAuthority.Connection = authority.change {
+        val token = authority.attach(transport.peerId, BootstrapProtocol.CAPABILITY in caps)
+        postLifecycle("connection") {
+            if (!authority.current(token)) return@postLifecycle
+            interrupt("interrupted", "连接已变更，请核对原作业后继续")
+            link = transport; connection = token; publishAvailability()
         }
-        post {
-            capabilities = caps
-            if (BootstrapProtocol.CAPABILITY !in caps && active) interrupt("interrupted", "对端初始化授权或能力已失效")
+        token
+    }
+    internal fun updateCapabilities(token: BootstrapAuthority.Connection, caps: Set<String>) = authority.change {
+        if (!authority.updateCapabilities(token, BootstrapProtocol.CAPABILITY in caps)) return@change
+        postLifecycle("capabilities") {
+            if (connection !== token || !authority.current(token)) return@postLifecycle
+            if (active && attempt?.reason != null) interrupt("interrupted", "对端初始化授权或能力已失效")
             publishAvailability()
         }
     }
-    fun detach() { cancellationPhase = "interrupted"; cancellation.set(true); post { interrupt("interrupted", "连接已断开，已校验内容保留"); link = null; publishAvailability() } }
+    // Invalidate before queued cleanup. Closing a socket alone does not fence T2.
+    internal fun detach(token: BootstrapAuthority.Connection) = authority.change {
+        if (!authority.detach(token)) return@change
+        postLifecycle("connection") {
+            if (!authority.selected(token)) return@postLifecycle
+            interrupt("interrupted", "连接已断开，已校验内容保留")
+            link = null; connection = null; publishAvailability()
+        }
+    }
     private fun publishAvailability() { state.value = state.value.copy(available = enabled() &&
-        link != null && BootstrapProtocol.CAPABILITY in capabilities) }
+        link != null && authority.available(connection)) }
+    private fun checkRunning() = authority.check(attempt)
 
     // Categories/exclusions must have been explained and explicitly accepted by UI.
     // Budgets include the eventual independent import copy and leave caller's reserve.
     fun start(mappingId: String, rootId: String, sourceRelative: String, categories: Set<String>,
         reservedBytes: Long, scopeConfirmed: Boolean): String {
         val id = UUID.randomUUID().toString()
+        val request = authority.request()
         postCommand {
             require(enabled()) { "大实例初始化尚未通过跨端验收" }
             if (active) { state.value = state.value.copy(detail = "已有初始化正在进行，请先完成或取消"); return@postCommand }
             require(scopeConfirmed) { "请先确认初始化范围及排除说明" }
             val transport = requireNotNull(link) { "请先连接电脑" }
-            require(BootstrapProtocol.CAPABILITY in capabilities)
+            require(authority.available(connection))
             BootstrapProtocol.id(mappingId); BootstrapProtocol.id(rootId)
             if (sourceRelative.isNotEmpty()) BootstrapProtocol.path(sourceRelative)
             require("source" in categories && categories.all { it in BootstrapProtocol.categories })
@@ -107,44 +144,48 @@ class InstanceBootstrapReceiver internal constructor(
             require(budget > 0) { "没有足够空间准备独立实例" }
             val scope = BootstrapProtocol.Scope(transport.peerId, id, mappingId, rootId, sourceRelative,
                 categories.toSet(), budget, budget, reservedBytes)
-            store.create(scope); jobId = id; active = true; cancellation.set(false)
+            require(request?.connection === connection) { "连接已变更，请重新连接电脑" }
+            attempt = authority.begin(request)
+            store.create(scope); jobId = id; active = true
             state.value = State(available = true, jobId = id, phase = "preparing", detail = "正在准备已批准范围的完整快照")
             prepare(scope, "")
         }
         return id
     }
-    fun resume(id: String) = postCommand {
-        require(enabled())
-        if (active) { state.value = state.value.copy(detail = "已有初始化正在进行"); return@postCommand }
-        val job = requireNotNull(store.job(id))
-        require(link?.peerId == job.scope.peer && BootstrapProtocol.CAPABILITY in capabilities)
-        require(job.completionAttempt.isEmpty() && job.state !in setOf("ready_for_import", "completion_pending")) { "完成结果待核对，不能直接恢复接收" }
-        jobId = id; active = true; nextEntry = 0; cancellation.set(false)
-        state.value = State(available = true, jobId = id, phase = "preparing", detail = "正在重新核对原快照")
-        prepare(job.scope, job.snapshot)
+    fun resume(id: String) {
+        val request = authority.request()
+        postCommand {
+            require(enabled())
+            if (active) { state.value = state.value.copy(detail = "已有初始化正在进行"); return@postCommand }
+            val job = requireNotNull(store.job(id))
+            require(link?.peerId == job.scope.peer && authority.available(connection))
+            require(job.completionAttempt.isEmpty() && job.state !in setOf("ready_for_import", "completion_pending")) { "完成结果待核对，不能直接恢复接收" }
+            require(request?.connection === connection) { "连接已变更，请重新连接电脑" }
+            attempt = authority.begin(request)
+            jobId = id; active = true; nextEntry = 0
+            state.value = State(available = true, jobId = id, phase = "preparing", detail = "正在重新核对原快照")
+            prepare(job.scope, job.snapshot)
+        }
     }
     private fun prepare(scope: BootstrapProtocol.Scope, snapshot: String) {
         send(11, if (snapshot.isEmpty()) "prepare" else "resume", snapshot, JSONObject().put("source_relative", scope.sourceRelative)
             .put("categories", JSONArray(scope.categories.sorted())).put("max_bytes", scope.maxBytes.toString())
             .put("max_file_bytes", scope.maxFileBytes.toString()))
     }
-    fun cancel() { cancellationPhase = "cancelled"; cancellation.set(true); postCommand {
-        if (active) {
-            runCatching { send(14, "cancel") }
-            interrupt("cancelled", "初始化已取消，已核验内容保留")
+    fun cancel() = stopAttempt("cancelled", "初始化已取消，已核验内容保留")
+    fun pause() = stopAttempt("interrupted", "初始化已暂停，可重新核对后继续")
+    private fun stopAttempt(phase: String, detail: String) = authority.change {
+        val target = authority.cancel(phase)
+        postLifecycle("stop") {
+            if (active && attempt === target) {
+                runCatching { send(14, "cancel") }
+                interrupt(phase, detail)
+            }
         }
     }
-    }
-    fun pause() { cancellationPhase = "interrupted"; cancellation.set(true); postCommand {
-        if (active) {
-            runCatching { send(14, "cancel") }
-            interrupt("interrupted", "初始化已暂停，可重新核对后继续")
-        }
-    }
-    }
-    fun onControl(type: Int, body: JSONObject) = post {
-        if (!active) return@post
-        check(!cancellation.get()) { "初始化已取消或连接失效" }
+    internal fun onControl(token: BootstrapAuthority.Connection, type: Int, body: JSONObject) = post {
+        if (connection !== token || !authority.current(token) || !active) return@post
+        checkRunning()
         val b = body.getJSONObject("bootstrap")
         val job = requireNotNull(store.job(jobId))
         require(body.getString("task_id") == jobId && b.getString("job_id") == jobId &&
@@ -179,12 +220,12 @@ class InstanceBootstrapReceiver internal constructor(
                 require(type == 13 && current == null && nextEntry == job.files)
                 require(b.getString("scope_digest") == job.scope.digest() && b.getString("index_digest") == job.indexDigest &&
                     BootstrapProtocol.decimal(b, "total_files") == job.files && BootstrapProtocol.decimal(b, "total_bytes") == job.bytes)
-                check(!cancellation.get()) { "初始化已取消或连接失效" }
-                val attempt = UUID.randomUUID().toString()
+                checkRunning()
+                val completionAttempt = UUID.randomUUID().toString()
                 try {
-                    store.finish(jobId, attempt) { check(!cancellation.get()) { "初始化已取消或连接失效" } }
+                    store.finish(jobId, completionAttempt) { checkRunning() }
                 } catch (error: Exception) {
-                    when (runCatching { store.completion(jobId, job, attempt) }.getOrDefault(BootstrapCompletionState.UNKNOWN)) {
+                    when (runCatching { store.completion(jobId, job, completionAttempt) }.getOrDefault(BootstrapCompletionState.UNKNOWN)) {
                         BootstrapCompletionState.READY -> Unit // Independently confirmed successful commit.
                         BootstrapCompletionState.NOT_READY -> throw error
                         BootstrapCompletionState.UNKNOWN -> {
@@ -196,10 +237,21 @@ class InstanceBootstrapReceiver internal constructor(
                         }
                     }
                 }
-                // Completion and import authority are separate transactions.
-                // Once T1 commits, late cancellation must not rewrite its outcome.
-                val authorizationError = runCatching { store.authorize(jobId, job, attempt) }.exceptionOrNull()
-                if (!runCatching { store.authorized(jobId, attempt) }.getOrDefault(false)) {
+                // T1 is durable content, not import authority. Local revocation
+                // that wins the fence preserves T1 but must prevent a new T2.
+                var authorizationError: Throwable? = null
+                var authorized = false
+                val published = authority.publish(requireNotNull(attempt)) {
+                    authorizationError = runCatching { store.authorize(jobId, job, completionAttempt) }.exceptionOrNull()
+                    authorized = runCatching { store.authorized(jobId, completionAttempt) }.getOrDefault(false)
+                }
+                if (!published) {
+                    active = false; streamOwner = 0
+                    state.value = state.value.copy(phase = "completion_pending", currentPath = "",
+                        detail = "内容完成记录已保留，但本地授权已失效，未发布导入许可；请重新核对作业。")
+                    return@post
+                }
+                if (!authorized) {
                     active = false; streamOwner = 0
                     state.value = state.value.copy(phase = "permission_unknown", currentPath = "",
                         detail = "导入许可发布结果无法确认；接收已停止，请核对作业后再决定导入。" + (authorizationError?.message ?: ""))
@@ -220,13 +272,13 @@ class InstanceBootstrapReceiver internal constructor(
         while (nextEntry < job.files && store.verified(jobId, nextEntry)) {
             val entry = requireNotNull(store.entry(jobId, nextEntry))
             val file = store.content(jobId, entry.id)
-            require(file.length() == entry.size && BootstrapFiles.hash(file) { check(!cancellation.get()) { "初始化已取消" } } == entry.digest) {
+            require(file.length() == entry.size && BootstrapFiles.hash(file) { checkRunning() } == entry.digest) {
                 "已校验暂存内容发生变化，原文件已保留"
             }
             nextEntry++
             state.value = state.value.copy(verifiedFiles = nextEntry, verifiedBytes = state.value.verifiedBytes + entry.size)
         }
-        check(!cancellation.get()) { "初始化已取消" }
+        checkRunning()
         if (nextEntry == job.files) {
             state.value = state.value.copy(phase = "verifying", currentPath = "", detail = "正在等待完整作业终结校验")
             send(12, "finish", extra = JSONObject().put("scope_digest", job.scope.digest()).put("index_digest", job.indexDigest)
@@ -242,20 +294,21 @@ class InstanceBootstrapReceiver internal constructor(
         state.value = state.value.copy(phase = "receiving", currentPath = entry.path)
         send(8, "file_request", extra = JSONObject().put("entry", entry.json()).put("stream_id", streamOwner))
     }
-    fun onChunk(stream: Int, frameSequence: Int, bytes: ByteArray) = post {
-        check(!cancellation.get()) { "初始化已取消或连接失效" }
+    internal fun onChunk(token: BootstrapAuthority.Connection, stream: Int, frameSequence: Int, bytes: ByteArray) = post {
+        if (connection !== token || !authority.current(token) || !active) return@post
+        checkRunning()
         require(active && ownsStream(stream))
         val entry = requireNotNull(current)
         require(frameSequence == sequence && bytes.size in 1..65536 && bytes.size.toLong() <= entry.size - written) {
             "初始化文件块序号或长度无效"
         }
-        require(BootstrapProtocol.CAPABILITY in capabilities)
+        require(authority.available(connection))
         output!!.write(bytes); hasher!!.update(bytes); written += bytes.size; sequence++
         send(12, "file_ack", extra = JSONObject().put("entry", entry.json()).put("stream_id", stream)
             .put("transferred_bytes", written.toString()))
     }
     private fun finishFile(type: Int, b: JSONObject) {
-        check(!cancellation.get()) { "初始化已取消或连接失效" }
+        checkRunning()
         require(type == 10)
         val entry = requireNotNull(current)
         require(BootstrapProtocol.entry(b.getJSONObject("entry")) == entry && b.get("stream_id") is Int && b.getInt("stream_id") == streamOwner)
@@ -267,7 +320,7 @@ class InstanceBootstrapReceiver internal constructor(
             require(complete.length() == entry.size && BootstrapFiles.hash(complete) == entry.digest) { "既有暂存内容冲突，已保留原文件" }
             require(store.content(jobId, entry.id, true).delete())
         } else Files.move(store.content(jobId, entry.id, true).toPath(), complete.toPath())
-        check(!cancellation.get()) { "初始化已取消或连接失效" }
+        checkRunning()
         store.markVerified(jobId, entry.id)
         send(13, "file_verified", extra = JSONObject().put("entry", entry.json()).put("stream_id", streamOwner)
             .put("transferred_bytes", written.toString()))
@@ -276,6 +329,7 @@ class InstanceBootstrapReceiver internal constructor(
         requestNextFile()
     }
     private fun send(type: Int, op: String, snapshot: String? = null, extra: JSONObject = JSONObject()) {
+        if (type == 14) require(authority.current(connection)) else checkRunning()
         val job = requireNotNull(store.job(jobId))
         val b = JSONObject().put("version", 1).put("op", op).put("job_id", jobId).put("mapping_id", job.scope.mapping)
             .put("root_id", job.scope.root).put("snapshot_id", snapshot ?: job.snapshot)
@@ -301,9 +355,20 @@ class InstanceBootstrapReceiver internal constructor(
         active = false
     }
     private fun fail(detail: String) {
+        val wasActive = active
         if (active) runCatching { send(14, "cancel") }
-        interrupt(if (cancellation.get()) cancellationPhase else "failed", detail)
+        interrupt(attempt?.reason ?: "failed", detail)
         if (jobId.isEmpty()) state.value = state.value.copy(phase = "failed", detail = detail)
+        else if (!wasActive) state.value = state.value.copy(detail = detail)
     }
-    fun shutdown() { cancellation.set(true); stopped = true; worker.interrupt() }
+    internal fun awaitIdle(timeoutMillis: Long = 10000): Boolean {
+        check(Thread.currentThread() !== worker)
+        if (stopped) return false
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        val done = CountDownLatch(1)
+        if (!queue.offer({ done.countDown() }, timeoutMillis, TimeUnit.MILLISECONDS)) return false
+        wakeup.release()
+        return done.await((deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS)
+    }
+    fun shutdown() { authority.cancel("interrupted"); stopped = true; worker.interrupt() }
 }

@@ -17,7 +17,7 @@ classpath = os.environ.get("STSYNC_KOTLIN_TEST_CLASSPATH", "")
 if not compiler or not classpath:
     raise SystemExit("BLOCKED: kotlinc and STSYNC_KOTLIN_TEST_CLASSPATH are required")
 android = root / "apps/android/app/src/main/kotlin/stsync/android"
-names = ["BootstrapFiles", "BootstrapProtocol", "InstanceBootstrapStore", "BootstrapReceiveStore", "InstanceBootstrapReceiver",
+names = ["BootstrapFiles", "BootstrapProtocol", "InstanceBootstrapStore", "BootstrapAuthority", "BootstrapReceiveStore", "InstanceBootstrapReceiver",
          "BootstrapImportAdapter", "InstanceSetup", "SetupSafAccess", "SetupSwitchFiles", "RuntimeLease", "NativeNode", "NativePush", "NativeInbox", "NativeShares", "RuntimeStore", "TavernMaterial"]
 sources = [android / (name + ".kt") for name in names]
 sources += [android.parent / "bridge/StsyncBridge.kt",

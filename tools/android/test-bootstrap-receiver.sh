@@ -13,7 +13,7 @@ sources="$root/apps/android/app/src/main/kotlin/stsync/android"
 "$compiler" -no-stdlib -no-reflect -classpath "$STSYNC_KOTLIN_TEST_CLASSPATH" \
     "$sources/BootstrapFiles.kt" "$sources/BootstrapProtocol.kt" \
     "$sources/BootstrapImportAdapter.kt" "$sources/InstanceBootstrapStore.kt" \
-    "$sources/BootstrapReceiveStore.kt" "$sources/InstanceBootstrapReceiver.kt" \
+    "$sources/BootstrapAuthority.kt" "$sources/BootstrapReceiveStore.kt" "$sources/InstanceBootstrapReceiver.kt" \
     "$root/tests/android/BootstrapReceiverTest.kt" -d "$output/tests.jar"
 for ((run = 1; run <= repeats; run++)); do
     echo "Receiver fault matrix run $run/$repeats"

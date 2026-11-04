@@ -207,7 +207,10 @@ class NativeNode(private val context: Context) : AutoCloseable {
                 while (!listener.isClosed) {
                     val socket = listener.accept() as SSLSocket
                     val current = Session(socket, certificate, deviceId(certificate))
-                    session = current
+                    synchronized(this) {
+                        if (stopped) { current.close(); return@Thread }
+                        session = current
+                    }
                     try {
                         current.use { if (it.authenticate(base)) it.loop() }
                     } catch (error: Exception) {
@@ -221,10 +224,11 @@ class NativeNode(private val context: Context) : AutoCloseable {
                             )
                         }
                     } finally {
-                        session = null
-                        approval = null
+                        synchronized(this) {
+                            if (session === current) { session = null; approval = null }
+                        }
+                        current.detachBootstrap()
                         push.detach()
-                        bootstrap.detach()
                     }
                 }
             } catch (error: Exception) {
@@ -537,6 +541,8 @@ class NativeNode(private val context: Context) : AutoCloseable {
         var requestId: String = ""
             private set
 
+        @Volatile private var bootstrapConnection: BootstrapAuthority.Connection? = null
+
         private var receivedSequence = 0
         private var sentSequence = 0
 
@@ -762,7 +768,12 @@ class NativeNode(private val context: Context) : AutoCloseable {
 
         fun loop() {
             push.attach(this, peerName, peerCapabilities)
-            bootstrap.attach(this, peerCapabilities)
+            synchronized(this@NativeNode) {
+                // Authentication can finish just before local revoke/close.
+                // Only the still-current authenticated session may mint a token.
+                require(!stopped && !closed && session === this@Session && prefs.getString(peerId, null) == peerPin)
+                bootstrapConnection = bootstrap.attach(this, peerCapabilities)
+            }
             try {
                 while (!closed && !socket.isClosed) {
                     val frame = readFrame()
@@ -770,7 +781,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                         if (frame.type == TYPE_FILE_CHUNK) {
                             val owner = requireNotNull(receiveOwners[frame.streamId]) { "未授权的接收文件流" }
                             if (owner.active) when (owner.kind) {
-                                "bootstrap" -> bootstrap.onChunk(frame.streamId, frame.sequence, frame.payload)
+                                "bootstrap" -> bootstrap.onChunk(requireNotNull(bootstrapConnection), frame.streamId, frame.sequence, frame.payload)
                                 "daily" -> push.onChunk(frame.streamId, frame.sequence, frame.payload)
                             }
                         }
@@ -793,17 +804,20 @@ class NativeNode(private val context: Context) : AutoCloseable {
                             require(owner.kind == "bootstrap" && owner.task == body.getString("task_id")) { "初始化文件流归属不一致" }
                             if (!owner.active) continue
                         }
-                        bootstrap.onControl(frame.type, body)
+                        bootstrap.onControl(requireNotNull(bootstrapConnection), frame.type, body)
                         continue
                     }
                     when (body.getString("kind")) {
                         "ping" -> sendControl(17, "")
                         "pong" -> Unit
                         "capability_report" -> {
-                            peerCapabilities = parseCapabilities(body.optJSONArray("capabilities"))
-                            updatePeerCapabilities(peerId, peerCapabilities)
-                            push.updateCapabilities(peerCapabilities)
-                            bootstrap.updateCapabilities(peerCapabilities)
+                            synchronized(this@NativeNode) {
+                                require(!stopped && !closed && session === this@Session)
+                                peerCapabilities = parseCapabilities(body.optJSONArray("capabilities"))
+                                bootstrap.updateCapabilities(requireNotNull(bootstrapConnection), peerCapabilities)
+                                updatePeerCapabilities(peerId, peerCapabilities)
+                                push.updateCapabilities(peerCapabilities)
+                            }
                         }
                         "manifest_request" -> {
                             if (!startManifestWorker(state.value)) {
@@ -825,13 +839,20 @@ class NativeNode(private val context: Context) : AutoCloseable {
                     }
                 }
             } finally {
+                detachBootstrap()
                 push.detach()
-                bootstrap.detach()
             }
         }
 
+        fun detachBootstrap() { bootstrapConnection?.let { bootstrap.detach(it) } }
+
         override fun close() {
-            closed = true
+            // Synchronous permission invalidation precedes potentially blocking
+            // flush/socket work. Receiver cleanup is queued without waiting.
+            synchronized(this@NativeNode) {
+                detachBootstrap()
+                closed = true
+            }
             manifestWorker?.interrupt()
             runCatching { output.flush() }
             runCatching { socket.close() }
@@ -890,7 +911,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                         connectedName = "", peerCapabilities = emptyList(),
                     )
                     push.detach()
-                    bootstrap.detach()
+                    // Session.close already invalidated its bootstrap token.
                 }
             }
         }
