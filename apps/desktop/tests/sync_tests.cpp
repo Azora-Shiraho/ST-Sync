@@ -21,6 +21,27 @@ namespace {
 
 namespace fs = std::filesystem;
 
+STSYNC_TEST(mapping_absolute_root_preserves_root_prefixes) {
+#if defined(_WIN32)
+    const std::string separator = "\\";
+#else
+    const std::string separator = "/";
+    STSYNC_CHECK_EQ(mapping_absolute_root("/", "data"), std::string("/data"));
+    STSYNC_CHECK_EQ(mapping_absolute_root("/", ""), std::string("/"));
+    STSYNC_CHECK_EQ(mapping_absolute_root("/tmp/space/", "/data/"),
+                    std::string("/tmp/space/data"));
+    STSYNC_CHECK(fs::path(mapping_absolute_root("/tmp/space", "data")).is_absolute());
+#endif
+    STSYNC_CHECK_EQ(mapping_absolute_root("C:\\space\\", "data"),
+                    std::string("C:\\space") + separator + "data");
+    STSYNC_CHECK_EQ(mapping_absolute_root("C:\\", "data"), std::string("C:\\data"));
+    STSYNC_CHECK_EQ(mapping_absolute_root("C:\\", ""), std::string("C:\\"));
+    STSYNC_CHECK_EQ(mapping_absolute_root("\\\\server\\share\\", "data"),
+                    std::string("\\\\server\\share") + separator + "data");
+    STSYNC_CHECK_EQ(mapping_absolute_root("", "/data/"), std::string("data"));
+}
+
+
 // Every case works in its own subtree of the build test directory. The names are
 // ASCII so the cases themselves do not depend on the host encoding; the encoding
 // rule has its own case in the directory scan tests.
@@ -1232,6 +1253,8 @@ STSYNC_TEST(sync_copy_deferred_preserves_additions_edits_and_common_history) {
 
 
 
+namespace stsync::desktop {
+
 STSYNC_TEST(manifest_cancel_interrupts_hashing_inside_one_large_file) {
     const auto root = case_root("cancel_mid_hash");
     write_text(root / "large.bin", std::string(8 * 1024 * 1024, 'x'));
@@ -1253,3 +1276,5 @@ STSYNC_TEST(manifest_cancel_does_not_finish_a_whole_flat_directory) {
     STSYNC_CHECK(manifest.truncated);
     STSYNC_CHECK_EQ(manifest.entries.size(), std::size_t(1));
 }
+
+}  // namespace stsync::desktop

@@ -64,11 +64,11 @@ std::string digest_of_command_line(std::string_view command_line) {
     return hex.size() > kCommandLineDigestChars ? hex.substr(0, kCommandLineDigestChars) : hex;
 }
 
+#if defined(_WIN32)
+
 std::string failure_text(const std::string& what, unsigned long code) {
     return what + "（错误码 " + std::to_string(code) + "）。";
 }
-
-#if defined(_WIN32)
 
 std::wstring utf8_to_wide(std::string_view text) {
     if (text.empty()) {
@@ -411,6 +411,8 @@ std::string quote_argument(std::string_view argument) {
 
 struct SimpleProcessHandle final : ProcessHandle {
     std::uint32_t pid{0};
+
+    void adopt_child(ChildProcess child) { m_child = std::move(child); }
 
     bool is_running() override { return process_identity_live(m_child.identity); }
 

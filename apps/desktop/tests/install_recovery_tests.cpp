@@ -65,7 +65,7 @@ void seed_source(const fs::path& root) {
     query.kind = ToolKind::kGit;
     const auto git = locate_tool(query);
     STSYNC_CHECK(git.ok());
-    for (const std::vector<std::string> args : {
+    for (const std::vector<std::string>& args : {
             std::vector<std::string>{"init", "-q", "-b", "release"},
             {"add", "."},
             {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -259,7 +259,7 @@ STSYNC_TEST(install_recovery_legacy_state_survives_three_processes) {
     QTemporaryDir temporary;
     STSYNC_CHECK(temporary.isValid());
     const auto root = temporary.path() + QStringLiteral("/legacy state");
-    for (const QString mode : {QStringLiteral("fail"), QStringLiteral("recover"), QStringLiteral("verify")}) {
+    for (const QString& mode : {QStringLiteral("fail"), QStringLiteral("recover"), QStringLiteral("verify")}) {
         QProcess child;
         child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--release-state-fixture"), root, mode});
         const bool finished = child.waitForFinished(20000);
@@ -393,7 +393,7 @@ STSYNC_TEST(install_recovery_retry_update_preserves_local_changes_and_unknown_ta
 
 STSYNC_TEST(install_recovery_process_exit_at_download_and_dependencies) {
     application();
-    for (const QString mode : {QStringLiteral("clone"), QStringLiteral("dependencies"), QStringLiteral("update")}) {
+    for (const QString& mode : {QStringLiteral("clone"), QStringLiteral("dependencies"), QStringLiteral("update")}) {
         const bool clone = mode == QLatin1String("clone");
         const bool update = mode == QLatin1String("update");
         QTemporaryDir temporary;

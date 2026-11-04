@@ -176,7 +176,15 @@ const ManifestEntry* Manifest::find(const std::string& path) const {
 
 std::string mapping_absolute_root(const std::string& data_space_root,
                                   const std::string& relative_root) {
-    const std::string root = trim_slashes(data_space_root);
+    // Only trim trailing separators: leading separators carry the absolute
+    // POSIX or Windows UNC root. Keep single-slash and drive-root separators.
+    std::string root = data_space_root;
+    while (root.size() > 1 && (root.back() == '/' || root.back() == '\\')) {
+        if (root.size() == 3 && root[1] == ':') {
+            break;
+        }
+        root.pop_back();
+    }
     const std::string relative = trim_slashes(relative_root);
     if (relative.empty()) {
         return root;

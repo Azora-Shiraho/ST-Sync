@@ -55,11 +55,6 @@ QString text_from_utf8(const std::string& text) {
     return QString::fromUtf8(text.data(), static_cast<int>(text.size()));
 }
 
-std::string utf8_from_text(const QString& text) {
-    const QByteArray bytes = text.toUtf8();
-    return std::string(bytes.constData(), static_cast<std::size_t>(bytes.size()));
-}
-
 const char* port_state_text(PortState state) {
     switch (state) {
         case PortState::kFree:

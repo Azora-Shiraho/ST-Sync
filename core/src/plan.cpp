@@ -5,10 +5,6 @@
 namespace stsync::core {
 namespace {
 
-bool preserves_local(DecisionChoice choice) {
-    return choice == DecisionChoice::kKeepLocal;
-}
-
 ProtectionFlag protection_for_action(SyncAction action, ProtectionFlag copy_protection) {
     switch (action) {
         case SyncAction::kCopyLocalToRemote:

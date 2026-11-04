@@ -20,34 +20,6 @@
 #include "widgets/flow_layout.hpp"
 
 namespace stsync::desktop {
-namespace {
-
-QString levelName(int level) {
-    switch (level) {
-        case 1:
-            return QStringLiteral("警告");
-        case 2:
-            return QStringLiteral("错误");
-        default:
-            return QStringLiteral("信息");
-    }
-}
-
-QString sourceName(int source) {
-    switch (source) {
-        case 1:
-            return QStringLiteral("连接");
-        case 2:
-            return QStringLiteral("同步");
-        case 3:
-            return QStringLiteral("界面");
-        default:
-            return QStringLiteral("任务");
-    }
-}
-
-}  // namespace
-
 LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();

@@ -118,13 +118,6 @@ OptionalValue copy_value(const JsonValue* value) {
     return value == nullptr ? std::nullopt : OptionalValue(*value);
 }
 
-OptionalValue parse_optional_json(const std::optional<std::string>& text) {
-    if (!text) return std::nullopt;
-    const auto parsed = protocol::parse_json(*text);
-    if (!parsed) return std::nullopt;
-    return *parsed;
-}
-
 class Merger {
 public:
     explicit Merger(const std::vector<SettingsResolution>& resolutions) {

@@ -3,6 +3,5 @@
      interface stage selects one. -->
 <resources>
     <style name="Theme.Stsync" parent="android:Theme.Material.NoActionBar">
-        <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>

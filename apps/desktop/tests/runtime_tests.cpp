@@ -156,13 +156,8 @@ bool write_npm_stub(const fs::path& instance_directory) {
 // ---------------------------------------------------------------------------
 
 QCoreApplication& test_application() {
-    static std::unique_ptr<QCoreApplication> application;
-    if (QCoreApplication::instance() == nullptr) {
-        static int argc = 1;
-        static char name[] = "runtime_tests";
-        static char* argv[] = {name, nullptr};
-        application = std::make_unique<QCoreApplication>(argc, argv);
-    }
+    if (!QCoreApplication::instance())
+        throw std::logic_error("Qt runtime tests require the main-scoped QCoreApplication");
     return *QCoreApplication::instance();
 }
 

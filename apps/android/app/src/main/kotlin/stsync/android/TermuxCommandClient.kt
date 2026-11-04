@@ -5,7 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
+import androidx.core.content.ContextCompat
 import android.os.Bundle
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
@@ -63,8 +63,9 @@ object TermuxCommandClient {
                     }
                 }
                 val filter = IntentFilter(RESULT_ACTION)
-                if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                else @Suppress("DEPRECATION") app.registerReceiver(receiver, filter)
+                // Termux invokes our explicit one-shot PendingIntent; the manifest
+                // receiver then publishes this result inside our own application.
+                ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
                 continuation.invokeOnCancellation { runCatching { app.unregisterReceiver(receiver) } }
                 try {
                     val callbackIntent = Intent(app, TermuxCommandResultReceiver::class.java)

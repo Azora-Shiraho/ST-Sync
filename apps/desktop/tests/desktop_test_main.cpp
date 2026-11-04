@@ -5,6 +5,9 @@
 // case and the binary has no window and no Qt widgets.
 
 #include <test_support.hpp>
+#ifdef QT_CORE_LIB
+#include <QCoreApplication>
+#endif
 
 #ifdef STSYNC_INSTALL_RECOVERY_TESTS
 int run_install_crash_fixture(int argc, char** argv);
@@ -17,6 +20,11 @@ int main(int argc, char** argv) {
     if (fixture >= 0) return fixture;
     const int release_fixture = run_release_state_fixture(argc, argv);
     if (release_fixture >= 0) return release_fixture;
+#endif
+#ifdef QT_CORE_LIB
+    // Destroy Qt before process-wide statics, not from a lazily registered
+    // static unique_ptr whose destructor can run after Qt global teardown.
+    QCoreApplication application(argc, argv);
 #endif
     return stsync::test::run_all(argc, argv);
 }

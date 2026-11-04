@@ -73,27 +73,6 @@ std::string read_first_version(const std::filesystem::path& file) {
     return {};
 }
 
-// Splits command output into lines, dropping the line ending.
-std::vector<std::string> split_lines_utf8(const std::string& text) {
-    std::vector<std::string> lines;
-    std::string current;
-    for (const char character : text) {
-        if (character == '\n') {
-            if (!current.empty() && current.back() == '\r') {
-                current.pop_back();
-            }
-            lines.push_back(current);
-            current.clear();
-            continue;
-        }
-        current.push_back(character);
-    }
-    if (!current.empty()) {
-        lines.push_back(current);
-    }
-    return lines;
-}
-
 // The form Git writes for a path when it has to quote it: bytes outside the
 // printable ASCII range become an octal escape. A path that needs no quoting is
 // returned unchanged, which is how the caller recognizes a quoted one.

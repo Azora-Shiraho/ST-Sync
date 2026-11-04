@@ -58,6 +58,8 @@ QString stage_title(InstallStage stage) {
             return QStringLiteral("检测目录与权限");
         case InstallStage::kCheckTools:
             return QStringLiteral("准备运行组件");
+        case InstallStage::kFetchLauncher:
+            return QStringLiteral("获取官方 Launcher");
         case InstallStage::kFetchSource:
             return QStringLiteral("获取程序源码");
         case InstallStage::kCheckoutVersion:

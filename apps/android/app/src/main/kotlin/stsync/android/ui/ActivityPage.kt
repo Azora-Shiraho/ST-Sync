@@ -33,9 +33,10 @@ fun ActivityPage(
     onRefresh: () -> Unit,
 ) {
     val push by node.push.stateFlow.collectAsState()
+    val status by node.status.collectAsState()
     val palette = LocalGlassPalette.current
-    val entries = remember(push.localTasks, push.remoteTasks, push.currentPath, push.currentTaskId, node.status.value) {
-        activityEntries(node, push)
+    val entries = remember(push, status.connectedPeer) {
+        activityEntries(status.connectedPeer, push)
     }
     val active = entries.filter { it.task.state == "receiving" }
     val needsAttention = entries.filter { it.task.state == "failed" || it.task.state == "interrupted" }
@@ -138,8 +139,8 @@ fun TaskDetailPage(
     val push by node.push.stateFlow.collectAsState()
     val status by node.status.collectAsState()
     val palette = LocalGlassPalette.current
-    val entry = remember(push.localTasks, push.remoteTasks, push.currentTaskId, push.currentPath, taskId) {
-        activityEntries(node, push).firstOrNull { it.task.taskId == taskId }
+    val entry = remember(push, status.connectedPeer, taskId) {
+        activityEntries(status.connectedPeer, push).firstOrNull { it.task.taskId == taskId }
     }
     val current = push.currentPath.isNotEmpty() && push.currentTaskId == taskId
     val task = entry?.task
@@ -254,7 +255,7 @@ fun TaskDetailPage(
     }
 }
 
-private fun activityEntries(node: NativeNode, push: NativePush.State): List<ActivityEntry> {
+private fun activityEntries(connectedPeer: String, push: NativePush.State): List<ActivityEntry> {
     val sourceTasks = push.localTasks + push.remoteTasks
     val groups = sourceTasks.groupBy { task ->
         if (task.taskId.isNotEmpty()) task.taskId + "|" + task.peerId + "|" + task.path
@@ -264,7 +265,7 @@ private fun activityEntries(node: NativeNode, push: NativePush.State): List<Acti
     if (push.currentPath.isNotEmpty() && push.currentTaskId.isNotEmpty() &&
         sourceTasks.none { it.taskId == push.currentTaskId && it.path == push.currentPath }
     ) {
-        val peer = node.status.value.connectedPeer
+        val peer = connectedPeer
         groups[push.currentTaskId + "|" + peer + "|" + push.currentPath] = listOf(
             NativePush.TaskView(
                 taskId = push.currentTaskId,

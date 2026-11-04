@@ -449,6 +449,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private fun disableForceDark(view: View) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
     view.setForceDarkAllowed(false)
     if (view is ViewGroup) {
         for (index in 0 until view.childCount) disableForceDark(view.getChildAt(index))

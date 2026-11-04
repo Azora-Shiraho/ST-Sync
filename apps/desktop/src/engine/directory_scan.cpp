@@ -57,10 +57,6 @@ std::string to_utf8(const fs::path& path) {
     return path_to_utf8(path);
 }
 
-std::filesystem::path from_utf8(const std::string& text) {
-    return path_from_utf8(text);
-}
-
 std::uintmax_t file_size_of(const fs::directory_entry& entry) {
     std::error_code code;
     const std::uintmax_t size = entry.file_size(code);

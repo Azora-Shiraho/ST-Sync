@@ -11,11 +11,8 @@
 
 namespace {
 void application() {
-    if (QCoreApplication::instance()) return;
-    static int argc = 1;
-    static char name[] = "spring-tests";
-    static char* argv[] = {name, nullptr};
-    static QCoreApplication app(argc, argv);
+    if (!QCoreApplication::instance())
+        qFatal("Animation tests require the main-scoped QCoreApplication");
 }
 
 struct Sample { double value; double seconds; int firstFrameMs; };
@@ -65,7 +62,7 @@ double reference(double damping, double seconds) {
 }
 
 STSYNC_TEST(spring_accounts_for_delayed_first_frame_and_busy_middle_frame) {
-    for (const auto stall : {std::pair{0, 0}, std::pair{180, 0}, std::pair{240, 0}, std::pair{0, 180}}) {
+    for (const auto& stall : {std::pair{0, 0}, std::pair{180, 0}, std::pair{240, 0}, std::pair{0, 180}}) {
         const auto result = sample(1, stall.first, stall.second);
         STSYNC_CHECK(result.value > .9);
         STSYNC_CHECK(std::abs(result.value - reference(1, result.seconds)) < .02);

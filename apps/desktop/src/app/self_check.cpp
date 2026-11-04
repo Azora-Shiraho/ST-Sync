@@ -637,6 +637,12 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         conflict.requiresDecision = true;
         conflict.decision = DecisionChoice::kUnresolved;
         probeRecords.append(conflict);
+
+        DiffRecord deferred = removal;
+        deferred.path = QStringLiteral("data/default-user/characters/暂缓删除.png");
+        deferred.decision = DecisionChoice::kSkip;
+        deferred.executable = false;
+        probeRecords.append(deferred);
     }
     model->setRecords(probeRecords);
     window->showPageByKey(QStringLiteral("sync"));
@@ -647,24 +653,27 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
     };
     const QString dash = QStringLiteral("—");
     const bool plainRowsDash = tableDecisionText(0) == dash && tableDecisionText(1) == dash &&
-                               tableDecisionText(2) == dash && tableDecisionText(3) == dash;
+                               tableDecisionText(2) == dash;
+    const bool deletionExplicit = tableDecisionText(3) == QStringLiteral("将删除本机副本（先回收）") &&
+                                  tableDecisionText(5) == QStringLiteral("暂缓，不推进共识");
     const bool conflictPending = tableDecisionText(4) == QStringLiteral("待裁决");
     // A bulk decision must not turn an undecidable row into a decided one.
     model->setDecisions({0, 1}, DecisionChoice::kKeepLocal);
     const bool bulkIgnored = tableDecisionText(0) == dash && tableDecisionText(1) == dash;
     model->setDecision(4, DecisionChoice::kKeepLocal);
     const bool decidedShown = tableDecisionText(4) == QStringLiteral("保留本机");
-    recorder.check(plainRowsDash && conflictPending && bulkIgnored && decidedShown,
-                   QStringLiteral("裁决列语义：非冲突行显示「—」，冲突行显示待裁决与裁决结果"),
-                   QStringLiteral("一致/推送/拉取/删除=%1 冲突=%2 批量不改写非冲突行=%3 已裁决=%4")
+    recorder.check(plainRowsDash && deletionExplicit && conflictPending && bulkIgnored && decidedShown,
+                   QStringLiteral("裁决列语义：普通行显示「—」，删除明确区分暂缓与先回收，冲突显示裁决"),
+                   QStringLiteral("一致/推送/拉取=%1 冲突=%2 批量不改写非冲突行=%3 已裁决=%4 删除语义=%5")
                        .arg(plainRowsDash)
                        .arg(conflictPending)
                        .arg(bulkIgnored)
-                       .arg(decidedShown));
+                       .arg(decidedShown)
+                       .arg(deletionExplicit));
 
     // 13b. The detail panel must describe the selected row exactly like the
-    // table column does: a row that needs no decision shows the same
-    // placeholder in both places.
+    // table column does, including explicit deletion and deferred-copy states
+    // as well as the ordinary placeholder and conflict decisions.
     {
         QVector<DiffRecord> panelProbes;
         DiffRecord plain;
@@ -685,6 +694,15 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         decided.path = QStringLiteral("data/default-user/worlds/角色设定.json");
         decided.decision = DecisionChoice::kKeepLocal;
         panelProbes.append(decided);
+
+        DiffRecord unchanged;
+        unchanged.path = QStringLiteral("data/default-user/worlds/一致.json");
+        panelProbes.append(unchanged);
+        DiffRecord deferred = plain;
+        deferred.path = QStringLiteral("data/default-user/characters/暂缓删除.png");
+        deferred.decision = DecisionChoice::kSkip;
+        deferred.executable = false;
+        panelProbes.append(deferred);
 
         model->setRecords(panelProbes);
         pump(120);
@@ -713,14 +731,16 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         }
         coversStates = states.contains(QStringLiteral("—")) &&
                        states.contains(QStringLiteral("待裁决")) &&
-                       states.contains(QStringLiteral("保留本机"));
+                       states.contains(QStringLiteral("保留本机")) &&
+                       states.contains(QStringLiteral("将删除本机副本（先回收）")) &&
+                       states.contains(QStringLiteral("暂缓，不推进共识"));
         syncPage->detailPanel()->closePanel(false);
         pump(80);
         model->setRecords(probeRecords);
         pump(60);
         recorder.check(agree && coversStates && panelShows,
-                       QStringLiteral("详情面板裁决文本与表格裁决列一致：无需裁决行两处均为「—」"),
-                       QStringLiteral("%1 与表格一致=%2 覆盖三种状态=%3 面板已选中行=%4")
+                       QStringLiteral("详情面板与表格一致：普通、冲突、已裁决、删除确认和暂缓五种状态"),
+                       QStringLiteral("%1 与表格一致=%2 覆盖五种状态=%3 面板已选中行=%4")
                            .arg(shown.join(QStringLiteral(" ")))
                            .arg(agree)
                            .arg(coversStates)

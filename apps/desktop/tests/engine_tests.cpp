@@ -249,8 +249,9 @@ STSYNC_TEST(scope_names_cover_every_persisted_enum) {
     STSYNC_CHECK(stsync::desktop::parse_scope_kind("whole_material_space").has_value());
     STSYNC_CHECK(stsync::desktop::parse_scope_kind("tavern").has_value());
     STSYNC_CHECK(!stsync::desktop::parse_scope_kind("nonsense").has_value());
-    STSYNC_CHECK_EQ(stsync::desktop::parse_scope_kind("tavern_with_extras").value(),
-                    ScopeKind::kTavernWithExtras);
+    const auto tavern_with_extras = stsync::desktop::parse_scope_kind("tavern_with_extras");
+    STSYNC_CHECK(tavern_with_extras.has_value());
+    STSYNC_CHECK_EQ(tavern_with_extras.value(), ScopeKind::kTavernWithExtras);
 
     for (const ProfileIssueKind kind :
          {ProfileIssueKind::kEmptyRoot, ProfileIssueKind::kRootNotAbsolute, ProfileIssueKind::kNoInstance,

@@ -21,20 +21,6 @@ constexpr const char* kStagingDirectory = "staging";
 constexpr const char* kBackupDirectory = "backup";
 constexpr const char* kRecycleDirectory = "recycle";
 
-std::string utc_stamp(std::int64_t unix_seconds) {
-    const std::time_t seconds = static_cast<std::time_t>(unix_seconds);
-    std::tm parts{};
-#if defined(_WIN32)
-    gmtime_s(&parts, &seconds);
-#else
-    gmtime_r(&seconds, &parts);
-#endif
-    char buffer[32] = {};
-    std::snprintf(buffer, sizeof(buffer), "%04d%02d%02dT%02d%02d%02dZ", parts.tm_year + 1900,
-                  parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec);
-    return buffer;
-}
-
 protocol::JsonValue entry_to_json(const TxHeader& header, const TxEntry& entry) {
     protocol::JsonObject object;
     object.emplace_back("task_id", protocol::JsonValue::string(header.task_id));

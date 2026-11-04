@@ -510,7 +510,7 @@ bool from_json(const JsonValue& value, TaskStatusMessage& message) {
     }
     if (query) {
         if (message.query_id.empty() || message.query_id.size() > 128 ||
-            !message.mapping_id.empty() && message.mapping_id.size() > 128) {
+            (!message.mapping_id.empty() && message.mapping_id.size() > 128)) {
             return false;
         }
     } else if (!message.query_id.empty() || !message.task_ids.empty() ||

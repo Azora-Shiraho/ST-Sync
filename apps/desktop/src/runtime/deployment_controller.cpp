@@ -37,13 +37,12 @@ std::string utc_now() {
     const std::time_t seconds = std::time(nullptr);
     std::tm parts{};
 #if defined(_WIN32)
-    gmtime_s(&parts, &seconds);
+    if (gmtime_s(&parts, &seconds) != 0) return {};
 #else
-    gmtime_r(&parts, &seconds);
+    if (gmtime_r(&seconds, &parts) == nullptr) return {};
 #endif
     char buffer[32] = {};
-    std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02dT%02d:%02d:%02dZ", parts.tm_year + 1900,
-                  parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec);
+    if (std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &parts) == 0) return {};
     return buffer;
 }
 
