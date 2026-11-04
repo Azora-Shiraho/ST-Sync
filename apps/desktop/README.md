@@ -57,3 +57,11 @@ P3 文件同步由清单、会话、执行器、事务和共识存储组成，�
 原生运行层提供 TLS 双向身份核对、双方确认和存活探测，专项入口为 tools/scripts/acceptance-native.ps1；窗口专项入口为 tools/scripts/acceptance-p4b.ps1。局域网会话和发现套接字直接使用本地网络，独立于下载代理。mDNS 查询覆盖活动 IPv4 多播接口，共享标准端口；无法绑定标准端口时使用临时端口查询。
 
 stsync_native_probe 提供系统身份准备、显式导入、发现、撤销、手动连接、保持未确认、持续探测、按设备共享目录与任务查询的联调入口，参数保留在程序头部。Windows 与 Android 的真机结果见[原生跨端验收记录](../../docs/原生跨端验收记录-2026-10-19.md)与[双向传输与部署闸门验收记录](../../docs/双向传输与部署闸门验收记录-2026-10-19.md)。运行资料部署闸门与事务控制器位于 engine/deploy_gate 与 runtime/deployment_controller，验收入口为 apps/desktop/tools/deploy_acceptance。DG5 在当前组合通过，DG6 部分通过，部署界面接入与真实酒馆保存协调待验证。
+
+### Windows 精简包按需组件（待 Windows 验收）
+
+安装页检测到缺少 Git 或 Node/npm 时，先询问是否下载。确认后仅从 Git for Windows、Node.js 官方固定地址下载 MinGit 2.56.0.4 和 Node.js 24.22.1，并与代码内固定 SHA-256 比较；不会采用源码镜像作为组件下载源。摘要依据官方 GitHub release asset digest 与 Node.js 对应版本的 SHASUMS256.txt。
+
+组件位于当前用户 LocalAppData 的 ST-Sync/components 中，与酒馆及资料目录分离。已有系统、包内和用户选定工具继续优先使用，不改系统 PATH 或全局 Git/npm 配置。安装依赖时仅为该子进程补充 Node/Git 路径；npm 使用 Node 执行其 JavaScript 入口，避免把批处理当成原生程序启动。
+
+下载与解压均有超时、取消和大小限制，摘要错误不会解压执行。暂存内容只在入口检查后启用，失败可重新开始。已存在但不完整的组件目录保持原样并显示位置供核对，不覆盖未知文件。重开安装任务再次询问下载许可，取消不删除用户资料。云端仅可验证 Qt 无关引擎；Windows 原生下载、PowerShell 解压、取消重试、焦点与实际运行仍需专用 Windows 环境验收，不能据此标注发布可用。

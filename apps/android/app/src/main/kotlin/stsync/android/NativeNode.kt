@@ -59,6 +59,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
     private val shares = NativeShares(context)
     private val inbox = NativeInbox(context)
     val push = NativePush(inbox) { id -> peerName(id) }
+    val bootstrap = InstanceBootstrapReceiver(context)
     private val names = context.getSharedPreferences("native-peer-names", Context.MODE_PRIVATE)
 
     fun sharedName(peer: String): String = shares.grant(peer)?.name ?: "尚未选择"
@@ -223,6 +224,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                         session = null
                         approval = null
                         push.detach()
+                        bootstrap.detach()
                     }
                 }
             } catch (error: Exception) {
@@ -508,7 +510,8 @@ class NativeNode(private val context: Context) : AutoCloseable {
         private val socket: SSLSocket,
         private val own: X509Certificate,
         private val ownId: String,
-    ) : Closeable, NativePush.Transport {
+    ) : Closeable, NativePush.Transport, InstanceBootstrapReceiver.Transport {
+        private val receiveOwners = java.util.concurrent.ConcurrentHashMap<Int, ReceiveOwner>()
         private val input = DataInputStream(socket.inputStream)
         private val output = DataOutputStream(socket.outputStream)
         private val writeLock = Any()
@@ -559,7 +562,33 @@ class NativeNode(private val context: Context) : AutoCloseable {
         }
 
         override fun sendControl(type: Int, taskId: String, extra: JSONObject) {
-            sendControlEnvelope(type, taskId, extra, requestId)
+            synchronized(writeLock) {
+                val extension = extra.optJSONObject("bootstrap")
+                if (extension != null) {
+                    require(BootstrapProtocol.RELEASE_ENABLED && BootstrapProtocol.CAPABILITY in peerCapabilities) {
+                        "初始化扩展尚未通过验收或对端不支持"
+                    }
+                    require(!push.stateFlow.value.receiving) { "请先完成或取消日常接收" }
+                } else if (type == 8) {
+                    require(!bootstrap.isActive()) { "初始化正在接收，请稍后执行日常同步" }
+                }
+                if (type == 8) {
+                    val stream = if (extension != null) extension.getInt("stream_id") else extra.getInt("stream_id")
+                    require(stream in 1..4096)
+                    val owner = ReceiveOwner(if (extension != null) "bootstrap" else "daily", taskId)
+                    receiveOwners.compute(stream) { _, previous ->
+                        require(previous == null || !previous.active) { "接收文件流编号已被占用" }
+                        owner
+                    }
+                    try { sendControlEnvelope(type, taskId, extra, requestId) }
+                    catch (error: Exception) { receiveOwners.remove(stream, owner); throw error }
+                } else {
+                    if (type == 14) receiveOwners.replaceAll { _, owner ->
+                        if (owner.task == taskId) owner.copy(active = false) else owner
+                    }
+                    sendControlEnvelope(type, taskId, extra, requestId)
+                }
+            }
         }
 
         fun sendControl(type: Int, taskId: String) {
@@ -733,16 +762,40 @@ class NativeNode(private val context: Context) : AutoCloseable {
 
         fun loop() {
             push.attach(this, peerName, peerCapabilities)
+            bootstrap.attach(this, peerCapabilities)
             try {
                 while (!closed && !socket.isClosed) {
                     val frame = readFrame()
                     if (frame.control == null) {
                         if (frame.type == TYPE_FILE_CHUNK) {
-                            push.onChunk(frame.streamId, frame.sequence, frame.payload)
+                            val owner = requireNotNull(receiveOwners[frame.streamId]) { "未授权的接收文件流" }
+                            if (owner.active) when (owner.kind) {
+                                "bootstrap" -> bootstrap.onChunk(frame.streamId, frame.sequence, frame.payload)
+                                "daily" -> push.onChunk(frame.streamId, frame.sequence, frame.payload)
+                            }
                         }
                         continue
                     }
                     val body = frame.control!!
+                    if (frame.type == 15 && body.optString("task_id").isNotEmpty()) {
+                        receiveOwners.replaceAll { _, owner ->
+                            if (owner.task == body.getString("task_id")) owner.copy(active = false) else owner
+                        }
+                    }
+                    if (body.has("bootstrap")) {
+                        require(body.getString("request_id") == requestId) { "初始化请求关联不一致" }
+                        require(BootstrapProtocol.RELEASE_ENABLED && BootstrapProtocol.CAPABILITY in peerCapabilities) {
+                            "对端未协商初始化扩展"
+                        }
+                        if (frame.type == 10) {
+                            val stream = body.getJSONObject("bootstrap").getInt("stream_id")
+                            val owner = requireNotNull(receiveOwners.remove(stream)) { "初始化文件流归属缺失" }
+                            require(owner.kind == "bootstrap" && owner.task == body.getString("task_id")) { "初始化文件流归属不一致" }
+                            if (!owner.active) continue
+                        }
+                        bootstrap.onControl(frame.type, body)
+                        continue
+                    }
                     when (body.getString("kind")) {
                         "ping" -> sendControl(17, "")
                         "pong" -> Unit
@@ -750,6 +803,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                             peerCapabilities = parseCapabilities(body.optJSONArray("capabilities"))
                             updatePeerCapabilities(peerId, peerCapabilities)
                             push.updateCapabilities(peerCapabilities)
+                            bootstrap.updateCapabilities(peerCapabilities)
                         }
                         "manifest_request" -> {
                             if (!startManifestWorker(state.value)) {
@@ -758,7 +812,12 @@ class NativeNode(private val context: Context) : AutoCloseable {
                         }
                         "file_request" -> serveFile(this, state.value, body)
                         "manifest_response" -> push.onManifestResponse(body)
-                        "file_end" -> push.onFileEnd(body)
+                        "file_end" -> {
+                            val stream = body.getInt("stream_id")
+                            val owner = requireNotNull(receiveOwners.remove(stream)) { "日常文件流归属缺失" }
+                            require(owner.kind == "daily" && owner.task == body.getString("task_id")) { "日常文件流归属不一致" }
+                            if (owner.active) push.onFileEnd(body)
+                        }
                         "task_result" -> push.onTaskResult(body)
                         "task_status" -> if (body.optString("request") == "query") answerTaskQuery(this, body)
                         "error" -> push.onError(body)
@@ -767,6 +826,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                 }
             } finally {
                 push.detach()
+                bootstrap.detach()
             }
         }
 
@@ -777,6 +837,8 @@ class NativeNode(private val context: Context) : AutoCloseable {
             runCatching { socket.close() }
         }
     }
+
+    private data class ReceiveOwner(val kind: String, val task: String, val active: Boolean = true)
 
     private class Frame(
         val type: Int,
@@ -828,6 +890,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                         connectedName = "", peerCapabilities = emptyList(),
                     )
                     push.detach()
+                    bootstrap.detach()
                 }
             }
         }
@@ -863,6 +926,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
     fun release() {
         close()
         push.shutdown()
+        bootstrap.shutdown()
     }
 
     private fun parseCapabilities(array: JSONArray?): Set<String> {
@@ -883,7 +947,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
             NativePush.CAPABILITY_READ_CONTENT,
             NativePush.CAPABILITY_RECEIVE_STAGE,
             NativePush.CAPABILITY_TASK_QUERY,
-        ),
+        ) + if (BootstrapProtocol.RELEASE_ENABLED) listOf(BootstrapProtocol.CAPABILITY) else emptyList(),
     )
 
     companion object {

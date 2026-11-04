@@ -23,6 +23,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QThread>
+#include <QTimer>
 #include <QEventLoop>
 #include <QObject>
 #include <QTemporaryDir>
@@ -30,6 +31,10 @@
 #include <QFileInfo>
 #include "runtime/native_receive.hpp"
 #include "runtime/native_share.hpp"
+#include "runtime/native_bootstrap.hpp"
+#include "stsync/core/sha256.hpp"
+#include <QJsonArray>
+#include <QJsonDocument>
 #include "runtime/native_task_store.hpp"
 #include <QDir>
 #include <QString>
@@ -37,6 +42,7 @@
 #include "engine/install_plan.hpp"
 #include "engine/run_state.hpp"
 #include "runtime/install_controller.hpp"
+#include "runtime/component_prepare.hpp"
 #include "runtime/process_handle.hpp"
 #include "runtime/run_store.hpp"
 #include "runtime/service_probe.hpp"
@@ -1897,3 +1903,271 @@ STSYNC_TEST(native_task_store_is_bounded_and_queried_read_only) {
     STSYNC_CHECK(!store.upsert(invalid, &error));
 }
 
+
+#ifdef Q_OS_WIN
+STSYNC_TEST(component_preparation_without_consent_never_downloads) {
+    stsync::desktop::InstallRequest request;
+    stsync::desktop::InstallTools tools;
+    int reports = 0;
+    const auto error = stsync::desktop::prepare_missing_components(request, &tools,
+        [] { return false; }, [&](const QString&) { ++reports; });
+    STSYNC_CHECK(error.isEmpty());
+    STSYNC_CHECK_EQ(reports, 0);
+    STSYNC_CHECK(!tools.git.ok());
+}
+
+STSYNC_TEST(component_preparation_preserves_complete_existing_tools) {
+    stsync::desktop::InstallRequest request;
+    request.prepare_missing_tools = true;
+    stsync::desktop::InstallTools tools;
+    tools.git.executable = stsync::desktop::path_from_utf8("C:/existing/git.exe");
+    tools.node.executable = stsync::desktop::path_from_utf8("C:/existing/node.exe");
+    tools.npm.executable = stsync::desktop::path_from_utf8("C:/existing/npm.cmd");
+    const auto before = tools;
+    int reports = 0;
+    const auto error = stsync::desktop::prepare_missing_components(request, &tools,
+        [] { return false; }, [&](const QString&) { ++reports; });
+    STSYNC_CHECK(error.isEmpty());
+    STSYNC_CHECK_EQ(reports, 0);
+    STSYNC_CHECK(tools.git.executable == before.git.executable);
+    STSYNC_CHECK(tools.node.executable == before.node.executable);
+    STSYNC_CHECK(tools.npm.executable == before.npm.executable);
+}
+#endif
+
+
+STSYNC_TEST(tavern_async_requests_are_serial_and_keep_the_event_loop_live) {
+    test_application();
+    const fs::path root = make_temp_directory("tavern_async_serial");
+    TavernRunner runner{RunStore(root)};
+    runner.set_spec(make_spec(root, "async-serial", find_free_port()), true);
+    std::vector<QString> operations;
+    bool owner_thread_only = true;
+    QObject::connect(&runner, &TavernRunner::operation_finished, &runner,
+                     [&](const QString& operation, const QString&) {
+        owner_thread_only = owner_thread_only && QThread::currentThread() == runner.thread();
+        operations.push_back(operation);
+    });
+    int ticks = 0;
+    QTimer heartbeat;
+    QObject::connect(&heartbeat, &QTimer::timeout, [&] { ++ticks; });
+    heartbeat.start(0);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    STSYNC_CHECK(runner.request_start(false));
+    STSYNC_CHECK(elapsed.elapsed() < 500);
+    STSYNC_CHECK(runner.busy());
+    STSYNC_CHECK(!runner.request_start(false));
+    STSYNC_CHECK(!runner.request_recover());
+    runner.request_refresh(); // Polling must not append stale work.
+    STSYNC_CHECK(runner.request_stop(true, 100));
+    STSYNC_CHECK(runner.stop_pending());
+    while ((runner.busy() || operations.size() < 2) && elapsed.elapsed() < 10000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        QThread::msleep(1);
+    }
+    STSYNC_CHECK(!runner.busy());
+    STSYNC_CHECK(owner_thread_only);
+    STSYNC_CHECK(ticks > 0);
+    STSYNC_CHECK_EQ(operations.size(), std::size_t(2));
+    if (operations.size() == 2) {
+        STSYNC_CHECK(operations[0] == QStringLiteral("start"));
+        STSYNC_CHECK(operations[1] == QStringLiteral("stop"));
+    }
+    STSYNC_CHECK(!runner.intent().wants_running());
+    STSYNC_CHECK(!runner.start_pending());
+    STSYNC_CHECK(!runner.stop_pending());
+    STSYNC_CHECK(!runner.status().process_live);
+}
+
+STSYNC_TEST(tavern_async_refresh_coalesces_and_receiver_can_be_destroyed) {
+    test_application();
+    const fs::path root = make_temp_directory("tavern_async_lifetime");
+    int finished = 0;
+    {
+        TavernRunner runner{RunStore(root)};
+        QObject::connect(&runner, &TavernRunner::operation_finished, &runner,
+                         [&](const QString&, const QString&) { ++finished; });
+        runner.request_refresh();
+        runner.request_refresh();
+        STSYNC_CHECK(runner.busy());
+        // The final lifetime fence joins before QObject removes queued callbacks.
+    }
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    STSYNC_CHECK_EQ(finished, 0);
+}
+
+
+STSYNC_TEST(tavern_maintenance_gate_blocks_start_and_configuration_changes) {
+    test_application();
+    const fs::path root = make_temp_directory("tavern_maintenance_gate");
+    TavernRunner runner{RunStore(root)};
+    const auto original = make_spec(root, "maintenance-original", 8000);
+    runner.set_spec(original, true);
+    runner.set_maintenance(true);
+    STSYNC_CHECK(!runner.request_start(false));
+    STSYNC_CHECK(!runner.request_recover());
+    STSYNC_CHECK(!runner.start(false).isEmpty());
+    runner.set_spec(make_spec(root, "maintenance-other", 8001), true);
+    STSYNC_CHECK(runner.spec()->instance_id == original.instance_id);
+    STSYNC_CHECK(!runner.set_service_port(8001).isEmpty());
+    STSYNC_CHECK_EQ(runner.spec()->port, original.port);
+    STSYNC_CHECK(runner.stop(false, 0).isEmpty());
+    runner.set_maintenance(false);
+    STSYNC_CHECK(runner.request_recover());
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (runner.busy() && elapsed.elapsed() < 10000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        QThread::msleep(1);
+    }
+    STSYNC_CHECK(!runner.busy());
+}
+
+// Independent bootstrap never loads the complete index into a daily manifest.
+STSYNC_TEST(native_bootstrap_paged_index_exceeds_daily_limit_and_survives_restart) {
+    test_application();
+    const fs::path root = make_temp_directory("native-bootstrap-index");
+    STSYNC_CHECK(QDir().mkpath(path_text(root / "source")));
+    for (int i = 5000; i >= 0; --i) {
+        QFile file(path_text(root / "source") + QString("/item-%1.txt").arg(i, 5, 10, QLatin1Char('0')));
+        STSYNC_CHECK(file.open(QIODevice::WriteOnly)); STSYNC_CHECK(file.write("x") == 1);
+    }
+    QFile server(path_text(root / "source/server.js")); STSYNC_CHECK(server.open(QIODevice::WriteOnly)); server.close();
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer-one", path_text(root / "source"), &mapping, &error));
+    QJsonObject prepare{{"job_id", "bootstrap-job"}, {"source_relative", ""},
+        {"categories", QJsonArray{"source", "other"}}, {"max_bytes", "10000"}, {"max_file_bytes", "10000"}};
+    QString snapshot;
+    {
+        NativeBootstrapSource source(path_text(root / "index"));
+        STSYNC_CHECK(source.start(mapping, prepare, &error)); snapshot = source.snapshot();
+        QElapsedTimer timeout; timeout.start();
+        while (source.busy() && timeout.elapsed() < 60000) QThread::msleep(10);
+        STSYNC_CHECK(!source.busy());
+        QJsonObject page; quint64 count = 0; stsync::core::Sha256 hash; std::string previous;
+        do {
+            STSYNC_CHECK(source.page(mapping, snapshot, count, &page, &error));
+            for (const auto& value : page["entries"].toArray()) {
+                const auto item = value.toObject();
+                STSYNC_CHECK_EQ(item["entry_id"].toString().toULongLong(), count++);
+                const auto path = item["path"].toString().toStdString(); STSYNC_CHECK(previous.empty() || previous < path); previous = path;
+                const auto bytes = QJsonDocument(item).toJson(QJsonDocument::Compact);
+                const auto parsed = protocol::parse_json(bytes.toStdString()); STSYNC_CHECK(parsed.has_value());
+                hash.update(protocol::write_canonical(*parsed) + "\n");
+            }
+        } while (page["more"].toBool());
+        STSYNC_CHECK_EQ(count, static_cast<quint64>(5002));
+        STSYNC_CHECK_EQ(page["index_digest"].toString().toStdString(), "sha256:" + stsync::core::to_lower_hex(hash.finish()));
+        // Cancelling a transfer must not invalidate an already complete index.
+        source.cancel();
+        STSYNC_CHECK(source.page(mapping, snapshot, 0, &page, &error));
+        NativeShareMapping stranger = mapping; stranger.peer = "different-peer";
+        STSYNC_CHECK(!source.page(stranger, snapshot, 0, &page, &error));
+        stranger = mapping; stranger.authorized_ns += 1;
+        STSYNC_CHECK(!source.page(stranger, snapshot, 0, &page, &error));
+        STSYNC_CHECK(!source.page(mapping, "../escape", 0, &page, &error));
+        STSYNC_CHECK(!source.page(mapping, snapshot, 1, &page, &error));
+    }
+    NativeBootstrapSource restored(path_text(root / "index")); QJsonObject page;
+    STSYNC_CHECK(restored.page(mapping, snapshot, 0, &page, &error));
+    ManifestEntry entry; STSYNC_CHECK(restored.entry(mapping, snapshot, 0, &entry, &error));
+    STSYNC_CHECK(NativeBootstrapSource::unchanged(mapping, entry));
+    QFile changed(QDir(mapping.root_path).filePath(QString::fromStdString(entry.path)));
+    STSYNC_CHECK(changed.open(QIODevice::WriteOnly | QIODevice::Append)); STSYNC_CHECK(changed.write("changed") == 7); changed.close();
+    STSYNC_CHECK(!NativeBootstrapSource::unchanged(mapping, entry));
+}
+
+STSYNC_TEST(native_bootstrap_budget_cancel_and_unselected_categories_fail_closed) {
+    test_application(); const fs::path root = make_temp_directory("native-bootstrap-budget");
+    STSYNC_CHECK(QDir().mkpath(path_text(root / "source/data")));
+    for (const auto& name : {"server.js", "unknown.custom", "data/profile.json"}) {
+        QFile file(QDir(path_text(root / "source")).filePath(QString::fromLatin1(name)));
+        STSYNC_CHECK(file.open(QIODevice::WriteOnly)); STSYNC_CHECK(file.write("12345678") == 8);
+    }
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer-one", path_text(root / "source"), &mapping, &error));
+    QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""}, {"categories", QJsonArray{"source"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
+    NativeBootstrapSource source(path_text(root / "index")); QJsonObject page;
+    STSYNC_CHECK(source.start(mapping, prepare, &error));
+    QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
+    STSYNC_CHECK(source.page(mapping, source.snapshot(), 0, &page, &error));
+    STSYNC_CHECK_EQ(page["total_files"].toString().toStdString(), std::string("1"));
+    STSYNC_CHECK_EQ(page["excluded_entries"].toString().toStdString(), std::string("2"));
+    prepare["max_bytes"] = "1";
+    STSYNC_CHECK(source.start(mapping, prepare, &error));
+    timer.restart(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
+    STSYNC_CHECK(!source.page(mapping, source.snapshot(), 0, &page, &error));
+    prepare["max_bytes"] = "100";
+    STSYNC_CHECK(source.start(mapping, prepare, &error)); source.cancel();
+    timer.restart(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
+    STSYNC_CHECK(!source.page(mapping, source.snapshot(), 0, &page, &error));
+}
+
+
+STSYNC_TEST(tavern_manual_stop_during_maintenance_survives_profile_reconfiguration) {
+    test_application();
+    const fs::path root = make_temp_directory("tavern_maintenance_manual_stop");
+    RunStore store(root);
+    RunIntentState running;
+    running.intent = RunIntent::kRunning;
+    running.intent_version = 7;
+    STSYNC_CHECK(store.save_intent("maintenance-stop", running));
+    TavernRunner runner(store);
+    const auto spec = make_spec(root, "maintenance-stop", find_free_port());
+    runner.set_spec(spec);
+    const auto expected = apply_intent(runner.intent(), RunIntent::kStopped, false).intent_version;
+    runner.set_maintenance(true);
+    STSYNC_CHECK(runner.request_stop(false, 0));
+    // The user changes their mind before the maintenance stop completes.
+    STSYNC_CHECK(runner.request_stop(true, 0));
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (runner.busy() && elapsed.elapsed() < 10000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        QThread::msleep(1);
+    }
+    STSYNC_CHECK(!runner.busy());
+    STSYNC_CHECK(runner.intent().intent_version > expected);
+    const auto manual_version = runner.intent().intent_version;
+    runner.set_maintenance(false);
+    // Successful profile save reconfigures the same instance before deciding
+    // whether to restore it. This must not erase the intervening manual stop.
+    runner.set_spec(spec, true);
+    STSYNC_CHECK_EQ(runner.intent().intent_version, manual_version);
+    STSYNC_CHECK(!runner.intent().wants_running());
+    STSYNC_CHECK(runner.intent().intent_version != expected);
+}
+
+STSYNC_TEST(tavern_failed_stop_still_requires_shutdown_on_every_close_attempt) {
+    TavernStatus failed;
+    failed.state = InstanceState::kFaulted;
+    failed.process_live = true;
+    failed.process_managed = true;
+    RunIntentState stopped;
+    stopped.intent = RunIntent::kStopped;
+    // Saving stopped intent is not proof that process termination succeeded.
+    STSYNC_CHECK(run_requires_shutdown(failed, stopped, false));
+    STSYNC_CHECK(run_requires_shutdown(failed, stopped, false));
+    failed.process_live = false;
+    STSYNC_CHECK(!run_requires_shutdown(failed, stopped, false));
+    STSYNC_CHECK(run_requires_shutdown(failed, stopped, true));
+    failed.process_live = true;
+    failed.process_managed = false;
+    STSYNC_CHECK(!run_requires_shutdown(failed, stopped, false));
+}
+
+
+STSYNC_TEST(native_bootstrap_paths_obey_wire_utf8_byte_limit) {
+    QString path;
+    for (int i = 0; i < 16; ++i) path += QString(250, QLatin1Char('a')) + QLatin1Char('/');
+    path += QString(80, QLatin1Char('b'));
+    STSYNC_CHECK_EQ(path.toUtf8().size(), static_cast<qsizetype>(4096));
+    STSYNC_CHECK(NativeBootstrapSource::valid_relative_path(path));
+    STSYNC_CHECK(!NativeBootstrapSource::valid_relative_path(path + QLatin1Char('b')));
+    const auto unicode = path.left(4094) + QStringLiteral("中");
+    STSYNC_CHECK_EQ(unicode.toUtf8().size(), static_cast<qsizetype>(4097));
+    STSYNC_CHECK(!NativeBootstrapSource::valid_relative_path(unicode));
+    STSYNC_CHECK(!NativeBootstrapSource::valid_relative_path(QStringLiteral("../outside")));
+    STSYNC_CHECK(!NativeBootstrapSource::valid_relative_path(QStringLiteral("data\\outside")));
+}

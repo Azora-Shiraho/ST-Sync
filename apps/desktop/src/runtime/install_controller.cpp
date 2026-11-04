@@ -35,6 +35,7 @@
 #include <QVariant>
 
 #include "engine/toolchain.hpp"
+#include "runtime/component_prepare.hpp"
 #include "stsync/core/sha256.hpp"
 
 namespace stsync::desktop {
@@ -197,7 +198,7 @@ QString command_failure_text(const InstallStep& step, const CommandResult& comma
     } else {
         text += "：命令返回非零退出码（" + std::to_string(command.exit_code) + "）。";
     }
-    if (!text.empty() && text.back() != '。') {
+    if (!text.empty() && !text.ends_with("。")) {
         text += "。";
     }
     return from_utf8(text);
@@ -386,8 +387,8 @@ void InstallController::execute() {
     const bool existing_repository =
         fs::is_directory(m_request.instance_directory / ".git", code) && !code;
     const bool dependencies_present = has_dependency_tree(m_request.instance_directory);
-    const InstallTools tools = locate_install_tools(m_request);
-    const InstallPlan plan =
+    InstallTools tools = locate_install_tools(m_request);
+    InstallPlan plan =
         plan_install(m_request, tools, existing_repository, dependencies_present);
 
     // A required blocker stops the install before any stage runs, and the
@@ -400,6 +401,19 @@ void InstallController::execute() {
             finish(outcome);
             return;
         }
+    }
+    if (m_request.prepare_missing_tools) {
+        outcome.failed_stage = InstallStage::kCheckTools;
+        if (!save_pending(InstallStage::kCheckTools, &outcome.error)) { finish(outcome); return; }
+        outcome.error = prepare_missing_components(m_request, &tools,
+            [this]() { return m_tasks->cancel_requested(); },
+            [this](const QString& detail) { emit stage_detail(QStringLiteral("check_tools"), detail); });
+        if (!outcome.error.isEmpty()) {
+            outcome.cancelled = m_tasks->cancel_requested();
+            finish(outcome);
+            return;
+        }
+        plan = plan_install(m_request, tools, existing_repository, dependencies_present);
     }
     for (const InstallBlocker& blocker : plan.blockers) {
         if (blocker.requirement == ToolRequirement::kOptional) {
@@ -505,10 +519,20 @@ void InstallController::execute() {
                 if (m_request.source == InstallSource::kExistingDirectory && dependencies_present) {
                     dependency_step.arguments = {"ls", "--depth=0"};
                 }
+                const bool check_dependencies = dependency_step.arguments.front() == "ls";
+#if defined(_WIN32)
+                const auto npm_cli = tools.npm.executable.parent_path() / "node_modules/npm/bin/npm-cli.js";
+                if (dependency_step.executable == tools.node.executable)
+                    dependency_step.arguments.insert(dependency_step.arguments.begin(), path_to_utf8(npm_cli));
+#endif
                 CommandResult command = m_run_step(dependency_step, wait_for_cancel);
                 if (!command.ok() && !wait_for_cancel() &&
-                    dependency_step.arguments.front() == "ls") {
+                    check_dependencies) {
                     dependency_step.arguments = dependency_arguments(has_package_lock(m_request.instance_directory));
+#if defined(_WIN32)
+                    if (dependency_step.executable == tools.node.executable)
+                        dependency_step.arguments.insert(dependency_step.arguments.begin(), path_to_utf8(npm_cli));
+#endif
                     command = m_run_step(dependency_step, wait_for_cancel);
                 }
                 if (!command.ok()) {
@@ -527,7 +551,8 @@ void InstallController::execute() {
             case InstallStage::kFetchSource:
             case InstallStage::kCheckoutVersion: {
                 if (plan_step.stage == InstallStage::kCheckoutVersion) {
-                    const WorkspaceState workspace = inspect_git_workspace(m_request, tools.git);
+                    const WorkspaceState workspace = inspect_git_workspace(m_request, tools.git, wait_for_cancel);
+                    if (wait_for_cancel()) { result.cancelled = true; return result; }
                     emit stage_detail(stage.id, from_utf8(summarize_workspace_state(workspace)));
                     if (!workspace.inspected || workspace.has_local_changes()) {
                         result.ok = false;

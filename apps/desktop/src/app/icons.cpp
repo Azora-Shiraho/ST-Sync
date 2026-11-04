@@ -1,7 +1,8 @@
 #include "app/icons.hpp"
 
 #include <QGuiApplication>
-#include <QHash>
+#include <QPixmapCache>
+#include <cmath>
 #include <QPainter>
 #include <QScreen>
 #include <QSvgRenderer>
@@ -124,9 +125,18 @@ QString iconSvg(Icon icon, const QColor& color) {
 }
 
 QPixmap iconPixmap(Icon icon, int size, const QColor& color, double devicePixelRatio) {
-    const double dpr = devicePixelRatio > 0.0 ? devicePixelRatio : screenDpr();
+    const double requestedDpr = devicePixelRatio > 0.0 ? devicePixelRatio : screenDpr();
+    const double dpr = std::isfinite(requestedDpr) && requestedDpr > 0.0 ? requestedDpr : 1.0;
+    if (size <= 0 || static_cast<double>(size) * dpr > 8192.0) return {};
+    // QPixmapCache is GUI-thread-only and bounded by Qt's global LRU budget.
+    // Exact logical size, tint and DPR distinguish monitor/scale/theme variants.
+    const QString key = QStringLiteral("stsync.icon.v1:%1:%2:%3:%4")
+        .arg(static_cast<int>(icon)).arg(size).arg(color.rgba())
+        .arg(QString::number(dpr, 'g', 17));
+    QPixmap pixmap;
+    if (QPixmapCache::find(key, &pixmap)) return pixmap;
     const int pixels = qMax(1, qRound(size * dpr));
-    QPixmap pixmap(pixels, pixels);
+    pixmap = QPixmap(pixels, pixels);
     pixmap.setDevicePixelRatio(dpr);
     pixmap.fill(Qt::transparent);
 
@@ -134,6 +144,8 @@ QPixmap iconPixmap(Icon icon, int size, const QColor& color, double devicePixelR
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
     renderer.render(&painter, QRectF(0, 0, size, size));
+    painter.end();
+    QPixmapCache::insert(key, pixmap);
     return pixmap;
 }
 
@@ -142,19 +154,8 @@ QIcon themedIcon(Icon icon, int size) {
 }
 
 QIcon themedIcon(Icon icon, int size, const QColor& color) {
-    static QHash<QString, QIcon> cache;
-    const QString key = QStringLiteral("%1|%2|%3|%4")
-                            .arg(static_cast<int>(icon))
-                            .arg(size)
-                            .arg(color.rgba())
-                            .arg(screenDpr());
-    const auto found = cache.constFind(key);
-    if (found != cache.constEnd()) {
-        return found.value();
-    }
-    QIcon created(iconPixmap(icon, size, color));
-    cache.insert(key, created);
-    return created;
+    // Avoid a second unbounded cache retaining pixmaps after LRU eviction.
+    return QIcon(iconPixmap(icon, size, color));
 }
 
 }  // namespace stsync::desktop

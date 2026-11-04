@@ -75,7 +75,10 @@ class EmbeddedHostService : Service() {
             processStartTicks = EmbeddedHost.processTicks(android.os.Process.myPid().toLong())) }
         store.operation("tavern.start", "running", task)
         Thread({
-            val result = runCatching { RuntimeLease.exclusive(this) { EmbeddedNode.run(root.absolutePath, entry.absolutePath) } }
+            val result = runCatching { RuntimeLease.exclusive(this) {
+                requireNoPendingSourceSwitch(root)
+                EmbeddedNode.run(root.absolutePath, entry.absolutePath)
+            } }
             File(root, "exit-state").writeText(result.fold({ "exit:$it" }, { "failed:${it.javaClass.simpleName}" }))
             store.operation("tavern.start", "failed", task)
             stopSelf()

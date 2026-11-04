@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QThread>
+#include <QPointer>
 #include <QTimer>
 #include <cmath>
 
@@ -107,4 +108,95 @@ STSYNC_TEST(spring_stalled_retarget_does_not_apply_new_target_to_past_time) {
     STSYNC_CHECK(spring.value() == 0 && spring.velocity() == 0);
     QCoreApplication::processEvents(QEventLoop::AllEvents);
     STSYNC_CHECK(std::abs(spring.value()) < .1);
+}
+
+
+STSYNC_TEST(spring_default_uses_real_elapsed_time_without_opt_in) {
+    application();
+    stsync::desktop::SpringAnimator spring;
+    spring.setResponse(.11);
+    spring.animateTo(1);
+    QThread::msleep(180);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    STSYNC_CHECK(spring.value() > .8);
+    STSYNC_CHECK(std::isfinite(spring.value()));
+}
+
+STSYNC_TEST(shared_spring_clock_survives_removal_and_restarts_after_idle) {
+    application();
+    stsync::desktop::SpringAnimator survivor;
+    auto* removed = new stsync::desktop::SpringAnimator;
+    survivor.setResponse(.11);
+    removed->setResponse(.11);
+    QObject::connect(&survivor, &stsync::desktop::SpringAnimator::valueChanged,
+                     &survivor, [&](double) {
+        delete removed;
+        removed = nullptr;
+    });
+    removed->animateTo(1);
+    survivor.animateTo(1);
+    QThread::msleep(40);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    STSYNC_CHECK(removed == nullptr && survivor.value() > 0);
+    survivor.stop();
+    const double stopped = survivor.value();
+    QThread::msleep(20);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    STSYNC_CHECK(survivor.value() == stopped);
+    survivor.animateTo(-1);
+    QThread::msleep(40);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    STSYNC_CHECK(survivor.value() < stopped);
+    survivor.setImmediate(true);
+    STSYNC_CHECK(survivor.value() == -1 && survivor.velocity() == 0);
+    STSYNC_CHECK(!survivor.isAnimating());
+}
+
+STSYNC_TEST(spring_bounded_step_fallback_remains_available) {
+    application();
+    stsync::desktop::SpringAnimator spring;
+    spring.setCatchUp(false);
+    spring.setResponse(.11);
+    spring.animateTo(1);
+    QThread::msleep(180);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    STSYNC_CHECK(spring.value() >= 0 && spring.value() < .5);
+    spring.jumpTo(.5);
+    STSYNC_CHECK(spring.value() == .5 && !spring.isAnimating());
+}
+
+
+STSYNC_TEST(spring_immediate_value_receiver_can_destroy_the_animator) {
+    application();
+    QObject receiver;
+    QPointer<stsync::desktop::SpringAnimator> spring = new stsync::desktop::SpringAnimator;
+    spring->setImmediate(true);
+    int changed = 0;
+    int finished = 0;
+    QObject::connect(spring.data(), &stsync::desktop::SpringAnimator::finished,
+                     &receiver, [&] { ++finished; });
+    QObject::connect(spring.data(), &stsync::desktop::SpringAnimator::valueChanged,
+                     &receiver, [&](double) {
+        ++changed;
+        delete spring.data();
+    });
+    spring->animateTo(1);
+    STSYNC_CHECK(spring.isNull());
+    STSYNC_CHECK(changed == 1 && finished == 0);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+}
+
+STSYNC_TEST(spring_frame_value_receiver_can_destroy_the_animator) {
+    application();
+    QObject receiver;
+    QPointer<stsync::desktop::SpringAnimator> spring = new stsync::desktop::SpringAnimator;
+    QObject::connect(spring.data(), &stsync::desktop::SpringAnimator::valueChanged,
+                     &receiver, [&](double) { delete spring.data(); });
+    spring->animateTo(1);
+    QThread::msleep(30);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    STSYNC_CHECK(spring.isNull());
+    // Destroying the last registered animator must stop the shared clock.
+    QThread::msleep(20);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
 }

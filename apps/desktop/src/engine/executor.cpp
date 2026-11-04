@@ -242,39 +242,10 @@ std::string recycle_name(const std::string& relative_path, std::size_t sequence)
     return std::string(stamp) + "-" + std::to_string(sequence) + "-" + leaf_of(relative_path);
 }
 
-// The action a resolved entry will really run.
-//
-// The shared core resolves a decision from the change kind it derived earlier.
-// At execution time the two observed states are the ground truth: "keep local"
-// means "make the peer look like this end", which is a push while this end still
-// has content and a deletion when it does not, and the reverse for "keep
-// remote". Deriving it here keeps the desktop execution exact while the shared
-// contract stays untouched.
+// Share the final action with the UI and core, including safe deferral and
+// rejection of a keep-both decision when one side no longer exists.
 core::SyncAction resolved_action(const core::PlanEntry& entry) {
-    if (entry.decision == core::DecisionChoice::kSkip) {
-        return core::SyncAction::kNone;
-    }
-    if (!core::is_conflict(entry)) {
-        return entry.judgement.action;
-    }
-    const bool local_present = entry.judgement.local_change != core::ChangeKind::kDeleted;
-    const bool remote_present = entry.judgement.remote_change != core::ChangeKind::kDeleted;
-
-    switch (entry.decision) {
-        case core::DecisionChoice::kUnresolved:
-            return entry.judgement.action;
-        case core::DecisionChoice::kKeepLocal:
-            return local_present ? core::SyncAction::kCopyLocalToRemote
-                                 : core::SyncAction::kPropagateDeleteToRemote;
-        case core::DecisionChoice::kKeepRemote:
-            return remote_present ? core::SyncAction::kCopyRemoteToLocal
-                                  : core::SyncAction::kPropagateDeleteToLocal;
-        case core::DecisionChoice::kKeepBothRenamed:
-            return core::SyncAction::kCopyLocalToRemote;
-        case core::DecisionChoice::kSkip:
-            return core::SyncAction::kNone;
-    }
-    return entry.judgement.action;
+    return core::effective_action(entry);
 }
 
 ExecuteFailure source_changed_detail(const ExecuteOp& op, const fs::path& path, std::string* detail) {

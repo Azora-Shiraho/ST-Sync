@@ -20,6 +20,10 @@ namespace stsync::desktop {
 // disagree about what an entry means.
 struct DiffRecord {
     QString path;
+    TavernDisplayGroup displayGroup{TavernDisplayGroup::kUnknown};
+    QString displayName;
+    QString displayContext;
+    QString displayExplanation;
     TavernContentKind contentKind{TavernContentKind::kOther};
     stsync::core::SyncAction action{stsync::core::SyncAction::kNone};
     stsync::core::SyncDirection direction{stsync::core::SyncDirection::kNone};
@@ -45,6 +49,29 @@ struct DiffRecord {
     QString note;
 };
 
+inline void populate_display_identity(DiffRecord& record) {
+    const auto identity = describe_tavern_file(record.path.toStdString());
+    record.displayGroup = identity.group;
+    record.displayName = QString::fromStdString(identity.name);
+    record.displayContext = QString::fromStdString(identity.context);
+    record.displayExplanation = QString::fromStdString(identity.explanation);
+}
+inline QString record_display_label(const DiffRecord& record) {
+    QString label = QString::fromUtf8(tavern_display_group_label(record.displayGroup)) +
+        QStringLiteral(" · ") + record.displayName;
+    if (!record.displayContext.isEmpty()) label += QStringLiteral(" · ") + record.displayContext;
+    return label;
+}
+
+inline core::SyncAction record_effective_action(const DiffRecord& record) {
+    core::PlanEntry entry;
+    entry.judgement.action = record.action;
+    entry.judgement.local_change = record.localChange;
+    entry.judgement.remote_change = record.remoteChange;
+    entry.decision = record.decision;
+    return core::effective_action(entry);
+}
+
 // Converts one engine preview item into a table row. This is transport only: the
 // action, direction, decision, change kinds and reason code are produced by the
 // shared core and are copied unchanged, so the interface never re-judges a file.
@@ -57,6 +84,7 @@ inline DiffRecord record_from_session_item(const SyncItem& item) {
     DiffRecord record;
     record.path = QString::fromStdString(item.path);
     record.contentKind = classify_tavern_content(item.path);
+    populate_display_identity(record);
     record.action = item.judgement.action;
     record.direction = item.judgement.direction;
     record.decision = item.entry.decision;
@@ -66,7 +94,9 @@ inline DiffRecord record_from_session_item(const SyncItem& item) {
     // choice again; a confirmed row that needs no choice keeps requiresDecision
     // false and therefore shows the placeholder in the decision column.
     record.requiresDecision = !item.managed_program &&
-        (item.judgement.requires_decision || core::is_conflict(item.entry));
+        (item.judgement.requires_decision || core::is_conflict(item.entry) ||
+         item.judgement.action == core::SyncAction::kPropagateDeleteToLocal ||
+         item.judgement.action == core::SyncAction::kPropagateDeleteToRemote);
     record.executable = core::is_executable(item.entry) && !item.changed_since_preview &&
                         !item.managed_program;
     // Mirrors the engine's own re-check state: a changed item is no longer part of
@@ -145,6 +175,7 @@ public:
     // Replaces one row in place. A decision or a re-verification changes a single
     // row, so the table keeps its scroll position and its selection.
     void setRecord(int row, const DiffRecord& record);
+    int rowForPath(const QString& path) const;
     int recordCount() const { return m_records.size(); }
     const DiffRecord& record(int row) const { return m_records.at(row); }
     const QVector<DiffRecord>& records() const { return m_records; }
@@ -173,6 +204,7 @@ class DiffFilterProxy : public QSortFilterProxyModel {
 public:
     explicit DiffFilterProxy(QObject* parent = nullptr);
 
+    void setDisplayGroupFilter(int group);
     void setActionFilter(int filter);
     int actionFilter() const { return m_actionFilter; }
     void setDirectionFilter(int direction);
@@ -181,8 +213,10 @@ public:
 
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const override;
+    bool lessThan(const QModelIndex& left, const QModelIndex& right) const override;
 
 private:
+    int m_displayGroup = -1;
     int m_actionFilter = DiffTableModel::kFilterAll;
     int m_directionFilter = 0;
     bool m_conflictsOnly = false;

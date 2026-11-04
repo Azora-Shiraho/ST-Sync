@@ -15,6 +15,7 @@
 #include <QObject>
 #include <QString>
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,6 +25,8 @@
 #include "runtime/process_handle.hpp"
 #include "runtime/run_store.hpp"
 #include "runtime/service_probe.hpp"
+
+class QThread;
 
 namespace stsync::desktop {
 
@@ -72,6 +75,10 @@ struct TavernStatus {
     std::string detail;  // Simplified Chinese
 };
 
+// A failed stop can persist stopped intent while its managed process remains
+// live. Closing must consider both facts, rather than intent alone.
+bool run_requires_shutdown(const TavernStatus& status, const RunIntentState& intent, bool busy);
+
 class TavernRunner : public QObject {
     Q_OBJECT
 
@@ -82,7 +89,7 @@ public:
     // Reads the stored state and decides what to do with it. A live process with
     // a matching identity is adopted; a foreign process on the port is reported
     // and left alone.
-    void set_spec(const TavernLaunchSpec& spec);
+    void set_spec(const TavernLaunchSpec& spec, bool defer_refresh = false);
     // Changes the managed service port while the instance is stopped.
     QString set_service_port(std::uint16_t port);
     const std::optional<TavernLaunchSpec>& spec() const { return m_spec; }
@@ -103,11 +110,24 @@ public:
     // intent with what is actually running.
     ReconciledRun recover();
 
+    // GUI requests are serialized; all blocking work belongs to a temporary
+    // runner created and destroyed on its worker thread. These methods and
+    // cached accessors are called only on this object's owning thread.
+    bool request_start(bool automatic = false);
+    bool request_stop(bool manual = true, std::uint32_t graceful_timeout_ms = 8000);
+    void request_refresh();
+    bool request_recover();
+    bool busy() const { return m_asyncBusy; }
+    // The installer holds this gate across stop, file writes and profile save.
+    void set_maintenance(bool active) { m_maintenance = active; }
+    bool maintenance() const { return m_maintenance; }
+
     bool start_pending() const { return m_starting; }
     // True when a stop was requested and has not finished yet.
     bool stop_pending() const { return m_stopping; }
 
 signals:
+    void operation_finished(const QString& operation, const QString& error);
     void state_changed(const TavernStatus& status);
     void output_line(const QString& line);
     // Recovery found a situation the user must decide about.
@@ -115,6 +135,17 @@ signals:
 
 private:
     void apply_state(InstanceState state, const std::string& detail);
+
+    bool request_operation(const QString& operation, bool flag = false,
+                           std::uint32_t timeout_ms = 8000);
+    QThread* m_worker = nullptr;
+    bool m_asyncBusy = false;
+    bool m_maintenance = false;
+    bool m_queuedStop = false;
+    bool m_queuedStopManual = false;
+    std::uint32_t m_queuedStopTimeout = 8000;
+    std::shared_ptr<std::atomic_bool> m_cancel;
+    std::optional<TavernStatus> m_cachedStatus;
 
     RunStore m_store;
     std::optional<TavernLaunchSpec> m_spec;

@@ -169,6 +169,35 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         recorder.check(false, QStringLiteral("窗口已创建"));
         return recorder.report;
     }
+    // A reset may move or remove a row while its detail is still visible.
+    // Decisions must bind to the displayed path, never its previous row number.
+    {
+        SyncPage probe;
+        DiffRecord a;
+        a.path = QStringLiteral("characters/one/Same.png");
+        a.action = stsync::core::SyncAction::kConflictContent;
+        a.requiresDecision = true;
+        DiffRecord b = a;
+        b.path = QStringLiteral("characters/two/Same.png");
+        probe.model()->setRecords({a, b});
+        probe.detailPanel()->showRecord(probe.model()->record(0), 0, 0.0, false);
+        probe.model()->setRecords({b, a});
+        const bool rebound = probe.detailPanel()->isRecordShown() &&
+            probe.detailPanel()->record().path == a.path && probe.detailPanel()->sourceRow() == 1;
+        probe.detailPanel()->decisionRequested(a.path, DecisionChoice::kKeepLocal);
+        const bool correctTarget = probe.model()->record(0).decision == DecisionChoice::kUnresolved &&
+            probe.model()->record(1).decision == DecisionChoice::kKeepLocal;
+        const QString tooltip = probe.model()->data(probe.model()->index(0, 0), Qt::ToolTipRole).toString();
+        probe.model()->setRecords({b});
+        const bool dismissed = !probe.detailPanel()->isRecordShown() && probe.detailPanel()->sourceRow() == -1;
+        probe.detailPanel()->decisionRequested(a.path, DecisionChoice::kKeepRemote);
+        const bool staleIgnored = probe.model()->record(0).decision == DecisionChoice::kUnresolved;
+        probe.detailPanel()->showRecord(probe.model()->record(0), 0, 0.0, false);
+        probe.model()->setRecords({b, b});
+        recorder.check(rebound && correctTarget && dismissed && staleIgnored &&
+                           !probe.detailPanel()->isRecordShown() && tooltip.contains(b.path),
+            QStringLiteral("详情按稳定路径裁决：重排仍指向原项、消失或歧义关闭、同名可核对位置"));
+    }
     if (verification::is_offline()) {
         const QString root = qEnvironmentVariable("STSYNC_OFFLINE_TEST_ROOT");
         const QString expected = QDir(root).filePath(QStringLiteral("profile.json"));
@@ -2248,6 +2277,22 @@ SelfCheckReport runVisualCheck(MainWindow* window, const QString& directory) {
       }
     }
     icon.close();
+    const auto cachedIcon = iconPixmap(Icon::kSync, 29, Qt::black, 1.0);
+    const auto cacheHit = iconPixmap(Icon::kSync, 29, Qt::black, 1.0);
+    const auto denseIcon = iconPixmap(Icon::kSync, 29, Qt::black, 2.0);
+    const auto tintedIcon = iconPixmap(Icon::kSync, 29, Qt::red, 1.0);
+    const auto resizedIcon = iconPixmap(Icon::kSync, 30, Qt::black, 1.0);
+    recorder.check(!cachedIcon.isNull() && cachedIcon.cacheKey() == cacheHit.cacheKey(),
+                   QStringLiteral("相同图标尺寸、颜色与像素比例复用已栅格化缓存"));
+    recorder.check(denseIcon.width() == 58 && denseIcon.devicePixelRatio() == 2.0 &&
+                   denseIcon.cacheKey() != cachedIcon.cacheKey() &&
+                   tintedIcon.cacheKey() != cachedIcon.cacheKey() &&
+                   resizedIcon.cacheKey() != cachedIcon.cacheKey(),
+                   QStringLiteral("图标缓存区分尺寸、颜色与高像素比例"));
+    QPixmap detached = cacheHit;
+    detached.fill(Qt::transparent);
+    recorder.check(iconPixmap(Icon::kSync, 29, Qt::black, 1.0).cacheKey() == cachedIcon.cacheKey(),
+                   QStringLiteral("修改返回图标不会污染缓存中的共享图像"));
     bool glyphs = true;
     for (int value = 0; value <= static_cast<int>(Icon::kArrowRight); ++value) {
         const auto glyph = iconPixmap(static_cast<Icon>(value), 24, Qt::black).toImage();

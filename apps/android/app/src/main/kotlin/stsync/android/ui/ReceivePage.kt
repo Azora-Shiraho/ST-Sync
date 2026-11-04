@@ -101,6 +101,10 @@ fun ReceivePage(
             )
         }
 
+        SectionHeader("接收位置")
+        ListGroup {
+            ListRow(title = "应用暂存区", subtitle = "接收只保存并校验文件，不会覆盖酒馆。通用文件接收不是完整实例初始化；资料写入需要另外确认。")
+        }
         if (received.currentPath.isNotEmpty()) {
             SectionHeader("正在接收")
             ListGroup {
@@ -157,6 +161,10 @@ fun ReceivePage(
                     else received.manifestState.ifEmpty { "正在读取电脑已授权的共享文件夹。" },
                     danger = failed,
                 )
+                if (failed) {
+                    RowDivider()
+                    ListRow(title = "先检查电脑共享范围", subtitle = "源端扫描有文件数、目录深度和大小限制，与手机接收配额不同。可以缩小共享目录后重新读取；仅凭清单失败无法判断手机磁盘不足。")
+                }
                 if (failed) {
                     RowDivider()
                     GlassTextButton(

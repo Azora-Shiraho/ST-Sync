@@ -8,6 +8,7 @@
 #include "runtime/tavern_runner.hpp"
 
 #include <chrono>
+#include <exception>
 #include <fstream>
 #include <string>
 #include <system_error>
@@ -16,6 +17,7 @@
 
 #include <QDateTime>
 #include <QString>
+#include <QThread>
 
 #include "engine/toolchain.hpp"
 
@@ -116,10 +118,12 @@ bool terminate_recorded_process(const RunRecordIdentity& identity) {
     return wait_for_exit(identity, 5000);
 }
 
-ServiceProbe wait_for_service(std::uint16_t port, std::uint32_t timeout_ms) {
+ServiceProbe wait_for_service(std::uint16_t port, std::uint32_t timeout_ms,
+                              const std::shared_ptr<std::atomic_bool>& cancelled) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     ServiceProbe probe = probe_http(local_service_url(port), 400);
-    while (!probe.reachable && std::chrono::steady_clock::now() < deadline) {
+    while (!probe.reachable && !(cancelled && cancelled->load()) &&
+           std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(kServicePollMs));
         probe = probe_http(local_service_url(port), 400);
     }
@@ -212,10 +216,132 @@ QString instance_state_label(InstanceState state) {
     return QStringLiteral("未配置");
 }
 
-TavernRunner::TavernRunner(RunStore store, QObject* parent)
-    : QObject(parent), m_store(std::move(store)) {}
+bool run_requires_shutdown(const TavernStatus& status, const RunIntentState& intent, bool busy) {
+    return busy || intent.wants_running() || (status.process_managed && status.process_live);
+}
 
-TavernRunner::~TavernRunner() = default;
+TavernRunner::TavernRunner(RunStore store, QObject* parent)
+    : QObject(parent), m_store(std::move(store)) {
+    qRegisterMetaType<TavernStatus>();
+}
+
+TavernRunner::~TavernRunner() {
+    // Normal window closure waits asynchronously. This is the final lifetime
+    // fence for non-window owners: no worker may outlive its QObject receiver.
+    if (m_worker) {
+        if (m_cancel) m_cancel->store(true);
+        m_worker->wait();
+        delete m_worker;
+    }
+}
+
+bool TavernRunner::request_start(bool automatic) {
+    if (m_maintenance) return false;
+    return request_operation(QStringLiteral("start"), automatic);
+}
+
+bool TavernRunner::request_stop(bool manual, std::uint32_t timeout_ms) {
+    if (m_asyncBusy) {
+        m_queuedStop = true;
+        m_queuedStopManual = m_queuedStopManual || manual;
+        m_queuedStopTimeout = timeout_ms;
+        m_stopping = true;
+        if (m_cancel) m_cancel->store(true);
+        emit state_changed(status());
+        return true;
+    }
+    return request_operation(QStringLiteral("stop"), manual, timeout_ms);
+}
+
+void TavernRunner::request_refresh() {
+    // A periodic poll is obsolete while a lifecycle operation is in progress.
+    if (!m_asyncBusy) request_operation(QStringLiteral("refresh"));
+}
+
+bool TavernRunner::request_recover() {
+    if (m_maintenance) return false;
+    return request_operation(QStringLiteral("recover"));
+}
+
+bool TavernRunner::request_operation(const QString& operation, bool flag, std::uint32_t timeout_ms) {
+    if (m_asyncBusy) return false;
+    if (m_worker) { m_worker->wait(); delete m_worker; m_worker = nullptr; }
+    m_cachedStatus = status();
+    m_asyncBusy = true;
+    m_starting = operation == QStringLiteral("start") || operation == QStringLiteral("recover");
+    m_stopping = operation == QStringLiteral("stop");
+    m_cancel = std::make_shared<std::atomic_bool>(false);
+    const auto cancel = m_cancel;
+    const auto store = m_store;
+    const auto spec = m_spec;
+    const auto intent = m_intent;
+    const auto record = m_record;
+    const auto process = m_process;
+    const auto state = m_state;
+    const auto detail = m_detail;
+    // GUI reads cached facts until the worker returns ownership of the handle.
+    m_worker = QThread::create([this, operation, flag, timeout_ms, cancel, store,
+                               spec, intent, record, process, state, detail]() {
+        TavernRunner worker(store);
+        worker.m_spec = spec;
+        worker.m_intent = intent;
+        worker.m_record = record;
+        worker.m_process = process;
+        worker.m_state = state;
+        worker.m_detail = detail;
+        worker.m_cancel = cancel;
+        connect(&worker, &TavernRunner::state_changed, this,
+                [this](const TavernStatus& update) {
+                    m_cachedStatus = update;
+                    emit state_changed(update);
+                }, Qt::QueuedConnection);
+        connect(&worker, &TavernRunner::output_line, this,
+                &TavernRunner::output_line, Qt::QueuedConnection);
+        connect(&worker, &TavernRunner::attention_required, this,
+                &TavernRunner::attention_required, Qt::QueuedConnection);
+        QString error;
+        try {
+            if (operation == QStringLiteral("start")) error = worker.start(flag);
+            else if (operation == QStringLiteral("stop")) error = worker.stop(flag, timeout_ms);
+            else if (operation == QStringLiteral("recover")) worker.recover();
+            else worker.refresh();
+        } catch (const std::exception& exception) {
+            error = QString::fromUtf8(exception.what());
+            worker.apply_state(InstanceState::kFaulted, error.toStdString());
+        } catch (...) {
+            error = QStringLiteral("实例操作异常，运行记录已保留。");
+            worker.apply_state(InstanceState::kFaulted, error.toStdString());
+        }
+        const auto finalStatus = worker.status();
+        const auto finalIntent = worker.m_intent;
+        const auto finalRecord = worker.m_record;
+        const auto finalProcess = worker.m_process;
+        QMetaObject::invokeMethod(this, [this, operation, error, finalStatus,
+                                        finalIntent, finalRecord, finalProcess]() {
+            m_intent = finalIntent;
+            m_record = finalRecord;
+            m_process = finalProcess;
+            m_state = finalStatus.state;
+            m_detail = finalStatus.detail;
+            m_cachedStatus.reset();
+            m_cancel.reset();
+            m_asyncBusy = false;
+            m_starting = false;
+            m_stopping = false;
+            const bool stopNext = m_queuedStop;
+            const bool manual = m_queuedStopManual;
+            const auto timeout = m_queuedStopTimeout;
+            m_queuedStop = m_queuedStopManual = false;
+            if (stopNext) request_stop(manual, timeout);
+            emit state_changed(status());
+            if (!error.isEmpty()) emit attention_required(error);
+            emit operation_finished(operation, error);
+        }, Qt::QueuedConnection);
+    });
+    emit state_changed(status());
+    m_worker->start();
+    return true;
+}
 
 void TavernRunner::apply_state(InstanceState state, const std::string& detail) {
     m_state = state;
@@ -223,17 +349,31 @@ void TavernRunner::apply_state(InstanceState state, const std::string& detail) {
     emit state_changed(status());
 }
 
-void TavernRunner::set_spec(const TavernLaunchSpec& spec) {
+void TavernRunner::set_spec(const TavernLaunchSpec& spec, bool defer_refresh) {
+    if (m_asyncBusy || m_maintenance) {
+        emit attention_required(QStringLiteral("实例操作或维护进行中，请完成后再更换实例。"));
+        return;
+    }
+    const bool sameInstance = m_spec && m_spec->instance_id == spec.instance_id &&
+        m_spec->instance_directory.lexically_normal() == spec.instance_directory.lexically_normal();
     m_spec = spec;
-    m_process.reset();
+    if (!sameInstance) {
+        m_process.reset();
+        m_intent = RunIntentState{};
+        m_record.reset();
+    }
     m_starting = false;
     m_stopping = false;
-    m_intent = RunIntentState{};
-    m_record.reset();
-    refresh();
+    // Profile saves for the same instance must not erase a manual stop/version
+    // while the installer decides whether its old restart intent is still valid.
+    if (defer_refresh) {
+        if (sameInstance) emit state_changed(status());
+        else apply_state(InstanceState::kStopped, "实例已配置，等待核对运行状态。");
+    } else refresh();
 }
 
 QString TavernRunner::set_service_port(std::uint16_t port) {
+    if (m_asyncBusy || m_maintenance) return QStringLiteral("实例操作或维护进行中，请稍候。");
     if (!m_spec.has_value() || port == 0) {
         return QStringLiteral("酒馆实例尚未配置有效端口。");
     }
@@ -242,11 +382,12 @@ QString TavernRunner::set_service_port(std::uint16_t port) {
         return QStringLiteral("酒馆仍在运行，暂时不能更换端口。");
     }
     m_spec->port = port;
-    refresh();
+    request_refresh();
     return QString();
 }
 
 TavernStatus TavernRunner::status() const {
+    if (m_asyncBusy && m_cachedStatus) return *m_cachedStatus;
     TavernStatus status;
     status.state = m_state;
     status.detail = m_detail;
@@ -270,6 +411,7 @@ TavernStatus TavernRunner::status() const {
 }
 
 TavernStatus TavernRunner::refresh() {
+    if (m_asyncBusy) return status();
     if (!m_spec.has_value()) {
         apply_state(InstanceState::kUnconfigured, "尚未选择实例。");
         return status();
@@ -323,6 +465,9 @@ TavernStatus TavernRunner::refresh() {
 }
 
 QString TavernRunner::start(bool automatic) {
+    if (m_maintenance) return QStringLiteral("实例维护中，请等待文件操作完成。");
+    if (m_asyncBusy) return QStringLiteral("实例操作进行中，请稍候。");
+    if (m_cancel && m_cancel->load()) return QStringLiteral("启动请求已取消。");
     if (!m_spec.has_value()) {
         return QStringLiteral("尚未选择实例，无法启动。");
     }
@@ -412,6 +557,7 @@ QString TavernRunner::start(bool automatic) {
 
     m_starting = true;
     apply_state(InstanceState::kPreparing, "正在启动实例。");
+    if (m_cancel && m_cancel->load()) { m_starting = false; return QStringLiteral("启动请求已取消。"); }
     const ProcessStartResult started = start_process(request);
     if (!started.ok()) {
         m_starting = false;
@@ -438,7 +584,7 @@ QString TavernRunner::start(bool automatic) {
         emit output_line(to_qstring(save_error));
     }
 
-    const ServiceProbe service = wait_for_service(m_spec->port, 3000);
+    const ServiceProbe service = wait_for_service(m_spec->port, 3000, m_cancel);
     m_starting = false;
     if (service.reachable) {
         apply_state(InstanceState::kRunning, "实例已启动，服务可用。");
@@ -449,6 +595,7 @@ QString TavernRunner::start(bool automatic) {
 }
 
 QString TavernRunner::stop(bool manual, std::uint32_t graceful_timeout_ms) {
+    if (m_asyncBusy) return QStringLiteral("实例操作进行中，请稍候。");
     if (!m_spec.has_value()) {
         return QStringLiteral("尚未选择实例，无法停止。");
     }
@@ -456,6 +603,11 @@ QString TavernRunner::stop(bool manual, std::uint32_t graceful_timeout_ms) {
         return QStringLiteral("实例正在停止中，请稍候。");
     }
     m_stopping = true;
+    // Deferred GUI configuration may not have probed the store yet. Preserve
+    // monotonic intent versions and recover the recorded process before stopping.
+    const StoredRunState stored = m_store.load(m_spec->instance_id);
+    if (stored.intent_present) m_intent = stored.intent;
+    if (stored.record_present) m_record = stored.record;
 
     // The intent is stored first: a manual stop must outlive an automatic
     // restart decision even when no process is found afterwards.
@@ -518,6 +670,7 @@ QString TavernRunner::stop(bool manual, std::uint32_t graceful_timeout_ms) {
 }
 
 ReconciledRun TavernRunner::recover() {
+    if (m_asyncBusy) return ReconciledRun{};
     if (!m_spec.has_value()) {
         ReconciledRun reconciled;
         reconciled.action = RunReconcileAction::kStayStopped;

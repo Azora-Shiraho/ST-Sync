@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Source-level UI regression checks; does not replace an Android build or device QA."""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+UI = ROOT / "apps/android/app/src/main/kotlin/stsync/android/ui"
+page = (UI / "EmbeddedSettingsPage.kt").read_text(encoding="utf-8")
+main = (UI.parent / "MainActivity.kt").read_text(encoding="utf-8")
+receive = (UI / "ReceivePage.kt").read_text(encoding="utf-8")
+nav = (UI / "GlassComponents.kt").read_text(encoding="utf-8")
+work = (UI / "TavernOperationModel.kt").read_text(encoding="utf-8")
+computer = (UI / "ComputerInitializationContent.kt").read_text(encoding="utf-8")
+checks = {
+    "business work belongs to the activity ViewModel": 'class TavernOperationModel : ViewModel()' in work and 'get() = viewModelScope' in work,
+    "page disposal cannot cancel installation scope": 'val scope = operations.scope' in page and 'rememberCoroutineScope' not in page,
+    "both runtime entry points share operation state": main.count('operations = tavernOperations') == 2,
+    "returning to a page cannot recover live work": 'if (!operations.recoveryChecked && !operations.busy)' in page,
+    "UI imports contain no duplicates": all(len(lines := [line for line in f.read_text(encoding="utf-8").splitlines() if line.startswith("import ")]) == len(set(lines)) for f in UI.glob("*.kt")),
+    "home is the first navigation destination": 'listOf("tavern" to "首页"' in nav,
+    "home has an independent saveable state key": 'if (section == "tavern") "tavern"' in main and 'SaveableStateProvider("$section:$currentRoute")' in main,
+    "system back returns to home": 'BackHandler(enabled = section != "tavern")' in main and 'else section = "tavern"' in main,
+    "home separates setup, runtime and history": all(f'visiblePage == "{route}"' in page for route in ("home", "setup", "manage", "history")),
+    "page transitions honor reduced motion": 'val reducedMotion = LocalReducedMotion.current' in page and 'val duration = if (reducedMotion) 0 else 180' in page,
+    "motion follows navigation depth rather than status updates": 'targetState = page' in page and 'depth(targetState).compareTo(depth(initialState))' in page and 'using(sizeTransform = null)' in page,
+    "computer setup returns to source selection": 'page = if (page == "computer") "setup" else "home"' in page,
+    "bundled entry checks actual asset availability": 'EmbeddedHost.hasBundledTavern(context)' in page and 'if (hasBundledTavern)' in page,
+    "source picker cannot immediately import": 'createSafImport' not in page.split('val folderPicker =', 1)[1].split('LaunchedEffect(Unit)', 1)[0],
+    "all source candidates require confirmation": 'pendingTree != null && candidates.isNotEmpty()' in page and '确认导入来源' in page,
+    "source permission is read-only": 'takePersistableUriPermission(uri, readAccess)' in page and 'FLAG_GRANT_WRITE_URI_PERMISSION' not in page,
+    "network download has explicit confirmation": 'if (confirmDownload)' in page and '开始下载' in page,
+    "computer initialization uses categories instead of files": all(label in computer for label in ("酒馆程序", "用户资料", "插件与扩展")) and 'node.push.receive' not in computer,
+    "unimplemented bootstrap remains safely disabled": 'instance.bootstrap.v1' in computer and 'text = "完整初始化暂不可用", enabled = false' in computer,
+    "setup cannot fall back to legacy manifest import": 'createComputerImport' not in page and 'ComputerInitializationContent' in page,
+    "runtime destination is honest": '选择来源文件夹' in page and 'embedded/tavern' in page and '当前运行目标固定为应用专属目录' in page,
+    "receive is clearly separated from deployment": '应用暂存区' in receive and '接收只保存并校验文件，不会覆盖酒馆' in receive,
+    "manifest and receiver quotas stay distinct": '仅凭清单失败无法判断手机磁盘不足' in receive,
+}
+for name, ok in checks.items():
+    print(f"{'PASS' if ok else 'FAIL'} {name}")
+raise SystemExit(0 if all(checks.values()) else 1)

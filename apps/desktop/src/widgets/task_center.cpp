@@ -329,12 +329,14 @@ void TaskCenter::applyAnimatedHeight(double value) {
     // The header follows the bar exactly, and the list only appears when there
     // is room for it.
     if (m_header != nullptr) {
-        m_header->setFixedHeight(qMin(Theme::instance().scaled(
-                                          Theme::instance().tokens().taskCollapsedHeight),
-                                      applied));
+        const int headerHeight = qMin(Theme::instance().scaled(
+            Theme::instance().tokens().taskCollapsedHeight), applied);
+        if (m_header->minimumHeight() != headerHeight || m_header->maximumHeight() != headerHeight)
+            m_header->setFixedHeight(headerHeight);
     }
     if (m_scroll != nullptr) {
-        m_scroll->setVisible(m_expanded && applied > collapsedHeight() + 1);
+        const bool visible = m_expanded && applied > collapsedHeight() + 1;
+        if (m_scroll->isHidden() == visible) m_scroll->setVisible(visible);
     }
 }
 
@@ -533,7 +535,8 @@ bool TaskCenter::eventFilter(QObject* watched, QEvent* event) {
                 applied = max + rubberband(wanted - max, qMax(1.0, max));
             }
             // One-to-one tracking with the pointer, continuously.
-            setFixedHeight(qMax(1, qRound(applied)));
+            const int roundedHeight = qMax(1, qRound(applied));
+            if (height() != roundedHeight) setFixedHeight(roundedHeight);
             m_heightValue = applied;
             const qint64 now = QDateTime::currentMSecsSinceEpoch() * 1'000'000;
             m_dragVelocity.addSample(applied, now);

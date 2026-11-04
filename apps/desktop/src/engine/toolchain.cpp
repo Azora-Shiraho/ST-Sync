@@ -157,7 +157,7 @@ public:
         const std::wstring wide_name = utf8_to_wide(name);
         const std::wstring entry = wide_name + L'=' + utf8_to_wide(value);
         for (auto& item : entries_) {
-            if (item.first == wide_name) {
+            if (_wcsicmp(item.first.c_str(), wide_name.c_str()) == 0) {
                 item.second = entry;
                 return;
             }
@@ -274,6 +274,17 @@ std::vector<std::string> default_file_names(ToolKind kind) {
     return {};
 }
 
+std::filesystem::path managed_tool_root() {
+#if defined(_WIN32)
+    wchar_t local[32768]{};
+    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, 32768);
+    if (length == 0 || length >= 32768) return {};
+    return fs::path(local) / "ST-Sync" / "components";
+#else
+    return {};
+#endif
+}
+
 std::vector<std::filesystem::path> default_known_locations(ToolKind kind) {
     std::vector<fs::path> locations;
 #if defined(_WIN32)
@@ -303,6 +314,12 @@ std::vector<std::filesystem::path> default_known_locations(ToolKind kind) {
         } else if (kind == ToolKind::kGit) {
             locations.emplace_back(path_from_utf8(app_data) / "npm");
         }
+    }
+    const auto managed = managed_tool_root();
+    if (!managed.empty()) {
+        if (kind == ToolKind::kGit) locations.push_back(managed / "git-2.56.0.4" / "cmd");
+        if (kind == ToolKind::kNode || kind == ToolKind::kNpm)
+            locations.push_back(managed / "node-24.22.1" / "node-v24.22.1-win-x64");
     }
 #else
     (void)kind;

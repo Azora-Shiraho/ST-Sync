@@ -8,6 +8,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QProgressBar>
 #include <QStringList>
 #include <QVBoxLayout>
@@ -446,10 +447,55 @@ void InstallPage::setControllers(TaskController* tasks, InstallController* insta
 }
 
 void InstallPage::setRunner(TavernRunner* runner) {
+    if (m_runner) disconnect(m_runner, nullptr, this, nullptr);
     m_runner = runner;
+    if (!runner) return;
+    connect(runner, &TavernRunner::operation_finished, this,
+        [this](const QString& operation, const QString& error) {
+            if (operation == QStringLiteral("stop") && m_waitingForStop && !m_runner->busy()) {
+                const auto request = *m_waitingForStop;
+                const QString root = m_waitingRoot;
+                m_waitingForStop.reset();
+                m_running = false;
+                if (!error.isEmpty()) {
+                    if (m_maintenanceHeld) m_runner->set_maintenance(false);
+                    m_maintenanceHeld = false;
+                    m_serviceWasRunning = false;
+                    m_resultText->setText(QStringLiteral("酒馆未能安全停止，更新尚未开始：%1").arg(error));
+                    refresh();
+                    return;
+                }
+                if (!m_closing) startPreparedInstall(request, root);
+            } else if (operation == QStringLiteral("start") && m_restoringService) {
+                m_restoringService = false;
+                m_running = false;
+                m_resultText->setText(m_resultText->text() + (error.isEmpty()
+                    ? QStringLiteral("\n恢复启动任务已完成，请在运行页查看服务状态。")
+                    : QStringLiteral("\n恢复启动未完成：%1").arg(error)));
+                refresh();
+            }
+        });
+}
+
+void InstallPage::cancelForWindowClose() {
+    m_closing = true;
+    m_waitingForStop.reset();
+    m_restoringService = false;
+    m_serviceWasRunning = false;
+    m_running = m_install && m_install->running();
+    if (m_running) {
+        // Cancellation is asynchronous: retain the maintenance gate until the
+        // controller reports completion, so no service can race pending writes.
+        m_install->cancel();
+    } else {
+        if (m_maintenanceHeld && m_runner) m_runner->set_maintenance(false);
+        m_maintenanceHeld = false;
+    }
 }
 
 QString InstallPage::restoreServiceAfterMaintenance(bool updateSucceeded) {
+    if (m_maintenanceHeld && m_runner) m_runner->set_maintenance(false);
+    m_maintenanceHeld = false;
     if (!m_serviceWasRunning) return QString();
     m_serviceWasRunning = false;
     if (!updateSucceeded || m_runner == nullptr) {
@@ -459,18 +505,11 @@ QString InstallPage::restoreServiceAfterMaintenance(bool updateSucceeded) {
         m_runner->intent().wants_running()) {
         return QStringLiteral("运行状态已由使用者调整，已保留当前选择。\n");
     }
-    const QString error = m_runner->start(false);
-    if (!error.isEmpty()) {
-        return QStringLiteral("更新已完成，自动恢复启动未完成：%1\n").arg(error);
-    }
-    const TavernStatus status = m_runner->refresh();
-    if (status.service_reachable) {
-        return QStringLiteral("更新后酒馆已启动，网页服务检查通过。\n");
-    }
-    if (status.process_live) {
-        return QStringLiteral("更新后进程已启动，网页服务仍未就绪；请在运行页复查。\n");
-    }
-    return QStringLiteral("更新已完成，酒馆未恢复运行；请在运行页检查后启动。\n");
+    if (!m_runner->request_start(false))
+        return QStringLiteral("更新已完成，运行管理正忙，请在运行页手动启动。\n");
+    m_restoringService = true;
+    m_running = true;
+    return QStringLiteral("更新已完成，正在后台恢复酒馆启动。\n");
 }
 
 void InstallPage::setBlockers(const InstallPlan& plan) {
@@ -602,6 +641,7 @@ void InstallPage::showStageDetail(const QString& stage_id, const QString& detail
 }
 
 void InstallPage::startInstall() {
+    if (m_running || m_closing) return;
     m_pathField->clearError();
     m_resultText->setText(QString());
     m_failedStage = -1;
@@ -762,6 +802,19 @@ void InstallPage::startInstall() {
     }
 
     const InstallTools tools = locate_install_tools(request);
+#ifdef Q_OS_WIN
+    const bool missing_git = !tools.git.ok() &&
+        (request.source != InstallSource::kExistingDirectory || request.install_launcher);
+    if (missing_git || !tools.node.ok() || !tools.npm.ok()) {
+        const auto answer = QMessageBox::question(this, QStringLiteral("准备缺少的运行组件"),
+            QStringLiteral("是否下载缺少的 Git 2.56.0.4、Node.js 24.22.1 与 npm？\n"
+                           "仅从 Git for Windows 和 Node.js 官方源获取并核对固定 SHA-256，"
+                           "保存在本机用户组件目录，不覆盖现有环境或酒馆资料。\n"
+                           "下载失败可重试，也可先自行安装官方组件。"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        request.prepare_missing_tools = answer == QMessageBox::Yes;
+    }
+#endif
     const bool existing_repository = QFileInfo(
         QDir::toNativeSeparators(text_from_utf8(path_to_utf8(request.instance_directory))) +
         QStringLiteral("/.git")).exists();
@@ -777,19 +830,37 @@ void InstallPage::startInstall() {
 
     if (updates_active_instance && m_runner != nullptr && m_runner->spec().has_value() &&
         m_runner->spec()->instance_id == request.instance_id) {
-        const TavernStatus status = m_runner->refresh();
-        if (status.process_live) {
-            const QString stopError = m_runner->stop(false);
-            if (!stopError.isEmpty()) {
-                m_resultText->setText(QStringLiteral("酒馆未能安全停止，更新尚未开始：%1").arg(stopError));
-                refresh();
-                return;
-            }
-            m_serviceWasRunning = true;
-            m_maintenanceIntentVersion = m_runner->intent().intent_version;
+        if (m_runner->busy()) {
+            m_resultText->setText(QStringLiteral("运行管理任务尚未结束，请稍后重新开始更新。"));
+            return;
         }
+        // Freeze the automatic stop's expected version before any queued manual
+        // stop can advance it. Never adopt a newer version in the completion slot.
+        m_maintenanceIntentVersion = apply_intent(m_runner->intent(), RunIntent::kStopped, false).intent_version;
+        m_runner->set_maintenance(true);
+        m_maintenanceHeld = true;
+        m_serviceWasRunning = m_runner->status().process_live || m_runner->intent().wants_running();
+        m_waitingForStop = request;
+        m_waitingRoot = native_root;
+        m_running = true;
+        if (!m_runner->request_stop(false)) {
+            m_runner->set_maintenance(false);
+            m_maintenanceHeld = false;
+            m_waitingForStop.reset();
+            m_serviceWasRunning = false;
+            m_running = false;
+            m_resultText->setText(QStringLiteral("无法开始停止酒馆，更新尚未开始。"));
+        } else {
+            m_resultText->setText(QStringLiteral("正在后台安全停止酒馆，停止成功后才开始更新。"));
+        }
+        refresh();
+        return;
     }
+    startPreparedInstall(request, native_root);
+}
 
+void InstallPage::startPreparedInstall(const InstallRequest& request, const QString& native_root) {
+    if (m_closing) return;
     resetStepStates();
     m_running = true;
     if (!m_install->start(request)) {
@@ -815,6 +886,24 @@ void InstallPage::startInstall() {
 }
 
 void InstallPage::cancelInstall() {
+    if (m_waitingForStop) {
+        if (m_maintenanceHeld && m_runner) m_runner->set_maintenance(false);
+        m_maintenanceHeld = false;
+        m_waitingForStop.reset();
+        m_serviceWasRunning = false;
+        m_running = false;
+        m_resultText->setText(QStringLiteral("更新已取消；停止酒馆任务安全完成后保持停止，可在运行页重新启动。"));
+        refresh();
+        return;
+    }
+    if (m_restoringService && m_runner) {
+        m_restoringService = false;
+        m_running = false;
+        m_runner->request_stop(true);
+        m_resultText->setText(QStringLiteral("已取消恢复启动，正在后台停止酒馆。"));
+        refresh();
+        return;
+    }
     if (!m_running || m_install == nullptr) {
         return;
     }
@@ -827,6 +916,8 @@ void InstallPage::cancelInstall() {
 void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, InstallStage failed_stage,
                                  const TavernInstance& instance, const std::string& commit,
                                  const std::string& version, bool dependencies_ready) {
+    if (m_maintenanceHeld && m_runner) m_runner->set_maintenance(false);
+    m_maintenanceHeld = false;
     m_running = false;
     if (ok) {
         for (int index = 0; index < m_steps.size(); ++index) {

@@ -14,6 +14,7 @@
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPair>
 #include <QStandardPaths>
 #include <QTableView>
@@ -171,7 +172,17 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     leftLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->setSpacing(theme.scaled(t.spaceMd));
     leftLayout->addWidget(buildContextStrip());
+    m_displayGroupFilter = new QComboBox(leftColumn);
+    m_displayGroupFilter->setObjectName(QStringLiteral("syncContentGroups"));
+    m_displayGroupFilter->setAccessibleName(QStringLiteral("按资料类型分组筛选"));
+    m_displayGroupFilter->addItem(QStringLiteral("全部资料（按类型分组）"), -1);
+    for (int group = 0; group <= static_cast<int>(TavernDisplayGroup::kUnknown); ++group)
+        m_displayGroupFilter->addItem(QString::fromUtf8(tavern_display_group_label(
+            static_cast<TavernDisplayGroup>(group))), group);
+    m_displayGroupFilter->setToolTip(QStringLiteral("按已知存储目录分类；名称来自文件名，不代表已确认角色、脚本或聊天关联。"));
+    leftLayout->addWidget(m_displayGroupFilter);
     leftLayout->addWidget(buildFilterRow());
+    connect(m_displayGroupFilter, &QComboBox::currentIndexChanged, this, [this] { applyFilters(); });
     leftLayout->addWidget(buildProgressRow());
     leftLayout->addWidget(buildIssuesCard());
     leftLayout->addWidget(buildRecheckCard());
@@ -196,21 +207,21 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     m_detail = new SyncDetailPanel(content);
     contentLayout->addWidget(m_detail, 0);
     connect(m_detail, &SyncDetailPanel::decisionRequested, this,
-            [this](int sourceRow, DecisionChoice choice) {
-                if (sourceRow < 0 || sourceRow >= m_model->recordCount()) {
+            [this](const QString& path, DecisionChoice choice) {
+                const int sourceRow = m_model->rowForPath(path);
+                if (sourceRow < 0 || !m_detail->isRecordShown() || m_detail->record().path != path) {
+                    refreshShownDetail();
                     return;
                 }
-                const QString path = m_model->record(sourceRow).path;
                 if (!applyDecisionForPath(path, choice)) {
-                    // Without a live preview the table still shows the choice, so
-                    // the user sees what was selected; it is simply not executable.
-                    m_model->setDecision(sourceRow, choice);
+                    // Demo-only choices never select a different row after reset.
+                    if (!m_controller || !m_controller->has_preview())
+                        m_model->setDecision(sourceRow, choice);
                 }
-                if (sourceRow >= 0 && sourceRow < m_model->recordCount()) {
-                    m_detail->updateRecord(m_model->record(sourceRow));
-                }
+                refreshShownDetail();
                 refreshSummary();
             });
+    connect(m_model, &QAbstractItemModel::modelReset, this, &SyncPage::refreshShownDetail);
     connect(m_detail, &SyncDetailPanel::closed, this, [this] {
         refreshColumnGeometry(); m_table->setFocus();
     });
@@ -1031,7 +1042,7 @@ QWidget* SyncPage::buildFilterRow() {
 
     m_searchEdit = new QLineEdit(row);
     m_searchEdit->setObjectName(QStringLiteral("syncFilterSearch"));
-    m_searchEdit->setPlaceholderText(QStringLiteral("按路径筛选（支持中文与表情名称）"));
+    m_searchEdit->setPlaceholderText(QStringLiteral("搜索资料名称、类型或路径"));
     m_searchEdit->setClearButtonEnabled(true);
     m_searchEdit->setMinimumWidth(theme.scaled(150.0));
     connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString&) { applyFilters(); });
@@ -1184,6 +1195,7 @@ QWidget* SyncPage::buildTableArea() {
     // name, which is what tells two rows apart.
     m_table->setTextElideMode(Qt::ElideMiddle);
     m_table->setSortingEnabled(true);
+    m_table->sortByColumn(DiffTableModel::kPath, Qt::AscendingOrder);
     m_table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_table->setFrameShape(QFrame::NoFrame);
@@ -1260,6 +1272,7 @@ int SyncPage::visibleRowCount() const {
 }
 
 void SyncPage::applyFilters() {
+    m_proxy->setDisplayGroupFilter(m_displayGroupFilter->currentData().toInt());
     m_proxy->setActionFilter(m_statusFilter->currentIndex());
     m_proxy->setDirectionFilter(m_directionFilter->currentIndex());
     m_proxy->setSearchText(m_searchEdit->text());
@@ -1393,6 +1406,25 @@ bool SyncPage::requestExecution() {
         setProgress(m_lastMessage);
         return false;
     }
+    QStringList deletePaths;
+    for (int row = 0; row < m_model->recordCount(); ++row) {
+        const auto& record = m_model->record(row);
+        const auto action = record_effective_action(record);
+        if (action == core::SyncAction::kPropagateDeleteToLocal)
+            deletePaths.append(QStringLiteral("本机：") + record.path);
+        if (action == core::SyncAction::kPropagateDeleteToRemote)
+            deletePaths.append(QStringLiteral("另一端：") + record.path);
+    }
+    if (!deletePaths.isEmpty()) {
+        QMessageBox confirm(QMessageBox::Warning, QStringLiteral("确认同步删除"),
+            QStringLiteral("本次会删除 %1 个现有副本，删除前移入同步回收位置。\n"
+                           "可取消并在文件详情中逐项暂缓；暂缓不会推进共同历史。\n"
+                           "请展开详细信息核对完整路径。是否继续？").arg(deletePaths.size()),
+            QMessageBox::Yes | QMessageBox::Cancel, this);
+        confirm.setDefaultButton(QMessageBox::Cancel);
+        confirm.setDetailedText(deletePaths.join(QLatin1Char('\n')));
+        if (confirm.exec() != QMessageBox::Yes) return false;
+    }
     // Pre-execution verification: everything the preview observed is read again,
     // and a changed item stops the run instead of being executed from an old plan.
     m_controller->verify_preview();
@@ -1499,15 +1531,21 @@ QStringList SyncPage::selectedPaths() const {
     return paths;
 }
 
+void SyncPage::refreshShownDetail() {
+    if (!m_detail || !m_detail->isRecordShown()) return;
+    const int row = m_model->rowForPath(m_detail->record().path);
+    if (row < 0) {
+        m_detail->closePanel(false);
+        return;
+    }
+    m_detail->updateRecord(m_model->record(row), row);
+}
+
 void SyncPage::applyControllerRecords() {
     if (m_controller == nullptr) {
         return;
     }
     const QStringList keepSelected = selectedPaths();
-    const QString shownPath = m_detail->isRecordShown() && m_detail->sourceRow() >= 0 &&
-                                      m_detail->sourceRow() < m_model->recordCount()
-                                  ? m_model->record(m_detail->sourceRow()).path
-                                  : QString();
     // Incremental update: the same records are replaced, so scroll position and
     // the selection survive a scan that is still running.
     m_model->setRecords(controllerRecords());
@@ -1525,14 +1563,7 @@ void SyncPage::applyControllerRecords() {
             }
         }
     }
-    if (!shownPath.isEmpty()) {
-        for (int row = 0; row < m_model->recordCount(); ++row) {
-            if (m_model->record(row).path == shownPath) {
-                m_detail->updateRecord(m_model->record(row));
-                break;
-            }
-        }
-    }
+    refreshShownDetail();
     refreshSummary();
 }
 
@@ -1545,8 +1576,8 @@ void SyncPage::updateRowFromController(const QString& path) {
         for (int row = 0; row < m_model->recordCount(); ++row) {
             if (m_model->record(row).path == path) {
                 m_model->setRecord(row, record);
-                if (m_detail->isRecordShown() && m_detail->sourceRow() == row) {
-                    m_detail->updateRecord(record);
+                if (m_detail->isRecordShown() && m_detail->record().path == path) {
+                    m_detail->updateRecord(record, row);
                 }
                 break;
             }
@@ -1558,6 +1589,18 @@ void SyncPage::updateRowFromController(const QString& path) {
 // ---------------------------------------------------------------- summary
 
 void SyncPage::refreshSummary() {
+    if (m_displayGroupFilter) {
+        int counts[9] = {};
+        for (const auto& record : m_model->records())
+            ++counts[static_cast<int>(record.displayGroup)];
+        m_displayGroupFilter->setItemText(0, QStringLiteral("全部资料（按类型分组） · %1")
+            .arg(m_model->recordCount()));
+        for (int group = 0; group < 9; ++group)
+            m_displayGroupFilter->setItemText(group + 1, QStringLiteral("%1 · %2")
+                .arg(QString::fromUtf8(tavern_display_group_label(static_cast<TavernDisplayGroup>(group))))
+                .arg(counts[group]));
+    }
+
     const int total = m_model->recordCount();
     const bool loaded = total > 0;
     m_empty->setVisible(!loaded);
@@ -1643,7 +1686,7 @@ void SyncPage::refreshSelection() {
         return;
     }
     m_bulkBar->setVisible(true);
-    m_bulkLabel->setText(QStringLiteral("已选 %1 项 · 批量裁决只影响存在冲突的条目")
+    m_bulkLabel->setText(QStringLiteral("已选 %1 项 · 批量保留只影响冲突，暂缓也适用于新增、更新和删除")
                              .arg(selected.size()));
     openDetailForCurrent();
 }
@@ -1706,10 +1749,7 @@ void SyncPage::applyDecisionToSelection(DecisionChoice choice) {
         m_model->setDecisions(rows, choice);
         refreshSummary();
     }
-    const int shown = m_detail->sourceRow();
-    if (m_detail->isRecordShown() && shown >= 0 && shown < m_model->recordCount()) {
-        m_detail->updateRecord(m_model->record(shown));
-    }
+    refreshShownDetail();
 }
 
 void SyncPage::setDemoData(bool enabled) {

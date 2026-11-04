@@ -100,6 +100,7 @@ ToolInfo locate_tool(const ToolQuery& query);
 ToolInfo probe_version(const ToolInfo& tool);
 
 // Default search order for one tool on this platform.
+std::filesystem::path managed_tool_root();
 std::vector<std::filesystem::path> default_known_locations(ToolKind kind);
 std::vector<std::string> default_file_names(ToolKind kind);
 

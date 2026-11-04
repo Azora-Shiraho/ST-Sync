@@ -116,6 +116,10 @@ Case make_case(const std::string& name) {
     std::error_code code;
     fs::create_directories(item.local_content, code);
     fs::create_directories(item.remote_content, code);
+    // Platform path normalization may differ from the host temp root. Reset the
+    // actual isolated test mapping too, so repeated runs cannot inherit files.
+    fs::remove_all(item.local_file_dir(), code);
+    fs::remove_all(item.remote_file_dir(), code);
     fs::create_directories(item.local_file_dir(), code);
     fs::create_directories(item.remote_file_dir(), code);
     return item;
@@ -674,6 +678,7 @@ STSYNC_TEST(p3_single_end_delete_propagates_into_the_recycle_area) {
         baseline_with(item.mapping_id(), item.device_pair(), "worlds/book.json", original);
 
     SyncSession session = build(item, baseline);
+    STSYNC_CHECK(decide(session, "worlds/book.json", core::DecisionChoice::kKeepLocal));
     const SyncItem* book = item_for(session, "worlds/book.json");
     STSYNC_CHECK(book != nullptr);
     if (book != nullptr) {
@@ -1125,6 +1130,102 @@ STSYNC_TEST(p3_retention_removes_only_old_finished_artifacts) {
     RetentionOutcome keep = apply_retention(fresh.remote_space, policy, 0);
     STSYNC_CHECK_EQ(keep.failure, std::string{});
     STSYNC_CHECK(path_exists(fresh_backup));
+}
+
+STSYNC_TEST(manifest_exact_entry_limit_ignores_empty_and_excluded_directories) {
+    const fs::path root = case_root("exact-entry-limit");
+    for (int i = 0; i < 4096; ++i)
+        write_text(root / ("included-" + std::to_string(i) + ".txt"), "keep");
+    // The breadth-first walk reaches this directory only after all root files,
+    // making the regression independent of directory enumeration order.
+    fs::create_directories(root / "later" / "empty");
+    write_text(root / "later" / "node_modules" / "ignored.txt", "dependency");
+    write_text(root / "later" / ".git" / "ignored.txt", "metadata");
+    ManifestScanLimits limits;
+    limits.max_entries = 4096;
+    const Manifest exact = collect_manifest(path_to_utf8(root), "limit", limits);
+    STSYNC_CHECK(exact.ok());
+    STSYNC_CHECK(!exact.truncated);
+    STSYNC_CHECK_EQ(exact.entries.size(), static_cast<std::size_t>(4096));
+    write_text(root / "later" / "empty" / "one-more.txt", "overflow");
+    const Manifest overflow = collect_manifest(path_to_utf8(root), "limit", limits);
+    STSYNC_CHECK(overflow.truncated);
+    STSYNC_CHECK(!overflow.ok());
+    STSYNC_CHECK_EQ(overflow.entries.size(), static_cast<std::size_t>(4096));
+}
+
+STSYNC_TEST(sync_deletion_deferred_preserves_file_and_common_history) {
+    Case item = make_case("safe-delete-default");
+    const std::string path = "cards/keep.json";
+    const std::string content = "preserve-me";
+    write_text(item.remote_file_dir() / path, content);
+    core::Baseline baseline = baseline_with(item.mapping_id(), item.device_pair(), path, content);
+    const auto before = baseline.entries.at(path);
+    auto session = build(item, baseline);
+    auto plan = plan_execution(session, "defer-delete", item.local_root(), item.remote_root());
+    STSYNC_CHECK_EQ(plan.count(ExecuteOpKind::kDelete), std::size_t{0});
+    STSYNC_CHECK_EQ(plan.count(ExecuteOpKind::kSkip), std::size_t{1});
+    STSYNC_CHECK(decide(session, path, core::DecisionChoice::kKeepLocal));
+    plan = plan_execution(session, "approve-delete", item.local_root(), item.remote_root());
+    STSYNC_CHECK_EQ(plan.count(ExecuteOpKind::kDelete), std::size_t{1});
+    STSYNC_CHECK(decide(session, path, core::DecisionChoice::kSkip));
+    plan = plan_execution(session, "defer-again", item.local_root(), item.remote_root());
+    const auto outcome = execute_plan(plan, item.local_space);
+    STSYNC_CHECK_EQ(outcome.deleted, std::size_t{0});
+    STSYNC_CHECK_EQ(outcome.skipped, std::size_t{1});
+    STSYNC_CHECK_EQ(read_text(item.remote_file_dir() / path), content);
+    record_execution(baseline, outcome, "2026-11-04T00:00:00Z");
+    STSYNC_CHECK(baseline.entries.at(path).state == before.state);
+    STSYNC_CHECK_EQ(baseline.entries.at(path).revision, before.revision);
+    STSYNC_CHECK_EQ(baseline.entries.at(path).content.digest.hex, before.content.digest.hex);
+    const auto repeated = build(item, baseline);
+    STSYNC_CHECK(repeated.find(path)->judgement.action == core::SyncAction::kPropagateDeleteToRemote);
+    STSYNC_CHECK(!core::is_executable(repeated.find(path)->entry));
+}
+
+STSYNC_TEST(sync_deletion_recheck_detects_reappearance_and_changed_survivor) {
+    Case item = make_case("safe-delete-recheck");
+    const std::string path = "cards/recheck.json";
+    write_text(item.remote_file_dir() / path, "original");
+    const auto baseline = baseline_with(item.mapping_id(), item.device_pair(), path, "original");
+    auto session = build(item, baseline);
+    STSYNC_CHECK(decide(session, path, core::DecisionChoice::kKeepLocal));
+    STSYNC_CHECK_EQ(verify_preview(session, item.local_root(), item.remote_root()), std::size_t{0});
+    write_text(item.remote_file_dir() / path, "changed-after-preview");
+    STSYNC_CHECK_EQ(verify_preview(session, item.local_root(), item.remote_root()), std::size_t{1});
+    auto conflict = build(item, baseline);
+    STSYNC_CHECK(decide(conflict, path, core::DecisionChoice::kKeepLocal));
+    write_text(item.local_file_dir() / path, "recreated-after-preview");
+    STSYNC_CHECK_EQ(verify_preview(conflict, item.local_root(), item.remote_root()), std::size_t{1});
+}
+
+STSYNC_TEST(sync_copy_deferred_preserves_additions_edits_and_common_history) {
+    for (const bool local_source : {false, true}) {
+        for (const bool has_history : {false, true}) {
+            Case item = make_case(std::string("copy-defer-") + (local_source ? "local" : "remote") + (has_history ? "-edit" : "-add"));
+            const std::string path = "cards/keep.json";
+            const auto source = local_source ? item.local_file_dir() : item.remote_file_dir();
+            const auto target = local_source ? item.remote_file_dir() : item.local_file_dir();
+            write_text(source / path, "new-content");
+            if (has_history) write_text(target / path, "original");
+            auto baseline = has_history ? baseline_with(item.mapping_id(), item.device_pair(), path, "original")
+                                        : empty_baseline(item.mapping_id(), item.device_pair());
+            const auto before = baseline_stream_fingerprint(baseline);
+            auto session = build(item, baseline);
+            STSYNC_CHECK(decide(session, path, core::DecisionChoice::kSkip));
+            const auto plan = plan_execution(session, "defer-copy", item.local_root(), item.remote_root());
+            STSYNC_CHECK_EQ(plan.count(ExecuteOpKind::kCopy), std::size_t{0});
+            STSYNC_CHECK_EQ(plan.count(ExecuteOpKind::kSkip), std::size_t{1});
+            const auto outcome = execute_plan(plan, item.local_space);
+            record_execution(baseline, outcome, "2026-11-04T00:00:00Z");
+            STSYNC_CHECK_EQ(baseline_stream_fingerprint(baseline), before);
+            STSYNC_CHECK_EQ(read_text(source / path), std::string("new-content"));
+            STSYNC_CHECK_EQ(read_text(target / path), has_history ? std::string("original") : std::string());
+            STSYNC_CHECK(decide(session, path, local_source ? core::DecisionChoice::kKeepLocal : core::DecisionChoice::kKeepRemote));
+            const auto resumed = plan_execution(session, "resume-copy", item.local_root(), item.remote_root());
+            STSYNC_CHECK_EQ(resumed.count(ExecuteOpKind::kCopy), std::size_t{1});
+        }
+    }
 }
 
 }  // namespace stsync::desktop

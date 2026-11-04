@@ -82,6 +82,7 @@ struct InstallRequest {
     std::string proxy;
     std::string entry_relative_path;
     bool install_launcher{false};
+    bool prepare_missing_tools{false};  // explicit consent for pinned Windows components
     std::filesystem::path launcher_directory;
     std::string launcher_repository_url{"https://github.com/SillyTavern/SillyTavern-Launcher"};
 };
@@ -195,7 +196,8 @@ std::string summarize_workspace_state(const WorkspaceState& state);
 
 // Reads the state of an existing checkout. It runs `git status --porcelain=v1
 // --branch` once and changes nothing.
-WorkspaceState inspect_git_workspace(const InstallRequest& request, const ToolInfo& git);
+WorkspaceState inspect_git_workspace(const InstallRequest& request, const ToolInfo& git,
+                                     const std::function<bool()>& cancelled = {});
 
 // ---------------------------------------------------------------------------
 // Git mirror rewriting

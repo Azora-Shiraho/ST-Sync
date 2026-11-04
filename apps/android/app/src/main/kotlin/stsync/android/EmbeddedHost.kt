@@ -19,7 +19,11 @@ object EmbeddedHost {
     const val ACTION_TOOL = "stsync.android.action.RUN_TOOL"
     const val ACTION_CANCEL_TOOL = "stsync.android.action.CANCEL_TOOL"
 
+    fun hasBundledTavern(context: Context): Boolean =
+        context.assets.list("")?.contains("embedded-tavern.zip") == true
+
     fun prepare(context: Context) {
+        require(hasBundledTavern(context)) { "此安装包不包含酒馆源码，请使用在线安装或导入已有目录" }
         val store = RuntimeStore(context, "embedded")
         val task = store.operation("tavern.prepare", "running")
         try {
@@ -234,8 +238,10 @@ object EmbeddedHost {
         require(temporary.renameTo(file) || file.exists()) { "无法保存版本基准" }
     }
     fun start(context: Context) {
+        requireNoPendingSourceSwitch(File(context.filesDir, "embedded"))
         if (snapshot(context).httpReady) return
         RuntimeLease.exclusive(context) {
+            requireNoPendingSourceSwitch(File(context.filesDir, "embedded"))
             ensureInitialUserSettings(context)
             requestStart(context)
         }

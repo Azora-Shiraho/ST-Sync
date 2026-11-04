@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val nodeModel: NativeNodeViewModel by viewModels()
+    private val tavernOperations: stsync.android.ui.TavernOperationModel by viewModels()
     private var termuxStatus by mutableStateOf(
         TermuxHost.Status(
             installed = false,
@@ -154,26 +155,27 @@ class MainActivity : ComponentActivity() {
                     "settings" -> settingsStack
                     else -> deviceStack
                 }
-                BackHandler(enabled = section != "devices" || currentStack.size > 1) {
+                BackHandler(enabled = section != "tavern") {
                     if (currentStack.size > 1) currentStack.removeAt(currentStack.lastIndex)
-                    else section = "devices"
+                    else section = "tavern"
                 }
 
                 AuroraBackground {
                     Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            val currentRoute = currentStack.lastOrNull() ?: when (section) {
+                            val currentRoute = if (section == "tavern") "tavern" else currentStack.lastOrNull() ?: when (section) {
                                 "activity" -> "activity"
                                 "settings" -> "settings"
                                 else -> "devices"
                             }
-                            stateHolder.SaveableStateProvider(currentRoute) {
+                            stateHolder.SaveableStateProvider("$section:$currentRoute") {
                                 val parsed = splitRoute(currentRoute)
                                 when (section) {
                                     "tavern" -> stsync.android.ui.EmbeddedSettingsPage(
                                         node = node,
+                                        operations = tavernOperations,
                                         onOpenDevices = { section = "devices" },
-                                        onBack = { section = "devices" },
+                                        onBack = null,
                                     )
                                     "devices" -> when (parsed.first) {
                                         "device-detail" -> DeviceDetailPage(
@@ -244,6 +246,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                         "embedded" -> stsync.android.ui.EmbeddedSettingsPage(
                                             node = node,
+                                            operations = tavernOperations,
                                             onOpenDevices = { section = "devices" },
                                             onBack = { pop(settingsStack) },
                                         )

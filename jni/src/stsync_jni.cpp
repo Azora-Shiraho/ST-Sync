@@ -18,6 +18,7 @@
 // object under apps/android declare exactly the same static native methods.
 
 #include <jni.h>
+#include "stsync/protocol/bootstrap.hpp"
 
 #include <algorithm>
 #include <array>
@@ -404,6 +405,21 @@ bool normalise_digest(std::string text, core::ContentDigest& out) {
 // Mirrors the decoder contract: a message whose typed model exists must accept
 // the payload and re-encode to the same canonical bytes.
 bool recode_control(proto::MessageType type, const proto::JsonValue& value, std::string& out) {
+    // Extension routing must precede legacy typed models: those models would
+    // discard bootstrap identities or reject the independent workflow fields.
+    // Presence of an invalid extension never permits fallback to a legacy job.
+    if (value.find("bootstrap") != nullptr) {
+        proto::BootstrapMessage binding;
+        if (type == proto::MessageType::kError) {
+            proto::ErrorMessage error;
+            if (!proto::bootstrap_error_from_json(value, error, binding)) return false;
+            out = proto::canonical_payload(proto::bootstrap_error_to_json(error, binding));
+        } else {
+            if (!proto::bootstrap_from_json(value, type, binding)) return false;
+            out = proto::canonical_payload(proto::bootstrap_to_json(binding));
+        }
+        return true;
+    }
     switch (type) {
         case proto::MessageType::kFileRequest:
         case proto::MessageType::kFileEnd: {

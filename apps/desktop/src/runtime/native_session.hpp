@@ -14,6 +14,8 @@
 #include "runtime/native_identity.hpp"
 #include "runtime/native_receive.hpp"
 #include "runtime/native_share.hpp"
+#include "runtime/native_bootstrap.hpp"
+#include "stsync/protocol/bootstrap.hpp"
 #include "runtime/native_task_store.hpp"
 #include "stsync/protocol/messages.hpp"
 
@@ -45,7 +47,7 @@ public:
     bool request_manifest();
     bool can_read_files() const { return m_state == State::Ready && m_remote_capabilities.has("file.read.manifest") && m_remote_capabilities.has("file.read.content"); }
     bool receive_file(std::size_t index, const QString& data_space);
-    bool file_busy() const { return m_manifest_busy || m_receiving || serving(); }
+    bool file_busy() const { return m_manifest_busy || m_receiving || serving() || m_bootstrap_pending; }
     bool manifest_ready() const { return m_manifest_ready; }
     const Manifest& manifest() const { return m_manifest; }
     QString transfer_error() const { return m_transfer_error; }
@@ -61,6 +63,9 @@ public:
     // side leaves this off because the phone sender does not expect a receipt.
     void set_terminal_receipt(bool enabled) { m_terminal_receipt = enabled; }
     bool report_capabilities();
+    // Validation-only until a caller provides a frozen source and the joint
+    // acceptance gates pass. Never advertise bootstrap for a live user tree.
+    void enable_bootstrap_for_frozen_source(bool enabled) { m_bootstrap_enabled = enabled; }
     bool peer_can(std::string_view capability) const;
     bool serving() const;
     QString serving_task_id() const;
@@ -78,6 +83,13 @@ public:
 
 private:
     struct ServeFile;
+    void serve_bootstrap(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body);
+    void poll_bootstrap();
+    bool m_bootstrap_enabled{false};
+    std::unique_ptr<NativeBootstrapSource> m_bootstrap;
+    stsync::protocol::BootstrapMessage m_bootstrap_prepare, m_bootstrap_ready;
+    QTimer m_bootstrap_timer;
+    bool m_bootstrap_pending{false};
     void encrypted();
     void read();
     void receive(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body);

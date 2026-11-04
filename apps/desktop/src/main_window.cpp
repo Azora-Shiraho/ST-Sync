@@ -8,6 +8,7 @@
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -103,6 +104,13 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
     m_taskController = new TaskController(this);
     m_runner = new TavernRunner(RunStore(path_from_utf8(default_run_store_directory().toStdString())),
                                 this);
+    connect(m_runner, &TavernRunner::operation_finished, this,
+            [this](const QString&, const QString&) {
+        if (m_runnerReconfigurePending && !m_runner->busy() && !m_runner->maintenance()) {
+            m_runnerReconfigurePending = false;
+            prepareRunnerForActiveInstance(QString(), instance_port(m_profile));
+        }
+    });
     m_installController = new InstallController(m_taskController, this);
     m_installController->set_journal_file(
         QDir(default_run_store_directory()).filePath(QStringLiteral("install-task.json")));
@@ -313,7 +321,9 @@ void MainWindow::applyProfileToPages() {
     // so what it offers to scan is what the profile actually manages.
     m_sync->setProfile(m_profile);
     if (m_profile.active_instance() != nullptr) {
-        prepareRunnerForActiveInstance(QString(), instance_port(m_profile));
+        m_runnerReconfigurePending = m_runner->busy() || m_runner->maintenance();
+        if (!m_runnerReconfigurePending)
+            prepareRunnerForActiveInstance(QString(), instance_port(m_profile));
     }
 }
 
@@ -353,7 +363,8 @@ QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executabl
         spec.data_directory = path_from_utf8(resolve_relative(
             m_profile.data_space_root, instance->data_relative_path));
     }
-    m_runner->set_spec(spec);
+    if (m_runner->busy() || m_runner->maintenance()) return QStringLiteral("实例操作或维护进行中，请完成后再更换配置。");
+    m_runner->set_spec(spec, true);
     return node.ok() ? QString()
                      : QStringLiteral("未找到 Node.js，实例状态仍可核对，但无法启动。");
 }
@@ -576,20 +587,22 @@ void MainWindow::switchToPage(int index, bool animate) {
     }
     m_stack->setCurrentIndex(index);
     applyPageContext(index);
-    if (!animationEnabled() || !animate) {
-        pageAt(index)->activate();
-        return;
-    }
+    // Paint the new page before scheduling any activation work. Never make it
+    // completely transparent while a page is preparing its content.
+    QTimer::singleShot(0, this, [this, index] {
+        if (m_stack->currentIndex() == index) pageAt(index)->activate();
+    });
+    if (m_sidebar->currentIndex() != index) m_sidebar->setCurrentIndex(index);
+    if (!animationEnabled() || !animate) return;
     QWidget* page = m_stack->currentWidget();
     m_pageEffect = new QGraphicsOpacityEffect(page);
-    m_pageEffect->setOpacity(0.0);
+    m_pageEffect->setOpacity(0.85);
     page->setGraphicsEffect(m_pageEffect);
     m_pageFade->setResponse(theme.tokens().motionPageFade);
     m_pageFade->setDampingRatio(theme.tokens().dampingDefault);
     m_pageFade->setImmediate(false);
-    m_pageFade->jumpTo(0.0);
+    m_pageFade->jumpTo(0.85);
     m_pageFade->animateTo(1.0);
-    pageAt(index)->activate();
     if (m_sidebar->currentIndex() != index) {
         m_sidebar->setCurrentIndex(index);
     }
@@ -815,6 +828,9 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    // Invalidate deferred stop -> install / restart continuations before any
+    // worker can complete. The controller may not have started yet.
+    if (m_install) m_install->cancelForWindowClose();
     if (m_installController && m_installController->running()) {
         if (!m_closeAfterInstall) {
             m_closeAfterInstall = true;
@@ -825,18 +841,44 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         event->ignore();
         return;
     }
-    // Explicit exit stops application-managed work: preview timers, whatever the
-    // task controller is running, and a tavern this application started. A tavern
-    // the user started and wants kept running stays up, because the stored run
-    // intent is what decides, not the window being closed.
+    // Explicit exit stops application-managed work. Never end a foreign
+    // listener; a managed process with a failed prior stop still needs a retry.
     for (QTimer* timer : m_taskTimers) {
         timer->stop();
     }
     if (m_taskController != nullptr && m_taskController->busy()) {
         m_taskController->request_cancel(m_taskController->active_task_id());
     }
-    if (m_runner != nullptr && m_runner->intent().wants_running()) {
-        m_runner->stop(false);
+    if (m_runner != nullptr && run_requires_shutdown(m_runner->status(), m_runner->intent(), m_runner->busy())) {
+        if (!m_closeAfterRunner) {
+            m_closeAfterRunner = true;
+            if (!m_runnerCloseConnected) {
+                m_runnerCloseConnected = true;
+                connect(m_runner, &TavernRunner::operation_finished, this,
+                    [this](const QString& operation, const QString& error) {
+                    if (!m_closeAfterRunner || operation != QStringLiteral("stop") || m_runner->busy()) return;
+                    m_closeAfterRunner = false;
+                    if (error.isEmpty() || (!m_runner->status().process_live && !m_runner->intent().wants_running())) {
+                        QTimer::singleShot(0, this, &QWidget::close);
+                    } else if (m_install) {
+                        // Keep the window usable after a failed stop. Another
+                        // close retries while the managed process is still live.
+                        m_install->resumeAfterCancelledClose();
+                        auto* message = new QMessageBox(QMessageBox::Warning,
+                            QStringLiteral("酒馆尚未安全停止"),
+                            error + QStringLiteral("\n窗口已保持打开。请检查运行状态，再次关闭窗口会重新尝试停止。"),
+                            QMessageBox::Ok, this);
+                        message->setAttribute(Qt::WA_DeleteOnClose);
+                        message->open();
+                    }
+                });
+            }
+            // This queues a stop behind an in-flight probe/start. The window
+            // stays alive and responsive until the owned process is settled.
+            m_runner->request_stop(false);
+        }
+        event->ignore();
+        return;
     }
     event->accept();
 }

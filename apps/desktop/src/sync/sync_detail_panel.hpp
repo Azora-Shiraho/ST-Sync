@@ -32,7 +32,7 @@ public:
     // anchorCenterX is given in the parent's coordinates and comes from the
     // rect of the row that opened the panel.
     void showRecord(const DiffRecord& record, int sourceRow, double anchorCenterX, bool animate);
-    void updateRecord(const DiffRecord& record);
+    void updateRecord(const DiffRecord& record, int sourceRow = -1);
     void closePanel(bool animate = true);
     bool isOpen() const { return m_progressValue > 0.01; }
     double progress() const { return m_progressValue; }
@@ -47,7 +47,7 @@ public:
 
 signals:
     void closed();
-    void decisionRequested(int row, stsync::core::DecisionChoice choice);
+    void decisionRequested(const QString& path, stsync::core::DecisionChoice choice);
 
 protected:
     void paintEvent(QPaintEvent* event) override;

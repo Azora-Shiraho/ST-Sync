@@ -129,7 +129,7 @@ public final class JniVerification {
         checkEquals(StsyncBridge.maxPayloadFor(0), 0L, "invalid type payload bound");
 
         final String[] capabilities = StsyncBridge.knownCapabilities();
-        checkEquals(capabilities.length, 13, "known capability count");
+        checkEquals(capabilities.length, 14, "known capability count");
         boolean sorted = true;
         boolean unique = true;
         for (int index = 1; index < capabilities.length; ++index) {
@@ -143,6 +143,7 @@ public final class JniVerification {
         check(sorted, "known capabilities are sorted byte-wise");
         check(unique, "known capabilities are unique");
         final Set<String> capabilitySet = new HashSet<>(Arrays.asList(capabilities));
+        check(capabilitySet.contains("instance.bootstrap.v1"), "instance.bootstrap.v1 is known");
         check(capabilitySet.contains("protocol.native"), "protocol.native is known");
         check(capabilitySet.contains("content.deploy"), "content.deploy is known");
         check(capabilitySet.contains("privilege.helper"), "privilege.helper is known");
@@ -317,6 +318,29 @@ public final class JniVerification {
             checkEquals(StsyncBridge.protocolVersion(), document.get("protocol"),
                     name + " carries the bridge protocol version");
         }
+
+        // Bootstrap must be routed before the legacy typed recoder. Every
+        // extension field and the standard error category must survive JNI.
+        final Path bootstrapDirectory = fixtures.resolve("bootstrap/messages");
+        final List<Path> bootstrapFiles;
+        try (Stream<Path> stream = Files.list(bootstrapDirectory)) {
+            bootstrapFiles = stream.filter(path -> path.toString().endsWith(".json")).sorted().toList();
+        }
+        checkEquals(bootstrapFiles.size(), 14, "bootstrap fixture count");
+        for (Path file : bootstrapFiles) {
+            final String expected = Files.readString(file, StandardCharsets.UTF_8).stripTrailing();
+            final String actual = StsyncBridge.normalizeControlMessage(expected.getBytes(StandardCharsets.UTF_8));
+            checkEquals(actual, expected, "bootstrap JNI exact round trip: " + file.getFileName());
+            final String invalidVersion = expected.replace("\"version\":1", "\"version\":2");
+            check(StsyncBridge.normalizeControlMessage(invalidVersion.getBytes(StandardCharsets.UTF_8)) == null,
+                    "bootstrap JNI rejects unsupported version: " + file.getFileName());
+        }
+        final String bootstrapPage = Files.readString(bootstrapDirectory.resolve("page.json"), StandardCharsets.UTF_8);
+        check(StsyncBridge.normalizeControlMessage(bootstrapPage.replace("\"op\":\"page\"", "\"op\":\"ready\"")
+                .getBytes(StandardCharsets.UTF_8)) == null, "bootstrap JNI rejects operation/frame mismatch");
+        final String legacyError = Files.readString(directory.resolve("error_content_mismatch.json"), StandardCharsets.UTF_8).stripTrailing();
+        check(StsyncBridge.normalizeControlMessage((legacyError.substring(0, legacyError.length() - 1) + ",\"bootstrap\":null}")
+                .getBytes(StandardCharsets.UTF_8)) == null, "invalid extension cannot fall back to legacy error");
 
         // 64-bit values: decimal strings inside a message must survive exactly.
         final Path manifestFile = directory.resolve("manifest_batch.json");

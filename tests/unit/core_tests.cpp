@@ -115,7 +115,8 @@ STSYNC_TEST(utf8_decodes_and_validates) {
 
     const std::string emoji = "\xF0\x9F\x98\x80";  // U+1F600
     STSYNC_CHECK(core::utf8::is_well_formed(emoji));
-    STSYNC_CHECK_EQ(core::utf8::to_code_points(emoji).front(), static_cast<char32_t>(0x1F600));
+    const auto emoji_points = core::utf8::to_code_points(emoji);
+    STSYNC_CHECK_EQ(emoji_points.front(), static_cast<char32_t>(0x1F600));
 
     STSYNC_CHECK(!core::utf8::is_well_formed("\xC0\xAF"));            // overlong
     STSYNC_CHECK(!core::utf8::is_well_formed("\xED\xA0\x80"));        // surrogate
@@ -389,7 +390,9 @@ STSYNC_TEST(plan_builds_protection_and_decisions) {
     conflict.judgement = core::judge_item(conflict_states);
     entries.push_back(conflict);
 
-    const core::SyncPlan plan = core::build_plan("mapping-1", entries);
+    core::PlanOptions delete_options;
+    delete_options.include_deletes = true;
+    const core::SyncPlan plan = core::build_plan("mapping-1", entries, delete_options);
     STSYNC_CHECK_EQ(plan.summary.total, static_cast<std::size_t>(3));
     STSYNC_CHECK_EQ(plan.summary.push, static_cast<std::size_t>(1));
     STSYNC_CHECK_EQ(plan.summary.deletes, static_cast<std::size_t>(1));
@@ -424,6 +427,7 @@ STSYNC_TEST(plan_builds_protection_and_decisions) {
     // A resolved conflict inherits exactly the plan's copy protection.
     core::PlanOptions staging_options;
     staging_options.protection = core::ProtectionFlag::kStageAndVerify;
+    staging_options.include_deletes = true;
     core::SyncPlan staged = core::build_plan("mapping-staged", plan.entries, staging_options);
     STSYNC_CHECK(core::apply_decision(staged, staged.entries[2].decision_key,
                                       core::DecisionChoice::kKeepRemote));
@@ -1067,4 +1071,66 @@ STSYNC_TEST(mapping_reports_identity_target_and_case_problems) {
     STSYNC_CHECK_EQ(case_validation.advisories[0].detail, std::string("本机/Characters"));
     STSYNC_CHECK_EQ(std::string(core::to_string(core::MappingIssueKind::kTargetCaseCollision)),
                     std::string("target_case_collision"));
+}
+STSYNC_TEST(plan_deletion_defaults_to_skip_and_can_be_approved_then_deferred) {
+    core::PlanEntry deletion;
+    deletion.path = "saved.json";
+    core::ItemStates states;
+    states.path = deletion.path;
+    states.baseline = present(20, 'b');
+    states.remote = present(20, 'b');
+    deletion.judgement = core::judge_item(states);
+    auto plan = core::build_plan("safe-delete", {deletion});
+    const auto key = plan.entries.front().decision_key;
+    STSYNC_CHECK_EQ(plan.summary.skipped, std::size_t{1});
+    STSYNC_CHECK_EQ(plan.summary.deletes, std::size_t{0});
+    STSYNC_CHECK(!core::is_executable(plan.entries.front()));
+    STSYNC_CHECK(!core::apply_decision(plan, key, core::DecisionChoice::kKeepRemote));
+    STSYNC_CHECK(!core::apply_decision(plan, key, core::DecisionChoice::kUnresolved));
+    STSYNC_CHECK(core::apply_decision(plan, key, core::DecisionChoice::kKeepLocal));
+    STSYNC_CHECK_EQ(plan.summary.deletes, std::size_t{1});
+    STSYNC_CHECK(core::has_flag(plan.entries.front().protection, core::ProtectionFlag::kRecycleBeforeDelete));
+    STSYNC_CHECK(core::apply_decision(plan, key, core::DecisionChoice::kSkip));
+    STSYNC_CHECK_EQ(plan.summary.deletes, std::size_t{0});
+    STSYNC_CHECK(!core::is_executable(plan.entries.front()));
+}
+
+STSYNC_TEST(plan_copy_can_be_deferred_and_resumed_without_reversing_direction) {
+    for (const auto action : {core::SyncAction::kCopyLocalToRemote, core::SyncAction::kCopyRemoteToLocal}) {
+        core::PlanEntry copy;
+        copy.path = "copy.json";
+        copy.judgement.action = action;
+        auto plan = core::build_plan("copy-defer", {copy});
+        const auto key = plan.entries.front().decision_key;
+        const auto resume = action == core::SyncAction::kCopyLocalToRemote
+            ? core::DecisionChoice::kKeepLocal : core::DecisionChoice::kKeepRemote;
+        const auto reverse = action == core::SyncAction::kCopyLocalToRemote
+            ? core::DecisionChoice::kKeepRemote : core::DecisionChoice::kKeepLocal;
+        STSYNC_CHECK(!core::apply_decision(plan, key, reverse));
+        STSYNC_CHECK(core::apply_decision(plan, key, core::DecisionChoice::kSkip));
+        STSYNC_CHECK(!core::is_executable(plan.entries.front()));
+        STSYNC_CHECK(core::apply_decision(plan, key, resume));
+        STSYNC_CHECK(core::effective_action(plan.entries.front()) == action);
+        STSYNC_CHECK(core::is_executable(plan.entries.front()));
+    }
+}
+
+STSYNC_TEST(plan_delete_modify_cannot_keep_two_nonexistent_copies) {
+    for (const bool local_deleted : {false, true}) {
+        core::PlanEntry conflict;
+        conflict.path = "conflict.json";
+        core::ItemStates states;
+        states.path = conflict.path;
+        states.baseline = present(10, 'a');
+        if (local_deleted) states.remote = present(11, 'b');
+        else states.local = present(11, 'b');
+        conflict.judgement = core::judge_item(states);
+        auto plan = core::build_plan("no-two-copies", {conflict});
+        STSYNC_CHECK(!core::apply_decision(plan, plan.entries.front().decision_key,
+            core::DecisionChoice::kKeepBothRenamed, "copy.json"));
+        // Fail closed for an obsolete or malformed saved decision too.
+        plan.entries.front().decision = core::DecisionChoice::kKeepBothRenamed;
+        STSYNC_CHECK(!core::is_executable(plan.entries.front()));
+        STSYNC_CHECK(core::effective_action(plan.entries.front()) == core::SyncAction::kNone);
+    }
 }

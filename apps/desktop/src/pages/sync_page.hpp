@@ -114,6 +114,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
+    void refreshShownDetail();
     void ensureNativeConnection();
     QWidget* buildContextStrip();
     QWidget* buildFilterRow();
@@ -173,6 +174,7 @@ private:
     QWidget* m_leftColumn = nullptr;
     QScrollArea* m_leftScroll = nullptr;
 
+    QComboBox* m_displayGroupFilter = nullptr;
     SegmentedControl* m_statusFilter = nullptr;
     SegmentedControl* m_directionFilter = nullptr;
     QWidget* m_filterRow = nullptr;

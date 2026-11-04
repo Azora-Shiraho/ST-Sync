@@ -6,6 +6,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPaintEvent>
 #include <QVBoxLayout>
 
 #include "widgets/flow_layout.hpp"
@@ -130,13 +131,20 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     m_indicator.setResponse(theme.tokens().motionNavIndicator);
     m_indicator.setDampingRatio(theme.tokens().dampingDefault);
     connect(&m_indicator, &SpringAnimator::valueChanged, this, [this](double value) {
+        const double rowHeight = Theme::instance().scaled(Theme::instance().tokens().navItemHeight);
+        const auto indicatorBounds = [&](double position) {
+            return QRectF(m_itemArea.left(), m_itemArea.top() + position * rowHeight,
+                          m_itemArea.width(), rowHeight).toAlignedRect().adjusted(-2, -2, 2, 2);
+        };
+        const QRect dirty = indicatorBounds(m_indicatorIndex).united(indicatorBounds(value));
         m_indicatorIndex = value;
-        update();
+        update(dirty);
     });
     m_press.setResponse(theme.tokens().motionPressRelease);
     connect(&m_press, &SpringAnimator::valueChanged, this, [this](double value) {
         m_pressAmount = value;
-        update();
+        if (m_pressed >= 0 && m_pressed < m_items.size())
+            update(m_items[m_pressed].rect.toAlignedRect().adjusted(-2, -2, 2, 2));
     });
     connect(&Theme::instance(), &Theme::changed, this, [this] { refreshTheme(); });
 }
@@ -148,11 +156,11 @@ void SidebarNav::addItem(Icon icon, const QString& title) {
     item.hover = new SpringAnimator(this);
     item.hover->setCatchUp(true);
     item.hover->setResponse(Theme::instance().tokens().motionHover);
-    connect(item.hover, &SpringAnimator::valueChanged, this, [this](double) { update(); });
     const int index = m_items.size();
     connect(item.hover, &SpringAnimator::valueChanged, this, [this, index](double value) {
         if (index < m_items.size()) {
             m_items[index].hoverAmount = value;
+            update(m_items[index].rect.toAlignedRect().adjusted(-2, -2, 2, 2));
         }
     });
     m_items.append(item);
@@ -269,7 +277,7 @@ void SidebarNav::resizeEvent(QResizeEvent* event) {
     relayoutItems();
 }
 
-void SidebarNav::paintEvent(QPaintEvent*) {
+void SidebarNav::paintEvent(QPaintEvent* event) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     QPainter painter(this);
@@ -292,6 +300,7 @@ void SidebarNav::paintEvent(QPaintEvent*) {
 
     for (int i = 0; i < m_items.size(); ++i) {
         const Item& item = m_items[i];
+        if (!event->region().intersects(item.rect.toAlignedRect().adjusted(-2, -2, 2, 2))) continue;
         const bool selected = i == m_current;
         const double hover = item.hoverAmount;
         const double press = i == m_pressed ? m_pressAmount : 0.0;
@@ -386,8 +395,13 @@ void SidebarNav::leaveEvent(QEvent* event) {
     }
     m_hover = -1;
     if (m_pressed >= 0) {
+        const int previousPressed = m_pressed;
         m_pressed = -1;
         m_press.animateTo(0.0);
+        // The press callback no longer has an active row to invalidate. Clear
+        // the last pressed row even when there was no corresponding hover.
+        if (previousPressed < m_items.size())
+            update(m_items[previousPressed].rect.toAlignedRect().adjusted(-2, -2, 2, 2));
     }
     QWidget::leaveEvent(event);
 }

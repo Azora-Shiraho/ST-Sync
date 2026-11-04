@@ -31,7 +31,7 @@ const QVector<DecisionSpec>& decisionSpecs() {
         {DecisionChoice::kKeepLocal, QStringLiteral("保留本机")},
         {DecisionChoice::kKeepRemote, QStringLiteral("保留另一端")},
         {DecisionChoice::kKeepBothRenamed, QStringLiteral("两者保留")},
-        {DecisionChoice::kSkip, QStringLiteral("跳过")},
+        {DecisionChoice::kSkip, QStringLiteral("暂缓此项")},
     };
     return specs;
 }
@@ -95,7 +95,7 @@ SyncDetailPanel::SyncDetailPanel(QWidget* parent) : QWidget(parent) {
     m_backButton->setTooltipAndName(QStringLiteral("返回到差异列表（Esc）"));
     connect(m_backButton, &QAbstractButton::clicked, this, [this] { closePanel(true); });
     headerRow->addWidget(m_backButton, 0, Qt::AlignVCenter);
-    headerRow->addWidget(new Label(QStringLiteral("文件详情"), TextRole::kSection, m_body));
+    headerRow->addWidget(new Label(QStringLiteral("资料详情"), TextRole::kSection, m_body));
     headerRow->addStretch(1);
     m_closeButton = new Button(QString(), m_body);
     m_closeButton->setVariant(Button::Variant::kGhost);
@@ -213,16 +213,17 @@ void SyncDetailPanel::refreshFromTheme() {
 void SyncDetailPanel::applyProgress(double value) {
     m_progressValue = std::clamp(value, 0.0, 1.0);
     const int width = qRound(m_progressValue * m_targetWidth);
-    setFixedWidth(width);
+    if (minimumWidth() != width || maximumWidth() != width) setFixedWidth(width);
     if (m_progressValue <= 0.001) {
-        m_scroll->setVisible(false);
+        if (!m_scroll->isHidden()) m_scroll->setVisible(false);
         return;
     }
     const double slide = (1.0 - m_progressValue) * m_slideOffset;
     // The scroll area carries the body, so the panel can be shorter than its
     // content without squeezing any card or label to zero height.
-    m_scroll->setVisible(true);
-    m_scroll->setGeometry(qRound(slide), 0, m_targetWidth, height());
+    if (m_scroll->isHidden()) m_scroll->setVisible(true);
+    const QRect geometry(qRound(slide), 0, m_targetWidth, height());
+    if (m_scroll->geometry() != geometry) m_scroll->setGeometry(geometry);
 }
 
 void SyncDetailPanel::showRecord(const DiffRecord& record, int sourceRow, double anchorCenterX,
@@ -230,8 +231,10 @@ void SyncDetailPanel::showRecord(const DiffRecord& record, int sourceRow, double
     const Theme& theme = Theme::instance();
     const bool wasOpen = isOpen();
     m_record = record;
+    populate_display_identity(m_record);
     m_sourceRow = sourceRow;
     m_hasRecord = true;
+    m_closing = false;
     updateContent();
 
     const double finalLeft =
@@ -252,14 +255,19 @@ void SyncDetailPanel::showRecord(const DiffRecord& record, int sourceRow, double
     }
 }
 
-void SyncDetailPanel::updateRecord(const DiffRecord& record) {
+void SyncDetailPanel::updateRecord(const DiffRecord& record, int sourceRow) {
+    if (!m_hasRecord || record.path != m_record.path) return;
+    if (sourceRow >= 0) m_sourceRow = sourceRow;
     m_record = record;
+    populate_display_identity(m_record);
     if (m_hasRecord) {
         updateContent();
     }
 }
 
 void SyncDetailPanel::closePanel(bool animate) {
+    m_hasRecord = false;
+    m_sourceRow = -1;
     const Theme& theme = Theme::instance();
     if (!animate || theme.reduceMotion()) {
         m_progress.jumpTo(0.0);
@@ -275,8 +283,8 @@ void SyncDetailPanel::closePanel(bool animate) {
 void SyncDetailPanel::updateContent() {
     m_pathLabel->setText(m_record.path);
     m_pathLabel->setToolTip(m_record.path);
-    m_contentKindLabel->setText(QStringLiteral("资料类型：%1")
-                                     .arg(QString::fromUtf8(tavern_content_label(m_record.contentKind))));
+    m_contentKindLabel->setText(record_display_label(m_record));
+    m_contentKindLabel->setWordWrap(true);
     // Same text the difference table shows for this row, from the same function.
     m_decisionText = decisionText(m_record);
     const bool conflict = isConflictAction(m_record.action);
@@ -315,6 +323,7 @@ void SyncDetailPanel::updateContent() {
     m_digestLabel->setVisible(!digest.isEmpty());
 
     QStringList notes;
+    notes.append(m_record.displayExplanation);
     if (!m_record.note.isEmpty()) {
         notes.append(m_record.note);
     }
@@ -324,6 +333,11 @@ void SyncDetailPanel::updateContent() {
     if (!m_record.executable && !conflict &&
         m_record.action != stsync::core::SyncAction::kConfirmIdentical) {
         notes.append(QStringLiteral("该项当前不可执行。"));
+    }
+    if (m_record.action == core::SyncAction::kPropagateDeleteToLocal ||
+        m_record.action == core::SyncAction::kPropagateDeleteToRemote ||
+        m_record.action == core::SyncAction::kConflictDeleteModify) {
+        notes.append(QStringLiteral("删除默认暂缓；保留已删除的一端会删除另一端现有副本。一端已删除时不能“两者保留”，可选择现存副本或暂缓。暂缓不会改变文件或推进共同历史。"));
     }
     m_noteLabel->setText(notes.join(QStringLiteral("\n")));
     m_noteLabel->setVisible(!notes.isEmpty());
@@ -336,16 +350,37 @@ void SyncDetailPanel::updateContent() {
         const DecisionChoice choice = decisionSpecs().at(i).choice;
         button->setVariant(choice == m_record.decision ? Button::Variant::kPrimary
                                                        : Button::Variant::kSecondary);
-        button->setEnabled(conflict);
+        const bool delete_local = m_record.action == core::SyncAction::kPropagateDeleteToLocal;
+        const bool delete_remote = m_record.action == core::SyncAction::kPropagateDeleteToRemote;
+        const bool copy_local = m_record.action == core::SyncAction::kCopyRemoteToLocal;
+        const bool copy_remote = m_record.action == core::SyncAction::kCopyLocalToRemote;
+        const bool missing_side = m_record.localChange == core::ChangeKind::kDeleted ||
+                                  m_record.remoteChange == core::ChangeKind::kDeleted;
+        QString label = decisionSpecs().at(i).label;
+        if (copy_local && choice == DecisionChoice::kKeepRemote) label = QStringLiteral("同步到本机");
+        if (copy_remote && choice == DecisionChoice::kKeepLocal) label = QStringLiteral("同步到另一端");
+        if (choice == DecisionChoice::kKeepLocal && m_record.localChange == core::ChangeKind::kDeleted)
+            label = QStringLiteral("删除另一端副本");
+        if (choice == DecisionChoice::kKeepRemote && m_record.remoteChange == core::ChangeKind::kDeleted)
+            label = QStringLiteral("删除本机副本");
+        button->setText(label);
+        button->setEnabled(!m_record.managedProgram &&
+            !(missing_side && choice == DecisionChoice::kKeepBothRenamed) && (conflict ||
+            ((delete_local || delete_remote || copy_local || copy_remote) && choice == DecisionChoice::kSkip) ||
+            ((delete_local || copy_local) && choice == DecisionChoice::kKeepRemote) ||
+            ((delete_remote || copy_remote) && choice == DecisionChoice::kKeepLocal)));
+        button->setToolTip(missing_side && choice == DecisionChoice::kKeepBothRenamed
+            ? QStringLiteral("一端已删除，没有两个现存副本可保留；请选择保留现存副本、传播删除或暂缓。")
+            : label.startsWith(QStringLiteral("删除"))
+                ? QStringLiteral("将把该端现有文件移入同步回收位置；执行前还需复核并确认。") : label);
     }
     update();
 }
 
 void SyncDetailPanel::applyDecision(DecisionChoice choice) {
-    if (m_sourceRow < 0) {
-        return;
-    }
-    emit decisionRequested(m_sourceRow, choice);
+    if (!m_hasRecord || m_record.path.isEmpty()) return;
+    const QString path = m_record.path; // Keep the identity alive across synchronous refreshes.
+    emit decisionRequested(path, choice);
 }
 
 void SyncDetailPanel::paintEvent(QPaintEvent*) {

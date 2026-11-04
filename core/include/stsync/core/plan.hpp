@@ -40,7 +40,7 @@ struct PlanOptions {
     ProtectionFlag protection{ProtectionFlag::kBackupBeforeOverwrite |
                               ProtectionFlag::kRecycleBeforeDelete |
                               ProtectionFlag::kStageAndVerify};
-    bool include_deletes{true};
+    bool include_deletes{false};  // deletion propagation requires explicit opt-in
 };
 
 struct PlanEntry {
@@ -93,8 +93,9 @@ SyncDirection effective_direction(const PlanEntry& entry);
 bool is_conflict(const PlanEntry& entry);
 bool is_executable(const PlanEntry& entry);
 
-// Applies one decision. Only conflict entries accept a decision, which keeps
-// batch operations from touching independent additions or single-end edits.
+// Conflicts accept explicit resolutions; two copies require two present sides.
+// Ordinary copies/deletes accept Skip or the choice matching their original
+// direction. No choice can reverse an independent addition or single-end edit.
 bool apply_decision(SyncPlan& plan, std::string_view decision_key, DecisionChoice choice,
                     std::string peer_path = {});
 

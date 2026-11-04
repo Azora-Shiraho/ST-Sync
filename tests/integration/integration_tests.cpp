@@ -239,7 +239,9 @@ STSYNC_TEST(dual_tree_plan_matches_shared_semantics) {
     add(shared_name, shared_base);
     add(bob_name, EntrySnapshot::unknown());
 
-    SyncPlan plan = stsync::core::build_plan("mapping-integration", entries);
+    stsync::core::PlanOptions options;
+    options.include_deletes = true;  // this scenario explicitly approves deletion propagation
+    SyncPlan plan = stsync::core::build_plan("mapping-integration", entries, options);
     STSYNC_CHECK_EQ(plan.entries.size(), static_cast<std::size_t>(4));
     STSYNC_CHECK_EQ(plan.summary.conflicts, static_cast<std::size_t>(1));
     STSYNC_CHECK_EQ(plan.summary.pending_decisions, static_cast<std::size_t>(1));

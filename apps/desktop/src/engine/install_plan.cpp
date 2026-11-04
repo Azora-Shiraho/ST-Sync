@@ -758,10 +758,15 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
     // Git is required only when a source has to be downloaded; Node and npm
     // decide whether the instance can run and be prepared right away, so a
     // takeover of an existing directory is still recordable without them.
-    const bool needs_git = request.source != InstallSource::kExistingDirectory;
+    const bool needs_git = (request.source != InstallSource::kExistingDirectory || request.install_launcher);
+#if defined(_WIN32)
+    const bool can_prepare = request.prepare_missing_tools;
+#else
+    const bool can_prepare = false;
+#endif
     if (needs_git && !tools.git.ok()) {
-        plan.blockers.push_back({"git", ToolRequirement::kRequired,
-                                 "未找到 Git，无法获取或对齐程序源码。"});
+        plan.blockers.push_back({"git", can_prepare ? ToolRequirement::kOptional : ToolRequirement::kRequired,
+                                 can_prepare ? "将准备缺少的 Git 组件。" : "未找到 Git，无法获取或对齐程序源码。"});
     }
     if (!tools.node.ok()) {
         plan.blockers.push_back({"node", ToolRequirement::kOptional,
@@ -858,13 +863,32 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
         dependencies.executable = tools.npm.executable;
         dependencies.working_directory = request.instance_directory;
         dependencies.arguments = dependency_arguments(has_package_lock(request.instance_directory));
+#if defined(_WIN32)
+        // npm.cmd is not a native executable. Invoke its JavaScript entry via
+        // the selected Node directly, without cmd.exe interpolation.
+        const fs::path npm_cli = tools.npm.executable.parent_path() / "node_modules/npm/bin/npm-cli.js";
+        if (tools.node.ok() && fs::is_regular_file(npm_cli, code)) {
+            dependencies.executable = tools.node.executable;
+            dependencies.arguments.insert(dependencies.arguments.begin(), path_to_utf8(npm_cli));
+        }
+#endif
         dependencies.environment = build_tool_environment(request.proxy, request.npm_registry, {});
+#if defined(_WIN32)
+        if (tools.node.ok()) {
+            dependencies.environment.emplace_back("PATH", path_to_utf8(tools.node.executable.parent_path()) +
+                ";" + path_to_utf8(tools.git.executable.parent_path()) + ";" + environment_value("PATH"));
+        }
+#endif
         dependencies.timeout_ms = 1800000;
         dependencies.resumable = true;
         dependencies.destructive = true;
         if (dependencies_present && request.source == InstallSource::kExistingDirectory) {
             dependencies.title = "核对依赖";
             dependencies.arguments = {"ls", "--depth=0"};
+#if defined(_WIN32)
+            if (dependencies.executable == tools.node.executable)
+                dependencies.arguments.insert(dependencies.arguments.begin(), path_to_utf8(npm_cli));
+#endif
         }
     }
     plan.steps.push_back(std::move(dependencies));
@@ -928,7 +952,8 @@ InstallStep plan_workspace_state(const InstallRequest& request, const ToolInfo& 
     return step;
 }
 
-WorkspaceState inspect_git_workspace(const InstallRequest& request, const ToolInfo& git) {
+WorkspaceState inspect_git_workspace(const InstallRequest& request, const ToolInfo& git,
+                                     const std::function<bool()>& cancelled) {
     WorkspaceState state;
     state.expected_branch = request.branch;
     state.expected_commit = request.target_commit;
@@ -936,7 +961,14 @@ WorkspaceState inspect_git_workspace(const InstallRequest& request, const ToolIn
         state.error = "未找到 Git，无法核对工作区状态。";
         return state;
     }
-    const CommandResult result = run_install_step(plan_workspace_state(request, git));
+    const auto stopped = [&]() {
+        if (!cancelled || !cancelled()) return false;
+        state.inspected = false;
+        state.error = "工作区检查已取消。";
+        return true;
+    };
+    if (stopped()) return state;
+    const CommandResult result = run_install_step(plan_workspace_state(request, git), cancelled);
     if (!result.ok()) {
         state.error = result.failure.empty() ? "读取工作区状态失败。" : result.failure;
         return state;
@@ -952,7 +984,13 @@ WorkspaceState inspect_git_workspace(const InstallRequest& request, const ToolIn
     InstallStep branch_step = plan_rev_parse(request, git);
     branch_step.title = "读取当前分支";
     branch_step.arguments = {"symbolic-ref", "--quiet", "--short", "HEAD"};
-    const CommandResult branch_result = run_install_step(branch_step);
+    if (stopped()) return state;
+    const CommandResult branch_result = run_install_step(branch_step, cancelled);
+    if (stopped() || branch_result.cancelled) {
+        state.inspected = false;
+        state.error = "工作区检查已取消。";
+        return state;
+    }
     if (branch_result.ok()) {
         const std::string name = trim(first_output_line(branch_result));
         if (!name.empty()) {
@@ -964,7 +1002,13 @@ WorkspaceState inspect_git_workspace(const InstallRequest& request, const ToolIn
         state.detached = true;
     }
     if (state.branch.empty() || state.head_commit.empty()) {
-        const CommandResult head = run_install_step(plan_rev_parse(request, git));
+        if (stopped()) return state;
+        const CommandResult head = run_install_step(plan_rev_parse(request, git), cancelled);
+        if (stopped() || head.cancelled) {
+            state.inspected = false;
+            state.error = "工作区检查已取消。";
+            return state;
+        }
         if (head.ok()) {
             state.head_commit = trim(first_output_line(head));
         }

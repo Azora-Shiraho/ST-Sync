@@ -53,6 +53,8 @@ public:
     void setProfile(const stsync::desktop::Profile& profile);
     void setControllers(TaskController* tasks, InstallController* install);
     void setRunner(TavernRunner* runner);
+    void cancelForWindowClose();
+    void resumeAfterCancelledClose() { m_closing = false; refresh(); }
     void beginFirstInstall(const QString& data_space_root);
     void beginPeerInstall(const QString& instance_directory);
     void confirmFirstInstallProfileStored(bool stored, const QString& error = QString());
@@ -79,6 +81,7 @@ private:
     void buildStepsCard(QWidget* container, QVBoxLayout* content);
     void chooseFolder();
     void startInstall();
+    void startPreparedInstall(const InstallRequest& request, const QString& native_root);
     void cancelInstall();
     void refresh();
     void resetStepStates();
@@ -131,6 +134,11 @@ private:
     bool m_updating = false;
     bool m_firstInstallPending = false;
     bool m_installAwaitingProfileSave = false;
+    std::optional<InstallRequest> m_waitingForStop;
+    QString m_waitingRoot;
+    bool m_closing = false;
+    bool m_maintenanceHeld = false;
+    bool m_restoringService = false;
     bool m_serviceWasRunning = false;
     std::uint64_t m_maintenanceIntentVersion = 0;
 };

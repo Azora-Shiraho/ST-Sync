@@ -102,6 +102,9 @@ SyncAction effective_action(const PlanEntry& entry) {
     if (entry.decision == DecisionChoice::kSkip) {
         return SyncAction::kNone;
     }
+    if (entry.decision == DecisionChoice::kKeepBothRenamed &&
+        (entry.judgement.local_change == ChangeKind::kDeleted ||
+         entry.judgement.remote_change == ChangeKind::kDeleted)) return SyncAction::kNone;
     if (!is_conflict(entry)) {
         return entry.judgement.action;
     }
@@ -172,10 +175,20 @@ bool apply_decision(SyncPlan& plan, std::string_view decision_key, DecisionChoic
             continue;
         }
         if (!is_conflict(entry)) {
-            // Independent additions and single-end edits keep their own plan.
-            return false;
+            const SyncAction action = entry.judgement.action;
+            const bool deletion = action == SyncAction::kPropagateDeleteToLocal ||
+                                  action == SyncAction::kPropagateDeleteToRemote;
+            const bool approve = (action == SyncAction::kPropagateDeleteToRemote && choice == DecisionChoice::kKeepLocal) ||
+                                 (action == SyncAction::kPropagateDeleteToLocal && choice == DecisionChoice::kKeepRemote);
+            const bool copy = action == SyncAction::kCopyLocalToRemote || action == SyncAction::kCopyRemoteToLocal;
+            const bool resume_copy = (action == SyncAction::kCopyLocalToRemote && choice == DecisionChoice::kKeepLocal) ||
+                                     (action == SyncAction::kCopyRemoteToLocal && choice == DecisionChoice::kKeepRemote);
+            if (!(deletion && (choice == DecisionChoice::kSkip || approve)) &&
+                !(copy && (choice == DecisionChoice::kSkip || resume_copy))) return false;
         }
-        if (choice == DecisionChoice::kKeepBothRenamed && peer_path.empty()) {
+        if (choice == DecisionChoice::kKeepBothRenamed &&
+            (peer_path.empty() || entry.judgement.local_change == ChangeKind::kDeleted ||
+             entry.judgement.remote_change == ChangeKind::kDeleted)) {
             return false;
         }
         entry.decision = choice;

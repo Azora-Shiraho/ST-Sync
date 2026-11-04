@@ -132,13 +132,14 @@ object OnDeviceCheck {
         checkEquals(StsyncBridge.maxPayloadFor(0), 0L, "invalid type payload bound")
 
         val capabilities = StsyncBridge.knownCapabilities()
-        checkEquals(capabilities.size, 13, "known capability count")
+        checkEquals(capabilities.size, 14, "known capability count")
         var sorted = true
         for (index in 1 until capabilities.size) {
             sorted = sorted && capabilities[index - 1] < capabilities[index]
         }
         check(sorted, "capabilities sorted")
         check(capabilities.toSet().size == capabilities.size, "capabilities unique")
+        check(capabilities.contains("instance.bootstrap.v1"), "instance.bootstrap.v1 is known")
         check(capabilities.contains("protocol.native"), "protocol.native is known")
         check(capabilities.contains("content.deploy"), "content.deploy is known")
         check(capabilities.contains("privilege.helper"), "privilege.helper is known")
@@ -335,6 +336,24 @@ object OnDeviceCheck {
             checkEquals(StsyncBridge.protocolVersion(), document.opt("protocol"), "$name protocol version")
             record("$name: kind=$kind bytes=${expectedBytes.size}")
         }
+
+        val bootstrapNames = (assets.list("bootstrap/messages") ?: emptyArray())
+            .filter { it.endsWith(".json") }.sorted()
+        checkEquals(bootstrapNames.size, 14, "bootstrap fixture count")
+        for (name in bootstrapNames) {
+            val expected = readAsset(assets, "bootstrap/messages/$name").trimEnd()
+            val actual = StsyncBridge.normalizeControlMessage(expected.toByteArray(StandardCharsets.UTF_8))
+            checkEquals(actual, expected, "bootstrap JNI exact round trip: $name")
+            val invalid = expected.replace("\"version\":1", "\"version\":2")
+            check(StsyncBridge.normalizeControlMessage(invalid.toByteArray(StandardCharsets.UTF_8)) == null,
+                "bootstrap JNI rejects unsupported version: $name")
+        }
+        val bootstrapPage = readAsset(assets, "bootstrap/messages/page.json")
+        check(StsyncBridge.normalizeControlMessage(bootstrapPage.replace("\"op\":\"page\"", "\"op\":\"ready\"")
+            .toByteArray(StandardCharsets.UTF_8)) == null, "bootstrap JNI rejects operation/frame mismatch")
+        val legacyError = readAsset(assets, "$PROTOCOL_DIR/error_content_mismatch.json").trimEnd()
+        check(StsyncBridge.normalizeControlMessage((legacyError.dropLast(1) + ",\"bootstrap\":null}")
+            .toByteArray(StandardCharsets.UTF_8)) == null, "invalid extension cannot fall back to legacy error")
 
         val manifest = readAsset(assets, "$PROTOCOL_DIR/manifest_batch.json").trimEnd()
         val manifestCanonical = StsyncBridge.normalizeControlMessage(manifest.toByteArray(StandardCharsets.UTF_8))

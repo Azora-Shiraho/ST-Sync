@@ -277,11 +277,6 @@ Manifest collect_manifest(const std::string& root, const std::string& mapping_id
         }
 
         for (const fs::directory_entry& entry : iterator) {
-            if (manifest.entries.size() >= limits.max_entries) {
-                manifest.truncated = true;
-                manifest.errors.push_back("条目数量超过上限");
-                break;
-            }
             const std::string name = path_to_utf8(entry.path().filename());
             const std::string relative = join_relative(current.relative, name);
 
@@ -338,6 +333,11 @@ Manifest collect_manifest(const std::string& root, const std::string& mapping_id
                 break;
             }
 
+            if (manifest.entries.size() >= limits.max_entries) {
+                manifest.truncated = true;
+                manifest.errors.push_back("条目数量超过上限");
+                break;
+            }
             ManifestEntry item;
             item.path = relative;
             item.size_bytes = static_cast<std::uint64_t>(size);

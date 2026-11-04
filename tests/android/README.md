@@ -1,0 +1,11 @@
+# Android 安装恢复的主机验证
+
+`tools/android/test-setup-host.sh` 在隔离临时目录执行源码切换回归，不需要 Android SDK、设备或用户实例。入口使用与工程相同的 Kotlin 2.0.21 编译器和标准库；通过脚本说明的环境变量提供编译器及其官方 Maven 依赖。
+
+覆盖安装及恢复版本时写入切换日志后、旧源码移走后、新源码启用后的中断，以及无旧实例的首次安装；每个状态重复恢复两次，核对旧源码、已下载的新源码、独立用户资料和路径边界，同时验证未核验的更新提交被拒绝、存在待恢复日志时禁止启动。该测试只验证文件系统恢复函数，不替代 Android 的持久任务、网络取消、宿主进程、npm 本机依赖、实际 APK 构建和真机验收。
+
+轻量及随包 APK 的源码材料清单验证位于 `tests/packaging/test_android_materials.py`，覆盖清单与实际 APK 内容不一致、摘要不匹配以及 npm 保留。发布脚本仍需要完整第三方材料、实际候选 APK 身份与对应应用源码提交。
+
+大实例初始化的主机测试入口为 `tests/android/run_bootstrap_tests.py`，通过 `STSYNC_KOTLIN_TEST_CLASSPATH` 提供 Kotlin 标准库、Android API 与协程库。它编译真实接收及 NativeNode 接线，并在 64 MiB Java 堆中运行路径、摘要、公共协议样本与 5000/100000 条目有界页测试。它不执行 Android SQLite、TLS 或 APK/真机测试。实现和发布闸门见 [初始化接收实现与验证](../../docs/android/初始化接收实现与验证.md)。
+
+如提供 `STSYNC_JNI_LIBRARY_DIR`，同一入口还会加载实际原生桥接库，通过 Kotlin 的 `normalizeControlMessage` 对共享 bootstrap/messages 样本逐一检查扩展对象及任务身份保留；未提供时明确报告该步骤未运行。

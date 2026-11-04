@@ -84,7 +84,6 @@ import androidx.compose.ui.graphics.Shape as FoundationShape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalDensity
 
 // Reusable translucent material. Three tiers encode hierarchy: structure bars,
 // content cards and floating surfaces. API 31+ blurs a sampled copy of the
@@ -402,7 +401,7 @@ fun AppBottomNavigation(
             tonalElevation = 0.dp,
             windowInsets = NavigationBarDefaults.windowInsets,
         ) {
-            val items = listOf("devices" to "设备", "tavern" to "酒馆", "activity" to "活动", "settings" to "设置")
+            val items = listOf("tavern" to "首页", "devices" to "设备", "activity" to "活动", "settings" to "设置")
             items.forEach { (key, label) ->
                 val isSelected = selected == key
                 NavigationBarItem(

@@ -219,3 +219,8 @@ file_request 与 file_end 具有相同的绑定字段：当前控制信封及任
 
 所有错误使用第 9 节的类别与可重试性：invalid_frame、unsupported_capability、authentication_failed、authorization_denied、pairing_required、task_conflict、task_not_found、stale_generation、path_rejected、quota_exceeded、storage_unavailable、content_mismatch、service_busy、transfer_interrupted、not_implemented 与 internal_error。确认丢失时先查询实际结果再决定是否重传。电脑到手机的写入、部署与共识推进不在本子集内，继续按 DG5、DG6 独立验收。
 
+
+
+## 15. 大批量初始化扩展
+
+[instance.bootstrap.v1 独立合同](bootstrap-v1.md)定义能力协商、类别范围、分页快照、流绑定和终结完整性校验。它与第 14 节日常共享分开，不提高或替换原有限额。当前提供公共合同与纯逻辑验证；两端完整接线及大实例验收前不得宣称可用。

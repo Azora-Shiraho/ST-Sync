@@ -1,6 +1,9 @@
 #include "app/spring.hpp"
 
 #include <QtGlobal>
+#include <QCoreApplication>
+#include <QHash>
+#include <QPointer>
 
 #include <algorithm>
 #include <cmath>
@@ -13,11 +16,47 @@ constexpr int kTimerIntervalMs = 8;         // ~120 Hz presentation clock
 
 }  // namespace
 
-SpringAnimator::SpringAnimator(QObject* parent) : QObject(parent) {
-    m_timer.setTimerType(Qt::PreciseTimer);
-    m_timer.setInterval(kTimerIntervalMs);
-    connect(&m_timer, &QTimer::timeout, this, &SpringAnimator::tick);
+// One active-only presentation clock per GUI application. The timer cadence
+// stays unchanged; coalescing wakeups is not a promise of display vsync.
+class SpringFrameClock final : public QObject {
+public:
+    explicit SpringFrameClock(QObject* parent) : QObject(parent), timer(this) {
+        timer.setTimerType(Qt::PreciseTimer);
+        timer.setInterval(kTimerIntervalMs);
+        connect(&timer, &QTimer::timeout, this, [this] {
+            const auto current = active.values();
+            // A valueChanged receiver can stop/delete another animator.
+            for (const auto& animator : current) {
+                if (animator && active.contains(animator.data())) animator->tick();
+            }
+        });
+    }
+    void add(SpringAnimator* animator) {
+        active.insert(animator, QPointer<SpringAnimator>(animator));
+        if (!timer.isActive()) timer.start();
+    }
+    void remove(SpringAnimator* animator) {
+        active.remove(animator);
+        if (active.isEmpty()) timer.stop();
+    }
+private:
+    QTimer timer;
+    QHash<SpringAnimator*, QPointer<SpringAnimator>> active;
+};
+
+namespace {
+SpringFrameClock* frameClock(bool create = true) {
+    static QPointer<SpringFrameClock> clock;
+    if (!clock && create) clock = new SpringFrameClock(QCoreApplication::instance());
+    return clock.data();
 }
+void removeFromClock(SpringAnimator* animator) {
+    if (auto* clock = frameClock(false)) clock->remove(animator);
+}
+}
+
+SpringAnimator::SpringAnimator(QObject* parent) : QObject(parent) {}
+SpringAnimator::~SpringAnimator() { removeFromClock(this); }
 
 void SpringAnimator::setResponse(double seconds) {
     m_response = std::clamp(seconds, 0.02, 3.0);
@@ -30,8 +69,9 @@ void SpringAnimator::setDampingRatio(double ratio) {
 void SpringAnimator::setImmediate(bool immediate) {
     m_immediate = immediate;
     if (m_immediate) {
-        m_timer.stop();
+        removeFromClock(this);
         m_running = false;
+        m_velocity = 0.0;
         if (!qFuzzyCompare(m_value + 1.0, m_target + 1.0)) {
             m_value = m_target;
             m_velocity = 0.0;
@@ -45,7 +85,7 @@ void SpringAnimator::setSettleEpsilon(double epsilon) {
 }
 
 void SpringAnimator::jumpTo(double value) {
-    m_timer.stop();
+    removeFromClock(this);
     m_running = false;
     m_velocity = 0.0;
     m_target = value;
@@ -58,8 +98,12 @@ void SpringAnimator::jumpTo(double value) {
 void SpringAnimator::animateTo(double target) {
     m_target = target;
     if (m_immediate) {
+        // Reduced-motion valueChanged is synchronous too: a receiver may delete
+        // the animator or redirect it before this call resumes.
+        QPointer<SpringAnimator> guard(this);
         setImmediate(true);
-        emit finished();
+        if (guard && m_immediate && !m_running &&
+            qFuzzyCompare(m_target + 1.0, target + 1.0)) emit finished();
         return;
     }
     if (m_running) {
@@ -75,7 +119,7 @@ void SpringAnimator::animateTo(double target) {
     m_clock.start();
     m_lastNs = 0;
     m_running = true;
-    m_timer.start();
+    frameClock()->add(this);
 }
 
 void SpringAnimator::animateTo(double target, double initialVelocity) {
@@ -84,7 +128,7 @@ void SpringAnimator::animateTo(double target, double initialVelocity) {
 }
 
 void SpringAnimator::stop() {
-    m_timer.stop();
+    removeFromClock(this);
     m_running = false;
     m_velocity = 0.0;
 }
@@ -100,15 +144,20 @@ void SpringAnimator::tick() {
     integrate(static_cast<double>(deltaNs) / 1e9);
 
     const double scale = std::max(1.0, qAbs(m_target));
-    if (qAbs(m_value - m_target) < m_settleEpsilon * scale &&
-        qAbs(m_velocity) < 0.02 * scale) {
+    const bool settled = qAbs(m_value - m_target) < m_settleEpsilon * scale &&
+        qAbs(m_velocity) < 0.02 * scale;
+    if (settled) {
         m_value = m_target;
         m_velocity = 0.0;
-        m_timer.stop();
+        removeFromClock(this);
         m_running = false;
-        emit valueChanged(m_value);
-        emit finished();
     }
+    // Present only once per shared frame, including the final settled frame.
+    // A receiver may delete or retarget this animator synchronously.
+    QPointer<SpringAnimator> guard(this);
+    emit valueChanged(m_value);
+    if (guard && settled && !m_running && qFuzzyCompare(m_value + 1.0, m_target + 1.0))
+        emit finished();
 }
 
 void SpringAnimator::integrate(double dt) {
@@ -128,7 +177,6 @@ void SpringAnimator::integrate(double dt) {
             m_velocity += acceleration * step;
             m_value += m_velocity * step;
         }
-        emit valueChanged(m_value);
         return;
     }
     // Solve the existing mass/stiffness/damping equation over the complete
@@ -166,7 +214,6 @@ void SpringAnimator::integrate(double dt) {
         m_velocity = slow * slowPart + fast * fastPart;
     }
     m_value = m_target + next;
-    emit valueChanged(m_value);
 }
 
 void VelocityTracker::reset() {

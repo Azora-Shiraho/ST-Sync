@@ -7,7 +7,7 @@
 
 namespace stsync::desktop {
 
-// An interruptible, velocity-preserving spring.
+// An interruptible, velocity-preserving GUI-thread spring.
 //
 // The design document asks for animations that can be redirected from the value
 // that is currently on screen, so no widget here uses a fixed-duration tween for
@@ -21,9 +21,10 @@ class SpringAnimator : public QObject {
 
 public:
     explicit SpringAnimator(QObject* parent = nullptr);
+    ~SpringAnimator() override;
 
-    // Color feedback follows wall time after delayed frames. Positional
-    // springs retain bounded presentation steps to avoid visible jumps.
+    // Wall-time integration is the default for all springs. Explicit false
+    // retains the previous bounded positional stepping as a fallback.
     void setCatchUp(bool enabled) { m_catchUp = enabled; }
     void setResponse(double seconds);
     void setDampingRatio(double ratio);
@@ -51,10 +52,10 @@ signals:
     void finished();
 
 private:
+    friend class SpringFrameClock;
     void tick();
     void integrate(double dt);
 
-    QTimer m_timer;
     QElapsedTimer m_clock;
     double m_value = 0.0;
     double m_velocity = 0.0;
@@ -65,7 +66,7 @@ private:
     qint64 m_lastNs = 0;
     bool m_running = false;
     bool m_immediate = false;
-    bool m_catchUp = false;
+    bool m_catchUp = true;
 };
 
 // Keeps a short position history so a gesture can hand off its release

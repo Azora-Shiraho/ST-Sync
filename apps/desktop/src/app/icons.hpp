@@ -48,6 +48,7 @@ enum class Icon {
 // SVG document for one icon and color; exposed for tests and for evidence.
 QString iconSvg(Icon icon, const QColor& color);
 
+// GUI-thread only. Raster results share Qt's bounded pixmap LRU cache.
 QPixmap iconPixmap(Icon icon, int size, const QColor& color, double devicePixelRatio = 0.0);
 
 // Icons tinted with the current theme text color, cached per size and color.

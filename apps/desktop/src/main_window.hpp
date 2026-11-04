@@ -138,6 +138,9 @@ private:
     QString m_profileLoadError;
 
     bool m_closeAfterInstall{false};
+    bool m_closeAfterRunner{false};
+    bool m_runnerCloseConnected{false};
+    bool m_runnerReconfigurePending{false};
     TaskController* m_taskController = nullptr;
     InstallController* m_installController = nullptr;
     TavernRunner* m_runner = nullptr;

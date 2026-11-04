@@ -17,6 +17,7 @@
 #include "engine/directory_scan.hpp"
 #include "engine/install_plan.hpp"
 #include "engine/profile.hpp"
+#include "engine/run_state.hpp"
 #include "engine/profile_store.hpp"
 #include "engine/scope_names.hpp"
 #include "engine/tavern_content.hpp"
@@ -754,4 +755,72 @@ STSYNC_TEST(component_inventory_preserves_global_user_scopes_and_storage_limits)
         STSYNC_CHECK(report.components[1].capability == ComponentCapability::kAdaptationRequired);
         STSYNC_CHECK(!report.components[0].has_git);
     }
+}
+
+STSYNC_TEST(install_component_preparation_requires_opt_in_and_keeps_directory_blockers) {
+    using namespace stsync::desktop;
+    TempTree tree("component-consent");
+    InstallRequest request;
+    request.instance_id = "component-test";
+    request.instance_directory = tree.root() / "new-tavern";
+    request.data_space_root = tree.root();
+    STSYNC_CHECK(!plan_install(request, {}, false, false).ok());
+    request.prepare_missing_tools = true;
+#if defined(_WIN32)
+    STSYNC_CHECK(plan_install(request, {}, false, false).ok());
+#else
+    STSYNC_CHECK(!plan_install(request, {}, false, false).ok());
+#endif
+    request.instance_directory.clear();
+    STSYNC_CHECK(!plan_install(request, {}, false, false).ok());
+}
+
+#if defined(_WIN32)
+STSYNC_TEST(install_managed_npm_uses_node_without_shell_and_scoped_path) {
+    using namespace stsync::desktop;
+    TempTree tree("managed-npm");
+    std::filesystem::create_directories(tree.root() / "node_modules/npm/bin");
+    std::ofstream(tree.root() / "node_modules/npm/bin/npm-cli.js") << "fixture";
+    InstallTools tools;
+    tools.git.executable = tree.root() / "git.exe";
+    tools.node.executable = tree.root() / "node.exe";
+    tools.npm.executable = tree.root() / "npm.cmd";
+    InstallRequest request;
+    request.instance_id = "npm-test";
+    request.instance_directory = tree.root();
+    request.data_space_root = tree.root();
+    const auto plan = plan_install(request, tools, false, false);
+    const auto* step = plan.find(InstallStage::kPrepareDependencies);
+    STSYNC_CHECK(step != nullptr);
+    STSYNC_CHECK(step->executable == tools.node.executable);
+    STSYNC_CHECK_EQ(step->arguments.front(), path_to_utf8(tree.root() / "node_modules/npm/bin/npm-cli.js"));
+    STSYNC_CHECK(std::any_of(step->environment.begin(), step->environment.end(),
+        [](const auto& variable) { return variable.first == "PATH"; }));
+}
+#endif
+
+STSYNC_TEST(install_workspace_cancel_stops_before_starting_git) {
+    using namespace stsync::desktop;
+    InstallRequest request;
+    ToolInfo git;
+    git.executable = path_from_utf8("must-not-execute-git");
+    int polls = 0;
+    const auto state = inspect_git_workspace(request, git, [&]() { ++polls; return true; });
+    STSYNC_CHECK(!state.inspected);
+    STSYNC_CHECK_EQ(state.error, std::string("工作区检查已取消。"));
+    STSYNC_CHECK_EQ(polls, 1);
+}
+
+STSYNC_TEST(maintenance_stop_version_does_not_adopt_a_later_manual_stop) {
+    using namespace stsync::desktop;
+    RunIntentState running;
+    running.intent = RunIntent::kRunning;
+    running.intent_version = 10;
+    const auto expected = apply_intent(running, RunIntent::kStopped, false);
+    STSYNC_CHECK_EQ(expected.intent_version, std::uint64_t{11});
+    const auto manual = apply_intent(expected, RunIntent::kStopped, true);
+    STSYNC_CHECK(manual.intent_version != expected.intent_version);
+    STSYNC_CHECK(!manual.wants_running());
+    const auto already_stopped = apply_intent(expected, RunIntent::kStopped, false);
+    STSYNC_CHECK_EQ(already_stopped.intent_version, expected.intent_version);
 }

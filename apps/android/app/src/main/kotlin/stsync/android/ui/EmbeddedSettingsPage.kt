@@ -2,8 +2,20 @@ package stsync.android.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,8 +30,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -30,7 +42,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import stsync.android.AndroidSetupManager
 import stsync.android.AppPreferences
-import stsync.android.ComputerSourceGroup
 import stsync.android.EmbeddedHost
 import stsync.android.NativeNode
 import stsync.android.RuntimeInstance
@@ -42,46 +53,47 @@ import stsync.android.SetupTask
 @Composable
 fun EmbeddedSettingsPage(
     node: NativeNode,
+    operations: TavernOperationModel,
     onOpenDevices: () -> Unit,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val manager = remember(context) { AndroidSetupManager(context) }
+    val activityContext = LocalContext.current
+    val context = activityContext.applicationContext
+    val scope = operations.scope
+    val manager = remember(context) { AndroidSetupManager(context.applicationContext) }
     val preferences = remember(context) { AppPreferences(context) }
+    var page by rememberSaveable { mutableStateOf("home") }
+    var confirmDownload by remember { mutableStateOf(false) }
+    val hasBundledTavern = remember(context) { EmbeddedHost.hasBundledTavern(context) }
+    fun returnToParent() { page = if (page == "computer") "setup" else "home" }
+    BackHandler(enabled = page != "home", onBack = ::returnToParent)
     var status by remember { mutableStateOf("正在检查") }
-    var busy by remember { mutableStateOf(false) }
     var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
     var runtimeTasks by remember { mutableStateOf(emptyList<RuntimeTask>()) }
     var setupTasks by remember { mutableStateOf(emptyList<SetupTask>()) }
-    var sourceGroups by remember { mutableStateOf(emptyList<ComputerSourceGroup>()) }
-    var notice by remember { mutableStateOf("") }
-    var activeTaskId by remember { mutableStateOf("") }
     var showDownloadSettings by remember { mutableStateOf(false) }
     var githubMirror by remember { mutableStateOf(preferences.githubMirror) }
     var npmRegistry by remember { mutableStateOf(preferences.npmRegistry) }
     var pendingTree by remember { mutableStateOf<Uri?>(null) }
     var candidates by remember { mutableStateOf(emptyList<SafTavernCandidate>()) }
-    var pendingComputerGroup by remember { mutableStateOf<ComputerSourceGroup?>(null) }
-    var computerRoots by remember { mutableStateOf(emptyList<String>()) }
 
     fun launchTask(task: SetupTask) {
-        if (busy) return
-        activeTaskId = task.id
-        busy = true
-        notice = ""
+        if (operations.busy) return
+        operations.activeTaskId = task.id
+        operations.busy = true
+        operations.notice = ""
         scope.launch {
             try {
                 manager.run(task.id)
                 val latest = manager.store.get(task.id)
-                notice = latest?.detail.orEmpty()
+                operations.notice = latest?.detail.orEmpty()
             } catch (error: CancellationException) {
-                notice = "任务已取消，已完成的文件仍保留。"
+                operations.notice = "任务已取消，已完成的文件仍保留。"
             } catch (error: Exception) {
-                notice = error.message ?: "任务未完成，可从最近任务继续。"
+                operations.notice = error.message ?: "任务未完成，可从最近任务继续。"
             } finally {
-                busy = false
-                activeTaskId = ""
+                operations.busy = false
+                operations.activeTaskId = ""
                 setupTasks = manager.store.tasks()
                 instance = withContext(Dispatchers.IO) { EmbeddedHost.snapshot(context) }
             }
@@ -90,38 +102,37 @@ fun EmbeddedSettingsPage(
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        runCatching { context.contentResolver.takePersistableUriPermission(uri, readWrite) }
+        val readAccess = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, readAccess) }
         pendingTree = uri
         scope.launch {
-            busy = true
-            notice = "正在检查所选目录"
+            operations.busy = true
+            operations.notice = "正在检查所选目录"
             try {
                 candidates = manager.scanSaf(uri)
-                notice = if (candidates.isEmpty()) "未找到完整的酒馆目录，请选择包含 server.js 和锁文件的目录。" else ""
-                if (candidates.size == 1) {
-                    val task = manager.createSafImport(uri, candidates.single().relativePath)
-                    busy = false
-                    launchTask(task)
-                }
+                operations.notice = if (candidates.isEmpty()) "未找到完整的酒馆目录，请选择包含 server.js 和锁文件的目录。" else ""
+                // Selecting a source never starts an import without an explicit confirmation.
             } catch (error: Exception) {
-                notice = error.message ?: "目录暂不可访问，请重新选择。"
+                operations.notice = error.message ?: "目录暂不可访问，请重新选择。"
                 pendingTree = null
             } finally {
-                if (candidates.size != 1) busy = false
+                operations.busy = false
             }
         }
     }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { manager.store.recoverInterrupted() }
+        // Returning from another tab must not relabel live work as interrupted.
+        if (!operations.recoveryChecked && !operations.busy) {
+            withContext(Dispatchers.IO) { manager.store.recoverInterrupted() }
+            operations.recoveryChecked = true
+        }
         while (true) {
             val snapshot = withContext(Dispatchers.IO) { EmbeddedHost.snapshot(context) }
             instance = snapshot
             runtimeTasks = withContext(Dispatchers.IO) { RuntimeStore(context, "embedded").tasks() }
             setupTasks = manager.store.tasks()
-            sourceGroups = withContext(Dispatchers.IO) { manager.computerGroups() }
-            if (!busy) status = when (snapshot.state) {
+            if (!operations.busy) status = when (snapshot.state) {
                 "ready" -> "正在运行"
                 "stopped" -> if (snapshot.managed) "已停止" else "尚未设置"
                 "not_prepared" -> "尚未准备"
@@ -133,7 +144,7 @@ fun EmbeddedSettingsPage(
         }
     }
 
-    val currentTask = setupTasks.firstOrNull { it.id == activeTaskId }
+    val currentTask = setupTasks.firstOrNull { it.id == operations.activeTaskId }
     val displaySource = when (instance?.source) {
         "github" -> "GitHub 下载"
         "computer" -> "电脑接收"
@@ -142,14 +153,42 @@ fun EmbeddedSettingsPage(
         else -> ""
     }
 
+    val reducedMotion = LocalReducedMotion.current
+    AnimatedContent(
+        targetState = page,
+        transitionSpec = {
+            fun depth(route: String) = when (route) { "home" -> 0; "computer" -> 2; else -> 1 }
+            val direction = depth(targetState).compareTo(depth(initialState))
+            val duration = if (reducedMotion) 0 else 180
+            // Only deliberate navigation moves content. Status polling never changes
+            // the target, and sibling pages fade without suggesting another depth.
+            val enter = fadeIn(tween(duration)) + slideInHorizontally(
+                tween(duration, easing = FastOutSlowInEasing),
+            ) { width -> if (reducedMotion) 0 else direction * (width / 12) }
+            val leave = fadeOut(tween(if (reducedMotion) 0 else 90)) + slideOutHorizontally(
+                tween(duration, easing = FastOutSlowInEasing),
+            ) { width -> if (reducedMotion) 0 else -direction * (width / 12) }
+            (enter togetherWith leave).using(sizeTransform = null)
+        },
+        label = "tavern-page",
+    ) { visiblePage ->
     GlassScaffold(
-        title = "酒馆",
-        onBack = onBack,
+        title = when (visiblePage) {
+            "setup" -> "添加酒馆"
+            "computer" -> "从电脑初始化"
+            "manage" -> "运行与更新"
+            "history" -> "安装与运行记录"
+            else -> "我的酒馆"
+        },
+        onBack = if (visiblePage == "home") onBack else (::returnToParent),
         actions = {
-            GlassTextButton(text = "下载设置", onClick = { showDownloadSettings = true })
+            if (visiblePage == "setup" || visiblePage == "manage") {
+                GlassTextButton(text = "下载设置", onClick = { showDownloadSettings = true })
+            }
         },
     ) {
-        SectionHeader("运行状态")
+        if (visiblePage == "home" || visiblePage == "manage") {
+        SectionHeader("本机酒馆")
         ListGroup {
             ListRow(
                 title = status,
@@ -165,104 +204,147 @@ fun EmbeddedSettingsPage(
             }
         }
 
-        if (instance?.managed != true) {
-            SectionHeader("首次设置")
+        }
+        if (visiblePage == "home") {
+            if (instance?.managed == true) {
+                GlassPrimaryButton(
+                    text = if (instance?.httpReady == true) "打开酒馆" else "管理本机酒馆",
+                    enabled = !operations.busy,
+                    onClick = {
+                        if (instance?.httpReady == true) {
+                            activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
+                        } else page = "manage"
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                ListGroup {
+                    ListRow(title = "开始使用", subtitle = "从网络获取或导入已有酒馆，原文件保留。电脑初始化的支持状态可在下一步查看。")
+                }
+                GlassPrimaryButton(text = "添加我的酒馆", enabled = instance != null && !operations.busy,
+                    onClick = { page = "setup" }, modifier = Modifier.fillMaxWidth())
+            }
+            SectionHeader("管理")
+            ListGroup {
+                if (instance?.managed == true) {
+                    ListRow(title = "运行与更新", subtitle = "启停服务、查看位置与更新版本",
+                        onClick = { page = "manage" }, trailing = { TrailingChevron() })
+                    RowDivider()
+                }
+                ListRow(title = "电脑与同步", subtitle = "连接设备、选择共享范围、接收后再确认导入",
+                    onClick = onOpenDevices, trailing = { TrailingChevron() })
+                RowDivider()
+                ListRow(title = "安装与运行记录", subtitle = "查看进度、继续未完成任务或恢复版本",
+                    onClick = { page = "history" }, trailing = { TrailingChevron() })
+            }
+        }
+
+        if (visiblePage == "computer") {
+            ComputerInitializationContent(node = node, onOpenDevices = onOpenDevices)
+        }
+        if (visiblePage == "setup" && instance?.managed == true) {
+            ListGroup { ListRow(title = "酒馆已准备好", subtitle = "安装与资料保留在应用专属目录，现在可以启动服务。") }
+            GlassPrimaryButton(text = "前往运行与更新", onClick = { page = "manage" }, modifier = Modifier.fillMaxWidth())
+        }
+        if (visiblePage == "setup" && instance?.managed != true) {
+            SectionHeader("1 · 选择来源")
+            ListGroup {
+                ListRow(title = "来源与目标不同", subtitle = "网络下载、电脑接收和已有文件夹都是来源。当前运行目标固定为应用专属目录，不会把系统选择的文件夹作为安装目标。")
+            }
+            SectionHeader("推荐方式")
             ListGroup {
                 ListRow(
-                    title = "已有文件夹",
-                    subtitle = "选择可访问的酒馆目录，导入到内置运行位置",
-                    onClick = if (busy) null else ({ folderPicker.launch(null) }),
-                )
-                RowDivider()
-                ListRow(
-                    title = "GitHub 下载",
-                    subtitle = "获取官方 release 并准备本机依赖",
-                    onClick = if (busy) null else ({
-                        launchTask(manager.createGithubInstall(githubMirror, npmRegistry))
-                    }),
+                    title = "从网络获取",
+                    subtitle = "下载酒馆源码与本机依赖，适合第一次使用",
+                    onClick = if (operations.busy) null else ({ confirmDownload = true }),
+                    trailing = { TrailingChevron() },
                 )
                 RowDivider()
                 ListRow(
                     title = "从电脑初始化",
-                    subtitle = if (sourceGroups.isEmpty()) "连接电脑并接收完整酒馆目录后继续" else "选择已校验接收的酒馆目录",
-                    onClick = if (busy) null else ({
-                        if (sourceGroups.isEmpty()) {
-                            node.start()
-                            notice = "请在电脑上连接此设备并共享完整酒馆目录，接收完成后返回此页。"
-                            onOpenDevices()
-                        } else if (sourceGroups.size == 1) {
-                            val group = sourceGroups.single()
-                            val roots = manager.computerRoots(group)
-                            when {
-                                roots.isEmpty() -> notice = "接收内容中没有完整的酒馆实例。"
-                                roots.size == 1 -> launchTask(manager.createComputerImport(group, roots.single()))
-                                else -> {
-                                    pendingComputerGroup = group
-                                    computerRoots = roots
-                                }
-                            }
-                        } else {
-                            pendingComputerGroup = null
-                            notice = "选择一组已校验的电脑接收内容。"
-                        }
-                    }),
+                    subtitle = "按实例与内容类别迁移，查看当前支持状态",
+                    onClick = if (operations.busy) null else ({ page = "computer" }),
+                    trailing = { TrailingChevron() },
                 )
             }
+            SectionHeader("已有文件")
+            ListGroup {
+                ListRow(title = "选择来源文件夹", subtitle = "读取已有酒馆并复制到应用专属目录；不改变原文件夹",
+                    onClick = if (operations.busy) null else ({ folderPicker.launch(null) }), trailing = { TrailingChevron() })
+            }
+            SectionHeader("2 · 确认运行目标")
+            ListGroup {
+                ListRow(title = "应用专属运行副本", subtitle = "${context.filesDir.absolutePath}/embedded/tavern")
+                RowDivider()
+                ListRow(title = "资料单独保留", subtitle = "已有资料会保留在独立目录，导入完成后显示实际位置。外部文件夹仅用作读取来源，不会原位运行。")
+                RowDivider()
+                ListRow(title = "电脑接收说明", subtitle = "完整初始化需要专用实例传输流程，当前尚未启用。设备页的通用文件接收不能替代大实例初始化；源端清单限制也不等于手机暂存配额。")
+            }
+            if (hasBundledTavern) {
             SectionHeader("随包版本")
             ListGroup {
                 ListRow(
                     title = "准备随包酒馆",
                     subtitle = "使用 APK 内的固定版本，之后可从 GitHub 更新",
-                    onClick = if (busy) null else ({
-                        busy = true
+                    onClick = if (operations.busy) null else ({
+                        operations.busy = true
                         status = "正在准备随包版本"
                         scope.launch {
                             try {
                                 withContext(Dispatchers.IO) { EmbeddedHost.prepare(context) }
-                                notice = "随包酒馆已准备，可以启动。"
+                                operations.notice = "随包酒馆已准备，可以启动。"
                             } catch (error: Exception) {
-                                notice = error.message ?: "准备失败，可重试。"
-                            } finally { busy = false }
+                                operations.notice = error.message ?: "准备失败，可重试。"
+                            } finally { operations.busy = false }
                         }
                     }),
                 )
             }
-        } else {
-            SectionHeader("实例")
+            }
+        }
+        if (visiblePage == "manage" && instance?.managed == true) {
+            SectionHeader("实例与位置")
+            ListGroup {
+                ListRow(title = "运行目录", subtitle = instance?.installPath?.ifBlank { "尚未建立" })
+                RowDivider()
+                ListRow(title = "资料目录", subtitle = instance?.dataRoot?.ifBlank { "尚未建立" })
+            }
+            SectionHeader("更新")
             ListGroup {
                 ListRow(
                     title = "更新酒馆",
                     subtitle = if (instance?.source in AndroidSetupManager.UPDATEABLE_SOURCES) "检查本地改动并准备恢复点" else "当前实例暂不可更新",
-                    onClick = if (busy || instance?.source !in AndroidSetupManager.UPDATEABLE_SOURCES) null else ({
+                    onClick = if (operations.busy || instance?.source !in AndroidSetupManager.UPDATEABLE_SOURCES) null else ({
                         launchTask(manager.createGithubUpdate(githubMirror, npmRegistry))
                     }),
                 )
             }
         }
 
+        if (visiblePage == "manage") {
         SectionHeader("酒馆操作")
         ListGroup {
             ListRow(
                 title = "启动酒馆",
                 subtitle = "启动本机服务",
-                onClick = if (busy || instance?.managed != true || instance?.httpReady == true) null else ({
-                    busy = true
+                onClick = if (operations.busy || instance?.managed != true || instance?.httpReady == true) null else ({
+                    operations.busy = true
                     scope.launch {
                         try { withContext(Dispatchers.IO) { EmbeddedHost.start(context) } }
-                        catch (error: Exception) { notice = error.message ?: "启动未完成，可重试。" }
-                        finally { busy = false }
+                        catch (error: Exception) { operations.notice = error.message ?: "启动未完成，可重试。" }
+                        finally { operations.busy = false }
                     }
                 }),
             )
             RowDivider()
             ListRow(
                 title = "停止酒馆",
-                onClick = if (busy || instance?.managed != true || instance?.state == "stopped") null else ({
-                    busy = true
+                onClick = if (operations.busy || instance?.managed != true || instance?.state == "stopped") null else ({
+                    operations.busy = true
                     scope.launch {
                         try { withContext(Dispatchers.IO) { EmbeddedHost.stop(context) } }
-                        catch (error: Exception) { notice = error.message ?: "停止未完成。" }
-                        finally { busy = false }
+                        catch (error: Exception) { operations.notice = error.message ?: "停止未完成。" }
+                        finally { operations.busy = false }
                     }
                 }),
             )
@@ -271,12 +353,13 @@ fun EmbeddedSettingsPage(
                 title = "打开酒馆",
                 subtitle = if (instance?.httpReady == true) "在浏览器中打开本机服务" else "服务就绪后可打开",
                 onClick = if (instance?.httpReady == true) ({
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
+                    activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
                 }) else null,
             )
         }
 
-        if (busy) {
+        }
+        if (operations.busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
             currentTask?.let { task ->
                 SectionHeader("正在处理")
@@ -292,13 +375,16 @@ fun EmbeddedSettingsPage(
                 }
             }
         }
-        if (notice.isNotEmpty()) {
+        if (operations.notice.isNotEmpty()) {
             SectionHeader("设置状态")
-            ListGroup { ListRow(title = notice) }
+            ListGroup { ListRow(title = operations.notice) }
         }
 
+        if (visiblePage == "history" && instance?.managed == true) {
+            GlassSecondaryButton(text = "前往运行与更新", onClick = { page = "manage" }, modifier = Modifier.fillMaxWidth())
+        }
         val recent = setupTasks.take(5)
-        if (recent.isNotEmpty()) {
+        if (visiblePage == "history" && recent.isNotEmpty()) {
             SectionHeader("安装与更新")
             ListGroup {
                 recent.forEachIndexed { index, task ->
@@ -319,7 +405,7 @@ fun EmbeddedSettingsPage(
                         if (task.state == "needs_confirmation") {
                             GlassPrimaryButton(
                                 text = "保存恢复点并继续更新",
-                                enabled = !busy,
+                                enabled = !operations.busy,
                                 onClick = {
                                     manager.requestLocalChangeConfirmation(task.id)
                                     launchTask(manager.store.get(task.id) ?: task.copy(allowLocalChanges = true))
@@ -329,7 +415,7 @@ fun EmbeddedSettingsPage(
                         } else if (task.state in setOf("failed", "interrupted", "cancelled")) {
                             GlassSecondaryButton(
                                 text = "继续此任务",
-                                enabled = !busy,
+                                enabled = !operations.busy,
                                 onClick = {
                                     manager.resume(task.id, githubMirror, npmRegistry)?.let(::launchTask)
                                 },
@@ -339,13 +425,13 @@ fun EmbeddedSettingsPage(
                         if (task.recoveryPath.isNotBlank()) {
                             GlassTextButton(
                                 text = "恢复更新前版本",
-                                enabled = !busy,
+                                enabled = !operations.busy,
                                 onClick = {
                                     scope.launch {
-                                        busy = true
-                                        try { manager.restoreRecovery(task.recoveryPath); notice = "已恢复更新前版本。" }
-                                        catch (error: Exception) { notice = error.message ?: "恢复失败，当前文件已保留。" }
-                                        finally { busy = false; setupTasks = manager.store.tasks() }
+                                        operations.busy = true
+                                        try { manager.restoreRecovery(task.recoveryPath); operations.notice = "已恢复更新前版本。" }
+                                        catch (error: Exception) { operations.notice = error.message ?: "恢复失败，当前文件已保留。" }
+                                        finally { operations.busy = false; setupTasks = manager.store.tasks() }
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -356,7 +442,10 @@ fun EmbeddedSettingsPage(
             }
         }
 
-        if (runtimeTasks.isNotEmpty()) {
+        if (visiblePage == "history" && recent.isEmpty() && runtimeTasks.isEmpty()) {
+            ListGroup { EmptyState("还没有安装或运行记录。添加酒馆后，任务进度和恢复操作会显示在这里。") }
+        }
+        if (visiblePage == "history" && runtimeTasks.isNotEmpty()) {
             SectionHeader("运行记录")
             ListGroup {
                 runtimeTasks.takeLast(3).asReversed().forEachIndexed { index, task ->
@@ -379,6 +468,20 @@ fun EmbeddedSettingsPage(
         }
     }
 
+    }
+    if (confirmDownload) {
+        AlertDialog(
+            onDismissRequest = { confirmDownload = false },
+            title = { Text("从网络获取酒馆") },
+            text = { Text("将下载酒馆源码与依赖并准备应用专属运行副本。下载需要网络与可用空间；可在下载设置中选择镜像。任务记录会保留失败或中断后的继续入口。") },
+            confirmButton = { TextButton(onClick = {
+                confirmDownload = false
+                launchTask(manager.createGithubInstall(githubMirror, npmRegistry))
+                page = "history"
+            }) { Text("开始下载") } },
+            dismissButton = { TextButton(onClick = { confirmDownload = false }) { Text("取消") } },
+        )
+    }
     if (showDownloadSettings) {
         AlertDialog(
             onDismissRequest = { showDownloadSettings = false },
@@ -412,67 +515,25 @@ fun EmbeddedSettingsPage(
         )
     }
 
-    if (pendingTree != null && candidates.size > 1) {
+    if (pendingTree != null && candidates.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { pendingTree = null; candidates = emptyList() },
-            title = { Text("选择酒馆目录") },
+            title = { Text("确认导入来源") },
             text = {
-                Column {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Text("所选文件夹是来源，将复制到应用专属目录。原文件保留；点击下方目录开始导入。")
                     candidates.forEach { candidate ->
                         TextButton(onClick = {
                             val uri = pendingTree
                             pendingTree = null
                             candidates = emptyList()
-                            if (uri != null) launchTask(manager.createSafImport(uri, candidate.relativePath))
+                            if (uri != null) {
+                                launchTask(manager.createSafImport(uri, candidate.relativePath))
+                                page = "history"
+                            }
                         }) {
                             Text(candidate.relativePath.ifEmpty { "所选目录" })
                         }
-                    }
-                }
-            },
-            confirmButton = {},
-        )
-    }
-
-    if (sourceGroups.isNotEmpty() && pendingComputerGroup == null && notice == "选择一组已校验的电脑接收内容。") {
-        AlertDialog(
-            onDismissRequest = { notice = "" },
-            title = { Text("选择电脑目录") },
-            text = {
-                Column {
-                    sourceGroups.forEach { group ->
-                        TextButton(onClick = {
-                            pendingComputerGroup = group
-                            computerRoots = manager.computerRoots(group)
-                            notice = ""
-                            if (computerRoots.size == 1) {
-                                val task = manager.createComputerImport(group, computerRoots.single())
-                                pendingComputerGroup = null
-                                launchTask(task)
-                            }
-                        }) {
-                            Text("${node.peerName(group.peerId)} · ${group.files.size} 项 · ${stsync.android.NativeInbox.formatBytes(group.totalBytes)}")
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-        )
-    }
-
-    if (pendingComputerGroup != null && computerRoots.size > 1) {
-        val group = pendingComputerGroup!!
-        AlertDialog(
-            onDismissRequest = { pendingComputerGroup = null; computerRoots = emptyList() },
-            title = { Text("选择酒馆实例") },
-            text = {
-                Column {
-                    computerRoots.forEach { path ->
-                        TextButton(onClick = {
-                            pendingComputerGroup = null
-                            computerRoots = emptyList()
-                            launchTask(manager.createComputerImport(group, path))
-                        }) { Text(path.ifEmpty { "共享目录根目录" }) }
                     }
                 }
             },

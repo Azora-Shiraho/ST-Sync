@@ -12,6 +12,7 @@ target_compile_definitions(stsync_core_tests PRIVATE
 set_target_properties(stsync_core_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
 add_executable(stsync_protocol_tests
+    unit/bootstrap_tests.cpp
     unit/protocol_tests.cpp
     unit/test_main.cpp)
 target_link_libraries(stsync_protocol_tests PRIVATE stsync::protocol)
@@ -95,3 +96,13 @@ endfunction()
 
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL stsync_register_desktop_self_check
     "${CMAKE_CURRENT_BINARY_DIR}/desktop-self-check.txt")
+
+# File-derived UI labels are intentionally testable without Qt or user data.
+add_executable(stsync_tavern_display_tests
+    unit/tavern_display_tests.cpp
+    unit/test_main.cpp
+    ../apps/desktop/src/engine/tavern_content.cpp)
+target_include_directories(stsync_tavern_display_tests PRIVATE
+    unit ../apps/desktop/src)
+target_link_libraries(stsync_tavern_display_tests PRIVATE stsync::core)
+add_test(NAME tavern_display COMMAND stsync_tavern_display_tests)

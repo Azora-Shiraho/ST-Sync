@@ -117,6 +117,9 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
     private var mode = Mode.IDLE
     private var current: Transfer? = null
     private val pending = ArrayDeque<NativeInbox.Entry>()
+    // Remember selected but not yet started files across pause/failure. This
+    // authority belongs only to the current manifest/session.
+    private val selectedPaths = mutableSetOf<String>()
     private var manifestEntries: List<NativeInbox.Entry> = emptyList()
     private var manifestMapping = ""
     private var manifestRoot = ""
@@ -213,6 +216,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         peerId = event.peerId
         peerName = event.peerName
         capabilities = event.capabilities
+        selectedPaths.clear()
         manifestEntries = emptyList()
         manifestMapping = ""
         manifestRoot = ""
@@ -252,6 +256,8 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         abortCurrent("interrupted")
         pending.clear()
         transport = null
+        selectedPaths.clear()
+        queryId = ""
         mode = Mode.IDLE
         publish {
             it.copy(
@@ -298,9 +304,12 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             }
             return
         }
-        if (mode == Mode.MANIFEST) return
-        if (state.value.receiving) return
+        if (mode != Mode.IDLE || current != null || state.value.receiving) {
+            publish { it.copy(message = "请等待当前操作结束后刷新清单") }
+            return
+        }
         pending.clear()
+        selectedPaths.clear()
         manifestEntries = emptyList()
         manifestMapping = ""
         manifestRoot = ""
@@ -437,6 +446,10 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
     // ---------------------------------------------------------------- receive ---
 
     private fun beginReceive(paths: List<String>) {
+        if (mode != Mode.IDLE) {
+            publish { it.copy(message = "请等待清单或任务查询完成后接收") }
+            return
+        }
         val link = transport
         if (link == null) {
             publish { it.copy(message = "连接已断开，请重新连接后继续接收") }
@@ -462,7 +475,9 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             return
         }
         pending.clear()
-        selected.forEach { pending.addLast(it) }
+        selectedPaths.clear()
+        current?.entry?.path?.let { selectedPaths.add(it) }
+        selected.forEach { selectedPaths.add(it.path); pending.addLast(it) }
         publish { it.copy(paused = false, receiving = true, message = "", lastError = "") }
         startNext()
     }
@@ -760,22 +775,22 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
     }
 
     private fun resumeReceive() {
+        if (mode != Mode.IDLE || !state.value.scopeReady || transport == null) {
+            publish { it.copy(message = "请先连接电脑并等待清单或任务查询完成") }
+            return
+        }
         if (current != null) {
             publish { it.copy(paused = false) }
             return
         }
-        val failed = state.value.entries.filter { it.state == "failed" || it.state == "interrupted" }
-        val unverified = state.value.entries.filter { it.state == "none" }
-        val candidates = (failed + unverified).distinctBy { it.path }
+        val candidates = state.value.entries.filter {
+            nativeResumeCandidate(it.state, it.path in selectedPaths)
+        }.map { it.path }.toSet()
         if (candidates.isEmpty()) {
             publish { it.copy(paused = false, message = "没有需要继续接收的内容") }
             return
         }
-        pending.clear()
-        manifestEntries.filter { entry -> candidates.any { it.path == entry.path } }
-            .forEach { pending.addLast(it) }
-        publish { it.copy(paused = false, receiving = true, message = "") }
-        startNext()
+        beginReceive(candidates.toList())
     }
 
     // ------------------------------------------------------------ task query ---
@@ -790,7 +805,10 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             publish { it.copy(queryAvailable = false, taskQuery = "对方版本暂不支持任务查询") }
             return
         }
-        if (mode == Mode.QUERY) return
+        if (mode != Mode.IDLE || current != null || state.value.receiving) {
+            publish { it.copy(taskQuery = "请等待清单或文件接收完成后查询电脑任务") }
+            return
+        }
         queryId = UUID.randomUUID().toString()
         queryAttempts = 0
         sendQuery(link)
@@ -817,7 +835,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
 
     private fun handleTaskResult(body: JSONObject) {
         val returned = body.optString("query_id")
-        if (returned.isEmpty() || returned != queryId) return
+        if (mode != Mode.QUERY || returned.isEmpty() || returned != queryId) return
         val array = body.optJSONArray("tasks") ?: JSONArray()
         val views = mutableListOf<TaskView>()
         for (index in 0 until array.length()) {
@@ -835,6 +853,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             )
         }
         mode = Mode.IDLE
+        queryId = ""
         queryAttempts = 0
         publish {
             it.copy(
@@ -851,18 +870,8 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         val categoryName = body.optString("category_name")
         val retryable = body.optBoolean("retryable", false)
         val detail = body.optString("detail")
-        val friendly = when (categoryName) {
-            "authorization_denied" -> "电脑端未授权共享或共享范围已失效，请重新查看清单"
-            "content_mismatch" -> "校验失败：接收内容与摘要不一致，可重试"
-            "transfer_interrupted" -> "接收中断，可重试"
-            "service_busy" -> "电脑端正忙，请稍后重试"
-            "quota_exceeded" -> "暂存空间不足，请清理后重试"
-            "storage_unavailable" -> "暂存位置暂时不可用，请稍后重试"
-            "not_implemented" -> "对方版本暂不支持此操作"
-            "task_not_found" -> "电脑端找不到此任务记录"
-            "unsupported_capability" -> "对方版本暂不支持此操作"
-            else -> "接收失败，已校验的内容和原有暂存仍保留；请查看任务状态后重试"
-        }
+        val requestingManifest = mode == Mode.MANIFEST
+        val friendly = nativeRemoteFailureMessage(categoryName, requestingManifest, detail)
         if (mode == Mode.QUERY) {
             if (retryable && queryAttempts + 1 < QUERY_ATTEMPTS) {
                 queryAttempts += 1
@@ -898,7 +907,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                 lastError = friendly,
                 diagnosticError = "$categoryName ($category): $detail",
                 message = friendly,
-                manifestState = if (it.manifestState.startsWith("正在获取")) "获取清单失败：" + friendly else it.manifestState,
+                manifestState = if (requestingManifest) "获取清单失败：" + friendly else it.manifestState,
             )
         }
         refreshViews()
@@ -1024,3 +1033,45 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         private const val QUERY_ATTEMPTS = 3
     }
 }
+
+// Remote errors describe the computer, not the phone's local staging storage.
+// Keep this formatter independent of Android so its phase-specific wording can
+// be checked without a device or a live transport.
+internal fun nativeRemoteFailureMessage(categoryName: String, requestingManifest: Boolean, detail: String): String {
+    val friendly = when (categoryName) {
+        "authorization_denied" -> "电脑端未授权共享或共享范围已失效，请重新查看清单"
+        "content_mismatch" -> "校验失败：接收内容与摘要不一致，可重试"
+        "transfer_interrupted" -> "接收中断，可重试"
+        "service_busy" -> "电脑端正忙，请稍后重试"
+        "quota_exceeded" -> if (requestingManifest) {
+            "电脑共享范围超过限制，请缩小共享范围后重试（最多 4096 个文件、64 层目录、单文件 8 GiB、总量 64 GiB）"
+        } else {
+            "电脑端报告配额超限，请查看电脑端详情后重试"
+        }
+        "storage_unavailable" -> if (requestingManifest) {
+            "电脑共享目录暂时不可读，请检查电脑端目录和权限后重试"
+        } else {
+            "电脑端存储暂时不可用，请检查电脑端后重试"
+        }
+        "not_implemented", "unsupported_capability" -> "对方版本暂不支持此操作"
+        "task_not_found" -> "电脑端找不到此任务记录"
+        else -> "接收失败，已校验的内容和原有暂存仍保留；请查看任务状态后重试"
+    }
+    if (categoryName != "quota_exceeded" && categoryName != "storage_unavailable") return friendly
+    // Treat peer text as plain diagnostic data, not instructions. Bound it and
+    // remove controls and bidi overrides before placing it on the main surface.
+    val visibleDetail = detail.take(1024).map { character ->
+        when {
+            character.isISOControl() -> ' '
+            character in '\u202a'..'\u202e' || character in '\u2066'..'\u2069' -> ' '
+            else -> character
+        }
+    }.joinToString("").trim().take(240)
+    return if (visibleDetail.isEmpty()) friendly else "$friendly。电脑详情：$visibleDetail"
+}
+
+// A never-started file needs explicit selection in the current manifest. A
+// persisted unfinished record is evidence of a previously requested transfer.
+internal fun nativeResumeCandidate(state: String, selected: Boolean): Boolean =
+    state == "failed" || state == "interrupted" || state == "pending" ||
+        (state == "none" && selected)

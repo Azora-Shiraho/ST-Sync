@@ -294,7 +294,23 @@ bool verify_preview_item(const SyncItem& item, const std::string& source_root,
                          const std::string& target_root, std::string& detail) {
     // A confirmation is only valid while both ends still hold the content the
     // preview compared, so it is checked like an executable entry.
-    const core::SyncAction action = item.entry.judgement.action;
+    const core::SyncAction action = core::effective_action(item.entry);
+    const auto check_snapshot = [&](const core::EntrySnapshot& snapshot, const std::string& root) {
+        const auto path = resolve_item_path(root, item.path);
+        if (snapshot.is_present()) {
+            std::uint64_t size = 0;
+            std::string digest;
+            return read_identity(path, &size, &digest) && content_matches(snapshot.content, size, digest);
+        }
+        std::error_code error;
+        const auto status = fs::symlink_status(path, error);
+        return (!error && !fs::exists(status)) || error == std::errc::no_such_file_or_directory;
+    };
+    const auto check_deletion = [&]() {
+        if (check_snapshot(item.states.local, source_root) && check_snapshot(item.states.remote, target_root)) return true;
+        detail = "删除复核发现内容改变或重新出现: " + item.path;
+        return false;
+    };
 
     switch (action) {
         case core::SyncAction::kCopyLocalToRemote:
@@ -333,15 +349,9 @@ bool verify_preview_item(const SyncItem& item, const std::string& source_root,
             }
             return true;
         }
-        case core::SyncAction::kPropagateDeleteToRemote: {
-            // The local end deleted the file. Its state is what will be applied,
-            // so a new local file changes the plan.
-            if (item.states.local.is_present()) {
-                detail = "预览后源端重新出现内容: " + item.path;
-                return false;
-            }
-            return true;
-        }
+        case core::SyncAction::kPropagateDeleteToRemote:
+        case core::SyncAction::kConfirmDeletion:
+            return check_deletion();
         case core::SyncAction::kCopyRemoteToLocal: {
             const core::ContentId& expected = item.states.remote.content;
             if (!expected.has_identity()) {
@@ -359,26 +369,8 @@ bool verify_preview_item(const SyncItem& item, const std::string& source_root,
             }
             return true;
         }
-        case core::SyncAction::kPropagateDeleteToLocal: {
-            // The target is deleted by this action, and the record says the peer
-            // still had content at preview time. A change there means the plan is
-            // no longer about the same situation.
-            const core::ContentId& expected = item.states.remote.content;
-            if (!expected.has_identity()) {
-                return true;
-            }
-            std::uint64_t size = 0;
-            std::string digest;
-            if (!read_identity(resolve_item_path(target_root, item.path), &size, &digest)) {
-                detail = "预览后对端内容消失: " + item.path;
-                return false;
-            }
-            if (!content_matches(expected, size, digest)) {
-                detail = "预览后对端内容变化: " + item.path;
-                return false;
-            }
-            return true;
-        }
+        case core::SyncAction::kPropagateDeleteToLocal:
+            return check_deletion();
     }
     return true;
 }
@@ -421,23 +413,8 @@ bool decide(SyncSession& session, const std::string& path, core::DecisionChoice 
         if (entry.path != path) {
             continue;
         }
-        // decide() only accepts conflicts, which is exactly the rule that keeps a
-        // batch from changing an independent addition.
-        if (!core::is_conflict(entry)) {
-            return false;
-        }
-        if (choice == core::DecisionChoice::kKeepBothRenamed && target_name.empty()) {
-            if (entry.peer_path.empty()) {
-                return false;
-            }
-        }
-        if (applied) {
-            continue;
-        }
-        entry.decision = choice;
-        if (!target_name.empty()) {
-            entry.peer_path = target_name;
-        }
+        const std::string peer_path = target_name.empty() ? entry.peer_path : target_name;
+        if (!core::apply_decision(session.plan, entry.decision_key, choice, peer_path)) return false;
         applied = true;
         item->entry = entry;
     }
@@ -466,6 +443,9 @@ std::size_t decide_batch(SyncSession& session, const std::vector<std::string>& p
     }
     std::size_t applied = 0;
     for (const std::string& path : paths) {
+        const SyncItem* item = session.find(path);
+        // Destructive ordinary deletions are opted in individually only.
+        if (item && !core::is_conflict(item->entry) && choice != core::DecisionChoice::kSkip) continue;
         if (decide(session, path, choice, {})) {
             ++applied;
         }

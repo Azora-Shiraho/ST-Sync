@@ -244,7 +244,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_statusPoll->setInterval(1000);
     connect(m_statusPoll, &QTimer::timeout, this, [this] {
         if (m_runner != nullptr) {
-            m_runner->refresh();
+            m_runner->request_refresh();
         }
     });
     refresh();
@@ -257,7 +257,7 @@ void TavernPage::setProfile(const Profile& profile) {
 
 void TavernPage::activate() {
     if (m_runner != nullptr) {
-        m_runner->refresh();
+        m_runner->request_refresh();
     }
     refresh();
 }
@@ -335,7 +335,7 @@ void TavernPage::startProcess() {
         showError(QStringLiteral("运行层尚未接入，无法启动；请重新打开应用后再试。"));
         return;
     }
-    const QString error = m_runner->start(false);
+    const QString error = m_runner->request_start(false) ? QString() : QStringLiteral("实例操作进行中，请稍候。");
     if (!error.isEmpty()) {
         showError(error);
     }
@@ -355,7 +355,7 @@ void TavernPage::stopProcess() {
     }
     // A manual stop advances the intent version inside the runner; the runner
     // re-checks the recorded process identity before it ends anything.
-    const QString error = m_runner->stop(true);
+    const QString error = m_runner->request_stop(true) ? QString() : QStringLiteral("停止请求未能开始。");
     if (!error.isEmpty()) {
         showError(error);
     }
@@ -378,7 +378,7 @@ void TavernPage::refresh() {
 
     m_empty->setVisible(!configured);
     m_details->setVisible(configured);
-    m_startButton->setEnabled(configured);
+    m_startButton->setEnabled(configured && !(m_runner && (m_runner->busy() || m_runner->maintenance())));
     m_startButton->setToolTip(configured ? QStringLiteral("启动本机酒馆进程")
                                          : QStringLiteral("请先在首次设置中接管酒馆目录"));
     m_stopButton->setEnabled(configured);

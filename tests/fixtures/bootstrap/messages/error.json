@@ -1,0 +1,1 @@
+{"bootstrap":{"job_id":"job","mapping_id":"mapping","op":"error","root_id":"root","snapshot_id":"snapshot","version":1},"category":12,"category_name":"storage_unavailable","detail":"source not readable","kind":"error","protocol":"1.0","request_id":"request","retryable":true,"session_id":"session","task_id":"job"}

@@ -52,6 +52,10 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/tavern_runner.cpp
     src/runtime/task_controller.hpp
     src/runtime/task_controller.cpp
+    src/runtime/native_bootstrap.hpp
+    src/runtime/native_bootstrap.cpp
+    src/runtime/component_prepare.hpp
+    src/runtime/component_prepare.cpp
     src/runtime/install_controller.hpp
     src/runtime/install_controller.cpp
     src/runtime/sync_controller.hpp

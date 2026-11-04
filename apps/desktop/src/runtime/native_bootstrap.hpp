@@ -1,0 +1,33 @@
+#pragma once
+#include "runtime/native_share.hpp"
+#include <QJsonObject>
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <thread>
+
+namespace stsync::desktop {
+// Independent bootstrap index. Only a completed index is readable. The index
+// contains no live credentials and never becomes a daily-sync manifest.
+class NativeBootstrapSource {
+public:
+    explicit NativeBootstrapSource(QString directory);
+    ~NativeBootstrapSource();
+    bool start(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error);
+    void cancel();
+    bool busy() const;
+    QString snapshot() const;
+    bool page(const NativeShareMapping& mapping, const QString& snapshot,
+              quint64 cursor, QJsonObject* output, QString* error) const;
+    bool entry(const NativeShareMapping& mapping, const QString& snapshot,
+               quint64 index, ManifestEntry* output, QString* error) const;
+    // Wire-compatible path validation, independent of filesystem availability.
+    static bool valid_relative_path(const QString& path);
+    static bool unchanged(const NativeShareMapping& mapping, const ManifestEntry& entry);
+private:
+    struct Work;
+    QString m_directory;
+    std::shared_ptr<Work> m_work;
+    std::thread m_thread;
+};
+} // namespace stsync::desktop

@@ -1,4 +1,6 @@
-param()
+# Default APK keeps Node/npm and downloads the pinned Tavern source on first use.
+# Pass -IncludeTavern for the optional offline bundle.
+param([switch]$IncludeTavern)
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $components = Join-Path $repo 'build/components'
@@ -20,19 +22,28 @@ if (!(Test-Path -LiteralPath $sourceArchive)) {
 }
 $source = Join-Path $tavern "SillyTavern-$commit"
 if ((Get-FileHash -LiteralPath $sourceArchive).Hash -ne 'c1fd49f2b4a2ccc6731c901e04a7696eb8f91c66abba22df56ccd8bffa8d56bd') { throw 'Source checksum mismatch.' }
-if (!(Test-Path -LiteralPath $source)) {
+if (Test-Path -LiteralPath $source) { Remove-Item -LiteralPath $source -Recurse -Force }
+& {
     & tar.exe -xf $sourceArchive -C $tavern
     if ($LASTEXITCODE) { throw 'Source extraction failed.' }
 }
-Push-Location $source
-try {
-    & npm.cmd ci --omit=dev --ignore-scripts --os=android --cpu=x64 --no-audit --no-fund
-    if ($LASTEXITCODE) { throw 'Dependency preparation failed.' }
-} finally { Pop-Location }
+$assets = Join-Path $repo 'apps/android/app/src/main/assets'
+New-Item -ItemType Directory -Force $assets | Out-Null
 $bundle = Join-Path $tavern 'embedded-tavern.zip'
-& tar.exe -a -cf $bundle -C $source .
-if ($LASTEXITCODE) { throw 'Component packaging failed.' }
-Copy-Item -LiteralPath $bundle -Destination (Join-Path $repo 'apps/android/app/src/main/assets/embedded-tavern.zip')
+$packagedBundle = Join-Path $assets 'embedded-tavern.zip'
+if ($IncludeTavern) {
+    Push-Location $source
+    try {
+        & npm.cmd ci --omit=dev --ignore-scripts --os=android --cpu=x64 --no-audit --no-fund
+        if ($LASTEXITCODE) { throw 'Dependency preparation failed.' }
+    } finally { Pop-Location }
+    & tar.exe -a -cf $bundle -C $source .
+    if ($LASTEXITCODE) { throw 'Component packaging failed.' }
+    Copy-Item -LiteralPath $bundle -Destination $packagedBundle
+} elseif (Test-Path -LiteralPath $packagedBundle) {
+    # Remove only the generated asset, never user instances or source caches.
+    Remove-Item -LiteralPath $packagedBundle -Force
+}
 $npmSource = Join-Path $env:ProgramFiles 'nodejs/node_modules/npm'
 $npmPackage = Get-Content -LiteralPath (Join-Path $npmSource 'package.json') -Raw | ConvertFrom-Json
 if ($npmPackage.version -ne '11.6.2') { throw "Expected the pinned npm 11.6.2 package; found $($npmPackage.version)." }
@@ -47,6 +58,7 @@ Copy-Item -LiteralPath $npmBundle -Destination (Join-Path $repo 'apps/android/ap
     runtimeDigest = (Get-FileHash -LiteralPath $archive).Hash
     sourceDigest = (Get-FileHash -LiteralPath $sourceArchive).Hash
     lockDigest = (Get-FileHash -LiteralPath (Join-Path $source 'package-lock.json')).Hash
-    bundleDigest = (Get-FileHash -LiteralPath $bundle).Hash
+    distribution = $(if ($IncludeTavern) { 'bundled' } else { 'download' })
+    bundleDigest = $(if ($IncludeTavern) { (Get-FileHash -LiteralPath $bundle).Hash } else { '' })
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $tavern 'component-manifest.json') -Encoding UTF8
 Copy-Item -LiteralPath (Join-Path $tavern 'component-manifest.json') -Destination (Join-Path $repo 'apps/android/app/src/main/assets/embedded-components.json')

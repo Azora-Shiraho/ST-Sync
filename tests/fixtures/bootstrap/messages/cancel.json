@@ -1,0 +1,1 @@
+{"bootstrap":{"job_id":"job","mapping_id":"mapping","op":"cancel","root_id":"root","snapshot_id":"snapshot","version":1},"kind":"task_cancel","protocol":"1.0","request_id":"request","session_id":"session","task_id":"job"}

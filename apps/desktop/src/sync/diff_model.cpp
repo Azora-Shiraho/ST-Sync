@@ -73,6 +73,10 @@ QString decisionText(const DiffRecord& record) {
     // Only rows that ask for a decision may be described as pending; everything
     // else shows a placeholder, so this text agrees with the conflict and
     // pending counters in the summary wherever it is shown.
+    if (record.decision == DecisionChoice::kSkip) return QStringLiteral("暂缓，不推进共识");
+    const auto action = record_effective_action(record);
+    if (action == SyncAction::kPropagateDeleteToLocal) return QStringLiteral("将删除本机副本（先回收）");
+    if (action == SyncAction::kPropagateDeleteToRemote) return QStringLiteral("将删除另一端副本（先回收）");
     if (record.decision != DecisionChoice::kUnresolved) {
         return describeDecision(record.decision);
     }
@@ -151,9 +155,20 @@ DiffTableModel::DiffTableModel(QObject* parent) : QAbstractTableModel(parent) {}
 
 void DiffTableModel::setRecords(QVector<DiffRecord> records) {
     beginResetModel();
+    for (auto& record : records) populate_display_identity(record);
     m_records = std::move(records);
     endResetModel();
     emit summaryChanged();
+}
+
+int DiffTableModel::rowForPath(const QString& path) const {
+    int found = -1;
+    for (int row = 0; row < m_records.size(); ++row) {
+        if (m_records[row].path != path) continue;
+        if (found >= 0) return -1; // An ambiguous identity must never select a target.
+        found = row;
+    }
+    return found;
 }
 
 void DiffTableModel::clearRecords() {
@@ -168,6 +183,7 @@ void DiffTableModel::setRecord(int row, const DiffRecord& record) {
         return;
     }
     m_records[row] = record;
+    populate_display_identity(m_records[row]);
     emit dataChanged(index(row, 0), index(row, kColumnCount - 1));
     emit summaryChanged();
 }
@@ -195,7 +211,7 @@ QVariant DiffTableModel::data(const QModelIndex& index, int role) const {
         case Qt::DisplayRole:
             switch (index.column()) {
                 case kPath:
-                    return record.path;
+                    return record_display_label(record);
                 case kStatus:
                     return describeAction(record.action);
                 case kDirection:
@@ -247,7 +263,7 @@ QVariant DiffTableModel::data(const QModelIndex& index, int role) const {
             return QBrush(tokens.textPrimary);
         case Qt::FontRole:
             if (index.column() == kPath) {
-                return theme.fontMono();
+                return theme.fontBody();
             }
             if (index.column() == kLocal || index.column() == kRemote) {
                 return theme.fontCaption();
@@ -259,18 +275,10 @@ QVariant DiffTableModel::data(const QModelIndex& index, int role) const {
             }
             return static_cast<int>(Qt::AlignLeft | Qt::AlignVCenter);
         case Qt::ToolTipRole: {
-            QString tip = QStringLiteral("%1\n资料类型：%2\n状态：%3（core: %4）\n方向：%5\n本机：%6\n另一端：%7")
-                              .arg(record.path, QString::fromUtf8(tavern_content_label(record.contentKind)),
-                                   describeAction(record.action),
-                                   QString::fromUtf8(stsync::core::to_string(record.action)),
-                                   describeDirection(record.direction),
-                                   formatBytes(record.localSize), formatBytes(record.remoteSize));
-            if (!record.localDigest.isEmpty() || !record.remoteDigest.isEmpty()) {
-                tip += QStringLiteral("\n本机摘要：%1\n另一端摘要：%2")
-                           .arg(record.localDigest.isEmpty() ? QStringLiteral("—") : record.localDigest,
-                                record.remoteDigest.isEmpty() ? QStringLiteral("—")
-                                                              : record.remoteDigest);
-            }
+            QString tip = QStringLiteral("%1\n%2\n状态：%3\n方向：%4\n完整路径与校验摘要请打开详情。")
+                .arg(record_display_label(record), record.displayExplanation,
+                     decisionText(record), describeDirection(record.direction));
+            tip += QStringLiteral("\n文件位置（区分同名文件）：%1").arg(record.path);
             if (!record.note.isEmpty()) {
                 tip += QStringLiteral("\n说明：%1").arg(record.note);
             }
@@ -284,7 +292,7 @@ QVariant DiffTableModel::data(const QModelIndex& index, int role) const {
         }
         case Qt::AccessibleTextRole:
             return QStringLiteral("%1，%2，%3")
-                .arg(record.path, describeAction(record.action), decisionText(record));
+                .arg(record_display_label(record), describeAction(record.action), decisionText(record));
         default:
             break;
     }
@@ -297,7 +305,7 @@ QVariant DiffTableModel::headerData(int section, Qt::Orientation orientation, in
     }
     switch (section) {
         case kPath:
-            return QStringLiteral("文件路径");
+            return QStringLiteral("资料名称（按类型分组）");
         case kStatus:
             return QStringLiteral("状态");
         case kDirection:
@@ -365,6 +373,27 @@ DiffFilterProxy::DiffFilterProxy(QObject* parent) : QSortFilterProxyModel(parent
     setSortCaseSensitivity(Qt::CaseInsensitive);
 }
 
+void DiffFilterProxy::setDisplayGroupFilter(int group) {
+    if (m_displayGroup == group) return;
+    beginFilterChange();
+    m_displayGroup = group;
+    endFilterChange();
+}
+
+bool DiffFilterProxy::lessThan(const QModelIndex& left, const QModelIndex& right) const {
+    const auto* model = qobject_cast<const DiffTableModel*>(sourceModel());
+    if (model && left.column() == DiffTableModel::kPath) {
+        const auto& a = model->record(left.row());
+        const auto& b = model->record(right.row());
+        if (a.displayGroup != b.displayGroup)
+            return static_cast<int>(a.displayGroup) < static_cast<int>(b.displayGroup);
+        const int names = QString::compare(a.displayName, b.displayName, Qt::CaseInsensitive);
+        if (names != 0) return names < 0;
+        return a.path < b.path; // Stable distinction between equal file names.
+    }
+    return QSortFilterProxyModel::lessThan(left, right);
+}
+
 void DiffFilterProxy::setActionFilter(int filter) {
     if (m_actionFilter == filter) {
         return;
@@ -409,6 +438,7 @@ bool DiffFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex& sourceP
     }
     const DiffRecord& record = model->record(sourceRow);
 
+    if (m_displayGroup >= 0 && static_cast<int>(record.displayGroup) != m_displayGroup) return false;
     if (m_conflictsOnly && !isConflictAction(record.action)) {
         return false;
     }
@@ -458,7 +488,8 @@ bool DiffFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex& sourceP
         }
     }
 
-    if (!m_search.isEmpty() && !record.path.contains(m_search, Qt::CaseInsensitive)) {
+    if (!m_search.isEmpty() && !record.path.contains(m_search, Qt::CaseInsensitive) &&
+        !record_display_label(record).contains(m_search, Qt::CaseInsensitive)) {
         return false;
     }
     return true;
