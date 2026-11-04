@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
 import java.security.MessageDigest
+import java.nio.file.Files
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -185,4 +186,89 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
         require(count == job.files)
         return destination
     }
+    @Synchronized fun verifiedDescriptor(jobId: String, check: () -> Unit = {}): BootstrapVerifiedJob {
+        val job = requireNotNull(job(jobId))
+        require(job.state == "ready_for_import" && job.sealed && job.snapshot.isNotEmpty()) { "初始化尚未完整核验" }
+        val categories = job.scope.categories.associateWith { longArrayOf(0, 0) }.toMutableMap()
+        val digest = MessageDigest.getInstance("SHA-256")
+        var count = 0L; var bytes = 0L
+        db.rawQuery("SELECT canonical,verified FROM entries WHERE job=? ORDER BY ordinal", arrayOf(jobId)).use { cursor ->
+            while (cursor.moveToNext()) {
+                check(); require(cursor.getInt(1) == 1)
+                val canonical = cursor.getString(0)
+                val entry = BootstrapProtocol.entry(JSONObject(canonical))
+                require(entry.id == count && entry.size <= job.bytes - bytes)
+                val category = requireNotNull(categories[entry.category])
+                category[0]++; category[1] += entry.size
+                digest.update((canonical + "\n").toByteArray(Charsets.UTF_8)); count++; bytes += entry.size
+            }
+        }
+        require(count == job.files && bytes == job.bytes && BootstrapProtocol.hex(digest) == job.indexDigest)
+        return BootstrapVerifiedJob(jobId, job.scope.peer, job.scope.mapping, job.scope.root, job.snapshot,
+            job.scope.digest(), job.indexDigest, count, bytes,
+            categories.toSortedMap().map { BootstrapCategorySummary(it.key, it.value[0], it.value[1]) })
+    }
+
+    @Synchronized fun verifyMaterialized(jobId: String, directory: File, generatedDependencies: Boolean = false, check: () -> Unit = {}) {
+        verifiedDescriptor(jobId, check)
+        verifyProjection(jobId, directory, "", generatedDependencies, check)
+    }
+
+    @Synchronized fun verifyData(jobId: String, directory: File, check: () -> Unit = {}) {
+        verifiedDescriptor(jobId, check)
+        verifyProjection(jobId, directory, "data/", false, check)
+    }
+
+    private fun verifyProjection(jobId: String, directory: File, prefix: String, generatedDependencies: Boolean, check: () -> Unit) {
+        require(directory.isDirectory && !Files.isSymbolicLink(directory.toPath()))
+        var expectedCount = 0L
+        db.rawQuery("SELECT canonical FROM entries WHERE job=? ORDER BY ordinal", arrayOf(jobId)).use { cursor ->
+            while (cursor.moveToNext()) {
+                check()
+                val entry = BootstrapProtocol.entry(JSONObject(cursor.getString(0)))
+                val relative = if (prefix.isEmpty()) entry.path else bootstrapDataRelative(entry.path) ?: continue
+                val target = BootstrapFiles.child(directory, relative)
+                require(target.length() == entry.size && BootstrapFiles.hash(target, check) == entry.digest) { "独立导入副本与已核验快照不符" }
+                expectedCount++
+            }
+        }
+        var actualCount = 0L
+        Files.walkFileTree(directory.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+            override fun preVisitDirectory(path: java.nio.file.Path, attributes: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                check()
+                if (generatedDependencies && path != directory.toPath() && directory.toPath().relativize(path).toString() == "node_modules")
+                    return java.nio.file.FileVisitResult.SKIP_SUBTREE
+                return java.nio.file.FileVisitResult.CONTINUE
+            }
+            override fun visitFile(path: java.nio.file.Path, attributes: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                check(); require(attributes.isRegularFile && !attributes.isSymbolicLink) { "独立导入包含非普通文件" }
+                val relative = directory.toPath().relativize(path).toString().replace(File.separatorChar, '/')
+                if (generatedDependencies && relative == ".stsync-dependencies-ready") return java.nio.file.FileVisitResult.CONTINUE
+                actualCount++; require(actualCount <= expectedCount) { "独立导入包含未经核验的附加文件" }
+                return java.nio.file.FileVisitResult.CONTINUE
+            }
+        })
+        require(actualCount == expectedCount)
+    }
+
+    @Synchronized fun materializeData(jobId: String, destination: File, check: () -> Unit = {}): File {
+        verifiedDescriptor(jobId, check)
+        val job = requireNotNull(job(jobId))
+        require(destination.canonicalPath.startsWith(privateRoot.canonicalPath + File.separator))
+        require(!destination.exists() && destination.mkdirs()) { "资料导入目标必须为全新目录" }
+        db.rawQuery("SELECT canonical FROM entries WHERE job=? ORDER BY ordinal", arrayOf(jobId)).use { cursor ->
+            while (cursor.moveToNext()) {
+                check()
+                val entry = BootstrapProtocol.entry(JSONObject(cursor.getString(0)))
+                val relative = bootstrapDataRelative(entry.path) ?: continue
+                require(privateRoot.usableSpace - job.scope.reserveBytes > entry.size) { "独立资料副本空间不足" }
+                val blob = content(jobId, entry.id)
+                require(blob.length() == entry.size && BootstrapFiles.hash(blob, check) == entry.digest)
+                BootstrapFiles.copyNew(blob, destination, relative, check)
+            }
+        }
+        verifyProjection(jobId, destination, "data/", false, check)
+        return destination
+    }
+
 }

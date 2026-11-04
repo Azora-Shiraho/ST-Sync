@@ -5,10 +5,13 @@
 #include "stsync/core/tavern_layout.hpp"
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QStorageInfo>
+#include <QLockFile>
 #include <QUuid>
 #include <filesystem>
 #include <algorithm>
@@ -43,6 +46,19 @@ bool save_object(const QString& path, const QJsonObject& object) {
     file.setDirectWriteFallback(false);
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+}
+QString prospective_canonical_path(const QString& path) {
+    QString current = QDir(path).absolutePath(); QStringList missing;
+    while (!QFileInfo::exists(current)) {
+        const QFileInfo info(current);
+        if (info.isSymLink() || info.fileName().isEmpty()) return {};
+        missing.prepend(info.fileName());
+        const auto parent = info.absolutePath(); if (parent == current) return {}; current = parent;
+    }
+    current = QFileInfo(current).canonicalFilePath();
+    if (current.isEmpty() || !QFileInfo(current).isDir()) return {};
+    for (const auto& part : missing) current = QDir(current).filePath(part);
+    return current;
 }
 QString mapping_root(QString source, const QString& relative) {
     if (!relative.isEmpty()) source.chop(relative.size() + 1);
@@ -111,9 +127,101 @@ bool sort_index(const QString& directory, const std::atomic<bool>& cancelled, QS
     }
     if (!records.flush() || !offsets.flush()) return false;
     *digest = "sha256:" + QString::fromStdString(core::to_lower_hex(hash.finish()));
+    input.close(); sorted.close();
+    QFile::remove(input.fileName()); QFile::remove(sorted.fileName());
     return true;
 }
 
+bool enough_snapshot_space(const QString& directory, quint64 file_bytes) {
+    QStorageInfo storage(directory); storage.refresh();
+    // Keep room for the disk index, merge passes, filesystem metadata and a
+    // useful error report. This is a free-space reserve, not a transfer quota.
+    return storage.isValid() && storage.isReady() && !storage.isReadOnly() &&
+        NativeBootstrapSource::snapshot_space_sufficient(storage.bytesAvailable(), file_bytes);
+}
+QString path_key(const std::string& path) {
+    return QString::fromStdString(core::sha256_hex(core::fold_for_comparison(path, core::PathRules::windows())));
+}
+QString object_path(const QString& directory, const std::string& path) {
+    const auto key = path_key(path);
+    return QDir(directory).filePath("objects/" + key.left(2) + "/" + key);
+}
+bool remove_owned_snapshot(const QString& directory) {
+    const auto leaf = QFileInfo(directory).fileName();
+    if (QUuid(leaf).isNull() || QUuid(leaf).toString(QUuid::WithoutBraces) != leaf ||
+        QFileInfo(directory).canonicalFilePath() != directory) return false;
+    QFile owner(QDir(directory).filePath("owner.json"));
+    if (!owner.open(QIODevice::ReadOnly) || owner.size() > 4096) return false;
+    const auto record = QJsonDocument::fromJson(owner.readAll()).object(); owner.close();
+    if (record["kind"] != "stsync-bootstrap-private-copy-v2" || record["snapshot_id"].toString() != leaf) return false;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::recursive_directory_iterator it(path_from_utf8(directory.toUtf8().toStdString()), fs::directory_options::none, ec), end;
+    while (!ec && it != end) {
+        const auto status = it->symlink_status(ec); if (ec) return false;
+        if (fs::is_symlink(status)) it.disable_recursion_pending();
+        else if (fs::is_regular_file(status)) fs::permissions(it->path(), fs::perms::owner_write, fs::perm_options::add, ec);
+        if (ec) return false;
+        it.increment(ec);
+    }
+    return !ec && QDir(directory).removeRecursively();
+}
+struct IncompleteSnapshotCleanup {
+    QString directory;
+    QLockFile* lease;
+    std::atomic<bool>* done;
+    bool committed{false};
+    ~IncompleteSnapshotCleanup() {
+        if (!committed && !remove_owned_snapshot(directory)) {
+            save_object(QDir(directory).filePath("cleanup-pending.json"), QJsonObject{{"state", "retry_cleanup"}});
+        }
+        lease->unlock();
+        *done = true;
+    }
+};
+// Detect ordinary concurrent additions, removals and writes. This is deliberately
+// not described as a transactional point-in-time snapshot: live applications
+// still require a separately established stop-writing or OS snapshot lease.
+bool verify_source_tree(const NativeShareMapping& mapping, const QString& directory,
+                        quint64 expected_files, const std::atomic<bool>& cancelled) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto root = path_from_utf8(mapping.root_path.toUtf8().toStdString());
+    fs::recursive_directory_iterator it(root, fs::directory_options::none, ec), end;
+    quint64 files = 0;
+    while (!ec && it != end) {
+        if (cancelled) return false;
+        const auto relative = path_to_utf8(it->path().lexically_relative(root));
+        if (core::is_excluded(relative, core::default_exclusion_rules())) it.disable_recursion_pending();
+        else {
+            const auto path = QString::fromStdString(relative);
+            if (it.depth() >= 64 || !safe_path(mapping.root_path, path)) return false;
+            const auto status = it->symlink_status(ec); if (ec) return false;
+            if (fs::is_regular_file(status)) {
+                const auto key = path_key(relative);
+                QFile stamp(QDir(directory).filePath("keys/" + key.left(2) + "/" + key));
+                if (!stamp.open(QIODevice::ReadOnly) || stamp.size() > 32768) return false;
+                const auto expected = QJsonDocument::fromJson(stamp.readAll()).object();
+                if (expected["path"].toString() != path) return false;
+                QFile file(QDir(mapping.root_path).filePath(path));
+                if (!file.open(QIODevice::ReadOnly)) return false;
+                const auto size = expected["size_bytes"].toString().toULongLong();
+                if (static_cast<quint64>(file.size()) != size) return false;
+                core::Sha256 hash; quint64 read = 0;
+                while (!file.atEnd()) {
+                    if (cancelled) return false;
+                    const auto bytes = file.read(256 * 1024);
+                    if (bytes.isEmpty() || static_cast<quint64>(bytes.size()) > size - read) return false;
+                    hash.update(bytes.constData(), static_cast<std::size_t>(bytes.size())); read += static_cast<quint64>(bytes.size());
+                }
+                if (read != size || "sha256:" + QString::fromStdString(core::to_lower_hex(hash.finish())) != expected["digest"].toString()) return false;
+                ++files;
+            } else if (!fs::is_directory(status)) return false;
+        }
+        it.increment(ec);
+    }
+    return !ec && files == expected_files;
+}
 bool read_record(const QString& dir, quint64 index, QJsonObject* object) {
     QFile offsets(QDir(dir).filePath("offsets"));
     QFile records(QDir(dir).filePath("records"));
@@ -134,24 +242,57 @@ struct NativeBootstrapSource::Work {
     NativeShareMapping mapping;
     QString snapshot, directory, error;
     QJsonObject prepare;
+    std::unique_ptr<QLockFile> lease;
     quint64 max_bytes{0}, max_file_bytes{0};
     std::atomic<bool> cancelled{false}, done{false};
     std::atomic<quint64> entries{0}, bytes{0}, excluded{0};
 };
-NativeBootstrapSource::NativeBootstrapSource(QString directory) : m_directory(std::move(directory)) {}
+NativeBootstrapSource::NativeBootstrapSource(QString directory) : m_directory(std::move(directory)) {
+    const auto canonical = QFileInfo(m_directory).canonicalFilePath();
+    m_directory = canonical.isEmpty() ? QDir(m_directory).absolutePath() : canonical;
+}
 NativeBootstrapSource::~NativeBootstrapSource() { cancel(); if (m_thread.joinable()) m_thread.join(); }
 void NativeBootstrapSource::cancel() { if (m_work) m_work->cancelled = true; }
 bool NativeBootstrapSource::busy() const { return m_work && !m_work->done; }
 QString NativeBootstrapSource::snapshot() const { return m_work ? m_work->snapshot : QString{}; }
+bool NativeBootstrapSource::cleanup_incomplete(QString* error) {
+    const auto canonical = QFileInfo(m_directory).canonicalFilePath();
+    if (canonical.isEmpty() || canonical != m_directory) return reject(error, QStringLiteral("初始化索引位置无法安全核对。"));
+    QLockFile cleanup_lock(QDir(m_directory).filePath("cleanup.lock")); cleanup_lock.setStaleLockTime(0);
+    if (!cleanup_lock.tryLock(0)) return true;
+    QDirIterator jobs(m_directory, QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    while (jobs.hasNext()) {
+        jobs.next(); const auto name = jobs.fileName();
+        if (QUuid(name).isNull() || QUuid(name).toString(QUuid::WithoutBraces) != name) continue;
+        const auto directory = QDir(m_directory).filePath(name);
+        if (QFileInfo(directory).canonicalFilePath() != directory || QFileInfo::exists(QDir(directory).filePath("complete.json"))) continue;
+        QFile owner(QDir(directory).filePath("owner.json"));
+        if (!owner.open(QIODevice::ReadOnly) || owner.size() > 4096) continue;
+        const auto record = QJsonDocument::fromJson(owner.readAll()).object(); owner.close();
+        if (record["kind"] != "stsync-bootstrap-private-copy-v2" || record["snapshot_id"].toString() != name) continue;
+        QLockFile lease(QDir(m_directory).filePath("lease-" + name + ".lock")); lease.setStaleLockTime(0);
+        if (!lease.tryLock(0)) continue;
+        if (!remove_owned_snapshot(directory)) return reject(error, QStringLiteral("旧初始化临时副本未能清理，请检查权限与空间；原资料未修改。"));
+    }
+    return true;
+}
 bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error) {
     if (busy()) return reject(error, QStringLiteral("初始化扫描进行中。"));
     if (!mapping.active || mapping.peer.isEmpty() || mapping.root_id.isEmpty() ||
         QFileInfo(mapping.root_path).canonicalFilePath() != mapping.root_path)
         return reject(error, QStringLiteral("初始化共享授权已失效。"));
-    const auto index_root = QDir(m_directory).absolutePath();
+    const auto planned_index_root = prospective_canonical_path(m_directory);
+    if (planned_index_root.isEmpty() || planned_index_root.compare(mapping.root_path, Qt::CaseInsensitive) == 0 ||
+        planned_index_root.startsWith(mapping.root_path + '/', Qt::CaseInsensitive))
+        return reject(error, QStringLiteral("初始化索引必须位于共享范围之外。"));
+    if (!QDir().mkpath(planned_index_root)) return reject(error, QStringLiteral("无法创建初始化索引位置。"));
+    const auto index_root = QFileInfo(planned_index_root).canonicalFilePath();
+    if (index_root.isEmpty()) return reject(error, QStringLiteral("无法核对初始化索引位置。"));
+    m_directory = index_root;
     if (index_root.compare(mapping.root_path, Qt::CaseInsensitive) == 0 || index_root.startsWith(mapping.root_path + '/', Qt::CaseInsensitive))
         return reject(error, QStringLiteral("初始化索引必须位于共享范围之外。"));
     if (m_thread.joinable()) m_thread.join();
+    if (!cleanup_incomplete(error)) return false;
     auto work = std::make_shared<Work>();
     work->mapping = mapping;
     work->prepare = prepare;
@@ -166,11 +307,26 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
     if (!source.isEmpty()) work->mapping.root_path = QDir(mapping.root_path).filePath(source);
     work->snapshot = QUuid::createUuid().toString(QUuid::WithoutBraces);
     work->directory = QDir(m_directory).filePath(work->snapshot);
-    if (!QDir().mkpath(QDir(work->directory).filePath("keys"))) return reject(error, QStringLiteral("无法保存初始化索引。"));
+    if (!QDir().mkpath(work->directory) || QFileInfo(work->directory).canonicalFilePath() != work->directory) return reject(error, QStringLiteral("无法保存初始化索引。"));
+    work->lease = std::make_unique<QLockFile>(QDir(m_directory).filePath("lease-" + work->snapshot + ".lock")); work->lease->setStaleLockTime(0);
+    if (!work->lease->tryLock(0)) return reject(error, QStringLiteral("初始化作业位置正在使用。"));
+    if (!save_object(QDir(work->directory).filePath("owner.json"), QJsonObject{{"kind", "stsync-bootstrap-private-copy-v2"}, {"snapshot_id", work->snapshot}})) {
+        work->lease->unlock(); QDir().rmdir(work->directory);
+        return reject(error, QStringLiteral("无法标记初始化临时副本归属。"));
+    }
+    if (!QFile::setPermissions(work->directory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner) || !QDir().mkpath(QDir(work->directory).filePath("keys"))) {
+        remove_owned_snapshot(work->directory); work->lease->unlock(); return reject(error, QStringLiteral("无法保存初始化索引。"));
+    }
     m_work = work;
+    try {
     m_thread = std::thread([work] {
-        const auto finish = [&](const QString& error) { work->error = error; work->done = true; };
+        const auto finish = [&](const QString& error) { work->error = error; };
+        IncompleteSnapshotCleanup cleanup{work->directory, work->lease.get(), &work->done};
         try {
+        QJsonObject category_files{{"source", "0"}, {"user_data", "0"}, {"plugins", "0"}, {"other", "0"}};
+        QJsonObject category_bytes = category_files;
+        QFile exclusions(QDir(work->directory).filePath("exclusions.jsonl"));
+        if (!exclusions.open(QIODevice::WriteOnly)) { finish(QStringLiteral("无法保存初始化排除说明。")); return; }
         QFile records(QDir(work->directory).filePath("unsorted")), offsets(QDir(work->directory).filePath("offsets"));
         if (!records.open(QIODevice::WriteOnly) || !offsets.open(QIODevice::WriteOnly)) { finish(QStringLiteral("无法保存初始化索引。")); return; }
         namespace fs = std::filesystem;
@@ -182,13 +338,21 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
             if (work->cancelled) { finish(QStringLiteral("初始化已取消。")); return; }
             const auto relative = path_to_utf8(it->path().lexically_relative(root));
             const QString path = QString::fromUtf8(relative.data(), static_cast<qsizetype>(relative.size()));
-            if (core::is_excluded(relative, rules)) { it.disable_recursion_pending(); ++work->excluded; }
+            if (core::is_excluded(relative, rules)) {
+                it.disable_recursion_pending(); ++work->excluded;
+                QString reason;
+                for (const auto& rule : rules) if (core::is_excluded(relative, {rule})) { reason = QString::fromStdString(rule.pattern); break; }
+                const auto line = QJsonDocument(QJsonObject{{"path", path}, {"rule", reason}, {"reason", "rebuildable_or_local_metadata"}}).toJson(QJsonDocument::Compact) + '\n';
+                if (exclusions.write(line) != line.size()) { finish(QStringLiteral("无法保存初始化排除说明。")); return; }
+            }
             else {
                 if (it.depth() >= 64 || !safe_path(work->mapping.root_path, path)) { finish(QStringLiteral("初始化路径不兼容或含符号链接：%1").arg(path)); return; }
                 const auto status = it->symlink_status(ec);
                 if (ec) break;
                 if (fs::is_regular_file(status)) {
-                    if (!work->prepare["categories"].toArray().contains(category(path))) { ++work->excluded; it.increment(ec); continue; }
+                    if (!work->prepare["categories"].toArray().contains(category(path))) {
+                        finish(QStringLiteral("无法证明所选类别与其他资料独立，请明确批准包含 %1 的完整范围：%2").arg(category(path), path)); return;
+                    }
                     const QFileInfo before(QDir(work->mapping.root_path).filePath(path));
                     const quint64 size = static_cast<quint64>(before.size());
                     if (size > work->max_file_bytes || size > work->max_bytes - work->bytes) { finish(QStringLiteral("初始化内容超过独立容量上限。")); return; }
@@ -199,8 +363,11 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
                     if (!QDir().mkpath(keys)) { finish(QStringLiteral("初始化索引存储失败。")); return; }
                     QFile keyfile(QDir(keys).filePath(key));
                     if (!keyfile.open(QIODevice::WriteOnly | QIODevice::NewOnly)) { finish(QStringLiteral("初始化路径冲突或索引不可写：%1").arg(path)); return; }
-                    const auto stamp = QByteArray::number(before.lastModified().toMSecsSinceEpoch() * 1000000);
-                    if (keyfile.write(stamp) != stamp.size() || !keyfile.flush()) { finish(QStringLiteral("初始化元数据保存失败。")); return; }
+                    if (!enough_snapshot_space(work->directory, size)) { finish(QStringLiteral("电脑端快照可用空间不足，原资料未修改。")); return; }
+                    const auto blob_path = object_path(work->directory, relative);
+                    if (!QDir().mkpath(QFileInfo(blob_path).absolutePath())) { finish(QStringLiteral("无法创建初始化快照目录。")); return; }
+                    QSaveFile blob(blob_path); blob.setDirectWriteFallback(false);
+                    if (!blob.open(QIODevice::WriteOnly)) { finish(QStringLiteral("无法写入初始化快照。")); return; }
                     QFile file(before.filePath());
                     if (!file.open(QIODevice::ReadOnly)) { finish(QStringLiteral("初始化文件不可读：%1").arg(path)); return; }
                     core::Sha256 hash;
@@ -209,6 +376,7 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
                         if (work->cancelled) { finish(QStringLiteral("初始化已取消。")); return; }
                         const auto bytes = file.read(256 * 1024);
                         if (bytes.isEmpty() || static_cast<quint64>(bytes.size()) > size - read) { finish(QStringLiteral("初始化源内容变化：%1").arg(path)); return; }
+                        if (blob.write(bytes) != bytes.size()) { finish(QStringLiteral("电脑端快照空间不足或写入失败。")); return; }
                         hash.update(bytes.constData(), static_cast<std::size_t>(bytes.size())); read += static_cast<quint64>(bytes.size());
                     }
                     const QFileInfo after(before.filePath());
@@ -216,10 +384,20 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
                     QJsonObject item{{"path", path}, {"size_bytes", QString::number(size)},
                         {"digest", "sha256:" + QString::fromStdString(core::to_lower_hex(hash.finish()))},
                         {"category", category(path)}, {"object_id", QString::fromStdString(core::sha256_hex(relative))}, {"entry_id", "0"}};
+                    QJsonObject stamp_object = item;
+                    stamp_object["mtime_ns"] = QString::number(before.lastModified().toMSecsSinceEpoch() * 1000000);
+                    const auto stamp = QJsonDocument(stamp_object).toJson(QJsonDocument::Compact);
+                    if (keyfile.write(stamp) != stamp.size() || !keyfile.flush() || !blob.commit() ||
+                        !QFile::setPermissions(blob_path, QFile::ReadOwner)) { finish(QStringLiteral("初始化快照或元数据保存失败。")); return; }
+                    const auto category_name = category(path);
+                    category_files[category_name] = QString::number(category_files[category_name].toString().toULongLong() + 1);
+                    category_bytes[category_name] = QString::number(category_bytes[category_name].toString().toULongLong() + size);
                     const auto line = QJsonDocument(item).toJson(QJsonDocument::Compact) + '\n';
                     if (line.size() >= 32768 || records.write(line) != line.size()) { finish(QStringLiteral("初始化索引存储失败。")); return; }
                     ++work->entries; work->bytes += size;
                 } else if (fs::is_directory(status)) {
+                    const bool empty_directory = fs::is_empty(it->path(), ec);
+                    if (ec || empty_directory) { finish(QStringLiteral("初始化文件协议尚不能保留空目录，请先确认目录语义：%1").arg(path)); return; }
                     const auto key = QString::fromStdString(core::sha256_hex(core::fold_for_comparison(relative, core::PathRules::windows())));
                     const auto keys = QDir(work->directory).filePath("keys/" + key.left(2));
                     if (!QDir().mkpath(keys)) { finish(QStringLiteral("初始化目录索引不可写。")); return; }
@@ -229,22 +407,44 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
             }
             it.increment(ec);
         }
-        if (ec || !records.flush()) { finish(QStringLiteral("初始化扫描或索引保存失败。")); return; }
+        if (ec || !records.flush() || !exclusions.flush()) { finish(QStringLiteral("初始化扫描或索引保存失败。")); return; }
         records.close(); offsets.close();
         QString index_digest;
         if (!sort_index(work->directory, work->cancelled, &index_digest)) { finish(QStringLiteral("初始化排序失败、路径冲突或已取消。")); return; }
+        if (!verify_source_tree(work->mapping, work->directory, work->entries.load(), work->cancelled)) { finish(QStringLiteral("检测到初始化源树变化，未发布快照。")); return; }
+        QJsonArray default_exclusions;
+        for (const auto& rule : rules) default_exclusions.append(QJsonObject{{"pattern", QString::fromStdString(rule.pattern)}, {"reason", QString::fromLatin1(core::to_string(rule.reason))}});
+        QStorageInfo remaining(work->directory); remaining.refresh();
+        QJsonObject summary{{"default_exclusion_rules", default_exclusions}, {"category_files", category_files}, {"category_bytes", category_bytes},
+            {"excluded_roots", QString::number(work->excluded.load())}, {"excluded_details", "exclusions.jsonl"},
+            {"source_snapshot_bytes", QString::number(work->bytes.load())},
+            {"source_min_free_reserve_bytes", QString::number(64ull * 1024 * 1024)},
+            {"source_free_bytes_after_snapshot", QString::number(remaining.bytesAvailable())},
+            {"receiver_budget_bytes", QString::number(work->max_bytes)},
+            {"receiver_file_budget_bytes", QString::number(work->max_file_bytes)},
+            {"live_transaction_consistency_proven", false},
+            {"source_space_policy", "payload_plus_index_and_filesystem_overhead_checked_incrementally"},
+            {"consistency", "private_copy_with_rescan_not_live_transaction_snapshot"},
+            {"plugin_activation", "never"}, {"association_policy", "all_nondefault_content_required"}};
+        if (!save_object(QDir(work->directory).filePath("summary.json"), summary)) { finish(QStringLiteral("初始化摘要保存失败。")); return; }
         QJsonObject scope{{"source_relative", work->prepare["source_relative"]}, {"categories", work->prepare["categories"]}, {"mapping_id", work->mapping.mapping_id}, {"root_id", work->mapping.root_id}};
         auto categories = scope["categories"].toArray();
         QStringList sorted_categories; for (const auto& value : categories) sorted_categories.append(value.toString());
         sorted_categories.sort(); categories = {}; for (const auto& value : sorted_categories) categories.append(value); scope["categories"] = categories;
-        QJsonObject metadata{{"job_id", work->prepare["job_id"]}, {"scope_digest", digest_json(scope)}, {"index_digest", index_digest}, {"peer", work->mapping.peer}, {"root_id", work->mapping.root_id}, {"mapping_id", work->mapping.mapping_id},
+        QJsonObject metadata{{"storage_version", 2}, {"job_id", work->prepare["job_id"]}, {"scope_digest", digest_json(scope)}, {"index_digest", index_digest}, {"peer", work->mapping.peer}, {"root_id", work->mapping.root_id}, {"mapping_id", work->mapping.mapping_id},
             {"root_path", mapping_root(work->mapping.root_path, work->prepare["source_relative"].toString())}, {"source_path", work->mapping.root_path}, {"authorized_ns", QString::number(work->mapping.authorized_ns)},
             {"snapshot_id", work->snapshot}, {"total_files", QString::number(work->entries.load())}, {"total_bytes", QString::number(work->bytes.load())},
             {"excluded_entries", QString::number(work->excluded.load())}};
         if (work->cancelled || !save_object(QDir(work->directory).filePath("complete.json"), metadata)) { finish(QStringLiteral("初始化已取消或索引保存失败。")); return; }
+        cleanup.committed = true;
         finish({});
         } catch (const std::exception&) { finish(QStringLiteral("初始化扫描失败，未发布不完整索引。")); }
     });
+    } catch (const std::exception&) {
+        work->error = QStringLiteral("无法启动初始化后台扫描。"); work->done = true;
+        remove_owned_snapshot(work->directory); work->lease->unlock();
+        return reject(error, work->error);
+    }
     return true;
 }
 bool NativeBootstrapSource::page(const NativeShareMapping& mapping, const QString& snapshot,
@@ -261,7 +461,7 @@ bool NativeBootstrapSource::page(const NativeShareMapping& mapping, const QStrin
     QFile metadata(QDir(directory).filePath("complete.json"));
     if (!metadata.open(QIODevice::ReadOnly) || metadata.size() > 16384) return reject(error, QStringLiteral("初始化快照不存在或尚未完成。"));
     const auto object = QJsonDocument::fromJson(metadata.readAll()).object();
-    if (object["peer"].toString() != mapping.peer || object["mapping_id"].toString() != mapping.mapping_id || object["root_id"].toString() != mapping.root_id || object["root_path"].toString() != mapping.root_path || object["authorized_ns"].toString() != QString::number(mapping.authorized_ns)) return reject(error, QStringLiteral("初始化快照授权不匹配。"));
+    if (object["storage_version"].toInt() != 2 || object["peer"].toString() != mapping.peer || object["mapping_id"].toString() != mapping.mapping_id || object["root_id"].toString() != mapping.root_id || object["root_path"].toString() != mapping.root_path || object["authorized_ns"].toString() != QString::number(mapping.authorized_ns)) return reject(error, QStringLiteral("初始化快照授权不匹配。"));
     const auto count = object["total_files"].toString().toULongLong();
     if (cursor > count || cursor % kPage != 0) return reject(error, QStringLiteral("初始化分页位置无效。"));
     QJsonArray entries;
@@ -282,10 +482,39 @@ bool NativeBootstrapSource::entry(const NativeShareMapping& mapping, const QStri
     output->digest = item["digest"].toString().mid(7).toStdString();
     const auto key = QString::fromStdString(core::sha256_hex(core::fold_for_comparison(output->path, core::PathRules::windows())));
     QFile stamp(QDir(m_directory).filePath(snapshot + "/keys/" + key.left(2) + "/" + key));
-    if (!stamp.open(QIODevice::ReadOnly) || stamp.size() > 32) return reject(error, QStringLiteral("初始化源元数据不可用。"));
-    bool ok = false; output->mtime_ns = stamp.readAll().toULongLong(&ok);
+    if (!stamp.open(QIODevice::ReadOnly) || stamp.size() > 32768) return reject(error, QStringLiteral("初始化源元数据不可用。"));
+    bool ok = false; output->mtime_ns = QJsonDocument::fromJson(stamp.readAll()).object()["mtime_ns"].toString().toULongLong(&ok);
     if (!ok) return reject(error, QStringLiteral("初始化源元数据损坏。"));
     return true;
+}
+bool NativeBootstrapSource::open_snapshot(const NativeShareMapping& mapping, const QString& snapshot,
+                                         quint64 index, QFile* output, QString* error) const {
+    ManifestEntry indexed;
+    if (!output || !entry(mapping, snapshot, index, &indexed, error)) return false;
+    const auto directory = QDir(m_directory).filePath(snapshot);
+    const auto blob = object_path(directory, indexed.path);
+    const auto relative = QDir(directory).relativeFilePath(blob);
+    if (!safe_path(directory, relative) || !QFileInfo(blob).isFile()) return reject(error, QStringLiteral("初始化快照内容路径无效。"));
+    output->setFileName(blob);
+    if (!output->open(QIODevice::ReadOnly) || static_cast<quint64>(output->size()) != indexed.size_bytes) {
+        output->close(); return reject(error, QStringLiteral("初始化快照内容缺失或已变化。"));
+    }
+    return true;
+}
+bool NativeBootstrapSource::summary(const NativeShareMapping& mapping, const QString& snapshot,
+                                   QJsonObject* output, QString* error) const {
+    QJsonObject first;
+    if (!output || !page(mapping, snapshot, 0, &first, error) || first["state"] != "ready") return false;
+    QFile file(QDir(m_directory).filePath(snapshot + "/summary.json"));
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 16384) return reject(error, QStringLiteral("初始化摘要不可读。"));
+    const auto document = QJsonDocument::fromJson(file.readAll());
+    if (!document.isObject()) return reject(error, QStringLiteral("初始化摘要损坏。"));
+    *output = document.object(); return true;
+}
+bool NativeBootstrapSource::snapshot_space_sufficient(qint64 available, quint64 next_file_bytes) {
+    constexpr quint64 reserve = 64ull * 1024 * 1024;
+    return available >= 0 && next_file_bytes <= static_cast<quint64>(available) &&
+        static_cast<quint64>(available) - next_file_bytes >= reserve;
 }
 bool NativeBootstrapSource::valid_relative_path(const QString& path) {
     const auto raw = path.toUtf8().toStdString();

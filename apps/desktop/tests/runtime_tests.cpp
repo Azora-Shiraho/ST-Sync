@@ -35,6 +35,7 @@
 #include "stsync/core/sha256.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLockFile>
 #include "runtime/native_task_store.hpp"
 #include <QDir>
 #include <QString>
@@ -2076,6 +2077,13 @@ STSYNC_TEST(native_bootstrap_paged_index_exceeds_daily_limit_and_survives_restar
     QFile changed(QDir(mapping.root_path).filePath(QString::fromStdString(entry.path)));
     STSYNC_CHECK(changed.open(QIODevice::WriteOnly | QIODevice::Append)); STSYNC_CHECK(changed.write("changed") == 7); changed.close();
     STSYNC_CHECK(!NativeBootstrapSource::unchanged(mapping, entry));
+    QFile frozen;
+    STSYNC_CHECK(restored.open_snapshot(mapping, snapshot, 0, &frozen, &error));
+    STSYNC_CHECK_EQ(frozen.readAll().toStdString(), std::string("x"));
+    QJsonObject summary;
+    STSYNC_CHECK(restored.summary(mapping, snapshot, &summary, &error));
+    STSYNC_CHECK_EQ(summary["source_snapshot_bytes"].toString().toStdString(), std::string("5001"));
+    STSYNC_CHECK_EQ(summary["plugin_activation"].toString().toStdString(), std::string("never"));
 }
 
 STSYNC_TEST(native_bootstrap_budget_cancel_and_unselected_categories_fail_closed) {
@@ -2091,9 +2099,14 @@ STSYNC_TEST(native_bootstrap_budget_cancel_and_unselected_categories_fail_closed
     NativeBootstrapSource source(path_text(root / "index")); QJsonObject page;
     STSYNC_CHECK(source.start(mapping, prepare, &error));
     QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
+    STSYNC_CHECK(!source.page(mapping, source.snapshot(), 0, &page, &error));
+    STSYNC_CHECK(error.contains(QStringLiteral("完整范围")));
+    prepare["categories"] = QJsonArray{"source", "user_data", "plugins", "other"};
+    STSYNC_CHECK(source.start(mapping, prepare, &error));
+    timer.restart(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
     STSYNC_CHECK(source.page(mapping, source.snapshot(), 0, &page, &error));
-    STSYNC_CHECK_EQ(page["total_files"].toString().toStdString(), std::string("1"));
-    STSYNC_CHECK_EQ(page["excluded_entries"].toString().toStdString(), std::string("2"));
+    STSYNC_CHECK_EQ(page["total_files"].toString().toStdString(), std::string("3"));
+    STSYNC_CHECK_EQ(page["excluded_entries"].toString().toStdString(), std::string("0"));
     prepare["max_bytes"] = "1";
     STSYNC_CHECK(source.start(mapping, prepare, &error));
     timer.restart(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
@@ -2170,4 +2183,74 @@ STSYNC_TEST(native_bootstrap_paths_obey_wire_utf8_byte_limit) {
     STSYNC_CHECK(!NativeBootstrapSource::valid_relative_path(unicode));
     STSYNC_CHECK(!NativeBootstrapSource::valid_relative_path(QStringLiteral("../outside")));
     STSYNC_CHECK(!NativeBootstrapSource::valid_relative_path(QStringLiteral("data\\outside")));
+}
+
+
+STSYNC_TEST(native_bootstrap_cleanup_removes_only_owned_inactive_incomplete_jobs) {
+    test_application(); const fs::path root = make_temp_directory("bootstrap-owned-cleanup");
+    const QString index = path_text(root / "index"); STSYNC_CHECK(QDir().mkpath(index));
+    const QString abandoned = QStringLiteral("11111111-1111-4111-8111-111111111111");
+    const QString active = QStringLiteral("22222222-2222-4222-8222-222222222222");
+    const QString unknown = QStringLiteral("33333333-3333-4333-8333-333333333333");
+    for (const auto& id : {abandoned, active, unknown}) {
+        STSYNC_CHECK(QDir().mkpath(QDir(index).filePath(id)));
+        QFile blob(QDir(index).filePath(id + "/blob")); STSYNC_CHECK(blob.open(QIODevice::WriteOnly));
+        STSYNC_CHECK(blob.write("retained content") == 16); blob.close();
+        STSYNC_CHECK(blob.setPermissions(QFile::ReadOwner));
+        if (id == unknown) continue;
+        QFile owner(QDir(index).filePath(id + "/owner.json")); STSYNC_CHECK(owner.open(QIODevice::WriteOnly));
+        const auto bytes = QJsonDocument(QJsonObject{{"kind", "stsync-bootstrap-private-copy-v2"}, {"snapshot_id", id}}).toJson(QJsonDocument::Compact);
+        STSYNC_CHECK(owner.write(bytes) == bytes.size());
+    }
+    QLockFile active_lease(QDir(index).filePath("lease-" + active + ".lock"));
+    STSYNC_CHECK(active_lease.tryLock(0));
+    NativeBootstrapSource source(index); QString error;
+    STSYNC_CHECK(source.cleanup_incomplete(&error));
+    STSYNC_CHECK(!QFileInfo::exists(QDir(index).filePath(abandoned)));
+    STSYNC_CHECK(QFileInfo::exists(QDir(index).filePath(active + "/blob")));
+    STSYNC_CHECK(QFileInfo::exists(QDir(index).filePath(unknown + "/blob")));
+    active_lease.unlock();
+    STSYNC_CHECK(source.cleanup_incomplete(&error));
+    STSYNC_CHECK(!QFileInfo::exists(QDir(index).filePath(active)));
+    STSYNC_CHECK(QFileInfo::exists(QDir(index).filePath(unknown + "/blob")));
+}
+
+STSYNC_TEST(native_bootstrap_index_must_stay_outside_source_even_through_alias) {
+    test_application(); const fs::path root = make_temp_directory("bootstrap-index-alias");
+    STSYNC_CHECK(QDir().mkpath(path_text(root / "source")));
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    const QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""}, {"categories", QJsonArray{"source", "other"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
+    NativeBootstrapSource direct(path_text(root / "source/new-index"));
+    STSYNC_CHECK(!direct.start(mapping, prepare, &error));
+    STSYNC_CHECK(!QFileInfo::exists(path_text(root / "source/new-index")));
+    std::error_code ec; fs::create_directory_symlink(root / "source", root / "alias", ec);
+    if (!ec) {
+        NativeBootstrapSource aliased(path_text(root / "alias/new-index"));
+        STSYNC_CHECK(!aliased.start(mapping, prepare, &error));
+        STSYNC_CHECK(!QFileInfo::exists(path_text(root / "source/new-index")));
+    }
+}
+
+STSYNC_TEST(native_bootstrap_snapshot_space_budget_keeps_metadata_reserve) {
+    constexpr qint64 reserve = 64ll * 1024 * 1024;
+    STSYNC_CHECK(NativeBootstrapSource::snapshot_space_sufficient(reserve + 10, 10));
+    STSYNC_CHECK(!NativeBootstrapSource::snapshot_space_sufficient(reserve + 9, 10));
+    STSYNC_CHECK(!NativeBootstrapSource::snapshot_space_sufficient(-1, 0));
+    STSYNC_CHECK(!NativeBootstrapSource::snapshot_space_sufficient(0, 1));
+    STSYNC_CHECK(!NativeBootstrapSource::snapshot_space_sufficient(reserve, ~quint64{0}));
+}
+
+
+STSYNC_TEST(native_bootstrap_unrepresented_empty_directory_pauses_instead_of_omitting) {
+    test_application(); const fs::path root = make_temp_directory("bootstrap-empty-directory");
+    STSYNC_CHECK(QDir().mkpath(path_text(root / "source/empty-custom-folder")));
+    QFile server(path_text(root / "source/server.js")); STSYNC_CHECK(server.open(QIODevice::WriteOnly)); server.close();
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    const QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""}, {"categories", QJsonArray{"source", "user_data", "plugins", "other"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
+    NativeBootstrapSource source(path_text(root / "index")); STSYNC_CHECK(source.start(mapping, prepare, &error));
+    QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
+    QJsonObject page; STSYNC_CHECK(!source.page(mapping, source.snapshot(), 0, &page, &error));
+    STSYNC_CHECK(error.contains(QStringLiteral("空目录")));
 }

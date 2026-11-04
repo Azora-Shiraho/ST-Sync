@@ -18,17 +18,19 @@ if not compiler or not classpath:
     raise SystemExit("BLOCKED: kotlinc and STSYNC_KOTLIN_TEST_CLASSPATH are required")
 android = root / "apps/android/app/src/main/kotlin/stsync/android"
 names = ["BootstrapFiles", "BootstrapProtocol", "InstanceBootstrapStore", "InstanceBootstrapReceiver",
-         "NativeNode", "NativePush", "NativeInbox", "NativeShares", "RuntimeStore", "TavernMaterial"]
+         "BootstrapImportAdapter", "InstanceSetup", "SetupSwitchFiles", "RuntimeLease", "NativeNode", "NativePush", "NativeInbox", "NativeShares", "RuntimeStore", "TavernMaterial"]
 sources = [android / (name + ".kt") for name in names]
 sources += [android.parent / "bridge/StsyncBridge.kt",
             root / "apps/android/app/src/main/java/stsync/android/NativeCertificateFailure.java",
             Path(__file__).with_name("BootstrapFilesTest.kt"),
             Path(__file__).with_name("BootstrapProtocolTest.kt"),
-            Path(__file__).with_name("BootstrapNativeCodecTest.kt")]
+            Path(__file__).with_name("BootstrapNativeCodecTest.kt"),
+            Path(__file__).with_name("BootstrapSetupHostStub.kt"),
+            Path(__file__).with_name("BootstrapImportAdapterTest.kt")]
 with tempfile.TemporaryDirectory(prefix="stsync-bootstrap-test-") as temporary:
     subprocess.run([compiler, "-no-stdlib", "-no-reflect", "-classpath", classpath,
                     "-d", temporary, *map(str, sources)], check=True)
-    for main in ("BootstrapFilesTestKt", "BootstrapProtocolTestKt"):
+    for main in ("BootstrapFilesTestKt", "BootstrapProtocolTestKt", "BootstrapImportAdapterTestKt"):
         subprocess.run(["java", "-Xmx64m", "-cp", temporary + os.pathsep + classpath,
                         "stsync.android." + main, str(root / "tests/fixtures/bootstrap/v1.json")], check=True)
 

@@ -820,13 +820,11 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
         const auto expected = QJsonDocument::fromJson(QByteArray::fromStdString(p::write_canonical(p::bootstrap_entry_json(request.entry)))).object();
         if (slot >= static_cast<quint64>(entries.size()) || entries[static_cast<int>(slot)].toObject() != expected || request.entry.size_bytes > m_bootstrap_prepare.max_file_bytes) { reject(p::ErrorCategory::kContentMismatch, QStringLiteral("初始化文件与持久索引不符。")); return; }
         ManifestEntry entry; if (!m_bootstrap->entry(mapping, from_std(request.snapshot_id), request.entry.entry_id, &entry, &error)) { reject(p::ErrorCategory::kStaleGeneration, error); return; }
-        auto source_mapping = mapping;
-        if (!m_bootstrap_prepare.source_relative.empty()) source_mapping.root_path = QDir(mapping.root_path).filePath(from_std(m_bootstrap_prepare.source_relative));
-        if (!NativeBootstrapSource::unchanged(source_mapping, entry)) { reject(p::ErrorCategory::kStaleGeneration, QStringLiteral("初始化源内容变化。")); return; }
-        auto serve = std::make_unique<ServeFile>(); serve->bootstrap = true; serve->bootstrap_request = request; serve->bootstrap_mapping = source_mapping;
+        auto serve = std::make_unique<ServeFile>(); serve->bootstrap = true; serve->bootstrap_request = request; serve->bootstrap_mapping = mapping;
         serve->task_id = from_std(request.job_id); serve->mapping_id = mapping.mapping_id; serve->root_id = mapping.root_id;
-        serve->bootstrap_mtime = entry.mtime_ns; serve->path = from_std(entry.path); serve->digest_hex = from_std(entry.digest); serve->size = entry.size_bytes; serve->stream = request.stream_id;
-        if (!NativeShareSource::open(source_mapping, serve->path, entry, &serve->file, &error)) { reject(p::ErrorCategory::kStorageUnavailable, error); return; }
+        serve->path = from_std(entry.path); serve->digest_hex = from_std(entry.digest); serve->size = entry.size_bytes; serve->stream = request.stream_id;
+        if (!m_bootstrap->open_snapshot(mapping, from_std(request.snapshot_id), request.entry.entry_id, &serve->file, &error)) { reject(p::ErrorCategory::kStorageUnavailable, error); return; }
+        serve->bootstrap_mtime = static_cast<quint64>(QFileInfo(serve->file).lastModified().toMSecsSinceEpoch()) * 1000000;
         m_serve = std::move(serve); continue_serve(); return;
     }
     if (request.op == "file_ack" || request.op == "file_verified") {
@@ -1017,10 +1015,10 @@ void NativeSession::continue_serve() {
         finish_serve(QStringLiteral("interrupted"), QStringLiteral("配对已撤销")); return;
     }
     if (m_serve->bootstrap && (mapping.authorized_ns != m_serve->bootstrap_mapping.authorized_ns ||
-        !NativeBootstrapSource::unchanged(m_serve->bootstrap_mapping,
-            ManifestEntry{m_serve->path.toStdString(), m_serve->size, m_serve->digest_hex.toStdString(), m_serve->bootstrap_mtime}))) {
-        send_error(m_envelope, p::ErrorCategory::kStaleGeneration, QStringLiteral("初始化授权或源内容变化。"));
-        finish_serve(QStringLiteral("interrupted"), QStringLiteral("初始化源已变化")); return;
+        static_cast<quint64>(m_serve->file.size()) != m_serve->size ||
+        static_cast<quint64>(QFileInfo(m_serve->file).lastModified().toMSecsSinceEpoch()) * 1000000 != m_serve->bootstrap_mtime)) {
+        send_error(m_envelope, p::ErrorCategory::kStaleGeneration, QStringLiteral("初始化授权或私有快照内容变化。"));
+        finish_serve(QStringLiteral("interrupted"), QStringLiteral("初始化快照已变化")); return;
     }
     if (m_serve->sent < m_serve->size) {
         const quint64 amount = std::min<quint64>(m_serve->size - m_serve->sent, kChunkBytes);

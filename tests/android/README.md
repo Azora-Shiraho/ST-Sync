@@ -9,3 +9,5 @@
 大实例初始化的主机测试入口为 `tests/android/run_bootstrap_tests.py`，通过 `STSYNC_KOTLIN_TEST_CLASSPATH` 提供 Kotlin 标准库、Android API 与协程库。它编译真实接收及 NativeNode 接线，并在 64 MiB Java 堆中运行路径、摘要、公共协议样本与 5000/100000 条目有界页测试。它不执行 Android SQLite、TLS 或 APK/真机测试。实现和发布闸门见 [初始化接收实现与验证](../../docs/android/初始化接收实现与验证.md)。
 
 如提供 `STSYNC_JNI_LIBRARY_DIR`，同一入口还会加载实际原生桥接库，通过 Kotlin 的 `normalizeControlMessage` 对共享 bootstrap/messages 样本逐一检查扩展对象及任务身份保留；未提供时明确报告该步骤未运行。
+
+初始化脚本还编译 InstanceSetup 的 computer_bootstrap 接线并测试真实任务编解码及导入适配器的文件安全行为。适配器的来源使用测试替身，宿主服务只提供编译期类型替身；不据此宣称 SQLite、npm 或 Android 服务经过运行验证。Data、DATA 首段投影保留下级原始文件名的规则由实际生产 helper 测试。

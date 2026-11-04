@@ -76,3 +76,11 @@ internal object BootstrapFiles {
         FileOutputStream(target, true).use { it.fd.sync() }
     }
 }
+
+// The desktop classifies the data root case-insensitively. Preserve every
+// descendant's exact filename while projecting that root into private data.
+internal fun bootstrapDataRelative(path: String): String? {
+    val slash = path.indexOf('/')
+    if (slash <= 0 || !path.substring(0, slash).equals("data", ignoreCase = true)) return null
+    return path.substring(slash + 1)
+}

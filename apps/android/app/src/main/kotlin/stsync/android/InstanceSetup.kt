@@ -45,6 +45,9 @@ data class SetupTask(
     val allowLocalChanges: Boolean = false,
     val cancelRequested: Boolean = false,
     val updatedAt: String = Instant.now().toString(),
+    val bootstrapJobId: String = "",
+    val bootstrapAttemptId: String = "",
+    val bootstrapTargetToken: String = "",
 )
 
 /** Durable setup/update requests. Interrupted work remains visible and can be resumed. */
@@ -114,7 +117,7 @@ class SetupTaskStore(context: Context) {
         return result
     }
 
-    private fun encode(task: SetupTask) = JSONObject()
+    internal fun encode(task: SetupTask) = JSONObject()
         .put("id", task.id).put("source", task.source).put("operation", task.operation)
         .put("state", task.state).put("stage", task.stage).put("detail", task.detail)
         .put("sourceUri", task.sourceUri).put("sourcePath", task.sourcePath)
@@ -123,8 +126,10 @@ class SetupTaskStore(context: Context) {
         .put("verifiedSourceDigest", task.verifiedSourceDigest).put("stagingPath", task.stagingPath).put("recoveryPath", task.recoveryPath)
         .put("localChanges", task.localChanges).put("allowLocalChanges", task.allowLocalChanges)
         .put("cancelRequested", task.cancelRequested).put("updatedAt", task.updatedAt)
+        .put("bootstrapJobId", task.bootstrapJobId).put("bootstrapAttemptId", task.bootstrapAttemptId)
+        .put("bootstrapTargetToken", task.bootstrapTargetToken)
 
-    private fun decode(value: JSONObject) = SetupTask(
+    internal fun decode(value: JSONObject) = SetupTask(
         id = value.optString("id"), source = value.optString("source"), operation = value.optString("operation"),
         state = value.optString("state"), stage = value.optString("stage"), detail = value.optString("detail"),
         sourceUri = value.optString("sourceUri"), sourcePath = value.optString("sourcePath"),
@@ -133,6 +138,8 @@ class SetupTaskStore(context: Context) {
         verifiedSourceDigest = value.optString("verifiedSourceDigest"), stagingPath = value.optString("stagingPath"), recoveryPath = value.optString("recoveryPath"),
         localChanges = value.optInt("localChanges"), allowLocalChanges = value.optBoolean("allowLocalChanges"),
         cancelRequested = value.optBoolean("cancelRequested"), updatedAt = value.optString("updatedAt"),
+        bootstrapJobId = value.optString("bootstrapJobId"), bootstrapAttemptId = value.optString("bootstrapAttemptId"),
+        bootstrapTargetToken = value.optString("bootstrapTargetToken"),
     )
 
     companion object {
@@ -172,6 +179,34 @@ class AndroidSetupManager(private val context: Context) {
         source = "computer", operation = "install", sourcePath = rootPath,
         peerId = group.peerId, mappingId = group.mappingId, rootId = group.rootId,
     )
+
+    suspend fun createBootstrapImport(jobId: String, replaceExistingConfirmed: Boolean = false): SetupTask = withContext(Dispatchers.IO) {
+        require(BootstrapProtocol.RELEASE_ENABLED) { "大实例初始化尚未通过联合验收" }
+        val descriptor = InstanceBootstrapStore(context).use { it.verifiedDescriptor(jobId) }
+        require(replaceExistingConfirmed || (!activeSource.exists() && !runtime.instance().managed)) {
+            "当前已有实例，请确认保留恢复点后切换；旧用户资料不会覆盖"
+        }
+        store.create(SetupTask(id = UUID.randomUUID().toString(), source = BOOTSTRAP_SOURCE,
+            operation = "install", state = "queued", stage = "queued", detail = "等待导入已完整核验的初始化作业",
+            peerId = descriptor.peerId, mappingId = descriptor.mappingId, rootId = descriptor.rootId,
+            bootstrapJobId = jobId, bootstrapTargetToken = bootstrapTargetToken()))
+    }
+
+    private fun bootstrapTargetToken(): String {
+        val instance = runtime.instance()
+        val key = if (activeSource.exists()) java.nio.file.Files.readAttributes(activeSource.toPath(),
+            java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()?.toString().orEmpty() else ""
+        return BootstrapFiles.digest(BootstrapProtocol.canonical(JSONObject().put("managed", instance.managed)
+            .put("install_path", instance.installPath).put("data_root", instance.dataRoot).put("source", instance.source)
+            .put("commit", instance.commit).put("recovery_path", instance.recoveryPath)
+            .put("present", activeSource.exists()).put("file_key", key)).toByteArray(Charsets.UTF_8))
+    }
+
+    private fun checkBootstrapTarget(task: SetupTask) {
+        require(task.bootstrapTargetToken.isNotBlank() && task.bootstrapTargetToken == bootstrapTargetToken()) {
+            "待替换实例已变化，请重新确认并创建初始化安装任务"
+        }
+    }
 
     fun createGithubUpdate(mirror: String, npmRegistry: String, allowLocalChanges: Boolean = false) = create(
         source = "github", operation = "update", mirror = mirror.trim(), npmRegistry = npmRegistry.trim(),
@@ -217,7 +252,12 @@ class AndroidSetupManager(private val context: Context) {
 
     private suspend fun runExclusive(id: String) = withContext(Dispatchers.IO) {
         val task = requireNotNull(store.get(id)) { "任务记录已失效" }
+        if (task.state == "succeeded") return@withContext
         try {
+            if (task.source == BOOTSTRAP_SOURCE) {
+                require(BootstrapProtocol.RELEASE_ENABLED) { "大实例初始化尚未通过联合验收" }
+                require(task.operation == "install" && task.bootstrapJobId.isNotBlank())
+            }
             update(id, "running", "checking", "正在检查运行状态和存储位置")
             checkCancelled(id)
             if (hasPendingSourceSwitch(root)) {
@@ -247,8 +287,9 @@ class AndroidSetupManager(private val context: Context) {
                     return@withContext
                 }
             }
-            stopRuntime(id)
+            if (task.source == BOOTSTRAP_SOURCE) checkBootstrapTarget(task) else stopRuntime(id)
             val incoming = when {
+                task.source == BOOTSTRAP_SOURCE -> importBootstrap(id, task)
                 task.stagingPath.isNotBlank() && File(task.stagingPath).isDirectory &&
                     (task.source != "github" || canReuseVerifiedSource(task)) -> File(task.stagingPath)
                 task.source == "github" -> downloadGithub(id, task)
@@ -268,10 +309,18 @@ class AndroidSetupManager(private val context: Context) {
             checkCancelled(id)
             require(dependenciesPrepared(incoming)) { "依赖准备未生成有效目录" }
             update(id, "switching", "verify", "正在核对入口并保存恢复点")
-            val dataRoot = importDataIfPresent(id, incoming)
-            findSourceRootAndBaseline(incoming, store.get(id) ?: task)
+            val dataRoot = if (task.source == BOOTSTRAP_SOURCE) {
+                val current = requireNotNull(store.get(id))
+                val prepared = BootstrapImportAdapter(context).reopen(current.bootstrapJobId, current.bootstrapAttemptId, true, bootstrapCancellation(id))
+                require(prepared.sourceDirectory.canonicalFile == incoming.canonicalFile)
+                checkBootstrapTarget(task)
+                stopRuntime(id)
+                prepared.dataDirectory
+            } else importDataIfPresent(id, incoming)
+            if (task.source != BOOTSTRAP_SOURCE) findSourceRootAndBaseline(incoming, store.get(id) ?: task)
             coroutineContext.ensureActive()
             checkCancelled(id)
+            if (task.source == BOOTSTRAP_SOURCE) checkBootstrapTarget(task)
             switchSource(id, incoming, version, task)
             val port = EmbeddedHost.reserveFreshPort(context, runtime.instance().port)
             runtime.update {
@@ -430,6 +479,29 @@ class AndroidSetupManager(private val context: Context) {
         val source = findSourceRoot(base)
         store.update(id) { it.copy(stagingPath = source.absolutePath) }
         return source
+    }
+
+    private suspend fun bootstrapCancellation(id: String): () -> Unit {
+        val currentContext = coroutineContext
+        var nextCheck = 0L
+        return {
+            currentContext.ensureActive()
+            val now = System.nanoTime()
+            if (now >= nextCheck) { checkCancelled(id); nextCheck = now + 100_000_000L }
+        }
+    }
+
+    private suspend fun importBootstrap(id: String, task: SetupTask): File {
+        update(id, "importing", "bootstrap", "正在逐项复核初始化快照并准备独立副本")
+        val adapter = BootstrapImportAdapter(context)
+        val cancellationCheck = bootstrapCancellation(id)
+        val prepared = if (task.bootstrapAttemptId.isNotEmpty()) {
+            adapter.reopen(task.bootstrapJobId, task.bootstrapAttemptId, true, cancellationCheck)
+        } else adapter.prepare(task.bootstrapJobId, cancellationCheck)
+        require(prepared.job.peerId == task.peerId && prepared.job.mappingId == task.mappingId && prepared.job.rootId == task.rootId)
+        store.update(id) { it.copy(bootstrapAttemptId = prepared.attemptId, stagingPath = prepared.sourceDirectory.absolutePath,
+            verifiedSourceDigest = prepared.job.indexDigest) }
+        return prepared.sourceDirectory
     }
 
     private suspend fun importComputer(id: String, task: SetupTask): File {
@@ -725,6 +797,14 @@ class AndroidSetupManager(private val context: Context) {
 
     private suspend fun switchSource(id: String, incoming: File, version: String, task: SetupTask) = RuntimeLease.exclusive(context) {
         checkCancelled(id)
+        if (task.source == BOOTSTRAP_SOURCE) {
+            checkBootstrapTarget(task)
+            val observed = EmbeddedHost.snapshot(context)
+            require(observed.processId == null && observed.desiredState != "running" &&
+                observed.state !in setOf("starting", "ready", "running", "stopping", "waiting_recovery")) {
+                "酒馆运行状态已变化，未切换初始化副本"
+            }
+        }
         require(incoming.isDirectory && incoming.canonicalPath.startsWith(root.canonicalPath + File.separator))
         val recovery = File(root, "recovery/$id")
         require(recovery.mkdirs() || recovery.isDirectory) { "无法创建恢复点" }
@@ -917,6 +997,7 @@ class AndroidSetupManager(private val context: Context) {
     }
 
     companion object {
+        internal const val BOOTSTRAP_SOURCE = "computer_bootstrap"
         private val setupMutex = Mutex()
         private const val MAX_IMPORT_FILES = 100_000
         private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024 * 1024

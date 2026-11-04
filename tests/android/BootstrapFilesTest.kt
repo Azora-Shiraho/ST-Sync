@@ -21,6 +21,10 @@ fun main() {
         Files.createSymbolicLink(File(out, "link").toPath(), external.toPath())
         check(runCatching { BootstrapFiles.copyNew(source, out, "link/escape") {} }.isFailure)
         check(!File(external, "escape").exists())
+        check(bootstrapDataRelative("Data/Profile/Character.PNG") == "Profile/Character.PNG")
+        check(bootstrapDataRelative("DATA/profile.json") == "profile.json")
+        check(bootstrapDataRelative("data/profile.json") == "profile.json")
+        check(bootstrapDataRelative("database/profile.json") == null)
         check(BootstrapFiles.hash(source) == BootstrapFiles.digest("replacement".toByteArray()))
         println("BootstrapFiles path, collision, isolation, no-overwrite, symlink, hash checks passed")
     } finally { root.deleteRecursively() }

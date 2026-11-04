@@ -15,13 +15,21 @@ public:
     ~NativeBootstrapSource();
     bool start(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error);
     void cancel();
+    // Removes only owned, incomplete snapshots whose process lease is free.
+    bool cleanup_incomplete(QString* error);
     bool busy() const;
     QString snapshot() const;
     bool page(const NativeShareMapping& mapping, const QString& snapshot,
               quint64 cursor, QJsonObject* output, QString* error) const;
     bool entry(const NativeShareMapping& mapping, const QString& snapshot,
                quint64 index, ManifestEntry* output, QString* error) const;
+    bool open_snapshot(const NativeShareMapping& mapping, const QString& snapshot,
+                       quint64 index, QFile* output, QString* error) const;
+    // Local preparation details; never includes absolute source paths.
+    bool summary(const NativeShareMapping& mapping, const QString& snapshot,
+                 QJsonObject* output, QString* error) const;
     // Wire-compatible path validation, independent of filesystem availability.
+    static bool snapshot_space_sufficient(qint64 available, quint64 next_file_bytes);
     static bool valid_relative_path(const QString& path);
     static bool unchanged(const NativeShareMapping& mapping, const ManifestEntry& entry);
 private:
