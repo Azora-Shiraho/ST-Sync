@@ -14,11 +14,13 @@ ST-Sync 把酒馆的安装、运行、更新和双端资料同步收进一个原
 
 ## 当前状态
 
-首版以Windows与Android全新安装为目标。Windows提供含环境和不含环境两种便携候选，Android继续包含环境；Git安装和更新流程保留，不增加运行时自动下载器。已验证范围包括隔离酒馆新装、取消后恢复、保存重启，以及Redmi合成角色卡部署和返回暂存；版本选择与已知限制见[发布说明草稿](docs/release/0.1.1-发布说明草稿.md)。旧二进制升级未验证，Linux/macOS暂不作为首版门槛。候选尚未正式发布。
+[0.1.1 已发布](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.1.1)，提供 Windows 含环境版、Windows 精简版和含环境的 Android APK。Windows 精简版需自备 Node.js、npm 和 Git，缺失工具暂不自动下载；[第三方源码与许可资料](docs/release/0.1.1-第三方资料下载.md)另设下载入口。
+
+首版范围为 Windows 与 Android 全新安装。已验证隔离酒馆新装、取消后恢复、保存重启，以及 Redmi 合成角色卡部署和返回暂存；旧二进制升级未验证，部分动效可能延迟，Linux/macOS 暂不属于本版验收范围。具体使用条件与限制见发布说明。
 
 ## 开始使用
 
-- 选择版本与了解限制：[0.1.1 发布说明草稿](docs/release/0.1.1-发布说明草稿.md)。
+- 选择版本与了解限制：[0.1.1 发布说明](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.1.1)。
 - 电脑端安装、连接手机与卸载：[Windows 便携版使用说明](docs/shared/Windows便携版使用说明.md)。
 - 手机端安装与已有资料保护：[Android 版安装与升级说明](docs/shared/Android版安装与升级说明.md)。
 - 发布文件与第三方材料：[发布资料入口](docs/release/README.md)。

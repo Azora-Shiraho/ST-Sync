@@ -2,7 +2,7 @@
 
 ST-Sync Windows 首版以 x64 便携 ZIP 准备含环境与不含环境两种版本。两版都包含应用自身所需Qt/MSVC组件，保留Git安装、更新和同步流程；不含环境版需自行准备Node/npm和Git。将压缩包完整解压到可写目录，运行 `stsync_desktop.exe`，首次启动时选择酒馆资料目录并完成设置。
 
-本轮双版本候选面向 Windows 新装，保留版本号 0.1.1，尚未正式发布。包身份、环境要求、配套 Android 状态和待验项见[发布说明草稿](../release/0.1.1-发布说明草稿.md)与[交付清单](../release/third-party/first-release-delivery-review.json)。之前冻结包保持不变。Linux 与 macOS 不作为本轮交付前置，旧版本升级不在本次新装支持承诺内。
+0.1.1 已发布，面向 Windows 全新安装。版本选择和限制见[发布说明](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.1.1)，配套源码与通知见[第三方资料下载](../release/0.1.1-第三方资料下载.md)。Linux 与 macOS 不属于本版验收范围，旧版本升级不在本次新装支持承诺内。
 
 ## 新装与启动
 

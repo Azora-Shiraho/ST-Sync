@@ -1,0 +1,142 @@
+{
+  "status": "replacement-published-and-verified-original-assets-retained",
+  "applicationReleaseId": 433620446,
+  "applicationTag": "v0.1.1",
+  "applicationUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.1.1",
+  "applicationStillLatest": true,
+  "materialsReleaseId": 433693166,
+  "materialsTag": "v0.1.1-materials",
+  "materialsUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.1.1-materials",
+  "materialsPrerelease": true,
+  "materialsSourceTarget": "92a79086eee314664d3ae7ae27971f17e64c46ce",
+  "repositoryPrivateUnchanged": true,
+  "keepApplicationAssets": [
+    {
+      "id": 708636743,
+      "name": "ST-Sync-0.1.1-code3-Android-signed.apk",
+      "size": 337556568,
+      "digest": "sha256:3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662",
+      "browser_download_url": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/ST-Sync-0.1.1-code3-Android-signed.apk"
+    },
+    {
+      "id": 708634685,
+      "name": "ST-Sync-0.1.1-Windows-x64-with-environment.zip",
+      "size": 269094918,
+      "digest": "sha256:f2254b8b8cefdd73cc7cfadb5459360544399f41df63daf05437164dc36b68b1",
+      "browser_download_url": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/ST-Sync-0.1.1-Windows-x64-with-environment.zip"
+    },
+    {
+      "id": 708634686,
+      "name": "ST-Sync-0.1.1-Windows-x64-without-environment.zip",
+      "size": 52188485,
+      "digest": "sha256:201ddc8796a367a50f1d26a4d28be0721bc11d8626a712cd2440cfe00152b815",
+      "browser_download_url": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/ST-Sync-0.1.1-Windows-x64-without-environment.zip"
+    }
+  ],
+  "pendingOriginalAssetRemoval": [
+    {
+      "name": "ST-Sync-Windows-lite-sources-and-notices.zip",
+      "bytes": 61185211,
+      "sha256": "8c723b1b956d1cc195770da2174e9d3ff916165d77335371df237d643d0e07f8",
+      "originalAssetId": 708642959,
+      "originalUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/ST-Sync-Windows-lite-sources-and-notices.zip",
+      "replacementAssetId": 708840803,
+      "replacementUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1-materials/ST-Sync-Windows-lite-sources-and-notices.zip",
+      "replacementVerified": true,
+      "deletionState": "not-approved-not-executed"
+    },
+    {
+      "name": "ST-Sync-code3-Android-source-and-notices.zip",
+      "bytes": 212226393,
+      "sha256": "af4ab9d02959e173e37ec473da6deb76ead105b89e7c2130e962392a08a4008f",
+      "originalAssetId": 708645388,
+      "originalUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/ST-Sync-code3-Android-source-and-notices.zip",
+      "replacementAssetId": 708840806,
+      "replacementUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1-materials/ST-Sync-code3-Android-source-and-notices.zip",
+      "replacementVerified": true,
+      "deletionState": "not-approved-not-executed"
+    },
+    {
+      "name": "graphics-path-1.0.1-source-and-notices.zip",
+      "bytes": 33590,
+      "sha256": "34aaa8cf0c0e24cf91331018062f5a1076f2dc81ce75c4fef984453d8260fc41",
+      "originalAssetId": 708645720,
+      "originalUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/graphics-path-1.0.1-source-and-notices.zip",
+      "replacementAssetId": 708843062,
+      "replacementUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1-materials/graphics-path-1.0.1-source-and-notices.zip",
+      "replacementVerified": true,
+      "deletionState": "not-approved-not-executed"
+    },
+    {
+      "name": "ST-Sync-Windows-environment-notices.zip",
+      "bytes": 472515,
+      "sha256": "3f490188fd80dd30f549a85e483321e058d44184407fe83988da4e73b434a8c6",
+      "originalAssetId": 708645832,
+      "originalUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/ST-Sync-Windows-environment-notices.zip",
+      "replacementAssetId": 708843306,
+      "replacementUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1-materials/ST-Sync-Windows-environment-notices.zip",
+      "replacementVerified": true,
+      "deletionState": "not-approved-not-executed"
+    },
+    {
+      "name": "PortableGit-2.52.0-source-materials.zip",
+      "bytes": 843798196,
+      "sha256": "21ba8a4002bcd6961bde21dd779de83b8ec6b1d12b4bf163dd739d0d1aaabded",
+      "originalAssetId": 708645929,
+      "originalUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/PortableGit-2.52.0-source-materials.zip",
+      "replacementAssetId": 708843841,
+      "replacementUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1-materials/PortableGit-2.52.0-source-materials.zip",
+      "replacementVerified": true,
+      "deletionState": "not-approved-not-executed"
+    },
+    {
+      "name": "git-extra-checksum-addendum.zip",
+      "bytes": 7961,
+      "sha256": "bb2ea395ac552ff4521de374025cc4869773383b82d9c78dbdfa6ba22a93d9ee",
+      "originalAssetId": 708650088,
+      "originalUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/git-extra-checksum-addendum.zip",
+      "replacementAssetId": 708845763,
+      "replacementUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1-materials/git-extra-checksum-addendum.zip",
+      "replacementVerified": true,
+      "deletionState": "not-approved-not-executed"
+    },
+    {
+      "name": "PortableGit-runtime-gcc-source-binding-addendum.zip",
+      "bytes": 24840177,
+      "sha256": "2823779e808d388305f0a75fc19016e5d342e0d1a027741de588203b2b7cba9f",
+      "originalAssetId": 708650401,
+      "originalUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/PortableGit-runtime-gcc-source-binding-addendum.zip",
+      "replacementAssetId": 708846233,
+      "replacementUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1-materials/PortableGit-runtime-gcc-source-binding-addendum.zip",
+      "replacementVerified": true,
+      "deletionState": "not-approved-not-executed"
+    },
+    {
+      "name": "release-manifest.json",
+      "bytes": 2670,
+      "sha256": "4efb8eff1058330b7183f60678889702347114326c2c6662fc2de30d1d3eec19",
+      "originalAssetId": 708653547,
+      "originalUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/release-manifest.json",
+      "replacementAssetId": 708848164,
+      "replacementUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1-materials/release-manifest.json",
+      "replacementVerified": true,
+      "deletionState": "not-approved-not-executed"
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "bytes": 1181,
+      "sha256": "d2069d9eb5d5f763e0fba15474b167b258729992b96509d942e3e065a349389e",
+      "originalAssetId": 708653936,
+      "originalUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1/SHA256SUMS.txt",
+      "replacementAssetId": 708848563,
+      "replacementUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.1.1-materials/SHA256SUMS.txt",
+      "replacementVerified": true,
+      "deletionState": "not-approved-not-executed"
+    }
+  ],
+  "original12AssetIdentitiesUnchanged": true,
+  "assetDeletionOrOverwritePerformed": false,
+  "deleteRequiresSpecificConfirmation": true,
+  "automaticGitHubSourceArchives": "Generated repository source archives are not uploaded application assets and are not deletion targets",
+  "accessRequirement": "Same private repository: recipients need repository read access for both application and material downloads. Off-repository recipients need access or separate delivery of corresponding material."
+}
