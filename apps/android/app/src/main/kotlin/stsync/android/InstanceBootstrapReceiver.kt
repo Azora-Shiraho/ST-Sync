@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -14,7 +15,15 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
 // Independent receive pipeline; no NativeInbox records or all-files UI lists.
-class InstanceBootstrapReceiver(context: Context, private val store: InstanceBootstrapStore = InstanceBootstrapStore(context)) {
+class InstanceBootstrapReceiver internal constructor(
+    private val root: File,
+    private val store: BootstrapReceiveStore,
+    private val enabled: () -> Boolean,
+) {
+    // Only the module-internal test seam can inject a gate. All app callers keep
+    // the release gate, SQLite store, and application-private files directory.
+    constructor(context: Context, store: InstanceBootstrapStore = InstanceBootstrapStore(context)) :
+        this(context.filesDir, BootstrapReceiveDatabase(store), { BootstrapProtocol.RELEASE_ENABLED })
     interface Transport {
         val peerId: String
         fun sendControl(type: Int, taskId: String, extra: JSONObject)
@@ -24,7 +33,6 @@ class InstanceBootstrapReceiver(context: Context, private val store: InstanceBoo
         val verifiedBytes: Long = 0, val currentPath: String = "", val detail: String = "")
     private val state = MutableStateFlow(State())
     val stateFlow: StateFlow<State> = state.asStateFlow()
-    private val root = context.filesDir
     private val queue = ArrayBlockingQueue<() -> Unit>(8)
     @Volatile private var streamOwner = 0
     @Volatile private var active = false
@@ -64,7 +72,12 @@ class InstanceBootstrapReceiver(context: Context, private val store: InstanceBoo
         link = transport; capabilities = caps; publishAvailability()
     }
     fun updateCapabilities(caps: Set<String>) {
-        if (BootstrapProtocol.CAPABILITY !in caps) cancellation.set(true)
+        if (BootstrapProtocol.CAPABILITY !in caps) {
+            // Queued chunks may observe revocation before its command runs.
+            // Do not reuse a previous cancel reason after resuming that job.
+            cancellationPhase = "interrupted"
+            cancellation.set(true)
+        }
         post {
             capabilities = caps
             if (BootstrapProtocol.CAPABILITY !in caps && active) interrupt("interrupted", "对端初始化授权或能力已失效")
@@ -72,7 +85,7 @@ class InstanceBootstrapReceiver(context: Context, private val store: InstanceBoo
         }
     }
     fun detach() { cancellationPhase = "interrupted"; cancellation.set(true); post { interrupt("interrupted", "连接已断开，已校验内容保留"); link = null; publishAvailability() } }
-    private fun publishAvailability() { state.value = state.value.copy(available = BootstrapProtocol.RELEASE_ENABLED &&
+    private fun publishAvailability() { state.value = state.value.copy(available = enabled() &&
         link != null && BootstrapProtocol.CAPABILITY in capabilities) }
 
     // Categories/exclusions must have been explained and explicitly accepted by UI.
@@ -81,7 +94,7 @@ class InstanceBootstrapReceiver(context: Context, private val store: InstanceBoo
         reservedBytes: Long, scopeConfirmed: Boolean): String {
         val id = UUID.randomUUID().toString()
         postCommand {
-            require(BootstrapProtocol.RELEASE_ENABLED) { "大实例初始化尚未通过跨端验收" }
+            require(enabled()) { "大实例初始化尚未通过跨端验收" }
             if (active) { state.value = state.value.copy(detail = "已有初始化正在进行，请先完成或取消"); return@postCommand }
             require(scopeConfirmed) { "请先确认初始化范围及排除说明" }
             val transport = requireNotNull(link) { "请先连接电脑" }
@@ -101,7 +114,7 @@ class InstanceBootstrapReceiver(context: Context, private val store: InstanceBoo
         return id
     }
     fun resume(id: String) = postCommand {
-        require(BootstrapProtocol.RELEASE_ENABLED)
+        require(enabled())
         if (active) { state.value = state.value.copy(detail = "已有初始化正在进行"); return@postCommand }
         val job = requireNotNull(store.job(id))
         require(link?.peerId == job.scope.peer && BootstrapProtocol.CAPABILITY in capabilities)
