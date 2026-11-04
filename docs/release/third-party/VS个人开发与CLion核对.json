@@ -1,0 +1,37 @@
+{
+  "scope": "Factual personal-development tool-license assessment; no account/key/activation store inspection",
+  "userConfirmed": "Individual development with agent assistance",
+  "installedProducts": [
+    {
+      "productId": "Microsoft.VisualStudio.Product.Community",
+      "installationVersion": "18.7.11911.148",
+      "isComplete": true,
+      "isLaunchable": true,
+      "isPrerelease": false
+    },
+    {
+      "productId": "Microsoft.VisualStudio.Product.BuildTools",
+      "installationVersion": "17.14.37216.2",
+      "isComplete": true,
+      "isLaunchable": true,
+      "isPrerelease": false
+    }
+  ],
+  "actualCandidateToolchain": "Visual Studio 2022 BuildTools MSVC14.44, Qt6.11.2 msvc2022_64; Community18 not used to recompile this candidate",
+  "communityTermsUrl": "https://visualstudio.microsoft.com/license-terms/vs2026-ga-community/",
+  "communityOriginalDocxUrl": "https://visualstudio.microsoft.com/wp-content/uploads/2025/10/Visual_Studio_2026-License-Community_ENU.docx",
+  "communityOriginalDocxSha256": "02ac07637f4a513a807cd3721c7620433fc483bc049d25784b0c10c54b05e1fb",
+  "communityExtractedText": {
+    "path": "docs/release/third-party/VS2026-Community-terms.txt",
+    "bytes": 27179,
+    "sha256": "2c0df1429ad7cbafc5e0c89ca1d41e0fca402f4d07e2077078f6c47541d1bf1c"
+  },
+  "communityEligibility": "Individual License permits own applications for sale or other purposes; confirmed individual scope and installed complete non-prerelease Community product support use basis; no organizational eligibility question remains on known facts.",
+  "buildToolsTerms": "https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/",
+  "buildToolsAssessment": "The named valid Visual Studio Products include Community. The rationale is personal Community use, not the narrow third-party open-source dependency exception. It is not an audit of historic acceptance or activation.",
+  "clionEducationalTerms": "https://www.jetbrains.com/legal/docs/toolbox/license_educational/",
+  "clionToolchainDocumentation": "https://www.jetbrains.com/help/clion/quick-tutorial-on-configuring-clion-on-windows.html",
+  "clionAssessment": "CLion education is an IDE entitlement for non-commercial educational purposes; it does not grant Microsoft compiler/runtime rights. The candidate was built with MSVC BuildTools, not CLion bundled MinGW. No toolchain or license substitution made.",
+  "additionalUserFactsRequired": "None identified for this confirmed personal-development scenario; do not request account, key or student proof.",
+  "redistributionAssessment": "Tool-use basis does not replace MSVC/SDK runtime redistribution requirements or final distribution review."
+}

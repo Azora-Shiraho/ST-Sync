@@ -1,0 +1,33 @@
+{
+  "scope": "ST-Sync supplied build-recipe checksum correction; no upstream source payload modified",
+  "sourceCommit": "f684e74d55944f0361b72a5fdcc23549f813cf41",
+  "originalRecipe": {
+    "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/PKGBUILD",
+    "bytes": 8832,
+    "sha256": "95341aee26b20a9ec4eeae78e20db88cc2caefdfbd055e75b5af746ea34536b8"
+  },
+  "correctedRecipe": {
+    "path": "build/evidence/sdk-dxil-android-materials-20261104/git-extra-patched/PKGBUILD",
+    "bytes": 8832,
+    "sha256": "e69d2e1f36301abe50e52eac0c346d92ff5f24a1707259ea06919af3788f907c"
+  },
+  "patch": {
+    "path": "docs/release/third-party/git-extra-f684e74d5-checksum.patch",
+    "bytes": 708,
+    "sha256": "76452b33b04dd596adcae2caeeb6e619f27b6b5f91b4392649748128bd297319"
+  },
+  "changedSource": "git-credential-helper-selector.manifest",
+  "oldRecipeDigest": "247dc84535c89d2e00c6a741d4317cd76ae5958c91ac867e2e74d4e73bc3c998",
+  "actualUnmodifiedSourceDigest": "a90c11952519c06aeddb18e5a0bedd79e705099de04d60e892d64198d2119b8b",
+  "listedSourceDigestsChecked": 35,
+  "allMatched": true,
+  "patchCheckPassed": true,
+  "appliedOnlyToIsolatedCopy": true,
+  "recipeExecuted": false,
+  "sourceBundleUnchangedSha256": "21ba8a4002bcd6961bde21dd779de83b8ec6b1d12b4bf163dd739d0d1aaabded",
+  "addendum": {
+    "path": "build/delivery/0.1.1-third-party-source-materials-20261104/git-extra-checksum-addendum.zip",
+    "bytes": 7961,
+    "sha256": "bb2ea395ac552ff4521de374025cc4869773383b82d9c78dbdfa6ba22a93d9ee"
+  }
+}

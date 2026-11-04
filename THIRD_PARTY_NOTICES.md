@@ -8,6 +8,8 @@
 
 [2026-11-04材料收拢](docs/release/0.1.1-首发许可材料收拢-20261104.md)已实际取回PortableGit剩余源包和定制补丁，准备独立源码审阅包，并补SDK原始条款及DXIL程序内容匹配。当前重签DXIL文件的分发资格和有效VS工具许可事实仍未确认；这些事实不由已下载许可文本自动解决。下表保留最初草案范围，后续状态以补充记录为准。
 
+后续SDK-DXIL候选另行替换为Windows SDK Redist/D3D/x64的原始dxil.dll，摘要95ac1bb413178c4596f49498e912c270f8f343282b63840f174cbf5154ad1557；该候选的该文件不再适用下方历史Obsidian来源描述。SDK原始许可、第三方通知和[分发说明](docs/release/Windows-SDK运行库分发说明.md)随新包licenses/Windows-runtime提供。这里只更换DXIL，dxcompiler及其他二进制保持原样；未正式发布，也未将旧包改写为新候选。
+
 本次核对针对Windows ZIP SHA256 `1a63cb1b4ff1050e72cf6cbfa9d2b9616910765673f5f8c0dc2778bd94c78d8a`和Android code3 APK SHA256 `3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662`。
 
 ## Windows

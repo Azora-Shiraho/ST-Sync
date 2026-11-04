@@ -18,3 +18,10 @@
 - VS2022-BuildTools-terms.txt：已取得官方DOCX的文本提取版；原始DOCX保留本地证据目录，适用版本及授权问题见收拢记录。
 
 这些材料不包含密钥、用户资料、APK或应用二进制；本地大型源码材料包未提交Git或发布。
+
+后续[SDK候选与Android收拢](../0.1.1-SDK候选与Android许可收拢-20261104.md)记录替换SDK原始DXIL的新包、实际失败与对照，以及以下补充材料：
+
+- git-extra-f684e74d5-checksum.patch及git-extra-checksum-correction.json：清晰标注为本项目提供的配方摘要修正，不改上游源码；35项修订后源码摘要全部匹配。
+- Android-code3-materials-summary.json：212MB既有源码/通知集合、56组运行时坐标、两ABI libc++的strip对应关系和剩余原生材料缺项；不将Kotlin sources.jar冒充完整C++来源。
+- VS2026-Community-terms.txt：微软官方Community2026 DOCX的全文提取，换行及行尾空白归一化；原始DOCX及其摘要保留本地并在核对JSON注明。
+- VS个人开发与CLion核对.json：负责人个人开发事实、非预览Community与实际BuildTools版本、官方许可依据，以及CLion教育许可不能替代微软授权的判断范围。

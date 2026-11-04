@@ -1,0 +1,11 @@
+# Windows SDK运行库分发说明
+
+本候选的dxil.dll来自Windows SDK的Redist/D3D/x64原始文件，SHA-256为95ac1bb413178c4596f49498e912c270f8f343282b63840f174cbf5154ad1557。本文件为ST-Sync提供的材料说明，不改写微软许可，也不代表Microsoft对本项目的背书。
+
+同目录保留Windows SDK原始许可和第三方通知。SDK再分发清单明确列出该文件，限定Classic Windows应用并要求未修改对象码。ST-Sync是桌面Windows应用；当前DLL逐字节使用SDK原文件，不再采用其他软件的重签副本。
+
+Microsoft组件由其原始许可单独约束，ST-Sync自有代码的Apache-2.0不授予这些组件的额外权利。再分发条件包括应用提供主要功能、通知、保护该组件的分发者与终端用户条款，以及适用的其他要求。仅附上本说明不等于用户已同意任何条款，也不等于发行者已经完成全部分发条件。
+
+dxcompiler.dll仍为先前匹配的Electron/Google Dawn构建，适用其独立开源通知；Electron主体MIT不能替代其他组件许可。VS2022 BuildTools条款在此供发行者核对构建工具使用依据，不表示ST-Sync终端用户须购买Visual Studio。
+
+本地候选未正式发布。个人开发使用依据已结合本机Community产品与官方条款核对，最终整体分发条件仍需复核。旧版升级仍未验证，本候选的产品声明限于已验收的新装范围。相关源码、来源和许可条件见仓库THIRD_PARTY_NOTICES及首发许可材料记录。

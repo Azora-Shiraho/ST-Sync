@@ -1,0 +1,929 @@
+{
+  "scope": "Existing Android source/legal material collection; not complete legal clearance",
+  "apkSha256": "3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662",
+  "sourceCommit": "fd7784bf9ec67282b38ba9ef4503f4602e42c1f3",
+  "runtimeArtifactRows": 57,
+  "distinctRuntimeCoordinates": 56,
+  "sourceJars": 56,
+  "javascriptMetadataRows": 923,
+  "nativeRuntimeBinding": [
+    {
+      "component": "lib/arm64-v8a/libc++_shared.so",
+      "apkSha256": "92ee8da641b969254cc8723f64aa115d36c8ffa87115e38bc9cb89e3eefee839",
+      "ndkVersion": "27.0.12077973",
+      "sdkSha256": "46b51d661454b9cfaf42c1dc90893b5ad601b7a7ffc2e09d44bb3cc9d20e7ae2",
+      "byteIdentical": false
+    },
+    {
+      "component": "lib/x86_64/libc++_shared.so",
+      "apkSha256": "128bb6e63a08bbd21fba7128223fb6e1016afd76dab9cbc09d9aaf4b0400f4e2",
+      "ndkVersion": "27.0.12077973",
+      "sdkSha256": "936e1150309bdae86216f14e493f478d39e588095f1577105856da6d0f24f149",
+      "byteIdentical": false
+    }
+  ],
+  "gaps": [
+    "graphics-path 1.0.1 sources.jar contains Kotlin, not complete native C++/embedded third-party source notices",
+    "Mobile Node recipe and official base source collected; no Linux/NDK r27d rebuild performed",
+    "SillyTavern embedded sources/dependencies and host implementation collected; combined distribution obligations need final review",
+    "Source and notices must be delivered alongside exact APK; no public delivery created"
+  ],
+  "bundle": {
+    "path": "build/delivery/0.1.1-android-license-materials-20261104/ST-Sync-code3-Android-source-and-notices.zip",
+    "bytes": 212226393,
+    "sha256": "af4ab9d02959e173e37ec473da6deb76ead105b89e7c2130e962392a08a4008f"
+  },
+  "materialFiles": 1084,
+  "zipCrcPassed": true,
+  "components": [
+    {
+      "group": "androidx.activity",
+      "name": "activity",
+      "version": "1.9.3",
+      "type": "aar",
+      "artifactFilename": "activity-1.9.3.aar",
+      "sha256": "7e45d2023dc17d715ffff3dc5792f798642c4ae11c948006b1752ab9edda5707",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.activity",
+      "name": "activity-compose",
+      "version": "1.9.3",
+      "type": "aar",
+      "artifactFilename": "activity-compose-1.9.3.aar",
+      "sha256": "0f5098a9e2b173a6c5a48f08251e7e949be12e6ee8b3a587b13b0830f1639297",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.activity",
+      "name": "activity-ktx",
+      "version": "1.9.3",
+      "type": "aar",
+      "artifactFilename": "activity-ktx-1.9.3.aar",
+      "sha256": "e2da34f68cac557986280198e5c1546b8a245269b050b1cc90b56916dbf69201",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.annotation",
+      "name": "annotation-experimental",
+      "version": "1.4.1",
+      "type": "aar",
+      "artifactFilename": "annotation-experimental-1.4.1.aar",
+      "sha256": "6bd4c7c7476f8260cd3bdbb81183583e93fc9f790c27dea7dc314181cbf87aa0",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.annotation",
+      "name": "annotation-jvm",
+      "version": "1.8.1",
+      "type": "jar",
+      "artifactFilename": "annotation-jvm-1.8.1.jar",
+      "sha256": "9aab326d9492800991854360ac248f493ce7f7c3183519309b78ace9e240f6f6",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.arch.core",
+      "name": "core-common",
+      "version": "2.2.0",
+      "type": "jar",
+      "artifactFilename": "core-common-2.2.0.jar",
+      "sha256": "65308a06b1c00ee186cb9e19321383f043b993813f1522c47f4a3e3303bdba41",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.arch.core",
+      "name": "core-runtime",
+      "version": "2.2.0",
+      "type": "aar",
+      "artifactFilename": "core-runtime-2.2.0.aar",
+      "sha256": "a1be5e0caa2b07623862af6ae21b3ab0718123245184d0e30dea81b53f990a47",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.autofill",
+      "name": "autofill",
+      "version": "1.0.0",
+      "type": "aar",
+      "artifactFilename": "autofill-1.0.0.aar",
+      "sha256": "c9468f56e05006ea151a426c54957cd0799b8b83a579d2846dd22061f33e5ecd",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "http://source.android.com"
+    },
+    {
+      "group": "androidx.collection",
+      "name": "collection-jvm",
+      "version": "1.4.4",
+      "type": "jar",
+      "artifactFilename": "collection-jvm-1.4.4.jar",
+      "sha256": "539a43428df8a337622fb781401f5f0cdcd52d8b3615f0085af51c90002ff333",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.collection",
+      "name": "collection-ktx",
+      "version": "1.4.4",
+      "type": "jar",
+      "artifactFilename": "collection-ktx-1.4.4.jar",
+      "sha256": "c6deada2fac53b8ea6523dbda77597b128006674616f140f04df23264c6d1aa3",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.animation",
+      "name": "animation-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "animation-release.aar",
+      "sha256": "80279c212589b5c27a9246c128e386789088a903d1599941e4869a2fa9a42c9e",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.animation",
+      "name": "animation-core-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "animation-core-release.aar",
+      "sha256": "546958e466fcffac9998aae53b8a54ab4722bcde9a65cbf7c4a168886f9325fb",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.foundation",
+      "name": "foundation-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "foundation-release.aar",
+      "sha256": "b3543b024b275c46324c4df82c9cb4509bffff4e17df6c41d9ca2805f7a61452",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.foundation",
+      "name": "foundation-layout-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "foundation-layout-release.aar",
+      "sha256": "e2eee2141a308e93ba7c40dafa8dfdc300b3ce4730d793d59ef619f8fe9550ea",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.material3",
+      "name": "material3-android",
+      "version": "1.3.1",
+      "type": "aar",
+      "artifactFilename": "material3-release.aar",
+      "sha256": "752473d4ea271f822858c313ec0d857ab05249021906f3005b30f2b1fcd0dcc0",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.material",
+      "name": "material-icons-core-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "material-icons-core-release.aar",
+      "sha256": "e82eb70310b13e52beae566de3c1bd6c42e0f6cdf384d8573ea73a5d13f7c643",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.material",
+      "name": "material-ripple-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "material-ripple-release.aar",
+      "sha256": "fe999f1da8a5e06bc06daefd24a560781b568d6ed3fa6ad104a18c4dad513cdd",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.runtime",
+      "name": "runtime-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "runtime-release.aar",
+      "sha256": "7c7ef7a95f150e1f092f49310961fa164d42e09d857ac1c6c7b43d076f820847",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.runtime",
+      "name": "runtime-saveable-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "runtime-saveable-release.aar",
+      "sha256": "cd29949a615fc4c5febe297335984f75d968729968cdd6d68efb7b946001dd63",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.ui",
+      "name": "ui-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "ui-release.aar",
+      "sha256": "e426c90ac12878cce1d1d21591cd07e91c4697955a87cea9d72ba3f13703fd39",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.ui",
+      "name": "ui-geometry-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "ui-geometry-release.aar",
+      "sha256": "0dacb49839f79abea9616a84c612dff74da349ce45cd8f31496d9d04f04d4496",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.ui",
+      "name": "ui-graphics-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "ui-graphics-release.aar",
+      "sha256": "ef6fcbaa04740d57f171364bd75d800a9e9bf490ee7a9d0ff9e0a10477c8a831",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.ui",
+      "name": "ui-text-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "ui-text-release.aar",
+      "sha256": "01c9c5f92d1871d34c06b0d861011f218ecb9a9179f72bdaf9a0ae33700a068f",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.ui",
+      "name": "ui-tooling-preview-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "ui-tooling-preview-release.aar",
+      "sha256": "5d6226931ae38830d3e50d8bd682446f9381ea6721ed081f3e6a1760e4c3e292",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.ui",
+      "name": "ui-unit-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "ui-unit-release.aar",
+      "sha256": "ef180632c4aadf0c02cb4ba49e83f9667c4b07066e7179c801b6895b0e6c2edc",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.compose.ui",
+      "name": "ui-util-android",
+      "version": "1.7.5",
+      "type": "aar",
+      "artifactFilename": "ui-util-release.aar",
+      "sha256": "52dd259269fbd6791e19e7cbaf2c17cd7ec0ba599f0fd44d39091372f3423561",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.concurrent",
+      "name": "concurrent-futures",
+      "version": "1.1.0",
+      "type": "jar",
+      "artifactFilename": "concurrent-futures-1.1.0.jar",
+      "sha256": "0ce067c514a0d1049d1bebdf709e344ed3266fe9744275682937cdcb13334e9e",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "http://source.android.com"
+    },
+    {
+      "group": "androidx.core",
+      "name": "core",
+      "version": "1.15.0",
+      "type": "aar",
+      "artifactFilename": "core-1.15.0.aar",
+      "sha256": "432b85a1974076e14b487ece4a28c59a84f1b9efc3fc8be72cd7f05d32055e51",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.core",
+      "name": "core",
+      "version": "1.15.0",
+      "type": "aar",
+      "artifactFilename": "core-1.15.0.aar",
+      "sha256": "432b85a1974076e14b487ece4a28c59a84f1b9efc3fc8be72cd7f05d32055e51",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.core",
+      "name": "core-ktx",
+      "version": "1.15.0",
+      "type": "aar",
+      "artifactFilename": "core-ktx-1.15.0.aar",
+      "sha256": "c72c97ff4a32308bcaf3061eea5ddf33455ce413cee4aa1d5c82440c5759d4bc",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.customview",
+      "name": "customview-poolingcontainer",
+      "version": "1.0.0",
+      "type": "aar",
+      "artifactFilename": "customview-poolingcontainer-1.0.0.aar",
+      "sha256": "3584102fc49bf399c56e3b7be4bfe12000c46112320cd8cf85cc0a8f93f3e752",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.emoji2",
+      "name": "emoji2",
+      "version": "1.3.0",
+      "type": "aar",
+      "artifactFilename": "emoji2-1.3.0.aar",
+      "sha256": "2bf23818b23a996ddaa1b5fd5bb32129daff6bbb2dce15166e2fccdd2010b1a5",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.graphics",
+      "name": "graphics-path",
+      "version": "1.0.1",
+      "type": "aar",
+      "artifactFilename": "graphics-path-1.0.1.aar",
+      "sha256": "8ca4032b6d79b351f0b59ad4b580eddbb9423e1652f7c958830687f1eee2ec03",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.interpolator",
+      "name": "interpolator",
+      "version": "1.0.0",
+      "type": "aar",
+      "artifactFilename": "interpolator-1.0.0.aar",
+      "sha256": "33193135a64fe21fa2c35eec6688f1a76e512606c0fc83dc1b689e37add7732a",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "http://source.android.com"
+    },
+    {
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-common-java8",
+      "version": "2.8.7",
+      "type": "jar",
+      "artifactFilename": "lifecycle-common-java8-2.8.7.jar",
+      "sha256": "c6deada2fac53b8ea6523dbda77597b128006674616f140f04df23264c6d1aa3",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-common-jvm",
+      "version": "2.8.7",
+      "type": "jar",
+      "artifactFilename": "lifecycle-common-jvm-2.8.7.jar",
+      "sha256": "61c873a7327c946ec033c310bb98f3f92eeabcede0e1a5200ab8a1896483c7bf",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-livedata-core",
+      "version": "2.8.7",
+      "type": "aar",
+      "artifactFilename": "lifecycle-livedata-core-2.8.7.aar",
+      "sha256": "d786e5e6f79b8fab026f09a2d4ae3de1d72875f7645a6b7be48f1d9ab384734b",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-process",
+      "version": "2.8.7",
+      "type": "aar",
+      "artifactFilename": "lifecycle-process-2.8.7.aar",
+      "sha256": "62e076a2de2d650a23bf79495419f8a4357ad8e9b28d801318d0fcdd6e35fa87",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-runtime-android",
+      "version": "2.8.7",
+      "type": "aar",
+      "artifactFilename": "lifecycle-runtime-release.aar",
+      "sha256": "b8eb997dd434d70eb97cbd6d1395b6337c6771717c7acd59f11c0853f3860284",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-runtime-compose-android",
+      "version": "2.8.7",
+      "type": "aar",
+      "artifactFilename": "lifecycle-runtime-compose-release.aar",
+      "sha256": "80bf0a8fe9a79b93a318832bc36900f3ab8bd5931ff9ca0ecd3087100e1f07d8",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-runtime-ktx-android",
+      "version": "2.8.7",
+      "type": "aar",
+      "artifactFilename": "lifecycle-runtime-ktx-release.aar",
+      "sha256": "b3d39c5dba5e207ef4c79d491a76500194c5ea6874157f05a15f01792c0cc4e7",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-viewmodel-android",
+      "version": "2.8.7",
+      "type": "aar",
+      "artifactFilename": "lifecycle-viewmodel-release.aar",
+      "sha256": "e7e7043f66b077637563ff564a7fc6cee461d284a0f2485c050a2143abbd8920",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-viewmodel-ktx",
+      "version": "2.8.7",
+      "type": "aar",
+      "artifactFilename": "lifecycle-viewmodel-ktx-2.8.7.aar",
+      "sha256": "1acebb50df2f0c07f379d5e23a28f7794f70efb2b6c834acebe8c394784ee6d4",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.lifecycle",
+      "name": "lifecycle-viewmodel-savedstate",
+      "version": "2.8.7",
+      "type": "aar",
+      "artifactFilename": "lifecycle-viewmodel-savedstate-2.8.7.aar",
+      "sha256": "646f2a42d2884b02308fb19837089e2669835fe21ca6a5b60666d5eb94d081dd",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.profileinstaller",
+      "name": "profileinstaller",
+      "version": "1.3.1",
+      "type": "aar",
+      "artifactFilename": "profileinstaller-1.3.1.aar",
+      "sha256": "d0e402ec31f24028a1dc7eb6a0a3f9d9635c1459392cd734396343b73d673948",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.savedstate",
+      "name": "savedstate",
+      "version": "1.2.1",
+      "type": "aar",
+      "artifactFilename": "savedstate-1.2.1.aar",
+      "sha256": "21a7d4bcf6bdb94ad7b9283801529300b4fbb8808ca4f191e0cdce6fd8e4705a",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.savedstate",
+      "name": "savedstate-ktx",
+      "version": "1.2.1",
+      "type": "aar",
+      "artifactFilename": "savedstate-ktx-1.2.1.aar",
+      "sha256": "8553f87e7136c24ec5243560f48f1c32cba56daa77722f89589a5cafcb8f7894",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.startup",
+      "name": "startup-runtime",
+      "version": "1.1.1",
+      "type": "aar",
+      "artifactFilename": "startup-runtime-1.1.1.aar",
+      "sha256": "e0a6329a371262fe4c450372b70fdaf33b769ef6917094723787cfce896b1dd3",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.tracing",
+      "name": "tracing",
+      "version": "1.2.0",
+      "type": "aar",
+      "artifactFilename": "tracing-1.2.0.aar",
+      "sha256": "6faa90390d1fdbf0adb9a99bf99de67b94c6c6f35aea9510593a9d17973736a2",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    {
+      "group": "androidx.versionedparcelable",
+      "name": "versionedparcelable",
+      "version": "1.1.1",
+      "type": "aar",
+      "artifactFilename": "versionedparcelable-1.1.1.aar",
+      "sha256": "57e8d93260d18d5b9007c9eed3c64ad159de90c8609ebfc74a347cbd514535a4",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "http://source.android.com"
+    },
+    {
+      "group": "com.google.guava",
+      "name": "listenablefuture",
+      "version": "1.0",
+      "type": "jar",
+      "artifactFilename": "listenablefuture-1.0.jar",
+      "sha256": "e4ad7607e5c0477c6f890ef26a49cb8d1bb4dffb650bab4502afee64644e3069",
+      "pomLicenses": [],
+      "scmUrl": null
+    },
+    {
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib",
+      "version": "2.0.21",
+      "type": "jar",
+      "artifactFilename": "kotlin-stdlib-2.0.21.jar",
+      "sha256": "f31cc53f105a7e48c093683bbd5437561d1233920513774b470805641bedbc09",
+      "pomLicenses": [
+        {
+          "name": "The Apache License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://github.com/JetBrains/kotlin"
+    },
+    {
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-jdk7",
+      "version": "1.8.20",
+      "type": "jar",
+      "artifactFilename": "kotlin-stdlib-jdk7-1.8.20.jar",
+      "sha256": "af1ec40c3b951afdcc0c2a0173c7b81763c5281c2d5bafbf0a8544a24c5dcc0c",
+      "pomLicenses": [
+        {
+          "name": "The Apache License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://github.com/JetBrains/kotlin"
+    },
+    {
+      "group": "org.jetbrains.kotlin",
+      "name": "kotlin-stdlib-jdk8",
+      "version": "1.8.20",
+      "type": "jar",
+      "artifactFilename": "kotlin-stdlib-jdk8-1.8.20.jar",
+      "sha256": "e398b67977622718bf18ff99b739c7d9da060f33fb458a2e25203221c16af010",
+      "pomLicenses": [
+        {
+          "name": "The Apache License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://github.com/JetBrains/kotlin"
+    },
+    {
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-android",
+      "version": "1.7.3",
+      "type": "jar",
+      "artifactFilename": "kotlinx-coroutines-android-1.7.3.jar",
+      "sha256": "59fffb26bee12c32dadcfa5d420c2a7db85d3253518128b170efda726613256d",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://github.com/Kotlin/kotlinx.coroutines"
+    },
+    {
+      "group": "org.jetbrains.kotlinx",
+      "name": "kotlinx-coroutines-core-jvm",
+      "version": "1.7.3",
+      "type": "jar",
+      "artifactFilename": "kotlinx-coroutines-core-jvm-1.7.3.jar",
+      "sha256": "1ab3acc38f3e7355c4f9d1ec62107a46fa73c899f3070d055e5d4373dfe67e12",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://github.com/Kotlin/kotlinx.coroutines"
+    },
+    {
+      "group": "org.jetbrains",
+      "name": "annotations",
+      "version": "23.0.0",
+      "type": "jar",
+      "artifactFilename": "annotations-23.0.0.jar",
+      "sha256": "7b0f19724082cbfcbc66e5abea2b9bc92cf08a1ea11e191933ed43801eb3cd05",
+      "pomLicenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "scmUrl": "https://github.com/JetBrains/java-annotations"
+    }
+  ],
+  "embeddedComponents": {
+    "node": "24.22.1",
+    "mobile": "24.22.1-0",
+    "sourceCommit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+    "runtimeDigest": "D6FD9F610FE5D81FEDE8F0D400C5A62723247725A19831835F15ABF4F0604250",
+    "sourceDigest": "C1FD49F2B4A2CCC6731C901E04A7696EB8F91C66ABBA22DF56CCD8BFFA8D56BD",
+    "lockDigest": "5EE4095A82D2B326E30290480B33529553CBA60D2F418BC086ED3C08D874D888",
+    "bundleDigest": "04A660DA56F9F1317E970027942B9C622CED1B796F859D245065A5C72CAE5EA0",
+    "npm": "11.6.2",
+    "npmDigest": "17158D34B1DBC9BDBF40D7C0914CE9425198A6FA6164BE09F08E8F4D01359801"
+  },
+  "sourceArchive": {
+    "path": "sources/stsync-android-fd7784bf9ec67282b38ba9ef4503f4602e42c1f3.tar",
+    "bytes": 1136640,
+    "sha256": "09be4bfb0fc6bd6996ed1ea07e2c6bcba591121ace7d99f38ac178d744cb938f"
+  },
+  "originalNoticeCount": 909,
+  "nativeRuntimeAfterStripBinding": [
+    {
+      "abi": "arm64-v8a",
+      "ndkVersion": "27.0.12077973",
+      "originalSha256": "46b51d661454b9cfaf42c1dc90893b5ad601b7a7ffc2e09d44bb3cc9d20e7ae2",
+      "afterStripSha256": "92ee8da641b969254cc8723f64aa115d36c8ffa87115e38bc9cb89e3eefee839",
+      "apkSha256": "92ee8da641b969254cc8723f64aa115d36c8ffa87115e38bc9cb89e3eefee839",
+      "matchesAfterStrip": true,
+      "operation": "llvm-strip --strip-unneeded on isolated copy; original SDK and APK unchanged"
+    },
+    {
+      "abi": "x86_64",
+      "ndkVersion": "27.0.12077973",
+      "originalSha256": "936e1150309bdae86216f14e493f478d39e588095f1577105856da6d0f24f149",
+      "afterStripSha256": "128bb6e63a08bbd21fba7128223fb6e1016afd76dab9cbc09d9aaf4b0400f4e2",
+      "apkSha256": "128bb6e63a08bbd21fba7128223fb6e1016afd76dab9cbc09d9aaf4b0400f4e2",
+      "matchesAfterStrip": true,
+      "operation": "llvm-strip --strip-unneeded on isolated copy; original SDK and APK unchanged"
+    }
+  ],
+  "nativeBindingNote": "Archive manifest retains original raw SDK comparison. This supplemental check proves both APK libc++ copies equal NDK r27 after strip on isolated copies.",
+  "nodeSourcePinnedDigestVerified": true
+}

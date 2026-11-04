@@ -1,8 +1,10 @@
 [CmdletBinding()]
 param([string]$CandidateDirectory='build/delivery/0.1.1-windows-variants-20261103',
       [string]$EvidenceDirectory='build/evidence/windows-variants-20261103',
-      [switch]$ProbeOnly)
+      [switch]$ProbeOnly,
+      [switch]$SelfCheckOnly)
 $ErrorActionPreference='Stop'
+if ($ProbeOnly -and $SelfCheckOnly) {throw 'ProbeOnly and SelfCheckOnly are mutually exclusive.'}
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $repo 'tools/scripts/assert-isolated-path.ps1')
 $build=Join-Path $repo 'build'
@@ -21,7 +23,8 @@ foreach ($variant in $manifest.windows) {
     if ((Get-FileHash $archive).Hash.ToLowerInvariant() -ne $variant.sha256) {throw 'Archive hash mismatch.'}
 }
 $resultPath=Assert-IsolatedPath -Path (Join-Path $evidence 'process-verification.json') -AllowedRoot $evidence
-$checks=if ($ProbeOnly) {@((Get-Content $resultPath -Raw -Encoding UTF8 | ConvertFrom-Json).windows)}else{@()}
+$checks=@()
+if ($ProbeOnly) {$checks=@((Get-Content $resultPath -Raw -Encoding UTF8 | ConvertFrom-Json).windows)}
 function Start-IsolatedCheck([string]$Executable,[string[]]$Arguments,[string]$Run,[string]$ToolPath='') {
     $null=Assert-IsolatedPath -Path $Run -AllowedRoot $evidence
     New-Item -ItemType Directory -Path $Run | Out-Null
@@ -65,6 +68,15 @@ if (!$ProbeOnly) { foreach ($variant in $manifest.windows) {
     $lines=Get-Content (Join-Path $run 'self-check.txt') -Encoding UTF8
     $checks+=[ordered]@{variant=$variant.variant;exitCode=$code;passed=@($lines | Where-Object {$_ -match '^\[通过\]'}).Count;failed=@($lines | Where-Object {$_ -match '^\[失败\]'}).Count;failures=@($lines | Where-Object {$_ -match '^\[失败\]'})}
 } }
+if ($SelfCheckOnly) {
+    [ordered]@{windows=$checks;scope='Offline UI self-check only; no locator probe compilation or external tool run.'} |
+        ConvertTo-Json -Depth 5 | Set-Content $resultPath -Encoding UTF8
+    Get-Content $resultPath
+    if (@($checks | Where-Object {$_.passed -ne 35 -or $_.failed -ne 0 -or $_.exitCode -ne 0}).Count) {
+        throw 'One or more offline candidate checks failed.'
+    }
+    exit
+}
 # Compile only the isolated locator probe, using installed tools; no application rebuild.
 $vs='C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'
 & cmd.exe /c "`"$vs`" >nul 2>&1 && set" | ForEach-Object {if ($_ -match '^([^=]+)=(.*)$') {Set-Item ('env:'+$matches[1]) $matches[2] -ErrorAction SilentlyContinue}}
