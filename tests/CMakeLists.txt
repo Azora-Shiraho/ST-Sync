@@ -106,3 +106,13 @@ target_include_directories(stsync_tavern_display_tests PRIVATE
     unit ../apps/desktop/src)
 target_link_libraries(stsync_tavern_display_tests PRIVATE stsync::core)
 add_test(NAME tavern_display COMMAND stsync_tavern_display_tests)
+
+add_executable(stsync_tavern_summary_tests
+    unit/tavern_summary_tests.cpp
+    unit/test_main.cpp
+    ../apps/desktop/src/engine/tavern_content.cpp
+    ../apps/desktop/src/engine/tavern_summary.cpp)
+target_include_directories(stsync_tavern_summary_tests PRIVATE unit ../apps/desktop/src)
+target_compile_definitions(stsync_tavern_summary_tests PRIVATE STSYNC_FIXTURE_DIR="${STSYNC_FIXTURE_DIR}")
+target_link_libraries(stsync_tavern_summary_tests PRIVATE stsync::protocol)
+add_test(NAME tavern_summary COMMAND stsync_tavern_summary_tests)

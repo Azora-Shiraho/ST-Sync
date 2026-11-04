@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "engine/manifest.hpp"
+#include "engine/tavern_summary.hpp"
 #include "stsync/core/consensus.hpp"
 #include "stsync/core/judgement.hpp"
 #include "stsync/core/plan.hpp"
@@ -43,6 +44,8 @@ struct SyncItem {
     // preview observed.
     bool changed_since_preview{false};
     std::string change_detail;  // Simplified Chinese
+    TavernObjectSummary local_summary;  // Display only, hash-bound to this preview.
+    TavernObjectSummary remote_summary;
 };
 
 struct SyncSessionOptions {

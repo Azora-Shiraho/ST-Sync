@@ -358,6 +358,19 @@ void SyncController::start_job(Job* job) {
                 }
             }
         }
+        // Optional, bounded metadata stays on the existing scan worker. It never
+        // changes path identity, conflict judgement, execution or consensus.
+        TavernSummaryBudget summaryBudget;
+        for (auto& item : session.items) {
+            if (cancelled()) break;
+            if (item.managed_program || !supports_tavern_summary(item.path)) continue;
+            item.local_summary = read_tavern_summary(path_from_utf8(session.source_root),
+                item.path, item.states.local, summaryBudget);
+            if (cancelled()) break;
+            if (!current.preview.skipPeer)
+                item.remote_summary = read_tavern_summary(path_from_utf8(session.target_root),
+                    item.path, item.states.remote, summaryBudget);
+        }
         current.session = std::move(session);
         current.ok = true;
     };

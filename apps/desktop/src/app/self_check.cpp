@@ -198,6 +198,32 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                            !probe.detailPanel()->isRecordShown() && tooltip.contains(b.path),
             QStringLiteral("详情按稳定路径裁决：重排仍指向原项、消失或歧义关闭、同名可核对位置"));
     }
+    {
+        SyncItem item;
+        item.path = "characters/original-file.png";
+        item.local_summary = {true, "角色名：<img src=untrusted>", "未展示正文。"};
+        item.remote_summary = {true, "角色名：Different", "关联未核验。"};
+        DiffTableModel summaryModel;
+        summaryModel.setRecords({record_from_session_item(item)});
+        const auto& record = summaryModel.record(0);
+        const QString label = summaryModel.data(summaryModel.index(0, 0)).toString();
+        const QString tip = summaryModel.data(summaryModel.index(0, 0), Qt::ToolTipRole).toString();
+        SyncDetailPanel panel;
+        panel.showRecord(record, 0, 0.0, false);
+        bool plainMetadata = false;
+        for (const auto* text : panel.findChildren<QLabel*>()) {
+            if (text->text().contains(QStringLiteral("<img src=untrusted>"))) {
+                plainMetadata = true;
+                if (text->textFormat() != Qt::PlainText) { plainMetadata = false; break; }
+            }
+        }
+        recorder.check(record.path == QStringLiteral("characters/original-file.png") &&
+            record.displayName == QStringLiteral("original-file.png") &&
+            label.contains(QStringLiteral("本机")) && label.contains(QStringLiteral("另一端")) &&
+            tip.contains(QStringLiteral("&lt;img")) && !tip.contains(QStringLiteral("<img")) && plainMetadata,
+            QStringLiteral("对象摘要保留原始路径与文件名，双端名称分别显示，元数据不解释为富文本"));
+        panel.closePanel(false);
+    }
     if (verification::is_offline()) {
         const QString root = qEnvironmentVariable("STSYNC_OFFLINE_TEST_ROOT");
         const QString expected = QDir(root).filePath(QStringLiteral("profile.json"));

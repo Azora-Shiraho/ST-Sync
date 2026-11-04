@@ -281,6 +281,9 @@ void SyncDetailPanel::closePanel(bool animate) {
 }
 
 void SyncDetailPanel::updateContent() {
+    m_pathLabel->setTextFormat(Qt::PlainText);
+    m_contentKindLabel->setTextFormat(Qt::PlainText);
+    m_noteLabel->setTextFormat(Qt::PlainText);
     m_pathLabel->setText(m_record.path);
     m_pathLabel->setToolTip(m_record.path);
     m_contentKindLabel->setText(record_display_label(m_record));
@@ -324,6 +327,10 @@ void SyncDetailPanel::updateContent() {
 
     QStringList notes;
     notes.append(m_record.displayExplanation);
+    if (!m_record.localContentSummary.isEmpty())
+        notes.append(QStringLiteral("本机内容摘要：\n") + m_record.localContentSummary);
+    if (!m_record.remoteContentSummary.isEmpty())
+        notes.append(QStringLiteral("另一端内容摘要：\n") + m_record.remoteContentSummary);
     if (!m_record.note.isEmpty()) {
         notes.append(m_record.note);
     }

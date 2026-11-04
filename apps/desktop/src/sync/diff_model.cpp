@@ -279,6 +279,8 @@ QVariant DiffTableModel::data(const QModelIndex& index, int role) const {
                 .arg(record_display_label(record), record.displayExplanation,
                      decisionText(record), describeDirection(record.direction));
             tip += QStringLiteral("\n文件位置（区分同名文件）：%1").arg(record.path);
+            if (!record.localContentSummary.isEmpty()) tip += QStringLiteral("\n本机：") + record.localContentSummary;
+            if (!record.remoteContentSummary.isEmpty()) tip += QStringLiteral("\n另一端：") + record.remoteContentSummary;
             if (!record.note.isEmpty()) {
                 tip += QStringLiteral("\n说明：%1").arg(record.note);
             }
@@ -288,7 +290,7 @@ QVariant DiffTableModel::data(const QModelIndex& index, int role) const {
             if (record.needsRecheck) {
                 tip += QStringLiteral("\n执行前复核发现变化：需要重新预览后再执行。");
             }
-            return tip;
+            return QStringLiteral("<qt><p style=\"white-space:pre-wrap\">%1</p></qt>").arg(tip.toHtmlEscaped());
         }
         case Qt::AccessibleTextRole:
             return QStringLiteral("%1，%2，%3")

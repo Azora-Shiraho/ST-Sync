@@ -3,6 +3,7 @@
 #include <QAbstractTableModel>
 #include <QSortFilterProxyModel>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <cstdint>
@@ -24,6 +25,9 @@ struct DiffRecord {
     QString displayName;
     QString displayContext;
     QString displayExplanation;
+    QString contentTitle;
+    QString localContentSummary;
+    QString remoteContentSummary;
     TavernContentKind contentKind{TavernContentKind::kOther};
     stsync::core::SyncAction action{stsync::core::SyncAction::kNone};
     stsync::core::SyncDirection direction{stsync::core::SyncDirection::kNone};
@@ -54,11 +58,14 @@ inline void populate_display_identity(DiffRecord& record) {
     record.displayGroup = identity.group;
     record.displayName = QString::fromStdString(identity.name);
     record.displayContext = QString::fromStdString(identity.context);
-    record.displayExplanation = QString::fromStdString(identity.explanation);
+    record.displayExplanation = record.contentTitle.isEmpty()
+        ? QString::fromStdString(identity.explanation)
+        : QStringLiteral("文件名与内容摘要分别展示；摘要不作为同步身份，关联未核验。");
 }
 inline QString record_display_label(const DiffRecord& record) {
     QString label = QString::fromUtf8(tavern_display_group_label(record.displayGroup)) +
         QStringLiteral(" · ") + record.displayName;
+    if (!record.contentTitle.isEmpty()) label += QStringLiteral(" · ") + record.contentTitle;
     if (!record.displayContext.isEmpty()) label += QStringLiteral(" · ") + record.displayContext;
     return label;
 }
@@ -84,6 +91,21 @@ inline DiffRecord record_from_session_item(const SyncItem& item) {
     DiffRecord record;
     record.path = QString::fromStdString(item.path);
     record.contentKind = classify_tavern_content(item.path);
+    const auto summaryText = [](const TavernObjectSummary& summary) {
+        const QString detail = QString::fromStdString(summary.detail);
+        return summary.title.empty() ? detail : QString::fromStdString(summary.title) + QStringLiteral("\n") + detail;
+    };
+    record.localContentSummary = summaryText(item.local_summary);
+    record.remoteContentSummary = summaryText(item.remote_summary);
+    if (item.local_summary.recognized && item.remote_summary.recognized &&
+        item.local_summary.title == item.remote_summary.title) {
+        record.contentTitle = QString::fromStdString(item.local_summary.title);
+    } else {
+        QStringList titles;
+        if (item.local_summary.recognized) titles.append(QStringLiteral("本机 ") + QString::fromStdString(item.local_summary.title));
+        if (item.remote_summary.recognized) titles.append(QStringLiteral("另一端 ") + QString::fromStdString(item.remote_summary.title));
+        record.contentTitle = titles.join(QStringLiteral(" / "));
+    }
     populate_display_identity(record);
     record.action = item.judgement.action;
     record.direction = item.judgement.direction;
