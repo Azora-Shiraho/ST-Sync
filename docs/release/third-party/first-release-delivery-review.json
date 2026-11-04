@@ -1,0 +1,76 @@
+{
+  "status": "dual-Windows-plus-Android-candidates-prepared-not-published",
+  "windows": [
+    {
+      "variant": "with-environment",
+      "path": "build/delivery/0.1.1-windows-sdk-dxil-final-20261104/ST-Sync-0.1.1-Windows-x64-with-environment.zip",
+      "bytes": 269094918,
+      "sha256": "f2254b8b8cefdd73cc7cfadb5459360544399f41df63daf05437164dc36b68b1"
+    },
+    {
+      "variant": "without-environment",
+      "path": "build/delivery/0.1.1-windows-sdk-dxil-final-20261104/ST-Sync-0.1.1-Windows-x64-without-environment.zip",
+      "bytes": 52188485,
+      "sha256": "201ddc8796a367a50f1d26a4d28be0721bc11d8626a712cd2440cfe00152b815"
+    }
+  ],
+  "android": {
+    "path": "build/delivery/0.1.1-windows-sdk-dxil-final-20261104/ST-Sync-0.1.1-code3-Android-signed.apk",
+    "bytes": 337556568,
+    "sha256": "3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662"
+  },
+  "sharedMaterialCompanions": [
+    {
+      "path": "build/delivery/0.1.1-windows-lite-license-materials-20261104/ST-Sync-Windows-lite-sources-and-notices.zip",
+      "bytes": 61185211,
+      "sha256": "8c723b1b956d1cc195770da2174e9d3ff916165d77335371df237d643d0e07f8"
+    },
+    {
+      "path": "build/delivery/0.1.1-android-license-materials-20261104/ST-Sync-code3-Android-source-and-notices.zip",
+      "bytes": 212226393,
+      "sha256": "af4ab9d02959e173e37ec473da6deb76ead105b89e7c2130e962392a08a4008f"
+    },
+    {
+      "path": "build/delivery/0.1.1-android-license-materials-20261104/graphics-path-1.0.1-source-and-notices.zip",
+      "bytes": 33590,
+      "sha256": "34aaa8cf0c0e24cf91331018062f5a1076f2dc81ce75c4fef984453d8260fc41"
+    }
+  ],
+  "sharedMaterialNote": "Windows Qt/MSVC/DXIL companion filename contains lite for historical reasons; it applies to the identical shared components in both variants.",
+  "fullOnlyMaterialCompanions": [
+    {
+      "path": "build/delivery/0.1.1-windows-environment-notices-20261104/ST-Sync-Windows-environment-notices.zip",
+      "bytes": 472515,
+      "sha256": "3f490188fd80dd30f549a85e483321e058d44184407fe83988da4e73b434a8c6"
+    },
+    {
+      "path": "build/delivery/0.1.1-third-party-source-materials-20261104/PortableGit-2.52.0-source-materials.zip",
+      "bytes": 843798196,
+      "sha256": "21ba8a4002bcd6961bde21dd779de83b8ec6b1d12b4bf163dd739d0d1aaabded"
+    },
+    {
+      "path": "build/delivery/0.1.1-third-party-source-materials-20261104/git-extra-checksum-addendum.zip",
+      "bytes": 7961,
+      "sha256": "bb2ea395ac552ff4521de374025cc4869773383b82d9c78dbdfa6ba22a93d9ee"
+    }
+  ],
+  "fullMaterialRoles": [
+    "Original Node/npm/PortableGit notices and index; original texts are also inside the full application ZIP",
+    "Collected PortableGit corresponding-source candidate set, fixed recipes and patches; requires final effective-source correspondence review",
+    "Explicit git-extra recipe checksum correction, distributed alongside unchanged source material archive"
+  ],
+  "missingMaterialAssessment": {
+    "knownPhysicalNoticeOrSourceArchiveMissing": false,
+    "fullCorrespondingSourceReviewComplete": false,
+    "specificOpenReview": [
+      "Confirm msys2-runtime effective upstream tree plus GFW46-patch set against shipped22c9553 revision; materials present, official38-patch recipe alone is insufficient",
+      "Finish per-component effective recipe/source review using inventory and supplements; do not promote candidate mappings into157 certified bindings"
+    ]
+  },
+  "oldBinaryUpgradeSupported": false,
+  "runtimeAutoDownloadImplemented": false,
+  "runtimeDownloadFollowupIssue": "https://github.com/Azora-Shiraho/ST-Sync/issues/1",
+  "uiTimingStatus": "Existing final candidate33/35 and34/35 results retained; prior control34/35. Standalone8-run probe had one real menu budget miss. No assertions relaxed or production animation changed.",
+  "trackedPortableGitBinariesOrSourceArchives": false,
+  "sourceMaterialLocation": "Ignored local build/delivery; independent release companions, not imported into application Git source tree"
+}

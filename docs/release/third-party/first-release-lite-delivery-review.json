@@ -1,6 +1,5 @@
 {
   "status": "prepared-not-published; UI timing failures remain known",
-  "firstReleaseWindowsVariant": "without-environment",
   "windows": {
     "path": "build/delivery/0.1.1-windows-sdk-dxil-final-20261104/ST-Sync-0.1.1-Windows-x64-without-environment.zip",
     "bytes": 52188485,
@@ -43,9 +42,10 @@
   "portableGit": {
     "trackedExecutablesOrArchives": false,
     "trackedBuildFiles": 0,
-    "firstReleaseRedistributesPortableGit": false,
-    "optionalFullCandidateKept": true,
-    "sourceMaterialArchiveIsLocalIgnoredBuildOutput": true
+    "sourceMaterialArchiveIsLocalIgnoredBuildOutput": true,
+    "thisVariantRedistributesPortableGit": false,
+    "fullVariantIsAlsoPlannedForFirstRelease": true,
+    "fullCandidateKept": true
   },
   "oldBinaryUpgradeSupported": false,
   "linuxMacValidationRequiredForThisRelease": false,
@@ -80,7 +80,9 @@
     },
     {
       "component": "PortableGit and Windows Node/npm",
-      "result": "Excluded from selected lite first release; optional full candidate and local corresponding-source preparation retained outside Git"
+      "result": "Excluded from this lite variant; the co-release full variant includes them and has additional material companions in the combined manifest."
     }
-  ]
+  ],
+  "scope": "Lite Windows plus Android subset only; project first release contains both Windows variants. See first-release-delivery-review.json.",
+  "windowsVariant": "without-environment"
 }

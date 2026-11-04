@@ -26,4 +26,6 @@
 - VS2026-Community-terms.txt：微软官方Community2026 DOCX的全文提取，换行及行尾空白归一化；原始DOCX及其摘要保留本地并在核对JSON注明。
 - VS个人开发与CLion核对.json：负责人个人开发事实、非预览Community与实际BuildTools版本、官方许可依据，以及CLion教育许可不能替代微软授权的判断范围。
 
-[精简版首发复核](../0.1.1-精简版首发交付复核-20261104.md)采用Windows精简版自备环境的最新决定。新增Graphics-Path-1.0.1-source-binding.json、原始Apache全文和明确标注的原生版权头索引，补齐原生材料；MSVC-Runtime-2015-2022-terms.txt补运行库使用条款。first-release-lite-delivery-review.json给出5项实际本地交付文件，animation-timing-review.json保留动效失败及原包对照结论。所有大型归档仍在被忽略的build目录，不进入Git。
+[精简版子集复核](../0.1.1-精简版首发交付复核-20261104.md)记录5项子集文件，不代表整个首发范围。Graphics-Path-1.0.1-source-binding.json、原始Apache全文和明确标注的原生版权头索引补齐原生材料；MSVC-Runtime-2015-2022-terms.txt补运行库使用条款。animation-timing-review.json保留动效失败及原包对照结论。所有大型归档仍在被忽略的build目录，不进入Git。
+
+[双版本联合复核](../0.1.1-Windows双版本首发交付复核-20261104.md)与first-release-delivery-review.json是当前首发清单，覆盖两个Windows包、Android和各自附件。Windows-full-environment-materials.json列明新增环境原文索引、已备PortableGit源码/修正和具体对应性复核边界；不把157个候选映射统一标为已证明。

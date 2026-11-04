@@ -1,0 +1,57 @@
+{
+  "sourceArchive": {
+    "path": "build/delivery/0.1.1-windows-sdk-dxil-final-20261104/ST-Sync-0.1.1-Windows-x64-with-environment.zip",
+    "bytes": 269094918,
+    "sha256": "f2254b8b8cefdd73cc7cfadb5459360544399f41df63daf05437164dc36b68b1"
+  },
+  "noticeArchive": {
+    "path": "build/delivery/0.1.1-windows-environment-notices-20261104/ST-Sync-Windows-environment-notices.zip",
+    "bytes": 472515,
+    "sha256": "3f490188fd80dd30f549a85e483321e058d44184407fe83988da4e73b434a8c6"
+  },
+  "noticeFiles": 231,
+  "javascriptMetadataRows": 185,
+  "sourceComponentIndex": "PortableGit-2.52.0-source-inventory.json",
+  "sourceSupplement": "PortableGit-2.52.0-supplemental-sources.json",
+  "runtimeFacts": [
+    {
+      "component": "msys2-runtime3.6.5-1",
+      "gfwCommit": "22c9553388114c3178f1f3e0e24db123c68d313a",
+      "binaryContainsShortRevision": true,
+      "gfwRecipeSha256": "f31bf097230ebb06679c17e1ed138b29172aa0ffe3530aaf2e8ae54ac6ece311",
+      "officialRecipeSha256": "b3a46ff744c2cd751bc62940a81063970d155b9723f8327151bf26c527c603bc",
+      "recipesIdentical": false,
+      "gfwPatchCount": 46,
+      "officialPatchCount": 38,
+      "sourceMaterialNote": "Fixed GFW MSYS2 repository archive already contains46 patches and commit file; official3.6.5 source package contains upstream Cygwin bare repository. Do not substitute the official38-patch recipe alone. Upstream source/tree and effective patch correspondence still require final review."
+    }
+  ],
+  "reviewLimits": [
+    "The157-row original inventory includes filename/version candidates, not157 proven binary-to-source bindings. Supplemental source/recipes and git-extra correction are present; final effective-source review is not replaced by source download completion.",
+    "Fixed GFW GCC recipes in that repository snapshot are7.3 and not authority for bundled15.2 runtime libraries. Collected official gcc15.2.0-1 andmingw-w64-gcc15.2.0-8 source packages match version metadata; mingw libgcc contains MSYS2 producer15.2.0 strings. This is provenance support, not a reproducible build claim.",
+    "git-extra archive build version function uses VCS history; preserve original source and documented version, use fixed checkout or an explicitly recorded version adaptation when rebuilding. The checksum correction alone is not a full SDK build test."
+  ],
+  "rootNoticeReceipts": [
+    {
+      "path": "ST-Sync/GIT-LICENSE.txt",
+      "bytes": 18765,
+      "sha256": "5b2198d1645f767585e8a88ac0499b04472164c0d2da22e75ecf97ef443ab32e"
+    },
+    {
+      "path": "ST-Sync/NODE-LICENSE.txt",
+      "bytes": 160555,
+      "sha256": "ed34dd8e3f0a78dbaf00d0444ce8e285b015b765379c2e17880455f70370f8e9"
+    },
+    {
+      "path": "ST-Sync/runtime/nodejs/node_modules/corepack/LICENSE.md",
+      "bytes": 1070,
+      "sha256": "517d52969f11b2b587f2e5116069aea3887ff08251689a198a857a115f250dbf"
+    },
+    {
+      "path": "ST-Sync/runtime/nodejs/node_modules/npm/LICENSE",
+      "bytes": 9977,
+      "sha256": "af1573a67c9d9051fbf8a9c123a22b7f51ec58cb6a588b4c23bead776dd046ab"
+    }
+  ],
+  "completeNoticeIndex": "environment-notices-index.json inside ST-Sync-Windows-environment-notices.zip"
+}

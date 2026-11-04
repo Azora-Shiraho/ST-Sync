@@ -10,7 +10,7 @@
 
 后续SDK-DXIL候选另行替换为Windows SDK Redist/D3D/x64的原始dxil.dll，摘要95ac1bb413178c4596f49498e912c270f8f343282b63840f174cbf5154ad1557；该候选的该文件不再适用下方历史Obsidian来源描述。SDK原始许可、第三方通知和[分发说明](docs/release/Windows-SDK运行库分发说明.md)随新包licenses/Windows-runtime提供。这里只更换DXIL，dxcompiler及其他二进制保持原样；未正式发布，也未将旧包改写为新候选。
 
-最新首发选择Windows精简版自备Git/Node/npm，Android保留环境。graphics-path1.0.1的固定原生源码、版权头和许可已经补齐；对应Qt/微软及Android材料已实际收成独立附件，见[精简版首发复核](docs/release/0.1.1-精简版首发交付复核-20261104.md)。下方历史缺项不被当作仍未处理的当前结论；亦不将这次材料补齐写成正式发布或完整UI性能验收通过。
+首发同时提供Windows含环境版与精简版，Android保留环境；精简版用户自备Git/Node/npm。graphics-path1.0.1的固定原生源码、版权头和许可已经补齐；对应Qt/微软、含环境组件及Android材料已实际收成独立附件，见[双版本联合复核](docs/release/0.1.1-Windows双版本首发交付复核-20261104.md)。含环境版的有效对应源码终审仍明确保留，不把归档已收集写成全部分发条件完成；亦不将材料补齐写成正式发布或完整UI性能验收通过。
 
 本次核对针对Windows ZIP SHA256 `1a63cb1b4ff1050e72cf6cbfa9d2b9616910765673f5f8c0dc2778bd94c78d8a`和Android code3 APK SHA256 `3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662`。
 
