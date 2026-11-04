@@ -4,6 +4,8 @@
 
 后续证据见[第三方许可补充核查](docs/release/0.1.1-第三方许可补充核查.md)：已取得Qt官方源码及XSVG许可、完成QtSvg单模块替换验证、移动Node摘要绑定和Android离线依赖解析。下表保留原草案范围；补充核查列明已补材料与尚未闭合部分。[运行时组件按需下载核查](docs/release/0.1.1-运行时组件按需下载核查.md)仅为设计调查，不代表已经移除或改造内置组件。
 
+更新的[PortableGit与微软组件来源核查](docs/release/0.1.1-PortableGit与微软组件来源核查.md)已定位PATH中的Obsidian/Electron DirectX副本、MSVC具体文件，并提供逐包源码候选清单；复制来源确证不等于全部分发条件闭合。原Windows双版本包及Android包字节保持不变。
+
 本次核对针对Windows ZIP SHA256 `1a63cb1b4ff1050e72cf6cbfa9d2b9616910765673f5f8c0dc2778bd94c78d8a`和Android code3 APK SHA256 `3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662`。
 
 ## Windows
@@ -16,7 +18,7 @@
 | npm | 11.19.1；npm, Inc.和贡献者，依赖另计 | [Artistic-2.0及组件说明](https://raw.githubusercontent.com/npm/cli/v11.19.1/LICENSE) | 包内原文和依赖许可已提取；需核对实际包清单及修改情况 |
 | Git for Windows及PortableGit组件 | 2.52.0.windows.1；Git及所带组件各权利人 | [固定COPYING](https://raw.githubusercontent.com/git-for-windows/git/v2.52.0.windows.1/COPYING)，其他组件保留各许可 | 主许可和多层原文存在；GPLv2对应源码交付方式尚待落实，不以主页链接冒充书面提供承诺 |
 | MSVC运行库及vc_redist.x64.exe | DLL为14.44.35211.0；Microsoft | [微软再分发说明](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170) | 需核对来源、适用VS授权与REDIST范围；未运行安装包 |
-| DirectXShaderCompiler相关库 | dxcompiler.dll为1.9.2602.0，dxil.dll为1.8.2502.11 | [微软上游许可入口](https://github.com/microsoft/DirectXShaderCompiler/blob/main/LICENSE.TXT) | 仍需把实际二进制版本、来源与对应许可绑定；不以main文本替代历史版本核验 |
+| DirectXShaderCompiler相关库 | dxcompiler1.9.2602.0为Google Dawn定制构建，dxil1.8.2502.11；候选与Obsidian副本逐字节一致，与Electron43.3.0程序内容一致、签名区域不同 | [实际Chromium组件通知](docs/release/third-party/DirectX-Shader-Compiler.LICENSE-from-Chromium.txt)、[来源及条款索引](docs/release/third-party/Windows-runtime-provenance.json) | 已找到来源；DXIL专用微软条款及整体分发条件仍单独核对，不以main或Electron主体MIT覆盖全部文件 |
 
 ## Android
 

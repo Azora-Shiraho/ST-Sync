@@ -1,0 +1,3880 @@
+{
+  "scope": "Source candidates from official indexes; not complete binary-to-source proof or legal clearance",
+  "packageVersionRows": 157,
+  "downloadedArchives": 128,
+  "rowsWithoutCollectedArchive": [
+    "bash",
+    "gcc-libs",
+    "grep",
+    "libgnutls",
+    "mingw-w64-x86_64-connect",
+    "mingw-w64-x86_64-gcc-libs",
+    "mingw-w64-x86_64-git",
+    "mingw-w64-x86_64-git-credential-manager",
+    "mingw-w64-x86_64-git-doc-html",
+    "mingw-w64-x86_64-git-extra",
+    "mingw-w64-x86_64-gnutls",
+    "mingw-w64-x86_64-wintoast",
+    "mingw-w64-x86_64-xpdf-tools",
+    "mintty",
+    "msys2-runtime",
+    "perl",
+    "perl-Clone",
+    "perl-HTML-Parser",
+    "perl-Net-SSLeay",
+    "subversion"
+  ],
+  "rowsWithRecipeNamingRequestedPackage": 135,
+  "packages": [
+    {
+      "package": "apr",
+      "version": "1.7.6-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/apr-1.7.6-1.src.tar.zst",
+          "filename": "apr-1.7.6-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "40c3eb2c547364f013984964d5ca1a2b007fdb2ddd0ecb4760a5cea262623755",
+          "bytes": 901150,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "e28623f7872d26bb12379eb0bb99c982d4c1e20adf40f7c08c9fb5c7c7616f32",
+          "licenseDeclaration": "('spdx:Apache-2.0')",
+          "pkgverDeclaration": "1.7.6",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('apr' 'apr-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "apr",
+            "apr-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "apr-util",
+      "version": "1.6.3-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/apr-util-1.6.3-2.src.tar.zst",
+          "filename": "apr-util-1.6.3-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "5543370d55a0beb2bdedd849f0c3030b8c99debd57ff74ce1c0e9cb2bb789cc5",
+          "bytes": 434106,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "5ac75a37bd230f563c664792941a8b1bdcffad707a35f1aa452e6ad6d267c3f1",
+          "licenseDeclaration": "('spdx:Apache-2.0')",
+          "pkgverDeclaration": "1.6.3",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "('apr-util' 'apr-util-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "apr-util",
+            "apr-util-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "bash",
+      "version": "5.2.037-1",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "bzip2",
+      "version": "1.0.8-4",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/bzip2-1.0.8-4.src.tar.zst",
+          "filename": "bzip2-1.0.8-4.src.tar.zst",
+          "downloaded": true,
+          "sha256": "a7e9ea6335ef2902508de0bbbb70e2e9909b6b7b6d05fc207f8fdf0cf44ad053",
+          "bytes": 842603,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "c6967e91e9c8ba61bf1f74e5a63f132464cc436b75317c76451948de72491f08",
+          "licenseDeclaration": "('custom')",
+          "pkgverDeclaration": "1.0.8",
+          "pkgrelDeclaration": "4",
+          "pkgnameDeclaration": "('bzip2' 'libbz2' 'libbz2-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "bzip2",
+            "libbz2",
+            "libbz2-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "ca-certificates",
+      "version": "20250419-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/ca-certificates-20250419-1.src.tar.zst",
+          "filename": "ca-certificates-20250419-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "0e96cbfe9d0ec342c92d0e6ae6e6227c8ada298583eab0958cb3321614e15de9",
+          "bytes": 288303,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "e00ac4410579fc7b1fc21e8c2e15899654e49a118f511d5eddad0d53cceb4bf1",
+          "licenseDeclaration": "('MPL' 'GPL')",
+          "pkgverDeclaration": "20250419",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "ca-certificates",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "ca-certificates"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "coreutils",
+      "version": "8.32-5",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/coreutils-8.32-5.src.tar.zst",
+          "filename": "coreutils-8.32-5.src.tar.zst",
+          "downloaded": true,
+          "sha256": "2b8689413bc50367a9995adf50ea84cd3caaff0ec68a8f32d8328842c3f83835",
+          "bytes": 5561991,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "ca4c295aad47cace395db92a039d8f1da70c38588305eba997d8a0ce44612ead",
+          "licenseDeclaration": "('GPL3')",
+          "pkgverDeclaration": "8.32",
+          "pkgrelDeclaration": "5",
+          "pkgnameDeclaration": "coreutils",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "coreutils"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "dash",
+      "version": "0.5.12-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/dash-0.5.12-1.src.tar.zst",
+          "filename": "dash-0.5.12-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "e222faac57086250a959f322e480e932840f541409162713b87d944502b4b3b4",
+          "bytes": 247047,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "472d6f1c0392eaccd8b643b6d1c348f9186a1a21ebf93b6d6ed3a7de03df91ae",
+          "licenseDeclaration": "('BSD')",
+          "pkgverDeclaration": "0.5.12",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "dash",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "dash"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "diffutils",
+      "version": "3.12-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/diffutils-3.12-1.src.tar.zst",
+          "filename": "diffutils-3.12-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "474c4a3528a2afbb8d9608c65ad1bdbbd81ff42c143a438d7d56272a61b1bfac",
+          "bytes": 1941123,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "1e23b99903475f289ec3cf75c4e5d11a415d871f54601c25d1d8196c8b6e6375",
+          "licenseDeclaration": "('spdx:GPL-3.0-or-later')",
+          "pkgverDeclaration": "3.12",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "diffutils",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "diffutils"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "docx2txt",
+      "version": "1.4-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/docx2txt-1.4-2.src.tar.zst",
+          "filename": "docx2txt-1.4-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "46a6b4472a6b8ff1845dc96785b3f78e0465874f45033e392a87e680c9ea517f",
+          "bytes": 32186,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "b1d8e7fc4ceefcd6264fe687264ed1e25e726d63ab56475d466acd7c582d3b12",
+          "licenseDeclaration": "('GPL3+')",
+          "pkgverDeclaration": "1.4",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "docx2txt",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "docx2txt"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "dos2unix",
+      "version": "7.5.3-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/dos2unix-7.5.3-1.src.tar.zst",
+          "filename": "dos2unix-7.5.3-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "45601b017239d17bcf4b14993e7ca2f23e269d1edd6de0faf884d74d86bb4c93",
+          "bytes": 952773,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "3c9841e98db86f9650a05e5fd021312207b74c6738eb90c5f04990ccfd19135b",
+          "licenseDeclaration": "('BSD')",
+          "pkgverDeclaration": "7.5.3",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "dos2unix",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "dos2unix"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "expat",
+      "version": "2.7.3-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/expat-2.7.3-1.src.tar.zst",
+          "filename": "expat-2.7.3-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "e7dacb850d759ac7a0c329e3b2a59b8c8072f5322146d5b7fa58358b0280ab69",
+          "bytes": 507146,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "5e31d2aa26c3b3c88289f47eee48701e0064997c9221c96710ab768d6cf3f29a",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "2.7.3",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('expat' 'libexpat' 'libexpat-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "expat",
+            "libexpat",
+            "libexpat-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "file",
+      "version": "5.46-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/file-5.46-2.src.tar.zst",
+          "filename": "file-5.46-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "fa5960ee27bdf5f142e6621c436d1ee04cf4cc5a57a028d1e7d018d7341018d2",
+          "bytes": 1316050,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "861693a10f7e0605759fc26b159417e5b1342dba0d5a03117135506373a582d5",
+          "licenseDeclaration": "('custom')",
+          "pkgverDeclaration": "5.46",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "file",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "file"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "filesystem",
+      "version": "2025.05.08-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/filesystem-2025.05.08-2.src.tar.zst",
+          "filename": "filesystem-2025.05.08-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "d31be47d5ab0a03627956a4a25e2c7e4bd47c497e9fe019314f4e1da8d49c016",
+          "bytes": 93243,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "a38c74a80ddd6dbc1e5d05f7ce03e51502417b64044c55ad0b17c75ae9ca19e2",
+          "licenseDeclaration": "('spdx:BSD-3-Clause')",
+          "pkgverDeclaration": "2025.05.08",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "filesystem",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "filesystem"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "findutils",
+      "version": "4.10.0-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/findutils-4.10.0-2.src.tar.zst",
+          "filename": "findutils-4.10.0-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "e19640714a3c1f43c250aaebc6a2e94aec43a67a031c31ff675edbc166d333d3",
+          "bytes": 2242859,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "2b221630d5e23ed85c84174b9945c8d9fd2a052a7196b862d9e7dd87d227822d",
+          "licenseDeclaration": "('GPL3')",
+          "pkgverDeclaration": "4.10.0",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "findutils",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "findutils"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "gawk",
+      "version": "5.3.2-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/gawk-5.3.2-1.src.tar.zst",
+          "filename": "gawk-5.3.2-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "0b62bc9cc7c1d1371b8ada968449e5dcd0088a66ce57b11bd4affefbb7c69bdf",
+          "bytes": 6563721,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "6f33e5dbadafaa4afddcbf47c7a7ef8ede6d3e9778483caa9d01ff6cd66abcae",
+          "licenseDeclaration": "('GPL')",
+          "pkgverDeclaration": "5.3.2",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "gawk",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "gawk"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "gcc-libs",
+      "version": "15.2.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/gcc-15.2.0-1.src.tar.zst",
+          "filename": "gcc-15.2.0-1.src.tar.zst",
+          "downloaded": false,
+          "sha256": null,
+          "bytes": null,
+          "error": "source archive exceeds 64MiB collection limit",
+          "signatureVerified": false
+        }
+      ]
+    },
+    {
+      "package": "gmp",
+      "version": "6.3.0-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/gmp-6.3.0-2.src.tar.zst",
+          "filename": "gmp-6.3.0-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "02356ca25ce362edb883ce7c060050de2cec5f2b1227a1c56ef7c0a0f99ff667",
+          "bytes": 2096699,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "666c879b6e1e1bf2c661e6c5cc8f62d3634c039e2f07321db111420b6f852a8b",
+          "licenseDeclaration": "('LGPL3')",
+          "pkgverDeclaration": "6.3.0",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "('gmp' 'gmp-devel')",
+          "pkgbaseDeclaration": "gmp",
+          "staticallyResolvedPackageNames": [
+            "gmp",
+            "gmp-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "gnupg",
+      "version": "2.4.8-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/gnupg-2.4.8-1.src.tar.zst",
+          "filename": "gnupg-2.4.8-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "4cf245202b97f22d6bde05328840c7c60409a08239e64403536db5e5b56c3e02",
+          "bytes": 8013483,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "b104e691c3d56b39cb95c6df378b6e0045570b345f789451864c32579631183b",
+          "licenseDeclaration": "('GPL')",
+          "pkgverDeclaration": "2.4.8",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "gnupg",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "gnupg"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "grep",
+      "version": "1~3.0-7",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "gzip",
+      "version": "1.14-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/gzip-1.14-1.src.tar.zst",
+          "filename": "gzip-1.14-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "c9840b33e803a33ee94b56236f78cae2d36574667360d865fc79777beb969bd5",
+          "bytes": 887950,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "0265dd264fdcc8087426e99e013e8e5026a26fb57e190ee5bdaff4a0de2cd1e0",
+          "licenseDeclaration": "('GPL3')",
+          "pkgverDeclaration": "1.14",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "gzip",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "gzip"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "heimdal-libs",
+      "version": "7.8.0-5",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/heimdal-7.8.0-5.src.tar.zst",
+          "filename": "heimdal-7.8.0-5.src.tar.zst",
+          "downloaded": true,
+          "sha256": "8c11d29e88431abffac4e79f1a14f4a72cb71adfc532faafd35831efaabe7f19",
+          "bytes": 9898162,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "b5a58d7f4baa3ffc2a3cc08e9b9a14f42c9ea6245a938e8e55243f8187b0311b",
+          "licenseDeclaration": "('custom')",
+          "pkgverDeclaration": "7.8.0",
+          "pkgrelDeclaration": "5",
+          "pkgnameDeclaration": "('heimdal' 'heimdal-libs' 'heimdal-devel')",
+          "pkgbaseDeclaration": "heimdal",
+          "staticallyResolvedPackageNames": [
+            "heimdal",
+            "heimdal-libs",
+            "heimdal-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "less",
+      "version": "685-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/less-685-1.src.tar.zst",
+          "filename": "less-685-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "9b4d1e774707ec450757a2428e6fe2fdeb7c52859baba121e50a941e3c26a5ad",
+          "bytes": 1024574,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "b4b017f6311cd0f01415de808f24b55a8855c1d875172e9bb4f634f593de8ccf",
+          "licenseDeclaration": "('GPL3')",
+          "pkgverDeclaration": "685",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "less",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "less"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libassuan",
+      "version": "3.0.2-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libassuan-3.0.2-1.src.tar.zst",
+          "filename": "libassuan-3.0.2-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "723778dd8d9205919c374cbbf694e5cc7e3c568a13d594e4032533f801e33933",
+          "bytes": 1192778,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "b93e1f26aa94b1d2f6a10581c7ad6f40b3abca204622dd0f4d21e6ef62a3b716",
+          "licenseDeclaration": "('GPL')",
+          "pkgverDeclaration": "3.0.2",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libassuan' 'libassuan-devel')",
+          "pkgbaseDeclaration": "libassuan",
+          "staticallyResolvedPackageNames": [
+            "libassuan",
+            "libassuan-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libbz2",
+      "version": "1.0.8-4",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/bzip2-1.0.8-4.src.tar.zst",
+          "filename": "bzip2-1.0.8-4.src.tar.zst",
+          "downloaded": true,
+          "sha256": "a7e9ea6335ef2902508de0bbbb70e2e9909b6b7b6d05fc207f8fdf0cf44ad053",
+          "bytes": 842603,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "c6967e91e9c8ba61bf1f74e5a63f132464cc436b75317c76451948de72491f08",
+          "licenseDeclaration": "('custom')",
+          "pkgverDeclaration": "1.0.8",
+          "pkgrelDeclaration": "4",
+          "pkgnameDeclaration": "('bzip2' 'libbz2' 'libbz2-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "bzip2",
+            "libbz2",
+            "libbz2-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libcbor",
+      "version": "0.11.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libcbor-0.11.0-1.src.tar.zst",
+          "filename": "libcbor-0.11.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "1144913c5258eeaad1c553091eacf59b910161c42da305b275ff8182e98ad46e",
+          "bytes": 294334,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "4fc7c2e0a2dcc6a41d649e8b4f68faa86a3af22ba8ae78f31fdd91e638252d8b",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "0.11.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${pkgbase}\" \"${pkgbase}-devel\")",
+          "pkgbaseDeclaration": "libcbor",
+          "staticallyResolvedPackageNames": [
+            "libcbor",
+            "libcbor-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libcurl",
+      "version": "8.17.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/curl-8.17.0-1.src.tar.zst",
+          "filename": "curl-8.17.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "2e9d8eecae9e9e5593b18fa42491adaa754555308c93063a1e6d0ae060badedf",
+          "bytes": 2800091,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "28c25bfc447c92fac53e079e876536b16e6dc3ae4b867d5287d74310e1cc8b2a",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "8.17.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('curl' 'libcurl' 'libcurl-devel')",
+          "pkgbaseDeclaration": "curl",
+          "staticallyResolvedPackageNames": [
+            "curl",
+            "libcurl",
+            "libcurl-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libedit",
+      "version": "20240808_3.1-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libedit-20240808_3.1-1.src.tar.zst",
+          "filename": "libedit-20240808_3.1-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "a76c0a19cbd69ef01c6c304d4776f96fc5b31dcbca7b446e6d99272affbffb97",
+          "bytes": 540843,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "f8f71fd31c2875ce6d95cef796aee89eb9ea6b26d0154585c389911befa5b6ec",
+          "licenseDeclaration": "('BSD')",
+          "pkgverDeclaration": "${_snap_date}_${_base_ver}",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libedit' 'libedit-devel')",
+          "pkgbaseDeclaration": "libedit",
+          "staticallyResolvedPackageNames": [
+            "libedit",
+            "libedit-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libexpat",
+      "version": "2.7.3-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/expat-2.7.3-1.src.tar.zst",
+          "filename": "expat-2.7.3-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "e7dacb850d759ac7a0c329e3b2a59b8c8072f5322146d5b7fa58358b0280ab69",
+          "bytes": 507146,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "5e31d2aa26c3b3c88289f47eee48701e0064997c9221c96710ab768d6cf3f29a",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "2.7.3",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('expat' 'libexpat' 'libexpat-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "expat",
+            "libexpat",
+            "libexpat-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libffi",
+      "version": "3.5.2-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libffi-3.5.2-1.src.tar.zst",
+          "filename": "libffi-3.5.2-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "70ea87a77edbdc02e4ceb3ae40ca6a688c89098d776a3d78f417d22a9938a5fa",
+          "bytes": 1424518,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "71cf1cd0430caf71eee38b3aafaedcc71cb93140bfb5e19c214b7baed3272943",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "3.5.2",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libffi' 'libffi-devel')",
+          "pkgbaseDeclaration": "libffi",
+          "staticallyResolvedPackageNames": [
+            "libffi",
+            "libffi-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libfido2",
+      "version": "1.15.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libfido2-1.15.0-1.src.tar.zst",
+          "filename": "libfido2-1.15.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "5d7ef2a3209aaa078fa78c103caea4e7e98f44d0fadefe389ed43199c170b554",
+          "bytes": 672169,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "a25fe5ae577bdb0d68516d1af57635b98df42d24250a122e96e42f2daec74627",
+          "licenseDeclaration": "('BSD-2-Clause')",
+          "pkgverDeclaration": "1.15.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${pkgbase}\" \"fido2-tools\" \"${pkgbase}-devel\" \"${pkgbase}-docs\")",
+          "pkgbaseDeclaration": "libfido2",
+          "staticallyResolvedPackageNames": [
+            "libfido2",
+            "fido2-tools",
+            "libfido2-devel",
+            "libfido2-docs"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libgcrypt",
+      "version": "1.11.2-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libgcrypt-1.11.2-1.src.tar.zst",
+          "filename": "libgcrypt-1.11.2-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "83aaead83ac3ce13566f8f33c08680b4808fd47f797e1ba83c41d2715d243f25",
+          "bytes": 4239768,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "5e10037e35d95975633e873d48d160ae8d4b209d07081fed31b134dd63b86839",
+          "licenseDeclaration": "('LGPL')",
+          "pkgverDeclaration": "1.11.2",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libgcrypt' 'libgcrypt-devel')",
+          "pkgbaseDeclaration": "libgcrypt",
+          "staticallyResolvedPackageNames": [
+            "libgcrypt",
+            "libgcrypt-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libgnutls",
+      "version": "3.8.4-2",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "libgpg-error",
+      "version": "1.56-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libgpg-error-1.56-1.src.tar.zst",
+          "filename": "libgpg-error-1.56-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "64d096b39ea47eca3d726017e494d384ae9e89dbbf17337312bb8766cae46e5e",
+          "bytes": 1118449,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "206d48374c72144709cbf04388e261473bb45c543bde04f4c0815bca94e50d3e",
+          "licenseDeclaration": "('spdx:LGPL-2.1-or-later')",
+          "pkgverDeclaration": "1.56",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libgpg-error' 'libgpg-error-devel')",
+          "pkgbaseDeclaration": "libgpg-error",
+          "staticallyResolvedPackageNames": [
+            "libgpg-error",
+            "libgpg-error-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libhogweed",
+      "version": "3.10.2-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/nettle-3.10.2-1.src.tar.zst",
+          "filename": "nettle-3.10.2-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "8a76d26462c689b4d5223199e5ded562eb88ff261619f291318f1bcdf30110fe",
+          "bytes": 2645409,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "99fdac2b8fb238d2eeaeadd78fc1049fd9929d60bc44f765b19f6805bf00b5d9",
+          "licenseDeclaration": "('spdx:GPL-2.0-or-later OR LGPL-3.0-or-later')",
+          "pkgverDeclaration": "3.10.2",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('nettle' 'libnettle' 'libhogweed' 'libnettle-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "nettle",
+            "libnettle",
+            "libhogweed",
+            "libnettle-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libiconv",
+      "version": "1.18-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libiconv-1.18-1.src.tar.zst",
+          "filename": "libiconv-1.18-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "f126a38c3b1f84c2240c44aeb3c824796cbf37d5c206a09ef83e58d55b82aa8a",
+          "bytes": 5034722,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "0cb6c4f6e83dabf2223e0f6b19efd1fa1ffc50b6da9db023cffe0d1157339182",
+          "licenseDeclaration": "('LGPL')",
+          "pkgverDeclaration": "1.18",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libiconv' 'libiconv-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "libiconv",
+            "libiconv-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libidn2",
+      "version": "2.3.8-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libidn2-2.3.8-1.src.tar.zst",
+          "filename": "libidn2-2.3.8-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "c77c550e8cc2f595ed10b4a3996085cc6e6a3f5f650916a14701bd48d5d9fd7d",
+          "bytes": 2147323,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "dd6babac38b1f366e446972245109cc1978e13fe4d4aac79feee23811d89cf1f",
+          "licenseDeclaration": "('GPL3' 'LGPL')",
+          "pkgverDeclaration": "${_basever}",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libidn2' 'libidn2-devel')",
+          "pkgbaseDeclaration": "libidn2",
+          "staticallyResolvedPackageNames": [
+            "libidn2",
+            "libidn2-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libintl",
+      "version": "0.22.5-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/gettext-0.22.5-1.src.tar.zst",
+          "filename": "gettext-0.22.5-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "e07a0b3e6716aae86dc0edd2dcdc8864731d56051345592b53659a3840ccfbd8",
+          "bytes": 21732949,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "86adbd786e7fd8b4cf04cf6275fd876a9574dc65d79c6cf28e56e21ab398df0f",
+          "licenseDeclaration": "('GPL')",
+          "pkgverDeclaration": "0.22.5",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('gettext' 'gettext-devel' 'libgettextpo' 'libasprintf' 'libintl')",
+          "pkgbaseDeclaration": "gettext",
+          "staticallyResolvedPackageNames": [
+            "gettext",
+            "gettext-devel",
+            "libgettextpo",
+            "libasprintf",
+            "libintl"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libksba",
+      "version": "1.6.7-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libksba-1.6.7-1.src.tar.zst",
+          "filename": "libksba-1.6.7-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "d59c0c1e666f8fbde740658f256c148d9846c824802468efe78964cb137f133f",
+          "bytes": 708242,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "f6b3fe0e19fbd852f823e025a376c38793d8934781c2e7bb890af0848539a929",
+          "licenseDeclaration": "('spdx:LGPL-3.0-or-later OR GPL-2.0-or-later')",
+          "pkgverDeclaration": "1.6.7",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libksba' 'libksba-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "libksba",
+            "libksba-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "liblz4",
+      "version": "1.10.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/lz4-1.10.0-1.src.tar.zst",
+          "filename": "lz4-1.10.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "35b3406bdff46797a042bd35fd82ee9dce69040b357661dc1fb5db05f99eb421",
+          "bytes": 387770,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "fff61eb0dfce5fcb593a9b9d1c7bbafd7c333ff4f4cb9b7018037680a9c32279",
+          "licenseDeclaration": "('LGPL')",
+          "pkgverDeclaration": "1.10.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('lz4' 'liblz4' 'liblz4-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "lz4",
+            "liblz4",
+            "liblz4-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "liblzma",
+      "version": "5.8.1-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/xz-5.8.1-1.src.tar.zst",
+          "filename": "xz-5.8.1-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "7258628700491106ec202bef72c6ca3effca53239074a7d3ad8694836523161e",
+          "bytes": 1543060,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "d6ffb0e219bb8a1527f6319ff045beb324116e61d4dd42be1b6d0147f2569543",
+          "licenseDeclaration": "('GPL' 'LGPL' 'custom')",
+          "pkgverDeclaration": "5.8.1",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('xz' 'liblzma' 'liblzma-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "xz",
+            "liblzma",
+            "liblzma-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libnettle",
+      "version": "3.10.2-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/nettle-3.10.2-1.src.tar.zst",
+          "filename": "nettle-3.10.2-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "8a76d26462c689b4d5223199e5ded562eb88ff261619f291318f1bcdf30110fe",
+          "bytes": 2645409,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "99fdac2b8fb238d2eeaeadd78fc1049fd9929d60bc44f765b19f6805bf00b5d9",
+          "licenseDeclaration": "('spdx:GPL-2.0-or-later OR LGPL-3.0-or-later')",
+          "pkgverDeclaration": "3.10.2",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('nettle' 'libnettle' 'libhogweed' 'libnettle-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "nettle",
+            "libnettle",
+            "libhogweed",
+            "libnettle-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libnghttp2",
+      "version": "1.68.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/nghttp2-1.68.0-1.src.tar.zst",
+          "filename": "nghttp2-1.68.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "90781b3782e822980824ea5f85c072e59374f222cc668442d94833f15d632188",
+          "bytes": 1693072,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "63939e4c20f7585e9ab17bb533875e6486ac8dded0ea1e7b278553522dbe6394",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "1.68.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"nghttp2\" \"libnghttp2\" \"libnghttp2-devel\")",
+          "pkgbaseDeclaration": "nghttp2",
+          "staticallyResolvedPackageNames": [
+            "nghttp2",
+            "libnghttp2",
+            "libnghttp2-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libnpth",
+      "version": "1.8-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/npth-1.8-1.src.tar.zst",
+          "filename": "npth-1.8-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "632b95011ea51c7a883388e97171618b43d5056f653c1c26c5eeae23a07a398a",
+          "bytes": 319723,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "9f4da7cb0239a5ba3ea5b87faeed9233a09ef679d9d81b1982d3ee94f7508cb2",
+          "licenseDeclaration": "('LGPL')",
+          "pkgverDeclaration": "1.8",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libnpth' 'libnpth-devel')",
+          "pkgbaseDeclaration": "npth",
+          "staticallyResolvedPackageNames": [
+            "libnpth",
+            "libnpth-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libopenssl",
+      "version": "3.5.4-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/openssl-3.5.4-1.src.tar.zst",
+          "filename": "openssl-3.5.4-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "d43ed68941bfe505b902049f48a1f3bcfe0ac1a7723e7891b3440f15417a0b2a",
+          "bytes": 53095122,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "afe2315fa9f26461d61345cc85c848f1dab29abaafd6b9410eb1d5dbf6f559cd",
+          "licenseDeclaration": "('spdx:Apache-2.0')",
+          "pkgverDeclaration": "3.5.4",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('openssl' 'libopenssl' 'openssl-devel' 'openssl-docs')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "openssl",
+            "libopenssl",
+            "openssl-devel",
+            "openssl-docs"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libp11-kit",
+      "version": "0.25.10-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/p11-kit-0.25.10-1.src.tar.zst",
+          "filename": "p11-kit-0.25.10-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "e58b91edf8a7e8b7f5a849ee0962e27e6fc7065c22c30c9f9cf6ce1ee81b7b06",
+          "bytes": 1056011,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "c3accf3961e16530e6e91ec4f34f14a43581963a8ebecd8871dc84b9283be4a5",
+          "licenseDeclaration": "('BSD')",
+          "pkgverDeclaration": "0.25.10",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('p11-kit' 'libp11-kit' 'libp11-kit-devel')",
+          "pkgbaseDeclaration": "p11-kit",
+          "staticallyResolvedPackageNames": [
+            "p11-kit",
+            "libp11-kit",
+            "libp11-kit-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libpcre",
+      "version": "8.45-5",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/pcre-8.45-5.src.tar.zst",
+          "filename": "pcre-8.45-5.src.tar.zst",
+          "downloaded": true,
+          "sha256": "f7104aa31f29655689b404ead9923332e2fa6aadfe97c060d0dfc02f4661d6b5",
+          "bytes": 1577595,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "6d24aa11bfc711b8ecbd4329f4b4b20cda4c1b33868b63a205a6a14b86fffc38",
+          "licenseDeclaration": "('BSD')",
+          "pkgverDeclaration": "8.45",
+          "pkgrelDeclaration": "5",
+          "pkgnameDeclaration": "('pcre' 'libpcre' 'libpcre16' 'libpcre32' 'libpcrecpp' 'libpcreposix' 'pcre-devel')",
+          "pkgbaseDeclaration": "pcre",
+          "staticallyResolvedPackageNames": [
+            "pcre",
+            "libpcre",
+            "libpcre16",
+            "libpcre32",
+            "libpcrecpp",
+            "libpcreposix",
+            "pcre-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libpcre2_8",
+      "version": "10.47-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/pcre2-10.47-1.src.tar.zst",
+          "filename": "pcre2-10.47-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "87c1e99a6cf70b8cde13938142a1dc32599b6b6af04e947edb670727da49d4f5",
+          "bytes": 2145033,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "42d4c8cf04abf20acdbf6f573cbf024690b389a92e10b21bfe145e14cc55dd2c",
+          "licenseDeclaration": "('BSD')",
+          "pkgverDeclaration": "10.47",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('pcre2' 'libpcre2_8' 'libpcre2_16' 'libpcre2_32' 'libpcre2posix' 'pcre2-devel')",
+          "pkgbaseDeclaration": "pcre2",
+          "staticallyResolvedPackageNames": [
+            "pcre2",
+            "libpcre2_8",
+            "libpcre2_16",
+            "libpcre2_32",
+            "libpcre2posix",
+            "pcre2-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libpcre2posix",
+      "version": "10.47-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/pcre2-10.47-1.src.tar.zst",
+          "filename": "pcre2-10.47-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "87c1e99a6cf70b8cde13938142a1dc32599b6b6af04e947edb670727da49d4f5",
+          "bytes": 2145033,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "42d4c8cf04abf20acdbf6f573cbf024690b389a92e10b21bfe145e14cc55dd2c",
+          "licenseDeclaration": "('BSD')",
+          "pkgverDeclaration": "10.47",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('pcre2' 'libpcre2_8' 'libpcre2_16' 'libpcre2_32' 'libpcre2posix' 'pcre2-devel')",
+          "pkgbaseDeclaration": "pcre2",
+          "staticallyResolvedPackageNames": [
+            "pcre2",
+            "libpcre2_8",
+            "libpcre2_16",
+            "libpcre2_32",
+            "libpcre2posix",
+            "pcre2-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libpsl",
+      "version": "0.21.5-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libpsl-0.21.5-2.src.tar.zst",
+          "filename": "libpsl-0.21.5-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "d874c779d65dc19b6dfadbcf3aab7039e74870e2d5ecca6b61d3fc5e56c3b115",
+          "bytes": 6830005,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "b512aa74b959ec744d528441ede95008cfcf969f0babccfda185da27cb3f9b7d",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "0.21.5",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "(\"${pkgbase}\" \"${pkgbase}-devel\")",
+          "pkgbaseDeclaration": "libpsl",
+          "staticallyResolvedPackageNames": [
+            "libpsl",
+            "libpsl-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libreadline",
+      "version": "8.3.001-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/readline-8.3.001-1.src.tar.zst",
+          "filename": "readline-8.3.001-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "f14576ef21b3e9cf4cd581ddc4edb8b7f5e0335a724f07dd8fd861bd6eac895c",
+          "bytes": 3354059,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "d1f476c29917fcc39065b1655c7b72863d6a058eaf5c060b4161611bf783d1cb",
+          "licenseDeclaration": "('GPL')",
+          "pkgverDeclaration": "${_basever}.${_patchlevel}",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libreadline' 'libreadline-devel')",
+          "pkgbaseDeclaration": "readline",
+          "staticallyResolvedPackageNames": [
+            "libreadline",
+            "libreadline-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libsasl",
+      "version": "2.1.28-5",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/cyrus-sasl-2.1.28-5.src.tar.zst",
+          "filename": "cyrus-sasl-2.1.28-5.src.tar.zst",
+          "downloaded": true,
+          "sha256": "5b94ab5e9c21e41b37635db88f131aeb760e4ca0bdf7bf0400335304cd8af718",
+          "bytes": 3708611,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "ca96a9420ba9fa31cbd5386a30fd4d270c9c859a20e19d5a23e292279a04a5ca",
+          "licenseDeclaration": "('custom')",
+          "pkgverDeclaration": "${_basever}",
+          "pkgrelDeclaration": "5",
+          "pkgnameDeclaration": "(cyrus-sasl libsasl libsasl-devel)",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "cyrus-sasl",
+            "libsasl",
+            "libsasl-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libserf",
+      "version": "1.3.10-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/serf-1.3.10-2.src.tar.zst",
+          "filename": "serf-1.3.10-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "1cdec9bb11a6bbe96ecd7f04ee8a0ac953696c46de253accea64f92656a5f9bb",
+          "bytes": 151396,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "9445579758fabc1cdba4e9dd0550ac9ca4fdc42c96ae04d88ccca61f6a355134",
+          "licenseDeclaration": "('Apache')",
+          "pkgverDeclaration": "1.3.10",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "(\"lib${pkgbase}\" \"lib${pkgbase}-devel\")",
+          "pkgbaseDeclaration": "serf",
+          "staticallyResolvedPackageNames": [
+            "libserf",
+            "libserf-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libsqlite",
+      "version": "3.51.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/sqlite-3.51.0-1.src.tar.zst",
+          "filename": "sqlite-3.51.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "476657f8b6402fdcce6b46efb5fa78cbc07198fcf55629a25a1bdae7a2e71271",
+          "bytes": 24604166,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "4ea6dabd1011ca87dcef9e956ecc4a980e763066dcf2acc37200bf9e23f6becc",
+          "licenseDeclaration": "(PublicDomain)",
+          "pkgverDeclaration": "3.51.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('sqlite' 'libsqlite' 'libsqlite-devel' 'sqlite-doc'\n        'tcl-sqlite'\n         'sqlite-extensions'\n         'lemon')",
+          "pkgbaseDeclaration": "\"sqlite\"",
+          "staticallyResolvedPackageNames": [
+            "sqlite",
+            "libsqlite",
+            "libsqlite-devel",
+            "sqlite-doc",
+            "tcl-sqlite",
+            "sqlite-extensions",
+            "lemon"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libssh2",
+      "version": "1.11.1-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libssh2-1.11.1-1.src.tar.zst",
+          "filename": "libssh2-1.11.1-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "264ad84471969ca2868b8a7f74ea8095a933c6112d49325cb127ce59f0b90af4",
+          "bytes": 1095467,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "83b078d0c8690b5f51f0a0e00be8704ae0c0dc029a91e279279afc02f0f66765",
+          "licenseDeclaration": "('BSD')",
+          "pkgverDeclaration": "1.11.1",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libssh2' 'libssh2-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "libssh2",
+            "libssh2-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libtasn1",
+      "version": "4.20.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libtasn1-4.20.0-1.src.tar.zst",
+          "filename": "libtasn1-4.20.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "b6dba6a68ab14dded12735616f17723df722b14af2c3330904c771f6e660b7bd",
+          "bytes": 1732833,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "793c5abb333514234e0b682e3a8bbc72def2ac88ded929374060ba9a64d92fa8",
+          "licenseDeclaration": "('GPL3' 'LGPL')",
+          "pkgverDeclaration": "4.20.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libtasn1' 'libtasn1-devel')",
+          "pkgbaseDeclaration": "libtasn1",
+          "staticallyResolvedPackageNames": [
+            "libtasn1",
+            "libtasn1-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libunistring",
+      "version": "1.3-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libunistring-1.3-1.src.tar.zst",
+          "filename": "libunistring-1.3-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "4aebdaab90715a86abb38435ffdb610f25bee0ee48f9d492c546967bf801df56",
+          "bytes": 2756821,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "a7d0848798d87ca5408d0f133ae6a253360a5f2398c251a9d30f4388974205f3",
+          "licenseDeclaration": "('spdx:LGPL-3.0-or-later OR GPL-2.0-or-later')",
+          "pkgverDeclaration": "1.3",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libunistring' 'libunistring-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "libunistring",
+            "libunistring-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libutil-linux",
+      "version": "2.40.2-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/util-linux-2.40.2-2.src.tar.zst",
+          "filename": "util-linux-2.40.2-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "ea018e116866c0e2d9a3d6cee3f0d09801e6725789b6f99fd1979dfc7a68b703",
+          "bytes": 8864602,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "e0a0c5ff155efa5339673145ba8bc1035c74407684e598788a44f44f15512012",
+          "licenseDeclaration": "('spdx:GPL-2.0-or-later')",
+          "pkgverDeclaration": "${_pkgmajor}.2",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "(\"util-linux\" \"libutil-linux\" \"libutil-linux-devel\")",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "util-linux",
+            "libutil-linux",
+            "libutil-linux-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libxcrypt",
+      "version": "4.5.1-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/libxcrypt-4.5.1-1.src.tar.zst",
+          "filename": "libxcrypt-4.5.1-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "9478b15b238cc894eb215fecf5b5c38906d60f5a7976f05bcb09967a19a947bb",
+          "bytes": 673046,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "25d37f4386b9bf72e3a94f7f431fa896103ca12425425309ac1354809aa91660",
+          "licenseDeclaration": "('spdx:LGPL-2.1-or-later')",
+          "pkgverDeclaration": "4.5.1",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('libxcrypt' 'libxcrypt-devel')",
+          "pkgbaseDeclaration": "libxcrypt",
+          "staticallyResolvedPackageNames": [
+            "libxcrypt",
+            "libxcrypt-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "libzstd",
+      "version": "1.5.7-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/zstd-1.5.7-1.src.tar.zst",
+          "filename": "zstd-1.5.7-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "19e11d517b005cba22d0f04969a74ffa08443429ff9dc80596d323b9483534f5",
+          "bytes": 2401343,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "5d2191a8e54e3f9cba2bc2c663735ca9d746add79459281677eaf38105b7c950",
+          "licenseDeclaration": "('BSD')",
+          "pkgverDeclaration": "1.5.7",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('zstd' 'libzstd' 'libzstd-devel')",
+          "pkgbaseDeclaration": "zstd",
+          "staticallyResolvedPackageNames": [
+            "zstd",
+            "libzstd",
+            "libzstd-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-antiword",
+      "version": "0.37-3",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-antiword-0.37-3.src.tar.zst",
+          "filename": "mingw-w64-antiword-0.37-3.src.tar.zst",
+          "downloaded": true,
+          "sha256": "f8a3df6bd30c947c441c12fcda67b677577816cb8484be1f9637c1421a7821dd",
+          "bytes": 319512,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "8ee99cf0b9bf244cac6eda9b71b60d475753061864f7d02c3c59fcf1ad9a456c",
+          "licenseDeclaration": "('GPL3+')",
+          "pkgverDeclaration": "0.37",
+          "pkgrelDeclaration": "3",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-antiword"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-brotli",
+      "version": "1.2.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-brotli-1.2.0-1.src.tar.zst",
+          "filename": "mingw-w64-brotli-1.2.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "2f0f93875aac21990d20f1eaf0ad8b970eb6f186c663c77ae47aaaf9e5711fcf",
+          "bytes": 644113,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "894120dac11e7fffd72224148e22d424075fabf23a8cafbf4f2c5390c73755c9",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "1.2.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\"\n         $([[ ${CARCH} == i686 ]] || echo \\\n           \"${MINGW_PACKAGE_PREFIX}-brotli-testdata\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-brotli",
+            "==",
+            "i686",
+            "]]",
+            "||",
+            "echo",
+            "\n",
+            "mingw-w64-x86_64-brotli-testdata"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-bzip2",
+      "version": "1.0.8-3",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-bzip2-1.0.8-3.src.tar.zst",
+          "filename": "mingw-w64-bzip2-1.0.8-3.src.tar.zst",
+          "downloaded": true,
+          "sha256": "b818b3d164cd409b1fd883e3ecc056c5bc4d6cad408e871f2781bc11faf5a413",
+          "bytes": 818786,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "ee9b625471832b48f743171ee263cfd3d7a856dcc6859b6914ad437d7bbaf2d3",
+          "licenseDeclaration": "(\"custom\")",
+          "pkgverDeclaration": "1.0.8",
+          "pkgrelDeclaration": "3",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-bzip2"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-c-ares",
+      "version": "1.34.5-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-c-ares-1.34.5-1.src.tar.zst",
+          "filename": "mingw-w64-c-ares-1.34.5-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "ad22e417110a17d18fa0f9f3ba736b6f4438f733ed3efe855d8e92e86c1bd32b",
+          "bytes": 1009911,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "bee65b626ce8368937289555a5797e37985ff18a66970f147b9e23c0145e1268",
+          "licenseDeclaration": "(\"spdx:MIT\")",
+          "pkgverDeclaration": "1.34.5",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-c-ares"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-ca-certificates",
+      "version": "20250419-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-ca-certificates-20250419-1.src.tar.zst",
+          "filename": "mingw-w64-ca-certificates-20250419-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "71a8bc9648d58361845b985fb5073ff7a35ff536661c9072453a692d04d9c9f5",
+          "bytes": 288665,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "41d2383d1e135e8334b1e2e42f1b06f92ae8b5ef528257fe4112aad30f063e5c",
+          "licenseDeclaration": "('MPL' 'GPL')",
+          "pkgverDeclaration": "20250419",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-ca-certificates"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-connect",
+      "version": "1.105-4",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "mingw-w64-x86_64-curl-openssl-alternate",
+      "version": "8.17.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-curl-8.17.0-1.src.tar.zst",
+          "filename": "mingw-w64-curl-8.17.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "c39a0c92554ff3d4038fab0763f9ce54ff36bbe8eb1b993301b601154b750ce9",
+          "bytes": 2806763,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "d538e40316beab8675663050ad8be1a9b8e15125fc34ab64c2c3e22b3c56e62a",
+          "licenseDeclaration": "(\"spdx:MIT\")",
+          "pkgverDeclaration": "8.17.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\"\n         $([[ ${CARCH} == i686 ]] || echo \\\n           \"${MINGW_PACKAGE_PREFIX}-${_realname}-gnutls\" \\\n           \"${MINGW_PACKAGE_PREFIX}-${_realname}-winssl\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-curl",
+            "==",
+            "i686",
+            "]]",
+            "||",
+            "echo",
+            "\n",
+            "mingw-w64-x86_64-curl-gnutls",
+            "\n",
+            "mingw-w64-x86_64-curl-winssl"
+          ],
+          "requestedPackageNamedInRecipe": false
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-curl-winssl",
+      "version": "8.17.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-curl-8.17.0-1.src.tar.zst",
+          "filename": "mingw-w64-curl-8.17.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "c39a0c92554ff3d4038fab0763f9ce54ff36bbe8eb1b993301b601154b750ce9",
+          "bytes": 2806763,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "d538e40316beab8675663050ad8be1a9b8e15125fc34ab64c2c3e22b3c56e62a",
+          "licenseDeclaration": "(\"spdx:MIT\")",
+          "pkgverDeclaration": "8.17.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\"\n         $([[ ${CARCH} == i686 ]] || echo \\\n           \"${MINGW_PACKAGE_PREFIX}-${_realname}-gnutls\" \\\n           \"${MINGW_PACKAGE_PREFIX}-${_realname}-winssl\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-curl",
+            "==",
+            "i686",
+            "]]",
+            "||",
+            "echo",
+            "\n",
+            "mingw-w64-x86_64-curl-gnutls",
+            "\n",
+            "mingw-w64-x86_64-curl-winssl"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-expat",
+      "version": "2.7.3-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-expat-2.7.3-1.src.tar.zst",
+          "filename": "mingw-w64-expat-2.7.3-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "ac266346e2ef1dbe9d6c78772baa8e18515b5f2439c7bee5a8d61b8189735702",
+          "bytes": 507131,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "c4a91ad4e969fa3193bb37adbe02003933e5211f2a17b89f71045a90e1b8040f",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "2.7.3",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-expat"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-gcc-libs",
+      "version": "15.2.0-8",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-15.2.0-8.src.tar.zst",
+          "filename": "mingw-w64-gcc-15.2.0-8.src.tar.zst",
+          "downloaded": false,
+          "sha256": null,
+          "bytes": null,
+          "error": "source archive exceeds 64MiB collection limit",
+          "signatureVerified": false
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-gettext-runtime",
+      "version": "0.26-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-gettext-0.26-2.src.tar.zst",
+          "filename": "mingw-w64-gettext-0.26-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "133e0b1458bfdf274f05f899eb703a677485da64df231fc55b1723c2c4e94695",
+          "bytes": 9541833,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "bb521f7e06dae12e279f8fa501e2fdd108de34b7fc16dbf869518fd230fb6927",
+          "licenseDeclaration": "('spdx:GPL-3.0-or-later AND LGPL-2.1-or-later')",
+          "pkgverDeclaration": "0.26",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}-runtime\"\n         \"${MINGW_PACKAGE_PREFIX}-${_realname}-libtextstyle\"\n         \"${MINGW_PACKAGE_PREFIX}-${_realname}-tools\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-gettext-runtime",
+            "mingw-w64-x86_64-gettext-libtextstyle",
+            "mingw-w64-x86_64-gettext-tools"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-git",
+      "version": "2.52.0.1.2912d8e9b8-1",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": [],
+      "additionalPinnedGitMainSource": {
+        "commit": "2912d8e9b8253723974b7baf1c890273b1a1c5bd",
+        "sha256": "1bf3a0c162b5f5e9ecf1f457b0d15adc0e5f79369378b598d7dd6946fba3a0d0",
+        "url": "https://codeload.github.com/git-for-windows/git/tar.gz/refs/tags/v2.52.0.windows.1",
+        "scope": "Git main/docs source only, not all PortableGit components"
+      }
+    },
+    {
+      "package": "mingw-w64-x86_64-git-credential-manager",
+      "version": "2.6.1-1",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "mingw-w64-x86_64-git-doc-html",
+      "version": "2.52.0.1.2912d8e9b8-1",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": [],
+      "additionalPinnedGitMainSource": {
+        "commit": "2912d8e9b8253723974b7baf1c890273b1a1c5bd",
+        "sha256": "1bf3a0c162b5f5e9ecf1f457b0d15adc0e5f79369378b598d7dd6946fba3a0d0",
+        "url": "https://codeload.github.com/git-for-windows/git/tar.gz/refs/tags/v2.52.0.windows.1",
+        "scope": "Git main/docs source only, not all PortableGit components"
+      }
+    },
+    {
+      "package": "mingw-w64-x86_64-git-extra",
+      "version": "1.1.676.f684e74d5-1",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "mingw-w64-x86_64-git-lfs",
+      "version": "3.7.1-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-git-lfs-3.7.1-1.src.tar.zst",
+          "filename": "mingw-w64-git-lfs-3.7.1-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "827e2055fc63b592be7dd05123424ebc15786624ae6b636f2788b3b1c59991f5",
+          "bytes": 716055,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "ce30673621c926caabb07cb3cc005fbcc6c6507c79fe12880931c31d40ad43b4",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "3.7.1",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-git-lfs"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-gmp",
+      "version": "6.3.0-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-gmp-6.3.0-2.src.tar.zst",
+          "filename": "mingw-w64-gmp-6.3.0-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "f288f944fd9609db220bcf6a8dd0703a5674eeb906ef35eb8485bb8192135994",
+          "bytes": 2097066,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "b9d3bb2b5b12cb0fc47c4dc17a9a2aa82513236eaefa34c8dfc57dd0d92bc42a",
+          "licenseDeclaration": "('LGPL3' 'GPL')",
+          "pkgverDeclaration": "6.3.0",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-gmp"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-gnutls",
+      "version": "3.8.4-1",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "mingw-w64-x86_64-libffi",
+      "version": "3.5.2-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libffi-3.5.2-1.src.tar.zst",
+          "filename": "mingw-w64-libffi-3.5.2-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "bfe3f7d5bf9b09ab22e42ccd527d1a5a94277547b04524177a1c46e1cd930172",
+          "bytes": 1423649,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "7d5b4b84ba8548d837519fef7bc576ae9e869f7803cea5d8fa8d8033d74789d7",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "3.5.2",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-libffi"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-libiconv",
+      "version": "1.18-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libiconv-1.18-1.src.tar.zst",
+          "filename": "mingw-w64-libiconv-1.18-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "d40dc594479c0fba9aa492c5cbf63dd81a7cc4b91cc1d93619bb43c622d04709",
+          "bytes": 5032448,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "4d9f62cdcd26dc0e2c1abe9c558239a273dc9668a00948cf3585fae86f3389d2",
+          "licenseDeclaration": "('spdx:GPL-3.0-or-later')",
+          "pkgverDeclaration": "1.18",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(${MINGW_PACKAGE_PREFIX}-${_realname} ${MINGW_PACKAGE_PREFIX}-iconv)",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-libiconv",
+            "mingw-w64-x86_64-iconv"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "version": "2.3.8-4",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-4.src.tar.zst",
+          "filename": "mingw-w64-libidn2-2.3.8-4.src.tar.zst",
+          "downloaded": true,
+          "sha256": "cd83e8514fbeb6a4499299b88691b9b9ecc3114cca1e2be4f6c54aab6ae9ddd0",
+          "bytes": 2147337,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "cf6def1817d6a38b49c66fc4cbe36cd56705d9b8952dae13e06d60da703983ff",
+          "licenseDeclaration": "('spdx:GPL-2.0-or-later' 'spdx:LGPL-3.0-or-later')",
+          "pkgverDeclaration": "${_basever}${_subver}",
+          "pkgrelDeclaration": "4",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-libidn2"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-libpsl",
+      "version": "0.21.5-3",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libpsl-0.21.5-3.src.tar.zst",
+          "filename": "mingw-w64-libpsl-0.21.5-3.src.tar.zst",
+          "downloaded": true,
+          "sha256": "102b4ab4c60322162e808c5c81f545438c346c659e8fb63e0851066f07a0e76b",
+          "bytes": 6829368,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "84f8e19b62b3037d82f1f20bc041b9c1a83f8d82eeffe158bbf3d7f50df286c3",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "0.21.5",
+          "pkgrelDeclaration": "3",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-libpsl"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-libssh2-wincng",
+      "version": "1.11.1-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libssh2-1.11.1-1.src.tar.zst",
+          "filename": "mingw-w64-libssh2-1.11.1-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "6a4f304c657ac116e7258142a9b4304c593d2d81ea418b2c1c8328e75acf2628",
+          "bytes": 1094502,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "a99dbb930d2fae831cb425ee61a2d22ca75d2a3c3219fd20bf8e9dbff5c4bd0c",
+          "licenseDeclaration": "(\"spdx:BSD-3-Clause\")",
+          "pkgverDeclaration": "1.11.1",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\"\n         \"${MINGW_PACKAGE_PREFIX}-${_realname}-wincng\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-libssh2",
+            "mingw-w64-x86_64-libssh2-wincng"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-libsystre",
+      "version": "1.0.2-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libsystre-1.0.2-2.src.tar.zst",
+          "filename": "mingw-w64-libsystre-1.0.2-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "5cc1e1e671f9f9a4d305a8e393a54eeadeeaaa38e87f3a83a193435787ef8791",
+          "bytes": 3201,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "bb294947faad7dee11b1e982bc253e0a9f96fdac7e568a0da7fba9bee600fd54",
+          "licenseDeclaration": "('spdx:BSD-2-Clause')",
+          "pkgverDeclaration": "1.0.2",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-libsystre"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-libtasn1",
+      "version": "4.20.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libtasn1-4.20.0-1.src.tar.zst",
+          "filename": "mingw-w64-libtasn1-4.20.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "016ee1024d08a18be9e20017b8a104bd96fecf54371aca276af68c0d4a6fafb6",
+          "bytes": 1732909,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "21dfb9acffc3f38091c0b2134e54d249ad2ef40d87a5a3da63235bdfad7e4003",
+          "licenseDeclaration": "(\"GPL3, LGPL\")",
+          "pkgverDeclaration": "4.20.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-libtasn1"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-libtre",
+      "version": "0.9.0-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libtre-0.9.0-2.src.tar.zst",
+          "filename": "mingw-w64-libtre-0.9.0-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "57ee4f3b992e4ebe9b43fc8b5a0a66000ee40defc1089b727799330778344301",
+          "bytes": 840641,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "ec61d6a51cce96a5059380b24c5f2caf44d4b7728a0f9b9313e7a782aa7fa55c",
+          "licenseDeclaration": "('BSD')",
+          "pkgverDeclaration": "0.9.0",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-libtre"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-libunistring",
+      "version": "1.3-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libunistring-1.3-1.src.tar.zst",
+          "filename": "mingw-w64-libunistring-1.3-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "b5f564e63acd3d5a3c56a040d81aa47d8fa9d4e11dc60aa64fc28d038717afff",
+          "bytes": 4719176,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "b7d35738e7de4d4456dcda3a18b3556bbf8955e30da9a9632ff5a6e030d95af4",
+          "licenseDeclaration": "('spdx:LGPL-3.0-or-later OR GPL-3.0-or-later')",
+          "pkgverDeclaration": "1.3",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-libunistring"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-libwinpthread",
+      "version": "13.0.0.r271.g937a01534-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-winpthreads-13.0.0.r271.g937a01534-1.src.tar.zst",
+          "filename": "mingw-w64-winpthreads-13.0.0.r271.g937a01534-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "f95f60082097471fe79d44d825444543f4aa68623d307930be6297c817409769",
+          "bytes": 51768457,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "2e64aa78b794248107c768024bd7c716cb513ed195f00c0eda7b8181a44b917b",
+          "licenseDeclaration": "('spdx:MIT AND BSD-3-Clause-Clear')",
+          "pkgverDeclaration": "13.0.0.r271.g937a01534",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\" \"${MINGW_PACKAGE_PREFIX}-libwinpthread\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-winpthreads",
+            "mingw-w64-x86_64-libwinpthread"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-libzip",
+      "version": "1.11.4-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-libzip-1.11.4-1.src.tar.zst",
+          "filename": "mingw-w64-libzip-1.11.4-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "e4954ab9cffe14befd55fa31eacd2171f5e5df7eba976f02a5f953490c7e6051",
+          "bytes": 795458,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "a219da0bd5c5021d91b2f1967e514f5811e56b97732a7b0e515cf975aae84d5a",
+          "licenseDeclaration": "('spdx:BSD-3-Clause')",
+          "pkgverDeclaration": "1.11.4",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-libzip"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-nettle",
+      "version": "3.10.2-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-nettle-3.10.2-1.src.tar.zst",
+          "filename": "mingw-w64-nettle-3.10.2-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "ac55da91cbd839213c09fc6f5ddbce410569d084a9a929c3aef3afdb5db2f5a6",
+          "bytes": 2644814,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "4ce06b7bdd40d545aaa7cbebb7334abe866515b8288297cf21f6d97ffd48e546",
+          "licenseDeclaration": "('spdx:GPL-2.0-or-later' 'spdx:LGPL-3.0-or-later')",
+          "pkgverDeclaration": "3.10.2",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-nettle"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-nghttp2",
+      "version": "1.68.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-nghttp2-1.68.0-1.src.tar.zst",
+          "filename": "mingw-w64-nghttp2-1.68.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "aeccef14fc24153d6bd852284e9836342db3ff49519e59d2f2a8e5f9fd0387fa",
+          "bytes": 1693738,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "16ad153cb79f965233f18010740eb5204a8115f270b0530321bd9a09d8776cc8",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "1.68.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-nghttp2"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-odt2txt",
+      "version": "0.5-4",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-odt2txt-0.5-4.src.tar.zst",
+          "filename": "mingw-w64-odt2txt-0.5-4.src.tar.zst",
+          "downloaded": true,
+          "sha256": "5c366e7eab4829db087b6e45d270338edb8d9140fc2cb5bd781e3771cb27e158",
+          "bytes": 26202,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "8f215081e3d07305e6968bb30a57fdb97737284232a674249b5df88f1bc33921",
+          "licenseDeclaration": "(\"GPL2\")",
+          "pkgverDeclaration": "0.5",
+          "pkgrelDeclaration": "4",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-odt2txt"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-openssl",
+      "version": "3.5.4-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-openssl-3.5.4-1.src.tar.zst",
+          "filename": "mingw-w64-openssl-3.5.4-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "546aba3b021cc14c19dc7dea3cc6fd2c124fa3853f57c324658424b7f32e58a6",
+          "bytes": 53101821,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "dda92790f59873b6f3b9211f35433a9397457a0d9b833124b72205b5a7fc40c8",
+          "licenseDeclaration": "(\"spdx:Apache-2.0\")",
+          "pkgverDeclaration": "3.5.4",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-openssl"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-p11-kit",
+      "version": "0.25.10-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-p11-kit-0.25.10-1.src.tar.zst",
+          "filename": "mingw-w64-p11-kit-0.25.10-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "78e6f359eca011a15c18636ec07c7876d6be78c72ef5aa9a3aaf1c1661688ae9",
+          "bytes": 1065494,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "8eba510220dbe830fbeb47cb71c1547550434c65fc7ead5abe52a9f083dcf5fa",
+          "licenseDeclaration": "('spdx:BSD-3-Clause')",
+          "pkgverDeclaration": "0.25.10",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-p11-kit"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-pcre2",
+      "version": "10.47-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-pcre2-10.47-1.src.tar.zst",
+          "filename": "mingw-w64-pcre2-10.47-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "d1af57f4346ec9542f1d191c94c470340f6268bfa732718f6db1b89d75fd6502",
+          "bytes": 2144801,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "38ef9a81fd7bccdd6f76d6064a4ea72e9fedcade411eb32c135afc81859cb4b1",
+          "licenseDeclaration": "(\"spdx:BSD-3-Clause\")",
+          "pkgverDeclaration": "10.47",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-pcre2"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-tcl",
+      "version": "8.6.17-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-tcl-8.6.17-1.src.tar.zst",
+          "filename": "mingw-w64-tcl-8.6.17-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "556b36d69910779291e07797794d697fa61497de0ad5585f70fe9fbca99b28ae",
+          "bytes": 11655911,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "ded68224aeca1c76ea0a372ddf68631fca594cc2a82bc92e96b5d480553f86e3",
+          "licenseDeclaration": "(\"custom\")",
+          "pkgverDeclaration": "8.6.17",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-tcl"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-tk",
+      "version": "8.6.17-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-tk-8.6.17-2.src.tar.zst",
+          "filename": "mingw-w64-tk-8.6.17-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "eca78697f68293f4924d0eef539c1f78903188bcbf95e5fdb41e661d908b0e0b",
+          "bytes": 4559462,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "e21688d072d46f3592dc357aa9424dc8e8d1fc77f070a824342e68fed1a8834a",
+          "licenseDeclaration": "(\"custom\")",
+          "pkgverDeclaration": "${_basever}${_patch}",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-tk"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-tzdata",
+      "version": "2025b-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-tzdata-2025b-2.src.tar.zst",
+          "filename": "mingw-w64-tzdata-2025b-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "838c035acf1faa96d5f605042095bc3623252e953989c445d6a0417520ead216",
+          "bytes": 701969,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "ab70f7aacf65f1b5fce892cc7c46e58f5bcc6d235cef72eec1763a84d6cd57a6",
+          "licenseDeclaration": "('custom: public domain')",
+          "pkgverDeclaration": "2025b",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-tzdata"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-wineditline",
+      "version": "2.208-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-wineditline-2.208-1.src.tar.zst",
+          "filename": "mingw-w64-wineditline-2.208-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "6ca247e876f0206538ce6c9baea59c78a7377f4369f6f734f6a78343b5580773",
+          "bytes": 27113,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "7212aeb5b6a10d437f997748595176dc6dfe7b2a61b52996c974bc78faa35d93",
+          "licenseDeclaration": "('spdx:BSD-3-Clause')",
+          "pkgverDeclaration": "2.208",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-wineditline"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-wintoast",
+      "version": "1.0.0.275.a44fa02-1",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "mingw-w64-x86_64-xpdf-tools",
+      "version": "4.00-1",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "mingw-w64-x86_64-xz",
+      "version": "5.8.1-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-xz-5.8.1-2.src.tar.zst",
+          "filename": "mingw-w64-xz-5.8.1-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "6b955a1475e7aad8fd63bc8078b31c0b59331b7bc3164303f64a78ad6982b611",
+          "bytes": 1464151,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "abf5094a476dd7c22ede7515205dcd0988fffa3fbc722e9b2838f150ba3a962f",
+          "licenseDeclaration": "('spdx:0BSD AND LGPL-2.1-or-later AND GPL-2.0-or-later')",
+          "pkgverDeclaration": "5.8.1",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-xz"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-zlib",
+      "version": "1.3.1-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-zlib-1.3.1-1.src.tar.zst",
+          "filename": "mingw-w64-zlib-1.3.1-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "9f274086ee2aa74e449908443f5e225855a4fe20f2abddadb4d18c0194c1ceff",
+          "bytes": 1311495,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "c9ae8e5e9d10e20c7782dd3476f020f62dbdfb23d8aa24d144a9425ffe08635e",
+          "licenseDeclaration": "('spdx:Zlib')",
+          "pkgverDeclaration": "1.3.1",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\"\n         \"${MINGW_PACKAGE_PREFIX}-minizip\")",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-zlib",
+            "mingw-w64-x86_64-minizip"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mingw-w64-x86_64-zstd",
+      "version": "1.5.7-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/mingw/sources/mingw-w64-zstd-1.5.7-1.src.tar.zst",
+          "filename": "mingw-w64-zstd-1.5.7-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "0e369f559046468bb605c8f4c8d93c7a4e7e88e8dc412226ebbad92ac1d5bd28",
+          "bytes": 2401857,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "4b5f3215f1389e21fe91246a8b7729ce95f42d35f9a21ce46bf08c06908c2c5e",
+          "licenseDeclaration": "('spdx:BSD-3-Clause OR GPL-2.0-or-later')",
+          "pkgverDeclaration": "1.5.7",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+          "pkgbaseDeclaration": "mingw-w64-${_realname}",
+          "staticallyResolvedPackageNames": [
+            "mingw-w64-x86_64-zstd"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "mintty",
+      "version": "1~3.8.1-1",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "mpfr",
+      "version": "4.2.2-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/mpfr-4.2.2-1.src.tar.zst",
+          "filename": "mpfr-4.2.2-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "e0c56e3af3819471e74dd37e32660e4eb8f58761c4d214dabd2d62f57c548869",
+          "bytes": 1507563,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "fc8ff4849c641049a1c2299332a40bed6250fb58e0c0b2dff205bce3aafb81ed",
+          "licenseDeclaration": "('spdx:LGPL-3.0-or-later')",
+          "pkgverDeclaration": "${_pkgver}",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('mpfr' 'mpfr-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "mpfr",
+            "mpfr-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "msys2-runtime",
+      "version": "3.6.5-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/msys2-runtime-3.6.5-1.src.tar.zst",
+          "filename": "msys2-runtime-3.6.5-1.src.tar.zst",
+          "downloaded": false,
+          "sha256": null,
+          "bytes": null,
+          "error": "source archive exceeds 64MiB collection limit",
+          "signatureVerified": false
+        }
+      ]
+    },
+    {
+      "package": "nano",
+      "version": "8.7-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/nano-8.7-1.src.tar.zst",
+          "filename": "nano-8.7-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "9b0dbb5e6ce96fd14b7665c5165f51e820b505a343bffb71e637cce7cd514d0c",
+          "bytes": 1712649,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "c3bbe0269f0b97af6ea74393ddc732ab8d4c59844d3cbeaf6aaa02bb12be5743",
+          "licenseDeclaration": "('spdx:GPL-3.0-or-later')",
+          "pkgverDeclaration": "8.7",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "nano",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "nano"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "ncurses",
+      "version": "6.5.20240831-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/ncurses-6.5.20240831-2.src.tar.zst",
+          "filename": "ncurses-6.5.20240831-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "786a20b0c38c2f9cc209ebcff5fff5c173fc568d7fbacad7dea393fc8a104639",
+          "bytes": 3727684,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "038603f3cab0b91aba8ed495d860b3397d5f2e316419770c0092aad9999d934b",
+          "licenseDeclaration": "('spdx:MIT')",
+          "pkgverDeclaration": "${_base_ver}.${_date_rev}",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "('ncurses' 'ncurses-devel')",
+          "pkgbaseDeclaration": "ncurses",
+          "staticallyResolvedPackageNames": [
+            "ncurses",
+            "ncurses-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "nettle",
+      "version": "3.10.2-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/nettle-3.10.2-1.src.tar.zst",
+          "filename": "nettle-3.10.2-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "8a76d26462c689b4d5223199e5ded562eb88ff261619f291318f1bcdf30110fe",
+          "bytes": 2645409,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "99fdac2b8fb238d2eeaeadd78fc1049fd9929d60bc44f765b19f6805bf00b5d9",
+          "licenseDeclaration": "('spdx:GPL-2.0-or-later OR LGPL-3.0-or-later')",
+          "pkgverDeclaration": "3.10.2",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('nettle' 'libnettle' 'libhogweed' 'libnettle-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "nettle",
+            "libnettle",
+            "libhogweed",
+            "libnettle-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "openssh",
+      "version": "10.2p1-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/openssh-10.2p1-1.src.tar.zst",
+          "filename": "openssh-10.2p1-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "b623c81d0cdf702bc3a10cdb372c04c1f365f6cea57662bb58a8a16053bd7ec9",
+          "bytes": 1974871,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "22145eca819e223fdd446d742d6be4b285f88f6e4a8bb52b883b57ffa40a5d65",
+          "licenseDeclaration": "('custom:BSD')",
+          "pkgverDeclaration": "10.2p1",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "openssh",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "openssh"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "openssl",
+      "version": "3.5.4-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/openssl-3.5.4-1.src.tar.zst",
+          "filename": "openssl-3.5.4-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "d43ed68941bfe505b902049f48a1f3bcfe0ac1a7723e7891b3440f15417a0b2a",
+          "bytes": 53095122,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "afe2315fa9f26461d61345cc85c848f1dab29abaafd6b9410eb1d5dbf6f559cd",
+          "licenseDeclaration": "('spdx:Apache-2.0')",
+          "pkgverDeclaration": "3.5.4",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('openssl' 'libopenssl' 'openssl-devel' 'openssl-docs')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "openssl",
+            "libopenssl",
+            "openssl-devel",
+            "openssl-docs"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "p11-kit",
+      "version": "0.25.10-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/p11-kit-0.25.10-1.src.tar.zst",
+          "filename": "p11-kit-0.25.10-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "e58b91edf8a7e8b7f5a849ee0962e27e6fc7065c22c30c9f9cf6ce1ee81b7b06",
+          "bytes": 1056011,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "c3accf3961e16530e6e91ec4f34f14a43581963a8ebecd8871dc84b9283be4a5",
+          "licenseDeclaration": "('BSD')",
+          "pkgverDeclaration": "0.25.10",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('p11-kit' 'libp11-kit' 'libp11-kit-devel')",
+          "pkgbaseDeclaration": "p11-kit",
+          "staticallyResolvedPackageNames": [
+            "p11-kit",
+            "libp11-kit",
+            "libp11-kit-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "patch",
+      "version": "2.7.6-3",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/patch-2.7.6-3.src.tar.zst",
+          "filename": "patch-2.7.6-3.src.tar.zst",
+          "downloaded": true,
+          "sha256": "df9a99ee825845b761911f2d1f29024468cb7a7811d1717fe8fa8d08348314e1",
+          "bytes": 787891,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "bf444fb60cf4ee40754eac7d56a80429e72a9f9fea611a12d5efdf8fefd36c31",
+          "licenseDeclaration": "('GPL')",
+          "pkgverDeclaration": "2.7.6",
+          "pkgrelDeclaration": "3",
+          "pkgnameDeclaration": "patch",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "patch"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl",
+      "version": "5.38.2-2",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "perl-Authen-SASL",
+      "version": "2.1900-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-Authen-SASL-2.1900-1.src.tar.zst",
+          "filename": "perl-Authen-SASL-2.1900-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "deadaacbdcc523da81869db1a50803688e4f87feadf5bc336cbcb6dfa896169b",
+          "bytes": 41437,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "51a66cca3ff31f91d3e5acfef9acd98bf7854169bf4b09e120989a25d240cbf6",
+          "licenseDeclaration": "('GPL' 'PerlArtistic')",
+          "pkgverDeclaration": "2.1900",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-Authen-SASL"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-Clone",
+      "version": "0.46-2",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "perl-Convert-BinHex",
+      "version": "1.125-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-Convert-BinHex-1.125-2.src.tar.zst",
+          "filename": "perl-Convert-BinHex-1.125-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "062d9a2aadc340a930723d01a18aa7ba11a852dfb0318fc4ff90550128ddeef7",
+          "bytes": 73787,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "75c2e85ad40622a30dd423068067944862161e1f220d0625ad5564f5618c771b",
+          "licenseDeclaration": "('PerlArtistic')",
+          "pkgverDeclaration": "1.125",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "\"perl-${_realname}\"",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-Convert-BinHex"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-Encode-Locale",
+      "version": "1.05-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-Encode-Locale-1.05-2.src.tar.zst",
+          "filename": "perl-Encode-Locale-1.05-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "1837eff76400148ffbbc9b1d2ba269f40a0da938f786e3a656c010748a84fdaa",
+          "bytes": 9413,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "f185bdca41c3338c7afc7b9f713655942531212b3ceddd9b8441d8de7ced72c4",
+          "licenseDeclaration": "(PerlArtistic GPL)",
+          "pkgverDeclaration": "1.05",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-Encode-Locale"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-Error",
+      "version": "0.17030-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-Error-0.17030-1.src.tar.zst",
+          "filename": "perl-Error-0.17030-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "941b9ad8c0adc87c3f363084750cdca40674ddef15617471ecfd9531977b995c",
+          "bytes": 34477,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "48ee6a5a10488a99a1c75a8b7eb326d0ca7121d0acb997782e3ed4b4b6bff084",
+          "licenseDeclaration": "('PerlArtistic' 'GPL')",
+          "pkgverDeclaration": "0.17030",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-Error",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-Error"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-File-Listing",
+      "version": "6.16-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-File-Listing-6.16-1.src.tar.zst",
+          "filename": "perl-File-Listing-6.16-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "3719167b50b44a0bf8ee248eb3ec0b3b177359862da3badd40ae984d2298a672",
+          "bytes": 60937,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "47450ea15b2f242c70e44e12feb2052f0f5ccb704ca9c8db85783d600619d62e",
+          "licenseDeclaration": "('spdx:Artistic-1.0-Perl' 'spdx:GPL-1.0-or-later')",
+          "pkgverDeclaration": "6.16",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-File-Listing"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-HTML-Parser",
+      "version": "3.81-2",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "perl-HTML-Tagset",
+      "version": "3.24-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-HTML-Tagset-3.24-1.src.tar.zst",
+          "filename": "perl-HTML-Tagset-3.24-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "15ffd988342b865687c1c0c2986a7fbb9aadc5db4d32736d55c0135e5dcb09fd",
+          "bytes": 9065,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "3d8e0a4ee82c19431321205cfd1495ccfa9d21183398b6c2a5b62f8e99746662",
+          "licenseDeclaration": "('PerlArtistic')",
+          "pkgverDeclaration": "3.24",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-HTML-Tagset"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-HTTP-Cookies",
+      "version": "6.11-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-HTTP-Cookies-6.11-1.src.tar.zst",
+          "filename": "perl-HTTP-Cookies-6.11-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "5f5d4d7b6664599e5daadd62b55df9710fd50ee890dcbb403f973024099d8aa4",
+          "bytes": 47251,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "549fddeee297f26c7416dacc18ac98b66000329ae38c8e09d82cc7052fb7c057",
+          "licenseDeclaration": "('PerlArtistic' 'GPL')",
+          "pkgverDeclaration": "6.11",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-HTTP-Cookies"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-HTTP-Daemon",
+      "version": "6.16-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-HTTP-Daemon-6.16-1.src.tar.zst",
+          "filename": "perl-HTTP-Daemon-6.16-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "88874de87f982dbfaf4dc02998d2d76b50a54271ecca26b7701ac1a7af06f0c6",
+          "bytes": 46839,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "026f1226366f37a034fb73718d3b6e23a23b96e9c728cdf414edbf7ce6361ea4",
+          "licenseDeclaration": "('spdx:Artistic-1.0-Perl' 'spdx:GPL-1.0-or-later')",
+          "pkgverDeclaration": "6.16",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-HTTP-Daemon"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-HTTP-Date",
+      "version": "6.06-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-HTTP-Date-6.06-1.src.tar.zst",
+          "filename": "perl-HTTP-Date-6.06-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "980a29f0c66a4f5beaab2168792fc91c6b4afd5312dacc3a734c6dccf996b6a6",
+          "bytes": 32728,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "c35438197a4f68c0644dca5196c1a3f3e96cb5e52a5da172078ce34711fa6a91",
+          "licenseDeclaration": "('PerlArtistic' 'GPL')",
+          "pkgverDeclaration": "6.06",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-HTTP-Date"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-HTTP-Message",
+      "version": "7.01-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-HTTP-Message-7.01-1.src.tar.zst",
+          "filename": "perl-HTTP-Message-7.01-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "e14afbb20a694ab0758820947e41b14797b77fde05408943e79a3cb7e642a138",
+          "bytes": 97032,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "755d9921b0f348a1421e21dcf01c1f1fb722ab0a3994072f381b776e329a113b",
+          "licenseDeclaration": "('PerlArtistic' 'GPL')",
+          "pkgverDeclaration": "7.01",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-HTTP-Message"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-HTTP-Negotiate",
+      "version": "6.01-3",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-HTTP-Negotiate-6.01-3.src.tar.zst",
+          "filename": "perl-HTTP-Negotiate-6.01-3.src.tar.zst",
+          "downloaded": true,
+          "sha256": "c62d63d04f0f1782d1e6235a99769e8ea0e81e15fe2a65520ccb3b045fead227",
+          "bytes": 9673,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "e8576787b86ac23d5243a9bceb67dc515a51341313d0455f67a7e78e8f96baf8",
+          "licenseDeclaration": "('PerlArtistic' 'GPL')",
+          "pkgverDeclaration": "6.01",
+          "pkgrelDeclaration": "3",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-HTTP-Negotiate"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-IO-HTML",
+      "version": "1.004-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-IO-HTML-1.004-2.src.tar.zst",
+          "filename": "perl-IO-HTML-1.004-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "3316a6be0ad3eca58852671e3bd78367745f4d8f8cdc2fcbcb9249602a917a1f",
+          "bytes": 21875,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "488b5d93c9dcfb6edc82aadefd8439f94ad76879366ae8cc58127e70c9f4c1d9",
+          "licenseDeclaration": "('PerlArtistic' 'GPL')",
+          "pkgverDeclaration": "1.004",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-IO-HTML"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-IO-Socket-SSL",
+      "version": "2.095-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-IO-Socket-SSL-2.095-1.src.tar.zst",
+          "filename": "perl-IO-Socket-SSL-2.095-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "aa292e90f0147c79ad9f3322196641a148f22980f56052de8e304e0640dec760",
+          "bytes": 277233,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "d63640095d5a9b9943422cb4b28e3433dd67b691b5d27611efa95533fe3b5155",
+          "licenseDeclaration": "('spdx:Artistic-1.0-Perl', 'spdx:GPL-1.0-or-later')",
+          "pkgverDeclaration": "2.095",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-IO-Socket-SSL"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-IO-Stringy",
+      "version": "2.113-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-IO-Stringy-2.113-2.src.tar.zst",
+          "filename": "perl-IO-Stringy-2.113-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "9e005a9a17f92ad27ed73921ea308ce3b2c64a709a4323c3c2c0b465e2e984eb",
+          "bytes": 48846,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "7f2243be005eca4124adf0846a6878900562a05263f6949849be901fa6311468",
+          "licenseDeclaration": "('GPL' 'PerlArtistic')",
+          "pkgverDeclaration": "2.113",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-IO-Stringy"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-JSON",
+      "version": "4.10-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-JSON-4.10-1.src.tar.zst",
+          "filename": "perl-JSON-4.10-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "69ad8de7931ef60c449a4b95632a6f88e9cfe5ebb763d3c953d100527dc24e79",
+          "bytes": 95238,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "8a43ea15de16f2256ea21fe58e7daa043ed22f2c339d3e7eb5aa94dde49070f9",
+          "licenseDeclaration": "('GPL' 'PerlArtistic')",
+          "pkgverDeclaration": "4.10",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"perl-${_perlmod}\"",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-JSON"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-LWP-MediaTypes",
+      "version": "6.04-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-LWP-MediaTypes-6.04-2.src.tar.zst",
+          "filename": "perl-LWP-MediaTypes-6.04-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "df1c30ee737b16e36a344243b733377b056f2394bfa4b6b5f5310acf26a0a8ff",
+          "bytes": 40931,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "1c3c4286f0f2a16b2c5352990ac921b206d9ecaee91530f1c96122795510533b",
+          "licenseDeclaration": "('PerlArtistic' 'GPL')",
+          "pkgverDeclaration": "6.04",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-LWP-MediaTypes"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-MIME-tools",
+      "version": "5.515-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-MIME-tools-5.515-1.src.tar.zst",
+          "filename": "perl-MIME-tools-5.515-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "8b39ef664fd2dc0302daa39f55f07070d3ecf881117fdd8d23bc6c1059198bdb",
+          "bytes": 425498,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "4b344a6b3a833262c1f63e8fbe1ab394984485cccec6cdfb94c4d7d89a10962d",
+          "licenseDeclaration": "('GPL' 'PerlArtistic')",
+          "pkgverDeclaration": "5.515",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-MIME-tools"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-MailTools",
+      "version": "2.22-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-MailTools-2.22-1.src.tar.zst",
+          "filename": "perl-MailTools-2.22-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "29fef1de846cf2f8dbdf917d09506484e3c03e65390ae1ba09f0a9b6edd79c5d",
+          "bytes": 59545,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "9584a2d1b59fd4a5bcaa9f65f8ba11580e595c989686403236edb6b0ea7514a7",
+          "licenseDeclaration": "('PerlArtistic' 'GPL')",
+          "pkgverDeclaration": "2.22",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-MailTools"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-Net-HTTP",
+      "version": "6.24-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-Net-HTTP-6.24-1.src.tar.zst",
+          "filename": "perl-Net-HTTP-6.24-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "031e99fb674ecd9a9fd58d4d507886c70265b60e41f22d87fea2a8d2de802150",
+          "bytes": 44876,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "aed362857f3a024afae757fe307592775686cbc288550d2b62c5356d22ac4c60",
+          "licenseDeclaration": "('spdx:Artistic-1.0-Perl', 'spdx:GPL-1.0-or-later')",
+          "pkgverDeclaration": "6.24",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-Net-HTTP"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-Net-SMTP-SSL",
+      "version": "1.04-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-Net-SMTP-SSL-1.04-2.src.tar.zst",
+          "filename": "perl-Net-SMTP-SSL-1.04-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "58c46d51a96374784c99aa1614790f51e008f3aa49eaa09aeb00043bd8b26d93",
+          "bytes": 3412,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "34fe24db947c8732e88540e8e8bb43bc963f79a7bd3c32819235b822c7e64c9a",
+          "licenseDeclaration": "('GPL' 'PerlArtistic')",
+          "pkgverDeclaration": "1.04",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-Net-SMTP-SSL"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-Net-SSLeay",
+      "version": "1.92-4",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "perl-TermReadKey",
+      "version": "2.38-9",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-termreadkey-2.38-9.src.tar.zst",
+          "filename": "perl-termreadkey-2.38-9.src.tar.zst",
+          "downloaded": true,
+          "sha256": "ffdf50525df9df844c506f4589739842577a12762235ae7b95a4596710b3d39c",
+          "bytes": 86299,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "23278faf2450ba83111ca2071d309a6826853bb9d30f67140cffeaed4b30a2ee",
+          "licenseDeclaration": "('spdx:LicenseRef-TermReadKey')",
+          "pkgverDeclaration": "2.38",
+          "pkgrelDeclaration": "9",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [],
+          "requestedPackageNamedInRecipe": false
+        }
+      ]
+    },
+    {
+      "package": "perl-TimeDate",
+      "version": "2.33-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-TimeDate-2.33-2.src.tar.zst",
+          "filename": "perl-TimeDate-2.33-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "c18cac4df4445cf2fd66948f35d4a448a052ff2521f03cb70281cf1ae3c6f7d7",
+          "bytes": 30857,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "340f78b2866cf176e6232159d84af126565d98c890c3c237eaa79685a1f64ca5",
+          "licenseDeclaration": "('PerlArtistic')",
+          "pkgverDeclaration": "2.33",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "\"perl-${_realname}\"",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-TimeDate"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-Try-Tiny",
+      "version": "0.32-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-Try-Tiny-0.32-1.src.tar.zst",
+          "filename": "perl-Try-Tiny-0.32-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "2c382fef45d2b37d27fb33240ac6777fdb7519f2f00c2fab73f373babf860e97",
+          "bytes": 37199,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "55def4321cceaa38a7909652556b02cd710089c4a569182c0459966d54243694",
+          "licenseDeclaration": "('MIT')",
+          "pkgverDeclaration": "0.32",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-Try-Tiny"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-URI",
+      "version": "5.34-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-URI-5.34-1.src.tar.zst",
+          "filename": "perl-URI-5.34-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "22b7661f44c3562610fa93ca6e58cea3f7dadccc2e3d0862434033851b10cca0",
+          "bytes": 135462,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "ae1309cb03d9b1cea2895e3b1441af5455fac6a6b9f9bb31f017375963d084f6",
+          "licenseDeclaration": "('PerlArtistic')",
+          "pkgverDeclaration": "5.34",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-URI"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-WWW-RobotRules",
+      "version": "6.02-3",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-WWW-RobotRules-6.02-3.src.tar.zst",
+          "filename": "perl-WWW-RobotRules-6.02-3.src.tar.zst",
+          "downloaded": true,
+          "sha256": "c209b919cea0993c87f92c496f5b28efea09cdc65f8598069f196050597dd631",
+          "bytes": 9953,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "2180cf123c9829487a099903a669ddb3a1035a4d4eb3972ee646ea08d0c868a3",
+          "licenseDeclaration": "('PerlArtistic' 'GPL')",
+          "pkgverDeclaration": "6.02",
+          "pkgrelDeclaration": "3",
+          "pkgnameDeclaration": "perl-${_realname}",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-WWW-RobotRules"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-http-cookiejar",
+      "version": "0.014-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-http-cookiejar-0.014-1.src.tar.zst",
+          "filename": "perl-http-cookiejar-0.014-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "5ef62da28f114239738606282730bb2571b68a01062fce3428556866d3479d04",
+          "bytes": 30086,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "a858b10515425992017121ace29e415725a3549c338762aab34b3223b452f898",
+          "licenseDeclaration": "('spdx:Apache-2.0')",
+          "pkgverDeclaration": "0.014",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-http-cookiejar",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-http-cookiejar"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "perl-libwww",
+      "version": "6.81-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/perl-libwww-6.81-1.src.tar.zst",
+          "filename": "perl-libwww-6.81-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "1edffaa82682122179768e6d7454f849e38dfd1510f3cf5e4899bda63c7cff29",
+          "bytes": 188713,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "10d96b5f28cf3eea3c334dd1fad0abec670e9e6431b506efe3aa9a05b3c1cbb9",
+          "licenseDeclaration": "('spdx:Artistic-1.0-Perl' 'spdx:GPL-1.0-or-later')",
+          "pkgverDeclaration": "6.81",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "perl-libwww",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "perl-libwww"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "pinentry",
+      "version": "1.3.2-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/pinentry-1.3.2-1.src.tar.zst",
+          "filename": "pinentry-1.3.2-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "53ca524e953f6d15fd057f21975a30c322036cd8bb3574daea64d5385aecc349",
+          "bytes": 615437,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "c7a785c733a8d88d73b09d80e7315e99fe08394b885833d4dbde70250ff4747e",
+          "licenseDeclaration": "('GPL')",
+          "pkgverDeclaration": "1.3.2",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "pinentry",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "pinentry"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "rebase",
+      "version": "4.5.0-5",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/rebase-4.5.0-5.src.tar.zst",
+          "filename": "rebase-4.5.0-5.src.tar.zst",
+          "downloaded": true,
+          "sha256": "5e9c24c35a881888c045aa04b676f79d238e870a7391f595665e9bd9d26b09c9",
+          "bytes": 341196,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "cab98e2046df0ab58fa6c534ebf9ac5c8e64ca309d1bcf3c8027346668518e19",
+          "licenseDeclaration": "('custom')",
+          "pkgverDeclaration": "4.5.0",
+          "pkgrelDeclaration": "5",
+          "pkgnameDeclaration": "rebase",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "rebase"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "sed",
+      "version": "4.9-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/sed-4.9-1.src.tar.zst",
+          "filename": "sed-4.9-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "a9686da7c1f3cb2ba7ae5f20f30d9ef38f7bba993f9c777b43bd13c7fbd7cc58",
+          "bytes": 1399712,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "09eef7095c96746eb2037e9ef109b43f9feb6412a51a04650ae32fbe7e8a3d9c",
+          "licenseDeclaration": "('GPL3')",
+          "pkgverDeclaration": "4.9",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "sed",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "sed"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "ssh-pageant",
+      "version": "1.4.r15.gc804ba4-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/ssh-pageant-1.4.r15.gc804ba4-1.src.tar.zst",
+          "filename": "ssh-pageant-1.4.r15.gc804ba4-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "21e48b0979d3d79548ca7ea3cff4127c6b835a0b4797f6324a8949f80fac810c",
+          "bytes": 306916,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "6315dbb0db5de85270f3695b71af226177a7472b0e078d6d4ae8109fcd11987e",
+          "licenseDeclaration": "(\"spdx:GPL-3.0-or-later\")",
+          "pkgverDeclaration": "1.4.r15.gc804ba4",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "\"${_realname}\"",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "ssh-pageant"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "subversion",
+      "version": "1.14.2-2",
+      "sourceCandidateStatus": "no-matching-source-in-index",
+      "candidates": []
+    },
+    {
+      "package": "tar",
+      "version": "1.35-3",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/tar-1.35-3.src.tar.zst",
+          "filename": "tar-1.35-3.src.tar.zst",
+          "downloaded": true,
+          "sha256": "eeef1210f2f3db98bdf301ab72e0e8886b8348938e58dfc58897639143eebf0b",
+          "bytes": 2322225,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "66617bfeded597d119202f8bad6e06d2200a80b17f7efe115a643510238a01f3",
+          "licenseDeclaration": "('GPL3')",
+          "pkgverDeclaration": "1.35",
+          "pkgrelDeclaration": "3",
+          "pkgnameDeclaration": "tar",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "tar"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "tig",
+      "version": "2.6.0-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/tig-2.6.0-1.src.tar.zst",
+          "filename": "tig-2.6.0-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "307f4fbe0b2d3fa313d63b31855507faadf1c4dbb1f437b35e2d6b1d129a1d17",
+          "bytes": 1181362,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "407f0c19e07b3bd888930acea9f56ea29020ca0e6b19e2468c9064f7cb520185",
+          "licenseDeclaration": "('spdx:GPL-2.0-or-later')",
+          "pkgverDeclaration": "2.6.0",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "tig",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "tig"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "unzip",
+      "version": "6.0-3",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/unzip-6.0-3.src.tar.zst",
+          "filename": "unzip-6.0-3.src.tar.zst",
+          "downloaded": true,
+          "sha256": "cac4880eed19117a26ee8827619e6a22110adf2ba18f4ca0d94ba5dd5d4d1453",
+          "bytes": 1383852,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "d975dddb5187416f8ad9672d86b0ecfef46995928b1de4030895cebdae78df06",
+          "licenseDeclaration": "('custom')",
+          "pkgverDeclaration": "6.0",
+          "pkgrelDeclaration": "3",
+          "pkgnameDeclaration": "unzip",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "unzip"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "util-linux",
+      "version": "2.40.2-2",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/util-linux-2.40.2-2.src.tar.zst",
+          "filename": "util-linux-2.40.2-2.src.tar.zst",
+          "downloaded": true,
+          "sha256": "ea018e116866c0e2d9a3d6cee3f0d09801e6725789b6f99fd1979dfc7a68b703",
+          "bytes": 8864602,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "e0a0c5ff155efa5339673145ba8bc1035c74407684e598788a44f44f15512012",
+          "licenseDeclaration": "('spdx:GPL-2.0-or-later')",
+          "pkgverDeclaration": "${_pkgmajor}.2",
+          "pkgrelDeclaration": "2",
+          "pkgnameDeclaration": "(\"util-linux\" \"libutil-linux\" \"libutil-linux-devel\")",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "util-linux",
+            "libutil-linux",
+            "libutil-linux-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "vim",
+      "version": "9.1.1914-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/vim-9.1.1914-1.src.tar.zst",
+          "filename": "vim-9.1.1914-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "7e0fa9da596b59a769cface5ee3c056e7ec8d6b06847ffb47a0427855683c846",
+          "bytes": 19144180,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "7675736e8c2707b7da7577859defb9db717a788885be41b8faa5b528cc405405",
+          "licenseDeclaration": "('custom:vim')",
+          "pkgverDeclaration": "${_topver}.${_patchlevel}",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "vim",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "vim"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "which",
+      "version": "2.23-4",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/which-2.23-4.src.tar.zst",
+          "filename": "which-2.23-4.src.tar.zst",
+          "downloaded": true,
+          "sha256": "8d63c3d19b860fed1fd63c70b91455d7039b4a66a8d256aa3f32749eeab0ee36",
+          "bytes": 203441,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "da270fc98186183c4c9f12e5ff07963368689e8a728420758652cd3ff9b932fe",
+          "licenseDeclaration": "('GPL3')",
+          "pkgverDeclaration": "2.23",
+          "pkgrelDeclaration": "4",
+          "pkgnameDeclaration": "which",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "which"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "winpty",
+      "version": "0.4.3-3",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/winpty-0.4.3-3.src.tar.zst",
+          "filename": "winpty-0.4.3-3.src.tar.zst",
+          "downloaded": true,
+          "sha256": "98e542802b6b2d310b4fdca678de5f19957922f19654a2f0c3c1a11aa32578ac",
+          "bytes": 184161,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "b802cbcad90342d5ef1314baf769e7bce685510a0ceb99bcde75276e8c036049",
+          "licenseDeclaration": "('MIT')",
+          "pkgverDeclaration": "0.4.3",
+          "pkgrelDeclaration": "3",
+          "pkgnameDeclaration": "\"${_realname}\"",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "winpty"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    },
+    {
+      "package": "zlib",
+      "version": "1.3.1-1",
+      "sourceCandidateStatus": "filename-and-version-candidate-not-binary-proof",
+      "candidates": [
+        {
+          "url": "https://repo.msys2.org/msys/sources/zlib-1.3.1-1.src.tar.zst",
+          "filename": "zlib-1.3.1-1.src.tar.zst",
+          "downloaded": true,
+          "sha256": "84c07b395d0e83e0e6a93acb85e3544dff66d084b9ad8dd17e0e8e576fb56c89",
+          "bytes": 1308355,
+          "error": null,
+          "signatureVerified": false,
+          "recipeSha256": "5710c43a6fb1ec84605697b366b78c7ca22b50e5c82d99683f908ef428db59e5",
+          "licenseDeclaration": "('custom')",
+          "pkgverDeclaration": "1.3.1",
+          "pkgrelDeclaration": "1",
+          "pkgnameDeclaration": "('zlib' 'zlib-devel')",
+          "pkgbaseDeclaration": null,
+          "staticallyResolvedPackageNames": [
+            "zlib",
+            "zlib-devel"
+          ],
+          "requestedPackageNamedInRecipe": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,216 @@
+{
+  "purpose": "Offline factual source binding; no legal clearance or certificate chain validation",
+  "qtVersion": "6.11.2",
+  "qtbaseCommit": "ef55f427f2c8b410d34f8a7681020a3000cf6866",
+  "qtDxcSearch": "WindowsSdkDir/Redist/D3D, then Qt bin, then PATH; reproduced dry-run maps Obsidian DLLs",
+  "localRuntimeBinding": [
+    {
+      "component": "dxcompiler.dll",
+      "candidateSha256": "bcec3d3eed740e5cf72e2493cb8fd4ac5f6e6a8ae2ac377819877cc8c4b68d89",
+      "localSource": "D:\\Program Files\\Obsidian\\dxcompiler.dll",
+      "sourceSha256": "bcec3d3eed740e5cf72e2493cb8fd4ac5f6e6a8ae2ac377819877cc8c4b68d89",
+      "byteIdentical": true
+    },
+    {
+      "component": "dxil.dll",
+      "candidateSha256": "6012fcaac9d2947ed9bae8b92228f8672d517c0af2d74afb251d6ef4c40ddd4a",
+      "localSource": "D:\\Program Files\\Obsidian\\dxil.dll",
+      "sourceSha256": "6012fcaac9d2947ed9bae8b92228f8672d517c0af2d74afb251d6ef4c40ddd4a",
+      "byteIdentical": true
+    },
+    {
+      "component": "vc_redist.x64.exe",
+      "candidateSha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
+      "localSource": "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Redist\\MSVC\\14.44.35112\\vc_redist.x64.exe",
+      "sourceSha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
+      "byteIdentical": true
+    }
+  ],
+  "certificateFacts": [
+    {
+      "thumbprint": "6A12874A239592331502BD073084A350973FAE86",
+      "subject": "CN=Dynalist Inc, O=Dynalist Inc, L=Oakville, S=Ontario, C=CA",
+      "verification": "certificate-parsed-offline-no-chain-or-revocation-validation",
+      "issuer": "CN=Microsoft ID Verified CS EOC CA 04, O=Microsoft Corporation, C=US",
+      "notBefore": "2026-08-11T10:26:01.0000000Z",
+      "notAfter": "2026-08-14T10:26:01.0000000Z",
+      "name": "dxcompiler.dll"
+    },
+    {
+      "thumbprint": "6A12874A239592331502BD073084A350973FAE86",
+      "subject": "CN=Dynalist Inc, O=Dynalist Inc, L=Oakville, S=Ontario, C=CA",
+      "verification": "certificate-parsed-offline-no-chain-or-revocation-validation",
+      "issuer": "CN=Microsoft ID Verified CS EOC CA 04, O=Microsoft Corporation, C=US",
+      "notBefore": "2026-08-11T10:26:01.0000000Z",
+      "notAfter": "2026-08-14T10:26:01.0000000Z",
+      "name": "dxil.dll"
+    },
+    {
+      "thumbprint": "8F985BE8FD256085C90A95D3C74580511A1DB975",
+      "subject": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "verification": "certificate-parsed-offline-no-chain-or-revocation-validation",
+      "issuer": "CN=Microsoft Code Signing PCA 2011, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "notBefore": "2024-09-12T20:11:14.0000000Z",
+      "notAfter": "2025-09-11T20:11:14.0000000Z",
+      "name": "vc_redist.x64.exe"
+    },
+    {
+      "thumbprint": "EC5F0D7EE2327688384B4FDF5D7633553A0D055F",
+      "subject": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "verification": "certificate-parsed-offline-no-chain-or-revocation-validation",
+      "issuer": "CN=Microsoft Windows Third Party Component CA 2013, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "notBefore": "2025-05-15T18:26:07.0000000Z",
+      "notAfter": "2026-05-15T18:26:07.0000000Z",
+      "name": "vcruntime140.dll"
+    }
+  ],
+  "electronProgramImageBinding": {
+    "upstreamRelease": "electron/electron v43.3.0",
+    "fullArchiveAvailable": true,
+    "wholeArchiveDigestVerified": true,
+    "entryCrcAndSizeVerified": true,
+    "libraries": [
+      {
+        "name": "dxcompiler.dll",
+        "upstreamSha256": "56a29f483555dddbefb491aa470b8c5c268d66a149892a8a40a582f3e92b1895",
+        "candidateSha256": "bcec3d3eed740e5cf72e2493cb8fd4ac5f6e6a8ae2ac377819877cc8c4b68d89",
+        "byteIdentical": false,
+        "candidateImage": {
+          "peImageWithoutChecksumOrCertificateSha256": "56a29f483555dddbefb491aa470b8c5c268d66a149892a8a40a582f3e92b1895",
+          "comparisonBytes": 25616384,
+          "certificateOffset": 25616384,
+          "certificateSize": 15632
+        },
+        "upstreamImage": {
+          "peImageWithoutChecksumOrCertificateSha256": "56a29f483555dddbefb491aa470b8c5c268d66a149892a8a40a582f3e92b1895",
+          "comparisonBytes": 25616384,
+          "certificateOffset": 0,
+          "certificateSize": 0
+        },
+        "sameBytesExcludingChecksumAndCertificate": true
+      },
+      {
+        "name": "dxil.dll",
+        "upstreamSha256": "77e039c905030a641e53658a008b74e90635a5ea9b6b79eabd0f2003bdfca59a",
+        "candidateSha256": "6012fcaac9d2947ed9bae8b92228f8672d517c0af2d74afb251d6ef4c40ddd4a",
+        "byteIdentical": false,
+        "candidateImage": {
+          "peImageWithoutChecksumOrCertificateSha256": "c00269bc1802cff3d2f9117dcd0cf44be3c2337e4e91a4cdf7765825e0918ab8",
+          "comparisonBytes": 1499136,
+          "certificateOffset": 1499136,
+          "certificateSize": 15632
+        },
+        "upstreamImage": {
+          "peImageWithoutChecksumOrCertificateSha256": "c00269bc1802cff3d2f9117dcd0cf44be3c2337e4e91a4cdf7765825e0918ab8",
+          "comparisonBytes": 1499136,
+          "certificateOffset": 1499136,
+          "certificateSize": 10624
+        },
+        "sameBytesExcludingChecksumAndCertificate": true
+      }
+    ],
+    "archiveSha256": "18528bedc6a9b04bdc5efb7b803cbc3cb0e5ea6415d54046e23d464d89a00da9"
+  },
+  "upstreamElectronRelease": "https://github.com/electron/electron/releases/tag/v43.3.0",
+  "chromiumVersion": "150.0.7871.212",
+  "dawnRevisionFromChromiumDEPS": "d089fc91e7e4881362463faf8efe9ae435e34660",
+  "msvcBuildToolsTermsSource": "https://visualstudio.microsoft.com/wp-content/uploads/2024/03/Visual-Studio-2022-Diagnostic-Build-Tools-Agent-License_Update-March-2024_EN.docx",
+  "msvcBuildToolsTermsSha256": "2f66b86a00e8d9833789897ce23d05a4a2dbea370cf39c8c1098dbc17d0e7bdc",
+  "msvcDistributionList": "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution",
+  "validVisualStudioLicenseConfirmedByOwner": false,
+  "licenseReviewComplete": false,
+  "directXCompilerSourceCommitFromDawnDEPS": "35c1b99e9e552267da5efaea07c003e322d65777",
+  "directXCompilerSourceUrl": "https://chromium.googlesource.com/external/github.com/microsoft/DirectXShaderCompiler/+/35c1b99e9e552267da5efaea07c003e322d65777",
+  "msvcLibrariesFromInstalledRedist": [
+    {
+      "path": "ST-Sync/concrt140.dll",
+      "sha256": "2405355f0a58067b258f8df33c327e3a3d716eaac5a3a5aebb757842d85bd376",
+      "sdkFileExists": false,
+      "matchesQtSdk": false,
+      "vsRedistFileExists": true,
+      "matchesVsRedist": true
+    },
+    {
+      "path": "ST-Sync/msvcp140_1.dll",
+      "sha256": "bfad5aef4c63a669e3c140655cdfdf395b6c979b400a447bd5dcb65ed8826c3d",
+      "sdkFileExists": false,
+      "matchesQtSdk": false,
+      "vsRedistFileExists": true,
+      "matchesVsRedist": true
+    },
+    {
+      "path": "ST-Sync/msvcp140_2.dll",
+      "sha256": "3ea06f0ee098b4823cb79599df3780e7f23cce52c19aac31d2a0d47efe33a5e9",
+      "sdkFileExists": false,
+      "matchesQtSdk": false,
+      "vsRedistFileExists": true,
+      "matchesVsRedist": true
+    },
+    {
+      "path": "ST-Sync/msvcp140_atomic_wait.dll",
+      "sha256": "640b2aefced484d0368eea5bdd06addd0658a3a70a49256e560d6923b404a479",
+      "sdkFileExists": false,
+      "matchesQtSdk": false,
+      "vsRedistFileExists": true,
+      "matchesVsRedist": true
+    },
+    {
+      "path": "ST-Sync/msvcp140_codecvt_ids.dll",
+      "sha256": "f2069a52880ec885ee7f0511186100eb7fada0411a2b4948fafea7735b878a18",
+      "sdkFileExists": false,
+      "matchesQtSdk": false,
+      "vsRedistFileExists": true,
+      "matchesVsRedist": true
+    },
+    {
+      "path": "ST-Sync/msvcp140.dll",
+      "sha256": "0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9",
+      "sdkFileExists": false,
+      "matchesQtSdk": false,
+      "vsRedistFileExists": true,
+      "matchesVsRedist": true
+    },
+    {
+      "path": "ST-Sync/vccorlib140.dll",
+      "sha256": "19839407c3fdbc824e5bce189bf68ddf8097f12ec28b757797ffa0415c144ddd",
+      "sdkFileExists": false,
+      "matchesQtSdk": false,
+      "vsRedistFileExists": true,
+      "matchesVsRedist": true
+    },
+    {
+      "path": "ST-Sync/vcruntime140_1.dll",
+      "sha256": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f",
+      "sdkFileExists": false,
+      "matchesQtSdk": false,
+      "vsRedistFileExists": true,
+      "matchesVsRedist": true
+    },
+    {
+      "path": "ST-Sync/vcruntime140_threads.dll",
+      "sha256": "219915cf20822f34d5e7c1fdd4e21ae7f3396881096c51036225fb8f84b47afa",
+      "sdkFileExists": false,
+      "matchesQtSdk": false,
+      "vsRedistFileExists": true,
+      "matchesVsRedist": true
+    },
+    {
+      "path": "ST-Sync/vcruntime140.dll",
+      "sha256": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066",
+      "sdkFileExists": false,
+      "matchesQtSdk": false,
+      "vsRedistFileExists": true,
+      "matchesVsRedist": true
+    }
+  ],
+  "msvcSourceDirectory": "Visual Studio 2022 BuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT",
+  "chromiumComponentLicenseTextMatchesOfficialElectronAfterNewlineNormalization": true,
+  "nugetPackageAttempt": {
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.dxc/1.8.2505.28/microsoft.direct3d.dxc.1.8.2505.28.nupkg",
+    "savedBytes": 16186914,
+    "acceptedAsValid": false,
+    "reason": "saved response lacks ZIP central-directory end record; cause not established; not used as a valid DLL or license package"
+  },
+  "lastDisconnectedLicenseFetchConfirmed": false,
+  "recoveredEvidenceDate": "2026-11-04"
+}
