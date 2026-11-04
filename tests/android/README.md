@@ -11,3 +11,5 @@
 如提供 `STSYNC_JNI_LIBRARY_DIR`，同一入口还会加载实际原生桥接库，通过 Kotlin 的 `normalizeControlMessage` 对共享 bootstrap/messages 样本逐一检查扩展对象及任务身份保留；未提供时明确报告该步骤未运行。
 
 初始化脚本还编译 InstanceSetup 的 computer_bootstrap 接线并测试真实任务编解码及导入适配器的文件安全行为。适配器的来源使用测试替身，宿主服务只提供编译期类型替身；不据此宣称 SQLite、npm 或 Android 服务经过运行验证。Data、DATA 首段投影保留下级原始文件名的规则由实际生产 helper 测试。
+
+SAF 严格枚举回归入口为 `tools/android/test-setup-saf.sh`，使用同一 `STSYNC_KOTLIN_TEST_CLASSPATH` 和可选 `KOTLINC`。测试调用真实枚举与候选扫描 helper，通过 Android MatrixCursor 替身覆盖空查询、无效行、重复名称或文档、提供者加载与错误、游标中途失败、提前结束与关闭、取消，以及扫描深度、目录数量和单目录条目上限；扫描默认 8 层与 20000 目录的边界也执行。选择状态 helper 另覆盖新旧扫描结果交错、失败、同 URI 重选、取消、关闭和过期确认。旧 SAF 暂存缺失核验版本时拒绝复用的门槛由 helper 测试，字段默认值与往返另纳入初始化脚本；独立临时目录核对新尝试不会覆盖或删除来源、旧暂存和上次部分内容。该入口不运行 Compose、ContentResolver、真实 DocumentsProvider、Android AtomicFile 持久写入、npm、安装切换或设备测试，不能据此宣称大规模 SAF 导入完成。

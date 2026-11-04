@@ -47,7 +47,6 @@ import stsync.android.NativeNode
 import stsync.android.RuntimeInstance
 import stsync.android.RuntimeStore
 import stsync.android.RuntimeTask
-import stsync.android.SafTavernCandidate
 import stsync.android.SetupTask
 
 @Composable
@@ -74,8 +73,6 @@ fun EmbeddedSettingsPage(
     var showDownloadSettings by remember { mutableStateOf(false) }
     var githubMirror by remember { mutableStateOf(preferences.githubMirror) }
     var npmRegistry by remember { mutableStateOf(preferences.npmRegistry) }
-    var pendingTree by remember { mutableStateOf<Uri?>(null) }
-    var candidates by remember { mutableStateOf(emptyList<SafTavernCandidate>()) }
 
     fun launchTask(task: SetupTask) {
         if (operations.busy) return
@@ -101,22 +98,47 @@ fun EmbeddedSettingsPage(
     }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        val replacingScan = operations.safSelection.scanning
+        if (operations.busy && !replacingScan) return@rememberLauncherForActivityResult
+        operations.safScanJob?.cancel()
+        val selection = operations.safSelection.begin(uri)
+        operations.safSelection = selection
+        if (uri == null) {
+            operations.safScanJob = null
+            if (replacingScan) {
+                operations.busy = false
+                operations.notice = "目录检查已取消，请重新选择来源。"
+            }
+            return@rememberLauncherForActivityResult
+        }
         val readAccess = Intent.FLAG_GRANT_READ_URI_PERMISSION
         runCatching { context.contentResolver.takePersistableUriPermission(uri, readAccess) }
-        pendingTree = uri
-        scope.launch {
-            operations.busy = true
-            operations.notice = "正在检查所选目录"
+        operations.busy = true
+        operations.notice = "正在检查所选目录"
+        operations.safScanJob = scope.launch {
             try {
-                candidates = manager.scanSaf(uri)
-                operations.notice = if (candidates.isEmpty()) "未找到完整的酒馆目录，请选择包含 server.js 和锁文件的目录。" else ""
+                val found = manager.scanSaf(uri)
+                if (operations.safSelection.generation == selection.generation) {
+                    operations.safSelection = operations.safSelection.complete(selection.generation, found)
+                    operations.notice = if (found.isEmpty()) "未找到完整的酒馆目录，请选择包含 server.js 和锁文件的目录。" else ""
+                }
                 // Selecting a source never starts an import without an explicit confirmation.
+            } catch (error: CancellationException) {
+                if (operations.safSelection.generation == selection.generation) {
+                    operations.safSelection = operations.safSelection.fail(selection.generation)
+                    operations.notice = "目录检查已取消，请重新选择来源。"
+                }
+                throw error
             } catch (error: Exception) {
-                operations.notice = error.message ?: "目录暂不可访问，请重新选择。"
-                pendingTree = null
+                if (operations.safSelection.generation == selection.generation) {
+                    operations.safSelection = operations.safSelection.fail(selection.generation)
+                    operations.notice = error.message ?: "目录暂不可访问，请重新选择。"
+                }
             } finally {
-                operations.busy = false
+                if (operations.safSelection.generation == selection.generation) {
+                    operations.busy = false
+                    operations.safScanJob = null
+                }
             }
         }
     }
@@ -515,19 +537,19 @@ fun EmbeddedSettingsPage(
         )
     }
 
-    if (pendingTree != null && candidates.isNotEmpty()) {
+    val selection = operations.safSelection
+    if (!operations.busy && !selection.scanning && selection.tree != null && selection.candidates.isNotEmpty()) {
         AlertDialog(
-            onDismissRequest = { pendingTree = null; candidates = emptyList() },
+            onDismissRequest = { operations.safSelection = operations.safSelection.clear(selection.generation) },
             title = { Text("确认导入来源") },
             text = {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                     Text("所选文件夹是来源，将复制到应用专属目录。原文件保留；点击下方目录开始导入。")
-                    candidates.forEach { candidate ->
+                    selection.candidates.forEach { candidate ->
                         TextButton(onClick = {
-                            val uri = pendingTree
-                            pendingTree = null
-                            candidates = emptyList()
-                            if (uri != null) {
+                            val uri = operations.safSelection.confirmedTree(selection.generation, candidate)
+                            if (!operations.busy && uri != null) {
+                                operations.safSelection = operations.safSelection.clear(selection.generation)
                                 launchTask(manager.createSafImport(uri, candidate.relativePath))
                                 page = "history"
                             }

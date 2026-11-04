@@ -15,6 +15,11 @@ fun main() {
         val old = taskStore.decode(legacy)
         check(old.bootstrapJobId.isEmpty() && old.bootstrapAttemptId.isEmpty() && old.bootstrapTargetToken.isEmpty())
         check(old.source == "github" && old.operation == "install")
+        check(old.safEnumerationVersion == 0)
+        val folder = old.copy(source = "folder", stagingPath = "/isolated/staging",
+            safEnumerationVersion = SETUP_SAF_ENUMERATION_VERSION)
+        check(taskStore.decode(taskStore.encode(folder)) == folder)
+        check(runCatching { requireVerifiedSetupSafStaging(folder.stagingPath, old.safEnumerationVersion) }.isFailure)
         val new = old.copy(source = AndroidSetupManager.BOOTSTRAP_SOURCE, bootstrapJobId = "job",
             bootstrapAttemptId = "attempt", bootstrapTargetToken = "token")
         check(taskStore.decode(taskStore.encode(new)) == new)

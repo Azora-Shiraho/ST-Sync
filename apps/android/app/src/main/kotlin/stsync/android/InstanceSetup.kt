@@ -2,7 +2,6 @@ package stsync.android
 
 import android.content.Context
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.util.AtomicFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +47,7 @@ data class SetupTask(
     val bootstrapJobId: String = "",
     val bootstrapAttemptId: String = "",
     val bootstrapTargetToken: String = "",
+    val safEnumerationVersion: Int = 0,
 )
 
 /** Durable setup/update requests. Interrupted work remains visible and can be resumed. */
@@ -128,6 +128,7 @@ class SetupTaskStore(context: Context) {
         .put("cancelRequested", task.cancelRequested).put("updatedAt", task.updatedAt)
         .put("bootstrapJobId", task.bootstrapJobId).put("bootstrapAttemptId", task.bootstrapAttemptId)
         .put("bootstrapTargetToken", task.bootstrapTargetToken)
+        .put("safEnumerationVersion", task.safEnumerationVersion)
 
     internal fun decode(value: JSONObject) = SetupTask(
         id = value.optString("id"), source = value.optString("source"), operation = value.optString("operation"),
@@ -140,14 +141,13 @@ class SetupTaskStore(context: Context) {
         cancelRequested = value.optBoolean("cancelRequested"), updatedAt = value.optString("updatedAt"),
         bootstrapJobId = value.optString("bootstrapJobId"), bootstrapAttemptId = value.optString("bootstrapAttemptId"),
         bootstrapTargetToken = value.optString("bootstrapTargetToken"),
+        safEnumerationVersion = value.optInt("safEnumerationVersion"),
     )
 
     companion object {
         private val ACTIVE_STATES = setOf("queued", "running", "downloading", "importing", "dependencies", "switching")
     }
 }
-
-data class SafTavernCandidate(val relativePath: String, val uri: Uri)
 
 data class ComputerSourceGroup(
     val peerId: String,
@@ -253,6 +253,14 @@ class AndroidSetupManager(private val context: Context) {
     private suspend fun runExclusive(id: String) = withContext(Dispatchers.IO) {
         val task = requireNotNull(store.get(id)) { "任务记录已失效" }
         if (task.state == "succeeded") return@withContext
+        if (task.source == "folder") {
+            try {
+                requireVerifiedSetupSafStaging(task.stagingPath, task.safEnumerationVersion)
+            } catch (error: IllegalArgumentException) {
+                update(id, "failed", "checking", error.message.orEmpty())
+                throw error
+            }
+        }
         try {
             if (task.source == BOOTSTRAP_SOURCE) {
                 require(BootstrapProtocol.RELEASE_ENABLED) { "大实例初始化尚未通过联合验收" }
@@ -361,24 +369,9 @@ class AndroidSetupManager(private val context: Context) {
     }
 
     suspend fun scanSaf(treeUri: Uri): List<SafTavernCandidate> = withContext(Dispatchers.IO) {
-        val found = mutableListOf<SafTavernCandidate>()
-        val visited = hashSetOf<String>()
-        fun scan(directory: Uri, relative: String, depth: Int) {
-            if (depth > 8 || visited.size > 20_000) return
-            val rows = children(treeUri, directory)
-            val names = rows.mapTo(hashSetOf()) { it.name }
-            if ("server.js" in names && "package-lock.json" in names && "package.json" in names) {
-                found += SafTavernCandidate(relative, directory)
-                return
-            }
-            rows.filter { it.isDirectory && it.name !in SKIP_DIRECTORIES }.forEach { child ->
-                if (visited.add(child.uri.toString())) {
-                    scan(child.uri, if (relative.isEmpty()) child.name else "$relative/${child.name}", depth + 1)
-                }
-            }
-        }
-        scan(treeUri, "", 0)
-        found
+        val currentContext = coroutineContext
+        val check = { currentContext.ensureActive() }
+        scanSetupSafCandidates(treeUri, SKIP_DIRECTORIES, check) { directory -> children(treeUri, directory, check) }
     }
 
     fun computerGroups(): List<ComputerSourceGroup> {
@@ -472,12 +465,14 @@ class AndroidSetupManager(private val context: Context) {
 
     private suspend fun importSaf(id: String, task: SetupTask): File {
         val tree = Uri.parse(task.sourceUri)
-        val base = File(root, "prepare-$id").apply { deleteRecursively(); mkdirs() }
-        val selected = resolveSaf(tree, task.sourcePath)
+        val currentContext = coroutineContext
+        val check = { currentContext.ensureActive(); checkCancelled(id) }
+        val selected = resolveSaf(tree, task.sourcePath, check)
+        val base = createSetupSafStaging(root, id)
         update(id, "importing", "import", "正在把可访问文件导入内置运行目录")
         copySafTree(id, tree, selected, base)
         val source = findSourceRoot(base)
-        store.update(id) { it.copy(stagingPath = source.absolutePath) }
+        store.update(id) { it.copy(stagingPath = source.absolutePath, safEnumerationVersion = SETUP_SAF_ENUMERATION_VERSION) }
         return source
     }
 
@@ -537,51 +532,34 @@ class AndroidSetupManager(private val context: Context) {
         return selected
     }
 
-    private fun resolveSaf(tree: Uri, relativePath: String): Uri {
+    private fun resolveSaf(tree: Uri, relativePath: String, check: () -> Unit): Uri {
         if (relativePath.isEmpty()) return tree
         var current = tree
         for (part in relativePath.split('/')) {
-            current = children(tree, current).firstOrNull { it.name == part && it.isDirectory }?.uri
+            check()
+            current = children(tree, current, check).firstOrNull { it.name == part && it.isDirectory }?.uri
                 ?: error("所选目录授权已失效，请重新选择")
         }
         return current
     }
 
-    private data class SafEntry(val name: String, val uri: Uri, val isDirectory: Boolean)
-
-    private fun children(tree: Uri, directory: Uri): List<SafEntry> {
-        val resolver = context.contentResolver
-        val documentId = if (directory == tree) DocumentsContract.getTreeDocumentId(tree)
-            else DocumentsContract.getDocumentId(directory)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
-        val result = mutableListOf<SafEntry>()
-        resolver.query(childrenUri, arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-        ), null, null, null)?.use { cursor ->
-            val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val typeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            while (cursor.moveToNext()) {
-                val name = cursor.getString(nameColumn) ?: continue
-                val id = cursor.getString(idColumn) ?: continue
-                if (name == "." || name == ".." || name.contains('/') || name.contains('\\')) continue
-                val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
-                result += SafEntry(name, uri, cursor.getString(typeColumn) == DocumentsContract.Document.MIME_TYPE_DIR)
-            }
+    private fun children(tree: Uri, directory: Uri, check: () -> Unit): List<SetupSafEntry> =
+        readSetupSafChildren(tree, directory, check) { uri, projection ->
+            context.contentResolver.query(uri, projection, null, null, null)
         }
-        return result
-    }
 
     private suspend fun copySafTree(id: String, tree: Uri, source: Uri, destination: File) {
         var files = 0
         var bytes = 0L
+        val visited = hashSetOf<String>()
         suspend fun copy(directory: Uri, target: File, depth: Int) {
             coroutineContext.ensureActive()
             checkCancelled(id)
             require(depth <= 32) { "目录层级超过限制" }
-            for (entry in children(tree, directory)) {
+            require(visited.size < MAX_IMPORT_FILES) { "导入目录数量超过限制" }
+            require(visited.add(setupSafDocumentId(tree, directory))) { "文件夹包含重复或循环目录，无法完整导入" }
+            val currentContext = coroutineContext
+            for (entry in children(tree, directory) { currentContext.ensureActive(); checkCancelled(id) }) {
                 coroutineContext.ensureActive()
                 checkCancelled(id)
                 if (entry.name in SKIP_DIRECTORIES) continue
