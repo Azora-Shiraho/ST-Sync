@@ -1,0 +1,2395 @@
+{
+  "scope": "Collected source and patch material; version/recipe evidence, not reproducible binary proof or legal clearance",
+  "date": "2026-11-04",
+  "previousInventory": "PortableGit-2.52.0-source-inventory.json",
+  "additionalOfficialSourceArchives": [
+    {
+      "url": "https://repo.msys2.org/msys/sources/gcc-15.2.0-1.src.tar.zst",
+      "filename": "gcc-15.2.0-1.src.tar.zst",
+      "path": "remaining-source-archives\\gcc-15.2.0-1.src.tar.zst",
+      "bytes": 101097111,
+      "sha256": "711af8f46db0d55c092c2444c13f5e07fed02833944a4852b6b5023ed2eb1604",
+      "recipeSha256": "704a388a0a364b40eb1ecb8d9ee32f896bcea1ec5dfedbe0e48610e744b039a6",
+      "archiveParsed": true,
+      "archiveFileCount": 24
+    },
+    {
+      "url": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-15.2.0-8.src.tar.zst",
+      "filename": "mingw-w64-gcc-15.2.0-8.src.tar.zst",
+      "path": "remaining-source-archives\\mingw-w64-gcc-15.2.0-8.src.tar.zst",
+      "bytes": 101090946,
+      "sha256": "5c723ca641e699ad06da0a9954b5df50963565529691ee1e7844fe0e4730f369",
+      "recipeSha256": "fd2dd334e8a522bfa85685a9723f91383ab606cc3addd0057d1de83ce2795462",
+      "archiveParsed": true,
+      "archiveFileCount": 22
+    },
+    {
+      "url": "https://repo.msys2.org/msys/sources/msys2-runtime-3.6.5-1.src.tar.zst",
+      "filename": "msys2-runtime-3.6.5-1.src.tar.zst",
+      "path": "remaining-source-archives\\msys2-runtime-3.6.5-1.src.tar.zst",
+      "bytes": 127981711,
+      "sha256": "f670a95a25e25679f1658840d8930eb11a0fe6ba22e748d657ee44235a3b628c",
+      "recipeSha256": "b3a46ff744c2cd751bc62940a81063970d155b9723f8327151bf26c527c603bc",
+      "archiveParsed": true,
+      "archiveFileCount": 73
+    },
+    {
+      "url": "https://repo.msys2.org/msys/sources/grep-1~3.0-7.src.tar.zst",
+      "filename": "grep-1~3.0-7.src.tar.zst",
+      "path": "remaining-source-archives\\grep-1~3.0-7.src.tar.zst",
+      "bytes": 1378706,
+      "sha256": "acba43b9b2c3eb393f9a75d02a1eca34fa23d959541150a7ac4ffbafce3cae4e",
+      "recipeSha256": "106e3f99a885b7d3704574819d13602e28e4a469120ab45c1a0611a88e13f29b",
+      "archiveParsed": true,
+      "archiveFileCount": 6
+    }
+  ],
+  "innerArchiveReceipts": [
+    {
+      "archive": "gcc-15.2.0-1.src.tar.zst",
+      "recipeDeclarations": {
+        "pkgname": "('gcc' 'gcc-libs')",
+        "pkgver": "15.2.0",
+        "pkgrel": "1",
+        "epoch": null,
+        "license": "('spdx:GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND GCC-exception-3.1 AND GFDL-1.3-or-later')"
+      },
+      "files": [
+        {
+          "name": "gcc/.SRCINFO",
+          "bytes": 3952,
+          "sha256": "a3bfda15370d8663e11f02eef691d3f255c61662fad0a7a8a0f34349f704341e",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "gcc/0001-Always-define-WIN32_LEAN_AND_MEAN-before-windows.h.patch",
+          "bytes": 3087,
+          "sha256": "ae993ebe11402172611a9fa1550e0611dfc212ab9250a3eaff1022342c9bde71",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0002-add-m-no-align-vector-insn-option-for-i386.patch",
+          "bytes": 7595,
+          "sha256": "707faae90300f04fc48949f74af51f47f7505f44f9813bfc26660511ae93b6c1",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0003-Cygwin-use-SysV-ABI-on-x86_64.patch",
+          "bytes": 3546,
+          "sha256": "40871b6750e393b7627dc039c3460b39894fb7bb2514c71b39a1f163fe8e3f30",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0004-Cygwin-add-dummy-pthread-tsaware-and-large-address-a.patch",
+          "bytes": 2069,
+          "sha256": "de93958671c8230c2df79f7da7c406d4e0dfc53e119e9cb04ca44b8a02806671",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0005-Cygwin-handle-dllimport-properly-in-medium-model-V2.patch",
+          "bytes": 1090,
+          "sha256": "10365122aa55cdc32c4ff502a14229cb50ddf2b6a4b70521665ef2d6cb182c5a",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0006-Cygwin-fix-some-implicit-declaration-warnings-and-re.patch",
+          "bytes": 3229,
+          "sha256": "a843c038042811265d6ce5917b0c76b709e2591822e5cab53a32b7e9c806da29",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0007-Cygwin-define-RTS_CONTROL_ENABLE-and-DTR_CONTROL_ENA.patch",
+          "bytes": 812,
+          "sha256": "6e9d2575d9897a9b996c3049b1d1dc1176d33e1373a81bee33c04e3954319124",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0008-Cygwin-__cxa-atexit.patch",
+          "bytes": 1547,
+          "sha256": "d9706816609b0154c369b3b8130f2af3e54be8a3e3463aca7eb6060b06cf476c",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0009-Cygwin-libgomp-soname.patch",
+          "bytes": 2851,
+          "sha256": "efb1189f6b6da8ad8a345c567f1f9fe52f76c96a11912f3fc76dfe54cdd189e4",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0010-Cygwin-g-time.patch",
+          "bytes": 1244,
+          "sha256": "205cf51c9327f249dc11b20785f0ada2204c1112d5123d6debd124e30f6bf9c7",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0011-Cygwin-newlib-ftm.patch",
+          "bytes": 888,
+          "sha256": "1f6203d53cb9b4957acfa132f0238bd1e5d9670a53efb4d626ec80fc5cee6646",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0012-Cygwin-define-STD_UNIX.patch",
+          "bytes": 1089,
+          "sha256": "6d037a2da5e1314c6aa76a97bdfdbc6e72d980e62b9e49e947feb70d9346faaa",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0101-Cygwin-enable-libgccjit-not-just-for-MingW.patch",
+          "bytes": 5894,
+          "sha256": "ec8bc93a2bd10095952a8bee6cd5e43cd3a67022bddbed45c28dde54c504538d",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0102-Cygwin-testsuite-fixes-for-libgccjit.patch",
+          "bytes": 5555,
+          "sha256": "b5fa45f9f131db2b1d1d064fcb2c459a1f6baa118e406f6cc7d5fa4aae24c707",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0301-libstdc-Implement-most-of-locale-features-for-newlib.patch",
+          "bytes": 123000,
+          "sha256": "8abcf5ee41507d2814eaf0c0bbfca1a200ccb71833887966ba38378b917fc319",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0401-fix-build-stage1-now-depends-on-libintl-libiconv.patch",
+          "bytes": 925,
+          "sha256": "4c637318e3cecc7ef6f05c03ec69444b255ee003f745ba3bdd6ca10780426195",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0403-fix-build-pretty-print.patch",
+          "bytes": 1840,
+          "sha256": "2a48b2a29652d7dee5578aed9e56dcd448d9f50b19387dfa462fc2ffb4ad5d9e",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0404-fix-build-opts.patch",
+          "bytes": 775,
+          "sha256": "25d1b2d4cd985cdf3e140b9724fd0c10590a7d06519aef6391c3f3029bffd6eb",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0950-11.2.0-configure-msys2.patch",
+          "bytes": 18675,
+          "sha256": "646b6e802e46f932fa793e0e9348c7c98064e46a9bac76f4ad258b66b2b3bba9",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/0951-11.2.0-msys2-spec.patch",
+          "bytes": 4595,
+          "sha256": "82bc03f43fd7e103c1373433340d6654cbc771723db54430b18eff48a3935a45",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/gcc-15.2.0.tar.xz",
+          "bytes": 101056276,
+          "sha256": "438fd996826b0c82485a29da03a72d71d6e3541a83ec702df4271f6fe025d24e",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "gcc/PKGBUILD",
+          "bytes": 11236,
+          "sha256": "704a388a0a364b40eb1ecb8d9ee32f896bcea1ec5dfedbe0e48610e744b039a6",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "archive": "mingw-w64-gcc-15.2.0-8.src.tar.zst",
+      "recipeDeclarations": {
+        "pkgname": "(\"${MINGW_PACKAGE_PREFIX}-${_realname}\"",
+        "pkgver": "15.2.0",
+        "pkgrel": "8",
+        "epoch": null,
+        "license": "('spdx:GPL-3.0-or-later')"
+      },
+      "files": [
+        {
+          "name": "mingw-w64-gcc/.SRCINFO",
+          "bytes": 7777,
+          "sha256": "d641b7f12038e845af8fb63b2b1d23432e53c47b343f0b91206340fbde19a25d",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "mingw-w64-gcc/0003-Windows-Follow-Posix-dir-exists-semantics-more-close.patch",
+          "bytes": 4138,
+          "sha256": "3fc35067823f87e48dd3bfd265e7593000dc110fa9ad5f16c81b896765fc897a",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/0005-Windows-Don-t-ignore-native-system-header-dir.patch",
+          "bytes": 984,
+          "sha256": "f7da015a69cff58fbc4b39c7072dfff334a01024470bb092ba31ad648899adf0",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/0007-Build-EXTRA_GNATTOOLS-for-Ada.patch",
+          "bytes": 1267,
+          "sha256": "90d5cb570083f9dea4ac0f0f87e3e8d2230f5052e6f9b946061a20a224a9d195",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/0008-Prettify-linking-no-undefined.patch",
+          "bytes": 1749,
+          "sha256": "8a40ea004a803b7e6aabd6c58d859502a57c87755dbcfedbdfed161f2fb7eb62",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/0011-Enable-shared-gnat-implib.patch",
+          "bytes": 1474,
+          "sha256": "5ef4148acc4a2b7ed648d4fe75fab5545e84b4b93a12d6ba4e4ea6061dd635fa",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/0012-Handle-spaces-in-path-for-default-manifest.patch",
+          "bytes": 2243,
+          "sha256": "e98805ead7d78ee2a92f237894c4b2b7ddc1688e1b517d8c04f28d440202e40f",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/0014-gcc-9-branch-clone_function_name_1-Retain-any-stdcall-suffix.patch",
+          "bytes": 3690,
+          "sha256": "fd9bdecb2bbc4796bbc9f00b708dac42ef9e3464a06d6d27e5475cee117de5be",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/0020-libgomp-Don-t-hard-code-MS-printf-attributes.patch",
+          "bytes": 1608,
+          "sha256": "ad1f7b5e7afaaec008b7cbd14feea13a10989fa91bda7003af72d457619bb199",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/0021-PR14940-Allow-a-PCH-to-be-mapped-to-a-different-addr.patch",
+          "bytes": 2543,
+          "sha256": "a2abb2c2d793b42c457275e5f5c406d21a61ef07441f696d91a775d01072e17c",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/0140-gcc-diagnostic-color.patch",
+          "bytes": 1376,
+          "sha256": "ba3649f29049f6d4eea4a481975d9f6851c0c2604d847881b46084a943c4c8f2",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/0200-add-m-no-align-vector-insn-option-for-i386.patch",
+          "bytes": 7553,
+          "sha256": "1484911163634f30324827619c873a6267b377abba0df8bbedfd128163c53ea4",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/2001-fix-building-rust-on-mingw-w64.patch",
+          "bytes": 343,
+          "sha256": "a411f59953553a3d01dd64c79b1acbb91eca092c4cb01bfd26b1c51c3eb798e8",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/3001-fix-codeview-crashes.patch",
+          "bytes": 4097,
+          "sha256": "f21f9ab731e9cab8fd4ca8c289497f859ef7004e6fa0507877dc2559ac2071c3",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/724f36504aa8573883e1919c6968665f8af28aef.patch",
+          "bytes": 2363,
+          "sha256": "8624143d339cfff0be7d8795737b0fb00ca41f2a19915bbf6705a5d7bf9c99a1",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/9002-native-tls.patch",
+          "bytes": 10802,
+          "sha256": "d977683efc6f6b4dd675a8f1978416d22d5b5d1fa53614b9a18bc18efa231391",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/e28494e08092c4096a015563c0ba0494ce1edf81.patch",
+          "bytes": 33905,
+          "sha256": "f4e7f8f5a67fd571453e4d41575455f7e4b5cd7288b5e2d7d3a26a3506bae949",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/gcc-15.2.0.tar.xz",
+          "bytes": 101056276,
+          "sha256": "438fd996826b0c82485a29da03a72d71d6e3541a83ec702df4271f6fe025d24e",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/gcc-15.2.0.tar.xz.sig",
+          "bytes": 310,
+          "sha256": "d2b4823f8427cc8d928650a44ef03f7c64f62146a114474adfcfd8428bb20c82",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "mingw-w64-gcc/gdbinit",
+          "bytes": 180,
+          "sha256": "bce81824fc89e5e62cca350de4c17a27e27a18a1a1ad5ca3492aec1fc5af3234",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "mingw-w64-gcc/PKGBUILD",
+          "bytes": 24023,
+          "sha256": "fd2dd334e8a522bfa85685a9723f91383ab606cc3addd0057d1de83ce2795462",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "archive": "msys2-runtime-3.6.5-1.src.tar.zst",
+      "recipeDeclarations": {
+        "pkgname": "('msys2-runtime' 'msys2-runtime-devel')",
+        "pkgver": "3.6.5",
+        "pkgrel": "1",
+        "epoch": null,
+        "license": "('GPL')"
+      },
+      "files": [
+        {
+          "name": "msys2-runtime/.SRCINFO",
+          "bytes": 6823,
+          "sha256": "b7644504a78f544281478513260ef558699c0135bf5a1c95ef73c9c8c2121dd7",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/0001-Fix-msys-library-name-in-import-libraries.patch",
+          "bytes": 1022,
+          "sha256": "bae2d143778f820633d7716608ddf47fab7305f65b7a97fa159ef9b6b8ece20b",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0002-Rename-dll-from-cygwin-to-msys.patch",
+          "bytes": 36274,
+          "sha256": "423bd5f9980f4435a1f287b127cebf27bcd46e8ee868a6988c89a30a464f48a7",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0003-Add-functionality-for-converting-UNIX-paths-in-argum.patch",
+          "bytes": 42969,
+          "sha256": "d2da62de25a8cb2ccc824e2b47b82863bc4a2d81790109e44f464c9e99fd1518",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0004-Add-functionality-for-changing-OS-name-via-MSYSTEM-e.patch",
+          "bytes": 6461,
+          "sha256": "91500762f7bfc5b05e4d62691ef4450c343bbfe41cac0c5762728870eb658b3f",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0005-Move-root-to-usr.-Change-sorting-mount-points.-By-de.patch",
+          "bytes": 13942,
+          "sha256": "3dafd722d9b665a64d0d4584994460a523ccd25002afae9f9b227dbd28452814",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0006-Instead-of-creating-Cygwin-symlinks-use-deep-copy-by.patch",
+          "bytes": 10299,
+          "sha256": "bc114bc93903b4c0c2d68938f505f8e26b5ea0498cf18b426484c182b8c17676",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0007-Automatically-rewrite-TERM-msys-to-TERM-cygwin.patch",
+          "bytes": 1402,
+          "sha256": "e65d5ee9c43a331938a5e0af6ab4c7cf6d19e90db1cb8ecb6643279a2d6c3b86",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0008-Do-not-convert-environment-for-strace.patch",
+          "bytes": 1339,
+          "sha256": "5bfbf6580b3f30a69256623189d3f4decedca7181508db797e37276dd183ad72",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0009-strace.cc-Don-t-set-MSYS-noglob.patch",
+          "bytes": 2711,
+          "sha256": "8083993a00736e644119bbdcab48b5b97ca946c41a0ecfd8e52e91ffdf694d51",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0010-Add-debugging-for-strace-make_command_line.patch",
+          "bytes": 739,
+          "sha256": "621e24a8eb5c7a49ec724d19f69291a957e2ac8be311fd30bb3f24b5b1f19dca",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0011-strace-quiet-be-really-quiet.patch",
+          "bytes": 1504,
+          "sha256": "164907b84412a9fe9cc95732208c680a8dfc3796bdde431593ce7a084db1bc1f",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0012-path_conv-special-case-root-directory-to-have-traili.patch",
+          "bytes": 2256,
+          "sha256": "ce49aec82a7b4d4a836eea6d4d846988a6f18f4facbd6ee92b463e66f525c984",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0013-When-converting-to-a-Unix-path-avoid-double-trailing.patch",
+          "bytes": 1344,
+          "sha256": "b7779f6a7495f655e28f050c4eefb2c48c7a7711f812fb434b6f33f3079d711b",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0014-msys2_path_conv-pass-PC_NOFULL-to-path_conv.patch",
+          "bytes": 1623,
+          "sha256": "40d286d959f8aae25b49797e167b0106232b8f4ee977c5b72920623f05615222",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0015-path-conversion-Introduce-ability-to-switch-off-conv.patch",
+          "bytes": 2326,
+          "sha256": "95d570360350a8b46960b108a9490d36e6ea06ea903bc3c3b17f37ee25a79fdd",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0016-dcrt0.cc-Untangle-allow_glob-from-winshell.patch",
+          "bytes": 2952,
+          "sha256": "da30cb3fc16077259455f4a3748b2c88e2e3e3066baf4749dd272ddc12524fe5",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0017-dcrt0.cc-globify-Don-t-quote-literal-strings-differe.patch",
+          "bytes": 2216,
+          "sha256": "f02d7101d68dafcd8a23e20f84c3ad969b654032bd6ede1cadb86e77e14cd773",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0018-Add-debugging-for-build_argv.patch",
+          "bytes": 710,
+          "sha256": "cc76e290d1ffd698af033df74169e09f986e9a888113b524bc77efd18cf352e9",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0019-environ.cc-New-facility-environment-variable-MSYS2_E.patch",
+          "bytes": 6965,
+          "sha256": "b50bae5f30b0b767b4132721c89587707ebf44860eef1445c9faad6776881246",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0020-Introduce-the-enable_pcon-value-for-MSYS.patch",
+          "bytes": 2072,
+          "sha256": "5c5f0eb7949dea005b7f15b5dea0625a73d466bfe1a9f732a002466e49c14d78",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0021-popen-call-usr-bin-sh-instead-of-bin-sh.patch",
+          "bytes": 1337,
+          "sha256": "493a76535fb322f512996a802c82453339fd879d8ee2ea4c34db697e9a7d5ccf",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0022-Expose-full-command-lines-to-other-Win32-processes-b.patch",
+          "bytes": 2135,
+          "sha256": "91c3a29d62315f6065269141beb17190e13a8d471bce14bdd624649cdb2f5a05",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0023-Add-a-helper-to-obtain-a-function-s-address-in-kerne.patch",
+          "bytes": 12211,
+          "sha256": "ae5693a4f2facd200641338ee3beb73443a08b33dc2e11f76fbba7b6576bda28",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0024-Emulate-GenerateConsoleCtrlEvent-upon-Ctrl-C.patch",
+          "bytes": 18151,
+          "sha256": "7c9045d11fcad76464dfe12dd24eb112f3a24cc9982638cdb1055e32dfa405b9",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0025-kill-kill-Win32-processes-more-gently.patch",
+          "bytes": 1724,
+          "sha256": "cbcb4698b9a3cf50a4ec49d3dd2527025a889fd4ce45f4ad7a7fb3e450dc6e43",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0026-Cygwin-make-option-for-native-inner-link-handling.patch",
+          "bytes": 2278,
+          "sha256": "4faff2d08016e59a26c91c82a4f46a34814be50bd35fa3aa4659fa1e51818ee0",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0027-docs-skip-building-texinfo-and-PDF-files.patch",
+          "bytes": 2263,
+          "sha256": "6418567b17227f9bc496672a181ad611a48068ef3687441c0d51a76875b708df",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0028-install-libs-depend-on-the-toollibs.patch",
+          "bytes": 1121,
+          "sha256": "5253c305ec668f1fb31a32fdc850880ba2ea0314917539c791acfc8c617ba548",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0029-POSIX-ify-the-SHELL-variable.patch",
+          "bytes": 4850,
+          "sha256": "743bb4c465a7294246fa20bbfe9b2ae82cad2dbad850c4b27d22d414448978b8",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0030-Handle-ORIGINAL_PATH-just-like-PATH.patch",
+          "bytes": 2478,
+          "sha256": "b25d0f3074cb850d71db7ccaee5bb3b50fc3f64ed25214fc5dad24418967124d",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0031-uname-allow-setting-the-system-name-to-CYGWIN.patch",
+          "bytes": 2922,
+          "sha256": "8e7b50b0c1dc3b077340d1cb36bd0856ee29583ded765871314f524fbca9b1e5",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0032-Pass-environment-variables-with-empty-values.patch",
+          "bytes": 1790,
+          "sha256": "03186999a8d0bafdd667369074f76439f5fae6191fc6feecce53f0bb3edb2245",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0033-Optionally-disallow-empty-environment-values-again.patch",
+          "bytes": 2388,
+          "sha256": "4495b6d42fcf4db764f304b34ea6df5fe0ca14c0d484594e3a11f13a49205f92",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0034-build_env-respect-the-MSYS-environment-variable.patch",
+          "bytes": 1155,
+          "sha256": "a3d2c643d8953c342561662f6c70a215c6666f105283eb1874f8369ad4b05cf1",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0035-Revert-Cygwin-Enable-dynamicbase-on-the-Cygwin-DLL-b.patch",
+          "bytes": 1159,
+          "sha256": "4e1662fa4bdf29b21838dec97bee1483624e39ef897ed84ee94943ea2a4354f5",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0036-Avoid-sharing-cygheaps-across-Cygwin-versions.patch",
+          "bytes": 5655,
+          "sha256": "ca5c957460f29831531be706a94a1392deece1ff2077d54e8db3f033b0261570",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0037-uname-report-msys2-runtime-commit-hash-too.patch",
+          "bytes": 5943,
+          "sha256": "28c3699d61897c9dde236e703f2c3d2f62e8af116f83b85589518207a7b01bcc",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/0038-Cygwin-Adjust-CWD-magic-to-accommodate-for-the-lates.patch",
+          "bytes": 2900,
+          "sha256": "a45ed0d773c10468a87bfbd5a5a04d5f2aa489ca1f82827c94687b278448f436",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime.commit",
+          "bytes": 41,
+          "sha256": "f388ec0536c2918fedbb7034089f64a5c4294f8f51168ad2b87e2d059a984d79",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "msys2-runtime/PKGBUILD",
+          "bytes": 12189,
+          "sha256": "b3a46ff744c2cd751bc62940a81063970d155b9723f8327151bf26c527c603bc",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/config",
+          "bytes": 231,
+          "sha256": "3869927805da4c646c3b6b4150a8174db7fbbcba5a42d7ef828ad2620f9de391",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/description",
+          "bytes": 73,
+          "sha256": "85ab6c163d43a17ea9cf7788308bca1466f1b0a8d1cc92e26e9bf63da4062aee",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/HEAD",
+          "bytes": 21,
+          "sha256": "28d25bf82af4c0e2b72f50959b2beb859e3e60b9630a5e8c603dad4ddb2b6e80",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/packed-refs",
+          "bytes": 105562,
+          "sha256": "129f16cb949ec4ab678b84503c9070360042f95f5a915dc8425bb45e7624bbe8",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/objects/pack/pack-2a1c03ee6ead7873e5e2e17d6451b722d693428c.idx",
+          "bytes": 6218164,
+          "sha256": "8c5b6a2557dfd4f7173e43766f4f16aab9703555dddba398185d7039aec93fac",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/objects/pack/pack-2a1c03ee6ead7873e5e2e17d6451b722d693428c.pack",
+          "bytes": 138109737,
+          "sha256": "83b3fe739fa98e4cb3f467c027871db4eb0754ae5788a87b16286d9ae7cb7ac0",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/objects/pack/pack-2a1c03ee6ead7873e5e2e17d6451b722d693428c.rev",
+          "bytes": 888208,
+          "sha256": "2b88fc8d72e26a632d2df4d1ccde2e4c553f0de02adc1c43e766e2a680744d4d",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/info/exclude",
+          "bytes": 240,
+          "sha256": "6671fe83b7a07c8932ee89164d1f2793b2318058eb8b98dc5c06ee0a5a3b0ec1",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/applypatch-msg.sample",
+          "bytes": 478,
+          "sha256": "0223497a0b8b033aa58a3a521b8629869386cf7ab0e2f101963d328aa62193f7",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/commit-msg.sample",
+          "bytes": 896,
+          "sha256": "1f74d5e9292979b573ebd59741d46cb93ff391acdd083d340b94370753d92437",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/fsmonitor-watchman.sample",
+          "bytes": 4726,
+          "sha256": "e0549964e93897b519bd8e333c037e51fff0f88ba13e086a331592bf801fa1d0",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/post-update.sample",
+          "bytes": 189,
+          "sha256": "81765af2daef323061dcbc5e61fc16481cb74b3bac9ad8a174b186523586f6c5",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/pre-applypatch.sample",
+          "bytes": 424,
+          "sha256": "e15c5b469ea3e0a695bea6f2c82bcf8e62821074939ddd85b77e0007ff165475",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/pre-commit.sample",
+          "bytes": 1649,
+          "sha256": "57185b7b9f05239d7ab52db045f5b89eb31348d7b2177eab214f5eb872e1971b",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/pre-merge-commit.sample",
+          "bytes": 416,
+          "sha256": "d3825a70337940ebbd0a5c072984e13245920cdf8898bd225c8d27a6dfc9cb53",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/pre-push.sample",
+          "bytes": 1374,
+          "sha256": "ecce9c7e04d3f5dd9d8ada81753dd1d549a9634b26770042b58dda00217d086a",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/pre-rebase.sample",
+          "bytes": 4898,
+          "sha256": "4febce867790052338076f4e66cc47efb14879d18097d1d61c8261859eaaa7b3",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/pre-receive.sample",
+          "bytes": 544,
+          "sha256": "a4c3d2b9c7bb3fd8d1441c31bd4ee71a595d66b44fcf49ddb310252320169989",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/prepare-commit-msg.sample",
+          "bytes": 1492,
+          "sha256": "e9ddcaa4189fddd25ed97fc8c789eca7b6ca16390b2392ae3276f0c8e1aa4619",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/push-to-checkout.sample",
+          "bytes": 2783,
+          "sha256": "a53d0741798b287c6dd7afa64aee473f305e65d3f49463bb9d7408ec3b12bf5f",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/sendemail-validate.sample",
+          "bytes": 2308,
+          "sha256": "44ebfc923dc5466bc009602f0ecf067b9c65459abfe8868ddc49b78e6ced7a92",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "msys2-runtime/msys2-runtime/hooks/update.sample",
+          "bytes": 3650,
+          "sha256": "8d5f2fa83e103cf08b57eaa67521df9194f45cbdbcb37da52ad586097a14d106",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "archive": "grep-1~3.0-7.src.tar.zst",
+      "recipeDeclarations": {
+        "pkgname": "grep",
+        "pkgver": "3.0",
+        "pkgrel": "7",
+        "epoch": "1",
+        "license": "('GPL3')"
+      },
+      "files": [
+        {
+          "name": "grep/.SRCINFO",
+          "bytes": 852,
+          "sha256": "b775ca6b86150b5a0d188e99a0a2974d546b3e18da195fcea4a17f78302aa2f3",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "grep/grep-3.0-2.src.patch",
+          "bytes": 1934,
+          "sha256": "0b2e7e54eb4d5b13257c1b4b43bcb234be02ded8fd04dfbbb73a92346e8b2db2",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "grep/grep-3.0.tar.xz",
+          "bytes": 1375156,
+          "sha256": "e2c81db5056e3e8c5995f0bb5d0d0e1cad1f6f45c3b2fc77b6e81435aed48ab5",
+          "recipeDigestListed": true
+        },
+        {
+          "name": "grep/grep-3.0.tar.xz.sig",
+          "bytes": 801,
+          "sha256": "421b6d9a4d6fe30d1d4cf7c3e1ca4c8ffd29972a28991f8a9f458fc6c153d29d",
+          "recipeDigestListed": false
+        },
+        {
+          "name": "grep/PKGBUILD",
+          "bytes": 2053,
+          "sha256": "106e3f99a885b7d3704574819d13602e28e4a469120ab45c1a0611a88e13f29b",
+          "recipeDigestListed": false
+        }
+      ]
+    }
+  ],
+  "gitForWindowsRecipeArchives": [
+    {
+      "repo": "MSYS2-packages",
+      "commit": "3875ae6f86182ea2c2f9d4f61b1ab58d72ccfdec",
+      "url": "https://codeload.github.com/git-for-windows/MSYS2-packages/tar.gz/3875ae6f86182ea2c2f9d4f61b1ab58d72ccfdec",
+      "path": "MSYS2-packages-3875ae6f86182ea2c2f9d4f61b1ab58d72ccfdec.tar.gz",
+      "bytes": 5545361,
+      "sha256": "555306ea1a49b3d16cb8b07c8d6abfd0803f0109e5415cae99294d11bbd1f2c8"
+    },
+    {
+      "repo": "MINGW-packages",
+      "commit": "3cff9e7bee9b3ed48ec78b49665b423801c6eac6",
+      "url": "https://codeload.github.com/git-for-windows/MINGW-packages/tar.gz/3cff9e7bee9b3ed48ec78b49665b423801c6eac6",
+      "path": "MINGW-packages-3cff9e7bee9b3ed48ec78b49665b423801c6eac6.tar.gz",
+      "bytes": 6655809,
+      "sha256": "285aafd5bb09f9c3628ebb9ee443c38a43f4493b9b2aa7cdbc9f01c3204538ea"
+    },
+    {
+      "repo": "build-extra",
+      "commit": "f684e74d55944f0361b72a5fdcc23549f813cf41",
+      "url": "https://codeload.github.com/git-for-windows/build-extra/tar.gz/f684e74d55944f0361b72a5fdcc23549f813cf41",
+      "path": "build-extra-f684e74d55944f0361b72a5fdcc23549f813cf41.tar.gz",
+      "bytes": 11088138,
+      "sha256": "9749dce0810aa6cc57fd569a1fccb479ca5a5b45015f68eb6b1d2ce5e29caa0b"
+    }
+  ],
+  "fixedRecipeFiles": [
+    {
+      "repository": "MSYS2-packages",
+      "folder": "bash",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/bash/PKGBUILD",
+        "bytes": 8579,
+        "sha256": "d7911eb16c49368e5c1380a759f150ca036a3c9de30ad585a69099c10e4c6027"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/bash/.gitignore",
+          "bytes": 8,
+          "sha256": "b516a9c815300cab61d79e48f16ef9394eed6b5cb55c2ee4d33e4790575f8b30",
+          "relativePath": ".gitignore",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/bash/0001-bash-4.4-cygwin.patch",
+          "bytes": 20499,
+          "sha256": "948b8b5401dcb4e5eb577cfa6543e740e2e3bd0690939d8e77d078d75d110097",
+          "relativePath": "0001-bash-4.4-cygwin.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/bash/0002-bash-4.3-msysize.patch",
+          "bytes": 19758,
+          "sha256": "6ca7633a87db7caf1d2d1a96779681c365d0ad2c11b2ea758e772f4ebff2a62f",
+          "relativePath": "0002-bash-4.3-msysize.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/bash/0005-bash-4.3-msys2-fix-lineendings.patch",
+          "bytes": 5016,
+          "sha256": "c55c24110fbe90a2000411239e6399c1baed2843a61220b4e8a7a036f4a7436a",
+          "relativePath": "0005-bash-4.3-msys2-fix-lineendings.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/bash/0006-bash-4.3-add-pwd-W-option.patch",
+          "bytes": 1923,
+          "sha256": "500c75c64593a70276585345a55c807226c0cc220d08b7cccece2ab005b3bcea",
+          "relativePath": "0006-bash-4.3-add-pwd-W-option.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/bash/0007-fix-static-build.patch",
+          "bytes": 2323,
+          "sha256": "cbae1aa81d56eba4e916bdaf2b2983731d6e2537dd8d606a3b378e49bcb81e79",
+          "relativePath": "0007-fix-static-build.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/bash/bash.install",
+          "bytes": 392,
+          "sha256": "ec8d73c695391047eb53b36489dc3dad054ea7ba7dcb7eccc02de3fabc96e3a8",
+          "relativePath": "bash.install",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/bash/PKGBUILD",
+          "bytes": 8579,
+          "sha256": "d7911eb16c49368e5c1380a759f150ca036a3c9de30ad585a69099c10e4c6027",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "MSYS2-packages",
+      "folder": "gnutls",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/gnutls/PKGBUILD",
+        "bytes": 3205,
+        "sha256": "b6effdbd2b0f04cba2a689357b4bc407de0bdafbe0fa5be2fcedc151f7094d51"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/gnutls/gnulib-weak.patch",
+          "bytes": 208,
+          "sha256": "610499234d0442a27d048dab0dd233111d78f67c928979e40a02b6ac223bfbbf",
+          "relativePath": "gnulib-weak.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/gnutls/PKGBUILD",
+          "bytes": 3205,
+          "sha256": "b6effdbd2b0f04cba2a689357b4bc407de0bdafbe0fa5be2fcedc151f7094d51",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "MSYS2-packages",
+      "folder": "mintty",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/mintty/PKGBUILD",
+        "bytes": 1965,
+        "sha256": "132a950040fa6a7319ea7ae2469136ad6e267745d1ab2db944d4f656c4ec270a"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/mintty/0001-add-msys2-launcher.patch",
+          "bytes": 7854,
+          "sha256": "9382591c5d220d3617cae114893e186cc7ab00dec5b6c63ce7c91761d972b35c",
+          "relativePath": "0001-add-msys2-launcher.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/mintty/0002-fix-current-dir-inheritance-for-alt-f2-on-msys2.patch",
+          "bytes": 1583,
+          "sha256": "db80621de05a0c404c0d422c1e2e8bde2740313900712384378a3decdbc2df93",
+          "relativePath": "0002-fix-current-dir-inheritance-for-alt-f2-on-msys2.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/mintty/PKGBUILD",
+          "bytes": 1965,
+          "sha256": "132a950040fa6a7319ea7ae2469136ad6e267745d1ab2db944d4f656c4ec270a",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "MSYS2-packages",
+      "folder": "perl",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/PKGBUILD",
+        "bytes": 10636,
+        "sha256": "4715a1408a61a8f1d08109d8b53fd7053a0e04a1495a018536583613f4c54afb"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/0002-perl.cygwin-hints.patch",
+          "bytes": 1487,
+          "sha256": "e45df328a7128604a1a7b901e44da67f7ebb34162ca23c980b4e36553c0e7449",
+          "relativePath": "0002-perl.cygwin-hints.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/0003-perl.cygwin-Configure-libsearch.patch",
+          "bytes": 2040,
+          "sha256": "a074ce00dabd7876293cf0fa8c8be26029992f51873e33cd2213b6acf60cafbb",
+          "relativePath": "0003-perl.cygwin-Configure-libsearch.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/0004-perl.cygwin-Configure-libpth.patch",
+          "bytes": 1119,
+          "sha256": "1bf02b601f670cc1c8f65e63ec7a10578f92c8ecd8a5752fe331479bd6115311",
+          "relativePath": "0004-perl.cygwin-Configure-libpth.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/0005-perl.cygwin-Win32.patch",
+          "bytes": 3550,
+          "sha256": "e05e20b29c950555edfa246d2b9177188a4b265d1887c262f5b272f382696474",
+          "relativePath": "0005-perl.cygwin-Win32.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/0006-perl-5.36.0-msys2.patch",
+          "bytes": 87513,
+          "sha256": "3ec217cb7f47c34a79addb9396d522596495584aaf6b24b17c6caf6a16d2cb62",
+          "relativePath": "0006-perl-5.36.0-msys2.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/0007-Skip-a-regeneration-check-in-unrelated-git-repositor.patch",
+          "bytes": 1014,
+          "sha256": "4c44801139321e77a3ade921ce93b114100346ad5b17d03a67b2a92b85ee8a27",
+          "relativePath": "0007-Skip-a-regeneration-check-in-unrelated-git-repositor.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/generate-rebuild-list.sh",
+          "bytes": 95,
+          "sha256": "e00a3fbd234759b85a2da2d0b317df2937380d6a223b27b5307d5898a84d54d9",
+          "relativePath": "generate-rebuild-list.sh",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/patchprov",
+          "bytes": 6494,
+          "sha256": "3f1585bd74db3ddf312735672923d203d62536b1d48fd251d7faf9d15147a602",
+          "relativePath": "patchprov",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/perl-binary-module-dependency-1.template",
+          "bytes": 276,
+          "sha256": "fe91f1de38af525cb82503feef553b71299c52ea52c01b1959143f48f4051ffa",
+          "relativePath": "perl-binary-module-dependency-1.template",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/perlbin.csh",
+          "bytes": 699,
+          "sha256": "478a52dc440d5ca324f4c95238b39cc8c90d5d7d8d5601fa085ffef79fea04f4",
+          "relativePath": "perlbin.csh",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/perlbin.fish",
+          "bytes": 304,
+          "sha256": "11ce66bcf4803b0bf27179a32ce53f41bcdfa967c4c0d54ac103dbc4951d18a3",
+          "relativePath": "perlbin.fish",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/perlbin.sh",
+          "bytes": 667,
+          "sha256": "91bf8a45a3f04f51fe0eca146a71e278d41dbde19ba60dabc1e41c4639477c07",
+          "relativePath": "perlbin.sh",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/perlrebase",
+          "bytes": 2508,
+          "sha256": "3ee654f3beb08697f92c635515286080aa730493b374cb399fd65cda5cd53dc6",
+          "relativePath": "perlrebase",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/PKGBUILD",
+          "bytes": 10636,
+          "sha256": "4715a1408a61a8f1d08109d8b53fd7053a0e04a1495a018536583613f4c54afb",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/test-suite-without-dot.diff",
+          "bytes": 711,
+          "sha256": "45c87ff9d28f4e6382b97bd361771e0a8e7f5b7cb00d8d8fc26d110c09ae46f7",
+          "relativePath": "test-suite-without-dot.diff",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl/upgpkg",
+          "bytes": 72,
+          "sha256": "552685fc4d6197c876e91a88647448020137b8cc2bd7690587d2cd594f2290ab",
+          "relativePath": "upgpkg",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "MSYS2-packages",
+      "folder": "perl-Clone",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl-Clone/PKGBUILD",
+        "bytes": 1084,
+        "sha256": "748e46f1daeb249c5607e2be1ae386c5aa5ed6c7e33acdc118fed1f12412ba09"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl-Clone/PKGBUILD",
+          "bytes": 1084,
+          "sha256": "748e46f1daeb249c5607e2be1ae386c5aa5ed6c7e33acdc118fed1f12412ba09",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "MSYS2-packages",
+      "folder": "perl-HTML-Parser",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl-HTML-Parser/PKGBUILD",
+        "bytes": 773,
+        "sha256": "9c0231977afa761a2ba6601d7935354b58f3dbfed5dd52d1aa291f92a44a2923"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl-HTML-Parser/PKGBUILD",
+          "bytes": 773,
+          "sha256": "9c0231977afa761a2ba6601d7935354b58f3dbfed5dd52d1aa291f92a44a2923",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "MSYS2-packages",
+      "folder": "perl-Net-SSLeay",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl-Net-SSLeay/PKGBUILD",
+        "bytes": 1182,
+        "sha256": "93d1cb83c8e7c09fdd388f9783635ddb3691c40a34a0213a73833f2955ad5567"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl-Net-SSLeay/Net-SSLeay-1.55.patch",
+          "bytes": 1423,
+          "sha256": "0678b1550346b91e0768532b9482eb4b1f48e05e641081f8b53f52bed712f82b",
+          "relativePath": "Net-SSLeay-1.55.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl-Net-SSLeay/PKGBUILD",
+          "bytes": 1182,
+          "sha256": "93d1cb83c8e7c09fdd388f9783635ddb3691c40a34a0213a73833f2955ad5567",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "MSYS2-packages",
+      "folder": "perl-TermReadKey",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl-TermReadKey/PKGBUILD",
+        "bytes": 910,
+        "sha256": "64f14328918fd4df8d66060a26c5ef87eae6db2af19404a3d243e85a94676c2b"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/perl-TermReadKey/PKGBUILD",
+          "bytes": 910,
+          "sha256": "64f14328918fd4df8d66060a26c5ef87eae6db2af19404a3d243e85a94676c2b",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "MSYS2-packages",
+      "folder": "subversion",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/PKGBUILD",
+        "bytes": 7818,
+        "sha256": "f8a11367d6203873be770654635b472de84a52d65e4af5b3fa6cbeace73a78ed"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/01-make-build-directories.patch",
+          "bytes": 687,
+          "sha256": "66d8028dbee086502e453d7435aa15f7e141dbc8808e650e883e1d90a0a022b1",
+          "relativePath": "01-make-build-directories.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/02-fix-linking.patch",
+          "bytes": 1823,
+          "sha256": "6dc4dda8291087abb94ac0e256833b2ecae452a597fc9222e7443ea0e5694ff7",
+          "relativePath": "02-fix-linking.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/03-fix-linking-perl.patch",
+          "bytes": 1991,
+          "sha256": "d304d641a32f26523fc36389a92b4bf1f96acbb24c654e0c5bfdc8784763310e",
+          "relativePath": "03-fix-linking-perl.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/04-fix-switch-tests.patch",
+          "bytes": 856,
+          "sha256": "ea93b62a7f71437c7066aa489044fc311457ea330b9735347a4609858e12c2ad",
+          "relativePath": "04-fix-switch-tests.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/05-retry-loop.patch",
+          "bytes": 2596,
+          "sha256": "2504c157f51cfb6453205da3ef2705ad6f36b63169fde3efaf438b7dc4ecc306",
+          "relativePath": "05-retry-loop.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/06-svnadmin-binary-mode.patch",
+          "bytes": 1466,
+          "sha256": "1ee9719475a89e3447fade44e704a32e63c8a2916b38b68984f1cb6a4dae158a",
+          "relativePath": "06-svnadmin-binary-mode.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/07-fix-path-tests.patch",
+          "bytes": 26096,
+          "sha256": "6445d7f0758e3ddbd91e35612c545c1f4f5cecbd1c8e134b6b8ea66e8a39e6f0",
+          "relativePath": "07-fix-path-tests.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/08-ruby-test-fix.patch",
+          "bytes": 1330,
+          "sha256": "edad1ae1db35522af533efa8346885a16e9bbdf43ad8196827e8411ca84d7825",
+          "relativePath": "08-ruby-test-fix.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/09-wincrypt.patch",
+          "bytes": 5210,
+          "sha256": "a93ad1ccbcc2e68ef3a50fed9b529107aa434acb6618ddb28f4fde934bfcb3b8",
+          "relativePath": "09-wincrypt.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/10-perl-vendors.patch",
+          "bytes": 821,
+          "sha256": "5ef14d187071c60de834d87dbea18d3fd022fd11a648dc5315bc7b9fa7067141",
+          "relativePath": "10-perl-vendors.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/11-XFAIL-case-sensitive-move-tests.patch",
+          "bytes": 2299,
+          "sha256": "eca0edb5d2afbbe8a7d556d8afb79000e653f1e4662b62157368d00f58dd9fff",
+          "relativePath": "11-XFAIL-case-sensitive-move-tests.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/12-fix-svnlook-test.patch",
+          "bytes": 1032,
+          "sha256": "4069a84189db7ed0d08c5fda927308d494ac9377e111d70debdbb6ad889af70b",
+          "relativePath": "12-fix-svnlook-test.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/13-dso_open.patch",
+          "bytes": 2778,
+          "sha256": "21038203297180e74bd75878aae6ce5c1c299ca56d71075bb7029e4dbf083fa2",
+          "relativePath": "13-dso_open.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/14-fix_svnauthz_tests.patch",
+          "bytes": 1020,
+          "sha256": "cad2c464dc3ae6753b1ce2f330d984c97679a52ac1baa411981cfa8c7ebcf312",
+          "relativePath": "14-fix_svnauthz_tests.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/15-XFAIL_case_sensitive_tree_conflict.patch",
+          "bytes": 882,
+          "sha256": "7f9e60b99a2ec8424f702b5dc07e5b1d37c8eb7d8bd134cc79a7024cb35292d6",
+          "relativePath": "15-XFAIL_case_sensitive_tree_conflict.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/16-fix-swig3.patch",
+          "bytes": 839,
+          "sha256": "8682d9f7da2ba8607ed15daf3beec92e5dacda3a6e4c07baaef8991264eb44cd",
+          "relativePath": "16-fix-swig3.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/17-fix-test-link.patch",
+          "bytes": 30638,
+          "sha256": "17d1767816b5c7bc0ee8dc4809eb16e40975f335c5cb5b5aadbc2999819f0c42",
+          "relativePath": "17-fix-test-link.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/18-fix-serf-config.patch",
+          "bytes": 828,
+          "sha256": "f61c9b3333d90790a4c6763d81ee05ee5a2029e562c900e92f7526393460181c",
+          "relativePath": "18-fix-serf-config.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/19-remove-contrib-from-configure.patch",
+          "bytes": 604,
+          "sha256": "a1072514d1be6e2026ae1e2fa24d3bfd97dfbda13b4bd4d89aae0e871b2aae32",
+          "relativePath": "19-remove-contrib-from-configure.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/90-use-copy-instead-symlink.patch",
+          "bytes": 936,
+          "sha256": "fc545e375d8af4ef6d8afad453453480664b6a2ff74915f94b8a7da7de14155b",
+          "relativePath": "90-use-copy-instead-symlink.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/PKGBUILD",
+          "bytes": 7818,
+          "sha256": "f8a11367d6203873be770654635b472de84a52d65e4af5b3fa6cbeace73a78ed",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/remove-checking-symlink.patch",
+          "bytes": 458,
+          "sha256": "d821304ee957ef4adbb0a8dec9cea3fe62ad7163aef132317d28f70ea25162ca",
+          "relativePath": "remove-checking-symlink.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/subversion-1.9.1-msys2.patch",
+          "bytes": 7468,
+          "sha256": "c89de3d5272b0196440d6fdf21c14170d0c41702c84fbb273ec87c115633d809",
+          "relativePath": "subversion-1.9.1-msys2.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MSYS2-packages/subversion/svnclean",
+          "bytes": 6589,
+          "sha256": "b09dd041aba0078c8d50df130ef2f96c3ef8486279a620532fef4fe48ef9961e",
+          "relativePath": "svnclean",
+          "recipeDigestListed": true
+        }
+      ]
+    },
+    {
+      "repository": "MINGW-packages",
+      "folder": "mingw-w64-connect",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-connect/PKGBUILD",
+        "bytes": 1863,
+        "sha256": "183b6dc17126594af54c086648bdbdc24dc97cc269690df6b11770884281ba21"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-connect/0001-Make-it-relocatable.patch",
+          "bytes": 1803,
+          "sha256": "1e1c89159178349a75665fcb9dfb7639e477b9af32165a377dad54c55e8a59d3",
+          "relativePath": "0001-Make-it-relocatable.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-connect/pathtools.c",
+          "bytes": 15190,
+          "sha256": "08209cbf1633fa92eae7e5d28f95f8df9d6184cc20fa878c99aec4709bb257fd",
+          "relativePath": "pathtools.c",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-connect/pathtools.h",
+          "bytes": 1923,
+          "sha256": "965d3921ec4fdeec94a2718bc2c85ce5e1a00ea0e499330a554074a7ae15dfc6",
+          "relativePath": "pathtools.h",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-connect/PKGBUILD",
+          "bytes": 1863,
+          "sha256": "183b6dc17126594af54c086648bdbdc24dc97cc269690df6b11770884281ba21",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "MINGW-packages",
+      "folder": "mingw-w64-gnutls",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-gnutls/PKGBUILD",
+        "bytes": 4795,
+        "sha256": "1d1c1815e4a641d9a60185aa060c475ed663aa7f63113ebbca24ccf437bc48f1"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-gnutls/0003-gnutls-fix-external-libtasn1-detection.patch",
+          "bytes": 384,
+          "sha256": "6493f69e782d60fe04de4b0040987e99851c522d0baf2fe25d10b85b63e97863",
+          "relativePath": "0003-gnutls-fix-external-libtasn1-detection.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-gnutls/0004-disable-broken-examples.patch",
+          "bytes": 350,
+          "sha256": "cbf9e59fb2432d4ac1edcb70734023e074b8058fa4c010a036a40de8449f67fb",
+          "relativePath": "0004-disable-broken-examples.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-gnutls/0005-remove-coverage-rules.patch",
+          "bytes": 534,
+          "sha256": "10ea5a84459af8d848788cc8871decd3b3cdd542b829883ebe4f6ec28d60578f",
+          "relativePath": "0005-remove-coverage-rules.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-gnutls/PKGBUILD",
+          "bytes": 4795,
+          "sha256": "1d1c1815e4a641d9a60185aa060c475ed663aa7f63113ebbca24ccf437bc48f1",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "MINGW-packages",
+      "folder": "mingw-w64-xpdf",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-xpdf/PKGBUILD",
+        "bytes": 2761,
+        "sha256": "00b48755ec39aa6516c3a2e17528618a276c82b421e4224b016fcdfe7443d0af"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-xpdf/001-cmake.patch",
+          "bytes": 794,
+          "sha256": "df71b83964dfb7ae1c5ce2d37c6634bbda27288609e7a5248e2142f0ddbec2c0",
+          "relativePath": "001-cmake.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-xpdf/002-xpdf-4.00-64bit.patch",
+          "bytes": 1990,
+          "sha256": "80e2f2de83904db8916972c6afd49b2868879517eb99ec8ee44ca06c158629d7",
+          "relativePath": "002-xpdf-4.00-64bit.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-xpdf/003-xpdf-4.00-libpaperfix.patch",
+          "bytes": 4800,
+          "sha256": "4a6f8a7c4d7dd8dc45a5af7fbe305d41c95714618bf2c2ba5a396f492657c61a",
+          "relativePath": "003-xpdf-4.00-libpaperfix.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-xpdf/004-xpdf-4.00-man-path-fix.patch",
+          "bytes": 4199,
+          "sha256": "0e08bba11047b5e2e38866cf4b876d674a300b928b6603f27a3ffa124104fb24",
+          "relativePath": "004-xpdf-4.00-man-path-fix.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-xpdf/005-xpdf-4.00-permissions.patch",
+          "bytes": 4000,
+          "sha256": "22e0afda66f036cea8643252762e1391ed078102dd5f76f8cf862976b4b37089",
+          "relativePath": "005-xpdf-4.00-permissions.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-xpdf/006-xpdf-4.00-only-tools.patch",
+          "bytes": 10602,
+          "sha256": "90b9393d65997d075e6044f8156404f0fdc03444ee2f2208cfabd0fe94ecf267",
+          "relativePath": "006-xpdf-4.00-only-tools.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-xpdf/PKGBUILD",
+          "bytes": 2761,
+          "sha256": "00b48755ec39aa6516c3a2e17528618a276c82b421e4224b016fcdfe7443d0af",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "build-extra",
+      "folder": "git-extra",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/PKGBUILD",
+        "bytes": 8832,
+        "sha256": "95341aee26b20a9ec4eeae78e20db88cc2caefdfbd055e75b5af746ea34536b8"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/99-post-install-cleanup.post",
+          "bytes": 204,
+          "sha256": "683ab066be19cb4defec470ebd53f165ca5dbf761fd40c13aee8abe31ba42803",
+          "relativePath": "99-post-install-cleanup.post",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/aliases.sh",
+          "bytes": 611,
+          "sha256": "8056f48ae61f2cba668c07b31c56229914912444ca6656205aaffce59b8e6b11",
+          "relativePath": "aliases.sh",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/astextplain",
+          "bytes": 923,
+          "sha256": "32223da4e1264d0c9663dd3d4b347131a634e96c2676d673ca58b2a6c58d2aea",
+          "relativePath": "astextplain",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/bash_profile.sh",
+          "bytes": 515,
+          "sha256": "02d38e480a1ec4227e94a5aa073945901680aa3387e3386f8b77f10426ebbc75",
+          "relativePath": "bash_profile.sh",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/blocked-file-util.c",
+          "bytes": 2606,
+          "sha256": "ebd1d20aa94be11c6b9bec7d33614d32016343d282c4716d0561ab41407c99bf",
+          "relativePath": "blocked-file-util.c",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/create-shortcut.c",
+          "bytes": 4219,
+          "sha256": "4716d520e7e6e0a1281bad1ae4c21e3e6442127c3030d27681162b9c40aa6b9d",
+          "relativePath": "create-shortcut.c",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/cyg-dlls.sh",
+          "bytes": 473,
+          "sha256": "b2fb7a3894f126c039a5b6916dee3e1741fe7062fdeba7e80889a329fe292852",
+          "relativePath": "cyg-dlls.sh",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/env.sh",
+          "bytes": 901,
+          "sha256": "32c9a549ecb1c9e06622221dae98a000ac2ce9c2be97d5d0c4f80610af3dc55c",
+          "relativePath": "env.sh",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/getgit",
+          "bytes": 9168,
+          "sha256": "41bac08b3b228d6dc4de5a37b5610ad1dafb49d55fb05a03ccefbe00f80ef39f",
+          "relativePath": "getgit",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-askpass.c",
+          "bytes": 2590,
+          "sha256": "0b4ffbfcf0ab30e0cbcd03507439e468e4ce6d1ccfd6b8f0b3ce3ab2146dc8ee",
+          "relativePath": "git-askpass.c",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-askpass.h",
+          "bytes": 134,
+          "sha256": "51e31c6ce824f66b9a8310f1ac10ccdc06b60967a557c996868bc0d9c9866ccf",
+          "relativePath": "git-askpass.h",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-askpass.rc",
+          "bytes": 564,
+          "sha256": "0dd30dc3acd406e70b5ff08fb0bf180ec3782119455989af18c05cf59d09df64",
+          "relativePath": "git-askpass.rc",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-askyesno.c",
+          "bytes": 965,
+          "sha256": "0e3af7dacb665306076590ce9aec935929c198cec1bf9c5e161dfe285502ba67",
+          "relativePath": "git-askyesno.c",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-credential-helper-selector.c",
+          "bytes": 24048,
+          "sha256": "32c834074aa725627f4b86db2aa3cb2ed1556cdc7b0256748ed4b700d1a61490",
+          "relativePath": "git-credential-helper-selector.c",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-credential-helper-selector.manifest",
+          "bytes": 801,
+          "sha256": "a90c11952519c06aeddb18e5a0bedd79e705099de04d60e892d64198d2119b8b",
+          "relativePath": "git-credential-helper-selector.manifest",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-credential-helper-selector.rc",
+          "bytes": 76,
+          "sha256": "78307cd6c04a16240f68197e9155697bc75d5df8e4c8514ff67712bb93a1cd4a",
+          "relativePath": "git-credential-helper-selector.rc",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-extra.install",
+          "bytes": 11796,
+          "sha256": "efe8e53ccc9025aa434665b27d9b0bd5a1b49483c32f88c6ef37fdf7b0367d84",
+          "relativePath": "git-extra.install",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-extra.install.in",
+          "bytes": 11111,
+          "sha256": "ccea52171c49febf939171681579b5988a7a6edac834aa810165dacd9b885130",
+          "relativePath": "git-extra.install.in",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-prompt.sh",
+          "bytes": 1565,
+          "sha256": "0a4d04eb5ce035f9b94ebad51f0fc366ffda1f384fa6e586e8eef140440fb012",
+          "relativePath": "git-prompt.sh",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-sdk.sh",
+          "bytes": 12159,
+          "sha256": "b3393a6197ee920d27a646b59c5bdafff15da31772fff59bc9f8fbc9f5d358cb",
+          "relativePath": "git-sdk.sh",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-update",
+          "bytes": 218,
+          "sha256": "15b40ab72dea884f659cfbe441e9a40b2d8d63e490a3c14824a55607368e476d",
+          "relativePath": "git-update",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git-update-git-for-windows",
+          "bytes": 10351,
+          "sha256": "8120b41b869693e07acc4707a0ab45505e7c5e4156a3a44b19152f1f425df85f",
+          "relativePath": "git-update-git-for-windows",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/git.nanorc",
+          "bytes": 2232,
+          "sha256": "17c90698d4dd52dd9f383e72aee54ecea0f62520baf56722de5c83285507c0d9",
+          "relativePath": "git.nanorc",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/gitattributes",
+          "bytes": 514,
+          "sha256": "1cf2c13fb97c51375a76ed479362c3cbcdb51ab4d3a745e8d2c3a780badd8d46",
+          "relativePath": "gitattributes",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/gitconfig",
+          "bytes": 203,
+          "sha256": "8a2edb5161ed9f063273e9e71fdd4f05a109054996764b17eea05cc3bdfb0906",
+          "relativePath": "gitconfig",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/inputrc",
+          "bytes": 2576,
+          "sha256": "8ed76d1cb069ac8568f21c431f5e23caebea502d932ab4cdff71396f4f0d5b72",
+          "relativePath": "inputrc",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/Makefile",
+          "bytes": 2241,
+          "sha256": "6d2e4285f5671247598446fb1876a137741b7ec87bfe1d7edbd2dc522918df60",
+          "relativePath": "Makefile",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/msys2-32.ico",
+          "bytes": 25246,
+          "sha256": "dcbd1b981d5b899afe30151a5f5a27ea52025ff1335f131af1b5891f62ddd55b",
+          "relativePath": "msys2-32.ico",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/notepad",
+          "bytes": 635,
+          "sha256": "3cd83627f1d20e1108533419fcf33c657cbcf777c3dc39fa7f13748b7d63858a",
+          "relativePath": "notepad",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/PKGBUILD",
+          "bytes": 8832,
+          "sha256": "95341aee26b20a9ec4eeae78e20db88cc2caefdfbd055e75b5af746ea34536b8",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/proxy-lookup.c",
+          "bytes": 2190,
+          "sha256": "9371263a66afaee79d3b7362b2bd455af8faa860230491e21df7f9fbe25bbe9b",
+          "relativePath": "proxy-lookup.c",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/sdk.completion",
+          "bytes": 746,
+          "sha256": "22f41610dea842890955032af30efdb60e80f310e95a04e57ab36b10e0376923",
+          "relativePath": "sdk.completion",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/SystemInfo.cpp",
+          "bytes": 24501,
+          "sha256": "d212e1bbe75a9f81443126701324c9c44c3ed5750dd9822eba754a1799ed13b3",
+          "relativePath": "SystemInfo.cpp",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/SystemInfo.h",
+          "bytes": 10720,
+          "sha256": "402c51eba82453a76f5110f4754bb1005df507a6e4532574c2b9627ff4e1dc81",
+          "relativePath": "SystemInfo.h",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/update-via-pacman.bat.in",
+          "bytes": 3705,
+          "sha256": "cb27fa8fd043ebe282ee96771de7e3d02af619542a60b54bddfabcd685c1ae0d",
+          "relativePath": "update-via-pacman.bat.in",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/vi",
+          "bytes": 25,
+          "sha256": "640d04d2a2da709419188a986d5e5550ad30df23c7ea9be1a389c37a6b917994",
+          "relativePath": "vi",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/vimrc",
+          "bytes": 2904,
+          "sha256": "e36a3b93b8a33b0a74619f2449ed6d56ed54e4e2938b97070bce4926f1f44054",
+          "relativePath": "vimrc",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/WhoUses.cpp",
+          "bytes": 6655,
+          "sha256": "8433a9e72b3bc9c3bc7903b54b868399bdb17a6c8de4af4dd5450dd42859c898",
+          "relativePath": "WhoUses.cpp",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/wordpad",
+          "bytes": 635,
+          "sha256": "d51229e5ec3653782a2c09aa5ad9af8f159aba94bc28498d7f358c33399b313d",
+          "relativePath": "wordpad",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/git-extra/zzz_rm_stackdumps.sh",
+          "bytes": 313,
+          "sha256": "97e89689d91747ddb5ee873ae864aebcbb8d0364a52fa198db1e439ee2965b9b",
+          "relativePath": "zzz_rm_stackdumps.sh",
+          "recipeDigestListed": true
+        }
+      ]
+    },
+    {
+      "repository": "build-extra",
+      "folder": "mingw-w64-git-credential-manager",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/mingw-w64-git-credential-manager/PKGBUILD",
+        "bytes": 1620,
+        "sha256": "f7c2a054eea596bea2db29ff89065789a758edadc95e8293abb826010d384566"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/mingw-w64-git-credential-manager/git-credential-manager.install",
+          "bytes": 168,
+          "sha256": "fddc1b4bca51ae269454db5ea1ad8497792b1782b5241e002cba0ec23112c6ad",
+          "relativePath": "git-credential-manager.install",
+          "recipeDigestListed": false
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/mingw-w64-git-credential-manager/PKGBUILD",
+          "bytes": 1620,
+          "sha256": "f7c2a054eea596bea2db29ff89065789a758edadc95e8293abb826010d384566",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "build-extra",
+      "folder": "mingw-w64-wintoast",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/mingw-w64-wintoast/PKGBUILD",
+        "bytes": 1317,
+        "sha256": "d19219e08f621c813ba40a76ecc61e6c62fd27250faed0a7959feea7052e9a28"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/build-extra/mingw-w64-wintoast/PKGBUILD",
+          "bytes": 1317,
+          "sha256": "d19219e08f621c813ba40a76ecc61e6c62fd27250faed0a7959feea7052e9a28",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    },
+    {
+      "repository": "MINGW-packages",
+      "folder": "mingw-w64-curl",
+      "recipe": {
+        "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-curl/PKGBUILD",
+        "bytes": 9753,
+        "sha256": "e48eed1eeb45a7fdc31cc248fa301bb5a3999a8233edc50b41cb22cc4792c6f3"
+      },
+      "files": [
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-curl/0001-Make-cURL-relocatable.patch",
+          "bytes": 6089,
+          "sha256": "36132e2fec731f863a28153995be29a49158f457d5e1ad3dc577d5c23a827594",
+          "relativePath": "0001-Make-cURL-relocatable.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-curl/0002-Hack-make-relocation-work-inside-libexec-git-core-an.patch",
+          "bytes": 3025,
+          "sha256": "089a62a2e389c70dd40c5fdf80ee69d46f083b105101123b9f5a07dc24411bb4",
+          "relativePath": "0002-Hack-make-relocation-work-inside-libexec-git-core-an.patch",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-curl/pathtools.c",
+          "bytes": 15190,
+          "sha256": "08209cbf1633fa92eae7e5d28f95f8df9d6184cc20fa878c99aec4709bb257fd",
+          "relativePath": "pathtools.c",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-curl/pathtools.h",
+          "bytes": 1923,
+          "sha256": "965d3921ec4fdeec94a2718bc2c85ce5e1a00ea0e499330a554074a7ae15dfc6",
+          "relativePath": "pathtools.h",
+          "recipeDigestListed": true
+        },
+        {
+          "path": "build/evidence/final-license-20261104/selected-recipes/MINGW-packages/mingw-w64-curl/PKGBUILD",
+          "bytes": 9753,
+          "sha256": "e48eed1eeb45a7fdc31cc248fa301bb5a3999a8233edc50b41cb22cc4792c6f3",
+          "relativePath": "PKGBUILD",
+          "recipeDigestListed": false
+        }
+      ]
+    }
+  ],
+  "upstreamSources": [
+    {
+      "component": "bash",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2.tar.gz",
+      "expected": "a139c166df7ff4471c5e0733051642ee5556c1cc8a4a78f145583c5c81ab32fb",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2.tar.gz",
+      "path": "upstream-sources\\bash\\bash-5.2.tar.gz",
+      "bytes": 10950833,
+      "sha256": "a139c166df7ff4471c5e0733051642ee5556c1cc8a4a78f145583c5c81ab32fb",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "gnutls",
+      "url": "https://gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.4.tar.xz",
+      "expected": "2bea4e154794f3f00180fa2a5c51fe8b005ac7a31cd58bd44cdfa7f36ebc3a9b",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.4.tar.xz",
+      "path": "upstream-sources\\gnutls\\gnutls-3.8.4.tar.xz",
+      "bytes": 6487520,
+      "sha256": "2bea4e154794f3f00180fa2a5c51fe8b005ac7a31cd58bd44cdfa7f36ebc3a9b",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "mintty",
+      "url": "https://github.com/mintty/mintty/archive/3.8.1.tar.gz",
+      "expected": "ebe6669017af92a449613e2a45a959be0894fe63516eee0c9dcf0c9532365156",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://codeload.github.com/mintty/mintty/tar.gz/refs/tags/3.8.1",
+      "path": "upstream-sources\\mintty\\3.8.1.tar.gz",
+      "bytes": 3727103,
+      "sha256": "ebe6669017af92a449613e2a45a959be0894fe63516eee0c9dcf0c9532365156",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "perl",
+      "url": "https://www.cpan.org/src/5.0/perl-5.38.2.tar.xz",
+      "expected": "d91115e90b896520e83d4de6b52f8254ef2b70a8d545ffab33200ea9f1cf29e8",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://www.cpan.org/src/5.0/perl-5.38.2.tar.xz",
+      "path": "upstream-sources\\perl\\perl-5.38.2.tar.xz",
+      "bytes": 13679524,
+      "sha256": "d91115e90b896520e83d4de6b52f8254ef2b70a8d545ffab33200ea9f1cf29e8",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "perl-Clone",
+      "url": "https://www.cpan.org/authors/id/G/GA/GARU/Clone-0.46.tar.gz",
+      "expected": "f8bb1010364e94c7cc8bba25681cd9fd737ec2935a8be960ac53099359729fc679190a115dd082fccd239b35762dee2b3be3adbddce37e4ceae6fe934fbad545",
+      "algorithm": "sha512",
+      "resolvedUrl": "https://www.cpan.org/authors/id/G/GA/GARU/Clone-0.46.tar.gz",
+      "path": "upstream-sources\\perl-Clone\\Clone-0.46.tar.gz",
+      "bytes": 138722,
+      "sha256": "aadeed5e4c8bd6bbdf68c0dd0066cb513e16ab9e5b4382dc4a0aafd55890697b",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "perl-HTML-Parser",
+      "url": "https://www.cpan.org/authors/id/O/OA/OALDERS/HTML-Parser-3.81.tar.gz",
+      "expected": "c0910a5c8f92f8817edd06ccfd224ba1c2ebe8c10f551f032587a1fc83d62ff2",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://www.cpan.org/authors/id/O/OA/OALDERS/HTML-Parser-3.81.tar.gz",
+      "path": "upstream-sources\\perl-HTML-Parser\\HTML-Parser-3.81.tar.gz",
+      "bytes": 148351,
+      "sha256": "c0910a5c8f92f8817edd06ccfd224ba1c2ebe8c10f551f032587a1fc83d62ff2",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "perl-Net-SSLeay",
+      "url": "https://cpan.metacpan.org/authors/id/C/CH/CHRISN/Net-SSLeay-1.92.tar.gz",
+      "expected": "47c2f2b300f2e7162d71d699f633dd6a35b0625a00cbda8c50ac01144a9396a9",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://cpan.metacpan.org/authors/id/C/CH/CHRISN/Net-SSLeay-1.92.tar.gz",
+      "path": "upstream-sources\\perl-Net-SSLeay\\Net-SSLeay-1.92.tar.gz",
+      "bytes": 555930,
+      "sha256": "47c2f2b300f2e7162d71d699f633dd6a35b0625a00cbda8c50ac01144a9396a9",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "perl-TermReadKey",
+      "url": "https://www.cpan.org/authors/id/J/JS/JSTOWE/TermReadKey-2.38.tar.gz",
+      "expected": "5a645878dc570ac33661581fbb090ff24ebce17d43ea53fd22e105a856a47290",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://www.cpan.org/authors/id/J/JS/JSTOWE/TermReadKey-2.38.tar.gz",
+      "path": "upstream-sources\\perl-TermReadKey\\TermReadKey-2.38.tar.gz",
+      "bytes": 85164,
+      "sha256": "5a645878dc570ac33661581fbb090ff24ebce17d43ea53fd22e105a856a47290",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "subversion",
+      "url": "https://archive.apache.org/dist/subversion/subversion-1.14.2.tar.bz2",
+      "expected": "c9130e8d0b75728a66f0e7038fc77052e671830d785b5616aad53b4810d3cc28",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://archive.apache.org/dist/subversion/subversion-1.14.2.tar.bz2",
+      "path": "upstream-sources\\subversion\\subversion-1.14.2.tar.bz2",
+      "bytes": 8606570,
+      "sha256": "c9130e8d0b75728a66f0e7038fc77052e671830d785b5616aad53b4810d3cc28",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "mingw-w64-connect",
+      "url": "https://github.com/gotoh/ssh-connect/archive/1.105.tar.gz",
+      "expected": "96c50fefe7ecf015cf64ba6cec9e421ffd3b18fef809f59961ef9229df528f3e",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://codeload.github.com/gotoh/ssh-connect/tar.gz/refs/tags/1.105",
+      "path": "upstream-sources\\mingw-w64-connect\\1.105.tar.gz",
+      "bytes": 40778,
+      "sha256": "96c50fefe7ecf015cf64ba6cec9e421ffd3b18fef809f59961ef9229df528f3e",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "mingw-w64-xpdf",
+      "url": "https://dl.xpdfreader.com/old/xpdf-4.00.tar.gz",
+      "expected": "ff3d92c42166e35b1ba6aec9b5f0adffb5fc05a3eb95dc49505b6e344e4216d6",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://dl.xpdfreader.com/old/xpdf-4.00.tar.gz",
+      "path": "upstream-sources\\mingw-w64-xpdf\\xpdf-4.00.tar.gz",
+      "bytes": 854175,
+      "sha256": "ff3d92c42166e35b1ba6aec9b5f0adffb5fc05a3eb95dc49505b6e344e4216d6",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "mingw-w64-git-credential-manager",
+      "url": "https://github.com/git-ecosystem/git-credential-manager/archive/v2.6.1.zip",
+      "expected": "550f8a8ca88e6519dab6a59e2c1b80c6b1f262e6337bf5b981e133c4e81c0a85",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://codeload.github.com/git-ecosystem/git-credential-manager/zip/refs/tags/v2.6.1",
+      "path": "upstream-sources\\mingw-w64-git-credential-manager\\v2.6.1.zip",
+      "bytes": 2430664,
+      "sha256": "550f8a8ca88e6519dab6a59e2c1b80c6b1f262e6337bf5b981e133c4e81c0a85",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-001",
+      "expected": "f42f2fee923bc2209f406a1892772121c467f44533bedfe00a176139da5d310a",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-001",
+      "path": "upstream-sources\\bash-patch\\bash52-001",
+      "bytes": 1381,
+      "sha256": "f42f2fee923bc2209f406a1892772121c467f44533bedfe00a176139da5d310a",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-002",
+      "expected": "45cc5e1b876550eee96f95bffb36c41b6cb7c07d33f671db5634405cd00fd7b8",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-002",
+      "path": "upstream-sources\\bash-patch\\bash52-002",
+      "bytes": 1328,
+      "sha256": "45cc5e1b876550eee96f95bffb36c41b6cb7c07d33f671db5634405cd00fd7b8",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-003",
+      "expected": "6a090cdbd334306fceacd0e4a1b9e0b0678efdbbdedbd1f5842035990c8abaff",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-003",
+      "path": "upstream-sources\\bash-patch\\bash52-003",
+      "bytes": 2157,
+      "sha256": "6a090cdbd334306fceacd0e4a1b9e0b0678efdbbdedbd1f5842035990c8abaff",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-004",
+      "expected": "38827724bba908cf5721bd8d4e595d80f02c05c35f3dd7dbc4cd3c5678a42512",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-004",
+      "path": "upstream-sources\\bash-patch\\bash52-004",
+      "bytes": 2016,
+      "sha256": "38827724bba908cf5721bd8d4e595d80f02c05c35f3dd7dbc4cd3c5678a42512",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-005",
+      "expected": "ece0eb544368b3b4359fb8464caa9d89c7a6743c8ed070be1c7d599c3675d357",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-005",
+      "path": "upstream-sources\\bash-patch\\bash52-005",
+      "bytes": 1515,
+      "sha256": "ece0eb544368b3b4359fb8464caa9d89c7a6743c8ed070be1c7d599c3675d357",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-006",
+      "expected": "d1e0566a257d149a0d99d450ce2885123f9995e9c01d0a5ef6df7044a72a468c",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-006",
+      "path": "upstream-sources\\bash-patch\\bash52-006",
+      "bytes": 8790,
+      "sha256": "d1e0566a257d149a0d99d450ce2885123f9995e9c01d0a5ef6df7044a72a468c",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-007",
+      "expected": "2500a3fc21cb08133f06648a017cebfa27f30ea19c8cbe8dfefdf16227cfd490",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-007",
+      "path": "upstream-sources\\bash-patch\\bash52-007",
+      "bytes": 9072,
+      "sha256": "2500a3fc21cb08133f06648a017cebfa27f30ea19c8cbe8dfefdf16227cfd490",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-008",
+      "expected": "6b4bd92fd0099d1bab436b941875e99e0cb3c320997587182d6267af1844b1e8",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-008",
+      "path": "upstream-sources\\bash-patch\\bash52-008",
+      "bytes": 1771,
+      "sha256": "6b4bd92fd0099d1bab436b941875e99e0cb3c320997587182d6267af1844b1e8",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-009",
+      "expected": "f95a817882eaeb0cb78bce82859a86bbb297a308ced730ebe449cd504211d3cd",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-009",
+      "path": "upstream-sources\\bash-patch\\bash52-009",
+      "bytes": 1316,
+      "sha256": "f95a817882eaeb0cb78bce82859a86bbb297a308ced730ebe449cd504211d3cd",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-010",
+      "expected": "c7705e029f752507310ecd7270aef437e8043a9959e4d0c6065a82517996c1cd",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-010",
+      "path": "upstream-sources\\bash-patch\\bash52-010",
+      "bytes": 2045,
+      "sha256": "c7705e029f752507310ecd7270aef437e8043a9959e4d0c6065a82517996c1cd",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-011",
+      "expected": "831b5f25bf3e88625f3ab315043be7498907c551f86041fa3b914123d79eb6f4",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-011",
+      "path": "upstream-sources\\bash-patch\\bash52-011",
+      "bytes": 1229,
+      "sha256": "831b5f25bf3e88625f3ab315043be7498907c551f86041fa3b914123d79eb6f4",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-012",
+      "expected": "2fb107ce1fb8e93f36997c8b0b2743fc1ca98a454c7cc5a3fcabec533f67d42c",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-012",
+      "path": "upstream-sources\\bash-patch\\bash52-012",
+      "bytes": 9107,
+      "sha256": "2fb107ce1fb8e93f36997c8b0b2743fc1ca98a454c7cc5a3fcabec533f67d42c",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-013",
+      "expected": "094b4fd81bc488a26febba5d799689b64d52a5505b63e8ee854f48d356bc7ce6",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-013",
+      "path": "upstream-sources\\bash-patch\\bash52-013",
+      "bytes": 1503,
+      "sha256": "094b4fd81bc488a26febba5d799689b64d52a5505b63e8ee854f48d356bc7ce6",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-014",
+      "expected": "3ef9246f2906ef1e487a0a3f4c647ae1c289cbd8459caa7db5ce118ef136e624",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-014",
+      "path": "upstream-sources\\bash-patch\\bash52-014",
+      "bytes": 3245,
+      "sha256": "3ef9246f2906ef1e487a0a3f4c647ae1c289cbd8459caa7db5ce118ef136e624",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-015",
+      "expected": "ef73905169db67399a728e238a9413e0d689462cb9b72ab17a05dba51221358a",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-015",
+      "path": "upstream-sources\\bash-patch\\bash52-015",
+      "bytes": 8088,
+      "sha256": "ef73905169db67399a728e238a9413e0d689462cb9b72ab17a05dba51221358a",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-016",
+      "expected": "155853bc5bd10e40a9bea369fb6f50a203a7d0358e9e32321be0d9fa21585915",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-016",
+      "path": "upstream-sources\\bash-patch\\bash52-016",
+      "bytes": 1225,
+      "sha256": "155853bc5bd10e40a9bea369fb6f50a203a7d0358e9e32321be0d9fa21585915",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-017",
+      "expected": "1c48cecbc9b7b4217990580203b7e1de19c4979d0bd2c0e310167df748df2c89",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-017",
+      "path": "upstream-sources\\bash-patch\\bash52-017",
+      "bytes": 1396,
+      "sha256": "1c48cecbc9b7b4217990580203b7e1de19c4979d0bd2c0e310167df748df2c89",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-018",
+      "expected": "4641dd49dd923b454dd0a346277907090410f5d60a29a2de3b82c98e49aaaa80",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-018",
+      "path": "upstream-sources\\bash-patch\\bash52-018",
+      "bytes": 151467,
+      "sha256": "4641dd49dd923b454dd0a346277907090410f5d60a29a2de3b82c98e49aaaa80",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-019",
+      "expected": "325c26860ad4bba8558356c4ab914ac57e7b415dac6f5aae86b9b05ccb7ed282",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-019",
+      "path": "upstream-sources\\bash-patch\\bash52-019",
+      "bytes": 2548,
+      "sha256": "325c26860ad4bba8558356c4ab914ac57e7b415dac6f5aae86b9b05ccb7ed282",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-020",
+      "expected": "b6fc252aeb95ce67c9b017d29d81e8a5e285db4bf20d4ec8cdca35892be5c01d",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-020",
+      "path": "upstream-sources\\bash-patch\\bash52-020",
+      "bytes": 1459,
+      "sha256": "b6fc252aeb95ce67c9b017d29d81e8a5e285db4bf20d4ec8cdca35892be5c01d",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-021",
+      "expected": "8334b88117ad047598f23581aeb0c66c0248cdd77abc3b4e259133aa307650cd",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-021",
+      "path": "upstream-sources\\bash-patch\\bash52-021",
+      "bytes": 1890,
+      "sha256": "8334b88117ad047598f23581aeb0c66c0248cdd77abc3b4e259133aa307650cd",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-022",
+      "expected": "78b5230a49594ec30811e72dcd0f56d1089710ec7828621022d08507aa57e470",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-022",
+      "path": "upstream-sources\\bash-patch\\bash52-022",
+      "bytes": 1305,
+      "sha256": "78b5230a49594ec30811e72dcd0f56d1089710ec7828621022d08507aa57e470",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-023",
+      "expected": "af905502e2106c8510ba2085aa2b56e64830fc0fdf6ee67ebb459ac11696dcd3",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-023",
+      "path": "upstream-sources\\bash-patch\\bash52-023",
+      "bytes": 1817,
+      "sha256": "af905502e2106c8510ba2085aa2b56e64830fc0fdf6ee67ebb459ac11696dcd3",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-024",
+      "expected": "971534490117eb05d97d7fd81f5f9d8daf927b4d581231844ffae485651b02c3",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-024",
+      "path": "upstream-sources\\bash-patch\\bash52-024",
+      "bytes": 2298,
+      "sha256": "971534490117eb05d97d7fd81f5f9d8daf927b4d581231844ffae485651b02c3",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-025",
+      "expected": "5138f487e7cf71a6323dc81d22419906f1535b89835cc2ff68847e1a35613075",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-025",
+      "path": "upstream-sources\\bash-patch\\bash52-025",
+      "bytes": 1454,
+      "sha256": "5138f487e7cf71a6323dc81d22419906f1535b89835cc2ff68847e1a35613075",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-026",
+      "expected": "96ee1f549aa0b530521e36bdc0ba7661602cfaee409f7023cac744dd42852eac",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-026",
+      "path": "upstream-sources\\bash-patch\\bash52-026",
+      "bytes": 1372,
+      "sha256": "96ee1f549aa0b530521e36bdc0ba7661602cfaee409f7023cac744dd42852eac",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-027",
+      "expected": "e12a890a2e4f0d9c6ec1ce65b73da4fe116c8e4209bac8ac9dc4cd96f486ab39",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-027",
+      "path": "upstream-sources\\bash-patch\\bash52-027",
+      "bytes": 1881,
+      "sha256": "e12a890a2e4f0d9c6ec1ce65b73da4fe116c8e4209bac8ac9dc4cd96f486ab39",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-028",
+      "expected": "6042780ba2893daca4a3f0f9b65728592cd7bb6d4cebe073855a6aad4d63aac1",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-028",
+      "path": "upstream-sources\\bash-patch\\bash52-028",
+      "bytes": 1571,
+      "sha256": "6042780ba2893daca4a3f0f9b65728592cd7bb6d4cebe073855a6aad4d63aac1",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-029",
+      "expected": "125cacb37e625471924b3ee06c54cb1bf21b3b7fe0e569d24a681b0ec4a29987",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-029",
+      "path": "upstream-sources\\bash-patch\\bash52-029",
+      "bytes": 3619,
+      "sha256": "125cacb37e625471924b3ee06c54cb1bf21b3b7fe0e569d24a681b0ec4a29987",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-030",
+      "expected": "c3ff73230e123acdb5ac216921a386df8f74340459533d776d02811a1f76698f",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-030",
+      "path": "upstream-sources\\bash-patch\\bash52-030",
+      "bytes": 4111,
+      "sha256": "c3ff73230e123acdb5ac216921a386df8f74340459533d776d02811a1f76698f",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-031",
+      "expected": "c2d1b7be2df771126105020af7fafa00fffd4deff4a4e45d60fc6a235bcba795",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-031",
+      "path": "upstream-sources\\bash-patch\\bash52-031",
+      "bytes": 1159,
+      "sha256": "c2d1b7be2df771126105020af7fafa00fffd4deff4a4e45d60fc6a235bcba795",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-032",
+      "expected": "7b9c77daeca93ff711781d7537234166e83ed9835ce1ee7dcd5742319c372a16",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-032",
+      "path": "upstream-sources\\bash-patch\\bash52-032",
+      "bytes": 1529,
+      "sha256": "7b9c77daeca93ff711781d7537234166e83ed9835ce1ee7dcd5742319c372a16",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-033",
+      "expected": "013ec6cc10ad98060a7c34ed5c11187bcc5bf4510f32de0d545db89a9a52a2e2",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-033",
+      "path": "upstream-sources\\bash-patch\\bash52-033",
+      "bytes": 2131,
+      "sha256": "013ec6cc10ad98060a7c34ed5c11187bcc5bf4510f32de0d545db89a9a52a2e2",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-034",
+      "expected": "899fbb3b338048fe52a9c8252bf65ef1194cdff4f7a3fb3316f5f2396143232e",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-034",
+      "path": "upstream-sources\\bash-patch\\bash52-034",
+      "bytes": 4134,
+      "sha256": "899fbb3b338048fe52a9c8252bf65ef1194cdff4f7a3fb3316f5f2396143232e",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-035",
+      "expected": "821a0a47fa692bb0a39482728b1b396bf951e2912768fea6f3026c813c1913e5",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-035",
+      "path": "upstream-sources\\bash-patch\\bash52-035",
+      "bytes": 3413,
+      "sha256": "821a0a47fa692bb0a39482728b1b396bf951e2912768fea6f3026c813c1913e5",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-036",
+      "expected": "15c93f4936a5e5b88301f3ede767a23d3dd19635af2f3a91fb4cc0e560ca9057",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-036",
+      "path": "upstream-sources\\bash-patch\\bash52-036",
+      "bytes": 5941,
+      "sha256": "15c93f4936a5e5b88301f3ede767a23d3dd19635af2f3a91fb4cc0e560ca9057",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "bash-patch",
+      "url": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-037",
+      "expected": "8a2c1c3b5125d9ae5b47882f7d2ddf9648805f8c67c13aa5ea7efeac475cda94",
+      "algorithm": "sha256",
+      "resolvedUrl": "https://ftp.gnu.org/gnu/bash/bash-5.2-patches/bash52-037",
+      "path": "upstream-sources\\bash-patch\\bash52-037",
+      "bytes": 2835,
+      "sha256": "8a2c1c3b5125d9ae5b47882f7d2ddf9648805f8c67c13aa5ea7efeac475cda94",
+      "recipeHashMatches": true
+    },
+    {
+      "component": "mingw-w64-curl",
+      "path": "upstream-sources\\mingw-w64-curl\\curl-8.17.0.tar.bz2",
+      "sha256": "230032528ce5f85594d4f3eace63364c4244ccc3c801b7f8db1982722f2761f4",
+      "bytes": 3229437,
+      "recipeHashMatches": true,
+      "sourceUrl": "https://github.com/curl/curl/releases/download/curl-8_17_0/curl-8.17.0.tar.bz2",
+      "recipeContainsAlternateNames": true,
+      "recipeContainsAlternatePackaging": true,
+      "recipeCommit": "3cff9e7bee9b3ed48ec78b49665b423801c6eac6"
+    }
+  ],
+  "winToast": {
+    "commit": "a44fa024e2cff67d09dc6a1b0ae0f957f1a0d18c",
+    "tag": "g4w-20221103-01",
+    "archive": {
+      "path": "build/evidence/final-license-20261104/WinToast-a44fa024e2cff67d09dc6a1b0ae0f957f1a0d18c.tar.gz",
+      "bytes": 129302,
+      "sha256": "c8085b77d9819b75ab6774950365b9d4e26c88ea22c150ca235794d7a1b9dd58"
+    }
+  },
+  "gitExtra": {
+    "commit": "f684e74d55944f0361b72a5fdcc23549f813cf41",
+    "versionBasis": "Installed package suffix f684e74d5; dynamic pkgver function, literal PKGBUILD pkgver is older",
+    "checksumCaveat": "git-credential-helper-selector.manifest at this exact commit is not equal to its literal PKGBUILD checksum; source retained unchanged, recipe not executed or repaired"
+  },
+  "mappingCorrections": {
+    "grep": "epoch 1 encoded as 1~ in official source filename; exact 3.0-7 recipe and patch collected",
+    "curl": "MSYS2 source candidate is not GFW openssl-alternate recipe; GFW conditional pkgname and package_curl-openssl-alternate plus its upstream source and two patches collected",
+    "perlTermReadKey": "GFW recipe explicitly names perl-TermReadKey 2.38-9; fixed upstream tar matches recipe"
+  },
+  "remaining": [
+    "Distribution-side material bundle and component license mapping require final review before publication",
+    "No rebuild, binary reproducibility proof or PGP signature verification performed"
+  ]
+}

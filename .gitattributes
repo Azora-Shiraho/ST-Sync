@@ -13,3 +13,9 @@
 *.ps1 text eol=crlf
 *.cmd text eol=crlf
 *.bat text eol=crlf
+
+# Preserve original third-party legal documents and their formatting.
+docs/release/third-party/Windows-SDK-10.0.26100.0-license.rtf binary
+docs/release/third-party/Windows-SDK-10.0.26100.0-third-party-notices.rtf binary
+docs/release/third-party/DXC-NuGet-1.8.2502.8-LICENSE-MS.txt -text whitespace=-blank-at-eol
+docs/release/third-party/VS2022-BuildTools-terms.txt -text whitespace=-blank-at-eol

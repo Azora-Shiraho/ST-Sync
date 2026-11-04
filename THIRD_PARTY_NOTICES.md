@@ -6,6 +6,8 @@
 
 更新的[PortableGit与微软组件来源核查](docs/release/0.1.1-PortableGit与微软组件来源核查.md)已定位PATH中的Obsidian/Electron DirectX副本、MSVC具体文件，并提供逐包源码候选清单；复制来源确证不等于全部分发条件闭合。原Windows双版本包及Android包字节保持不变。
 
+[2026-11-04材料收拢](docs/release/0.1.1-首发许可材料收拢-20261104.md)已实际取回PortableGit剩余源包和定制补丁，准备独立源码审阅包，并补SDK原始条款及DXIL程序内容匹配。当前重签DXIL文件的分发资格和有效VS工具许可事实仍未确认；这些事实不由已下载许可文本自动解决。下表保留最初草案范围，后续状态以补充记录为准。
+
 本次核对针对Windows ZIP SHA256 `1a63cb1b4ff1050e72cf6cbfa9d2b9616910765673f5f8c0dc2778bd94c78d8a`和Android code3 APK SHA256 `3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662`。
 
 ## Windows

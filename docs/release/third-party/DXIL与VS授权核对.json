@@ -1,0 +1,103 @@
+{
+  "date": "2026-11-04",
+  "candidateDxilSha256": "6012fcaac9d2947ed9bae8b92228f8672d517c0af2d74afb251d6ef4c40ddd4a",
+  "sdkComparison": [
+    {
+      "path": "C:\\Program Files (x86)\\Windows Kits\\10\\Redist\\D3D\\x64\\dxil.dll",
+      "sha256": "95ac1bb413178c4596f49498e912c270f8f343282b63840f174cbf5154ad1557",
+      "imageDigest": "c00269bc1802cff3d2f9117dcd0cf44be3c2337e4e91a4cdf7765825e0918ab8",
+      "candidateImageMatches": true
+    },
+    {
+      "path": "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\dxil.dll",
+      "sha256": "fda4dde92222ddb8564c3173ce48faa56f7e1c7b46b0b67dada1182ee07a4123",
+      "imageDigest": "c00269bc1802cff3d2f9117dcd0cf44be3c2337e4e91a4cdf7765825e0918ab8",
+      "candidateImageMatches": true
+    }
+  ],
+  "comparisonExcludes": [
+    "PE checksum",
+    "security directory entry",
+    "certificate table"
+  ],
+  "redistributionList": "https://learn.microsoft.com/en-us/legal/windows-sdk/redist",
+  "sdkTermsLocalSource": "Windows Kits/10/Licenses/10.0.26100.0",
+  "sdkFiles": [
+    {
+      "path": "docs/release/third-party/Windows-SDK-10.0.26100.0-license.rtf",
+      "bytes": 248573,
+      "sha256": "0f4a26ac9dc50066f8a1bfeaaf3f092d1b9e4791df5487b9f3c31e7c3dc4d7f5"
+    },
+    {
+      "path": "docs/release/third-party/Windows-SDK-10.0.26100.0-third-party-notices.rtf",
+      "bytes": 22279,
+      "sha256": "ebb6640a8246b39b70322c5cec9aad7a71e86ea7b86c9c604d3a7f3ff1b30e89"
+    }
+  ],
+  "nugetPackages": [
+    {
+      "version": "1.8.2502.8",
+      "url": "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.DXC/1.8.2502.8",
+      "status": 200,
+      "responseHeaders": {
+        "Content-Length": "47970984",
+        "Content-Range": null,
+        "Content-Type": "application/octet-stream",
+        "Content-Encoding": null
+      },
+      "path": "Microsoft.Direct3D.DXC.1.8.2502.8.nupkg",
+      "bytes": 47970984,
+      "sha256": "44b0b17c972acfe1129d1d35e59f6a620149a9af084eabcc848013e97d9e9518",
+      "acceptedAsZip": true,
+      "licenseFiles": [
+        "Microsoft.Direct3D.DXC.nuspec",
+        "build/native/include/hlsl/README.txt",
+        "LICENSE-LLVM.txt",
+        "LICENSE-MS.txt"
+      ],
+      "dxil": [
+        {
+          "entry": "build/native/bin/x64/dxil.dll",
+          "sha256": "62736e99aa534a942873f92b881a71b2cb6ad62b8d7481ea7a8ad8e9888a8056",
+          "imageDigest": "596a3b2301c9802059d98bda7b77c8a61987fcfbdb3e2109be345217a03e6ad7",
+          "candidateProgramMatches": false
+        }
+      ]
+    },
+    {
+      "version": "1.8.2505.28",
+      "url": "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.DXC/1.8.2505.28",
+      "status": 200,
+      "responseHeaders": {
+        "Content-Length": "48422890",
+        "Content-Range": null,
+        "Content-Type": "application/octet-stream",
+        "Content-Encoding": null
+      },
+      "path": "Microsoft.Direct3D.DXC.1.8.2505.28.nupkg",
+      "bytes": 48422890,
+      "sha256": "d47f68de740f1d0b5c63f89dc3ab2bdc86251ba8205d4c1ffa72d799e55e30d2",
+      "acceptedAsZip": true,
+      "licenseFiles": [
+        "Microsoft.Direct3D.DXC.nuspec",
+        "build/native/include/hlsl/README.txt",
+        "LICENSE-LLVM.txt",
+        "LICENSE-MS.txt"
+      ],
+      "dxil": [
+        {
+          "entry": "build/native/bin/x64/dxil.dll",
+          "sha256": "18fd73e06fc10e02a01885d8c282264c8f37bd2cf9a735d7700e231e94ea0376",
+          "imageDigest": "481f8b30c1307b17124afaab824769a165728166ec4fab37e99452389f2b7794",
+          "candidateProgramMatches": false
+        }
+      ]
+    }
+  ],
+  "nugetApplicability": "Valid reference packages, neither DXIL program image matches candidate. LICENSE-MS is reference only, not proof of candidate rights.",
+  "blocker": "SDK redistribution list requires unmodified object code; candidate is Dynalist-signed, not byte-identical to SDK. Current material does not establish authorization to redistribute that exact resigned file.",
+  "proposedResolution": "In a new candidate only, pin original SDK Redist/D3D/x64/dxil.dll, include applicable SDK terms/notices and confirm distribution conditions; retain existing frozen packages unchanged. Alternatively obtain explicit upstream authorization for exact resigned candidate.",
+  "buildToolsQuestion": "本次编译ST-Sync时，BuildTools是依据有效的Visual Studio Community、Professional或Enterprise许可使用的吗？若是Community，请说明是个人开发还是组织项目；若只安装BuildTools且不确定，请直接说明。无需提供密钥、密码或账号。",
+  "buildToolsAuthority": "https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/",
+  "buildToolsUnconfirmed": "Installed tools, Apache2 project license and valid runtime file origin do not answer the valid Visual Studio product license prerequisite; open-source-dependency exception is limited to third-party components."
+}

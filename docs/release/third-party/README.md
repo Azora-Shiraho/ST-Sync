@@ -8,3 +8,13 @@
 - Electron.LICENSE.txt：相应Electron原始MIT许可。
 
 原始获取来源、限定及首发缺项见[来源核查](../0.1.1-PortableGit与微软组件来源核查.md)。Microsoft二进制条款和工具授权须分别核对，不能将本目录中的开源许可统一套用到全部DLL。
+
+2026-11-04补充材料见[首发许可材料收拢](../0.1.1-首发许可材料收拢-20261104.md)：
+
+- PortableGit-2.52.0-supplemental-sources.json：新增4个官方源包、定制配方/源码/补丁、epoch和变体映射修正；不改写前一清单的历史状态。
+- DXIL与VS授权核对.json：SDK程序内容绑定、NuGet不同版本的排除结果、实际阻碍及负责人需要确认的VS使用依据。
+- Windows-SDK-10.0.26100.0-license.rtf、Windows-SDK-10.0.26100.0-third-party-notices.rtf：本机已安装SDK Licenses目录的原始文件，逐字节复制，摘要在JSON中。
+- DXC-NuGet-1.8.2502.8-LICENSE-MS.txt：完整有效官方NuGet包内原文；该包DXIL不匹配候选，**仅为参考，不是候选的适用许可认定**。
+- VS2022-BuildTools-terms.txt：已取得官方DOCX的文本提取版；原始DOCX保留本地证据目录，适用版本及授权问题见收拢记录。
+
+这些材料不包含密钥、用户资料、APK或应用二进制；本地大型源码材料包未提交Git或发布。
