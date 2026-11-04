@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+    id 'org.jetbrains.kotlin.android' version '2.0.21'
+}
+
+android {
+    namespace 'stsync.bootstrap.store.tests'
+    compileSdk 35
+    defaultConfig { applicationId 'stsync.bootstrap.store.tests'; minSdk 26; targetSdk 35 }
+    testOptions { unitTests.includeAndroidResources = true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+kotlin {
+    compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
+    sourceSets.main.kotlin {
+        srcDir '../../../apps/android/app/src/main/kotlin/stsync/android'
+        include 'BootstrapFiles.kt', 'BootstrapProtocol.kt', 'BootstrapImportAdapter.kt', 'InstanceBootstrapStore.kt'
+    }
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+tasks.withType(Test).configureEach {
+    maxHeapSize = '768m'
+    ['http.proxyHost', 'http.proxyPort', 'https.proxyHost', 'https.proxyPort', 'javax.net.ssl.trustStore', 'user.home'].each { p ->
+        if (System.getProperty(p)) systemProperty p, System.getProperty(p)
+    }
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    testLogging { events 'passed', 'failed', 'skipped'; showStandardStreams = true; exceptionFormat = 'full' }
+}
