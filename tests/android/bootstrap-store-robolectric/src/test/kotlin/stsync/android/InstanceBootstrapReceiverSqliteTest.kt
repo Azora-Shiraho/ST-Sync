@@ -359,9 +359,10 @@ class InstanceBootstrapReceiverSqliteTest {
                 s.await("Commit uncertainty must settle") { !s.receiver.isActive() && s.receiver.stateFlow.value.phase in setOf("completion_unknown", "ready_for_import", "failed", "cancelled", "persistence_failed") }
                 assertEquals("completion_unknown", s.receiver.stateFlow.value.phase)
                 assertEquals(1, s.completionReads.get()); assertEquals(writes, s.stateWrites.get())
-                // The writer can still read its open inode. That is deliberately
-                // insufficient proof: the independent path read failed.
-                assertEquals("completion_pending", s.store.job(s.id)!!.state)
+                // A failed independent path read disables this Store, including
+                // its cached writer. Inspect committed state only after reopen.
+                assertTrue(runCatching { s.store.job(s.id) }.isFailure)
+                assertTrue(runCatching { s.store.state(s.id, "failed") }.isFailure)
                 assertFalse(path.exists())
             } finally { if (held.exists()) assertTrue(held.renameTo(path)) }
             s.reopen()

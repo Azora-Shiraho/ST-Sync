@@ -32,6 +32,12 @@ T1 结果 UNKNOWN 时不会进入 T2，重建后依旧无许可。T2 自己提�
 
 触发器注入测试使用真实 SQL ABORT 并核对异常消息、事务回滚和解除故障后的正向重试。返回异常注入发生在实际 Store.finish 或 authorize 提交成功之后，不是 SQLite 原生 endTransaction 内部故障。移走数据库路径使已打开 writer 仍能读取原 inode、独立路径读取失败；恢复路径后重建对象核对持久资格。
 
-这是云端 Native SQLite 与实际文件操作的主机验证，不是真机、模拟器、Android 杀进程或断电验收。仍未验证真实 COMMIT/ROLLBACK 内部 I/O 故障、磁盘满/损坏、设备文件系统、DocumentsProvider、TLS、Android 服务和完整安装启用。冻结不撤销已有文件句柄，也不抵御同 UID 恶意文件系统竞争。文件字节交接继续逐项核验，数据库许可不是跨 SQLite/文件系统原子事务的证明。
+这是云端 Native SQLite 与实际文件操作的主机验证，不是真机、模拟器、Android 杀进程或断电验收。仍未验证真实 COMMIT/ROLLBACK 内部 I/O 故障、磁盘满与任意介质损坏、设备文件系统、DocumentsProvider、TLS、Android 服务和完整安装启用。冻结不撤销已有文件句柄，也不抵御同 UID 恶意文件系统竞争。文件字节交接继续逐项核验，数据库许可不是跨 SQLite/文件系统原子事务的证明。
 
 生产 RELEASE_ENABLED、NativeNode 能力和安装入口闸门保持关闭。
+
+## 保留型打开验证
+
+BootstrapPreservingReadTest 覆盖摘要读取时的缺失、旧版、损坏、无效许可和未提交 WAL 视图。BootstrapStoreOpenTest 覆盖写入口对损坏头、损坏数据页、非数据库、零版本与未知版本、孤立旁文件的拒绝，合法 v1 迁移及并发首次打开，并以真实 SQLite DDL 命名冲突验证迁移失败回滚。损坏样本先断言原库和旁文件字节，再断言拒绝，避免默认 handler 已经删库却只因后续异常而通过。随机旁文件仅证明这些样本未被删除，不能作为热日志恢复证据。
+
+全部打开路径使用抛错型非删除 handler。已有数据库写连接不带 CREATE_IF_NECESSARY，只有明确缺失且没有恢复旁文件的新库才由 helper 创建。文件属性或 native open 入口失败同样停用缓存 writer，恢复路径和 close 不会重置拒绝状态；新 Store 的正向创建与核对单独验证。Receiver 的未知完成结果用例不再允许通过旧 inode 读取作业，只在重建 Store 后核对持久状态。原许可事务与导出条件不变。只读 quick_check 是结构筛查，不检查全部 UNIQUE 与表索引对应关系；WAL 的共享内存 bookkeeping 和原生日志管理仍有边界。损坏样本、关闭重开和并发线程不是设备进程崩溃或掉电证明，功能继续关闭。

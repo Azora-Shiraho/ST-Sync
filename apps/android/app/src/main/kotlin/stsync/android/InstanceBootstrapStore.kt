@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
 import java.security.MessageDigest
@@ -17,12 +18,33 @@ import org.json.JSONObject
 
 // A bounded cursor, one page, and one file buffer are the only in-memory indexes.
 class InstanceBootstrapStore(context: Context) : AutoCloseable {
-    @Synchronized override fun close() = helper.close()
+    private companion object {
+        // Serialize creation/migration by this process. SQLite still owns the
+        // cross-process transaction lock and callbacks recheck its actual version.
+        val openLock = Any()
+    }
+    @Synchronized override fun close() {
+        helper.close()
+        openedDatabase?.takeIf { it.isOpen }?.close()
+    }
     private val privateRoot = context.filesDir
     private val root = File(privateRoot, "instance-bootstrap")
     private val databasePath = context.getDatabasePath("instance-bootstrap.db")
-    private val helper = object : SQLiteOpenHelper(context, "instance-bootstrap.db", null, 2) {
+    @Volatile private var rejectedDatabase = false
+    private val preservingErrorHandler = DatabaseErrorHandler {
+        rejectedDatabase = true
+        // Throwing also prevents SQLiteDatabase.open() from retrying after its
+        // corruption callback. Never delegate to DefaultDatabaseErrorHandler.
+        throw SQLiteDatabaseCorruptException("初始化数据库损坏，已停止操作并禁止自动重建")
+    }
+    private var newDatabaseExpected = false
+    private val helper = object : SQLiteOpenHelper(context, "instance-bootstrap.db", null, 2, preservingErrorHandler) {
         override fun onCreate(db: SQLiteDatabase) {
+            if (db.version == 2) { validateSchema(db, 2); return }
+            require(newDatabaseExpected && db.version == 0) { "初始化数据库缺失或版本发生变化" }
+            db.rawQuery("SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name!='android_metadata'", null).use {
+                check(it.moveToFirst() && it.getLong(0) == 0L) { "初始化数据库不是空白新库" }
+            }
             db.execSQL("CREATE TABLE jobs (id TEXT PRIMARY KEY, scope TEXT NOT NULL, snapshot TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, files INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, index_digest TEXT NOT NULL DEFAULT '', next_page INTEGER NOT NULL DEFAULT 0, received_files INTEGER NOT NULL DEFAULT 0, received_bytes INTEGER NOT NULL DEFAULT 0, sealed INTEGER NOT NULL DEFAULT 0, completion_attempt TEXT NOT NULL DEFAULT '')")
             db.execSQL("CREATE TABLE entries (job TEXT NOT NULL, ordinal INTEGER NOT NULL, path TEXT NOT NULL, canonical TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(job,ordinal), UNIQUE(job,path))")
             db.execSQL("CREATE TABLE paths (job TEXT NOT NULL, folded TEXT NOT NULL, original TEXT NOT NULL, file INTEGER NOT NULL, PRIMARY KEY(job,folded))")
@@ -31,6 +53,9 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
         }
         override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
             require(old == 1 && new == 2) { "unsupported bootstrap schema migration" }
+            if (db.version == 2) { validateSchema(db, 2); return }
+            require(db.version == 1) { "初始化数据库版本发生变化" }
+            validateSchema(db, 1)
             db.execSQL("ALTER TABLE jobs ADD COLUMN completion_attempt TEXT NOT NULL DEFAULT ''")
             // Legacy ready rows have no permit. Never infer a successful outcome
             // from a state written by an older implementation.
@@ -42,9 +67,22 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     }
     private var openedDatabase: SQLiteDatabase? = null
     private var uncertainWriter = false
+    private var writerOpenFailed = false
     private val db get(): SQLiteDatabase {
-        check(!uncertainWriter) { "初始化数据库写入结果未知，请重新打开作业" }
-        return helper.writableDatabase.also { openedDatabase = it }
+        check(!uncertainWriter && !writerOpenFailed) { "初始化数据库写入结果未知，请重新打开作业" }
+        check(!rejectedDatabase) { "初始化数据库已停止操作，请单独核对原文件" }
+        // Never take the process-wide open lock from an existing transaction.
+        // Another Store may hold it while waiting to read that transaction.
+        openedDatabase?.takeIf { it.isOpen }?.let { return it }
+        return synchronized(openLock) {
+            try {
+                newDatabaseExpected = preflightWriter()
+                (if (newDatabaseExpected) helper.writableDatabase else openExistingWriter()).also { openedDatabase = it }
+            } catch (error: Exception) {
+                writerOpenFailed = true
+                throw error
+            }
+        }
     }
     private fun endTransaction(database: SQLiteDatabase) {
         try { database.endTransaction() } catch (error: Exception) {
@@ -66,14 +104,12 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
         SummaryReadFailure.CORRUPT_OR_UNREADABLE -> "初始化记录损坏、不可读或不一致，无法核对。"
     })
 
-    // Status inspection must not open the writable helper: its default corruption
-    // handler may delete a damaged database, and opening it can create or migrate.
+    // Status inspection must not open the writable helper: opening it can
+    // create or migrate even though corruption handlers no longer delete files.
     // Errors expose only a controlled reason, never raw database paths or details.
     @Synchronized fun readRecentJobsPreserving(limit: Int = 16): List<Summary> {
         require(limit in 1..64)
         try {
-            val attributes = Files.readAttributes(databasePath.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            require(attributes.isRegularFile && !attributes.isSymbolicLink)
             return reader().use { database ->
                 when (database.version) {
                     1 -> throw SummaryReadException(SummaryReadFailure.LEGACY)
@@ -82,13 +118,7 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
                 }
                 // Validate the expected schema even when there are no jobs. An
                 // empty or partially recreated database is not proof of no work.
-                listOf(
-                    "SELECT id,scope,snapshot,state,files,bytes,index_digest,next_page,received_files,received_bytes,sealed,completion_attempt FROM jobs LIMIT 0",
-                    "SELECT job,ordinal,path,canonical,verified FROM entries LIMIT 0",
-                    "SELECT job,folded,original,file FROM paths LIMIT 0",
-                    "SELECT job,sequence,digest FROM pages LIMIT 0",
-                    "SELECT job,attempt,version,binding FROM completion_permits LIMIT 0",
-                ).forEach { sql -> database.rawQuery(sql, null).use { it.moveToFirst() } }
+                validateSchema(database, 2)
                 val result = ArrayList<Summary>()
                 database.rawQuery("SELECT id FROM jobs ORDER BY rowid DESC LIMIT ?", arrayOf(limit.toString())).use { cursor ->
                     while (cursor.moveToNext()) {
@@ -190,7 +220,8 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
         require(privateRoot.usableSpace - job.scope.reserveBytes - job.bytes * 2 > pageStorage) { "初始化索引与独立导入空间不足" }
         var count = job.receivedFiles; var bytes = job.receivedBytes
         var previous = if (count == 0L) "" else BootstrapProtocol.key(requireNotNull(entry(id, count - 1)).path)
-        db.beginTransaction()
+        val database = db
+        database.beginTransaction()
         try {
             // Another Store may have advanced this job before the write lock.
             check(job(id) == job) { "初始化作业已被其他接收操作推进" }
@@ -214,7 +245,7 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
             }, "id=?", arrayOf(id))
             if (!more) require(indexDigest(id) == job.indexDigest) { "初始化索引摘要不匹配" }
             db.setTransactionSuccessful()
-        } finally { endTransaction(db) }
+        } finally { endTransaction(database) }
     }
     private fun reservePath(job: String, path: String) {
         val components = path.split('/')
@@ -285,8 +316,95 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
         .put("reserve_bytes", job.scope.reserveBytes.toString()).put("next_page", job.nextPage.toString())
         .put("received_files", job.receivedFiles.toString()).put("received_bytes", job.receivedBytes.toString())
         .put("sealed", job.sealed)).toByteArray(Charsets.UTF_8))
-    private fun reader(): SQLiteDatabase = SQLiteDatabase.openDatabase(databasePath.path, null,
-        SQLiteDatabase.OPEN_READONLY, DatabaseErrorHandler { })
+    private fun validateSchema(database: SQLiteDatabase, version: Int) {
+        require(version in 1..2) { "不支持的初始化数据库版本" }
+        val completionColumn = if (version == 2) ",completion_attempt" else ""
+        listOf(
+            "SELECT id,scope,snapshot,state,files,bytes,index_digest,next_page,received_files,received_bytes,sealed$completionColumn FROM jobs LIMIT 0",
+            "SELECT job,ordinal,path,canonical,verified FROM entries LIMIT 0",
+            "SELECT job,folded,original,file FROM paths LIMIT 0",
+            "SELECT job,sequence,digest FROM pages LIMIT 0",
+        ).forEach { sql -> database.rawQuery(sql, null).use { it.moveToFirst() } }
+        if (version == 2) {
+            database.rawQuery("SELECT job,attempt,version,binding FROM completion_permits LIMIT 0", null).use { it.moveToFirst() }
+        } else {
+            database.rawQuery("PRAGMA table_info(jobs)", null).use {
+                while (it.moveToNext()) require(it.getString(1) != "completion_attempt") { "旧版初始化数据库结构不一致" }
+            }
+            database.rawQuery("SELECT COUNT(*) FROM sqlite_master WHERE name='completion_permits'", null).use {
+                require(it.moveToFirst() && it.getLong(0) == 0L) { "旧版初始化数据库结构不一致" }
+            }
+        }
+    }
+    private fun requireRegularDatabase() {
+        val attributes = Files.readAttributes(databasePath.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        require(attributes.isRegularFile && !attributes.isSymbolicLink) { "初始化数据库不是普通文件" }
+    }
+    private fun openPreserving(flags: Int): SQLiteDatabase = try {
+        check(!rejectedDatabase) { "初始化数据库已停止操作，请单独核对原文件" }
+        requireRegularDatabase()
+        SQLiteDatabase.openDatabase(databasePath.path, null, flags, preservingErrorHandler)
+    } catch (error: Exception) {
+        // Attribute and native-open failures also invalidate a cached writer:
+        // its old inode is no substitute for an independently readable path.
+        rejectedDatabase = true
+        throw error
+    }
+    private fun preflightWriter(): Boolean {
+        try { requireRegularDatabase() } catch (error: NoSuchFileException) {
+            // A missing main file with recovery artifacts is not a new database.
+            // Do not erase evidence by opening a fresh database over those files.
+            val siblings = databasePath.parentFile?.listFiles()
+            require(siblings != null || databasePath.parentFile?.exists() == false)
+            require(siblings.orEmpty().none { it.name.startsWith(databasePath.name + "-") || it.name.startsWith(databasePath.name + ".") }) {
+                "初始化数据库缺失但恢复文件仍在，请单独核对"
+            }
+            return true
+        }
+        reader().close()
+        return false
+    }
+    private fun openExistingWriter(): SQLiteDatabase {
+        // Existing files are never opened with CREATE_IF_NECESSARY. If the
+        // checked file disappears, native open must fail rather than recreate it.
+        val database = openPreserving(SQLiteDatabase.OPEN_READWRITE)
+        try {
+            database.beginTransaction()
+            try {
+                when (database.version) {
+                    1 -> { helper.onUpgrade(database, 1, 2); database.version = 2 }
+                    2 -> validateSchema(database, 2)
+                    else -> error("不支持的初始化数据库版本")
+                }
+                database.setTransactionSuccessful()
+            } finally { endTransaction(database) }
+            return database
+        } catch (error: Exception) {
+            database.close()
+            throw error
+        }
+    }
+    private fun reader(): SQLiteDatabase {
+        var opened: SQLiteDatabase? = null
+        try {
+            val database = openPreserving(SQLiteDatabase.OPEN_READONLY)
+            opened = database
+            // quick_check is a structural screen, not a replacement for permit,
+            // canonical-index, uniqueness, or per-file content verification.
+            database.rawQuery("PRAGMA quick_check(1)", null).use {
+                require(it.moveToFirst() && it.getString(0) == "ok" && !it.moveToNext()) { "初始化数据库完整性核对失败" }
+            }
+            validateSchema(database, database.version)
+            return database
+        } catch (error: Exception) {
+            // quick_check may report damage as a result row, without invoking
+            // Android's corruption callback. A rejected schema/read must not
+            // leave this Store's cached writer usable.
+            rejectedDatabase = true
+            opened?.close()
+            throw error
+        }
+    }
     private fun permitted(database: SQLiteDatabase, id: String, job: Job) {
         attempt(job.completionAttempt)
         require(job.state == "ready_for_import" && job.scope.job == id && job.sealed && job.snapshot.isNotEmpty())
@@ -299,6 +417,7 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     // Import authority is always read from a separate committed view, never from
     // a writer whose COMMIT may have failed with a transaction still active.
     private fun authorizedJob(id: String): Job = reader().use { database ->
+        require(database.version == 2) { "不支持的初始化数据库版本" }
         val job = requireNotNull(readJob(database, id))
         permitted(database, id, job)
         validateComplete(database, id, job)
@@ -331,6 +450,7 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     @Synchronized internal fun completion(id: String, expected: Job, attempt: String): BootstrapCompletionState = try {
         attempt(attempt)
         reader().use { database ->
+            require(database.version == 2) { "不支持的初始化数据库版本" }
             val observed = readJob(database, id) ?: return@use BootstrapCompletionState.UNKNOWN
             if (!sameContent(observed, expected)) return@use BootstrapCompletionState.UNKNOWN
             if (observed.completionAttempt.isEmpty() && observed.state !in setOf("ready_for_import", "completion_pending"))
@@ -346,9 +466,10 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     // Recheck under SQLite's write lock, including the exact completion attempt.
     @Synchronized internal fun authorize(id: String, expected: Job, attempt: String) {
         require(completion(id, expected, attempt) == BootstrapCompletionState.READY) { "初始化完成结果尚未确认" }
-        SQLiteDatabase.openDatabase(databasePath.path, null, SQLiteDatabase.OPEN_READWRITE, DatabaseErrorHandler { }).use { database ->
+        openPreserving(SQLiteDatabase.OPEN_READWRITE).use { database ->
             database.beginTransaction()
             try {
+                require(database.version == 2) { "不支持的初始化数据库版本" }
                 val job = requireNotNull(readJob(database, id))
                 require(job.completionAttempt == attempt && sameContent(job, expected))
                 validateComplete(database, id, job)
