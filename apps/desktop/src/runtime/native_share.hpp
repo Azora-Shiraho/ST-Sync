@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QString>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "engine/manifest.hpp"
@@ -20,6 +21,7 @@ struct NativeShareMapping {
     QString root_path;    // canonical absolute directory, never sent to the peer
     qint64 authorized_ns{0};
     bool active{false};
+    QString grant_token;  // local-only grant epoch; empty for legacy persisted records
 };
 
 // Persisted per-device share records. Granting again keeps the mapping identity
@@ -49,11 +51,32 @@ private:
 // symbolic link escapes, changed sizes and paths outside the manifest.
 class NativeShareSource {
 public:
-    static bool scan(const NativeShareMapping& mapping, Manifest* manifest, QString* error);
+    static bool scan(const NativeShareMapping& mapping, Manifest* manifest, QString* error,
+                     const ManifestProgressFn& progress = {}, const ScanCancelFn& cancelled = {});
     static bool open(const NativeShareMapping& mapping, const QString& relative_path,
                      const ManifestEntry& entry, QFile* file, QString* error);
     static bool read(QFile* file, quint64 offset, quint64 max_bytes, QByteArray* data,
                      QString* error);
+};
+
+// Read-only background job. It captures values, never a session/store/socket.
+// Cancellation/destruction does not join on the GUI thread; the worker retains
+// its state until the next bounded read boundary. At most two jobs run globally.
+class NativeShareScan {
+public:
+    NativeShareScan();
+    ~NativeShareScan();
+    NativeShareScan(const NativeShareScan&) = delete;
+    NativeShareScan& operator=(const NativeShareScan&) = delete;
+    bool start(const NativeShareMapping& mapping, QString* error);
+    void cancel();
+    bool done() const;
+    std::size_t visited() const;
+    bool take_result(Manifest* manifest, QString* error);
+private:
+    struct Work;
+    std::shared_ptr<Work> m_work;
+    bool m_taken{false};
 };
 
 }  // namespace stsync::desktop

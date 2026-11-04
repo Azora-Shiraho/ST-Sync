@@ -432,7 +432,7 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
         QStringList sorted_categories; for (const auto& value : categories) sorted_categories.append(value.toString());
         sorted_categories.sort(); categories = {}; for (const auto& value : sorted_categories) categories.append(value); scope["categories"] = categories;
         QJsonObject metadata{{"storage_version", 2}, {"job_id", work->prepare["job_id"]}, {"scope_digest", digest_json(scope)}, {"index_digest", index_digest}, {"peer", work->mapping.peer}, {"root_id", work->mapping.root_id}, {"mapping_id", work->mapping.mapping_id},
-            {"root_path", mapping_root(work->mapping.root_path, work->prepare["source_relative"].toString())}, {"source_path", work->mapping.root_path}, {"authorized_ns", QString::number(work->mapping.authorized_ns)},
+            {"root_path", mapping_root(work->mapping.root_path, work->prepare["source_relative"].toString())}, {"source_path", work->mapping.root_path}, {"authorized_ns", QString::number(work->mapping.authorized_ns)}, {"grant_token", work->mapping.grant_token},
             {"snapshot_id", work->snapshot}, {"total_files", QString::number(work->entries.load())}, {"total_bytes", QString::number(work->bytes.load())},
             {"excluded_entries", QString::number(work->excluded.load())}};
         if (work->cancelled || !save_object(QDir(work->directory).filePath("complete.json"), metadata)) { finish(QStringLiteral("初始化已取消或索引保存失败。")); return; }
@@ -452,7 +452,7 @@ bool NativeBootstrapSource::page(const NativeShareMapping& mapping, const QStrin
     if (!mapping.active || snapshot.isEmpty() || QUuid(snapshot).isNull() || QUuid(snapshot).toString(QUuid::WithoutBraces) != snapshot)
         return reject(error, QStringLiteral("初始化快照或授权已失效。"));
     if (m_work && snapshot == m_work->snapshot) {
-        if (m_work->mapping.peer != mapping.peer || m_work->mapping.root_id != mapping.root_id || m_work->mapping.mapping_id != mapping.mapping_id || mapping_root(m_work->mapping.root_path, m_work->prepare["source_relative"].toString()) != mapping.root_path || m_work->mapping.authorized_ns != mapping.authorized_ns || (m_work->cancelled && !m_work->done))
+        if (m_work->mapping.peer != mapping.peer || m_work->mapping.root_id != mapping.root_id || m_work->mapping.mapping_id != mapping.mapping_id || mapping_root(m_work->mapping.root_path, m_work->prepare["source_relative"].toString()) != mapping.root_path || m_work->mapping.authorized_ns != mapping.authorized_ns || m_work->mapping.grant_token != mapping.grant_token || (m_work->cancelled && !m_work->done))
             return reject(error, QStringLiteral("初始化授权已失效或任务已取消。"));
         if (!m_work->done) { *output = QJsonObject{{"state", "scanning"}, {"snapshot_id", snapshot}, {"scanned_entries", QString::number(m_work->entries.load())}}; return true; }
         if (!m_work->error.isEmpty()) return reject(error, m_work->error);
@@ -461,13 +461,13 @@ bool NativeBootstrapSource::page(const NativeShareMapping& mapping, const QStrin
     QFile metadata(QDir(directory).filePath("complete.json"));
     if (!metadata.open(QIODevice::ReadOnly) || metadata.size() > 16384) return reject(error, QStringLiteral("初始化快照不存在或尚未完成。"));
     const auto object = QJsonDocument::fromJson(metadata.readAll()).object();
-    if (object["storage_version"].toInt() != 2 || object["peer"].toString() != mapping.peer || object["mapping_id"].toString() != mapping.mapping_id || object["root_id"].toString() != mapping.root_id || object["root_path"].toString() != mapping.root_path || object["authorized_ns"].toString() != QString::number(mapping.authorized_ns)) return reject(error, QStringLiteral("初始化快照授权不匹配。"));
+    if ((object.contains("grant_token") && !object["grant_token"].isString()) || object["storage_version"].toInt() != 2 || object["peer"].toString() != mapping.peer || object["mapping_id"].toString() != mapping.mapping_id || object["root_id"].toString() != mapping.root_id || object["root_path"].toString() != mapping.root_path || object["authorized_ns"].toString() != QString::number(mapping.authorized_ns) || object["grant_token"].toString() != mapping.grant_token) return reject(error, QStringLiteral("初始化快照授权不匹配。"));
     const auto count = object["total_files"].toString().toULongLong();
     if (cursor > count || cursor % kPage != 0) return reject(error, QStringLiteral("初始化分页位置无效。"));
     QJsonArray entries;
     quint64 next = cursor;
     for (; next < count && next - cursor < kPage; ++next) { QJsonObject item; if (!read_record(directory, next, &item)) return reject(error, QStringLiteral("初始化索引损坏。")); entries.append(item); }
-    *output = object; output->remove("peer"); output->remove("root_path"); output->remove("authorized_ns"); output->remove("source_path");
+    *output = object; output->remove("peer"); output->remove("root_path"); output->remove("authorized_ns"); output->remove("grant_token"); output->remove("source_path");
     output->insert("state", "ready"); output->insert("cursor", QString::number(cursor)); output->insert("next_cursor", QString::number(next)); output->insert("more", next < count); output->insert("entries", entries);
     return true;
 }

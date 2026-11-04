@@ -73,7 +73,7 @@ void replace_backslashes(std::string& text) {
 }
 
 bool hash_file(const fs::path& file, std::size_t max_bytes, std::string* hex,
-               std::uint64_t* size_bytes, std::string* error) {
+               std::uint64_t* size_bytes, std::string* error, const ScanCancelFn& cancelled) {
     std::error_code code;
     const std::uintmax_t size = fs::file_size(file, code);
     if (code) {
@@ -101,6 +101,10 @@ bool hash_file(const fs::path& file, std::size_t max_bytes, std::string* hex,
     std::vector<char> buffer(1u << 20);
     std::uint64_t read_total = 0;
     while (stream) {
+        if (cancelled && cancelled()) {
+            if (error) *error = "扫描已取消";
+            return false;
+        }
         stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const std::streamsize got = stream.gcount();
         if (got <= 0) {
@@ -108,6 +112,10 @@ bool hash_file(const fs::path& file, std::size_t max_bytes, std::string* hex,
         }
         hasher.update(buffer.data(), static_cast<std::size_t>(got));
         read_total += static_cast<std::uint64_t>(got);
+        if (read_total > max_bytes) {
+            if (error) *error = "文件在扫描时增长超过上限";
+            return false;
+        }
     }
     if (stream.bad()) {
         if (error != nullptr) {
@@ -277,6 +285,11 @@ Manifest collect_manifest(const std::string& root, const std::string& mapping_id
         }
 
         for (const fs::directory_entry& entry : iterator) {
+            if (cancelled && cancelled()) {
+                manifest.truncated = true;
+                manifest.errors.push_back("扫描已取消");
+                return manifest;
+            }
             const std::string name = path_to_utf8(entry.path().filename());
             const std::string relative = join_relative(current.relative, name);
 
@@ -346,7 +359,7 @@ Manifest collect_manifest(const std::string& root, const std::string& mapping_id
 
             std::string error;
             if (!hash_file(entry.path(), limits.max_file_bytes, &item.digest, &item.size_bytes,
-                           &error)) {
+                           &error, cancelled)) {
                 if (manifest.errors.size() < limits.max_errors) {
                     manifest.errors.push_back(error);
                 }

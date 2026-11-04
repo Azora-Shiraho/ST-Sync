@@ -1230,3 +1230,26 @@ STSYNC_TEST(sync_copy_deferred_preserves_additions_edits_and_common_history) {
 
 }  // namespace stsync::desktop
 
+
+
+STSYNC_TEST(manifest_cancel_interrupts_hashing_inside_one_large_file) {
+    const auto root = case_root("cancel_mid_hash");
+    write_text(root / "large.bin", std::string(8 * 1024 * 1024, 'x'));
+    int polls = 0;
+    const auto manifest = collect_manifest(path_to_utf8(root), "cancel-hash", {}, {},
+        [&] { return ++polls >= 4; });
+    STSYNC_CHECK(!manifest.ok());
+    STSYNC_CHECK(manifest.entries.empty());
+    STSYNC_CHECK(polls >= 4);
+}
+
+STSYNC_TEST(manifest_cancel_does_not_finish_a_whole_flat_directory) {
+    const auto root = case_root("cancel_flat_directory");
+    for (int i = 0; i < 30; ++i) write_text(root / (std::to_string(i) + ".txt"), "fixture");
+    bool cancel = false;
+    const auto manifest = collect_manifest(path_to_utf8(root), "cancel-flat", {},
+        [&](const ManifestScanProgress&) { cancel = true; }, [&] { return cancel; });
+    STSYNC_CHECK(!manifest.ok());
+    STSYNC_CHECK(manifest.truncated);
+    STSYNC_CHECK_EQ(manifest.entries.size(), std::size_t(1));
+}

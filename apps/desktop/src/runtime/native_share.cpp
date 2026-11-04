@@ -9,6 +9,9 @@
 #include <QLockFile>
 #include <QSaveFile>
 #include <QUuid>
+#include <atomic>
+#include <thread>
+#include <exception>
 #include "stsync/core/content.hpp"
 #include "stsync/core/relative_path.hpp"
 #include "stsync/core/tavern_layout.hpp"
@@ -86,6 +89,14 @@ bool NativeShareStore::load(QString* error) {
         quint64 authorized = 0;
         if (!read_decimal_uint64(object, "authorized_ns", &authorized)) continue;
         mapping.authorized_ns = static_cast<qint64>(authorized);
+        const auto grant_token = object.value(QStringLiteral("grant_token"));
+        // Only a missing field denotes a legacy record. A malformed explicit
+        // epoch must not silently downgrade to the legacy empty epoch.
+        if (!grant_token.isUndefined() && !grant_token.isString()) {
+            m_mappings.clear();
+            return fail(error, QStringLiteral("共享授权代次记录无效，请重新授权共享目录。"));
+        }
+        mapping.grant_token = grant_token.toString();
         mapping.active = object.value(QStringLiteral("active")).toBool(false);
         if (mapping.peer.isEmpty() || mapping.mapping_id.isEmpty() ||
             mapping.root_id.isEmpty() || mapping.root_path.isEmpty()) {
@@ -116,6 +127,7 @@ bool NativeShareStore::save(QString* error) {
         object.insert(QStringLiteral("root_path"), mapping.root_path);
         object.insert(QStringLiteral("authorized_ns"),
                       decimal_uint64(static_cast<quint64>(mapping.authorized_ns)));
+        object.insert(QStringLiteral("grant_token"), mapping.grant_token);
         object.insert(QStringLiteral("active"), true);
         shares.append(object);
     }
@@ -160,6 +172,8 @@ bool NativeShareStore::grant(const QString& peer, const QString& root_path,
     }
     result.root_path = canonical;
     result.authorized_ns = now_ns();
+    // Wall-clock timestamps are metadata, not unique authorization epochs.
+    result.grant_token = new_identity();
     result.active = true;
     bool replaced = false;
     for (NativeShareMapping& existing : m_mappings) {
@@ -207,7 +221,8 @@ bool NativeShareStore::any_active() const {
 }
 
 bool NativeShareSource::scan(const NativeShareMapping& mapping, Manifest* manifest,
-                             QString* error) {
+                             QString* error, const ManifestProgressFn& progress, const ScanCancelFn& cancelled) {
+    if (cancelled && cancelled()) return fail(error, QStringLiteral("共享扫描已取消。"));
     if (manifest == nullptr || !mapping.active || mapping.root_path.isEmpty()) {
         return fail(error, QStringLiteral("共享范围已失效，请重新授权共享目录。"));
     }
@@ -223,7 +238,7 @@ bool NativeShareSource::scan(const NativeShareMapping& mapping, Manifest* manife
     limits.max_total_bytes = kMaxSharedTotalBytes;
     limits.max_errors = 64;
     Manifest collected = collect_manifest(canonical.toUtf8().toStdString(),
-                                          mapping.mapping_id.toStdString(), limits);
+                                          mapping.mapping_id.toStdString(), limits, progress, cancelled);
     if (!collected.errors.empty()) {
         return fail(error, QString::fromStdString(collected.errors.front()));
     }
@@ -255,6 +270,7 @@ bool NativeShareSource::scan(const NativeShareMapping& mapping, Manifest* manife
                                 .arg(QString::fromStdString(collisions.front().first),
                                      QString::fromStdString(collisions.front().second)));
     }
+    if (cancelled && cancelled()) return fail(error, QStringLiteral("共享扫描已取消。"));
     *manifest = std::move(filtered);
     return true;
 }
@@ -309,6 +325,60 @@ bool NativeShareSource::read(QFile* file, quint64 offset, quint64 max_bytes, QBy
     if (static_cast<quint64>(data->size()) != amount) {
         return fail(error, QStringLiteral("共享文件读取中断，请重新读取清单。"));
     }
+    return true;
+}
+
+
+namespace { std::atomic<int> active_share_scans{0}; }
+struct NativeShareScan::Work {
+    std::atomic<bool> cancelled{false}, done{false};
+    std::atomic<std::size_t> visited{0};
+    Manifest manifest;
+    QString error;
+    bool ok{false};
+};
+NativeShareScan::NativeShareScan() = default;
+NativeShareScan::~NativeShareScan() { cancel(); }
+void NativeShareScan::cancel() { if (m_work) m_work->cancelled.store(true); }
+bool NativeShareScan::done() const { return m_work && m_work->done.load(std::memory_order_acquire); }
+std::size_t NativeShareScan::visited() const { return m_work ? m_work->visited.load() : 0; }
+bool NativeShareScan::start(const NativeShareMapping& mapping, QString* error) {
+    if (m_work) return fail(error, QStringLiteral("共享扫描任务不能重复开始。"));
+    if (active_share_scans.fetch_add(1) >= 2) {
+        active_share_scans.fetch_sub(1);
+        return fail(error, QStringLiteral("共享扫描正忙，请稍后重试。"));
+    }
+    try {
+        m_work = std::make_shared<Work>();
+        const auto work = m_work;
+        std::thread([work, mapping] {
+            try {
+                work->ok = NativeShareSource::scan(mapping, &work->manifest, &work->error,
+                    [work](const ManifestScanProgress& progress) { work->visited.store(progress.visited); },
+                    [work] { return work->cancelled.load(); });
+            } catch (const std::exception&) {
+                work->error = QStringLiteral("共享扫描异常，未发布不完整清单。");
+            } catch (...) {
+                work->error = QStringLiteral("共享扫描失败，未发布不完整清单。");
+            }
+            active_share_scans.fetch_sub(1);
+            work->done.store(true, std::memory_order_release);
+        }).detach();
+    } catch (...) {
+        active_share_scans.fetch_sub(1);
+        m_work.reset();
+        return fail(error, QStringLiteral("无法启动共享扫描后台任务。"));
+    }
+    return true;
+}
+bool NativeShareScan::take_result(Manifest* manifest, QString* error) {
+    if (!done()) return fail(error, QStringLiteral("共享扫描尚未完成。"));
+    if (m_taken) return fail(error, QStringLiteral("共享清单结果已经取出。"));
+    if (m_work->cancelled.load()) return fail(error, QStringLiteral("共享扫描已取消。"));
+    if (!m_work->ok) return fail(error, m_work->error);
+    if (!manifest) return fail(error, QStringLiteral("共享清单目标无效。"));
+    *manifest = std::move(m_work->manifest);
+    m_taken = true;
     return true;
 }
 

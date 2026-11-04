@@ -31,6 +31,7 @@ namespace stsync::desktop {
 //     file_request from a locally authorized share, chunk by chunk, and records
 //     the resulting tasks for task.query.
 class NativeSession : public QObject {
+    friend struct NativeSessionTestAccess;
 public:
     enum class State { Connecting, AwaitingConfirmation, Ready, Closed, Failed };
     NativeSession(QSslSocket& socket, const QString& identity_path,
@@ -47,7 +48,7 @@ public:
     bool request_manifest();
     bool can_read_files() const { return m_state == State::Ready && m_remote_capabilities.has("file.read.manifest") && m_remote_capabilities.has("file.read.content"); }
     bool receive_file(std::size_t index, const QString& data_space);
-    bool file_busy() const { return m_manifest_busy || m_receiving || serving() || m_bootstrap_pending; }
+    bool file_busy() const { return m_manifest_busy || m_receiving || serving() || m_bootstrap_pending || m_share_scan != nullptr; }
     bool manifest_ready() const { return m_manifest_ready; }
     const Manifest& manifest() const { return m_manifest; }
     QString transfer_error() const { return m_transfer_error; }
@@ -105,6 +106,17 @@ private:
     void publish_event(const QString& text);
     void serve_manifest(const stsync::protocol::ControlEnvelope& envelope,
                         const stsync::protocol::JsonValue& body);
+    void poll_shared_manifest();
+    void cancel_shared_manifest(const QString& reason, bool notify = true,
+        stsync::protocol::ErrorCategory category = stsync::protocol::ErrorCategory::kTransferInterrupted);
+    bool shared_scan_authorized() const;
+    std::unique_ptr<NativeShareScan> m_share_scan;
+    NativeShareMapping m_scan_mapping;
+    stsync::protocol::ControlEnvelope m_scan_envelope;
+    QTimer m_scan_timer;
+    std::size_t m_scan_offset{0}, m_scan_reported{0};
+    bool m_scan_publishing{false};
+    std::uint64_t m_scan_generation{0};
     void serve_file(const stsync::protocol::ControlEnvelope& envelope,
                     const stsync::protocol::JsonValue& body);
     void continue_serve();

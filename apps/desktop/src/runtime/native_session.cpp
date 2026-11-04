@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QNetworkProxy>
+#include <QPointer>
 #include <QUuid>
 #include <algorithm>
 #include "stsync/protocol/frame.hpp"
@@ -135,6 +136,7 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
         m_timer.stop();
         m_reply_timer.stop();
         m_bootstrap_timer.stop();
+        cancel_shared_manifest(QStringLiteral("连接已断开"), false);
         if (m_bootstrap) m_bootstrap->cancel();
         if (m_state != State::Failed) m_state = State::Closed;
         if (serving()) finish_serve(QStringLiteral("interrupted"), QStringLiteral("连接已断开"));
@@ -143,6 +145,8 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
         if (m_state != State::Closed && m_state != State::Failed)
             fail(QStringLiteral("原生连接中断：%1").arg(m_socket.errorString()));
     });
+    m_scan_timer.setInterval(100);
+    QObject::connect(&m_scan_timer, &QTimer::timeout, this, [this] { poll_shared_manifest(); });
     m_bootstrap_timer.setInterval(100);
     QObject::connect(&m_bootstrap_timer, &QTimer::timeout, this, [this] { poll_bootstrap(); });
     m_timer.setSingleShot(true);
@@ -166,7 +170,9 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     });
 }
 
-NativeSession::~NativeSession() = default;
+NativeSession::~NativeSession() {
+    cancel_shared_manifest(QStringLiteral("会话已关闭"), false);
+}
 
 void NativeSession::attach_share(NativeShareStore* shares, NativeShareSource* source) {
     m_shares = shares;
@@ -180,13 +186,16 @@ void NativeSession::set_event_handler(std::function<void(const QString&)> handle
 }
 
 void NativeSession::publish_event(const QString& text) {
-    if (m_event) m_event(text);
+    // A callback may delete the session; retain the callable through its return.
+    const auto handler = m_event;
+    if (handler) handler(text);
 }
 
 void NativeSession::fail(const QString& error) {
     if (m_state == State::Failed) return;
     m_error = error;
     m_state = State::Failed;
+    cancel_shared_manifest(error, false);
     m_timer.stop();
     m_reply_timer.stop();
     m_socket.abort();
@@ -568,11 +577,12 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
             send(p::MessageType::kTaskResult, p::to_json(receipt));
         }
     } else if (type == p::MessageType::kError && m_state == State::Ready &&
-               (serving() || m_manifest_busy || m_receiving || m_query_pending)) {
+               (serving() || m_manifest_busy || m_receiving || m_query_pending || m_share_scan)) {
         p::ErrorMessage error;
         if (!p::from_json(body, error)) { fail(QStringLiteral("文件操作返回无效错误")); return; }
         const QString detail = QStringLiteral("对端返回错误：%1")
             .arg(QString::fromStdString(p::to_string(error.category)));
+        if (m_share_scan) cancel_shared_manifest(detail, false);
         if (serving()) {
             m_transfer_error = detail;
             finish_serve(QStringLiteral("failed"), detail);
@@ -672,6 +682,10 @@ bool NativeSession::receive_file(std::size_t index, const QString& data_space) {
 }
 
 bool NativeSession::cancel_transfer() {
+    if (m_share_scan) {
+        cancel_shared_manifest(QStringLiteral("共享扫描已由本机取消。"));
+        return true;
+    }
     if (m_state != State::Ready || !m_receiving) return false;
     p::ControlEnvelope envelope = m_envelope;
     const QString task_id = m_receive ? m_receive->id() : QString{};
@@ -690,13 +704,16 @@ bool NativeSession::cancel_transfer() {
 }
 
 bool NativeSession::report_capabilities() {
-    if (m_state != State::Ready) return false;
+    QPointer<NativeSession> guard(this);
+    if (m_share_scan && !shared_scan_authorized())
+        cancel_shared_manifest(QStringLiteral("共享授权已撤销，扫描结果已丢弃。"), true, p::ErrorCategory::kAuthorizationDenied);
+    if (!guard || m_state != State::Ready) return false;
     p::CapabilityReportMessage report;
     report.envelope = m_envelope;
     report.revision = ++m_capability_revision;
     report.capabilities = advertised_capabilities();
     send(p::MessageType::kCapabilityReport, p::to_json(report));
-    return m_state == State::Ready;
+    return guard && m_state == State::Ready;
 }
 
 bool NativeSession::peer_can(std::string_view capability) const {
@@ -779,7 +796,7 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
         current_identity.peers.value(peer_id()).certificate_sha256 != native_fingerprint(m_socket.peerCertificate()) ||
         !share_mapping(&mapping) || mapping.mapping_id.toStdString() != request.mapping_id || mapping.root_id.toStdString() != request.root_id) { reject(p::ErrorCategory::kAuthorizationDenied, QStringLiteral("初始化授权范围不符。")); return; }
     if (request.op == "prepare" || request.op == "resume") {
-        if (serving() || m_receiving || m_manifest_busy || m_bootstrap_pending) { reject(p::ErrorCategory::kServiceBusy, QStringLiteral("初始化任务仍在进行。")); return; }
+        if (serving() || m_receiving || m_manifest_busy || m_bootstrap_pending || m_share_scan) { reject(p::ErrorCategory::kServiceBusy, QStringLiteral("初始化任务仍在进行。")); return; }
         if (!m_bootstrap) m_bootstrap = std::make_unique<NativeBootstrapSource>(QDir(QFileInfo(m_path).absolutePath()).filePath("bootstrap-index"));
         if (request.op == "prepare") {
             const auto json = p::write_canonical(*body.find("bootstrap"));
@@ -840,7 +857,7 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
 }
 
 void NativeSession::serve_manifest(const p::ControlEnvelope& envelope, const p::JsonValue& body) {
-    if (serving() || m_bootstrap_pending) {
+    if (serving() || m_bootstrap_pending || m_share_scan) {
         send_error(envelope, p::ErrorCategory::kServiceBusy,
                    QStringLiteral("文件传输进行中，请稍后重新读取清单。"));
         return;
@@ -860,50 +877,133 @@ void NativeSession::serve_manifest(const p::ControlEnvelope& envelope, const p::
                    QStringLiteral("共享范围已变化，请重新读取清单。"));
         return;
     }
-    Manifest manifest;
-    QString error;
-    if (!NativeShareSource::scan(mapping, &manifest, &error)) {
-        send_error(envelope, classify_share_error(error), error);
-        publish_event(QStringLiteral("清单失败：%1").arg(error));
+    ++m_scan_generation;
+    m_scan_mapping = mapping;
+    m_scan_envelope = envelope;
+    if (!shared_scan_authorized()) {
+        send_error(envelope, p::ErrorCategory::kAuthorizationDenied,
+                   QStringLiteral("共享授权或配对身份已失效。"));
         return;
     }
-    m_shared_manifest = manifest;
-    m_shared_mapping_id = mapping.mapping_id;
-    m_shared_root_id = mapping.root_id;
-    m_shared_manifest_ready = true;
+    m_shared_manifest_ready = false;
+    m_shared_manifest = {};
     m_shared_batches = 0;
-    m_shared_entries = static_cast<quint64>(manifest.entries.size());
-    std::size_t offset = 0;
-    std::uint64_t sequence = 0;
-    while (true) {
-        p::ManifestBatchMessage batch;
-        batch.envelope = envelope;
-        batch.mapping_id = mapping.mapping_id.toStdString();
-        batch.root_id = mapping.root_id.toStdString();
-        batch.sequence = sequence++;
-        const std::size_t end = std::min(offset + kManifestBatchEntries, manifest.entries.size());
-        for (std::size_t index = offset; index < end; ++index) {
-            const ManifestEntry& entry = manifest.entries[index];
-            p::ManifestEntry item;
-            item.path = entry.path;
-            item.present = true;
-            item.size_bytes = entry.size_bytes;
-            item.digest = "sha256:" + entry.digest;
-            item.mtime_ns = entry.mtime_ns;
-            batch.entries.push_back(std::move(item));
-        }
-        batch.more = end < manifest.entries.size();
-        send(p::MessageType::kManifestResponse, p::to_json(batch));
-        if (m_state == State::Failed) return;
-        ++m_shared_batches;
-        if (!batch.more) break;
-        offset = end;
+    m_shared_entries = 0;
+    m_scan_offset = m_scan_reported = 0;
+    m_scan_publishing = false;
+    m_share_scan = std::make_unique<NativeShareScan>();
+    QString error;
+    if (!m_share_scan->start(mapping, &error)) {
+        m_share_scan.reset();
+        send_error(envelope, p::ErrorCategory::kServiceBusy, error);
+        return;
     }
-    publish_event(QStringLiteral("清单应答：batches=%1 entries=%2")
-        .arg(m_shared_batches).arg(m_shared_entries));
+    m_scan_timer.setInterval(100);
+    m_scan_timer.start();
+    publish_event(QStringLiteral("共享清单：正在后台扫描目录并核对内容，可取消。"));
+}
+
+bool NativeSession::shared_scan_authorized() const {
+    NativeShareMapping current;
+    NativeIdentity identity;
+    QString error;
+    return m_state == State::Ready && share_mapping(&current) &&
+        current.active && current.peer == m_scan_mapping.peer &&
+        current.mapping_id == m_scan_mapping.mapping_id && current.root_id == m_scan_mapping.root_id &&
+        current.root_path == m_scan_mapping.root_path && current.authorized_ns == m_scan_mapping.authorized_ns &&
+        current.grant_token == m_scan_mapping.grant_token &&
+        load_native_identity(m_path, &identity, &error) && identity.peers.contains(peer_id()) &&
+        identity.peers.value(peer_id()).certificate_sha256 == native_fingerprint(m_socket.peerCertificate());
+}
+
+void NativeSession::cancel_shared_manifest(const QString& reason, bool notify, p::ErrorCategory category) {
+    if (!m_share_scan) return;
+    ++m_scan_generation;
+    m_share_scan->cancel();
+    m_share_scan.reset();
+    m_scan_timer.stop();
+    m_scan_publishing = false;
+    m_shared_manifest_ready = false;
+    m_shared_manifest = {};
+    if (notify && m_state == State::Ready) {
+        QPointer<NativeSession> guard(this);
+        send_error(m_scan_envelope, category, reason);
+        if (guard) publish_event(reason);
+    }
+}
+
+void NativeSession::poll_shared_manifest() {
+    if (!m_share_scan) { m_scan_timer.stop(); return; }
+    QPointer<NativeSession> guard(this);
+    const auto generation = m_scan_generation;
+    // Socket, grant store, pairing identity and publication stay on this thread.
+    // A late result never bypasses a revoke/regrant or a disconnected session.
+    if (!shared_scan_authorized()) {
+        cancel_shared_manifest(QStringLiteral("共享授权已变化，扫描结果已丢弃。"), true, p::ErrorCategory::kAuthorizationDenied);
+        return;
+    }
+    if (!m_scan_publishing) {
+        const auto visited = m_share_scan->visited();
+        if (visited != m_scan_reported) {
+            m_scan_reported = visited;
+            publish_event(QStringLiteral("共享清单：已核对 %1 个文件。").arg(static_cast<qulonglong>(visited)));
+            if (!guard || !m_share_scan || generation != m_scan_generation) return;
+        }
+        if (!m_share_scan->done()) return;
+        QString error;
+        if (!m_share_scan->take_result(&m_shared_manifest, &error)) {
+            cancel_shared_manifest(error, true, classify_share_error(error));
+            return;
+        }
+        m_shared_mapping_id = m_scan_mapping.mapping_id;
+        m_shared_root_id = m_scan_mapping.root_id;
+        m_shared_entries = static_cast<quint64>(m_shared_manifest.entries.size());
+        m_scan_publishing = true;
+        // One bounded batch per event-loop turn, without delaying every batch
+        // by the background polling interval.
+        m_scan_timer.setInterval(0);
+        publish_event(QStringLiteral("共享清单：核对完成，正在分批发送。"));
+        if (!guard || !m_share_scan || generation != m_scan_generation) return;
+    }
+    // Event observers can revoke/regrant or cancel/restart synchronously.
+    if (!shared_scan_authorized()) {
+        cancel_shared_manifest(QStringLiteral("共享授权已变化，未继续发送清单。"), true,
+                               p::ErrorCategory::kAuthorizationDenied);
+        return;
+    }
+    p::ManifestBatchMessage batch;
+    batch.envelope = m_scan_envelope;
+    batch.mapping_id = m_scan_mapping.mapping_id.toStdString();
+    batch.root_id = m_scan_mapping.root_id.toStdString();
+    batch.sequence = static_cast<std::uint64_t>(m_shared_batches);
+    const auto end = std::min(m_scan_offset + kManifestBatchEntries, m_shared_manifest.entries.size());
+    for (std::size_t index = m_scan_offset; index < end; ++index) {
+        const auto& entry = m_shared_manifest.entries[index];
+        p::ManifestEntry item;
+        item.path = entry.path; item.present = true; item.size_bytes = entry.size_bytes;
+        item.digest = "sha256:" + entry.digest; item.mtime_ns = entry.mtime_ns;
+        batch.entries.push_back(std::move(item));
+    }
+    batch.more = end < m_shared_manifest.entries.size();
+    send(p::MessageType::kManifestResponse, p::to_json(batch));
+    if (!guard || m_state != State::Ready || !m_share_scan || generation != m_scan_generation) return;
+    ++m_shared_batches;
+    m_scan_offset = end;
+    if (!batch.more) {
+        m_scan_timer.stop();
+        m_share_scan.reset();
+        m_scan_publishing = false;
+        m_shared_manifest_ready = true;
+        publish_event(QStringLiteral("清单应答：batches=%1 entries=%2")
+            .arg(m_shared_batches).arg(m_shared_entries));
+    }
 }
 
 void NativeSession::serve_file(const p::ControlEnvelope& envelope, const p::JsonValue& body) {
+    if (m_share_scan) {
+        send_error(envelope, p::ErrorCategory::kServiceBusy, QStringLiteral("共享清单仍在核对或发送，请稍候。"));
+        return;
+    }
     p::FileReadMessage request;
     if (!p::from_json(body, request, p::MessageType::kFileRequest)) {
         send_error(envelope, p::ErrorCategory::kInvalidFrame,
@@ -1015,6 +1115,7 @@ void NativeSession::continue_serve() {
         finish_serve(QStringLiteral("interrupted"), QStringLiteral("配对已撤销")); return;
     }
     if (m_serve->bootstrap && (mapping.authorized_ns != m_serve->bootstrap_mapping.authorized_ns ||
+        mapping.grant_token != m_serve->bootstrap_mapping.grant_token ||
         static_cast<quint64>(m_serve->file.size()) != m_serve->size ||
         static_cast<quint64>(QFileInfo(m_serve->file).lastModified().toMSecsSinceEpoch()) * 1000000 != m_serve->bootstrap_mtime)) {
         send_error(m_envelope, p::ErrorCategory::kStaleGeneration, QStringLiteral("初始化授权或私有快照内容变化。"));

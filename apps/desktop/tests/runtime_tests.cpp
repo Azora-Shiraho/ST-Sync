@@ -31,6 +31,9 @@
 #include <QFileInfo>
 #include "runtime/native_receive.hpp"
 #include "runtime/native_share.hpp"
+#include "runtime/native_session.hpp"
+#include <QPointer>
+#include <QJsonObject>
 #include "runtime/native_bootstrap.hpp"
 #include "stsync/core/sha256.hpp"
 #include <QJsonArray>
@@ -2253,4 +2256,181 @@ STSYNC_TEST(native_bootstrap_unrepresented_empty_directory_pauses_instead_of_omi
     QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
     QJsonObject page; STSYNC_CHECK(!source.page(mapping, source.snapshot(), 0, &page, &error));
     STSYNC_CHECK(error.contains(QStringLiteral("空目录")));
+}
+
+
+STSYNC_TEST(native_share_background_scan_publishes_only_complete_results) {
+    test_application();
+    const auto root = make_temp_directory("background_share_scan");
+    STSYNC_CHECK(write_text_file(root / "one.txt", "fixture"));
+    NativeShareMapping mapping;
+    mapping.active = true; mapping.peer = QStringLiteral("test-peer");
+    mapping.mapping_id = QStringLiteral("test-map"); mapping.root_id = QStringLiteral("test-root");
+    mapping.root_path = QString::fromStdString(path_to_utf8(root));
+    NativeShareScan scan;
+    QString error;
+    QElapsedTimer clock; clock.start();
+    STSYNC_CHECK(scan.start(mapping, &error));
+    STSYNC_CHECK(clock.elapsed() < 500);
+    while (!scan.done() && clock.elapsed() < 10000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        QThread::msleep(1);
+    }
+    STSYNC_CHECK(scan.done());
+    Manifest result;
+    STSYNC_CHECK(scan.take_result(&result, &error));
+    STSYNC_CHECK_EQ(result.entries.size(), std::size_t(1));
+    STSYNC_CHECK(result.ok());
+    scan.cancel();
+    Manifest unchanged; unchanged.mapping_id = "not-published";
+    STSYNC_CHECK(!scan.take_result(&unchanged, &error));
+    STSYNC_CHECK_EQ(unchanged.mapping_id, std::string("not-published"));
+}
+
+STSYNC_TEST(native_share_cancelled_scan_never_returns_partial_manifest) {
+    test_application();
+    const auto root = make_temp_directory("cancelled_share_scan");
+    STSYNC_CHECK(write_text_file(root / "large.bin", std::string(8 * 1024 * 1024, 'x')));
+    NativeShareMapping mapping;
+    mapping.active = true; mapping.mapping_id = QStringLiteral("cancel-map");
+    mapping.root_path = QString::fromStdString(path_to_utf8(root));
+    NativeShareScan scan;
+    QString error;
+    STSYNC_CHECK(scan.start(mapping, &error));
+    scan.cancel();
+    QElapsedTimer clock; clock.start();
+    while (!scan.done() && clock.elapsed() < 10000) QThread::msleep(1);
+    STSYNC_CHECK(scan.done());
+    Manifest result; result.mapping_id = "unchanged";
+    STSYNC_CHECK(!scan.take_result(&result, &error));
+    STSYNC_CHECK_EQ(result.mapping_id, std::string("unchanged"));
+}
+
+// The event handler is deliberately allowed to synchronously destroy its owner.
+namespace stsync::desktop {
+struct NativeSessionTestAccess {
+    static void pending_unauthorized_scan(NativeSession& session) {
+        session.m_state = NativeSession::State::Ready;
+        session.m_share_scan = std::make_unique<NativeShareScan>();
+    }
+};
+}
+
+STSYNC_TEST(native_session_capability_revocation_callback_can_destroy_session) {
+    test_application();
+    QSslSocket socket;
+    const auto root = make_temp_directory("native-session-delete-on-revoke");
+    auto* session = new stsync::desktop::NativeSession(socket, path_text(root / "identity"), {}, false);
+    QPointer<stsync::desktop::NativeSession> guard(session);
+    stsync::desktop::NativeSessionTestAccess::pending_unauthorized_scan(*session);
+    session->set_event_handler([session](const QString&) { delete session; });
+    STSYNC_CHECK(!session->report_capabilities());
+    STSYNC_CHECK(guard.isNull());
+}
+
+STSYNC_TEST(native_share_grant_epochs_rotate_and_load_legacy_records) {
+    test_application();
+    const auto root = make_temp_directory("native-share-grant-epoch");
+    STSYNC_CHECK(QDir().mkpath(path_text(root / "shared")));
+    NativeShareStore store(path_text(root / "store"));
+    QString error;
+    NativeShareMapping first, second;
+    STSYNC_CHECK(store.grant("peer", path_text(root / "shared"), &first, &error));
+    STSYNC_CHECK(!first.grant_token.isEmpty());
+    STSYNC_CHECK(store.revoke("peer", &error));
+    STSYNC_CHECK(store.grant("peer", path_text(root / "shared"), &second, &error));
+    STSYNC_CHECK(first.mapping_id == second.mapping_id && first.root_id == second.root_id);
+    STSYNC_CHECK(first.grant_token != second.grant_token);
+    NativeShareStore restored(path_text(root / "store"));
+    NativeShareMapping loaded;
+    STSYNC_CHECK(restored.load(&error) && restored.mapping("peer", &loaded));
+    STSYNC_CHECK(loaded.grant_token == second.grant_token);
+    // Version-1 files without the new optional field keep their original identity.
+    QFile file(store.record_path());
+    STSYNC_CHECK(file.open(QIODevice::ReadOnly));
+    auto document = QJsonDocument::fromJson(file.readAll()); file.close();
+    auto object = document.object();
+    auto shares = object.value("shares").toArray();
+    auto legacy = shares[0].toObject(); legacy.remove("grant_token");
+    shares[0] = legacy; object["shares"] = shares;
+    STSYNC_CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const auto bytes = QJsonDocument(object).toJson();
+    STSYNC_CHECK(file.write(bytes) == bytes.size()); file.close();
+    NativeShareStore old(path_text(root / "store"));
+    STSYNC_CHECK(old.load(&error) && old.mapping("peer", &loaded));
+    STSYNC_CHECK(loaded.grant_token.isEmpty() && loaded.root_id == second.root_id);
+    STSYNC_CHECK(old.grant("peer", path_text(root / "shared"), &loaded, &error));
+    STSYNC_CHECK(!loaded.grant_token.isEmpty() && loaded.grant_token != second.grant_token);
+}
+
+STSYNC_TEST(native_bootstrap_grant_epoch_binds_memory_and_restored_snapshot) {
+    test_application(); const auto root = make_temp_directory("bootstrap-grant-epoch");
+    STSYNC_CHECK(QDir().mkpath(path_text(root / "source")));
+    QFile server(path_text(root / "source/server.js"));
+    STSYNC_CHECK(server.open(QIODevice::WriteOnly)); STSYNC_CHECK(server.write("source") == 6); server.close();
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    const QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""}, {"categories", QJsonArray{"source"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
+    for (bool legacy : {false, true}) {
+        auto original = mapping;
+        if (legacy) original.grant_token.clear();
+        NativeBootstrapSource source(path_text(root / "index"));
+        STSYNC_CHECK(source.start(original, prepare, &error));
+        QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
+        const auto snapshot = source.snapshot(); QJsonObject page;
+        STSYNC_CHECK(source.page(original, snapshot, 0, &page, &error));
+        STSYNC_CHECK(!page.contains("grant_token"));
+        auto renewed = original;
+        renewed.grant_token = QStringLiteral("new-grant-with-identical-timestamp");
+        STSYNC_CHECK_EQ(renewed.authorized_ns, original.authorized_ns);
+        STSYNC_CHECK(!source.page(renewed, snapshot, 0, &page, &error));
+        if (legacy) {
+            // A historical snapshot has no optional grant_token field at all.
+            QFile metadata(QDir(path_text(root / "index")).filePath(snapshot + "/complete.json"));
+            STSYNC_CHECK(metadata.open(QIODevice::ReadOnly));
+            auto object = QJsonDocument::fromJson(metadata.readAll()).object(); metadata.close();
+            object.remove("grant_token");
+            STSYNC_CHECK(metadata.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
+            STSYNC_CHECK(metadata.write(bytes) == bytes.size()); metadata.close();
+        }
+        NativeBootstrapSource restored(path_text(root / "index"));
+        STSYNC_CHECK(restored.page(original, snapshot, 0, &page, &error));
+        STSYNC_CHECK(!page.contains("grant_token"));
+        STSYNC_CHECK(!restored.page(renewed, snapshot, 0, &page, &error));
+        QFile denied;
+        STSYNC_CHECK(!restored.open_snapshot(renewed, snapshot, 0, &denied, &error));
+        STSYNC_CHECK(!denied.isOpen());
+    }
+}
+
+STSYNC_TEST(native_share_rejects_explicit_nonstring_grant_epochs) {
+    test_application();
+    const auto root = make_temp_directory("native-share-malformed-epoch");
+    STSYNC_CHECK(QDir().mkpath(path_text(root / "shared")));
+    NativeShareStore store(path_text(root / "store"));
+    QString error;
+    NativeShareMapping mapping;
+    STSYNC_CHECK(store.grant("peer", path_text(root / "shared"), &mapping, &error));
+    QFile file(store.record_path());
+    STSYNC_CHECK(file.open(QIODevice::ReadOnly));
+    const auto original = QJsonDocument::fromJson(file.readAll()).object(); file.close();
+    const std::vector<QJsonValue> malformed = {
+        QJsonValue(QJsonValue::Null), QJsonValue(42), QJsonValue(false),
+        QJsonValue(QJsonArray{}), QJsonValue(QJsonObject{})
+    };
+    for (const auto& value : malformed) {
+        auto object = original;
+        auto shares = object.value("shares").toArray();
+        auto record = shares[0].toObject(); record["grant_token"] = value;
+        shares[0] = record; object["shares"] = shares;
+        STSYNC_CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        const auto bytes = QJsonDocument(object).toJson();
+        STSYNC_CHECK(file.write(bytes) == bytes.size()); file.close();
+        // Reload the same object, to also verify no formerly valid grants survive.
+        error.clear();
+        STSYNC_CHECK(!store.load(&error));
+        STSYNC_CHECK(!error.isEmpty());
+        STSYNC_CHECK(!store.any_active() && !store.mapping("peer", &mapping));
+    }
 }
