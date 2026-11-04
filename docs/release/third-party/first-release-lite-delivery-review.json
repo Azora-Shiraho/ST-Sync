@@ -1,0 +1,86 @@
+{
+  "status": "prepared-not-published; UI timing failures remain known",
+  "firstReleaseWindowsVariant": "without-environment",
+  "windows": {
+    "path": "build/delivery/0.1.1-windows-sdk-dxil-final-20261104/ST-Sync-0.1.1-Windows-x64-without-environment.zip",
+    "bytes": 52188485,
+    "sha256": "201ddc8796a367a50f1d26a4d28be0721bc11d8626a712cd2440cfe00152b815"
+  },
+  "android": {
+    "path": "build/delivery/0.1.1-windows-sdk-dxil-final-20261104/ST-Sync-0.1.1-code3-Android-signed.apk",
+    "bytes": 337556568,
+    "sha256": "3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662"
+  },
+  "requiredMaterialCompanions": [
+    {
+      "path": "build/delivery/0.1.1-windows-lite-license-materials-20261104/ST-Sync-Windows-lite-sources-and-notices.zip",
+      "bytes": 61185211,
+      "sha256": "8c723b1b956d1cc195770da2174e9d3ff916165d77335371df237d643d0e07f8"
+    },
+    {
+      "path": "build/delivery/0.1.1-android-license-materials-20261104/ST-Sync-code3-Android-source-and-notices.zip",
+      "bytes": 212226393,
+      "sha256": "af4ab9d02959e173e37ec473da6deb76ead105b89e7c2130e962392a08a4008f"
+    },
+    {
+      "path": "build/delivery/0.1.1-android-license-materials-20261104/graphics-path-1.0.1-source-and-notices.zip",
+      "bytes": 33590,
+      "sha256": "34aaa8cf0c0e24cf91331018062f5a1076f2dc81ce75c4fef984453d8260fc41"
+    }
+  ],
+  "windowsEnvironment": {
+    "bundledNode": false,
+    "bundledNpm": false,
+    "bundledGit": false,
+    "autoDownloadImplemented": false,
+    "externalToolsRequired": [
+      "Node.js",
+      "npm",
+      "Git"
+    ],
+    "followupIssue": "https://github.com/Azora-Shiraho/ST-Sync/issues/1"
+  },
+  "portableGit": {
+    "trackedExecutablesOrArchives": false,
+    "trackedBuildFiles": 0,
+    "firstReleaseRedistributesPortableGit": false,
+    "optionalFullCandidateKept": true,
+    "sourceMaterialArchiveIsLocalIgnoredBuildOutput": true
+  },
+  "oldBinaryUpgradeSupported": false,
+  "linuxMacValidationRequiredForThisRelease": false,
+  "msvcRuntimeTermsProvenance": {
+    "licensePage": "https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/",
+    "originalDocxUrl": "https://visualstudio.microsoft.com/wp-content/uploads/2021/09/Visual-C-Runtime-2015-2022-License-1.docx",
+    "originalDocxSha256": "f1e3d56ceb2ad68aae0711b910375009e651ac5530fa0760f0dea6e81e54fae1",
+    "textSha256": "1dae8a76fd58c2332023834b4592b7f42b235a5c22806cdcb29378e99bbbd75c",
+    "textExtraction": "All document.xml paragraphs; line endings and trailing whitespace normalized; no term edits",
+    "scope": "Runtime use terms supplement; app-local redistribution rights separately traced to VS REDIST and product license."
+  },
+  "remaining": [
+    "UI timing failures remain recorded; do not mark full self-check passed",
+    "Before actual publication, co-deliver listed sources/notices to the same recipients and retain component-specific terms; no public URLs or consent invented"
+  ],
+  "componentReview": [
+    {
+      "component": "Qt6.11.2",
+      "result": "Dynamic DLLs, original notices, exact base/SVG sources, SDK configuration and replacement instructions collected; prior one-module replacement proof retained"
+    },
+    {
+      "component": "MSVC and SDK DXIL",
+      "result": "Known SDK/REDIST identities and original terms collected; personal Community use basis checked; files retain separate terms"
+    },
+    {
+      "component": "graphics-path1.0.1",
+      "result": "Official release source, all native headers, two AAR-to-APK native matches and four published Kotlin matches collected"
+    },
+    {
+      "component": "Android Node/npm/SillyTavern/host",
+      "result": "Existing original licenses, actual embedded source archives, fixed Node recipe/base and project host/JNI source are in companion; each original license scope retained, no blanket Apache relicensing"
+    },
+    {
+      "component": "PortableGit and Windows Node/npm",
+      "result": "Excluded from selected lite first release; optional full candidate and local corresponding-source preparation retained outside Git"
+    }
+  ]
+}

@@ -1,0 +1,251 @@
+{
+  "coordinate": "androidx.graphics:graphics-path:1.0.1",
+  "officialReleaseNotes": "https://developer.android.com/jetpack/androidx/releases/graphics#1.0.1",
+  "officialReleaseDate": "2024-05-01",
+  "releaseCommit": "8a05a22af450d589ef911d772a001a49dcb05b71",
+  "releaseCommitRange": "4fcd99eacd92d7c73fb1d3580fd423ed7704a98a..8a05a22af450d589ef911d772a001a49dcb05b71",
+  "license": "Apache-2.0",
+  "nativeUnits": [
+    "Conic.cpp",
+    "PathIterator.cpp",
+    "pathway.cpp"
+  ],
+  "nativeHeaderFiles": 10,
+  "rootNoticeFilePresent": false,
+  "rootLicenseGitBlob": "e454a52586f29b8ce8a6799163eac1f875e9ac01",
+  "noticeBasis": "All ten native .cpp/.h files carry original AOSP copyright and Apache2 headers, including filament::math files. CMake compiles these local units; no bundled Skia source target appears. Path.h only declares interoperating platform layouts. No separate upstream root/module NOTICE found in exact tree.",
+  "binding": {
+    "aarSha256": "8ca4032b6d79b351f0b59ad4b580eddbb9423e1652f7c958830687f1eee2ec03",
+    "libraries": [
+      {
+        "aarPath": "jni/x86_64/libandroidx.graphics.path.so",
+        "aarSha256": "4e56c996f13670e70082658de7880c4020eabf4f25e43387f88ed78a713fc9f0",
+        "apkPath": "lib/x86_64/libandroidx.graphics.path.so",
+        "apkSha256": "4e56c996f13670e70082658de7880c4020eabf4f25e43387f88ed78a713fc9f0",
+        "byteIdentical": true
+      },
+      {
+        "aarPath": "jni/arm64-v8a/libandroidx.graphics.path.so",
+        "aarSha256": "41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6",
+        "apkPath": "lib/arm64-v8a/libandroidx.graphics.path.so",
+        "apkSha256": "41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6",
+        "byteIdentical": true
+      },
+      {
+        "aarPath": "jni/armeabi-v7a/libandroidx.graphics.path.so",
+        "aarSha256": "41399eba6fc2a60f6f14642375c1824f3cf25eb8fec7397d753730a3ceda3e2b",
+        "apkPath": "lib/armeabi-v7a/libandroidx.graphics.path.so",
+        "apkSha256": null,
+        "byteIdentical": null
+      },
+      {
+        "aarPath": "jni/x86/libandroidx.graphics.path.so",
+        "aarSha256": "eb0570b41fd3bff25d8204a967c03bd7550719e768b791f680cc40cbe35f29af",
+        "apkPath": "lib/x86/libandroidx.graphics.path.so",
+        "apkSha256": null,
+        "byteIdentical": null
+      }
+    ],
+    "publishedKotlinSourceComparison": [
+      {
+        "path": "androidx/graphics/path/ConicConverter.kt",
+        "sourceSha256": "893e703254f470e8d871d8526e3866d72eef2b92d9dd2062d003c77c1cc1a5c1",
+        "jarSha256": "893e703254f470e8d871d8526e3866d72eef2b92d9dd2062d003c77c1cc1a5c1",
+        "byteIdentical": true
+      },
+      {
+        "path": "androidx/graphics/path/PathIterator.kt",
+        "sourceSha256": "3f5844485df19b8c0e19c74ef1d0bdcbb742d3ca9048e76d7f30e8d89682a64a",
+        "jarSha256": "3f5844485df19b8c0e19c74ef1d0bdcbb742d3ca9048e76d7f30e8d89682a64a",
+        "byteIdentical": true
+      },
+      {
+        "path": "androidx/graphics/path/PathIteratorImpl.kt",
+        "sourceSha256": "d9e22763b3a66d547d595c7ea4d949b28656a8f27297c68022dd76806cf7555c",
+        "jarSha256": "d9e22763b3a66d547d595c7ea4d949b28656a8f27297c68022dd76806cf7555c",
+        "byteIdentical": true
+      },
+      {
+        "path": "androidx/graphics/path/PathSegment.kt",
+        "sourceSha256": "8115fe1671249e3580562f44e3c41346f462ce5c69d9afd8ec48b5dfd0234eaa",
+        "jarSha256": "8115fe1671249e3580562f44e3c41346f462ce5c69d9afd8ec48b5dfd0234eaa",
+        "byteIdentical": true
+      }
+    ],
+    "nativeCopyrightAndLicenseHeaders": [
+      {
+        "path": "Conic.cpp",
+        "header": "/*\n * Copyright 2022 The Android Open Source Project\n * Copyright (C) 2006 The Android Open Source Project\n *\n * Licensed under the Apache License, Version 2.0 (the \"License\");\n * you may not use this file except in compliance with the License.\n * You may obtain a copy of the License at\n *\n *       http://www.apache.org/licenses/LICENSE-2.0\n *\n * Unless required by applicable law or agreed to in writing, software\n * distributed under the License is distributed on an \"AS IS\" BASIS,\n * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n * See the License for the specific language governing permissions and\n * limitations under the License.\n */"
+      },
+      {
+        "path": "Conic.h",
+        "header": "/*\n * Copyright 2022 The Android Open Source Project\n *\n * Licensed under the Apache License, Version 2.0 (the \"License\");\n * you may not use this file except in compliance with the License.\n * You may obtain a copy of the License at\n *\n *       http://www.apache.org/licenses/LICENSE-2.0\n *\n * Unless required by applicable law or agreed to in writing, software\n * distributed under the License is distributed on an \"AS IS\" BASIS,\n * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n * See the License for the specific language governing permissions and\n * limitations under the License.\n */"
+      },
+      {
+        "path": "math/compiler.h",
+        "header": "/*\n * Copyright (C) 2017 The Android Open Source Project\n *\n * Licensed under the Apache License, Version 2.0 (the \"License\");\n * you may not use this file except in compliance with the License.\n * You may obtain a copy of the License at\n *\n *      http://www.apache.org/licenses/LICENSE-2.0\n *\n * Unless required by applicable law or agreed to in writing, software\n * distributed under the License is distributed on an \"AS IS\" BASIS,\n * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n * See the License for the specific language governing permissions and\n * limitations under the License.\n */"
+      },
+      {
+        "path": "math/TVecHelpers.h",
+        "header": "/*\n * Copyright 2013 The Android Open Source Project\n *\n * Licensed under the Apache License, Version 2.0 (the \"License\");\n * you may not use this file except in compliance with the License.\n * You may obtain a copy of the License at\n *\n *      http://www.apache.org/licenses/LICENSE-2.0\n *\n * Unless required by applicable law or agreed to in writing, software\n * distributed under the License is distributed on an \"AS IS\" BASIS,\n * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n * See the License for the specific language governing permissions and\n * limitations under the License.\n */"
+      },
+      {
+        "path": "math/vec2.h",
+        "header": "/*\n * Copyright 2013 The Android Open Source Project\n *\n * Licensed under the Apache License, Version 2.0 (the \"License\");\n * you may not use this file except in compliance with the License.\n * You may obtain a copy of the License at\n *\n *      http://www.apache.org/licenses/LICENSE-2.0\n *\n * Unless required by applicable law or agreed to in writing, software\n * distributed under the License is distributed on an \"AS IS\" BASIS,\n * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n * See the License for the specific language governing permissions and\n * limitations under the License.\n */"
+      },
+      {
+        "path": "Path.h",
+        "header": "/*\n * Copyright 2022 The Android Open Source Project\n *\n * Licensed under the Apache License, Version 2.0 (the \"License\");\n * you may not use this file except in compliance with the License.\n * You may obtain a copy of the License at\n *\n *       http://www.apache.org/licenses/LICENSE-2.0\n *\n * Unless required by applicable law or agreed to in writing, software\n * distributed under the License is distributed on an \"AS IS\" BASIS,\n * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n * See the License for the specific language governing permissions and\n * limitations under the License.\n */"
+      },
+      {
+        "path": "PathIterator.cpp",
+        "header": "/*\n * Copyright 2022 The Android Open Source Project\n *\n * Licensed under the Apache License, Version 2.0 (the \"License\");\n * you may not use this file except in compliance with the License.\n * You may obtain a copy of the License at\n *\n *       http://www.apache.org/licenses/LICENSE-2.0\n *\n * Unless required by applicable law or agreed to in writing, software\n * distributed under the License is distributed on an \"AS IS\" BASIS,\n * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n * See the License for the specific language governing permissions and\n * limitations under the License.\n */"
+      },
+      {
+        "path": "PathIterator.h",
+        "header": "/*\n * Copyright 2022 The Android Open Source Project\n *\n * Licensed under the Apache License, Version 2.0 (the \"License\");\n * you may not use this file except in compliance with the License.\n * You may obtain a copy of the License at\n *\n *       http://www.apache.org/licenses/LICENSE-2.0\n *\n * Unless required by applicable law or agreed to in writing, software\n * distributed under the License is distributed on an \"AS IS\" BASIS,\n * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n * See the License for the specific language governing permissions and\n * limitations under the License.\n */"
+      },
+      {
+        "path": "pathway.cpp",
+        "header": "/*\n * Copyright 2022 The Android Open Source Project\n *\n * Licensed under the Apache License, Version 2.0 (the \"License\");\n * you may not use this file except in compliance with the License.\n * You may obtain a copy of the License at\n *\n *       http://www.apache.org/licenses/LICENSE-2.0\n *\n * Unless required by applicable law or agreed to in writing, software\n * distributed under the License is distributed on an \"AS IS\" BASIS,\n * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n * See the License for the specific language governing permissions and\n * limitations under the License.\n */"
+      },
+      {
+        "path": "scalar.h",
+        "header": "/*\n * Copyright 2022 The Android Open Source Project\n *\n * Licensed under the Apache License, Version 2.0 (the \"License\");\n * you may not use this file except in compliance with the License.\n * You may obtain a copy of the License at\n *\n *       http://www.apache.org/licenses/LICENSE-2.0\n *\n * Unless required by applicable law or agreed to in writing, software\n * distributed under the License is distributed on an \"AS IS\" BASIS,\n * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n * See the License for the specific language governing permissions and\n * limitations under the License.\n */"
+      }
+    ]
+  },
+  "files": [
+    {
+      "path": "graphics/graphics-path/build.gradle",
+      "bytes": 3081,
+      "sha256": "dc6b0dfaa8393825da05eac9f6cd2ace91e7a85e6bcf6e80adb256caa25a339a",
+      "gitBlob": "f24d85e9840b8d3c49486ed4a512e8530134c113"
+    },
+    {
+      "path": "graphics/graphics-path/proguard-rules.pro",
+      "bytes": 82,
+      "sha256": "d4d4d6a8c93c1188c22a83a9e160f7d51edc9244a28cc4c55d06f537ee7e537d",
+      "gitBlob": "163d6ae15d5b9311f507351e1046fe8786d2ca63"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/androidx/graphics/androidx-graphics-graphics-path-documentation.md",
+      "bytes": 3428,
+      "sha256": "7697ae330b7ee368f0d1f230a22c9d5a55d7036068a7878a40ee28c2de95ea84",
+      "gitBlob": "6c4475022c7fc9d8caf417350f12d639428816e3"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/CMakeLists.txt",
+      "bytes": 390,
+      "sha256": "87a8967586e828d2b1cc6c5745d09f30466036bffbcd780b378c75239d90b173",
+      "gitBlob": "722eb2d68bf63dffefa1eaf0fadae397c23fc6ba"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/Conic.cpp",
+      "bytes": 5546,
+      "sha256": "49b3da93aa43480cf9cd481590be48705cb9340c52e5d09635efbd0ece07be83",
+      "gitBlob": "e22e2b2c0643d377f21bc92a18458867618296a2"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/Conic.h",
+      "bytes": 1847,
+      "sha256": "cd315ad7c8d030c72e96893e9a0feec463d72d2066209a203dedcf0925398a6f",
+      "gitBlob": "2bd34419cd410e0c38391ecf580e068f0fc59191"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/libandroidx.graphics.path.map",
+      "bytes": 85,
+      "sha256": "bc338abd36eeb27059572903ad167cf4231a36ca92be4eae3574501aa83f0d8c",
+      "gitBlob": "d1310e52849b7f49928acbd74384c3c7d507a602"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/math/compiler.h",
+      "bytes": 3667,
+      "sha256": "d53e85383580e5dbf81cbcb24426b0fe1bf419b4837540242dbdca3f1df4cf66",
+      "gitBlob": "d6e18aaae05a3be3e4fe766b38bb1c3046240b40"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/math/TVecHelpers.h",
+      "bytes": 19058,
+      "sha256": "1b0d6b06c5bbd6b438f9d8440ac78cf93fb8a713761badc59a4412b6457c1014",
+      "gitBlob": "ef7e182d804f20d3ecb3b3f5c69409b335ee8d57"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/math/vec2.h",
+      "bytes": 3063,
+      "sha256": "09e1a8eb3f8fdf9c1071500f1a4933f67caeb6d0f765d5c44ba968370de9fcb1",
+      "gitBlob": "ae67a2563332513d7b3fe071494d004dc39ae1af"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/Path.h",
+      "bytes": 3376,
+      "sha256": "4ee841338063d8c6f71ff4c655ecf52559f6c6df9af79835388dae1ebcd8b982",
+      "gitBlob": "f25d708782be3f13fb77fef6098fdd26e57b10b6"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/PathIterator.cpp",
+      "bytes": 3721,
+      "sha256": "3705946b43bf894e013f46ccc940f9923f43285340f8fc2128f95c59238ec7f8",
+      "gitBlob": "cab9c5d1eb14317ee973cf6198a452393fc94fca"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/PathIterator.h",
+      "bytes": 2181,
+      "sha256": "a16e99b0273fb7205607eb0cf51fc7be518a55f3446a304f92ecab353e77be6f",
+      "gitBlob": "414dbdd1d62f4a50fa30d49143edad60ea6d959e"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/pathway.cpp",
+      "bytes": 10200,
+      "sha256": "4be68d6fdb6376e95560f7c49a79aa0cd97218d758cf11ea3230ac9124485800",
+      "gitBlob": "d3a7d75a447274e8941f327a50593493f495115c"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/cpp/scalar.h",
+      "bytes": 1998,
+      "sha256": "b1d2bba80a4c9272d84473b6f09f700972b016f7579842d3a87bdbbdb2af1edc",
+      "gitBlob": "0342d138393b2bc579e5055fd3ee09e80a6f390d"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/java/androidx/graphics/path/ConicConverter.kt",
+      "bytes": 3908,
+      "sha256": "893e703254f470e8d871d8526e3866d72eef2b92d9dd2062d003c77c1cc1a5c1",
+      "gitBlob": "cf46a2cb158d1e700bd7b53ac22a5fe9e355aa58"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/java/androidx/graphics/path/PathIterator.kt",
+      "bytes": 5743,
+      "sha256": "3f5844485df19b8c0e19c74ef1d0bdcbb742d3ca9048e76d7f30e8d89682a64a",
+      "gitBlob": "700e7a6a587414ef01af5d7dce2276b880ae8545"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/java/androidx/graphics/path/PathIteratorImpl.kt",
+      "bytes": 12049,
+      "sha256": "d9e22763b3a66d547d595c7ea4d949b28656a8f27297c68022dd76806cf7555c",
+      "gitBlob": "6dfff559ed78c6d71412bc577125d13c22ad0187"
+    },
+    {
+      "path": "graphics/graphics-path/src/main/java/androidx/graphics/path/PathSegment.kt",
+      "bytes": 5020,
+      "sha256": "8115fe1671249e3580562f44e3c41346f462ce5c69d9afd8ec48b5dfd0234eaa",
+      "gitBlob": "f9803c971bac6956ae4a0857b1d8a69690767d08"
+    },
+    {
+      "path": "LICENSE.txt",
+      "bytes": 10175,
+      "sha256": "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0",
+      "gitBlob": "e454a52586f29b8ce8a6799163eac1f875e9ac01"
+    }
+  ],
+  "archive": {
+    "path": "build/delivery/0.1.1-android-license-materials-20261104/graphics-path-1.0.1-source-and-notices.zip",
+    "bytes": 33590,
+    "sha256": "34aaa8cf0c0e24cf91331018062f5a1076f2dc81ce75c4fef984453d8260fc41",
+    "entries": 21,
+    "crcPassed": true
+  },
+  "limitations": [
+    "Official release linkage and published Kotlin byte equality support source provenance; no native reproducible rebuild performed",
+    "Provide this additive source/notice archive together with the existing Android source/notices collection; APK unchanged"
+  ]
+}

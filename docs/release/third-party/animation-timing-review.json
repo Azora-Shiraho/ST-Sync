@@ -1,0 +1,183 @@
+{
+  "scope": "Actual production Button/SpringMenu/Theme/Spring sources in a standalone Qt widget executable; no MainWindow, networking, process runner or real profile",
+  "candidateCodeChanged": false,
+  "originalCandidateControl": "Previous source candidate also failed menu timing 34/35; SDK final candidates 33/35 and34/35 retained",
+  "scalarClockSamples": [
+    "stall_ms=0 wall_ms=282 first_frame_ms=7 frames=35 value=0.985030",
+    "stall_ms=180 wall_ms=280 first_frame_ms=181 frames=14 value=0.985146",
+    "stall_ms=240 wall_ms=280 first_frame_ms=240 frames=5 value=0.983287"
+  ],
+  "widgetSamples": [
+    {
+      "mode": "normal",
+      "hover_early": "0.162824",
+      "hover_late": "0.983486",
+      "hover_ms": "280",
+      "hover_pass": "1",
+      "menu_low": "0.0862745",
+      "menu_settled_ms": "816",
+      "menu_pass": "0",
+      "beats": "151",
+      "max_timer_gap_ms": "643",
+      "max_process_ms": "0",
+      "max_sleep_ms": "0"
+    },
+    {
+      "mode": "pump",
+      "hover_early": "0.182046",
+      "hover_late": "0.985121",
+      "hover_ms": "282",
+      "hover_pass": "1",
+      "menu_low": "0.0980392",
+      "menu_settled_ms": "234",
+      "menu_pass": "1",
+      "beats": "149",
+      "max_timer_gap_ms": "54",
+      "max_process_ms": "6",
+      "max_sleep_ms": "3"
+    },
+    {
+      "mode": "normal",
+      "hover_early": "0.187328",
+      "hover_late": "0.983384",
+      "hover_ms": "280",
+      "hover_pass": "1",
+      "menu_low": "0.0901961",
+      "menu_settled_ms": "238",
+      "menu_pass": "1",
+      "beats": "149",
+      "max_timer_gap_ms": "62",
+      "max_process_ms": "0",
+      "max_sleep_ms": "0"
+    },
+    {
+      "mode": "pump",
+      "hover_early": "0.173283",
+      "hover_late": "0.98329",
+      "hover_ms": "283",
+      "hover_pass": "1",
+      "menu_low": "0.0862745",
+      "menu_settled_ms": "237",
+      "menu_pass": "1",
+      "beats": "149",
+      "max_timer_gap_ms": "59",
+      "max_process_ms": "6",
+      "max_sleep_ms": "3"
+    },
+    {
+      "mode": "normal",
+      "hover_early": "0.161824",
+      "hover_late": "0.983546",
+      "hover_ms": "280",
+      "hover_pass": "1",
+      "menu_low": "0.0980392",
+      "menu_settled_ms": "232",
+      "menu_pass": "1",
+      "beats": "151",
+      "max_timer_gap_ms": "55",
+      "max_process_ms": "0",
+      "max_sleep_ms": "0"
+    },
+    {
+      "mode": "pump",
+      "hover_early": "0.159651",
+      "hover_late": "0.98528",
+      "hover_ms": "283",
+      "hover_pass": "1",
+      "menu_low": "0.0627451",
+      "menu_settled_ms": "230",
+      "menu_pass": "1",
+      "beats": "150",
+      "max_timer_gap_ms": "52",
+      "max_process_ms": "6",
+      "max_sleep_ms": "3"
+    }
+  ],
+  "conclusion": "Evidence supports pre-existing environment-sensitive GUI timing/latency, not a newly demonstrated SDK DLL regression. A normal event-loop sample observed643ms timer gap and816ms menu settle; all6 hover samples and5of6 menu samples passed unchanged thresholds. This is a real observed presentation-budget miss, not a green test or proof of harmlessness on all machines.",
+  "assertionsRelaxed": false,
+  "productionAnimationModified": false,
+  "recommendation": "Treat as an explicit first-release known UI limitation if accepted by release owner; do not claim35/35 or change acceptance thresholds. No source/notice collection blocker remains for the selected lite plan.",
+  "trackedGuardedProbeSample": {
+    "mode": "normal",
+    "hover_early": "0.153746",
+    "hover_late": "0.985231",
+    "hover_ms": "280",
+    "hover_pass": "1",
+    "menu_low": "0.0784314",
+    "menu_settled_ms": "314",
+    "menu_pass": "1",
+    "beats": "154",
+    "max_timer_gap_ms": "136",
+    "max_process_ms": "0",
+    "max_sleep_ms": "0"
+  },
+  "pathGuardChecks": [
+    {
+      "kind": "forbidden-lexical-path",
+      "exitCode": 4
+    },
+    {
+      "kind": "relative-path",
+      "exitCode": 4
+    },
+    {
+      "kind": "existing-file",
+      "exitCode": 4
+    }
+  ],
+  "productionSourceMatchesCandidateBe8e79b": true,
+  "productionSourceDigests": [
+    {
+      "path": "apps/desktop/src/app/spring.cpp",
+      "sha256": "69e32bbc8b45e4cd1836ba4b06469b8bc2b6f507d89dd9bbbff04e47b0caedc1"
+    },
+    {
+      "path": "apps/desktop/src/app/spring.hpp",
+      "sha256": "dbc2f3321c67fb31eeba372b548367bc21a7b2b76a2f3fe5b1e16fb65513029d"
+    },
+    {
+      "path": "apps/desktop/src/widgets/primitives.cpp",
+      "sha256": "8b8599437753b53541483a89906ce5caa303a9dfaeb2ea0572310344da8ad302"
+    },
+    {
+      "path": "apps/desktop/src/widgets/primitives.hpp",
+      "sha256": "e0f6cd5e211a27a0163d1ca5fec9ca5c134f6baed37ca935c03f6692eb91c43c"
+    },
+    {
+      "path": "apps/desktop/src/app/theme.cpp",
+      "sha256": "d43ca6b6e6b24938b68c2ca8f92ca22e3d0754dc753c7bb372f1fd2976214dbe"
+    },
+    {
+      "path": "apps/desktop/src/app/settings.cpp",
+      "sha256": "13440359776d2e34af8620edfc567bdc7ad444b301a8964f73f29d1e3142985c"
+    },
+    {
+      "path": "apps/desktop/src/app/icons.cpp",
+      "sha256": "60958a5d5926bb84f77e5dcb7afa97ab3b9e1a6e034c88fbda74f69baa2cf54c"
+    }
+  ],
+  "methodLimitations": [
+    "Probe sends proper QEnterEvent; existing self-check constructs Enter-typed base QEvent. Inputs are not identical.",
+    "Standalone controls do not reproduce full MainWindow workload; passing hover samples do not prove every previous hover failure was solely scheduling.",
+    "The observed normal-loop menu failure directly establishes a real presentation-budget miss, not a wholly synthetic false alarm."
+  ],
+  "finalUtf8GuardedProbeSample": {
+    "mode": "normal",
+    "hover_early": "0.16284",
+    "hover_late": "0.985533",
+    "hover_ms": "281",
+    "hover_pass": "1",
+    "menu_low": "0.0862745",
+    "menu_settled_ms": "248",
+    "menu_pass": "1",
+    "beats": "154",
+    "max_timer_gap_ms": "70",
+    "max_process_ms": "0",
+    "max_sleep_ms": "0"
+  },
+  "totalWidgetProbeRuns": 8,
+  "hoverProbePasses": 8,
+  "menuProbePasses": 7,
+  "menuProbeFailures": 1,
+  "probeSourceSha256": "02f8eb7a2732ba1741a5ff8e8e42875eafd84832bdc2512f06586fed446ce50d"
+}

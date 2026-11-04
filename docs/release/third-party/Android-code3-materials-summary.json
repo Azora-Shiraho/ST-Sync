@@ -23,7 +23,6 @@
     }
   ],
   "gaps": [
-    "graphics-path 1.0.1 sources.jar contains Kotlin, not complete native C++/embedded third-party source notices",
     "Mobile Node recipe and official base source collected; no Linux/NDK r27d rebuild performed",
     "SillyTavern embedded sources/dependencies and host implementation collected; combined distribution obligations need final review",
     "Source and notices must be delivered alongside exact APK; no public delivery created"
@@ -925,5 +924,6 @@
     }
   ],
   "nativeBindingNote": "Archive manifest retains original raw SDK comparison. This supplemental check proves both APK libc++ copies equal NDK r27 after strip on isolated copies.",
-  "nodeSourcePinnedDigestVerified": true
+  "nodeSourcePinnedDigestVerified": true,
+  "graphicsPathNativeResolution": "Graphics-Path-1.0.1-source-binding.json; co-deliver graphics-path-1.0.1-source-and-notices.zip"
 }

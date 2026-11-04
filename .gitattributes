@@ -19,3 +19,5 @@ docs/release/third-party/Windows-SDK-10.0.26100.0-license.rtf binary
 docs/release/third-party/Windows-SDK-10.0.26100.0-third-party-notices.rtf binary
 docs/release/third-party/DXC-NuGet-1.8.2502.8-LICENSE-MS.txt -text whitespace=-blank-at-eol
 docs/release/third-party/VS2022-BuildTools-terms.txt -text whitespace=-blank-at-eol
+docs/release/third-party/Graphics-Path-1.0.1-Apache-2.0.txt whitespace=-blank-at-eof
+docs/release/third-party/MSVC-Runtime-2015-2022-terms.txt whitespace=-blank-at-eof
