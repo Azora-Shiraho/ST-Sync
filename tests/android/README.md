@@ -19,3 +19,11 @@ SAF 严格枚举回归入口为 `tools/android/test-setup-saf.sh`，使用同一
 SetupTaskRetentionTest 覆盖 128 条边界、实际时间排序、待恢复日志和本次变更任务固定保留、成功状态不被误判为回滚、缺失关联任务或未知状态拒绝、未提交日志及历史备份布局，并逐步注入日志清理中断或删除失败，确认重试保持成功版本、回滚幂等与源文件保留。初始化脚本另运行真实 SetupTaskStore 的读取与写入前拒绝路径，核对损坏历史、重复标识、覆盖待恢复任务与缺失关联任务时原文件保持不变；不调用 Android AtomicFile 的成功写入。SAF 核验标记为版本 2，版本 0 与只包含严格枚举的版本 1 均需新任务重选，不通过字段迁移自动升级。
 
 BootstrapReceiverTest 在同一初始化入口中运行真实接收状态机，独立快速入口为 tools/android/test-bootstrap-receiver.sh（STSYNC_RECEIVER_TEST_REPEATS 可重复执行竞态矩阵），注入内存元数据存储与可失败传输，执行真实暂存文件写入、摘要和恢复复验。覆盖重复/乱序、身份错配、取消和队列满竞态、接收器重建、传输与保存失败，以及不发布导入就绪和旧资料保持。页重放规则由内存替身模拟，重建后复用的是替身元数据，不是 Android SQLite 或进程持久化；不覆盖 DocumentsProvider、TLS、安装协调器或实际启用。生产开关保持关闭，测试仅通过模块内部构造边界启用隔离接收器。恢复闸门用存在作业与零查找探针验证，迟到块用 FIFO 后置屏障确认已消费后再核对原文件。
+
+## Android API 下的安装任务存储与恢复
+
+`tools/android/test-setup-storage.sh` 使用工程的 Android SDK 35、JDK 21 与 Gradle 8.11.1，运行 Robolectric 4.14.1 的 API 34 测试。通过 `GRADLE` 指定可执行文件，额外 Gradle 参数由脚本转发。首次执行需解析固定测试依赖和对应 Android 运行库；缓存完备后可离线复跑。
+
+SetupStorageRecoveryTest 调用未修改的生产 SetupTaskStore、AndroidSetupManager、RuntimeStore 和 RuntimeLease，在测试专用 Context 的临时目录中执行实际 Android AtomicFile 提交、未提交写入、备份恢复与对象重建读取。覆盖 128 条保留边界、全部待恢复任务固定保留、恢复任务创建、成功事务保留、五种中断布局回滚、首次安装回滚、缺失或未知关联状态拒绝，以及多 Store 对象并发写入。回滚后旧版本任务仍能重选，未经 v2 核验的旧暂存不会自动采用；来源、用户资料与新暂存内容逐项核对。测试禁止启动或绑定宿主服务。
+
+这类检查实际执行磁盘文件和 Android API，但重建的是同一主机测试进程中的 Store/Manager 对象。未提交现场与中断布局由测试明确构造，不代表真实 Android 进程终止、断电或设备文件系统持久性已经验收；也不覆盖 DocumentsProvider、SAF 流、Compose、真实宿主停止、JNI、APK 运行或大规模导入。既有 helper 测试和本节的 Android API 测试应分别报告，发布能力闸门保持不变。
