@@ -53,30 +53,36 @@ data class SetupTask(
 /** Durable setup/update requests. Interrupted work remains visible and can be resumed. */
 class SetupTaskStore(context: Context) {
     private val directory = File(context.filesDir, "setup").apply { mkdirs() }
-    private val atomic = AtomicFile(File(directory, "tasks.json"))
+    private val file = File(directory, "tasks.json")
+    private val atomic = AtomicFile(file)
+    private val instanceRoot = File(context.filesDir, "embedded")
 
-    @Synchronized
-    fun tasks(): List<SetupTask> = read().optJSONArray("tasks").let { rows ->
-        if (rows == null) emptyList() else List(rows.length()) { index -> decode(rows.getJSONObject(index)) }
-    }.sortedByDescending { it.updatedAt }
+    fun tasks(): List<SetupTask> = synchronized(historyMonitor) {
+        val rows = read().getJSONArray("tasks")
+        List(rows.length()) { index -> decode(rows.getJSONObject(index)) }.also { tasks ->
+            val ids = tasks.map { it.id }
+            require(ids.all { it.isNotBlank() } && ids.toSet().size == ids.size) { "安装任务标识缺失或重复，原记录已保留" }
+            tasks.forEach { setupTaskHistoryTime(it.updatedAt) }
+        }.sortedByDescending { setupTaskHistoryTime(it.updatedAt) }
+    }
 
-    @Synchronized
     fun get(id: String): SetupTask? = tasks().firstOrNull { it.id == id }
 
-    @Synchronized
     fun create(task: SetupTask): SetupTask = mutate { rows ->
+        val previous = rows.firstOrNull { it.id == task.id }
+        require(previous == null || previous == task || task.id !in pendingSetupTaskIds(instanceRoot)) {
+            "任务已关联未完成切换，不能用新任务覆盖原状态"
+        }
         rows.removeAll { it.id == task.id }
         rows += task
         task
     }
 
-    @Synchronized
     fun update(id: String, transform: (SetupTask) -> SetupTask): SetupTask? = mutate { rows ->
         val index = rows.indexOfFirst { it.id == id }
         if (index < 0) null else transform(rows[index]).copy(updatedAt = Instant.now().toString()).also { rows[index] = it }
     }
 
-    @Synchronized
     fun recoverInterrupted() {
         mutate { rows ->
             rows.indices.forEach { index ->
@@ -95,15 +101,25 @@ class SetupTaskStore(context: Context) {
         }
     }
 
-    private fun read(): JSONObject = runCatching {
-        atomic.openRead().use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
-    }.getOrElse { JSONObject().put("schema", 1).put("tasks", JSONArray()) }
+    private fun read(): JSONObject {
+        val committed = readCommittedSetupTaskHistory(file)
+            ?: return JSONObject().put("schema", 1).put("tasks", JSONArray())
+        return JSONObject(committed.toString(Charsets.UTF_8)).also {
+            require(it.getInt("schema") == 1) { "安装任务记录格式无效，原记录已保留" }
+            it.getJSONArray("tasks")
+        }
+    }
 
-    private fun <T> mutate(action: (MutableList<SetupTask>) -> T): T {
-        val rows = tasks().toMutableList()
+    private fun <T> mutate(action: (MutableList<SetupTask>) -> T): T = synchronized(historyMonitor) {
+        val before = tasks().associateBy { it.id }
+        val rows = before.values.toMutableList()
         val result = action(rows)
+        val changed = rows.filter { before[it.id] != it }.mapTo(mutableSetOf()) { it.id }
+        val retained = retainedSetupTaskIds(rows.map { SetupTaskHistoryStamp(it.id, it.updatedAt) },
+            pendingSetupTaskIds(instanceRoot), changed)
         val encoded = JSONObject().put("schema", 1).put("tasks", JSONArray().apply {
-            rows.takeLast(128).forEach { put(encode(it)) }
+            rows.filter { it.id in retained }.sortedByDescending { setupTaskHistoryTime(it.updatedAt) }
+                .forEach { put(encode(it)) }
         }).toString().toByteArray(Charsets.UTF_8)
         var output: FileOutputStream? = null
         try {
@@ -114,7 +130,7 @@ class SetupTaskStore(context: Context) {
             if (output != null) atomic.failWrite(output)
             throw error
         }
-        return result
+        result
     }
 
     internal fun encode(task: SetupTask) = JSONObject()
@@ -145,6 +161,7 @@ class SetupTaskStore(context: Context) {
     )
 
     companion object {
+        private val historyMonitor = Any()
         private val ACTIVE_STATES = setOf("queued", "running", "downloading", "importing", "dependencies", "switching")
     }
 }
@@ -174,6 +191,10 @@ class AndroidSetupManager(private val context: Context) {
     fun createSafImport(treeUri: Uri, relativePath: String) = create(
         source = "folder", operation = "install", sourceUri = treeUri.toString(), sourcePath = relativePath,
     )
+
+    fun needsSourceSwitchRecovery(): Boolean = hasPendingSourceSwitch(root)
+
+    fun createSourceSwitchRecovery() = create(source = "recovery", operation = "recover_pending")
 
     fun createComputerImport(group: ComputerSourceGroup, rootPath: String) = create(
         source = "computer", operation = "install", sourcePath = rootPath,
@@ -261,6 +282,10 @@ class AndroidSetupManager(private val context: Context) {
                 throw error
             }
         }
+        if (task.operation == "recover_pending") {
+            recoverSourceSwitchOnly(id, task)
+            return@withContext
+        }
         try {
             if (task.source == BOOTSTRAP_SOURCE) {
                 require(BootstrapProtocol.RELEASE_ENABLED) { "大实例初始化尚未通过联合验收" }
@@ -343,7 +368,9 @@ class AndroidSetupManager(private val context: Context) {
                 )
             }
             EmbeddedHost.configure(context)
-            update(id, "succeeded", "complete", "酒馆源码、依赖和运行位置已核验")
+            update(id, "succeeded", "complete", if (task.source == "folder")
+                "酒馆运行副本已准备；来源未提供内容快照证明，未知长度无法排除截断"
+                else "酒馆源码、依赖和运行位置已核验")
             File(root, "recovery/$id/pending.json").delete()
             runtime.operation("tavern.install", "succeeded", id, "首次设置已完成")
         } catch (error: CancellationException) {
@@ -366,6 +393,31 @@ class AndroidSetupManager(private val context: Context) {
         val task = create("recovery", "restore", sourcePath = recoveryPath)
         run(task.id)
         store.get(task.id) ?: task
+    }
+
+    private suspend fun recoverSourceSwitchOnly(id: String, task: SetupTask) {
+        try {
+            require(task.source == "recovery") { "恢复任务来源无效" }
+            checkCancelled(id)
+            if (!hasPendingSourceSwitch(root)) {
+                update(id, "succeeded", "complete", "没有未完成的版本切换；原文件和暂存保持不变")
+                return
+            }
+            update(id, "running", "recovery", "正在核对切换状态：保留已完成版本，回滚未完成切换")
+            stopRuntime(id)
+            RuntimeLease.exclusive(context) {
+                checkCancelled(id)
+                recoverPendingSwitches()
+                require(!hasPendingSourceSwitch(root)) { "切换记录尚未恢复完成，原文件和暂存均已保留" }
+            }
+            update(id, "succeeded", "complete", "切换记录已处理；原文件和暂存保留，旧版 SAF 暂存仍需重新选择来源")
+        } catch (error: CancellationException) {
+            update(id, "cancelled", "recovery", "恢复已取消；保留切换记录和文件，可继续恢复")
+            throw error
+        } catch (error: Exception) {
+            update(id, "failed", "recovery", error.message ?: "恢复未完成；切换记录和文件已保留")
+            throw error
+        }
     }
 
     suspend fun scanSaf(treeUri: Uri): List<SafTavernCandidate> = withContext(Dispatchers.IO) {
@@ -571,20 +623,21 @@ class AndroidSetupManager(private val context: Context) {
                 } else {
                     require(++files <= MAX_IMPORT_FILES) { "目录文件数量超过限制" }
                     out.parentFile?.mkdirs()
-                    context.contentResolver.openInputStream(entry.uri)?.use { input ->
+                    val check = { currentContext.ensureActive(); checkCancelled(id) }
+                    fun currentSize() = readSetupSafSize(tree, entry.uri, check) { uri, projection ->
+                        context.contentResolver.query(uri, projection, null, null, null)
+                    }
+                    val declaredSize = requireUnchangedSetupSafSize(entry.declaredSize, currentSize())
+                    val copied = context.contentResolver.openInputStream(entry.uri)?.use { input ->
                         FileOutputStream(out).use { output ->
-                            val buffer = ByteArray(128 * 1024)
-                            while (true) {
-                                coroutineContext.ensureActive()
-                                checkCancelled(id)
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                bytes += read
-                                require(bytes <= MAX_IMPORT_BYTES) { "导入内容超过 20 GiB 限制" }
-                                output.write(buffer, 0, read)
-                            }
+                            val count = copySetupSafContent(input, output, declaredSize, MAX_IMPORT_BYTES - bytes, check)
+                            output.fd.sync()
+                            count
                         }
                     } ?: error("无法读取所选文件：${entry.name}")
+                    val afterSize = requireUnchangedSetupSafSize(declaredSize, currentSize())
+                    requireSetupSafCopiedSize(copied, afterSize)
+                    bytes += copied
                     if (files % 32 == 0) update(id, "importing", "import", "已导入 $files 个文件 · ${NativeInbox.formatBytes(bytes)}")
                 }
             }
@@ -824,13 +877,17 @@ class AndroidSetupManager(private val context: Context) {
     // A durable journal is written before either rename. Roll back unfinished
     // activation on error/retry, retaining the verified download for npm retries.
     private fun recoverPendingSwitches() {
-        File(root, "recovery").listFiles()?.filter { it.isDirectory }?.forEach { directory ->
+        val pendingIds = pendingSetupTaskIds(root)
+        val tasks = store.tasks().associateBy { it.id }
+        val decisions = pendingIds.associateWith { id -> setupSwitchRecoveryDecision(tasks[id]?.state) }
+        pendingIds.forEach { requireCommittedSetupSwitchJournal(File(root, "recovery/$it")) }
+        pendingIds.forEach { id ->
+            val directory = File(root, "recovery/$id")
             val pending = File(directory, "pending.json")
-            if (!pending.isFile && !File(directory, "pending.json.bak").isFile) return@forEach
             val status = EmbeddedHost.snapshot(context)
             require(status.processId == null && status.desiredState != "running") { "请先停止酒馆再恢复未完成的切换" }
-            if (store.get(directory.name)?.state == "succeeded") {
-                pending.delete()
+            if (decisions.getValue(id) == SetupSwitchRecoveryDecision.KEEP_COMPLETED) {
+                clearSetupSwitchJournal(directory)
                 return@forEach
             }
             val info = JSONObject(AtomicFile(pending).openRead().use { it.readBytes().toString(Charsets.UTF_8) })
@@ -845,7 +902,13 @@ class AndroidSetupManager(private val context: Context) {
                 httpReady = false, processId = null, processStartTicks = "", detail = "未完成的版本切换已撤回，可继续准备",
             ) }
             if (info.optBoolean("managed")) EmbeddedHost.configure(context)
-            pending.delete()
+            requireNotNull(store.update(id) { task -> task.copy(
+                state = "interrupted", stage = "recovery",
+                detail = if (task.source == "folder" && setupSafStagingRequiresReimport(task.stagingPath, task.safEnumerationVersion))
+                    "切换已撤回；旧暂存仍未核验，请重新选择来源并导入"
+                    else "切换已撤回，原文件和暂存保留，可继续准备",
+            ) }) { "恢复后无法更新关联任务，切换日志与文件已保留" }
+            clearSetupSwitchJournal(directory)
         }
     }
 

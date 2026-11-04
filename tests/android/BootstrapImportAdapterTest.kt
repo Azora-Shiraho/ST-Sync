@@ -20,6 +20,9 @@ fun main() {
             safEnumerationVersion = SETUP_SAF_ENUMERATION_VERSION)
         check(taskStore.decode(taskStore.encode(folder)) == folder)
         check(runCatching { requireVerifiedSetupSafStaging(folder.stagingPath, old.safEnumerationVersion) }.isFailure)
+        val enumerationOnly = taskStore.decode(taskStore.encode(folder.copy(safEnumerationVersion = 1)))
+        check(enumerationOnly.safEnumerationVersion == 1)
+        check(runCatching { requireVerifiedSetupSafStaging(enumerationOnly.stagingPath, enumerationOnly.safEnumerationVersion) }.isFailure)
         val new = old.copy(source = AndroidSetupManager.BOOTSTRAP_SOURCE, bootstrapJobId = "job",
             bootstrapAttemptId = "attempt", bootstrapTargetToken = "token")
         check(taskStore.decode(taskStore.encode(new)) == new)

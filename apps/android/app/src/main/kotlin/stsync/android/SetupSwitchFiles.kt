@@ -1,6 +1,88 @@
 package stsync.android
 
 import java.io.File
+import java.nio.file.Files
+import java.time.Instant
+
+internal data class SetupTaskHistoryStamp(val id: String, val updatedAt: String)
+
+/** Read the last committed AtomicFile layout without erasing crash evidence. */
+internal fun readCommittedSetupTaskHistory(file: File): ByteArray? {
+    val backup = File(file.path + ".bak")
+    val pending = File(file.path + ".new")
+    val candidates = listOf(file, backup, pending)
+    candidates.forEach { require(!Files.isSymbolicLink(it.toPath())) { "安装任务记录身份不明确，原记录已保留" } }
+    if (candidates.all { Files.notExists(it.toPath()) }) return null
+    candidates.filterNot { Files.notExists(it.toPath()) }.forEach {
+        require(it.isFile && !Files.isSymbolicLink(it.toPath())) { "安装任务记录不可读取，原记录已保留" }
+    }
+    val committed = if (backup.isFile) backup else file
+    require(committed.isFile) { "安装任务记录尚未提交，无法确认事务状态；原记录已保留" }
+    return committed.readBytes()
+}
+
+internal fun setupTaskHistoryTime(value: String): Instant = if (value.isBlank()) Instant.MIN else Instant.parse(value)
+
+/** The history bound is soft: pending and newly changed records cannot be evicted. */
+internal fun retainedSetupTaskIds(
+    rows: List<SetupTaskHistoryStamp>,
+    pendingIds: Set<String>,
+    changedIds: Set<String> = emptySet(),
+    limit: Int = 128,
+): Set<String> {
+    require(limit > 0)
+    val ids = rows.map { it.id }
+    require(ids.all { it.isNotBlank() } && ids.toSet().size == ids.size) { "安装任务标识缺失或重复，原记录已保留" }
+    val protected = pendingIds + changedIds
+    require(ids.containsAll(protected)) { "未完成切换缺少关联任务，无法确认事务状态；原记录与文件已保留" }
+    val recent = rows.map { it to setupTaskHistoryTime(it.updatedAt) }.sortedByDescending { it.second }.map { it.first }
+    return protected + recent.asSequence().map { it.id }.filterNot { it in protected }
+        .take((limit - protected.size).coerceAtLeast(0)).toSet()
+}
+
+internal fun pendingSetupTaskIds(root: File): Set<String> {
+    val recovery = File(root, "recovery")
+    require(!Files.isSymbolicLink(recovery.toPath())) { "版本恢复目录身份不明确，原记录已保留" }
+    if (Files.notExists(recovery.toPath())) return emptySet()
+    require(recovery.isDirectory && !Files.isSymbolicLink(recovery.toPath())) { "无法核对版本恢复目录，原记录已保留" }
+    val directories = requireNotNull(recovery.listFiles()) { "无法枚举版本恢复目录，原记录已保留" }
+    return directories.mapNotNull { directory ->
+        require(!Files.isSymbolicLink(directory.toPath())) { "版本恢复目录身份不明确，原记录已保留" }
+        if (!directory.isDirectory) return@mapNotNull null
+        val pending = listOf("pending.json", "pending.json.bak", "pending.json.new").map { name ->
+            val file = File(directory, name)
+            require(!Files.isSymbolicLink(file.toPath())) { "切换日志身份不明确，原记录已保留" }
+            if (Files.notExists(file.toPath())) false else {
+                require(file.isFile && !Files.isSymbolicLink(file.toPath())) { "切换日志不可读取，原记录已保留" }
+                true
+            }
+        }.any { it }
+        directory.name.takeIf { pending }
+    }.toSet()
+}
+
+internal enum class SetupSwitchRecoveryDecision { KEEP_COMPLETED, ROLLBACK }
+
+internal fun setupSwitchRecoveryDecision(state: String?): SetupSwitchRecoveryDecision = when (state) {
+    "succeeded" -> SetupSwitchRecoveryDecision.KEEP_COMPLETED
+    "queued", "running", "downloading", "importing", "dependencies", "switching", "interrupted",
+    "failed", "cancelled", "needs_confirmation" -> SetupSwitchRecoveryDecision.ROLLBACK
+    else -> error("切换关联任务缺失或状态不明，不能推断为未完成；原记录与文件已保留")
+}
+
+internal fun requireCommittedSetupSwitchJournal(directory: File) {
+    require(File(directory, "pending.json").isFile || File(directory, "pending.json.bak").isFile) {
+        "切换日志尚未提交，无法确认恢复现场；原记录与文件已保留"
+    }
+}
+
+internal fun clearSetupSwitchJournal(directory: File, deleteFile: (File) -> Boolean = { it.delete() }) {
+    // Preserve a committed journal until all uncommitted/backup remnants are gone.
+    for (name in listOf("pending.json.new", "pending.json.bak", "pending.json")) {
+        val file = File(directory, name)
+        require(Files.notExists(file.toPath()) || deleteFile(file)) { "无法清理已处理的切换日志，原文件已保留" }
+    }
+}
 
 /** Idempotent filesystem rollback; never remove a source or user data directory. */
 internal fun rollbackSourceSwitch(root: File, staged: File, old: File, hadOld: Boolean) {
@@ -25,7 +107,7 @@ internal fun requireVerifiedSourceCommit(commit: String, pinnedCommit: String) {
 }
 
 internal fun hasPendingSourceSwitch(root: File): Boolean =
-    File(root, "recovery").listFiles()?.any { File(it, "pending.json").isFile || File(it, "pending.json.bak").isFile } == true
+    pendingSetupTaskIds(root).isNotEmpty()
 
 internal fun requireNoPendingSourceSwitch(root: File) {
     require(!hasPendingSourceSwitch(root)) { "上次版本切换尚未完成，请先在安装任务中继续或恢复，再启动酒馆" }

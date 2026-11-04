@@ -27,11 +27,14 @@ sources += [android.parent / "bridge/StsyncBridge.kt",
             Path(__file__).with_name("BootstrapNativeCodecTest.kt"),
             Path(__file__).with_name("BootstrapSetupHostStub.kt"),
             Path(__file__).with_name("SetupSafAccessTest.kt"),
+            Path(__file__).with_name("SetupSafRecoveryTest.kt"),
+            Path(__file__).with_name("SetupTaskRetentionTest.kt"),
+            Path(__file__).with_name("SetupTaskStoreReadTest.kt"),
             Path(__file__).with_name("BootstrapImportAdapterTest.kt")]
 with tempfile.TemporaryDirectory(prefix="stsync-bootstrap-test-") as temporary:
     subprocess.run([compiler, "-no-stdlib", "-no-reflect", "-classpath", classpath,
                     "-d", temporary, *map(str, sources)], check=True)
-    for main in ("BootstrapFilesTestKt", "BootstrapProtocolTestKt", "BootstrapImportAdapterTestKt", "SetupSafAccessTestKt"):
+    for main in ("BootstrapFilesTestKt", "BootstrapProtocolTestKt", "BootstrapImportAdapterTestKt", "SetupSafAccessTestKt", "SetupSafRecoveryTestKt", "SetupTaskRetentionTestKt", "SetupTaskStoreReadTestKt"):
         subprocess.run(["java", "-Xmx64m", "-cp", temporary + os.pathsep + classpath,
                         "stsync.android." + main, str(root / "tests/fixtures/bootstrap/v1.json")], check=True)
 

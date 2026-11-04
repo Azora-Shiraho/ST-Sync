@@ -10,7 +10,8 @@ import java.util.concurrent.CancellationException
 
 private val safTree = Uri.parse("content://stsync.test/tree/root")
 private val safColumns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-    DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+    DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+    DocumentsContract.Document.COLUMN_SIZE)
 private const val fileType = "application/octet-stream"
 private val directoryType = DocumentsContract.Document.MIME_TYPE_DIR
 private var assertions = 0
@@ -22,9 +23,9 @@ private fun rejected(text: String? = null, action: () -> Unit) {
     verify(error != null && (text == null || error.message.orEmpty().contains(text)))
 }
 
-private fun listing(vararg rows: Array<out String?>, extras: () -> Bundle = { Bundle.EMPTY }): MatrixCursor =
+private fun listing(vararg rows: Array<out Any?>, extras: () -> Bundle = { Bundle.EMPTY }): MatrixCursor =
     object : MatrixCursor(safColumns) { override fun getExtras(): Bundle = extras() }.apply {
-        rows.forEach { addRow(it) }
+        rows.forEach { row -> addRow(Array(safColumns.size) { index -> row.getOrNull(index) }) }
     }
 
 private fun read(cursor: MatrixCursor?, limit: Int = 100_000, check: () -> Unit = {}): List<SetupSafEntry> =
@@ -93,12 +94,12 @@ fun main() {
     verify(missingColumns.isClosed)
     val brokenCursor = object : MatrixCursor(safColumns) {
         override fun onMove(oldPosition: Int, newPosition: Int): Boolean = error("cursor failed")
-    }.apply { addRow(arrayOf("id", "name", fileType)) }
+    }.apply { addRow(arrayOf("id", "name", fileType, null)) }
     rejected("cursor failed") { read(brokenCursor) }
     verify(brokenCursor.isClosed)
     val truncatedCursor = object : MatrixCursor(safColumns) {
         override fun onMove(oldPosition: Int, newPosition: Int): Boolean = false
-    }.apply { addRow(arrayOf("id", "name", fileType)) }
+    }.apply { addRow(arrayOf("id", "name", fileType, null)) }
     rejected("未读取完整") { read(truncatedCursor) }
     verify(truncatedCursor.isClosed)
     val cancelled = listing(arrayOf("1", "1", fileType))
@@ -173,6 +174,8 @@ fun main() {
     requireVerifiedSetupSafStaging("", 0)
     requireVerifiedSetupSafStaging("/isolated/verified", SETUP_SAF_ENUMERATION_VERSION)
     rejected("旧暂存保持保留") { requireVerifiedSetupSafStaging("/isolated/legacy", 0) }
+    verify(setupSafStagingRequiresReimport("/isolated/enumeration-only", 1))
+    rejected("重新选择") { requireVerifiedSetupSafStaging("/isolated/enumeration-only", 1) }
     rejected("重新选择") { requireVerifiedSetupSafStaging("/isolated/future", SETUP_SAF_ENUMERATION_VERSION + 1) }
     val isolated = Files.createTempDirectory("stsync-saf-staging-").toFile()
     try {

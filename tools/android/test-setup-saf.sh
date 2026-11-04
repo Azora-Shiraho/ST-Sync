@@ -9,5 +9,10 @@ output="$(mktemp -d "${TMPDIR:-/tmp}/stsync-setup-saf.XXXXXX")"
 trap 'rm -rf "$output"' EXIT
 "$compiler" -no-stdlib -no-reflect -classpath "$STSYNC_KOTLIN_TEST_CLASSPATH" \
     "$root/apps/android/app/src/main/kotlin/stsync/android/SetupSafAccess.kt" \
-    "$root/tests/android/SetupSafAccessTest.kt" -d "$output/tests.jar"
+    "$root/apps/android/app/src/main/kotlin/stsync/android/SetupSwitchFiles.kt" \
+    "$root/tests/android/SetupSafAccessTest.kt" \
+    "$root/tests/android/SetupSafRecoveryTest.kt" \
+    "$root/tests/android/SetupTaskRetentionTest.kt" -d "$output/tests.jar"
 java -Xmx64m -cp "$output/tests.jar:$STSYNC_KOTLIN_TEST_CLASSPATH" stsync.android.SetupSafAccessTestKt
+java -Xmx64m -cp "$output/tests.jar:$STSYNC_KOTLIN_TEST_CLASSPATH" stsync.android.SetupSafRecoveryTestKt
+java -Xmx64m -cp "$output/tests.jar:$STSYNC_KOTLIN_TEST_CLASSPATH" stsync.android.SetupTaskRetentionTestKt

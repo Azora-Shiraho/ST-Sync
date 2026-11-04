@@ -48,6 +48,7 @@ import stsync.android.RuntimeInstance
 import stsync.android.RuntimeStore
 import stsync.android.RuntimeTask
 import stsync.android.SetupTask
+import stsync.android.setupSafStagingRequiresReimport
 
 @Composable
 fun EmbeddedSettingsPage(
@@ -70,9 +71,23 @@ fun EmbeddedSettingsPage(
     var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
     var runtimeTasks by remember { mutableStateOf(emptyList<RuntimeTask>()) }
     var setupTasks by remember { mutableStateOf(emptyList<SetupTask>()) }
+    var sourceSwitchRecoveryNeeded by remember { mutableStateOf(false) }
     var showDownloadSettings by remember { mutableStateOf(false) }
     var githubMirror by remember { mutableStateOf(preferences.githubMirror) }
     var npmRegistry by remember { mutableStateOf(preferences.npmRegistry) }
+
+    suspend fun refreshSetupHistory() {
+        try {
+            val latest = withContext(Dispatchers.IO) { manager.store.tasks() to manager.needsSourceSwitchRecovery() }
+            setupTasks = latest.first
+            sourceSwitchRecoveryNeeded = latest.second
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            sourceSwitchRecoveryNeeded = true
+            operations.notice = error.message ?: "无法确认安装任务和恢复记录，原文件已保留。"
+        }
+    }
 
     fun launchTask(task: SetupTask) {
         if (operations.busy) return
@@ -91,10 +106,16 @@ fun EmbeddedSettingsPage(
             } finally {
                 operations.busy = false
                 operations.activeTaskId = ""
-                setupTasks = manager.store.tasks()
+                refreshSetupHistory()
                 instance = withContext(Dispatchers.IO) { EmbeddedHost.snapshot(context) }
             }
         }
+    }
+
+    fun launchNewTask(create: () -> SetupTask) {
+        if (operations.busy) return
+        try { launchTask(create()) }
+        catch (error: Exception) { operations.notice = error.message ?: "无法创建安装任务，原文件和记录已保留。" }
     }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -146,14 +167,21 @@ fun EmbeddedSettingsPage(
     LaunchedEffect(Unit) {
         // Returning from another tab must not relabel live work as interrupted.
         if (!operations.recoveryChecked && !operations.busy) {
-            withContext(Dispatchers.IO) { manager.store.recoverInterrupted() }
-            operations.recoveryChecked = true
+            try {
+                withContext(Dispatchers.IO) { manager.store.recoverInterrupted() }
+                operations.recoveryChecked = true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                sourceSwitchRecoveryNeeded = true
+                operations.notice = error.message ?: "无法确认安装任务和恢复记录，原文件已保留。"
+            }
         }
         while (true) {
             val snapshot = withContext(Dispatchers.IO) { EmbeddedHost.snapshot(context) }
             instance = snapshot
             runtimeTasks = withContext(Dispatchers.IO) { RuntimeStore(context, "embedded").tasks() }
-            setupTasks = manager.store.tasks()
+            refreshSetupHistory()
             if (!operations.busy) status = when (snapshot.state) {
                 "ready" -> "正在运行"
                 "stopped" -> if (snapshot.managed) "已停止" else "尚未设置"
@@ -337,7 +365,7 @@ fun EmbeddedSettingsPage(
                     title = "更新酒馆",
                     subtitle = if (instance?.source in AndroidSetupManager.UPDATEABLE_SOURCES) "检查本地改动并准备恢复点" else "当前实例暂不可更新",
                     onClick = if (operations.busy || instance?.source !in AndroidSetupManager.UPDATEABLE_SOURCES) null else ({
-                        launchTask(manager.createGithubUpdate(githubMirror, npmRegistry))
+                        launchNewTask { manager.createGithubUpdate(githubMirror, npmRegistry) }
                     }),
                 )
             }
@@ -405,7 +433,30 @@ fun EmbeddedSettingsPage(
         if (visiblePage == "history" && instance?.managed == true) {
             GlassSecondaryButton(text = "前往运行与更新", onClick = { page = "manage" }, modifier = Modifier.fillMaxWidth())
         }
+        if (visiblePage == "history" && sourceSwitchRecoveryNeeded) {
+            ListGroup {
+                ListRow(title = "上次版本切换记录待核对", subtitle = "先停止酒馆并核对记录：未完成事务回滚，已完成事务保留当前版本。不会采用未核验暂存；原资料和导入副本保留。")
+            }
+            GlassPrimaryButton(
+                text = "仅核对并恢复切换",
+                enabled = !operations.busy,
+                onClick = { launchNewTask { manager.createSourceSwitchRecovery() } },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         val recent = setupTasks.take(5)
+        val olderSafReimportNeeded = setupTasks.drop(5).any { task ->
+            task.source == "folder" && task.state in setOf("failed", "interrupted", "cancelled") &&
+                setupSafStagingRequiresReimport(task.stagingPath, task.safEnumerationVersion)
+        }
+        if (visiblePage == "history" && olderSafReimportNeeded) {
+            GlassSecondaryButton(
+                text = "重新选择旧导入的来源",
+                enabled = !operations.busy && !sourceSwitchRecoveryNeeded,
+                onClick = { folderPicker.launch(null) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         if (visiblePage == "history" && recent.isNotEmpty()) {
             SectionHeader("安装与更新")
             ListGroup {
@@ -414,6 +465,7 @@ fun EmbeddedSettingsPage(
                     val title = when (task.operation) {
                         "update" -> "酒馆更新"
                         "restore" -> "恢复酒馆版本"
+                        "recover_pending" -> "恢复未完成切换"
                         else -> when (task.source) {
                             "github" -> "GitHub 安装"
                             "computer" -> "电脑目录导入"
@@ -429,20 +481,28 @@ fun EmbeddedSettingsPage(
                                 text = "保存恢复点并继续更新",
                                 enabled = !operations.busy,
                                 onClick = {
-                                    manager.requestLocalChangeConfirmation(task.id)
-                                    launchTask(manager.store.get(task.id) ?: task.copy(allowLocalChanges = true))
+                                    launchNewTask {
+                                        manager.requestLocalChangeConfirmation(task.id)
+                                        requireNotNull(manager.store.get(task.id)) { "任务记录已失效，原文件已保留" }
+                                    }
                                 },
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                             )
                         } else if (task.state in setOf("failed", "interrupted", "cancelled")) {
+                            val requiresSafReimport = task.source == "folder" &&
+                                setupSafStagingRequiresReimport(task.stagingPath, task.safEnumerationVersion)
                             GlassSecondaryButton(
-                                text = "继续此任务",
-                                enabled = !operations.busy,
+                                text = if (requiresSafReimport) "重新选择来源并导入" else "继续此任务",
+                                enabled = !operations.busy && (!requiresSafReimport || !sourceSwitchRecoveryNeeded),
                                 onClick = {
-                                    manager.resume(task.id, githubMirror, npmRegistry)?.let(::launchTask)
+                                    if (requiresSafReimport) folderPicker.launch(null)
+                                    else launchNewTask { requireNotNull(manager.resume(task.id, githubMirror, npmRegistry)) { "任务记录已失效，原文件已保留" } }
                                 },
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                             )
+                            if (requiresSafReimport && sourceSwitchRecoveryNeeded) {
+                                Text("请先恢复未完成的切换，再重新选择来源。", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                         if (task.recoveryPath.isNotBlank()) {
                             GlassTextButton(
@@ -453,7 +513,7 @@ fun EmbeddedSettingsPage(
                                         operations.busy = true
                                         try { manager.restoreRecovery(task.recoveryPath); operations.notice = "已恢复更新前版本。" }
                                         catch (error: Exception) { operations.notice = error.message ?: "恢复失败，当前文件已保留。" }
-                                        finally { operations.busy = false; setupTasks = manager.store.tasks() }
+                                        finally { operations.busy = false; refreshSetupHistory() }
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -498,7 +558,7 @@ fun EmbeddedSettingsPage(
             text = { Text("将下载酒馆源码与依赖并准备应用专属运行副本。下载需要网络与可用空间；可在下载设置中选择镜像。任务记录会保留失败或中断后的继续入口。") },
             confirmButton = { TextButton(onClick = {
                 confirmDownload = false
-                launchTask(manager.createGithubInstall(githubMirror, npmRegistry))
+                launchNewTask { manager.createGithubInstall(githubMirror, npmRegistry) }
                 page = "history"
             }) { Text("开始下载") } },
             dismissButton = { TextButton(onClick = { confirmDownload = false }) { Text("取消") } },
@@ -545,12 +605,15 @@ fun EmbeddedSettingsPage(
             text = {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                     Text("所选文件夹是来源，将复制到应用专属目录。原文件保留；点击下方目录开始导入。")
+                    if (instance?.managed == true) {
+                        Text("将停止当前酒馆、保留源码恢复点，并启用新导入的应用专属副本；已有用户资料保留。")
+                    }
                     selection.candidates.forEach { candidate ->
                         TextButton(onClick = {
                             val uri = operations.safSelection.confirmedTree(selection.generation, candidate)
                             if (!operations.busy && uri != null) {
                                 operations.safSelection = operations.safSelection.clear(selection.generation)
-                                launchTask(manager.createSafImport(uri, candidate.relativePath))
+                                launchNewTask { manager.createSafImport(uri, candidate.relativePath) }
                                 page = "history"
                             }
                         }) {
