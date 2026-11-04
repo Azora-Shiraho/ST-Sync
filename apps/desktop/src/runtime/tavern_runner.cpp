@@ -6,6 +6,7 @@
 // process on its port that this application did not start.
 
 #include "runtime/tavern_runner.hpp"
+#include "runtime/managed_process_probe.hpp"
 
 #include <chrono>
 #include <exception>
@@ -18,6 +19,7 @@
 #include <QDateTime>
 #include <QString>
 #include <QThread>
+#include <QUuid>
 
 #include "engine/toolchain.hpp"
 
@@ -221,7 +223,7 @@ bool run_requires_shutdown(const TavernStatus& status, const RunIntentState& int
 }
 
 TavernRunner::TavernRunner(RunStore store, QObject* parent)
-    : QObject(parent), m_store(std::move(store)) {
+    : QObject(parent), m_sessionIdentity(QUuid::createUuid().toString(QUuid::WithoutBraces)), m_store(std::move(store)) {
     qRegisterMetaType<TavernStatus>();
 }
 
@@ -233,10 +235,47 @@ TavernRunner::~TavernRunner() {
         m_worker->wait();
         delete m_worker;
     }
+    m_asyncBusy = m_queuedStop = false;
+    release_drained_maintenance();
+}
+
+bool TavernRunner::set_maintenance(bool active) {
+    if (active && (m_asyncBusy || !m_maintenanceOwner.isEmpty())) return false;
+    m_maintenance = active;
+    return true;
+}
+
+QString TavernRunner::acquire_maintenance_owner() {
+    if (m_asyncBusy || m_queuedStop || maintenance() || !m_spec) return {};
+    m_maintenanceOwner = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_releaseMaintenanceWhenIdle = false;
+    return m_maintenanceOwner;
+}
+
+bool TavernRunner::owns_maintenance(const QString& owner) const {
+    return !owner.isEmpty() && owner == m_maintenanceOwner && !m_releaseMaintenanceWhenIdle;
+}
+
+bool TavernRunner::release_maintenance_owner(const QString& owner, std::function<void()> on_drained) {
+    if (owner.isEmpty() || owner != m_maintenanceOwner) return false;
+    if (m_releaseMaintenanceWhenIdle) return false;
+    m_maintenanceDrained = std::move(on_drained);
+    m_releaseMaintenanceWhenIdle = true;
+    release_drained_maintenance();
+    return true;
+}
+
+void TavernRunner::release_drained_maintenance() {
+    if (m_releaseMaintenanceWhenIdle && !m_asyncBusy && !m_queuedStop) {
+        m_maintenanceOwner.clear();
+        m_releaseMaintenanceWhenIdle = false;
+        auto drained = std::move(m_maintenanceDrained);
+        if (drained) drained();
+    }
 }
 
 bool TavernRunner::request_start(bool automatic) {
-    if (m_maintenance) return false;
+    if (maintenance()) return false;
     return request_operation(QStringLiteral("start"), automatic);
 }
 
@@ -255,18 +294,20 @@ bool TavernRunner::request_stop(bool manual, std::uint32_t timeout_ms) {
 
 void TavernRunner::request_refresh() {
     // A periodic poll is obsolete while a lifecycle operation is in progress.
-    if (!m_asyncBusy) request_operation(QStringLiteral("refresh"));
+    if (!m_asyncBusy && m_maintenanceOwner.isEmpty()) request_operation(QStringLiteral("refresh"));
 }
 
 bool TavernRunner::request_recover() {
-    if (m_maintenance) return false;
+    if (maintenance()) return false;
     return request_operation(QStringLiteral("recover"));
 }
 
-bool TavernRunner::request_operation(const QString& operation, bool flag, std::uint32_t timeout_ms) {
+bool TavernRunner::request_operation(const QString& operation, bool flag, std::uint32_t timeout_ms,
+                                     std::optional<StoredRunState> stop_guard) {
     if (m_asyncBusy) return false;
     if (m_worker) { m_worker->wait(); delete m_worker; m_worker = nullptr; }
     m_cachedStatus = status();
+    ++m_operationRevision;
     m_asyncBusy = true;
     m_starting = operation == QStringLiteral("start") || operation == QStringLiteral("recover");
     m_stopping = operation == QStringLiteral("stop");
@@ -279,9 +320,10 @@ bool TavernRunner::request_operation(const QString& operation, bool flag, std::u
     const auto process = m_process;
     const auto state = m_state;
     const auto detail = m_detail;
+    const bool maintenanceHeld = maintenance();
     // GUI reads cached facts until the worker returns ownership of the handle.
     m_worker = QThread::create([this, operation, flag, timeout_ms, cancel, store,
-                               spec, intent, record, process, state, detail]() {
+                               spec, intent, record, process, state, detail, maintenanceHeld, stop_guard]() {
         TavernRunner worker(store);
         worker.m_spec = spec;
         worker.m_intent = intent;
@@ -290,6 +332,8 @@ bool TavernRunner::request_operation(const QString& operation, bool flag, std::u
         worker.m_state = state;
         worker.m_detail = detail;
         worker.m_cancel = cancel;
+        worker.m_maintenance = maintenanceHeld;
+        worker.m_stopGuard = stop_guard;
         connect(&worker, &TavernRunner::state_changed, this,
                 [this](const TavernStatus& update) {
                     m_cachedStatus = update;
@@ -333,6 +377,7 @@ bool TavernRunner::request_operation(const QString& operation, bool flag, std::u
             const auto timeout = m_queuedStopTimeout;
             m_queuedStop = m_queuedStopManual = false;
             if (stopNext) request_stop(manual, timeout);
+            release_drained_maintenance();
             emit state_changed(status());
             if (!error.isEmpty()) emit attention_required(error);
             emit operation_finished(operation, error);
@@ -350,13 +395,14 @@ void TavernRunner::apply_state(InstanceState state, const std::string& detail) {
 }
 
 void TavernRunner::set_spec(const TavernLaunchSpec& spec, bool defer_refresh) {
-    if (m_asyncBusy || m_maintenance) {
+    if (m_asyncBusy || maintenance()) {
         emit attention_required(QStringLiteral("实例操作或维护进行中，请完成后再更换实例。"));
         return;
     }
     const bool sameInstance = m_spec && m_spec->instance_id == spec.instance_id &&
         m_spec->instance_directory.lexically_normal() == spec.instance_directory.lexically_normal();
     m_spec = spec;
+    ++m_specRevision;
     if (!sameInstance) {
         m_process.reset();
         m_intent = RunIntentState{};
@@ -373,7 +419,7 @@ void TavernRunner::set_spec(const TavernLaunchSpec& spec, bool defer_refresh) {
 }
 
 QString TavernRunner::set_service_port(std::uint16_t port) {
-    if (m_asyncBusy || m_maintenance) return QStringLiteral("实例操作或维护进行中，请稍候。");
+    if (m_asyncBusy || maintenance()) return QStringLiteral("实例操作或维护进行中，请稍候。");
     if (!m_spec.has_value() || port == 0) {
         return QStringLiteral("酒馆实例尚未配置有效端口。");
     }
@@ -382,6 +428,7 @@ QString TavernRunner::set_service_port(std::uint16_t port) {
         return QStringLiteral("酒馆仍在运行，暂时不能更换端口。");
     }
     m_spec->port = port;
+    ++m_specRevision;
     request_refresh();
     return QString();
 }
@@ -465,7 +512,7 @@ TavernStatus TavernRunner::refresh() {
 }
 
 QString TavernRunner::start(bool automatic) {
-    if (m_maintenance) return QStringLiteral("实例维护中，请等待文件操作完成。");
+    if (maintenance()) return QStringLiteral("实例维护中，请等待文件操作完成。");
     if (m_asyncBusy) return QStringLiteral("实例操作进行中，请稍候。");
     if (m_cancel && m_cancel->load()) return QStringLiteral("启动请求已取消。");
     if (!m_spec.has_value()) {
@@ -602,10 +649,35 @@ QString TavernRunner::stop(bool manual, std::uint32_t graceful_timeout_ms) {
     if (m_stopping) {
         return QStringLiteral("实例正在停止中，请稍候。");
     }
+    // Even releasing an exited process handle may kill descendants through a
+    // kill-on-close job. Guarded bookkeeping must neither adopt nor reset one.
+    if (m_stopGuard && m_process)
+        return QStringLiteral("运行宿主仍持有进程控制对象，未修改意图、记录或对象所有权。");
     m_stopping = true;
     // Deferred GUI configuration may not have probed the store yet. Preserve
     // monotonic intent versions and recover the recorded process before stopping.
-    const StoredRunState stored = m_store.load(m_spec->instance_id);
+    std::string read_error;
+    const StoredRunState stored = m_store.load(m_spec->instance_id, &read_error);
+    if (m_stopGuard) {
+        const auto& expected = *m_stopGuard;
+        const bool matches = read_error.empty() &&
+            stored.intent_present == expected.intent_present &&
+            stored.record_present == expected.record_present &&
+            (!stored.intent_present || run_intent_to_json(stored.intent) == run_intent_to_json(expected.intent)) &&
+            (!stored.record_present || run_record_to_json(*stored.record) == run_record_to_json(*expected.record));
+        // The guarded operation acts only on the exact receipt checked by its
+        // coordinator, never a newer or different process loaded by the worker.
+        if (!matches) {
+            m_stopping = false;
+            return QStringLiteral("运行记录在停止前已变化，未修改意图或结束进程。");
+        }
+        const auto observed = stored.record_present ? probe_managed_process(stored.record->process)
+                                                    : ManagedProcessState::ProvenGone;
+        if (observed != ManagedProcessState::ProvenGone) {
+            m_stopping = false;
+            return QStringLiteral("受控进程尚未确认退出，身份绑定停止未开放，未修改意图或结束进程。");
+        }
+    }
     if (stored.intent_present) m_intent = stored.intent;
     if (stored.record_present) m_record = stored.record;
 
@@ -621,8 +693,11 @@ QString TavernRunner::stop(bool manual, std::uint32_t graceful_timeout_ms) {
 
     apply_state(InstanceState::kStopping, "正在停止实例。");
 
-    const bool handle_live = m_process != nullptr && m_process->is_running();
-    const bool recorded_live = m_record.has_value() && process_identity_live(m_record->process);
+    // Guarded source-pause is deliberately bookkeeping-only. In particular,
+    // a zombie can be ProvenGone to the strict probe but still look live to the
+    // legacy bool probe. Never fall through to a signalling path in this mode.
+    const bool handle_live = !m_stopGuard && m_process != nullptr && m_process->is_running();
+    const bool recorded_live = !m_stopGuard && m_record.has_value() && process_identity_live(m_record->process);
 
     if (!handle_live && !recorded_live) {
         // Nothing of ours runs: only the receipt is cleared, and the intent
@@ -670,7 +745,11 @@ QString TavernRunner::stop(bool manual, std::uint32_t graceful_timeout_ms) {
 }
 
 ReconciledRun TavernRunner::recover() {
-    if (m_asyncBusy) return ReconciledRun{};
+    if (m_asyncBusy || maintenance()) {
+        ReconciledRun blocked; blocked.action = RunReconcileAction::kStayStopped;
+        blocked.detail = "实例操作或维护进行中，未执行恢复。";
+        return blocked;
+    }
     if (!m_spec.has_value()) {
         ReconciledRun reconciled;
         reconciled.action = RunReconcileAction::kStayStopped;

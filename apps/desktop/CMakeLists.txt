@@ -54,6 +54,10 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/tavern_runner.cpp
     src/runtime/task_controller.hpp
     src/runtime/task_controller.cpp
+    src/runtime/managed_source_pause.hpp
+    src/runtime/managed_source_pause.cpp
+    src/runtime/managed_process_probe.hpp
+    src/runtime/managed_process_probe.cpp
     src/runtime/native_bootstrap.hpp
     src/runtime/native_bootstrap.cpp
     src/runtime/component_prepare.hpp
@@ -221,6 +225,8 @@ qt_finalize_executable(stsync_desktop)
 add_executable(stsync_desktop_tests
     tests/engine_tests.cpp
     tests/runtime_tests.cpp
+    tests/source_pause_tests.cpp
+    tests/managed_process_probe_tests.cpp
     tests/install_recovery_tests.cpp
     tests/sync_tests.cpp
     tests/deploy_tests.cpp

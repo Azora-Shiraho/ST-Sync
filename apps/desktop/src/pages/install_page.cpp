@@ -839,7 +839,10 @@ void InstallPage::startInstall() {
         // Freeze the automatic stop's expected version before any queued manual
         // stop can advance it. Never adopt a newer version in the completion slot.
         m_maintenanceIntentVersion = apply_intent(m_runner->intent(), RunIntent::kStopped, false).intent_version;
-        m_runner->set_maintenance(true);
+        if (!m_runner->set_maintenance(true)) {
+            m_resultText->setText(QStringLiteral("实例已被其他维护任务占用，更新尚未开始。"));
+            return;
+        }
         m_maintenanceHeld = true;
         m_serviceWasRunning = m_runner->status().process_live || m_runner->intent().wants_running();
         m_waitingForStop = request;

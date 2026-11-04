@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <memory>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,6 +30,8 @@
 class QThread;
 
 namespace stsync::desktop {
+
+class ManagedSourcePause;
 
 // Instance states shown by the interface; the values mirror the shared
 // vocabulary of the two ends (see docs/shared/双端协同实施约定.md).
@@ -119,8 +122,9 @@ public:
     bool request_recover();
     bool busy() const { return m_asyncBusy; }
     // The installer holds this gate across stop, file writes and profile save.
-    void set_maintenance(bool active) { m_maintenance = active; }
-    bool maintenance() const { return m_maintenance; }
+    // Legacy callers cannot acquire or release an owned source-pause lease.
+    bool set_maintenance(bool active);
+    bool maintenance() const { return m_maintenance || !m_maintenanceOwner.isEmpty(); }
 
     bool start_pending() const { return m_starting; }
     // True when a stop was requested and has not finished yet.
@@ -134,13 +138,26 @@ signals:
     void attention_required(const QString& detail);
 
 private:
+    friend class ManagedSourcePause;
+    friend struct ManagedSourcePauseTestAccess;
+    QString acquire_maintenance_owner();
+    bool release_maintenance_owner(const QString& owner, std::function<void()> on_drained);
+    bool owns_maintenance(const QString& owner) const;
+    void release_drained_maintenance();
     void apply_state(InstanceState state, const std::string& detail);
 
     bool request_operation(const QString& operation, bool flag = false,
-                           std::uint32_t timeout_ms = 8000);
+                           std::uint32_t timeout_ms = 8000,
+                           std::optional<StoredRunState> stop_guard = std::nullopt);
     QThread* m_worker = nullptr;
     bool m_asyncBusy = false;
     bool m_maintenance = false;
+    QString m_maintenanceOwner;
+    bool m_releaseMaintenanceWhenIdle = false;
+    std::function<void()> m_maintenanceDrained;
+    std::optional<StoredRunState> m_stopGuard;
+    QString m_sessionIdentity;
+    std::uint64_t m_specRevision{0}, m_operationRevision{0};
     bool m_queuedStop = false;
     bool m_queuedStopManual = false;
     std::uint32_t m_queuedStopTimeout = 8000;

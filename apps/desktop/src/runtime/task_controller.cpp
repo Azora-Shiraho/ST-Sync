@@ -71,8 +71,11 @@ bool TaskController::reserve_external(const QString& task_id) {
 
 void TaskController::finish_external(const QString& task_id, const Outcome& outcome) {
     if (!owns(task_id)) return;
+    // An external reservation never reuses its token. Keep old observers
+    // revoked before publishing completion; reserve_external creates a new one.
+    m_cancel_requested->store(true);
+    m_cancel_requested = std::make_shared<std::atomic_bool>(false);
     m_active_id.clear();
-    m_cancel_requested->store(false);
     emit finished(task_id, outcome);
 }
 
