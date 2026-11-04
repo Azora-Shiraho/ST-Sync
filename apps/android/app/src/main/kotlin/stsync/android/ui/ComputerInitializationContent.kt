@@ -15,6 +15,8 @@ fun ComputerInitializationContent(node: NativeNode, onOpenDevices: () -> Unit) {
     val connected = status.connectedPeer.isNotEmpty()
     val peerSupportsBootstrap = "instance.bootstrap.v1" in status.peerCapabilities
 
+    BootstrapJobsSection(node)
+
     SectionHeader("1 · 来源电脑")
     ListGroup {
         ListRow(
@@ -45,9 +47,9 @@ fun ComputerInitializationContent(node: NativeNode, onOpenDevices: () -> Unit) {
         ListRow(
             title = "完整初始化暂不可用",
             subtitle = when {
-                !connected -> "连接电脑后还需双方支持完整实例传输。当前手机尚未接入该流程。"
-                !peerSupportsBootstrap -> "当前连接未声明完整实例传输能力；手机端流程也尚未接入。旧版逐文件清单不能保证大实例完整初始化。"
-                else -> "电脑已声明完整实例传输能力，但当前手机尚未接入对应控制器。不会退回旧版逐文件接收。"
+                !connected -> "连接电脑后还需双方支持完整实例传输。当前手机的正式初始化编排尚未开放。"
+                !peerSupportsBootstrap -> "当前连接未声明完整实例传输能力；手机端正式流程也尚未开放。旧版逐文件清单不能保证大实例完整初始化。"
+                else -> "电脑已声明完整实例传输能力，但当前手机的正式初始化编排尚未开放。不会退回旧版逐文件接收。"
             },
         )
         RowDivider()

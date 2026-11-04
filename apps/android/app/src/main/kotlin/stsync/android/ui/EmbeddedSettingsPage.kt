@@ -524,6 +524,9 @@ fun EmbeddedSettingsPage(
             }
         }
 
+        if (visiblePage == "history") {
+            BootstrapJobsSection(node)
+        }
         if (visiblePage == "history" && recent.isEmpty() && runtimeTasks.isEmpty()) {
             ListGroup { EmptyState("还没有安装或运行记录。添加酒馆后，任务进度和恢复操作会显示在这里。") }
         }

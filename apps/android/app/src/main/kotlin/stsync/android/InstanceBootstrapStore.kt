@@ -9,6 +9,9 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -55,6 +58,66 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
 
     data class Summary(val jobId: String, val peerId: String, val mappingId: String, val rootId: String,
         val sourceRelative: String, val categories: Set<String>, val state: String, val totalFiles: Long, val totalBytes: Long)
+
+    enum class SummaryReadFailure { MISSING, LEGACY, CORRUPT_OR_UNREADABLE }
+    class SummaryReadException(val reason: SummaryReadFailure) : IllegalStateException(when (reason) {
+        SummaryReadFailure.MISSING -> "初始化记录不存在，无法核对。"
+        SummaryReadFailure.LEGACY -> "初始化记录为旧版本，需要单独处理后再核对。"
+        SummaryReadFailure.CORRUPT_OR_UNREADABLE -> "初始化记录损坏、不可读或不一致，无法核对。"
+    })
+
+    // Status inspection must not open the writable helper: its default corruption
+    // handler may delete a damaged database, and opening it can create or migrate.
+    // Errors expose only a controlled reason, never raw database paths or details.
+    @Synchronized fun readRecentJobsPreserving(limit: Int = 16): List<Summary> {
+        require(limit in 1..64)
+        try {
+            val attributes = Files.readAttributes(databasePath.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            require(attributes.isRegularFile && !attributes.isSymbolicLink)
+            return reader().use { database ->
+                when (database.version) {
+                    1 -> throw SummaryReadException(SummaryReadFailure.LEGACY)
+                    2 -> Unit
+                    else -> throw SummaryReadException(SummaryReadFailure.CORRUPT_OR_UNREADABLE)
+                }
+                // Validate the expected schema even when there are no jobs. An
+                // empty or partially recreated database is not proof of no work.
+                listOf(
+                    "SELECT id,scope,snapshot,state,files,bytes,index_digest,next_page,received_files,received_bytes,sealed,completion_attempt FROM jobs LIMIT 0",
+                    "SELECT job,ordinal,path,canonical,verified FROM entries LIMIT 0",
+                    "SELECT job,folded,original,file FROM paths LIMIT 0",
+                    "SELECT job,sequence,digest FROM pages LIMIT 0",
+                    "SELECT job,attempt,version,binding FROM completion_permits LIMIT 0",
+                ).forEach { sql -> database.rawQuery(sql, null).use { it.moveToFirst() } }
+                val result = ArrayList<Summary>()
+                database.rawQuery("SELECT id FROM jobs ORDER BY rowid DESC LIMIT ?", arrayOf(limit.toString())).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getString(0)
+                        val job = requireNotNull(readJob(database, id))
+                        require(job.scope.job == id && job.files >= 0 && job.bytes >= 0)
+                        require(job.state in setOf("preparing", "indexing", "interrupted", "cancelled", "failed", "completion_pending", "ready_for_import"))
+                        if (job.state == "ready_for_import") {
+                            permitted(database, id, job)
+                            validateComplete(database, id, job)
+                        } else if (job.state == "completion_pending") {
+                            attempt(job.completionAttempt)
+                            validateComplete(database, id, job)
+                        } else require(job.completionAttempt.isEmpty())
+                        require(readJob(database, id) == job)
+                        result += Summary(id, job.scope.peer, job.scope.mapping, job.scope.root,
+                            job.scope.sourceRelative, job.scope.categories, job.state, job.files, job.bytes)
+                    }
+                }
+                result
+            }
+        } catch (error: SummaryReadException) {
+            throw error
+        } catch (_: NoSuchFileException) {
+            throw SummaryReadException(SummaryReadFailure.MISSING)
+        } catch (_: Exception) {
+            throw SummaryReadException(SummaryReadFailure.CORRUPT_OR_UNREADABLE)
+        }
+    }
 
     // Bounded recovery picker; never materialize the file index for UI.
     @Synchronized fun recentJobs(limit: Int = 32): List<Summary> {

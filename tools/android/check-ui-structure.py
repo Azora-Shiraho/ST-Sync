@@ -10,7 +10,13 @@ receive = (UI / "ReceivePage.kt").read_text(encoding="utf-8")
 nav = (UI / "GlassComponents.kt").read_text(encoding="utf-8")
 work = (UI / "TavernOperationModel.kt").read_text(encoding="utf-8")
 computer = (UI / "ComputerInitializationContent.kt").read_text(encoding="utf-8")
+jobs = (UI / "BootstrapJobsSection.kt").read_text(encoding="utf-8")
 checks = {
+    "bootstrap history remains reachable for existing instances": 'if (visiblePage == "history") {\n            BootstrapJobsSection(node)' in page,
+    "bootstrap status reads are bounded and not per-chunk": 'it.readRecentJobsPreserving(16)' in jobs and 'remember(live.jobId, live.phase, refresh)' in jobs,
+    "bootstrap refresh cannot mutate receiver or grant authority": all(token not in jobs for token in ('node.bootstrap.start(', 'node.bootstrap.resume(', '.authorize(', '.finish(', 'createBootstrapImport')),
+    "bootstrap permit display binds to current observed phase": 'val readStatus = observation.status(currentKey)' in jobs and jobs.count('if (readingKey == latestKey)') == 2 and 'rememberUpdatedState(currentKey)' in jobs,
+    "bootstrap read failure clears old summaries": 'jobs = emptyList() // A failed current read' in jobs and 'observation.complete(readingKey, latestKey, failed = true, issue = issue)' in jobs,
     "business work belongs to the activity ViewModel": 'class TavernOperationModel : ViewModel()' in work and 'get() = viewModelScope' in work,
     "page disposal cannot cancel installation scope": 'val scope = operations.scope' in page and 'rememberCoroutineScope' not in page,
     "both runtime entry points share operation state": main.count('operations = tavernOperations') == 2,
