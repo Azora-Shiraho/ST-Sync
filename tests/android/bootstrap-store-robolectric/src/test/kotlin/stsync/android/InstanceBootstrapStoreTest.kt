@@ -72,10 +72,15 @@ class InstanceBootstrapStoreTest {
         assertNotNull("Expected operation to reject", failure)
         return requireNotNull(failure)
     }
+    private fun finishAndAuthorize() {
+        val expected = requireNotNull(store.job(jobId))
+        val attempt = java.util.UUID.randomUUID().toString()
+        store.finish(jobId, attempt); store.authorize(jobId, expected, attempt)
+    }
     private fun storeAll() {
         prepare(); store.page(jobId, 0, entries, false)
         entries.forEach { store.content(jobId, it.id).writeText(payloads[it.id.toInt()]); store.markVerified(jobId, it.id) }
-        store.finish(jobId)
+        finishAndAuthorize()
     }
 
     @Test fun jobsPagesAndVerifiedBlobsPersistAcrossCloseAndReopen() {
@@ -182,7 +187,7 @@ class InstanceBootstrapStoreTest {
         rejects { store.verifiedDescriptor(jobId) }
         database { it.execSQL("DROP TRIGGER injected_verified_abort") }
         store.markVerified(jobId, 1)
-        database { it.execSQL("CREATE TRIGGER injected_finish_abort BEFORE UPDATE OF state ON jobs WHEN NEW.state='ready_for_import' BEGIN SELECT RAISE(ABORT, 'injected completion failure'); END") }
+        database { it.execSQL("CREATE TRIGGER injected_finish_abort BEFORE UPDATE OF state ON jobs WHEN NEW.state='completion_pending' BEGIN SELECT RAISE(ABORT, 'injected completion failure'); END") }
         val completionFailure = rejects { store.finish(jobId) }
         assertTrue(completionFailure is SQLiteException)
         assertTrue(completionFailure.message.orEmpty().contains("injected completion failure"))
@@ -190,7 +195,7 @@ class InstanceBootstrapStoreTest {
         val target = File(context.filesDir, "failed-completion-import")
         rejects { store.materializeVerified(jobId, target) }; assertFalse(target.exists())
         database { it.execSQL("DROP TRIGGER injected_finish_abort") }
-        store.finish(jobId); reopen()
+        finishAndAuthorize(); reopen()
         assertEquals("ready_for_import", store.job(jobId)!!.state)
         assertEquals(3L, store.verifiedDescriptor(jobId).files)
     }
@@ -199,17 +204,18 @@ class InstanceBootstrapStoreTest {
         prepare(); store.page(jobId, 0, entries, false)
         entries.forEach { store.content(jobId, it.id).writeText(payloads[it.id.toInt()]); store.markVerified(jobId, it.id) }
         val expected = requireNotNull(store.job(jobId))
-        assertEquals(BootstrapCompletionState.NOT_READY, store.completion(jobId, expected))
-        store.finish(jobId)
-        assertEquals(BootstrapCompletionState.READY, store.completion(jobId, expected))
+        val attempt = java.util.UUID.randomUUID().toString()
+        assertEquals(BootstrapCompletionState.NOT_READY, store.completion(jobId, expected, attempt))
+        store.finish(jobId, attempt)
+        assertEquals(BootstrapCompletionState.READY, store.completion(jobId, expected, attempt))
         database { it.execSQL("UPDATE entries SET verified=0 WHERE ordinal=1") }
-        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected))
+        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected, attempt))
         database { it.execSQL("UPDATE entries SET verified=1 WHERE ordinal=1"); it.execSQL("UPDATE jobs SET bytes=bytes+1") }
-        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected))
+        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected, attempt))
         database { it.execSQL("UPDATE jobs SET bytes=bytes-1"); it.execSQL("UPDATE entries SET canonical=? WHERE ordinal=1", arrayOf(entries[1].copy(digest = BootstrapFiles.digest("changed".toByteArray())).canonical())) }
-        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected))
+        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected, attempt))
         database { it.execSQL("UPDATE entries SET canonical=? WHERE ordinal=1", arrayOf(entries[1].canonical())); it.execSQL("UPDATE jobs SET snapshot='changed'") }
-        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected))
+        assertEquals(BootstrapCompletionState.UNKNOWN, store.completion(jobId, expected, attempt))
     }
 
     @Test fun changedVerifiedBlobAndCancelledCopyNeverValidateAnImportOrTouchOldData() {

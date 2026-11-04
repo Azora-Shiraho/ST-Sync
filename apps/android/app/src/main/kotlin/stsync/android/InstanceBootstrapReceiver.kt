@@ -118,7 +118,7 @@ class InstanceBootstrapReceiver internal constructor(
         if (active) { state.value = state.value.copy(detail = "已有初始化正在进行"); return@postCommand }
         val job = requireNotNull(store.job(id))
         require(link?.peerId == job.scope.peer && BootstrapProtocol.CAPABILITY in capabilities)
-        require(job.state != "ready_for_import")
+        require(job.completionAttempt.isEmpty() && job.state !in setOf("ready_for_import", "completion_pending")) { "完成结果待核对，不能直接恢复接收" }
         jobId = id; active = true; nextEntry = 0; cancellation.set(false)
         state.value = State(available = true, jobId = id, phase = "preparing", detail = "正在重新核对原快照")
         prepare(job.scope, job.snapshot)
@@ -180,10 +180,11 @@ class InstanceBootstrapReceiver internal constructor(
                 require(b.getString("scope_digest") == job.scope.digest() && b.getString("index_digest") == job.indexDigest &&
                     BootstrapProtocol.decimal(b, "total_files") == job.files && BootstrapProtocol.decimal(b, "total_bytes") == job.bytes)
                 check(!cancellation.get()) { "初始化已取消或连接失效" }
+                val attempt = UUID.randomUUID().toString()
                 try {
-                    store.finish(jobId) { check(!cancellation.get()) { "初始化已取消或连接失效" } }
+                    store.finish(jobId, attempt) { check(!cancellation.get()) { "初始化已取消或连接失效" } }
                 } catch (error: Exception) {
-                    when (runCatching { store.completion(jobId, job) }.getOrDefault(BootstrapCompletionState.UNKNOWN)) {
+                    when (runCatching { store.completion(jobId, job, attempt) }.getOrDefault(BootstrapCompletionState.UNKNOWN)) {
                         BootstrapCompletionState.READY -> Unit // Independently confirmed successful commit.
                         BootstrapCompletionState.NOT_READY -> throw error
                         BootstrapCompletionState.UNKNOWN -> {
@@ -195,9 +196,15 @@ class InstanceBootstrapReceiver internal constructor(
                         }
                     }
                 }
-                // Successful completion is now durable. A cancel arriving after
-                // the store's final check must not rewrite it on a best-effort
-                // basis or claim cancellation succeeded when that write fails.
+                // Completion and import authority are separate transactions.
+                // Once T1 commits, late cancellation must not rewrite its outcome.
+                val authorizationError = runCatching { store.authorize(jobId, job, attempt) }.exceptionOrNull()
+                if (!runCatching { store.authorized(jobId, attempt) }.getOrDefault(false)) {
+                    active = false; streamOwner = 0
+                    state.value = state.value.copy(phase = "permission_unknown", currentPath = "",
+                        detail = "导入许可发布结果无法确认；接收已停止，请核对作业后再决定导入。" + (authorizationError?.message ?: ""))
+                    return@post
+                }
                 active = false; streamOwner = 0
                 state.value = state.value.copy(phase = "ready_for_import", currentPath = "", detail = "全部文件已完整核验，可导入独立实例")
             }

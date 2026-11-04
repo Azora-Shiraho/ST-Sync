@@ -16,6 +16,7 @@ private class ReceiverMemoryStore(private val root: File) : BootstrapReceiveStor
     private val entries = mutableMapOf<Pair<String, Long>, BootstrapProtocol.Entry>()
     private val verified = mutableSetOf<Pair<String, Long>>()
     private val pages = mutableMapOf<Pair<String, Long>, String>()
+    private val permits = mutableMapOf<String, String>()
     var closed = CountDownLatch(1)
     var failMark = false
     var failFinish = false
@@ -61,13 +62,13 @@ private class ReceiverMemoryStore(private val root: File) : BootstrapReceiveStor
         val directory = File(root, "blobs/$id").apply { mkdirs() }
         return File(directory, "$ordinal.${if (partial) "partial" else "blob"}")
     }
-    @Synchronized override fun finish(id: String, checkCancelled: () -> Unit) {
+    @Synchronized override fun finish(id: String, attempt: String, checkCancelled: () -> Unit) {
         val original = requireNotNull(jobs[id])
         try {
             checkCancelled()
             check(!failFinish) { "injected finish persistence failure" }
             require(original.sealed && (0 until original.files).all { id to it in verified })
-            jobs[id] = original.copy(state = "ready_for_import")
+            jobs[id] = original.copy(state = "completion_pending", completionAttempt = attempt)
             duringFinish?.invoke()
             checkCancelled()
         } catch (error: Exception) {
@@ -75,11 +76,16 @@ private class ReceiverMemoryStore(private val root: File) : BootstrapReceiveStor
             throw error
         }
     }
-    @Synchronized override fun completion(id: String, expected: InstanceBootstrapStore.Job): BootstrapCompletionState {
+    @Synchronized override fun completion(id: String, expected: InstanceBootstrapStore.Job, attempt: String): BootstrapCompletionState {
         val job = jobs[id] ?: return BootstrapCompletionState.UNKNOWN
-        if (job.copy(state = expected.state) != expected) return BootstrapCompletionState.UNKNOWN
-        return if (job.state == "ready_for_import") BootstrapCompletionState.READY else BootstrapCompletionState.NOT_READY
+        if (job.copy(state = expected.state, completionAttempt = expected.completionAttempt) != expected) return BootstrapCompletionState.UNKNOWN
+        return if (job.completionAttempt == attempt && job.state in setOf("completion_pending", "ready_for_import")) BootstrapCompletionState.READY else BootstrapCompletionState.NOT_READY
     }
+    @Synchronized override fun authorize(id: String, expected: InstanceBootstrapStore.Job, attempt: String) {
+        check(completion(id, expected, attempt) == BootstrapCompletionState.READY)
+        permits[id] = attempt; jobs[id] = requireNotNull(jobs[id]).copy(state = "ready_for_import")
+    }
+    @Synchronized override fun authorized(id: String, attempt: String) = permits[id] == attempt
     override fun close() { closed.countDown() }
 }
 

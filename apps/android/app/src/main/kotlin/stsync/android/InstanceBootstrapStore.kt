@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 import java.nio.file.Files
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,20 +18,40 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     private val privateRoot = context.filesDir
     private val root = File(privateRoot, "instance-bootstrap")
     private val databasePath = context.getDatabasePath("instance-bootstrap.db")
-    private val helper = object : SQLiteOpenHelper(context, "instance-bootstrap.db", null, 1) {
+    private val helper = object : SQLiteOpenHelper(context, "instance-bootstrap.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
-            db.execSQL("CREATE TABLE jobs (id TEXT PRIMARY KEY, scope TEXT NOT NULL, snapshot TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, files INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, index_digest TEXT NOT NULL DEFAULT '', next_page INTEGER NOT NULL DEFAULT 0, received_files INTEGER NOT NULL DEFAULT 0, received_bytes INTEGER NOT NULL DEFAULT 0, sealed INTEGER NOT NULL DEFAULT 0)")
+            db.execSQL("CREATE TABLE jobs (id TEXT PRIMARY KEY, scope TEXT NOT NULL, snapshot TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, files INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, index_digest TEXT NOT NULL DEFAULT '', next_page INTEGER NOT NULL DEFAULT 0, received_files INTEGER NOT NULL DEFAULT 0, received_bytes INTEGER NOT NULL DEFAULT 0, sealed INTEGER NOT NULL DEFAULT 0, completion_attempt TEXT NOT NULL DEFAULT '')")
             db.execSQL("CREATE TABLE entries (job TEXT NOT NULL, ordinal INTEGER NOT NULL, path TEXT NOT NULL, canonical TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(job,ordinal), UNIQUE(job,path))")
             db.execSQL("CREATE TABLE paths (job TEXT NOT NULL, folded TEXT NOT NULL, original TEXT NOT NULL, file INTEGER NOT NULL, PRIMARY KEY(job,folded))")
             db.execSQL("CREATE TABLE pages (job TEXT NOT NULL, sequence INTEGER NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(job,sequence))")
+            createPermits(db)
         }
-        override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { error("unsupported bootstrap schema migration") }
+        override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+            require(old == 1 && new == 2) { "unsupported bootstrap schema migration" }
+            db.execSQL("ALTER TABLE jobs ADD COLUMN completion_attempt TEXT NOT NULL DEFAULT ''")
+            // Legacy ready rows have no permit. Never infer a successful outcome
+            // from a state written by an older implementation.
+            createPermits(db)
+        }
+    }
+    private fun createPermits(database: SQLiteDatabase) {
+        database.execSQL("CREATE TABLE completion_permits (job TEXT PRIMARY KEY, attempt TEXT NOT NULL, version INTEGER NOT NULL, binding TEXT NOT NULL)")
     }
     private var openedDatabase: SQLiteDatabase? = null
-    private val db get() = helper.writableDatabase.also { openedDatabase = it }
+    private var uncertainWriter = false
+    private val db get(): SQLiteDatabase {
+        check(!uncertainWriter) { "初始化数据库写入结果未知，请重新打开作业" }
+        return helper.writableDatabase.also { openedDatabase = it }
+    }
+    private fun endTransaction(database: SQLiteDatabase) {
+        try { database.endTransaction() } catch (error: Exception) {
+            uncertainWriter = true
+            throw error
+        }
+    }
     internal data class Job(val scope: BootstrapProtocol.Scope, val snapshot: String, val state: String,
         val files: Long, val bytes: Long, val indexDigest: String, val nextPage: Long,
-        val receivedFiles: Long, val receivedBytes: Long, val sealed: Boolean)
+        val receivedFiles: Long, val receivedBytes: Long, val sealed: Boolean, val completionAttempt: String = "")
 
     data class Summary(val jobId: String, val peerId: String, val mappingId: String, val rootId: String,
         val sourceRelative: String, val categories: Set<String>, val state: String, val totalFiles: Long, val totalBytes: Long)
@@ -43,7 +64,9 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
             while (cursor.moveToNext()) {
                 val job = requireNotNull(job(cursor.getString(0)))
                 result += Summary(job.scope.job, job.scope.peer, job.scope.mapping, job.scope.root,
-                    job.scope.sourceRelative, job.scope.categories, job.state, job.files, job.bytes)
+                    job.scope.sourceRelative, job.scope.categories,
+                    if (job.state == "ready_for_import" && !authorized(job.scope.job, job.completionAttempt)) "completion_pending" else job.state,
+                    job.files, job.bytes)
             }
         }
         return result
@@ -67,24 +90,31 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
         Job(BootstrapProtocol.Scope(j.getString("peer"), j.getString("job"), j.getString("mapping"), j.getString("root"),
             j.getString("source"), (0 until cats.length()).map { cats.getString(it) }.toSet(),
             BootstrapProtocol.decimal(j, "max_bytes"), BootstrapProtocol.decimal(j, "max_file_bytes"), BootstrapProtocol.decimal(j, "reserve_bytes")),
-            s("snapshot"), s("state"), n("files"), n("bytes"), s("index_digest"), n("next_page"), n("received_files"), n("received_bytes"), n("sealed") == 1L)
+            s("snapshot"), s("state"), n("files"), n("bytes"), s("index_digest"), n("next_page"), n("received_files"), n("received_bytes"), n("sealed") == 1L, s("completion_attempt"))
+    }
+    private fun receiving(job: Job) {
+        require(job.completionAttempt.isEmpty() && job.state !in setOf("completion_pending", "ready_for_import")) {
+            "完成候选或已获许可的作业不可修改，请核对原作业"
+        }
     }
     @Synchronized internal fun state(id: String, state: String) {
-        check(db.update("jobs", ContentValues().apply { put("state", state) }, "id=?", arrayOf(id)) == 1)
+        require(state in setOf("interrupted", "cancelled", "failed"))
+        check(db.update("jobs", ContentValues().apply { put("state", state) },
+            "id=? AND completion_attempt='' AND state NOT IN ('completion_pending','ready_for_import')", arrayOf(id)) == 1)
     }
     @Synchronized internal fun ready(id: String, snapshot: String, files: Long, bytes: Long, index: String) {
-        val job = requireNotNull(job(id))
+        val job = requireNotNull(job(id)); receiving(job)
         require(files > 0 && bytes <= job.scope.maxBytes)
         if (job.snapshot.isNotEmpty()) {
             require(job.snapshot == snapshot && job.files == files && job.bytes == bytes && job.indexDigest == index) { "初始化快照发生变化" }
             return
         }
-        db.update("jobs", ContentValues().apply {
+        check(db.update("jobs", ContentValues().apply {
             put("snapshot", snapshot); put("files", files); put("bytes", bytes); put("index_digest", index); put("state", "indexing")
-        }, "id=?", arrayOf(id))
+        }, "id=? AND snapshot='' AND completion_attempt='' AND state NOT IN ('completion_pending','ready_for_import')", arrayOf(id)) == 1)
     }
     @Synchronized internal fun page(id: String, sequence: Long, entries: List<BootstrapProtocol.Entry>, more: Boolean) {
-        val job = requireNotNull(job(id))
+        val job = requireNotNull(job(id)); receiving(job)
         val pageDigest = BootstrapFiles.digest((entries.joinToString("\n") { it.canonical() } + "\n$more").toByteArray())
         if (sequence < job.nextPage) {
             db.rawQuery("SELECT digest FROM pages WHERE job=? AND sequence=?", arrayOf(id, sequence.toString())).use {
@@ -99,6 +129,9 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
         var previous = if (count == 0L) "" else BootstrapProtocol.key(requireNotNull(entry(id, count - 1)).path)
         db.beginTransaction()
         try {
+            // Another Store may have advanced this job before the write lock.
+            check(job(id) == job) { "初始化作业已被其他接收操作推进" }
+            receiving(requireNotNull(job(id)))
             entries.forEach { e ->
                 require(e.id == count && e.category in job.scope.categories && e.size <= job.scope.maxFileBytes)
                 val key = BootstrapProtocol.key(e.path)
@@ -118,7 +151,7 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
             }, "id=?", arrayOf(id))
             if (!more) require(indexDigest(id) == job.indexDigest) { "初始化索引摘要不匹配" }
             db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        } finally { endTransaction(db) }
     }
     private fun reservePath(job: String, path: String) {
         val components = path.split('/')
@@ -149,60 +182,130 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     @Synchronized internal fun verified(id: String, ordinal: Long): Boolean =
         db.rawQuery("SELECT verified FROM entries WHERE job=? AND ordinal=?", arrayOf(id, ordinal.toString())).use { it.moveToFirst() && it.getInt(0) == 1 }
     @Synchronized internal fun markVerified(id: String, ordinal: Long) {
-        check(db.update("entries", ContentValues().apply { put("verified", 1) }, "job=? AND ordinal=?", arrayOf(id, ordinal.toString())) == 1)
+        check(db.update("entries", ContentValues().apply { put("verified", 1) },
+            "job=? AND ordinal=? AND EXISTS (SELECT 1 FROM jobs WHERE id=? AND completion_attempt='' AND state NOT IN ('completion_pending','ready_for_import'))",
+            arrayOf(id, ordinal.toString(), id)) == 1)
     }
     @Synchronized internal fun content(id: String, ordinal: Long, partial: Boolean = false): File {
         val job = requireNotNull(job(id))
+        if (partial) receiving(job)
         val directory = File(root, BootstrapFiles.isolatedJobName(job.scope.peer, id))
         require(directory.mkdirs() || directory.isDirectory)
         return BootstrapFiles.child(directory, "$ordinal.${if (partial) "partial" else "blob"}")
     }
-    @Synchronized internal fun finish(id: String, checkCancelled: () -> Unit = {}) {
-        db.beginTransaction()
+    private fun attempt(value: String) {
+        require(UUID.fromString(value).toString() == value) { "初始化完成尝试标识无效" }
+    }
+    private fun validateComplete(database: SQLiteDatabase, id: String, job: Job) {
+        require(job.scope.job == id && job.sealed && job.snapshot.isNotEmpty() && job.files > 0 &&
+            job.receivedFiles == job.files && job.receivedBytes == job.bytes)
+        val digest = MessageDigest.getInstance("SHA-256")
+        var files = 0L; var bytes = 0L
+        database.rawQuery("SELECT canonical,verified FROM entries WHERE job=? ORDER BY ordinal", arrayOf(id)).use { cursor ->
+            while (cursor.moveToNext()) {
+                require(cursor.getInt(1) == 1) { "初始化文件尚未全部校验" }
+                val canonical = cursor.getString(0)
+                val entry = BootstrapProtocol.entry(JSONObject(canonical))
+                require(entry.id == files && entry.category in job.scope.categories && entry.size <= job.bytes - bytes)
+                digest.update((canonical + "\n").toByteArray(Charsets.UTF_8)); files++; bytes += entry.size
+            }
+        }
+        require(files == job.files && bytes == job.bytes && BootstrapProtocol.hex(digest) == job.indexDigest)
+    }
+    private fun sameContent(observed: Job, expected: Job) =
+        observed.copy(state = expected.state, completionAttempt = expected.completionAttempt) == expected
+    private fun binding(job: Job): String = BootstrapFiles.digest(BootstrapProtocol.canonical(JSONObject()
+        .put("version", 1).put("job", job.scope.job).put("attempt", job.completionAttempt)
+        .put("peer", job.scope.peer).put("scope", job.scope.digest()).put("snapshot", job.snapshot)
+        .put("index", job.indexDigest).put("files", job.files.toString()).put("bytes", job.bytes.toString())
+        .put("max_bytes", job.scope.maxBytes.toString()).put("max_file_bytes", job.scope.maxFileBytes.toString())
+        .put("reserve_bytes", job.scope.reserveBytes.toString()).put("next_page", job.nextPage.toString())
+        .put("received_files", job.receivedFiles.toString()).put("received_bytes", job.receivedBytes.toString())
+        .put("sealed", job.sealed)).toByteArray(Charsets.UTF_8))
+    private fun reader(): SQLiteDatabase = SQLiteDatabase.openDatabase(databasePath.path, null,
+        SQLiteDatabase.OPEN_READONLY, DatabaseErrorHandler { })
+    private fun permitted(database: SQLiteDatabase, id: String, job: Job) {
+        attempt(job.completionAttempt)
+        require(job.state == "ready_for_import" && job.scope.job == id && job.sealed && job.snapshot.isNotEmpty())
+        database.rawQuery("SELECT attempt,version,binding FROM completion_permits WHERE job=?", arrayOf(id)).use {
+            require(it.moveToFirst() && it.getString(0) == job.completionAttempt && it.getInt(1) == 1 && it.getString(2) == binding(job)) {
+                "初始化尚未取得本次完成的导入许可"
+            }
+        }
+    }
+    // Import authority is always read from a separate committed view, never from
+    // a writer whose COMMIT may have failed with a transaction still active.
+    private fun authorizedJob(id: String): Job = reader().use { database ->
+        val job = requireNotNull(readJob(database, id))
+        permitted(database, id, job)
+        validateComplete(database, id, job)
+        require(readJob(database, id) == job)
+        job
+    }
+    @Synchronized internal fun authorized(id: String, attempt: String): Boolean = try {
+        authorizedJob(id).completionAttempt == attempt
+    } catch (_: Exception) { false }
+
+    // T1 records only a completion candidate. Missing permits deny import even
+    // if COMMIT succeeds and its return or subsequent independent read fails.
+    @Synchronized internal fun finish(id: String, attempt: String = UUID.randomUUID().toString(), checkCancelled: () -> Unit = {}) {
+        attempt(attempt)
+        val database = db
+        database.beginTransaction()
         try {
             checkCancelled()
-            val job = requireNotNull(job(id)); require(job.sealed && indexDigest(id) == job.indexDigest)
-            db.rawQuery("SELECT COUNT(*) FROM entries WHERE job=? AND verified=1", arrayOf(id)).use {
-                require(it.moveToFirst() && it.getLong(0) == job.files) { "初始化文件尚未全部校验" }
-            }
-            state(id, "ready_for_import")
-            // An observed cancellation rolls back readiness even if the later
-            // attempt to persist a cancelled state also fails. Once this check
-            // passes and the transaction commits, completion wins late cancels.
+            val job = requireNotNull(readJob(database, id)); receiving(job)
+            validateComplete(database, id, job)
+            check(database.update("jobs", ContentValues().apply {
+                put("state", "completion_pending"); put("completion_attempt", attempt)
+            }, "id=? AND completion_attempt='' AND state NOT IN ('completion_pending','ready_for_import')", arrayOf(id)) == 1)
+            // This preserves the existing cancellation boundary: a cancellation
+            // observed here rolls back T1; a later cancellation cannot undo T1.
             checkCancelled()
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+            database.setTransactionSuccessful()
+        } finally { endTransaction(database) }
     }
-    // A thrown commit/return does not prove rollback. Never use the writer's
-    // potentially uncommitted view, and never create or repair a database here.
-    @Synchronized internal fun completion(id: String, expected: Job): BootstrapCompletionState = try {
-        if (openedDatabase?.let { it.isOpen && it.inTransaction() } == true) BootstrapCompletionState.UNKNOWN else
-            SQLiteDatabase.openDatabase(databasePath.path, null, SQLiteDatabase.OPEN_READONLY,
-                DatabaseErrorHandler { }).use { reader ->
-                val observed = readJob(reader, id) ?: return@use BootstrapCompletionState.UNKNOWN
-                if (observed.copy(state = expected.state) != expected) return@use BootstrapCompletionState.UNKNOWN
-                if (observed.state != "ready_for_import") return@use BootstrapCompletionState.NOT_READY
-                val digest = MessageDigest.getInstance("SHA-256")
-                var files = 0L; var bytes = 0L
-                reader.rawQuery("SELECT canonical,verified FROM entries WHERE job=? ORDER BY ordinal", arrayOf(id)).use { cursor ->
-                    while (cursor.moveToNext()) {
-                        check(cursor.getInt(1) == 1) { "unverified completion readback" }
-                        val canonical = cursor.getString(0)
-                        val entry = BootstrapProtocol.entry(JSONObject(canonical))
-                        check(entry.id == files && entry.size <= observed.bytes - bytes) { "invalid completion readback totals" }
-                        digest.update((canonical + "\n").toByteArray(Charsets.UTF_8))
-                        files++; bytes += entry.size
-                    }
-                }
-                if (files != observed.files || bytes != observed.bytes || BootstrapProtocol.hex(digest) != observed.indexDigest ||
-                    readJob(reader, id) != observed) BootstrapCompletionState.UNKNOWN else BootstrapCompletionState.READY
-            }
+    @Synchronized internal fun completion(id: String, expected: Job, attempt: String): BootstrapCompletionState = try {
+        attempt(attempt)
+        reader().use { database ->
+            val observed = readJob(database, id) ?: return@use BootstrapCompletionState.UNKNOWN
+            if (!sameContent(observed, expected)) return@use BootstrapCompletionState.UNKNOWN
+            if (observed.completionAttempt.isEmpty() && observed.state !in setOf("ready_for_import", "completion_pending"))
+                return@use BootstrapCompletionState.NOT_READY
+            if (observed.completionAttempt != attempt || observed.state !in setOf("ready_for_import", "completion_pending"))
+                return@use BootstrapCompletionState.UNKNOWN
+            validateComplete(database, id, observed)
+            if (readJob(database, id) != observed) BootstrapCompletionState.UNKNOWN else BootstrapCompletionState.READY
+        }
     } catch (_: Exception) { BootstrapCompletionState.UNKNOWN }
+
+    // T2 is distinct from T1. Frozen candidates cannot be resumed or mutated.
+    // Recheck under SQLite's write lock, including the exact completion attempt.
+    @Synchronized internal fun authorize(id: String, expected: Job, attempt: String) {
+        require(completion(id, expected, attempt) == BootstrapCompletionState.READY) { "初始化完成结果尚未确认" }
+        SQLiteDatabase.openDatabase(databasePath.path, null, SQLiteDatabase.OPEN_READWRITE, DatabaseErrorHandler { }).use { database ->
+            database.beginTransaction()
+            try {
+                val job = requireNotNull(readJob(database, id))
+                require(job.completionAttempt == attempt && sameContent(job, expected))
+                validateComplete(database, id, job)
+                if (job.state == "ready_for_import") permitted(database, id, job) else {
+                    require(job.state == "completion_pending")
+                    database.insertOrThrow("completion_permits", null, ContentValues().apply {
+                        put("job", id); put("attempt", attempt); put("version", 1); put("binding", binding(job))
+                    })
+                    check(database.update("jobs", ContentValues().apply { put("state", "ready_for_import") },
+                        "id=? AND state='completion_pending' AND completion_attempt=?", arrayOf(id, attempt)) == 1)
+                }
+                database.setTransactionSuccessful()
+            } finally { database.endTransaction() }
+        }
+    }
     // The caller owns a new private directory. Existing destinations are never reused.
     // Rehash on handoff, not merely when the network transfer ends.
     @Synchronized fun materializeVerified(jobId: String, destination: File, checkCancelled: () -> Unit = {}): File {
-        val job = requireNotNull(job(jobId))
-        require(job.state == "ready_for_import" && job.sealed) { "初始化尚未完整核验" }
+        val job = authorizedJob(jobId)
+        require(job(jobId) == job) { "初始化作业读取不一致" }
         require(destination.canonicalPath.startsWith(privateRoot.canonicalPath + File.separator)) { "导入目标必须在应用私有目录" }
         require(privateRoot.usableSpace - job.scope.reserveBytes >= job.bytes) { "独立导入剩余空间不足" }
         require(!destination.exists() && destination.mkdirs()) { "导入目标必须为全新目录" }
@@ -225,8 +328,8 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
         return destination
     }
     @Synchronized fun verifiedDescriptor(jobId: String, check: () -> Unit = {}): BootstrapVerifiedJob {
-        val job = requireNotNull(job(jobId))
-        require(job.state == "ready_for_import" && job.sealed && job.snapshot.isNotEmpty()) { "初始化尚未完整核验" }
+        val job = authorizedJob(jobId)
+        require(job(jobId) == job) { "初始化作业读取不一致" }
         val categories = job.scope.categories.associateWith { longArrayOf(0, 0) }.toMutableMap()
         val digest = MessageDigest.getInstance("SHA-256")
         var count = 0L; var bytes = 0L

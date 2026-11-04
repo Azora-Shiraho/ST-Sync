@@ -58,6 +58,7 @@ private class SqliteReceiverSession(contents: List<String> = listOf("first conte
     val stateWrites = AtomicInteger()
     val completionReads = AtomicInteger()
     var afterFinish: (() -> Unit)? = null
+    var afterAuthorize: (() -> Unit)? = null
     var beforeFinalCheck: (() -> Unit)? = null
     var afterFinalCheck: (() -> Unit)? = null
     private fun receiver(): InstanceBootstrapReceiver {
@@ -68,12 +69,16 @@ private class SqliteReceiverSession(contents: List<String> = listOf("first conte
             override fun state(id: String, state: String) {
                 stateWrites.incrementAndGet(); database.state(id, state)
             }
-            override fun completion(id: String, expected: InstanceBootstrapStore.Job): BootstrapCompletionState {
-                completionReads.incrementAndGet(); return database.completion(id, expected)
+            override fun completion(id: String, expected: InstanceBootstrapStore.Job, attempt: String): BootstrapCompletionState {
+                completionReads.incrementAndGet(); return database.completion(id, expected, attempt)
             }
-            override fun finish(id: String, checkCancelled: () -> Unit) {
+            override fun authorize(id: String, expected: InstanceBootstrapStore.Job, attempt: String) {
+                database.authorize(id, expected, attempt)
+                afterAuthorize?.invoke()
+            }
+            override fun finish(id: String, attempt: String, checkCancelled: () -> Unit) {
                 var checks = 0
-                database.finish(id) {
+                database.finish(id, attempt) {
                     if (++checks == 2) beforeFinalCheck?.invoke()
                     checkCancelled()
                     if (checks == 2) afterFinalCheck?.invoke()
@@ -160,7 +165,7 @@ private class SqliteReceiverSession(contents: List<String> = listOf("first conte
     }
     fun reopen() {
         stop(); store = InstanceBootstrapStore(context); closed = CountDownLatch(1); closeFailure = null
-        afterFinish = null; beforeFinalCheck = null; afterFinalCheck = null; transport = SqliteTransport(); receiver = receiver()
+        afterFinish = null; afterAuthorize = null; beforeFinalCheck = null; afterFinalCheck = null; transport = SqliteTransport(); receiver = receiver()
         receiver.attach(transport, setOf(BootstrapProtocol.CAPABILITY))
     }
     fun resume() {
@@ -234,14 +239,15 @@ class InstanceBootstrapReceiverSqliteTest {
             assertArrayEquals(s.payloads[0], s.store.content(s.id, 0).readBytes())
             s.sql("DROP TRIGGER receiver_verified_abort"); s.reopen(); s.resume()
             s.file(s.transport.take("file_request")); s.transport.take("finish"); s.complete(); s.successful()
-            assertFalse(s.store.content(s.id, 0, true).exists())
+            val blob = s.store.content(s.id, 0)
+            assertFalse(File(blob.parentFile, "0.partial").exists())
         }
     }
 
     @Test fun completionCommitAbortNeverPublishesReadyAndCanFinishAfterReopen() {
         SqliteReceiverSession(listOf("content")).use { s ->
             s.allFiles(s.receiving())
-            s.sql("CREATE TRIGGER receiver_complete_abort BEFORE UPDATE OF state ON jobs WHEN NEW.state='ready_for_import' BEGIN SELECT RAISE(ABORT, 'receiver complete abort'); END")
+            s.sql("CREATE TRIGGER receiver_complete_abort BEFORE UPDATE OF state ON jobs WHEN NEW.state='completion_pending' BEGIN SELECT RAISE(ABORT, 'receiver complete abort'); END")
             s.complete(); s.failed(detail = "receiver complete abort")
             s.sql("DROP TRIGGER receiver_complete_abort"); s.reopen(); s.resume()
             s.transport.take("finish"); assertTrue(s.transport.sent.isEmpty())
@@ -252,7 +258,7 @@ class InstanceBootstrapReceiverSqliteTest {
     @Test fun cancellationObservedByFinalTransactionCheckRollsBackReadiness() {
         SqliteReceiverSession(listOf("content")).use { s ->
             s.allFiles(s.receiving())
-            s.beforeFinalCheck = { assertEquals("ready_for_import", s.store.job(s.id)!!.state); s.receiver.cancel() }
+            s.beforeFinalCheck = { assertEquals("completion_pending", s.store.job(s.id)!!.state); s.receiver.cancel() }
             s.complete(); s.failed("cancelled"); s.reopen()
             assertEquals("cancelled", s.store.job(s.id)!!.state)
             assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure)
@@ -325,7 +331,7 @@ class InstanceBootstrapReceiverSqliteTest {
     @Test fun thrownReturnAfterRealCommitIsReadBackWithoutDowngradingTheCompletedJob() {
         SqliteReceiverSession(listOf("content")).use { s ->
             s.allFiles(s.receiving())
-            s.sql("CREATE TRIGGER no_downgrade BEFORE UPDATE OF state ON jobs WHEN NEW.state!='ready_for_import' BEGIN SELECT RAISE(ABORT, 'must not downgrade completed job'); END")
+            s.sql("CREATE TRIGGER no_downgrade BEFORE UPDATE OF state ON jobs WHEN NEW.state NOT IN ('completion_pending','ready_for_import') BEGIN SELECT RAISE(ABORT, 'must not downgrade completed job'); END")
             val writes = s.stateWrites.get()
             s.afterFinish = { s.receiver.cancel(); throw IOException("injected failure after real commit") }
             s.complete()
@@ -355,16 +361,84 @@ class InstanceBootstrapReceiverSqliteTest {
                 assertEquals(1, s.completionReads.get()); assertEquals(writes, s.stateWrites.get())
                 // The writer can still read its open inode. That is deliberately
                 // insufficient proof: the independent path read failed.
-                assertEquals("ready_for_import", s.store.job(s.id)!!.state)
+                assertEquals("completion_pending", s.store.job(s.id)!!.state)
                 assertFalse(path.exists())
             } finally { if (held.exists()) assertTrue(held.renameTo(path)) }
             s.reopen()
-            // This diagnoses, but does not durably quarantine, an unknown result.
-            // Release stays disabled; a persistent uncertainty journal is outside
-            // this change and must not be claimed to exist after a restart.
-            assertEquals("ready_for_import", s.store.job(s.id)!!.state)
-            assertEquals(1L, s.store.verifiedDescriptor(s.id).files)
+            // No permit was published. A fresh Store must still reject the
+            // independently readable, committed candidate after reconstruction.
+            assertEquals("completion_pending", s.store.job(s.id)!!.state)
+            assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure)
+            val target = File(s.context.filesDir, "unknown-import")
+            assertTrue(runCatching { s.store.materializeVerified(s.id, target) }.isFailure)
+            assertFalse(target.exists())
             assertFalse(BootstrapProtocol.RELEASE_ENABLED)
+        }
+    }
+
+    @Test fun permitStateWriteAbortRollsBackInsertedPermitAndCandidateCannotResume() {
+        SqliteReceiverSession(listOf("content")).use { s ->
+            s.allFiles(s.receiving())
+            s.sql("CREATE TRIGGER permit_state_abort BEFORE UPDATE OF state ON jobs WHEN NEW.state='ready_for_import' BEGIN SELECT RAISE(ABORT, 'permit state abort'); END")
+            s.complete(); s.phase("permission_unknown")
+            assertTrue(s.receiver.stateFlow.value.detail.contains("permit state abort"))
+            assertFalse(s.receiver.isActive()); assertEquals("completion_pending", s.store.job(s.id)!!.state)
+            s.database { db -> db.rawQuery("SELECT COUNT(*) FROM completion_permits", null).use { assertTrue(it.moveToFirst()); assertEquals(0L, it.getLong(0)) } }
+            s.reopen()
+            assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure)
+            s.receiver.resume(s.id)
+            s.receiver.attach(s.transport, emptySet())
+            s.await("Rejected resume must be consumed") { !s.receiver.stateFlow.value.available }
+            assertTrue(s.transport.sent.isEmpty()); assertFalse(s.receiver.isActive())
+            assertEquals("completion_pending", s.store.job(s.id)!!.state); s.oldUnchanged()
+        }
+    }
+
+    @Test fun thrownReturnAfterPermitCommitUsesIndependentlyConfirmedPermission() {
+        SqliteReceiverSession(listOf("content")).use { s ->
+            s.allFiles(s.receiving())
+            val writes = s.stateWrites.get()
+            s.afterAuthorize = { s.receiver.cancel(); throw IOException("permit committed before return failed") }
+            s.complete(); s.successful()
+            assertEquals(writes, s.stateWrites.get())
+            s.reopen(); assertEquals(1L, s.store.verifiedDescriptor(s.id).files)
+        }
+    }
+
+    @Test fun unknownPermitReturnDoesNotClaimCancellationAndRecoveredPermissionIsBoundToConfirmedCandidate() {
+        SqliteReceiverSession(listOf("content")).use { s ->
+            s.allFiles(s.receiving())
+            val path = s.context.getDatabasePath("instance-bootstrap.db")
+            val held = File(path.parentFile, "held-permitted.db")
+            val writes = s.stateWrites.get()
+            try {
+                s.afterAuthorize = { assertTrue(path.renameTo(held)); s.receiver.cancel(); throw IOException("permit return and readback unavailable") }
+                s.complete(); s.phase("permission_unknown")
+                assertFalse(s.receiver.isActive()); assertEquals(writes, s.stateWrites.get())
+                assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure)
+                assertFalse(path.exists())
+            } finally { if (held.exists()) assertTrue(held.renameTo(path)) }
+            s.reopen()
+            // T2 can only publish a permit after independent confirmation of T1.
+            // A lost T2 response is not proof of cancellation or of rollback.
+            assertEquals(1L, s.store.verifiedDescriptor(s.id).files)
+            assertTrue(s.store.authorized(s.id, s.store.job(s.id)!!.completionAttempt)); s.oldUnchanged()
+        }
+    }
+
+    @Test fun successfulCandidateReturnWithoutIndependentReadbackCannotPublishPermit() {
+        SqliteReceiverSession(listOf("content")).use { s ->
+            s.allFiles(s.receiving())
+            val path = s.context.getDatabasePath("instance-bootstrap.db")
+            val held = File(path.parentFile, "held-candidate.db")
+            try {
+                s.afterFinish = { assertTrue(path.renameTo(held)) }
+                s.complete(); s.phase("permission_unknown")
+                assertFalse(path.exists()); assertFalse(s.receiver.isActive())
+            } finally { if (held.exists()) assertTrue(held.renameTo(path)) }
+            s.reopen()
+            assertEquals("completion_pending", s.store.job(s.id)!!.state)
+            assertTrue(runCatching { s.store.verifiedDescriptor(s.id) }.isFailure); s.oldUnchanged()
         }
     }
 
