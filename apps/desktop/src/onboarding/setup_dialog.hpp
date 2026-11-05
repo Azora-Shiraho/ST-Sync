@@ -2,6 +2,8 @@
 
 #include <QDialog>
 #include <QString>
+#include <QPointer>
+#include "runtime/native_task_store.hpp"
 #include <QVector>
 
 #include <cstddef>
@@ -22,6 +24,7 @@ class QStackedWidget;
 class QTimer;
 
 namespace stsync::desktop {
+class NativeConnectionCoordinator;
 
 // State shared with the detection worker. It is defined in the translation unit
 // and only held through a shared pointer, because the worker keeps writing while
@@ -51,6 +54,8 @@ public:
     // Profile file the takeover branch writes. Without it the platform user data
     // directory is used, which is where the application keeps its own profile.
     void setProfileFile(const QString& path);
+    void setConnectionCoordinator(NativeConnectionCoordinator* coordinator);
+    void done(int result) override;
 
     // Exposed for the interactive check run.
     void selectBranch(int branch);
@@ -104,6 +109,9 @@ private:
     void validateAndDetect();
     void finishSetup();
     bool importFromPhone();
+    bool importVerifiedPhone(const QString& requested, const QString& receiveRoot, QVector<NativeTaskRecord> records);
+    QPointer<NativeConnectionCoordinator> m_connections;
+    quint64 m_receiveGeneration{0};
 
     void startDetection(const QString& root);
     void pollDetection();

@@ -30,19 +30,13 @@
 #include "engine/transaction.hpp"
 #include "pages/legacy_receive_dialog.hpp"
 #include "pages/native_connection_dialog.hpp"
+#include "app/native_connection_coordinator.hpp"
 #include "sync/demo_data.hpp"
 
 using stsync::core::DecisionChoice;
 
 namespace stsync::desktop {
 namespace {
-QString native_identity_path() {
-    const auto explicitPath = qEnvironmentVariable("STSYNC_NATIVE_IDENTITY_FILE");
-    if (!explicitPath.isEmpty()) return explicitPath;
-    const auto isolated = qEnvironmentVariable("STSYNC_SETTINGS_FILE");
-    if (!isolated.isEmpty()) return QDir(QFileInfo(isolated).absolutePath()).absoluteFilePath("native/identity.dpapi");
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).absoluteFilePath("native/identity.dpapi");
-}
 
 QString describe_tone(StatusPill::Tone tone) {
     switch (tone) {
@@ -155,9 +149,7 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     connect(m_nativeButton, &QAbstractButton::clicked, this, [this] {
         if (m_controller && m_controller->busy()) return;
         ensureNativeConnection();
-        m_nativeDialog->show();
-        m_nativeDialog->raise();
-        m_nativeDialog->activateWindow();
+        if (m_connections) m_connections->showConnection();
     });
     m_proxy = new DiffFilterProxy(this);
     m_proxy->setSourceModel(m_model);
@@ -241,24 +233,31 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     refreshSummary();
     reflowFilterRow();
     refreshColumnGeometry();
-    if (QFileInfo::exists(native_identity_path())) ensureNativeConnection();
 }
 
-void SyncPage::ensureNativeConnection() {
-    if (m_nativeDialog) return;
-    m_nativeDialog = new NativeConnectionDialog(native_identity_path(), this);
-    m_nativeDialog->setDeploymentContext(m_profile, m_runner);
-    connect(m_nativeDialog, &NativeConnectionDialog::connectionStateChanged, this, [this] {
+void SyncPage::setConnectionCoordinator(NativeConnectionCoordinator* coordinator) {
+    if (m_connections == coordinator) return;
+    if (m_connections) disconnect(m_connections, nullptr, this, nullptr);
+    m_connections = coordinator;
+    m_nativeDialog = nullptr;
+    if (!m_connections) return;
+    m_connections->setDeploymentContext(m_profile, m_runner);
+    connect(m_connections, &NativeConnectionCoordinator::connectionStateChanged, this, [this] {
+        m_nativeDialog = m_connections->existingDialog();
         refreshScopeLabels();
         emit nativeConnectionChanged();
     });
+    if (QFileInfo::exists(NativeConnectionCoordinator::defaultIdentityPath())) ensureNativeConnection();
+}
+
+void SyncPage::ensureNativeConnection() {
+    if (!m_connections) return;
+    m_nativeDialog = m_connections->dialog();
 }
 
 void SyncPage::setDeploymentRunner(TavernRunner* runner) {
     m_runner = runner;
-    if (m_nativeDialog != nullptr) {
-        m_nativeDialog->setDeploymentContext(m_profile, m_runner);
-    }
+    if (m_connections) m_connections->setDeploymentContext(m_profile, m_runner);
 }
 
 QString SyncPage::nativeConnectionSummary() const {
@@ -643,9 +642,7 @@ void SyncPage::setProfile(const Profile& profile) {
     ++m_contextRevision;
     m_previewStale = true;
     m_profile = profile;
-    if (m_nativeDialog != nullptr) {
-        m_nativeDialog->setDeploymentContext(m_profile, m_runner);
-    }
+    if (m_connections) m_connections->setDeploymentContext(m_profile, m_runner);
     rebuildMappingSelector();
     refreshScopeLabels();
     refreshSummary();

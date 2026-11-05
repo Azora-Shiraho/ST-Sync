@@ -1,6 +1,7 @@
 #include "main_window.hpp"
 
 #include <QCloseEvent>
+#include <QApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -23,9 +24,11 @@
 #include <fstream>
 
 #include "app/settings.hpp"
+#include "app/native_connection_coordinator.hpp"
 #include "app/theme.hpp"
 #include "engine/toolchain.hpp"
 #include "onboarding/setup_dialog.hpp"
+#include "pages/native_connection_dialog.hpp"
 #include "runtime/deployment_controller.hpp"
 #include "runtime/verification_policy.hpp"
 
@@ -118,7 +121,9 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
     // baseline of the current mapping; the window only creates it and forwards
     // what it reports.
     m_syncController = new SyncController(this);
+    m_connections = new NativeConnectionCoordinator(*this, this);
     buildUi();
+    m_sync->setConnectionCoordinator(m_connections);
     wireTaskController();
     wireInstallController();
     // The task area starts collapsed unless the user expanded it before; a task
@@ -647,6 +652,7 @@ void MainWindow::loadDemoData(bool load) {
 
 void MainWindow::openSetupDialog() {
     SetupDialog dialog(this);
+    dialog.setConnectionCoordinator(m_connections);
     // The dialog writes the same profile file the window owns, so a takeover
     // performed during first-run setup is visible here without a second copy.
     dialog.setProfileFile(m_profileFile);
@@ -827,7 +833,39 @@ MainWindow::~MainWindow() {
     m_installController = nullptr;
 }
 
+void MainWindow::queueShutdownRetry() {
+    const auto generation = m_shutdownGeneration;
+    QTimer::singleShot(0, this, [this, generation] {
+        if (m_shutdownInProgress && generation == m_shutdownGeneration) close();
+    });
+}
+
+void MainWindow::cancelShutdown() {
+    m_shutdownInProgress = false;
+    ++m_shutdownGeneration;
+    m_closeAfterInstall = false;
+    m_closeAfterSync = false;
+    m_closeAfterTask = false;
+    m_closeAfterRunner = false;
+    m_nativeShutdownPollPending = false;
+    if (m_connections) m_connections->resumeAfterCancelledExit();
+    for (auto* connection : findChildren<NativeConnectionDialog*>()) connection->resumeAfterCancelledExit();
+    if (m_install) m_install->resumeAfterCancelledClose();
+    emit shutdownBlocked();
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (!m_shutdownInProgress) {
+        m_shutdownInProgress = true;
+        ++m_shutdownGeneration;
+    }
+    // A queued completion may have opened a new modal after exit was requested.
+    // Never destroy an active transaction/setup dialog behind its event loop.
+    if (auto* modal = QApplication::activeModalWidget(); modal && modal != this) {
+        event->ignore();
+        cancelShutdown();
+        return;
+    }
     // Invalidate deferred stop -> install / restart continuations before any
     // worker can complete. The controller may not have started yet.
     if (m_install) m_install->cancelForWindowClose();
@@ -835,9 +873,33 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         if (!m_closeAfterInstall) {
             m_closeAfterInstall = true;
             connect(m_installController, &InstallController::finished, this,
-                    [this](const InstallOutcome&) { QTimer::singleShot(0, this, &QWidget::close); });
+                    [this, generation = m_shutdownGeneration](const InstallOutcome&) {
+                if (m_shutdownInProgress && generation == m_shutdownGeneration && m_closeAfterInstall) {
+                    m_closeAfterInstall = false;
+                    queueShutdownRetry();
+                }
+            }, Qt::SingleShotConnection);
         }
         m_installController->cancel();
+        event->ignore();
+        return;
+    }
+    if (m_connections) m_connections->beginApplicationExit();
+    bool connectionsDrained = true;
+    for (auto* connection : findChildren<NativeConnectionDialog*>()) {
+        connection->beginApplicationExit();
+        connectionsDrained = connection->applicationExitReady() && connectionsDrained;
+    }
+    if (!connectionsDrained) {
+        if (!m_nativeShutdownPollPending) {
+            m_nativeShutdownPollPending = true;
+            const auto generation = m_shutdownGeneration;
+            QTimer::singleShot(50, this, [this, generation] {
+                if (!m_shutdownInProgress || generation != m_shutdownGeneration) return;
+                m_nativeShutdownPollPending = false;
+                queueShutdownRetry();
+            });
+        }
         event->ignore();
         return;
     }
@@ -846,8 +908,35 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     for (QTimer* timer : m_taskTimers) {
         timer->stop();
     }
+    if (m_syncController != nullptr && m_syncController->busy()) {
+        if (!m_closeAfterSync) {
+            m_closeAfterSync = true;
+            connect(m_syncController, &SyncController::busyChanged, this,
+                    [this, generation = m_shutdownGeneration](bool busy) {
+                if (!busy && m_shutdownInProgress && generation == m_shutdownGeneration && m_closeAfterSync) {
+                    m_closeAfterSync = false;
+                    queueShutdownRetry();
+                }
+            }, Qt::SingleShotConnection);
+        }
+        m_syncController->cancel();
+        event->ignore();
+        return;
+    }
     if (m_taskController != nullptr && m_taskController->busy()) {
+        if (!m_closeAfterTask) {
+            m_closeAfterTask = true;
+            connect(m_taskController, &TaskController::finished, this,
+                    [this, generation = m_shutdownGeneration](const QString&, const TaskController::Outcome&) {
+                if (m_shutdownInProgress && generation == m_shutdownGeneration && m_closeAfterTask) {
+                    m_closeAfterTask = false;
+                    queueShutdownRetry();
+                }
+            }, Qt::SingleShotConnection);
+        }
         m_taskController->request_cancel(m_taskController->active_task_id());
+        event->ignore();
+        return;
     }
     if (m_runner != nullptr && run_requires_shutdown(m_runner->status(), m_runner->intent(), m_runner->busy())) {
         if (!m_closeAfterRunner) {
@@ -859,14 +948,14 @@ void MainWindow::closeEvent(QCloseEvent* event) {
                     if (!m_closeAfterRunner || operation != QStringLiteral("stop") || m_runner->busy()) return;
                     m_closeAfterRunner = false;
                     if (error.isEmpty() || (!m_runner->status().process_live && !m_runner->intent().wants_running())) {
-                        QTimer::singleShot(0, this, &QWidget::close);
+                        queueShutdownRetry();
                     } else if (m_install) {
                         // Keep the window usable after a failed stop. Another
                         // close retries while the managed process is still live.
-                        m_install->resumeAfterCancelledClose();
+                        cancelShutdown();
                         auto* message = new QMessageBox(QMessageBox::Warning,
                             QStringLiteral("酒馆尚未安全停止"),
-                            error + QStringLiteral("\n窗口已保持打开。请检查运行状态，再次关闭窗口会重新尝试停止。"),
+                            error + QStringLiteral("\n窗口已保持打开。请检查运行状态，再通过退出操作重新尝试停止。"),
                             QMessageBox::Ok, this);
                         message->setAttribute(Qt::WA_DeleteOnClose);
                         message->open();
@@ -881,6 +970,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         return;
     }
     event->accept();
+    m_shutdownInProgress = false;
+    ++m_shutdownGeneration;
+    emit shutdownAccepted();
 }
 
 }  // namespace stsync::desktop

@@ -21,6 +21,7 @@ public:
     explicit NativeDiscovery(QObject* parent = nullptr);
     bool start();
     void stop();
+    bool running() const { return m_timer.isActive(); }
     QList<NativeCandidate> candidates() const;
     quint16 query_id() const { return m_id; }
     // Same bounded ingress for socket reception and dedicated fixture tests.

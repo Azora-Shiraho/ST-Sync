@@ -1,0 +1,58 @@
+#pragma once
+
+#include <QObject>
+#include <QPointer>
+#include <QString>
+#include <functional>
+#include "engine/profile.hpp"
+#include "runtime/native_task_store.hpp"
+
+class QWidget;
+namespace stsync::desktop {
+class NativeConnectionDialog;
+class TavernRunner;
+
+// One application-level owner for connection/session/authorization state.
+// The persistent view still contains the existing protocol implementation;
+// neither a page nor an onboarding request owns or replaces that object.
+class NativeConnectionCoordinator final : public QObject {
+    Q_OBJECT
+public:
+    using ReceiveCompletion = std::function<void(quint64, const QString&,
+        const QVector<NativeTaskRecord>&, bool)>;
+    NativeConnectionCoordinator(QWidget& window, QObject* parent = nullptr,
+                                QString identityPath = QString());
+    ~NativeConnectionCoordinator() override;
+    static QString defaultIdentityPath();
+    NativeConnectionDialog* dialog();
+    NativeConnectionDialog* existingDialog() const;
+    void showConnection();
+    void setDeploymentContext(const Profile& profile, TavernRunner* runner);
+    quint64 requestSetupReceive(QObject* owner, const QString& stagingParent,
+        ReceiveCompletion completion, QString* error = nullptr);
+    void cancelSetupReceive(QObject* owner, quint64 generation);
+    quint64 activeReceiveGeneration() const { return m_generation; }
+    bool shuttingDown() const { return m_shuttingDown; }
+    void beginApplicationExit();
+    void resumeAfterCancelledExit();
+
+signals:
+    void connectionStateChanged(const QString& summary);
+
+private:
+    void applyPendingContext();
+    QWidget& m_window;
+    QString m_identityPath;
+    QPointer<NativeConnectionDialog> m_dialog;
+    Profile m_profile;
+    TavernRunner* m_runner = nullptr;
+    bool m_contextPending = false;
+    bool m_shuttingDown = false;
+    quint64 m_nextGeneration = 0;
+    quint64 m_generation = 0;
+    QPointer<QObject> m_receiveOwner;
+    QMetaObject::Connection m_ownerDestroyed;
+    QString m_stagingRoot;
+    ReceiveCompletion m_completion;
+};
+}  // namespace stsync::desktop

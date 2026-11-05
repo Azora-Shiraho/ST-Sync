@@ -32,11 +32,19 @@ public:
     bool connect_node();
     void setReceiveDestination(const QString& path);
     QVector<NativeTaskRecord> latestVerifiedReceivedTasks() const;
+    bool operationBusy() const;
+    bool beginReceiveLease(quint64 generation, const QString& destination, QString* error);
+    void finishReceiveLease(quint64 generation, bool cancelled);
+    quint64 receiveLeaseGeneration() const { return m_receiveLeaseGeneration; }
+    QString receiveDestination() const { return m_destination; }
     bool preparing() const { return m_worker != nullptr; }
     bool authenticated() const;
     QString status_text() const;
     QString connection_diagnostic() const;
     void disconnect_node();
+    void beginApplicationExit();
+    bool applicationExitReady() const;
+    void resumeAfterCancelledExit();
     void done(int result) override;
     void setDeploymentContext(const Profile& profile, TavernRunner* runner);
     QString connection_summary() const { return m_summary; }
@@ -53,8 +61,12 @@ public:
     int remote_task_count() const;
 signals:
     void connectionStateChanged(const QString& summary);
+    void receiveLeaseFinished(quint64 generation, const QVector<NativeTaskRecord>& records, bool cancelled);
 private:
     void refresh();
+    void completeReceiveLeaseIfDrained();
+    QVector<NativeTaskRecord> receiveLeaseRecords() const;
+    QString ordinaryReceiveDestination(const QString& authenticatedPeer) const;
     void refreshShareSection();
     void applyRemoteTasks();
     void refreshStagedTasks();
@@ -62,6 +74,17 @@ private:
     void advance_batch_receive();
     void begin_connection();
     void select_saved_peer(const QString& id);
+    quint64 m_receiveLeaseGeneration{0};
+    bool m_receiveLeaseFinishing{false};
+    bool m_receiveLeaseCancelled{false};
+    bool m_deploymentActive{false};
+    QString m_receiveLeaseRoot;
+    Qt::WindowModality m_previousModality{Qt::NonModal};
+    Button* m_closeButton = nullptr;
+    Button* m_chooseDestination = nullptr;
+    bool m_applicationClosing{false};
+    bool m_discoveryBeforeExit{false};
+    bool m_connectionBeforeExit{false};
     QString m_path;
     NativeIdentity m_identity;
     NativeDiscovery m_discovery;

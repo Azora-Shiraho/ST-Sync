@@ -1,0 +1,126 @@
+#include "app/native_connection_coordinator.hpp"
+#include "pages/native_connection_dialog.hpp"
+#include <QDir>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QWidget>
+
+namespace stsync::desktop {
+NativeConnectionCoordinator::NativeConnectionCoordinator(QWidget& window, QObject* parent,
+    QString identityPath)
+    : QObject(parent), m_window(window), m_identityPath(identityPath.isEmpty()
+        ? defaultIdentityPath() : std::move(identityPath)) {
+    auto* timer = new QTimer(this);
+    timer->setInterval(100);
+    connect(timer, &QTimer::timeout, this, &NativeConnectionCoordinator::applyPendingContext);
+    timer->start();
+}
+NativeConnectionCoordinator::~NativeConnectionCoordinator() {
+    QObject::disconnect(m_ownerDestroyed);
+    m_completion = {};
+    delete m_dialog.data();
+}
+QString NativeConnectionCoordinator::defaultIdentityPath() {
+    const auto explicitPath = qEnvironmentVariable("STSYNC_NATIVE_IDENTITY_FILE");
+    if (!explicitPath.isEmpty()) return explicitPath;
+    const auto settings = qEnvironmentVariable("STSYNC_SETTINGS_FILE");
+    const QString root = settings.isEmpty()
+        ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+        : QFileInfo(settings).absolutePath();
+    return QDir(root).absoluteFilePath(QStringLiteral("native/identity.dpapi"));
+}
+NativeConnectionDialog* NativeConnectionCoordinator::existingDialog() const { return m_dialog.data(); }
+NativeConnectionDialog* NativeConnectionCoordinator::dialog() {
+    if (!m_dialog) {
+        m_dialog = new NativeConnectionDialog(m_identityPath, &m_window);
+        m_dialog->setObjectName(QStringLiteral("applicationNativeConnection"));
+        m_dialog->setDeploymentContext(m_profile, m_runner);
+        connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
+                this, &NativeConnectionCoordinator::connectionStateChanged);
+        connect(m_dialog, &NativeConnectionDialog::receiveLeaseFinished, this,
+            [this](quint64 generation, const QVector<NativeTaskRecord>& records, bool cancelled) {
+                if (generation == 0 || generation != m_generation) return;
+                const auto owner = m_receiveOwner;
+                const auto root = m_stagingRoot;
+                auto completion = std::move(m_completion);
+                QObject::disconnect(m_ownerDestroyed);
+                m_receiveOwner = nullptr;
+                m_generation = 0;
+                m_stagingRoot.clear();
+                applyPendingContext();
+                if (owner && completion) completion(generation, root, records, cancelled || m_shuttingDown);
+            });
+    }
+    return m_dialog;
+}
+void NativeConnectionCoordinator::showConnection() {
+    if (m_shuttingDown) return;
+    auto* view = dialog();
+    if (view->isMinimized()) view->showNormal(); else view->show();
+    view->raise(); view->activateWindow();
+}
+void NativeConnectionCoordinator::setDeploymentContext(const Profile& profile, TavernRunner* runner) {
+    m_profile = profile; m_runner = runner; m_contextPending = true;
+    applyPendingContext();
+}
+void NativeConnectionCoordinator::applyPendingContext() {
+    if (!m_contextPending || m_shuttingDown || m_generation || !m_dialog || m_dialog->operationBusy()) return;
+    m_contextPending = false;
+    m_dialog->setDeploymentContext(m_profile, m_runner);
+}
+quint64 NativeConnectionCoordinator::requestSetupReceive(QObject* owner, const QString& stagingParent,
+    ReceiveCompletion completion, QString* error) {
+    if (error) error->clear();
+    if (m_shuttingDown || !owner || m_generation != 0 || !completion) {
+        if (error) *error = QStringLiteral("已有接收请求或正在退出，请先完成或取消当前操作。");
+        return 0;
+    }
+    auto* view = dialog();
+    if (view->operationBusy()) {
+        if (error) *error = QStringLiteral("现有连接仍在处理传输、身份准备或资料部署，请完成或取消后重试。");
+        return 0;
+    }
+    if (!QDir::isAbsolutePath(stagingParent) || !QDir().mkpath(stagingParent)) {
+        if (error) *error = QStringLiteral("无法准备首次接收暂存目录。");
+        return 0;
+    }
+    QTemporaryDir staging(QDir(stagingParent).filePath(QStringLiteral("request-XXXXXX")));
+    if (!staging.isValid()) {
+        if (error) *error = QStringLiteral("无法建立独立的首次接收暂存目录。");
+        return 0;
+    }
+    const quint64 generation = ++m_nextGeneration;
+    if (!view->beginReceiveLease(generation, staging.path(), error)) return 0;
+    // Receipts reference these files after cancellation; never silently erase them.
+    staging.setAutoRemove(false);
+    m_generation = generation;
+    m_stagingRoot = staging.path();
+    m_receiveOwner = owner;
+    m_completion = std::move(completion);
+    m_ownerDestroyed = connect(owner, &QObject::destroyed, this, [this, generation] {
+        if (m_generation != generation) return;
+        m_completion = {};
+        m_receiveOwner = nullptr;
+        if (m_dialog) m_dialog->finishReceiveLease(generation, true);
+    });
+    showConnection();
+    return generation;
+}
+void NativeConnectionCoordinator::cancelSetupReceive(QObject* owner, quint64 generation) {
+    if (m_receiveOwner != owner || m_generation != generation || !generation) return;
+    m_completion = {};
+    m_receiveOwner = nullptr;
+    if (m_dialog) m_dialog->finishReceiveLease(generation, true);
+}
+void NativeConnectionCoordinator::beginApplicationExit() {
+    m_shuttingDown = true;
+    if (m_dialog) m_dialog->beginApplicationExit();
+}
+void NativeConnectionCoordinator::resumeAfterCancelledExit() {
+    m_shuttingDown = false;
+    if (m_dialog) m_dialog->resumeAfterCancelledExit();
+    applyPendingContext();
+}
+}  // namespace stsync::desktop

@@ -54,6 +54,7 @@ struct NativeReceiveWindowTestAccess {
         session->m_receive_timer.start();
         return session;
     }
+    static void modelDiscoveryBeforeExit(NativeConnectionDialog& dialog) { dialog.m_discoveryBeforeExit = true; }
     static bool drained(const NativeConnectionDialog& dialog) { return dialog.m_session == nullptr; }
     static void revoke(NativeSession& session) {
         p::CapabilityReportMessage report; report.envelope = session.m_envelope;
@@ -93,7 +94,7 @@ static int run(int argc, char** argv) {
     QString path;
     { NativeReceive seed; QString error; CHECK(seed.begin(request.space, request.peer, request.mapping, request.root, entry, &error));
       CHECK(seed.append(content, &error)); CHECK(seed.finish(&error)); path=seed.path(); }
-    for (int mode=0; mode<13; ++mode) {
+    for (int mode=0; mode<14; ++mode) {
         NativeConnectionDialog dialog(root.path()+"/identity");
         auto* session=NativeReceiveWindowTestAccess::inject(dialog,request);
         QPointer<NativeSession> guard(session);
@@ -141,7 +142,9 @@ static int run(int argc, char** argv) {
             pump_until([&] { return !dialog.isVisible(); }); CHECK(!guard);
         } else if (mode==11) {
             dialog.setReceiveDestination(root.path()+"/changed-destination");
-            pump_until([&] { return NativeReceiveWindowTestAccess::drained(dialog); }); CHECK(!guard);
+            CHECK(guard && session->receive_worker_active());
+            pump_until([&] { return !session->receive_worker_active(); });
+            CHECK(session->received_path()==path);
             CHECK(!QFile::exists(root.path()+"/changed-destination/.stsync"));
         } else if (mode==8 || mode==9) {
             dialog.setModal(mode==8);
@@ -155,6 +158,21 @@ static int run(int argc, char** argv) {
                 pump_until([&] { return !session->receive_worker_active(); });
                 CHECK(session->received_path()==path);
             }
+        } else if (mode==13) {
+            dialog.beginApplicationExit();
+            CHECK(!dialog.applicationExitReady());
+            CHECK(!dialog.connect_node() && !dialog.prepare_identity());
+            pump_until([&] { return dialog.applicationExitReady(); }); CHECK(!guard);
+            // Offline fixture models a prior discovery session; restoration is
+            // refused by the network policy and must be reported, not hidden.
+            NativeReceiveWindowTestAccess::modelDiscoveryBeforeExit(dialog);
+            const auto denied = verification::denied_network.load();
+            dialog.resumeAfterCancelledExit();
+            CHECK(verification::denied_network.load() == denied + 1);
+            CHECK(dialog.status_text().contains(QStringLiteral("重新连接")));
+            CHECK(dialog.status_text().contains(QStringLiteral("恢复设备发现失败")));
+            dialog.resumeAfterCancelledExit();
+            CHECK(verification::denied_network.load() == denied + 1);
         } else {
             dialog.reject(); CHECK(!dialog.isVisible()); CHECK(guard);
             pump_until([&] { return !session->receive_worker_active(); });

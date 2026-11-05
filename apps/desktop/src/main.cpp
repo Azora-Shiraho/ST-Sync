@@ -23,10 +23,14 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <QLabel>
+#include <QMessageBox>
 #include <QAbstractButton>
 
 #include "app/install_verification.hpp"
+#include "app/single_instance.hpp"
+#include "app/desktop_lifecycle.hpp"
 #include "app/run_verification.hpp"
 #include "app/self_check.hpp"
 #include "app/settings.hpp"
@@ -328,6 +332,23 @@ int main(int argc, char* argv[]) {
         audit.close();
     }
 
+    // Offline verification already isolates every state path and forbids real
+    // services. It must not create IPC/network endpoints either. Every ordinary
+    // launch uses one per-user owner, independent of executable/profile path.
+    std::unique_ptr<stsync::desktop::SingleInstance> instance;
+    if (!stsync::desktop::verification::is_offline()) {
+        instance = std::make_unique<stsync::desktop::SingleInstance>(
+            stsync::desktop::SingleInstance::defaultStateDirectory());
+        QString instanceError;
+        const auto instanceResult = instance->start(&instanceError);
+        if (instanceResult == stsync::desktop::SingleInstance::Result::Activated) return 0;
+        if (instanceResult != stsync::desktop::SingleInstance::Result::Primary) {
+            QTextStream(stderr) << instanceError << '\n';
+            QMessageBox::warning(nullptr, QStringLiteral("ST-Sync 未启动"), instanceError);
+            return 2;
+        }
+    }
+
     AppSettings& settings = AppSettings::instance();
     if (parser.isSet(noOnboardingOption) || stsync::desktop::verification::is_offline()) {
         settings.setOnboardingCompleted(true);
@@ -347,6 +368,18 @@ int main(int argc, char* argv[]) {
 
     // Select the explicit profile before the constructor performs its first load.
     MainWindow window(nullptr, initialProfileFile);
+    stsync::desktop::DesktopLifecycle lifecycle(window);
+    app.setQuitOnLastWindowClosed(false);
+    if (instance) QObject::connect(instance.get(), &stsync::desktop::SingleInstance::activationRequested,
+                                   &lifecycle, &stsync::desktop::DesktopLifecycle::showWindow);
+    QObject::connect(&lifecycle, &stsync::desktop::DesktopLifecycle::shutdownRequested,
+                     &window, [&window] { window.close(); });
+    QObject::connect(&window, &MainWindow::shutdownAccepted,
+                     &lifecycle, &stsync::desktop::DesktopLifecycle::exitFinished);
+    QObject::connect(&window, &MainWindow::shutdownBlocked,
+                     &lifecycle, &stsync::desktop::DesktopLifecycle::exitRejected);
+    QObject::connect(&lifecycle, &stsync::desktop::DesktopLifecycle::shutdownFinished,
+                     &app, &QCoreApplication::quit, Qt::QueuedConnection);
     window.show();
 
     if (parser.isSet(windowSizeOption)) {
@@ -383,6 +416,7 @@ int main(int argc, char* argv[]) {
         QTimer::singleShot(700, &window, [&window] {
             auto* sheet = new stsync::desktop::SetupDialog(&window);
             sheet->setProfileFile(window.profileFile());
+            sheet->setConnectionCoordinator(window.connectionCoordinator());
             sheet->setAttribute(Qt::WA_DeleteOnClose);
             sheet->show();
             sheet->raise();
@@ -660,7 +694,7 @@ int main(int argc, char* argv[]) {
     }
 
     if (parser.isSet(exitAfterOption)) {        const int after = std::max(200, parser.value(exitAfterOption).toInt());
-        QTimer::singleShot(after, &app, [] { QCoreApplication::quit(); });
+        QTimer::singleShot(after, &app, [] { QCoreApplication::exit(0); });
     }
 
     return app.exec();

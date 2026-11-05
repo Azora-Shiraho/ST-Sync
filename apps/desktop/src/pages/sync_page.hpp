@@ -19,6 +19,7 @@ class QTableView;
 
 namespace stsync::desktop {
 class NativeConnectionDialog;
+class NativeConnectionCoordinator;
 class TavernRunner;
 
 // Sync workspace: device and scope strip, status filters, difference table,
@@ -56,6 +57,7 @@ public:
     SyncController* controller() const { return m_controller; }
     void setProfile(const Profile& profile);
     void setDeploymentRunner(TavernRunner* runner);
+    void setConnectionCoordinator(NativeConnectionCoordinator* coordinator);
     const Profile& profile() const { return m_profile; }
     void setRecoveryNotes(const QStringList& notes);
     // The connection strip mirrors the same state the sidebar shows.
@@ -200,6 +202,7 @@ private:
     Button* m_legacyButton = nullptr;
     Button* m_nativeButton = nullptr;
     NativeConnectionDialog* m_nativeDialog = nullptr;
+    NativeConnectionCoordinator* m_connections = nullptr;
     TavernRunner* m_runner{nullptr};
 
     QWidget* m_progressRow = nullptr;

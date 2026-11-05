@@ -17,6 +17,7 @@
 #include <QProgressBar>
 #include <QScrollArea>
 #include <QSettings>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QSpinBox>
 #include <QThread>
@@ -75,6 +76,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_authorization->setStatus(Icon::kLink, QStringLiteral("未授权"), StatusPill::Tone::kNeutral);
     headerLayout->addWidget(m_authorization, 0, Qt::AlignVCenter);
     auto* close = new Button(QStringLiteral("关闭"), header);
+    m_closeButton = close;
     close->setObjectName(QStringLiteral("nativeConnectionClose"));
     close->setVariant(Button::Variant::kGhost);
     close->setCompact(true);
@@ -233,6 +235,8 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     files->setContentsMargins(0, 0, 0, 0);
     files->setSpacing(theme.scaled(t.spaceSm));
     auto* choose = new Button(QStringLiteral("选择电脑接收位置"), m_files);
+    m_chooseDestination = choose;
+    choose->setObjectName(QStringLiteral("nativeReceiveDestination"));
     files->addWidget(choose);
     m_read_files = new Button(QStringLiteral("查看手机共享内容"), m_files);
     m_read_files->setObjectName("nativeReadFiles");
@@ -294,6 +298,8 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_deploy_received->setVariant(Button::Variant::kPrimary);
     m_staged_card->body()->addWidget(m_deploy_received);
     connect(m_deploy_received, &QAbstractButton::clicked, this, [this] {
+        if (m_receiveLeaseGeneration || operationBusy()) return;
+        QScopedValueRollback<bool> deploymentGuard(m_deploymentActive, true);
         if (m_target_peer.isEmpty() || m_tasks == nullptr || !m_tasks->usable()) return;
         NativeDeploymentDialog deployment(m_path, m_target_peer, device_name(), m_destination,
                                            m_tasks.get(), m_profile, m_runner, this);
@@ -303,15 +309,17 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     layout->addWidget(m_staged_card);
 
     connect(choose, &QAbstractButton::clicked, this, [this] {
+        if (m_receiveLeaseGeneration || operationBusy()) return;
         const auto path = QFileDialog::getExistingDirectory(this, QStringLiteral("选择接收位置"), m_destination);
         if (path.isEmpty()) return;
-        if (path != m_destination && m_session && m_session->receive_worker_active()) disconnect_node();
+        if (m_receiveLeaseGeneration || operationBusy()) return;
         m_destination = path;
         QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
         settings.setValue(m_target_peer + "/destination", path);
         refresh();
     });
     connect(m_read_files, &QAbstractButton::clicked, this, [this] {
+        if (m_receiveLeaseFinishing || m_applicationClosing) return;
         m_list_loaded = false; m_file_list->clear();
         m_batch_result.clear();
         if (!m_session || !m_session->request_manifest())
@@ -319,6 +327,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         refresh();
     });
     connect(m_receive_file, &QAbstractButton::clicked, this, [this] {
+        if (m_receiveLeaseFinishing || m_applicationClosing) return;
         QVector<int> selected;
         for (QListWidgetItem* item : m_file_list->selectedItems()) {
             const int row = m_file_list->row(item);
@@ -453,7 +462,8 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         refresh();
     });
     connect(close, &QAbstractButton::clicked, this, [this] {
-        if (isModal()) reject();
+        if (m_receiveLeaseGeneration) finishReceiveLease(m_receiveLeaseGeneration, false);
+        else if (isModal()) reject();
         else hide();
     });
     connect(m_discover, &QAbstractButton::clicked, this, [this] {
@@ -515,6 +525,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     connect(&m_timer, &QTimer::timeout, this, &NativeConnectionDialog::refresh);
     m_timer.start(100);
     QTimer::singleShot(0, this, [this] {
+        if (m_applicationClosing) return;
         if (m_identity.certificate.isNull()) prepare_identity();
         m_discovery.start();
         QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
@@ -533,9 +544,106 @@ NativeConnectionDialog::~NativeConnectionDialog() {
     m_socket.reset();
 }
 
+bool NativeConnectionDialog::operationBusy() const {
+    return m_deploymentActive || m_worker != nullptr || m_disconnect_pending ||
+        m_batch_receiving || m_receiveLeaseFinishing || (m_session && m_session->file_busy());
+}
+
+bool NativeConnectionDialog::beginReceiveLease(quint64 generation, const QString& destination, QString* error) {
+    if (!generation || m_receiveLeaseGeneration || m_applicationClosing || operationBusy()) {
+        if (error) *error = QStringLiteral("连接仍有未完成操作，未改变当前接收位置。");
+        return false;
+    }
+    const QFileInfo root(destination);
+    if (!root.isDir() || root.isSymLink() || !QDir::isAbsolutePath(destination)) {
+        if (error) *error = QStringLiteral("首次接收暂存目录不可用。");
+        return false;
+    }
+    m_receiveLeaseGeneration = generation;
+    m_receiveLeaseRoot = root.canonicalFilePath();
+    m_previousModality = windowModality();
+    m_receiveLeaseCancelled = m_receiveLeaseFinishing = false;
+    m_destination = m_forced_destination = m_receiveLeaseRoot;
+    hide();
+    setWindowModality(Qt::ApplicationModal);
+    m_closeButton->setText(QStringLiteral("返回首次设置"));
+    refresh();
+    return true;
+}
+
+QVector<NativeTaskRecord> NativeConnectionDialog::receiveLeaseRecords() const {
+    QVector<NativeTaskRecord> result;
+    if (m_receiveLeaseCancelled || m_batch_incomplete || !m_tasks || !m_tasks->usable() || m_target_peer.isEmpty()) return result;
+    const QString root = QFileInfo(m_receiveLeaseRoot).canonicalFilePath();
+    if (root.isEmpty()) return result;
+    // Filter by this request's fresh staging root before choosing a task group;
+    // historical receipts from another request cannot satisfy this lease.
+    const auto records = m_tasks->query(m_target_peer, {}, QStringLiteral("receive"), 4096);
+    for (const auto& record : records) {
+        const QFileInfo staged(record.staged_content_path);
+        const QString path = staged.canonicalFilePath();
+        if (record.state != QStringLiteral("verified") || staged.isSymLink() ||
+            !staged.isFile() || !path.startsWith(root + QLatin1Char('/'))) continue;
+        if (!result.isEmpty() && (record.mapping_id != result.first().mapping_id || record.root_id != result.first().root_id)) continue;
+        result.push_back(record);
+    }
+    return result;
+}
+
+void NativeConnectionDialog::finishReceiveLease(quint64 generation, bool cancelled) {
+    if (!generation || generation != m_receiveLeaseGeneration) return;
+    m_receiveLeaseCancelled = m_receiveLeaseCancelled || cancelled;
+    if (m_receiveLeaseFinishing) return;
+    m_receiveLeaseFinishing = true;
+    m_closeButton->setText(QStringLiteral("正在结束接收…"));
+    m_closeButton->setEnabled(false);
+    // Stop batch advancement and reconnect before letting the existing session
+    // drain. Even a completed worker remains exclusive until publication ends.
+    if (m_batch_receiving || m_disconnect_pending || (m_session && m_session->file_busy())) disconnect_node();
+    completeReceiveLeaseIfDrained();
+    QTimer::singleShot(0, this, &NativeConnectionDialog::refresh);
+}
+
+void NativeConnectionDialog::completeReceiveLeaseIfDrained() {
+    if (!m_receiveLeaseGeneration || !m_receiveLeaseFinishing || m_worker ||
+        m_disconnect_pending || m_batch_receiving || (m_session && m_session->file_busy())) return;
+    const auto generation = m_receiveLeaseGeneration;
+    const bool cancelled = m_receiveLeaseCancelled;
+    const auto records = receiveLeaseRecords();
+    hide();
+    setWindowModality(m_previousModality);
+    // The selected peer may already be B while the displayed ordinary
+    // destination still belongs to A, including during B's handshake. Do not
+    // restore that snapshot or a caller's forced destination. Only a currently
+    // authenticated identity may resolve its own saved ordinary destination.
+    m_forced_destination.clear();
+    m_destination = ordinaryReceiveDestination(authenticated() ? m_session->peer_id() : QString());
+    // A stale status report must not suppress the normal Ready transition
+    // when a handshake finishes after the lease has already returned.
+    m_report.clear();
+    m_receiveLeaseRoot.clear();
+    m_receiveLeaseGeneration = 0;
+    m_receiveLeaseFinishing = m_receiveLeaseCancelled = false;
+    m_closeButton->setText(QStringLiteral("关闭"));
+    m_closeButton->setEnabled(true);
+    QTimer::singleShot(0, this, [this, generation, records, cancelled] {
+        emit receiveLeaseFinished(generation, records, cancelled);
+    });
+}
+
+QString NativeConnectionDialog::ordinaryReceiveDestination(const QString& authenticatedPeer) const {
+    if (authenticatedPeer.isEmpty()) return {};
+    QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
+    return settings.value(authenticatedPeer + "/destination").toString();
+}
+
 void NativeConnectionDialog::setReceiveDestination(const QString& path) {
+    if (m_applicationClosing || m_receiveLeaseGeneration || operationBusy()) {
+        m_report = QStringLiteral("当前操作尚未结束，接收位置保持不变。");
+        refresh();
+        return;
+    }
     const auto destination = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
-    if (destination != m_destination && m_session && m_session->receive_worker_active()) disconnect_node();
     m_forced_destination = destination;
     m_destination = m_forced_destination;
 }
@@ -627,7 +735,7 @@ void NativeConnectionDialog::select_saved_peer(const QString& id) {
 }
 
 bool NativeConnectionDialog::prepare_identity() {
-    if (m_worker || !m_identity.certificate.isNull()) return false;
+    if (m_applicationClosing || m_receiveLeaseFinishing || m_worker || !m_identity.certificate.isNull()) return false;
     struct Result { bool ok{false}; NativeIdentity identity; QString error; };
     const auto result = std::make_shared<Result>();
     m_report = QStringLiteral("正在准备连接…");
@@ -648,7 +756,7 @@ bool NativeConnectionDialog::prepare_identity() {
 }
 
 bool NativeConnectionDialog::connect_node() {
-    if (!verification::network_allowed()) return false;
+    if (m_applicationClosing || m_receiveLeaseFinishing || !verification::network_allowed()) return false;
     const auto pin = m_pin->text().trimmed().toLower();
     const auto host = m_host->text().trimmed();
     if (m_disconnect_pending || m_worker || m_identity.certificate.isNull() || host.isEmpty() || host.contains('/') ||
@@ -662,7 +770,7 @@ bool NativeConnectionDialog::connect_node() {
 }
 
 void NativeConnectionDialog::begin_connection() {
-    if (!verification::network_allowed()) return;
+    if (m_applicationClosing || m_receiveLeaseFinishing || !verification::network_allowed()) return;
     if (m_batch_receiving) m_batch_incomplete = true;
     if (m_session && m_session->receive_worker_active()) {
         m_disconnect_pending = true; m_connect_after_drain = true;
@@ -747,7 +855,39 @@ void NativeConnectionDialog::disconnect_node() {
     refresh();
 }
 
+void NativeConnectionDialog::beginApplicationExit() {
+    if (m_applicationClosing) return;
+    m_applicationClosing = true;
+    m_discoveryBeforeExit = m_discovery.running();
+    m_connectionBeforeExit = m_session != nullptr || m_reconnect;
+    if (m_receiveLeaseGeneration) finishReceiveLease(m_receiveLeaseGeneration, true);
+    m_discovery.stop();
+    disconnect_node();
+}
+
+bool NativeConnectionDialog::applicationExitReady() const {
+    return m_receiveLeaseGeneration == 0 && m_worker == nullptr && !m_disconnect_pending &&
+        (m_session == nullptr || !m_session->receive_worker_active());
+}
+
+void NativeConnectionDialog::resumeAfterCancelledExit() {
+    if (!m_applicationClosing) return;
+    m_applicationClosing = false;
+    const bool discoveryRestored = !m_discoveryBeforeExit || m_discovery.start();
+    m_report = m_connectionBeforeExit
+        ? QStringLiteral("已取消退出。原连接已断开，请选择设备重新连接；已取消的任务不会自动重启。")
+        : QStringLiteral("已取消退出，可继续使用。");
+    if (!discoveryRestored) m_report += QStringLiteral(" 自动恢复设备发现失败，可点击“查找附近设备”重试或手动连接。");
+    m_discoveryBeforeExit = false;
+    m_connectionBeforeExit = false;
+    refresh();
+}
+
 void NativeConnectionDialog::done(int result) {
+    if (m_receiveLeaseGeneration) {
+        finishReceiveLease(m_receiveLeaseGeneration, result == QDialog::Rejected);
+        return;
+    }
     // A modeless connection window intentionally keeps its session when hidden.
     // Modal setup owns this dialog on the stack, so drain before exec returns.
     if (isModal() && m_session && m_session->receive_worker_active()) {
@@ -905,6 +1045,7 @@ void NativeConnectionDialog::applyRemoteTasks() {
 }
 
 void NativeConnectionDialog::setDeploymentContext(const Profile& profile, TavernRunner* runner) {
+    if (m_receiveLeaseGeneration || m_deploymentActive) return;
     if (m_session && m_session->receive_worker_active() &&
         (m_profile.profile_id != profile.profile_id || m_profile.data_space_root != profile.data_space_root ||
          m_profile.active_instance_id() != profile.active_instance_id())) disconnect_node();
@@ -959,7 +1100,7 @@ void NativeConnectionDialog::refreshStagedTasks() {
                 .arg(verified.size()));
         m_staged_tasks->show();
     }
-    m_deploy_received->setEnabled(!verified.isEmpty());
+    m_deploy_received->setEnabled(!m_receiveLeaseGeneration && !verified.isEmpty());
 }
 
 void NativeConnectionDialog::refreshShareSection() {
@@ -1057,6 +1198,7 @@ void NativeConnectionDialog::refreshShareSection() {
 }
 
 void NativeConnectionDialog::refresh() {
+    completeReceiveLeaseIfDrained();
     using State = NativeSession::State;
     const auto now = QDateTime::currentMSecsSinceEpoch();
     if (m_disconnect_pending && (!m_session || !m_session->receive_worker_active())) {
@@ -1082,6 +1224,7 @@ void NativeConnectionDialog::refresh() {
     }
     const bool active = m_session && m_session->state() != State::Failed && m_session->state() != State::Closed;
     const bool waiting = active && m_session->state() == State::AwaitingConfirmation;
+    m_chooseDestination->setEnabled(!m_receiveLeaseGeneration && !operationBusy());
     m_prepare->setEnabled(!m_worker && m_identity.certificate.isNull());
     m_discover->setEnabled(!active && !m_worker);
     m_connect->setEnabled(!m_disconnect_pending && !m_worker && !m_identity.certificate.isNull() && !active);
@@ -1221,7 +1364,7 @@ void NativeConnectionDialog::refresh() {
                 settings.setValue(m_target_peer + "/service", m_service);
                 settings.setValue(m_target_peer + "/name", m_service.isEmpty() ? QStringLiteral("已保存的手机") : m_service.section("._stsync", 0, 0));
                 m_destination = m_forced_destination.isEmpty()
-                                    ? settings.value(m_target_peer + "/destination").toString()
+                                    ? ordinaryReceiveDestination(m_session->peer_id())
                                     : m_forced_destination;
                 m_saved = true; m_reconnect = true; m_retries = 0;
                 m_discovery.start();

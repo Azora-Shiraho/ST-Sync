@@ -32,6 +32,7 @@
 #include "engine/scope_names.hpp"
 #include "engine/toolchain.hpp"
 #include "pages/native_connection_dialog.hpp"
+#include "app/native_connection_coordinator.hpp"
 #include "runtime/native_task_store.hpp"
 #include "stsync/core/relative_path.hpp"
 #include "stsync/core/sha256.hpp"
@@ -250,6 +251,7 @@ SetupDialog::SetupDialog(QWidget* parent) : QDialog(parent) {
 }
 
 SetupDialog::~SetupDialog() {
+    if (m_connections && m_receiveGeneration) m_connections->cancelSetupReceive(this, m_receiveGeneration);
     if (m_run) {
         m_run->cancel.store(true, std::memory_order_relaxed);
     }
@@ -259,6 +261,17 @@ SetupDialog::~SetupDialog() {
     if (m_worker.joinable()) {
         m_worker.join();
     }
+}
+
+void SetupDialog::setConnectionCoordinator(NativeConnectionCoordinator* coordinator) {
+    if (m_receiveGeneration) return;
+    m_connections = coordinator;
+}
+
+void SetupDialog::done(int result) {
+    if (m_connections && m_receiveGeneration) m_connections->cancelSetupReceive(this, m_receiveGeneration);
+    m_receiveGeneration = 0;
+    QDialog::done(result);
 }
 
 void SetupDialog::setProfileFile(const QString& path) {
@@ -745,6 +758,7 @@ void SetupDialog::validateAndDetect() {
 }
 
 bool SetupDialog::importFromPhone() {
+    if (m_receiveGeneration) return false;
     const QString requested = QDir::cleanPath(
         QFileInfo(m_peerPath->text().trimmed()).absoluteFilePath());
     if (m_peerPath->text().trimmed().isEmpty() || QDir(requested).isRoot()) {
@@ -783,16 +797,6 @@ bool SetupDialog::importFromPhone() {
         return false;
     }
 
-    QString identityPath = qEnvironmentVariable("STSYNC_NATIVE_IDENTITY_FILE");
-    if (identityPath.isEmpty()) {
-        const QString isolatedSettings = qEnvironmentVariable("STSYNC_SETTINGS_FILE");
-        identityPath = isolatedSettings.isEmpty()
-                           ? QDir(QStandardPaths::writableLocation(
-                                      QStandardPaths::AppLocalDataLocation))
-                                 .absoluteFilePath(QStringLiteral("native/identity.dpapi"))
-                           : QDir(QFileInfo(isolatedSettings).absolutePath())
-                                 .absoluteFilePath(QStringLiteral("native/identity.dpapi"));
-    }
     QString appDataRoot = qEnvironmentVariable("STSYNC_DATA_DIR");
     if (appDataRoot.isEmpty()) {
         appDataRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
@@ -805,10 +809,43 @@ bool SetupDialog::importFromPhone() {
         return false;
     }
 
-    NativeConnectionDialog connection(identityPath, this);
-    connection.setReceiveDestination(receiveRoot);
-    connection.exec();
-    QVector<NativeTaskRecord> records = connection.latestVerifiedReceivedTasks();
+    if (!m_connections) {
+        m_peerPathField->setError(QStringLiteral("应用连接服务尚未就绪，请从主窗口重新打开首次设置。"));
+        updateNavigation();
+        return false;
+    }
+    QString error;
+    m_receiveGeneration = m_connections->requestSetupReceive(this, receiveRoot,
+        [this, requested](quint64 generation, const QString& root,
+                          const QVector<NativeTaskRecord>& records, bool cancelled) {
+            if (generation != m_receiveGeneration) return;
+            m_receiveGeneration = 0;
+            if (cancelled) {
+                m_peerPill->setStatus(Icon::kInfo, QStringLiteral("接收已取消，目标目录保持原样"), StatusPill::Tone::kNeutral);
+                updateNavigation();
+                return;
+            }
+            importVerifiedPhone(requested, root, records);
+        }, &error);
+    if (!m_receiveGeneration) {
+        m_peerPathField->setError(error);
+        updateNavigation();
+        return false;
+    }
+    return true;
+}
+
+bool SetupDialog::importVerifiedPhone(const QString& requested, const QString& receiveRoot,
+                                     QVector<NativeTaskRecord> records) {
+    const QFileInfo targetInfo(requested);
+    const QString parent = targetInfo.absolutePath();
+    const QFileInfo parentInfo(parent);
+    if (targetInfo.isSymLink() || (targetInfo.exists() && !targetInfo.isDir()) ||
+        !parentInfo.isDir() || parentInfo.isSymLink() || !parentInfo.isWritable()) {
+        m_peerPathField->setError(QStringLiteral("接收期间目标位置已变化，目标保持原样。请重新核对目录。"));
+        updateNavigation();
+        return false;
+    }
     if (records.isEmpty()) {
         m_peerPill->setStatus(Icon::kAlert, QStringLiteral("手机共享内容尚未完整接收并校验"),
                               StatusPill::Tone::kWarning);

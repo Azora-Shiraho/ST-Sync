@@ -152,6 +152,12 @@ set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_
 
 set(STSYNC_DESKTOP_SOURCES
     src/main.cpp
+    src/app/native_connection_coordinator.hpp
+    src/app/native_connection_coordinator.cpp
+    src/app/single_instance.hpp
+    src/app/single_instance.cpp
+    src/app/desktop_lifecycle.hpp
+    src/app/desktop_lifecycle.cpp
 
     src/app/tokens.hpp
     src/app/theme.hpp
@@ -373,4 +379,50 @@ if(STSYNC_BUILD_TESTS)
     target_link_libraries(stsync_sync_preflight_window_tests PRIVATE stsync_desktop_support Qt6::Widgets Qt6::Svg Qt6::Network)
     target_compile_definitions(stsync_sync_preflight_window_tests PRIVATE STSYNC_DESKTOP_VERSION="${PROJECT_VERSION}")
     set_target_properties(stsync_sync_preflight_window_tests PROPERTIES CXX_STANDARD 20 AUTOMOC ON AUTORCC ON)
+endif()
+
+# Per-user process arbitration and tray/explicit-exit presentation, all isolated.
+if(STSYNC_BUILD_TESTS)
+    add_executable(stsync_desktop_lifecycle_tests
+        src/app/single_instance.cpp src/app/single_instance.hpp
+        src/app/desktop_lifecycle.cpp src/app/desktop_lifecycle.hpp
+        tests/desktop_lifecycle_tests.cpp)
+    target_include_directories(stsync_desktop_lifecycle_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(stsync_desktop_lifecycle_tests PRIVATE Qt6::Widgets Qt6::Network)
+    set_target_properties(stsync_desktop_lifecycle_tests PROPERTIES AUTOMOC ON)
+    add_test(NAME desktop_lifecycle COMMAND stsync_desktop_lifecycle_tests)
+    add_test(NAME desktop_single_instance_ipc COMMAND stsync_desktop_lifecycle_tests --ipc-only)
+    set_tests_properties(desktop_lifecycle desktop_single_instance_ipc PROPERTIES
+        TIMEOUT 45 LABELS desktop ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(desktop_single_instance_ipc PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+if(STSYNC_BUILD_TESTS)
+    set(desktop_shutdown_sources ${STSYNC_DESKTOP_SOURCES})
+    list(REMOVE_ITEM desktop_shutdown_sources src/main.cpp)
+    add_executable(stsync_desktop_shutdown_window_tests
+        ${desktop_shutdown_sources} tests/desktop_shutdown_window_tests.cpp)
+    target_include_directories(stsync_desktop_shutdown_window_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(stsync_desktop_shutdown_window_tests PRIVATE
+        stsync_desktop_support Qt6::Widgets Qt6::Svg Qt6::Network)
+    target_compile_definitions(stsync_desktop_shutdown_window_tests PRIVATE STSYNC_DESKTOP_VERSION="${PROJECT_VERSION}-shutdown-test")
+    set_target_properties(stsync_desktop_shutdown_window_tests PROPERTIES AUTOMOC ON)
+    add_test(NAME desktop_shutdown_window COMMAND stsync_desktop_shutdown_window_tests)
+    set_tests_properties(desktop_shutdown_window PROPERTIES TIMEOUT 60 LABELS desktop
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+if(STSYNC_BUILD_TESTS)
+    set(connection_coordinator_sources ${STSYNC_DESKTOP_SOURCES})
+    list(REMOVE_ITEM connection_coordinator_sources src/main.cpp)
+    add_executable(stsync_native_connection_coordinator_tests
+        ${connection_coordinator_sources} tests/native_connection_coordinator_tests.cpp)
+    target_include_directories(stsync_native_connection_coordinator_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(stsync_native_connection_coordinator_tests PRIVATE
+        stsync_desktop_support Qt6::Widgets Qt6::Svg Qt6::Network)
+    target_compile_definitions(stsync_native_connection_coordinator_tests PRIVATE STSYNC_DESKTOP_VERSION="${PROJECT_VERSION}-connection-test")
+    set_target_properties(stsync_native_connection_coordinator_tests PROPERTIES AUTOMOC ON)
+    add_test(NAME desktop_connection_coordinator COMMAND stsync_native_connection_coordinator_tests)
+    set_tests_properties(desktop_connection_coordinator PROPERTIES TIMEOUT 60 LABELS desktop
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

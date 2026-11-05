@@ -31,6 +31,7 @@ class QStackedWidget;
 class QTimer;
 
 namespace stsync::desktop {
+class NativeConnectionCoordinator;
 
 // Main window: left navigation with the fixed profile and connection footer,
 // the context toolbar, the page stack with a light fade between pages, and the
@@ -86,6 +87,7 @@ public:
     InstallController* installController() const { return m_installController; }
     TavernRunner* tavernRunner() const { return m_runner; }
     SyncController* syncController() const { return m_syncController; }
+    NativeConnectionCoordinator* connectionCoordinator() const { return m_connections; }
 
     // Transaction recovery of the loaded profile's data space. Called once after
     // a profile is loaded, before any new sync task can write; the notes go to
@@ -105,6 +107,10 @@ public:
     // the same action as the visible button.
     void activatePrimaryAction();
 
+signals:
+    void shutdownAccepted();
+    void shutdownBlocked();
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -118,6 +124,8 @@ private:
     void applyProfileToPages();
     void wireTaskController();
     void wireInstallController();
+    void queueShutdownRetry();
+    void cancelShutdown();
 
     QSplitter* m_splitter = nullptr;
     SidebarNav* m_sidebar = nullptr;
@@ -137,14 +145,20 @@ private:
     QString m_profileFile;
     QString m_profileLoadError;
 
+    bool m_shutdownInProgress{false};
+    bool m_nativeShutdownPollPending{false};
+    quint64 m_shutdownGeneration{0};
     bool m_closeAfterInstall{false};
     bool m_closeAfterRunner{false};
+    bool m_closeAfterSync{false};
+    bool m_closeAfterTask{false};
     bool m_runnerCloseConnected{false};
     bool m_runnerReconfigurePending{false};
     TaskController* m_taskController = nullptr;
     InstallController* m_installController = nullptr;
     TavernRunner* m_runner = nullptr;
     SyncController* m_syncController = nullptr;
+    NativeConnectionCoordinator* m_connections = nullptr;
     // Data space whose unfinished transactions were already recovered, so the
     // recovery pass runs once per loaded profile instead of once per reload.
     QString m_recoveredDataSpace;
