@@ -1,6 +1,9 @@
 package stsync.android.ui
 
 import android.animation.ValueAnimator
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.material3.MaterialTheme
@@ -10,6 +13,11 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -208,11 +216,22 @@ fun GlassTheme(material: UiMaterial = UiMaterial.Glass, content: @Composable () 
     val context = LocalContext.current
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     val palette = if (dark) GlassPalette.Dark else GlassPalette.Light
-    val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
-    val transitionScale = runCatching {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
-    }.getOrDefault(1f)
-    val reducedMotion = !animatorsEnabled || transitionScale == 0f
+    fun readReducedMotion(): Boolean = runCatching {
+        !ValueAnimator.areAnimatorsEnabled() ||
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f ||
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f
+    }.getOrDefault(true)
+    var reducedMotion by remember(context) { mutableStateOf(readReducedMotion()) }
+    DisposableEffect(context) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { reducedMotion = readReducedMotion() }
+        }
+        val resolver = context.contentResolver
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.TRANSITION_ANIMATION_SCALE), false, observer)
+        reducedMotion = readReducedMotion()
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
     val blurSupported = Build.VERSION.SDK_INT >= 31
     val colors = if (dark) {
         darkColorScheme(

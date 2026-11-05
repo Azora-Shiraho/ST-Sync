@@ -79,6 +79,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Shape as FoundationShape
 import androidx.compose.ui.unit.Dp
@@ -300,7 +302,7 @@ fun GlassScaffold(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     AuroraBackground {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
             GlassTopAppBar(
                 title = title,
                 onBack = onBack,
@@ -361,7 +363,7 @@ fun GlassTopAppBar(
             style = if (onBack == null) MaterialTheme.typography.headlineMedium
             else MaterialTheme.typography.titleLarge,
             color = palette.textPrimary,
-            modifier = Modifier.weight(1f).padding(start = if (onBack == null) 0.dp else 4.dp, end = 8.dp),
+            modifier = Modifier.weight(1f).padding(start = if (onBack == null) 0.dp else 4.dp, end = 8.dp).semantics { heading() },
         )
         Row(verticalAlignment = Alignment.CenterVertically, content = actions)
     }

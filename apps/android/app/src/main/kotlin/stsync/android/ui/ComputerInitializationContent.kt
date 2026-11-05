@@ -5,18 +5,24 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import stsync.android.NativeNode
 
-/** The category workflow stays gated until the dedicated bootstrap backend exists. */
+/** The category workflow stays gated until the production orchestration is verified. */
 @Composable
 fun ComputerInitializationContent(node: NativeNode, onOpenDevices: () -> Unit) {
     val status by node.status.collectAsState()
     val connected = status.connectedPeer.isNotEmpty()
     val peerSupportsBootstrap = "instance.bootstrap.v1" in status.peerCapabilities
 
-    BootstrapJobsSection(node)
+    var showJobs by rememberSaveable { mutableStateOf(false) }
 
+    ListGroup {
+        ListRow(title = "从电脑迁移已有酒馆", subtitle = "先了解来源、运行位置和内容类别。完整初始化暂未开放；连接电脑不会自动传输或安装。")
+    }
     SectionHeader("1 · 来源电脑")
     ListGroup {
         ListRow(
@@ -56,4 +62,8 @@ fun ComputerInitializationContent(node: NativeNode, onOpenDevices: () -> Unit) {
         ListRow(title = "确认范围", subtitle = "启用后应先展示实例、容量和迁移内容，只对真实覆盖风险、无法识别的资料或不确定冲突请求确认。以上类别为流程说明，当前不会提交任务。")
     }
     GlassPrimaryButton(text = "完整初始化暂不可用", enabled = false, onClick = {}, modifier = Modifier.fillMaxWidth())
+    SectionHeader("已有作业")
+    GlassSecondaryButton(text = if (showJobs) "收起作业核对" else "查看已有作业与恢复状态",
+        onClick = { showJobs = !showJobs }, modifier = Modifier.fillMaxWidth())
+    if (showJobs) BootstrapJobsSection(node)
 }

@@ -5,14 +5,6 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
@@ -203,25 +195,10 @@ fun EmbeddedSettingsPage(
         else -> ""
     }
 
-    val reducedMotion = LocalReducedMotion.current
-    AnimatedContent(
-        targetState = page,
-        transitionSpec = {
-            fun depth(route: String) = when (route) { "home" -> 0; "computer" -> 2; else -> 1 }
-            val direction = depth(targetState).compareTo(depth(initialState))
-            val duration = if (reducedMotion) 0 else 180
-            // Only deliberate navigation moves content. Status polling never changes
-            // the target, and sibling pages fade without suggesting another depth.
-            val enter = fadeIn(tween(duration)) + slideInHorizontally(
-                tween(duration, easing = FastOutSlowInEasing),
-            ) { width -> if (reducedMotion) 0 else direction * (width / 12) }
-            val leave = fadeOut(tween(if (reducedMotion) 0 else 90)) + slideOutHorizontally(
-                tween(duration, easing = FastOutSlowInEasing),
-            ) { width -> if (reducedMotion) 0 else -direction * (width / 12) }
-            (enter togetherWith leave).using(sizeTransform = null)
-        },
-        label = "tavern-page",
-    ) { visiblePage ->
+    val pageStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    NavigationMotion(NavigationLocation("tavern", page, when (page) { "home" -> 0; "computer" -> 2; else -> 1 })) {
+    val visiblePage = page
+    pageStateHolder.SaveableStateProvider(visiblePage) {
     GlassScaffold(
         title = when (visiblePage) {
             "setup" -> "添加酒馆"
@@ -281,10 +258,10 @@ fun EmbeddedSettingsPage(
                         onClick = { page = "manage" }, trailing = { TrailingChevron() })
                     RowDivider()
                 }
-                ListRow(title = "电脑与同步", subtitle = "连接设备、选择共享范围、接收后再确认导入",
+                ListRow(title = "设备与文件共享", subtitle = "管理连接与共享授权；高级文件接收只保存到暂存区",
                     onClick = onOpenDevices, trailing = { TrailingChevron() })
                 RowDivider()
-                ListRow(title = "安装与运行记录", subtitle = "查看进度、继续未完成任务或恢复版本",
+                ListRow(title = "安装与运行记录", subtitle = "查看进度、核对未完成任务与可用恢复方式",
                     onClick = { page = "history" }, trailing = { TrailingChevron() })
             }
         }
@@ -312,7 +289,7 @@ fun EmbeddedSettingsPage(
                 RowDivider()
                 ListRow(
                     title = "从电脑初始化",
-                    subtitle = "按实例与内容类别迁移，查看当前支持状态",
+                    subtitle = "查看实例与内容类别说明；完整初始化暂不可用",
                     onClick = if (operations.busy) null else ({ page = "computer" }),
                     trailing = { TrailingChevron() },
                 )
@@ -553,6 +530,7 @@ fun EmbeddedSettingsPage(
         }
     }
 
+    }
     }
     if (confirmDownload) {
         AlertDialog(

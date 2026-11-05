@@ -132,15 +132,21 @@ fun DeviceDetailPage(
             )
         }
 
-        SectionHeader("从这台电脑接收文件")
+        SectionHeader("初始化与资料同步")
+        ListGroup {
+            ListRow(title = "完整初始化", subtitle = "当前手机尚未开放从电脑完整初始化酒馆。此处不会建立或替换运行实例，也不能用逐文件接收替代。")
+            RowDivider()
+            ListRow(title = "酒馆资料同步", subtitle = "资料同步需要识别关联内容并确认写入目标。本页只管理连接、共享和暂存文件，不会自动把资料写入酒馆。")
+        }
+        SectionHeader("高级文件接收")
         ListGroup {
             ListRow(
-                title = "查看共享文件",
+                title = "选择文件并暂存",
                 subtitle = when {
                     !connected -> "电脑连接已中断。重新连接后可以读取清单。"
                     !push.manifestAvailable -> "电脑尚未开放文件接收能力。请检查电脑端共享设置。"
                     push.scopeReady -> push.manifestState
-                    else -> "查看电脑共享文件夹中的内容。"
+                    else -> "按文件选择并保存到手机暂存区，不安装酒馆，也不自动合并资料。"
                 },
                 onClick = onReceive,
                 trailing = { TrailingChevron() },

@@ -11,6 +11,8 @@ nav = (UI / "GlassComponents.kt").read_text(encoding="utf-8")
 work = (UI / "TavernOperationModel.kt").read_text(encoding="utf-8")
 computer = (UI / "ComputerInitializationContent.kt").read_text(encoding="utf-8")
 jobs = (UI / "BootstrapJobsSection.kt").read_text(encoding="utf-8")
+motion = (UI / "NavigationMotion.kt").read_text(encoding="utf-8")
+policy = (UI / "NavigationMotionPolicy.kt").read_text(encoding="utf-8")
 checks = {
     "bootstrap history remains reachable for existing instances": 'if (visiblePage == "history") {\n            BootstrapJobsSection(node)' in page,
     "bootstrap status reads are bounded and not per-chunk": 'it.readRecentJobsPreserving(16)' in jobs and 'remember(live.jobId, live.phase, refresh)' in jobs,
@@ -26,8 +28,16 @@ checks = {
     "home has an independent saveable state key": 'if (section == "tavern") "tavern"' in main and 'SaveableStateProvider("$section:$currentRoute")' in main,
     "system back returns to home": 'BackHandler(enabled = section != "tavern")' in main and 'else section = "tavern"' in main,
     "home separates setup, runtime and history": all(f'visiblePage == "{route}"' in page for route in ("home", "setup", "manage", "history")),
-    "page transitions honor reduced motion": 'val reducedMotion = LocalReducedMotion.current' in page and 'val duration = if (reducedMotion) 0 else 180' in page,
-    "motion follows navigation depth rather than status updates": 'targetState = page' in page and 'depth(targetState).compareTo(depth(initialState))' in page and 'using(sizeTransform = null)' in page,
+    "page transitions honor reduced motion": 'val reducedMotion = LocalReducedMotion.current' in motion and 'from == to || reducedMotion' in policy,
+    "motion follows navigation depth rather than status updates": 'NavigationLocation("tavern", page' in page and 'to.depth.compareTo(from.depth)' in policy and 'AnimatedContent' not in motion,
+    "top-level and detail pages share navigation motion": 'NavigationLocation(section, currentRoute' in main and 'currentStack.size - 1' in main,
+    "rapid switches cancel prior animation": 'remember(location, reducedMotion)' in motion and 'LaunchedEffect(progress)' in motion,
+    "only active page has content and semantics": '}) { content() }' in motion and 'AnimatedContent' not in page,
+    "local page scroll state remains independent": 'pageStateHolder.SaveableStateProvider(visiblePage)' in page,
+    "computer guide precedes optional diagnostics": computer.index('SectionHeader("1 · 来源电脑")') < computer.index('if (showJobs) BootstrapJobsSection(node)'),
+    "current pane has an accessible title and heading": 'semantics { paneTitle = title }' in nav and 'semantics { heading() }' in nav,
+    "device guidance does not point to first-run-only controls": '首页的“添加我的酒馆”' not in (UI / "DeviceDetailPage.kt").read_text(encoding="utf-8"),
+    "ordinary receive is labeled advanced": 'title = "高级文件接收"' in receive,
     "computer setup returns to source selection": 'page = if (page == "computer") "setup" else "home"' in page,
     "bundled entry checks actual asset availability": 'EmbeddedHost.hasBundledTavern(context)' in page and 'if (hasBundledTavern)' in page,
     "source picker cannot immediately import": 'createSafImport' not in page.split('val folderPicker =', 1)[1].split('LaunchedEffect(Unit)', 1)[0],

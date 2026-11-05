@@ -168,6 +168,9 @@ class MainActivity : ComponentActivity() {
                                 "settings" -> "settings"
                                 else -> "devices"
                             }
+                            stsync.android.ui.NavigationMotion(
+                                stsync.android.ui.NavigationLocation(section, currentRoute, if (section == "tavern") 0 else currentStack.size - 1),
+                            ) {
                             stateHolder.SaveableStateProvider("$section:$currentRoute") {
                                 val parsed = splitRoute(currentRoute)
                                 when (section) {
@@ -389,6 +392,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                        }
                         }
                         val tasks = push.localTasks + push.remoteTasks
                         val pendingAttention = tasks

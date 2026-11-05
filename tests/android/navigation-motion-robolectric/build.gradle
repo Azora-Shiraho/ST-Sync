@@ -1,0 +1,36 @@
+plugins {
+ id 'com.android.application' version '8.7.3'
+ id 'org.jetbrains.kotlin.android' version '2.0.21'
+ id 'org.jetbrains.kotlin.plugin.compose' version '2.0.21'
+}
+android {
+ namespace 'stsync.navigation.tests'
+ compileSdk 35
+ defaultConfig { applicationId 'stsync.navigation.tests'; minSdk 26; targetSdk 35 }
+ buildFeatures { compose true }
+ testOptions { unitTests.includeAndroidResources = true }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+kotlin {
+ compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
+ sourceSets.main.kotlin {
+  srcDir '../../../apps/android/app/src/main/kotlin'
+  include 'stsync/android/ui/NavigationMotion.kt', 'stsync/android/ui/NavigationMotionPolicy.kt', 'stsync/android/ui/GlassTheme.kt'
+ }
+}
+dependencies {
+ implementation platform('androidx.compose:compose-bom:2024.10.01')
+ implementation 'androidx.compose.material3:material3'
+ implementation 'androidx.activity:activity-compose:1.9.3'
+ testImplementation 'junit:junit:4.13.2'
+ testImplementation 'org.robolectric:robolectric:4.14.1'
+ testImplementation 'androidx.compose.ui:ui-test-junit4'
+ debugImplementation 'androidx.compose.ui:ui-test-manifest'
+}
+tasks.withType(Test).configureEach {
+ maxHeapSize = '1024m'
+ systemProperty 'user.home', providers.gradleProperty('stsyncTestHome').getOrElse(System.getenv('HOME') ?: System.getProperty('user.home'))
+ ['http.proxyHost','http.proxyPort','https.proxyHost','https.proxyPort','javax.net.ssl.trustStore'].each { p -> if(System.getProperty(p)) systemProperty p, System.getProperty(p) }
+ systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+ testLogging { events 'passed','failed','skipped'; exceptionFormat = 'full' }
+}

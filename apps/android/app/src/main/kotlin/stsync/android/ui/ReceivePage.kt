@@ -49,7 +49,7 @@ fun ReceivePage(
     }
 
     GlassScaffold(
-        title = "接收文件",
+        title = "高级文件接收",
         onBack = onBack,
         bottomActions = {
             Row(
