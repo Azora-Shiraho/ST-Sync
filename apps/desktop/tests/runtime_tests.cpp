@@ -35,6 +35,7 @@
 #include <QPointer>
 #include <QJsonObject>
 #include "runtime/native_bootstrap.hpp"
+#include "bootstrap_test_access.hpp"
 #include "stsync/core/sha256.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -2040,7 +2041,7 @@ STSYNC_TEST(native_bootstrap_paged_index_exceeds_daily_limit_and_survives_restar
     QString snapshot;
     {
         NativeBootstrapSource source(path_text(root / "index"));
-        STSYNC_CHECK(source.start(mapping, prepare, &error)); snapshot = source.snapshot();
+        STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error)); snapshot = source.snapshot();
         QElapsedTimer timeout; timeout.start();
         while (source.busy() && timeout.elapsed() < 60000) QThread::msleep(10);
         STSYNC_CHECK(!source.busy());
@@ -2095,22 +2096,22 @@ STSYNC_TEST(native_bootstrap_budget_cancel_and_unselected_categories_fail_closed
     STSYNC_CHECK(shares.grant("peer-one", path_text(root / "source"), &mapping, &error));
     QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""}, {"categories", QJsonArray{"source"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
     NativeBootstrapSource source(path_text(root / "index")); QJsonObject page;
-    STSYNC_CHECK(source.start(mapping, prepare, &error));
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error));
     QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
     STSYNC_CHECK(!source.page(mapping, source.snapshot(), 0, &page, &error));
     STSYNC_CHECK(error.contains(QStringLiteral("完整范围")));
     prepare["categories"] = QJsonArray{"source", "user_data", "plugins", "other"};
-    STSYNC_CHECK(source.start(mapping, prepare, &error));
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error));
     timer.restart(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
     STSYNC_CHECK(source.page(mapping, source.snapshot(), 0, &page, &error));
     STSYNC_CHECK_EQ(page["total_files"].toString().toStdString(), std::string("3"));
     STSYNC_CHECK_EQ(page["excluded_entries"].toString().toStdString(), std::string("0"));
     prepare["max_bytes"] = "1";
-    STSYNC_CHECK(source.start(mapping, prepare, &error));
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error));
     timer.restart(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
     STSYNC_CHECK(!source.page(mapping, source.snapshot(), 0, &page, &error));
     prepare["max_bytes"] = "100";
-    STSYNC_CHECK(source.start(mapping, prepare, &error)); source.cancel();
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error)); source.cancel();
     timer.restart(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
     STSYNC_CHECK(!source.page(mapping, source.snapshot(), 0, &page, &error));
 }
@@ -2220,12 +2221,12 @@ STSYNC_TEST(native_bootstrap_index_must_stay_outside_source_even_through_alias) 
     STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
     const QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""}, {"categories", QJsonArray{"source", "other"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
     NativeBootstrapSource direct(path_text(root / "source/new-index"));
-    STSYNC_CHECK(!direct.start(mapping, prepare, &error));
+    STSYNC_CHECK(!NativeBootstrapSourceTestAccess::build_validation_copy(direct, mapping, prepare, &error));
     STSYNC_CHECK(!QFileInfo::exists(path_text(root / "source/new-index")));
     std::error_code ec; fs::create_directory_symlink(root / "source", root / "alias", ec);
     if (!ec) {
         NativeBootstrapSource aliased(path_text(root / "alias/new-index"));
-        STSYNC_CHECK(!aliased.start(mapping, prepare, &error));
+        STSYNC_CHECK(!NativeBootstrapSourceTestAccess::build_validation_copy(aliased, mapping, prepare, &error));
         STSYNC_CHECK(!QFileInfo::exists(path_text(root / "source/new-index")));
     }
 }
@@ -2247,7 +2248,7 @@ STSYNC_TEST(native_bootstrap_unrepresented_empty_directory_pauses_instead_of_omi
     NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
     STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
     const QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""}, {"categories", QJsonArray{"source", "user_data", "plugins", "other"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
-    NativeBootstrapSource source(path_text(root / "index")); STSYNC_CHECK(source.start(mapping, prepare, &error));
+    NativeBootstrapSource source(path_text(root / "index")); STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error));
     QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
     QJsonObject page; STSYNC_CHECK(!source.page(mapping, source.snapshot(), 0, &page, &error));
     STSYNC_CHECK(error.contains(QStringLiteral("空目录")));
@@ -2370,7 +2371,7 @@ STSYNC_TEST(native_bootstrap_grant_epoch_binds_memory_and_restored_snapshot) {
         auto original = mapping;
         if (legacy) original.grant_token.clear();
         NativeBootstrapSource source(path_text(root / "index"));
-        STSYNC_CHECK(source.start(original, prepare, &error));
+        STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, original, prepare, &error));
         QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
         const auto snapshot = source.snapshot(); QJsonObject page;
         STSYNC_CHECK(source.page(original, snapshot, 0, &page, &error));
@@ -2430,14 +2431,6 @@ STSYNC_TEST(native_share_rejects_explicit_nonstring_grant_epochs) {
     }
 }
 
-namespace stsync::desktop {
-struct NativeBootstrapSourceTestAccess {
-    static void before_source_verification(NativeBootstrapSource& source,
-                                          std::function<void(const QString&)> callback) {
-        source.m_before_source_verification = std::move(callback);
-    }
-};
-}
 
 STSYNC_TEST(native_bootstrap_source_directory_changes_never_publish_partial_snapshots) {
     test_application();
@@ -2467,7 +2460,7 @@ STSYNC_TEST(native_bootstrap_source_directory_changes_never_publish_partial_snap
             } else mutated = fs::remove_all(root / "source/cache-parent/node_modules", ec) > 0;
             mutated = mutated && !ec;
         });
-        STSYNC_CHECK(source.start(mapping, prepare, &error));
+        STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error));
         const auto snapshot = source.snapshot();
         QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
         STSYNC_CHECK(!source.busy());
@@ -2500,7 +2493,7 @@ STSYNC_TEST(native_bootstrap_source_verification_preserves_exclusion_boundary) {
         changed_excluded = write_text_file(root / "source/cache-parent/node_modules/local.txt", "changed") &&
             write_text_file(root / "source/cache-parent/node_modules/new/cache.bin", "rebuildable");
     });
-    STSYNC_CHECK(source.start(mapping, prepare, &error));
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error));
     QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
     STSYNC_CHECK(!source.busy());
     if (source.busy()) { source.cancel(); return; }
@@ -2539,7 +2532,7 @@ STSYNC_TEST(native_bootstrap_source_directory_stamp_corruption_fails_closed) {
                     {"path", mutation == "wrong_case" ? "DATA" : "data"}}).toJson(QJsonDocument::Compact);
             mutated = stamp.write(bytes) == bytes.size() && stamp.flush();
         });
-        STSYNC_CHECK(source.start(mapping, prepare, &error));
+        STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error));
         const auto snapshot = source.snapshot();
         QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
         STSYNC_CHECK(!source.busy());
@@ -2567,7 +2560,7 @@ STSYNC_TEST(native_bootstrap_cancel_at_source_verification_never_publishes) {
         cancelled_at_verification = true;
         source.cancel();
     });
-    STSYNC_CHECK(source.start(mapping, prepare, &error));
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error));
     const auto snapshot = source.snapshot();
     QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
     STSYNC_CHECK(!source.busy());

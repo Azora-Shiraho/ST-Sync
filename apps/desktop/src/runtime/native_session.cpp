@@ -1,4 +1,5 @@
 #include "runtime/native_session.hpp"
+#include "runtime/managed_source_pause.hpp"
 #include "runtime/verification_policy.hpp"
 
 #include <QDateTime>
@@ -210,7 +211,8 @@ p::CapabilitySet NativeSession::advertised_capabilities() const {
     if (m_shares != nullptr && m_shares->any_active()) {
         capabilities.add("file.read.manifest");
         capabilities.add("file.read.content");
-        if (m_bootstrap_enabled) capabilities.add(p::kBootstrapCapability);
+        // No production source-freeze issuer exists. A managed stop receipt or
+        // private copy must not enable this capability.
     }
     if (m_tasks != nullptr) capabilities.add("task.query");
     return capabilities;
@@ -752,6 +754,41 @@ void NativeSession::upsert_receive_record(const QString& task_id, const QString&
     if (!m_tasks->upsert(record, &error)) m_transfer_error = error;
 }
 
+void NativeSession::attach_bootstrap_pause(ManagedSourcePause* pause) {
+    m_bootstrap_pause = pause;
+}
+
+bool NativeSession::bootstrap_publication_allowed(const NativeShareMapping& mapping,
+    const p::BootstrapMessage& request, QString* error) const {
+    if (!m_bootstrap || !m_bootstrap_pause) {
+        if (error) *error = QStringLiteral("没有绑定受控停止租约，未发布初始化快照。");
+        return false;
+    }
+    const auto encoded = p::bootstrap_to_json(request);
+    const auto prepare = QJsonDocument::fromJson(QByteArray::fromStdString(
+        p::write_canonical(*encoded.find("bootstrap")))).object();
+    return m_bootstrap->authorize_publication(*m_bootstrap_pause, mapping, prepare, error);
+}
+
+bool NativeSession::prepare_bootstrap(const NativeShareMapping& mapping,
+    const p::BootstrapMessage& request, QString* error) {
+    if (!m_bootstrap_pause) {
+        if (error) *error = QStringLiteral("没有绑定受控停止租约，未开始初始化。");
+        return false;
+    }
+    if (!m_bootstrap) m_bootstrap = std::make_unique<NativeBootstrapSource>(QDir(QFileInfo(m_path).absolutePath()).filePath("bootstrap-index"));
+    const auto encoded = p::bootstrap_to_json(request);
+    const auto prepare = QJsonDocument::fromJson(QByteArray::fromStdString(
+        p::write_canonical(*encoded.find("bootstrap")))).object();
+    const bool permitted = request.op == "prepare"
+        ? m_bootstrap->start(*m_bootstrap_pause, mapping, prepare, error)
+        : bootstrap_publication_allowed(mapping, request, error);
+    if (!permitted) return false;
+    m_bootstrap_prepare = request; m_bootstrap_ready = {};
+    m_bootstrap_pending = true; m_bootstrap_timer.start(); poll_bootstrap();
+    return true;
+}
+
 void NativeSession::poll_bootstrap() {
     if (!m_bootstrap_pending || !m_bootstrap) { m_bootstrap_timer.stop(); return; }
     NativeShareMapping mapping; QString error; QJsonObject page; NativeIdentity current_identity;
@@ -760,9 +797,15 @@ void NativeSession::poll_bootstrap() {
         !load_native_identity(m_path, &current_identity, &error) || !current_identity.peers.contains(peer_id()) ||
         current_identity.peers.value(peer_id()).certificate_sha256 != native_fingerprint(m_socket.peerCertificate()) ||
         !m_bootstrap->page(mapping, snapshot, 0, &page, &error)) {
-        m_bootstrap->cancel(); m_bootstrap_timer.stop();
+        m_bootstrap->cancel(); m_bootstrap_timer.stop(); m_bootstrap_ready = {};
         send_error(m_bootstrap_prepare.envelope, p::ErrorCategory::kStaleGeneration,
                    error.isEmpty() ? QStringLiteral("初始化授权已失效。") : error); m_bootstrap_pending = false; return;
+    }
+    if (!bootstrap_publication_allowed(mapping, m_bootstrap_prepare, &error)) {
+        m_bootstrap->cancel(); m_bootstrap_timer.stop(); m_bootstrap_ready = {};
+        send_error(m_bootstrap_prepare.envelope, p::ErrorCategory::kAuthorizationDenied,
+                   error.isEmpty() ? QStringLiteral("缺少完整源端停写证明，未发布初始化快照。") : error);
+        m_bootstrap_pending = false; return;
     }
     if (page["state"] == "scanning") return;
     m_bootstrap_timer.stop();
@@ -797,14 +840,9 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
         !share_mapping(&mapping) || mapping.mapping_id.toStdString() != request.mapping_id || mapping.root_id.toStdString() != request.root_id) { reject(p::ErrorCategory::kAuthorizationDenied, QStringLiteral("初始化授权范围不符。")); return; }
     if (request.op == "prepare" || request.op == "resume") {
         if (serving() || m_receiving || m_manifest_busy || m_bootstrap_pending || m_share_scan) { reject(p::ErrorCategory::kServiceBusy, QStringLiteral("初始化任务仍在进行。")); return; }
-        if (!m_bootstrap) m_bootstrap = std::make_unique<NativeBootstrapSource>(QDir(QFileInfo(m_path).absolutePath()).filePath("bootstrap-index"));
-        if (request.op == "prepare") {
-            const auto json = p::write_canonical(*body.find("bootstrap"));
-            const auto prepare = QJsonDocument::fromJson(QByteArray::fromStdString(json)).object(); QString error;
-            if (!m_bootstrap->start(mapping, prepare, &error)) { reject(classify_share_error(error), error); return; }
-        }
-        m_bootstrap_prepare = request; m_bootstrap_ready = {};
-        m_bootstrap_pending = true; m_bootstrap_timer.start(); poll_bootstrap(); return;
+        QString error;
+        if (!prepare_bootstrap(mapping, request, &error)) reject(p::ErrorCategory::kAuthorizationDenied, error);
+        return;
     }
     if (request.op == "cancel" && m_bootstrap_pending && m_bootstrap &&
         request.job_id == m_bootstrap_prepare.job_id && request.snapshot_id.empty()) {

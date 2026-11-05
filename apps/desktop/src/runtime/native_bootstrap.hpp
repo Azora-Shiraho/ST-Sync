@@ -1,4 +1,7 @@
 #pragma once
+#if defined(STSYNC_BOOTSTRAP_TEST_BUILD) && defined(STSYNC_BOOTSTRAP_PRODUCTION_BUILD)
+#error "Production and fixture bootstrap definitions must not be combined."
+#endif
 #include "runtime/native_share.hpp"
 #include <QJsonObject>
 #include <atomic>
@@ -7,13 +10,20 @@
 #include <thread>
 
 namespace stsync::desktop {
+class ManagedSourcePause;
 // Independent bootstrap index. Only a completed index is readable. The index
 // contains no live credentials and never becomes a daily-sync manifest.
 class NativeBootstrapSource {
 public:
     explicit NativeBootstrapSource(QString directory);
     ~NativeBootstrapSource();
-    bool start(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error);
+    // Production requests require a current, correctly scoped managed lease.
+    // That lease does not exclude external writers, so requests currently fail
+    // before creating staging or starting a copy. There is no freeze issuer yet.
+    bool start(ManagedSourcePause& pause, const NativeShareMapping& mapping,
+               const QJsonObject& prepare, QString* error);
+    bool authorize_publication(ManagedSourcePause& pause, const NativeShareMapping& mapping,
+                               const QJsonObject& prepare, QString* error) const;
     void cancel();
     // Removes only owned, incomplete snapshots whose process lease is free.
     bool cleanup_incomplete(QString* error);
@@ -33,9 +43,14 @@ public:
     static bool valid_relative_path(const QString& path);
     static bool unchanged(const NativeShareMapping& mapping, const ManifestEntry& entry);
 private:
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
     friend struct NativeBootstrapSourceTestAccess;
+    // Only fixture tests may exercise the unfrozen copy engine. A completed
+    // private copy is never a publication authority or an OS snapshot.
+    bool build_validation_copy(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error);
     // Per-instance fault injection; ordinary callers cannot alter the scan.
     std::function<void(const QString&)> m_before_source_verification;
+#endif
     struct Work;
     QString m_directory;
     std::shared_ptr<Work> m_work;

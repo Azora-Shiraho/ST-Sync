@@ -5,6 +5,7 @@
 #include <QStringList>
 #include <QSslSocket>
 #include <QTimer>
+#include <QPointer>
 #include <QVector>
 #include <cstdint>
 #include <functional>
@@ -32,6 +33,7 @@ namespace stsync::desktop {
 //     the resulting tasks for task.query.
 class NativeSession : public QObject {
     friend struct NativeSessionTestAccess;
+    friend struct BootstrapSourceBridgeTestAccess;
 public:
     enum class State { Connecting, AwaitingConfirmation, Ready, Closed, Failed };
     NativeSession(QSslSocket& socket, const QString& identity_path,
@@ -64,9 +66,9 @@ public:
     // side leaves this off because the phone sender does not expect a receipt.
     void set_terminal_receipt(bool enabled) { m_terminal_receipt = enabled; }
     bool report_capabilities();
-    // Validation-only until a caller provides a frozen source and the joint
-    // acceptance gates pass. Never advertise bootstrap for a live user tree.
-    void enable_bootstrap_for_frozen_source(bool enabled) { m_bootstrap_enabled = enabled; }
+    // Binding a managed lease grants no publication authority and never enables
+    // bootstrap. Ownership stays with the local caller, not the remote peer.
+    void attach_bootstrap_pause(ManagedSourcePause* pause);
     bool peer_can(std::string_view capability) const;
     bool serving() const;
     QString serving_task_id() const;
@@ -86,7 +88,11 @@ private:
     struct ServeFile;
     void serve_bootstrap(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body);
     void poll_bootstrap();
-    bool m_bootstrap_enabled{false};
+    bool bootstrap_publication_allowed(const NativeShareMapping& mapping,
+        const stsync::protocol::BootstrapMessage& request, QString* error) const;
+    bool prepare_bootstrap(const NativeShareMapping& mapping,
+        const stsync::protocol::BootstrapMessage& request, QString* error);
+    QPointer<ManagedSourcePause> m_bootstrap_pause;
     std::unique_ptr<NativeBootstrapSource> m_bootstrap;
     stsync::protocol::BootstrapMessage m_bootstrap_prepare, m_bootstrap_ready;
     QTimer m_bootstrap_timer;

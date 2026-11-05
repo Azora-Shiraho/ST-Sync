@@ -5,13 +5,19 @@
 # widget is constructed in code and every design value comes from the token set
 # in src/app/tokens.hpp.
 #
-# Two layers, one target each:
+# Two source layers:
 #   engine   profile, scanning, scope and mapping rules; Qt free on purpose
 #   runtime  processes, run intent and task control; needs Qt Core only
-# They share one static library so the tests exercise both without a window. The
-# runtime headers are public, so Qt Core is a public dependency.
+# Production shares one static library. Fixture tests compile a separate variant
+# without a window. Runtime headers are public, so Qt Core is a public dependency.
 
 find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Svg Network)
+
+# The boundary test reuses actual target compiler arguments, not a guessed set.
+if(STSYNC_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Ninja" AND NOT MSVC)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+endif()
+
 
 set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/profile.hpp
@@ -101,36 +107,46 @@ list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
 # src/runtime/sync_controller.cpp is the P3 sync orchestration: it runs the Qt
 # free engine off the window thread and publishes the preview and the run result.
 
+# Production and fixture builds are separate complete libraries. A compile
+# definition must never give a test translation unit a different class layout
+# from the support library it links.
+function(stsync_configure_desktop_support target)
+    target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+    target_link_libraries(${target}
+        PUBLIC
+            stsync::core
+            stsync::protocol
+            stsync::material
+            # The runtime layer now carries the sync model types the pages consume,
+            # and those header-only display helpers use QColor and QIcon; the support
+            # library therefore needs Qt Gui as well as Qt Core.
+            Qt6::Core
+            Qt6::Network
+            Qt6::Gui)
+
+    # The tool locator reads PATH, ProgramFiles and the like through std::getenv: the
+    # CRT deprecation warning for it is about a risk that does not apply to reading a
+    # variable, and the project builds with warnings as errors in the strict run.
+    target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
+    if(WIN32)
+        target_link_libraries(${target} PRIVATE Crypt32 Ncrypt)
+    endif()
+
+    set_target_properties(${target} PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        AUTOMOC ON)
+
+endfunction()
+
 add_library(stsync_desktop_support STATIC
     ${STSYNC_DESKTOP_ENGINE_SOURCES}
     ${STSYNC_DESKTOP_RUNTIME_SOURCES})
-
-target_include_directories(stsync_desktop_support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-
-target_link_libraries(stsync_desktop_support
-    PUBLIC
-        stsync::core
-        stsync::protocol
-        stsync::material
-        # The runtime layer now carries the sync model types the pages consume,
-        # and those header-only display helpers use QColor and QIcon; the support
-        # library therefore needs Qt Gui as well as Qt Core.
-        Qt6::Core
-        Qt6::Network
-        Qt6::Gui)
-
-# The tool locator reads PATH, ProgramFiles and the like through std::getenv: the
-# CRT deprecation warning for it is about a risk that does not apply to reading a
-# variable, and the project builds with warnings as errors in the strict run.
-target_compile_definitions(stsync_desktop_support PRIVATE _CRT_SECURE_NO_WARNINGS)
-if(WIN32)
-    target_link_libraries(stsync_desktop_support PRIVATE Crypt32 Ncrypt)
-endif()
-
-set_target_properties(stsync_desktop_support PROPERTIES
-    CXX_STANDARD 20
-    CXX_STANDARD_REQUIRED ON
-    AUTOMOC ON)
+stsync_configure_desktop_support(stsync_desktop_support)
+target_compile_definitions(stsync_desktop_support PUBLIC STSYNC_BOOTSTRAP_PRODUCTION_BUILD=1)
+set_property(TARGET stsync_desktop_support PROPERTY INTERFACE_STSYNC_FIXTURE_COPY_BUILD FALSE)
+set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_FIXTURE_COPY_BUILD)
 
 set(STSYNC_DESKTOP_SOURCES
     src/main.cpp
@@ -220,60 +236,83 @@ set_target_properties(stsync_desktop PROPERTIES
 
 qt_finalize_executable(stsync_desktop)
 
-# Engine and runtime cases: no window, no Qt widgets. The test target is built
-# with the desktop preset and registered by tests/CMakeLists.txt.
-add_executable(stsync_desktop_tests
-    tests/engine_tests.cpp
-    tests/runtime_tests.cpp
-    tests/source_pause_tests.cpp
-    tests/managed_process_probe_tests.cpp
-    tests/install_recovery_tests.cpp
-    tests/sync_tests.cpp
-    tests/deploy_tests.cpp
-    tests/desktop_test_main.cpp)
-target_include_directories(stsync_desktop_tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_SOURCE_DIR}/tests/unit")
-target_link_libraries(stsync_desktop_tests PRIVATE stsync_desktop_support Qt6::Core Qt6::Network)
-target_compile_definitions(stsync_desktop_tests PRIVATE
-    STSYNC_INSTALL_RECOVERY_TESTS
-    STSYNC_DESKTOP_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/tmp")
-set_target_properties(stsync_desktop_tests PROPERTIES
-    CXX_STANDARD 20
-    CXX_STANDARD_REQUIRED ON
-    AUTOMOC ON)
+if(STSYNC_BUILD_TESTS)
+    add_library(stsync_desktop_test_support STATIC
+        ${STSYNC_DESKTOP_ENGINE_SOURCES}
+        ${STSYNC_DESKTOP_RUNTIME_SOURCES})
+    stsync_configure_desktop_support(stsync_desktop_test_support)
+    target_compile_definitions(stsync_desktop_test_support PUBLIC STSYNC_BOOTSTRAP_TEST_BUILD=1)
+    set_property(TARGET stsync_desktop_test_support PROPERTY INTERFACE_STSYNC_FIXTURE_COPY_BUILD TRUE)
+    set_property(TARGET stsync_desktop_test_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_FIXTURE_COPY_BUILD)
 
-# The sync engine cases link the engine sources directly instead of the support
-# library, so the DG3 scenarios can run before the Qt runtime layer that consumes
-# them is complete. Same sources, same assertions, no window and no controller.
-set(STSYNC_SYNC_TEST_ENGINE_SOURCES
-    src/engine/profile.cpp
-    src/engine/scope_names.cpp
-    src/engine/toolchain.cpp
-    src/engine/manifest.cpp
-    src/engine/tavern_content.cpp
-    src/engine/tavern_summary.cpp
-    src/engine/sync_session.cpp
-    src/engine/transaction.cpp
-    src/engine/executor.cpp
-    src/engine/baseline_store.cpp)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Ninja" AND NOT MSVC)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME desktop_bootstrap_build_isolation
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_bootstrap_build_isolation.py"
+                --build "${CMAKE_BINARY_DIR}" --source "${CMAKE_SOURCE_DIR}"
+                --ninja "${CMAKE_MAKE_PROGRAM}" --nm "${CMAKE_NM}"
+                --output "${CMAKE_CURRENT_BINARY_DIR}/bootstrap-build-isolation")
+        set_tests_properties(desktop_bootstrap_build_isolation PROPERTIES TIMEOUT 90 LABELS desktop)
+    endif()
 
-add_executable(stsync_sync_tests
-    ${STSYNC_SYNC_TEST_ENGINE_SOURCES}
-    tests/sync_tests.cpp
-    tests/desktop_test_main.cpp)
-target_include_directories(stsync_sync_tests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-    "${CMAKE_SOURCE_DIR}/tests/unit")
-target_link_libraries(stsync_sync_tests PRIVATE stsync::core stsync::protocol)
-target_compile_definitions(stsync_sync_tests PRIVATE
-    _CRT_SECURE_NO_WARNINGS
-    STSYNC_DESKTOP_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/tmp-sync")
-set_target_properties(stsync_sync_tests PROPERTIES
-    CXX_STANDARD 20
-    CXX_STANDARD_REQUIRED ON)
+
+    # Engine and runtime cases: no window, no Qt widgets. The test target is built
+    # with the desktop preset and registered by tests/CMakeLists.txt.
+    add_executable(stsync_desktop_tests
+        tests/engine_tests.cpp
+        tests/runtime_tests.cpp
+        tests/source_pause_tests.cpp
+        tests/source_bridge_tests.cpp
+        tests/managed_process_probe_tests.cpp
+        tests/install_recovery_tests.cpp
+        tests/sync_tests.cpp
+        tests/deploy_tests.cpp
+        tests/desktop_test_main.cpp)
+    target_include_directories(stsync_desktop_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_link_libraries(stsync_desktop_tests PRIVATE stsync_desktop_test_support Qt6::Core Qt6::Network)
+    target_compile_definitions(stsync_desktop_tests PRIVATE
+        STSYNC_INSTALL_RECOVERY_TESTS
+        STSYNC_DESKTOP_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/tmp")
+    set_target_properties(stsync_desktop_tests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        AUTOMOC ON)
+
+    # The sync engine cases link the engine sources directly instead of the support
+    # library, so the DG3 scenarios can run before the Qt runtime layer that consumes
+    # them is complete. Same sources, same assertions, no window and no controller.
+    set(STSYNC_SYNC_TEST_ENGINE_SOURCES
+        src/engine/profile.cpp
+        src/engine/scope_names.cpp
+        src/engine/toolchain.cpp
+        src/engine/manifest.cpp
+        src/engine/tavern_content.cpp
+        src/engine/tavern_summary.cpp
+        src/engine/sync_session.cpp
+        src/engine/transaction.cpp
+        src/engine/executor.cpp
+        src/engine/baseline_store.cpp)
+
+    add_executable(stsync_sync_tests
+        ${STSYNC_SYNC_TEST_ENGINE_SOURCES}
+        tests/sync_tests.cpp
+        tests/desktop_test_main.cpp)
+    target_include_directories(stsync_sync_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_link_libraries(stsync_sync_tests PRIVATE stsync::core stsync::protocol)
+    target_compile_definitions(stsync_sync_tests PRIVATE
+        _CRT_SECURE_NO_WARNINGS
+        STSYNC_DESKTOP_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/tmp-sync")
+    set_target_properties(stsync_sync_tests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON)
+
+endif()
 
 # Scenario tools for the DG1 acceptance run. They are registered but excluded from
 # the default build: the acceptance run asks for them explicitly, so a tool that is

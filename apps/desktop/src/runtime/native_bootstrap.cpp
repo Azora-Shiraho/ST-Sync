@@ -1,4 +1,5 @@
 #include "runtime/native_bootstrap.hpp"
+#include "runtime/managed_source_pause.hpp"
 #include "engine/toolchain.hpp"
 #include "stsync/core/relative_path.hpp"
 #include "stsync/core/sha256.hpp"
@@ -23,6 +24,7 @@ namespace stsync::desktop {
 namespace {
 constexpr quint64 kPage = 32;
 bool reject(QString* error, const QString& text) { if (error) *error = text; return false; }
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 QString category(const QString& path) {
     const auto p = path.toLower();
     if (p.startsWith("data/")) return QStringLiteral("user_data");
@@ -31,6 +33,7 @@ QString category(const QString& path) {
     if (p == "server.js" || p == "package.json" || p == "package-lock.json" || p.startsWith("src/") || p.startsWith("public/") || p.startsWith("default/")) return QStringLiteral("source");
     return QStringLiteral("other");
 }
+#endif
 bool safe_path(const QString& root, const QString& relative) {
     if (!NativeBootstrapSource::valid_relative_path(relative)) return false;
     QString current = root;
@@ -41,12 +44,14 @@ bool safe_path(const QString& root, const QString& relative) {
     }
     return true;
 }
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 bool save_object(const QString& path, const QJsonObject& object) {
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
 }
+#endif
 QString prospective_canonical_path(const QString& path) {
     QString current = QDir(path).absolutePath(); QStringList missing;
     while (!QFileInfo::exists(current)) {
@@ -64,6 +69,7 @@ QString mapping_root(QString source, const QString& relative) {
     if (!relative.isEmpty()) source.chop(relative.size() + 1);
     return source;
 }
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 QByteArray canonical_json(const QJsonObject& object) {
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     const auto parsed = protocol::parse_json(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
@@ -139,6 +145,7 @@ bool enough_snapshot_space(const QString& directory, quint64 file_bytes) {
     return storage.isValid() && storage.isReady() && !storage.isReadOnly() &&
         NativeBootstrapSource::snapshot_space_sufficient(storage.bytesAvailable(), file_bytes);
 }
+#endif
 QString path_key(const std::string& path) {
     return QString::fromStdString(core::sha256_hex(core::fold_for_comparison(path, core::PathRules::windows())));
 }
@@ -166,6 +173,7 @@ bool remove_owned_snapshot(const QString& directory) {
     }
     return !ec && QDir(directory).removeRecursively();
 }
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 struct IncompleteSnapshotCleanup {
     QString directory;
     QLockFile* lease;
@@ -232,6 +240,7 @@ bool verify_source_tree(const NativeShareMapping& mapping, const QString& direct
     }
     return !cancelled && !ec && files == expected_files && directories == expected_directories;
 }
+#endif
 bool read_record(const QString& dir, quint64 index, QJsonObject* object) {
     QFile offsets(QDir(dir).filePath("offsets"));
     QFile records(QDir(dir).filePath("records"));
@@ -252,7 +261,9 @@ struct NativeBootstrapSource::Work {
     NativeShareMapping mapping;
     QString snapshot, directory, error;
     QJsonObject prepare;
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
     std::function<void(const QString&)> before_source_verification;
+#endif
     std::unique_ptr<QLockFile> lease;
     quint64 max_bytes{0}, max_file_bytes{0};
     std::atomic<bool> cancelled{false}, done{false};
@@ -287,7 +298,45 @@ bool NativeBootstrapSource::cleanup_incomplete(QString* error) {
     }
     return true;
 }
-bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error) {
+bool NativeBootstrapSource::authorize_publication(ManagedSourcePause& pause, const NativeShareMapping& mapping,
+                                                  const QJsonObject& prepare, QString* error) const {
+    const auto receipt = pause.receipt();
+    if (!receipt || !receipt->valid()) return reject(error, QStringLiteral("受控停止租约已失效，未创建或发布初始化副本。"));
+    const auto& binding = receipt->binding();
+    if (!prepare["job_id"].isString() || prepare["job_id"].toString() != binding.task_id)
+        return reject(error, QStringLiteral("初始化作业与停止租约不匹配。"));
+    if (!mapping.active || mapping.peer.isEmpty() || mapping.mapping_id.isEmpty() || mapping.root_id.isEmpty() ||
+        mapping.grant_token.isEmpty() || mapping.authorized_ns <= 0 ||
+        QFileInfo(mapping.root_path).canonicalFilePath() != mapping.root_path ||
+        prepare["mapping_id"].toString() != mapping.mapping_id || prepare["root_id"].toString() != mapping.root_id)
+        return reject(error, QStringLiteral("初始化共享授权范围不匹配或缺少有效授权代次。"));
+    if (!prepare["source_relative"].isString()) return reject(error, QStringLiteral("初始化来源范围无效。"));
+    const auto relative = prepare["source_relative"].toString();
+    if (!relative.isEmpty() && !safe_path(mapping.root_path, relative))
+        return reject(error, QStringLiteral("初始化来源路径不可安全核对。"));
+    const auto source = relative.isEmpty() ? mapping.root_path : QDir(mapping.root_path).filePath(relative);
+    if (!QFileInfo(source).isDir() || QFileInfo(source).canonicalFilePath() != source || source != binding.before.source_root)
+        return reject(error, QStringLiteral("初始化来源与受控实例目录不匹配。"));
+    // This first layout cannot represent a separate or unresolved data root.
+    if (binding.before.data_root.isEmpty() || binding.before.data_root != QDir(source).filePath("data"))
+        return reject(error, QStringLiteral("独立资料目录尚未纳入初始化布局，未复制可能不完整的范围。"));
+    const auto staging = prospective_canonical_path(m_directory);
+    if (staging.isEmpty() || staging.compare(mapping.root_path, Qt::CaseInsensitive) == 0 ||
+        staging.startsWith(mapping.root_path + '/', Qt::CaseInsensitive) ||
+        mapping.root_path.startsWith(staging + '/', Qt::CaseInsensitive))
+        return reject(error, QStringLiteral("初始化临时目录必须与共享范围完全分离。"));
+    // Never upgrade a managed-main-process receipt, persisted complete.json,
+    // filesystem permissions or a boolean into a whole-source freeze proof.
+    // A future issuer must also hold the copy lifetime and drain it before
+    // releasing maintenance. The validation copy engine is not used here.
+    return reject(error, QStringLiteral("外部写入尚未排除，缺少完整源端停写或系统快照证明；未创建或发布初始化副本。"));
+}
+bool NativeBootstrapSource::start(ManagedSourcePause& pause, const NativeShareMapping& mapping,
+                                  const QJsonObject& prepare, QString* error) {
+    return authorize_publication(pause, mapping, prepare, error);
+}
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
+bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error) {
     if (busy()) return reject(error, QStringLiteral("初始化扫描进行中。"));
     if (!mapping.active || mapping.peer.isEmpty() || mapping.root_id.isEmpty() ||
         QFileInfo(mapping.root_path).canonicalFilePath() != mapping.root_path)
@@ -466,6 +515,7 @@ bool NativeBootstrapSource::start(const NativeShareMapping& mapping, const QJson
     }
     return true;
 }
+#endif
 bool NativeBootstrapSource::page(const NativeShareMapping& mapping, const QString& snapshot,
                                 quint64 cursor, QJsonObject* output, QString* error) const {
     if (!mapping.active || snapshot.isEmpty() || QUuid(snapshot).isNull() || QUuid(snapshot).toString(QUuid::WithoutBraces) != snapshot)
@@ -486,14 +536,19 @@ bool NativeBootstrapSource::page(const NativeShareMapping& mapping, const QStrin
     QJsonArray entries;
     quint64 next = cursor;
     for (; next < count && next - cursor < kPage; ++next) { QJsonObject item; if (!read_record(directory, next, &item)) return reject(error, QStringLiteral("初始化索引损坏。")); entries.append(item); }
-    *output = object; output->remove("peer"); output->remove("root_path"); output->remove("authorized_ns"); output->remove("grant_token"); output->remove("source_path");
-    output->insert("state", "ready"); output->insert("cursor", QString::number(cursor)); output->insert("next_cursor", QString::number(next)); output->insert("more", next < count); output->insert("entries", entries);
+    // Persisted metadata describes a validation copy, never publication authority.
+    // Copy only recognized data fields so forged proof claims cannot escape.
+    *output = {};
+    for (const auto* key : {"storage_version", "job_id", "scope_digest", "index_digest", "root_id",
+                            "mapping_id", "snapshot_id", "total_files", "total_bytes", "excluded_entries"})
+        output->insert(key, object[key]);
+    output->insert("state", "private_copy"); output->insert("publishable", false); output->insert("cursor", QString::number(cursor)); output->insert("next_cursor", QString::number(next)); output->insert("more", next < count); output->insert("entries", entries);
     return true;
 }
 bool NativeBootstrapSource::entry(const NativeShareMapping& mapping, const QString& snapshot, quint64 index,
                                  ManifestEntry* output, QString* error) const {
     QJsonObject page_object;
-    if (!page(mapping, snapshot, (index / kPage) * kPage, &page_object, error) || page_object["state"] != "ready") return reject(error, QStringLiteral("初始化快照尚未就绪。"));
+    if (!page(mapping, snapshot, (index / kPage) * kPage, &page_object, error) || page_object["state"] != "private_copy") return reject(error, QStringLiteral("初始化快照尚未就绪。"));
     const auto entries = page_object["entries"].toArray();
     if (index % kPage >= static_cast<quint64>(entries.size())) return reject(error, QStringLiteral("初始化文件索引无效。"));
     const auto item = entries[static_cast<int>(index % kPage)].toObject();
@@ -523,12 +578,22 @@ bool NativeBootstrapSource::open_snapshot(const NativeShareMapping& mapping, con
 bool NativeBootstrapSource::summary(const NativeShareMapping& mapping, const QString& snapshot,
                                    QJsonObject* output, QString* error) const {
     QJsonObject first;
-    if (!output || !page(mapping, snapshot, 0, &first, error) || first["state"] != "ready") return false;
+    if (!output || !page(mapping, snapshot, 0, &first, error) || first["state"] != "private_copy") return false;
     QFile file(QDir(m_directory).filePath(snapshot + "/summary.json"));
     if (!file.open(QIODevice::ReadOnly) || file.size() > 16384) return reject(error, QStringLiteral("初始化摘要不可读。"));
     const auto document = QJsonDocument::fromJson(file.readAll());
     if (!document.isObject()) return reject(error, QStringLiteral("初始化摘要损坏。"));
-    *output = document.object(); return true;
+    const auto object = document.object();
+    *output = {};
+    for (const auto* key : {"default_exclusion_rules", "category_files", "category_bytes", "excluded_roots",
+                            "excluded_details", "source_snapshot_bytes", "source_directories_verified",
+                            "source_min_free_reserve_bytes", "source_free_bytes_after_snapshot", "receiver_budget_bytes",
+                            "receiver_file_budget_bytes", "source_space_policy", "plugin_activation", "association_policy"})
+        output->insert(key, object[key]);
+    output->insert("live_transaction_consistency_proven", false);
+    output->insert("publishable", false);
+    output->insert("consistency", "private_copy_with_rescan_not_live_transaction_snapshot");
+    return true;
 }
 bool NativeBootstrapSource::snapshot_space_sufficient(qint64 available, quint64 next_file_bytes) {
     constexpr quint64 reserve = 64ull * 1024 * 1024;
