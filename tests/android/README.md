@@ -27,3 +27,10 @@ BootstrapReceiverTest 在同一初始化入口中运行真实接收状态机，�
 SetupStorageRecoveryTest 调用未修改的生产 SetupTaskStore、AndroidSetupManager、RuntimeStore 和 RuntimeLease，在测试专用 Context 的临时目录中执行实际 Android AtomicFile 提交、未提交写入、备份恢复与对象重建读取。覆盖 128 条保留边界、全部待恢复任务固定保留、恢复任务创建、成功事务保留、五种中断布局回滚、首次安装回滚、缺失或未知关联状态拒绝，以及多 Store 对象并发写入。回滚后旧版本任务仍能重选，未经 v2 核验的旧暂存不会自动采用；来源、用户资料与新暂存内容逐项核对。测试禁止启动或绑定宿主服务。
 
 这类检查实际执行磁盘文件和 Android API，但重建的是同一主机测试进程中的 Store/Manager 对象。未提交现场与中断布局由测试明确构造，不代表真实 Android 进程终止、断电或设备文件系统持久性已经验收；也不覆盖 DocumentsProvider、SAF 流、Compose、真实宿主停止、JNI、APK 运行或大规模导入。既有 helper 测试和本节的 Android API 测试应分别报告，发布能力闸门保持不变。
+
+
+## 首次设置分步界面
+
+`tools/android/test-first-setup-ui.sh` 运行独立的真实 Compose/Robolectric 工程，覆盖分步来源、显式确认、状态恢复、Activity 重建、取消、无障碍语义与主机渲染。工程直接编译生产界面及选择状态 helper，业务回调使用固定测试状态，不执行网络安装、真实文件提供者或用户实例。具体范围见 [首次设置主机验证](first-setup-robolectric/README.md) 与 [分步验证记录](../../docs/android/Android首次设置分步验证.md)。
+
+EmbeddedSetupRecoveryPageTest 在应用自身的 Robolectric 测试中运行真实 EmbeddedSettingsPage、AndroidSetupManager 和 SetupTaskStore，使用隔离 Context 与 ActivityResultRegistry。故障注入仅替换实例观察与系统权限边界，验证启动核对失败不能被普通轮询覆盖、显式安全重试、历史入口门槛和 SAF 持久授权失败/撤权。用户文件、原记录与偏好逐项核对；不会启动真实服务、网络或 DocumentsProvider。

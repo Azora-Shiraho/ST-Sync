@@ -5,9 +5,6 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -37,7 +34,6 @@ import stsync.android.AppPreferences
 import stsync.android.EmbeddedHost
 import stsync.android.NativeNode
 import stsync.android.RuntimeInstance
-import stsync.android.RuntimeStore
 import stsync.android.RuntimeTask
 import stsync.android.SetupTask
 import stsync.android.setupSafStagingRequiresReimport
@@ -53,36 +49,64 @@ fun EmbeddedSettingsPage(
     val context = activityContext.applicationContext
     val scope = operations.scope
     val manager = remember(context) { AndroidSetupManager(context.applicationContext) }
+    val access = LocalEmbeddedSetupAccess.current ?: remember(context, manager) { EmbeddedSetupAccess(context, manager) }
     val preferences = remember(context) { AppPreferences(context) }
     var page by rememberSaveable { mutableStateOf("home") }
-    var confirmDownload by remember { mutableStateOf(false) }
+    var setupFlow by rememberSaveable(stateSaver = FirstSetupState.Saver) { mutableStateOf(FirstSetupState()) }
     val hasBundledTavern = remember(context) { EmbeddedHost.hasBundledTavern(context) }
-    fun returnToParent() { page = if (page == "computer") "setup" else "home" }
-    BackHandler(enabled = page != "home", onBack = ::returnToParent)
+    fun returnToParent() {
+        if (page == "setup" && setupFlow.step == FirstSetupStep.Confirm) {
+            val scanning = operations.safSelection.scanning
+            operations.safScanJob?.cancel()
+            operations.safScanJob = null
+            operations.safSelection = operations.safSelection.clear()
+            if (scanning) operations.busy = false
+            operations.notice = ""
+            setupFlow = FirstSetupState()
+        } else page = if (page == "computer") "setup" else "home"
+    }
+    BackHandler(enabled = page != "home" && page != "setup", onBack = ::returnToParent)
     var status by remember { mutableStateOf("正在检查") }
     var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
     var runtimeTasks by remember { mutableStateOf(emptyList<RuntimeTask>()) }
     var setupTasks by remember { mutableStateOf(emptyList<SetupTask>()) }
     var sourceSwitchRecoveryNeeded by remember { mutableStateOf(false) }
-    var showDownloadSettings by remember { mutableStateOf(false) }
-    var githubMirror by remember { mutableStateOf(preferences.githubMirror) }
-    var npmRegistry by remember { mutableStateOf(preferences.npmRegistry) }
+    var setupHistoryLoaded by remember { mutableStateOf(false) }
+    var sourceReadPermissionValid by remember { mutableStateOf<Boolean?>(null) }
+    var observationError by remember { mutableStateOf("") }
+    var showDownloadSettings by rememberSaveable { mutableStateOf(false) }
+    var githubMirror by rememberSaveable { mutableStateOf(preferences.githubMirror) }
+    var npmRegistry by rememberSaveable { mutableStateOf(preferences.npmRegistry) }
+    var downloadMirrorDraft by rememberSaveable { mutableStateOf("") }
+    var dependencyRegistryDraft by rememberSaveable { mutableStateOf("") }
+    fun openDownloadSettings() {
+        downloadMirrorDraft = githubMirror
+        dependencyRegistryDraft = npmRegistry
+        showDownloadSettings = true
+    }
 
     suspend fun refreshSetupHistory() {
+        if (operations.recoveryChecking) return
+        val generation = operations.recoveryGeneration
         try {
-            val latest = withContext(Dispatchers.IO) { manager.store.tasks() to manager.needsSourceSwitchRecovery() }
+            val latest = withContext(Dispatchers.IO) { access.readHistory() }
+            if (generation != operations.recoveryGeneration || operations.recoveryChecking) return
             setupTasks = latest.first
             sourceSwitchRecoveryNeeded = latest.second
+            setupHistoryLoaded = true
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            if (generation != operations.recoveryGeneration || operations.recoveryChecking) return
+            setupHistoryLoaded = false
             sourceSwitchRecoveryNeeded = true
             operations.notice = error.message ?: "无法确认安装任务和恢复记录，原文件已保留。"
         }
     }
 
     fun launchTask(task: SetupTask) {
-        if (operations.busy) return
+        if (operations.busy || !operations.recoveryChecked) return
+        setupTasks = listOf(task) + setupTasks.filterNot { it.id == task.id }
         operations.activeTaskId = task.id
         operations.busy = true
         operations.notice = ""
@@ -99,38 +123,58 @@ fun EmbeddedSettingsPage(
                 operations.busy = false
                 operations.activeTaskId = ""
                 refreshSetupHistory()
-                instance = withContext(Dispatchers.IO) { EmbeddedHost.snapshot(context) }
+                try {
+                    instance = withContext(Dispatchers.IO) { access.readInstance() }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    setupHistoryLoaded = false
+                    observationError = error.message?.takeIf { it.isNotBlank() }
+                        ?: "任务已结束，但本机实例暂不可读取；原文件和任务记录保留。"
+                }
             }
         }
     }
 
-    fun launchNewTask(create: () -> SetupTask) {
-        if (operations.busy) return
-        try { launchTask(create()) }
-        catch (error: Exception) { operations.notice = error.message ?: "无法创建安装任务，原文件和记录已保留。" }
+    fun launchNewTask(create: () -> SetupTask): String? {
+        if (operations.busy || !operations.recoveryChecked) return null
+        return try { create().also { launchTask(it) }.id }
+        catch (error: Exception) {
+            operations.notice = error.message ?: "无法创建安装任务，原文件和记录已保留。"
+            null
+        }
     }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val replacingScan = operations.safSelection.scanning
+        if (!operations.recoveryChecked) {
+            operations.notice = "请先核对安装记录，再重新选择来源文件夹。"
+            return@rememberLauncherForActivityResult
+        }
         if (operations.busy && !replacingScan) return@rememberLauncherForActivityResult
         operations.safScanJob?.cancel()
         val selection = operations.safSelection.begin(uri)
         operations.safSelection = selection
         if (uri == null) {
             operations.safScanJob = null
-            if (replacingScan) {
-                operations.busy = false
-                operations.notice = "目录检查已取消，请重新选择来源。"
-            }
+            if (replacingScan) operations.busy = false
+            operations.notice = "未选择来源文件夹。可以重新选择，或返回改用网络获取。"
             return@rememberLauncherForActivityResult
         }
-        val readAccess = Intent.FLAG_GRANT_READ_URI_PERMISSION
-        runCatching { context.contentResolver.takePersistableUriPermission(uri, readAccess) }
+        try {
+            access.persistReadPermission(uri)
+        } catch (error: Exception) {
+            operations.safSelection = operations.safSelection.fail(selection.generation)
+            operations.safScanJob = null
+            if (replacingScan) operations.busy = false
+            operations.notice = "无法保留来源文件夹的读取授权，未开始导入。请重新选择。${error.message?.let { "\n$it" }.orEmpty()}"
+            return@rememberLauncherForActivityResult
+        }
         operations.busy = true
         operations.notice = "正在检查所选目录"
         operations.safScanJob = scope.launch {
             try {
-                val found = manager.scanSaf(uri)
+                val found = access.scanSaf(uri)
                 if (operations.safSelection.generation == selection.generation) {
                     operations.safSelection = operations.safSelection.complete(selection.generation, found)
                     operations.notice = if (found.isEmpty()) "未找到完整的酒馆目录，请选择包含 server.js 和锁文件的目录。" else ""
@@ -156,36 +200,98 @@ fun EmbeddedSettingsPage(
         }
     }
 
-    LaunchedEffect(Unit) {
-        // Returning from another tab must not relabel live work as interrupted.
-        if (!operations.recoveryChecked && !operations.busy) {
+    fun openFolderSource() {
+        if (!operations.recoveryChecked || (operations.busy && !operations.safSelection.scanning)) return
+        val scanning = operations.safSelection.scanning
+        operations.safScanJob?.cancel()
+        operations.safScanJob = null
+        operations.safSelection = operations.safSelection.clear()
+        if (scanning) operations.busy = false
+        operations.notice = ""
+        setupFlow = setupFlow.choose(FirstSetupSource.Folder)
+        page = "setup"
+        folderPicker.launch(null)
+    }
+
+    fun retryStartupRecovery() {
+        // Claim the same operation gate synchronously; a second tap or other page
+        // must not create live work while old active records are being recovered.
+        if (operations.busy || operations.recoveryChecking) return
+        operations.busy = true
+        operations.recoveryGeneration++
+        operations.recoveryChecking = true
+        operations.recoveryError = ""
+        operations.recoveryChecked = false
+        setupHistoryLoaded = false
+        scope.launch {
             try {
-                withContext(Dispatchers.IO) { manager.store.recoverInterrupted() }
+                val recovered = withContext(Dispatchers.IO) {
+                    access.recoverInterrupted()
+                    access.observe() to access.readHistory()
+                }
+                instance = recovered.first.instance
+                runtimeTasks = recovered.first.runtimeTasks
+                sourceReadPermissionValid = recovered.first.sourceReadPermission
+                setupTasks = recovered.second.first
+                sourceSwitchRecoveryNeeded = recovered.second.second
+                setupHistoryLoaded = true
                 operations.recoveryChecked = true
             } catch (error: CancellationException) {
+                operations.recoveryError = "安装记录核对已中断，原文件保留。请重试。"
                 throw error
             } catch (error: Exception) {
-                sourceSwitchRecoveryNeeded = true
-                operations.notice = error.message ?: "无法确认安装任务和恢复记录，原文件已保留。"
+                operations.recoveryError = error.message?.takeIf { it.isNotBlank() } ?: "无法核对安装记录，原文件已保留。"
+            } finally {
+                operations.recoveryGeneration++
+                operations.recoveryChecking = false
+                operations.busy = false
             }
         }
+    }
+
+    LaunchedEffect(operations.busy) {
+        // Initial work waits for an idle operation gate. Failure is retried only
+        // through the visible action, never by the ordinary observation poll.
+        if (!operations.busy && !operations.recoveryChecked && operations.recoveryError.isBlank()) {
+            retryStartupRecovery()
+        }
+    }
+    LaunchedEffect(Unit) {
         while (true) {
-            val snapshot = withContext(Dispatchers.IO) { EmbeddedHost.snapshot(context) }
-            instance = snapshot
-            runtimeTasks = withContext(Dispatchers.IO) { RuntimeStore(context, "embedded").tasks() }
-            refreshSetupHistory()
-            if (!operations.busy) status = when (snapshot.state) {
-                "ready" -> "正在运行"
-                "stopped" -> if (snapshot.managed) "已停止" else "尚未设置"
-                "not_prepared" -> "尚未准备"
-                "stopping" -> "正在停止"
-                "starting" -> "正在启动"
-                else -> "需要恢复检查"
+            if (!operations.recoveryChecking) {
+                val generation = operations.recoveryGeneration
+                try {
+                    val observed = withContext(Dispatchers.IO) { access.observe() }
+                    if (generation == operations.recoveryGeneration && !operations.recoveryChecking) {
+                        observationError = ""
+                        instance = observed.instance
+                        runtimeTasks = observed.runtimeTasks
+                        sourceReadPermissionValid = observed.sourceReadPermission
+                        refreshSetupHistory()
+                        if (!operations.busy) status = when (observed.instance.state) {
+                            "ready" -> "正在运行"
+                            "stopped" -> if (observed.instance.managed) "已停止" else "尚未设置"
+                            "not_prepared" -> "尚未准备"
+                            "stopping" -> "正在停止"
+                            "starting" -> "正在启动"
+                            else -> "需要恢复检查"
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (generation == operations.recoveryGeneration && !operations.recoveryChecking) {
+                        setupHistoryLoaded = false
+                        observationError = error.message?.takeIf { it.isNotBlank() }
+                            ?: "无法读取本机实例，原文件和任务保留。"
+                    }
+                }
             }
             delay(1000)
         }
     }
 
+    val displayNotice = observationError.ifBlank { operations.notice }
     val currentTask = setupTasks.firstOrNull { it.id == operations.activeTaskId }
     val displaySource = when (instance?.source) {
         "github" -> "GitHub 下载"
@@ -196,9 +302,80 @@ fun EmbeddedSettingsPage(
     }
 
     val pageStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    NavigationMotion(NavigationLocation("tavern", page, when (page) { "home" -> 0; "computer" -> 2; else -> 1 })) {
+    val setupTask = setupTasks.firstOrNull { it.id == setupFlow.taskId }
+    val route = if (page == "setup") "setup:${setupFlow.step.name}" else page
+    NavigationMotion(NavigationLocation("tavern", route, when {
+        page == "home" -> 0
+        page == "computer" -> 2
+        page == "setup" -> setupFlow.step.ordinal + 1
+        else -> 1
+    })) {
     val visiblePage = page
     pageStateHolder.SaveableStateProvider(visiblePage) {
+    if (visiblePage == "setup") {
+        val selection = operations.safSelection
+        FirstSetupPage(
+            state = setupFlow,
+            busy = operations.busy,
+            scanning = selection.scanning,
+            candidates = selection.candidates.map { it.relativePath },
+            selectionGeneration = selection.generation,
+            progress = setupTask?.let { FirstSetupProgress(it.state, it.stage, it.detail, it.cancelRequested) },
+            recoveryNeeded = sourceSwitchRecoveryNeeded,
+            contextReady = instance != null && setupHistoryLoaded && operations.recoveryChecked,
+            notice = displayNotice,
+            installPath = instance?.installPath?.takeIf { it.isNotBlank() } ?: "${context.filesDir.absolutePath}/embedded/tavern",
+            replacingInstance = instance?.managed == true,
+            downloadSource = githubMirror.ifBlank { "GitHub 官方源（应用已验证的版本）" },
+            dependencySource = npmRegistry.ifBlank { "npm 官方源" },
+            onStateChange = { setupFlow = it; operations.notice = "" },
+            onChooseFolder = ::openFolderSource,
+            onStart = {
+                val currentSelection = operations.safSelection
+                if (setupFlow.canStart(operations.busy, sourceSwitchRecoveryNeeded,
+                        currentSelection.generation, currentSelection.candidates.map { it.relativePath },
+                        instance != null && setupHistoryLoaded && operations.recoveryChecked)) {
+                    val id = if (setupFlow.source == FirstSetupSource.Network) {
+                        launchNewTask { manager.createGithubInstall(githubMirror, npmRegistry) }
+                    } else {
+                        val candidate = currentSelection.candidates.singleOrNull { it.relativePath == setupFlow.candidatePath }
+                        val uri = candidate?.let { currentSelection.confirmedTree(setupFlow.candidateGeneration, it) }
+                        if (candidate != null && uri != null && runCatching { access.hasPersistedReadPermission(uri) }.getOrDefault(false)) {
+                            launchNewTask { manager.createSafImport(uri, candidate.relativePath) }?.also {
+                                operations.safSelection = operations.safSelection.clear(currentSelection.generation)
+                            }
+                        } else {
+                            operations.safSelection = operations.safSelection.clear(currentSelection.generation)
+                            operations.notice = "来源文件夹读取授权已失效或无法核对，未开始导入。请重新选择来源。"
+                            null
+                        }
+                    }
+                    if (id != null) setupFlow = setupFlow.copy(step = FirstSetupStep.Progress, taskId = id)
+                }
+            },
+            onCancel = {
+                val task = setupTask
+                if (task != null && operations.activeTaskId == task.id && operations.busy && !task.cancelRequested) {
+                    try {
+                        manager.cancel(task.id)
+                        EmbeddedHost.cancelTool(context)
+                        setupTasks = setupTasks.map { if (it.id == task.id) it.copy(cancelRequested = true, detail = "正在取消") else it }
+                    } catch (error: Exception) {
+                        operations.notice = error.message ?: "取消请求未确认，请检查安装记录。"
+                    }
+                }
+            },
+            onBack = ::returnToParent,
+            onHistory = { page = "history" },
+            onManage = { page = "manage" },
+            onDownloadSettings = ::openDownloadSettings,
+            onComputerInfo = { page = "computer" },
+            contextRecovery = {
+                if (!operations.recoveryChecked) StartupRecoveryNotice(operations, ::retryStartupRecovery)
+                else SectionCaption("正在读取本机实例与安装记录，完成前不会创建任务。")
+            },
+        )
+    } else {
     GlassScaffold(
         title = when (visiblePage) {
             "setup" -> "添加酒馆"
@@ -210,10 +387,11 @@ fun EmbeddedSettingsPage(
         onBack = if (visiblePage == "home") onBack else (::returnToParent),
         actions = {
             if (visiblePage == "setup" || visiblePage == "manage") {
-                GlassTextButton(text = "下载设置", onClick = { showDownloadSettings = true })
+                GlassTextButton(text = "下载设置", onClick = ::openDownloadSettings)
             }
         },
     ) {
+        StartupRecoveryNotice(operations, ::retryStartupRecovery)
         if (visiblePage == "home" || visiblePage == "manage") {
         SectionHeader("本机酒馆")
         ListGroup {
@@ -227,7 +405,11 @@ fun EmbeddedSettingsPage(
             }
             if (instance?.accessUri?.isNotBlank() == true) {
                 RowDivider()
-                ListRow(title = "文件访问", subtitle = "已保存所选目录授权；运行使用应用专属副本")
+                ListRow(title = "文件访问", subtitle = when (sourceReadPermissionValid) {
+                    true -> "来源文件夹读取授权有效；运行使用应用专属副本"
+                    false -> "来源文件夹读取授权已失效；已有运行副本保留，重新导入前需重新授权"
+                    null -> "来源文件夹读取授权尚未核实；已有运行副本保留"
+                })
             }
         }
 
@@ -249,7 +431,13 @@ fun EmbeddedSettingsPage(
                     ListRow(title = "开始使用", subtitle = "从网络获取或导入已有酒馆，原文件保留。电脑初始化的支持状态可在下一步查看。")
                 }
                 GlassPrimaryButton(text = "添加我的酒馆", enabled = instance != null && !operations.busy,
-                    onClick = { page = "setup" }, modifier = Modifier.fillMaxWidth())
+                    onClick = { setupFlow = FirstSetupState(); operations.notice = ""; page = "setup" }, modifier = Modifier.fillMaxWidth())
+            }
+            if (setupFlow.taskId.isNotEmpty()) {
+                GlassSecondaryButton(text = "查看本次安装进度与结果", onClick = {
+                    setupFlow = setupFlow.copy(step = FirstSetupStep.Progress)
+                    page = "setup"
+                }, modifier = Modifier.fillMaxWidth())
             }
             SectionHeader("管理")
             ListGroup {
@@ -269,51 +457,14 @@ fun EmbeddedSettingsPage(
         if (visiblePage == "computer") {
             ComputerInitializationContent(node = node, onOpenDevices = onOpenDevices)
         }
-        if (visiblePage == "setup" && instance?.managed == true) {
-            ListGroup { ListRow(title = "酒馆已准备好", subtitle = "安装与资料保留在应用专属目录，现在可以启动服务。") }
-            GlassPrimaryButton(text = "前往运行与更新", onClick = { page = "manage" }, modifier = Modifier.fillMaxWidth())
-        }
-        if (visiblePage == "setup" && instance?.managed != true) {
-            SectionHeader("1 · 选择来源")
-            ListGroup {
-                ListRow(title = "来源与目标不同", subtitle = "网络下载、电脑接收和已有文件夹都是来源。当前运行目标固定为应用专属目录，不会把系统选择的文件夹作为安装目标。")
-            }
-            SectionHeader("推荐方式")
-            ListGroup {
-                ListRow(
-                    title = "从网络获取",
-                    subtitle = "下载酒馆源码与本机依赖，适合第一次使用",
-                    onClick = if (operations.busy) null else ({ confirmDownload = true }),
-                    trailing = { TrailingChevron() },
-                )
-                RowDivider()
-                ListRow(
-                    title = "从电脑初始化",
-                    subtitle = "查看实例与内容类别说明；完整初始化暂不可用",
-                    onClick = if (operations.busy) null else ({ page = "computer" }),
-                    trailing = { TrailingChevron() },
-                )
-            }
-            SectionHeader("已有文件")
-            ListGroup {
-                ListRow(title = "选择来源文件夹", subtitle = "读取已有酒馆并复制到应用专属目录；不改变原文件夹",
-                    onClick = if (operations.busy) null else ({ folderPicker.launch(null) }), trailing = { TrailingChevron() })
-            }
-            SectionHeader("2 · 确认运行目标")
-            ListGroup {
-                ListRow(title = "应用专属运行副本", subtitle = "${context.filesDir.absolutePath}/embedded/tavern")
-                RowDivider()
-                ListRow(title = "资料单独保留", subtitle = "已有资料会保留在独立目录，导入完成后显示实际位置。外部文件夹仅用作读取来源，不会原位运行。")
-                RowDivider()
-                ListRow(title = "电脑接收说明", subtitle = "完整初始化需要专用实例传输流程，当前尚未启用。设备页的通用文件接收不能替代大实例初始化；源端清单限制也不等于手机暂存配额。")
-            }
+        if (visiblePage == "home" && instance?.managed != true) {
             if (hasBundledTavern) {
             SectionHeader("随包版本")
             ListGroup {
                 ListRow(
                     title = "准备随包酒馆",
                     subtitle = "使用 APK 内的固定版本，之后可从 GitHub 更新",
-                    onClick = if (operations.busy) null else ({
+                    onClick = if (operations.busy || !operations.recoveryChecked) null else ({
                         operations.busy = true
                         status = "正在准备随包版本"
                         scope.launch {
@@ -341,7 +492,7 @@ fun EmbeddedSettingsPage(
                 ListRow(
                     title = "更新酒馆",
                     subtitle = if (instance?.source in AndroidSetupManager.UPDATEABLE_SOURCES) "检查本地改动并准备恢复点" else "当前实例暂不可更新",
-                    onClick = if (operations.busy || instance?.source !in AndroidSetupManager.UPDATEABLE_SOURCES) null else ({
+                    onClick = if (operations.busy || !operations.recoveryChecked || instance?.source !in AndroidSetupManager.UPDATEABLE_SOURCES) null else ({
                         launchNewTask { manager.createGithubUpdate(githubMirror, npmRegistry) }
                     }),
                 )
@@ -354,7 +505,7 @@ fun EmbeddedSettingsPage(
             ListRow(
                 title = "启动酒馆",
                 subtitle = "启动本机服务",
-                onClick = if (operations.busy || instance?.managed != true || instance?.httpReady == true) null else ({
+                onClick = if (operations.busy || !operations.recoveryChecked || instance?.managed != true || instance?.httpReady == true) null else ({
                     operations.busy = true
                     scope.launch {
                         try { withContext(Dispatchers.IO) { EmbeddedHost.start(context) } }
@@ -386,7 +537,7 @@ fun EmbeddedSettingsPage(
         }
 
         }
-        if (operations.busy) {
+        if (operations.busy && !operations.recoveryChecking) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
             currentTask?.let { task ->
                 SectionHeader("正在处理")
@@ -402,9 +553,9 @@ fun EmbeddedSettingsPage(
                 }
             }
         }
-        if (operations.notice.isNotEmpty()) {
+        if (displayNotice.isNotEmpty()) {
             SectionHeader("设置状态")
-            ListGroup { ListRow(title = operations.notice) }
+            ListGroup { ListRow(title = displayNotice) }
         }
 
         if (visiblePage == "history" && instance?.managed == true) {
@@ -416,7 +567,7 @@ fun EmbeddedSettingsPage(
             }
             GlassPrimaryButton(
                 text = "仅核对并恢复切换",
-                enabled = !operations.busy,
+                enabled = !operations.busy && operations.recoveryChecked,
                 onClick = { launchNewTask { manager.createSourceSwitchRecovery() } },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -429,8 +580,8 @@ fun EmbeddedSettingsPage(
         if (visiblePage == "history" && olderSafReimportNeeded) {
             GlassSecondaryButton(
                 text = "重新选择旧导入的来源",
-                enabled = !operations.busy && !sourceSwitchRecoveryNeeded,
-                onClick = { folderPicker.launch(null) },
+                enabled = !operations.busy && operations.recoveryChecked && !sourceSwitchRecoveryNeeded,
+                onClick = ::openFolderSource,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -456,7 +607,7 @@ fun EmbeddedSettingsPage(
                         if (task.state == "needs_confirmation") {
                             GlassPrimaryButton(
                                 text = "保存恢复点并继续更新",
-                                enabled = !operations.busy,
+                                enabled = !operations.busy && operations.recoveryChecked,
                                 onClick = {
                                     launchNewTask {
                                         manager.requestLocalChangeConfirmation(task.id)
@@ -470,9 +621,9 @@ fun EmbeddedSettingsPage(
                                 setupSafStagingRequiresReimport(task.stagingPath, task.safEnumerationVersion)
                             GlassSecondaryButton(
                                 text = if (requiresSafReimport) "重新选择来源并导入" else "继续此任务",
-                                enabled = !operations.busy && (!requiresSafReimport || !sourceSwitchRecoveryNeeded),
+                                enabled = !operations.busy && operations.recoveryChecked && (!requiresSafReimport || !sourceSwitchRecoveryNeeded),
                                 onClick = {
-                                    if (requiresSafReimport) folderPicker.launch(null)
+                                    if (requiresSafReimport) openFolderSource()
                                     else launchNewTask { requireNotNull(manager.resume(task.id, githubMirror, npmRegistry)) { "任务记录已失效，原文件已保留" } }
                                 },
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -484,10 +635,11 @@ fun EmbeddedSettingsPage(
                         if (task.recoveryPath.isNotBlank()) {
                             GlassTextButton(
                                 text = "恢复更新前版本",
-                                enabled = !operations.busy,
-                                onClick = {
+                                enabled = !operations.busy && operations.recoveryChecked,
+                                onClick = restore@{
+                                    if (operations.busy || !operations.recoveryChecked) return@restore
+                                    operations.busy = true
                                     scope.launch {
-                                        operations.busy = true
                                         try { manager.restoreRecovery(task.recoveryPath); operations.notice = "已恢复更新前版本。" }
                                         catch (error: Exception) { operations.notice = error.message ?: "恢复失败，当前文件已保留。" }
                                         finally { operations.busy = false; refreshSetupHistory() }
@@ -529,21 +681,9 @@ fun EmbeddedSettingsPage(
             }
         }
     }
+    }
 
     }
-    }
-    if (confirmDownload) {
-        AlertDialog(
-            onDismissRequest = { confirmDownload = false },
-            title = { Text("从网络获取酒馆") },
-            text = { Text("将下载酒馆源码与依赖并准备应用专属运行副本。下载需要网络与可用空间；可在下载设置中选择镜像。任务记录会保留失败或中断后的继续入口。") },
-            confirmButton = { TextButton(onClick = {
-                confirmDownload = false
-                launchNewTask { manager.createGithubInstall(githubMirror, npmRegistry) }
-                page = "history"
-            }) { Text("开始下载") } },
-            dismissButton = { TextButton(onClick = { confirmDownload = false }) { Text("取消") } },
-        )
     }
     if (showDownloadSettings) {
         AlertDialog(
@@ -552,15 +692,15 @@ fun EmbeddedSettingsPage(
             text = {
                 Column {
                     OutlinedTextField(
-                        value = githubMirror,
-                        onValueChange = { githubMirror = it },
+                        value = downloadMirrorDraft,
+                        onValueChange = { downloadMirrorDraft = it },
                         label = { Text("GitHub 镜像") },
                         placeholder = { Text("留空使用官方源") },
                         singleLine = true,
                     )
                     OutlinedTextField(
-                        value = npmRegistry,
-                        onValueChange = { npmRegistry = it },
+                        value = dependencyRegistryDraft,
+                        onValueChange = { dependencyRegistryDraft = it },
                         label = { Text("npm 源") },
                         singleLine = true,
                         modifier = Modifier.padding(top = 8.dp),
@@ -569,6 +709,8 @@ fun EmbeddedSettingsPage(
             },
             confirmButton = {
                 TextButton(onClick = {
+                    githubMirror = downloadMirrorDraft
+                    npmRegistry = dependencyRegistryDraft
                     preferences.githubMirror = githubMirror
                     preferences.npmRegistry = npmRegistry
                     showDownloadSettings = false
@@ -578,33 +720,24 @@ fun EmbeddedSettingsPage(
         )
     }
 
-    val selection = operations.safSelection
-    if (!operations.busy && !selection.scanning && selection.tree != null && selection.candidates.isNotEmpty()) {
-        AlertDialog(
-            onDismissRequest = { operations.safSelection = operations.safSelection.clear(selection.generation) },
-            title = { Text("确认导入来源") },
-            text = {
-                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    Text("所选文件夹是来源，将复制到应用专属目录。原文件保留；点击下方目录开始导入。")
-                    if (instance?.managed == true) {
-                        Text("将停止当前酒馆、保留源码恢复点，并启用新导入的应用专属副本；已有用户资料保留。")
-                    }
-                    selection.candidates.forEach { candidate ->
-                        TextButton(onClick = {
-                            val uri = operations.safSelection.confirmedTree(selection.generation, candidate)
-                            if (!operations.busy && uri != null) {
-                                operations.safSelection = operations.safSelection.clear(selection.generation)
-                                launchNewTask { manager.createSafImport(uri, candidate.relativePath) }
-                                page = "history"
-                            }
-                        }) {
-                            Text(candidate.relativePath.ifEmpty { "所选目录" })
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-        )
-    }
+}
 
+@Composable
+private fun StartupRecoveryNotice(operations: TavernOperationModel, onRetry: () -> Unit) {
+    if (operations.recoveryChecked) return
+    ListGroup {
+        ListRow(title = when {
+            operations.recoveryChecking -> "正在核对安装记录"
+            operations.recoveryError.isNotBlank() -> "安装记录核对失败"
+            else -> "安装记录尚未核对"
+        }, subtitle = when {
+            operations.recoveryChecking -> "只核对中断任务与当前记录，不会下载、导入或采用未核验暂存。"
+            operations.recoveryError.isNotBlank() -> "${operations.recoveryError}\n原文件和资料保留。请重试核对，成功前不会创建新安装任务。"
+            else -> "当前任务结束后才能核对记录。不会把正在执行的任务标记为中断。"
+        })
+    }
+    if (!operations.recoveryChecking) {
+        GlassSecondaryButton("重新核对安装记录", onRetry, enabled = !operations.busy,
+            modifier = Modifier.fillMaxWidth())
+    }
 }
