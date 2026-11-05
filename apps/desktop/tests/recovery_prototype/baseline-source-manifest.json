@@ -1,0 +1,510 @@
+[
+  {
+    "path": "src/app/icons.cpp",
+    "sha256": "e6d0a5abcca87efd2dd7778121b28aa13a72011d6539c76d530b7cebf95e8711"
+  },
+  {
+    "path": "src/app/icons.hpp",
+    "sha256": "7bc1d00428a31374e900860d4fbe548ccee5baeb24e4f7b639b95ef93336b751"
+  },
+  {
+    "path": "src/app/install_verification.cpp",
+    "sha256": "38d255e12529a8cf052ef94ff2ea8e9907be916ef3fc7350c0eb7d15b54c1622"
+  },
+  {
+    "path": "src/app/install_verification.hpp",
+    "sha256": "30305945b8f477f0571fd8c55612e66f7b7f4e85e1f02c8889eabb69161e2e7d"
+  },
+  {
+    "path": "src/app/run_verification.cpp",
+    "sha256": "2f672139eedcfcfa95608bf3f596f3affb14aa62af38aa19c5ec0a1044e35b39"
+  },
+  {
+    "path": "src/app/run_verification.hpp",
+    "sha256": "6e8c021a6924bf9db59ab7d4336e9dd0385358982d53b3a7f62dc246f78ce34a"
+  },
+  {
+    "path": "src/app/self_check.cpp",
+    "sha256": "e0e7d17a2f287a0e8c153ef4ff83d768fde95d0d7c2aca5067d0e52aadb0cc71"
+  },
+  {
+    "path": "src/app/self_check.hpp",
+    "sha256": "9dff1c460d0a45b8566000f49f571a5735cc1fa1e2b1f3e3846d0fc7ccd31106"
+  },
+  {
+    "path": "src/app/settings.cpp",
+    "sha256": "13440359776d2e34af8620edfc567bdc7ad444b301a8964f73f29d1e3142985c"
+  },
+  {
+    "path": "src/app/settings.hpp",
+    "sha256": "38a04c28bba5654f803e97dc5bdb60027f337a045c88e8f2b0c8273449ecc304"
+  },
+  {
+    "path": "src/app/spring.cpp",
+    "sha256": "41d475a29c75b41d0365fad0eaa762345f39e231cc871068edf5a3a3bc61e4dd"
+  },
+  {
+    "path": "src/app/spring.hpp",
+    "sha256": "f2e05fdfd59ef925daa16c781bdb29807fad75a9604fbfc2a646418562067ff8"
+  },
+  {
+    "path": "src/app/theme.cpp",
+    "sha256": "d43ca6b6e6b24938b68c2ca8f92ca22e3d0754dc753c7bb372f1fd2976214dbe"
+  },
+  {
+    "path": "src/app/theme.hpp",
+    "sha256": "917e1d9735d8edc0830c5de712bdfa13fea66598530439ab4af61eba61d1f61f"
+  },
+  {
+    "path": "src/app/tokens.hpp",
+    "sha256": "d20da534d18959e6f2082d46f91d6d0f53037fcb10675d1795a7a49f49b4e25a"
+  },
+  {
+    "path": "src/engine/baseline_store.cpp",
+    "sha256": "e33222dd2a7ce39a0fdb6e0fb7bf706673801558f65f4ac8438d926b021c8c37"
+  },
+  {
+    "path": "src/engine/baseline_store.hpp",
+    "sha256": "a9df95df73d1d9014e6b7e4af1c9a7b0089264d5c1404a59aa4f4d80cc4aaa98"
+  },
+  {
+    "path": "src/engine/deploy_gate.cpp",
+    "sha256": "1174c78ed2d990627f59a42305c6c695305d006b109d98327ac585bf28d6b1a0"
+  },
+  {
+    "path": "src/engine/deploy_gate.hpp",
+    "sha256": "cf0515e1019b44e2028c7ed309c119b98339b5ddb1a508bf4f3c8523fcb797d0"
+  },
+  {
+    "path": "src/engine/directory_scan.cpp",
+    "sha256": "043310e23732c6c4a41f4dfac7ff343b16337bef7a8404c9ec139668c25ff13e"
+  },
+  {
+    "path": "src/engine/directory_scan.hpp",
+    "sha256": "426cfcca8df7f8ed47825501d719f5bdaeed899656a9154f0e4381b9e6fe4bf2"
+  },
+  {
+    "path": "src/engine/executor.cpp",
+    "sha256": "e6f47b9c468ad19fd23fd8c828af8f04d1f1f878546d1653ee07f90d3ef3dc40"
+  },
+  {
+    "path": "src/engine/executor.hpp",
+    "sha256": "1958c8b331a39cb8993243c1daa41b126dd54eaa4be6ae55df797c96faef1c23"
+  },
+  {
+    "path": "src/engine/install_plan.cpp",
+    "sha256": "f12d74881efa6164821f7f99923bed2e43f10a9dde303a2969475793bb94034b"
+  },
+  {
+    "path": "src/engine/install_plan.hpp",
+    "sha256": "8dea00f832b0613a1c09cc2408af4ecf67318245fd9f14e260685e09246f7222"
+  },
+  {
+    "path": "src/engine/manifest.cpp",
+    "sha256": "57cb34b60bfdfd41d75bcadc4e5a14a01e7d8cc4992e982e930b69e415838524"
+  },
+  {
+    "path": "src/engine/manifest.hpp",
+    "sha256": "857d9f635d4f24b17b770b553376c450982800836bf6f3ae18ad9cb6fca32523"
+  },
+  {
+    "path": "src/engine/profile.cpp",
+    "sha256": "624f13f194f80fd9600883814dfda12164aee1f33effc6fc673ecacee8b1924f"
+  },
+  {
+    "path": "src/engine/profile.hpp",
+    "sha256": "b472db797c49fc8833939d2ef5cb0684b1ad1407d5adb6dbf24444c77b2abdc0"
+  },
+  {
+    "path": "src/engine/profile_store.cpp",
+    "sha256": "1e15a7da1114eecfea48346e1cb6e4d3d53a7f839aa3090c56e17a901154ae5d"
+  },
+  {
+    "path": "src/engine/profile_store.hpp",
+    "sha256": "3b675258ea70ccb4ea755820459ccfb94cf32fdb484d64f805e64885511e090c"
+  },
+  {
+    "path": "src/engine/run_state.cpp",
+    "sha256": "0ef997eca2d0acd7eab4f65861afd5fa1c8e62e082f055f7ab4a3d051c728bab"
+  },
+  {
+    "path": "src/engine/run_state.hpp",
+    "sha256": "91d2d2825b35fc81686cc2af19beb52a617b646afecdb565c3e54e5627de5d27"
+  },
+  {
+    "path": "src/engine/scope_names.cpp",
+    "sha256": "b998931f43ade05a25a85d6567a1c88b04b45f152d3389b70889b84ed645c3f0"
+  },
+  {
+    "path": "src/engine/scope_names.hpp",
+    "sha256": "c864ec50cc98f01dd17d0f07e620f41b27f7852d7c27c142cf4bdecfcf7bc0ec"
+  },
+  {
+    "path": "src/engine/sync_session.cpp",
+    "sha256": "761d5f626eb8a273744baa783ebd6015da0954f06a91a6c729f31dd004b30b84"
+  },
+  {
+    "path": "src/engine/sync_session.hpp",
+    "sha256": "a17fc767721ecdf1a44ce21a29c4c6f27a6af567a0c1b1e5feceb1e569cae326"
+  },
+  {
+    "path": "src/engine/tavern_content.cpp",
+    "sha256": "8274d0ef4a7c5486d5545b3a9cd636566f8dd3acb45b508e96bd1c09085f8222"
+  },
+  {
+    "path": "src/engine/tavern_content.hpp",
+    "sha256": "fa0a056754e5c0f2d71e255e1479ef54c042f215c65f8841990c1851f7801bf6"
+  },
+  {
+    "path": "src/engine/tavern_summary.cpp",
+    "sha256": "80b1f88bb9606ab713ab66a66190c8667713a7599d14df7bafc792f5f7d1e8d0"
+  },
+  {
+    "path": "src/engine/tavern_summary.hpp",
+    "sha256": "6b8d1a4de9c0e6af24679330e564c0ea95f98a6ab4ac203f7fdb50ca869481ba"
+  },
+  {
+    "path": "src/engine/toolchain.cpp",
+    "sha256": "73ee41d7dccf5dcd739ddb989d1cef455fbede92d0a44eca2491c0c946fc87a0"
+  },
+  {
+    "path": "src/engine/toolchain.hpp",
+    "sha256": "45639c58851984978ade3f54b92bd640433c5dc21e46fd3ec414dff4161b0447"
+  },
+  {
+    "path": "src/engine/transaction.cpp",
+    "sha256": "411658f124ba2366d71dbc9f95063f16cb67b97ba00ece45adbcff7d5e5739a1"
+  },
+  {
+    "path": "src/engine/transaction.hpp",
+    "sha256": "2ab32dc83fda42b3150b75ba8d73f22d70cb14c99744e7023a54a38f89b53261"
+  },
+  {
+    "path": "src/main.cpp",
+    "sha256": "1047f8716a85cee35cd649f4619da1e54ee4a6051f8012c1f1b453e84577120f"
+  },
+  {
+    "path": "src/main_window.cpp",
+    "sha256": "d484ad779b3c8404d3fb2c94d97e55d844b5d839640687efd9982157590573b5"
+  },
+  {
+    "path": "src/main_window.hpp",
+    "sha256": "41e2701e5802a7788f5b2fed8ab1aa6cb3267a297dc0d86c91874300caf05f6a"
+  },
+  {
+    "path": "src/onboarding/setup_dialog.cpp",
+    "sha256": "9d0f49d7c441174d7d54691dc2264ce8366e9a072979ce78631cefd696523f7a"
+  },
+  {
+    "path": "src/onboarding/setup_dialog.hpp",
+    "sha256": "42407e20665567a79d0aaefad436b3df2e16b1483977cc24f226410a04e63caf"
+  },
+  {
+    "path": "src/pages/install_page.cpp",
+    "sha256": "b51cb60990ebec6d806a3f6cd6617a8f9338266bb6dcd67fa72ede688c4d350f"
+  },
+  {
+    "path": "src/pages/install_page.hpp",
+    "sha256": "26aef9fc99ebd8d23ad512b5d19c217aa43eb5733c8d736d7e12d9c361553a9b"
+  },
+  {
+    "path": "src/pages/legacy_receive_dialog.cpp",
+    "sha256": "a20514771733123a0629521454e8f3eb44a1ec42f1e1f6870963d27c26672771"
+  },
+  {
+    "path": "src/pages/legacy_receive_dialog.hpp",
+    "sha256": "328ac08cd3be9e25242716875c00a7a8d0543fc3069693db26daf71c998a3dbb"
+  },
+  {
+    "path": "src/pages/logs_page.cpp",
+    "sha256": "89c567191ce98e704f74e009c685f556ef341cf5ba08b2b037ce8e4c15d930cc"
+  },
+  {
+    "path": "src/pages/logs_page.hpp",
+    "sha256": "331f651945bbdda10c12822cdbb86053bdea5f989332389205c6d1be43ffb17a"
+  },
+  {
+    "path": "src/pages/native_connection_dialog.cpp",
+    "sha256": "884bd9a7ddc24a1aa7a2723a570affc8d73037046ebe65864918ff881b0abab6"
+  },
+  {
+    "path": "src/pages/native_connection_dialog.hpp",
+    "sha256": "81b747756295747acff575db11946a1c88445a3a9cd875dd460b3a30e975457f"
+  },
+  {
+    "path": "src/pages/native_deployment_dialog.cpp",
+    "sha256": "6099d5712491bd9d135eac70d774046dc874b22048c2568fe8787b57718adb8e"
+  },
+  {
+    "path": "src/pages/native_deployment_dialog.hpp",
+    "sha256": "c6fc3071ff662f3edbb8d4275cf9f3d5cc04a6d31abd1d1a06852bba5efdadd6"
+  },
+  {
+    "path": "src/pages/page.cpp",
+    "sha256": "6a407b80926d6b62f17fce18e6d8b429baa05ae1192b86505610495ef0f47f2a"
+  },
+  {
+    "path": "src/pages/page.hpp",
+    "sha256": "4c7b0189b7eae498f4f96a6dbcfc9288b9b8a58cf2ce07306dcbfcb447527e92"
+  },
+  {
+    "path": "src/pages/settings_page.cpp",
+    "sha256": "d523e0ca63f1e5657185245806e3bdcd8d0bb5cb6dc4a1141e4730ae6db72f5e"
+  },
+  {
+    "path": "src/pages/settings_page.hpp",
+    "sha256": "c96ec02ad78bdc8c4b48a9d12b1b1414993297545e493e01a1a144441cd7db71"
+  },
+  {
+    "path": "src/pages/sync_page.cpp",
+    "sha256": "41b7b87a9e2a3dcdf6ed9221b2ffcdbfac73c8437d8e3158e25441e1a61d0374"
+  },
+  {
+    "path": "src/pages/sync_page.hpp",
+    "sha256": "2b04f49eb0dbd90e10be2c1bc1799db6945f39d185b1f8134046135c78fa6fb5"
+  },
+  {
+    "path": "src/pages/tavern_page.cpp",
+    "sha256": "9efdd6a2a158fbd114b80e68b1e4d4d4b3596f47cbf32f03fd19227091bc7de3"
+  },
+  {
+    "path": "src/pages/tavern_page.hpp",
+    "sha256": "e602dd1de6846f4b38403bb69a5d8696df96edfeed6c830fcf1f59a0a4fc9443"
+  },
+  {
+    "path": "src/runtime/component_prepare.cpp",
+    "sha256": "bbba0be803597e6dea5026555583258fb8a951957dad71df8ccc62da5a9daac1"
+  },
+  {
+    "path": "src/runtime/component_prepare.hpp",
+    "sha256": "ecebf1ebc074c4a229224339efb8baf3549fada3dba46e8f2adf986495d089f3"
+  },
+  {
+    "path": "src/runtime/deployment_controller.cpp",
+    "sha256": "69e1c5a5302034210dbb39b2a125fe67aed6181f23987f8db5d3e486df4452f1"
+  },
+  {
+    "path": "src/runtime/deployment_controller.hpp",
+    "sha256": "e5ec74c06ba8882a505e8c490fc56543bd4268fb8616b5d9d1914eeab8476bd5"
+  },
+  {
+    "path": "src/runtime/install_controller.cpp",
+    "sha256": "63097b44cdf830323bf654e35f69c56e26cd04a3496219a857b4d30d53f863e6"
+  },
+  {
+    "path": "src/runtime/install_controller.hpp",
+    "sha256": "9a6290d433e8cd4c6dc2ee424704cc46ee1aea339e6c94a33b5ccf2bba5166af"
+  },
+  {
+    "path": "src/runtime/legacy_http_client.cpp",
+    "sha256": "909ac08b122d306091fa408dd8c75541ec24c3e1dce58e40871aebd0beafcaad"
+  },
+  {
+    "path": "src/runtime/legacy_http_client.hpp",
+    "sha256": "623584ef2d53162de7bdb4cb625241689a2089a006231046cd11af3ac404498b"
+  },
+  {
+    "path": "src/runtime/legacy_receive_task.cpp",
+    "sha256": "df985c0f1d2259dcb49fb677097b4501d65e99b96be880687a73d09ec319f795"
+  },
+  {
+    "path": "src/runtime/legacy_receive_task.hpp",
+    "sha256": "c01861c46271e88726de8a429abef15cca25a19fb9af89e4af05a4d77694ef4f"
+  },
+  {
+    "path": "src/runtime/managed_process_probe.cpp",
+    "sha256": "5ba9aff7a5cda585d4b5db5140578b9be18763b66b7587ae1f84b2e6f4f85980"
+  },
+  {
+    "path": "src/runtime/managed_process_probe.hpp",
+    "sha256": "dc84eb4da00662b8d3abfad0f967741507e2def5bf382d1f663140708b3d0bf4"
+  },
+  {
+    "path": "src/runtime/managed_source_pause.cpp",
+    "sha256": "23fe335ed54c41e74e7c62d57bfd3b3365ba1667b4c5a082b2a3f3f24ab5d523"
+  },
+  {
+    "path": "src/runtime/managed_source_pause.hpp",
+    "sha256": "675c4b8facad0184801ff98c4de7e6433ace6ca8bff496395064f770337d554a"
+  },
+  {
+    "path": "src/runtime/native_bootstrap.cpp",
+    "sha256": "66d5314326f50c5df0a319dbdbd691d640b0c7e709b3cbed189c8e8581599c0f"
+  },
+  {
+    "path": "src/runtime/native_bootstrap.hpp",
+    "sha256": "d9ee977e602606c89df95428d8a308e614486016af4dad0dcdc35fbd05764923"
+  },
+  {
+    "path": "src/runtime/native_discovery.cpp",
+    "sha256": "740aa8d0555359f4fe3f78a445f6617e4af7ac16842af8f8f4b736d84a942f89"
+  },
+  {
+    "path": "src/runtime/native_discovery.hpp",
+    "sha256": "e06f75cd7f1d96d80f46c0fb3051ae8eac747aa1fd45214f1069273fde6aec1d"
+  },
+  {
+    "path": "src/runtime/native_identity.cpp",
+    "sha256": "52069b7d54893ab6d6dd58b80f73c42f4ae72efb6b9f995f6ecc75335b088ca6"
+  },
+  {
+    "path": "src/runtime/native_identity.hpp",
+    "sha256": "cc563c29e11a4e018e1a9d5b70ed25ce68e88f7aef6c80e210819cc9ca57d274"
+  },
+  {
+    "path": "src/runtime/native_identity_windows.cpp",
+    "sha256": "9ed43910d6a902ec60347ca48342bff0c795c0674c9c9103f441013bfbbb17f4"
+  },
+  {
+    "path": "src/runtime/native_receive.cpp",
+    "sha256": "5677b2f0c3261a16011c4a689f3eae0135353996736828ea895433427764a843"
+  },
+  {
+    "path": "src/runtime/native_receive.hpp",
+    "sha256": "b11cfe7aa144346991ea8d915e99e8147a50c83e6511de4d7a41e0f78eb831fa"
+  },
+  {
+    "path": "src/runtime/native_session.cpp",
+    "sha256": "aa9ec0b30c5c7a72a46b09530b7c0b4a167930999dece1ad3556e88363815970"
+  },
+  {
+    "path": "src/runtime/native_session.hpp",
+    "sha256": "98b256481be38decf6f3628bfff43a71bd760e49feebc3c817824df5a8868ea3"
+  },
+  {
+    "path": "src/runtime/native_share.cpp",
+    "sha256": "a2f51bbe849441a139e9f041d87025ff9566aef157ff27dc4accacb41a9b6c50"
+  },
+  {
+    "path": "src/runtime/native_share.hpp",
+    "sha256": "fb9180a62cffb1969d912429439da0d79bbc8571eea6252276593c000b4792a3"
+  },
+  {
+    "path": "src/runtime/native_task_store.cpp",
+    "sha256": "0dd9820971c8728e6ed6361a79ccec2fccff08b29a90342fc315ccd890723bbc"
+  },
+  {
+    "path": "src/runtime/native_task_store.hpp",
+    "sha256": "759bf02a0521b78832d7e4767f831cfe4c0988c9cc10f3766ad99de375a3c705"
+  },
+  {
+    "path": "src/runtime/process_handle.cpp",
+    "sha256": "7c7986b9199824d84d962105647736212ef688bb246842e77a21b7b136da7644"
+  },
+  {
+    "path": "src/runtime/process_handle.hpp",
+    "sha256": "302ec22036540d55d180842e2c7631524f677800f0ce6878f126fb388251470e"
+  },
+  {
+    "path": "src/runtime/run_store.cpp",
+    "sha256": "63954bef04301aed95bcb5e9ad2bce47d2fb80af6029afb06782a018b13f3bb0"
+  },
+  {
+    "path": "src/runtime/run_store.hpp",
+    "sha256": "f3bdc21fc0d26d5deb03f655c060850cd020902402fb863bd2d3e66af78b8e86"
+  },
+  {
+    "path": "src/runtime/service_probe.cpp",
+    "sha256": "c120c71ea1f5ed7e89146edce5aaf862ca18ffb5c59c3bf19f5aef25d1ba3d55"
+  },
+  {
+    "path": "src/runtime/service_probe.hpp",
+    "sha256": "56bb4da66d495f75a9c4efdee8b34f61560665a8a3697b2426a750c021ea8f77"
+  },
+  {
+    "path": "src/runtime/sync_controller.cpp",
+    "sha256": "8d6bbc73581dce200e57ab4830ebb1ea5499b47590bb206f602c54836c5e9049"
+  },
+  {
+    "path": "src/runtime/sync_controller.hpp",
+    "sha256": "7cf16ff2cabe1389c7667e7268b9bf78f620fbb0faea4fd5eb80103f97111480"
+  },
+  {
+    "path": "src/runtime/task_controller.cpp",
+    "sha256": "fafe5159dab9d6623554312f9e1eca1ac1802052fb57ddd9c1cb3fb39a9967e3"
+  },
+  {
+    "path": "src/runtime/task_controller.hpp",
+    "sha256": "38d20bacdecd47ab142e011436cb8bfce94d1de32ec9a2e424ba21149759779f"
+  },
+  {
+    "path": "src/runtime/tavern_card.cpp",
+    "sha256": "d2286ef08300004a9d1663157e7632acd76cc7d72e4806bfe03bfc5a094a7564"
+  },
+  {
+    "path": "src/runtime/tavern_card.hpp",
+    "sha256": "76fec2bc3d15bb97908fc945427cdc78eaf0fc552d96917164e9364bdf703b34"
+  },
+  {
+    "path": "src/runtime/tavern_runner.cpp",
+    "sha256": "5151185a8fc3ec9be7a53826906a776ed70793b15a618fb8a929d92b75dff5e2"
+  },
+  {
+    "path": "src/runtime/tavern_runner.hpp",
+    "sha256": "6fec37295e5d2e5bf8471eb7c808e0160890c2ecddb746d50852fffa4e8e4681"
+  },
+  {
+    "path": "src/runtime/verification_policy.hpp",
+    "sha256": "d1812d01732e78c761998f89c8d5373c30cc9436a33e61dec010607554728118"
+  },
+  {
+    "path": "src/sync/demo_data.cpp",
+    "sha256": "6181080b4a92c7730feab310c10917b38960105d1a749dfa4a425b43df17a440"
+  },
+  {
+    "path": "src/sync/demo_data.hpp",
+    "sha256": "19679c5a87ea34dc971b9203f2263d123ed2cd43a3b9ce7b47133f1de4ab0ad8"
+  },
+  {
+    "path": "src/sync/diff_model.cpp",
+    "sha256": "093854860b2b6d59609fc523ee2aae39637afe552aa4a4c0637ead4d9d4b726f"
+  },
+  {
+    "path": "src/sync/diff_model.hpp",
+    "sha256": "0fd6090de7d6a4e4d87593f9be46b2adcdafe3fc47f960fa991f36c0f62ae753"
+  },
+  {
+    "path": "src/sync/sync_detail_panel.cpp",
+    "sha256": "60b2e1ff7b01007734c1e1527c297f9d50292958e019769e003cff3f46fe30aa"
+  },
+  {
+    "path": "src/sync/sync_detail_panel.hpp",
+    "sha256": "132ccfe280fb8a480dfc4eb17e795783c056130b646f72b86562e0e9b063e8e4"
+  },
+  {
+    "path": "src/widgets/context_toolbar.cpp",
+    "sha256": "00ecd3f6d716aea2a295d0b7abe850007f7c537292cab04f64c41d9c65750a8c"
+  },
+  {
+    "path": "src/widgets/context_toolbar.hpp",
+    "sha256": "57d80ca1136dce0becf34ced0c828019fe35484754a59c6cf6d8d72a0a658d11"
+  },
+  {
+    "path": "src/widgets/flow_layout.hpp",
+    "sha256": "f02eb6bb6d52873380851e6486a7225b8af62606918c8ca3a86da5cb589187c4"
+  },
+  {
+    "path": "src/widgets/nav_sidebar.cpp",
+    "sha256": "543ef11c062aa4b97a4b49cf71f66425bc5defbaadb2981b140a00ff75dfabb5"
+  },
+  {
+    "path": "src/widgets/nav_sidebar.hpp",
+    "sha256": "09160c2e6a48ef9647c4c2c46435600107453faaf8b484cacc66b2fcd4e1716a"
+  },
+  {
+    "path": "src/widgets/primitives.cpp",
+    "sha256": "6c6c29641ab5fdcbbe9344d10bd34c3a9de827e7b7468867e5f67572aa294de4"
+  },
+  {
+    "path": "src/widgets/primitives.hpp",
+    "sha256": "e0f6cd5e211a27a0163d1ca5fec9ca5c134f6baed37ca935c03f6692eb91c43c"
+  },
+  {
+    "path": "src/widgets/task_center.cpp",
+    "sha256": "9c0fe959f6adcfad980367cefd266f066fa29d326d1871948748dcc4d58e3d98"
+  },
+  {
+    "path": "src/widgets/task_center.hpp",
+    "sha256": "7f101893fb95340aa6948a20bec69824620cf9f9f0125af2b71cddda4cf6d0f1"
+  }
+]

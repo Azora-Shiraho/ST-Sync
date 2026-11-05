@@ -1,0 +1,1614 @@
+#include "onboarding/setup_dialog.hpp"
+
+#include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMetaMethod>
+#include <QPointer>
+#include <QProgressBar>
+#include <QSaveFile>
+#include <QSet>
+#include <QStackedWidget>
+#include <QStandardPaths>
+#include <QStringList>
+#include <QHash>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <utility>
+
+#include "app/settings.hpp"
+#include "app/theme.hpp"
+#include "engine/directory_scan.hpp"
+#include "engine/profile_store.hpp"
+#include "engine/recovery_barrier.hpp"
+#include "engine/scope_names.hpp"
+#include "engine/toolchain.hpp"
+#include "pages/native_connection_dialog.hpp"
+#include "runtime/native_task_store.hpp"
+#include "stsync/core/relative_path.hpp"
+#include "stsync/core/sha256.hpp"
+#include "stsync/core/utf8.hpp"
+
+namespace stsync::desktop {
+
+// State of one detection run. The worker owns the payload until it publishes
+// done; the dialog reads the payload only after that. Nothing here points back at
+// the dialog, so a cancelled run can finish after the dialog is gone.
+struct SetupDetectionRun {
+    std::atomic<bool> cancel{false};
+    std::atomic<bool> done{false};
+    std::atomic<int> scanned{0};
+
+    std::mutex mutex;
+    std::string current_path;
+    ScanResult scan;
+    std::vector<core::DirectoryObservation> observations;
+    core::DetectionResult detection;
+};
+
+namespace {
+
+// Text coming from the engine is UTF-8. A name the platform reported in the
+// local code page (a directory the scan could not decode) is decoded with the
+// local code page instead of showing replacement characters.
+QString text_from_utf8(const std::string& text) {
+    if (text.empty()) {
+        return QString();
+    }
+    const QByteArray bytes(text.data(), static_cast<int>(text.size()));
+    if (core::utf8::is_well_formed(text)) {
+        return QString::fromUtf8(bytes);
+    }
+    return QString::fromLocal8Bit(bytes);
+}
+
+std::string utf8_from_text(const QString& text) {
+    const QByteArray bytes = text.toUtf8();
+    return std::string(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+}
+
+QString human_bytes(std::size_t bytes) {
+    const double value = static_cast<double>(bytes);
+    if (bytes < 1024) {
+        return QStringLiteral("%1 字节").arg(bytes);
+    }
+    if (bytes < 1024 * 1024) {
+        return QStringLiteral("%1 KB").arg(value / 1024.0, 0, 'f', 1);
+    }
+    if (bytes < 1024ull * 1024 * 1024) {
+        return QStringLiteral("%1 MB").arg(value / (1024.0 * 1024.0), 0, 'f', 1);
+    }
+    return QStringLiteral("%1 GB").arg(value / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+}
+
+bool path_is_within(const QString& child, const QString& parent) {
+    QString normalized_parent = QDir::fromNativeSeparators(QDir::cleanPath(parent));
+    if (!normalized_parent.endsWith(QLatin1Char('/'))) normalized_parent += QLatin1Char('/');
+    const QString normalized_child = QDir::fromNativeSeparators(QDir::cleanPath(child));
+#if defined(Q_OS_WIN)
+    return normalized_child.startsWith(normalized_parent, Qt::CaseInsensitive);
+#else
+    return normalized_child.startsWith(normalized_parent, Qt::CaseSensitive);
+#endif
+}
+
+QString describe_relative(const std::string& relative_path) {
+    return relative_path.empty() ? QStringLiteral("所选目录本身") : text_from_utf8(relative_path);
+}
+
+QString describe_markers(const std::vector<core::LayoutMarker>& markers) {
+    QStringList parts;
+    for (const core::LayoutMarker marker : markers) {
+        parts.append(text_from_utf8(label_for_marker(marker)));
+    }
+    if (parts.isEmpty()) {
+        parts.append(QStringLiteral("无标记"));
+    }
+    return parts.join(QStringLiteral("、"));
+}
+
+QString default_profile_file() {
+    const QString directory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return QDir(directory).filePath(QStringLiteral("profile.json"));
+}
+
+// Canonical absolute directory used as the material space root. Without this the
+// same space selected through two paths would produce two profiles.
+QString canonical_directory(const QString& path) {
+    const QFileInfo info(path);
+    const QString canonical = info.canonicalFilePath();
+    if (!canonical.isEmpty()) {
+        return QDir::cleanPath(canonical);
+    }
+    return QDir::cleanPath(info.absoluteFilePath());
+}
+
+std::string profile_root_text(const QString& path) {
+    return utf8_from_text(QDir::toNativeSeparators(path));
+}
+
+QString stable_id(const QString& prefix, const QString& seed) {
+    const std::string digest = core::sha256_hex(utf8_from_text(seed));
+    return prefix + QString::fromLatin1(digest.substr(0, 16).c_str());
+}
+
+QString utc_now() {
+    return QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+}
+
+// Reads the checked out commit of a git worktree. The file is tiny and bounded;
+// a missing or unusual worktree simply yields no commit instead of an error.
+QString read_git_commit(const QString& instance_root) {
+    QFile head(instance_root + QStringLiteral("/.git/HEAD"));
+    if (!head.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QString();
+    }
+    const QString text = QString::fromLatin1(head.read(512)).trimmed();
+    if (text.isEmpty()) {
+        return QString();
+    }
+    if (text.startsWith(QLatin1String("ref:"))) {
+        const QString ref = text.mid(4).trimmed();
+        if (ref.isEmpty() || ref.contains(QLatin1String(".."))) {
+            return QString();
+        }
+        QFile ref_file(instance_root + QStringLiteral("/.git/") + ref);
+        if (!ref_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            return QString();
+        }
+        const QString value = QString::fromLatin1(ref_file.read(128)).trimmed();
+        return value.size() >= 7 ? value.left(40) : QString();
+    }
+    return text.size() >= 7 ? text.left(40) : QString();
+}
+
+// Trailing path of the instance inside the material space, in the form the
+// profile requires: a non empty, '/'-separated relative path.
+std::string instance_relative_path(const core::TavernCandidate& candidate, const QString& leaf) {
+    if (!candidate.relative_path.empty()) {
+        return candidate.relative_path;
+    }
+    return utf8_from_text(leaf);
+}
+
+}  // namespace
+
+SetupDialog::SetupDialog(QWidget* parent) : QDialog(parent) {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    setWindowTitle(QStringLiteral("首次设置"));
+    resize(theme.scaled(760.0), theme.scaled(600.0));
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(theme.scaled(t.spaceXl), theme.scaled(t.spaceXl),
+                               theme.scaled(t.spaceXl), theme.scaled(t.spaceXl));
+    layout->setSpacing(theme.scaled(t.spaceLg));
+
+    m_stepLabel = new Label(QStringLiteral("第 1 步 / 共 4 步 · 选择来源"), TextRole::kCaption, this);
+    layout->addWidget(new Label(QStringLiteral("首次设置"), TextRole::kTitle, this));
+    layout->addWidget(m_stepLabel);
+
+    m_stack = new QStackedWidget(this);
+    buildSourceStep();
+    buildConfigStep();
+    buildProgressStep();
+    buildResultStep();
+    layout->addWidget(m_stack, 1);
+
+    layout->addWidget(new Divider(this));
+    auto* navigation = new QHBoxLayout();
+    navigation->setContentsMargins(0, 0, 0, 0);
+    navigation->setSpacing(theme.scaled(t.spaceSm));
+    navigation->addStretch(1);
+    m_backButton = new Button(QStringLiteral("上一步"), this);
+    m_backButton->setVariant(Button::Variant::kSecondary);
+    connect(m_backButton, &QAbstractButton::clicked, this, &SetupDialog::previousStep);
+    navigation->addWidget(m_backButton);
+    m_nextButton = new Button(QStringLiteral("下一步"), this);
+    m_nextButton->setVariant(Button::Variant::kPrimary);
+    connect(m_nextButton, &QAbstractButton::clicked, this, [this] {
+        switch (m_stack->currentIndex()) {
+            case 0:
+                selectBranch(m_branch);
+                nextStep();
+                break;
+            case 1:
+                validateAndDetect();
+                break;
+            case 2:
+                if (!detectionRunning()) {
+                    nextStep();
+                }
+                break;
+            default:
+                finishSetup();
+                break;
+        }
+    });
+    navigation->addWidget(m_nextButton);
+    layout->addLayout(navigation);
+
+    m_pollTimer = new QTimer(this);
+    m_pollTimer->setInterval(60);
+    connect(m_pollTimer, &QTimer::timeout, this, &SetupDialog::pollDetection);
+
+    m_profileFile = default_profile_file();
+    updateNavigation();
+    connect(&Theme::instance(), &Theme::changed, this, [this] {
+        resetSummary();
+        refreshCandidateView();
+        updateNavigation();
+    });
+}
+
+SetupDialog::~SetupDialog() {
+    if (m_run) {
+        m_run->cancel.store(true, std::memory_order_relaxed);
+    }
+    if (m_pollTimer != nullptr) {
+        m_pollTimer->stop();
+    }
+    if (m_worker.joinable()) {
+        m_worker.join();
+    }
+}
+
+void SetupDialog::setProfileFile(const QString& path) {
+    if (m_profileCommitPending) return;
+    if (!path.trimmed().isEmpty()) {
+        m_profileFile = path.trimmed();
+    }
+}
+
+void SetupDialog::buildSourceStep() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* page = new QWidget(this);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(theme.scaled(t.spaceMd));
+    layout->addWidget(new Label(QStringLiteral("选择本机资料空间的来源"), TextRole::kSection, page));
+
+    auto* columns = new QHBoxLayout();
+    columns->setSpacing(theme.scaled(t.spaceMd));
+    const QVector<QPair<Branch, QPair<QString, QString>>> branches{
+        {kExisting,
+         {QStringLiteral("已有文件夹"),
+          QStringLiteral("接管已存在的酒馆目录：按入口文件与官方软件包声明做真实检测，"
+                         "识别到多个酒馆时列出候选。")}},
+        {kGithub,
+         {QStringLiteral("GitHub 下载"),
+          QStringLiteral("记录安装位置与下载源，随后在安装页执行真实安装与依赖准备。")}},
+        {kPeer,
+         {QStringLiteral("从手机接收"),
+          QStringLiteral("从已授权手机接收酒馆目录。")}},
+    };
+    for (const auto& entry : branches) {
+        const bool available = true;
+        auto* choose = new Button(QStringLiteral("选择"), page);
+        choose->setVariant(entry.first == kExisting ? Button::Variant::kPrimary
+                                                    : Button::Variant::kSecondary);
+        choose->setEnabled(available);
+        choose->setVisible(available);
+        connect(choose, &QAbstractButton::clicked, this, [this, branch = entry.first] {
+            selectBranch(branch);
+            m_stack->setCurrentIndex(1);
+            updateNavigation();
+        });
+        m_branchCards.append(choose);
+        auto* card = new Card(page);
+        card->body()->addWidget(new Label(entry.second.first, TextRole::kSection, card));
+        auto* text = new Label(entry.second.second, TextRole::kSecondary, card);
+        text->setWordWrap(true);
+        card->body()->addWidget(text);
+        card->body()->addStretch(1);
+        choose->setParent(card);
+        card->body()->addWidget(choose, 0, Qt::AlignLeft);
+        columns->addWidget(card, 1);
+    }
+    layout->addLayout(columns);
+    layout->addStretch(1);
+    m_stack->addWidget(page);
+}
+
+void SetupDialog::buildConfigStep() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* page = new QWidget(this);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(theme.scaled(t.spaceMd));
+    layout->addWidget(new Label(QStringLiteral("配置"), TextRole::kSection, page));
+
+    auto* branchStack = new QStackedWidget(page);
+    branchStack->setObjectName(QStringLiteral("branchStack"));
+
+    // Existing folder.
+    auto* existing = new QWidget(branchStack);
+    auto* existingLayout = new QVBoxLayout(existing);
+    existingLayout->setContentsMargins(0, 0, 0, 0);
+    existingLayout->setSpacing(theme.scaled(t.spaceMd));
+    m_existingPath = new QLineEdit(existing);
+    m_existingPath->setPlaceholderText(QStringLiteral("例如 D:/Documents/酒馆资料"));
+    m_existingPath->setAccessibleName(QStringLiteral("酒馆目录"));
+    auto* existingRow = new QWidget(existing);
+    auto* existingRowLayout = new QHBoxLayout(existingRow);
+    existingRowLayout->setContentsMargins(0, 0, 0, 0);
+    existingRowLayout->setSpacing(theme.scaled(t.spaceSm));
+    existingRowLayout->addWidget(m_existingPath, 1);
+    auto* browse = new Button(QStringLiteral("浏览"), existingRow);
+    browse->setVariant(Button::Variant::kSecondary);
+    browse->setIcon(Icon::kFolder);
+    connect(browse, &QAbstractButton::clicked, this, [this] {
+        const QString chosen = QFileDialog::getExistingDirectory(this, QStringLiteral("选择目录"),
+                                                                 m_existingPath->text());
+        if (!chosen.isEmpty()) {
+            m_existingPath->setText(chosen);
+            m_existingField->clearError();
+        }
+    });
+    existingRowLayout->addWidget(browse);
+    m_existingField = new FormField(QStringLiteral("酒馆目录"), existingRow, existing);
+    m_existingField->setErrorTarget(m_existingPath);
+    m_existingField->setHint(QStringLiteral("可以选酒馆目录本身，也可以选包含多个酒馆的资料空间；"
+                                            "检测不依赖目录名。"));
+    existingLayout->addWidget(m_existingField);
+    auto* wholeRow = new QWidget(existing);
+    auto* wholeLayout = new QHBoxLayout(wholeRow);
+    wholeLayout->setContentsMargins(0, 0, 0, 0);
+    wholeLayout->setSpacing(theme.scaled(t.spaceMd));
+    auto* wholeText = new QVBoxLayout();
+    wholeText->setContentsMargins(0, 0, 0, 0);
+    wholeText->setSpacing(theme.scaled(2.0));
+    wholeText->addWidget(new Label(QStringLiteral("同步整个资料空间"), TextRole::kBody, wholeRow));
+    auto* wholeHint = new Label(
+        QStringLiteral("关闭时只同步活动酒馆；开启时同步资料空间内除默认排除项以外的内容。"),
+        TextRole::kCaption, wholeRow);
+    wholeHint->setWordWrap(true);
+    wholeText->addWidget(wholeHint);
+    wholeLayout->addLayout(wholeText, 1);
+    m_wholeSpace = new Switch(wholeRow);
+    m_wholeSpace->setAccessibleName(QStringLiteral("同步整个资料空间"));
+    connect(m_wholeSpace, &QAbstractButton::toggled, this, [this](bool) {
+        // The scope is part of the profile that is validated and written.
+        if (m_branch == kExisting && !m_candidates.empty()) {
+            buildProfile();
+            refreshCandidateView();
+        }
+    });
+    wholeLayout->addWidget(m_wholeSpace, 0, Qt::AlignVCenter);
+    existingLayout->addWidget(wholeRow);
+    existingLayout->addStretch(1);
+    branchStack->addWidget(existing);
+
+    // Download: collect the destination and source, then hand off to the real
+    // install task, which records the profile only after validation.
+    auto* github = new QWidget(branchStack);
+    auto* githubLayout = new QVBoxLayout(github);
+    githubLayout->setContentsMargins(0, 0, 0, 0);
+    githubLayout->setSpacing(theme.scaled(t.spaceMd));
+    m_githubPath = new QLineEdit(github);
+    m_githubPath->setPlaceholderText(QStringLiteral("安装位置，例如 D:/Documents/酒馆资料"));
+    m_githubPath->setAccessibleName(QStringLiteral("安装位置"));
+    auto* githubRow = new QWidget(github);
+    auto* githubRowLayout = new QHBoxLayout(githubRow);
+    githubRowLayout->setContentsMargins(0, 0, 0, 0);
+    githubRowLayout->setSpacing(theme.scaled(t.spaceSm));
+    githubRowLayout->addWidget(m_githubPath, 1);
+    auto* githubBrowse = new Button(QStringLiteral("浏览"), githubRow);
+    githubBrowse->setVariant(Button::Variant::kSecondary);
+    githubBrowse->setIcon(Icon::kFolder);
+    connect(githubBrowse, &QAbstractButton::clicked, this, [this] {
+        const QString chosen = QFileDialog::getExistingDirectory(this, QStringLiteral("选择安装位置"),
+                                                                 m_githubPath->text());
+        if (!chosen.isEmpty()) {
+            m_githubPath->setText(chosen);
+            m_githubField->clearError();
+        }
+    });
+    githubRowLayout->addWidget(githubBrowse);
+    m_githubField = new FormField(QStringLiteral("安装位置"), githubRow, github);
+    m_githubField->setErrorTarget(m_githubPath);
+    m_githubField->setHint(QStringLiteral("目录必须可写；真实下载、分支与目标提交在安装页执行。"));
+    githubLayout->addWidget(m_githubField);
+    m_sourceBox = new QComboBox(github);
+    m_sourceBox->addItem(QStringLiteral("官方源"));
+    m_sourceBox->addItem(QStringLiteral("镜像源"));
+    m_sourceBox->setCurrentIndex(AppSettings::instance().downloadSource() == QLatin1String("mirror") ? 1 : 0);
+    connect(m_sourceBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+        if (m_githubMirrorField != nullptr) m_githubMirrorField->setVisible(index == 1);
+        updateNavigation();
+    });
+    githubLayout->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, github));
+    m_githubMirror = new QLineEdit(github);
+    m_githubMirror->setText(AppSettings::instance().gitMirror());
+    m_githubMirror->setPlaceholderText(QStringLiteral("https://镜像地址/官方仓库路径"));
+    m_githubMirror->setAccessibleName(QStringLiteral("GitHub 镜像地址"));
+    connect(m_githubMirror, &QLineEdit::textEdited, this, [this](const QString&) {
+        m_githubMirrorField->clearError();
+        updateNavigation();
+    });
+    m_githubMirrorField = new FormField(QStringLiteral("镜像地址"), m_githubMirror, github);
+    m_githubMirrorField->setHint(QStringLiteral("镜像用于获取官方酒馆源码；档案仍记录官方来源。"));
+    m_githubMirrorField->setVisible(m_sourceBox->currentIndex() == 1);
+    githubLayout->addWidget(m_githubMirrorField);
+    githubLayout->addStretch(1);
+    branchStack->addWidget(github);
+
+    // Receive from a paired phone into a private staging area first.
+    auto* peer = new QWidget(branchStack);
+    auto* peerLayout = new QVBoxLayout(peer);
+    peerLayout->setContentsMargins(0, 0, 0, 0);
+    peerLayout->setSpacing(theme.scaled(t.spaceMd));
+    m_peerPill = new StatusPill(peer);
+    m_peerPill->setStatus(Icon::kInfo, QStringLiteral("接收内容会先校验，再导入所选目录"),
+                          StatusPill::Tone::kInfo);
+    peerLayout->addWidget(m_peerPill, 0, Qt::AlignLeft);
+    auto* peerRow = new QWidget(peer);
+    auto* peerRowLayout = new QHBoxLayout(peerRow);
+    peerRowLayout->setContentsMargins(0, 0, 0, 0);
+    peerRowLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_peerPath = new QLineEdit(peer);
+    m_peerPath->setPlaceholderText(QStringLiteral("选择空的酒馆目录"));
+    m_peerPath->setAccessibleName(QStringLiteral("酒馆目录"));
+    peerRowLayout->addWidget(m_peerPath, 1);
+    auto* peerBrowse = new Button(QStringLiteral("浏览"), peerRow);
+    peerBrowse->setVariant(Button::Variant::kSecondary);
+    peerBrowse->setIcon(Icon::kFolder);
+    connect(peerBrowse, &QAbstractButton::clicked, this, [this] {
+        const QString chosen = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("选择空的酒馆目录"), m_peerPath->text());
+        if (!chosen.isEmpty()) {
+            m_peerPath->setText(chosen);
+            m_peerPathField->clearError();
+        }
+    });
+    peerRowLayout->addWidget(peerBrowse);
+    m_peerPathField = new FormField(QStringLiteral("酒馆目录"), peerRow, peer);
+    m_peerPathField->setErrorTarget(m_peerPath);
+    peerLayout->addWidget(m_peerPathField);
+    auto* peerNote = new Label(
+        QStringLiteral("下一步会连接手机并接收共享文件。"),
+        TextRole::kCaption, peer);
+    peerNote->setWordWrap(true);
+    peerLayout->addWidget(peerNote);
+    peerLayout->addStretch(1);
+    branchStack->addWidget(peer);
+
+    branchStack->setCurrentIndex(m_branch);
+    layout->addWidget(branchStack, 1);
+    m_stack->addWidget(page);
+}
+
+void SetupDialog::buildProgressStep() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* page = new QWidget(this);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(theme.scaled(t.spaceMd));
+    layout->addWidget(new Label(QStringLiteral("读取目录"), TextRole::kSection, page));
+    m_progressLabel = new Label(QStringLiteral("等待开始"), TextRole::kBody, page);
+    m_progressLabel->setWordWrap(true);
+    layout->addWidget(m_progressLabel);
+    m_progressBar = new QProgressBar(page);
+    m_progressBar->setTextVisible(false);
+    m_progressBar->setFixedHeight(theme.scaled(6.0));
+    layout->addWidget(m_progressBar);
+    m_cancelButton = new Button(QStringLiteral("取消检测"), page);
+    m_cancelButton->setVariant(Button::Variant::kSecondary);
+    m_cancelButton->setIcon(Icon::kClose);
+    connect(m_cancelButton, &QAbstractButton::clicked, this, &SetupDialog::cancelDetection);
+    layout->addWidget(m_cancelButton, 0, Qt::AlignLeft);
+    layout->addStretch(1);
+    m_stack->addWidget(page);
+}
+
+void SetupDialog::buildResultStep() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* page = new QWidget(this);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(theme.scaled(t.spaceMd));
+    layout->addWidget(new Label(QStringLiteral("检测结果"), TextRole::kSection, page));
+
+    m_candidateBox = new QComboBox(page);
+    m_candidateBox->setAccessibleName(QStringLiteral("活动实例"));
+    connect(m_candidateBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        m_selected_candidate = m_candidateBox->currentIndex();
+        buildProfile();
+        refreshCandidateView();
+    });
+    m_candidateField = new FormField(QStringLiteral("活动实例"), m_candidateBox, page);
+    m_candidateField->setHint(QStringLiteral("多个候选时在这里选择要接管的实例。"));
+    layout->addWidget(m_candidateField);
+
+    m_resultText = new SelectableText(page);
+    m_resultText->setMinimumHeight(theme.scaled(200.0));
+    layout->addWidget(m_resultText, 1);
+
+    m_resultError = new Label(QString(), TextRole::kDanger, page);
+    m_resultError->setWordWrap(true);
+    m_resultError->setSelectable(true);
+    layout->addWidget(m_resultError);
+    layout->addWidget(new Label(QStringLiteral("路径与错误信息可以选择并复制。"), TextRole::kCaption,
+                                page));
+    m_stack->addWidget(page);
+}
+
+void SetupDialog::updateNavigation() {
+    m_stack->setEnabled(!m_profileCommitPending);
+    m_backButton->setText(m_profileCommitPending ? QStringLiteral("取消")
+                                               : QStringLiteral("上一步"));
+    if (m_profileCommitPending) {
+        m_stepLabel->setText(QStringLiteral("正在核对恢复状态并保存档案，可取消"));
+        m_backButton->setEnabled(true);
+        m_nextButton->setText(QStringLiteral("正在保存…"));
+        m_nextButton->setEnabled(false);
+        return;
+    }
+    const int step = m_stack->currentIndex();
+    const bool detecting = detectionRunning();
+    m_backButton->setEnabled(step != 0 && step != 2);
+    switch (step) {
+        case 0:
+            m_stepLabel->setText(QStringLiteral("第 1 步 / 共 4 步 · 选择来源"));
+            m_nextButton->setText(QStringLiteral("下一步"));
+            m_nextButton->setEnabled(true);
+            break;
+        case 1:
+            m_stepLabel->setText(QStringLiteral("第 2 步 / 共 4 步 · 配置"));
+            m_nextButton->setText(m_branch == kExisting ? QStringLiteral("开始检测")
+                                      : m_branch == kPeer ? QStringLiteral("连接并接收")
+                                                         : QStringLiteral("确认配置"));
+            m_nextButton->setEnabled(true);
+            break;
+        case 2:
+            m_stepLabel->setText(QStringLiteral("第 3 步 / 共 4 步 · 检测"));
+            m_nextButton->setText(detecting ? QStringLiteral("检测中…") : QStringLiteral("继续"));
+            m_nextButton->setEnabled(!detecting);
+            break;
+        default: {
+            m_stepLabel->setText(QStringLiteral("第 4 步 / 共 4 步 · 完成"));
+            const bool existing = m_branch == kExisting;
+            const bool ready = existing ? (!m_candidates.empty() && validate_profile(m_profile).ok())
+                                        : (m_branch == kGithub && m_detectionError.isEmpty() &&
+                                           (m_sourceBox->currentIndex() == 0 ||
+                                            !m_githubMirror->text().trimmed().isEmpty()));
+            m_nextButton->setText(existing ? QStringLiteral("完成并保存档案")
+                                           : QStringLiteral("继续安装"));
+            m_nextButton->setEnabled(ready);
+            break;
+        }
+    }
+}
+
+void SetupDialog::selectBranch(int branch) {
+    if (m_profileCommitPending) return;
+    m_branch = qBound(0, branch, 2);
+    if (auto* branchStack = findChild<QStackedWidget*>(QStringLiteral("branchStack"))) {
+        branchStack->setCurrentIndex(m_branch);
+    }
+    for (int i = 0; i < m_branchCards.size(); ++i) {
+        const bool available = true;
+        m_branchCards[i]->setVariant(i == m_branch ? Button::Variant::kPrimary
+                                                   : Button::Variant::kSecondary);
+        m_branchCards[i]->setEnabled(available);
+    }
+    updateNavigation();
+}
+
+void SetupDialog::setFolderPath(const QString& path) {
+    if (m_profileCommitPending) return;
+    if (m_branch == kPeer && m_peerPath != nullptr) {
+        m_peerPath->setText(path);
+        if (m_peerPathField != nullptr) m_peerPathField->clearError();
+    } else if (m_branch == kGithub && m_githubPath != nullptr) {
+        m_githubPath->setText(path);
+        if (m_githubField != nullptr) m_githubField->clearError();
+    } else if (m_existingPath != nullptr) {
+        m_existingPath->setText(path);
+        if (m_existingField != nullptr) m_existingField->clearError();
+    }
+    updateNavigation();
+}
+
+QString SetupDialog::folderPath() const {
+    if (m_branch == kGithub && m_githubPath != nullptr) {
+        return m_githubPath->text().trimmed();
+    }
+    if (m_branch == kPeer && m_peerPath != nullptr) {
+        return m_peerPath->text().trimmed();
+    }
+    if (m_existingPath != nullptr && !m_existingPath->text().trimmed().isEmpty()) {
+        return m_existingPath->text().trimmed();
+    }
+    return m_githubPath != nullptr ? m_githubPath->text().trimmed() : QString();
+}
+
+void SetupDialog::nextStep() {
+    if (m_profileCommitPending) return;
+    m_stack->setCurrentIndex(m_stack->currentIndex() + 1);
+    updateNavigation();
+}
+
+void SetupDialog::previousStep() {
+    if (m_profileCommitPending) {
+        reject();
+        return;
+    }
+    m_stack->setCurrentIndex(qMax(0, m_stack->currentIndex() - 1));
+    updateNavigation();
+}
+
+bool SetupDialog::hasFieldError() const {
+    const bool existingError = m_existingField != nullptr && m_existingField->hasError();
+    const bool githubError = m_githubField != nullptr && m_githubField->hasError();
+    const bool peerPathError = m_peerPathField != nullptr && m_peerPathField->hasError();
+    return existingError || githubError || peerPathError;
+}
+
+bool SetupDialog::detectionRunning() const {
+    return m_session != Session::kIdle;
+}
+
+bool SetupDialog::detectionScanning() const {
+    // True from the start of the scan until its result has been published, so a
+    // caller that waits for false always finds a complete result.
+    return m_session == Session::kScanning && m_run != nullptr;
+}
+
+QString SetupDialog::activeCandidateRelativePath() const {
+    if (m_selected_candidate < 0 || m_selected_candidate >= static_cast<int>(m_candidates.size())) {
+        return QString();
+    }
+    return text_from_utf8(m_candidates[static_cast<std::size_t>(m_selected_candidate)]
+                              .relative_path);
+}
+
+void SetupDialog::validateAndDetect() {
+    if (m_profileCommitPending) return;
+    m_existingField->clearError();
+    m_githubField->clearError();
+    m_peerPathField->clearError();
+    m_profileError.clear();
+    if (m_resultError != nullptr) {
+        m_resultError->setText(QString());
+    }
+
+    if (m_branch == kExisting) {
+        const QString path = m_existingPath->text().trimmed();
+        if (path.isEmpty()) {
+            m_existingField->setError(QStringLiteral("请选择酒馆目录，或切换到其他来源。"));
+            m_existingPath->setFocus();
+            updateNavigation();
+            return;
+        }
+        const QFileInfo info(path);
+        if (!info.exists() || !info.isDir()) {
+            m_existingField->setError(
+                QStringLiteral("目录不存在或不可访问：%1（请重新选择）").arg(path));
+            m_existingPath->setFocus();
+            updateNavigation();
+            return;
+        }
+        startDetection(canonical_directory(path));
+        return;
+    }
+
+    if (m_branch == kGithub) {
+        const QString path = m_githubPath->text().trimmed();
+        if (path.isEmpty()) {
+            m_githubField->setError(QStringLiteral("请填写安装位置后再继续。"));
+            m_githubPath->setFocus();
+            updateNavigation();
+            return;
+        }
+        const QDir target(path);
+        const QFileInfo info(path);
+        if (info.exists() && !info.isDir()) {
+            m_githubField->setError(QStringLiteral("安装位置已存在同名文件：%1").arg(path));
+            m_githubPath->setFocus();
+            updateNavigation();
+            return;
+        }
+        const QString parent = info.exists() ? path : target.absolutePath();
+        const QFileInfo parentInfo(parent);
+        const QString writable_root = parentInfo.exists() ? parent : parentInfo.absolutePath();
+        if (!QFileInfo(writable_root).isWritable()) {
+            m_githubField->setError(
+                QStringLiteral("安装位置不可写：%1（请换一个目录或调整权限）").arg(writable_root));
+            m_githubPath->setFocus();
+            updateNavigation();
+            return;
+        }
+        if (m_sourceBox->currentIndex() == 1 && m_githubMirror->text().trimmed().isEmpty()) {
+            m_githubMirrorField->setError(QStringLiteral("请输入镜像地址，或选择官方源。"));
+            m_githubMirror->setFocus();
+            updateNavigation();
+            return;
+        }
+        AppSettings::instance().setDownloadSource(m_sourceBox->currentIndex() == 1
+                                                      ? QStringLiteral("mirror")
+                                                      : QStringLiteral("official"));
+        AppSettings::instance().setGitMirror(m_githubMirror->text().trimmed());
+        m_session = Session::kIdle;
+        m_cancelled = false;
+        m_detectionError.clear();
+        m_candidates.clear();
+        m_detection = core::DetectionResult{};
+        m_summary = QStringLiteral(
+                        "安装位置：%1\n下载源：%2\n\n配置已确认。真实源码获取、依赖准备与版本对齐"
+                        "将在安装页获取源码、准备依赖并验证运行条件；任务成功后写入档案。")
+                        .arg(QDir::toNativeSeparators(canonical_directory(path)),
+                             m_sourceBox->currentText());
+        m_candidateField->setVisible(false);
+        if (m_resultText != nullptr) {
+            m_resultText->setContent(m_summary);
+        }
+        m_stack->setCurrentIndex(3);
+        updateNavigation();
+        return;
+    }
+
+    importFromPhone();
+}
+
+bool SetupDialog::importFromPhone() {
+    const QString requested = QDir::cleanPath(
+        QFileInfo(m_peerPath->text().trimmed()).absoluteFilePath());
+    if (m_peerPath->text().trimmed().isEmpty() || QDir(requested).isRoot()) {
+        m_peerPathField->setError(QStringLiteral("请选择酒馆目录。"));
+        m_peerPath->setFocus();
+        updateNavigation();
+        return false;
+    }
+    const QFileInfo targetInfo(requested);
+    if (targetInfo.isSymLink() || (targetInfo.exists() && !targetInfo.isDir())) {
+        m_peerPathField->setError(QStringLiteral("目标位置不可用，请选择普通文件夹。"));
+        updateNavigation();
+        return false;
+    }
+    if (targetInfo.exists()) {
+        QStringList preview;
+        const QFileInfoList entries = QDir(requested).entryInfoList(
+            QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+        for (int index = 0; index < qMin(entries.size(), 8); ++index) {
+            preview.append(entries.at(index).fileName());
+        }
+        if (!entries.isEmpty()) {
+            m_peerPathField->setError(
+                QStringLiteral("目标已有内容，现场已保留。请预览后选择空目录：%1")
+                    .arg(preview.join(QStringLiteral("、"))));
+            updateNavigation();
+            return false;
+        }
+    }
+
+    const QString parent = QFileInfo(requested).absolutePath();
+    const QFileInfo parentInfo(parent);
+    if (!parentInfo.isDir() || parentInfo.isSymLink() || !parentInfo.isWritable()) {
+        m_peerPathField->setError(QStringLiteral("目标所在文件夹不可写，请选择其他位置。"));
+        updateNavigation();
+        return false;
+    }
+
+    QString identityPath = qEnvironmentVariable("STSYNC_NATIVE_IDENTITY_FILE");
+    if (identityPath.isEmpty()) {
+        const QString isolatedSettings = qEnvironmentVariable("STSYNC_SETTINGS_FILE");
+        identityPath = isolatedSettings.isEmpty()
+                           ? QDir(QStandardPaths::writableLocation(
+                                      QStandardPaths::AppLocalDataLocation))
+                                 .absoluteFilePath(QStringLiteral("native/identity.dpapi"))
+                           : QDir(QFileInfo(isolatedSettings).absolutePath())
+                                 .absoluteFilePath(QStringLiteral("native/identity.dpapi"));
+    }
+    QString appDataRoot = qEnvironmentVariable("STSYNC_DATA_DIR");
+    if (appDataRoot.isEmpty()) {
+        appDataRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    }
+    const QString receiveRoot = QDir(appDataRoot).absoluteFilePath(
+        QStringLiteral("setup/phone-receive"));
+    // Acquire before the first write. Declared before the connection and staging
+    // objects so their cleanup also finishes before recovery can acquire access.
+    const auto recoveryLease = application_recovery_barrier().writer();
+    if (!recoveryLease) {
+        m_peerPathField->setError(QStringLiteral(
+            "事务恢复正在进行或仍有未解决项，恢复闸门已阻止手机接收和导入。"
+            "请先完成恢复核对后重试；未创建接收目录，目标目录保持原样。"));
+        m_peerPill->setStatus(Icon::kAlert, QStringLiteral("等待事务恢复完成"),
+                              StatusPill::Tone::kWarning);
+        updateNavigation();
+        return false;
+    }
+    if (!QDir().mkpath(receiveRoot)) {
+        m_peerPathField->setError(QStringLiteral("无法准备接收位置，请检查应用存储空间。"));
+        updateNavigation();
+        return false;
+    }
+
+    NativeConnectionDialog connection(identityPath, this);
+    connection.setReceiveDestination(receiveRoot);
+    connection.exec();
+    QVector<NativeTaskRecord> records = connection.latestVerifiedReceivedTasks();
+    if (records.isEmpty()) {
+        m_peerPill->setStatus(Icon::kAlert, QStringLiteral("手机共享内容尚未完整接收并校验"),
+                              StatusPill::Tone::kWarning);
+        updateNavigation();
+        return false;
+    }
+
+    const QString receiveRootCanonical = QDir::fromNativeSeparators(
+        QFileInfo(receiveRoot).canonicalFilePath());
+    if (receiveRootCanonical.isEmpty()) {
+        m_peerPathField->setError(QStringLiteral("接收位置不可访问，请重试连接。"));
+        updateNavigation();
+        return false;
+    }
+    QVector<NativeTaskRecord> currentReceiveRecords;
+    currentReceiveRecords.reserve(records.size());
+    for (const NativeTaskRecord& record : records) {
+        const QString stagedPath = QDir::fromNativeSeparators(
+            QFileInfo(record.staged_content_path).canonicalFilePath());
+        if (!stagedPath.isEmpty() && path_is_within(stagedPath, receiveRootCanonical)) {
+            currentReceiveRecords.push_back(record);
+        }
+    }
+    if (currentReceiveRecords.isEmpty()) {
+        m_peerPathField->setError(QStringLiteral("当前接收位置没有可导入的完整资料，请重新接收。"));
+        updateNavigation();
+        return false;
+    }
+    records = std::move(currentReceiveRecords);
+    QTemporaryDir staging(QDir(parent).filePath(QStringLiteral(".stsync-phone-XXXXXX")));
+    if (!staging.isValid()) {
+        m_peerPathField->setError(QStringLiteral("无法创建导入暂存，请检查磁盘空间和权限。"));
+        updateNavigation();
+        return false;
+    }
+    QHash<QString, QString> seenPaths;
+    for (const NativeTaskRecord& record : records) {
+        if (record.mapping_id != records.first().mapping_id ||
+            record.root_id != records.first().root_id || record.state != QStringLiteral("verified")) {
+            m_peerPathField->setError(QStringLiteral("接收内容包含不同共享目录，请重新选择一组内容。"));
+            updateNavigation();
+            return false;
+        }
+        const QByteArray pathBytes = record.path.toUtf8();
+        const std::string relative(pathBytes.constData(), static_cast<std::size_t>(pathBytes.size()));
+        const auto normalized = core::normalize_relative_path(relative, core::PathRules::windows());
+        if (!normalized.ok() || normalized.path.value != relative || relative.find('\\') != std::string::npos) {
+            m_peerPathField->setError(QStringLiteral("接收清单包含无效路径，未导入任何文件。"));
+            updateNavigation();
+            return false;
+        }
+        const QString relativeText = QString::fromUtf8(relative.c_str());
+        const QString key = relativeText.toCaseFolded();
+        if (seenPaths.contains(key)) {
+            if (seenPaths.value(key) != record.digest) {
+                m_peerPathField->setError(QStringLiteral("接收清单含有重名冲突，目标目录保持原样。"));
+                updateNavigation();
+                return false;
+            }
+            continue;
+        }
+        seenPaths.insert(key, record.digest);
+
+        const QString sourcePath = QDir::fromNativeSeparators(
+            QFileInfo(record.staged_content_path).canonicalFilePath());
+        if (sourcePath.isEmpty() || !path_is_within(sourcePath, receiveRootCanonical) ||
+            QFileInfo(record.staged_content_path).isSymLink() ||
+            !QFileInfo(sourcePath).isFile() || QFileInfo(sourcePath).isSymLink() ||
+            record.size_bytes > 8ULL * 1024 * 1024 * 1024 ||
+            !record.digest.startsWith(QStringLiteral("sha256:"))) {
+            m_peerPathField->setError(QStringLiteral("已校验暂存已失效，请重新接收该目录。"));
+            updateNavigation();
+            return false;
+        }
+
+        QString digest = record.digest.mid(QStringLiteral("sha256:").size()).toLower();
+        if (digest.size() != 64) {
+            m_peerPathField->setError(QStringLiteral("接收记录摘要无效，未导入任何文件。"));
+            updateNavigation();
+            return false;
+        }
+        const QString outputPath = QDir(staging.path()).filePath(relativeText);
+        const QFileInfo outputInfo(outputPath);
+        const QString outputParent = QDir::cleanPath(outputInfo.absolutePath());
+        const QString stagingRoot = QDir::cleanPath(staging.path());
+        if (!QDir().mkpath(outputInfo.absolutePath()) || outputInfo.isSymLink() ||
+            (outputParent != stagingRoot && !path_is_within(outputParent, stagingRoot))) {
+            m_peerPathField->setError(QStringLiteral("无法安全准备导入文件，请检查接收路径。"));
+            updateNavigation();
+            return false;
+        }
+        QFile input(sourcePath);
+        QSaveFile output(outputPath);
+        output.setDirectWriteFallback(false);
+        if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) {
+            m_peerPathField->setError(QStringLiteral("无法读取或写入接收文件，请检查磁盘空间和权限。"));
+            updateNavigation();
+            return false;
+        }
+        core::Sha256 hash;
+        quint64 copied = 0;
+        while (!input.atEnd()) {
+            const QByteArray bytes = input.read(256 * 1024);
+            if (bytes.isEmpty() && input.error() != QFileDevice::NoError) break;
+            hash.update(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+            copied += static_cast<quint64>(bytes.size());
+            if (output.write(bytes) != bytes.size()) break;
+        }
+        const QString actual = QString::fromStdString(core::to_lower_hex(hash.finish()));
+        if (input.error() != QFileDevice::NoError || output.error() != QFileDevice::NoError ||
+            copied != record.size_bytes || actual != digest || !output.commit()) {
+            m_peerPathField->setError(QStringLiteral("接收文件复验失败，目标目录保持原样。"));
+            updateNavigation();
+            return false;
+        }
+    }
+
+    for (const QString& requiredFile :
+         {QStringLiteral("server.js"), QStringLiteral("package.json"),
+          QStringLiteral("package-lock.json"), QStringLiteral("default/config.yaml")}) {
+        const QFileInfo requiredInfo(QDir(staging.path()).filePath(requiredFile));
+        if (!requiredInfo.isFile() || requiredInfo.isSymLink()) {
+            m_peerPathField->setError(QStringLiteral(
+                "接收内容缺少酒馆运行所需文件。请在手机更新共享内容后重新接收。"));
+            updateNavigation();
+            return false;
+        }
+    }
+
+    const QString user_data_root = QDir(staging.path()).filePath(QStringLiteral("data/default-user"));
+    QFileInfo user_data_info(user_data_root);
+    if (user_data_info.exists() && (user_data_info.isSymLink() || !user_data_info.isDir())) {
+        m_peerPathField->setError(QStringLiteral("初始化资料目录无法安全使用，接收内容仍保留在暂存区。"));
+        updateNavigation();
+        return false;
+    }
+    if (!user_data_info.exists() && !QDir().mkpath(user_data_root)) {
+        m_peerPathField->setError(QStringLiteral("无法准备首次运行资料，接收内容仍保留在暂存区。"));
+        updateNavigation();
+        return false;
+    }
+    const QString initial_settings_path = QDir(user_data_root).filePath(QStringLiteral("settings.json"));
+    const QFileInfo initial_settings_info(initial_settings_path);
+    if (initial_settings_info.exists()) {
+        if (initial_settings_info.isSymLink() || !initial_settings_info.isFile()) {
+            m_peerPathField->setError(QStringLiteral("初始化资料无法安全使用，接收内容仍保留在暂存区。"));
+            updateNavigation();
+            return false;
+        }
+    } else {
+        QSaveFile initial_settings(initial_settings_path);
+        initial_settings.setDirectWriteFallback(false);
+        const QByteArray empty_settings = QByteArrayLiteral("{}");
+        if (!initial_settings.open(QIODevice::WriteOnly) ||
+            initial_settings.write(empty_settings) != empty_settings.size() ||
+            !initial_settings.commit()) {
+            m_peerPathField->setError(QStringLiteral("无法准备首次运行资料，接收内容仍保留在暂存区。"));
+            updateNavigation();
+            return false;
+        }
+    }
+
+    ScanOptions scanOptions;
+    const ScanResult scan = scan_directory_tree(path_from_utf8(utf8_from_text(staging.path())),
+                                                scanOptions);
+    const core::DetectionResult detection = core::detect_tavern_layout(
+        to_directory_observations(scan));
+    if (!scan.ok() || detection.candidates.empty()) {
+        m_peerPill->setStatus(Icon::kAlert, QStringLiteral("接收内容尚未组成完整酒馆目录"),
+                              StatusPill::Tone::kWarning);
+        m_peerPathField->setError(QStringLiteral("暂存内容缺少完整酒馆入口，目标未修改。"
+                                                 "返回连接窗口接收剩余文件后重试。"));
+        updateNavigation();
+        return false;
+    }
+
+    // Recheck the destination after the network transfer so a concurrent local
+    // edit is preserved and reported as a conflict.
+    if (QFileInfo::exists(requested)) {
+        const QFileInfoList entries = QDir(requested).entryInfoList(
+            QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+        if (QFileInfo(requested).isSymLink() || !entries.isEmpty() || !QDir().rmdir(requested)) {
+            m_peerPathField->setError(QStringLiteral("导入期间目标出现了内容，现场已保留。请复查后选择空目录。"));
+            updateNavigation();
+            return false;
+        }
+    }
+    const QString stageName = QFileInfo(staging.path()).fileName();
+    const QString targetName = QFileInfo(requested).fileName();
+    if (targetName.isEmpty() || !QDir(parent).rename(stageName, targetName)) {
+        if (targetInfo.exists()) QDir().mkpath(requested);
+        m_peerPathField->setError(QStringLiteral("导入未完成，目标内容保持原样。请检查磁盘空间和权限。"));
+        updateNavigation();
+        return false;
+    }
+
+    m_receivedFromPeer = true;
+    m_existingPath->setText(QDir::toNativeSeparators(requested));
+    selectBranch(kExisting);
+    m_peerPill->setStatus(Icon::kCheck,
+                          QStringLiteral("已导入并校验 %1 项文件").arg(seenPaths.size()),
+                          StatusPill::Tone::kSuccess);
+    startDetection(requested);
+    return true;
+}
+
+void SetupDialog::beginDetection() {
+    validateAndDetect();
+}
+
+bool SetupDialog::attemptDetection() {
+    validateAndDetect();
+    return detectionRunning();
+}
+
+void SetupDialog::startDetection(const QString& root) {
+    if (m_worker.joinable()) {
+        m_worker.join();
+    }
+    m_run = std::make_shared<SetupDetectionRun>();
+    m_session = Session::kScanning;
+    m_cancelled = false;
+    m_detectionError.clear();
+    m_candidates.clear();
+    m_detection = core::DetectionResult{};
+    m_selected_candidate = 0;
+    m_scanned_directories = 0;
+    m_file_count = 0;
+    m_byte_count = 0;
+    m_unreadable_count = 0;
+    m_skipped_directories = 0;
+    m_root_readable = true;
+    m_summary.clear();
+    m_profileError.clear();
+    if (m_resultError != nullptr) {
+        m_resultError->setText(QString());
+    }
+    m_candidateField->setVisible(false);
+    m_resultText->setContent(QString());
+    m_progressBar->setValue(0);
+    if (Theme::instance().reduceMotion()) {
+        // A moving busy indicator is a continuous animation; without motion the
+        // counted directories carry the progress instead.
+        m_progressBar->setRange(0, 100);
+    } else {
+        m_progressBar->setRange(0, 0);
+    }
+    setProgressText(QStringLiteral("正在读取目录结构…"));
+    m_stack->setCurrentIndex(2);
+
+    const std::shared_ptr<SetupDetectionRun> run = m_run;
+    const std::filesystem::path scanned_root = path_from_utf8(profile_root_text(root));
+    SetupDialog* self = this;
+    m_worker = std::thread([run, scanned_root, self] {
+        ScanOptions options;
+        // Local management directories are skipped by the platform scan as well
+        // as by the core, so the walk stays bounded on a real installation.
+        for (const core::ExclusionRule& rule : core::default_exclusion_rules()) {
+            if (!rule.pattern.empty() && rule.pattern.back() != '*' &&
+                rule.pattern.find('/') == std::string::npos) {
+                options.skip_directories.push_back(rule.pattern);
+            }
+        }
+        options.cancelled = [run] { return run->cancel.load(std::memory_order_relaxed); };
+        options.progress = [run](const std::string& relative_path, std::size_t index) {
+            run->scanned.store(static_cast<int>(index), std::memory_order_relaxed);
+            {
+                std::lock_guard<std::mutex> guard(run->mutex);
+                run->current_path = relative_path;
+            }
+            return !run->cancel.load(std::memory_order_relaxed);
+        };
+
+        ScanResult scan = scan_directory_tree(scanned_root, options);
+        if (run->cancel.load(std::memory_order_relaxed)) {
+            run->done.store(true, std::memory_order_release);
+            return;
+        }
+        std::vector<core::DirectoryObservation> observations = to_directory_observations(scan);
+        core::DetectOptions detect;
+        // Management directories (.git, node_modules, sync metadata) carry their
+        // marker on their own observation and are skipped, so a tavern that
+        // contains them is still evaluated by its entry, manifest and asset
+        // markers.
+        detect.skip_managed_directories = true;
+        core::DetectionResult detection = detect_tavern_layout(observations, detect);
+        {
+            std::lock_guard<std::mutex> guard(run->mutex);
+            run->scan = std::move(scan);
+            run->observations = std::move(observations);
+            run->detection = std::move(detection);
+        }
+        run->done.store(true, std::memory_order_release);
+        // Publish the result on the next event loop turn instead of waiting for
+        // the progress poll, so the interface leaves the scanning phase as soon
+        // as the walk is over. A destroyed dialog simply drops the call.
+        SetupDialog* dialog = self;
+        QMetaObject::invokeMethod(
+            dialog, [dialog] { dialog->pollDetection(); }, Qt::QueuedConnection);
+    });
+
+    m_pollTimer->start();
+    updateNavigation();
+}
+
+void SetupDialog::pollDetection() {
+    if (m_run == nullptr) {
+        return;
+    }
+    const int scanned = m_run->scanned.load(std::memory_order_relaxed);
+    std::string current;
+    {
+        std::lock_guard<std::mutex> guard(m_run->mutex);
+        current = m_run->current_path;
+    }
+    QString text = QStringLiteral("已读取 %1 个目录").arg(scanned);
+    if (!current.empty()) {
+        text += QStringLiteral(" · 当前：%1").arg(text_from_utf8(current));
+    }
+    setProgressText(text);
+    if (m_run->done.load(std::memory_order_acquire)) {
+        applyDetectionResult();
+    }
+}
+
+void SetupDialog::setProgressText(const QString& text) {
+    if (m_progressLabel != nullptr) {
+        m_progressLabel->setText(text);
+    }
+}
+
+void SetupDialog::resetSummary() {
+    if (!m_summary.isEmpty() && m_resultText != nullptr) {
+        m_resultText->setContent(m_summary);
+    }
+}
+
+void SetupDialog::applyDetectionResult() {
+    if (m_run == nullptr || m_session != Session::kScanning) {
+        // A cancelled or already published run is discarded here.
+        return;
+    }
+    m_pollTimer->stop();
+
+    ScanResult scan;
+    core::DetectionResult detection;
+    std::string current;
+    {
+        std::lock_guard<std::mutex> guard(m_run->mutex);
+        current = m_run->current_path;
+        scan = m_run->scan;
+        detection = m_run->detection;
+    }
+
+    if (scan.cancelled) {
+        m_session = Session::kIdle;
+        m_cancelled = true;
+        setProgressText(QStringLiteral("检测已取消，未写入任何档案。"));
+        return;
+    }
+
+    m_session = Session::kReview;
+    m_scanned_directories = scan.directories.size();
+    m_file_count = scan.file_count;
+    m_byte_count = scan.byte_count;
+    m_unreadable_count = scan.unreadable_count();
+    m_root_readable = scan.root_readable;
+    m_detection = detection;
+    m_candidates = detection.candidates;
+    m_skipped_directories = detection.skipped_directories;
+    m_selected_candidate = 0;
+    m_progressBar->setRange(0, 100);
+    m_progressBar->setValue(100);
+
+    QStringList lines;
+    lines.append(QStringLiteral("根目录：%1").arg(m_existingPath->text().trimmed()));
+    lines.append(QStringLiteral("已读取目录 %1 个，文件 %2 个，合计 %3")
+                     .arg(m_scanned_directories)
+                     .arg(m_file_count)
+                     .arg(human_bytes(m_byte_count)));
+    if (m_unreadable_count > 0) {
+        lines.append(QStringLiteral("不可读目录 %1 个，已跳过并记录。").arg(m_unreadable_count));
+    }
+    if (!m_root_readable) {
+        lines.append(QStringLiteral("结论：所选目录无法读取，请检查路径与权限。"));
+        m_detectionError = QStringLiteral("所选目录无法读取，请检查路径与权限。");
+        m_progressLabel->setText(QStringLiteral("目录不可读"));
+    } else if (m_candidates.empty()) {
+        lines.append(QStringLiteral("结论：未发现酒馆实例。判定依据是入口文件与官方软件包声明，"
+                                    "不依据目录名；请确认所选目录包含 SillyTavern 的 server.js "
+                                    "与 package.json。"));
+        m_detectionError = QStringLiteral("未在该目录中识别到酒馆实例，请选择包含酒馆的目录。");
+        m_progressLabel->setText(QStringLiteral("未发现酒馆实例"));
+    } else {
+        m_detectionError.clear();
+        m_progressLabel->setText(
+            QStringLiteral("检测完成：发现 %1 个酒馆实例").arg(m_candidates.size()));
+    }
+
+    if (const core::TavernCandidate* primary = detection.primary()) {
+        lines.append(QString());
+        lines.append(QStringLiteral("布局：%1（%2）")
+                         .arg(text_from_utf8(label_for_layout_kind(primary->kind)),
+                              describe_relative(primary->relative_path)));
+    }
+    if (!detection.material_space_root.empty() || !detection.launcher_root.empty()) {
+        lines.append(QStringLiteral("Launcher：%1 · 资料空间：%2")
+                         .arg(describe_relative(detection.launcher_root),
+                              detection.material_space_root.empty()
+                                  ? QStringLiteral("所选目录")
+                                  : describe_relative(detection.material_space_root)));
+    }
+
+    if (!m_candidates.empty()) {
+        lines.append(QString());
+        lines.append(QStringLiteral("候选（%1）：").arg(m_candidates.size()));
+        const std::size_t shown = std::min<std::size_t>(m_candidates.size(), 20);
+        for (std::size_t index = 0; index < shown; ++index) {
+            const core::TavernCandidate& candidate = m_candidates[index];
+            lines.append(QStringLiteral("%1. %2 · 置信度 %3 · 版本 %4 · 标记 %5")
+                             .arg(index + 1)
+                             .arg(describe_relative(candidate.relative_path))
+                             .arg(candidate.confidence)
+                             .arg(candidate.version.empty() ? QStringLiteral("未读取到")
+                                                            : text_from_utf8(candidate.version))
+                             .arg(describe_markers(candidate.markers)));
+            if (!candidate.entry_relative_path.empty()) {
+                std::string entry = candidate.entry_relative_path;
+                if (!candidate.relative_path.empty() &&
+                    entry.rfind(candidate.relative_path + "/", 0) == 0) {
+                    entry = entry.substr(candidate.relative_path.size() + 1);
+                }
+                lines.append(QStringLiteral("   入口：%1").arg(text_from_utf8(entry)));
+            }
+            lines.append(QStringLiteral("   用户资料目录数：%1 · 资料根：%2")
+                             .arg(candidate.user_directory_count)
+                             .arg(candidate.has_data_root ? QStringLiteral("存在")
+                                                          : QStringLiteral("未发现")));
+        }
+    }
+
+    if (!detection.notes.empty()) {
+        lines.append(QString());
+        lines.append(QStringLiteral("说明项："));
+        for (const core::DetectionNoteRecord& note : detection.notes) {
+            lines.append(QStringLiteral("· %1 — %2")
+                             .arg(text_from_utf8(label_for_detection_note(note.note)),
+                                  describe_relative(note.relative_path)));
+        }
+    }
+    if (!scan.notes.empty()) {
+        lines.append(QString());
+        lines.append(QStringLiteral("读取记录（%1）：").arg(scan.notes.size()));
+        const std::size_t shown = std::min<std::size_t>(scan.notes.size(), 12);
+        for (std::size_t index = 0; index < shown; ++index) {
+            const ScanNote& note = scan.notes[index];
+            lines.append(QStringLiteral("· %1 — %2")
+                             .arg(describe_relative(note.relative_path),
+                                  text_from_utf8(note.detail)));
+        }
+        if (scan.notes.size() > shown) {
+            lines.append(QStringLiteral("· 其余 %1 条见任务区日志")
+                             .arg(scan.notes.size() - shown));
+        }
+    }
+    if (m_skipped_directories > 0) {
+        lines.append(QStringLiteral("按默认规则跳过的管理目录：%1 个").arg(m_skipped_directories));
+    }
+    m_summary = lines.join(QLatin1Char('\n'));
+    // The profile is built first so the candidate view can show a validation
+    // error from the same result.
+    buildProfile();
+    refreshCandidateView();
+    m_stack->setCurrentIndex(3);
+    updateNavigation();
+}
+
+void SetupDialog::refreshCandidateView() {
+    if (m_resultText != nullptr) {
+        QString text = m_summary;
+        if (!m_profileError.isEmpty()) {
+            text += QStringLiteral("\n\n档案尚未保存：\n%1").arg(m_profileError);
+        }
+        m_resultText->setContent(text);
+    }
+    if (m_resultError != nullptr) {
+        m_resultError->setText(m_profileError);
+    }
+
+    const bool has_candidates = !m_candidates.empty();
+    m_candidateField->setVisible(has_candidates);
+    if (!has_candidates) {
+        m_candidateBox->clear();
+        return;
+    }
+    const int previous = m_selected_candidate;
+    m_candidateBox->blockSignals(true);
+    m_candidateBox->clear();
+    for (const core::TavernCandidate& candidate : m_candidates) {
+        m_candidateBox->addItem(QStringLiteral("%1 · 置信度 %2 · %3")
+                                    .arg(describe_relative(candidate.relative_path))
+                                    .arg(candidate.confidence)
+                                    .arg(text_from_utf8(label_for_layout_kind(candidate.kind))));
+    }
+    m_selected_candidate = qBound(0, previous, static_cast<int>(m_candidates.size()) - 1);
+    m_candidateBox->setCurrentIndex(m_selected_candidate);
+    m_candidateBox->blockSignals(false);
+}
+
+void SetupDialog::buildProfile() {
+    if (m_profileCommitPending) return;
+    m_profile = Profile{};
+    m_profileError.clear();
+    if (m_branch != kExisting || m_candidates.empty()) {
+        updateNavigation();
+        return;
+    }
+
+    const int index = qBound(0, m_selected_candidate, static_cast<int>(m_candidates.size()) - 1);
+    const core::TavernCandidate& chosen = m_candidates[static_cast<std::size_t>(index)];
+    const QString typed_root = m_existingPath->text().trimmed();
+    const QString selected_root =
+        typed_root.isEmpty() ? QString() : canonical_directory(typed_root);
+
+    // Instances are stored relative to the material space, and an instance path
+    // may not be empty, so a tavern that is the selected directory itself is
+    // recorded as the leaf of its parent directory.
+    QString data_space_root = selected_root;
+    if (chosen.relative_path.empty()) {
+        data_space_root = QDir::cleanPath(QFileInfo(selected_root).absolutePath());
+    }
+    const QString leaf = QFileInfo(selected_root).fileName();
+    if (data_space_root.isEmpty() || leaf.isEmpty()) {
+        m_profileError = QStringLiteral("无法确定资料空间根目录，请重新选择目录。");
+        updateNavigation();
+        return;
+    }
+
+    const QString root_text = QDir::toNativeSeparators(data_space_root);
+    Profile existing;
+    const ProfileStore store(path_from_utf8(profile_root_text(m_profileFile)));
+    if (const std::optional<LoadedProfile> loaded = store.load(nullptr)) {
+        if (loaded->profile.data_space_root == profile_root_text(root_text)) {
+            existing = loaded->profile;
+        }
+    }
+
+    m_profile.schema_version = 1;
+    m_profile.profile_id = existing.profile_id.empty()
+                               ? utf8_from_text(stable_id(QStringLiteral("profile-"), root_text))
+                               : existing.profile_id;
+    m_profile.display_name =
+        !existing.display_name.empty()
+            ? existing.display_name
+            : utf8_from_text(leaf.isEmpty() ? QStringLiteral("资料空间") : leaf);
+    m_profile.data_space_root = profile_root_text(root_text);
+    m_profile.launcher_root = m_detection.launcher_root;
+    m_profile.created_utc = existing.created_utc.empty() ? utf8_from_text(utc_now())
+                                                         : existing.created_utc;
+    m_profile.updated_utc = utf8_from_text(utc_now());
+    m_profile.mappings = existing.mappings;
+
+    for (std::size_t order = 0; order < m_candidates.size(); ++order) {
+        const core::TavernCandidate& candidate = m_candidates[order];
+        TavernInstance instance;
+        instance.relative_path = instance_relative_path(candidate, leaf);
+        instance.instance_id = utf8_from_text(
+            stable_id(QStringLiteral("instance-"), root_text + QLatin1Char('|') +
+                                                       text_from_utf8(instance.relative_path)));
+        instance.display_name = candidate.display_name.empty()
+                                    ? instance.relative_path
+                                    : candidate.display_name;
+        // The candidate entry is relative to the scanned root; the profile stores
+        // it relative to the instance directory.
+        std::string entry = candidate.entry_relative_path;
+        if (!candidate.relative_path.empty() &&
+            entry.rfind(candidate.relative_path + "/", 0) == 0) {
+            entry = entry.substr(candidate.relative_path.size() + 1);
+        }
+        instance.entry_relative_path = entry;
+        instance.data_relative_path =
+            candidate.has_data_root || m_receivedFromPeer
+                ? instance.relative_path + "/data"
+                : std::string();
+        instance.version_hint = candidate.version;
+        if (candidate.kind == core::LayoutKind::kTavernInLauncher) {
+            instance.launcher_relative_path = m_detection.launcher_root;
+        }
+        instance.branch = "release";
+        // The commit is read only when the instance carries a git worktree; a
+        // takeover of a plain copy keeps an empty version identity instead of a
+        // guessed one.
+        instance.commit = utf8_from_text(read_git_commit(QDir::toNativeSeparators(
+            text_from_utf8(resolve_relative(profile_root_text(root_text),
+                                            instance.relative_path)))));
+        instance.sync_method = SyncMethod::kFileSync;
+        instance.active = static_cast<int>(order) == index;
+        m_profile.instances.push_back(std::move(instance));
+    }
+
+    m_profile.scope = core::SyncScope{};
+    m_profile.scope.kind = m_wholeSpace != nullptr && m_wholeSpace->isChecked()
+                               ? core::ScopeKind::kWholeMaterialSpace
+                               : core::ScopeKind::kTavernOnly;
+    m_profile.scope.tavern_relative_path =
+        m_profile.instances[static_cast<std::size_t>(index)].relative_path;
+    m_profile.scope.extras.clear();
+    m_profile.scope.exclusions.clear();
+
+    // The profile is only accepted when the frozen validation accepts it.
+    const ProfileReport report = validate_profile(m_profile);
+    if (!report.ok()) {
+        QStringList problems;
+        for (const ProfileIssue& issue : report.blocking) {
+            problems.append(text_from_utf8(issue.detail));
+        }
+        for (const core::MappingIssue& issue : report.mapping_blocking) {
+            problems.append(text_from_utf8(issue.detail));
+        }
+        m_profileError = QStringLiteral("档案校验未通过：%1").arg(problems.join(QStringLiteral("；")));
+    }
+    updateNavigation();
+}
+
+void SetupDialog::cancelDetection() {
+    if (!detectionRunning()) {
+        return;
+    }
+    if (m_run) {
+        m_run->cancel.store(true, std::memory_order_relaxed);
+    }
+    // The session ends now: the worker stops at the next directory boundary and
+    // its result is discarded, so nothing is written and no state is claimed.
+    m_session = Session::kIdle;
+    m_cancelled = true;
+    m_pollTimer->stop();
+    setProgressText(QStringLiteral("检测已取消，未写入任何档案；可重新选择目录后再检测。"));
+    if (m_resultText != nullptr) {
+        m_resultText->setContent(
+            QStringLiteral("检测已取消。\n未修改任何目录内容，未写入任何档案。"));
+    }
+    m_candidates.clear();
+    m_detection = core::DetectionResult{};
+    m_profileError.clear();
+    if (m_resultError != nullptr) {
+        m_resultError->setText(QString());
+    }
+    updateNavigation();
+}
+
+void SetupDialog::finishSetup() {
+    if (m_profileCommitPending || m_profileSaved) return;
+    AppSettings& settings = AppSettings::instance();
+    m_profileError.clear();
+
+    if (m_branch == kExisting) {
+        if (m_candidates.empty()) {
+            m_existingField->setError(QStringLiteral("未识别到酒馆实例，无法写入档案。"));
+            m_stack->setCurrentIndex(1);
+            updateNavigation();
+            return;
+        }
+        if (m_profile.data_space_root.empty() || m_profile.instances.empty()) {
+            buildProfile();
+        }
+        const ProfileReport report = validate_profile(m_profile);
+        if (!report.ok()) {
+            QStringList problems;
+            for (const ProfileIssue& issue : report.blocking) {
+                problems.append(text_from_utf8(issue.detail));
+            }
+            for (const core::MappingIssue& issue : report.mapping_blocking) {
+                problems.append(text_from_utf8(issue.detail));
+            }
+            m_profileError = problems.join(QStringLiteral("；"));
+            m_existingField->setError(QStringLiteral("档案校验未通过，未写入：%1").arg(m_profileError));
+            refreshCandidateView();
+            updateNavigation();
+            return;
+        }
+
+        if (!isSignalConnected(QMetaMethod::fromSignal(&SetupDialog::profileCommitRequested))) {
+            m_profileError = QStringLiteral("未连接档案恢复协调器，请关闭此窗口并从主窗口重新打开首次设置。");
+            m_existingField->setError(m_profileError);
+            refreshCandidateView();
+            updateNavigation();
+            return;
+        }
+
+        m_profile.updated_utc = utf8_from_text(utc_now());
+        const Profile candidate = m_profile;
+        m_pendingProfile = candidate;
+        m_pendingReceivedFromPeer = m_receivedFromPeer;
+        m_profileCommitPending = true;
+        const quint64 generation = ++m_profileCommitGeneration;
+        m_existingField->clearError();
+        refreshCandidateView();
+        updateNavigation();
+        emit profileCommitRequested(candidate, generation);
+        return;
+    }
+
+    if (m_branch == kGithub) {
+        const QString path = QDir::toNativeSeparators(canonical_directory(m_githubPath->text().trimmed()));
+        settings.setProfilePath(path);
+        settings.setProfileOrigin(QStringLiteral("github"));
+        settings.setDownloadSource(m_sourceBox->currentIndex() == 1 ? QStringLiteral("mirror")
+                                                                    : QStringLiteral("official"));
+        settings.setGitMirror(m_githubMirror->text().trimmed());
+        settings.setOnboardingCompleted(false);
+        emit completed(path);
+        accept();
+        return;
+    }
+
+    m_peerPathField->setError(QStringLiteral("请先完成手机目录接收和检测。"));
+    m_stack->setCurrentIndex(1);
+    updateNavigation();
+}
+
+void SetupDialog::confirmProfileCommit(quint64 generation, bool success, const QString& error) {
+    if (!profileCommitPending(generation)) return;
+    m_profileCommitPending = false;
+    if (!success) {
+        m_pendingProfile = Profile{};
+        m_profileError = error.isEmpty() ? QStringLiteral("恢复核对或档案保存未完成，请重试。")
+                                         : error;
+        m_existingField->setError(QStringLiteral("档案未保存：%1").arg(m_profileError));
+        refreshCandidateView();
+        updateNavigation();
+        return;
+    }
+
+    const Profile committed = m_pendingProfile;
+    m_pendingProfile = Profile{};
+    m_profile = committed;
+    m_profileError.clear();
+    m_profileSaved = true;
+    const QString path = QDir::toNativeSeparators(text_from_utf8(committed.data_space_root));
+    AppSettings& settings = AppSettings::instance();
+    settings.setProfilePath(path);
+    settings.setProfileName(text_from_utf8(committed.display_name));
+    settings.setProfileOrigin(m_pendingReceivedFromPeer ? QStringLiteral("peer")
+                                                        : QStringLiteral("existing"));
+    settings.setOnboardingCompleted(!m_pendingReceivedFromPeer);
+    const QPointer<SetupDialog> guard(this);
+    emit profileStored(committed);
+    if (!guard) return;
+    emit completed(path);
+    if (guard) accept();
+}
+
+void SetupDialog::done(int result) {
+    if (m_profileCommitPending) {
+        const quint64 generation = m_profileCommitGeneration;
+        m_profileCommitPending = false;
+        ++m_profileCommitGeneration;
+        m_pendingProfile = Profile{};
+        updateNavigation();
+        const QPointer<SetupDialog> guard(this);
+        emit profileCommitCancelled(generation);
+        if (!guard) return;
+        // An external accept while work is pending cannot claim completion.
+        result = QDialog::Rejected;
+    }
+    QDialog::done(result);
+}
+
+}  // namespace stsync::desktop

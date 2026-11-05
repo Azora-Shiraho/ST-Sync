@@ -335,3 +335,12 @@ if(STSYNC_BUILD_TESTS)
             "$<TARGET_FILE:stsync_animation_tests>")
     set_tests_properties(desktop_animation PROPERTIES TIMEOUT 30 LABELS desktop)
 endif()
+
+# Experimental recovery lives only in explicitly requested, non-shipping tests.
+option(STSYNC_BUILD_RECOVERY_PROTOTYPE_TESTS "Build isolated recovery prototype tests (never production)" OFF)
+if(STSYNC_BUILD_RECOVERY_PROTOTYPE_TESTS)
+    if(NOT STSYNC_BUILD_TESTS)
+        message(FATAL_ERROR "Recovery prototype requires STSYNC_BUILD_TESTS=ON")
+    endif()
+    add_subdirectory(tests/recovery_prototype EXCLUDE_FROM_ALL)
+endif()

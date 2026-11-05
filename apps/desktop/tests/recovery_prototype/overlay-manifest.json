@@ -1,0 +1,106 @@
+[
+  {
+    "path": "src/app/self_check.cpp",
+    "sha256": "ee1f889d870389fd3284db7f3dea6dfa96059b3d8152a33a68d55f13b00e3cd2"
+  },
+  {
+    "path": "src/engine/profile_store.cpp",
+    "sha256": "b9aa8bd97c5324b63bf33a9c8a5688b3daf832878c81ff036b8c2e43514923a4"
+  },
+  {
+    "path": "src/engine/profile_store.hpp",
+    "sha256": "0e6ed5ff610ff7ef629b17243cbae301359ab1ec5019f767a148ee28565b67ff"
+  },
+  {
+    "path": "src/engine/recovery_barrier.hpp",
+    "sha256": "191241fcf1897b3734051a6a56895ba6c8c0ec4e290fae33bc7518bbe891d792"
+  },
+  {
+    "path": "src/engine/recovery_job.hpp",
+    "sha256": "ef9f064ea8cbc0ba5d24851e2ad85290e1e6e79b51bfdfbf85a973b26ae731d1"
+  },
+  {
+    "path": "src/engine/run_state.cpp",
+    "sha256": "7c8259c6e0f9295e6d53d1e278ac7328cdecee162558559f8f2a51385e3aefae"
+  },
+  {
+    "path": "src/engine/run_state.hpp",
+    "sha256": "3e9e58b00f1ac880861a7cdc3fa1e23c363d61d81f3629e2eb2e734564ed2c0d"
+  },
+  {
+    "path": "src/main.cpp",
+    "sha256": "8fb305968cf2a887c1bdbbe29b559fbcbe8f61cda4640cdd52e4d8ba17dca465"
+  },
+  {
+    "path": "src/main_window.cpp",
+    "sha256": "540b047f1d55af9590886c5f65b8c21d4afcb93131b5a74081c3cac7353b7af4"
+  },
+  {
+    "path": "src/main_window.hpp",
+    "sha256": "2704454cd2cabaeea49c789974e5411a2dba3f8ef08513c69be966ac2a1cc91e"
+  },
+  {
+    "path": "src/onboarding/setup_dialog.cpp",
+    "sha256": "245ee8fe028bd1a27dcf9fcce662ce2b944e9844c31afac861342b6522ab0bf5"
+  },
+  {
+    "path": "src/onboarding/setup_dialog.hpp",
+    "sha256": "80d7c5f7fa06c4782e3e9ec40f1f98a720bd4adceb642d80c03a1dbc3cf74a9e"
+  },
+  {
+    "path": "src/pages/legacy_receive_dialog.cpp",
+    "sha256": "0fe21865c739cf6a2847127593c5fcac5200a0bb75094681f422f99c3dd6d207"
+  },
+  {
+    "path": "src/pages/native_deployment_dialog.cpp",
+    "sha256": "4acbe8ea4b8cc64c4d2f71457553b0b88f5de5d2e1087008606481cfabee6c40"
+  },
+  {
+    "path": "src/runtime/install_controller.cpp",
+    "sha256": "76ac29e3f4fee6af3aad5cbc67ccf2e06c15ca91740dad0f03d506bad5147338"
+  },
+  {
+    "path": "src/runtime/native_receive.cpp",
+    "sha256": "ed43d8722f4a84d85669f7a5d4348acc3df1ef734393b9d9b06bb8d3b1df70b4"
+  },
+  {
+    "path": "src/runtime/native_receive.hpp",
+    "sha256": "e7ad8473d94d798589071ae36746cf474957fbe556a2598ac030347cd223f6b9"
+  },
+  {
+    "path": "src/runtime/run_store.cpp",
+    "sha256": "82ac4f0b4980d5a7b581722f525484639a532ec04808a4c16c128d6492ff4a21"
+  },
+  {
+    "path": "src/runtime/run_store.hpp",
+    "sha256": "c7f3993c44bf5a7484f3e595de8487d80d4e65b2c8175e63383b4e8639515060"
+  },
+  {
+    "path": "src/runtime/sync_controller.cpp",
+    "sha256": "f891bfbdf14457188c781f1f72c96ef09c6decbb4063887a12e0a36fca7ec1df"
+  },
+  {
+    "path": "src/runtime/tavern_runner.cpp",
+    "sha256": "0690c3893edcb72fee3196283f0d63c1da20629200b95b9b69dc7716f44a5c81"
+  },
+  {
+    "path": "tests/recovery_process_tests.hpp",
+    "sha256": "32c78ed96e3944f0ddb73bd8546fbf51b9b54888829ec443a726ef3cbc4f5aba"
+  },
+  {
+    "path": "tests/recovery_window_tests.cpp",
+    "sha256": "91f07babdef9f814ec523a92950d60e8c328f25526a9beed6194d43b84f39e1e"
+  },
+  {
+    "path": "tests/runtime_tests.cpp",
+    "sha256": "aaffcf5e90411ae5ee358dc771b1567eb622e318d9d7631aaecd7ba2c99958fb"
+  },
+  {
+    "path": "tests/setup_commit_regression.hpp",
+    "sha256": "30833a4813f61b7bbaf376271a94c4ee30ef333f89c97e6868223d5287bf25e1"
+  },
+  {
+    "path": "tests/source_pause_tests.cpp",
+    "sha256": "7d31cd08436cb9d2b008ff7635fd8ab49fa186e9a2b217ac704ad82cdb40bd44"
+  }
+]
