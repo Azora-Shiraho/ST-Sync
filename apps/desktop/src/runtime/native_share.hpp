@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QFile>
+#include <QLockFile>
 #include <QString>
 #include <cstdint>
 #include <memory>
@@ -24,6 +25,20 @@ struct NativeShareMapping {
     QString grant_token;  // local-only grant epoch; empty for legacy persisted records
 };
 
+// A short-lived publication permit. Its lock serializes a bounded local queue
+// operation with grant/revoke across objects and processes. Release before
+// application callbacks; it cannot retract bytes already queued or transmitted.
+class NativeShareAuthorization {
+public:
+    const NativeShareMapping& mapping() const { return m_mapping; }
+private:
+    friend class NativeShareStore;
+    NativeShareMapping m_mapping;
+    std::unique_ptr<QLockFile> m_lock;
+};
+
+bool same_native_share_grant(const NativeShareMapping& left, const NativeShareMapping& right);
+
 // Persisted per-device share records. Granting again keeps the mapping identity
 // and rotates the root identity when the directory changes; revoking makes every
 // later manifest and file request fail immediately.
@@ -36,14 +51,17 @@ public:
     bool revoke(const QString& peer, QString* error);
     bool mapping(const QString& peer, NativeShareMapping* mapping) const;
     bool any_active() const;
+    // Refresh from disk under the shared lock; no cached grant is authority.
+    // Nonblocking: contention or unreadable/malformed records deny publication.
+    std::unique_ptr<NativeShareAuthorization> authorize(const QString& peer, QString* error) const;
     QString record_path() const { return m_file; }
 
 private:
-    bool save(QString* error);
+    bool read_locked(std::vector<NativeShareMapping>* mappings, QString* error) const;
+    bool save_locked(const std::vector<NativeShareMapping>& mappings, QString* error) const;
     QString m_directory;
     QString m_file;
-    std::vector<NativeShareMapping> m_mappings;
-    bool m_loaded{false};
+
 };
 
 // §14.2/§14.3: manifest collection reuses the engine scan and the shared default

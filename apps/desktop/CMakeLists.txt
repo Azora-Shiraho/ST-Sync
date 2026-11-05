@@ -426,3 +426,12 @@ if(STSYNC_BUILD_TESTS)
     set_tests_properties(desktop_connection_coordinator PROPERTIES TIMEOUT 60 LABELS desktop
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+
+if(STSYNC_BUILD_TESTS)
+    add_executable(stsync_native_store_tests tests/native_store_tests.cpp)
+    target_include_directories(stsync_native_store_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_link_libraries(stsync_native_store_tests PRIVATE stsync_desktop_test_support Qt6::Core)
+    add_test(NAME desktop_native_stores COMMAND stsync_native_store_tests)
+    set_tests_properties(desktop_native_stores PROPERTIES TIMEOUT 90 LABELS desktop)
+endif()

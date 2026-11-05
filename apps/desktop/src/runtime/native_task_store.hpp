@@ -4,6 +4,7 @@
 #include <QStringList>
 #include <QVector>
 #include <cstdint>
+#include <mutex>
 
 namespace stsync::desktop {
 
@@ -37,24 +38,26 @@ public:
     bool load(QString* error);
     bool upsert(const NativeTaskRecord& record, QString* error);
     bool find(const QString& task_id, NativeTaskRecord* record) const;
-    // §14.7 read-only query: newest first, bounded by limit, never mutates.
+    // §14.7 query: newest first and bounded; never changes persisted records.
     QVector<NativeTaskRecord> query(const QString& peer, const QStringList& task_ids,
-                                    const QString& direction, int limit) const;
-    bool usable() const { return m_loaded; }
-    QString error() const { return m_error; }
-    int size() const { return m_records.size(); }
+                                    const QString& direction, int limit, QString* error = nullptr) const;
+    bool usable() const;
+    QString error() const;
+    int size() const;
     QString record_path() const { return m_file; }
 
 private:
-    bool save(QString* error);
-    void prune();
+    bool read(QVector<NativeTaskRecord>* records, QString* error) const;
+    bool read_locked(QVector<NativeTaskRecord>* records, QString* error) const;
+    bool save_locked(const QVector<NativeTaskRecord>& records, QString* error) const;
+    void prune(QVector<NativeTaskRecord>* records) const;
+    bool set_error(QString* error, const QString& message) const;
     QString record_key(const NativeTaskRecord& record) const;
     QString m_directory;
     QString m_file;
     int m_max_records;
-    QVector<NativeTaskRecord> m_records;
-    bool m_loaded{false};
-    QString m_error;
+    mutable std::mutex m_error_mutex;
+    mutable QString m_error;
 };
 
 // True for the record states §14.7 defines.

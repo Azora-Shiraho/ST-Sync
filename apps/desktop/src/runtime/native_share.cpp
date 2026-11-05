@@ -1,4 +1,5 @@
 #include "runtime/native_share.hpp"
+#include "runtime/native_store_lock.hpp"
 
 #include <QDateTime>
 #include <QDir>
@@ -9,6 +10,8 @@
 #include <QLockFile>
 #include <QSaveFile>
 #include <QUuid>
+#include <QSet>
+#include <limits>
 #include <atomic>
 #include <thread>
 #include <exception>
@@ -57,29 +60,39 @@ NativeShareStore::NativeShareStore(QString directory)
       m_file(QDir(m_directory).absoluteFilePath(QStringLiteral("shares.json"))) {}
 
 bool NativeShareStore::load(QString* error) {
-    m_mappings.clear();
-    m_loaded = false;
+    auto lock = lock_native_store(m_file, error);
+    std::vector<NativeShareMapping> mappings;
+    return lock && read_locked(&mappings, error);
+}
+
+bool NativeShareStore::read_locked(std::vector<NativeShareMapping>* mappings, QString* error) const {
+    mappings->clear();
+    if (error) error->clear();
     QFile file(m_file);
     if (!file.exists()) {
-        m_loaded = true;
         return true;
     }
     if (!file.open(QIODevice::ReadOnly)) {
         return fail(error, QStringLiteral("无法读取共享目录记录，请检查文件夹权限。"));
     }
     const QByteArray bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError)
+        return fail(error, QStringLiteral("共享目录记录读取中断。"));
     file.close();
     QJsonParseError parse_error{};
     const QJsonDocument document = QJsonDocument::fromJson(bytes, &parse_error);
-    if (parse_error.error != QJsonParseError::NoError || !document.isObject()) {
+    if (parse_error.error != QJsonParseError::NoError || !document.isObject() ||
+        document.object().value(QStringLiteral("version")).toInt() != 1) {
         return fail(error, QStringLiteral("共享目录记录已损坏，请重新授权共享目录。"));
     }
     const QJsonValue shares = document.object().value(QStringLiteral("shares"));
     if (!shares.isArray()) {
         return fail(error, QStringLiteral("共享目录记录缺少共享范围列表。"));
     }
+    std::vector<NativeShareMapping> loaded;
+    QSet<QString> peers;
     for (const QJsonValue& item : shares.toArray()) {
-        if (!item.isObject()) continue;
+        if (!item.isObject()) return fail(error, QStringLiteral("共享目录记录条目无效。"));
         const QJsonObject object = item.toObject();
         NativeShareMapping mapping;
         mapping.peer = object.value(QStringLiteral("peer")).toString();
@@ -87,39 +100,33 @@ bool NativeShareStore::load(QString* error) {
         mapping.root_id = object.value(QStringLiteral("root_id")).toString();
         mapping.root_path = object.value(QStringLiteral("root_path")).toString();
         quint64 authorized = 0;
-        if (!read_decimal_uint64(object, "authorized_ns", &authorized)) continue;
+        if (!read_decimal_uint64(object, "authorized_ns", &authorized) ||
+            authorized > static_cast<quint64>(std::numeric_limits<qint64>::max()))
+            return fail(error, QStringLiteral("共享授权时间记录无效。"));
         mapping.authorized_ns = static_cast<qint64>(authorized);
         const auto grant_token = object.value(QStringLiteral("grant_token"));
         // Only a missing field denotes a legacy record. A malformed explicit
         // epoch must not silently downgrade to the legacy empty epoch.
         if (!grant_token.isUndefined() && !grant_token.isString()) {
-            m_mappings.clear();
             return fail(error, QStringLiteral("共享授权代次记录无效，请重新授权共享目录。"));
         }
         mapping.grant_token = grant_token.toString();
         mapping.active = object.value(QStringLiteral("active")).toBool(false);
         if (mapping.peer.isEmpty() || mapping.mapping_id.isEmpty() ||
-            mapping.root_id.isEmpty() || mapping.root_path.isEmpty()) {
-            continue;
+            mapping.root_id.isEmpty() || mapping.root_path.isEmpty() ||
+            !object.value(QStringLiteral("active")).isBool() || peers.contains(mapping.peer)) {
+            return fail(error, QStringLiteral("共享目录记录条目无效。"));
         }
-        m_mappings.push_back(std::move(mapping));
+        peers.insert(mapping.peer);
+        loaded.push_back(std::move(mapping));
     }
-    m_loaded = true;
+    *mappings = std::move(loaded);
     return true;
 }
 
-bool NativeShareStore::save(QString* error) {
-    if (!QDir().mkpath(m_directory)) {
-        return fail(error, QStringLiteral("无法创建共享目录记录位置，请检查文件夹权限。"));
-    }
-    QLockFile lock(m_file + QStringLiteral(".lock"));
-    lock.setStaleLockTime(0);
-    if (!lock.tryLock(1000)) {
-        return fail(error, QStringLiteral("共享目录记录正在被其他操作更新，请稍后重试。"));
-    }
+bool NativeShareStore::save_locked(const std::vector<NativeShareMapping>& mappings, QString* error) const {
     QJsonArray shares;
-    for (const NativeShareMapping& mapping : m_mappings) {
-        if (!mapping.active) continue;
+    for (const NativeShareMapping& mapping : mappings) {
         QJsonObject object;
         object.insert(QStringLiteral("peer"), mapping.peer);
         object.insert(QStringLiteral("mapping_id"), mapping.mapping_id);
@@ -128,7 +135,7 @@ bool NativeShareStore::save(QString* error) {
         object.insert(QStringLiteral("authorized_ns"),
                       decimal_uint64(static_cast<quint64>(mapping.authorized_ns)));
         object.insert(QStringLiteral("grant_token"), mapping.grant_token);
-        object.insert(QStringLiteral("active"), true);
+        object.insert(QStringLiteral("active"), mapping.active);
         shares.append(object);
     }
     QJsonObject root;
@@ -141,18 +148,20 @@ bool NativeShareStore::save(QString* error) {
         !output.commit()) {
         return fail(error, QStringLiteral("无法保存共享目录记录，请检查存储空间和文件夹权限。"));
     }
-    m_loaded = true;
+    if (error) error->clear();
     return true;
 }
 
 bool NativeShareStore::grant(const QString& peer, const QString& root_path,
                              NativeShareMapping* mapping, QString* error) {
-    if (!m_loaded && !load(error)) return false;
     if (peer.isEmpty()) return fail(error, QStringLiteral("共享目录必须绑定已配对设备。"));
     const QString canonical = QFileInfo(root_path).canonicalFilePath();
     if (canonical.isEmpty() || !QFileInfo(canonical).isDir()) {
         return fail(error, QStringLiteral("请选择存在且可读取的共享文件夹。"));
     }
+    auto lock = lock_native_store(m_file, error);
+    std::vector<NativeShareMapping> m_mappings;
+    if (!lock || !read_locked(&m_mappings, error)) return false;
     NativeShareMapping result;
     bool found = false;
     for (NativeShareMapping& existing : m_mappings) {
@@ -184,13 +193,15 @@ bool NativeShareStore::grant(const QString& peer, const QString& root_path,
         }
     }
     if (!replaced) m_mappings.push_back(result);
-    if (!save(error)) return false;
+    if (!save_locked(m_mappings, error)) return false;
     if (mapping != nullptr) *mapping = result;
     return true;
 }
 
 bool NativeShareStore::revoke(const QString& peer, QString* error) {
-    if (!m_loaded && !load(error)) return false;
+    auto lock = lock_native_store(m_file, error);
+    std::vector<NativeShareMapping> m_mappings;
+    if (!lock || !read_locked(&m_mappings, error)) return false;
     bool changed = false;
     for (NativeShareMapping& mapping : m_mappings) {
         if (mapping.peer == peer && mapping.active) {
@@ -199,24 +210,46 @@ bool NativeShareStore::revoke(const QString& peer, QString* error) {
         }
     }
     if (!changed) return true;
-    return save(error);
+    return save_locked(m_mappings, error);
+}
+
+bool same_native_share_grant(const NativeShareMapping& left, const NativeShareMapping& right) {
+    return left.active && right.active && left.peer == right.peer &&
+        left.mapping_id == right.mapping_id && left.root_id == right.root_id &&
+        left.root_path == right.root_path && left.authorized_ns == right.authorized_ns &&
+        left.grant_token == right.grant_token;
+}
+
+std::unique_ptr<NativeShareAuthorization> NativeShareStore::authorize(const QString& peer,
+                                                                       QString* error) const {
+    auto lock = lock_native_store(m_file, error, 0);
+    std::vector<NativeShareMapping> mappings;
+    if (!lock || !read_locked(&mappings, error)) return {};
+    for (const auto& mapping : mappings) {
+        if (mapping.peer != peer || !mapping.active) continue;
+        auto authorization = std::make_unique<NativeShareAuthorization>();
+        authorization->m_mapping = mapping;
+        authorization->m_lock = std::move(lock);
+        return authorization;
+    }
+    fail(error, QStringLiteral("当前设备没有可用的共享授权。"));
+    return {};
 }
 
 bool NativeShareStore::mapping(const QString& peer, NativeShareMapping* mapping) const {
-    if (mapping == nullptr) return false;
-    for (const NativeShareMapping& item : m_mappings) {
-        if (item.peer == peer && item.active) {
-            *mapping = item;
-            return true;
-        }
-    }
-    return false;
+    if (!mapping) return false;
+    *mapping = {};
+    const auto authorization = authorize(peer, nullptr);
+    if (!authorization) return false;
+    *mapping = authorization->mapping();
+    return true;
 }
 
 bool NativeShareStore::any_active() const {
-    for (const NativeShareMapping& item : m_mappings) {
-        if (item.active) return true;
-    }
+    auto lock = lock_native_store(m_file, nullptr, 0);
+    std::vector<NativeShareMapping> mappings;
+    if (!lock || !read_locked(&mappings, nullptr)) return false;
+    for (const auto& mapping : mappings) if (mapping.active) return true;
     return false;
 }
 

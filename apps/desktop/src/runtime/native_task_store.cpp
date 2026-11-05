@@ -1,4 +1,5 @@
 #include "runtime/native_task_store.hpp"
+#include "runtime/native_store_lock.hpp"
 
 #include <QDateTime>
 #include <QDir>
@@ -8,15 +9,11 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QSaveFile>
+#include <QSet>
 #include <algorithm>
 
 namespace stsync::desktop {
 namespace {
-
-bool fail(QString* error, const QString& message) {
-    if (error != nullptr) *error = message;
-    return false;
-}
 
 QString decimal_uint64(quint64 value) { return QString::number(value); }
 
@@ -53,58 +50,84 @@ QString NativeTaskStore::record_key(const NativeTaskRecord& record) const {
     return record.direction + QLatin1Char(':') + record.task_id;
 }
 
-bool NativeTaskStore::load(QString* error) {
-    m_records.clear();
-    m_loaded = false;
-    m_error.clear();
-    QFile file(m_file);
-    if (!file.exists()) {
-        m_loaded = true;
-        return true;
-    }
-    if (!file.open(QIODevice::ReadOnly)) {
-        m_error = QStringLiteral("无法读取任务记录，请检查文件夹权限。");
-        return fail(error, m_error);
-    }
-    const QByteArray bytes = file.readAll();
-    file.close();
-    QJsonParseError parse_error{};
-    const QJsonDocument document = QJsonDocument::fromJson(bytes, &parse_error);
-    if (parse_error.error != QJsonParseError::NoError || !document.isObject()) {
-        m_error = QStringLiteral("任务记录已损坏，请检查任务记录文件夹。");
-        return fail(error, m_error);
-    }
-    const QJsonValue tasks = document.object().value(QStringLiteral("tasks"));
-    if (tasks.isArray()) {
-        for (const QJsonValue& item : tasks.toArray()) {
-            if (!item.isObject()) continue;
-            const QJsonObject object = item.toObject();
-            NativeTaskRecord record;
-            record.task_id = object.value(QStringLiteral("task_id")).toString();
-            record.peer = object.value(QStringLiteral("peer")).toString();
-            record.direction = object.value(QStringLiteral("direction")).toString();
-            record.mapping_id = object.value(QStringLiteral("mapping_id")).toString();
-            record.root_id = object.value(QStringLiteral("root_id")).toString();
-            record.path = object.value(QStringLiteral("path")).toString();
-            record.digest = object.value(QStringLiteral("digest")).toString();
-            record.staged_content_path =
-                object.value(QStringLiteral("staged_content_path")).toString();
-            record.state = object.value(QStringLiteral("state")).toString();
-            if (!read_decimal_uint64(object, "size_bytes", &record.size_bytes) ||
-                !read_decimal_uint64(object, "transferred_bytes", &record.transferred_bytes) ||
-                !read_decimal_uint64(object, "generation", &record.generation) ||
-                !read_decimal_uint64(object, "updated_utc", &record.updated_utc)) {
-                continue;
-            }
-            if (!record.valid()) continue;
-            m_records.push_back(std::move(record));
-        }
-    }
-    m_loaded = true;
-    return true;
+bool NativeTaskStore::set_error(QString* error, const QString& message) const {
+    std::lock_guard<std::mutex> guard(m_error_mutex);
+    m_error = message;
+    if (error) *error = message;
+    return message.isEmpty();
 }
 
-void NativeTaskStore::prune() {
+QString NativeTaskStore::error() const {
+    std::lock_guard<std::mutex> guard(m_error_mutex);
+    return m_error;
+}
+
+bool NativeTaskStore::load(QString* error) {
+    QVector<NativeTaskRecord> records;
+    return read(&records, error);
+}
+
+bool NativeTaskStore::usable() const {
+    QVector<NativeTaskRecord> records;
+    return read(&records, nullptr);
+}
+
+int NativeTaskStore::size() const {
+    QVector<NativeTaskRecord> records;
+    return read(&records, nullptr) ? static_cast<int>(records.size()) : 0;
+}
+
+bool NativeTaskStore::read(QVector<NativeTaskRecord>* records, QString* error) const {
+    QString detail;
+    auto lock = lock_native_store(m_file, &detail);
+    if (!lock) return set_error(error, detail);
+    return read_locked(records, error);
+}
+
+bool NativeTaskStore::read_locked(QVector<NativeTaskRecord>* records, QString* error) const {
+    records->clear();
+    QFile file(m_file);
+    if (!file.exists()) return set_error(error, {});
+    if (!file.open(QIODevice::ReadOnly))
+        return set_error(error, QStringLiteral("无法读取任务记录，请检查文件夹权限。"));
+    const QByteArray bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError)
+        return set_error(error, QStringLiteral("任务记录读取中断。"));
+    QJsonParseError parse_error{};
+    const QJsonDocument document = QJsonDocument::fromJson(bytes, &parse_error);
+    if (parse_error.error != QJsonParseError::NoError || !document.isObject() ||
+        document.object().value(QStringLiteral("version")).toInt() != 1 ||
+        !document.object().value(QStringLiteral("tasks")).isArray())
+        return set_error(error, QStringLiteral("任务记录已损坏，请检查任务记录文件夹。"));
+    QVector<NativeTaskRecord> loaded;
+    QSet<QString> keys;
+    for (const QJsonValue& item : document.object().value(QStringLiteral("tasks")).toArray()) {
+        const QJsonObject object = item.toObject();
+        NativeTaskRecord record;
+        record.task_id = object.value(QStringLiteral("task_id")).toString();
+        record.peer = object.value(QStringLiteral("peer")).toString();
+        record.direction = object.value(QStringLiteral("direction")).toString();
+        record.mapping_id = object.value(QStringLiteral("mapping_id")).toString();
+        record.root_id = object.value(QStringLiteral("root_id")).toString();
+        record.path = object.value(QStringLiteral("path")).toString();
+        record.digest = object.value(QStringLiteral("digest")).toString();
+        record.staged_content_path = object.value(QStringLiteral("staged_content_path")).toString();
+        record.state = object.value(QStringLiteral("state")).toString();
+        if (!item.isObject() || !read_decimal_uint64(object, "size_bytes", &record.size_bytes) ||
+            !read_decimal_uint64(object, "transferred_bytes", &record.transferred_bytes) ||
+            !read_decimal_uint64(object, "generation", &record.generation) ||
+            !read_decimal_uint64(object, "updated_utc", &record.updated_utc) ||
+            !record.valid() || keys.contains(record_key(record)))
+            return set_error(error, QStringLiteral("任务记录条目无效，请检查任务记录文件夹。"));
+        keys.insert(record_key(record));
+        loaded.push_back(std::move(record));
+    }
+    *records = std::move(loaded);
+    return set_error(error, {});
+}
+
+void NativeTaskStore::prune(QVector<NativeTaskRecord>* records) const {
+    auto& m_records = *records;
     if (m_records.size() <= m_max_records) return;
     // Only terminal records are candidates: an in-progress receipt is never
     // dropped, even when the store is above its nominal bound.
@@ -113,7 +136,7 @@ void NativeTaskStore::prune() {
     for (int index = 0; index < m_records.size(); ++index) {
         if (m_records[index].state != QStringLiteral("pending")) terminal.push_back(index);
     }
-    std::sort(terminal.begin(), terminal.end(), [this](int left, int right) {
+    std::sort(terminal.begin(), terminal.end(), [&m_records](int left, int right) {
         return m_records[left].updated_utc < m_records[right].updated_utc;
     });
     int remove = m_records.size() - m_max_records;
@@ -129,19 +152,9 @@ void NativeTaskStore::prune() {
     m_records = std::move(kept);
 }
 
-bool NativeTaskStore::save(QString* error) {
-    if (!QDir().mkpath(m_directory)) {
-        m_error = QStringLiteral("无法创建任务记录位置，请检查文件夹权限。");
-        return fail(error, m_error);
-    }
-    QLockFile lock(m_file + QStringLiteral(".lock"));
-    lock.setStaleLockTime(0);
-    if (!lock.tryLock(1000)) {
-        m_error = QStringLiteral("任务记录正在被其他操作更新，请稍后重试。");
-        return fail(error, m_error);
-    }
+bool NativeTaskStore::save_locked(const QVector<NativeTaskRecord>& records, QString* error) const {
     QJsonArray tasks;
-    for (const NativeTaskRecord& record : m_records) {
+    for (const NativeTaskRecord& record : records) {
         QJsonObject object;
         object.insert(QStringLiteral("task_id"), record.task_id);
         object.insert(QStringLiteral("peer"), record.peer);
@@ -169,18 +182,20 @@ bool NativeTaskStore::save(QString* error) {
     output.setDirectWriteFallback(false);
     if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() ||
         !output.commit()) {
-        m_error = QStringLiteral("无法保存任务记录，请检查存储空间和文件夹权限。");
-        return fail(error, m_error);
+        return set_error(error, QStringLiteral("无法保存任务记录，请检查存储空间和文件夹权限。"));
     }
-    m_loaded = true;
-    return true;
+    return set_error(error, {});
 }
 
 bool NativeTaskStore::upsert(const NativeTaskRecord& record, QString* error) {
     if (!record.valid()) {
-        return fail(error, QStringLiteral("任务记录字段无效。"));
+        return set_error(error, QStringLiteral("任务记录字段无效。"));
     }
-    if (!m_loaded && !load(error)) return false;
+    QString detail;
+    auto lock = lock_native_store(m_file, &detail);
+    if (!lock) return set_error(error, detail);
+    QVector<NativeTaskRecord> m_records;
+    if (!read_locked(&m_records, error)) return false;
     const QString key = record_key(record);
     bool replaced = false;
     for (NativeTaskRecord& existing : m_records) {
@@ -191,12 +206,14 @@ bool NativeTaskStore::upsert(const NativeTaskRecord& record, QString* error) {
         }
     }
     if (!replaced) m_records.push_back(record);
-    prune();
-    return save(error);
+    prune(&m_records);
+    return save_locked(m_records, error);
 }
 
 bool NativeTaskStore::find(const QString& task_id, NativeTaskRecord* record) const {
     if (record == nullptr || task_id.isEmpty()) return false;
+    QVector<NativeTaskRecord> m_records;
+    if (!read(&m_records, nullptr)) return false;
     for (const NativeTaskRecord& item : m_records) {
         if (item.task_id == task_id) {
             *record = item;
@@ -207,9 +224,12 @@ bool NativeTaskStore::find(const QString& task_id, NativeTaskRecord* record) con
 }
 
 QVector<NativeTaskRecord> NativeTaskStore::query(const QString& peer, const QStringList& task_ids,
-                                                 const QString& direction, int limit) const {
+                                                 const QString& direction, int limit, QString* error) const {
     QVector<NativeTaskRecord> result;
-    if (!m_loaded || peer.isEmpty() || limit <= 0) return result;
+    if (error) error->clear();
+    if (peer.isEmpty() || limit <= 0) return result;
+    QVector<NativeTaskRecord> m_records;
+    if (!read(&m_records, error)) return result;
     for (const NativeTaskRecord& item : m_records) {
         if (item.peer != peer) continue;
         if (!direction.isEmpty() && item.direction != direction) continue;

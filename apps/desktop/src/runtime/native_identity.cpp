@@ -84,6 +84,7 @@ bool create_native_identity(const QString& path, const QSslCertificate& certific
     if (!QDir().mkpath(QFileInfo(path).absolutePath()))
         return fail(error, QStringLiteral("原生身份目录不可用"));
     QLockFile lock(path + ".lock");
+    lock.setStaleLockTime(0);
     if (!lock.tryLock(0)) return fail(error, QStringLiteral("原生身份正被其它进程使用"));
     if (QFile::exists(path)) return fail(error, QStringLiteral("原生身份已存在，请读取或显式处理身份变更"));
     return save(path, NativeIdentity{certificate, key, {}}, error);
@@ -121,6 +122,7 @@ bool remember_native_peer(const QString& path, const QSslCertificate& peer,
     if (!local_confirmed || !remote_confirmed || peer.isNull())
         return fail(error, QStringLiteral("配对需要双方确认身份指纹"));
     QLockFile lock(path + ".lock");
+    lock.setStaleLockTime(0);
     if (!lock.tryLock(0)) return fail(error, QStringLiteral("原生身份正被其它进程使用"));
     NativeIdentity identity;
     if (!load_native_identity(path, &identity, error)) return false;
@@ -135,6 +137,7 @@ bool remember_native_peer(const QString& path, const QSslCertificate& peer,
 
 bool forget_native_peer(const QString& path, const QString& device_id, QString* error) {
     QLockFile lock(path + ".lock");
+    lock.setStaleLockTime(0);
     if (!lock.tryLock(0)) return fail(error, QStringLiteral("原生身份正被其它进程使用"));
     NativeIdentity identity;
     if (!load_native_identity(path, &identity, error)) return false;

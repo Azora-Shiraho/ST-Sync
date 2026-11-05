@@ -19,6 +19,7 @@
 #include "stsync/protocol/bootstrap.hpp"
 #include "runtime/native_task_store.hpp"
 #include "stsync/protocol/messages.hpp"
+#include "stsync/core/sha256.hpp"
 
 namespace stsync::desktop {
 
@@ -33,6 +34,7 @@ namespace stsync::desktop {
 //     the resulting tasks for task.query.
 class NativeSession : public QObject {
     friend struct NativeSessionTestAccess;
+    friend struct NativeStoreRaceTestAccess;
     friend struct NativeReceiveWindowTestAccess;
     friend struct BootstrapSourceBridgeTestAccess;
 public:
@@ -97,7 +99,27 @@ public:
     bool cancel_transfer();
 
 private:
-    struct ServeFile;
+    struct ServeFile {
+        bool active{true};
+        bool bootstrap{false};
+        stsync::protocol::BootstrapMessage bootstrap_request;
+        NativeShareMapping source_mapping;
+        QString task_id, mapping_id, root_id, path, digest_hex;
+        quint64 size{0}, sent{0}, saved_sent{0}, generation{0}, bootstrap_mtime{0};
+        std::uint32_t stream{0}, sequence{0};
+        QFile file;
+        stsync::core::Sha256 hash;
+        bool hash_done{false};
+        bool awaiting_ack{false};
+        bool awaiting_result{false};
+        qint64 last_save_ms{0};
+    };
+    struct SharePublication;
+    std::unique_ptr<QLockFile> authorize_pairing() const;
+    std::unique_ptr<SharePublication> authorize_share_publication(const NativeShareMapping& expected) const;
+    bool serving_grant_authorized() const;
+    void stop_unauthorized_serve();
+    QTimer m_authorization_timer;
     void serve_bootstrap(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body);
     void poll_bootstrap();
     bool bootstrap_publication_allowed(const NativeShareMapping& mapping,
@@ -113,7 +135,12 @@ private:
     void read();
     void receive(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body);
     void send(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body);
-    void send_binary(quint32 stream, quint32 sequence, const QByteArray& payload);
+    bool queue_control(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body,
+                       QString* error);
+    bool queue_binary(quint32 stream, quint32 sequence, const QByteArray& payload, QString* error);
+    bool queue_bytes(const QByteArray& bytes, QString* error);
+    bool send_share_control(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body,
+                            const NativeShareMapping& expected);
     void send_envelope(stsync::protocol::MessageType type);
     void send_error(const stsync::protocol::ControlEnvelope& envelope,
                     stsync::protocol::ErrorCategory category, const QString& detail);
