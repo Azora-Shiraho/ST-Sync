@@ -11,6 +11,7 @@
 #include <QPointer>
 #include <QUuid>
 #include <algorithm>
+#include <exception>
 #include "stsync/protocol/frame.hpp"
 #include "stsync/protocol/confirmation.hpp"
 #include "stsync/core/content.hpp"
@@ -84,6 +85,8 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     const QString& expected_fingerprint, bool initiator, QObject* parent)
     : QObject(parent), m_socket(socket), m_path(identity_path), m_expected(expected_fingerprint),
       m_initiator(initiator) {
+    m_receive_timer.setInterval(100);
+    QObject::connect(&m_receive_timer, &QTimer::timeout, this, [this] { poll_receive(); });
     if (!verification::network_allowed()) {
         fail(QStringLiteral("离线自检禁止原生会话。"));
         return;
@@ -139,6 +142,7 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
         m_bootstrap_timer.stop();
         cancel_shared_manifest(QStringLiteral("连接已断开"), false);
         if (m_bootstrap) m_bootstrap->cancel();
+        stop_receive();
         if (m_state != State::Failed) m_state = State::Closed;
         if (serving()) finish_serve(QStringLiteral("interrupted"), QStringLiteral("连接已断开"));
     });
@@ -172,6 +176,7 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
 }
 
 NativeSession::~NativeSession() {
+    stop_receive();
     cancel_shared_manifest(QStringLiteral("会话已关闭"), false);
 }
 
@@ -196,6 +201,7 @@ void NativeSession::fail(const QString& error) {
     if (m_state == State::Failed) return;
     m_error = error;
     m_state = State::Failed;
+    stop_receive();
     cancel_shared_manifest(error, false);
     m_timer.stop();
     m_reply_timer.stop();
@@ -365,19 +371,16 @@ void NativeSession::read() {
                 header.sequence != m_chunk_sequence) {
                 continue;
             }
+            if (m_chunk_sequence != m_receive_acked_chunks) {
+                fail(QStringLiteral("接收方尚未确认上一块，请重新接收。")); return;
+            }
             ++m_chunk_sequence;
-            if (!m_receive->append(payload, &m_transfer_error)) { fail(m_transfer_error); return; }
-            p::TaskStatusMessage acknowledgement;
-            acknowledgement.envelope = m_envelope;
-            acknowledgement.envelope.task_id = m_receive->id().toStdString();
-            acknowledgement.mapping_id = m_manifest.mapping_id;
-            acknowledgement.state = p::TaskState::kPreTransfer;
-            acknowledgement.transferred_bytes = m_receive->bytes();
-            acknowledgement.total_bytes = m_receiving_entry.size_bytes;
-            acknowledgement.progress_percent = m_receiving_entry.size_bytes == 0 ? 100 :
-                static_cast<std::uint8_t>(acknowledgement.transferred_bytes * 100 /
-                                          acknowledgement.total_bytes);
-            send(p::MessageType::kTaskStatus, p::to_json(acknowledgement));
+            if (!m_receive_requested || m_receive_finishing || !m_receive_worker ||
+                !m_receive_worker->append(payload)) {
+                fail(QStringLiteral("接收块顺序或队列状态无效，请重新接收。")); return;
+            }
+            // ACK is emitted by poll_receive only after the worker wrote and
+            // hashed this chunk, never on enqueue.
             m_timer.start(static_cast<int>(p::kInactivityTimeoutMs));
             continue;
         }
@@ -449,6 +452,13 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         envelope.request_id != m_envelope.request_id) {
         fail(QStringLiteral("原生会话身份不符")); return;
     }
+    // A cancelled stream can still have its final control frame in flight.
+    // Match the retired task and stream, not just the current receive state.
+    if (type == p::MessageType::kFileEnd && m_retired_receive_stream != 0 &&
+        field_string(body, "task_id") == m_retired_receive_task.toStdString()) {
+        const auto* stream = body.find("stream_id");
+        if (stream && stream->as_int(-1) == static_cast<std::int64_t>(m_retired_receive_stream)) return;
+    }
     if (body.find("bootstrap") != nullptr && m_state == State::Ready) { serve_bootstrap(type, body); return; }
     if (serving() && m_serve->bootstrap && (type == p::MessageType::kTaskStatus || type == p::MessageType::kTaskResult || type == p::MessageType::kTaskCancel)) {
         send_error(envelope, p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化确认必须包含快照绑定。")); return;
@@ -468,7 +478,19 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
             !report.required_capabilities.unknown_names().empty()) {
             fail(QStringLiteral("原生能力报告无效")); return;
         }
+        const bool revised = m_remote_capability_revision != report.revision;
         m_remote_capabilities = report.capabilities;
+        m_remote_capability_revision = report.revision;
+        if (revised || !can_read_files()) {
+            // A new receive must not reuse a manifest from an older grant,
+            // including when the capability names themselves are unchanged.
+            m_manifest_ready = false;
+            m_manifest_busy = false;
+            if (m_receiving) {
+                m_transfer_error = QStringLiteral("对端共享设置已变化，请重新读取清单。");
+                stop_receive();
+            }
+        }
         publish_event(QStringLiteral("对端能力已刷新：%1")
             .arg(static_cast<int>(m_remote_capabilities.names.size())));
     } else if (type == p::MessageType::kManifestResponse && m_state == State::Ready && m_manifest_busy) {
@@ -549,35 +571,21 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
     } else if (type == p::MessageType::kFileEnd && m_state == State::Ready && m_receiving) {
         const auto field = [&](const char* name) { const auto* v = body.find(name); return v ? std::string(v->as_string()) : std::string{}; };
         const auto* stream = body.find("stream_id");
-        const bool matches = field("task_id") == m_receive->id().toStdString() &&
+        const bool matches = field("task_id") == m_receive_snapshot.id.toStdString() &&
             field("mapping_id") == m_manifest.mapping_id &&
             field("root_id") == m_root_id.toStdString() &&
             field("path") == m_receiving_entry.path &&
             field("digest") == "sha256:" + m_receiving_entry.digest &&
             field("size_bytes") == std::to_string(m_receiving_entry.size_bytes) &&
             stream != nullptr && stream->as_int(-1) == static_cast<std::int64_t>(m_stream);
-        if (!matches || !m_receive->finish(&m_transfer_error)) {
+        if (!matches || !m_receive_requested || m_receive_finishing || !m_receive_worker ||
+            !m_receive_worker->finish()) {
             if (m_terminal_receipt)
                 send_error(m_envelope, p::ErrorCategory::kContentMismatch,
                            QStringLiteral("接收内容未通过校验，请重新接收。"));
             fail(QStringLiteral("接收结果未通过校验，请重新接收。")); return;
         }
-        m_receiving = false;
-        upsert_receive_record(from_std(m_receive->id().toStdString()), QStringLiteral("verified"),
-                              m_receiving_entry.size_bytes, m_receive->path());
-        if (m_terminal_receipt) {
-            p::TaskResultMessage receipt;
-            receipt.envelope = m_envelope;
-            receipt.envelope.task_id = m_receive->id().toStdString();
-            receipt.mapping_id = m_manifest.mapping_id;
-            receipt.state = p::TaskState::kCompleted;
-            receipt.generation = 0;
-            receipt.outcome = "verified";
-            receipt.digest = "sha256:" + m_receiving_entry.digest;
-            receipt.size_bytes = m_receiving_entry.size_bytes;
-            receipt.transferred_bytes = m_receiving_entry.size_bytes;
-            send(p::MessageType::kTaskResult, p::to_json(receipt));
-        }
+        m_receive_finishing = true;
     } else if (type == p::MessageType::kError && m_state == State::Ready &&
                (serving() || m_manifest_busy || m_receiving || m_query_pending || m_share_scan)) {
         p::ErrorMessage error;
@@ -591,7 +599,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         }
         if (m_manifest_busy || m_receiving) {
             m_transfer_error = QStringLiteral("无法读取手机共享内容。请在手机上允许访问，并重新读取清单。");
-            m_manifest_busy = false; m_manifest_ready = false; m_receiving = false; m_receive.reset();
+            m_manifest_busy = false; m_manifest_ready = false; stop_receive();
         }
         if (m_query_pending) {
             m_query_pending = false;
@@ -601,6 +609,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         }
     } else if (type == p::MessageType::kSessionClose) {
         m_state = State::Closed;
+        stop_receive();
         m_socket.disconnectFromHost();
     } else { fail(QStringLiteral("原生会话状态或操作能力不符")); }
 }
@@ -651,36 +660,133 @@ QString NativeSession::confirmation_code() const {
 bool NativeSession::request_manifest() {
     if (m_state != State::Ready || file_busy() || !m_remote_capabilities.has("file.read.manifest")) return false;
     m_manifest = {}; m_manifest_seen.clear(); m_root_id.clear(); m_manifest_sequence = 0; m_manifest_bytes = 0;
-    m_manifest_ready = false; m_manifest_busy = true; m_transfer_error.clear(); m_receive.reset();
+    m_manifest_ready = false; m_manifest_busy = true; m_transfer_error.clear(); m_received_path.clear();
+    m_receive_snapshot = {};
     send_envelope(p::MessageType::kManifestRequest); return m_state == State::Ready;
 }
 
 bool NativeSession::receive_file(std::size_t index, const QString& data_space) {
     if (m_state != State::Ready || file_busy() || !m_manifest_ready || index >= m_manifest.entries.size() ||
-        !m_remote_capabilities.has("file.read.content") || m_stream >= 4096) return false;
-    m_transfer_error.clear(); m_receive = std::make_unique<NativeReceive>();
+        !can_read_files() || m_stream >= 4096) return false;
+    m_transfer_error.clear(); m_received_path.clear(); m_receive_snapshot = {};
     m_receiving_entry = m_manifest.entries[index];
-    if (!m_receive->begin(data_space, peer_id(), QString::fromStdString(m_manifest.mapping_id), m_root_id,
-        m_receiving_entry, &m_transfer_error)) { m_receive.reset(); return false; }
-    if (m_receive->complete()) {
-        upsert_receive_record(from_std(m_receive->id().toStdString()), QStringLiteral("verified"),
-                              m_receiving_entry.size_bytes, m_receive->path());
-        return m_transfer_error.isEmpty();
+    m_receive_request = {data_space, peer_id(), from_std(m_manifest.mapping_id), m_root_id,
+                         m_receiving_entry, ++m_receive_generation};
+    m_receive_snapshot.total_bytes = m_receiving_entry.size_bytes;
+    m_receive_capability_revision = m_remote_capability_revision;
+    m_receiving = true; m_receive_requested = false; m_receive_finishing = false;
+    m_receive_cancelling = false; m_receive_acked_chunks = 0;
+    // Mark busy before scheduling. The immutable binding is checked again before
+    // any file_request, ACK, verified receipt or result becomes visible.
+    try {
+        m_receive_worker = std::make_unique<NativeReceiveWorker>(m_receive_request, [this] {
+            // The destructor joins this worker before QObject teardown, so the
+            // receiver is alive throughout this nonblocking queued invocation.
+            QMetaObject::invokeMethod(this, [this] { poll_receive(); }, Qt::QueuedConnection);
+        });
+    } catch (const std::exception&) {
+        m_receiving = false;
+        m_transfer_error = QStringLiteral("无法启动接收后台任务，请稍后重试。");
+        return false;
     }
-    upsert_receive_record(from_std(m_receive->id().toStdString()), QStringLiteral("pending"), 0,
-                          m_receive->path());
-    if (!m_transfer_error.isEmpty()) { m_receive.reset(); return false; }
-    auto envelope = m_envelope; envelope.task_id = m_receive->id().toStdString();
-    auto object = p::to_json(envelope, p::MessageType::kFileRequest).as_object();
-    object.emplace_back("mapping_id", p::JsonValue::string(m_manifest.mapping_id));
-    object.emplace_back("root_id", p::JsonValue::string(m_root_id.toStdString()));
-    object.emplace_back("path", p::JsonValue::string(m_receiving_entry.path));
-    object.emplace_back("digest", p::JsonValue::string("sha256:" + m_receiving_entry.digest));
-    object.emplace_back("size_bytes", p::JsonValue::string(std::to_string(m_receiving_entry.size_bytes)));
-    object.emplace_back("stream_id", p::JsonValue::integer(++m_stream));
-    m_chunk_sequence = 0; m_receiving = true;
-    send(p::MessageType::kFileRequest, p::JsonValue::object(std::move(object)));
-    return m_state == State::Ready;
+    m_receive_timer.start();
+    return true;
+}
+
+bool NativeSession::receive_binding_current() const {
+    return m_state == State::Ready && can_read_files() && m_manifest_ready &&
+        !m_receive_cancelling && m_receive_request.generation == m_receive_generation &&
+        m_receive_capability_revision == m_remote_capability_revision &&
+        m_receive_request.peer == peer_id() && m_receive_request.mapping == from_std(m_manifest.mapping_id) &&
+        m_receive_request.root == m_root_id;
+}
+
+void NativeSession::stop_receive() {
+    if (!m_receive_worker || m_receive_cancelling) return;
+    ++m_receive_generation;
+    if (m_receive_requested) {
+        m_retired_receive_stream = m_stream;
+        m_retired_receive_task = m_receive_snapshot.id;
+    }
+    m_receive_cancelling = true;
+    m_receiving = false;
+    m_received_path.clear();
+    m_receive_worker->cancel();
+    // Keep the worker and its per-task lock until the background thread drains.
+    m_receive_timer.start();
+}
+
+void NativeSession::poll_receive() {
+    if (!m_receive_worker) { m_receive_timer.stop(); return; }
+    m_receive_snapshot = m_receive_worker->snapshot();
+    const auto snapshot = m_receive_snapshot;
+    if (!receive_binding_current()) {
+        stop_receive();
+        if (snapshot.drained) {
+            if (m_receive_requested)
+                upsert_receive_record(snapshot.id, QStringLiteral("interrupted"), snapshot.bytes, snapshot.path);
+            m_receive_worker.reset(); m_receive_timer.stop();
+            m_receiving = false;
+        }
+        return;
+    }
+    using Phase = NativeReceiveWorker::Phase;
+    if (snapshot.phase == Phase::Failed || snapshot.phase == Phase::Cancelled) {
+        if (!snapshot.drained) return;
+        m_transfer_error = snapshot.error.isEmpty() ? QStringLiteral("接收已取消。") : snapshot.error;
+        const bool had_request = m_receive_requested;
+        m_receiving = false;
+        m_receive_worker.reset(); m_receive_timer.stop();
+        if (had_request) fail(m_transfer_error);
+        return;
+    }
+    if (snapshot.phase == Phase::Complete) {
+        if (!snapshot.drained) return;
+        upsert_receive_record(snapshot.id, QStringLiteral("verified"), snapshot.bytes, snapshot.path);
+        const bool terminal_receipt = m_terminal_receipt && m_receive_requested;
+        m_receiving = false;
+        m_receive_worker.reset(); m_receive_timer.stop();
+        if (!m_transfer_error.isEmpty()) return;
+        m_received_path = snapshot.path;
+        if (terminal_receipt) {
+            p::TaskResultMessage receipt;
+            receipt.envelope = m_envelope; receipt.envelope.task_id = snapshot.id.toStdString();
+            receipt.mapping_id = m_manifest.mapping_id;
+            receipt.state = p::TaskState::kCompleted; receipt.generation = 0;
+            receipt.outcome = "verified"; receipt.digest = "sha256:" + m_receiving_entry.digest;
+            receipt.size_bytes = m_receiving_entry.size_bytes;
+            receipt.transferred_bytes = snapshot.bytes;
+            send(p::MessageType::kTaskResult, p::to_json(receipt));
+        }
+        return;
+    }
+    if (snapshot.phase != Phase::Ready) return;
+    if (!m_receive_requested) {
+        upsert_receive_record(snapshot.id, QStringLiteral("pending"), 0, snapshot.path);
+        if (!m_transfer_error.isEmpty()) { stop_receive(); return; }
+        auto envelope = m_envelope; envelope.task_id = snapshot.id.toStdString();
+        auto object = p::to_json(envelope, p::MessageType::kFileRequest).as_object();
+        object.emplace_back("mapping_id", p::JsonValue::string(m_manifest.mapping_id));
+        object.emplace_back("root_id", p::JsonValue::string(m_root_id.toStdString()));
+        object.emplace_back("path", p::JsonValue::string(m_receiving_entry.path));
+        object.emplace_back("digest", p::JsonValue::string("sha256:" + m_receiving_entry.digest));
+        object.emplace_back("size_bytes", p::JsonValue::string(std::to_string(m_receiving_entry.size_bytes)));
+        object.emplace_back("stream_id", p::JsonValue::integer(++m_stream));
+        m_chunk_sequence = 0; m_receive_requested = true;
+        send(p::MessageType::kFileRequest, p::JsonValue::object(std::move(object)));
+    } else if (snapshot.written_chunks > m_receive_acked_chunks) {
+        m_receive_acked_chunks = snapshot.written_chunks;
+        p::TaskStatusMessage acknowledgement;
+        acknowledgement.envelope = m_envelope; acknowledgement.envelope.task_id = snapshot.id.toStdString();
+        acknowledgement.mapping_id = m_manifest.mapping_id;
+        acknowledgement.state = p::TaskState::kPreTransfer;
+        acknowledgement.transferred_bytes = snapshot.bytes;
+        acknowledgement.total_bytes = m_receiving_entry.size_bytes;
+        acknowledgement.progress_percent = m_receiving_entry.size_bytes == 0 ? 100 :
+            static_cast<std::uint8_t>(snapshot.bytes * 100 / m_receiving_entry.size_bytes);
+        send(p::MessageType::kTaskStatus, p::to_json(acknowledgement));
+        m_timer.start(static_cast<int>(p::kInactivityTimeoutMs));
+    }
 }
 
 bool NativeSession::cancel_transfer() {
@@ -688,21 +794,18 @@ bool NativeSession::cancel_transfer() {
         cancel_shared_manifest(QStringLiteral("共享扫描已由本机取消。"));
         return true;
     }
-    if (m_state != State::Ready || !m_receiving) return false;
-    p::ControlEnvelope envelope = m_envelope;
-    const QString task_id = m_receive ? m_receive->id() : QString{};
-    envelope.task_id = task_id.toStdString();
-    auto object = p::to_json(envelope, p::MessageType::kTaskCancel).as_object();
-    object.emplace_back("mapping_id", p::JsonValue::string(m_manifest.mapping_id));
-    send(p::MessageType::kTaskCancel, p::JsonValue::object(std::move(object)));
-    upsert_receive_record(task_id, QStringLiteral("interrupted"),
-                          m_receive ? m_receive->bytes() : 0,
-                          m_receive ? m_receive->path() : QString{});
-    m_receiving = false;
-    m_chunk_sequence = 0;
-    m_receive.reset();
-    publish_event(QStringLiteral("接收中断：task=%1 已取消").arg(task_id));
-    return m_state == State::Ready;
+    if (m_state != State::Ready || !m_receiving || !m_receive_worker) return false;
+    const QString task_id = m_receive_snapshot.id;
+    const bool requested = m_receive_requested;
+    stop_receive();
+    if (requested) {
+        auto envelope = m_envelope; envelope.task_id = task_id.toStdString();
+        auto object = p::to_json(envelope, p::MessageType::kTaskCancel).as_object();
+        object.emplace_back("mapping_id", p::JsonValue::string(m_manifest.mapping_id));
+        send(p::MessageType::kTaskCancel, p::JsonValue::object(std::move(object)));
+    }
+    publish_event(QStringLiteral("接收中断：task=%1 正在安全取消").arg(task_id));
+    return true;
 }
 
 bool NativeSession::report_capabilities() {
@@ -738,10 +841,10 @@ void NativeSession::upsert_receive_record(const QString& task_id, const QString&
     if (m_tasks == nullptr || task_id.isEmpty()) return;
     NativeTaskRecord record;
     record.task_id = task_id;
-    record.peer = peer_id();
+    record.peer = m_receive_request.peer;
     record.direction = QStringLiteral("receive");
-    record.mapping_id = from_std(m_manifest.mapping_id);
-    record.root_id = m_root_id;
+    record.mapping_id = m_receive_request.mapping;
+    record.root_id = m_receive_request.root;
     record.path = from_std(m_receiving_entry.path);
     record.digest = QStringLiteral("sha256:") + from_std(m_receiving_entry.digest);
     record.staged_content_path = staged_content_path;

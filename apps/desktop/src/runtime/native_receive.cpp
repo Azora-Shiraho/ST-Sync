@@ -23,7 +23,10 @@ bool NativeReceive::receipt(bool received, QString* error) {
         fail(error, QStringLiteral("无法保存接收记录，请检查存储空间和文件夹权限。"));
 }
 bool NativeReceive::begin(const QString& space, const QString& peer, const QString& mapping,
-    const QString& root, const ManifestEntry& entry, QString* error) {
+    const QString& root, const ManifestEntry& entry, QString* error,
+    const std::function<bool()>& cancelled, const std::function<void(quint64, quint64)>& progress) {
+    const auto stop = [&] { return cancelled && cancelled(); };
+    if (stop()) return fail(error, QStringLiteral("接收已取消。"));
     const auto validation = core::normalize_relative_path(entry.path, core::PathRules::windows());
     const auto digest = core::ContentDigest::from_hex(entry.digest);
     if (!validation.ok() || validation.path.value != entry.path || entry.path.find('\\') != std::string::npos ||
@@ -41,6 +44,7 @@ bool NativeReceive::begin(const QString& space, const QString& peer, const QStri
     m_id = QString::fromStdString(core::sha256_hex(input.constData(), static_cast<std::size_t>(input.size())));
     QString directory = base;
     for (const auto& component : {QStringLiteral(".stsync"), QStringLiteral("native-receive"), m_id}) {
+        if (stop()) return fail(error, QStringLiteral("接收已取消。"));
         directory = QDir(directory).absoluteFilePath(component);
         const QFileInfo info(directory);
         if (info.isSymLink() || (info.exists() && !info.isDir()) || !QDir().mkpath(directory) ||
@@ -57,24 +61,36 @@ bool NativeReceive::begin(const QString& space, const QString& peer, const QStri
     QFile previous(m_content);
     if (previous.open(QIODevice::ReadOnly) && static_cast<quint64>(previous.size()) == entry.size_bytes) {
         core::Sha256 hash;
+        quint64 checked = 0;
+        if (progress) progress(0, entry.size_bytes);
         while (!previous.atEnd()) {
+            if (stop()) return fail(error, QStringLiteral("接收已取消。"));
             const auto bytes = previous.read(256 * 1024);
             if (bytes.isEmpty() && previous.error() != QFileDevice::NoError) break;
             hash.update(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+            checked += static_cast<quint64>(bytes.size());
+            if (progress) progress(checked, entry.size_bytes);
         }
-        if (previous.error() == QFileDevice::NoError && core::to_lower_hex(hash.finish()) == entry.digest) {
+        if (stop()) return fail(error, QStringLiteral("接收已取消。"));
+        if (previous.error() == QFileDevice::NoError && checked == entry.size_bytes &&
+            static_cast<quint64>(previous.size()) == entry.size_bytes &&
+            core::to_lower_hex(hash.finish()) == entry.digest) {
             m_complete = receipt(true, error); m_bytes = entry.size_bytes; m_lock.reset(); return m_complete;
         }
     }
+    previous.close();
+    if (stop()) return fail(error, QStringLiteral("接收已取消。"));
     if (!receipt(false, error)) return false;
     // Only application-owned abandoned QSaveFile buffers inside this locked
     // task directory are disposable. Completed content and receipts survive.
     for (const auto& temporary : QDir(directory).entryInfoList(QDir::Files | QDir::Hidden | QDir::NoSymLinks)) {
+        if (stop()) return fail(error, QStringLiteral("接收已取消。"));
         if (temporary.fileName().startsWith("content.bin.") || temporary.fileName().startsWith(".content.bin.")) {
             if (!QFile::remove(temporary.absoluteFilePath()))
                 return fail(error, QStringLiteral("上次接收仍占用文件，请稍后重试。"));
         }
     }
+    if (stop()) return fail(error, QStringLiteral("接收已取消。"));
     m_output = std::make_unique<QSaveFile>(m_content); m_output->setDirectWriteFallback(false);
     if (!m_output->open(QIODevice::WriteOnly)) return fail(error, QStringLiteral("无法准备接收，请检查空间和权限。"));
     return true;
@@ -86,9 +102,11 @@ bool NativeReceive::append(const QByteArray& bytes, QString* error) {
     m_hash.update(bytes.constData(), static_cast<std::size_t>(bytes.size()));
     m_bytes += static_cast<quint64>(bytes.size()); return true;
 }
-bool NativeReceive::finish(QString* error) {
+bool NativeReceive::finish(QString* error, const std::function<bool()>& cancelled) {
+    if (cancelled && cancelled()) return fail(error, QStringLiteral("接收已取消。"));
     if (!m_output || m_bytes != m_entry.size_bytes || core::to_lower_hex(m_hash.finish()) != m_entry.digest)
         return fail(error, QStringLiteral("文件校验未通过，请重新接收。"));
+    if (cancelled && cancelled()) return fail(error, QStringLiteral("接收已取消。"));
     if (!m_output->commit()) return fail(error, QStringLiteral("无法保存已接收内容，请检查空间和权限。"));
     m_output.reset(); m_complete = receipt(true, error); m_lock.reset(); return m_complete;
 }

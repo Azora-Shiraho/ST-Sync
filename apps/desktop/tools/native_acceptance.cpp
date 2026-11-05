@@ -420,17 +420,24 @@ int main(int argc, char** argv) {
                 if (reader.manifest().entries[index].path == "大文件.bin") big_index = index;
                 if (reader.manifest().entries[index].path == "角色卡/爱丽丝.txt") role_index = index;
             }
-            // Cancel immediately after the request, before the reader processes a
-            // single chunk: the control messages are ordered, so the provider can
-            // serve at most one chunk and then stops at the next boundary. Waiting
-            // first would let the whole file finish inside one event loop turn.
+            // Preparation is asynchronous: an immediate cancellation must never
+            // send a request. A separate wire cancellation waits for the provider
+            // to enter the actual stream, then cancels before completion.
             // Remove the staged copy of the same content identity first, otherwise
             // the reader would reuse it and no byte stream would start.
             check(!staged_big.isEmpty() &&
                   QDir(QFileInfo(staged_big).absolutePath()).removeRecursively(),
                   "§14 清除大文件暂存以验证取消");
+            const int events_before_prepare_cancel = provider_events.size();
+            check(reader.receive_file(big_index, stage), "§14 准备期取消测试开始");
+            check(reader.cancel_transfer() && wait_for([&] { return !reader.file_busy(); }) &&
+                  reader.received_path().isEmpty() && !provider.session->serving() &&
+                  provider_events.size() == events_before_prepare_cancel,
+                  "§14 准备期取消不向共享端发起请求并完成排空");
             const int events_before_cancel = provider_events.size();
-            check(reader.receive_file(big_index, stage), "§14 取消测试发起文件请求");
+            check(reader.receive_file(big_index, stage), "§14 取消测试开始后台准备");
+            check(wait_for([&] { return provider.session->serving(); }),
+                  "§14 等待实际文件请求到达共享端");
             check(reader.cancel_transfer(), "§14 读取方取消当前文件请求");
             check(wait_for([&] {
                       return provider_events.size() > events_before_cancel &&
@@ -448,6 +455,7 @@ int main(int argc, char** argv) {
                             << record.state << " transferred=" << record.transferred_bytes << '\n';
             }
             check(cancelled_state == QStringLiteral("failed"), "§14 取消保存终止记录");
+            check(wait_for([&] { return !reader.file_busy(); }), "§14 取消后接收线程完成排空");
             check(reader.receive_file(big_index, stage) &&
                   wait_for([&] { return !reader.file_busy(); }) &&
                   !reader.received_path().isEmpty() && reader.transfer_error().isEmpty(),

@@ -80,6 +80,8 @@ list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/native_session.hpp
     src/runtime/native_receive.hpp
     src/runtime/native_receive.cpp
+    src/runtime/native_receive_worker.hpp
+    src/runtime/native_receive_worker.cpp
     src/runtime/native_session.cpp
     src/runtime/native_discovery.hpp
     src/runtime/native_discovery.cpp
@@ -343,4 +345,19 @@ if(STSYNC_BUILD_RECOVERY_PROTOTYPE_TESTS)
         message(FATAL_ERROR "Recovery prototype requires STSYNC_BUILD_TESTS=ON")
     endif()
     add_subdirectory(tests/recovery_prototype EXCLUDE_FROM_ALL)
+endif()
+
+# Offline UI regression: no credential import, network peer or real user tree.
+if(STSYNC_BUILD_TESTS)
+    set(native_receive_window_sources ${STSYNC_DESKTOP_SOURCES})
+    list(REMOVE_ITEM native_receive_window_sources src/main.cpp)
+    add_executable(stsync_native_receive_window_tests
+        ${native_receive_window_sources} tests/native_receive_window_tests.cpp)
+    target_include_directories(stsync_native_receive_window_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(stsync_native_receive_window_tests PRIVATE stsync_desktop_support Qt6::Widgets Qt6::Svg Qt6::Network)
+    target_compile_definitions(stsync_native_receive_window_tests PRIVATE STSYNC_DESKTOP_VERSION="${PROJECT_VERSION}-receive-test")
+    set_target_properties(stsync_native_receive_window_tests PROPERTIES AUTOMOC ON)
+    add_test(NAME desktop_native_receive_window COMMAND stsync_native_receive_window_tests)
+    set_tests_properties(desktop_native_receive_window PROPERTIES TIMEOUT 60 LABELS desktop
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

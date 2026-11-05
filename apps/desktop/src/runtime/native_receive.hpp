@@ -4,6 +4,7 @@
 #include <QLockFile>
 #include <QString>
 #include <memory>
+#include <functional>
 #include "engine/manifest.hpp"
 #include "stsync/core/sha256.hpp"
 
@@ -13,9 +14,11 @@ namespace stsync::desktop {
 class NativeReceive {
 public:
     bool begin(const QString& space, const QString& peer, const QString& mapping,
-        const QString& root, const ManifestEntry& entry, QString* error);
+        const QString& root, const ManifestEntry& entry, QString* error,
+        const std::function<bool()>& cancelled = {},
+        const std::function<void(quint64, quint64)>& progress = {});
     bool append(const QByteArray& bytes, QString* error);
-    bool finish(QString* error);
+    bool finish(QString* error, const std::function<bool()>& cancelled = {});
     bool complete() const { return m_complete; }
     quint64 bytes() const { return m_bytes; }
     QString path() const { return m_content; }

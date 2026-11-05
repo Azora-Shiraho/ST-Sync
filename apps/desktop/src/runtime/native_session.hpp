@@ -13,7 +13,7 @@
 #include <set>
 #include <string_view>
 #include "runtime/native_identity.hpp"
-#include "runtime/native_receive.hpp"
+#include "runtime/native_receive_worker.hpp"
 #include "runtime/native_share.hpp"
 #include "runtime/native_bootstrap.hpp"
 #include "stsync/protocol/bootstrap.hpp"
@@ -33,6 +33,7 @@ namespace stsync::desktop {
 //     the resulting tasks for task.query.
 class NativeSession : public QObject {
     friend struct NativeSessionTestAccess;
+    friend struct NativeReceiveWindowTestAccess;
     friend struct BootstrapSourceBridgeTestAccess;
 public:
     enum class State { Connecting, AwaitingConfirmation, Ready, Closed, Failed };
@@ -49,13 +50,24 @@ public:
     bool trusted_peer() const { return m_local_confirmed; }
     bool request_manifest();
     bool can_read_files() const { return m_state == State::Ready && m_remote_capabilities.has("file.read.manifest") && m_remote_capabilities.has("file.read.content"); }
+    // True means preparation was queued; file_busy remains true until the
+    // worker drains. Observe received_path/transfer_error for the final result.
     bool receive_file(std::size_t index, const QString& data_space);
-    bool file_busy() const { return m_manifest_busy || m_receiving || serving() || m_bootstrap_pending || m_share_scan != nullptr; }
+    bool file_busy() const { return m_manifest_busy || m_receiving || m_receive_worker != nullptr || serving() || m_bootstrap_pending || m_share_scan != nullptr; }
     bool manifest_ready() const { return m_manifest_ready; }
     const Manifest& manifest() const { return m_manifest; }
     QString transfer_error() const { return m_transfer_error; }
-    QString received_path() const { return m_receive && m_receive->complete() ? m_receive->path() : QString{}; }
-    quint64 received_bytes() const { return m_receive ? m_receive->bytes() : 0; }
+    QString received_path() const { return m_received_path; }
+    quint64 received_bytes() const { return m_receive_snapshot.bytes; }
+    quint64 receive_checked_bytes() const { return m_receive_snapshot.checked_bytes; }
+    quint64 receive_total_bytes() const { return m_receive_snapshot.total_bytes; }
+    bool receive_preparing() const { return m_receiving && !m_receive_requested && !m_receive_cancelling; }
+    bool receive_finishing() const { return m_receiving && m_receive_finishing; }
+    bool receive_draining() const { return m_receive_cancelling && m_receive_worker != nullptr; }
+    bool receive_worker_active() const { return m_receive_worker != nullptr; }
+    // Cancel without waiting; retain the session/socket until receive_worker_active
+    // becomes false when asynchronously closing or reconnecting.
+    void stop_receive();
 
     // §14 serve side and task query. The caller keeps the stores alive for the
     // lifetime of the session.
@@ -156,7 +168,18 @@ private:
     bool m_manifest_busy{false}, m_manifest_ready{false}, m_receiving{false};
     std::uint64_t m_manifest_sequence{0}, m_manifest_bytes{0};
     std::uint32_t m_stream{0}, m_chunk_sequence{0};
-    std::unique_ptr<NativeReceive> m_receive;
+    void poll_receive();
+    bool receive_binding_current() const;
+    std::unique_ptr<NativeReceiveWorker> m_receive_worker;
+    NativeReceiveWorker::Request m_receive_request;
+    NativeReceiveWorker::Snapshot m_receive_snapshot;
+    QTimer m_receive_timer;
+    QString m_received_path;
+    std::uint64_t m_receive_generation{0}, m_receive_capability_revision{0};
+    quint64 m_receive_acked_chunks{0};
+    quint32 m_retired_receive_stream{0};
+    QString m_retired_receive_task;
+    bool m_receive_requested{false}, m_receive_finishing{false}, m_receive_cancelling{false};
     ManifestEntry m_receiving_entry;
 
     NativeShareStore* m_shares{nullptr};
@@ -171,7 +194,7 @@ private:
     quint64 m_shared_entries{0};
     std::unique_ptr<ServeFile> m_serve;
     int m_serve_chunks_acked{0};
-    std::uint64_t m_capability_revision{0};
+    std::uint64_t m_capability_revision{0}, m_remote_capability_revision{0};
     bool m_query_pending{false};
     QString m_query_id, m_query_error;
     QVector<NativeTaskRecord> m_query_result;

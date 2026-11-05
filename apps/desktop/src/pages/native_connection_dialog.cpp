@@ -75,6 +75,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_authorization->setStatus(Icon::kLink, QStringLiteral("未授权"), StatusPill::Tone::kNeutral);
     headerLayout->addWidget(m_authorization, 0, Qt::AlignVCenter);
     auto* close = new Button(QStringLiteral("关闭"), header);
+    close->setObjectName(QStringLiteral("nativeConnectionClose"));
     close->setVariant(Button::Variant::kGhost);
     close->setCompact(true);
     headerLayout->addWidget(close, 0, Qt::AlignVCenter);
@@ -304,6 +305,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     connect(choose, &QAbstractButton::clicked, this, [this] {
         const auto path = QFileDialog::getExistingDirectory(this, QStringLiteral("选择接收位置"), m_destination);
         if (path.isEmpty()) return;
+        if (path != m_destination && m_session && m_session->receive_worker_active()) disconnect_node();
         m_destination = path;
         QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
         settings.setValue(m_target_peer + "/destination", path);
@@ -450,7 +452,10 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         }
         refresh();
     });
-    connect(close, &QAbstractButton::clicked, this, &QDialog::hide);
+    connect(close, &QAbstractButton::clicked, this, [this] {
+        if (isModal()) reject();
+        else hide();
+    });
     connect(m_discover, &QAbstractButton::clicked, this, [this] {
         m_report = m_discovery.start() ? QStringLiteral("正在查找手机，请保持手机应用打开。") : QStringLiteral("暂时找不到设备，请检查 Wi-Fi 或使用手动连接。");
         refresh();
@@ -529,7 +534,9 @@ NativeConnectionDialog::~NativeConnectionDialog() {
 }
 
 void NativeConnectionDialog::setReceiveDestination(const QString& path) {
-    m_forced_destination = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    const auto destination = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    if (destination != m_destination && m_session && m_session->receive_worker_active()) disconnect_node();
+    m_forced_destination = destination;
     m_destination = m_forced_destination;
 }
 
@@ -644,7 +651,7 @@ bool NativeConnectionDialog::connect_node() {
     if (!verification::network_allowed()) return false;
     const auto pin = m_pin->text().trimmed().toLower();
     const auto host = m_host->text().trimmed();
-    if (m_worker || m_identity.certificate.isNull() || host.isEmpty() || host.contains('/') ||
+    if (m_disconnect_pending || m_worker || m_identity.certificate.isNull() || host.isEmpty() || host.contains('/') ||
         (!pin.isEmpty() && (pin.size() != 64 || QByteArray::fromHex(pin.toLatin1()).toHex() != pin.toLatin1()))) {
         m_report = QStringLiteral("请选择设备；手动连接时请检查地址与连接信息。");
         refresh(); return false;
@@ -657,6 +664,13 @@ bool NativeConnectionDialog::connect_node() {
 void NativeConnectionDialog::begin_connection() {
     if (!verification::network_allowed()) return;
     if (m_batch_receiving) m_batch_incomplete = true;
+    if (m_session && m_session->receive_worker_active()) {
+        m_disconnect_pending = true; m_connect_after_drain = true;
+        m_session->stop_receive();
+        m_socket->abort();
+        m_report = QStringLiteral("正在安全结束上次接收，完成后重新连接…");
+        return;
+    }
     m_session = nullptr; m_socket.reset();
     m_socket = std::make_unique<QSslSocket>();
     m_session = new NativeSession(*m_socket, m_path, m_pin->text().trimmed().toLower(), true, m_socket.get());
@@ -720,9 +734,28 @@ void NativeConnectionDialog::disconnect_node() {
     m_batch_receiving = false;
     m_batch_waiting_file = false;
     m_receive_current_index = -1;
-    m_session = nullptr; m_socket.reset();
-    m_report = QStringLiteral("已取消连接。此设备仍保留在列表中，可随时重新连接。");
+    m_connect_after_drain = false;
+    if (m_session && m_session->receive_worker_active()) {
+        m_disconnect_pending = true;
+        m_session->stop_receive();
+        m_socket->abort();
+        m_report = QStringLiteral("连接已取消，正在安全结束接收…");
+    } else {
+        m_session = nullptr; m_socket.reset();
+        m_report = QStringLiteral("已取消连接。此设备仍保留在列表中，可随时重新连接。");
+    }
     refresh();
+}
+
+void NativeConnectionDialog::done(int result) {
+    // A modeless connection window intentionally keeps its session when hidden.
+    // Modal setup owns this dialog on the stack, so drain before exec returns.
+    if (isModal() && m_session && m_session->receive_worker_active()) {
+        m_done_after_drain = true; m_done_result = result;
+        disconnect_node();
+        return;
+    }
+    QDialog::done(result);
 }
 
 bool NativeConnectionDialog::share_active() const {
@@ -872,6 +905,9 @@ void NativeConnectionDialog::applyRemoteTasks() {
 }
 
 void NativeConnectionDialog::setDeploymentContext(const Profile& profile, TavernRunner* runner) {
+    if (m_session && m_session->receive_worker_active() &&
+        (m_profile.profile_id != profile.profile_id || m_profile.data_space_root != profile.data_space_root ||
+         m_profile.active_instance_id() != profile.active_instance_id())) disconnect_node();
     m_profile = profile;
     m_runner = runner;
     refreshStagedTasks();
@@ -1023,12 +1059,24 @@ void NativeConnectionDialog::refreshShareSection() {
 void NativeConnectionDialog::refresh() {
     using State = NativeSession::State;
     const auto now = QDateTime::currentMSecsSinceEpoch();
+    if (m_disconnect_pending && (!m_session || !m_session->receive_worker_active())) {
+        const bool reconnect = m_connect_after_drain;
+        m_disconnect_pending = false; m_connect_after_drain = false;
+        m_session = nullptr; m_socket.reset();
+        if (m_done_after_drain) {
+            m_done_after_drain = false;
+            QDialog::done(m_done_result);
+            return;
+        }
+        m_report = QStringLiteral("接收已安全结束，可重新连接。");
+        if (reconnect) begin_connection();
+    }
     const bool ended = m_session && (m_session->state() == State::Failed || m_session->state() == State::Closed);
     // Re-authentication failures must never silently rotate the saved identity.
     const auto error = m_session ? m_session->error() : QString{};
     const bool retryable = error.contains(QStringLiteral("超时")) || error.contains(QStringLiteral("连接中断")) ||
         (m_session && m_session->state() == State::Closed);
-    if (ended && m_reconnect && retryable && m_retries < 3) {
+    if (!m_disconnect_pending && ended && m_reconnect && retryable && m_retries < 3) {
         if (m_retry_at == 0) { m_retry_at = now + (2000LL << m_retries); m_discovery.start(); }
         if (now >= m_retry_at) { ++m_retries; m_retry_at = 0; begin_connection(); }
     }
@@ -1036,9 +1084,9 @@ void NativeConnectionDialog::refresh() {
     const bool waiting = active && m_session->state() == State::AwaitingConfirmation;
     m_prepare->setEnabled(!m_worker && m_identity.certificate.isNull());
     m_discover->setEnabled(!active && !m_worker);
-    m_connect->setEnabled(!m_worker && !m_identity.certificate.isNull() && !active);
+    m_connect->setEnabled(!m_disconnect_pending && !m_worker && !m_identity.certificate.isNull() && !active);
     m_host->setEnabled(!active); m_port->setEnabled(!active); m_pin->setReadOnly(active);
-    m_candidates->setEnabled(!active && m_retry_at == 0);
+    m_candidates->setEnabled(!m_disconnect_pending && !active && m_retry_at == 0);
     m_confirm->setEnabled(waiting && !m_confirmed && !m_session->trusted_peer());
     m_reject->setEnabled(waiting);
     m_disconnect->setEnabled(active || m_retry_at != 0);
@@ -1090,7 +1138,9 @@ void NativeConnectionDialog::refresh() {
                 row < static_cast<int>(m_session->manifest().entries.size())) {
                 total = m_session->manifest().entries[static_cast<std::size_t>(row)].size_bytes;
             }
-            const std::uint64_t received = m_session->received_bytes();
+            if (m_session->receive_worker_active()) total = m_session->receive_total_bytes();
+            const std::uint64_t received = m_session->receive_preparing()
+                ? m_session->receive_checked_bytes() : m_session->received_bytes();
             m_receive_progress->setRange(0, total == 0 ? 0 : 1000);
             m_receive_progress->setValue(
                 total == 0 ? 0
@@ -1124,7 +1174,14 @@ void NativeConnectionDialog::refresh() {
         if (!m_session->can_read_files()) m_file_status->setText(QStringLiteral("这部手机暂未开放文件共享。请更新手机应用后重试。"));
         else if (!m_session->transfer_error().isEmpty()) m_file_status->setText(m_session->transfer_error());
         else if (m_session->file_busy()) {
-            if (m_batch_receiving) {
+            if (m_session->receive_preparing()) {
+                m_file_status->setText(QStringLiteral("正在复核上次接收… 已核对 %1 / %2 字节。可随时取消连接。")
+                    .arg(m_session->receive_checked_bytes()).arg(m_session->receive_total_bytes()));
+            } else if (m_session->receive_finishing()) {
+                m_file_status->setText(QStringLiteral("正在校验并保存接收结果…"));
+            } else if (m_session->receive_draining()) {
+                m_file_status->setText(QStringLiteral("正在安全取消接收…"));
+            } else if (m_batch_receiving) {
                 m_file_status->setText(QStringLiteral("正在接收第 %1 / %2 项… 已接收 %3 字节。")
                     .arg(m_receive_queue_cursor).arg(m_receive_queue.size())
                     .arg(m_session->received_bytes()));

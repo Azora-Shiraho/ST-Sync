@@ -2575,3 +2575,169 @@ STSYNC_TEST(native_bootstrap_cancel_at_source_verification_never_publishes) {
     STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot)));
     STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
 }
+
+namespace {
+bool receive_wait(const std::function<bool()>& predicate, int limit_ms = 15000) {
+    QElapsedTimer elapsed; elapsed.start();
+    while (!predicate() && elapsed.elapsed() < limit_ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        QThread::msleep(1);
+    }
+    return predicate();
+}
+NativeReceiveWorker::Request receive_request(const QString& space, const QByteArray& content,
+                                             const QString& grant = QStringLiteral("grant")) {
+    ManifestEntry entry;
+    entry.path = "cards/worker.bin";
+    entry.size_bytes = static_cast<std::uint64_t>(content.size());
+    entry.digest = stsync::core::sha256_hex(content.constData(), static_cast<std::size_t>(content.size()));
+    return {space, "fixture-peer", "fixture-mapping", grant, entry, 17};
+}
+QString receive_seed(const NativeReceiveWorker::Request& request, const QByteArray& content) {
+    NativeReceive receive; QString error;
+    STSYNC_CHECK(receive.begin(request.space, request.peer, request.mapping, request.root, request.entry, &error));
+    STSYNC_CHECK(receive.append(content, &error));
+    STSYNC_CHECK(receive.finish(&error));
+    return receive.path();
+}
+}
+
+STSYNC_TEST(native_receive_worker_large_retry_keeps_event_loop_alive) {
+    test_application();
+    QTemporaryDir root;
+    const QByteArray content(64 * 1024 * 1024, 'r');
+    const auto request = receive_request(root.path(), content);
+    const auto path = receive_seed(request, content);
+    QElapsedTimer elapsed; elapsed.start();
+    qint64 last = 0, max_gap = 0; int heartbeats = 0;
+    QTimer heartbeat; heartbeat.setInterval(1);
+    QObject::connect(&heartbeat, &QTimer::timeout, [&] {
+        const auto now = elapsed.elapsed(); max_gap = std::max(max_gap, now - last); last = now; ++heartbeats;
+    });
+    heartbeat.start();
+    NativeReceiveWorker worker(request);
+    STSYNC_CHECK(elapsed.elapsed() < 250);
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().drained; }));
+    const auto result = worker.snapshot();
+    STSYNC_CHECK(result.phase == NativeReceiveWorker::Phase::Complete);
+    STSYNC_CHECK(result.path == path && result.bytes == request.entry.size_bytes);
+    STSYNC_CHECK(result.checked_bytes == request.entry.size_bytes && result.generation == 17);
+    STSYNC_CHECK(heartbeats >= 2 && max_gap < 250);
+    std::cout << "  receive retry: bytes=" << result.bytes << " heartbeat=" << heartbeats
+              << " max_gap_ms=" << max_gap << " elapsed_ms=" << elapsed.elapsed() << '\n';
+}
+
+STSYNC_TEST(native_receive_worker_cancel_hash_preserves_content_and_releases_lock) {
+    test_application(); QTemporaryDir root;
+    const QByteArray content(32 * 1024 * 1024, 'c');
+    const auto request = receive_request(root.path(), content);
+    const auto path = receive_seed(request, content);
+    NativeReceiveWorker worker(request);
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().checked_bytes > 0; }));
+    worker.cancel();
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().drained; }));
+    STSYNC_CHECK(worker.snapshot().phase == NativeReceiveWorker::Phase::Cancelled);
+    QFile file(path); STSYNC_CHECK(file.open(QIODevice::ReadOnly)); STSYNC_CHECK(file.readAll() == content); file.close();
+    NativeReceiveWorker retry(request);
+    STSYNC_CHECK(receive_wait([&] { return retry.snapshot().drained; }));
+    STSYNC_CHECK(retry.snapshot().phase == NativeReceiveWorker::Phase::Complete);
+}
+
+STSYNC_TEST(native_receive_worker_serial_chunks_lock_content_and_finish) {
+    test_application(); QTemporaryDir root;
+    const QByteArray content(128 * 1024, 's');
+    const auto request = receive_request(root.path(), content);
+    NativeReceiveWorker worker(request);
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().phase == NativeReceiveWorker::Phase::Ready; }));
+    NativeReceiveWorker duplicate(request);
+    STSYNC_CHECK(receive_wait([&] { return duplicate.snapshot().drained; }));
+    STSYNC_CHECK(duplicate.snapshot().phase == NativeReceiveWorker::Phase::Failed);
+    STSYNC_CHECK(!worker.append(QByteArray(4 * 1024 * 1024 + 1, 'x')));
+    STSYNC_CHECK(worker.append(content.left(64 * 1024)));
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().written_chunks == 1; }));
+    STSYNC_CHECK(worker.snapshot().bytes == 64 * 1024 && !worker.snapshot().drained);
+    STSYNC_CHECK(worker.append(content.mid(64 * 1024)));
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().written_chunks == 2; }));
+    STSYNC_CHECK(worker.finish());
+    STSYNC_CHECK(!worker.append("late"));
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().drained; }));
+    STSYNC_CHECK(worker.snapshot().phase == NativeReceiveWorker::Phase::Complete);
+    QFile file(worker.snapshot().path); STSYNC_CHECK(file.open(QIODevice::ReadOnly)); STSYNC_CHECK(file.readAll() == content);
+}
+
+STSYNC_TEST(native_receive_worker_bad_hash_and_cancelled_partial_are_not_completed) {
+    test_application(); QTemporaryDir root;
+    const QByteArray content(64 * 1024, 'v');
+    const auto request = receive_request(root.path(), content);
+    {
+        NativeReceiveWorker worker(request);
+        STSYNC_CHECK(receive_wait([&] { return worker.snapshot().phase == NativeReceiveWorker::Phase::Ready; }));
+        STSYNC_CHECK(worker.append(QByteArray(content.size(), '!')));
+        STSYNC_CHECK(receive_wait([&] { return worker.snapshot().written_chunks == 1; }));
+        STSYNC_CHECK(worker.finish());
+        STSYNC_CHECK(receive_wait([&] { return worker.snapshot().drained; }));
+        STSYNC_CHECK(worker.snapshot().phase == NativeReceiveWorker::Phase::Failed);
+        STSYNC_CHECK(!QFile::exists(worker.snapshot().path));
+    }
+    {
+        NativeReceiveWorker worker(request);
+        STSYNC_CHECK(receive_wait([&] { return worker.snapshot().phase == NativeReceiveWorker::Phase::Ready; }));
+        STSYNC_CHECK(worker.append(content.left(1024)));
+        worker.cancel();
+        STSYNC_CHECK(receive_wait([&] { return worker.snapshot().drained; }));
+        STSYNC_CHECK(worker.snapshot().phase == NativeReceiveWorker::Phase::Cancelled);
+        STSYNC_CHECK(!QFile::exists(worker.snapshot().path));
+    }
+    NativeReceiveWorker worker(request);
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().phase == NativeReceiveWorker::Phase::Ready; }));
+    STSYNC_CHECK(worker.snapshot().bytes == 0);
+    STSYNC_CHECK(worker.append(content));
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().written_chunks == 1; }));
+    STSYNC_CHECK(worker.finish());
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().drained; }));
+    STSYNC_CHECK(worker.snapshot().phase == NativeReceiveWorker::Phase::Complete);
+}
+
+STSYNC_TEST(native_receive_cancel_checked_each_chunk_and_never_trusts_receipt) {
+    test_application(); QTemporaryDir root;
+    const QByteArray content(2 * 1024 * 1024, 'k');
+    const auto request = receive_request(root.path(), content);
+    const auto path = receive_seed(request, content);
+    const auto receipt_path = QFileInfo(path).absolutePath() + "/task.json";
+    QByteArray receipt;
+    { QFile file(receipt_path); STSYNC_CHECK(file.open(QIODevice::ReadOnly)); receipt = file.readAll(); }
+    {
+        NativeReceive receive; QString error; quint64 checked = 0;
+        STSYNC_CHECK(!receive.begin(request.space, request.peer, request.mapping, request.root,
+            request.entry, &error, [&] { return checked >= 256 * 1024; },
+            [&](quint64 bytes, quint64) { checked = bytes; }));
+        STSYNC_CHECK(checked == 256 * 1024 && !receive.complete());
+    }
+    { QFile file(receipt_path); STSYNC_CHECK(file.open(QIODevice::ReadOnly)); STSYNC_CHECK(file.readAll() == receipt); }
+    { QFile file(path); STSYNC_CHECK(file.open(QIODevice::WriteOnly)); STSYNC_CHECK(file.write(QByteArray(content.size(), '!')) == content.size()); }
+    NativeReceiveWorker worker(request);
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().phase == NativeReceiveWorker::Phase::Ready; }));
+    STSYNC_CHECK(!worker.snapshot().drained && worker.snapshot().bytes == 0);
+    worker.cancel(); STSYNC_CHECK(receive_wait([&] { return worker.snapshot().drained; }));
+    QFile preserved(path); STSYNC_CHECK(preserved.open(QIODevice::ReadOnly));
+    STSYNC_CHECK(preserved.readAll() == QByteArray(content.size(), '!'));
+}
+
+STSYNC_TEST(native_receive_worker_zero_size_and_invalid_destination) {
+    test_application(); QTemporaryDir root;
+    const auto request = receive_request(root.path(), {});
+    NativeReceiveWorker worker(request);
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().phase == NativeReceiveWorker::Phase::Ready; }));
+    STSYNC_CHECK(!worker.append({})); STSYNC_CHECK(worker.finish());
+    STSYNC_CHECK(receive_wait([&] { return worker.snapshot().drained; }));
+    STSYNC_CHECK(worker.snapshot().phase == NativeReceiveWorker::Phase::Complete);
+    STSYNC_CHECK(QFileInfo(worker.snapshot().path).size() == 0);
+    auto invalid = request; invalid.entry.path = "../outside";
+    NativeReceiveWorker rejected(invalid);
+    STSYNC_CHECK(receive_wait([&] { return rejected.snapshot().drained; }));
+    STSYNC_CHECK(rejected.snapshot().phase == NativeReceiveWorker::Phase::Failed);
+    invalid = request; invalid.space = root.path()+"/missing";
+    NativeReceiveWorker missing(invalid);
+    STSYNC_CHECK(receive_wait([&] { return missing.snapshot().drained; }));
+    STSYNC_CHECK(missing.snapshot().phase == NativeReceiveWorker::Phase::Failed);
+}

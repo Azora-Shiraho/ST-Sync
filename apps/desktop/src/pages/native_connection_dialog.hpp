@@ -24,6 +24,7 @@ class Card;
 class TavernRunner;
 class NativeConnectionDialog : public QDialog {
     Q_OBJECT
+    friend struct NativeReceiveWindowTestAccess;
 public:
     NativeConnectionDialog(QString identity_path, QWidget* parent = nullptr);
     ~NativeConnectionDialog() override;
@@ -36,6 +37,7 @@ public:
     QString status_text() const;
     QString connection_diagnostic() const;
     void disconnect_node();
+    void done(int result) override;
     void setDeploymentContext(const Profile& profile, TavernRunner* runner);
     QString connection_summary() const { return m_summary; }
     QString device_name() const { return m_service.isEmpty() ? QStringLiteral("手机") : m_service.section("._stsync", 0, 0); }
@@ -142,5 +144,7 @@ private:
     QString m_report;
     qint64 m_last_ping{0};
     bool m_confirmed{false};
+    bool m_disconnect_pending{false}, m_connect_after_drain{false}, m_done_after_drain{false};
+    int m_done_result{0};
 };
 }  // namespace stsync::desktop
