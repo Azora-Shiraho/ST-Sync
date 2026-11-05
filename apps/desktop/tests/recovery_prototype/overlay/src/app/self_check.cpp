@@ -1626,7 +1626,8 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         // listed and the run is refused instead of using the old plan.
         const QString pushPath = QStringLiteral("推送.txt");
         write_file(QDir(localRoot).filePath(pushPath), "push-changed\n");
-        const bool refused = !page->requestExecution();
+        const bool preflightStarted = page->requestExecution();
+        const bool refused = preflightStarted && wait_idle(controller, 30000) && page->recheckRequired();
         const bool recheckShown = page->recheckRequired() && page->recheckVisible() &&
                                   page->recheckText().contains(pushPath);
         const bool nothingWritten =
@@ -1714,29 +1715,23 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                            .arg(shot.height())
                            .arg(scrollDetail));
 
-        // 24f. A blocked target path is reported as a failed item with its
-        // reason, read back from the journal the executor wrote.
+        // 24f. A changed target type is blocked by the read-only preflight,
+        // before any other row or transaction metadata can be written.
         const QString blockedRelative = QStringLiteral("阻塞/说明.txt");
         write_file(QDir(localRoot).filePath(blockedRelative), "blocked\n");
-        // A file where the peer needs a directory: the copy cannot be placed.
         write_file(QDir(peerRoot).filePath(QStringLiteral("阻塞")), "not a directory\n");
         const bool failurePreview =
             page->requestPreview() && wait_idle(controller, 30000) && controller->has_preview();
         const bool failureRunStarted = page->requestExecution();
         const bool failureRunFinished = wait_idle(controller, 60000);
-        const QString failureDetail = page->resultDetailText();
-        const bool failureShown = failureRunStarted && failureRunFinished && page->resultVisible() &&
-                                  page->failedPaths().contains(blockedRelative) &&
-                                  failureDetail.contains(blockedRelative) &&
-                                  failureDetail.contains(QStringLiteral("事务日志："));
+        const bool failureShown = failureRunStarted && failureRunFinished && page->recheckRequired() &&
+                                  page->changedPaths().contains(blockedRelative) &&
+                                  !QFileInfo::exists(QDir(peerRoot).filePath(blockedRelative));
         recorder.check(failurePreview && failureShown,
-                       QStringLiteral("P3：失败项与失败原因在执行结果中列出（含事务日志路径）"),
-                       QStringLiteral("预览=%1 启动=%2 完成=%3 失败项=%4 %5")
-                           .arg(failurePreview)
-                           .arg(failureRunStarted)
-                           .arg(failureRunFinished)
-                           .arg(page->failedPaths().join(QStringLiteral("、")))
-                           .arg(failureReason(failureDetail)));
+                       QStringLiteral("P3：目标路径类型变化在执行前复核列出，并保持原文件"),
+                       QStringLiteral("预览=%1 启动=%2 完成=%3 变化项=%4")
+                           .arg(failurePreview).arg(failureRunStarted).arg(failureRunFinished)
+                           .arg(page->changedPaths().join(QStringLiteral("、"))));
         // Clean the obstruction so the cancellation scenario starts from a
         // consistent state: both the blocking file and the local directory.
         QDir(QDir(localRoot).filePath(QStringLiteral("阻塞"))).removeRecursively();
@@ -1765,8 +1760,9 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         const QString cancelDetail = page->resultDetailText();
         recorder.check(cancelPreview && cancelStarted && cancelFinished && notCopied > 0 &&
                            page->resultSummaryText().contains(QStringLiteral("已取消")) &&
-                           cancelDetail.contains(QStringLiteral("事务日志：")),
-                       QStringLiteral("P3：执行中途取消：已提交项保留、未执行项保持原状、日志可读"),
+                           (cancelDetail.contains(QStringLiteral("执行前复核已取消")) ||
+                            cancelDetail.contains(QStringLiteral("事务日志："))),
+                       QStringLiteral("P3：取消保持未执行项；执行前取消不创建事务日志"),
                        QStringLiteral("计划 %1 项，未执行 %2 项，摘要=%3")
                            .arg(cancelPlanned)
                            .arg(notCopied)

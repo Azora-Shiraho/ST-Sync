@@ -15,8 +15,14 @@ file(REMOVE_RECURSE "${stage}")
 file(MAKE_DIRECTORY "${stage}/src" "${stage}/tests")
 file(COPY "${desktop_root}/src/" DESTINATION "${stage}/src")
 file(COPY ${baseline_tests} DESTINATION "${stage}/tests")
-file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/overlay/src/" DESTINATION "${stage}/src")
-file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/overlay/tests/" DESTINATION "${stage}/tests")
+# COPY may skip an overlay when its timestamp matches the baseline to the
+# second. Force every override; correctness cannot depend on source mtimes.
+foreach(overlay IN LISTS overlay_files)
+    file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}/overlay" "${overlay}")
+    get_filename_component(parent "${stage}/${relative}" DIRECTORY)
+    file(MAKE_DIRECTORY "${parent}")
+    file(COPY_FILE "${overlay}" "${stage}/${relative}")
+endforeach()
 # Copies preserve old mtimes. Force rebuild after removing an overlay, too.
 file(GLOB_RECURSE staged_files "${stage}/*")
 file(TOUCH ${staged_files})

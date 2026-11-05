@@ -2679,6 +2679,7 @@ STSYNC_TEST(recovery_sync_controller_destruction_releases_writer) {
     {
         stsync::desktop::SyncController controller;
         stsync::desktop::SyncPreviewRequest request;
+        request.mappingId=QStringLiteral("destroyed-preview");
         request.sourceRoot=temporary.path(); request.targetRoot=temporary.path(); request.skipPeer=true;
         controller.start_preview(request); STSYNC_CHECK(controller.busy());
         STSYNC_CHECK(!stsync::desktop::application_recovery_barrier().recovery("destroyed-preview"));

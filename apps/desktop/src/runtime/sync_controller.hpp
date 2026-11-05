@@ -54,10 +54,10 @@ struct SyncPreviewRequest {
     bool skipPeer{false};
 };
 
-// A run needs the decisions the user made, so the page passes back the rows it
-// holds rather than the controller keeping a second copy of the session state.
-// The roots must be the same ones the preview used: the execution re-checks the
-// bytes and refuses a plan whose source changed.
+// The page binds its displayed rows to the published preview revision. The
+// controller refuses stale/partial decisions or different roots, then performs
+// a single cancellable read-only preflight on the worker before any write.
+// The executor retains its own write-time safety checks.
 struct SyncExecuteRequest {
     QString mappingId;
     QString devicePair;
@@ -67,6 +67,7 @@ struct SyncExecuteRequest {
     QString remoteRoot;
     bool skipPeer{false};
     QString taskId;
+    std::uint64_t previewRevision{0};
     QVector<DiffRecord> decisions;  // path and decision of every row of the preview
 };
 
@@ -109,8 +110,8 @@ public:
     void start_preview(const SyncPreviewRequest& request);
     void start_execution(const SyncExecuteRequest& request);
 
-    // Preview state. Readable while `busy()` is false; a page keeps its own copy
-    // of the records it displays.
+    // Published preview state never aliases the worker snapshot. Terminal
+    // signals publish it before busyChanged(false), which permits idle reentry.
     bool has_preview() const { return m_hasSession; }
     QString preview_mapping_id() const;
     int preview_item_count() const;
@@ -128,9 +129,9 @@ public:
     bool decide(const QString& path, core::DecisionChoice choice, const QString& targetName = {});
     int decide_batch(const QStringList& paths, core::DecisionChoice choice);
 
-    // Re-verifies the executable rows against the file system and reports how
-    // many changed after the preview. Changed rows are no longer executable.
-    int verify_preview();
+    // Identity of the published preview and its decisions. Execution must carry
+    // this revision; requests captured before a new preview/decision are rejected.
+    std::uint64_t preview_revision() const { return m_previewRevision; }
 
     // The baseline of the current mapping, for tests and diagnostics.
     const core::Baseline& baseline() const { return m_baseline; }
@@ -141,6 +142,8 @@ signals:
     void previewReady(const QString& mappingId, int itemCount);
     void previewFailed(const QString& error);
     void executionStarted(const QString& taskId);
+    void executionVerificationProgress(int done, int total, const QString& path);
+    void executionBlocked(const QStringList& changedPaths);
     void executionProgress(int done, int total, const QString& path);
     void executionFinished(const SyncExecuteSummary& summary);
     void executionFailed(const QString& error);
@@ -163,6 +166,8 @@ private:
     std::filesystem::path m_dataSpaceRoot;
     std::unique_ptr<BaselineStore> m_store;
     SyncSession m_session;
+    SyncPreviewRequest m_previewRequest;
+    std::uint64_t m_previewRevision{0};
     core::Baseline m_baseline;
     bool m_hasSession{false};
     bool m_busy{false};

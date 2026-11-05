@@ -228,6 +228,8 @@ private:
     bool m_demoMode = false;
     bool m_realPreviewLoaded = false;
     bool m_previewStale = false;
+    std::uint64_t m_contextRevision{0};
+    std::uint64_t m_previewContextRevision{0};
     bool m_recheckRequired = false;
     QStringList m_lastFailedPaths;
     QStringList m_recoveryNotes;

@@ -36,10 +36,12 @@ std::string join_absolute(const std::string& root, const std::string& relative) 
 
 // Reads one file and returns its content identity. Used for the preview
 // re-check, which must compare bytes and not only metadata.
-bool read_identity(const std::string& absolute, std::uint64_t* size_bytes, std::string* digest) {
+bool read_identity(const std::string& absolute, std::uint64_t* size_bytes, std::string* digest,
+                   const ScanCancelFn& cancelled, const std::function<void()>& progress) {
+    if (cancelled && cancelled()) return false;
     std::error_code code;
     const fs::path path = path_from_utf8(absolute);
-    if (!fs::is_regular_file(path, code)) {
+    if (!fs::is_regular_file(fs::symlink_status(path, code)) || code) {
         return false;
     }
     std::ifstream stream(path, std::ios::binary);
@@ -50,6 +52,8 @@ bool read_identity(const std::string& absolute, std::uint64_t* size_bytes, std::
     std::vector<char> buffer(1u << 20);
     std::uint64_t total = 0;
     while (stream) {
+        if (cancelled && cancelled()) return false;
+        if (progress) progress();
         stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const std::streamsize got = stream.gcount();
         if (got <= 0) {
@@ -291,94 +295,53 @@ SyncSession build_sync_session_from_scan(const core::MappingRange& mapping,
 }
 
 bool verify_preview_item(const SyncItem& item, const std::string& source_root,
-                         const std::string& target_root, std::string& detail) {
-    // A confirmation is only valid while both ends still hold the content the
-    // preview compared, so it is checked like an executable entry.
-    const core::SyncAction action = core::effective_action(item.entry);
-    const auto check_snapshot = [&](const core::EntrySnapshot& snapshot, const std::string& root) {
-        const auto path = resolve_item_path(root, item.path);
+                         const std::string& target_root, std::string& detail,
+                         const ScanCancelFn& cancelled, const std::function<void()>& progress) {
+    // Bind the complete observation, including the destination. A push must not
+    // overwrite content that appeared or changed after the user reviewed it.
+    const auto check_snapshot = [&](const core::EntrySnapshot& snapshot,
+                                    const std::string& root, const std::string& relative) {
+        const auto path = resolve_item_path(root, relative);
         if (snapshot.is_present()) {
             std::uint64_t size = 0;
             std::string digest;
-            return read_identity(path, &size, &digest) && content_matches(snapshot.content, size, digest);
+            return read_identity(path, &size, &digest, cancelled, progress) &&
+                   content_matches(snapshot.content, size, digest);
         }
         std::error_code error;
         const auto status = fs::symlink_status(path, error);
         return (!error && !fs::exists(status)) || error == std::errc::no_such_file_or_directory;
     };
-    const auto check_deletion = [&]() {
-        if (check_snapshot(item.states.local, source_root) && check_snapshot(item.states.remote, target_root)) return true;
-        detail = "删除复核发现内容改变或重新出现: " + item.path;
+    if (!check_snapshot(item.states.local, source_root, item.path)) {
+        detail = "预览后本端内容变化或无法核对: " + item.path;
         return false;
-    };
-
-    switch (action) {
-        case core::SyncAction::kCopyLocalToRemote:
-        case core::SyncAction::kConfirmIdentical:
-        case core::SyncAction::kConflictContent:
-        case core::SyncAction::kConflictSameName:
-        case core::SyncAction::kConflictDeleteModify:
-        case core::SyncAction::kNone: {
-            // The source of a push is this end; a confirmation compares both.
-            const core::ContentId& expected = item.states.local.content;
-            if (!expected.has_identity()) {
-                return true;  // nothing to read: no file can have changed
-            }
-            std::uint64_t size = 0;
-            std::string digest;
-            if (!read_identity(resolve_item_path(source_root, item.path), &size, &digest)) {
-                detail = "预览后源文件消失: " + item.path;
-                return false;
-            }
-            if (!content_matches(expected, size, digest)) {
-                detail = "预览后源文件内容变化: " + item.path;
-                return false;
-            }
-            if (action == core::SyncAction::kConfirmIdentical) {
-                // The confirmation also has to hold on the peer side.
-                if (item.states.remote.is_present()) {
-                    std::uint64_t remote_size = 0;
-                    std::string remote_digest;
-                    if (!read_identity(resolve_item_path(target_root, item.path), &remote_size,
-                                       &remote_digest) ||
-                        !content_matches(item.states.remote.content, remote_size, remote_digest)) {
-                        detail = "预览后对端内容变化: " + item.path;
-                        return false;
-                    }
-                }
-            }
-            return true;
+    }
+    if (cancelled && cancelled()) return false;
+    if (!check_snapshot(item.states.remote, target_root, item.path)) {
+        detail = "预览后对端内容变化或无法核对: " + item.path;
+        return false;
+    }
+    if (item.entry.decision == core::DecisionChoice::kKeepBothRenamed &&
+        !item.entry.peer_path.empty()) {
+        const auto& destination = core::effective_action(item.entry) == core::SyncAction::kCopyRemoteToLocal
+                                      ? source_root : target_root;
+        if (!check_snapshot(core::EntrySnapshot::absent(), destination, item.entry.peer_path)) {
+            detail = "保留副本的目标名称已被占用: " + item.entry.peer_path;
+            return false;
         }
-        case core::SyncAction::kPropagateDeleteToRemote:
-        case core::SyncAction::kConfirmDeletion:
-            return check_deletion();
-        case core::SyncAction::kCopyRemoteToLocal: {
-            const core::ContentId& expected = item.states.remote.content;
-            if (!expected.has_identity()) {
-                return true;
-            }
-            std::uint64_t size = 0;
-            std::string digest;
-            if (!read_identity(resolve_item_path(target_root, item.path), &size, &digest)) {
-                detail = "预览后对端内容消失: " + item.path;
-                return false;
-            }
-            if (!content_matches(expected, size, digest)) {
-                detail = "预览后对端内容变化: " + item.path;
-                return false;
-            }
-            return true;
-        }
-        case core::SyncAction::kPropagateDeleteToLocal:
-            return check_deletion();
     }
     return true;
 }
 
 std::size_t verify_preview(SyncSession& session, const std::string& source_root,
-                           const std::string& target_root) {
+                           const std::string& target_root,
+                           const VerifyPreviewProgressFn& progress, const ScanCancelFn& cancelled) {
     std::size_t changed = 0;
+    std::size_t visited = 0;
     for (SyncItem& item : session.items) {
+        if (cancelled && cancelled()) break;
+        ++visited;
+        if (item.managed_program) continue;
         // An unresolved conflict has no plan yet, so there is nothing whose
         // source could be re-checked; it is re-checked once it is resolved.
         const core::SyncAction judgement_action = item.entry.judgement.action;
@@ -393,12 +356,17 @@ std::size_t verify_preview(SyncSession& session, const std::string& source_root,
             continue;
         }
         std::string detail;
-        if (!verify_preview_item(item, source_root, target_root, detail)) {
+        const auto report = [&] { if (progress) progress(visited - 1, session.items.size(), item.path); };
+        report();
+        const bool unchanged = verify_preview_item(item, source_root, target_root, detail, cancelled, report);
+        if (cancelled && cancelled()) break;
+        if (!unchanged) {
             item.changed_since_preview = true;
             item.change_detail = detail;
             ++changed;
         }
     }
+    if (progress) progress(visited, session.items.size(), {});
     return changed;
 }
 

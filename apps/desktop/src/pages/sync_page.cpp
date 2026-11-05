@@ -16,6 +16,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPair>
+#include <QPointer>
 #include <QStandardPaths>
 #include <QTableView>
 #include <QTimer>
@@ -412,6 +413,7 @@ QWidget* SyncPage::buildContextStrip() {
     connect(m_mappingCombo, &QComboBox::currentIndexChanged, this, [this](int) {
         // A different mapping is a different preview; the old rows stay visible
         // for reference but must not be executed.
+        ++m_contextRevision;
         m_previewStale = true;
         refreshScopeLabels();
         refreshSummary();
@@ -432,6 +434,7 @@ QWidget* SyncPage::buildContextStrip() {
     m_peerEdit->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     m_peerEdit->setAccessibleName(QStringLiteral("验证用目标文件夹"));
     connect(m_peerEdit, &QLineEdit::textChanged, this, [this](const QString&) {
+        ++m_contextRevision;
         m_previewStale = true;
         refreshScopeLabels();
         refreshSummary();
@@ -456,6 +459,11 @@ QWidget* SyncPage::buildContextStrip() {
     skipLayout->setContentsMargins(0, 0, 0, 0);
     skipLayout->setSpacing(theme.scaled(t.spaceXs));
     m_skipPeerSwitch = new Switch(skipRow);
+    connect(m_skipPeerSwitch, &QAbstractButton::toggled, this, [this] {
+        ++m_contextRevision;
+        m_previewStale = true;
+        refreshSummary();
+    });
     m_skipPeerSwitch->setObjectName(QStringLiteral("syncSkipPeerSwitch"));
     m_skipPeerSwitch->setAccessibleName(QStringLiteral("仅预览本端"));
     m_skipPeerSwitch->setToolTip(QStringLiteral(
@@ -630,6 +638,10 @@ const ProfileMapping* SyncPage::currentMapping() const {
 }
 
 void SyncPage::setProfile(const Profile& profile) {
+    // Rebuilding the selector intentionally suppresses signals; invalidate the
+    // whole profile context explicitly, including scope/exclusion-only edits.
+    ++m_contextRevision;
+    m_previewStale = true;
     m_profile = profile;
     if (m_nativeDialog != nullptr) {
         m_nativeDialog->setDeploymentContext(m_profile, m_runner);
@@ -655,23 +667,36 @@ void SyncPage::setController(SyncController* controller) {
     if (m_controller != nullptr) {
         disconnect(m_controller, nullptr, this, nullptr);
     }
+    ++m_contextRevision;
+    m_previewStale = true;
     m_controller = controller;
     if (m_controller == nullptr) {
         refreshSummary();
         return;
     }
-    connect(m_controller, &SyncController::previewStarted, this, [this](const QString& mappingId) {
+    const QPointer<SyncController> bound(controller);
+    connect(m_controller, &QObject::destroyed, this, [this, controller] {
+        if (m_controller != controller) return;
+        ++m_contextRevision;
+        m_previewStale = true;
+        m_controller = nullptr;
+        updateBusyUi(false);
+    });
+    connect(m_controller, &SyncController::previewStarted, this, [this, bound](const QString& mappingId) {
+        if (!bound || m_controller != bound.data()) return;
         Q_UNUSED(mappingId);
         setProgress(QStringLiteral("正在扫描并预览…"));
     });
     connect(m_controller, &SyncController::previewProgress, this,
-            [this](int visited, const QString& current) {
+            [this, bound](int visited, const QString& current) {
+                if (!bound || m_controller != bound.data()) return;
                 setProgress(QStringLiteral("已访问 %1 个文件 · %2").arg(visited).arg(current));
             });
-    connect(m_controller, &SyncController::previewReady, this, [this](const QString&, int count) {
+    connect(m_controller, &SyncController::previewReady, this, [this, bound](const QString&, int count) {
+        if (!bound || m_controller != bound.data()) return;
         m_demoMode = false;
         m_realPreviewLoaded = true;
-        m_previewStale = false;
+        m_previewStale = m_previewContextRevision != m_contextRevision;
         m_recheckRequired = false;
         clearRecheck();
         m_resultCard->setVisible(false);
@@ -681,34 +706,61 @@ void SyncPage::setController(SyncController* controller) {
         m_lastMessage = QStringLiteral("预览完成：%1 条差异，可执行 %2 项")
                             .arg(count)
                             .arg(m_controller->preview_executable_count());
-        m_lastMessageTone = StatusPill::Tone::kInfo;
+        if (m_previewStale) m_lastMessage = QStringLiteral("同步范围已变化，此预览不可执行，请重新扫描。");
+        m_lastMessageTone = m_previewStale ? StatusPill::Tone::kWarning : StatusPill::Tone::kInfo;
         setProgress(m_lastMessage);
         refreshSummary();
     });
-    connect(m_controller, &SyncController::previewFailed, this, [this](const QString& error) {
+    connect(m_controller, &SyncController::previewFailed, this, [this, bound](const QString& error) {
+        if (!bound || m_controller != bound.data()) return;
         m_lastMessage = QStringLiteral("预览失败：%1").arg(error);
         m_lastMessageTone = StatusPill::Tone::kDanger;
         setProgress(m_lastMessage);
         showMessage(m_lastMessage, StatusPill::Tone::kDanger);
         refreshSummary();
     });
-    connect(m_controller, &SyncController::executionStarted, this, [this](const QString& taskId) {
-        setProgress(QStringLiteral("正在执行同步（任务 %1）…").arg(taskId));
+    connect(m_controller, &SyncController::executionStarted, this, [this, bound](const QString& taskId) {
+        if (!bound || m_controller != bound.data()) return;
+        setProgress(QStringLiteral("正在执行前复核（任务 %1），尚未写入…").arg(taskId));
+    });
+    connect(m_controller, &SyncController::executionVerificationProgress, this,
+            [this, bound](int done, int total, const QString& path) {
+                if (!bound || m_controller != bound.data()) return;
+                if (!m_controller->cancel_requested())
+                    setProgress(QStringLiteral("执行前复核 %1 / %2 · %3").arg(done).arg(total).arg(path));
+            });
+    connect(m_controller, &SyncController::executionBlocked, this, [this, bound](const QStringList& changed) {
+        if (!bound || m_controller != bound.data()) return;
+        applyControllerRecords();
+        m_recheckRequired = true;
+        showRecheck(changed);
+        showMessage(QStringLiteral("复核发现 %1 项已变化，未执行写入，请重新预览。").arg(changed.size()),
+                    StatusPill::Tone::kWarning);
+        setProgress(m_lastMessage);
+        refreshSummary();
     });
     connect(m_controller, &SyncController::executionProgress, this,
-            [this](int done, int total, const QString& path) {
+            [this, bound](int done, int total, const QString& path) {
+                if (!bound || m_controller != bound.data()) return;
                 setProgress(QStringLiteral("已完成 %1 / %2 · %3").arg(done).arg(total).arg(path));
             });
     connect(m_controller, &SyncController::executionFinished, this,
-            [this](const SyncExecuteSummary& summary) { showResult(summary); });
-    connect(m_controller, &SyncController::executionFailed, this, [this](const QString& error) {
+            [this, bound](const SyncExecuteSummary& summary) {
+                if (!bound || m_controller != bound.data()) return;
+                showResult(summary);
+            });
+    connect(m_controller, &SyncController::executionFailed, this, [this, bound](const QString& error) {
+        if (!bound || m_controller != bound.data()) return;
         m_lastMessage = QStringLiteral("执行失败：%1").arg(error);
         m_lastMessageTone = StatusPill::Tone::kDanger;
         setProgress(m_lastMessage);
         showMessage(m_lastMessage, StatusPill::Tone::kDanger);
     });
     connect(m_controller, &SyncController::busyChanged, this,
-            [this](bool busy) { updateBusyUi(busy); });
+            [this, bound](bool busy) {
+                if (!bound || m_controller != bound.data()) return;
+                updateBusyUi(busy);
+            });
     updateBusyUi(m_controller->busy());
 }
 
@@ -1319,6 +1371,7 @@ SyncExecuteRequest SyncPage::executeRequest() const {
     request.dataSpaceRoot = preview.dataSpaceRoot;
     request.remoteRoot = preview.remoteRoot;
     request.skipPeer = preview.skipPeer;
+    request.previewRevision = m_controller->preview_revision();
     request.taskId = QStringLiteral("sync-ui-%1").arg(QDateTime::currentMSecsSinceEpoch());
     // Every row of the table is sent: the engine needs the path and the decision
     // of the plan it is about to run, not a partial list.
@@ -1377,6 +1430,7 @@ bool SyncPage::requestPreview() {
         setProgress(m_lastMessage);
         return false;
     }
+    m_previewContextRevision = m_contextRevision;
     m_previewStale = false;
     m_recheckRequired = false;
     m_lastMessage.clear();
@@ -1393,7 +1447,7 @@ bool SyncPage::requestExecution() {
     if (m_controller->busy()) {
         return false;
     }
-    if (m_previewStale) {
+    if (m_previewStale || m_recheckRequired) {
         showMessage(QStringLiteral("本次执行已结束，请重新扫描后再执行。"),
                     StatusPill::Tone::kWarning);
         setProgress(m_lastMessage);
@@ -1406,6 +1460,12 @@ bool SyncPage::requestExecution() {
         setProgress(m_lastMessage);
         return false;
     }
+    // Capture before the confirmation dialog enters its nested event loop.
+    // The controller rejects this request if the preview or decisions change.
+    const SyncExecuteRequest request = executeRequest();
+    const auto contextRevision = m_contextRevision;
+    const QPointer<SyncController> requestedController(m_controller);
+    const QPointer<SyncPage> pageGuard(this);
     QStringList deletePaths;
     for (int row = 0; row < m_model->recordCount(); ++row) {
         const auto& record = m_model->record(row);
@@ -1416,33 +1476,23 @@ bool SyncPage::requestExecution() {
             deletePaths.append(QStringLiteral("另一端：") + record.path);
     }
     if (!deletePaths.isEmpty()) {
-        QMessageBox confirm(QMessageBox::Warning, QStringLiteral("确认同步删除"),
+        const QPointer<QMessageBox> confirm = new QMessageBox(QMessageBox::Warning, QStringLiteral("确认同步删除"),
             QStringLiteral("本次会删除 %1 个现有副本，删除前移入同步回收位置。\n"
                            "可取消并在文件详情中逐项暂缓；暂缓不会推进共同历史。\n"
                            "请展开详细信息核对完整路径。是否继续？").arg(deletePaths.size()),
             QMessageBox::Yes | QMessageBox::Cancel, this);
-        confirm.setDefaultButton(QMessageBox::Cancel);
-        confirm.setDetailedText(deletePaths.join(QLatin1Char('\n')));
-        if (confirm.exec() != QMessageBox::Yes) return false;
+        confirm->setDefaultButton(QMessageBox::Cancel);
+        confirm->setDetailedText(deletePaths.join(QLatin1Char('\n')));
+        const auto answer = confirm->exec();
+        if (confirm) delete confirm.data();
+        if (!pageGuard || answer != QMessageBox::Yes) return false;
     }
-    // Pre-execution verification: everything the preview observed is read again,
-    // and a changed item stops the run instead of being executed from an old plan.
-    m_controller->verify_preview();
-    applyControllerRecords();
-    const QStringList changed = changedPaths();
-    if (!changed.isEmpty()) {
-        m_recheckRequired = true;
-        showRecheck(changed);
-        showMessage(QStringLiteral("复核发现 %1 项已变化，需要重新预览。").arg(changed.size()),
-                    StatusPill::Tone::kWarning);
-        setProgress(m_lastMessage);
-        refreshSummary();
+    if (!requestedController || requestedController != m_controller || contextRevision != m_contextRevision ||
+        m_previewStale || m_recheckRequired)
         return false;
-    }
-    m_recheckRequired = false;
     m_lastMessage.clear();
-    m_controller->start_execution(executeRequest());
-    return true;
+    requestedController->start_execution(request);
+    return requestedController && requestedController->busy();
 }
 
 void SyncPage::startScan() {
@@ -1454,7 +1504,8 @@ void SyncPage::startScan() {
 }
 
 void SyncPage::runExecution() {
-    if (requestExecution()) {
+    const QPointer<SyncPage> guard(this);
+    if (requestExecution() || !guard) {
         return;
     }
     setProgress(m_lastMessage.isEmpty() ? QStringLiteral("执行未开始。") : m_lastMessage);

@@ -3,9 +3,12 @@
 
 #include <QDateTime>
 #include <QMetaObject>
+#include <QPointer>
 
 #include <atomic>
 #include <exception>
+#include <chrono>
+#include <unordered_map>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -40,10 +43,6 @@ std::string to_utf8_path(const std::filesystem::path& path) {
     return path_to_utf8(path);
 }
 
-core::DecisionChoice to_choice(stsync::core::DecisionChoice choice) {
-    return choice;
-}
-
 }  // namespace
 
 struct SyncController::Job {
@@ -69,6 +68,8 @@ struct SyncController::Job {
     std::string error;
     ExecuteOutcome outcome{};
     AppliedTask applied{};
+    bool preflightOnly{true};
+    QStringList changedPaths;
 
     ~Job() {
         if (!thread.joinable()) {
@@ -122,6 +123,7 @@ void SyncController::set_data_space(const QString& dataSpaceRoot) {
     m_session = SyncSession{};
     m_baseline = core::Baseline{};
     m_hasSession = false;
+    ++m_previewRevision;
 }
 
 QString SyncController::data_space() const {
@@ -148,10 +150,16 @@ void SyncController::start_preview(const SyncPreviewRequest& request) {
         emit previewFailed(QStringLiteral("已有任务在运行，请先取消或等待完成。"));
         return;
     }
-    if (request.sourceRoot.isEmpty()) {
+    if (request.mappingId.isEmpty() || request.sourceRoot.isEmpty()) {
         emit previewFailed(QStringLiteral("没有可扫描的本端映射根：请先选择同步范围与映射。"));
         return;
     }
+    if (request.dataSpaceRoot != data_space()) {
+        emit previewFailed(QStringLiteral("资料空间与当前控制器不一致，请重新选择档案。"));
+        return;
+    }
+    m_hasSession = false;
+    ++m_previewRevision;
     ensure_store();
     auto* job = new Job();
     job->recovery_lease = std::move(recovery_lease);
@@ -182,31 +190,49 @@ void SyncController::start_execution(const SyncExecuteRequest& request) {
         emit executionFailed(QStringLiteral("没有可执行的预览：请先扫描并预览差异。"));
         return;
     }
+    if (m_baseline.mapping_id != m_session.mapping_id ||
+        m_baseline.device_pair != m_session.device_pair) {
+        emit executionFailed(QStringLiteral("预览共识身份不一致，请重新扫描。"));
+        return;
+    }
     if (!m_session.ok()) {
         emit executionFailed(QStringLiteral("预览存在阻塞项，请处理后重新扫描。"));
         return;
     }
-    const auto same_directory = [](const std::string& left, const std::string& right) {
-        std::error_code error;
-        return std::filesystem::equivalent(path_from_utf8(left), path_from_utf8(right), error) &&
-               !error;
-    };
-    if (!same_directory(request.sourceRoot.toStdString(), m_session.source_root) ||
-        !same_directory(request.targetRoot.toStdString(), m_session.target_root)) {
-        emit executionFailed(QStringLiteral("执行目录与预览不一致，请重新扫描。"));
+    // Only cheap immutable identity checks belong on the window thread. Disk
+    // identity and unfinished-journal checks run with the hash preflight below.
+    if (request.previewRevision == 0 || request.previewRevision != m_previewRevision ||
+        request.mappingId != m_previewRequest.mappingId ||
+        request.devicePair != m_previewRequest.devicePair ||
+        request.sourceRoot != m_previewRequest.sourceRoot ||
+        request.targetRoot != m_previewRequest.targetRoot ||
+        request.remoteRoot != m_previewRequest.remoteRoot ||
+        request.skipPeer != m_previewRequest.skipPeer || request.skipPeer ||
+        request.dataSpaceRoot != m_previewRequest.dataSpaceRoot ||
+        request.dataSpaceRoot != data_space() || m_dataSpaceRoot.empty()) {
+        emit executionFailed(QStringLiteral("执行请求与当前预览或资料空间不一致，请重新扫描。"));
         return;
     }
-    if (!find_unfinished_journals(m_dataSpaceRoot).empty()) {
-        emit executionFailed(QStringLiteral("存在未完成事务，请先恢复并核对结果。"));
+    std::unordered_map<std::string, core::DecisionChoice> decisions;
+    for (const auto& row : request.decisions) {
+        if (!decisions.emplace(row.path.toStdString(), row.decision).second) {
+            emit executionFailed(QStringLiteral("执行裁决重复，请重新扫描。"));
+            return;
+        }
+    }
+    if (decisions.size() != m_session.items.size()) {
+        emit executionFailed(QStringLiteral("执行裁决与当前预览不一致，请重新扫描。"));
         return;
     }
-    if (request.mappingId.toStdString() != m_session.mapping_id) {
-        emit executionFailed(QStringLiteral("执行请求的映射与当前预览不一致，请重新预览。"));
-        return;
-    }
-    if (m_dataSpaceRoot.empty()) {
-        emit executionFailed(QStringLiteral("资料空间未设置，无法记录事务与备份位置。"));
-        return;
+    for (const auto& item : m_session.items) {
+        const auto found = decisions.find(item.path);
+        if (found == decisions.end() || found->second != item.entry.decision ||
+            item.changed_since_preview ||
+            (!item.managed_program && core::is_conflict(item.entry) &&
+             item.entry.decision == core::DecisionChoice::kUnresolved)) {
+            emit executionFailed(QStringLiteral("执行裁决已过期或尚未完成，请重新核对。"));
+            return;
+        }
     }
     ensure_store();
     auto* job = new Job();
@@ -217,9 +243,8 @@ void SyncController::start_execution(const SyncExecuteRequest& request) {
         job->execute.taskId = make_task_id();
     }
     job->dataSpaceRoot = m_dataSpaceRoot;
-    // The session carries the decisions already applied through `decide`; the
-    // request carries the rows the page shows, which are reconciled on the worker
-    // so a row the user changed last is what the plan uses.
+    // Freeze the exact published session, including rename destinations. The
+    // worker never reconciles a stale request into a newer preview.
     job->session = m_session;
     job->baseline = m_baseline;
     job->generation = m_baseline.revision + 1;
@@ -353,29 +378,48 @@ void SyncController::start_job(Job* job) {
     };
 
     const auto run_execute_job = [this](Job& current) {
-        SyncSession session = std::move(current.session);
+        SyncSession& session = current.session;
         const std::string sourceRoot = current.execute.sourceRoot.toStdString();
         const std::string targetRoot = current.execute.targetRoot.toStdString();
-
-        // Reconcile the rows the page shows with the plan the worker is about to
-        // execute. The engine owns the decision rules; this only supplies the
-        // choice the user made, including a suggested name for a rename.
-        for (const DiffRecord& row : current.execute.decisions) {
-            SyncItem* item = session.find(row.path.toStdString());
-            if (item == nullptr || item->entry.decision == to_choice(row.decision)) {
-                continue;
-            }
-            std::string targetName = item->entry.peer_path;
-            if (row.decision == core::DecisionChoice::kKeepBothRenamed && targetName.empty()) {
-                targetName = suggest_renamed_target(session, item->path);
-            }
-            ::stsync::desktop::decide(session, item->path, to_choice(row.decision), targetName);
+        const ScanCancelFn cancelled = [&current] { return current.cancel.load(); };
+        const auto cancel_preflight = [&] {
+            current.outcome.task_id = current.execute.taskId.toStdString();
+            current.outcome.cancelled = true;
+            current.outcome.failure = "执行前复核已取消，未写入内容。";
+            current.ok = true;
+        };
+        if (cancelled()) { cancel_preflight(); return; }
+        const auto same_directory = [](const std::string& left, const std::string& right) {
+            std::error_code error;
+            return std::filesystem::equivalent(path_from_utf8(left), path_from_utf8(right), error) && !error;
+        };
+        if (!same_directory(sourceRoot, session.source_root) ||
+            !same_directory(targetRoot, session.target_root)) {
+            current.error = "执行目录与预览不一致，请重新扫描。";
+            return;
         }
-
-        // Re-verify before planning: a file that changed after the preview must be
-        // blocked instead of being executed from the old plan.
-        ::stsync::desktop::verify_preview(session, sourceRoot, targetRoot);
-
+        if (!find_unfinished_journals(current.dataSpaceRoot).empty()) {
+            current.error = "存在未完成事务，请先恢复并核对结果。";
+            return;
+        }
+        auto lastProgress = std::chrono::steady_clock::time_point::min();
+        const VerifyPreviewProgressFn verificationProgress = [this, &lastProgress](
+            std::size_t done, std::size_t total, const std::string& path) {
+            const auto now = std::chrono::steady_clock::now();
+            if (lastProgress != std::chrono::steady_clock::time_point::min() &&
+                done != total && now - lastProgress < std::chrono::milliseconds(50)) return;
+            lastProgress = now;
+            emit executionVerificationProgress(static_cast<int>(done), static_cast<int>(total),
+                                               QString::fromStdString(path));
+        };
+        ::stsync::desktop::verify_preview(session, sourceRoot, targetRoot, verificationProgress, cancelled);
+        if (cancelled()) { cancel_preflight(); return; }
+        for (const auto& item : session.items) {
+            if (item.changed_since_preview) current.changedPaths.append(QString::fromStdString(item.path));
+        }
+        // A failed preflight blocks the whole run, not just its changed rows.
+        // Nothing has created a journal, backup, baseline or destination yet.
+        if (!current.changedPaths.isEmpty()) { current.ok = true; return; }
         const std::string taskId = current.execute.taskId.toStdString();
         const ExecutePlan plan = plan_execution(session, taskId, sourceRoot, targetRoot);
         ExecuteOptions options{};
@@ -385,7 +429,9 @@ void SyncController::start_job(Job* job) {
             emit executionProgress(static_cast<int>(done), static_cast<int>(total),
                                    QString::fromStdString(path));
         };
-        const ScanCancelFn cancelled = [&current] { return current.cancel.load(); };
+        if (cancelled()) { cancel_preflight(); return; }
+        current.preflightOnly = false;
+        emit executionProgress(0, static_cast<int>(plan.ops.size()), QString());
         current.outcome = execute_plan(plan, current.dataSpaceRoot, options, progress, cancelled);
         current.applied = record_execution(
             current.baseline, current.outcome,
@@ -397,57 +443,88 @@ void SyncController::start_job(Job* job) {
 
     // The task is visible before the worker starts, so a progress signal can
     // never arrive before its "started" signal.
+    const QPointer<SyncController> lifetime(this);
     set_busy(true);
+    if (!lifetime) return;
     if (job->kind == Job::Kind::kPreview) {
         emit previewStarted(job->preview.mappingId);
     } else {
         emit executionStarted(job->execute.taskId);
     }
+    if (!lifetime) return;
 
-    job->thread = std::thread([this, job, notify, run_preview_job, run_execute_job] {
-        Job& current = *job;
-        try {
-            if (current.kind == Job::Kind::kPreview) {
-                run_preview_job(current);
-            } else {
-                run_execute_job(current);
+    try {
+        job->thread = std::thread([this, job, notify, run_preview_job, run_execute_job] {
+            Job& current = *job;
+            try {
+                if (current.kind == Job::Kind::kPreview) {
+                    run_preview_job(current);
+                } else {
+                    run_execute_job(current);
+                }
+            } catch (const std::exception& error) {
+                current.ok = false;
+                current.error = error.what();
+            } catch (...) {
+                current.ok = false;
+                current.error = "引擎任务以未知错误结束。";
             }
-        } catch (const std::exception& error) {
-            current.ok = false;
-            current.error = error.what();
-        } catch (...) {
-            current.ok = false;
-            current.error = "引擎任务以未知错误结束。";
-        }
-        QMetaObject::invokeMethod(this, notify, Qt::QueuedConnection);
-    });
+            QMetaObject::invokeMethod(this, notify, Qt::QueuedConnection);
+        });
+    } catch (const std::exception& error) {
+        job->ok = false;
+        job->error = error.what();
+        complete(job);
+    }
 }
 
 void SyncController::complete(Job* job) {
-    if (job == nullptr) {
+    if (job == nullptr || job != m_active) {
         return;
     }
+    const QPointer<SyncController> lifetime(this);
     if (job->thread.joinable()) {
         job->thread.join();
     }
     if (m_active == job) {
         m_active = nullptr;
     }
-    // The busy flag falls first so a handler that reads `busy()` sees a finished
-    // task, and the result follows as the last state the page reacts to.
-    set_busy(false);
-
+    // Publish all state before idle is observable. An idle handler may start
+    // another job immediately; no old completion may mutate that new preview.
     if (job->kind == Job::Kind::kPreview) {
-        if (!job->ok) {
-            emit previewFailed(job->error.empty() ? QStringLiteral("扫描或预览失败。")
-                                                  : QString::fromStdString(job->error));
+        if (job->cancel.load() || !job->ok) {
+            m_hasSession = false;
+            emit previewFailed(job->cancel.load() ? QStringLiteral("扫描已取消，请重新扫描。")
+                : job->error.empty() ? QStringLiteral("扫描或预览失败。") : QString::fromStdString(job->error));
         } else {
             m_session = std::move(job->session);
+            m_baseline = std::move(job->baseline);
+            m_previewRequest = std::move(job->preview);
             m_hasSession = true;
             emit previewReady(QString::fromStdString(m_session.mapping_id),
                               static_cast<int>(m_session.items.size()));
         }
         delete job;
+        if (lifetime) set_busy(false);
+        return;
+    }
+    if (!job->ok) {
+        if (!job->preflightOnly) {
+            m_session = SyncSession{};
+            m_hasSession = false;
+            ++m_previewRevision;
+        }
+        emit executionFailed(job->error.empty() ? QStringLiteral("同步任务失败。") : QString::fromStdString(job->error));
+        delete job;
+        if (lifetime) set_busy(false);
+        return;
+    }
+    if (!job->changedPaths.isEmpty()) {
+        m_session = std::move(job->session);
+        ++m_previewRevision;
+        emit executionBlocked(job->changedPaths);
+        delete job;
+        if (lifetime) set_busy(false);
         return;
     }
 
@@ -481,7 +558,7 @@ void SyncController::complete(Job* job) {
     m_session = SyncSession{};
     m_hasSession = false;
 
-    if (m_store != nullptr) {
+    if (!job->preflightOnly && m_store != nullptr) {
         std::string error;
         if (!m_store->save(m_baseline, &error)) {
             summary.ok = false;
@@ -501,10 +578,11 @@ void SyncController::complete(Job* job) {
     }
 
     emit executionFinished(summary);
-    if (!mappingId.empty()) {
+    if (lifetime && !job->preflightOnly && !mappingId.empty()) {
         emit baselineChanged(QString::fromStdString(mappingId));
     }
     delete job;
+    if (lifetime) set_busy(false);
 }
 
 void SyncController::set_busy(bool busy) {
@@ -601,7 +679,9 @@ bool SyncController::decide(const QString& path, core::DecisionChoice choice,
         // in one click and the user can still supply an explicit name.
         name = suggest_renamed_target(m_session, path.toStdString());
     }
-    return ::stsync::desktop::decide(m_session, path.toStdString(), choice, name);
+    const bool applied = ::stsync::desktop::decide(m_session, path.toStdString(), choice, name);
+    if (applied) ++m_previewRevision;
+    return applied;
 }
 
 int SyncController::decide_batch(const QStringList& paths, core::DecisionChoice choice) {
@@ -613,15 +693,9 @@ int SyncController::decide_batch(const QStringList& paths, core::DecisionChoice 
     for (const QString& path : paths) {
         collected.push_back(path.toStdString());
     }
-    return static_cast<int>(::stsync::desktop::decide_batch(m_session, collected, choice));
-}
-
-int SyncController::verify_preview() {
-    if (!m_hasSession || m_busy) {
-        return 0;
-    }
-    return static_cast<int>(
-        ::stsync::desktop::verify_preview(m_session, m_session.source_root, m_session.target_root));
+    const int applied = static_cast<int>(::stsync::desktop::decide_batch(m_session, collected, choice));
+    if (applied != 0) ++m_previewRevision;
+    return applied;
 }
 
 }  // namespace stsync::desktop

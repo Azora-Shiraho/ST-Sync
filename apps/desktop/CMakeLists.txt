@@ -268,6 +268,7 @@ if(STSYNC_BUILD_TESTS)
         tests/managed_process_probe_tests.cpp
         tests/install_recovery_tests.cpp
         tests/sync_tests.cpp
+        tests/sync_controller_tests.cpp
         tests/deploy_tests.cpp
         tests/desktop_test_main.cpp)
     target_include_directories(stsync_desktop_tests PRIVATE
@@ -360,4 +361,16 @@ if(STSYNC_BUILD_TESTS)
     add_test(NAME desktop_native_receive_window COMMAND stsync_native_receive_window_tests)
     set_tests_properties(desktop_native_receive_window PROPERTIES TIMEOUT 60 LABELS desktop
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+# Focused synthetic SyncPage race tests; no startup, network or user profile.
+if(STSYNC_BUILD_TESTS)
+    set(sync_preflight_window_sources ${STSYNC_DESKTOP_SOURCES})
+    list(REMOVE_ITEM sync_preflight_window_sources src/main.cpp)
+    add_executable(stsync_sync_preflight_window_tests EXCLUDE_FROM_ALL
+        ${sync_preflight_window_sources} tests/sync_preflight_window_tests.cpp)
+    target_include_directories(stsync_sync_preflight_window_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(stsync_sync_preflight_window_tests PRIVATE stsync_desktop_support Qt6::Widgets Qt6::Svg Qt6::Network)
+    target_compile_definitions(stsync_sync_preflight_window_tests PRIVATE STSYNC_DESKTOP_VERSION="${PROJECT_VERSION}")
+    set_target_properties(stsync_sync_preflight_window_tests PROPERTIES CXX_STANDARD 20 AUTOMOC ON AUTORCC ON)
 endif()

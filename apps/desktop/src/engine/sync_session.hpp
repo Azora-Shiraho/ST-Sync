@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -109,17 +110,24 @@ SyncSession build_sync_session_from_scan(const core::MappingRange& mapping,
                                          const std::string& device_pair = {});
 
 // Re-reads the observed state of one item and reports whether the file changed
-// after the preview was built. Projected copies use the source side; deletions
-// use whichever side still has content. The comparison is content based: size
-// and digest, never the modification time alone.
+// after the preview was built. Both endpoints and any renamed destination
+// remain bound to the reviewed observation. The comparison is content based:
+// size and digest, never the modification time alone.
 bool verify_preview_item(const SyncItem& item, const std::string& source_root,
-                         const std::string& target_root, std::string& detail);
+                         const std::string& target_root, std::string& detail,
+                         const ScanCancelFn& cancelled = {},
+                         const std::function<void()>& progress = {});
 
 // Re-verifies every executable item. Items that changed set
 // `changed_since_preview` and are removed from the executable set by the caller.
-// Returns the number of items that changed.
+// Returns the number of items that changed. Cancellation is checked at every
+// hash chunk; callers must check cancellation before using the partial result.
+using VerifyPreviewProgressFn =
+    std::function<void(std::size_t, std::size_t, const std::string&)>;
 std::size_t verify_preview(SyncSession& session, const std::string& source_root,
-                           const std::string& target_root);
+                           const std::string& target_root,
+                           const VerifyPreviewProgressFn& progress = {},
+                           const ScanCancelFn& cancelled = {});
 
 // Applies one decision to the session: the plan is updated so the entry's
 // protection matches the action that will actually run, and the judgement of the
