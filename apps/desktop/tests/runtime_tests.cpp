@@ -146,10 +146,14 @@ bool write_npm_stub(const fs::path& instance_directory) {
     if (code) {
         return false;
     }
-    return write_text_file(tools / "npm.cmd",
-                           "@echo off\r\n"
-                           "echo %* > \"%~dp0npm-invocation.txt\"\r\n"
-                           "exit /b 0\r\n");
+    // The marker shim is never executed: the production resolver selects this
+    // adjacent CLI and the test host's Node, with no network or shell involved.
+    return write_text_file(tools / "npm.cmd", "@exit /b 99\r\n") &&
+           write_text_file(tools / "node_modules/npm/bin/npm-cli.js",
+                           "const fs = require('fs');\n"
+                           "const path = require('path');\n"
+                           "fs.writeFileSync(path.resolve(__dirname, '../../../npm-invocation.txt'), "
+                           "JSON.stringify(process.argv.slice(2)));\n");
 }
 
 // ---------------------------------------------------------------------------

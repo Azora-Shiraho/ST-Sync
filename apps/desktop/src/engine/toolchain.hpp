@@ -95,6 +95,18 @@ CommandResult run_command_capture(const Command& command);
 // searched locations in the result for the interface to explain.
 ToolInfo locate_tool(const ToolQuery& query);
 
+// Resolves npm without a shell. Windows script shims require their adjacent
+// npm-cli.js and a selected native Node executable; custom shim logic is never
+// interpreted. The explicit platform flag allows portable policy tests.
+struct NpmInvocation {
+    std::filesystem::path executable;
+    std::vector<std::string> prefix_arguments;
+    std::string error;
+    bool ok() const { return !executable.empty() && error.empty(); }
+};
+NpmInvocation resolve_npm_invocation(const ToolInfo& npm, const ToolInfo& node,
+                                     bool windows);
+
 // Reads the version of a located tool. Node and npm report through `--version`,
 // Git through `--version`; the first line is kept.
 ToolInfo probe_version(const ToolInfo& tool);

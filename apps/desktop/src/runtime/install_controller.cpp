@@ -416,6 +416,13 @@ void InstallController::execute() {
         plan = plan_install(m_request, tools, existing_repository, dependencies_present);
     }
     for (const InstallBlocker& blocker : plan.blockers) {
+        if (blocker.requirement == ToolRequirement::kRequired) {
+            outcome.ok = false;
+            outcome.failed_stage = stage_of_blocker(blocker.tool);
+            outcome.error = from_utf8("安装无法开始：" + blocker.detail);
+            finish(outcome);
+            return;
+        }
         if (blocker.requirement == ToolRequirement::kOptional) {
             emit stage_detail(from_utf8(stage_text(stage_of_blocker(blocker.tool))),
                               from_utf8(blocker.detail));
@@ -521,17 +528,23 @@ void InstallController::execute() {
                 }
                 const bool check_dependencies = dependency_step.arguments.front() == "ls";
 #if defined(_WIN32)
-                const auto npm_cli = tools.npm.executable.parent_path() / "node_modules/npm/bin/npm-cli.js";
-                if (dependency_step.executable == tools.node.executable)
-                    dependency_step.arguments.insert(dependency_step.arguments.begin(), path_to_utf8(npm_cli));
+                const auto npm_invocation = resolve_npm_invocation(tools.npm, tools.node, true);
+                if (!npm_invocation.ok()) {
+                    result.ok = false;
+                    result.error = from_utf8(npm_invocation.error);
+                    return result;
+                }
+                dependency_step.executable = npm_invocation.executable;
+                dependency_step.arguments.insert(dependency_step.arguments.begin(),
+                    npm_invocation.prefix_arguments.begin(), npm_invocation.prefix_arguments.end());
 #endif
                 CommandResult command = m_run_step(dependency_step, wait_for_cancel);
                 if (!command.ok() && !wait_for_cancel() &&
                     check_dependencies) {
                     dependency_step.arguments = dependency_arguments(has_package_lock(m_request.instance_directory));
 #if defined(_WIN32)
-                    if (dependency_step.executable == tools.node.executable)
-                        dependency_step.arguments.insert(dependency_step.arguments.begin(), path_to_utf8(npm_cli));
+                    dependency_step.arguments.insert(dependency_step.arguments.begin(),
+                        npm_invocation.prefix_arguments.begin(), npm_invocation.prefix_arguments.end());
 #endif
                     command = m_run_step(dependency_step, wait_for_cancel);
                 }

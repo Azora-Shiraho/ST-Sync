@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <cctype>
 #include <sstream>
 #include <system_error>
 
@@ -252,9 +253,8 @@ std::vector<std::string> default_file_names(ToolKind kind) {
         case ToolKind::kNode:
             return {"node.exe"};
         case ToolKind::kNpm:
-            // Only the batch and executable forms: a PowerShell script cannot be
-            // started by CreateProcess, so offering npm.ps1 would make the
-            // dependency stage fail with "cannot start program".
+            // A script path is only a locator for adjacent npm-cli.js. Resolve
+            // it through Node before execution; never hand it to CreateProcess.
             return {"npm.cmd", "npm.exe", "npm"};
         case ToolKind::kCustom:
             return {};
@@ -342,6 +342,13 @@ CommandResult run_command_capture(const Command& command) {
     }
 
 #if defined(_WIN32)
+    std::string extension = path_to_utf8(command.executable.extension());
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (extension == ".cmd" || extension == ".bat" || extension == ".ps1") {
+        result.failure = "不能直接启动脚本；请使用完整的 Node.js/npm 安装，不会自动启用命令解释器。";
+        return result;
+    }
     // The executable path is stored as UTF-8; path::string() would return the
     // active code page and turn a Chinese or emoji directory into bytes that no
     // longer decode as UTF-8.
@@ -581,6 +588,52 @@ ToolInfo locate_tool(const ToolQuery& query) {
     return info;
 }
 
+NpmInvocation resolve_npm_invocation(const ToolInfo& npm, const ToolInfo& node,
+                                     bool windows) {
+    NpmInvocation invocation;
+    if (!npm.ok()) {
+        invocation.error = "未找到 npm，请安装完整的 Node.js/npm 后重试。";
+        return invocation;
+    }
+    if (!windows) {
+        invocation.executable = npm.executable;
+        return invocation;
+    }
+    const auto native_program = [](const fs::path& path) {
+        std::string extension = path_to_utf8(path.extension());
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return extension == ".exe" || extension == ".com";
+    };
+    std::error_code code;
+    const fs::path npm_path = fs::absolute(npm.executable, code);
+    if (code) {
+        invocation.error = "无法解析 npm 的绝对路径，请检查安装位置与访问权限。";
+        return invocation;
+    }
+    if (native_program(npm_path)) {
+        invocation.executable = npm_path;
+        return invocation;
+    }
+    const fs::path cli = npm_path.parent_path() / "node_modules/npm/bin/npm-cli.js";
+    if (!node.ok() || !native_program(node.executable) ||
+        !fs::is_regular_file(cli, code) || code) {
+        invocation.error = "找到 npm 脚本，但无法安全启动：需要可用的 node.exe 和 npm 同目录下的 "
+                           "node_modules/npm/bin/npm-cli.js。请修复完整的 Node.js/npm 安装或调整 PATH "
+                           "指向完整安装后重试；自定义脚本和版本管理器转发脚本不会通过 cmd.exe 执行，"
+                           "现有安装与用户资料不会被覆盖。";
+        return invocation;
+    }
+    invocation.executable = fs::absolute(node.executable, code);
+    if (code) {
+        invocation.executable.clear();
+        invocation.error = "无法解析 Node.js 的绝对路径，请检查安装位置与访问权限。";
+        return invocation;
+    }
+    invocation.prefix_arguments.push_back(path_to_utf8(cli));
+    return invocation;
+}
+
 ToolInfo probe_version(const ToolInfo& tool) {
     ToolInfo updated = tool;
     if (updated.executable.empty()) {
@@ -591,6 +644,21 @@ ToolInfo probe_version(const ToolInfo& tool) {
     Command command;
     command.executable = updated.executable;
     command.arguments = {"--version"};
+#if defined(_WIN32)
+    if (tool.kind == ToolKind::kNpm) {
+        ToolQuery query;
+        query.kind = ToolKind::kNode;
+        query.bundled_roots = {tool.executable.parent_path()};
+        const auto invocation = resolve_npm_invocation(tool, locate_tool(query), true);
+        if (!invocation.ok()) {
+            updated.version_error = invocation.error;
+            return updated;
+        }
+        command.executable = invocation.executable;
+        command.arguments.insert(command.arguments.begin(), invocation.prefix_arguments.begin(),
+                                 invocation.prefix_arguments.end());
+    }
+#endif
     command.timeout_ms = 10000;
     const CommandResult result = run_command_capture(command);
     if (!result.ok()) {

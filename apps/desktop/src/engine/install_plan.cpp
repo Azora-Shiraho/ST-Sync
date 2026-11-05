@@ -864,12 +864,16 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
         dependencies.working_directory = request.instance_directory;
         dependencies.arguments = dependency_arguments(has_package_lock(request.instance_directory));
 #if defined(_WIN32)
-        // npm.cmd is not a native executable. Invoke its JavaScript entry via
-        // the selected Node directly, without cmd.exe interpolation.
-        const fs::path npm_cli = tools.npm.executable.parent_path() / "node_modules/npm/bin/npm-cli.js";
-        if (tools.node.ok() && fs::is_regular_file(npm_cli, code)) {
-            dependencies.executable = tools.node.executable;
-            dependencies.arguments.insert(dependencies.arguments.begin(), path_to_utf8(npm_cli));
+        const auto npm_invocation = resolve_npm_invocation(tools.npm, tools.node, true);
+        if (!npm_invocation.ok()) {
+            plan.blockers.push_back({"npm", (!tools.node.ok() && can_prepare)
+                ? ToolRequirement::kOptional : ToolRequirement::kRequired, npm_invocation.error});
+            dependencies.kind = InstallStepKind::kInternal;
+            dependencies.executable.clear();
+        } else {
+            dependencies.executable = npm_invocation.executable;
+            dependencies.arguments.insert(dependencies.arguments.begin(),
+                npm_invocation.prefix_arguments.begin(), npm_invocation.prefix_arguments.end());
         }
 #endif
         dependencies.environment = build_tool_environment(request.proxy, request.npm_registry, {});
@@ -886,8 +890,8 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
             dependencies.title = "核对依赖";
             dependencies.arguments = {"ls", "--depth=0"};
 #if defined(_WIN32)
-            if (dependencies.executable == tools.node.executable)
-                dependencies.arguments.insert(dependencies.arguments.begin(), path_to_utf8(npm_cli));
+            dependencies.arguments.insert(dependencies.arguments.begin(),
+                npm_invocation.prefix_arguments.begin(), npm_invocation.prefix_arguments.end());
 #endif
         }
     }

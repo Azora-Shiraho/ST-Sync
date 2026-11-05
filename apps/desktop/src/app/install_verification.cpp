@@ -42,13 +42,6 @@ QString text_from_utf8(const std::string& text) {
     return QString::fromUtf8(text.data(), static_cast<int>(text.size()));
 }
 
-bool has_extension(const std::filesystem::path& file, const char* extension) {
-    const std::string text = path_to_utf8(file);
-    const std::size_t length = std::char_traits<char>::length(extension);
-    return text.size() >= length &&
-           text.compare(text.size() - length, length, extension) == 0;
-}
-
 // A tiny package that installs in seconds: it proves the package manager, the
 // registry setting and the environment the install uses, without pulling the
 // dependency tree of the whole application.
@@ -320,16 +313,20 @@ InstallVerificationReport runInstallVerification(const InstallVerificationOption
     request.npm_registry = options.npm_registry;
 
     const InstallTools tools = locate_install_tools(request);
-    const bool npm_startable = tools.npm.ok() &&
-                               (has_extension(tools.npm.executable, ".cmd") ||
-                                has_extension(tools.npm.executable, ".exe") ||
-                                tools.npm.executable.extension().empty());
+#if defined(_WIN32)
+    const auto npm_invocation = resolve_npm_invocation(tools.npm, tools.node, true);
+#else
+    const auto npm_invocation = resolve_npm_invocation(tools.npm, tools.node, false);
+#endif
+    const bool npm_startable = npm_invocation.ok();
     recorder.check(tools.git.ok() && tools.node.ok() && npm_startable,
-                   QStringLiteral("定位安装工具：Git、Node 与可启动的 npm"),
-                   QStringLiteral("git=%1 node=%2 npm=%3")
+                   QStringLiteral("定位安装工具：Git、Node 与 npm 启动入口（仅解析）"),
+                   QStringLiteral("git=%1 node=%2 npm=%3 解析=%4")
                        .arg(text_from_utf8(path_to_utf8(tools.git.executable)))
                        .arg(text_from_utf8(path_to_utf8(tools.node.executable)))
-                       .arg(text_from_utf8(path_to_utf8(tools.npm.executable))));
+                       .arg(text_from_utf8(path_to_utf8(tools.npm.executable)))
+                       .arg(npm_startable ? QStringLiteral("通过（尚未执行）")
+                                          : text_from_utf8(npm_invocation.error)));
 
     // A tool that is missing must become a blocker, not a failed command.
     InstallTools empty_tools;
@@ -390,7 +387,7 @@ InstallVerificationReport runInstallVerification(const InstallVerificationOption
     const bool checkout_present = std::filesystem::exists(instance_directory / ".git") &&
                                   std::filesystem::exists(instance_directory / "server.js");
     const InstallStep* fetch = plan.find(InstallStage::kFetchSource);
-    if (fetch != nullptr) {
+    if (fetch != nullptr && plan.ok() && npm_startable) {
         if (checkout_present) {
             recorder.check(true, QStringLiteral("执行获取步骤：真实检出官方源码"),
                            QStringLiteral("复用专用目录中已存在的检出：%1")
@@ -484,19 +481,34 @@ InstallVerificationReport runInstallVerification(const InstallVerificationOption
                        .arg(environment.size())
                        .arg(text_from_utf8(options.npm_registry)));
 
-    if (options.run_dependencies) {
+    if (options.run_dependencies && !npm_startable) {
+        recorder.check(false, QStringLiteral("执行依赖步骤：npm 无法安全解析，未启动"),
+                       text_from_utf8(npm_invocation.error));
+    }
+    if (options.run_dependencies && npm_startable) {
         write_probe_package(probe_directory);
         InstallStep dependency;
         dependency.stage = InstallStage::kPrepareDependencies;
         dependency.kind = InstallStepKind::kCommand;
         dependency.title = "准备依赖";
-        dependency.executable = tools.npm.executable;
+        dependency.executable = npm_invocation.executable;
         dependency.working_directory = probe_directory;
-        dependency.arguments = dependency_arguments(false);
+        dependency.arguments = npm_invocation.prefix_arguments;
+        const auto npm_arguments = dependency_arguments(false);
+        dependency.arguments.insert(dependency.arguments.end(), npm_arguments.begin(), npm_arguments.end());
         dependency.environment = build_tool_environment(
             {}, options.npm_registry.empty() ? std::string("https://registry.npmjs.org/")
                                             : options.npm_registry,
             options.mirror_url);
+#if defined(_WIN32)
+        if (tools.node.ok()) {
+            const char* inherited_path = std::getenv("PATH");
+            dependency.environment.emplace_back("PATH",
+                path_to_utf8(tools.node.executable.parent_path()) + ";" +
+                path_to_utf8(tools.git.executable.parent_path()) + ";" +
+                (inherited_path != nullptr ? inherited_path : ""));
+        }
+#endif
         dependency.timeout_ms = options.dependency_timeout_ms;
         QElapsedTimer timer;
         timer.start();

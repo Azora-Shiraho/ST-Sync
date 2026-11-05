@@ -623,7 +623,7 @@ STSYNC_TEST(install_plan_orders_stages_and_reports_missing_tools) {
     stsync::desktop::InstallTools tools;
     tools.git.executable = path_from_utf8("C:/tools/git.exe");
     tools.node.executable = path_from_utf8("C:/tools/node.exe");
-    tools.npm.executable = path_from_utf8("C:/tools/npm.cmd");
+    tools.npm.executable = path_from_utf8("C:/tools/npm.exe");
     const stsync::desktop::InstallPlan plan =
         stsync::desktop::plan_install(request, tools, false, false);
     STSYNC_CHECK(plan.ok());
@@ -775,6 +775,122 @@ STSYNC_TEST(install_component_preparation_requires_opt_in_and_keeps_directory_bl
     request.instance_directory.clear();
     STSYNC_CHECK(!plan_install(request, {}, false, false).ok());
 }
+
+STSYNC_TEST(npm_invocation_rejects_incomplete_shims_without_shell_fallback) {
+    using namespace stsync::desktop;
+    TempTree tree("npm-shim-resolution");
+    ToolInfo npm;
+    ToolInfo node;
+    npm.executable = tree.root() / "npm.CMD";
+    node.executable = tree.root() / "node.exe";
+    std::ofstream(npm.executable) << "@echo should-not-run";
+    const auto incomplete = resolve_npm_invocation(npm, node, true);
+    STSYNC_CHECK(!incomplete.ok());
+    STSYNC_CHECK(incomplete.executable.empty());
+    STSYNC_CHECK(incomplete.error.find("npm-cli.js") != std::string::npos);
+    STSYNC_CHECK(incomplete.error.find("PATH") != std::string::npos);
+    std::filesystem::create_directories(tree.root() / "node_modules/npm/bin/npm-cli.js");
+    STSYNC_CHECK(!resolve_npm_invocation(npm, node, true).ok());
+    std::filesystem::remove(tree.root() / "node_modules/npm/bin/npm-cli.js");
+    std::ofstream(tree.root() / "node_modules/npm/bin/npm-cli.js") << "fixture";
+    STSYNC_CHECK(!resolve_npm_invocation(npm, {}, true).ok());
+    node.executable = tree.root() / "node.cmd";
+    STSYNC_CHECK(!resolve_npm_invocation(npm, node, true).ok());
+    const auto posix = resolve_npm_invocation(npm, {}, false);
+    STSYNC_CHECK(posix.ok());
+    STSYNC_CHECK(posix.executable == npm.executable);
+}
+
+STSYNC_TEST(npm_missing_is_unresolvable_even_when_plan_allows_recording) {
+    using namespace stsync::desktop;
+    TempTree tree("npm-missing-verification-gate");
+    InstallRequest request;
+    request.instance_id = "npm-missing";
+    request.instance_directory = tree.root() / "not-created";
+    request.data_space_root = tree.root();
+    InstallTools tools;
+    tools.git.executable = tree.root() / "git.exe";
+    tools.node.executable = tree.root() / "node.exe";
+    const auto plan = plan_install(request, tools, false, false);
+    // Ordinary planning permits optional tools. Verification must additionally
+    // gate source mutation on successful npm resolution, not just plan.ok().
+    STSYNC_CHECK(plan.ok());
+    STSYNC_CHECK(!resolve_npm_invocation(tools.npm, tools.node, true).ok());
+    STSYNC_CHECK(!resolve_npm_invocation(tools.npm, tools.node, false).ok());
+    STSYNC_CHECK(!std::filesystem::exists(request.instance_directory));
+}
+
+STSYNC_TEST(npm_invocation_rechecks_cli_for_each_preparation) {
+    using namespace stsync::desktop;
+    TempTree tree("npm-recheck");
+    const auto cli = tree.root() / "node_modules/npm/bin/npm-cli.js";
+    std::filesystem::create_directories(cli.parent_path());
+    ToolInfo npm;
+    ToolInfo node;
+    npm.executable = tree.root() / "npm.cmd";
+    node.executable = tree.root() / "node.exe";
+    STSYNC_CHECK(std::ofstream(npm.executable) << "@exit /b 99\r\n");
+    STSYNC_CHECK(std::ofstream(cli) << "fixture");
+    STSYNC_CHECK(resolve_npm_invocation(npm, node, true).ok());
+    STSYNC_CHECK(std::filesystem::remove(cli));
+    const auto retry = resolve_npm_invocation(npm, node, true);
+    STSYNC_CHECK(!retry.ok());
+    STSYNC_CHECK(retry.executable.empty());
+    STSYNC_CHECK(retry.prefix_arguments.empty());
+    STSYNC_CHECK(std::filesystem::is_regular_file(npm.executable));
+}
+
+STSYNC_TEST(npm_invocation_keeps_nonstandard_paths_as_literal_arguments) {
+    using namespace stsync::desktop;
+    TempTree tree("npm-literal-paths");
+    const auto npm_root = tree.root() / path_from_utf8("中文 npm & %PATH% ! (custom)");
+    const auto node_root = tree.root() / "separate node";
+    std::filesystem::create_directories(npm_root / "node_modules/npm/bin");
+    std::filesystem::create_directories(node_root);
+    const auto cli = npm_root / "node_modules/npm/bin/npm-cli.js";
+    std::ofstream(cli) << "fixture";
+    ToolInfo npm;
+    ToolInfo node;
+    npm.executable = npm_root / "npm.cmd";
+    node.executable = node_root / "node.exe";
+    const auto invocation = resolve_npm_invocation(npm, node, true);
+    STSYNC_CHECK(invocation.ok());
+    STSYNC_CHECK(invocation.executable == node.executable);
+    STSYNC_CHECK_EQ(invocation.prefix_arguments.size(), std::size_t{1});
+    STSYNC_CHECK_EQ(invocation.prefix_arguments.front(), path_to_utf8(cli));
+    npm.executable = npm_root / "npm.EXE";
+    const auto native = resolve_npm_invocation(npm, {}, true);
+    STSYNC_CHECK(native.ok());
+    STSYNC_CHECK(native.executable == npm.executable);
+    STSYNC_CHECK(native.prefix_arguments.empty());
+}
+
+#if defined(_WIN32)
+STSYNC_TEST(install_plan_reports_incomplete_npm_shim_as_required_blocker) {
+    using namespace stsync::desktop;
+    TempTree tree("npm-incomplete-plan");
+    InstallTools tools;
+    tools.git.executable = tree.root() / "git.exe";
+    tools.node.executable = tree.root() / "node.exe";
+    tools.npm.executable = tree.root() / "npm.cmd";
+    InstallRequest request;
+    STSYNC_CHECK(std::ofstream(tools.npm.executable) << "@exit /b 99\r\n");
+    request.instance_id = "npm-blocked";
+    request.instance_directory = tree.root();
+    request.data_space_root = tree.root();
+    const auto plan = plan_install(request, tools, false, false);
+    STSYNC_CHECK(!plan.ok());
+    STSYNC_CHECK(std::any_of(plan.blockers.begin(), plan.blockers.end(), [](const auto& blocker) {
+        return blocker.tool == "npm" && blocker.requirement == ToolRequirement::kRequired;
+    }));
+    STSYNC_CHECK(plan.find(InstallStage::kPrepareDependencies)->executable.empty());
+    Command command;
+    command.executable = tools.npm.executable;
+    const auto result = run_command_capture(command);
+    STSYNC_CHECK(!result.started);
+    STSYNC_CHECK(!result.failure.empty());
+}
+#endif
 
 #if defined(_WIN32)
 STSYNC_TEST(install_managed_npm_uses_node_without_shell_and_scoped_path) {
