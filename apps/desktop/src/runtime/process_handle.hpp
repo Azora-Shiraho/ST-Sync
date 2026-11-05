@@ -47,6 +47,10 @@ public:
     // Terminates the process and, on Windows, the process tree it created.
     virtual bool force_stop() = 0;
 
+    // Wait for an already-started command. An unconfirmed exit leaves code -1;
+    // a stop request alone is not proof of exit or process-tree cleanup.
+    CommandResult wait_for_completion(std::uint32_t timeout_ms);
+
 protected:
     ChildProcess m_child;
 };

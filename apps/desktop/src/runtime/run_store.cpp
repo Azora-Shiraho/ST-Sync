@@ -247,7 +247,12 @@ StoredRunState RunStore::load(const std::string& instance_id, std::string* error
     const fs::path file = file_for(instance_id);
 
     std::error_code code;
-    if (!fs::exists(file, code)) {
+    const bool exists = fs::exists(file, code);
+    if (code) {
+        if (error != nullptr) *error = "无法核对运行状态文件：" + path_to_utf8(file) + "。";
+        return state;
+    }
+    if (!exists) {
         return state;  // a missing file simply means "nothing recorded yet"
     }
 

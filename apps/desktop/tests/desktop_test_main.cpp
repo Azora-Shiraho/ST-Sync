@@ -14,7 +14,15 @@ int run_install_crash_fixture(int argc, char** argv);
 int run_release_state_fixture(int argc, char** argv);
 #endif
 
+#if defined(__APPLE__) && defined(STSYNC_MACOS_PROCESS_TESTS)
+int run_macos_process_fixture(int argc, char** argv);
+#endif
+
 int main(int argc, char** argv) {
+#if defined(__APPLE__) && defined(STSYNC_MACOS_PROCESS_TESTS)
+    const int macos_fixture = run_macos_process_fixture(argc, argv);
+    if (macos_fixture >= 0) return macos_fixture;
+#endif
 #ifdef STSYNC_INSTALL_RECOVERY_TESTS
     const int fixture = run_install_crash_fixture(argc, argv);
     if (fixture >= 0) return fixture;

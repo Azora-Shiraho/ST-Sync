@@ -7,6 +7,7 @@
 #include <QVector>
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -54,6 +55,9 @@ public:
     // Profile file the takeover branch writes. Without it the platform user data
     // directory is used, which is where the application keeps its own profile.
     void setProfileFile(const QString& path);
+    // The application commits and activates a candidate before setup publishes it.
+    // Standalone dialogs retain the atomic ProfileStore fallback.
+    void setProfileCommitter(std::function<bool(const Profile&, QString*)> committer);
     void setConnectionCoordinator(NativeConnectionCoordinator* coordinator);
     void done(int result) override;
 
@@ -170,6 +174,7 @@ private:
     QString m_summary;
     QString m_detectionError;
     QString m_profileFile;
+    std::function<bool(const Profile&, QString*)> m_profileCommitter;
 
     QComboBox* m_candidateBox = nullptr;
     FormField* m_candidateField = nullptr;

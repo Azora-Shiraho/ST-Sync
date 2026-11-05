@@ -1,4 +1,5 @@
 #include "runtime/managed_process_probe.hpp"
+#include "engine/macos_process_identity.hpp"
 
 #include <cstdint>
 #include <limits>
@@ -143,6 +144,13 @@ ManagedProcessState probe_managed_process(const RunRecordIdentity& identity) {
 #elif defined(__linux__)
     if (identity.platform != "linux") return ManagedProcessState::Unknown;
     return linux_probe(identity);
+#elif defined(__APPLE__)
+    if (identity.platform != "macos") return ManagedProcessState::Unknown;
+    const auto observed = observe_macos_process(identity.pid);
+    if (observed.kind == MacosObservationKind::kExited) return ManagedProcessState::ProvenGone;
+    if (observed.kind != MacosObservationKind::kAlive) return ManagedProcessState::Unknown;
+    return observed.creation_time_ticks == identity.creation_time_ticks
+        ? ManagedProcessState::MatchingLive : ManagedProcessState::ProvenGone;
 #else
     (void)identity;
     return ManagedProcessState::Unknown;

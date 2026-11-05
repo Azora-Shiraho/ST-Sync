@@ -107,12 +107,12 @@ void SyncController::ensure_store() {
     m_store = std::make_unique<BaselineStore>(m_dataSpaceRoot);
 }
 
-void SyncController::set_data_space(const QString& dataSpaceRoot) {
-    if (m_busy) return;
+bool SyncController::set_data_space(const QString& dataSpaceRoot) {
+    if (m_busy) return false;
     const std::string value = dataSpaceRoot.toStdString();
     if (to_utf8_path(m_dataSpaceRoot) == value) {
         ensure_store();
-        return;
+        return true;
     }
     m_dataSpaceRoot = value.empty() ? std::filesystem::path{} : path_from_utf8(value);
     m_store = m_dataSpaceRoot.empty() ? nullptr : std::make_unique<BaselineStore>(m_dataSpaceRoot);
@@ -122,6 +122,7 @@ void SyncController::set_data_space(const QString& dataSpaceRoot) {
     m_baseline = core::Baseline{};
     m_hasSession = false;
     ++m_previewRevision;
+    return true;
 }
 
 QString SyncController::data_space() const {

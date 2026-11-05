@@ -96,6 +96,9 @@ public:
     // Changes the managed service port while the instance is stopped.
     QString set_service_port(std::uint16_t port);
     const std::optional<TavernLaunchSpec>& spec() const { return m_spec; }
+    // Fail closed while any owned process handle or persisted running intent
+    // could still refer to the old binding (including unobserved descendants).
+    bool can_reconfigure() const;
 
     RunIntentState intent() const { return m_intent; }
     TavernStatus status() const;

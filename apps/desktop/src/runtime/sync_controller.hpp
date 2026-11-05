@@ -95,8 +95,8 @@ public:
     ~SyncController() override;
 
     // Data space of the current profile. The baseline store is re-created when it
-    // changes. Call `recover_pending` separately, once the profile is loaded.
-    void set_data_space(const QString& dataSpaceRoot);
+    // changes. Returns false while a job is running or publishing its result.
+    bool set_data_space(const QString& dataSpaceRoot);
     QString data_space() const;
 
     bool busy() const { return m_busy; }

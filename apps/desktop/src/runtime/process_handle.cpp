@@ -8,6 +8,7 @@
 
 #include "runtime/process_handle.hpp"
 #include "runtime/verification_policy.hpp"
+#include "runtime/managed_process_probe.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -39,6 +40,9 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <sys/socket.h>
+#endif
 
 #include <cerrno>
 #include <cstring>
@@ -409,6 +413,96 @@ std::string quote_argument(std::string_view argument) {
     return result;
 }
 
+#if defined(__APPLE__)
+bool reap_blocked_launch(pid_t pid) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    bool cancellation_sent = false;
+    do {
+        int status = 0;
+        const auto observed = waitpid(pid, &status, WNOHANG);
+        if (observed == pid && (WIFEXITED(status) || WIFSIGNALED(status))) return true;
+        if (observed < 0 && errno == ECHILD) return false;
+        if (observed == 0 && !cancellation_sent) {
+            // The gate has never permitted exec. This still-unreaped direct
+            // child is ours even when libproc could not establish an identity.
+            cancellation_sent = kill(pid, SIGKILL) == 0;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            // Retain reaping responsibility if the kernel has not completed
+            // cancellation yet. This thread owns only our exact fork result;
+            // it never signals, mutates application state or calls Qt objects.
+            std::thread([pid] {
+                for (;;) {
+                    int terminal = 0;
+                    const auto result = waitpid(pid, &terminal, 0);
+                    if (result == pid && (WIFEXITED(terminal) || WIFSIGNALED(terminal))) return;
+                    if (result < 0 && errno != EINTR) return;
+                }
+            }).detach();
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(kOutputPollMs));
+    } while (true);
+}
+
+struct SimpleProcessHandle final : ProcessHandle {
+    std::uint32_t pid{0};
+    void adopt_child(ChildProcess child) { m_child = std::move(child); }
+    ~SimpleProcessHandle() override { (void)reap_child(); }
+
+    bool is_running() override {
+        return reap_child() == ChildState::kOwned &&
+            probe_managed_process(m_child.identity) == ManagedProcessState::MatchingLive;
+    }
+    int exit_code() const override { (void)reap_child(); return m_exit_code; }
+
+    bool request_stop(std::uint32_t timeout_ms) override {
+        if (!is_running()) return false;
+        // Until our waitpid reaps this child its PID cannot be reused. No other
+        // component is allowed to reap it; ECHILD permanently drops authority.
+        if (kill(static_cast<pid_t>(pid), SIGTERM) != 0) return false;
+        return wait_owned_exit(timeout_ms);
+    }
+    bool force_stop() override {
+        if (!is_running()) return false;
+        const pid_t native_pid = static_cast<pid_t>(pid);
+        const bool own_group = getpgid(native_pid) == native_pid;
+        const int signalled = kill(own_group ? -native_pid : native_pid, SIGKILL);
+        if (signalled != 0) return false;
+        return wait_owned_exit(kForceStopTimeoutMs);
+    }
+
+private:
+    enum class ChildState { kOwned, kExited, kUnknown };
+    ChildState reap_child() const {
+        if (m_reaped) return ChildState::kExited;
+        if (m_ownershipLost) return ChildState::kUnknown;
+        int status = 0;
+        const pid_t result = waitpid(static_cast<pid_t>(pid), &status, WNOHANG);
+        if (result == static_cast<pid_t>(pid) && (WIFEXITED(status) || WIFSIGNALED(status))) {
+            m_reaped = true;
+            m_exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+            return ChildState::kExited;
+        }
+        if (result == 0) return ChildState::kOwned;
+        if (result < 0 && errno == ECHILD) m_ownershipLost = true;
+        return ChildState::kUnknown;
+    }
+    bool wait_owned_exit(std::uint32_t timeout_ms) const {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        do {
+            const auto state = reap_child();
+            if (state == ChildState::kExited) return true;
+            if (m_ownershipLost) return false;
+            if (std::chrono::steady_clock::now() >= deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(kOutputPollMs));
+        } while (true);
+    }
+    mutable bool m_reaped{false};
+    mutable bool m_ownershipLost{false};
+    mutable int m_exit_code{-1};
+};
+#else
 struct SimpleProcessHandle final : ProcessHandle {
     std::uint32_t pid{0};
 
@@ -441,6 +535,8 @@ struct SimpleProcessHandle final : ProcessHandle {
 
     mutable int m_exit_code{-1};
 };
+
+#endif
 
 #endif  // !_WIN32
 
@@ -752,12 +848,42 @@ ProcessStartResult start_process(const ProcessStartRequest& request) {
     }
     argv.push_back(nullptr);
 
+#if defined(__APPLE__)
+    // Keep the fork child blocked until its identity is recorded. A fast exec
+    // cannot exit before the parent gets a receipt; failure closes the gate and
+    // the child exits without executing user code. SO_NOSIGPIPE protects the
+    // parent if the blocked child is unexpectedly terminated by another actor.
+    int launch_gate[2] = {-1, -1};
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, launch_gate) != 0) {
+        result.error = "无法准备受控启动通道。";
+        return result;
+    }
+    const int no_sigpipe = 1;
+    if (setsockopt(launch_gate[0], SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) != 0 ||
+        fcntl(launch_gate[0], F_SETFD, FD_CLOEXEC) != 0 ||
+        fcntl(launch_gate[1], F_SETFD, FD_CLOEXEC) != 0) {
+        close(launch_gate[0]); close(launch_gate[1]);
+        result.error = "无法安全准备受控启动通道。";
+        return result;
+    }
+#endif
     const pid_t pid = fork();
     if (pid < 0) {
+#if defined(__APPLE__)
+        close(launch_gate[0]); close(launch_gate[1]);
+#endif
         result.error = "无法启动程序：" + path_to_utf8(request.executable) + "。";
         return result;
     }
     if (pid == 0) {
+#if defined(__APPLE__)
+        close(launch_gate[0]);
+        char permit = 0;
+        ssize_t count;
+        do { count = read(launch_gate[1], &permit, 1); } while (count < 0 && errno == EINTR);
+        close(launch_gate[1]);
+        if (count != 1 || permit != 1) _exit(127);
+#endif
         setsid();
         if (!directory.empty()) {
             (void)chdir(path_to_utf8(directory).c_str());
@@ -780,11 +906,45 @@ ProcessStartResult start_process(const ProcessStartRequest& request) {
         _exit(127);
     }
 
-    const RunRecordIdentity identity = process_identity_of(static_cast<std::uint32_t>(pid));
+#if defined(__APPLE__)
+    close(launch_gate[1]);
+#endif
+    RunRecordIdentity identity = process_identity_of(static_cast<std::uint32_t>(pid));
+#if defined(__APPLE__)
+    const auto identity_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    while (!identity.present() && std::chrono::steady_clock::now() < identity_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(kOutputPollMs));
+        identity = process_identity_of(static_cast<std::uint32_t>(pid));
+    }
+#endif
     if (!identity.present()) {
-        result.error = "启动后的进程立即退出，无法记录身份。";
+#if defined(__APPLE__)
+        (void)shutdown(launch_gate[0], SHUT_WR);
+        close(launch_gate[0]);
+        // The child has not passed its gate and cannot execute user code.
+        if (!reap_blocked_launch(pid)) {
+            result.error = "启动已阻断，但启动子进程退出尚未确认，请检查系统进程状态。";
+            return result;
+        }
+        result.error = "无法确认启动进程身份，未继续执行程序。";
+#else
+        result.error = "程序可能已启动，但无法确认进程身份。请检查进程状态后再决定是否重试。";
+#endif
         return result;
     }
+#if defined(__APPLE__)
+    const char permit = 1;
+    ssize_t sent;
+    do { sent = send(launch_gate[0], &permit, 1, 0); } while (sent < 0 && errno == EINTR);
+    (void)shutdown(launch_gate[0], SHUT_WR);
+    close(launch_gate[0]);
+    if (sent != 1) {
+        const bool reaped = reap_blocked_launch(pid);
+        result.error = reaped ? "受控启动通道提前结束，未完成启动。"
+                              : "启动已阻断，但启动子进程退出尚未确认，请检查系统进程状态。";
+        return result;
+    }
+#endif
 
     ChildProcess child;
     child.identity = identity;
@@ -809,24 +969,55 @@ CommandResult run_process_capture(const ProcessStartRequest& request) {
         result.failure = started.error;
         return result;
     }
-    result.started = true;
-    if (!wait_for_exit(started.handle->child().identity, kCaptureTimeoutMs)) {
-        result.timed_out = true;
-        result.failure = "命令执行超时，已结束该进程。";
-        started.handle->force_stop();
-    }
-    result.exit_code = started.handle->exit_code();
-    return result;
+    const auto timeout = request.timeout_ms == 0 ? kCaptureTimeoutMs : request.timeout_ms;
+    return started.handle->wait_for_completion(timeout);
 }
 
 #endif  // _WIN32
 
-bool wait_for_exit(const RunRecordIdentity& identity, std::uint32_t timeout_ms) {
-    if (!identity.present()) {
-        return true;
+CommandResult ProcessHandle::wait_for_completion(std::uint32_t timeout_ms) {
+    CommandResult result;
+    result.started = true;
+    // Freeze the receipt: a stop implementation cannot substitute another PID
+    // or generation for the final confirmation.
+    const auto identity = m_child.identity;
+    const bool wait_completed = wait_for_exit(identity, timeout_ms);
+    auto observed = probe_managed_process(identity);
+    if (!wait_completed) {
+        result.timed_out = true;
+        bool stop_acknowledged = false;
+        if (observed == ManagedProcessState::MatchingLive) stop_acknowledged = force_stop();
+        observed = probe_managed_process(identity);
+        if (observed == ManagedProcessState::ProvenGone) {
+            result.failure = "命令执行超时，已确认主进程退出。";
+        } else {
+            result.failure = stop_acknowledged
+                ? "命令执行超时，停止请求返回成功，但无法确认主进程退出。请检查进程状态，不要直接重试。"
+                : "命令执行超时，无法确认主进程已停止，可能仍在运行。请检查进程状态，不要直接重试。";
+        }
+    } else if (observed != ManagedProcessState::ProvenGone) {
+        // The legacy POSIX wait helper can return true after a failed bool
+        // identity query. Never publish a successful exit code from that alone.
+        result.failure = "无法确认命令主进程已退出，可能仍在运行。请检查进程状态，不要直接重试。";
     }
+    if (observed == ManagedProcessState::ProvenGone) result.exit_code = exit_code();
+    return result;
+}
+
+bool wait_for_exit(const RunRecordIdentity& identity, std::uint32_t timeout_ms) {
+#if defined(__APPLE__)
+    if (!identity.present()) return false;
+#else
+    if (!identity.present()) return true;
+#endif
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+#if defined(__APPLE__)
+    // A failed query is not proof of exit. This helper never reaps a PID;
+    // waitpid authority belongs only to the handle that performed the fork.
+    while (probe_managed_process(identity) != ManagedProcessState::ProvenGone) {
+#else
     while (process_identity_live(identity)) {
+#endif
         if (std::chrono::steady_clock::now() >= deadline) {
             return false;
         }

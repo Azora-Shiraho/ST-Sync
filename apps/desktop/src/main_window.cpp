@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QShortcut>
+#include <QScopedValueRollback>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -29,7 +30,10 @@
 #include "engine/toolchain.hpp"
 #include "onboarding/setup_dialog.hpp"
 #include "pages/native_connection_dialog.hpp"
+#include "pages/legacy_receive_dialog.hpp"
+#include "engine/transaction.hpp"
 #include "runtime/deployment_controller.hpp"
+#include "runtime/managed_process_probe.hpp"
 #include "runtime/verification_policy.hpp"
 
 namespace stsync::desktop {
@@ -95,6 +99,101 @@ quint16 instance_port(const Profile& profile) {
     return 8000;
 }
 
+// Activation is deliberately read-only. Legacy recovery can write roots from a
+// journal and has no application-wide writer lease. Do not run it while changing
+// a profile: unfinished, unreadable or linked metadata requires explicit repair.
+QString inspect_activation_root(const std::filesystem::path& root) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    fs::path directory = root;
+    for (const char* component : {".stsync", "transactions"}) {
+        directory /= component;
+        const auto status = fs::symlink_status(directory, error);
+        if (error == std::errc::no_such_file_or_directory) return {};
+        if (error || fs::is_symlink(status) || !fs::is_directory(status)) {
+            return QStringLiteral("事务目录不可安全读取，未激活资料空间：%1。请保留记录和备份，核对权限或链接路径。")
+                .arg(QString::fromStdString(path_to_utf8(directory)));
+        }
+    }
+    fs::directory_iterator cursor(directory, error), end;
+    if (error) return QStringLiteral("事务目录无法枚举，未激活资料空间。请检查目录权限。");
+    std::size_t inspected = 0;
+    std::uintmax_t total_bytes = 0;
+    for (; cursor != end; cursor.increment(error)) {
+        if (error) break;
+        const auto path = cursor->path();
+        if (path.extension() != ".jsonl") continue;
+        const auto status = cursor->symlink_status(error);
+        if (error || !fs::is_regular_file(status))
+            return QStringLiteral("事务日志不是可安全读取的普通文件：%1。未激活资料空间。")
+                .arg(QString::fromStdString(path_to_utf8(path)));
+        const auto bytes = cursor->file_size(error);
+        // Bound synchronous activation work; never truncate and then approve.
+        if (error || ++inspected > 4096 || bytes > 16 * 1024 * 1024 ||
+            (total_bytes += bytes) > 64 * 1024 * 1024)
+            return QStringLiteral("事务记录无法在安全限额内完整核对，未激活资料空间。请保留记录并进行专项恢复核对。");
+        const auto record = read_tx_journal(path);
+        if (!record || record->header.task_id.empty() || record->corrupted ||
+            record->truncated_tail_bytes || !record->finished)
+            return QStringLiteral("事务 %1 尚未完成或记录损坏，未激活资料空间。自动恢复尚未具备独占保护，未修改任何事务或资料；请保留日志和备份，完成专项恢复后重试。")
+                .arg(QString::fromStdString(path_to_utf8(path.filename())));
+    }
+    if (error) return QStringLiteral("事务目录枚举中断，未激活资料空间。请保留记录并检查目录权限。");
+    return {};
+}
+
+bool same_runner_binding(const Profile& left, const Profile& right) {
+    const auto* a = left.active_instance();
+    const auto* b = right.active_instance();
+    if (!a || !b) return !a && !b && left.data_space_root == right.data_space_root;
+    return left.data_space_root == right.data_space_root && a->instance_id == b->instance_id &&
+        a->relative_path == b->relative_path && a->entry_relative_path == b->entry_relative_path &&
+        a->data_relative_path == b->data_relative_path;
+}
+
+struct PreparedRunnerSpec {
+    TavernLaunchSpec spec;
+    QString failure;
+    QString warning;
+};
+
+PreparedRunnerSpec prepare_runner_spec(const Profile& profile, const QString& nodeExecutable,
+                                       quint16 port) {
+    PreparedRunnerSpec result;
+    const auto* instance = profile.active_instance();
+    if (!instance || profile.data_space_root.empty()) {
+        result.failure = QStringLiteral("档案没有活动实例或资料空间，无法准备运行。");
+        return result;
+    }
+    // Use the exact runtime path contract before persistence, even when the
+    // broader profile schema accepted a portable-looking path (for example ':').
+    if (!is_safe_relative_path(instance->relative_path) ||
+        !is_safe_relative_path(instance->entry_relative_path) ||
+        (!instance->data_relative_path.empty() && !is_safe_relative_path(instance->data_relative_path))) {
+        result.failure = QStringLiteral("活动实例的程序、入口或资料根路径无效，未保存或激活档案。");
+        return result;
+    }
+    result.spec.instance_id = instance->instance_id;
+    result.spec.instance_directory = path_from_utf8(resolve_relative(
+        profile.data_space_root, instance->relative_path));
+    result.spec.arguments = {instance->entry_relative_path};
+    result.spec.entry_relative_path = instance->entry_relative_path;
+    result.spec.port = port == 0 ? instance_port(profile) : port;
+    if (!instance->data_relative_path.empty())
+        result.spec.data_directory = path_from_utf8(resolve_relative(
+            profile.data_space_root, instance->data_relative_path));
+
+    ToolQuery query;
+    query.kind = ToolKind::kNode;
+    if (!nodeExecutable.isEmpty()) query.explicit_path = nodeExecutable.toStdString();
+    const ToolInfo node = locate_tool(query);
+    result.spec.executable = node.executable;
+    // A missing runtime prevents launch, not managing or syncing this profile.
+    // The structural spec still binds the new directory, never the previous one.
+    if (!node.ok()) result.warning = QStringLiteral("未找到 Node.js，实例状态仍可核对，但无法启动。");
+    return result;
+}
+
 }  // namespace
 
 MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWindow(parent) {
@@ -107,13 +206,6 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
     m_taskController = new TaskController(this);
     m_runner = new TavernRunner(RunStore(path_from_utf8(default_run_store_directory().toStdString())),
                                 this);
-    connect(m_runner, &TavernRunner::operation_finished, this,
-            [this](const QString&, const QString&) {
-        if (m_runnerReconfigurePending && !m_runner->busy() && !m_runner->maintenance()) {
-            m_runnerReconfigurePending = false;
-            prepareRunnerForActiveInstance(QString(), instance_port(m_profile));
-        }
-    });
     m_installController = new InstallController(m_taskController, this);
     m_installController->set_journal_file(
         QDir(default_run_store_directory()).filePath(QStringLiteral("install-task.json")));
@@ -201,12 +293,26 @@ void MainWindow::wireInstallController() {
 }
 
 void MainWindow::setProfileFile(const QString& path) {
-    if (path.isEmpty() || path == m_profileFile) {
+    if (path.isEmpty() || path == m_profileFile) return;
+    if (m_profileActivationInProgress || m_shutdownInProgress) {
+        m_settings->setProfileSaveError(QStringLiteral("档案提交或退出进行中，未更换档案文件。"));
         return;
     }
-    m_profileFile = path;
-    m_profileStore = std::make_unique<ProfileStore>(path_from_utf8(path.toStdString()));
-    reloadProfile();
+    ProfileStore candidateStore(path_from_utf8(path.toStdString()));
+    StoreResult error;
+    const auto loaded = candidateStore.load(&error);
+    if (!loaded) {
+        // Verification and first-run callers may select a new destination before
+        // a profile exists. Never redirect an already active profile on failure.
+        if (m_profile.data_space_root.empty() && error.error == StoreErrorKind::kMissing) {
+            m_profileFile = path;
+            m_profileStore = std::make_unique<ProfileStore>(path_from_utf8(path.toStdString()));
+        }
+        m_settings->setProfileSaveError(QString::fromStdString(error.message));
+        return;
+    }
+    if (activateProfile(loaded->profile, false, path) && !loaded->issues.empty())
+        m_settings->setProfileSaveError(QString::fromStdString(loaded->issues.front()));
 }
 
 QString MainWindow::profileFile() const {
@@ -214,106 +320,196 @@ QString MainWindow::profileFile() const {
 }
 
 bool MainWindow::reloadProfile() {
-    m_profileLoadError.clear();
-    if (m_profileStore != nullptr) {
-        StoreResult error;
-        const std::optional<LoadedProfile> loaded = m_profileStore->load(&error);
-        if (loaded.has_value()) {
-            m_profile = loaded->profile;
-            if (!loaded->issues.empty()) {
-                m_profileLoadError = QString::fromStdString(loaded->issues.front());
-            }
-        } else {
-            m_profile = Profile{};
-            if (error.message.empty()) {
-                m_profileLoadError = QStringLiteral("尚未保存目录档案。");
-            } else {
-                m_profileLoadError = QString::fromStdString(error.message);
-            }
-        }
+    if (!m_profileStore) return false;
+    StoreResult error;
+    const auto loaded = m_profileStore->load(&error);
+    if (!loaded) {
+        m_profileLoadError = QString::fromStdString(error.message);
+        m_settings->setProfileSaveError(m_profileLoadError);
+        refreshProfileFooter();
+        return false;
     }
-    applyProfileToPages();
-    if (!m_profileLoadError.isEmpty()) {
+    const bool activated = activateProfile(loaded->profile, false);
+    if (activated && !loaded->issues.empty()) {
+        m_profileLoadError = QString::fromStdString(loaded->issues.front());
         m_settings->setProfileSaveError(m_profileLoadError);
     }
-    // The sync controller follows the loaded data space, and the unfinished
-    // transactions of that space are recovered before any new task can write.
-    const QString dataSpace = QString::fromStdString(m_profile.data_space_root);
-    if (m_syncController != nullptr) {
-        m_syncController->set_data_space(dataSpace);
-        if (!dataSpace.isEmpty() && dataSpace != m_recoveredDataSpace) {
-            recoverSyncTransactions();
-        }
-    }
-    refreshProfileFooter();
-    return !m_profile.data_space_root.empty();
+    return activated;
+}
+
+void MainWindow::publishRecoveryNotes(const QStringList& notes) {
+    if (m_sync) m_sync->setRecoveryNotes(notes);
+    if (!m_logs || notes.isEmpty()) return;
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    QStringList lines;
+    for (const auto& note : notes)
+        lines.append(QStringLiteral("[%1] [同步] %2").arg(stamp, note.trimmed()));
+    m_logs->appendLines(lines, true);
 }
 
 QStringList MainWindow::recoverSyncTransactions() {
-    if (m_syncController == nullptr) {
-        return {};
+    QStringList notes;
+    if (m_profileActivationInProgress || m_shutdownInProgress || !m_syncController ||
+        m_syncController->busy() || m_installController->running() || m_taskController->busy()) {
+        notes.append(QStringLiteral("操作尚未排空，未检查或修改事务记录。"));
+    } else if (m_profile.data_space_root.empty()) {
+        notes.append(QStringLiteral("资料空间未设置，未执行事务恢复。"));
+    } else {
+        const QString problem = inspect_activation_root(path_from_utf8(m_profile.data_space_root));
+        notes.append(problem.isEmpty()
+            ? QStringLiteral("未发现未完成的事务日志，无需恢复。") : problem);
     }
-    const QString dataSpace = QString::fromStdString(m_profile.data_space_root);
-    m_syncController->set_data_space(dataSpace);
-    m_recoveredDataSpace = dataSpace;
-    QStringList notes = m_syncController->recover_pending();
-    const std::vector<DeploymentReceipt> deployment_recovery =
-        recover_pending_deployments(path_from_utf8(dataSpace.toStdString()));
-    for (const DeploymentReceipt& receipt : deployment_recovery) {
-        if (receipt.status == DeploymentStatus::kRecovered) {
-            notes.append(QStringLiteral(
-                "上次资料写入事务已恢复核对。该任务仍未计为同步完成；请重新接收文件、核对目标后再同步。"));
-        } else {
-            notes.append(QStringLiteral(
-                "上次资料写入需要人工核对。暂存仍保留；请查看同步页面的恢复提示并检查开发诊断。"));
-        }
-    }
-    if (m_sync != nullptr) {
-        m_sync->setRecoveryNotes(notes);
-    }
-    if (m_logs != nullptr && !notes.isEmpty()) {
-        const QString stamp =
-            QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
-        QStringList lines;
-        lines.reserve(notes.size());
-        for (const QString& note : notes) {
-            // Long recovery reports are logged as warnings: they need a human.
-            const bool needsAttention = note.contains(QStringLiteral("需要人工处理"));
-            lines.append(QStringLiteral("[%1] [%2] [同步] %3")
-                             .arg(stamp, needsAttention ? QStringLiteral("警告")
-                                                        : QStringLiteral("信息"),
-                                  note.trimmed()));
-        }
-        m_logs->appendLines(lines, true);
-    }
+    publishRecoveryNotes(notes);
     return notes;
 }
 
 bool MainWindow::saveProfile(const Profile& profile) {
-    const ProfileReport report = validate_profile(profile);
+    return activateProfile(profile, true);
+}
+
+bool MainWindow::activateProfile(const Profile& requested, bool save, const QString& profileFile) {
+    const auto refuse = [this](const QString& reason) {
+        m_settings->setProfileSaveError(reason);
+        if (m_profile.data_space_root.empty()) {
+            m_profileLoadError = reason;
+            refreshProfileFooter();
+        }
+        return false;
+    };
+    if (m_profileActivationInProgress || m_shutdownInProgress ||
+        (m_connections && m_connections->shuttingDown()))
+        return refuse(QStringLiteral("档案提交或退出进行中，未应用档案更改。"));
+    QScopedValueRollback<bool> activation(m_profileActivationInProgress, true);
+    const ProfileReport report = validate_profile(requested);
     if (!report.ok()) {
         QStringList reasons;
-        for (const ProfileIssue& issue : report.blocking) {
-            reasons.append(QString::fromStdString(issue.detail));
-        }
-        for (const core::MappingIssue& issue : report.mapping_blocking) {
+        for (const auto& issue : report.blocking) reasons.append(QString::fromStdString(issue.detail));
+        for (const auto& issue : report.mapping_blocking)
             reasons.append(QString::fromStdString(issue.detail.empty() ? issue.path : issue.detail));
+        return refuse(reasons.join(QLatin1Char('\n')));
+    }
+    if (!m_profileStore || !m_syncController)
+        return refuse(QStringLiteral("档案存储或同步控制器不可用，尚未写入任何内容。"));
+    if (m_syncController->busy() || m_installController->running() || m_taskController->busy())
+        return refuse(QStringLiteral("同步、安装或后台任务尚未结束，未应用档案更改。请等待或取消后重试。"));
+    if (m_connections && m_connections->activeReceiveGeneration())
+        return refuse(QStringLiteral("首次接收仍占用连接，未应用档案更改。请完成或取消接收后重试。"));
+    for (const auto* connection : findChildren<NativeConnectionDialog*>()) {
+        if (connection->operationBusy() || connection->receiveLeaseGeneration())
+            return refuse(QStringLiteral("连接、接收或资料部署尚未结束，未应用档案更改。"));
+    }
+    for (const auto* receive : findChildren<LegacyReceiveDialog*>()) {
+        if (receive->busy()) return refuse(QStringLiteral("兼容接收尚未结束，未应用档案更改。"));
+    }
+
+    Profile candidate = requested;
+    std::error_code error;
+    const auto root = std::filesystem::canonical(path_from_utf8(candidate.data_space_root), error);
+    if (error || !std::filesystem::is_directory(root, error) || error)
+        return refuse(QStringLiteral("资料空间不存在或不可访问，未应用档案更改。"));
+    candidate.data_space_root = path_to_utf8(root);
+    const QString dataSpace = QString::fromStdString(candidate.data_space_root);
+    const bool runnerChanged = !same_runner_binding(m_profile, candidate);
+    if (runnerChanged && !m_runner->can_reconfigure())
+        return refuse(QStringLiteral("原实例仍在运行、维护或持有未排空的进程，请安全停止后再更换资料空间或实例。"));
+    const RunStore runs(path_from_utf8(default_run_store_directory().toStdString()));
+    const auto sameInstanceBinding = [&](const TavernInstance& old, const TavernInstance* next) {
+        return next && m_profile.data_space_root == candidate.data_space_root &&
+            old.relative_path == next->relative_path && old.entry_relative_path == next->entry_relative_path &&
+            old.data_relative_path == next->data_relative_path;
+    };
+    for (const auto& instance : m_profile.instances) {
+        if (sameInstanceBinding(instance, candidate.find_instance(instance.instance_id))) continue;
+        std::string detail;
+        const auto stored = runs.load(instance.instance_id, &detail);
+        if (!detail.empty() || (stored.intent_present && stored.intent.wants_running()) ||
+            (stored.record && probe_managed_process(stored.record->process) != ManagedProcessState::ProvenGone))
+            return refuse(QStringLiteral("档案中的关联实例尚未安全停止或运行记录无法核对，未改变其目录绑定。"));
+    }
+    for (const auto& instance : candidate.instances) {
+        const auto* old = m_profile.find_instance(instance.instance_id);
+        if (old && sameInstanceBinding(*old, &instance)) continue;
+        std::string detail;
+        const auto stored = runs.load(instance.instance_id, &detail);
+        if (!detail.empty()) return refuse(QStringLiteral("候选实例运行记录无法核对，未应用档案更改。"));
+        const auto processState = stored.record ? probe_managed_process(stored.record->process)
+                                               : ManagedProcessState::ProvenGone;
+        if (stored.record && processState == ManagedProcessState::Unknown)
+            return refuse(QStringLiteral("候选实例进程是否退出无法证明，未激活档案。请保留运行回执并核对原实例。"));
+        const bool mayRun = (stored.intent_present && stored.intent.wants_running()) ||
+            processState == ManagedProcessState::MatchingLive;
+        if (!mayRun) continue;
+        // A failed/interrupted launch may persist intent before it records a
+        // process. Loading the existing startup profile must remain possible;
+        // there is no process identity here to transplant to a new directory.
+        // This exception never authorizes a save or a change of profile file.
+        if (!stored.record && !save && profileFile.isEmpty() && m_profile.data_space_root.empty())
+            continue;
+        std::error_code recordError;
+        const auto expected = std::filesystem::weakly_canonical(
+            root / path_from_utf8(instance.relative_path), recordError);
+        if (recordError || !stored.record || stored.record->entry_relative_path != instance.entry_relative_path)
+            return refuse(QStringLiteral("候选实例仍有运行意图，但目录身份无法证明，未激活档案。请核对原实例运行记录。"));
+        const auto recorded = std::filesystem::weakly_canonical(
+            path_from_utf8(stored.record->working_directory), recordError);
+        if (recordError || recorded != expected)
+            return refuse(QStringLiteral("候选实例的运行回执属于其他目录，未激活档案。请先安全停止原实例。"));
+        if (!stored.record->data_directory.has_value()) {
+            if (processState != ManagedProcessState::ProvenGone)
+                return refuse(QStringLiteral("旧运行回执缺少资料目录身份，不能安全接管。请先在原配置中安全停止实例，再重试载入；不要删除回执绕过检查。"));
+        } else {
+            const auto& recordedData = *stored.record->data_directory;
+            if (recordedData.empty() != instance.data_relative_path.empty())
+                return refuse(QStringLiteral("运行回执与候选资料目录不一致，未激活档案。"));
+            if (!recordedData.empty()) {
+                const auto expectedData = std::filesystem::weakly_canonical(
+                    root / path_from_utf8(instance.data_relative_path), recordError);
+                if (recordError) return refuse(QStringLiteral("候选资料目录无法核对，未激活档案。"));
+                const auto actualData = std::filesystem::weakly_canonical(path_from_utf8(recordedData), recordError);
+                if (recordError || actualData != expectedData)
+                    return refuse(QStringLiteral("运行回执与候选资料目录不一致，未激活档案。"));
+            }
         }
-        m_settings->setProfileSaveError(reasons.join(QLatin1Char('\n')));
-        return false;
     }
-    if (m_profileStore == nullptr) {
-        m_settings->setProfileSaveError(QStringLiteral("档案存储不可用，尚未写入任何内容。"));
-        return false;
+
+    const bool checkedNewRoot = runnerChanged || dataSpace != m_checkedDataSpace ||
+        m_syncController->data_space() != dataSpace;
+    if (checkedNewRoot) {
+        const QString problem = inspect_activation_root(root);
+        if (!problem.isEmpty()) {
+            const auto detail = QStringLiteral("候选资料空间 %1：%2").arg(dataSpace, problem);
+            publishRecoveryNotes({detail});
+            return refuse(detail);
+        }
     }
-    const StoreResult result = m_profileStore->save(profile);
-    if (!result.ok) {
-        m_settings->setProfileSaveError(QString::fromStdString(result.message));
-        return false;
+    std::optional<TavernLaunchSpec> preparedRunner;
+    if (runnerChanged) {
+        auto prepared = prepare_runner_spec(candidate, QString(), instance_port(candidate));
+        if (!prepared.failure.isEmpty()) return refuse(prepared.failure);
+        preparedRunner = std::move(prepared.spec);
     }
-    m_profile = profile;
-    m_settings->setProfileSaveError(QString());
+    // No event loop or outward signal runs between the idle check, persistence
+    // and binding. Busy(false) is published only after SyncController commits
+    // and releases the old job; reentrant window saves remain fenced above.
+    if (save) {
+        const auto result = m_profileStore->save(candidate);
+        if (!result.ok) return refuse(QString::fromStdString(result.message));
+    }
+    if (!m_syncController->set_data_space(dataSpace))
+        return refuse(QStringLiteral("同步控制器仍在提交任务，档案未激活。请等待后重新载入档案。"));
+    m_profile = candidate;
+    if (!profileFile.isEmpty()) {
+        m_profileFile = profileFile;
+        m_profileStore = std::make_unique<ProfileStore>(path_from_utf8(profileFile.toStdString()));
+    }
+    m_checkedDataSpace = dataSpace;
+    m_profileLoadError.clear();
+    // Preparation cannot fail here: all runtime path checks and tool discovery
+    // completed against the candidate before any durable or visible commit.
+    if (preparedRunner) m_runner->set_spec(*preparedRunner, true);
     applyProfileToPages();
+    if (checkedNewRoot) m_sync->setRecoveryNotes({QStringLiteral("当前资料空间未发现未完成事务，无需恢复。")});
+    m_settings->setProfileSaveError(QString());
     refreshProfileFooter();
     return true;
 }
@@ -322,56 +518,16 @@ void MainWindow::applyProfileToPages() {
     m_tavern->setProfile(m_profile);
     m_install->setProfile(m_profile);
     m_settings->setProfile(m_profile);
-    // The sync page reads the scope and the mapping set from the same profile,
-    // so what it offers to scan is what the profile actually manages.
     m_sync->setProfile(m_profile);
-    if (m_profile.active_instance() != nullptr) {
-        m_runnerReconfigurePending = m_runner->busy() || m_runner->maintenance();
-        if (!m_runnerReconfigurePending)
-            prepareRunnerForActiveInstance(QString(), instance_port(m_profile));
-    }
 }
 
 QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executable, quint16 port) {
-    const TavernInstance* instance = m_profile.active_instance();
-    if (instance == nullptr) {
-        return QStringLiteral("档案没有活动实例，无法准备运行。");
-    }
-    if (m_profile.data_space_root.empty()) {
-        return QStringLiteral("档案没有资料空间根目录，无法准备运行。");
-    }
-
-    ToolQuery query;
-    query.kind = ToolKind::kNode;
-    if (!node_executable.isEmpty()) {
-        query.explicit_path = node_executable.toStdString();
-    }
-    const ToolInfo node = locate_tool(query);
-
-    const std::string instance_directory =
-        resolve_relative(m_profile.data_space_root, instance->relative_path);
-    TavernLaunchSpec spec;
-    spec.instance_id = instance->instance_id;
-    spec.instance_directory = path_from_utf8(instance_directory);
-    spec.executable = node.executable;
-    // The official entry is invoked directly; the working directory is the
-    // instance itself, so a relative data root resolves the same way the official
-    // start script expects.
-    spec.arguments = {instance->entry_relative_path.empty() ? std::string("server.js")
-                                                            : instance->entry_relative_path};
-    spec.entry_relative_path = instance->entry_relative_path;
-    spec.port = port == 0 ? instance_port(m_profile) : port;
-    if (!instance->data_relative_path.empty()) {
-        if (!is_safe_relative_path(instance->data_relative_path)) {
-            return QStringLiteral("活动酒馆资料根路径无效，无法安全准备运行。");
-        }
-        spec.data_directory = path_from_utf8(resolve_relative(
-            m_profile.data_space_root, instance->data_relative_path));
-    }
-    if (m_runner->busy() || m_runner->maintenance()) return QStringLiteral("实例操作或维护进行中，请完成后再更换配置。");
-    m_runner->set_spec(spec, true);
-    return node.ok() ? QString()
-                     : QStringLiteral("未找到 Node.js，实例状态仍可核对，但无法启动。");
+    if (m_runner->busy() || m_runner->maintenance())
+        return QStringLiteral("实例操作或维护进行中，请完成后再更换配置。");
+    const auto prepared = prepare_runner_spec(m_profile, node_executable, port);
+    if (!prepared.failure.isEmpty()) return prepared.failure;
+    m_runner->set_spec(prepared.spec, true);
+    return prepared.warning;
 }
 
 ReconciledRun MainWindow::recoverRunIntent() {
@@ -653,11 +809,12 @@ void MainWindow::loadDemoData(bool load) {
 void MainWindow::openSetupDialog() {
     SetupDialog dialog(this);
     dialog.setConnectionCoordinator(m_connections);
-    // The dialog writes the same profile file the window owns, so a takeover
-    // performed during first-run setup is visible here without a second copy.
     dialog.setProfileFile(m_profileFile);
-    connect(&dialog, &SetupDialog::profileStored, this,
-            [this](const Profile& profile) { saveProfile(profile); });
+    dialog.setProfileCommitter([this](const Profile& profile, QString* error) {
+        const bool saved = saveProfile(profile);
+        if (!saved && error) *error = m_settings->profileSaveError();
+        return saved;
+    });
     connect(&dialog, &SetupDialog::completed, this, [this](const QString& path) {
         if (AppSettings::instance().profileOrigin() == QLatin1String("github")) {
             m_install->beginFirstInstall(path);
@@ -712,7 +869,9 @@ void MainWindow::openOnboardingIfNeeded() {
 void MainWindow::refreshProfileFooter() {
     const AppSettings& settings = AppSettings::instance();
     if (m_profile.data_space_root.empty()) {
-        m_sidebar->setProfile(settings.profileName(), settings.profilePath());
+        if (!m_profileLoadError.isEmpty())
+            m_sidebar->setProfile(QStringLiteral("档案未激活"), QStringLiteral("请在设置中查看原因"));
+        else m_sidebar->setProfile(settings.profileName(), settings.profilePath());
         return;
     }
     QString name = QString::fromStdString(m_profile.display_name);

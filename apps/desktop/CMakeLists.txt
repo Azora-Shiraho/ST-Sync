@@ -32,6 +32,8 @@ set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/toolchain.cpp
     src/engine/run_state.hpp
     src/engine/run_state.cpp
+    src/engine/macos_process_identity.hpp
+    src/engine/macos_process_identity.cpp
     src/engine/install_plan.hpp
     src/engine/install_plan.cpp
     src/engine/manifest.hpp
@@ -272,6 +274,7 @@ if(STSYNC_BUILD_TESTS)
         tests/source_pause_tests.cpp
         tests/source_bridge_tests.cpp
         tests/managed_process_probe_tests.cpp
+        tests/macos_process_lifecycle_tests.cpp
         tests/install_recovery_tests.cpp
         tests/sync_tests.cpp
         tests/sync_controller_tests.cpp
@@ -284,6 +287,7 @@ if(STSYNC_BUILD_TESTS)
     target_link_libraries(stsync_desktop_tests PRIVATE stsync_desktop_test_support Qt6::Core Qt6::Network)
     target_compile_definitions(stsync_desktop_tests PRIVATE
         STSYNC_INSTALL_RECOVERY_TESTS
+        STSYNC_MACOS_PROCESS_TESTS
         STSYNC_DESKTOP_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/tmp")
     set_target_properties(stsync_desktop_tests PROPERTIES
         CXX_STANDARD 20
@@ -434,4 +438,32 @@ if(STSYNC_BUILD_TESTS)
     target_link_libraries(stsync_native_store_tests PRIVATE stsync_desktop_test_support Qt6::Core)
     add_test(NAME desktop_native_stores COMMAND stsync_native_store_tests)
     set_tests_properties(desktop_native_stores PROPERTIES TIMEOUT 90 LABELS desktop)
+endif()
+
+# Profile activation exercises the actual window and production support library.
+# Every profile, peer and runtime location is temporary; offline policy is enabled.
+if(STSYNC_BUILD_TESTS)
+    set(profile_activation_window_sources ${STSYNC_DESKTOP_SOURCES})
+    list(REMOVE_ITEM profile_activation_window_sources src/main.cpp)
+    add_executable(stsync_profile_activation_window_tests
+        ${profile_activation_window_sources} tests/profile_activation_window_tests.cpp)
+    target_include_directories(stsync_profile_activation_window_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(stsync_profile_activation_window_tests PRIVATE
+        stsync_desktop_support Qt6::Widgets Qt6::Svg Qt6::Network)
+    target_compile_definitions(stsync_profile_activation_window_tests PRIVATE STSYNC_DESKTOP_VERSION="${PROJECT_VERSION}-activation-test")
+    set_target_properties(stsync_profile_activation_window_tests PROPERTIES AUTOMOC ON CXX_STANDARD 20)
+    add_test(NAME desktop_profile_activation_window COMMAND stsync_profile_activation_window_tests)
+    set_tests_properties(desktop_profile_activation_window PROPERTIES TIMEOUT 90 LABELS desktop
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+# Native Darwin ownership and shutdown acceptance cannot be simulated offscreen
+# on another OS. These entries run only with an actual Apple toolchain/host.
+if(STSYNC_BUILD_TESTS AND APPLE)
+    add_test(NAME desktop_macos_process_lifecycle
+        COMMAND stsync_desktop_tests macos_process_)
+    set_tests_properties(desktop_macos_process_lifecycle PROPERTIES TIMEOUT 75 LABELS desktop)
+    add_test(NAME desktop_macos_owned_runner_exit
+        COMMAND stsync_desktop_shutdown_window_tests --macos-owned-runner-exit)
+    set_tests_properties(desktop_macos_owned_runner_exit PROPERTIES TIMEOUT 30 LABELS desktop)
 endif()

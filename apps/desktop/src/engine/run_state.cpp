@@ -11,6 +11,7 @@
 // process differs, so a stale receipt can never address it.
 
 #include "engine/run_state.hpp"
+#include "engine/macos_process_identity.hpp"
 
 #include <cstdio>
 #include <ctime>
@@ -28,6 +29,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <unistd.h>
 #elif defined(__linux__)
 #include <unistd.h>
 
@@ -70,7 +73,7 @@ std::string now_utc_iso8601() {
 
 // The digest covers exactly the command line the operating system received. An
 // unknown command line stays empty instead of pretending to be a value.
-std::string digest_of_command_line(std::string_view command_line) {
+[[maybe_unused]] std::string digest_of_command_line(std::string_view command_line) {
     if (command_line.empty()) {
         return {};
     }
@@ -366,6 +369,8 @@ protocol::JsonValue run_record_to_json(const RunRecord& record) {
     object.emplace_back("entry_relative_path",
                         protocol::JsonValue::string(record.entry_relative_path));
     object.emplace_back("working_directory", protocol::JsonValue::string(record.working_directory));
+    if (record.data_directory)
+        object.emplace_back("data_directory", protocol::JsonValue::string(*record.data_directory));
     object.emplace_back("port", protocol::JsonValue::integer(record.port));
     return protocol::JsonValue::object(std::move(object));
 }
@@ -400,6 +405,10 @@ std::optional<RunRecord> run_record_from_json(const protocol::JsonValue& value) 
     if (const protocol::JsonValue* directory = value.find("working_directory");
         directory != nullptr && directory->is_string()) {
         record.working_directory = std::string(directory->as_string());
+    }
+    if (const protocol::JsonValue* directory = value.find("data_directory")) {
+        if (!directory->is_string()) return std::nullopt;
+        record.data_directory = std::string(directory->as_string());
     }
     if (const protocol::JsonValue* port = value.find("port"); port != nullptr && port->is_int()) {
         record.port = static_cast<std::uint16_t>(port->as_int(0) & 0xffff);
@@ -449,6 +458,8 @@ RunRecordIdentity current_process_identity() {
         return identity;
     }
     identity.command_line_digest = digest_of_command_line(to_utf8(GetCommandLineW()));
+#elif defined(__APPLE__)
+    identity = process_identity_of(static_cast<std::uint32_t>(getpid()));
 #elif defined(__linux__)
     const std::uint32_t pid = static_cast<std::uint32_t>(getpid());
     identity = process_identity_of(pid);
@@ -482,6 +493,12 @@ RunRecordIdentity process_identity_of(std::uint32_t pid) {
     identity.platform = kPlatformId;
     identity.executable = executable_of_process(process);
     CloseHandle(process);
+#elif defined(__APPLE__)
+    const auto observed = observe_macos_process(pid);
+    if (observed.kind != MacosObservationKind::kAlive) return identity;
+    identity.pid = pid;
+    identity.creation_time_ticks = observed.creation_time_ticks;
+    identity.platform = kPlatformId;
 #elif defined(__linux__)
     const std::uint64_t start_ticks = linux_start_time_ticks(pid);
     if (start_ticks == 0) {

@@ -4,6 +4,13 @@
 #include <sstream>
 #include <system_error>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "engine/toolchain.hpp"
 #include "stsync/protocol/json.hpp"
 
@@ -70,18 +77,19 @@ bool write_atomic(const fs::path& file, const std::string& text, std::string* er
         fs::copy_file(file, backup, fs::copy_options::overwrite_existing, copy_code);
     }
 
+#if defined(_WIN32)
+    const bool replaced = MoveFileExW(temporary.c_str(), file.c_str(),
+        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
     fs::rename(temporary, file, code);
-    if (code) {
-        // Windows cannot replace an existing file with rename; fall back to a
-        // copy over the target, which still leaves the backup intact.
-        std::error_code copy_code;
-        fs::copy_file(temporary, file, fs::copy_options::overwrite_existing, copy_code);
-        std::error_code remove_code;
-        fs::remove(temporary, remove_code);
-        if (copy_code) {
-            *error = "无法替换档案文件：" + path_to_utf8(file) + "。";
-            return false;
-        }
+    const bool replaced = !code;
+#endif
+    if (!replaced) {
+        // Never copy over the active profile after a rename failure: a partial
+        // copy could leave disk on the candidate while the window keeps the old
+        // binding. The complete candidate remains in .tmp for diagnostics.
+        *error = "无法原子替换档案文件，原档案保持不变：" + path_to_utf8(file) + "。";
+        return false;
     }
     return true;
 }

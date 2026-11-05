@@ -89,9 +89,8 @@ public:
     SyncController* syncController() const { return m_syncController; }
     NativeConnectionCoordinator* connectionCoordinator() const { return m_connections; }
 
-    // Transaction recovery of the loaded profile's data space. Called once after
-    // a profile is loaded, before any new sync task can write; the notes go to
-    // the sync page and to the log.
+    // Read-only transaction inspection. Unfinished records remain untouched and
+    // block activation until an independently protected recovery resolves them.
     QStringList recoverSyncTransactions();
 
     // Preparation of the runner from the active instance: the caller decides which
@@ -122,6 +121,8 @@ private:
     void updateTaskProgress(const QString& id, int progress);
     void registerPage(Page* page);
     void applyProfileToPages();
+    bool activateProfile(const Profile& candidate, bool save, const QString& profileFile = QString());
+    void publishRecoveryNotes(const QStringList& notes);
     void wireTaskController();
     void wireInstallController();
     void queueShutdownRetry();
@@ -153,15 +154,14 @@ private:
     bool m_closeAfterSync{false};
     bool m_closeAfterTask{false};
     bool m_runnerCloseConnected{false};
-    bool m_runnerReconfigurePending{false};
     TaskController* m_taskController = nullptr;
     InstallController* m_installController = nullptr;
     TavernRunner* m_runner = nullptr;
     SyncController* m_syncController = nullptr;
     NativeConnectionCoordinator* m_connections = nullptr;
-    // Data space whose unfinished transactions were already recovered, so the
-    // recovery pass runs once per loaded profile instead of once per reload.
-    QString m_recoveredDataSpace;
+    // Only a fully checked and published root may skip the activation scan.
+    QString m_checkedDataSpace;
+    bool m_profileActivationInProgress{false};
 
     SpringAnimator* m_pageFade = nullptr;
     QGraphicsOpacityEffect* m_pageEffect = nullptr;

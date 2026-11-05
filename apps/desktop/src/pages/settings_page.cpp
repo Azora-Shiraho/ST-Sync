@@ -406,6 +406,14 @@ void SettingsPage::setProfile(const Profile& profile) {
     m_saveRequested = false;
     m_profile = profile;
     m_profileInjected = true;
+    if (was_saving) {
+        // Persist profile hints only after the application accepted the save.
+        AppSettings& settings = AppSettings::instance();
+        settings.setProfileName(text_from_utf8(profile.display_name));
+        settings.setProfilePath(QDir::toNativeSeparators(
+            QDir::cleanPath(text_from_utf8(profile.data_space_root))));
+        settings.setProfileOrigin(QStringLiteral("existing"));
+    }
     refreshProfileEditors();
     m_saveStatus->setText(was_saving ? QStringLiteral("档案已保存。")
                                      : QStringLiteral("已读取当前档案。"));
@@ -817,9 +825,6 @@ void SettingsPage::saveProfile() {
     m_proxyField->clearError();
 
     AppSettings& settings = AppSettings::instance();
-    settings.setProfileName(m_profileNameEdit->text().trimmed());
-    settings.setProfilePath(QDir::toNativeSeparators(QDir::cleanPath(path)));
-    settings.setProfileOrigin(QStringLiteral("existing"));
     settings.setDownloadSource(m_sourceBox->currentIndex() == 1   ? QStringLiteral("mirror")
                                : m_sourceBox->currentIndex() == 2 ? QStringLiteral("custom")
                                                                   : QStringLiteral("official"));

@@ -280,6 +280,10 @@ void SetupDialog::setProfileFile(const QString& path) {
     }
 }
 
+void SetupDialog::setProfileCommitter(std::function<bool(const Profile&, QString*)> committer) {
+    m_profileCommitter = std::move(committer);
+}
+
 void SetupDialog::buildSourceStep() {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
@@ -1525,11 +1529,22 @@ void SetupDialog::finishSetup() {
             return;
         }
 
-        const ProfileStore store(path_from_utf8(profile_root_text(m_profileFile)));
         m_profile.updated_utc = utf8_from_text(utc_now());
-        StoreResult result = store.save(m_profile);
-        if (!result.ok) {
-            m_profileError = text_from_utf8(result.message);
+        bool committed = false;
+        if (m_profileCommitter) {
+            // The application owns recovery, persistence and publication as one
+            // activation flow. Never fall back to a direct write after rejection.
+            committed = m_profileCommitter(m_profile, &m_profileError);
+        } else {
+            const ProfileStore store(path_from_utf8(profile_root_text(m_profileFile)));
+            const StoreResult result = store.save(m_profile);
+            committed = result.ok;
+            if (!committed) m_profileError = text_from_utf8(result.message);
+        }
+        if (!committed) {
+            if (m_profileError.isEmpty()) {
+                m_profileError = QStringLiteral("档案未能安全应用，请等待当前操作结束后重试。");
+            }
             m_existingField->setError(QStringLiteral("档案写入失败：%1").arg(m_profileError));
             refreshCandidateView();
             updateNavigation();

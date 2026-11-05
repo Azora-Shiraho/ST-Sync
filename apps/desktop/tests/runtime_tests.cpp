@@ -552,6 +552,34 @@ STSYNC_TEST(run_state_json_round_trip) {
     STSYNC_CHECK(!run_record_from_json(protocol::JsonValue::null()).has_value());
 }
 
+STSYNC_TEST(run_record_data_directory_preserves_legacy_and_explicit_default) {
+    RunRecord record;
+    record.instance_id = "data-binding";
+    const auto legacy_json = run_record_to_json(record);
+    STSYNC_CHECK(legacy_json.find("data_directory") == nullptr);
+    const auto legacy = run_record_from_json(legacy_json);
+    STSYNC_CHECK(legacy.has_value() && !legacy->data_directory.has_value());
+
+    record.data_directory = std::string{};
+    const auto default_json = run_record_to_json(record);
+    STSYNC_CHECK(default_json.find("data_directory") != nullptr);
+    const auto explicit_default = run_record_from_json(default_json);
+    STSYNC_CHECK(explicit_default.has_value() && explicit_default->data_directory.has_value());
+    if (explicit_default && explicit_default->data_directory)
+        STSYNC_CHECK(explicit_default->data_directory->empty());
+
+    record.data_directory = "/data/tavern";
+    const auto explicit_path = run_record_from_json(run_record_to_json(record));
+    STSYNC_CHECK(explicit_path.has_value() && explicit_path->data_directory == record.data_directory);
+    for (const auto& invalid : {protocol::JsonValue::null(), protocol::JsonValue::integer(7),
+                                protocol::JsonValue::object({})}) {
+        const auto json = protocol::JsonValue::object({
+            {"instance_id", protocol::JsonValue::string("data-binding")},
+            {"data_directory", invalid}});
+        STSYNC_CHECK(!run_record_from_json(json).has_value());
+    }
+}
+
 STSYNC_TEST(run_state_process_identity_round_trip_and_reuse_guard) {
     const RunRecordIdentity current = current_process_identity();
     STSYNC_CHECK(current.present());
@@ -1430,6 +1458,8 @@ STSYNC_TEST(tavern_runner_adopts_the_recorded_process_after_a_restart) {
     record.process = identity;
     record.intent_version = 6;
     record.entry_relative_path = "server.js";
+    record.working_directory = path_to_utf8(root);
+    record.data_directory = std::string{};
     record.port = server.port();
     STSYNC_CHECK(store.save_record(record));
 
@@ -2740,4 +2770,62 @@ STSYNC_TEST(native_receive_worker_zero_size_and_invalid_destination) {
     NativeReceiveWorker missing(invalid);
     STSYNC_CHECK(receive_wait([&] { return missing.snapshot().drained; }));
     STSYNC_CHECK(missing.snapshot().phase == NativeReceiveWorker::Phase::Failed);
+}
+
+namespace {
+class CaptureCompletionFixture final : public ProcessHandle {
+public:
+    int force_calls{0};
+    mutable int exit_reads{0};
+    bool acknowledge_stop{false};
+    explicit CaptureCompletionFixture(RunRecordIdentity identity) { m_child.identity = std::move(identity); }
+    bool is_running() override { return true; }
+    int exit_code() const override { ++exit_reads; return 0; }
+    bool request_stop(std::uint32_t) override { return false; }
+    bool force_stop() override { ++force_calls; return acknowledge_stop; }
+};
+}
+
+STSYNC_TEST(process_capture_unknown_exit_never_reports_success_or_signals) {
+    auto identity = current_process_identity();
+    identity.platform = "unsupported-capture-fixture";
+    CaptureCompletionFixture process(identity);
+    const auto result = process.wait_for_completion(0);
+    STSYNC_CHECK(result.started && !result.ok());
+    STSYNC_CHECK_EQ(result.exit_code, -1);
+    STSYNC_CHECK(result.failure.find("无法确认") != std::string::npos);
+    STSYNC_CHECK_EQ(process.force_calls, 0);
+    STSYNC_CHECK_EQ(process.exit_reads, 0);
+}
+
+STSYNC_TEST(process_capture_timeout_failed_stop_never_claims_exit) {
+    CaptureCompletionFixture process(current_process_identity());
+    const auto result = process.wait_for_completion(0);
+    STSYNC_CHECK(result.started && result.timed_out && !result.ok());
+    STSYNC_CHECK_EQ(result.exit_code, -1);
+    STSYNC_CHECK(result.failure.find("可能仍在运行") != std::string::npos);
+    STSYNC_CHECK_EQ(process.force_calls, 1);
+    STSYNC_CHECK_EQ(process.exit_reads, 0);
+}
+
+STSYNC_TEST(process_capture_stop_acknowledgement_requires_independent_exit_proof) {
+    CaptureCompletionFixture process(current_process_identity());
+    process.acknowledge_stop = true;
+    const auto result = process.wait_for_completion(0);
+    STSYNC_CHECK(result.started && result.timed_out && !result.ok());
+    STSYNC_CHECK_EQ(result.exit_code, -1);
+    STSYNC_CHECK(result.failure.find("返回成功，但无法确认") != std::string::npos);
+    STSYNC_CHECK_EQ(process.force_calls, 1);
+    STSYNC_CHECK_EQ(process.exit_reads, 0);
+}
+
+STSYNC_TEST(process_capture_proven_exit_reports_code_without_stop_request) {
+    auto identity = current_process_identity();
+    ++identity.creation_time_ticks;
+    CaptureCompletionFixture process(identity);
+    const auto result = process.wait_for_completion(0);
+    STSYNC_CHECK(result.ok() && !result.timed_out && result.failure.empty());
+    STSYNC_CHECK_EQ(result.exit_code, 0);
+    STSYNC_CHECK_EQ(process.force_calls, 0);
+    STSYNC_CHECK_EQ(process.exit_reads, 1);
 }

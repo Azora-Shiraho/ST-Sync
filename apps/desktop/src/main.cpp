@@ -417,6 +417,11 @@ int main(int argc, char* argv[]) {
             auto* sheet = new stsync::desktop::SetupDialog(&window);
             sheet->setProfileFile(window.profileFile());
             sheet->setConnectionCoordinator(window.connectionCoordinator());
+            sheet->setProfileCommitter([&window](const stsync::desktop::Profile& profile, QString* error) {
+                const bool saved = window.saveProfile(profile);
+                if (!saved && error) *error = window.settingsPage()->profileSaveError();
+                return saved;
+            });
             sheet->setAttribute(Qt::WA_DeleteOnClose);
             sheet->show();
             sheet->raise();

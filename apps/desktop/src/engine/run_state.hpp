@@ -30,7 +30,7 @@ std::optional<RunIntent> parse_run_intent(std::string_view text);
 // process from a different process that reuses the same identifier.
 struct RunRecordIdentity {
     std::uint32_t pid{0};
-    std::uint64_t creation_time_ticks{0};  // 100 ns units since 1601-01-01 UTC on Windows
+    std::uint64_t creation_time_ticks{0};  // Windows: 100 ns FILETIME; Linux: boot ticks; macOS: epoch microseconds
     std::string platform;                  // "windows", "linux", "macos"
     std::string command_line_digest;       // first 16 hex characters of the SHA-256 of the command line
     std::string executable;
@@ -50,6 +50,8 @@ struct RunRecord {
     std::string stopped_utc;
     std::string entry_relative_path;
     std::string working_directory;
+    // Missing is a legacy unknown binding; empty explicitly selects default data.
+    std::optional<std::string> data_directory;
     std::uint16_t port{0};
 };
 

@@ -15,6 +15,13 @@
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#if defined(__APPLE__)
+#include "runtime/managed_process_probe.hpp"
+#include <cerrno>
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 using namespace stsync::desktop;
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error("Shutdown window test failed: " #condition); } while (false)
@@ -39,6 +46,9 @@ struct ManagedSourcePauseTestAccess {
         status.state = InstanceState::kRunning;
         runner.m_cachedStatus = status;
     }
+#if defined(__APPLE__)
+    static std::shared_ptr<ProcessHandle> ownedHandle(const TavernRunner& runner) { return runner.m_process; }
+#endif
     static bool stopQueued(TavernRunner& runner) { return runner.m_queuedStop; }
     static void complete(TavernRunner& runner, bool failed) {
         runner.m_asyncBusy = runner.m_queuedStop = runner.m_stopping = false;
@@ -162,14 +172,95 @@ static void checkRunnerFacts(const QString& root) {
     pump([&] { return accepted == 1; });
     std::cout << "PASS real MainWindow: modeled stop failure retains window and permits retry (no platform process claim)\n";
 }
+#if defined(__APPLE__)
+// Owns only the synthetic /bin/sleep launched below. On failure, destroying the
+// window first joins the runner worker. Never kill, waitpid or inspect the shared
+// ProcessHandle concurrently with the worker's stop operation.
+struct OwnedRunnerExitFixture {
+    std::unique_ptr<MainWindow> window;
+    std::shared_ptr<ProcessHandle> handle;
+    explicit OwnedRunnerExitFixture(const QString& root)
+        : window(std::make_unique<MainWindow>(nullptr,root+"/unused-profile.json")) {}
+    ~OwnedRunnerExitFixture() {
+        if(!handle && window) handle=ManagedSourcePauseTestAccess::ownedHandle(*window->tavernRunner());
+        window.reset(); // TavernRunner's lifetime fence joins any active worker.
+        if(!handle) return;
+        const auto pid=static_cast<pid_t>(handle->child().identity.pid);
+        if(pid<=0) return;
+        // We may signal only this still-unreaped direct child, never a reused PID.
+        int status=0; pid_t result;
+        do { result=waitpid(pid,&status,WNOHANG); } while(result<0 && errno==EINTR);
+        if(result==0) {
+            kill(pid,SIGKILL);
+            QElapsedTimer deadline; deadline.start();
+            do {
+                result=waitpid(pid,&status,WNOHANG);
+                if(result==pid || (result<0 && errno==ECHILD)) return;
+                QThread::msleep(5);
+            } while(deadline.elapsed()<2000);
+            std::cerr << "FAIL native owned-child cleanup did not reap within 2 seconds\n";
+        }
+    }
+};
+static void checkMacOwnedRunnerExit(const QString& root) {
+    CHECK(!verification::is_offline());
+    int accepted=0; QElapsedTimer total; total.start();
+    OwnedRunnerExitFixture fixture(root); auto& window=*fixture.window;
+    // Suppress the initial TavernPage's queued refresh before direct runner setup.
+    window.showPageByKey("settings"); QApplication::processEvents();
+    auto* runner=window.tavernRunner(); CHECK(!runner->busy());
+    TavernLaunchSpec spec; spec.instance_id="macos-owned-exit-fixture";
+    spec.instance_directory=path_from_utf8(root.toStdString()); spec.executable="/bin/sleep";
+    spec.arguments={"20"}; spec.entry_relative_path="sleep-fixture";
+    spec.data_directory.clear(); spec.port=0;
+    runner->set_spec(spec,true);
+    const auto error=runner->start(false); // Only this synthetic, bounded child.
+    fixture.handle=ManagedSourcePauseTestAccess::ownedHandle(*runner);
+    CHECK(error.isEmpty() && fixture.handle);
+    const auto identity=fixture.handle->child().identity;
+    CHECK(identity.platform=="macos" && identity.pid!=0 && identity.creation_time_ticks!=0);
+    CHECK(probe_managed_process(identity)==ManagedProcessState::MatchingLive);
+    CHECK(fixture.handle->is_running()); CHECK(window.profile().data_space_root.empty());
+    QObject::connect(&window,&MainWindow::shutdownAccepted,&window,[&] { ++accepted; });
+    window.show(); CHECK(!window.close()); CHECK(accepted==0);
+    // Production's graceful stop is bounded at 8s. Stop waiting before that
+    // bound so failure cleanup can join it and reap within roughly 12s total.
+    while((accepted!=1 || runner->busy()) && total.elapsed()<10000) {
+        QApplication::processEvents(); QThread::msleep(2);
+    }
+    CHECK(accepted==1 && !runner->busy());
+    CHECK(probe_managed_process(identity)==ManagedProcessState::ProvenGone);
+    CHECK(!fixture.handle->is_running());
+    int status=0; errno=0;
+    const auto waited=waitpid(static_cast<pid_t>(identity.pid),&status,WNOHANG);
+    CHECK(waited==-1 && errno==ECHILD);
+    CHECK(!QFileInfo::exists(root+"/unused-profile.json"));
+    std::cout << "PASS native macOS MainWindow exit: owned /bin/sleep drained, shutdown accepted, child reaped\n";
+}
+#endif
 int main(int argc, char** argv) {
     try {
+        const bool nativeOwnedExit=argc==2 && std::string(argv[1])=="--macos-owned-runner-exit";
+#if !defined(__APPLE__)
+        if(nativeOwnedExit) { std::cerr << "Native macOS owned-child exit requires macOS.\n"; return 77; }
+#endif
         QTemporaryDir root; CHECK(root.isValid());
         qputenv("STSYNC_SETTINGS_FILE", (root.path()+"/settings.ini").toUtf8());
         qputenv("STSYNC_NATIVE_IDENTITY_FILE", (root.path()+"/identity").toUtf8());
         qputenv("STSYNC_RUN_STORE_DIR", (root.path()+"/run").toUtf8());
-        verification::enable_offline();
+        if(!nativeOwnedExit) verification::enable_offline();
+#if defined(__APPLE__)
+        if(nativeOwnedExit) {
+            for(const char* name : {"HOME","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME"}) {
+                const auto path=root.path()+"/"+name; CHECK(QDir().mkpath(path)); qputenv(name,path.toUtf8());
+            }
+            qputenv("STSYNC_DATA_DIR",(root.path()+"/data").toUtf8());
+        }
+#endif
         QApplication app(argc, argv); app.setQuitOnLastWindowClosed(false);
+#if defined(__APPLE__)
+        if(nativeOwnedExit) { checkMacOwnedRunnerExit(root.path()); return 0; }
+#endif
         checkSync(root.path()); checkSyncPreflight(root.path(), false); checkSyncPreflight(root.path(), true);
         checkTaskAndModal(root.path()); checkInstall(root.path()); checkRunnerFacts(root.path());
         return 0;
