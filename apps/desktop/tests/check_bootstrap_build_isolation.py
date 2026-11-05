@@ -57,12 +57,13 @@ def main():
     application = entry("stsync_desktop", "/src/main.cpp")
     consumer = entry("stsync_desktop_tests", "tests/source_bridge_tests.cpp")
     reader = entry("stsync_bootstrap_source_reader_tests", "tests/bootstrap_source_reader.cpp")
+    windows_inspection = entry("stsync_bootstrap_source_reader_tests", "tests/windows_source_inspection.cpp")
     for command in (production, application):
         require("-DSTSYNC_BOOTSTRAP_PRODUCTION_BUILD=1" in compile_arguments(command),
                 "Production build marker is missing")
         require(not any(x.startswith("-DSTSYNC_BOOTSTRAP_TEST_BUILD") for x in compile_arguments(command)),
                 "Fixture macro leaked into production compiler arguments")
-    for command in (fixture, consumer, reader):
+    for command in (fixture, consumer, reader, windows_inspection):
         require("-DSTSYNC_BOOTSTRAP_TEST_BUILD=1" in compile_arguments(command),
                 "Fixture library and consumer do not share the test definition")
         require(not any(x.startswith("-DSTSYNC_BOOTSTRAP_PRODUCTION_BUILD") for x in compile_arguments(command)),
@@ -104,6 +105,20 @@ int main() { return fixture_copy == nullptr; }
     require(result.returncode != 0 and "definitions must not be combined" in result.stderr,
             "Reader header accepted injected test definitions in a production compilation")
 
+    inspection_client = output / "test-windows-inspection-client.cpp"
+    inspection_client.write_text('#include "windows_source_inspection.hpp"\nint main() { return 0; }\n')
+    result = run(compile_arguments(windows_inspection) + ["-fsyntax-only", str(inspection_client)], build,
+                 output / "fixture-windows-inspection-header.log")
+    require(result.returncode == 0, "Positive Windows inspection header control compilation failed")
+    result = run(compile_arguments(production) + [extra_include, "-fsyntax-only", str(inspection_client)], build,
+                 output / "production-windows-inspection-header-rejected.log")
+    require(result.returncode != 0 and "requires the isolated test-support build" in result.stderr,
+            "Production compiler arguments accepted the test-only Windows inspection header")
+    result = run(compile_arguments(production) + [extra_include, "-DSTSYNC_BOOTSTRAP_TEST_BUILD=1", "-fsyntax-only", str(inspection_client)],
+                 build, output / "production-windows-inspection-mixed-macros-rejected.log")
+    require(result.returncode != 0 and "definitions must not be combined" in result.stderr,
+            "Windows inspection header accepted injected test definitions in a production compilation")
+
     prod_lib = build / "apps/desktop/libstsync_desktop_support.a"
     test_lib = build / "apps/desktop/libstsync_desktop_test_support.a"
     for path, expected in ((prod_lib, False), (build / "apps/desktop/stsync_desktop", False), (test_lib, True)):
@@ -113,10 +128,15 @@ int main() { return fixture_copy == nullptr; }
                 f"Wrong fixture builder symbol presence in {path.name}")
         require("stsync::desktop::test::BootstrapSourceReader::" not in result.stdout,
                 f"Unintegrated reader prototype leaked into {path.name}")
+        require("stsync::desktop::test::inspect_windows_source_handle" not in result.stdout,
+                f"Diagnostic Windows inspector leaked into {path.name}")
     result = run([args.nm, "-C", "--defined-only", str(build / "apps/desktop/stsync_bootstrap_source_reader_tests")],
                  build, output / "fixture-reader.symbols.log")
     require(result.returncode == 0 and "stsync::desktop::test::BootstrapSourceReader::open(" in result.stdout,
             "Reader implementation is missing from its isolated test executable")
+    require("stsync::desktop::test::inspect_windows_source_handle(" in result.stdout and
+            "stsync::desktop::test::inspect_windows_source_handle_for_test(" in result.stdout,
+            "Windows inspection implementation is missing from its isolated test executable")
 
     obj = output / "test-copy-client.o"
     result = run(compile_arguments(consumer) + ["-fno-lto", "-O0", "-c", str(client), "-o", str(obj)],
@@ -170,7 +190,11 @@ int main() { return fixture_copy == nullptr; }
               "same_client_test_link_succeeds": True, "same_client_production_link_rejects_missing_builder": True,
               "support_variants_not_mixed_in_links": True,
               "reader_header_positive_control": True, "production_reader_header_rejected": True,
-              "reader_mixed_macros_rejected": True, "reader_symbols_only_in_isolated_executable": True}
+              "reader_mixed_macros_rejected": True, "reader_symbols_only_in_isolated_executable": True,
+              "windows_inspection_header_positive_control": True,
+              "production_windows_inspection_header_rejected": True,
+              "windows_inspection_mixed_macros_rejected": True,
+              "windows_inspection_symbols_only_in_isolated_executable": True}
     (output / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     print("Production/fixture compile, symbol and paired-link boundary checks passed.")
 

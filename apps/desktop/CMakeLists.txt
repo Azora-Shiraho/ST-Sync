@@ -258,7 +258,9 @@ if(STSYNC_BUILD_TESTS)
     # Handle-bound source I/O prototype: no source, macro or symbols in production.
     add_executable(stsync_bootstrap_source_reader_tests
         tests/bootstrap_source_reader.hpp tests/bootstrap_source_reader.cpp
-        tests/bootstrap_source_reader_tests.cpp tests/desktop_test_main.cpp)
+        tests/bootstrap_source_reader_tests.cpp
+        tests/windows_source_inspection.hpp tests/windows_source_inspection.cpp
+        tests/windows_source_inspection_tests.cpp tests/desktop_test_main.cpp)
     target_include_directories(stsync_bootstrap_source_reader_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_SOURCE_DIR}/tests/unit")
     target_compile_definitions(stsync_bootstrap_source_reader_tests PRIVATE STSYNC_BOOTSTRAP_TEST_BUILD=1)
