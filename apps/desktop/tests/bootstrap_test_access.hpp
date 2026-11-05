@@ -15,5 +15,15 @@ struct NativeBootstrapSourceTestAccess {
                                           std::function<void(const QString&)> callback) {
         source.m_before_source_verification = std::move(callback);
     }
+    static void storage_checkpoint(NativeBootstrapSource& source,
+                                  std::function<bool(const QString&, const QString&, quint64)> callback) {
+        source.m_storage_checkpoint = std::move(callback);
+    }
+    static void completion_boundaries(NativeBootstrapSource& source,
+                                     std::function<void(const QString&)> before_claim,
+                                     std::function<void(const QString&)> after_claim = {}) {
+        source.m_before_completion_claim = std::move(before_claim);
+        source.m_after_completion_claim = std::move(after_claim);
+    }
 };
 }

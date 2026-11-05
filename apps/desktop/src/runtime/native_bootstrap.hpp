@@ -50,6 +50,9 @@ private:
     bool build_validation_copy(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error);
     // Per-instance fault injection; ordinary callers cannot alter the scan.
     std::function<void(const QString&)> m_before_source_verification;
+    std::function<bool(const QString&, const QString&, quint64)> m_storage_checkpoint;
+    std::function<void(const QString&)> m_before_completion_claim;
+    std::function<void(const QString&)> m_after_completion_claim;
 #endif
     struct Work;
     QString m_directory;

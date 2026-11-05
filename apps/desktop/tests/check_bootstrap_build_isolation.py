@@ -56,12 +56,13 @@ def main():
     fixture = entry("stsync_desktop_test_support", "runtime/native_bootstrap.cpp")
     application = entry("stsync_desktop", "/src/main.cpp")
     consumer = entry("stsync_desktop_tests", "tests/source_bridge_tests.cpp")
+    reader = entry("stsync_bootstrap_source_reader_tests", "tests/bootstrap_source_reader.cpp")
     for command in (production, application):
         require("-DSTSYNC_BOOTSTRAP_PRODUCTION_BUILD=1" in compile_arguments(command),
                 "Production build marker is missing")
         require(not any(x.startswith("-DSTSYNC_BOOTSTRAP_TEST_BUILD") for x in compile_arguments(command)),
                 "Fixture macro leaked into production compiler arguments")
-    for command in (fixture, consumer):
+    for command in (fixture, consumer, reader):
         require("-DSTSYNC_BOOTSTRAP_TEST_BUILD=1" in compile_arguments(command),
                 "Fixture library and consumer do not share the test definition")
         require(not any(x.startswith("-DSTSYNC_BOOTSTRAP_PRODUCTION_BUILD") for x in compile_arguments(command)),
@@ -89,6 +90,20 @@ int main() { return fixture_copy == nullptr; }
     require(result.returncode != 0 and "definitions must not be combined" in result.stderr,
             "Injecting a test macro into a production compile did not fail closed")
 
+    reader_client = output / "test-reader-client.cpp"
+    reader_client.write_text('#include "bootstrap_source_reader.hpp"\nint main() { return 0; }\n')
+    result = run(compile_arguments(reader) + ["-fsyntax-only", str(reader_client)], build,
+                 output / "fixture-reader-header.log")
+    require(result.returncode == 0, "Positive reader header control compilation failed")
+    result = run(compile_arguments(production) + [extra_include, "-fsyntax-only", str(reader_client)], build,
+                 output / "production-reader-header-rejected.log")
+    require(result.returncode != 0 and "requires the isolated test-support build" in result.stderr,
+            "Production compiler arguments accepted the test-only reader header")
+    result = run(compile_arguments(production) + [extra_include, "-DSTSYNC_BOOTSTRAP_TEST_BUILD=1", "-fsyntax-only", str(reader_client)],
+                 build, output / "production-reader-mixed-macros-rejected.log")
+    require(result.returncode != 0 and "definitions must not be combined" in result.stderr,
+            "Reader header accepted injected test definitions in a production compilation")
+
     prod_lib = build / "apps/desktop/libstsync_desktop_support.a"
     test_lib = build / "apps/desktop/libstsync_desktop_test_support.a"
     for path, expected in ((prod_lib, False), (build / "apps/desktop/stsync_desktop", False), (test_lib, True)):
@@ -96,6 +111,12 @@ int main() { return fixture_copy == nullptr; }
         require(result.returncode == 0, f"Cannot inspect defined symbols in {path.name}")
         require(("NativeBootstrapSource::build_validation_copy(" in result.stdout) == expected,
                 f"Wrong fixture builder symbol presence in {path.name}")
+        require("stsync::desktop::test::BootstrapSourceReader::" not in result.stdout,
+                f"Unintegrated reader prototype leaked into {path.name}")
+    result = run([args.nm, "-C", "--defined-only", str(build / "apps/desktop/stsync_bootstrap_source_reader_tests")],
+                 build, output / "fixture-reader.symbols.log")
+    require(result.returncode == 0 and "stsync::desktop::test::BootstrapSourceReader::open(" in result.stdout,
+            "Reader implementation is missing from its isolated test executable")
 
     obj = output / "test-copy-client.o"
     result = run(compile_arguments(consumer) + ["-fno-lto", "-O0", "-c", str(client), "-o", str(obj)],
@@ -147,7 +168,9 @@ int main() { return fixture_copy == nullptr; }
               "production_header_compiles": True, "production_test_header_rejected": True,
               "production_library_and_app_builder_absent": True, "test_library_builder_present": True,
               "same_client_test_link_succeeds": True, "same_client_production_link_rejects_missing_builder": True,
-              "support_variants_not_mixed_in_links": True}
+              "support_variants_not_mixed_in_links": True,
+              "reader_header_positive_control": True, "production_reader_header_rejected": True,
+              "reader_mixed_macros_rejected": True, "reader_symbols_only_in_isolated_executable": True}
     (output / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     print("Production/fixture compile, symbol and paired-link boundary checks passed.")
 

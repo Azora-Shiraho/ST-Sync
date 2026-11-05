@@ -255,6 +255,18 @@ if(STSYNC_BUILD_TESTS)
     set_property(TARGET stsync_desktop_test_support PROPERTY INTERFACE_STSYNC_FIXTURE_COPY_BUILD TRUE)
     set_property(TARGET stsync_desktop_test_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_FIXTURE_COPY_BUILD)
 
+    # Handle-bound source I/O prototype: no source, macro or symbols in production.
+    add_executable(stsync_bootstrap_source_reader_tests
+        tests/bootstrap_source_reader.hpp tests/bootstrap_source_reader.cpp
+        tests/bootstrap_source_reader_tests.cpp tests/desktop_test_main.cpp)
+    target_include_directories(stsync_bootstrap_source_reader_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_compile_definitions(stsync_bootstrap_source_reader_tests PRIVATE STSYNC_BOOTSTRAP_TEST_BUILD=1)
+    target_link_libraries(stsync_bootstrap_source_reader_tests PRIVATE stsync::core)
+    set_target_properties(stsync_bootstrap_source_reader_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME desktop_bootstrap_source_reader COMMAND stsync_bootstrap_source_reader_tests)
+    set_tests_properties(desktop_bootstrap_source_reader PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;synthetic")
+
     # Synthetic-only bridge for the opt-in desktop/Android host integration.
     # It cannot accept an existing source and is absent from production builds.
     add_executable(stsync_bootstrap_fixture tests/bootstrap_fixture_bridge.cpp)

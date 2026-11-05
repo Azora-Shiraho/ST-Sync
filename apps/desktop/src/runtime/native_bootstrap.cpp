@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <algorithm>
 #include <exception>
+#include <limits>
 #include "stsync/protocol/json.hpp"
 #include "stsync/protocol/limits.hpp"
 
@@ -82,7 +83,9 @@ QString digest_json(const QJsonObject& object) {
 QString row_key(const QByteArray& line) {
     return QString::fromStdString(core::fold_for_comparison(QJsonDocument::fromJson(line).object()["path"].toString().toUtf8().toStdString(), core::PathRules::windows()));
 }
-bool sort_index(const QString& directory, const std::atomic<bool>& cancelled, QString* digest) {
+using StorageCheckpoint = std::function<bool(const QString&, quint64)>;
+bool sort_index(const QString& directory, const std::atomic<bool>& cancelled, quint64 expected_files,
+                const StorageCheckpoint& storage, QString* digest) {
     const auto name = [&](quint64 pass, quint64 run) { return QDir(directory).filePath(QString("sort-%1-%2").arg(pass).arg(run)); };
     QFile input(QDir(directory).filePath("unsorted"));
     if (!input.open(QIODevice::ReadOnly)) return false;
@@ -92,6 +95,9 @@ bool sort_index(const QString& directory, const std::atomic<bool>& cancelled, QS
         std::vector<QByteArray> rows;
         for (int i = 0; i < 1024 && !input.atEnd(); ++i) { const auto row = input.readLine(32768); if (!row.endsWith('\n')) return false; rows.push_back(row); }
         std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return row_key(a).toUtf8() < row_key(b).toUtf8(); });
+        quint64 run_bytes = 0;
+        for (const auto& row : rows) run_bytes += static_cast<quint64>(row.size());
+        if (!storage(QStringLiteral("sort_run"), run_bytes)) return false;
         QFile run(name(0, runs++)); if (!run.open(QIODevice::WriteOnly)) return false;
         for (const auto& row : rows) if (run.write(row) != row.size()) return false;
         if (!run.flush()) return false;
@@ -102,13 +108,22 @@ bool sort_index(const QString& directory, const std::atomic<bool>& cancelled, QS
         for (quint64 i = 0; i < runs; i += 2) {
             if (cancelled) return false;
             QFile left(name(pass, i)), right(name(pass, i + 1)), output(name(pass + 1, i / 2));
-            if (!left.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly) || (i + 1 < runs && !right.open(QIODevice::ReadOnly))) return false;
+            if (!left.open(QIODevice::ReadOnly) || (i + 1 < runs && !right.open(QIODevice::ReadOnly))) return false;
+            const auto merge_bytes = static_cast<quint64>(left.size()) + static_cast<quint64>(right.isOpen() ? right.size() : 0);
+            if (!storage(QStringLiteral("sort_merge"), merge_bytes) || !output.open(QIODevice::WriteOnly)) return false;
             QByteArray a = left.readLine(32768), b = right.isOpen() ? right.readLine(32768) : QByteArray{};
+            quint64 checked_output = 0;
             while (!a.isEmpty() || !b.isEmpty()) {
                 if (cancelled) return false;
                 const bool take_left = b.isEmpty() || (!a.isEmpty() && row_key(a).toUtf8() < row_key(b).toUtf8());
                 const auto& row = take_left ? a : b;
                 if (!row.endsWith('\n') || output.write(row) != row.size()) return false;
+                const auto written = static_cast<quint64>(output.pos());
+                if (written > merge_bytes) return false;
+                if (written - checked_output >= 64 * 1024) {
+                    if (!storage(QStringLiteral("sort_merge_progress"), merge_bytes - written)) return false;
+                    checked_output = written;
+                }
                 if (take_left) a = left.readLine(32768); else b = right.readLine(32768);
             }
             if (!output.flush()) return false;
@@ -117,7 +132,14 @@ bool sort_index(const QString& directory, const std::atomic<bool>& cancelled, QS
         runs = (runs + 1) / 2; ++pass;
     }
     QFile sorted(name(pass, 0)), records(QDir(directory).filePath("records")), offsets(QDir(directory).filePath("offsets"));
-    if (!sorted.open(QIODevice::ReadOnly) || !records.open(QIODevice::WriteOnly) || !offsets.open(QIODevice::WriteOnly)) return false;
+    if (!sorted.open(QIODevice::ReadOnly)) return false;
+    // Each final row adds at most 18 entry-id digits and a 21-byte offset.
+    // Keep a conservative bound, checked before either output is truncated.
+    constexpr quint64 max = std::numeric_limits<quint64>::max();
+    const auto sorted_bytes = static_cast<quint64>(sorted.size());
+    if (expected_files > (max - sorted_bytes) / 64 ||
+        !storage(QStringLiteral("index_output"), sorted_bytes + expected_files * 64) ||
+        !records.open(QIODevice::WriteOnly) || !offsets.open(QIODevice::WriteOnly)) return false;
     QByteArray previous; quint64 index = 0; core::Sha256 hash;
     while (!sorted.atEnd()) {
         if (cancelled) return false;
@@ -263,10 +285,17 @@ struct NativeBootstrapSource::Work {
     QJsonObject prepare;
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
     std::function<void(const QString&)> before_source_verification;
+    std::function<bool(const QString&, const QString&, quint64)> storage_checkpoint;
+    std::function<void(const QString&)> before_completion_claim, after_completion_claim;
 #endif
     std::unique_ptr<QLockFile> lease;
     quint64 max_bytes{0}, max_file_bytes{0};
     std::atomic<bool> cancelled{false}, done{false};
+    // One nonblocking linearization point: cancellation wins before Claiming;
+    // after Claiming, completion owns the short final atomic-file operation.
+    // This is only private-copy completion, never publication authority.
+    enum class Completion { Open, Cancelled, Claiming, Committed, Failed };
+    std::atomic<Completion> completion{Completion::Open};
     std::atomic<quint64> entries{0}, bytes{0}, excluded{0};
 };
 NativeBootstrapSource::NativeBootstrapSource(QString directory) : m_directory(std::move(directory)) {
@@ -274,7 +303,12 @@ NativeBootstrapSource::NativeBootstrapSource(QString directory) : m_directory(st
     m_directory = canonical.isEmpty() ? QDir(m_directory).absolutePath() : canonical;
 }
 NativeBootstrapSource::~NativeBootstrapSource() { cancel(); if (m_thread.joinable()) m_thread.join(); }
-void NativeBootstrapSource::cancel() { if (m_work) m_work->cancelled = true; }
+void NativeBootstrapSource::cancel() {
+    if (!m_work) return;
+    auto expected = Work::Completion::Open;
+    if (m_work->completion.compare_exchange_strong(expected, Work::Completion::Cancelled))
+        m_work->cancelled = true;
+}
 bool NativeBootstrapSource::busy() const { return m_work && !m_work->done; }
 QString NativeBootstrapSource::snapshot() const { return m_work ? m_work->snapshot : QString{}; }
 bool NativeBootstrapSource::cleanup_incomplete(QString* error) {
@@ -357,6 +391,9 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
     work->mapping = mapping;
     work->prepare = prepare;
     work->before_source_verification = m_before_source_verification;
+    work->storage_checkpoint = m_storage_checkpoint;
+    work->before_completion_claim = m_before_completion_claim;
+    work->after_completion_claim = m_after_completion_claim;
     bool bytes_ok = false, file_ok = false;
     work->max_bytes = prepare["max_bytes"].toString().toULongLong(&bytes_ok);
     work->max_file_bytes = prepare["max_file_bytes"].toString().toULongLong(&file_ok);
@@ -384,6 +421,14 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
         const auto finish = [&](const QString& error) { work->error = error; };
         IncompleteSnapshotCleanup cleanup{work->directory, work->lease.get(), &work->done};
         try {
+        const StorageCheckpoint storage = [&](const QString& stage, quint64 bytes) {
+            if (work->cancelled || (work->storage_checkpoint &&
+                !work->storage_checkpoint(stage, work->directory, bytes))) return false;
+            // Fault hooks may deny a check, but cannot override real free-space
+            // observations or cancellation. This does not reserve disk space.
+            return !work->cancelled && enough_snapshot_space(work->directory, bytes);
+        };
+        if (!storage(QStringLiteral("initial_metadata"), 32768)) { finish(QStringLiteral("初始化已取消或电脑端元数据空间不足。")); return; }
         QJsonObject category_files{{"source", "0"}, {"user_data", "0"}, {"plugins", "0"}, {"other", "0"}};
         QJsonObject category_bytes = category_files;
         quint64 directory_count = 0;
@@ -405,7 +450,8 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
                 QString reason;
                 for (const auto& rule : rules) if (core::is_excluded(relative, {rule})) { reason = QString::fromStdString(rule.pattern); break; }
                 const auto line = QJsonDocument(QJsonObject{{"path", path}, {"rule", reason}, {"reason", "rebuildable_or_local_metadata"}}).toJson(QJsonDocument::Compact) + '\n';
-                if (exclusions.write(line) != line.size()) { finish(QStringLiteral("无法保存初始化排除说明。")); return; }
+                if (!storage(QStringLiteral("exclusion_metadata"), static_cast<quint64>(line.size())) ||
+                    exclusions.write(line) != line.size()) { finish(QStringLiteral("无法保存初始化排除说明、已取消或空间不足。")); return; }
             }
             else {
                 if (it.depth() >= 64 || !safe_path(work->mapping.root_path, path)) { finish(QStringLiteral("初始化路径不兼容或含符号链接：%1").arg(path)); return; }
@@ -425,7 +471,7 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
                     if (!QDir().mkpath(keys)) { finish(QStringLiteral("初始化索引存储失败。")); return; }
                     QFile keyfile(QDir(keys).filePath(key));
                     if (!keyfile.open(QIODevice::WriteOnly | QIODevice::NewOnly)) { finish(QStringLiteral("初始化路径冲突或索引不可写：%1").arg(path)); return; }
-                    if (!enough_snapshot_space(work->directory, size)) { finish(QStringLiteral("电脑端快照可用空间不足，原资料未修改。")); return; }
+                    if (!storage(QStringLiteral("payload"), size)) { finish(QStringLiteral("初始化已取消或电脑端快照可用空间不足，原资料未修改。")); return; }
                     const auto blob_path = object_path(work->directory, relative);
                     if (!QDir().mkpath(QFileInfo(blob_path).absolutePath())) { finish(QStringLiteral("无法创建初始化快照目录。")); return; }
                     QSaveFile blob(blob_path); blob.setDirectWriteFallback(false);
@@ -450,7 +496,8 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
                     stamp_object["kind"] = "file";
                     stamp_object["mtime_ns"] = QString::number(before.lastModified().toMSecsSinceEpoch() * 1000000);
                     const auto stamp = QJsonDocument(stamp_object).toJson(QJsonDocument::Compact);
-                    if (keyfile.write(stamp) != stamp.size() || !keyfile.flush() || !blob.commit() ||
+                    if (!storage(QStringLiteral("file_metadata"), static_cast<quint64>(stamp.size()) + 32768) ||
+                        keyfile.write(stamp) != stamp.size() || !keyfile.flush() || !blob.commit() ||
                         !QFile::setPermissions(blob_path, QFile::ReadOwner)) { finish(QStringLiteral("初始化快照或元数据保存失败。")); return; }
                     const auto category_name = category(path);
                     category_files[category_name] = QString::number(category_files[category_name].toString().toULongLong() + 1);
@@ -467,7 +514,8 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
                     QFile marker(QDir(keys).filePath(key));
                     if (!marker.open(QIODevice::WriteOnly | QIODevice::NewOnly)) { finish(QStringLiteral("初始化路径层次或大小写冲突：%1").arg(path)); return; }
                     const auto stamp = QJsonDocument(QJsonObject{{"kind", "directory"}, {"path", path}}).toJson(QJsonDocument::Compact);
-                    if (marker.write(stamp) != stamp.size() || !marker.flush()) { finish(QStringLiteral("初始化目录索引保存失败。")); return; }
+                    if (!storage(QStringLiteral("directory_metadata"), static_cast<quint64>(stamp.size())) ||
+                        marker.write(stamp) != stamp.size() || !marker.flush()) { finish(QStringLiteral("初始化目录索引保存失败或空间不足。")); return; }
                     ++directory_count;
                 } else { finish(QStringLiteral("初始化包含不支持的内容：%1").arg(path)); return; }
             }
@@ -476,7 +524,7 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
         if (ec || !records.flush() || !exclusions.flush()) { finish(QStringLiteral("初始化扫描或索引保存失败。")); return; }
         records.close(); offsets.close();
         QString index_digest;
-        if (!sort_index(work->directory, work->cancelled, &index_digest)) { finish(QStringLiteral("初始化排序失败、路径冲突或已取消。")); return; }
+        if (!sort_index(work->directory, work->cancelled, work->entries.load(), storage, &index_digest)) { finish(QStringLiteral("初始化排序失败、空间不足、路径冲突或已取消。")); return; }
         if (work->before_source_verification && !work->cancelled) work->before_source_verification(work->directory);
         if (!verify_source_tree(work->mapping, work->directory, work->entries.load(), directory_count, work->cancelled)) { finish(QStringLiteral("检测到初始化源树变化，未发布快照。")); return; }
         QJsonArray default_exclusions;
@@ -494,7 +542,8 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
             {"source_space_policy", "payload_plus_index_and_filesystem_overhead_checked_incrementally"},
             {"consistency", "private_copy_with_rescan_not_live_transaction_snapshot"},
             {"plugin_activation", "never"}, {"association_policy", "all_nondefault_content_required"}};
-        if (!save_object(QDir(work->directory).filePath("summary.json"), summary)) { finish(QStringLiteral("初始化摘要保存失败。")); return; }
+        if (!storage(QStringLiteral("summary"), 32768) ||
+            !save_object(QDir(work->directory).filePath("summary.json"), summary)) { finish(QStringLiteral("初始化摘要保存失败、已取消或空间不足。")); return; }
         QJsonObject scope{{"source_relative", work->prepare["source_relative"]}, {"categories", work->prepare["categories"]}, {"mapping_id", work->mapping.mapping_id}, {"root_id", work->mapping.root_id}};
         auto categories = scope["categories"].toArray();
         QStringList sorted_categories; for (const auto& value : categories) sorted_categories.append(value.toString());
@@ -503,10 +552,24 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
             {"root_path", mapping_root(work->mapping.root_path, work->prepare["source_relative"].toString())}, {"source_path", work->mapping.root_path}, {"authorized_ns", QString::number(work->mapping.authorized_ns)}, {"grant_token", work->mapping.grant_token},
             {"snapshot_id", work->snapshot}, {"total_files", QString::number(work->entries.load())}, {"total_bytes", QString::number(work->bytes.load())},
             {"excluded_entries", QString::number(work->excluded.load())}};
-        if (work->cancelled || !save_object(QDir(work->directory).filePath("complete.json"), metadata)) { finish(QStringLiteral("初始化已取消或索引保存失败。")); return; }
+        if (!storage(QStringLiteral("completion"), 32768)) { finish(QStringLiteral("初始化已取消或完成标记空间不足。")); return; }
+        if (work->before_completion_claim) work->before_completion_claim(work->directory);
+        auto expected = Work::Completion::Open;
+        if (!work->completion.compare_exchange_strong(expected, Work::Completion::Claiming)) {
+            finish(QStringLiteral("初始化已取消，未提交完成标记。")); return;
+        }
+        if (work->after_completion_claim) work->after_completion_claim(work->directory);
+        if (!save_object(QDir(work->directory).filePath("complete.json"), metadata)) {
+            work->completion = Work::Completion::Failed;
+            finish(QStringLiteral("初始化索引保存失败。")); return;
+        }
         cleanup.committed = true;
+        work->completion = Work::Completion::Committed;
         finish({});
-        } catch (const std::exception&) { finish(QStringLiteral("初始化扫描失败，未发布不完整索引。")); }
+        } catch (const std::exception&) {
+            if (work->completion == Work::Completion::Claiming) work->completion = Work::Completion::Failed;
+            finish(QStringLiteral("初始化扫描失败，未发布不完整索引。"));
+        }
     });
     } catch (const std::exception&) {
         work->error = QStringLiteral("无法启动初始化后台扫描。"); work->done = true;

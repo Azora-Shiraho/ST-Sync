@@ -9,10 +9,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -2604,6 +2606,209 @@ STSYNC_TEST(native_bootstrap_cancel_at_source_verification_never_publishes) {
     STSYNC_CHECK(!source.page(mapping, snapshot, 0, &page, &error));
     STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot)));
     STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
+}
+
+namespace {
+struct BootstrapCompletionBarrier {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool entered{false}, proceed{false}, timed_out{false};
+    void pause() {
+        std::unique_lock lock(mutex); entered = true; changed.notify_all();
+        if (!changed.wait_for(lock, std::chrono::seconds(10), [&] { return proceed; })) timed_out = true;
+    }
+    bool wait_entered() {
+        std::unique_lock lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(10), [&] { return entered; });
+    }
+    void release() { std::lock_guard lock(mutex); proceed = true; changed.notify_all(); }
+};
+struct BootstrapBarrierRelease {
+    BootstrapCompletionBarrier& barrier;
+    ~BootstrapBarrierRelease() { barrier.release(); }
+};
+bool bootstrap_wait_done(NativeBootstrapSource& source) {
+    QElapsedTimer timeout; timeout.start();
+    while (source.busy() && timeout.elapsed() < 15000) QThread::msleep(1);
+    return !source.busy();
+}
+QJsonObject bootstrap_cold_prepare() {
+    return QJsonObject{{"job_id", "cold-fixture-job"}, {"source_relative", ""},
+        {"categories", QJsonArray{"source", "user_data", "plugins", "other"}},
+        {"max_bytes", "1048576"}, {"max_file_bytes", "1048576"}};
+}
+}
+
+STSYNC_TEST(native_bootstrap_cancellation_before_completion_claim_drains_then_removes_owned_copy) {
+    test_application();
+    const auto root = make_temp_directory("bootstrap-cancel-before-claim");
+    STSYNC_CHECK(write_text_file(root / "source/server.js", "fixture"));
+    STSYNC_CHECK(write_text_file(root / "source/data/profile.json", "retained"));
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    BootstrapCompletionBarrier barrier;
+    NativeBootstrapSource source(path_text(root / "index"));
+    BootstrapBarrierRelease release{barrier};
+    NativeBootstrapSourceTestAccess::completion_boundaries(source, [&](const QString&) { barrier.pause(); });
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, bootstrap_cold_prepare(), &error));
+    const auto snapshot = source.snapshot();
+    STSYNC_CHECK(barrier.wait_entered());
+    QElapsedTimer cancellation; cancellation.start(); source.cancel();
+    STSYNC_CHECK(cancellation.elapsed() < 500);
+    STSYNC_CHECK(source.busy());
+    STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot + "/complete.json")));
+    QLockFile lease(QDir(path_text(root / "index")).filePath("lease-" + snapshot + ".lock"));
+    lease.setStaleLockTime(0); STSYNC_CHECK(!lease.tryLock(0));
+    QJsonObject page; STSYNC_CHECK(!source.page(mapping, snapshot, 0, &page, &error));
+    barrier.release(); STSYNC_CHECK(bootstrap_wait_done(source)); STSYNC_CHECK(!barrier.timed_out);
+    STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot)));
+    STSYNC_CHECK(lease.tryLock(0)); lease.unlock();
+    NativeBootstrapSource reopened(path_text(root / "index"));
+    STSYNC_CHECK(!reopened.page(mapping, snapshot, 0, &page, &error));
+    STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
+    STSYNC_CHECK_EQ(read_text_file(root / "source/data/profile.json"), std::string("retained"));
+}
+
+STSYNC_TEST(native_bootstrap_completion_claim_wins_without_blocking_cancel_or_granting_publication) {
+    test_application();
+    const auto root = make_temp_directory("bootstrap-completion-claim-wins");
+    STSYNC_CHECK(write_text_file(root / "source/server.js", "fixture"));
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    BootstrapCompletionBarrier barrier;
+    NativeBootstrapSource source(path_text(root / "index"));
+    BootstrapBarrierRelease release{barrier};
+    NativeBootstrapSourceTestAccess::completion_boundaries(source, {}, [&](const QString&) { barrier.pause(); });
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, bootstrap_cold_prepare(), &error));
+    const auto snapshot = source.snapshot();
+    STSYNC_CHECK(barrier.wait_entered());
+    QElapsedTimer cancellation; cancellation.start(); source.cancel();
+    STSYNC_CHECK(cancellation.elapsed() < 500); STSYNC_CHECK(source.busy());
+    QJsonObject page; STSYNC_CHECK(source.page(mapping, snapshot, 0, &page, &error));
+    STSYNC_CHECK(page["state"] == "scanning");
+    STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot + "/complete.json")));
+    QLockFile lease(QDir(path_text(root / "index")).filePath("lease-" + snapshot + ".lock"));
+    lease.setStaleLockTime(0); STSYNC_CHECK(!lease.tryLock(0));
+    barrier.release(); STSYNC_CHECK(bootstrap_wait_done(source)); STSYNC_CHECK(!barrier.timed_out);
+    STSYNC_CHECK(source.page(mapping, snapshot, 0, &page, &error));
+    STSYNC_CHECK(page["state"] == "private_copy" && page["publishable"] == false);
+    STSYNC_CHECK(lease.tryLock(0)); lease.unlock();
+    NativeBootstrapSource reopened(path_text(root / "index"));
+    QJsonObject summary;
+    STSYNC_CHECK(reopened.summary(mapping, snapshot, &summary, &error));
+    STSYNC_CHECK(summary["publishable"] == false && summary["live_transaction_consistency_proven"] == false);
+    STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
+}
+
+STSYNC_TEST(native_bootstrap_space_refusal_at_each_writer_phase_never_leaves_a_complete_copy) {
+    test_application();
+    for (const QString& phase : {QStringLiteral("initial_metadata"), QStringLiteral("payload"),
+            QStringLiteral("file_metadata"), QStringLiteral("directory_metadata"), QStringLiteral("exclusion_metadata"), QStringLiteral("sort_run"),
+            QStringLiteral("sort_merge"), QStringLiteral("sort_merge_progress"), QStringLiteral("index_output"), QStringLiteral("summary"), QStringLiteral("completion")}) {
+        const auto root = make_temp_directory("bootstrap-space-" + phase.toStdString());
+        STSYNC_CHECK(write_text_file(root / "source/server.js", "fixture"));
+        STSYNC_CHECK(write_text_file(root / "source/src/code.js", "source retained"));
+        STSYNC_CHECK(write_text_file(root / "source/node_modules/local/index.js", "excluded but retained"));
+        if (phase.startsWith("sort_merge")) {
+            for (int i = 0; i < 1030; ++i)
+                STSYNC_CHECK(write_text_file(root / "source/src" / ("entry-" + std::to_string(i) + ".js"), "x"));
+        }
+        NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+        STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+        bool denied = false;
+        NativeBootstrapSource source(path_text(root / "index"));
+        NativeBootstrapSourceTestAccess::storage_checkpoint(source, [&](const QString& stage, const QString&, quint64) {
+            if (stage != phase) return true;
+            denied = true; return false;
+        });
+        STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, bootstrap_cold_prepare(), &error));
+        const auto snapshot = source.snapshot(); STSYNC_CHECK(bootstrap_wait_done(source)); STSYNC_CHECK(denied);
+        QJsonObject page;
+        STSYNC_CHECK(!source.page(mapping, snapshot, 0, &page, &error));
+        STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot)));
+        NativeBootstrapSource reopened(path_text(root / "index"));
+        STSYNC_CHECK(!reopened.page(mapping, snapshot, 0, &page, &error));
+        STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
+        STSYNC_CHECK_EQ(read_text_file(root / "source/src/code.js"), std::string("source retained"));
+        STSYNC_CHECK_EQ(read_text_file(root / "source/node_modules/local/index.js"), std::string("excluded but retained"));
+        if (phase.startsWith("sort_merge")) {
+            for (int i = 0; i < 1030; ++i)
+                STSYNC_CHECK_EQ(read_text_file(root / "source/src" / ("entry-" + std::to_string(i) + ".js")), std::string("x"));
+        }
+    }
+}
+
+STSYNC_TEST(native_bootstrap_cancel_during_index_merge_retains_source_and_removes_incomplete_copy) {
+    test_application();
+    const auto root = make_temp_directory("bootstrap-cancel-merge");
+    STSYNC_CHECK(write_text_file(root / "source/server.js", "fixture"));
+    for (int i = 0; i < 1030; ++i)
+        STSYNC_CHECK(write_text_file(root / "source" / ("entry-" + std::to_string(i) + ".txt"), "x"));
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    bool cancelled = false, partial_merge = false;
+    NativeBootstrapSource source(path_text(root / "index"));
+    NativeBootstrapSourceTestAccess::storage_checkpoint(source, [&](const QString& stage, const QString& directory, quint64) {
+        if (stage == "sort_merge_progress") {
+            partial_merge = QFileInfo(QDir(directory).filePath("sort-1-0")).size() > 0;
+            cancelled = true; source.cancel();
+        }
+        return true;
+    });
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, bootstrap_cold_prepare(), &error));
+    const auto snapshot = source.snapshot(); STSYNC_CHECK(bootstrap_wait_done(source)); STSYNC_CHECK(cancelled && partial_merge);
+    QJsonObject page; STSYNC_CHECK(!source.page(mapping, snapshot, 0, &page, &error));
+    STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot)));
+    STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
+    for (int i = 0; i < 1030; ++i)
+        STSYNC_CHECK_EQ(read_text_file(root / "source" / ("entry-" + std::to_string(i) + ".txt")), std::string("x"));
+}
+
+STSYNC_TEST(native_bootstrap_completion_write_failure_after_claim_cannot_leave_readable_result) {
+    test_application();
+    const auto root = make_temp_directory("bootstrap-completion-write-failure");
+    STSYNC_CHECK(write_text_file(root / "source/server.js", "fixture"));
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    bool blocked = false;
+    NativeBootstrapSource source(path_text(root / "index"));
+    NativeBootstrapSourceTestAccess::completion_boundaries(source, {}, [&](const QString& directory) {
+        blocked = QDir().mkdir(QDir(directory).filePath("complete.json"));
+        source.cancel();
+    });
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, bootstrap_cold_prepare(), &error));
+    const auto snapshot = source.snapshot(); STSYNC_CHECK(bootstrap_wait_done(source)); STSYNC_CHECK(blocked);
+    QJsonObject page; STSYNC_CHECK(!source.page(mapping, snapshot, 0, &page, &error));
+    STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot)));
+    NativeBootstrapSource reopened(path_text(root / "index"));
+    STSYNC_CHECK(!reopened.page(mapping, snapshot, 0, &page, &error));
+    STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
+}
+
+STSYNC_TEST(native_bootstrap_external_same_size_write_with_restored_mtime_is_not_a_consistent_candidate) {
+    test_application();
+    const auto root = make_temp_directory("bootstrap-restored-mtime-write");
+    STSYNC_CHECK(write_text_file(root / "source/server.js", "original"));
+    STSYNC_CHECK(write_text_file(root / "outside/sentinel.txt", "outside retained"));
+    const auto path = path_text(root / "source/server.js");
+    const auto original_time = QFileInfo(path).lastModified();
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    bool mutated = false;
+    NativeBootstrapSource source(path_text(root / "index"));
+    NativeBootstrapSourceTestAccess::before_source_verification(source, [&](const QString&) {
+        QFile file(path);
+        mutated = file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write("modified") == 8 &&
+            file.flush() && file.setFileTime(original_time, QFileDevice::FileModificationTime);
+    });
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, bootstrap_cold_prepare(), &error));
+    const auto snapshot = source.snapshot(); STSYNC_CHECK(bootstrap_wait_done(source)); STSYNC_CHECK(mutated);
+    STSYNC_CHECK(QFileInfo(path).lastModified() == original_time); STSYNC_CHECK_EQ(QFileInfo(path).size(), qint64{8});
+    QJsonObject page; STSYNC_CHECK(!source.page(mapping, snapshot, 0, &page, &error));
+    STSYNC_CHECK(error.contains(QStringLiteral("源树变化")));
+    STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot)));
+    STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("modified"));
+    STSYNC_CHECK_EQ(read_text_file(root / "outside/sentinel.txt"), std::string("outside retained"));
 }
 
 namespace {
