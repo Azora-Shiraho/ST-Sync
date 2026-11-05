@@ -25,7 +25,13 @@ class InstanceBootstrapReceiver internal constructor(
     // Only the module-internal test seam can inject a gate. All app callers keep
     // the release gate, SQLite store, and application-private files directory.
     constructor(context: Context, store: InstanceBootstrapStore = InstanceBootstrapStore(context)) :
-        this(context.filesDir, BootstrapReceiveDatabase(store), { BootstrapProtocol.RELEASE_ENABLED })
+        this(context.filesDir, BootstrapReceiveDatabase(store), { BootstrapProtocol.RELEASE_ENABLED }) {
+        recoveryStores = { BootstrapRecoveryDatabase(InstanceBootstrapStore(context)) }
+    }
+    internal constructor(context: Context, store: BootstrapReceiveStore,
+        recoveryStores: () -> BootstrapRecoveryStore, enabled: () -> Boolean) : this(context.filesDir, store, enabled) {
+        this.recoveryStores = recoveryStores
+    }
     interface Transport {
         val peerId: String
         fun sendControl(type: Int, taskId: String, extra: JSONObject)
@@ -43,6 +49,13 @@ class InstanceBootstrapReceiver internal constructor(
     @Volatile private var stopped = false
     private var link: Transport? = null
     private val authority = BootstrapAuthority()
+    private val ownedJobs = linkedMapOf<String, BootstrapJobOwnership.Lease>()
+    private var normalRetired = false
+    private var normalClosed = false
+    private var closeUncertain = false
+    private var recoveryStores: (() -> BootstrapRecoveryStore)? = null
+    private var recovery: BootstrapRecoveryCoordinator? = null
+    private var recoveryMode = false
     private var connection: BootstrapAuthority.Connection? = null
     private var attempt: BootstrapAuthority.Attempt? = null
     private var jobId = ""
@@ -64,8 +77,11 @@ class InstanceBootstrapReceiver internal constructor(
                 catch (error: Exception) { fail(error.message ?: "初始化接收失败") }
             }
         } finally {
-            runCatching { output?.close() }
-            runCatching { store.close() }
+            runCatching { closeOutput() }
+            recovery?.let { runCatching { it.close() }.onFailure { closeUncertain = true } }
+            recovery = null
+            if (!normalClosed) runCatching { store.close(); normalClosed = true }.onFailure { closeUncertain = true }
+            if (!closeUncertain && normalClosed) releaseOwnership()
         }
     }, "stsync-bootstrap").apply { isDaemon = true; start() }
     private fun post(action: () -> Unit) {
@@ -132,6 +148,7 @@ class InstanceBootstrapReceiver internal constructor(
         val request = authority.request()
         postCommand {
             require(enabled()) { "大实例初始化尚未通过跨端验收" }
+            require(!normalRetired && !closeUncertain) { "原接收存储已退出或关闭结果未知，请重建接收器" }
             if (active) { state.value = state.value.copy(detail = "已有初始化正在进行，请先完成或取消"); return@postCommand }
             require(scopeConfirmed) { "请先确认初始化范围及排除说明" }
             val transport = requireNotNull(link) { "请先连接电脑" }
@@ -146,6 +163,7 @@ class InstanceBootstrapReceiver internal constructor(
                 categories.toSet(), budget, budget, reservedBytes)
             require(request?.connection === connection) { "连接已变更，请重新连接电脑" }
             attempt = authority.begin(request)
+            own(id)
             store.create(scope); jobId = id; active = true
             state.value = State(available = true, jobId = id, phase = "preparing", detail = "正在准备已批准范围的完整快照")
             prepare(scope, "")
@@ -156,16 +174,88 @@ class InstanceBootstrapReceiver internal constructor(
         val request = authority.request()
         postCommand {
             require(enabled())
+            require(!normalRetired && !closeUncertain) { "原接收存储已退出或关闭结果未知，请重建接收器" }
             if (active) { state.value = state.value.copy(detail = "已有初始化正在进行"); return@postCommand }
             val job = requireNotNull(store.job(id))
             require(link?.peerId == job.scope.peer && authority.available(connection))
             require(job.completionAttempt.isEmpty() && job.state !in setOf("ready_for_import", "completion_pending")) { "完成结果待核对，不能直接恢复接收" }
             require(request?.connection === connection) { "连接已变更，请重新连接电脑" }
+            own(id)
             attempt = authority.begin(request)
             jobId = id; active = true; nextEntry = 0
             state.value = State(available = true, jobId = id, phase = "preparing", detail = "正在重新核对原快照")
             prepare(job.scope, job.snapshot)
         }
+    }
+    private fun own(id: String) {
+        if (id !in ownedJobs) ownedJobs[id] = BootstrapJobOwnership.acquire(root, id, this)
+    }
+    private fun releaseOwnership(keep: String? = null) {
+        val iterator = ownedJobs.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key != keep) {
+                BootstrapJobOwnership.release(entry.value)
+                iterator.remove()
+            }
+        }
+    }
+    private fun closeOutput() {
+        try { output?.close(); output = null }
+        catch (error: Exception) { closeUncertain = true; throw error }
+    }
+    // Explicit selection includes the original scope, snapshot and completion
+    // attempt. A boolean alone cannot select or authorize a different candidate.
+    internal fun recoverCandidate(expected: InstanceBootstrapStore.RecoveryRecord, scopeConfirmed: Boolean) {
+        val request = authority.request()
+        postCommand {
+            if (active) { state.value = state.value.copy(detail = "已有初始化正在进行，不能并行恢复"); return@postCommand }
+            try {
+                require(enabled()) { "大实例初始化尚未通过跨端验收" }
+                require(scopeConfirmed) { "请先确认原候选的完整范围" }
+                require(!closeUncertain) { "旧文件或存储关闭结果未知，请先独立核对" }
+                val factory = requireNotNull(recoveryStores) { "当前接收器没有独立恢复存储" }
+                require(request?.connection === connection && link?.peerId == expected.job.scope.peer)
+                attempt = authority.begin(request)
+                recoveryMode = true; active = true; jobId = expected.job.scope.job
+                state.value = State(available = true, jobId = jobId, phase = "recovery_checking", detail = "正在核对原完成候选")
+                normalRetired = true
+                // Reserve the selected job before retiring old handles. A close
+                // failure must also isolate a previously unowned selection.
+                own(jobId)
+                closeOutput()
+                if (!normalClosed) {
+                    try { store.close(); normalClosed = true }
+                    catch (error: Exception) { closeUncertain = true; throw error }
+                }
+                // Closing old handles is a prerequisite, not a best-effort hint.
+                // Release old leases only after their writer has actually exited.
+                releaseOwnership(keep = jobId)
+                checkRunning()
+                val coordinator = BootstrapRecoveryCoordinator(factory(), expected, authority,
+                    requireNotNull(attempt), requireNotNull(link))
+                recovery = coordinator
+                val outcome = coordinator.start()
+                if (outcome != null) finishRecovery(outcome)
+                else state.value = state.value.copy(phase = "recovery_waiting", detail = "正在重新核对电脑的原快照")
+            } catch (_: Exception) {
+                if (recoveryMode && active) finishRecovery(recovery?.failed() ?: recoveryRefused())
+                else state.value = state.value.copy(detail = "恢复条件未满足，未开始恢复；请核对原候选、连接和范围确认。")
+            }
+        }
+    }
+    private fun recoveryRefused() = BootstrapRecoveryCoordinator.Outcome("recovery_refused",
+        "恢复核对未通过，未确认导入资格；原记录和文件已保留。")
+    private fun finishRecovery(outcome: BootstrapRecoveryCoordinator.Outcome) {
+        var result = outcome
+        try { recovery?.close() }
+        catch (_: Exception) { closeUncertain = true }
+        recovery = null
+        if (closeUncertain) result = BootstrapRecoveryCoordinator.Outcome("permission_unknown",
+            "恢复存储或文件关闭结果未知，不能确认取消或导入资格；本进程保留作业隔离。")
+        else if (normalClosed) releaseOwnership()
+        active = false; streamOwner = 0
+        state.value = state.value.copy(phase = result.phase, currentPath = "", detail = result.detail)
     }
     private fun prepare(scope: BootstrapProtocol.Scope, snapshot: String) {
         send(11, if (snapshot.isEmpty()) "prepare" else "resume", snapshot, JSONObject().put("source_relative", scope.sourceRelative)
@@ -178,7 +268,7 @@ class InstanceBootstrapReceiver internal constructor(
         val target = authority.cancel(phase)
         postLifecycle("stop") {
             if (active && attempt === target) {
-                runCatching { send(14, "cancel") }
+                if (!recoveryMode) runCatching { send(14, "cancel") }
                 interrupt(phase, detail)
             }
         }
@@ -186,6 +276,12 @@ class InstanceBootstrapReceiver internal constructor(
     internal fun onControl(token: BootstrapAuthority.Connection, type: Int, body: JSONObject) = post {
         if (connection !== token || !authority.current(token) || !active) return@post
         checkRunning()
+        if (recoveryMode) {
+            val outcome = requireNotNull(recovery).onControl(type, body)
+            if (outcome != null) finishRecovery(outcome)
+            return@post
+        }
+        check(!normalRetired)
         val b = body.getJSONObject("bootstrap")
         val job = requireNotNull(store.job(jobId))
         require(body.getString("task_id") == jobId && b.getString("job_id") == jobId &&
@@ -297,6 +393,7 @@ class InstanceBootstrapReceiver internal constructor(
     internal fun onChunk(token: BootstrapAuthority.Connection, stream: Int, frameSequence: Int, bytes: ByteArray) = post {
         if (connection !== token || !authority.current(token) || !active) return@post
         checkRunning()
+        require(!recoveryMode && !normalRetired) { "恢复流程不接受文件块" }
         require(active && ownsStream(stream))
         val entry = requireNotNull(current)
         require(frameSequence == sequence && bytes.size in 1..65536 && bytes.size.toLong() <= entry.size - written) {
@@ -312,7 +409,7 @@ class InstanceBootstrapReceiver internal constructor(
         require(type == 10)
         val entry = requireNotNull(current)
         require(BootstrapProtocol.entry(b.getJSONObject("entry")) == entry && b.get("stream_id") is Int && b.getInt("stream_id") == streamOwner)
-        output!!.flush(); output!!.fd.sync(); output!!.close(); output = null
+        output!!.flush(); output!!.fd.sync(); closeOutput()
         require(written == entry.size && BootstrapProtocol.hex(requireNotNull(hasher)) == entry.digest) { "初始化文件摘要或长度不匹配" }
         val complete = store.content(jobId, entry.id)
         if (complete.exists()) {
@@ -329,6 +426,7 @@ class InstanceBootstrapReceiver internal constructor(
         requestNextFile()
     }
     private fun send(type: Int, op: String, snapshot: String? = null, extra: JSONObject = JSONObject()) {
+        check(!normalRetired && !recoveryMode)
         if (type == 14) require(authority.current(connection)) else checkRunning()
         val job = requireNotNull(store.job(jobId))
         val b = JSONObject().put("version", 1).put("op", op).put("job_id", jobId).put("mapping_id", job.scope.mapping)
@@ -337,11 +435,14 @@ class InstanceBootstrapReceiver internal constructor(
         requireNotNull(link).sendControl(type, jobId, JSONObject().put("bootstrap", b))
     }
     private fun interrupt(phase: String, detail: String) {
-        runCatching { output?.close() }; output = null; hasher = null; current = null; streamOwner = 0; pagePending = false
+        if (recoveryMode && active) { finishRecovery(recovery?.failed() ?: recoveryRefused()); return }
+        if (normalRetired) { active = false; return }
+        runCatching { closeOutput() }; hasher = null; current = null; streamOwner = 0; pagePending = false
         if (active && jobId.isNotEmpty()) {
             try {
                 store.state(jobId, phase)
-                state.value = state.value.copy(phase = phase, currentPath = "", detail = detail)
+                state.value = if (!closeUncertain) state.value.copy(phase = phase, currentPath = "", detail = detail)
+                else state.value.copy(phase = "persistence_failed", currentPath = "", detail = "接收已停止，但文件关闭结果未知；本进程保留作业隔离。")
             } catch (error: Exception) {
                 val outcome = when (phase) {
                     "cancelled" -> "不能确认取消成功"
@@ -355,6 +456,7 @@ class InstanceBootstrapReceiver internal constructor(
         active = false
     }
     private fun fail(detail: String) {
+        if (recoveryMode && active) { finishRecovery(recovery?.failed() ?: recoveryRefused()); return }
         val wasActive = active
         if (active) runCatching { send(14, "cancel") }
         interrupt(attempt?.reason ?: "failed", detail)
@@ -369,6 +471,11 @@ class InstanceBootstrapReceiver internal constructor(
         if (!queue.offer({ done.countDown() }, timeoutMillis, TimeUnit.MILLISECONDS)) return false
         wakeup.release()
         return done.await((deadline - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS)
+    }
+    internal fun awaitStopped(timeoutMillis: Long = 10000): Boolean {
+        check(Thread.currentThread() !== worker)
+        worker.join(timeoutMillis)
+        return !worker.isAlive
     }
     fun shutdown() { authority.cancel("interrupted"); stopped = true; worker.interrupt() }
 }

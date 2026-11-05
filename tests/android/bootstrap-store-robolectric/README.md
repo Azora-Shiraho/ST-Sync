@@ -8,13 +8,13 @@
 
 固定依赖为 Gradle 8.11.1、Android Gradle Plugin 8.7.3、Kotlin 2.0.21、JUnit 4.13.2、Robolectric 4.14.1 和 kotlinx-coroutines-core 1.7.3。编译 SDK 为 35，测试模拟 API 为 34；云端使用 JDK 21.0.9。Robolectric API 34 的运行库版本为 android-all-instrumented 14-robolectric-10818077-i7，原生运行库通过 Robolectric 固定依赖解析。依赖来自 Google Maven 与 Maven Central。Gradle 离线模式不替代 Robolectric 自己的运行库缓存，需要两者都预先准备。
 
-构建脚本明确选择初始化相关类、NativeNode 及其必要依赖，共十四个生产 Kotlin 文件和一个 Java 类型，不导入 Compose 或启动设备服务，也不维护生产实现副本。测试 Context 只重定向专用临时文件和数据库位置；SQLiteOpenHelper、SQL 事务和文件操作直接使用生产实现与宿主原生 SQLite。每项测试都断言 RELEASE_ENABLED 仍关闭。
+构建脚本明确选择初始化相关类、NativeNode 及其必要依赖，共十六个生产 Kotlin 文件和一个 Java 类型，不导入 Compose 或启动设备服务，也不维护生产实现副本。测试 Context 只重定向专用临时文件和数据库位置；SQLiteOpenHelper、SQL 事务和文件操作直接使用生产实现与宿主原生 SQLite。每项测试都断言 RELEASE_ENABLED 仍关闭。
 
 ## 覆盖
 
 InstanceBootstrapStoreTest 覆盖作业、页面、verified 与 blob 的磁盘持久化，真实 SQLite 文件头与完整性，分页重放、乱序及跨页路径冲突，页中途和尾页摘要失败的事务回滚，verified 和完成候选写入失败，以及独立源码、资料复制与篡改/取消拒绝。
 
-InstanceBootstrapReceiverSqliteTest 将真实 Receiver 与 BootstrapReceiveDatabase、真实 Store 接通，只替换传输。覆盖正常与零字节文件、取消及确定性排空后的迟到块、重新认证及重建恢复、verified 失败后复用已完成 blob、分页与完成事务失败、最后取消检查的前后边界、取消状态保存失败、T1/T2 提交成功但调用返回失败，以及独立读取不可用。T2 插入许可后 ready 更新失败时，两者同时回滚。线程关闭通过真实 Store.close 完成信号确认。
+InstanceBootstrapReceiverSqliteTest 将真实 Receiver 与 BootstrapReceiveDatabase、真实 Store 接通，只替换传输。覆盖正常与零字节文件、取消及确定性排空后的迟到块、重新认证及重建恢复、verified 失败后复用已完成 blob、分页与完成事务失败、最后取消检查的前后边界、取消状态保存失败、T1/T2 提交成功但调用返回失败，以及独立读取不可用。T2 插入许可后 ready 更新失败时，两者同时回滚。线程关闭既等待真实 Store.close 信号，也等待 Receiver 工作线程退出，避免关闭信号先于所有权释放造成竞态。
 
 BootstrapPermitTest 覆盖全部五个导出/验证入口的默认拒绝、候选跨 Store 与重建、真实 v1 ready 数据库迁移、许可 INSERT ABORT、许可版本/attempt/binding/缺失，逐项作业绑定损坏及跨作业复制许可、两个 Store 竞争完成尝试，以及真实 BootstrapImportAdapter 已有 prepared.json 时仍拒绝无许可来源。拒绝用例使用完整可验证副本，并有正常授权后的正向复制，避免缺少测试数据造成假阳性。
 
@@ -24,7 +24,7 @@ BootstrapPermitTest 覆盖全部五个导出/验证入口的默认拒绝、候�
 
 T1 只提交 completion_pending 与本次完成 UUID，不创建许可。T2 必须先独立确认 T1，再在独立写事务中重验身份、索引、总量与 verified，绑定许可和 ready 一起提交。全部导出依赖独立已提交视图中的有效许可；原 writer 的可见数据不能作为授权依据。v1 ready 缺少许可默认拒绝，升级不会自动追认。
 
-T1 最后检查观察到取消则回滚；后续取消保存失败仍不能报告持久取消成功。T1 最后检查通过且提交成功后，迟到取消不能降级完成候选。候选和获许可作业的元数据被冻结，不能直接 resume 或重用 jobId。未实现候选面向用户的恢复授权入口，启动也不会自动补许可。
+T1 最后检查观察到取消则回滚；后续取消保存失败仍不能报告持久取消成功。T1 最后检查通过且提交成功后，迟到取消不能降级完成候选。候选和获许可作业的元数据被冻结，不能直接 resume 或重用 jobId。候选恢复仅有模块内部协调器，没有面向用户入口，启动也不会自动补许可。
 
 T1 结果 UNKNOWN 时不会进入 T2，重建后依旧无许可。T2 自己提交成功但回执未知时，恢复读取后可能存在合法许可，这不等于完成事实未知。测试分别记录这两个结果，不能将“所有异常永久禁止导入”作为本实现的保证。
 
@@ -49,3 +49,14 @@ BootstrapAuthorityReceiverTest 使用生产 Receiver、BootstrapAuthority、真�
 其余场景核对旧代次的控制消息、文件块、能力报告和清理不改变新任务，同连接重试拒绝与重新连接后的正向恢复，排队 start/resume 被取消，满数据队列仍关闭活跃流，以及合并的连接替换后立即断开、能力失效后立即恢复。事件消费使用有时限的 FIFO 屏障，锁证据通过宿主 JVM 的线程 monitor 所有者核验，不用延时猜测。
 
 NativeBootstrapLifecycleTest 另用反射注入已构造会话状态与 fake socket，直接执行真实 Session.close、NativeNode.close 与 revoke。它验证阻塞 flush 前已同步失效、T2 独立读回期间关闭等待、满数据队列不能阻塞关闭套接字；不调用 start、authenticate 或 loop，不建立 TLS、发现设备或发起 JNI 操作。默认创建的 Receiver 和测试 NativePush 线程均关闭并等待退出。原生握手、真实设备撤销、跨进程与远端撤销传播顺序仍未验收。每个认证会话仅一次初始化尝试的限制保留，生产功能继续关闭。
+
+
+## 内部候选恢复验证
+
+BootstrapRecoveryStoreTest 的 36 项测试使用真实 Native SQLite 与私有文件核对保留式候选检查、原尝试与许可、严格字段类型、路径和页索引、逐文件摘要、缺失与旧版拒绝、文件篡改与链接。额外注入数据库 close 之前或之后抛错，并用真实引用计数验证 close 正常返回而连接仍打开的边界；关闭未知永久保留，已尝试的自有引用不重复 close，也不以借用者稍后释放来确认所有权可移交。包括 helper 创建 writer 的单次关闭与重新打开、helper 调用未返回句柄的保守拒绝；原生 openDatabase 自身未返回句柄时的内部清理仍依赖平台 API 契约。
+
+BootstrapCandidateRecoveryTest 将实际 Receiver、BootstrapRecoveryCoordinator、授权屏障与真实 Store 接通，只替换传输和边界故障。28 个测试方法循环展开绑定和并发场景：原快照/attempt 成功恢复、已存在许可仅观察、关闭开关及无确认先于查询拒绝、全部回执绑定与顺序、文件/元数据篡改、ready 与 complete 间再次散列、取消/断开/能力丢失/代次替换与核验/T2 的交错、实际 SQL 触发器回滚、提交或读回返回丢失、关闭未知、原 Store 永久退休、两个 Receiver 作业争用、旧代次输入与同连接重试拒绝。检查真实数据库行、原有源码/资料/活动标记和重建后的导出拒绝，用锁闸门与 awaitIdle/awaitStopped 确定事件已处理。
+
+T2 提交成功但读回未知时，数据库仍可能已有合法许可，测试明确核对这个结果，不宣称任何异常都会永久禁止导入。进程内所有权可阻止另一 Receiver 接管未知旧句柄，但不是跨进程或外部 writer 防护。远端撤销的传播窗口、进程死亡、掉电、原生 SQLite COMMIT 内部 I/O 错误、真实 TLS 和设备/Provider 验收依旧未覆盖。该协调器没有 UI 接线，不修改发布开关。
+
+只读 blob 流的关闭异常按核验失败退出本次恢复，不进入永久写者隔离；本轮没有该流关闭失败的专项故障注入，不能把数据库引用计数或原接收写流测试扩展为所有文件句柄关闭已验收。

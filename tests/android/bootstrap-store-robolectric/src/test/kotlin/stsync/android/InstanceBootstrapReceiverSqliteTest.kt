@@ -161,7 +161,7 @@ private class SqliteReceiverSession(contents: List<String> = listOf("first conte
         } }
     }
     private fun stop() {
-        receiver.shutdown(); assertTrue("Receiver did not close its real store", closed.await(10, TimeUnit.SECONDS))
+        receiver.shutdown(); assertTrue("Receiver did not close its real store", closed.await(10, TimeUnit.SECONDS)); assertTrue(receiver.awaitStopped())
         assertNull("Store close failed", closeFailure)
     }
     fun reopen() {

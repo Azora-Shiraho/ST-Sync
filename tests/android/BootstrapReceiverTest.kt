@@ -175,7 +175,7 @@ private class ReceiverCase(val payloads: List<ByteArray> = listOf("new content".
         oldUnchanged()
     }
     fun reopen(peer: String = "peer") {
-        receiver.shutdown(); check(store.closed.await(5, TimeUnit.SECONDS))
+        receiver.shutdown(); check(store.closed.await(5, TimeUnit.SECONDS)); check(receiver.awaitStopped())
         store.closed = CountDownLatch(1)
         receiver = InstanceBootstrapReceiver(root, store) { true }
         transport = ReceiverTransport(peer)
@@ -183,7 +183,7 @@ private class ReceiverCase(val payloads: List<ByteArray> = listOf("new content".
     }
     fun oldUnchanged() { originals.forEach { (path, text) -> check(File(root, path).readText() == text) } }
     override fun close() {
-        receiver.shutdown(); check(store.closed.await(5, TimeUnit.SECONDS))
+        receiver.shutdown(); check(store.closed.await(5, TimeUnit.SECONDS)); check(receiver.awaitStopped())
         oldUnchanged(); root.deleteRecursively()
     }
 }

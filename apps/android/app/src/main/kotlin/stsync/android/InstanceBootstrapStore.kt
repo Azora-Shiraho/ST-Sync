@@ -3,6 +3,7 @@ package stsync.android
 import android.content.ContentValues
 import android.content.Context
 import android.database.DatabaseErrorHandler
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteOpenHelper
@@ -12,20 +13,67 @@ import java.util.UUID
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
+import java.nio.file.StandardOpenOption
+import java.util.Collections
 import java.nio.file.attribute.BasicFileAttributes
 import org.json.JSONArray
 import org.json.JSONObject
 
 // A bounded cursor, one page, and one file buffer are the only in-memory indexes.
-class InstanceBootstrapStore(context: Context) : AutoCloseable {
+class InstanceBootstrapStore internal constructor(context: Context,
+    private val databaseCloser: (SQLiteDatabase) -> Unit) : AutoCloseable {
+    constructor(context: Context) : this(context, { it.close() })
     private companion object {
         // Serialize creation/migration by this process. SQLite still owns the
         // cross-process transaction lock and callbacks recheck its actual version.
         val openLock = Any()
     }
+    @Volatile private var handleCloseUncertain = false
+    private var writerCloseAttempted = false
     @Synchronized override fun close() {
-        helper.close()
-        openedDatabase?.takeIf { it.isOpen }?.close()
+        // SQLiteOpenHelper returns its own database reference, not an additional
+        // Store reference. Close that handle through this single path only.
+        // A repeated close must never consume a borrower's retained reference.
+        openedDatabase?.let { database ->
+            if (!writerCloseAttempted) {
+                try { closeDatabase(database) } catch (_: Throwable) { handleCloseUncertain = true }
+            }
+        }
+        check(!handleCloseUncertain) { "初始化数据库句柄关闭结果未知，不能确认关闭完成" }
+    }
+    private fun closeDatabase(database: SQLiteDatabase) {
+        // Only the current writer can be revisited by Store.close. Temporary
+        // handles have a single lexical close path and need no retained history.
+        if (database === openedDatabase) {
+            if (writerCloseAttempted) {
+                check(!handleCloseUncertain) { "初始化数据库句柄关闭结果未知，不能确认关闭完成" }
+                return
+            }
+            // A thrown close may already have decremented the reference count.
+            writerCloseAttempted = true
+        }
+        try {
+            databaseCloser(database)
+            check(!database.isOpen) { "初始化数据库句柄未完全关闭" }
+        } catch (error: Throwable) {
+            handleCloseUncertain = true
+            throw error
+        }
+    }
+    private fun closeDatabaseAfterFailure(database: SQLiteDatabase, failure: Throwable) {
+        try { closeDatabase(database) } catch (closeFailure: Throwable) {
+            if (closeFailure !== failure) failure.addSuppressed(closeFailure)
+        }
+    }
+    private inline fun <T> SQLiteDatabase.useOwned(action: (SQLiteDatabase) -> T): T {
+        var failure: Throwable? = null
+        try { return action(this) } catch (error: Throwable) {
+            failure = error
+            throw error
+        } finally {
+            val original = failure
+            if (original == null) closeDatabase(this) else closeDatabaseAfterFailure(this, original)
+        }
     }
     private val privateRoot = context.filesDir
     private val root = File(privateRoot, "instance-bootstrap")
@@ -69,16 +117,29 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     private var uncertainWriter = false
     private var writerOpenFailed = false
     private val db get(): SQLiteDatabase {
+        check(!handleCloseUncertain) { "初始化数据库句柄关闭结果未知，不能继续操作" }
         check(!uncertainWriter && !writerOpenFailed) { "初始化数据库写入结果未知，请重新打开作业" }
         check(!rejectedDatabase) { "初始化数据库已停止操作，请单独核对原文件" }
         // Never take the process-wide open lock from an existing transaction.
         // Another Store may hold it while waiting to read that transaction.
         openedDatabase?.takeIf { it.isOpen }?.let { return it }
         return synchronized(openLock) {
+            var helperOpenInFlight = false
             try {
                 newDatabaseExpected = preflightWriter()
-                (if (newDatabaseExpected) helper.writableDatabase else openExistingWriter()).also { openedDatabase = it }
-            } catch (error: Exception) {
+                if (newDatabaseExpected) {
+                    // The helper may fail after Context opened a handle but
+                    // before returning it. No owned handle was registered then,
+                    // so this Store cannot confirm that helper cleanup finished.
+                    helperOpenInFlight = true
+                    val database = helper.writableDatabase
+                    openedDatabase = database
+                    writerCloseAttempted = false
+                    helperOpenInFlight = false
+                    database
+                } else openExistingWriter().also { openedDatabase = it; writerCloseAttempted = false }
+            } catch (error: Throwable) {
+                if (helperOpenInFlight) handleCloseUncertain = true
                 writerOpenFailed = true
                 throw error
             }
@@ -110,7 +171,7 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     @Synchronized fun readRecentJobsPreserving(limit: Int = 16): List<Summary> {
         require(limit in 1..64)
         try {
-            return reader().use { database ->
+            return reader().useOwned { database ->
                 when (database.version) {
                     1 -> throw SummaryReadException(SummaryReadFailure.LEGACY)
                     2 -> Unit
@@ -146,6 +207,182 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
             throw SummaryReadException(SummaryReadFailure.MISSING)
         } catch (_: Exception) {
             throw SummaryReadException(SummaryReadFailure.CORRUPT_OR_UNREADABLE)
+        }
+    }
+
+    // Recovery only observes committed evidence. It never opens the helper,
+    // upgrades legacy rows, or manufactures a new completion attempt/permit.
+    internal data class RecoveryRecord(val job: Job, val permitted: Boolean)
+
+    @Synchronized internal fun inspectRecovery(id: String): RecoveryRecord = reader().useOwned { database ->
+        val record = readRecoveryBinding(database, id)
+        validateRecoveryIndex(database, id, record.job)
+        require(readRecoveryBinding(database, id) == record) { "初始化恢复绑定发生变化" }
+        record
+    }
+
+    @Synchronized internal fun verifyRecoveryFiles(expected: RecoveryRecord, check: () -> Unit = {}) {
+        check()
+        reader().useOwned { database ->
+            val id = expected.job.scope.job
+            require(readRecoveryBinding(database, id) == expected) { "初始化恢复绑定发生变化" }
+            validateRecoveryIndex(database, id, expected.job, check) { entry ->
+                val source = File(File(root, BootstrapFiles.isolatedJobName(expected.job.scope.peer, id)), "${entry.id}.blob")
+                verifyRecoveryFile(source, entry, check)
+            }
+            check()
+            require(readRecoveryBinding(database, id) == expected) { "初始化恢复绑定发生变化" }
+        }
+    }
+
+    private fun readRecoveryBinding(database: SQLiteDatabase, id: String): RecoveryRecord {
+        require(database.version == 2) { "旧版或未知初始化记录不能恢复授权" }
+        BootstrapProtocol.id(id)
+        val job = database.rawQuery("SELECT * FROM jobs WHERE id=?", arrayOf(id)).use { cursor ->
+            require(cursor.moveToFirst()) { "初始化记录不存在" }
+            fun text(name: String): String {
+                val column = cursor.getColumnIndexOrThrow(name)
+                require(cursor.getType(column) == Cursor.FIELD_TYPE_STRING)
+                return cursor.getString(column)
+            }
+            fun number(name: String): Long {
+                val column = cursor.getColumnIndexOrThrow(name)
+                require(cursor.getType(column) == Cursor.FIELD_TYPE_INTEGER)
+                return cursor.getLong(column)
+            }
+            require(text("id") == id)
+            val encoded = JSONObject(text("scope"))
+            require(encoded.length() == 9)
+            val categories = encoded.getJSONArray("categories")
+            require(categories.length() in 1..BootstrapProtocol.categories.size)
+            val values = (0 until categories.length()).map { index ->
+                (categories.get(index) as? String) ?: error("初始化类别无效")
+            }
+            require(values.isNotEmpty() && values.size <= BootstrapProtocol.categories.size &&
+                values.size == values.toSet().size && "source" in values && values.all { it in BootstrapProtocol.categories })
+            val scope = BootstrapProtocol.Scope(
+                BootstrapProtocol.id(BootstrapProtocol.string(encoded, "peer")),
+                BootstrapProtocol.id(BootstrapProtocol.string(encoded, "job")),
+                BootstrapProtocol.id(BootstrapProtocol.string(encoded, "mapping")),
+                BootstrapProtocol.id(BootstrapProtocol.string(encoded, "root")),
+                BootstrapProtocol.string(encoded, "source").also { if (it.isNotEmpty()) BootstrapProtocol.path(it) },
+                Collections.unmodifiableSet(values.toSet()), BootstrapProtocol.decimal(encoded, "max_bytes"),
+                BootstrapProtocol.decimal(encoded, "max_file_bytes"), BootstrapProtocol.decimal(encoded, "reserve_bytes"))
+            require(scope.job == id && scope.maxBytes > 0 && scope.maxFileBytes in 1..scope.maxBytes && scope.reserveBytes > 0)
+            require(number("sealed") == 1L)
+            val result = Job(scope, BootstrapProtocol.id(text("snapshot")), text("state"), number("files"), number("bytes"),
+                BootstrapProtocol.digest(text("index_digest")), number("next_page"), number("received_files"),
+                number("received_bytes"), true, text("completion_attempt"))
+            require(result.files > 0 && result.bytes in 0..scope.maxBytes && result.nextPage in 1..result.files &&
+                result.receivedFiles == result.files && result.receivedBytes == result.bytes)
+            attempt(result.completionAttempt)
+            require(!cursor.moveToNext())
+            result
+        }
+        val permitted = when (job.state) {
+            "completion_pending" -> false
+            "ready_for_import" -> true
+            else -> error("初始化记录不是可复核的完成候选")
+        }
+        database.rawQuery("SELECT attempt,version,binding FROM completion_permits WHERE job=?", arrayOf(id)).use { cursor ->
+            if (!permitted) require(!cursor.moveToFirst()) { "初始化完成候选包含不一致的许可" }
+            else {
+                require(cursor.moveToFirst() && cursor.getType(0) == Cursor.FIELD_TYPE_STRING &&
+                    cursor.getString(0) == job.completionAttempt && cursor.getType(1) == Cursor.FIELD_TYPE_INTEGER &&
+                    cursor.getLong(1) == 1L && cursor.getType(2) == Cursor.FIELD_TYPE_STRING && cursor.getString(2) == binding(job)) {
+                    "初始化尚未取得本次完成的导入许可"
+                }
+                require(!cursor.moveToNext())
+            }
+        }
+        return RecoveryRecord(job, permitted)
+    }
+
+    private fun validateRecoveryIndex(database: SQLiteDatabase, id: String, job: Job,
+        check: () -> Unit = {}, audit: (BootstrapProtocol.Entry) -> Unit = {}) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var count = 0L; var bytes = 0L; var previous = ""
+        database.rawQuery("SELECT ordinal,path,canonical,verified FROM entries WHERE job=? ORDER BY ordinal", arrayOf(id)).use { cursor ->
+            while (cursor.moveToNext()) {
+                check()
+                require(count < job.files && cursor.getType(0) == Cursor.FIELD_TYPE_INTEGER && cursor.getLong(0) == count &&
+                    cursor.getType(1) == Cursor.FIELD_TYPE_STRING && cursor.getType(2) == Cursor.FIELD_TYPE_STRING &&
+                    cursor.getType(3) == Cursor.FIELD_TYPE_INTEGER && cursor.getLong(3) == 1L)
+                val canonical = cursor.getString(2)
+                val entry = BootstrapProtocol.entry(JSONObject(canonical))
+                require(entry.id == count && entry.path == cursor.getString(1) && entry.canonical() == canonical &&
+                    entry.category in job.scope.categories && entry.size <= job.scope.maxFileBytes && entry.size <= job.bytes - bytes)
+                val key = BootstrapProtocol.key(entry.path)
+                require(previous.isEmpty() || BootstrapProtocol.compare(previous, key) < 0)
+                // Recheck the collision index without loading all paths in memory.
+                val components = entry.path.split('/')
+                for (index in components.indices) {
+                    val original = components.take(index + 1).joinToString("/")
+                    database.rawQuery("SELECT original,file FROM paths WHERE job=? AND folded=?",
+                        arrayOf(id, BootstrapFiles.collisionKey(original))).use { path ->
+                        require(path.moveToFirst() && path.getType(0) == Cursor.FIELD_TYPE_STRING && path.getString(0) == original &&
+                            path.getType(1) == Cursor.FIELD_TYPE_INTEGER && path.getLong(1) == (if (index == components.lastIndex) 1L else 0L))
+                        require(!path.moveToNext())
+                    }
+                }
+                audit(entry)
+                digest.update((canonical + "\n").toByteArray(Charsets.UTF_8))
+                count++; bytes += entry.size; previous = key
+            }
+        }
+        require(count == job.files && bytes == job.bytes && BootstrapProtocol.hex(digest) == job.indexDigest)
+        var pages = 0L
+        database.rawQuery("SELECT sequence,digest FROM pages WHERE job=? ORDER BY sequence", arrayOf(id)).use { cursor ->
+            while (cursor.moveToNext()) {
+                check()
+                require(pages < job.nextPage && cursor.getType(0) == Cursor.FIELD_TYPE_INTEGER && cursor.getLong(0) == pages &&
+                    cursor.getType(1) == Cursor.FIELD_TYPE_STRING)
+                BootstrapProtocol.digest(cursor.getString(1)); pages++
+            }
+        }
+        require(pages == job.nextPage)
+    }
+
+    private fun recoveryFileAttributes(file: File): BasicFileAttributes {
+        val path = file.toPath().toAbsolutePath().normalize()
+        val boundary = privateRoot.toPath().toAbsolutePath().normalize()
+        require(path.startsWith(boundary) && path != boundary)
+        // Context owns the root location: platform aliases above filesDir are
+        // trusted, while filesDir itself and every descendant must not be links.
+        // This is not a same-UID adversary or atomic parent-replacement defense.
+        var parent = requireNotNull(path.parent)
+        while (true) {
+            val attributes = Files.readAttributes(parent, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            require(attributes.isDirectory && !attributes.isSymbolicLink) { "初始化暂存父路径不是普通目录" }
+            if (parent == boundary) break
+            parent = requireNotNull(parent.parent)
+        }
+        return Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).also {
+            require(it.isRegularFile && !it.isSymbolicLink) { "初始化暂存内容不是普通文件" }
+        }
+    }
+
+    private fun verifyRecoveryFile(source: File, entry: BootstrapProtocol.Entry, check: () -> Unit) {
+        check()
+        val before = recoveryFileAttributes(source)
+        require(before.size() == entry.size) { "初始化暂存长度发生变化" }
+        val digest = MessageDigest.getInstance("SHA-256")
+        var bytes = 0L
+        Files.newInputStream(source.toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                check()
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(count.toLong() <= entry.size - bytes) { "初始化暂存长度发生变化" }
+                digest.update(buffer, 0, count); bytes += count
+            }
+        }
+        check()
+        val after = recoveryFileAttributes(source)
+        require(bytes == entry.size && after.size() == before.size() && after.fileKey() == before.fileKey() &&
+            after.lastModifiedTime() == before.lastModifiedTime() && BootstrapProtocol.hex(digest) == entry.digest) {
+            "初始化暂存内容发生变化"
         }
     }
 
@@ -341,6 +578,7 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
         require(attributes.isRegularFile && !attributes.isSymbolicLink) { "初始化数据库不是普通文件" }
     }
     private fun openPreserving(flags: Int): SQLiteDatabase = try {
+        check(!handleCloseUncertain) { "初始化数据库句柄关闭结果未知，不能继续操作" }
         check(!rejectedDatabase) { "初始化数据库已停止操作，请单独核对原文件" }
         requireRegularDatabase()
         SQLiteDatabase.openDatabase(databasePath.path, null, flags, preservingErrorHandler)
@@ -361,7 +599,7 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
             }
             return true
         }
-        reader().close()
+        closeDatabase(reader())
         return false
     }
     private fun openExistingWriter(): SQLiteDatabase {
@@ -379,8 +617,8 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
                 database.setTransactionSuccessful()
             } finally { endTransaction(database) }
             return database
-        } catch (error: Exception) {
-            database.close()
+        } catch (error: Throwable) {
+            closeDatabaseAfterFailure(database, error)
             throw error
         }
     }
@@ -396,12 +634,12 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
             }
             validateSchema(database, database.version)
             return database
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
             // quick_check may report damage as a result row, without invoking
             // Android's corruption callback. A rejected schema/read must not
             // leave this Store's cached writer usable.
             rejectedDatabase = true
-            opened?.close()
+            opened?.let { closeDatabaseAfterFailure(it, error) }
             throw error
         }
     }
@@ -416,7 +654,7 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     }
     // Import authority is always read from a separate committed view, never from
     // a writer whose COMMIT may have failed with a transaction still active.
-    private fun authorizedJob(id: String): Job = reader().use { database ->
+    private fun authorizedJob(id: String): Job = reader().useOwned { database ->
         require(database.version == 2) { "不支持的初始化数据库版本" }
         val job = requireNotNull(readJob(database, id))
         permitted(database, id, job)
@@ -449,14 +687,14 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     }
     @Synchronized internal fun completion(id: String, expected: Job, attempt: String): BootstrapCompletionState = try {
         attempt(attempt)
-        reader().use { database ->
+        reader().useOwned { database ->
             require(database.version == 2) { "不支持的初始化数据库版本" }
-            val observed = readJob(database, id) ?: return@use BootstrapCompletionState.UNKNOWN
-            if (!sameContent(observed, expected)) return@use BootstrapCompletionState.UNKNOWN
+            val observed = readJob(database, id) ?: return@useOwned BootstrapCompletionState.UNKNOWN
+            if (!sameContent(observed, expected)) return@useOwned BootstrapCompletionState.UNKNOWN
             if (observed.completionAttempt.isEmpty() && observed.state !in setOf("ready_for_import", "completion_pending"))
-                return@use BootstrapCompletionState.NOT_READY
+                return@useOwned BootstrapCompletionState.NOT_READY
             if (observed.completionAttempt != attempt || observed.state !in setOf("ready_for_import", "completion_pending"))
-                return@use BootstrapCompletionState.UNKNOWN
+                return@useOwned BootstrapCompletionState.UNKNOWN
             validateComplete(database, id, observed)
             if (readJob(database, id) != observed) BootstrapCompletionState.UNKNOWN else BootstrapCompletionState.READY
         }
@@ -466,7 +704,7 @@ class InstanceBootstrapStore(context: Context) : AutoCloseable {
     // Recheck under SQLite's write lock, including the exact completion attempt.
     @Synchronized internal fun authorize(id: String, expected: Job, attempt: String) {
         require(completion(id, expected, attempt) == BootstrapCompletionState.READY) { "初始化完成结果尚未确认" }
-        openPreserving(SQLiteDatabase.OPEN_READWRITE).use { database ->
+        openPreserving(SQLiteDatabase.OPEN_READWRITE).useOwned { database ->
             database.beginTransaction()
             try {
                 require(database.version == 2) { "不支持的初始化数据库版本" }

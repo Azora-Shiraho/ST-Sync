@@ -240,7 +240,7 @@ internal class AuthorityReceiverFixture(attachInitially: Boolean = true) : AutoC
     private fun stop() {
         barriers.forEach { it.release() }
         receiver.shutdown()
-        assertTrue("Receiver did not close its real SQLite store", closed.await(10, TimeUnit.SECONDS))
+        assertTrue("Receiver did not close its real SQLite store", closed.await(10, TimeUnit.SECONDS)); assertTrue(receiver.awaitStopped())
         assertNull("Real store close failed", closeFailure.get())
     }
     fun reopen() {
