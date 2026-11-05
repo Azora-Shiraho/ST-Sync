@@ -40,3 +40,22 @@ tasks.withType(Test).configureEach {
     systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
     testLogging { events 'passed', 'failed', 'skipped'; showStandardStreams = true; exceptionFormat = 'full' }
 }
+
+// Cross-language coverage is opt-in; ordinary test success must not imply it ran.
+def desktopRoundTrip = providers.gradleProperty('stsync.bootstrap.desktopRoundTrip').map { it == 'true' }.getOrElse(false)
+tasks.withType(Test).configureEach {
+    if (desktopRoundTrip) {
+        include '**/DesktopBootstrapRoundTripTest.class'
+        def fixtureExecutable = providers.gradleProperty('stsync.bootstrap.fixtureExecutable').orNull
+        systemProperty 'stsync.bootstrap.fixtureExecutable', fixtureExecutable ?: ''
+        systemProperty 'stsync.bootstrap.fixtureWorkRoot', layout.buildDirectory.dir('desktop-roundtrip-fixtures').get().asFile.absolutePath
+        outputs.upToDateWhen { false }
+        doFirst {
+            if (!fixtureExecutable || !new File(fixtureExecutable).isAbsolute() || !new File(fixtureExecutable).isFile() || !new File(fixtureExecutable).canExecute()) {
+                throw new GradleException('Explicit desktop roundtrip requires -Pstsync.bootstrap.fixtureExecutable=/absolute/path/to/stsync_bootstrap_fixture, built from this isolated tree.')
+            }
+        }
+    } else {
+        exclude '**/DesktopBootstrapRoundTripTest.class'
+    }
+}

@@ -255,8 +255,19 @@ if(STSYNC_BUILD_TESTS)
     set_property(TARGET stsync_desktop_test_support PROPERTY INTERFACE_STSYNC_FIXTURE_COPY_BUILD TRUE)
     set_property(TARGET stsync_desktop_test_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_FIXTURE_COPY_BUILD)
 
+    # Synthetic-only bridge for the opt-in desktop/Android host integration.
+    # It cannot accept an existing source and is absent from production builds.
+    add_executable(stsync_bootstrap_fixture tests/bootstrap_fixture_bridge.cpp)
+    target_include_directories(stsync_bootstrap_fixture PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(stsync_bootstrap_fixture PRIVATE stsync_desktop_test_support Qt6::Core)
+
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Ninja" AND NOT MSVC)
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME desktop_bootstrap_fixture_bridge
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_bootstrap_fixture_bridge.py"
+                --fixture "$<TARGET_FILE:stsync_bootstrap_fixture>")
+        set_tests_properties(desktop_bootstrap_fixture_bridge PROPERTIES TIMEOUT 180 LABELS desktop)
         add_test(NAME desktop_bootstrap_build_isolation
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_bootstrap_build_isolation.py"
                 --build "${CMAKE_BINARY_DIR}" --source "${CMAKE_SOURCE_DIR}"

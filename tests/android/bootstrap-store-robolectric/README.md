@@ -60,3 +60,17 @@ BootstrapCandidateRecoveryTest 将实际 Receiver、BootstrapRecoveryCoordinator
 T2 提交成功但读回未知时，数据库仍可能已有合法许可，测试明确核对这个结果，不宣称任何异常都会永久禁止导入。进程内所有权可阻止另一 Receiver 接管未知旧句柄，但不是跨进程或外部 writer 防护。远端撤销的传播窗口、进程死亡、掉电、原生 SQLite COMMIT 内部 I/O 错误、真实 TLS 和设备/Provider 验收依旧未覆盖。该协调器没有 UI 接线，不修改发布开关。
 
 只读 blob 流的关闭异常按核验失败退出本次恢复，不进入永久写者隔离；本轮没有该流关闭失败的专项故障注入，不能把数据库引用计数或原接收写流测试扩展为所有文件句柄关闭已验收。
+
+## 显式跨语言私有快照往返
+
+DesktopBootstrapRoundTripTest 只由显式的 stsync.bootstrap.desktopRoundTrip=true Gradle 属性选中，普通测试任务排除此类，不能将普通套件通过称为跨语言往返通过。tools/android/test-desktop-bootstrap-roundtrip.sh 是专用入口；STSYNC_BOOTSTRAP_FIXTURE 必须指向同一隔离测试树构建的 stsync_bootstrap_fixture 绝对可执行路径。入口把路径传为 stsync.bootstrap.fixtureExecutable Gradle 属性，再交给测试 JVM。显式选中但路径缺失、相对、不可执行或运行失败均直接失败，不跳过，不使用预制 Kotlin 数据替代。专用入口要求重新执行任务；直接使用显式属性时也不复用测试成功缓存。具体调用保留在该脚本中，JDK、Android SDK、Gradle、Robolectric 缓存与上一入口相同，桌面动态库必须在子进程可见的运行库路径中。
+
+测试把真实 Receiver 发出的 prepare 和作业 UUID 交给 C++ 程序，程序只在本测试新建输出目录内生成自有合成酒馆，调用实际 NativeBootstrapSource 创建私有快照。ready、分页、complete 使用 C++ 实际协议编码结果；文件来自实际 open_snapshot 字节。替代层仅为传输：按真实接收器的请求取页和取文件，以不超过 65536 字节的块发送并逐块等待实际确认；file_end 显式回显真实请求的 entry 与 stream。没有运行桌面 NativeSession、TLS、发现、网络或 Android 服务。
+
+正向用例包含超过 5000 个文件、多页、四类内容、非 ASCII 路径、大于一块的资料文件、空资料文件，以及不进入索引的 .git 和 node_modules。生产 Receiver、BootstrapReceiveDatabase 和 InstanceBootstrapStore 使用 Native SQLite 实际接收与完成授权。全部文件已核验、尚未收到电脑 complete 时，实际描述与导入入口仍拒绝，SQLite 许可行数为零且没有创建导入根；收到终结回执后，再由 BootstrapImportAdapter(context) 创建并重新打开独立源码、资料副本。核对持久索引、总量、分类摘要、全部内容摘要、资料根投影、prepared.json 及副本之间的独立文件身份，重建 Store 和 Receiver 后再次核对，并验证重复准备产生另一独立副本。
+
+小型用例验证部分文件取消后的实际线程关闭与 SQLite 重建、原作业和原快照恢复、已核验文件身份和修改时间保留、未完成文件截断重传；另验证传输内容篡改、页内容与完整索引摘要不符、快照身份变化，以及完成授权后 blob 被改动时的实际导入拒绝。失败后重建存储再核对不得导入。完成许可不替代导入时逐文件校验，篡改 blob 的用例明确区分元数据许可仍存在和独立副本未准备成功。
+
+每例断言生产 RELEASE_ENABLED 为 false，并持续核对原活动标记、运行记录、旧源码与旧资料未变。桌面自有源树通过 C++ 提供的完整 guard 和测试侧摘要、大小、修改时间核对，包括被排除文件；不接收任意源目录，也不访问用户真实数据。测试临时目录在本独立工程 build 目录内，先等待真实 Store.close 和 Receiver.awaitStopped，再清理自有文件，不使用延时猜测处理完成。
+
+本范围仅证明云端 C++ 私有文件快照与 Android 主机接收、持久化、独立导入的兼容性。摘要仍明确 live_transaction_consistency_proven=false、publishable=false；不能推论活动酒馆事务一致性、真实跨设备撤销传播、Android 进程死亡或掉电恢复、设备文件系统及 Provider、运行依赖安装、插件启用或完整首次运行验收。正式能力与安装开关继续关闭。
