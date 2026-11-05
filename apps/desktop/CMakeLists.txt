@@ -277,6 +277,7 @@ if(STSYNC_BUILD_TESTS)
         tests/macos_process_lifecycle_tests.cpp
         tests/install_recovery_tests.cpp
         tests/sync_tests.cpp
+        tests/sync_batch_decision_tests.cpp
         tests/sync_controller_tests.cpp
         tests/deploy_tests.cpp
         tests/desktop_test_main.cpp)
@@ -312,6 +313,7 @@ if(STSYNC_BUILD_TESTS)
     add_executable(stsync_sync_tests
         ${STSYNC_SYNC_TEST_ENGINE_SOURCES}
         tests/sync_tests.cpp
+        tests/sync_batch_decision_tests.cpp
         tests/desktop_test_main.cpp)
     target_include_directories(stsync_sync_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -466,4 +468,26 @@ if(STSYNC_BUILD_TESTS AND APPLE)
     add_test(NAME desktop_macos_owned_runner_exit
         COMMAND stsync_desktop_shutdown_window_tests --macos-owned-runner-exit)
     set_tests_properties(desktop_macos_owned_runner_exit PROPERTIES TIMEOUT 30 LABELS desktop)
+endif()
+
+# Real SyncPage batch path with generated files only; no peer or user data.
+if(STSYNC_BUILD_TESTS)
+    set(sync_batch_window_sources ${STSYNC_DESKTOP_SOURCES})
+    list(REMOVE_ITEM sync_batch_window_sources src/main.cpp)
+    add_executable(stsync_sync_batch_window_tests EXCLUDE_FROM_ALL
+        ${sync_batch_window_sources} tests/sync_batch_window_tests.cpp)
+    target_include_directories(stsync_sync_batch_window_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(stsync_sync_batch_window_tests PRIVATE
+        stsync_desktop_support Qt6::Widgets Qt6::Svg Qt6::Network)
+    target_compile_definitions(stsync_sync_batch_window_tests PRIVATE STSYNC_DESKTOP_VERSION="${PROJECT_VERSION}")
+    set_target_properties(stsync_sync_batch_window_tests PROPERTIES CXX_STANDARD 20 AUTOMOC ON)
+endif()
+
+if(STSYNC_BUILD_TESTS)
+    add_executable(stsync_sync_batch_controller_tests EXCLUDE_FROM_ALL
+        tests/sync_controller_tests.cpp tests/desktop_test_main.cpp)
+    target_include_directories(stsync_sync_batch_controller_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_link_libraries(stsync_sync_batch_controller_tests PRIVATE stsync_desktop_support Qt6::Core)
+    set_target_properties(stsync_sync_batch_controller_tests PROPERTIES CXX_STANDARD 20)
 endif()

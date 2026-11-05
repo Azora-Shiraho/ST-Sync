@@ -409,13 +409,66 @@ std::size_t decide_batch(SyncSession& session, const std::vector<std::string>& p
         // A duplicate name must be named per item, so a batch may not fill it in.
         return 0;
     }
+    if (paths.empty()) return 0;
+
+    // The normal session has one item, plan entry and decision key per path.
+    // Index once without relying on vector order. Keep the legacy path for
+    // hand-built sessions with ambiguous identities rather than silently picking
+    // a different entry from apply_decision's first-key lookup.
+    std::map<std::string, SyncItem*> items;
+    std::map<std::string, core::PlanEntry*> entries;
+    std::set<std::string> decision_keys;
+    bool unique = true;
+    for (SyncItem& item : session.items) {
+        unique = items.emplace(item.path, &item).second && unique;
+    }
+    for (core::PlanEntry& entry : session.plan.entries) {
+        unique = entries.emplace(entry.path, &entry).second && unique;
+        unique = decision_keys.insert(entry.decision_key).second && unique;
+    }
+    for (const auto& [path, item] : items) {
+        const auto entry = entries.find(path);
+        if (entry != entries.end() &&
+            item->entry.judgement.action != entry->second->judgement.action) unique = false;
+    }
+    if (!unique) {
+        std::size_t applied = 0;
+        for (const std::string& path : paths) {
+            const SyncItem* item = session.find(path);
+            if (item && !core::is_conflict(item->entry) &&
+                choice != core::DecisionChoice::kSkip) continue;
+            if (decide(session, path, choice, {})) ++applied;
+        }
+        return applied;
+    }
+
+    // Reuse the core's complete single-entry policy. A one-entry working plan
+    // makes its protection and summary refresh constant-size. Do not use the
+    // core batch API: desktop Skip also covers ordinary copies/deletions, and
+    // the desktop API preserves applied_from and counts repeated selections.
+    core::SyncPlan working;
+    working.mapping_id = session.plan.mapping_id;
+    working.copy_protection = session.plan.copy_protection;
+    working.entries.resize(1);
     std::size_t applied = 0;
     for (const std::string& path : paths) {
-        const SyncItem* item = session.find(path);
-        // Destructive ordinary deletions are opted in individually only.
-        if (item && !core::is_conflict(item->entry) && choice != core::DecisionChoice::kSkip) continue;
-        if (decide(session, path, choice, {})) {
-            ++applied;
+        const auto item = items.find(path);
+        const auto entry = entries.find(path);
+        if (item == items.end() || entry == entries.end()) continue;
+        if (!core::is_conflict(item->second->entry) &&
+            choice != core::DecisionChoice::kSkip) continue;
+        working.entries.front() = *entry->second;
+        if (!core::apply_decision(working, working.entries.front().decision_key, choice,
+                                 working.entries.front().peer_path)) continue;
+        *entry->second = working.entries.front();
+        ++applied;
+    }
+    if (applied != 0) {
+        core::refresh_protection(session.plan);
+        session.plan.summary = core::summarize(session.plan.entries);
+        for (SyncItem& item : session.items) {
+            const auto entry = entries.find(item.path);
+            if (entry != entries.end()) item.entry = *entry->second;
         }
     }
     return applied;

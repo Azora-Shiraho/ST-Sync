@@ -385,5 +385,52 @@ STSYNC_TEST(sync_preflight_lifecycle_signal_can_destroy_controller_without_late_
     }
 }
 
+STSYNC_TEST(sync_batch_decisions_preserve_revision_transaction_and_skipped_baseline) {
+    Fixture f;
+    Fixture::write(f.local / "conflict.txt", "old-conflict");
+    Fixture::write(f.local / "delete.txt", "old-delete");
+    STSYNC_CHECK(f.scan());
+    f.controller.start_execution(f.execution());
+    STSYNC_CHECK(Fixture::idle(f.controller));
+    const auto initial = BaselineStore(f.space).load(f.mapping, "fixture-pair");
+    STSYNC_CHECK(initial.find("delete.txt") != nullptr);
+    if (!initial.find("delete.txt")) return;
+    const auto old_deleted_digest = initial.find("delete.txt")->content.digest.hex;
+    Fixture::write(f.local / "conflict.txt", "new-local");
+    Fixture::write(f.peer / "conflict.txt", "new-remote");
+    Fixture::write(f.local / "addition.txt", "independent-addition");
+    fs::remove(f.local / "delete.txt");
+    STSYNC_CHECK(f.scan());
+    const auto stale = f.execution();
+    const auto revision = f.controller.preview_revision();
+    STSYNC_CHECK_EQ(f.controller.decide_batch({"conflict.txt", "delete.txt", "addition.txt", "missing"},
+                                             core::DecisionChoice::kKeepRemote), 1);
+    STSYNC_CHECK_EQ(f.controller.preview_revision(), revision + 1);
+    f.controller.start_execution(stale);
+    STSYNC_CHECK(!f.controller.busy());
+    STSYNC_CHECK_EQ(Fixture::read(f.local / "conflict.txt"), std::string("new-local"));
+    STSYNC_CHECK_EQ(f.controller.decide_batch({"delete.txt", "addition.txt"}, core::DecisionChoice::kSkip), 2);
+    STSYNC_CHECK_EQ(f.controller.preview_revision(), revision + 2);
+    SyncExecuteSummary summary;
+    QObject::connect(&f.controller, &SyncController::executionFinished, &f.controller,
+                     [&](const SyncExecuteSummary& value) { summary = value; });
+    f.controller.start_execution(f.execution());
+    STSYNC_CHECK(Fixture::idle(f.controller));
+    STSYNC_CHECK(summary.ok);
+    STSYNC_CHECK_EQ(summary.copied, 1);
+    STSYNC_CHECK_EQ(summary.deleted, 0);
+    STSYNC_CHECK_EQ(Fixture::read(f.local / "conflict.txt"), std::string("new-remote"));
+    STSYNC_CHECK_EQ(Fixture::read(f.peer / "delete.txt"), std::string("old-delete"));
+    STSYNC_CHECK(!fs::exists(f.local / "delete.txt"));
+    STSYNC_CHECK(!fs::exists(f.peer / "addition.txt"));
+    const auto saved = BaselineStore(f.space).load(f.mapping, "fixture-pair");
+    STSYNC_CHECK(saved.find("addition.txt") == nullptr);
+    STSYNC_CHECK(saved.find("delete.txt") != nullptr);
+    if (saved.find("delete.txt")) STSYNC_CHECK_EQ(saved.find("delete.txt")->content.digest.hex, old_deleted_digest);
+    STSYNC_CHECK(saved.find("conflict.txt") != nullptr);
+    if (saved.find("conflict.txt")) STSYNC_CHECK_EQ(saved.find("conflict.txt")->content.digest.hex,
+                                                 core::ContentDigest::from_bytes("new-remote").hex);
+}
+
 }  // namespace
 }  // namespace stsync::desktop

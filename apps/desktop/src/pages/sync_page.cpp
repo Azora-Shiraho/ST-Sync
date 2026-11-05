@@ -17,6 +17,7 @@
 #include <QMessageBox>
 #include <QPair>
 #include <QPointer>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTableView>
 #include <QTimer>
@@ -1593,23 +1594,33 @@ void SyncPage::applyControllerRecords() {
     if (m_controller == nullptr) {
         return;
     }
-    const QStringList keepSelected = selectedPaths();
-    // Incremental update: the same records are replaced, so scroll position and
-    // the selection survive a scan that is still running.
+    const QStringList selected = selectedPaths();
+    const QSet<QString> keepSelected(selected.begin(), selected.end());
+    // Resolve selection by stable path after replacing the model. Restoring one
+    // row at a time emits selectionChanged for every row and repeatedly opens
+    // the detail panel. Coalesce proxy rows and publish one complete selection.
     m_model->setRecords(controllerRecords());
     if (!keepSelected.isEmpty()) {
-        m_table->clearSelection();
+        QVector<int> proxyRows;
+        proxyRows.reserve(keepSelected.size());
         for (int row = 0; row < m_model->recordCount(); ++row) {
-            if (!keepSelected.contains(m_model->record(row).path)) {
-                continue;
-            }
+            if (!keepSelected.contains(m_model->record(row).path)) continue;
             const QModelIndex proxyIndex = m_proxy->mapFromSource(m_model->index(row, 0));
-            if (proxyIndex.isValid()) {
-                m_table->selectionModel()->select(proxyIndex,
-                                                  QItemSelectionModel::Select |
-                                                      QItemSelectionModel::Rows);
-            }
+            if (proxyIndex.isValid()) proxyRows.append(proxyIndex.row());
         }
+        std::sort(proxyRows.begin(), proxyRows.end());
+        QItemSelection restored;
+        for (qsizetype first = 0; first < proxyRows.size();) {
+            qsizetype last = first;
+            while (last + 1 < proxyRows.size() && proxyRows[last + 1] == proxyRows[last] + 1) ++last;
+            restored.select(m_proxy->index(proxyRows[first], 0),
+                            m_proxy->index(proxyRows[last], m_proxy->columnCount() - 1));
+            first = last + 1;
+        }
+        m_table->selectionModel()->select(restored,
+                                          QItemSelectionModel::ClearAndSelect |
+                                              QItemSelectionModel::Rows);
+        if (restored.isEmpty()) refreshSelection();
     }
     refreshShownDetail();
     refreshSummary();
