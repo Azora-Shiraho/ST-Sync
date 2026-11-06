@@ -320,6 +320,30 @@ if(STSYNC_BUILD_TESTS)
         CXX_STANDARD_REQUIRED ON
         AUTOMOC ON)
 
+    # Cloud/Linux loopback can exercise the actual encrypted queue with an
+    # ephemeral test certificate. This does not bypass platform identity stores
+    # or enable bootstrap; the real source proof gate must still reject output.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_Interpreter_FOUND)
+        find_program(STSYNC_TEST_OPENSSL_EXECUTABLE openssl)
+        if(STSYNC_TEST_OPENSSL_EXECUTABLE)
+            add_executable(stsync_bootstrap_publication_tests
+                tests/source_bridge_tests.cpp tests/desktop_test_main.cpp)
+            target_include_directories(stsync_bootstrap_publication_tests PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+                "${CMAKE_SOURCE_DIR}/tests/unit")
+            target_compile_definitions(stsync_bootstrap_publication_tests PRIVATE
+                STSYNC_BOOTSTRAP_QUEUE_TLS_TESTS=1)
+            target_link_libraries(stsync_bootstrap_publication_tests PRIVATE
+                stsync_desktop_test_support Qt6::Core Qt6::Network)
+            add_test(NAME desktop_bootstrap_publication_tls
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_bootstrap_publication_tls.py"
+                    --openssl "${STSYNC_TEST_OPENSSL_EXECUTABLE}"
+                    --test "$<TARGET_FILE:stsync_bootstrap_publication_tests>")
+            set_tests_properties(desktop_bootstrap_publication_tls PROPERTIES
+                TIMEOUT 120 LABELS "desktop;bootstrap;synthetic;tls")
+        endif()
+    endif()
+
     # The sync engine cases link the engine sources directly instead of the support
     # library, so the DG3 scenarios can run before the Qt runtime layer that consumes
     # them is complete. Same sources, same assertions, no window and no controller.

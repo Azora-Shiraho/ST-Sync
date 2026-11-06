@@ -124,11 +124,21 @@ private:
     void poll_bootstrap();
     bool bootstrap_publication_allowed(const NativeShareMapping& mapping,
         const stsync::protocol::BootstrapMessage& request, QString* error) const;
+    // Called while the caller may hold share/identity permits. These checks
+    // never reacquire those locks or publish callbacks on rejection.
+    bool bootstrap_context_matches(QString* error) const;
+    bool bootstrap_control_publication_allowed(stsync::protocol::MessageType type,
+        const stsync::protocol::JsonValue& body, QString* error) const;
+    bool bootstrap_binary_publication_allowed(quint32 stream, QString* error) const;
+    void reset_bootstrap_state();
+    void cancel_bootstrap(const QString& detail);
+    void handle_disconnected();
     bool prepare_bootstrap(const NativeShareMapping& mapping,
         const stsync::protocol::BootstrapMessage& request, QString* error);
     QPointer<ManagedSourcePause> m_bootstrap_pause;
     std::unique_ptr<NativeBootstrapSource> m_bootstrap;
     stsync::protocol::BootstrapMessage m_bootstrap_prepare, m_bootstrap_ready;
+    NativeShareMapping m_bootstrap_mapping;
     QTimer m_bootstrap_timer;
     bool m_bootstrap_pending{false};
     void encrypted();
