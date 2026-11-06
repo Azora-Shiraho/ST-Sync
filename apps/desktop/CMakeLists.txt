@@ -551,3 +551,15 @@ if(STSYNC_BUILD_TESTS)
     target_link_libraries(stsync_sync_batch_controller_tests PRIVATE stsync_desktop_support Qt6::Core)
     set_target_properties(stsync_sync_batch_controller_tests PROPERTIES CXX_STANDARD 20)
 endif()
+
+# Synthetic scan progress and event-queue regression; all files are temporary.
+if(STSYNC_BUILD_TESTS)
+    add_executable(stsync_sync_preview_progress_tests
+        tests/sync_preview_progress_tests.cpp tests/desktop_test_main.cpp)
+    target_include_directories(stsync_sync_preview_progress_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_link_libraries(stsync_sync_preview_progress_tests PRIVATE stsync_desktop_support Qt6::Core)
+    set_target_properties(stsync_sync_preview_progress_tests PROPERTIES CXX_STANDARD 20)
+    add_test(NAME desktop_sync_preview_progress COMMAND stsync_sync_preview_progress_tests)
+    set_tests_properties(desktop_sync_preview_progress PROPERTIES TIMEOUT 90 LABELS desktop)
+endif()

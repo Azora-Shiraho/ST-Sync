@@ -1,5 +1,6 @@
 #include <test_support.hpp>
 #include "app/spring.hpp"
+#include "app/spring_frame_schedule.hpp"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -8,6 +9,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <cmath>
+#include <limits>
 
 namespace {
 void application() {
@@ -196,4 +198,101 @@ STSYNC_TEST(spring_frame_value_receiver_can_destroy_the_animator) {
     // Destroying the last registered animator must stop the shared clock.
     QThread::msleep(20);
     QCoreApplication::processEvents(QEventLoop::AllEvents);
+}
+
+
+STSYNC_TEST(spring_deadlines_average_144_without_fixed_millisecond_drift) {
+    using stsync::desktop::detail::springFrameDelayMs;
+    qint64 elapsedNs = 0;
+    int shortIntervals = 0;
+    for (int frame = 1; frame <= 1440; ++frame) {
+        const int delay = springFrameDelayMs(elapsedNs);
+        STSYNC_CHECK(delay == 6 || delay == 7);
+        if (delay == 6) ++shortIntervals;
+        elapsedNs += static_cast<qint64>(delay) * 1'000'000;
+        const qint64 ideal = (static_cast<qint64>(frame) * 1'000'000'000 + 143) / 144;
+        STSYNC_CHECK(elapsedNs >= ideal && elapsedNs - ideal < 1'000'000);
+    }
+    STSYNC_CHECK_EQ(elapsedNs, 10'000'000'000LL);
+    STSYNC_CHECK_EQ(shortIntervals, 80);
+}
+
+STSYNC_TEST(spring_deadlines_skip_stalls_and_remain_bounded_after_long_uptime) {
+    using stsync::desktop::detail::springFrameDelayMs;
+    STSYNC_CHECK_EQ(springFrameDelayMs(0), 7);
+    STSYNC_CHECK_EQ(springFrameDelayMs(40'000'000), 2);
+    STSYNC_CHECK_EQ(springFrameDelayMs(180'000'000), 1);
+    // The nanosecond immediately before a rational deadline must not arm zero.
+    STSYNC_CHECK_EQ(springFrameDelayMs(6'944'444), 1);
+    STSYNC_CHECK_EQ(springFrameDelayMs(6'944'445), 7);
+    for (qint64 now : {1'000'000'000LL, 3'600'000'000'000LL,
+                       std::numeric_limits<qint64>::max()}) {
+        const int delay = springFrameDelayMs(now);
+        STSYNC_CHECK(delay >= 1 && delay <= 7);
+        STSYNC_CHECK_EQ(delay, springFrameDelayMs(now % 1'000'000'000));
+    }
+}
+
+STSYNC_TEST(spring_clock_is_inactive_after_stop_and_restarts_on_a_fresh_epoch) {
+    application();
+    stsync::desktop::SpringAnimator spring;
+    spring.setResponse(3);
+    int updates = 0;
+    QObject::connect(&spring, &stsync::desktop::SpringAnimator::valueChanged,
+                     &spring, [&](double) { ++updates; });
+    spring.animateTo(1);
+    const auto timers = QCoreApplication::instance()->findChildren<QTimer*>();
+    STSYNC_CHECK_EQ(timers.size(), 1);
+    if (timers.size() != 1) return;
+    QTimer* const timer = timers.front();
+    STSYNC_CHECK(timer->isSingleShot() && timer->isActive());
+    spring.stop();
+    STSYNC_CHECK(!timer->isActive());
+    QThread::msleep(30);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    STSYNC_CHECK_EQ(updates, 0);
+    spring.animateTo(1);
+    STSYNC_CHECK(timer->isActive());
+    STSYNC_CHECK(timer->interval() >= 1 && timer->interval() <= 7);
+    QThread::msleep(80);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    // One current value after a blocked loop, not a burst of missed callbacks.
+    STSYNC_CHECK_EQ(updates, 1);
+    spring.setImmediate(true);
+    STSYNC_CHECK(!timer->isActive());
+}
+
+STSYNC_TEST(spring_clock_defers_restarted_dispatch_until_nested_receiver_returns) {
+    application();
+    stsync::desktop::SpringAnimator original;
+    stsync::desktop::SpringAnimator replacement;
+    original.setResponse(3);
+    replacement.setResponse(3);
+    bool insideReceiver = false;
+    int replacementUpdates = 0;
+    int nestedUpdates = 0;
+    QObject::connect(&replacement, &stsync::desktop::SpringAnimator::valueChanged,
+                     &replacement, [&](double) {
+        ++replacementUpdates;
+        if (insideReceiver) ++nestedUpdates;
+    });
+    QObject::connect(&original, &stsync::desktop::SpringAnimator::valueChanged,
+                     &original, [&](double) {
+        original.stop();
+        replacement.animateTo(1);
+        insideReceiver = true;
+        QEventLoop nested;
+        QTimer::singleShot(25, &nested, &QEventLoop::quit);
+        nested.exec();
+        insideReceiver = false;
+    });
+    original.animateTo(1);
+    QThread::msleep(15);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    STSYNC_CHECK_EQ(nestedUpdates, 0);
+    STSYNC_CHECK_EQ(replacementUpdates, 0);
+    QThread::msleep(15);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    STSYNC_CHECK_EQ(replacementUpdates, 1);
+    replacement.stop();
 }

@@ -370,127 +370,158 @@ std::size_t verify_preview(SyncSession& session, const std::string& source_root,
     return changed;
 }
 
-bool decide(SyncSession& session, const std::string& path, core::DecisionChoice choice,
-            const std::string& target_name) {
-    SyncItem* item = session.find(path);
-    if (item == nullptr) {
-        return false;
-    }
-    bool applied = false;
-    for (core::PlanEntry& entry : session.plan.entries) {
-        if (entry.path != path) {
-            continue;
-        }
-        const std::string peer_path = target_name.empty() ? entry.peer_path : target_name;
-        if (!core::apply_decision(session.plan, entry.decision_key, choice, peer_path)) return false;
-        applied = true;
-        item->entry = entry;
-    }
-    if (applied) {
-        core::refresh_protection(session.plan);
-        session.plan.summary = core::summarize(session.plan.entries);
-        // The protection of every item follows the plan, so the items stay a
-        // faithful copy of what will run.
-        for (SyncItem& candidate : session.items) {
-            for (const core::PlanEntry& entry : session.plan.entries) {
-                if (entry.path == candidate.path) {
-                    candidate.entry = entry;
-                    break;
-                }
-            }
-        }
-    }
-    return applied;
-}
+namespace {
 
-std::size_t decide_batch(SyncSession& session, const std::vector<std::string>& paths,
-                         core::DecisionChoice choice) {
-    if (choice == core::DecisionChoice::kKeepBothRenamed) {
-        // A duplicate name must be named per item, so a batch may not fill it in.
-        return 0;
-    }
-    if (paths.empty()) return 0;
-
-    // The normal session has one item, plan entry and decision key per path.
-    // Index once without relying on vector order. Keep the legacy path for
-    // hand-built sessions with ambiguous identities rather than silently picking
-    // a different entry from apply_decision's first-key lookup.
+// Build per-operation indexes because SyncSession's public vectors may be
+// replaced or reordered by callers. No cached pointers outlive the operation.
+struct DecisionIndex {
     std::map<std::string, SyncItem*> items;
     std::map<std::string, core::PlanEntry*> entries;
-    std::set<std::string> decision_keys;
-    bool unique = true;
-    for (SyncItem& item : session.items) {
-        unique = items.emplace(item.path, &item).second && unique;
-    }
-    for (core::PlanEntry& entry : session.plan.entries) {
-        unique = entries.emplace(entry.path, &entry).second && unique;
-        unique = decision_keys.insert(entry.decision_key).second && unique;
-    }
-    for (const auto& [path, item] : items) {
-        const auto entry = entries.find(path);
-        if (entry != entries.end() &&
-            item->entry.judgement.action != entry->second->judgement.action) unique = false;
-    }
-    if (!unique) {
-        std::size_t applied = 0;
-        for (const std::string& path : paths) {
-            const SyncItem* item = session.find(path);
-            if (item && !core::is_conflict(item->entry) &&
-                choice != core::DecisionChoice::kSkip) continue;
-            if (decide(session, path, choice, {})) ++applied;
+    bool unique{true};
+
+    explicit DecisionIndex(SyncSession& session) {
+        std::set<std::string> keys;
+        for (SyncItem& item : session.items)
+            unique = items.emplace(item.path, &item).second && unique;
+        for (core::PlanEntry& entry : session.plan.entries) {
+            unique = entries.emplace(entry.path, &entry).second && unique;
+            unique = keys.insert(entry.decision_key).second && unique;
         }
-        return applied;
+        for (const auto& [path, item] : items) {
+            const auto entry = entries.find(path);
+            if (entry != entries.end() &&
+                item->entry.judgement.action != entry->second->judgement.action) unique = false;
+        }
     }
 
-    // Reuse the core's complete single-entry policy. A one-entry working plan
-    // makes its protection and summary refresh constant-size. Do not use the
-    // core batch API: desktop Skip also covers ordinary copies/deletions, and
-    // the desktop API preserves applied_from and counts repeated selections.
-    core::SyncPlan working;
-    working.mapping_id = session.plan.mapping_id;
-    working.copy_protection = session.plan.copy_protection;
-    working.entries.resize(1);
-    std::size_t applied = 0;
-    for (const std::string& path : paths) {
-        const auto item = items.find(path);
-        const auto entry = entries.find(path);
-        if (item == items.end() || entry == entries.end()) continue;
-        if (!core::is_conflict(item->second->entry) &&
-            choice != core::DecisionChoice::kSkip) continue;
-        working.entries.front() = *entry->second;
-        if (!core::apply_decision(working, working.entries.front().decision_key, choice,
-                                 working.entries.front().peer_path)) continue;
-        *entry->second = working.entries.front();
-        ++applied;
-    }
-    if (applied != 0) {
+    void refresh(SyncSession& session) const {
         core::refresh_protection(session.plan);
         session.plan.summary = core::summarize(session.plan.entries);
+        // First-path lookup matches the old nested loop even for duplicate paths.
         for (SyncItem& item : session.items) {
             const auto entry = entries.find(item.path);
             if (entry != entries.end()) item.entry = *entry->second;
         }
     }
+};
+
+// Preserve core's first-key and sequential failure behavior for ambiguous,
+// hand-built sessions. The item/plan mirror is indexed even on this slow path.
+bool decide_ambiguous(SyncSession& session, const DecisionIndex& index,
+                      const SyncRenameDecision& request, core::DecisionChoice choice) {
+    const auto item = index.items.find(request.path);
+    if (item == index.items.end()) return false;
+    bool applied = false;
+    for (core::PlanEntry& entry : session.plan.entries) {
+        if (entry.path != request.path) continue;
+        const std::string peer_path = request.target_name.empty() ? entry.peer_path : request.target_name;
+        if (!core::apply_decision(session.plan, entry.decision_key, choice, peer_path)) return false;
+        applied = true;
+        item->second->entry = entry;
+    }
+    if (applied) index.refresh(session);
     return applied;
 }
 
-std::string suggest_renamed_target(const SyncSession& session, const std::string& path) {
+std::size_t apply_decisions(SyncSession& session, const std::vector<SyncRenameDecision>& requests,
+                            core::DecisionChoice choice, bool batch) {
+    if (requests.empty()) return 0;
+    DecisionIndex index(session);
+    if (!index.unique) {
+        std::size_t applied = 0;
+        for (const auto& request : requests) {
+            const auto item = index.items.find(request.path);
+            if (batch && item != index.items.end() && !core::is_conflict(item->second->entry) &&
+                choice != core::DecisionChoice::kSkip) continue;
+            if (decide_ambiguous(session, index, request, choice)) ++applied;
+        }
+        return applied;
+    }
+
+    // Reuse the complete core single-entry policy without repeatedly refreshing
+    // the full plan. This preserves applied_from and repeated-selection counts.
+    core::SyncPlan working;
+    working.mapping_id = session.plan.mapping_id;
+    working.copy_protection = session.plan.copy_protection;
+    working.entries.resize(1);
+    std::size_t applied = 0;
+    for (const auto& request : requests) {
+        const auto item = index.items.find(request.path);
+        const auto entry = index.entries.find(request.path);
+        if (item == index.items.end() || entry == index.entries.end()) continue;
+        if (batch && !core::is_conflict(item->second->entry) &&
+            choice != core::DecisionChoice::kSkip) continue;
+        working.entries.front() = *entry->second;
+        const auto& peer_path = request.target_name.empty() ? entry->second->peer_path : request.target_name;
+        if (!core::apply_decision(working, working.entries.front().decision_key, choice, peer_path)) continue;
+        *entry->second = working.entries.front();
+        ++applied;
+    }
+    if (applied != 0) index.refresh(session);
+    return applied;
+}
+
+template<typename Contains>
+std::string renamed_target(const std::string& path, const Contains& contains) {
     const std::size_t slash = path.find_last_of('/');
     const std::string directory = slash == std::string::npos ? std::string{} : path.substr(0, slash + 1);
     const std::string leaf = slash == std::string::npos ? path : path.substr(slash + 1);
-
     const std::size_t dot = leaf.find_last_of('.');
     const std::string stem = dot == std::string::npos ? leaf : leaf.substr(0, dot);
     const std::string extension = dot == std::string::npos ? std::string{} : leaf.substr(dot);
-
     for (int index = 2; index < 1000; ++index) {
-        const std::string candidate =
-            directory + stem + " (" + std::to_string(index) + ")" + extension;
-        if (session.find(candidate) == nullptr) {
-            return candidate;
-        }
+        const std::string candidate = directory + stem + " (" + std::to_string(index) + ")" + extension;
+        if (!contains(candidate)) return candidate;
     }
     return directory + stem + " (copy)" + extension;
+}
+
+}  // namespace
+
+bool decide(SyncSession& session, const std::string& path, core::DecisionChoice choice,
+            const std::string& target_name) {
+    return apply_decisions(session, {{path, target_name}}, choice, false) != 0;
+}
+
+std::size_t decide_batch(SyncSession& session, const std::vector<std::string>& paths,
+                         core::DecisionChoice choice) {
+    // A keep-both batch must explicitly carry a separate name for each path.
+    if (choice == core::DecisionChoice::kKeepBothRenamed) return 0;
+    std::vector<SyncRenameDecision> requests;
+    requests.reserve(paths.size());
+    for (const auto& path : paths) requests.push_back({path, {}});
+    return apply_decisions(session, requests, choice, true);
+}
+
+std::size_t decide_batch_renamed(SyncSession& session,
+                                const std::vector<SyncRenameDecision>& requests) {
+    // Missing names are failures, not permission to reuse a prior target. Other
+    // valid items still apply, just like the previous per-row GUI loop.
+    std::vector<SyncRenameDecision> named;
+    named.reserve(requests.size());
+    for (const auto& request : requests)
+        if (!request.target_name.empty()) named.push_back(request);
+    return apply_decisions(session, named, core::DecisionChoice::kKeepBothRenamed, true);
+}
+
+std::vector<SyncRenameDecision> suggest_renamed_targets(const SyncSession& session,
+                                                      const std::vector<std::string>& paths) {
+    std::set<std::string> occupied;
+    for (const auto& item : session.items) occupied.insert(item.path);
+    std::vector<SyncRenameDecision> requests;
+    requests.reserve(paths.size());
+    for (const auto& path : paths) {
+        requests.push_back({path, renamed_target(path, [&](const std::string& candidate) {
+            return occupied.contains(candidate);
+        })});
+    }
+    return requests;
+}
+
+std::string suggest_renamed_target(const SyncSession& session, const std::string& path) {
+    return renamed_target(path, [&](const std::string& candidate) {
+        return session.find(candidate) != nullptr;
+    });
 }
 
 }  // namespace stsync::desktop

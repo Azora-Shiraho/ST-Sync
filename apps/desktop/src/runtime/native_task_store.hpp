@@ -29,6 +29,16 @@ struct NativeTaskRecord {
     bool valid() const;
 };
 
+// Read-only presentation data, never authority for execution or receipt reuse.
+// All fields come from one locked read. Failure returns no historical content.
+struct NativeTaskDisplaySnapshot {
+    bool available{false};
+    QString error;
+    int total_records{0};
+    QVector<NativeTaskRecord> received;
+    QVector<NativeTaskRecord> served;
+};
+
 // Persisted task records for both directions. Writes are atomic and serialized
 // through a lock file; a session keeps working after an interrupted transfer
 // because the records survive process exit and reconnection.
@@ -41,6 +51,9 @@ public:
     // §14.7 query: newest first and bounded; never changes persisted records.
     QVector<NativeTaskRecord> query(const QString& peer, const QStringList& task_ids,
                                     const QString& direction, int limit, QString* error = nullptr) const;
+    // Call off the GUI thread. Execution must still use fresh query/find reads.
+    NativeTaskDisplaySnapshot display_snapshot(const QString& receive_peer,
+                                               const QString& serve_peer) const;
     bool usable() const;
     QString error() const;
     int size() const;

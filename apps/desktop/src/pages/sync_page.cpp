@@ -1550,18 +1550,9 @@ int SyncPage::applyBatchDecision(const QVector<int>& sourceRows, DecisionChoice 
     if (paths.isEmpty()) {
         return 0;
     }
-    int applied = 0;
-    if (choice == DecisionChoice::kKeepBothRenamed) {
-        // A batch rename has to name every copy: the engine supplies the suggested
-        // target name per item through the controller.
-        for (const QString& path : paths) {
-            if (m_controller->decide(path, choice)) {
-                ++applied;
-            }
-        }
-    } else {
-        applied = m_controller->decide_batch(paths, choice);
-    }
+    // The controller binds one generated target to each stable path, then applies
+    // the entire batch with one engine refresh and one preview revision.
+    const int applied = m_controller->decide_batch(paths, choice);
     applyControllerRecords();
     return applied;
 }

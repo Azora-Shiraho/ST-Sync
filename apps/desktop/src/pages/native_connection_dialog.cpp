@@ -2,6 +2,11 @@
 #include "runtime/verification_policy.hpp"
 
 #include <QFile>
+#include <QPromise>
+#include <QPointer>
+#include <QThreadPool>
+#include <QShowEvent>
+#include <QHideEvent>
 #include <algorithm>
 #include <QDateTime>
 #include <QDir>
@@ -45,11 +50,6 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     QString store_error;
     if (!m_shares->load(&store_error) || !store_error.isEmpty()) {
         m_diagnostic = store_error;
-    }
-    store_error.clear();
-    if (!m_tasks->load(&store_error) || !store_error.isEmpty()) {
-        m_diagnostic = m_diagnostic.isEmpty() ? store_error
-                                              : m_diagnostic + QStringLiteral("\n") + store_error;
     }
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -522,7 +522,26 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         QString error;
         if (!load_native_identity(m_path, &m_identity, &error)) m_diagnostic = error;
     }
-    connect(&m_timer, &QTimer::timeout, this, &NativeConnectionDialog::refresh);
+    connect(&m_timer, &QTimer::timeout, this, &NativeConnectionDialog::maintainConnection);
+    m_displayTimer.setInterval(100);
+    connect(&m_displayTimer, &QTimer::timeout, this, [this] {
+        requestDisplaySnapshot();
+        refreshDisplay();
+    });
+    connect(&m_displayWatcher, &QFutureWatcher<StoreDisplaySnapshot>::finished, this, [this] {
+        m_displayInFlight = false;
+        const auto snapshot = m_displayWatcher.result();
+        syncDisplayContext();
+        if (isVisible() && snapshot.generation == m_displayGeneration &&
+            snapshot.target_peer == m_target_peer &&
+            snapshot.share_peer == (authenticated() ? m_session->peer_id() : QString())) {
+            m_displaySnapshot = snapshot;
+            refreshDisplay();
+        }
+        const bool pending = m_displayPending;
+        m_displayPending = false;
+        if (pending && isVisible()) requestDisplaySnapshot();
+    });
     m_timer.start(100);
     QTimer::singleShot(0, this, [this] {
         if (m_applicationClosing) return;
@@ -536,6 +555,10 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
 }
 
 NativeConnectionDialog::~NativeConnectionDialog() {
+    m_displayTimer.stop();
+    invalidateDisplaySnapshot();
+    // Presentation workers own only values and their promise. Destroying the
+    // watcher disconnects delivery; no GUI-thread wait for store I/O is needed.
     m_discovery.stop();
     if (m_worker) m_worker->wait();
     // The session is owned by the socket; drop it before the stores it points at
@@ -559,6 +582,7 @@ bool NativeConnectionDialog::beginReceiveLease(quint64 generation, const QString
         if (error) *error = QStringLiteral("首次接收暂存目录不可用。");
         return false;
     }
+    invalidateDisplaySnapshot();
     m_receiveLeaseGeneration = generation;
     m_receiveLeaseRoot = root.canonicalFilePath();
     m_previousModality = windowModality();
@@ -770,6 +794,7 @@ bool NativeConnectionDialog::connect_node() {
 }
 
 void NativeConnectionDialog::begin_connection() {
+    invalidateDisplaySnapshot();
     if (m_applicationClosing || m_receiveLeaseFinishing || !verification::network_allowed()) return;
     if (m_batch_receiving) m_batch_incomplete = true;
     if (m_session && m_session->receive_worker_active()) {
@@ -816,7 +841,7 @@ void NativeConnectionDialog::begin_connection() {
 bool NativeConnectionDialog::authenticated() const {
     return m_session && m_session->state() == NativeSession::State::Ready;
 }
-QString NativeConnectionDialog::status_text() const { return m_status->text(); }
+QString NativeConnectionDialog::status_text() const { return m_statusText; }
 QString NativeConnectionDialog::connection_diagnostic() const {
     QString state = QStringLiteral("missing");
     if (m_session != nullptr) {
@@ -836,6 +861,7 @@ QString NativeConnectionDialog::connection_diagnostic() const {
 }
 
 void NativeConnectionDialog::disconnect_node() {
+    invalidateDisplaySnapshot();
     m_reconnect = false; m_retry_at = 0;
     if (m_batch_receiving) m_batch_incomplete = true;
     m_receive_queue.clear();
@@ -935,6 +961,7 @@ bool NativeConnectionDialog::grant_share(const QString& path) {
         refresh();
         return false;
     }
+    invalidateDisplaySnapshot();
     m_share_error.clear();
     m_share_event.clear();
     m_share_completed = false;
@@ -957,6 +984,7 @@ bool NativeConnectionDialog::stop_sharing() {
         refresh();
         return false;
     }
+    invalidateDisplaySnapshot();
     m_share_error.clear();
     m_share_event = QStringLiteral("已停止共享；此前的授权立即失效。");
     m_share_completed = false;
@@ -1051,7 +1079,8 @@ void NativeConnectionDialog::setDeploymentContext(const Profile& profile, Tavern
          m_profile.active_instance_id() != profile.active_instance_id())) disconnect_node();
     m_profile = profile;
     m_runner = runner;
-    refreshStagedTasks();
+    invalidateDisplaySnapshot();
+    refresh();
 }
 
 void NativeConnectionDialog::refreshStagedTasks() {
@@ -1060,9 +1089,8 @@ void NativeConnectionDialog::refreshStagedTasks() {
         return;
     }
     QVector<NativeTaskRecord> verified;
-    if (m_tasks != nullptr && m_tasks->usable() && !m_target_peer.isEmpty()) {
-        const QVector<NativeTaskRecord> records =
-            m_tasks->query(m_target_peer, {}, QStringLiteral("receive"), 256);
+    if (m_displaySnapshot.tasks.available && !m_target_peer.isEmpty()) {
+        const auto& records = m_displaySnapshot.tasks.received;
         for (const NativeTaskRecord& record : records) {
             if (record.state == QStringLiteral("verified")) verified.push_back(record);
         }
@@ -1072,6 +1100,7 @@ void NativeConnectionDialog::refreshStagedTasks() {
     for (const NativeTaskRecord& record : verified) {
         fingerprint_parts.push_back(record.task_id);
         fingerprint_parts.push_back(record.path);
+        fingerprint_parts.push_back(QString::number(record.size_bytes));
     }
     const QString fingerprint = fingerprint_parts.join(QLatin1Char('|'));
     if (fingerprint != m_staged_fingerprint) {
@@ -1091,7 +1120,12 @@ void NativeConnectionDialog::refreshStagedTasks() {
         }
     }
 
-    if (verified.isEmpty()) {
+    if (!m_displaySnapshot.tasks.available) {
+        m_staged_status->setText(m_displaySnapshot.tasks.error.isEmpty()
+            ? QStringLiteral("正在刷新暂存记录…")
+            : QStringLiteral("暂存记录暂不可用：%1").arg(m_displaySnapshot.tasks.error));
+        m_staged_tasks->hide();
+    } else if (verified.isEmpty()) {
         m_staged_status->setText(QStringLiteral("暂无已校验暂存。接收成功只代表文件已校验并保留在暂存区。"));
         m_staged_tasks->hide();
     } else {
@@ -1103,14 +1137,11 @@ void NativeConnectionDialog::refreshStagedTasks() {
     m_deploy_received->setEnabled(!m_receiveLeaseGeneration && !verified.isEmpty());
 }
 
-void NativeConnectionDialog::refreshShareSection() {
+void NativeConnectionDialog::refreshShareSection(const NativeShareMapping& mapping, bool granted) {
     if (m_share_status == nullptr) {
         return;
     }
     const bool ready = authenticated();
-    NativeShareMapping mapping;
-    const bool granted = ready && m_shares != nullptr &&
-                         m_shares->mapping(m_session->peer_id(), &mapping) && mapping.active;
     m_share_choose->setEnabled(ready && !granted);
     m_share_stop->setEnabled(granted);
     m_query_tasks->setEnabled(ready && m_session != nullptr &&
@@ -1163,9 +1194,10 @@ void NativeConnectionDialog::refreshShareSection() {
     QString result;
     if (!m_share_error.isEmpty()) {
         result = m_share_error;
-    } else if (m_tasks != nullptr && m_tasks->usable() && m_session != nullptr) {
-        const QVector<NativeTaskRecord> records =
-            m_tasks->query(m_session->peer_id(), {}, QStringLiteral("serve"), 1);
+    } else if (!m_displaySnapshot.tasks.error.isEmpty()) {
+        result = QStringLiteral("任务记录暂不可用：%1").arg(m_displaySnapshot.tasks.error);
+    } else if (m_displaySnapshot.tasks.available && m_session != nullptr) {
+        const auto& records = m_displaySnapshot.tasks.served;
         if (!records.isEmpty()) {
             const NativeTaskRecord& record = records.first();
             if (record.state == QStringLiteral("verified")) {
@@ -1197,7 +1229,70 @@ void NativeConnectionDialog::refreshShareSection() {
     m_query_was_pending = pending;
 }
 
+void NativeConnectionDialog::showEvent(QShowEvent* event) {
+    QDialog::showEvent(event);
+    invalidateDisplaySnapshot();
+    m_displayTimer.start();
+    refresh();
+}
+
+void NativeConnectionDialog::hideEvent(QHideEvent* event) {
+    m_displayTimer.stop();
+    invalidateDisplaySnapshot();
+    QDialog::hideEvent(event);
+}
+
+void NativeConnectionDialog::invalidateDisplaySnapshot() {
+    ++m_displayGeneration;
+    m_displaySnapshot = {};
+    m_displayPending = false;
+}
+
+void NativeConnectionDialog::syncDisplayContext() {
+    const QString peer = authenticated() ? m_session->peer_id() : QString();
+    if (m_displayTargetPeer != m_target_peer || m_displaySharePeer != peer) {
+        invalidateDisplaySnapshot();
+        m_displayTargetPeer = m_target_peer;
+        m_displaySharePeer = peer;
+    }
+}
+
+void NativeConnectionDialog::requestDisplaySnapshot() {
+    if (!isVisible()) return;
+    syncDisplayContext();
+    if (m_displayInFlight) {
+        m_displayPending = true;
+        return;
+    }
+    m_displayPending = false;
+    m_displayInFlight = true;
+    StoreDisplaySnapshot request;
+    request.generation = m_displayGeneration;
+    request.target_peer = m_target_peer;
+    request.share_peer = authenticated() ? m_session->peer_id() : QString();
+    const QString path = m_path;
+    auto promise = std::make_shared<QPromise<StoreDisplaySnapshot>>();
+    m_displayWatcher.setFuture(promise->future());
+    // The pool job captures no QWidget, socket, session, or live store. The
+    // independent task store preserves the same disk lock and validation rules.
+    QThreadPool::globalInstance()->start([path, request, promise]() mutable {
+        promise->start();
+        NativeTaskStore tasks(path + QStringLiteral(".tasks"));
+        request.tasks = tasks.display_snapshot(request.target_peer, request.share_peer);
+        promise->addResult(std::move(request));
+        promise->finish();
+    });
+}
+
 void NativeConnectionDialog::refresh() {
+    QPointer<NativeConnectionDialog> guard(this);
+    maintainConnection();
+    if (!guard) return;
+    requestDisplaySnapshot();
+    refreshDisplay();
+}
+
+void NativeConnectionDialog::maintainConnection() {
     completeReceiveLeaseIfDrained();
     using State = NativeSession::State;
     const auto now = QDateTime::currentMSecsSinceEpoch();
@@ -1222,6 +1317,56 @@ void NativeConnectionDialog::refresh() {
         if (m_retry_at == 0) { m_retry_at = now + (2000LL << m_retries); m_discovery.start(); }
         if (now >= m_retry_at) { ++m_retries; m_retry_at = 0; begin_connection(); }
     }
+    const bool active = m_session && m_session->state() != State::Failed && m_session->state() != State::Closed;
+    const bool waiting = active && m_session->state() == State::AwaitingConfirmation;
+    advance_batch_receive();
+    if (!m_report.isEmpty()) m_statusText = m_report;
+    else if (m_session) {
+        if (waiting) m_statusText = m_confirmed || m_session->trusted_peer() ? QStringLiteral("等待手机允许连接…") :
+            QStringLiteral("请核对手机上的确认码。两端一致后允许连接；不同请拒绝。");
+        else if (authenticated()) {
+            if (!m_saved) {
+                QString ignored;
+                load_native_identity(m_path, &m_identity, &ignored);
+                m_target_peer = m_session->peer_id();
+                m_pin->setText(native_fingerprint(m_socket->peerCertificate()));
+                QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
+                settings.setValue("last", m_target_peer);
+                settings.setValue(m_target_peer + "/host", m_host->text());
+                settings.setValue(m_target_peer + "/port", m_port->value());
+                settings.setValue(m_target_peer + "/service", m_service);
+                settings.setValue(m_target_peer + "/name", m_service.isEmpty() ? QStringLiteral("已保存的手机") : m_service.section("._stsync", 0, 0));
+                m_destination = m_forced_destination.isEmpty()
+                                    ? ordinaryReceiveDestination(m_session->peer_id())
+                                    : m_forced_destination;
+                m_saved = true; m_reconnect = true; m_retries = 0;
+                m_discovery.start();
+            }
+            if (now - m_last_ping >= 15000) { m_session->ping(); m_last_ping = now; }
+            m_statusText =
+                QStringLiteral("已连接。可在“共享给手机”授权文件夹，或选择手机的共享内容。");
+        } else if (ended) {
+            m_diagnostic = error;
+            m_statusText = m_retry_at != 0 ? QStringLiteral("正在重新连接，请保持手机应用打开…") :
+                (retryable ? QStringLiteral("暂时无法连接。请检查两端 Wi-Fi，点击连接手机重试。") :
+                QStringLiteral("未能确认连接。请在两端重新检查设备，必要时移除设备后重试。"));
+        } else m_statusText = m_retries > 0 ? QStringLiteral("正在重新连接…") : QStringLiteral("正在连接手机…");
+    } else m_statusText = QStringLiteral("请选择手机。");
+    const auto summary = authenticated() ? QStringLiteral("已连接") : (m_retry_at != 0 || (m_retries > 0 && active)) ?
+        QStringLiteral("正在重新连接") : active ? QStringLiteral("正在连接") : QStringLiteral("未连接");
+    if (summary != m_summary) { m_summary = summary; emit connectionStateChanged(summary); }
+}
+
+void NativeConnectionDialog::refreshDisplay() {
+    if (!isVisible()) return;
+    syncDisplayContext();
+    // Keep this nonblocking share read on the session's thread. Moving it to a
+    // worker could contend with fail-closed publication permits in that thread.
+    // One current mapping feeds both share presentation and diagnostics.
+    NativeShareMapping mapping;
+    const bool granted = authenticated() && m_shares &&
+        m_shares->mapping(m_session->peer_id(), &mapping) && mapping.active;
+    using State = NativeSession::State;
     const bool active = m_session && m_session->state() != State::Failed && m_session->state() != State::Closed;
     const bool waiting = active && m_session->state() == State::AwaitingConfirmation;
     m_chooseDestination->setEnabled(!m_receiveLeaseGeneration && !operationBusy());
@@ -1340,53 +1485,20 @@ void NativeConnectionDialog::refresh() {
                 QStringLiteral("接收位置：%1\n请选择要接收的文件。").arg(m_destination));
     }
     if (!m_batch_receiving && !m_batch_result.isEmpty()) m_file_status->setText(m_batch_result);
-    advance_batch_receive();
     refreshStagedTasks();
     m_local->setText(QStringLiteral("本机证书指纹：%1").arg(native_fingerprint(m_identity.certificate)));
     m_peer->setText(m_socket ? QStringLiteral("对端证书指纹：%1").arg(native_fingerprint(m_socket->peerCertificate())) : QString{});
     m_code->setVisible(waiting);
     if (waiting) m_code->setText(m_session->confirmation_code().isEmpty() ?
         QStringLiteral("请在开发诊断中核对两端完整身份信息。") : m_session->confirmation_code());
-    if (!m_report.isEmpty()) m_status->setText(m_report);
-    else if (m_session) {
-        if (waiting) m_status->setText(m_confirmed || m_session->trusted_peer() ? QStringLiteral("等待手机允许连接…") :
-            QStringLiteral("请核对手机上的确认码。两端一致后允许连接；不同请拒绝。"));
-        else if (authenticated()) {
-            if (!m_saved) {
-                QString ignored;
-                load_native_identity(m_path, &m_identity, &ignored);
-                m_target_peer = m_session->peer_id();
-                m_pin->setText(native_fingerprint(m_socket->peerCertificate()));
-                QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
-                settings.setValue("last", m_target_peer);
-                settings.setValue(m_target_peer + "/host", m_host->text());
-                settings.setValue(m_target_peer + "/port", m_port->value());
-                settings.setValue(m_target_peer + "/service", m_service);
-                settings.setValue(m_target_peer + "/name", m_service.isEmpty() ? QStringLiteral("已保存的手机") : m_service.section("._stsync", 0, 0));
-                m_destination = m_forced_destination.isEmpty()
-                                    ? ordinaryReceiveDestination(m_session->peer_id())
-                                    : m_forced_destination;
-                m_saved = true; m_reconnect = true; m_retries = 0;
-                m_discovery.start();
-            }
-            if (now - m_last_ping >= 15000) { m_session->ping(); m_last_ping = now; }
-            m_status->setText(
-                QStringLiteral("已连接。可在“共享给手机”授权文件夹，或选择手机的共享内容。"));
-        } else if (ended) {
-            m_diagnostic = error;
-            m_status->setText(m_retry_at != 0 ? QStringLiteral("正在重新连接，请保持手机应用打开…") :
-                (retryable ? QStringLiteral("暂时无法连接。请检查两端 Wi-Fi，点击连接手机重试。") :
-                QStringLiteral("未能确认连接。请在两端重新检查设备，必要时移除设备后重试。")));
-        } else m_status->setText(m_retries > 0 ? QStringLiteral("正在重新连接…") : QStringLiteral("正在连接手机…"));
-    } else m_status->setText(QStringLiteral("请选择手机。"));
+    m_status->setText(m_statusText);
     // Technical details stay in the development diagnostics: full mapping/root
     // identities and the persisted store locations.
     QString diagnostics = m_diagnostic;
     if (m_shares != nullptr) {
         diagnostics += QStringLiteral("\n共享记录：%1").arg(m_shares->record_path());
         if (authenticated()) {
-            NativeShareMapping mapping;
-            if (m_shares->mapping(m_session->peer_id(), &mapping)) {
+            if (granted) {
                 diagnostics += QStringLiteral("\n共享映射：%1").arg(mapping.mapping_id);
                 diagnostics += QStringLiteral("\n共享根：%1（%2）")
                                    .arg(mapping.root_id, mapping.root_path);
@@ -1396,12 +1508,14 @@ void NativeConnectionDialog::refresh() {
     if (m_tasks != nullptr) {
         diagnostics += QStringLiteral("\n任务记录：%1（%2 条）")
                            .arg(m_tasks->record_path())
-                           .arg(m_tasks->size());
+                           .arg(m_displaySnapshot.tasks.available
+                                ? QString::number(m_displaySnapshot.tasks.total_records)
+                                : QStringLiteral("待刷新"));
+        if (!m_displaySnapshot.tasks.error.isEmpty())
+            diagnostics += QStringLiteral("\n%1").arg(m_displaySnapshot.tasks.error);
     }
     m_diagnostics->setText(diagnostics.trimmed());
-    refreshShareSection();
-    const auto summary = authenticated() ? QStringLiteral("已连接") : (m_retry_at != 0 || (m_retries > 0 && active)) ?
-        QStringLiteral("正在重新连接") : active ? QStringLiteral("正在连接") : QStringLiteral("未连接");
-    if (summary != m_summary) { m_summary = summary; emit connectionStateChanged(summary); }
+    refreshShareSection(mapping, granted);
 }
+
 }  // namespace stsync::desktop

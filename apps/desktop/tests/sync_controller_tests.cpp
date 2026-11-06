@@ -432,5 +432,67 @@ STSYNC_TEST(sync_batch_decisions_preserve_revision_transaction_and_skipped_basel
                                                  core::ContentDigest::from_bytes("new-remote").hex);
 }
 
+STSYNC_TEST(sync_named_decisions_revision_busy_cancel_and_destination_execution) {
+    Fixture f;
+    STSYNC_CHECK_EQ(f.controller.decide_batch({"a.txt"}, core::DecisionChoice::kKeepBothRenamed), 0);
+    for (const auto& name : {"a.txt", "b.txt", "delete.txt", "a (2).txt"}) {
+        Fixture::write(f.local / name, "old");
+    }
+    STSYNC_CHECK(f.scan());
+    f.controller.start_execution(f.execution());
+    STSYNC_CHECK(Fixture::idle(f.controller));
+    for (const auto& name : {"a.txt", "b.txt"}) {
+        Fixture::write(f.local / name, "new-local");
+        Fixture::write(f.peer / name, "new-remote");
+    }
+    fs::remove(f.local / "delete.txt");
+    Fixture::write(f.peer / "delete.txt", "modified-remote");
+    STSYNC_CHECK(f.scan());
+    const auto stale = f.execution();
+    const auto revision = f.controller.preview_revision();
+    STSYNC_CHECK_EQ(f.controller.decide_batch({"a.txt", "missing", "delete.txt", "b.txt"},
+                                             core::DecisionChoice::kKeepBothRenamed), 2);
+    STSYNC_CHECK_EQ(f.controller.preview_revision(), revision + 1);
+    STSYNC_CHECK_EQ(f.controller.preview_pending_count(), 1);
+    STSYNC_CHECK_EQ(f.controller.preview_executable_count(), 2);
+    STSYNC_CHECK_EQ(f.controller.decide_batch({"missing", "delete.txt"},
+                                             core::DecisionChoice::kKeepBothRenamed), 0);
+    STSYNC_CHECK_EQ(f.controller.preview_revision(), revision + 1);
+    f.controller.start_execution(stale);
+    STSYNC_CHECK(!f.controller.busy());
+    STSYNC_CHECK(!fs::exists(f.peer / "a (3).txt"));
+    STSYNC_CHECK(f.controller.decide("delete.txt", core::DecisionChoice::kSkip));
+    // Busy and cancellation-pending states must refuse both entry points.
+    f.controller.start_preview(f.preview());
+    const auto before_cancel = f.controller.preview_revision();
+    STSYNC_CHECK(f.controller.busy());
+    STSYNC_CHECK_EQ(f.controller.decide_batch({"a.txt"}, core::DecisionChoice::kKeepBothRenamed), 0);
+    STSYNC_CHECK(!f.controller.decide("b.txt", core::DecisionChoice::kKeepLocal));
+    f.controller.cancel();
+    STSYNC_CHECK_EQ(f.controller.decide_batch({"a.txt"}, core::DecisionChoice::kKeepBothRenamed), 0);
+    STSYNC_CHECK_EQ(f.controller.preview_revision(), before_cancel);
+    STSYNC_CHECK(Fixture::idle(f.controller));
+    STSYNC_CHECK(!fs::exists(f.peer / "a (3).txt"));
+    STSYNC_CHECK(!fs::exists(f.peer / "b (2).txt"));
+    STSYNC_CHECK(f.scan());
+    STSYNC_CHECK_EQ(f.controller.decide_batch({"a.txt", "b.txt"}, core::DecisionChoice::kKeepBothRenamed), 2);
+    STSYNC_CHECK(f.controller.decide("delete.txt", core::DecisionChoice::kSkip));
+    SyncExecuteSummary summary;
+    QObject::connect(&f.controller, &SyncController::executionFinished, &f.controller,
+                     [&](const SyncExecuteSummary& value) { summary = value; });
+    f.controller.start_execution(f.execution());
+    STSYNC_CHECK(Fixture::idle(f.controller));
+    STSYNC_CHECK(summary.ok);
+    STSYNC_CHECK_EQ(summary.copied, 2);
+    STSYNC_CHECK_EQ(summary.deleted, 0);
+    STSYNC_CHECK_EQ(Fixture::read(f.peer / "a.txt"), std::string("new-remote"));
+    STSYNC_CHECK_EQ(Fixture::read(f.peer / "b.txt"), std::string("new-remote"));
+    STSYNC_CHECK_EQ(Fixture::read(f.peer / "a (2).txt"), std::string("old"));
+    STSYNC_CHECK_EQ(Fixture::read(f.peer / "a (3).txt"), std::string("new-local"));
+    STSYNC_CHECK_EQ(Fixture::read(f.peer / "b (2).txt"), std::string("new-local"));
+    STSYNC_CHECK_EQ(Fixture::read(f.peer / "delete.txt"), std::string("modified-remote"));
+    STSYNC_CHECK(!fs::exists(f.local / "delete.txt"));
+}
+
 }  // namespace
 }  // namespace stsync::desktop

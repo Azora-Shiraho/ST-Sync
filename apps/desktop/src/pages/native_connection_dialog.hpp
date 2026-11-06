@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QFutureWatcher>
 #include <QTimer>
 #include <QVector>
 #include <memory>
@@ -25,6 +26,7 @@ class TavernRunner;
 class NativeConnectionDialog : public QDialog {
     Q_OBJECT
     friend struct NativeReceiveWindowTestAccess;
+    friend struct NativeConnectionDisplayTestAccess;
 public:
     NativeConnectionDialog(QString identity_path, QWidget* parent = nullptr);
     ~NativeConnectionDialog() override;
@@ -62,12 +64,26 @@ public:
 signals:
     void connectionStateChanged(const QString& summary);
     void receiveLeaseFinished(quint64 generation, const QVector<NativeTaskRecord>& records, bool cancelled);
+protected:
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 private:
+    struct StoreDisplaySnapshot {
+        quint64 generation{0};
+        QString target_peer;
+        QString share_peer;
+        NativeTaskDisplaySnapshot tasks;
+    };
     void refresh();
+    void maintainConnection();
+    void refreshDisplay();
+    void requestDisplaySnapshot();
+    void invalidateDisplaySnapshot();
+    void syncDisplayContext();
     void completeReceiveLeaseIfDrained();
     QVector<NativeTaskRecord> receiveLeaseRecords() const;
     QString ordinaryReceiveDestination(const QString& authenticatedPeer) const;
-    void refreshShareSection();
+    void refreshShareSection(const NativeShareMapping& mapping, bool granted);
     void applyRemoteTasks();
     void refreshStagedTasks();
     void receive_next_batch_file();
@@ -91,7 +107,14 @@ private:
     std::unique_ptr<QSslSocket> m_socket;
     NativeSession* m_session{nullptr};
     QThread* m_worker{nullptr};
-    QTimer m_timer;
+    QTimer m_timer; // Connection maintenance keeps running while hidden.
+    QTimer m_displayTimer;
+    QFutureWatcher<StoreDisplaySnapshot> m_displayWatcher;
+    StoreDisplaySnapshot m_displaySnapshot;
+    quint64 m_displayGeneration{0};
+    QString m_displayTargetPeer, m_displaySharePeer;
+    bool m_displayInFlight{false}, m_displayPending{false};
+    QString m_statusText;
     QLineEdit* m_host;
     QLineEdit* m_pin;
     QSpinBox* m_port;

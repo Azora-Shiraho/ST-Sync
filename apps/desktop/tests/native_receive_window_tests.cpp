@@ -8,6 +8,14 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QLockFile>
+#include <QListWidget>
+#include <QLabel>
+#include <QThreadPool>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include "runtime/native_store_lock.hpp"
 #include <QPointer>
 #include <QTemporaryDir>
 #include <QThread>
@@ -79,6 +87,179 @@ struct NativeReceiveWindowTestAccess {
     }
 };
 }
+namespace stsync::desktop {
+struct NativeConnectionDisplayTestAccess {
+    static void target(NativeConnectionDialog& d, const QString& peer) { d.m_target_peer = peer; d.refresh(); }
+    static bool ready(const NativeConnectionDialog& d) { return d.m_displaySnapshot.tasks.available; }
+    static bool busy(const NativeConnectionDialog& d) { return d.m_displayInFlight; }
+    static bool pending(const NativeConnectionDialog& d) { return d.m_displayPending; }
+    static quint64 generation(const NativeConnectionDialog& d) { return d.m_displayGeneration; }
+    static quint64 delivered(const NativeConnectionDialog& d) { return d.m_displaySnapshot.generation; }
+    static bool timers(const NativeConnectionDialog& d, bool visible) {
+        return d.m_timer.isActive() && d.m_timer.interval() == 100 && d.m_displayTimer.isActive() == visible;
+    }
+    static void request(NativeConnectionDialog& d) { d.requestDisplaySnapshot(); }
+    static QMetaObject::Connection countCompletions(NativeConnectionDialog& d, int* count) {
+        return QObject::connect(&d.m_displayWatcher, &QFutureWatcherBase::finished, &d, [count] { ++*count; });
+    }
+    static int count(const NativeConnectionDialog& d) { return d.m_displaySnapshot.tasks.total_records; }
+    static int staged(const NativeConnectionDialog& d) { return d.m_staged_tasks->count(); }
+    static QString first(const NativeConnectionDialog& d) {
+        return d.m_staged_tasks->count() ? d.m_staged_tasks->item(0)->data(Qt::UserRole).toString() : QString();
+    }
+    static QString error(const NativeConnectionDialog& d) { return d.m_displaySnapshot.tasks.error; }
+    static QString label(const NativeConnectionDialog& d) { return d.m_staged_status->text(); }
+    static void stop_display_timer(NativeConnectionDialog& d) { d.m_displayTimer.stop(); }
+    static void maintenance_report(NativeConnectionDialog& d, const QString& text) { d.m_report = text; }
+    static void resetSummaryAndRefresh(NativeConnectionDialog& d) { d.m_summary.clear(); d.refresh(); }
+};
+}
+
+static void pump_for(int milliseconds) {
+    QElapsedTimer elapsed; elapsed.start();
+    while (elapsed.elapsed() < milliseconds) { QApplication::processEvents(); QThread::msleep(1); }
+}
+
+static void run_display_regressions(const QString& root) {
+    using Access = NativeConnectionDisplayTestAccess;
+    QString error;
+    const QString identity = root + "/display-identity";
+    NativeTaskStore tasks(identity + ".tasks");
+    NativeTaskRecord a; a.task_id = "a"; a.peer = "peer-a"; a.direction = "receive";
+    a.state = "verified"; a.path = "cards/a"; a.updated_utc = 1;
+    CHECK(tasks.upsert(a, &error));
+    NativeTaskRecord b = a; b.task_id = "b"; b.peer = "peer-b"; b.path = "cards/b";
+    CHECK(tasks.upsert(b, &error));
+    NativeConnectionDialog dialog(identity);
+    Access::target(dialog, "peer-a");
+    pump_until([&] { return !dialog.preparing(); });
+    CHECK(Access::timers(dialog, false) && !Access::busy(dialog));
+    dialog.show();
+    pump_until([&] { return Access::ready(dialog); });
+    CHECK(Access::count(dialog) == 2 && Access::staged(dialog) == 1 && Access::first(dialog) == "a");
+    pump_until([&] { return !Access::busy(dialog); });
+
+    // A contended real OS-visible lock must not hold up GUI event delivery.
+    Access::stop_display_timer(dialog);
+    int completions = 0;
+    const auto counted = Access::countCompletions(dialog, &completions);
+    auto lock = lock_native_store(tasks.record_path(), &error); CHECK(lock);
+    int heartbeats = 0; qint64 largest_gap = 0; QElapsedTimer elapsed; elapsed.start();
+    qint64 last = 0;
+    QTimer heartbeat; heartbeat.setInterval(5);
+    QObject::connect(&heartbeat, &QTimer::timeout, [&] {
+        const auto now = elapsed.elapsed(); largest_gap = std::max(largest_gap, now - last);
+        last = now; ++heartbeats;
+    }); heartbeat.start();
+    Access::request(dialog);
+    CHECK(Access::busy(dialog));
+    const auto generation = Access::generation(dialog);
+    for (int i = 0; i < 1000; ++i) Access::request(dialog);
+    CHECK(Access::pending(dialog) && Access::generation(dialog) == generation);
+    pump_until([&] { return !Access::error(dialog).isEmpty(); });
+    CHECK(heartbeats >= 40 && largest_gap < 250);
+    CHECK(!Access::ready(dialog) && Access::staged(dialog) == 0);
+    CHECK(Access::label(dialog).contains(QStringLiteral("不可用")));
+    pump_until([&] { return !Access::busy(dialog); });
+    CHECK(completions == 2 && !Access::pending(dialog));
+    QObject::disconnect(counted);
+    std::cout << "PASS 1000 overlapping refresh requests coalesced into two completions\n";
+    std::cout << "PASS display lock contention: heartbeat=" << heartbeats << " max_gap_ms=" << largest_gap << '\n';
+
+    dialog.hide();
+    CHECK(Access::timers(dialog, false));
+    lock.reset();
+    pump_until([&] { return !Access::busy(dialog); });
+    const auto hidden_label = Access::label(dialog);
+    const auto hidden_generation = Access::generation(dialog);
+    Access::maintenance_report(dialog, "hidden-maintenance");
+    pump_for(350);
+    CHECK(dialog.status_text() == "hidden-maintenance");
+    CHECK(Access::generation(dialog) == hidden_generation && Access::delivered(dialog) == 0);
+    CHECK(Access::label(dialog) == hidden_label && !Access::busy(dialog));
+
+    // Hide/show plus peer and profile changes invalidate the old in-flight read.
+    dialog.show(); pump_until([&] { return Access::ready(dialog) && !Access::busy(dialog); });
+    lock = lock_native_store(tasks.record_path(), &error); CHECK(lock);
+    Access::request(dialog); CHECK(Access::busy(dialog));
+    const auto old_generation = Access::generation(dialog);
+    dialog.hide(); dialog.show();
+    Access::target(dialog, "peer-b");
+    Profile profile; profile.profile_id = "display-new-profile";
+    dialog.setDeploymentContext(profile, nullptr);
+    CHECK(Access::generation(dialog) > old_generation && !Access::ready(dialog));
+    lock.reset();
+    pump_until([&] { return Access::ready(dialog); });
+    CHECK(Access::delivered(dialog) == Access::generation(dialog) && Access::first(dialog) == "b");
+    CHECK(Access::timers(dialog, true));
+    std::cout << "PASS hidden refresh stopped, maintenance retained, show/peer/profile generation resumed\n";
+
+    // Previously displayed verification never substitutes for a fresh action read.
+    pump_until([&] { return !Access::busy(dialog); });
+    Access::stop_display_timer(dialog);
+    CHECK(!dialog.latestVerifiedReceivedTasks().isEmpty());
+    QFile broken(tasks.record_path()); CHECK(broken.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    CHECK(broken.write("{broken") == 7); broken.close();
+    CHECK(Access::ready(dialog) && dialog.latestVerifiedReceivedTasks().isEmpty());
+    Access::request(dialog); pump_until([&] { return !Access::error(dialog).isEmpty(); });
+    CHECK(!Access::ready(dialog) && Access::staged(dialog) == 0);
+    CHECK(broken.open(QIODevice::ReadOnly)); CHECK(broken.readAll() == "{broken"); broken.close();
+    std::cout << "PASS corrupt snapshot clears display; execution read refuses stale verified receipt\n";
+    dialog.hide();
+    pump_until([&] { return !Access::busy(dialog); });
+
+    // Destroy with a lock-blocked job: only captured values outlive the dialog.
+    const QString doomed_id = root + "/doomed-display";
+    NativeTaskStore doomed_store(doomed_id + ".tasks"); CHECK(doomed_store.load(&error));
+    auto* doomed = new NativeConnectionDialog(doomed_id);
+    Access::target(*doomed, "peer-a");
+    pump_for(50); pump_until([&] { return !doomed->preparing(); });
+    lock = lock_native_store(doomed_store.record_path(), &error); CHECK(lock);
+    doomed->show(); CHECK(Access::busy(*doomed));
+    QElapsedTimer destruction; destruction.start(); delete doomed;
+    const auto destroy_ms = destruction.elapsed();
+    CHECK(destroy_ms < 250);
+    lock.reset();
+    pump_for(150);
+    CHECK(QThreadPool::globalInstance()->waitForDone(5000));
+    std::cout << "PASS destruction does not join display I/O, elapsed_ms=" << destroy_ms << '\n';
+
+    // Maintenance summary observers may destroy the view synchronously. The
+    // refresh wrapper must not continue to presentation after that notification.
+    auto* observed = new NativeConnectionDialog(root + "/observer-display");
+    pump_for(50); pump_until([&] { return !observed->preparing(); });
+    QPointer<NativeConnectionDialog> observed_guard(observed);
+    QObject::connect(observed, &NativeConnectionDialog::connectionStateChanged, observed,
+                     [observed](const QString&) { delete observed; });
+    Access::resetSummaryAndRefresh(*observed);
+    CHECK(!observed_guard);
+    std::cout << "PASS synchronous summary observer can destroy view before presentation\n";
+
+
+    // Large persisted JSON is parsed off-thread; repeated refresh stays bounded.
+    const QString stress_id = root + "/stress-display";
+    NativeTaskStore stress(stress_id + ".tasks"); CHECK(stress.upsert(a, &error));
+    QFile json(stress.record_path()); CHECK(json.open(QIODevice::ReadOnly));
+    auto document = QJsonDocument::fromJson(json.readAll()).object(); json.close();
+    const auto base = document["tasks"].toArray().first().toObject(); QJsonArray records;
+    for (int i = 0; i < 4096; ++i) {
+        auto record = base; record["task_id"] = QString::number(i);
+        record["path"] = QString(1500, QLatin1Char('x')) + QString::number(i);
+        record["updated_utc"] = QString::number(i); records.push_back(record);
+    }
+    document["tasks"] = records; const auto bytes = QJsonDocument(document).toJson(QJsonDocument::Compact);
+    CHECK(json.open(QIODevice::WriteOnly | QIODevice::Truncate)); CHECK(json.write(bytes) == bytes.size()); json.close();
+    NativeConnectionDialog stressed(stress_id); Access::target(stressed, "peer-a");
+    pump_for(50); pump_until([&] { return !stressed.preparing(); });
+    heartbeats = 0; largest_gap = 0; elapsed.restart(); last = 0;
+    stressed.show(); pump_for(1200);
+    CHECK(Access::ready(stressed) && Access::count(stressed) == 4096 && Access::staged(stressed) == 256);
+    CHECK(heartbeats >= 40 && largest_gap < 250);
+    std::cout << "PASS display JSON stress: bytes=" << bytes.size() << " heartbeat=" << heartbeats
+              << " max_gap_ms=" << largest_gap << '\n';
+    stressed.hide(); pump_until([&] { return !Access::busy(stressed); });
+}
+
 static int run(int argc, char** argv) {
     QTemporaryDir root; CHECK(root.isValid());
     qputenv("STSYNC_RUN_STORE_DIR", (root.path()+"/run").toUtf8());
@@ -87,6 +268,28 @@ static int run(int argc, char** argv) {
     verification::enable_offline();
     QApplication app(argc, argv); app.setQuitOnLastWindowClosed(false);
     std::cout << std::unitbuf;
+    if (app.arguments().contains("--display-only")) {
+        run_display_regressions(root.path());
+        return 0;
+    }
+    if (app.arguments().contains("--display-single-snapshot")) {
+        using Access = NativeConnectionDisplayTestAccess;
+        const QString identity = root.path() + "/count-display";
+        NativeTaskStore tasks(identity + ".tasks"); QString error;
+        NativeTaskRecord record; record.task_id = "count"; record.peer = "peer";
+        record.direction = "receive"; record.state = "verified";
+        CHECK(tasks.upsert(record, &error));
+        NativeConnectionDialog dialog(identity);
+        Access::target(dialog, "peer"); pump_for(50);
+        pump_until([&] { return !dialog.preparing(); });
+        dialog.show(); Access::stop_display_timer(dialog);
+        pump_until([&] { return Access::ready(dialog) && !Access::busy(dialog); });
+        CHECK(Access::count(dialog) == 1);
+        dialog.hide(); pump_for(350); CHECK(!Access::busy(dialog));
+        std::cout << "PASS one visible snapshot, no hidden jobs: " << tasks.record_path().toStdString() << '\n';
+        return 0;
+    }
+
     const QByteArray content(32 * 1024 * 1024, 'w');
     ManifestEntry entry; entry.path="cards/window.bin"; entry.size_bytes=static_cast<std::uint64_t>(content.size());
     entry.digest=stsync::core::sha256_hex(content.constData(),static_cast<std::size_t>(content.size()));
@@ -184,6 +387,7 @@ static int run(int argc, char** argv) {
         std::cout << "PASS receive UI mode=" << mode << " heartbeat=" << heartbeats << '\n';
     }
     QFile preserved(path); CHECK(preserved.open(QIODevice::ReadOnly)); CHECK(preserved.readAll()==content);
+    run_display_regressions(root.path());
     std::cout << "PASS original fixture preserved; no Windows/TLS result inferred\n";
     return 0;
 }

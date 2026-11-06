@@ -13,13 +13,14 @@ using core::DecisionChoice;
 using core::SyncAction;
 
 // Frozen pre-optimization desktop implementation, not the new batch function.
-bool reference_decide(SyncSession& session, const std::string& path, DecisionChoice choice) {
+bool reference_decide(SyncSession& session, const std::string& path, DecisionChoice choice,
+                      const std::string& target_name = {}) {
     SyncItem* item = session.find(path);
     if (!item) return false;
     bool applied = false;
     for (auto& entry : session.plan.entries) {
         if (entry.path != path) continue;
-        const std::string peer_path = entry.peer_path;
+        const std::string peer_path = target_name.empty() ? entry.peer_path : target_name;
         if (!core::apply_decision(session.plan, entry.decision_key, choice, peer_path)) return false;
         applied = true;
         item->entry = entry;
@@ -195,6 +196,136 @@ STSYNC_TEST(sync_batch_decisions_random_sequences_preserve_full_identity) {
         std::vector<std::string> paths;
         for (int count = 0; count < 30; ++count) paths.push_back("characters/item-" + std::to_string(random() % 90) + ".png");
         compare_batch(actual, expected, paths, static_cast<DecisionChoice>(random() % 5));
+    }
+}
+
+STSYNC_TEST(sync_single_decisions_matches_legacy_all_choices_and_ambiguous_identities) {
+    for (int variant = 0; variant < 10; ++variant) {
+        auto actual = synthetic_session(30);
+        switch (variant) {
+            case 0: std::reverse(actual.items.begin(), actual.items.end()); break;
+            case 1: std::reverse(actual.plan.entries.begin(), actual.plan.entries.end()); break;
+            case 2: actual.items.push_back(actual.items.front()); break;
+            case 3: actual.plan.entries.push_back(actual.plan.entries.front()); break;
+            case 4: actual.plan.entries[1].decision_key = actual.plan.entries[0].decision_key; break;
+            case 5: actual.items[1].entry.judgement.action = SyncAction::kNone; break;
+            case 6: actual.items.pop_back(); break;
+            case 7: actual.plan.entries.pop_back(); break;
+            case 8: actual.plan.entries[1].decision_key.clear(); break;
+            default: break;
+        }
+        auto expected = actual;
+        for (const auto choice : {DecisionChoice::kKeepLocal, DecisionChoice::kKeepRemote,
+                DecisionChoice::kKeepBothRenamed, DecisionChoice::kSkip, DecisionChoice::kUnresolved}) {
+            for (std::size_t i = 0; i < 32; ++i) {
+                const auto path = "characters/item-" + std::to_string(i) + ".png";
+                const auto target = i % 2 ? "copy-" + std::to_string(i) + ".png" : "";
+                STSYNC_CHECK_EQ(decide(actual, path, choice, target), reference_decide(expected, path, choice, target));
+                STSYNC_CHECK(fingerprint(actual) == fingerprint(expected));
+            }
+        }
+    }
+}
+
+STSYNC_TEST(sync_named_decisions_preserve_per_item_targets_partial_failures_and_identity) {
+    for (int variant = 0; variant < 5; ++variant) {
+        auto actual = synthetic_session(60);
+        if (variant == 1) std::reverse(actual.items.begin(), actual.items.end());
+        if (variant == 2) std::reverse(actual.plan.entries.begin(), actual.plan.entries.end());
+        if (variant == 3) actual.plan.entries[1].decision_key = actual.plan.entries[0].decision_key;
+        if (variant == 4) actual.items.push_back(actual.items.front());
+        auto expected = actual;
+        std::vector<SyncRenameDecision> requests{{"missing", "missing-copy"}};
+        for (std::size_t i = 0; i < 60; ++i) {
+            requests.push_back({"characters/item-" + std::to_string(i) + ".png",
+                                i % 7 ? "copies/individual-" + std::to_string(i) : ""});
+        }
+        requests.push_back({requests[1].path, "explicit-second-name"});
+        requests.push_back({requests[1].path, "explicit-final-name"});
+        std::size_t count = 0;
+        for (const auto& request : requests) {
+            if (!request.target_name.empty() && reference_decide(expected, request.path,
+                    DecisionChoice::kKeepBothRenamed, request.target_name)) ++count;
+        }
+        STSYNC_CHECK_EQ(decide_batch_renamed(actual, requests), count);
+        STSYNC_CHECK(fingerprint(actual) == fingerprint(expected));
+        const auto unchanged = fingerprint(actual);
+        STSYNC_CHECK_EQ(decide_batch_renamed(actual, {{requests[1].path, ""}, {"missing", "name"}}), 0u);
+        STSYNC_CHECK(fingerprint(actual) == unchanged);
+    }
+}
+
+STSYNC_TEST(sync_named_decisions_suggestions_match_legacy_collisions_and_fallback) {
+    auto session = synthetic_session(1, false);
+    for (int index = 2; index < 1000; ++index) {
+        SyncItem item;
+        item.path = "cards/hero (" + std::to_string(index) + ").png";
+        session.items.push_back(std::move(item));
+    }
+    const std::vector<std::string> paths{"cards/hero.png", "cards/hero.png", "cards/hero (2).png",
+        "characters/item-0.png", "无扩展名", "folder/.hidden", "folder/a.b.c"};
+    const auto requests = suggest_renamed_targets(session, paths);
+    STSYNC_CHECK_EQ(requests.size(), paths.size());
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        STSYNC_CHECK_EQ(requests[i].path, paths[i]);
+        STSYNC_CHECK_EQ(requests[i].target_name, suggest_renamed_target(session, paths[i]));
+    }
+    STSYNC_CHECK_EQ(requests.front().target_name, std::string("cards/hero (copy).png"));
+}
+
+STSYNC_TEST(sync_decision_paths_targeted_scaling) {
+    using clock = std::chrono::steady_clock;
+    for (const std::size_t count : {1000u, 10000u, 30000u}) {
+        auto actual = synthetic_session(count, false), expected = actual;
+        const auto path = actual.items.back().path;
+        auto start = clock::now();
+        STSYNC_CHECK(reference_decide(expected, path, DecisionChoice::kKeepRemote));
+        const auto old_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
+        start = clock::now();
+        STSYNC_CHECK(decide(actual, path, DecisionChoice::kKeepRemote));
+        const auto single_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
+        STSYNC_CHECK(fingerprint(actual) == fingerprint(expected));
+        std::vector<std::string> paths;
+        for (const auto& item : actual.items) paths.push_back(item.path);
+        start = clock::now();
+        const auto requests = suggest_renamed_targets(actual, paths);
+        const auto naming_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
+        start = clock::now();
+        STSYNC_CHECK_EQ(decide_batch_renamed(actual, requests), count);
+        const auto named_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
+        STSYNC_CHECK_EQ(actual.pending_count(), 0u);
+        STSYNC_CHECK_EQ(actual.executable_count(), count);
+        STSYNC_CHECK_EQ(actual.plan.summary.push, count);
+        STSYNC_CHECK_EQ(actual.plan.summary.deletes, 0u);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& item = actual.items[i];
+            STSYNC_CHECK_EQ(item.path, paths[i]);
+            STSYNC_CHECK_EQ(item.entry.peer_path, requests[i].target_name);
+            STSYNC_CHECK_EQ(item.entry.decision, DecisionChoice::kKeepBothRenamed);
+            STSYNC_CHECK_EQ(item.entry.protection, actual.plan.copy_protection);
+            STSYNC_CHECK_EQ(item.entry.applied_from, "preserved-origin-" + std::to_string(i));
+            STSYNC_CHECK_EQ(item.change_detail, "preserve-preview-recheck");
+            STSYNC_CHECK_EQ(item.local_summary.title, "local-title");
+        }
+        std::cout << "decision_paths N=" << count << " K=" << count
+                  << " legacy_single_ms=" << old_ms << " single_ms=" << single_ms
+                  << " naming_ms=" << naming_ms << " named_batch_ms=" << named_ms << '\n';
+    }
+    for (const std::size_t count : {50u, 100u, 200u, 400u}) {
+        auto actual = synthetic_session(count, false), expected = actual;
+        std::vector<std::string> paths;
+        for (const auto& item : actual.items) paths.push_back(item.path);
+        auto start = clock::now();
+        for (const auto& path : paths)
+            STSYNC_CHECK(reference_decide(expected, path, DecisionChoice::kKeepBothRenamed,
+                                          suggest_renamed_target(expected, path)));
+        const auto old_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
+        start = clock::now();
+        STSYNC_CHECK_EQ(decide_batch_renamed(actual, suggest_renamed_targets(actual, paths)), count);
+        const auto new_ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
+        STSYNC_CHECK(fingerprint(actual) == fingerprint(expected));
+        std::cout << "named_batch_reference N=" << count << " legacy_ms=" << old_ms
+                  << " indexed_ms=" << new_ms << '\n';
     }
 }
 

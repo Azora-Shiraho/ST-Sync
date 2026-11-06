@@ -101,6 +101,46 @@ void finish(QProcess& process) {
 }
 }
 
+STSYNC_TEST(native_task_display_snapshot_is_consistent_bounded_and_not_execution_authority) {
+    QTemporaryDir temp; QString error;
+    NativeTaskStore store(temp.path());
+    STSYNC_CHECK(store.upsert(receipt("first", "verified", 1), &error));
+    auto served = receipt("served", "verified", 3); served.direction = "serve"; served.peer = "other-peer";
+    STSYNC_CHECK(store.upsert(served, &error));
+    const auto initial = store.display_snapshot("fixture-peer", "other-peer");
+    STSYNC_CHECK(initial.available && initial.error.isEmpty() && initial.total_records == 2);
+    STSYNC_CHECK(initial.received.size() == 1 && initial.served.size() == 1);
+    STSYNC_CHECK(initial.served.first().peer == "other-peer");
+    // Retaining presentation data must never change the next real query/find.
+    STSYNC_CHECK(store.upsert(receipt("first", "failed", 4), &error));
+    NativeTaskRecord current;
+    STSYNC_CHECK(store.find("first", &current) && current.state == "failed");
+    STSYNC_CHECK(initial.received.first().state == "verified");
+    {
+        auto lock = lock_native_store(store.record_path(), &error); STSYNC_CHECK(lock);
+        const auto blocked = store.display_snapshot("fixture-peer", "other-peer");
+        STSYNC_CHECK(!blocked.available && !blocked.error.isEmpty());
+        STSYNC_CHECK(blocked.total_records == 0 && blocked.received.isEmpty() && blocked.served.isEmpty());
+    }
+    STSYNC_CHECK(put(store.record_path(), "{broken"));
+    const auto corrupt = store.display_snapshot("fixture-peer", "other-peer");
+    STSYNC_CHECK(!corrupt.available && !corrupt.error.isEmpty() && corrupt.received.isEmpty());
+    STSYNC_CHECK(!store.find("first", &current));
+    STSYNC_CHECK(store.query("fixture-peer", {}, {}, 64, &error).isEmpty() && !error.isEmpty());
+
+    QTemporaryDir larger;
+    NativeTaskStore many(larger.path());
+    for (int i = 0; i < 270; ++i)
+        STSYNC_CHECK(many.upsert(receipt(QString::number(i), i % 2 ? "pending" : "verified", i), &error));
+    const auto bounded = many.display_snapshot("fixture-peer", "fixture-peer");
+    const auto queried = many.query("fixture-peer", {}, "receive", 256);
+    STSYNC_CHECK(bounded.available && bounded.total_records == 270 && bounded.received.size() == 256);
+    for (int i = 0; i < queried.size(); ++i)
+        STSYNC_CHECK(bounded.received[i].task_id == queried[i].task_id);
+    const auto no_peer = many.display_snapshot({}, {});
+    STSYNC_CHECK(no_peer.available && no_peer.total_records == 270 && no_peer.received.isEmpty());
+}
+
 STSYNC_TEST(native_stores_merge_stale_objects_without_regressing_unrelated_receipts) {
     QTemporaryDir temp;
     NativeTaskStore first(temp.path()), second(temp.path()); QString error;

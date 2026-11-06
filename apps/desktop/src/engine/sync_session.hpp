@@ -129,6 +129,13 @@ std::size_t verify_preview(SyncSession& session, const std::string& source_root,
                            const VerifyPreviewProgressFn& progress = {},
                            const ScanCancelFn& cancelled = {});
 
+// One explicitly named keep-both decision. Paths identify original preview rows;
+// target_name identifies the separately named copy, never the row itself.
+struct SyncRenameDecision {
+    std::string path;
+    std::string target_name;
+};
+
 // Applies one decision to the session: the plan is updated so the entry's
 // protection matches the action that will actually run, and the judgement of the
 // item is left untouched because it remains a statement about the three states.
@@ -138,8 +145,20 @@ bool decide(SyncSession& session, const std::string& path, core::DecisionChoice 
 // Applies the desktop policy with one full-plan refresh. Unique path/key
 // sessions take O((N + K) log N) path comparisons and O(N) extra index storage;
 // ambiguous hand-built identities retain the legacy sequential behavior.
+// Single decisions use the same indexed refresh in O(N log N), not O(N squared).
 std::size_t decide_batch(SyncSession& session, const std::vector<std::string>& paths,
                          core::DecisionChoice choice);
+
+// Applies individually named keep-both decisions with one plan/item refresh.
+// Empty names, missing paths and delete/modify conflicts fail independently;
+// other valid entries still apply. No disk writes or event-loop reentry occur.
+std::size_t decide_batch_renamed(SyncSession& session,
+                                const std::vector<SyncRenameDecision>& requests);
+
+// Same per-item suggestions as suggest_renamed_target, with one shared path
+// index. Existing bounded suffix/fallback policy and repeated paths are preserved.
+std::vector<SyncRenameDecision> suggest_renamed_targets(const SyncSession& session,
+                                                      const std::vector<std::string>& paths);
 
 // Suggested target name for keep-both-renamed: the original name with a numeric
 // suffix that does not collide inside the mapping.

@@ -4,12 +4,14 @@
 #include <QMetaObject>
 #include <QPointer>
 
+#include <array>
 #include <atomic>
 #include <exception>
 #include <chrono>
 #include <unordered_map>
 #include <filesystem>
 #include <optional>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
@@ -57,6 +59,22 @@ struct SyncController::Job {
     std::filesystem::path dataSpaceRoot;
     std::uint64_t generation{0};
 
+    // The worker only replaces these two latest values. No per-file Qt event is
+    // posted, even when the window thread is blocked. Keep the phases separate
+    // so a fast local scan cannot erase the peer's final progress.
+    struct PreviewProgress {
+        ManifestScanProgress value;
+        bool peer{false};
+    };
+    std::mutex previewProgressMutex;
+    std::array<std::optional<PreviewProgress>, 2> previewProgress;
+    std::uint64_t taskGeneration{0};
+
+    void record_preview_progress(const ManifestScanProgress& value, bool peer) {
+        const std::lock_guard lock(previewProgressMutex);
+        previewProgress[peer ? 0 : 1] = PreviewProgress{value, peer};
+    }
+
     std::atomic<bool> cancel{false};
     std::thread thread;
 
@@ -84,9 +102,17 @@ struct SyncController::Job {
     }
 };
 
-SyncController::SyncController(QObject* parent) : QObject(parent) {}
+SyncController::SyncController(QObject* parent) : QObject(parent), m_previewProgressTimer(this) {
+    m_previewProgressTimer.setInterval(50);
+    m_previewProgressTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_previewProgressTimer, &QTimer::timeout, this, [this] {
+        if (m_active != nullptr && m_active->kind == Job::Kind::kPreview)
+            publish_preview_progress(m_active);
+    });
+}
 
 SyncController::~SyncController() {
+    m_previewProgressTimer.stop();
     if (m_active == nullptr) {
         return;
     }
@@ -282,9 +308,10 @@ void SyncController::start_job(Job* job) {
         return;
     }
     m_active = job;
+    job->taskGeneration = ++m_jobGeneration;
     m_cancelRequested = false;
 
-    const auto run_preview_job = [this](Job& current) {
+    const auto run_preview_job = [](Job& current) {
         const std::string mappingId = current.preview.mappingId.toStdString();
         const std::string devicePair = current.preview.devicePair.toStdString();
         const std::string sourceRoot = current.preview.sourceRoot.toStdString();
@@ -308,14 +335,11 @@ void SyncController::start_job(Job* job) {
             return;
         }
 
-        const ManifestProgressFn localProgress = [this](const ManifestScanProgress& progress) {
-            emit previewProgress(static_cast<int>(progress.visited),
-                                 QString::fromStdString(progress.current));
+        const ManifestProgressFn localProgress = [&current](const ManifestScanProgress& progress) {
+            current.record_preview_progress(progress, false);
         };
-        const ManifestProgressFn peerProgress = [this](const ManifestScanProgress& progress) {
-            emit previewProgress(static_cast<int>(progress.visited),
-                                 QStringLiteral("对端：%1")
-                                     .arg(QString::fromStdString(progress.current)));
+        const ManifestProgressFn peerProgress = [&current](const ManifestScanProgress& progress) {
+            current.record_preview_progress(progress, true);
         };
 
         Manifest peer;
@@ -478,6 +502,7 @@ void SyncController::start_job(Job* job) {
         emit executionStarted(job->execute.taskId);
     }
     if (!lifetime) return;
+    if (job->kind == Job::Kind::kPreview) m_previewProgressTimer.start();
 
     try {
         job->thread = std::thread([this, job, notify, run_preview_job, run_execute_job] {
@@ -504,6 +529,35 @@ void SyncController::start_job(Job* job) {
     }
 }
 
+bool SyncController::publish_preview_progress(Job* job) {
+    const QPointer<SyncController> lifetime(this);
+    const auto generation = job->taskGeneration;
+    for (int phase = 0; phase < 2; ++phase) {
+        std::optional<Job::PreviewProgress> progress;
+        {
+            const std::lock_guard lock(job->previewProgressMutex);
+            // Take only one value before invoking user code. A progress handler
+            // may enter a nested event loop, complete the job and start another.
+            // Leaving the second phase pending lets completion flush it first.
+            for (auto& pending : job->previewProgress) {
+                if (pending) {
+                    progress = std::move(pending);
+                    pending.reset();
+                    break;
+                }
+            }
+        }
+        if (!progress) break;
+        const QString path = QString::fromStdString(progress->value.current);
+        emit previewProgress(static_cast<int>(progress->value.visited),
+                             progress->peer ? QStringLiteral("对端：%1").arg(path) : path);
+        // Never dereference the job after an emission until its identity and
+        // lifetime are checked; an allocator may reuse the same Job address.
+        if (!lifetime || m_jobGeneration != generation || m_active != job) return false;
+    }
+    return true;
+}
+
 void SyncController::complete(Job* job) {
     if (job == nullptr || job != m_active) {
         return;
@@ -512,9 +566,12 @@ void SyncController::complete(Job* job) {
     if (job->thread.joinable()) {
         job->thread.join();
     }
-    if (m_active == job) {
-        m_active = nullptr;
-    }
+    m_previewProgressTimer.stop();
+    // Joining freezes the mailbox. Flush both phase tails before success,
+    // failure or cancellation, including tasks shorter than the timer interval.
+    // Keep the job attached during progress so cancel() and destruction work.
+    if (job->kind == Job::Kind::kPreview && !publish_preview_progress(job)) return;
+    m_active = nullptr;
     // Publish all state before idle is observable. An idle handler may start
     // another job immediately; no old completion may mutate that new preview.
     if (job->kind == Job::Kind::kPreview) {
@@ -719,7 +776,9 @@ int SyncController::decide_batch(const QStringList& paths, core::DecisionChoice 
     for (const QString& path : paths) {
         collected.push_back(path.toStdString());
     }
-    const int applied = static_cast<int>(::stsync::desktop::decide_batch(m_session, collected, choice));
+    const int applied = static_cast<int>(choice == core::DecisionChoice::kKeepBothRenamed
+        ? ::stsync::desktop::decide_batch_renamed(m_session, suggest_renamed_targets(m_session, collected))
+        : ::stsync::desktop::decide_batch(m_session, collected, choice));
     if (applied != 0) ++m_previewRevision;
     return applied;
 }

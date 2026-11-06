@@ -77,6 +77,29 @@ int NativeTaskStore::size() const {
     return read(&records, nullptr) ? static_cast<int>(records.size()) : 0;
 }
 
+NativeTaskDisplaySnapshot NativeTaskStore::display_snapshot(const QString& receive_peer,
+                                                           const QString& serve_peer) const {
+    NativeTaskDisplaySnapshot result;
+    QVector<NativeTaskRecord> records;
+    result.available = read(&records, &result.error);
+    if (!result.available) return result;
+    result.total_records = static_cast<int>(records.size());
+    std::sort(records.begin(), records.end(), [](const auto& left, const auto& right) {
+        if (left.updated_utc != right.updated_utc) return left.updated_utc > right.updated_utc;
+        return left.task_id < right.task_id;
+    });
+    for (const auto& record : records) {
+        // Match query's limit-before-state-filter semantics for the staged list.
+        if (!receive_peer.isEmpty() && record.peer == receive_peer &&
+            record.direction == QStringLiteral("receive") && result.received.size() < 256)
+            result.received.push_back(record);
+        if (!serve_peer.isEmpty() && record.peer == serve_peer &&
+            record.direction == QStringLiteral("serve") && result.served.isEmpty())
+            result.served.push_back(record);
+    }
+    return result;
+}
+
 bool NativeTaskStore::read(QVector<NativeTaskRecord>* records, QString* error) const {
     QString detail;
     auto lock = lock_native_store(m_file, &detail);

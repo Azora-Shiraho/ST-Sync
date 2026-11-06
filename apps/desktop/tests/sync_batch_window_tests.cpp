@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv); app.setQuitOnLastWindowClosed(false);
     try {
         Theme::instance().apply(ThemeMode::kLight, MotionOverride::kOff, TransparencyOverride::kSystem, 1.0);
-        for (const int scenario : {1000, 5000, 10000, -1000}) {
+        for (const int scenario : {1000, 10000, 30000, -1000}) {
             const bool dark = scenario < 0;
             const int count = dark ? -scenario : scenario;
             Theme::instance().apply(dark ? ThemeMode::kDark : ThemeMode::kLight,
@@ -64,9 +64,46 @@ int main(int argc, char** argv) {
             QVector<int> rows; for (int row = 0; row < count; ++row) rows.push_back(row);
             QObject::connect(table->selectionModel(), &QItemSelectionModel::selectionChanged,
                              &page, [&] { ++selection_changes; });
+            // Measure the exact synchronous GUI entry points, including model,
+            // selection and summary refresh. Timer delivery is measured separately.
+            const auto single_revision = controller.preview_revision();
+            bool single_tick = false; QElapsedTimer single_timer; single_timer.start();
+            double single_next_ms = -1;
+            QTimer::singleShot(0, &page, [&] { single_tick = true; single_next_ms = single_timer.nsecsElapsed() / 1000000.0; });
+            CHECK(page.applyDecisionForPath(QStringLiteral("item-0.txt"), stsync::core::DecisionChoice::kKeepBothRenamed));
+            const auto single_ms = single_timer.nsecsElapsed() / 1000000.0;
+            CHECK(!single_tick);
+            CHECK(controller.preview_revision() == single_revision + 1);
+            QApplication::processEvents(); CHECK(single_tick);
+            const auto named_revision = controller.preview_revision();
+            bool named_tick = false; QElapsedTimer named_timer; named_timer.start();
+            double named_next_ms = -1;
+            QTimer::singleShot(0, &page, [&] { named_tick = true; named_next_ms = named_timer.nsecsElapsed() / 1000000.0; });
+            selection_changes = 0;
+            CHECK(page.applyBatchDecision(rows, stsync::core::DecisionChoice::kKeepBothRenamed) == count);
+            const auto named_ms = named_timer.nsecsElapsed() / 1000000.0;
+            CHECK(!named_tick);
+            CHECK(selection_changes <= 2);
+            CHECK(controller.preview_revision() == named_revision + 1);
+            CHECK(controller.preview_pending_count() == 0);
+            CHECK(controller.preview_executable_count() == count);
+            QApplication::processEvents(); CHECK(named_tick);
+            CHECK(table->selectionModel()->selectedRows().size() == count);
+            for (const auto& record : controller.preview_records()) {
+                CHECK(record.decision == stsync::core::DecisionChoice::kKeepBothRenamed);
+                CHECK(record.executable && record.localSize == 5 && record.remoteSize == 6);
+            }
+            CHECK(!fs::exists(BaselineStore(root).directory()));
+            CHECK(!fs::exists(peer / "item-0 (2).txt"));
+            std::cout << "sync_page_decisions N=" << count << " K=" << count
+                      << " single_call_ms=" << single_ms << " single_next_event_ms=" << single_next_ms
+                      << " named_call_ms=" << named_ms << " named_next_event_ms=" << named_next_ms
+                      << " dark=" << dark << " scale=" << (dark ? 1.5 : 1.0) << std::endl;
+            selection_changes = 0;
             const auto revision = controller.preview_revision();
             bool timer_fired = false; QElapsedTimer timer; timer.start();
-            QTimer::singleShot(0, &page, [&] { timer_fired = true; });
+            double next_event_ms = -1;
+            QTimer::singleShot(0, &page, [&] { timer_fired = true; next_event_ms = timer.nsecsElapsed() / 1000000.0; });
             CHECK(page.applyBatchDecision(rows, stsync::core::DecisionChoice::kKeepLocal) == count);
             const auto call_ms = timer.nsecsElapsed() / 1000000.0;
             CHECK(selection_changes <= 2);
@@ -75,7 +112,6 @@ int main(int argc, char** argv) {
             CHECK(controller.preview_executable_count() == count);
             CHECK(!timer_fired); // Synchronous GUI-thread work is not misreported as asynchronous.
             QApplication::processEvents(); CHECK(timer_fired);
-            const auto next_event_ms = timer.nsecsElapsed() / 1000000.0;
             CHECK(table->selectionModel()->selectedRows().size() == count);
             for (const auto& record : controller.preview_records()) {
                 CHECK(record.decision == stsync::core::DecisionChoice::kKeepLocal);
@@ -131,7 +167,7 @@ int main(int argc, char** argv) {
             proxy->setActionFilter(DiffTableModel::kFilterAll);
             const auto invalid_revision = controller.preview_revision();
             CHECK(page.applyBatchDecision({-1, count + 1}, stsync::core::DecisionChoice::kKeepLocal) == 0);
-            CHECK(controller.decide_batch({"item-0.txt"}, stsync::core::DecisionChoice::kKeepBothRenamed) == 0);
+            CHECK(controller.decide_batch({"missing.txt"}, stsync::core::DecisionChoice::kKeepBothRenamed) == 0);
             CHECK(controller.preview_revision() == invalid_revision);
             CHECK(!fs::exists(BaselineStore(root).directory()));
             std::cout << "sync_page_batch N=" << count << " K=" << rows.size()

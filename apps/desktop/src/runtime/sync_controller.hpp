@@ -17,6 +17,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVector>
 
 #include <cstdint>
@@ -138,6 +139,8 @@ public:
 
 signals:
     void previewStarted(const QString& mappingId);
+    // Published on this object's thread at 50 ms intervals, with each scan
+    // phase's latest value flushed before the terminal signal.
     void previewProgress(int visited, const QString& current);
     void previewReady(const QString& mappingId, int itemCount);
     void previewFailed(const QString& error);
@@ -159,6 +162,8 @@ private:
     // object's thread and deletes the job after its results are published.
     void start_job(Job* job);
     void complete(Job* job);
+    // Drains at most the two scan phases on this object's thread.
+    bool publish_preview_progress(Job* job);
     // Creates the baseline store for the current data space when it is missing.
     void ensure_store();
     void set_busy(bool busy);
@@ -173,6 +178,8 @@ private:
     bool m_busy{false};
     bool m_cancelRequested{false};
     Job* m_active{nullptr};
+    std::uint64_t m_jobGeneration{0};
+    QTimer m_previewProgressTimer;
 };
 
 }  // namespace stsync::desktop

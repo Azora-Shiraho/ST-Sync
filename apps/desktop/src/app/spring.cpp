@@ -1,4 +1,5 @@
 #include "app/spring.hpp"
+#include "app/spring_frame_schedule.hpp"
 
 #include <QtGlobal>
 #include <QCoreApplication>
@@ -12,35 +13,48 @@ namespace stsync::desktop {
 namespace {
 
 constexpr double kTwoPi = 6.283185307179586;
-constexpr int kTimerIntervalMs = 8;         // ~120 Hz presentation clock
+constexpr qint64 kLegacyInitialStepNs = 8'000'000;  // Explicit bounded-step compatibility.
 
 }  // namespace
 
-// One active-only presentation clock per GUI application. The timer cadence
-// stays unchanged; coalescing wakeups is not a promise of display vsync.
+// One active-only spring clock per application. Absolute 144 Hz deadlines avoid
+// fixed-millisecond rounding drift; this is not display vsync or application FPS.
 class SpringFrameClock final : public QObject {
 public:
     explicit SpringFrameClock(QObject* parent) : QObject(parent), timer(this) {
         timer.setTimerType(Qt::PreciseTimer);
-        timer.setInterval(kTimerIntervalMs);
+        timer.setSingleShot(true);
         connect(&timer, &QTimer::timeout, this, [this] {
+            dispatching = true;
             const auto current = active.values();
             // A valueChanged receiver can stop/delete another animator.
             for (const auto& animator : current) {
                 if (animator && active.contains(animator.data())) animator->tick();
             }
+            dispatching = false;
+            if (!active.isEmpty()) scheduleNext();
         });
     }
     void add(SpringAnimator* animator) {
+        const bool wasIdle = active.isEmpty();
         active.insert(animator, QPointer<SpringAnimator>(animator));
-        if (!timer.isActive()) timer.start();
+        if (wasIdle) epoch.start();
+        // Receivers may restart animations and enter a nested event loop. Let
+        // the outer dispatch finish before arming another single-shot timeout.
+        if (!dispatching && !timer.isActive()) scheduleNext();
     }
     void remove(SpringAnimator* animator) {
         active.remove(animator);
         if (active.isEmpty()) timer.stop();
     }
 private:
+    void scheduleNext() {
+        timer.start(detail::springFrameDelayMs(epoch.nsecsElapsed()));
+    }
+
     QTimer timer;
+    QElapsedTimer epoch;
+    bool dispatching = false;
     QHash<SpringAnimator*, QPointer<SpringAnimator>> active;
 };
 
@@ -138,7 +152,7 @@ void SpringAnimator::tick() {
         return;
     }
     const qint64 nowNs = m_clock.nsecsElapsed();
-    qint64 deltaNs = !m_catchUp && m_lastNs == 0 ? kTimerIntervalMs * 1'000'000 : nowNs - m_lastNs;
+    qint64 deltaNs = !m_catchUp && m_lastNs == 0 ? kLegacyInitialStepNs : nowNs - m_lastNs;
     deltaNs = m_catchUp ? std::max<qint64>(0, deltaNs) : std::clamp<qint64>(deltaNs, 0, 64'000'000);
     m_lastNs = nowNs;
     integrate(static_cast<double>(deltaNs) / 1e9);
