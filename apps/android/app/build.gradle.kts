@@ -74,6 +74,7 @@ android {
         create("uiVerify") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".uiverify20261102"
+            resValue("string", "app_name", "ST-Sync UI Preview")
             matchingFallbacks += listOf("debug")
             isDebuggable = true
         }

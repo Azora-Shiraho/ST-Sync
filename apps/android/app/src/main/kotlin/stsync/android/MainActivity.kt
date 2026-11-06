@@ -17,8 +17,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
@@ -135,6 +137,7 @@ class MainActivity : ComponentActivity() {
                 var section by rememberSaveable {
                     mutableStateOf(if (diagnosticStart) "settings" else "tavern")
                 }
+                var tavernWizardVisible by rememberSaveable { mutableStateOf(false) }
                 val deviceStack = rememberSaveable(saver = routeStackSaver()) {
                     mutableStateListOf("devices")
                 }
@@ -179,6 +182,7 @@ class MainActivity : ComponentActivity() {
                                         operations = tavernOperations,
                                         onOpenDevices = { section = "devices" },
                                         onBack = null,
+                                        onWizardVisibilityChanged = { tavernWizardVisible = it },
                                     )
                                     "devices" -> when (parsed.first) {
                                         "device-detail" -> DeviceDetailPage(
@@ -398,11 +402,12 @@ class MainActivity : ComponentActivity() {
                         val pendingAttention = tasks
                             .distinctBy { it.taskId.ifEmpty { it.path + it.updatedUtc } }
                             .count { it.state == "failed" || it.state == "interrupted" }
-                        AppBottomNavigation(
+                        if (section != "tavern" || !tavernWizardVisible) AppBottomNavigation(
                             selected = section,
                             attentionCount = pendingAttention,
                             onSelect = { section = it },
                         )
+                        else Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
                     }
                 }
 

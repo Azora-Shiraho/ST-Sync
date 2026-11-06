@@ -51,41 +51,6 @@ fun ReceivePage(
     GlassScaffold(
         title = "高级文件接收",
         onBack = onBack,
-        bottomActions = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("已选 ${selected.size} 项", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                    Text(
-                        if (received.stagedCount > 0) "已校验暂存 ${received.stagedCount} 项" else "选择要接收的文件",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                    )
-                }
-                GlassPrimaryButton(
-                    text = when {
-                        received.currentPath.isNotEmpty() -> "正在接收"
-                        canRetry -> "重试失败项"
-                        else -> "接收"
-                    },
-                    enabled = when {
-                        received.currentPath.isNotEmpty() -> false
-                        canRetry -> connected
-                        else -> connected && received.scopeReady && selected.isNotEmpty()
-                    },
-                    onClick = {
-                        if (canRetry) node.push.retryFailed()
-                        else {
-                            node.push.receive(selected.toList())
-                            selectedPaths = emptyList()
-                        }
-                    },
-                )
-            }
-        },
     ) {
         SectionHeader("来源电脑")
         ListGroup {
@@ -188,6 +153,20 @@ fun ReceivePage(
                 onAction = {
                     selectedPaths = if (selected.size == selectablePaths.size) emptyList() else selectablePaths.toList()
                 }.takeIf { notVerified.isNotEmpty() },
+            )
+            ReceiveSelectionActions(
+                selectedCount = selected.size,
+                stagedCount = received.stagedCount,
+                receiving = received.currentPath.isNotEmpty(),
+                canRetry = canRetry,
+                enabled = if (canRetry) connected else connected && received.scopeReady && selected.isNotEmpty(),
+                onReceive = {
+                    if (canRetry) node.push.retryFailed()
+                    else {
+                        node.push.receive(selected.toList())
+                        selectedPaths = emptyList()
+                    }
+                },
             )
             GlassTextButton(
                 text = "重新读取",

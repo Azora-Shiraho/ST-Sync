@@ -15,7 +15,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +46,7 @@ fun EmbeddedSettingsPage(
     operations: TavernOperationModel,
     onOpenDevices: () -> Unit,
     onBack: (() -> Unit)? = null,
+    onWizardVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     val activityContext = LocalContext.current
     val context = activityContext.applicationContext
@@ -52,6 +55,8 @@ fun EmbeddedSettingsPage(
     val access = LocalEmbeddedSetupAccess.current ?: remember(context, manager) { EmbeddedSetupAccess(context, manager) }
     val preferences = remember(context) { AppPreferences(context) }
     var page by rememberSaveable { mutableStateOf("home") }
+    SideEffect { onWizardVisibilityChanged(page == "setup" || page == "computer") }
+    DisposableEffect(Unit) { onDispose { onWizardVisibilityChanged(false) } }
     var setupFlow by rememberSaveable(stateSaver = FirstSetupState.Saver) { mutableStateOf(FirstSetupState()) }
     val hasBundledTavern = remember(context) { EmbeddedHost.hasBundledTavern(context) }
     fun returnToParent() {
@@ -392,7 +397,7 @@ fun EmbeddedSettingsPage(
         },
     ) {
         StartupRecoveryNotice(operations, ::retryStartupRecovery)
-        if (visiblePage == "home" || visiblePage == "manage") {
+        if (visiblePage == "manage") {
         SectionHeader("本机酒馆")
         ListGroup {
             ListRow(
@@ -415,23 +420,26 @@ fun EmbeddedSettingsPage(
 
         }
         if (visiblePage == "home") {
-            if (instance?.managed == true) {
-                GlassPrimaryButton(
-                    text = if (instance?.httpReady == true) "打开酒馆" else "管理本机酒馆",
-                    enabled = !operations.busy,
-                    onClick = {
-                        if (instance?.httpReady == true) {
-                            activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
-                        } else page = "manage"
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                ListGroup {
-                    ListRow(title = "开始使用", subtitle = "从网络获取或导入已有酒馆，原文件保留。电脑初始化的支持状态可在下一步查看。")
-                }
-                GlassPrimaryButton(text = "添加我的酒馆", enabled = instance != null && !operations.busy,
-                    onClick = { setupFlow = FirstSetupState(); operations.notice = ""; page = "setup" }, modifier = Modifier.fillMaxWidth())
+            TavernHomeSummary(
+                status = status, managed = instance?.managed == true,
+                version = instance?.version.orEmpty(), source = displaySource,
+                action = if (instance?.managed != true) "添加我的酒馆"
+                    else if (instance?.httpReady == true) "打开酒馆" else "管理本机酒馆",
+                enabled = !operations.busy && (instance?.managed == true || instance != null && operations.recoveryChecked),
+                onAction = {
+                    if (instance?.managed != true) {
+                        setupFlow = FirstSetupState(); operations.notice = ""; page = "setup"
+                    } else if (instance?.httpReady == true) {
+                        activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
+                    } else page = "manage"
+                },
+            )
+            if (instance?.accessUri?.isNotBlank() == true) {
+                if (sourceReadPermissionValid == true) {
+                    SectionCaption("来源读取授权有效；运行使用应用专属副本。")
+                } else SetupNotice("来源授权需要核对", if (sourceReadPermissionValid == false)
+                    "来源文件夹读取授权已失效；已有运行副本保留，重新导入前需重新授权。"
+                    else "来源文件夹读取授权尚未核实；已有运行副本保留。", warning = true)
             }
             if (setupFlow.taskId.isNotEmpty()) {
                 GlassSecondaryButton(text = "查看本次安装进度与结果", onClick = {
@@ -441,7 +449,7 @@ fun EmbeddedSettingsPage(
             }
             SectionHeader("管理")
             ListGroup {
-                if (instance?.managed == true) {
+                if (instance?.managed == true && instance?.httpReady == true) {
                     ListRow(title = "运行与更新", subtitle = "启停服务、查看位置与更新版本",
                         onClick = { page = "manage" }, trailing = { TrailingChevron() })
                     RowDivider()
@@ -459,7 +467,7 @@ fun EmbeddedSettingsPage(
         }
         if (visiblePage == "home" && instance?.managed != true) {
             if (hasBundledTavern) {
-            SectionHeader("随包版本")
+            SetupDetails("其他安装方式 · 随包版本") {
             ListGroup {
                 ListRow(
                     title = "准备随包酒馆",
@@ -479,6 +487,7 @@ fun EmbeddedSettingsPage(
                 )
             }
             }
+            }
         }
         if (visiblePage == "manage" && instance?.managed == true) {
             SectionHeader("实例与位置")
@@ -486,6 +495,16 @@ fun EmbeddedSettingsPage(
                 ListRow(title = "运行目录", subtitle = instance?.installPath?.ifBlank { "尚未建立" })
                 RowDivider()
                 ListRow(title = "资料目录", subtitle = instance?.dataRoot?.ifBlank { "尚未建立" })
+            }
+            ListGroup {
+                ListRow(title = "更换酒馆来源", subtitle = "重新选择下载或导入来源；确认前不会修改当前实例",
+                    onClick = if (operations.busy || !operations.recoveryChecked || !setupHistoryLoaded || sourceSwitchRecoveryNeeded) null else ({
+                        if (!operations.busy && operations.recoveryChecked && setupHistoryLoaded && !sourceSwitchRecoveryNeeded) {
+                            setupFlow = FirstSetupState()
+                            operations.notice = ""
+                            page = "setup"
+                        }
+                    }), trailing = { TrailingChevron() })
             }
             SectionHeader("更新")
             ListGroup {

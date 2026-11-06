@@ -33,6 +33,7 @@ import stsync.android.AppPreferences
 import stsync.android.AndroidSetupManager
 import stsync.android.NativeNode
 import stsync.android.RuntimeInstance
+import stsync.android.HostAtomicFileShadow
 import stsync.android.SafTavernCandidate
 import stsync.android.SetupTask
 import java.io.File
@@ -43,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Execute the unmodified outer page with real Store/Manager and narrow fault injection. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w360dp-h740dp")
+@Config(sdk = [34], qualifiers = "w360dp-h740dp", shadows = [HostAtomicFileShadow::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class EmbeddedSetupRecoveryPageTest {
@@ -59,6 +60,7 @@ class EmbeddedSetupRecoveryPageTest {
     private lateinit var originalHistory: ByteArray
     private lateinit var protectedFile: File
     private var expectedTaskIds = listOf("existing")
+    private var wizardVisible = false
 
     private class PickerRegistry : ActivityResultRegistry(), ActivityResultRegistryOwner {
         override val activityResultRegistry: ActivityResultRegistry get() = this
@@ -86,6 +88,7 @@ class EmbeddedSetupRecoveryPageTest {
         var recordedSource = ""
         var instanceReadFailures = 0
         var failAfterCompletedRecovery = false
+        var managedInstance = false
         override fun recoverInterrupted() {
             recoverCalls.incrementAndGet()
             recoveryGate?.let { check(it.await(10, TimeUnit.SECONDS)) { "test recovery gate timed out" } }
@@ -97,7 +100,7 @@ class EmbeddedSetupRecoveryPageTest {
         override fun readInstance(): RuntimeInstance {
             if (failAfterCompletedRecovery && manager.store.get("safe-recovery")?.state == "succeeded") error("完成后实例读取失败")
             if (instanceReadFailures > 0) { instanceReadFailures--; error("实例记录暂不可读") }
-            return RuntimeInstance(accessUri = recordedSource)
+            return RuntimeInstance(managed = managedInstance, accessUri = recordedSource)
         }
         override fun readRuntimeTasks() = emptyList<stsync.android.RuntimeTask>()
         override fun acquireReadPermission(uri: Uri) {
@@ -148,7 +151,8 @@ class EmbeddedSetupRecoveryPageTest {
                 LocalActivityResultRegistryOwner provides registry) {
                 GlassTheme(UiMaterial.Classic) {
                     CompositionLocalProvider(LocalReducedMotion provides true) {
-                        EmbeddedSettingsPage(node, operations, onOpenDevices = {})
+                        EmbeddedSettingsPage(node, operations, onOpenDevices = {},
+                            onWizardVisibilityChanged = { wizardVisible = it })
                     }
                 }
             }
@@ -158,6 +162,32 @@ class EmbeddedSetupRecoveryPageTest {
         // Paused Robolectric loopers need explicit main-thread synchronization
         // for IO continuations, not only Compose frame advancement.
         rule.waitUntil(10_000) { rule.runOnIdle { operations.recoveryChecked && !operations.busy } }
+    }
+
+    @Test fun wizardNavigationHidesGlobalTabsUntilReturningHome() {
+        content(); ready()
+        rule.runOnIdle { assertFalse(wizardVisible) }
+        add()
+        rule.runOnIdle { assertTrue(wizardVisible) }
+        rule.onNodeWithText("从网络获取").performScrollTo().performClick()
+        rule.runOnIdle { assertTrue(wizardVisible); rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.runOnIdle { assertTrue(wizardVisible); rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.runOnIdle { assertFalse(wizardVisible) }
+        assertProtected()
+    }
+
+    @Test fun existingInstanceCanReviewReplacementWithoutStartingOrLosingOldData() {
+        access.managedInstance = true
+        content(); ready()
+        rule.onNodeWithText("管理本机酒馆").performScrollTo().performClick()
+        rule.onNodeWithText("更换酒馆来源").performScrollTo().assertIsEnabled().performClick()
+        rule.runOnIdle { assertTrue(wizardVisible) }
+        rule.onNodeWithText("从网络获取").performScrollTo().performClick()
+        rule.onNodeWithTag("setup-replace-warning").assertIsDisplayed()
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.runOnIdle { assertFalse(wizardVisible) }
+        assertProtected()
     }
     private fun add() { rule.onNodeWithText("添加我的酒馆").performScrollTo().performClick() }
     private fun folder() {
@@ -184,10 +214,10 @@ class EmbeddedSetupRecoveryPageTest {
         rule.waitUntil(10_000) { access.historyReads.get() > reads }
         assertEquals(1, access.recoverCalls.get())
         assertFalse(operations.recoveryChecked)
-        add()
-        rule.onNodeWithText("从网络获取").assertHasNoClickAction()
+        rule.onNodeWithText("添加我的酒馆").assertIsNotEnabled()
         rule.onNodeWithText("重新核对安装记录").performScrollTo().performClick()
         ready()
+        add()
         rule.onNodeWithText("从网络获取").performScrollTo().performClick()
         rule.onNodeWithTag("setup-start").assertIsEnabled()
         assertEquals(2, access.recoverCalls.get())
@@ -230,6 +260,8 @@ class EmbeddedSetupRecoveryPageTest {
         operations.activeTaskId = "live"
         operations.recoveryError = "上次核对失败"
         manager.store.create(SetupTask("live", "github", "install", "downloading", "download", "正在下载"))
+        assertNotNull("Synthetic live task must persist before composing UI; uncommitted new file=" +
+            File(context.filesDir, "setup/tasks.json.new").exists(), manager.store.get("live"))
         content()
         rule.waitUntil(10_000) { access.historyReads.get() > 0 }
         rule.onNodeWithText("重新核对安装记录").performScrollTo().assertIsNotEnabled()

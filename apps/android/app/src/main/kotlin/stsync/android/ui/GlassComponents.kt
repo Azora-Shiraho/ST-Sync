@@ -298,7 +298,7 @@ fun GlassScaffold(
     title: String,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
-    bottomActions: (@Composable () -> Unit)? = null,
+    pageActions: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     AuroraBackground {
@@ -316,18 +316,15 @@ fun GlassScaffold(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
-                content = content,
-            )
-            if (bottomActions != null) {
-                GlassSurface(
-                    tier = GlassTier.Structure,
-                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-                    modifier = Modifier.fillMaxWidth().imePadding(),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                ) {
-                    bottomActions()
+            ) {
+                content()
+                // Page actions scroll with their context; only navigation stays at the bottom.
+                if (pageActions != null) {
+                    Column(Modifier.fillMaxWidth().imePadding(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        pageActions()
+                    }
                 }
-            } else {
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -391,19 +388,17 @@ fun AppBottomNavigation(
     onSelect: (String) -> Unit,
 ) {
     val palette = LocalGlassPalette.current
-    GlassSurface(
-        tier = GlassTier.Structure,
-        shape = RoundedCornerShape(22.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        contentPadding = PaddingValues(0.dp),
-    ) {
+    // A quiet edge-to-edge bar anchors the four destinations, without a floating card.
+    Surface(color = palette.solidSurface, tonalElevation = 0.dp) {
+      Column {
+        HorizontalDivider(color = palette.hairline)
         NavigationBar(
             containerColor = Color.Transparent,
             contentColor = palette.textPrimary,
             tonalElevation = 0.dp,
             windowInsets = NavigationBarDefaults.windowInsets,
         ) {
-            val items = listOf("tavern" to "首页", "devices" to "设备", "activity" to "活动", "settings" to "设置")
+            val items = listOf("tavern" to "酒馆", "devices" to "设备", "activity" to "活动", "settings" to "设置")
             items.forEach { (key, label) ->
                 val isSelected = selected == key
                 NavigationBarItem(
@@ -433,6 +428,7 @@ fun AppBottomNavigation(
             }
         }
     }
+  }
 }
 
 @Composable

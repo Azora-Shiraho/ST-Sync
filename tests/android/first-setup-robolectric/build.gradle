@@ -15,7 +15,7 @@ kotlin {
  compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
  sourceSets.main.kotlin {
   srcDir '../../../apps/android/app/src/main/kotlin'
-  include 'stsync/android/ui/NavigationMotion.kt', 'stsync/android/ui/NavigationMotionPolicy.kt', 'stsync/android/ui/GlassTheme.kt', 'stsync/android/ui/GlassComponents.kt', 'stsync/android/ui/FirstSetupPage.kt', 'stsync/android/SetupSafAccess.kt', 'stsync/android/ui/TavernOperationModel.kt'
+  include 'stsync/android/ui/NavigationMotion.kt', 'stsync/android/ui/NavigationMotionPolicy.kt', 'stsync/android/ui/GlassTheme.kt', 'stsync/android/ui/GlassComponents.kt', 'stsync/android/ui/TavernPresentation.kt', 'stsync/android/ui/FirstSetupPage.kt', 'stsync/android/SetupSafAccess.kt', 'stsync/android/ui/TavernOperationModel.kt'
  }
 }
 dependencies {

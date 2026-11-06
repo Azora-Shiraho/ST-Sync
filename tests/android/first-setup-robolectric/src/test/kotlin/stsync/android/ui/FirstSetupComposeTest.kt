@@ -107,11 +107,34 @@ class FirstSetupComposeTest {
         chooseNetwork()
         rule.onNodeWithTag("setup-step").assertTextContains("第 2 步", substring = true)
         assertEquals(0, starts)
-        rule.onNodeWithTag("setup-replace-warning").assertIsDisplayed()
-        rule.onNodeWithTag("setup-start").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.onNodeWithTag("setup-replace-warning").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("setup-start").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         rule.onNodeWithTag("setup-step").assertTextContains("第 3 步", substring = true)
         rule.onNodeWithTag("setup-start").assertDoesNotExist()
         rule.runOnIdle { assertEquals(1, starts); assertEquals("task-1", state.taskId) }
+    }
+
+    @Test fun confirmationKeepsFilePromiseVisibleAndLetsUserExpandFullPaths() {
+        show(); chooseNetwork()
+        rule.onNodeWithText("原文件与资料").assertExists()
+        rule.onNodeWithText("旧资料保持保留", substring = true).assertExists()
+        rule.onNodeWithText("/data/user/0/stsync.android/files/embedded/tavern").assertDoesNotExist()
+        rule.onNodeWithTag("setup-details").performScrollTo().performClick()
+        rule.onNodeWithText("/data/user/0/stsync.android/files/embedded/tavern").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("https://registry.npmjs.org").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("setup-start").assertIsEnabled()
+        assertEquals(0, starts)
+    }
+
+    @Test fun terminalDetailIsVisibleExactlyOnceWhenNoticeRepeatsIt() {
+        state = FirstSetupState(step = FirstSetupStep.Progress, source = FirstSetupSource.Folder, taskId = "task")
+        val evidenceLimit = "来源未提供内容快照证明，未知长度无法排除截断"
+        progress = FirstSetupProgress("succeeded", "complete", evidenceLimit)
+        notice = evidenceLimit
+        show()
+        rule.onAllNodesWithText(evidenceLimit).assertCountEquals(1)
+        rule.onNodeWithTag("setup-result-action").assertIsEnabled()
+        assertEquals(0, starts)
     }
 
     @OptIn(ExperimentalTestApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -121,7 +144,7 @@ class FirstSetupComposeTest {
         rule.onNodeWithText("从网络获取").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         rule.onNodeWithText("从网络获取").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
         rule.onNodeWithTag("setup-step").assertTextContains("第 2 步", substring = true)
-        rule.onNodeWithTag("setup-start").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        rule.onNodeWithTag("setup-start").performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         rule.onNodeWithTag("setup-start").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
         rule.onNodeWithTag("setup-step").assertTextContains("第 3 步", substring = true)
         assertEquals(1, starts)
@@ -137,7 +160,7 @@ class FirstSetupComposeTest {
     @Test fun sourceScreenDoesNotOfferUnavailableComputerOrTargetActions() {
         show()
         rule.onNodeWithText("从电脑完整初始化").performScrollTo().assertHasNoClickAction()
-        rule.onNodeWithText("自选运行目标").performScrollTo().assertHasNoClickAction()
+        rule.onNodeWithText("自选运行目标尚未支持", substring = true).performScrollTo().assertHasNoClickAction()
         rule.onNodeWithText("查看电脑初始化说明").performScrollTo().performClick()
         assertEquals(1, computer)
         assertEquals(0, starts)
@@ -187,7 +210,7 @@ class FirstSetupComposeTest {
         rule.onNodeWithText("所选目录").assertIsSelected()
         rule.onNodeWithTag("setup-start").assertIsEnabled()
         assertEquals(0, starts)
-        rule.onNodeWithTag("setup-start").performClick()
+        rule.onNodeWithTag("setup-start").performScrollTo().performClick()
         assertEquals(1, starts)
     }
 
@@ -268,7 +291,7 @@ class FirstSetupComposeTest {
         show()
         rule.onNodeWithText("运行副本已准备好").assertExists()
         rule.onNodeWithText("来源未提供内容快照证明", substring = true).assertExists()
-        rule.onNodeWithTag("setup-result-action").assertTextEquals("前往运行与更新").performClick()
+        rule.onNodeWithTag("setup-result-action").performScrollTo().assertTextEquals("前往运行与更新").performClick()
         assertEquals(1, manage)
         assertEquals(0, starts)
     }
@@ -304,14 +327,14 @@ class FirstSetupComposeTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h568dp-night")
-    fun largeTextOnNarrowDarkScreenKeepsConfirmationVisibleAndLongChoicesScrollable() {
+    fun largeTextOnNarrowDarkScreenKeepsPageActionsAndLongChoicesScrollable() {
         state = FirstSetupState().choose(FirstSetupSource.Folder)
         candidates = listOf("很长的来源目录/另一个层级/备份资料/我的酒馆实例")
         show(fontScale = 2f)
-        rule.onNodeWithTag("setup-start").assertIsDisplayed().assertIsNotEnabled()
-        rule.onNodeWithTag("setup-replace-warning").assertIsDisplayed()
+        rule.onNodeWithTag("setup-start").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        rule.onNodeWithTag("setup-replace-warning").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText(candidates.single()).performScrollTo().assertIsDisplayed().performClick()
-        rule.onNodeWithTag("setup-start").assertIsDisplayed().assertIsEnabled()
+        rule.onNodeWithTag("setup-start").performScrollTo().assertIsDisplayed().assertIsEnabled()
         rule.onNodeWithText("旧资料保持保留", substring = true).performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("setup-step").performScrollTo()
         capture("07-dark-large-text.png")

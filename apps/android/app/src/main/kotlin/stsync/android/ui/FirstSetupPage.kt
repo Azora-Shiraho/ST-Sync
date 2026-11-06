@@ -107,6 +107,7 @@ internal fun FirstSetupPage(
     contextRecovery: (@Composable () -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
+    val palette = LocalGlassPalette.current
     val successful = progress?.state == "succeeded"
     val running = busy && progress?.state in setOf("queued", "running", "downloading", "importing", "dependencies", "switching")
     val stepLabel = when (state.step) {
@@ -114,7 +115,6 @@ internal fun FirstSetupPage(
         FirstSetupStep.Confirm -> "第 2 步，共 3 步 · 确认安装"
         FirstSetupStep.Progress -> "第 3 步，共 3 步 · 进度与结果"
     }
-    // Every step starts at its own top, including after returning from a long list.
     key(state.step) {
         GlassScaffold(
             title = when (state.step) {
@@ -123,11 +123,11 @@ internal fun FirstSetupPage(
                 FirstSetupStep.Progress -> if (progress?.state in setOf("succeeded", "failed", "cancelled", "interrupted", "needs_confirmation")) "安装结果" else "安装进度"
             },
             onBack = onBack,
-            bottomActions = if (state.step == FirstSetupStep.Source) null else ({
+            pageActions = if (state.step == FirstSetupStep.Source) null else ({
                 if (state.step == FirstSetupStep.Confirm) {
                     if (replacingInstance && contextReady) {
-                        Text("将停止当前酒馆；旧资料保留，程序切换前保存恢复点。",
-                            style = MaterialTheme.typography.bodySmall, color = LocalGlassPalette.current.warning,
+                        Text("将停止当前酒馆；旧资料保留，切换前保存恢复点。",
+                            style = MaterialTheme.typography.bodySmall, color = palette.warning,
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("setup-replace-warning"))
                     }
                     GlassPrimaryButton(
@@ -146,8 +146,7 @@ internal fun FirstSetupPage(
                 }
             }),
         ) {
-            Text(stepLabel, style = MaterialTheme.typography.labelLarge,
-                color = LocalGlassPalette.current.textSecondary,
+            Text(stepLabel, style = MaterialTheme.typography.labelMedium, color = palette.textSecondary,
                 modifier = Modifier.testTag("setup-step").semantics { heading() })
             if (!contextReady) {
                 if (contextRecovery != null) contextRecovery()
@@ -155,82 +154,77 @@ internal fun FirstSetupPage(
             }
             when (state.step) {
                 FirstSetupStep.Source -> {
-                    ListGroup {
-                        ListRow("从哪里添加？", "先选来源，下一步确认运行位置。确认前不会下载或导入。")
-                    }
-                    ListGroup {
-                        ListRow("从网络获取", "推荐首次使用 · 下载酒馆程序与手机依赖",
-                            onClick = if (busy || recoveryNeeded || !contextReady) null else ({ onStateChange(state.choose(FirstSetupSource.Network)) }),
-                            trailing = { TrailingChevron() })
-                        RowDivider()
-                        ListRow("从已有文件夹导入", "选择手机上已有的酒馆目录；原文件保留",
-                            onClick = if (busy || recoveryNeeded || !contextReady) null else ({
-                                onStateChange(state.choose(FirstSetupSource.Folder))
-                                onChooseFolder()
-                            }), trailing = { TrailingChevron() })
-                    }
-                    SectionHeader("尚未开放")
-                    ListGroup {
-                        ListRow("从电脑完整初始化", "尚未接通，连接电脑不会自动传输或安装。")
-                        RowDivider()
-                        ListRow("自选运行目标", "尚未支持。当前仅使用应用专属运行副本。")
-                    }
-                    GlassSecondaryButton("查看电脑初始化说明", onComputerInfo, modifier = Modifier.fillMaxWidth())
-                    SectionCaption("手机文件夹是读取来源，不是安装目标。通用文件接收不能代替完整初始化。")
+                    Text("选择添加方式", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                    Text("先选来源，再确认运行位置。确认前不会下载或导入。",
+                        style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                    val enabled = !busy && !recoveryNeeded && contextReady
+                    SetupChoice("从网络获取", "下载酒馆程序，并准备这台手机需要的依赖。", SetupGlyph.Download,
+                        enabled, { onStateChange(state.choose(FirstSetupSource.Network)) }, recommended = true)
+                    SetupChoice("从已有文件夹导入", "导入手机上的已有目录，原文件保留。", SetupGlyph.Folder,
+                        enabled, {
+                            onStateChange(state.choose(FirstSetupSource.Folder))
+                            onChooseFolder()
+                        })
+                    SetupNotice("从电脑完整初始化", "尚未开放。当前不会通过旧版文件接收安装酒馆。")
+                    GlassTextButton("查看电脑初始化说明", onComputerInfo)
+                    Text("自选运行目标尚未支持。文件夹是读取来源，运行使用应用专属副本。",
+                        style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                 }
                 FirstSetupStep.Confirm -> {
-                    SectionHeader("来源")
                     if (state.source == FirstSetupSource.Network) {
-                        ListGroup {
-                            ListRow("从网络获取", "下载酒馆程序，并为这台手机准备依赖。需要联网和可用空间。")
-                            RowDivider()
-                            ListRow("程序下载源", downloadSource)
-                            RowDivider()
-                            ListRow("依赖下载源", dependencySource)
-                        }
-                        GlassSecondaryButton("修改下载设置", onDownloadSettings, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                        SetupFact("添加方式", "从网络获取")
+                        Text("获取已验证版本的酒馆程序，再准备手机依赖。需要联网和可用空间。",
+                            style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                     } else {
-                        ListGroup {
-                            ListRow(if (scanning) "正在检查来源文件夹" else "选择要导入的酒馆",
-                                if (scanning) "只读取目录信息，不会开始安装。" else if (candidates.isEmpty())
-                                    "尚无可确认的目录。请选择包含 server.js 和锁文件的酒馆目录，或其父目录。"
-                                else "找到 ${candidates.size} 个候选。选中一个，再点击底部确认导入。")
-                            if (candidates.isNotEmpty()) {
+                        SetupFact("添加方式", "从已有文件夹导入")
+                        Text(if (scanning) "正在检查来源文件夹，不会开始安装。" else if (candidates.isEmpty())
+                            "尚无可确认的目录。请选择包含 server.js 和锁文件的酒馆目录，或其父目录。"
+                            else "找到 ${candidates.size} 个候选。选择一个目录后再确认导入。",
+                            style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                        if (candidates.isNotEmpty()) {
+                            ListGroup {
                                 Column(Modifier.selectableGroup()) {
-                                    candidates.forEach { path ->
-                                        RowDivider()
+                                    candidates.forEachIndexed { index, path ->
+                                        if (index > 0) RowDivider()
                                         val selected = state.candidateGeneration == selectionGeneration && state.candidatePath == path
                                         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
                                             .selectable(selected = selected, enabled = !busy, role = Role.RadioButton,
                                                 onClick = { onStateChange(state.copy(candidatePath = path, candidateGeneration = selectionGeneration)) })
-                                            .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            .padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                             RadioButton(selected = selected, onClick = null, enabled = !busy)
-                                            Text(path.ifEmpty { "所选目录" }, Modifier.weight(1f).padding(start = 12.dp),
-                                                color = LocalGlassPalette.current.textPrimary)
+                                            Text(path.ifEmpty { "所选目录" }, Modifier.weight(1f).padding(start = 8.dp),
+                                                style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
                                         }
                                     }
                                 }
                             }
                         }
                         if (scanning && !LocalReducedMotion.current) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        GlassSecondaryButton(if (scanning) "重新选择来源" else "选择其他来源文件夹", onChooseFolder,
-                            enabled = !busy || scanning, modifier = Modifier.fillMaxWidth())
+                        GlassTextButton(if (scanning) "重新选择来源" else "选择其他来源文件夹", onChooseFolder,
+                            enabled = !busy || scanning)
                     }
-                    SectionHeader("运行位置")
-                    ListGroup {
-                        ListRow("应用专属运行副本", installPath)
-                        RowDivider()
-                        ListRow("自选目标暂不可用", "不会在所选来源文件夹中直接运行，也不会修改来源文件。")
-                        RowDivider()
-                        ListRow("资料保留", if (replacingInstance)
-                            "将停止当前酒馆，保留源码恢复点并切换运行副本。旧资料保持保留；来源资料与旧资料不会自动合并。"
-                            else "用户资料与程序分开保留。安装后仍需到运行页启动酒馆。")
+                    SetupFact("运行位置", "应用专属运行副本")
+                    Text("自选目标暂不可用；不会在所选来源文件夹中直接运行，也不会修改来源文件。",
+                        style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    SetupNotice("原文件与资料", if (replacingInstance)
+                        "将停止当前酒馆，保留源码恢复点并切换运行副本。旧资料保持保留；来源目录中的资料不会自动合并。"
+                        else "原文件保留，用户资料与程序分开存放。准备完成后仍需手动启动酒馆。")
+                    if (state.source == FirstSetupSource.Folder) Text(
+                        "导入会核对目录和可取得的文件长度，但不代表来源快照一致性或全部插件兼容性已经验证。",
+                        style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    SetupDetails("查看路径与下载详情") {
+                        SetupFact("运行目录", installPath)
+                        if (state.source == FirstSetupSource.Network) {
+                            SetupFact("程序下载源", downloadSource)
+                            SetupFact("依赖下载源", dependencySource)
+                            GlassTextButton("修改下载设置", onDownloadSettings, enabled = !busy)
+                        } else SetupFact("来源目录", state.candidatePath?.ifEmpty { "所选目录" } ?: "未确认来源")
                     }
-                    if (state.source == FirstSetupSource.Folder) SectionCaption("导入会核对目录和可取得的文件长度，但不代表来源快照一致性或全部插件兼容性已经验证。")
                 }
                 FirstSetupStep.Progress -> {
-                    SectionCaption(if (state.source == FirstSetupSource.Network) "来源：网络获取"
-                        else "来源：文件夹 · ${state.candidatePath?.ifEmpty { "所选目录" } ?: "已确认的来源"}")
+                    Text(if (state.source == FirstSetupSource.Network) "来源：网络获取"
+                        else "来源：文件夹 · ${state.candidatePath?.ifEmpty { "所选目录" } ?: "未确认来源"}",
+                        style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                     val title = when {
                         progress == null -> if (contextReady) "未找到本次安装记录" else "正在读取安装记录"
                         successful -> "运行副本已准备好"
@@ -242,25 +236,27 @@ internal fun FirstSetupPage(
                         progress.state == "needs_confirmation" -> "需要确认后继续"
                         else -> "请核对安装状态"
                     }
-                    ListGroup(Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("setup-progress")) {
-                        ListRow(title, progress?.detail ?: "若记录无法读取，请到安装记录检查。不会按当前酒馆状态推断这次任务成功。")
-                    }
+                    SetupNotice(title, progress?.detail ?: "记录无法读取，请到安装记录检查。不会按当前酒馆状态推断本次任务成功。",
+                        warning = progress?.state in setOf("failed", "interrupted", "needs_confirmation"),
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("setup-progress"))
                     if (running && !LocalReducedMotion.current) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("setup-animation"))
-                    SectionCaption(if (successful) "安装完成不等于已经运行。下一步到运行与更新页启动酒馆。"
-                        else if (running) "返回或切换页面不会取消任务。请尽量保持应用在前台；应用关闭后的中断可到安装记录检查。"
-                        else "请到安装记录核对原因与下一步。不会自动创建新任务、采用未核验暂存或替换资料。")
+                    Text(if (successful) "准备已完成，酒馆尚未自动启动。"
+                        else if (running) "返回不会取消任务。请保持应用在前台，中断后可到安装记录检查。"
+                        else "原文件与记录保留。请到安装记录核对原因、继续或恢复。不会自动重放失败任务。",
+                        style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                     if (running) GlassSecondaryButton(
                         if (progress?.cancelRequested == true) "正在等待取消" else "取消安装", onCancel,
                         enabled = progress?.cancelRequested != true, modifier = Modifier.fillMaxWidth())
-                    if (successful) ListGroup { ListRow("运行位置", installPath) }
+                    if (successful) SetupDetails("查看运行位置") { SetupFact("运行目录", installPath) }
                 }
             }
             if (recoveryNeeded) {
-                ListGroup { ListRow("先核对上次切换", "有未完成或无法读取的恢复记录。原文件保留，暂不创建新安装任务。") }
-                GlassSecondaryButton("前往核对恢复记录", onHistory, modifier = Modifier.fillMaxWidth())
+                SetupNotice("先核对上次切换", "有未完成或无法读取的恢复记录，原文件保留，暂不创建新安装任务。", warning = true)
+                GlassTextButton("前往核对恢复记录", onHistory)
             }
-            if (notice.isNotBlank()) {
-                ListGroup(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { ListRow("提示", notice) }
+            // The terminal detail is already visible above; never repeat it in a second card.
+            if (notice.isNotBlank() && (state.step != FirstSetupStep.Progress || notice != progress?.detail)) {
+                SetupNotice("提示", notice, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
     }
