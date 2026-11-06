@@ -106,7 +106,8 @@ struct Fixture {
     SyncPreviewRequest preview(const fs::path& root) {
         SyncPreviewRequest request; request.mappingRange = profile(root).mappings.front().range;
         request.mappingId = "activation-map"; request.devicePair = "fixture-peer";
-        request.sourceRoot = q(root/"data"); request.targetRoot = q(peer); request.dataSpaceRoot = q(root);
+        request.sourceRoot = q((fs::canonical(root)/"data").lexically_normal());
+        request.targetRoot = q(peer); request.dataSpaceRoot = q(fs::canonical(root));
         return request;
     }
     void scan(const fs::path& root) {
@@ -141,9 +142,16 @@ static void firstSaveAndIsolation(const fs::path& root) {
     SyncExecuteSummary result; bool finished=false;
     QObject::connect(f.controller(), &SyncController::executionFinished, f.window.get(),
         [&](const SyncExecuteSummary& value) { result=value; finished=true; });
+    QObject::connect(f.controller(), &SyncController::executionFailed, f.window.get(),
+        [&](const QString& message) { result.failure=message; });
     f.controller()->start_execution(f.execution(f.b)); pump([&] { return !f.controller()->busy(); });
+    if (!finished || !result.ok || result.copied != 1)
+        std::cerr << "Synthetic sync diagnostic: finished=" << finished << " copied=" << result.copied
+                  << " failure=" << result.failure.toStdString() << '\n';
     CHECK(finished && result.ok && result.copied==1); CHECK(read(f.peer/"item.txt")=="new B local");
-    CHECK(result.journal.startsWith(q(f.b)+"/")); CHECK(fs::exists(path_from_utf8(result.journal.toStdString())));
+    const auto journalRelative = relative_inside(path_to_utf8(f.b), result.journal.toStdString());
+    CHECK(journalRelative && !journalRelative->empty());
+    CHECK(fs::is_regular_file(path_from_utf8(result.journal.toStdString())));
     CHECK(read(BaselineStore(f.a).baseline_path(old.mapping_id))==oldBytes);
     CHECK(fs::exists(BaselineStore(f.b).directory()));
     CHECK(!BaselineStore(f.b).stored_mappings().empty());
@@ -288,7 +296,7 @@ static void unsafeRunnerDataPath(const fs::path& root) {
     CHECK(runner.spec()->instance_directory==f.b/"tavern" && runner.spec()->data_directory==f.b/"data");
     CHECK(runner.spec()->entry_relative_path=="server.js");
     CHECK(ManagedSourcePauseTestAccess::revision(runner)>revision);
-    CHECK(ProfileStore(f.file).load()->profile.data_space_root==path_to_utf8(f.b));
+    CHECK(path_from_utf8(ProfileStore(f.file).load()->profile.data_space_root).lexically_normal()==f.b.lexically_normal());
     CHECK(read(f.a/"data/a.txt")=="A stays intact" && read(f.b/"data/b.txt")=="B stays intact");
     CHECK(read(f.peer/"peer.txt")=="peer stays intact" && !fs::exists(tx_work_root(f.b)));
     std::cout << "PASS unsafe runner data path rejected before save/reload/file-switch/startup publication; corrected binding activates\n";
@@ -394,7 +402,7 @@ static void startupReceiptBinding(const fs::path& root) {
     CHECK(!store.load(candidate.active_instance_id()).record.has_value());
     const auto intentOnlyBytes=read(store.file_for(candidate.active_instance_id()));
     { MainWindow window(nullptr,q(file));
-      CHECK(window.profile().data_space_root==candidate.data_space_root);
+      CHECK(path_from_utf8(window.profile().data_space_root).lexically_normal()==path_from_utf8(candidate.data_space_root).lexically_normal());
       CHECK(window.syncController()->data_space()==q(root/"A"));
       CHECK(!window.tavernRunner()->busy());
       CHECK(read(store.file_for(candidate.active_instance_id()))==intentOnlyBytes); }
@@ -412,7 +420,7 @@ static void startupReceiptBinding(const fs::path& root) {
     }
     receipt.entry_relative_path="server.js"; CHECK(store.save_record(receipt));
     const auto saved=read(store.file_for(receipt.instance_id));
-    { MainWindow window(nullptr,q(file)); CHECK(window.profile().data_space_root==candidate.data_space_root);
+    { MainWindow window(nullptr,q(file)); CHECK(path_from_utf8(window.profile().data_space_root).lexically_normal()==path_from_utf8(candidate.data_space_root).lexically_normal());
       CHECK(window.syncController()->data_space()==q(root/"A")); CHECK(!window.tavernRunner()->busy());
       CHECK(read(store.file_for(receipt.instance_id))==saved); }
     fs::remove(store.file_for(receipt.instance_id));
@@ -440,7 +448,7 @@ static void receiptDataIdentity(const fs::path& root) {
         { MainWindow window(nullptr,q(file));
           CHECK(!window.tavernRunner()->busy());
           if(accepted) {
-              CHECK(window.profile().data_space_root==p.data_space_root);
+              CHECK(path_from_utf8(window.profile().data_space_root).lexically_normal()==path_from_utf8(p.data_space_root).lexically_normal());
               CHECK(window.syncController()->data_space()==q(root/"A")); CHECK(window.tavernRunner()->spec());
           } else {
               CHECK(window.profile().data_space_root.empty()); CHECK(window.syncController()->data_space().isEmpty());
@@ -588,9 +596,28 @@ static void setupAndSettings(const fs::path& root) {
     CHECK(settings.profilePath()==settingsPath && settings.profileName()==settingsName); setup.reject();
     std::cout << "PASS Settings busy refusal preserves profile hints; Setup committer refusal has no fallback write/publication\n";
 }
+static void settingsExplicitProfile(const fs::path& root) {
+    const auto file = root/"explicit-profile.json";
+    const auto first = root/"first", second = root/"second";
+    CHECK(ProfileStore(file).save(profile(first)).ok);
+    SettingsPage page(nullptr, q(file));
+    page.activate();
+    CHECK(path_from_utf8(page.editedProfile().data_space_root).lexically_normal() == first.lexically_normal());
+    CHECK(ProfileStore(file).save(profile(second)).ok);
+    page.activate();
+    CHECK(path_from_utf8(page.editedProfile().data_space_root).lexically_normal() == second.lexically_normal());
+    SettingsPage absent(nullptr, q(root/"missing-profile.json"));
+    absent.activate();
+    CHECK(absent.editedProfile().data_space_root.empty());
+    CHECK(absent.editedProfile().instances.empty());
+    Fixture missing(root/"window-without-profile", false);
+    CHECK(missing.window->settingsPage()->editedProfile().data_space_root.empty());
+    CHECK(missing.window->settingsPage()->editedProfile().instances.empty());
+    std::cout << "PASS Settings explicit profile load/reload and missing profile never use a default archive\n";
+}
 int main(int argc,char** argv) {
     try {
-        QTemporaryDir temporary; CHECK(temporary.isValid()); const auto root=path_from_utf8(temporary.path().toStdString());
+        QTemporaryDir temporary; CHECK(temporary.isValid()); const auto root=fs::canonical(path_from_utf8(temporary.path().toStdString()));
         for (const auto* name : {"HOME","USERPROFILE","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","APPDATA","LOCALAPPDATA"}) {
             const auto directory=root/name; fs::create_directories(directory); qputenv(name,q(directory).toUtf8());
         }
@@ -600,6 +627,8 @@ int main(int argc,char** argv) {
         qputenv("QT_QPA_PLATFORM","offscreen"); verification::enable_offline();
         QApplication app(argc,argv); app.setQuitOnLastWindowClosed(false); AppSettings::instance().setOnboardingCompleted(true);
         std::cout << std::unitbuf;
+        settingsExplicitProfile(root/"settings-explicit");
+        if (app.arguments().contains(QStringLiteral("--settings-profile-only"))) return 0;
         firstSaveAndIsolation(root/"first"); busyReentry(root/"preview",false); busyReentry(root/"execute",true);
         journalRefusal(root/"unfinished",false); journalRefusal(root/"malformed",true);
         unreadableJournalAndFinished(root/"unreadable"); persistenceAndPaths(root/"persistence"); unsafeRunnerDataPath(root/"unsafe-data"); busyOwners(root/"owners"); runnerAndClosing(root/"runner");

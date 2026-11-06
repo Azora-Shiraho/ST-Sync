@@ -297,7 +297,7 @@ QWidget* SyncPage::buildContextStrip() {
     auto* headerLayout = new FlowLayout(headerRow);
     headerLayout->setContentsMargins(0, 0, 0, 0);
     headerLayout->setSpacing(theme.scaled(t.spaceSm));
-    auto* sectionTitle = new Label(QStringLiteral("连接与范围"), TextRole::kSection, headerRow);
+    auto* sectionTitle = new Label(QStringLiteral("1 · 连接设备与选择范围"), TextRole::kSection, headerRow);
     // The chips keep their full text width, so the explanation lives in a
     // tooltip instead of a caption that only fits at wide widths.
     sectionTitle->setToolTip(QStringLiteral("设备、连接方式与目录范围"));
@@ -312,6 +312,9 @@ QWidget* SyncPage::buildContextStrip() {
     m_previewPill->setStatus(Icon::kInfo, QStringLiteral("尚未预览"), StatusPill::Tone::kNeutral);
     headerLayout->addWidget(m_previewPill);
     card->body()->addWidget(headerRow);
+    auto* guidance = new Label(QStringLiteral("先连接手机并选择范围，再扫描差异；预览确认后才执行同步。"), TextRole::kCaption, card);
+    guidance->setWordWrap(true);
+    card->body()->addWidget(guidance);
     card->body()->addWidget(new Divider(card));
 
     // Compact context: which device and which shared content, plus the
@@ -337,11 +340,7 @@ QWidget* SyncPage::buildContextStrip() {
     m_nativeButton->setVariant(Button::Variant::kSecondary);
     m_nativeButton->setCompact(true);
     summaryLayout->addWidget(m_nativeButton);
-    m_legacyButton->setParent(summaryRow);
-    m_legacyButton->setVariant(Button::Variant::kGhost);
-    m_legacyButton->setCompact(true);
-    summaryLayout->addWidget(m_legacyButton);
-    m_contextToggle = new Button(QStringLiteral("范围详情"), summaryRow);
+    m_contextToggle = new Button(QStringLiteral("范围与高级选项"), summaryRow);
     m_contextToggle->setObjectName(QStringLiteral("syncContextToggle"));
     m_contextToggle->setVariant(Button::Variant::kGhost);
     m_contextToggle->setCompact(true);
@@ -355,6 +354,13 @@ QWidget* SyncPage::buildContextStrip() {
     auto* detailsLayout = new QVBoxLayout(m_contextDetails);
     detailsLayout->setContentsMargins(0, 0, 0, 0);
     detailsLayout->setSpacing(theme.scaled(t.spaceMd));
+    auto* legacyNotice = new Label(QStringLiteral("兼容客户端接收只保存到暂存区，不是手机完整初始化。"), TextRole::kCaption, m_contextDetails);
+    legacyNotice->setWordWrap(true);
+    detailsLayout->addWidget(legacyNotice);
+    m_legacyButton->setParent(m_contextDetails);
+    m_legacyButton->setVariant(Button::Variant::kGhost);
+    m_legacyButton->setCompact(true);
+    detailsLayout->addWidget(m_legacyButton, 0, Qt::AlignLeft);
     connect(m_contextToggle, &QAbstractButton::toggled, m_contextDetails, &QWidget::setVisible);
     m_contextDetails->hide();
     card->body()->addWidget(m_contextDetails);

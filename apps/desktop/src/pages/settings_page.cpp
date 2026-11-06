@@ -2,6 +2,7 @@
 
 #include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -81,7 +82,8 @@ QWidget* settingRow(const QString& label, const QString& hint, QWidget* control,
 
 }  // namespace
 
-SettingsPage::SettingsPage(QWidget* parent) : Page(parent) {
+SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
+    : Page(parent), m_profileFile(profile_file.isEmpty() ? default_profile_file() : profile_file) {
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
@@ -393,9 +395,13 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
 }
 
 void SettingsPage::activate() {
+    QElapsedTimer profileRead;
+    const bool profiling = property("stsyncNavigationProfiling").toBool();
+    if (profiling) profileRead.start();
     if (!m_profileInjected) {
         loadStoredProfile();
     }
+    if (profiling) setProperty("stsyncProfileIoNs", profileRead.nsecsElapsed());
     syncFromSettings();
     refreshSystemFacts();
     computeProfile();
@@ -431,7 +437,7 @@ void SettingsPage::setProfileSaveError(const QString& message) {
 }
 
 void SettingsPage::loadStoredProfile() {
-    const ProfileStore store(path_from_utf8(profile_root_text(default_profile_file())));
+    const ProfileStore store(path_from_utf8(profile_root_text(m_profileFile)));
     if (const std::optional<LoadedProfile> loaded = store.load(nullptr)) {
         m_profile = loaded->profile;
         m_saveStatus->setText(loaded->recovered_from_backup

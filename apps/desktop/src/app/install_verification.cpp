@@ -502,11 +502,11 @@ InstallVerificationReport runInstallVerification(const InstallVerificationOption
             options.mirror_url);
 #if defined(_WIN32)
         if (tools.node.ok()) {
-            const char* inherited_path = std::getenv("PATH");
+            const std::string inherited_path = qgetenv("PATH").toStdString();
             dependency.environment.emplace_back("PATH",
                 path_to_utf8(tools.node.executable.parent_path()) + ";" +
                 path_to_utf8(tools.git.executable.parent_path()) + ";" +
-                (inherited_path != nullptr ? inherited_path : ""));
+                inherited_path);
         }
 #endif
         dependency.timeout_ms = options.dependency_timeout_ms;

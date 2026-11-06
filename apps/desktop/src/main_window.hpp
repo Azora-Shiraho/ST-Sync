@@ -34,7 +34,7 @@ namespace stsync::desktop {
 class NativeConnectionCoordinator;
 
 // Main window: left navigation with the fixed profile and connection footer,
-// the context toolbar, the page stack with a light fade between pages, and the
+// the context toolbar with a light fade, an immediately readable page stack, and the
 // expandable bottom task area.
 //
 // The window is also the owner of the directory profile: it is the only writer,
@@ -107,6 +107,7 @@ public:
     void activatePrimaryAction();
 
 signals:
+    void pageActivationProfiled(int index, qint64 nanoseconds);
     void shutdownAccepted();
     void shutdownBlocked();
 

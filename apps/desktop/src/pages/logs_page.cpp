@@ -126,6 +126,9 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
                                                  QStringLiteral("路径与错误信息可以选择和复制"),
                                                  nullptr, logCard));
     m_view = new SelectableText(logCard);
+    // Programmatic log notifications are records, not user-editable text.
+    // Retaining an undo command per inserted block wastes an unbounded history.
+    m_view->setUndoRedoEnabled(false);
     m_view->setMinimumHeight(theme.scaled(240.0));
     logCard->body()->addWidget(m_view, 1);
     // Copy and export live once, in the page header; the log card only holds the
@@ -169,6 +172,9 @@ void LogsPage::setDemoData(bool enabled) {
 }
 
 void LogsPage::appendLines(const QStringList& lines, bool keepScrollPosition) {
+    if (lines.isEmpty()) return;
+    QString appended;
+    int matching = 0;
     for (const QString& line : lines) {
         LogLine entry;
         if (line.contains(QLatin1String("[错误]"))) {
@@ -184,6 +190,10 @@ void LogsPage::appendLines(const QStringList& lines, bool keepScrollPosition) {
             entry.source = 3;
         }
         entry.text = line;
+        if (matchesFilter(entry)) {
+            appended += entry.text + QLatin1Char('\n');
+            ++matching;
+        }
         m_lines.append(entry);
     }
     if (keepScrollPosition) {
@@ -191,19 +201,38 @@ void LogsPage::appendLines(const QStringList& lines, bool keepScrollPosition) {
         // unless the view was already pinned to the newest line.
         const int previous = m_view->verticalScrollBar()->value();
         const bool atBottom = previous >= m_view->verticalScrollBar()->maximum() - 2;
-        applyFilter(true);
-        if (!atBottom) {
-            m_view->verticalScrollBar()->setValue(previous);
+        if (!appended.isEmpty()) {
+            // Extend the existing document. Replacing all historical text here
+            // invalidates its block layouts on every progress/log notification.
+            const QTextCursor selection = m_view->textCursor();
+            const int anchor = selection.anchor();
+            const int position = selection.position();
+            QTextCursor tail(m_view->document());
+            tail.movePosition(QTextCursor::End);
+            tail.insertText(appended);
+            QTextCursor restored(m_view->document());
+            restored.setPosition(anchor);
+            restored.setPosition(position, QTextCursor::KeepAnchor);
+            m_view->setTextCursor(restored);
+            m_view->verticalScrollBar()->setValue(atBottom ? m_view->verticalScrollBar()->maximum() : previous);
         }
+        m_shownCount += matching;
+        refreshCount();
         return;
     }
     applyFilter(false);
 }
 
-void LogsPage::applyFilter(bool keepPosition) {
+bool LogsPage::matchesFilter(const LogLine& line) const {
     const int level = m_levelControl->currentIndex();
     const int source = m_sourceControl->currentIndex();
     const QString needle = m_searchEdit->text().trimmed();
+    return (level == 0 || line.level == level - 1) &&
+           (source == 0 || line.source == source - 1) &&
+           (needle.isEmpty() || line.text.contains(needle, Qt::CaseInsensitive));
+}
+
+void LogsPage::applyFilter(bool keepPosition) {
     const int scroll = m_view->verticalScrollBar()->value();
     // An update appends lines to the same document, so the selection and the
     // caret are carried over instead of being reset by the rewrite.
@@ -214,15 +243,7 @@ void LogsPage::applyFilter(bool keepPosition) {
     QString text;
     int shown = 0;
     for (const LogLine& line : m_lines) {
-        if (level > 0 && line.level != level - 1) {
-            continue;
-        }
-        if (source > 0 && line.source != source - 1) {
-            continue;
-        }
-        if (!needle.isEmpty() && !line.text.contains(needle, Qt::CaseInsensitive)) {
-            continue;
-        }
+        if (!matchesFilter(line)) continue;
         text += line.text;
         text += QLatin1Char('\n');
         ++shown;
@@ -236,14 +257,13 @@ void LogsPage::applyFilter(bool keepPosition) {
         m_view->setTextCursor(restored);
         m_view->verticalScrollBar()->setValue(scroll);
     }
-    m_countLabel->setText(QStringLiteral("显示 %1 / 共 %2 行").arg(shown).arg(m_lines.size()));
+    m_shownCount = shown;
+    refreshCount();
 }
 
 void LogsPage::refreshCount() {
     m_countLabel->setText(QStringLiteral("显示 %1 / 共 %2 行")
-                              .arg(m_view->toPlainText().isEmpty()
-                                       ? 0
-                                       : m_view->toPlainText().count(QLatin1Char('\n')))
+                              .arg(m_shownCount)
                               .arg(m_lines.size()));
 }
 

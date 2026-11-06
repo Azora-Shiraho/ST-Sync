@@ -271,9 +271,9 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
     pump(120);
 
     // 1. Pages and the context toolbar.
-    const QVector<QString> expectedTitles{QStringLiteral("酒馆"), QStringLiteral("安装"),
-                                          QStringLiteral("同步"), QStringLiteral("设置"),
-                                          QStringLiteral("日志")};
+    const QVector<QString> expectedTitles{QStringLiteral("我的酒馆"), QStringLiteral("安装与更新"),
+                                          QStringLiteral("设备与同步"), QStringLiteral("应用设置"),
+                                          QStringLiteral("运行记录")};
     bool pagesOk = window->pageCount() == expectedTitles.size();
     QString pageDetail;
     for (int i = 0; i < window->pageCount(); ++i) {
@@ -293,6 +293,11 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         }
     }
     recorder.check(pagesOk, QStringLiteral("五个页面可切换且标题与主操作始终可见"), pageDetail);
+    window->switchToPage(0, true);
+    recorder.check(window->pageAt(0)->graphicsEffect() == nullptr &&
+                       window->toolbar()->graphicsEffect() == nullptr &&
+                       (Theme::instance().reduceMotion() || window->toolbar()->titleSurface()->graphicsEffect() != nullptr),
+                   QStringLiteral("页面切换：正文与操作不做整树透明重绘，过渡仅用于标题"));
 
     // 1b. Header structure: exactly one primary action, global tools carried by
     // labeled text buttons, and no unlabeled icon button left in the chrome.
@@ -919,6 +924,41 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
                          .arg(after.selectionEnd());
     }
     recorder.check(logsKept, QStringLiteral("日志更新后滚动位置与选择保留"), logsDetail);
+
+    bool incrementalLogs = false;
+    bool filteredLogs = false;
+    bool immutableLogHistory = false;
+    if (logView != nullptr) {
+        const QString historyBeforeAppend = logView->toPlainText();
+        const QString first = QStringLiteral("[信息] [任务] qa-incremental-唯一标记");
+        const QString second = QStringLiteral("[警告] [同步] qa-incremental-第二条");
+        int removed = 0;
+        const auto connection = QObject::connect(logView->document(), &QTextDocument::contentsChange,
+            logView, [&removed](int, int count, int) { removed += count; });
+        logs->appendLines({first, second}, true);
+        QObject::disconnect(connection);
+        incrementalLogs = removed == 0 && logView->toPlainText() == historyBeforeAppend + first + '\n' + second + '\n';
+        if (auto* search = logs->findChild<QLineEdit*>()) {
+            search->setText(QStringLiteral("qa-incremental-唯一标记"));
+            const QString filtered = logView->toPlainText();
+            logs->appendLines({QStringLiteral("[信息] [任务] qa-unmatched-必须保留")}, true);
+            const bool unmatchedKept = logView->toPlainText() == filtered;
+            logs->appendLines({first}, true);
+            filteredLogs = unmatchedKept && logView->toPlainText() == first + '\n' + first + '\n';
+            search->clear();
+            filteredLogs = filteredLogs && logView->toPlainText().contains(QStringLiteral("qa-unmatched-必须保留")) &&
+                logView->toPlainText().endsWith(first + '\n');
+        }
+        const QString contentBeforeUndo = logView->toPlainText();
+        const int recordsBeforeUndo = logs->lineCount();
+        logView->document()->undo();
+        immutableLogHistory = !logView->document()->isUndoRedoEnabled() &&
+            logView->document()->availableUndoSteps() == 0 &&
+            logView->toPlainText() == contentBeforeUndo && logs->lineCount() == recordsBeforeUndo;
+    }
+    recorder.check(incrementalLogs, QStringLiteral("追加日志不删除或重建历史文档且内容完整"));
+    recorder.check(filteredLogs, QStringLiteral("增量日志遵守当前筛选且切回全部仍保留所有记录"));
+    recorder.check(immutableLogHistory, QStringLiteral("只读日志追加不积累撤销命令且撤销请求不丢记录"));
 
     model->clearRecords();
     pump(40);

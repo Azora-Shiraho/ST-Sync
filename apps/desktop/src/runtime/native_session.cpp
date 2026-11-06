@@ -677,9 +677,9 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
     } else if (type == p::MessageType::kTaskCancel && m_state == State::Ready) {
         const std::string task_id = field_string(body, "task_id");
         if (serving() && from_std(task_id) == serving_task_id()) {
-            QPointer<NativeSession> guard(this);
+            QPointer<NativeSession> cancellationGuard(this);
             publish_event(QStringLiteral("文件中断：task=%1 接收方已取消").arg(serving_task_id()));
-            if (guard) finish_serve(QStringLiteral("failed"), QStringLiteral("接收方已取消"));
+            if (cancellationGuard) finish_serve(QStringLiteral("failed"), QStringLiteral("接收方已取消"));
         } else {
             send_error(envelope, p::ErrorCategory::kTaskNotFound,
                        QStringLiteral("没有匹配的进行中任务。"));

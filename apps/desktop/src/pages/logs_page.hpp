@@ -16,7 +16,7 @@ class LogsPage : public Page {
 public:
     explicit LogsPage(QWidget* parent = nullptr);
 
-    QString pageTitle() const override { return QStringLiteral("日志"); }
+    QString pageTitle() const override { return QStringLiteral("运行记录"); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("logs"); }
     QWidget* primaryAction() override { return m_locateButton; }
@@ -37,8 +37,10 @@ private:
     void applyFilter(bool keepPosition);
     void locateFirstError();
     void refreshCount();
+    bool matchesFilter(const LogLine& line) const;
 
     QVector<LogLine> m_lines;
+    int m_shownCount = 0;
     SegmentedControl* m_levelControl = nullptr;
     SegmentedControl* m_sourceControl = nullptr;
     QLineEdit* m_searchEdit = nullptr;

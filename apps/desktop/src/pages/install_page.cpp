@@ -151,7 +151,7 @@ void InstallPage::buildDetectionCard(QWidget* container, QVBoxLayout* content) {
     m_detectionPill = new StatusPill(card);
     card->body()->addWidget(new SectionHeader(
         QStringLiteral("目录与安装方式"),
-        QStringLiteral("接管已有目录不下载任何内容；下载与更新按计划执行并通过任务区可观察"),
+        QStringLiteral("先选择目录和添加方式，再核对检测结果；确认后执行任务。"),
         m_detectionPill, card));
     card->body()->addWidget(new Divider(card));
 
@@ -192,6 +192,8 @@ void InstallPage::buildSourceCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     auto* card = new Card(container);
+    m_sourceCard = card;
+    card->setObjectName(QStringLiteral("installSourceCard"));
     card->body()->addWidget(new SectionHeader(
         QStringLiteral("来源与版本"),
         QStringLiteral("镜像与代理随任务生效；分支与目标提交决定程序内容的版本身份"), nullptr, card));
@@ -332,6 +334,12 @@ void InstallPage::updateSourceVisibility() {
     m_mirrorRow->setVisible(needs_address);
     const bool occupies_directory =
         selectedSource() != InstallSource::kExistingDirectory;
+    m_sourceCard->setVisible(occupies_directory);
+    m_modeField->setHint(selectedSource() == InstallSource::kExistingDirectory
+        ? QStringLiteral("保留已有源码，核对运行条件；缺少依赖时会按安装计划准备。")
+        : selectedSource() == InstallSource::kOfficialGit
+            ? QStringLiteral("获取官方源码并准备本机依赖；开始前请核对目录与来源。")
+            : QStringLiteral("Launcher 安装与自动更新脚本仍在验证，执行结果以真实阶段为准。"));
     m_commitEdit->setEnabled(occupies_directory);
     m_commitField->setHint(
         occupies_directory

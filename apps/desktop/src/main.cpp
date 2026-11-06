@@ -33,6 +33,7 @@
 #include "app/desktop_lifecycle.hpp"
 #include "app/run_verification.hpp"
 #include "app/self_check.hpp"
+#include "app/navigation_profile.hpp"
 #include "app/settings.hpp"
 #include "app/theme.hpp"
 #include "engine/toolchain.hpp"
@@ -129,7 +130,8 @@ bool saveWindowShot(QWidget& window, const QString& path) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    QApplication app(argc, argv);
+    auto application = stsync::desktop::makeNavigationApplication(argc, argv);
+    QApplication& app = *application;
     configure_bundled_runtime();
     QApplication::setOrganizationName(QStringLiteral("ST-Sync"));
     QApplication::setApplicationName(QStringLiteral("ST-Sync Desktop"));
@@ -202,6 +204,13 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption offlineRootOption(QStringLiteral("offline-self-check-root"),
         QStringLiteral("Run the non-network self-check in a fresh child of this absolute directory"),
         QStringLiteral("directory"));
+    const QCommandLineOption offlineUiRootOption(QStringLiteral("offline-ui-root"),
+        QStringLiteral("Inspect native UI in a fresh isolated directory with network/processes disabled"),
+        QStringLiteral("directory"));
+    const QCommandLineOption navigationProfileOption(QStringLiteral("navigation-profile"),
+        QStringLiteral("Measure real native page switches; requires --offline-ui-root"), QStringLiteral("path"));
+    const QCommandLineOption navigationLogStressOption(QStringLiteral("navigation-log-stress"),
+        QStringLiteral("Include synthetic log notifications in offline navigation profiling"));
     const QCommandLineOption visualCheckOption(QStringLiteral("visual-check"),
         QStringLiteral("Capture native UI matrix and check control geometry"), QStringLiteral("directory"));
     const QCommandLineOption selectOption(QStringLiteral("select"),
@@ -277,7 +286,7 @@ int main(int argc, char* argv[]) {
     parser.addOptions({themeOption, pageOption, demoOption, onboardingOption, noOnboardingOption,
                        profileOption, profileFileOption, scaleOption, motionOption, windowSizeOption,
                        captureOption,
-                       captureDelayOption, exitAfterOption, selfCheckOption, offlineRootOption, visualCheckOption,
+                       captureDelayOption, exitAfterOption, selfCheckOption, offlineRootOption, offlineUiRootOption, navigationProfileOption, navigationLogStressOption, visualCheckOption,
                        openConnectionOption, openReceiveOption, openSetupOption, selectOption,
                        openDeploymentEvidenceOption, deploymentPeerOption, deploymentStagingOption,
                        tasksOption, menuOption, captureScreenOption, auditOption, verifyRunOption,
@@ -288,17 +297,37 @@ int main(int argc, char* argv[]) {
     parser.process(app);
 
     QString initialProfileFile = parser.value(profileFileOption);
-    if (parser.isSet(offlineRootOption)) {
-        const QSet<QString> allowed = {"offline-self-check-root", "self-check", "demo",
+    if (parser.isSet(navigationLogStressOption) && !parser.isSet(navigationProfileOption)) {
+        QTextStream(stderr) << "Log stress requires offline navigation profiling\n";
+        return 2;
+    }
+    if (parser.isSet(navigationProfileOption) && !parser.isSet(offlineUiRootOption)) {
+        QTextStream(stderr) << "Navigation profiling requires the isolated offline UI mode\n";
+        return 2;
+    }
+    if (parser.isSet(offlineRootOption) || parser.isSet(offlineUiRootOption)) {
+        const bool uiInspection = parser.isSet(offlineUiRootOption);
+        QSet<QString> allowed = {"offline-self-check-root", "self-check", "demo",
             "no-onboarding", "theme", "motion", "scale", "window-size"};
+        if (uiInspection) {
+            allowed.remove(QStringLiteral("offline-self-check-root"));
+            allowed.remove(QStringLiteral("self-check"));
+            allowed.unite({"offline-ui-root", "page", "capture", "capture-delay", "exit-after", "audit-widgets", "navigation-profile", "navigation-log-stress"});
+            bool validTimeout = false;
+            const int timeout = parser.value(exitAfterOption).toInt(&validTimeout);
+            if (!validTimeout || timeout < 1000 || timeout > 600000) {
+                QTextStream(stderr) << "Offline UI inspection requires --exit-after between 1000 and 600000 ms\n";
+                return 2;
+            }
+        }
         for (const QString& name : parser.optionNames()) {
             if (!allowed.contains(name)) {
                 QTextStream(stderr) << "Offline self-check refuses option: " << name << '\n';
                 return 2;
             }
         }
-        const QString base = parser.value(offlineRootOption);
-        if (!parser.isSet(selfCheckOption) || !QDir::isAbsolutePath(base) || !QDir().mkpath(base)) {
+        const QString base = parser.value(uiInspection ? offlineUiRootOption : offlineRootOption);
+        if ((!uiInspection && !parser.isSet(selfCheckOption)) || !QDir::isAbsolutePath(base) || !QDir().mkpath(base)) {
             QTextStream(stderr) << "Offline self-check requires --self-check and an absolute writable root\n";
             return 2;
         }
@@ -380,7 +409,12 @@ int main(int argc, char* argv[]) {
                      &lifecycle, &stsync::desktop::DesktopLifecycle::exitRejected);
     QObject::connect(&lifecycle, &stsync::desktop::DesktopLifecycle::shutdownFinished,
                      &app, &QCoreApplication::quit, Qt::QueuedConnection);
+    if (parser.isSet(navigationProfileOption)) {
+        window.setAttribute(Qt::WA_ShowWithoutActivating);
+        window.setWindowFlag(Qt::WindowDoesNotAcceptFocus, true);
+    }
     window.show();
+    if (parser.isSet(navigationProfileOption)) window.lower();
 
     if (parser.isSet(windowSizeOption)) {
         const QStringList parts = parser.value(windowSizeOption).split(QLatin1Char('x'));
@@ -411,6 +445,9 @@ int main(int argc, char* argv[]) {
     }
     if (parser.isSet(menuOption)) {
         QTimer::singleShot(900, &window, [&window] { window.toolbar()->popupDemoMenu(); });
+    }
+    if (parser.isSet(navigationProfileOption)) {
+        new stsync::desktop::NavigationProfile(&window, parser.value(navigationProfileOption), parser.isSet(navigationLogStressOption));
     }
     if (parser.isSet(openSetupOption)) {
         QTimer::singleShot(700, &window, [&window] {

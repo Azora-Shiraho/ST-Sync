@@ -34,9 +34,9 @@ class SettingsPage : public Page {
     Q_OBJECT
 
 public:
-    explicit SettingsPage(QWidget* parent = nullptr);
+    explicit SettingsPage(QWidget* parent = nullptr, const QString& profile_file = QString());
 
-    QString pageTitle() const override { return QStringLiteral("设置"); }
+    QString pageTitle() const override { return QStringLiteral("应用设置"); }
     QString pageSubtitle() const override { return QStringLiteral("外观、辅助功能、目录与网络"); }
     QString pageKey() const override { return QStringLiteral("settings"); }
     QWidget* primaryAction() override { return m_saveButton; }
@@ -103,6 +103,7 @@ private:
     QVector<QWidget*> m_extraRows;
 
     Profile m_profile;
+    QString m_profileFile;
     bool m_profileInjected = false;
     bool m_saveRequested = false;
     QString m_profileSaveError;
