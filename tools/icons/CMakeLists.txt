@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.24)
+project(STSyncIconRenderer LANGUAGES CXX)
+find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Svg)
+add_executable(stsync_icon_renderer render-svg.cpp)
+target_compile_features(stsync_icon_renderer PRIVATE cxx_std_20)
+target_link_libraries(stsync_icon_renderer PRIVATE Qt6::Core Qt6::Gui Qt6::Svg)

@@ -152,7 +152,10 @@ target_compile_definitions(stsync_desktop_support PUBLIC STSYNC_BOOTSTRAP_PRODUC
 set_property(TARGET stsync_desktop_support PROPERTY INTERFACE_STSYNC_FIXTURE_COPY_BUILD FALSE)
 set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_FIXTURE_COPY_BUILD)
 
+qt_add_resources(STSYNC_APPLICATION_ICON_RESOURCES resources/application_icon.qrc)
+
 set(STSYNC_DESKTOP_SOURCES
+    ${STSYNC_APPLICATION_ICON_RESOURCES}
     src/main.cpp
     src/app/native_connection_coordinator.hpp
     src/app/native_connection_coordinator.cpp
@@ -221,6 +224,13 @@ set(STSYNC_DESKTOP_SOURCES
 # MANUAL_FINALIZATION: the finalization call at the end of this file is the only
 # one, which avoids the double finalization warning from qt_add_executable.
 qt_add_executable(stsync_desktop WIN32 MANUAL_FINALIZATION ${STSYNC_DESKTOP_SOURCES})
+if(WIN32)
+    enable_language(RC)
+    target_sources(stsync_desktop PRIVATE resources/application_icon.rc)
+    set_source_files_properties(resources/application_icon.rc PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/stsync.ico")
+    target_include_directories(stsync_desktop PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources")
+endif()
 
 target_include_directories(stsync_desktop PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
@@ -441,6 +451,7 @@ if(STSYNC_BUILD_TESTS)
     add_executable(stsync_desktop_lifecycle_tests
         src/app/single_instance.cpp src/app/single_instance.hpp
         src/app/desktop_lifecycle.cpp src/app/desktop_lifecycle.hpp
+        ${STSYNC_APPLICATION_ICON_RESOURCES}
         tests/desktop_lifecycle_tests.cpp)
     target_include_directories(stsync_desktop_lifecycle_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(stsync_desktop_lifecycle_tests PRIVATE Qt6::Widgets Qt6::Network)

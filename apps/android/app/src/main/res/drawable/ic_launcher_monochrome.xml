@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from assets/branding/ST-Sync-02-Relay.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="768" android:viewportHeight="768">
+    <group android:translateX="128" android:translateY="128">
+        <path android:fillColor="#000000" android:pathData="M300 112H216C154 112 112 154 112 216V256C112 291 137 316 172 316H224V260H184C174 260 168 254 168 244V216C168 186 186 168 216 168H300Z" />
+        <group android:rotation="180" android:pivotX="256" android:pivotY="256">
+            <path android:fillColor="#000000" android:pathData="M300 112H216C154 112 112 154 112 216V256C112 291 137 316 172 316H224V260H184C174 260 168 254 168 244V216C168 186 186 168 216 168H300Z" />
+        </group>
+    </group>
+</vector>

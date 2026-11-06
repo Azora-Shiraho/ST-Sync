@@ -1,0 +1,15 @@
+<RCC>
+    <qresource prefix="/stsync/icons">
+        <file alias="stsync-16.png">icons/stsync-16.png</file>
+        <file alias="stsync-20.png">icons/stsync-20.png</file>
+        <file alias="stsync-24.png">icons/stsync-24.png</file>
+        <file alias="stsync-32.png">icons/stsync-32.png</file>
+        <file alias="stsync-40.png">icons/stsync-40.png</file>
+        <file alias="stsync-48.png">icons/stsync-48.png</file>
+        <file alias="stsync-64.png">icons/stsync-64.png</file>
+        <file alias="stsync-96.png">icons/stsync-96.png</file>
+        <file alias="stsync-128.png">icons/stsync-128.png</file>
+        <file alias="stsync-256.png">icons/stsync-256.png</file>
+        <file alias="stsync-512.png">icons/stsync-512.png</file>
+    </qresource>
+</RCC>

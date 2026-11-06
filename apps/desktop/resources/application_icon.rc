@@ -1,0 +1,3 @@
+// The first icon is used by Explorer, shortcuts, and the executable.
+#define IDI_STSYNC_ICON 101
+IDI_STSYNC_ICON ICON "icons/stsync.ico"

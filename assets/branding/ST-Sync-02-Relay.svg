@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>ST-Sync — Shared Endpoints</title>
+  <desc>Two open, complementary geometric forms share one central space, representing continuity between two ends.</desc>
+  <rect width="512" height="512" rx="112" fill="#F5F1E8"/>
+  <g fill="#202D53">
+    <path d="M300 112H216C154 112 112 154 112 216V256C112 291 137 316 172 316H224V260H184C174 260 168 254 168 244V216C168 186 186 168 216 168H300Z"/>
+    <path transform="rotate(180 256 256)" d="M300 112H216C154 112 112 154 112 216V256C112 291 137 316 172 316H224V260H184C174 260 168 254 168 244V216C168 186 186 168 216 168H300Z"/>
+  </g>
+</svg>

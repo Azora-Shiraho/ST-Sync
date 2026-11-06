@@ -5,8 +5,7 @@
 #include <QCloseEvent>
 #include <QMenu>
 #include <QMessageBox>
-#include <QPainter>
-#include <QPixmap>
+#include <QIcon>
 #include <QPushButton>
 #include <QTimer>
 #include <QWidget>
@@ -14,20 +13,11 @@
 namespace stsync::desktop {
 namespace {
 QIcon applicationIcon() {
-    QPixmap image(64, 64);
-    image.fill(Qt::transparent);
-    QPainter painter(&image);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(40, 99, 215));
-    painter.drawRoundedRect(QRectF(2, 2, 60, 60), 14, 14);
-    painter.setPen(Qt::white);
-    QFont font = painter.font();
-    font.setPixelSize(27);
-    font.setBold(true);
-    painter.setFont(font);
-    painter.drawText(image.rect(), Qt::AlignCenter, QStringLiteral("ST"));
-    return QIcon(image);
+    QIcon icon;
+    for (const int size : {16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512}) {
+        icon.addFile(QStringLiteral(":/stsync/icons/stsync-%1.png").arg(size), QSize(size, size));
+    }
+    return icon;
 }
 }
 
@@ -44,6 +34,7 @@ DesktopLifecycle::DesktopLifecycle(QWidget& window, QObject* parent,
     });
     availability->start();
     const QIcon icon = applicationIcon();
+    QApplication::setWindowIcon(icon);
     m_window.setWindowIcon(icon);
     m_tray.setIcon(icon);
     m_tray.setToolTip(QStringLiteral("ST-Sync · 关闭窗口后继续运行"));

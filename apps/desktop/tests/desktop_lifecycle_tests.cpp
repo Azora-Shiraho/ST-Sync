@@ -13,6 +13,8 @@
 #include <QLocalSocket>
 #include <QLockFile>
 #include <QMessageBox>
+#include <QImage>
+#include <QPixmap>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QThread>
@@ -154,6 +156,18 @@ static void checkLifecycle(bool trayAvailable) {
     Window window;
     bool available = trayAvailable;
     DesktopLifecycle lifecycle(window, nullptr, [&available] { return available; });
+    CHECK(!window.windowIcon().isNull());
+    CHECK(QApplication::windowIcon().cacheKey() == window.windowIcon().cacheKey());
+    for (const int size : {16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512}) {
+        const QImage resource(QStringLiteral(":/stsync/icons/stsync-%1.png").arg(size));
+        CHECK(!resource.isNull() && resource.size() == QSize(size, size));
+        CHECK(resource.pixelColor(size / 2, size / 2) == QColor(245, 241, 232));
+        CHECK(resource.pixelColor(0, 0).alpha() == 0);
+        CHECK(window.windowIcon().availableSizes().contains(QSize(size, size)));
+        const auto rendered = window.windowIcon().pixmap(QSize(size, size), 1.0).toImage();
+        CHECK(rendered.size() == QSize(size, size));
+        CHECK(rendered.pixelColor(size / 2, size / 2) == QColor(245, 241, 232));
+    }
     int shutdowns = 0;
     QObject::connect(&lifecycle, &DesktopLifecycle::shutdownRequested, &window, [&] { ++shutdowns; window.close(); });
     window.show();
