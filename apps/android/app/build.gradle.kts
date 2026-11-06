@@ -78,6 +78,13 @@ android {
             matchingFallbacks += listOf("debug")
             isDebuggable = true
         }
+        create("receiveUiVerify") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".receiveui20261106"
+            resValue("string", "app_name", "ST-Sync Receive UI QA")
+            matchingFallbacks += listOf("debug")
+            isDebuggable = true
+        }
         create("releaseQa") {
             initWith(getByName("release"))
             applicationIdSuffix = ".releaseqa"

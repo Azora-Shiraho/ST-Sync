@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" tools:node="remove" />
+    <application>
+        <activity android:name="stsync.android.MainActivity" tools:node="remove" />
+        <activity android:name="stsync.android.ReceiveUiQaActivity" android:exported="true" />
+        <activity android:name="stsync.android.ReceiveUiQaNarrowActivity" android:exported="true" />
+    </application>
+</manifest>

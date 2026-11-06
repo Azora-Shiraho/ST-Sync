@@ -59,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.clip
@@ -303,11 +304,12 @@ fun GlassScaffold(
 ) {
     AuroraBackground {
         Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
+            // Keep scrolled row semantics below the fixed app bar.
             GlassTopAppBar(
                 title = title,
                 onBack = onBack,
                 actions = actions,
-                modifier = Modifier.fillMaxWidth().statusBarsPadding(),
+                modifier = Modifier.fillMaxWidth().statusBarsPadding().zIndex(1f),
             )
             Column(
                 modifier = Modifier
