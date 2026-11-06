@@ -42,7 +42,7 @@ class InstallPage : public Page {
 public:
     explicit InstallPage(QWidget* parent = nullptr);
 
-    QString pageTitle() const override { return QStringLiteral("安装"); }
+    QString pageTitle() const override { return QStringLiteral("安装与更新"); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("install"); }
     QWidget* primaryAction() override { return m_installButton; }
@@ -96,6 +96,7 @@ private:
     QString restoreServiceAfterMaintenance(bool updateSucceeded);
 
     QLineEdit* m_pathEdit = nullptr;
+    Card* m_sourceCard = nullptr;
     QComboBox* m_modeBox = nullptr;
     QComboBox* m_sourceBox = nullptr;
     QLineEdit* m_mirrorEdit = nullptr;

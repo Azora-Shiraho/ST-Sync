@@ -67,6 +67,7 @@ private:
     void relayoutItems();
     int indexAt(const QPointF& position) const;
     double itemTop(int index) const;
+    double indicatorTop(double position) const;
     void updateProfileElide();
 
     QVector<Item> m_items;
@@ -79,6 +80,8 @@ private:
     SpringAnimator m_press;
     QWidget* m_header = nullptr;
     QWidget* m_footer = nullptr;
+    Label* m_primaryGroup = nullptr;
+    Label* m_preferencesGroup = nullptr;
     Label* m_profileName = nullptr;
     Label* m_profilePath = nullptr;
     QString m_profileNameFull;

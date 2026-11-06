@@ -34,6 +34,7 @@ public:
 
     int primaryActionCount() const;
     QString titleText() const;
+    QWidget* titleSurface() const { return m_titleSurface; }
     // Global tools menu contents, exposed so the check run can verify that every
     // global action is reachable with a visible label.
     bool globalToolsVisible() const;
@@ -61,6 +62,7 @@ private:
     QWidget* m_actionHost = nullptr;
     QHBoxLayout* m_toolRow = nullptr;
     Label* m_title = nullptr;
+    QWidget* m_titleSurface = nullptr;
     Label* m_subtitle = nullptr;
     QHBoxLayout* m_primarySlot = nullptr;
     FlowLayout* m_secondarySlot = nullptr;

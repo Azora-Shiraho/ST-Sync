@@ -5,6 +5,7 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
@@ -542,11 +543,11 @@ void MainWindow::buildUi() {
     m_splitter->setHandleWidth(theme.scaled(3.0));
 
     m_sidebar = new SidebarNav(m_splitter);
-    m_sidebar->addItem(Icon::kTavern, QStringLiteral("酒馆"));
-    m_sidebar->addItem(Icon::kInstall, QStringLiteral("安装"));
-    m_sidebar->addItem(Icon::kSync, QStringLiteral("同步"));
-    m_sidebar->addItem(Icon::kSettings, QStringLiteral("设置"));
-    m_sidebar->addItem(Icon::kLogs, QStringLiteral("日志"));
+    m_sidebar->addItem(Icon::kTavern, QStringLiteral("我的酒馆"));
+    m_sidebar->addItem(Icon::kInstall, QStringLiteral("安装与更新"));
+    m_sidebar->addItem(Icon::kSync, QStringLiteral("设备与同步"));
+    m_sidebar->addItem(Icon::kSettings, QStringLiteral("应用设置"));
+    m_sidebar->addItem(Icon::kLogs, QStringLiteral("运行记录"));
     connect(m_sidebar, &SidebarNav::currentChanged, this, [this](int index) {
         if (index == m_stack->currentIndex()) {
             return;
@@ -585,7 +586,7 @@ void MainWindow::buildUi() {
     m_install = new InstallPage(m_stack);
     m_sync = new SyncPage(m_stack);
     connect(m_sync, &SyncPage::nativeConnectionChanged, this, &MainWindow::refreshConnectionStatus);
-    m_settings = new SettingsPage(m_stack);
+    m_settings = new SettingsPage(m_stack, m_profileFile);
     m_logs = new LogsPage(m_stack);
     registerPage(m_tavern);
     registerPage(m_install);
@@ -615,6 +616,7 @@ void MainWindow::buildUi() {
     setCentralWidget(m_splitter);
 
     m_pageFade = new SpringAnimator(this);
+    m_pageFade->setObjectName(QStringLiteral("desktopPageFade"));
     connect(m_pageFade, &SpringAnimator::valueChanged, this, [this](double value) {
         if (m_pageEffect != nullptr) {
             m_pageEffect->setOpacity(std::clamp(value, 0.0, 1.0));
@@ -622,12 +624,9 @@ void MainWindow::buildUi() {
     });
     connect(m_pageFade, &SpringAnimator::finished, this, [this] {
         if (m_pageEffect != nullptr && m_pageEffect->opacity() > 0.99) {
-            QWidget* page = m_stack->currentWidget();
             m_pageEffect = nullptr;
-            if (page != nullptr) {
-                // Removing the effect returns the page to plain painting.
-                page->setGraphicsEffect(nullptr);
-            }
+            // The large page subtree always paints plainly; only chrome fades.
+            m_toolbar->titleSurface()->setGraphicsEffect(nullptr);
         }
     });
 
@@ -738,27 +737,34 @@ void MainWindow::switchToPage(int index, bool animate) {
         return;
     }
     const Theme& theme = Theme::instance();
-    if (QWidget* previous = m_stack->currentWidget()) {
-        if (previous->graphicsEffect() != nullptr) {
-            // Drop any fade that was still running so the page paints plainly.
-            QWidget* stillPrevious = previous;
-            m_pageEffect = nullptr;
-            stillPrevious->setGraphicsEffect(nullptr);
-        }
+    if (m_toolbar->titleSurface()->graphicsEffect() != nullptr) {
+        m_pageEffect = nullptr;
+        m_toolbar->titleSurface()->setGraphicsEffect(nullptr);
     }
     m_stack->setCurrentIndex(index);
     applyPageContext(index);
     // Paint the new page before scheduling any activation work. Never make it
     // completely transparent while a page is preparing its content.
     QTimer::singleShot(0, this, [this, index] {
-        if (m_stack->currentIndex() == index) pageAt(index)->activate();
+        if (m_stack->currentIndex() != index) return;
+        if (!property("stsyncNavigationProfiling").toBool()) {
+            pageAt(index)->activate();
+            return;
+        }
+        pageAt(index)->setProperty("stsyncNavigationProfiling", true);
+        QElapsedTimer activation;
+        activation.start();
+        pageAt(index)->activate();
+        emit pageActivationProfiled(index, activation.nsecsElapsed());
     });
     if (m_sidebar->currentIndex() != index) m_sidebar->setCurrentIndex(index);
     if (!animationEnabled() || !animate) return;
-    QWidget* page = m_stack->currentWidget();
-    m_pageEffect = new QGraphicsOpacityEffect(page);
+    // Fading a page re-renders its entire table/form subtree on every frame.
+    // Keep the spatial cue on lightweight chrome; new content is readable at once.
+    m_pageEffect = new QGraphicsOpacityEffect(m_toolbar->titleSurface());
     m_pageEffect->setOpacity(0.85);
-    page->setGraphicsEffect(m_pageEffect);
+    m_toolbar->titleSurface()->setGraphicsEffect(m_pageEffect);
+    setProperty("stsyncFadeSurface", QStringLiteral("context-title"));
     m_pageFade->setResponse(theme.tokens().motionPageFade);
     m_pageFade->setDampingRatio(theme.tokens().dampingDefault);
     m_pageFade->setImmediate(false);

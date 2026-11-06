@@ -30,14 +30,16 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     m_topRow = topRow;
     topRow->setContentsMargins(0, 0, 0, 0);
     topRow->setSpacing(theme.scaled(t.spaceMd));
-    auto* titleColumn = new QVBoxLayout();
+    m_titleSurface = new QWidget(this);
+    m_titleSurface->setObjectName(QStringLiteral("contextTitleSurface"));
+    auto* titleColumn = new QVBoxLayout(m_titleSurface);
     titleColumn->setContentsMargins(0, 0, 0, 0);
     titleColumn->setSpacing(theme.scaled(2.0));
-    m_title = new Label(QStringLiteral("酒馆"), TextRole::kTitle, this);
-    m_subtitle = new Label(QString(), TextRole::kCaption, this);
+    m_title = new Label(QStringLiteral("我的酒馆"), TextRole::kTitle, m_titleSurface);
+    m_subtitle = new Label(QString(), TextRole::kCaption, m_titleSurface);
     titleColumn->addWidget(m_title);
     titleColumn->addWidget(m_subtitle);
-    topRow->addLayout(titleColumn);
+    topRow->addWidget(m_titleSurface);
     topRow->addStretch(1);
 
     m_primarySlot = new QHBoxLayout();

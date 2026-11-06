@@ -12,6 +12,7 @@
 #include "widgets/flow_layout.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "app/theme.hpp"
 
@@ -53,6 +54,8 @@ private:
 }  // namespace
 
 SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
+    setAccessibleName(QStringLiteral("主导航"));
+    setAccessibleDescription(QStringLiteral("本机与设备：我的酒馆、安装与更新、设备与同步。偏好与记录：应用设置、运行记录。使用上下方向键切换页面。"));
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setAttribute(Qt::WA_Hover, true);
@@ -76,12 +79,16 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     titleColumn->setContentsMargins(0, 0, 0, 0);
     titleColumn->setSpacing(theme.scaled(2.0));
     auto* appTitle = new Label(QStringLiteral("ST-Sync"), TextRole::kSection, m_header);
-    auto* appSubtitle = new Label(QStringLiteral("原生酒馆管理"), TextRole::kCaption, m_header);
+    auto* appSubtitle = new Label(QStringLiteral("本机酒馆 · 设备同步"), TextRole::kCaption, m_header);
     titleColumn->addWidget(appTitle);
     titleColumn->addWidget(appSubtitle);
     headerLayout->addLayout(titleColumn, 1);
     layout->addWidget(m_header);
     layout->addStretch(1);
+    m_primaryGroup = new Label(QStringLiteral("本机与设备"), TextRole::kCaption, this);
+    m_preferencesGroup = new Label(QStringLiteral("偏好与记录"), TextRole::kCaption, this);
+    m_primaryGroup->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_preferencesGroup->setAttribute(Qt::WA_TransparentForMouseEvents);
 
     // The footer carries one compact information block (material space name and
     // path, the path only when one exists) and one status row with a labeled
@@ -133,7 +140,7 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     connect(&m_indicator, &SpringAnimator::valueChanged, this, [this](double value) {
         const double rowHeight = Theme::instance().scaled(Theme::instance().tokens().navItemHeight);
         const auto indicatorBounds = [&](double position) {
-            return QRectF(m_itemArea.left(), m_itemArea.top() + position * rowHeight,
+            return QRectF(m_itemArea.left(), indicatorTop(position),
                           m_itemArea.width(), rowHeight).toAlignedRect().adjusted(-2, -2, 2, 2);
         };
         const QRect dirty = indicatorBounds(m_indicatorIndex).united(indicatorBounds(value));
@@ -247,11 +254,24 @@ void SidebarNav::relayoutItems() {
     double top = headerBottom + theme.scaled(theme.tokens().spaceSm);
     const double itemHeight = theme.scaled(theme.tokens().navItemHeight);
     const double maxTop = footerTop - theme.scaled(theme.tokens().spaceSm);
-    for (Item& item : m_items) {
+    const int groupHeight = qMax(theme.scaled(24.0), m_primaryGroup->sizeHint().height() + theme.scaled(6.0));
+    m_primaryGroup->setGeometry(margin + theme.scaled(4.0), static_cast<int>(top),
+        qMax(0, width() - 2 * margin), groupHeight);
+    top += groupHeight;
+    const double firstTop = top;
+    m_preferencesGroup->setVisible(m_items.size() > 3);
+    for (int index = 0; index < m_items.size(); ++index) {
+        Item& item = m_items[index];
+        if (index == 3) {
+            top += theme.scaled(theme.tokens().spaceMd);
+            m_preferencesGroup->setGeometry(margin + theme.scaled(4.0), static_cast<int>(top),
+                qMax(0, width() - 2 * margin), groupHeight);
+            top += groupHeight;
+        }
         item.rect = QRectF(margin, top, qMax(0, width() - 2 * margin), itemHeight - 2.0);
         top += itemHeight;
     }
-    m_itemArea = QRectF(margin, headerBottom + theme.scaled(theme.tokens().spaceSm),
+    m_itemArea = QRectF(margin, firstTop,
                         qMax(0, width() - 2 * margin), qMax(0.0, maxTop - top));
 }
 
@@ -260,6 +280,14 @@ double SidebarNav::itemTop(int index) const {
         return 0.0;
     }
     return m_items[index].rect.top();
+}
+
+double SidebarNav::indicatorTop(double position) const {
+    if (m_items.isEmpty()) return 0.0;
+    const double bounded = std::clamp(position, 0.0, static_cast<double>(m_items.size() - 1));
+    const int lower = static_cast<int>(std::floor(bounded));
+    const int upper = std::min(lower + 1, static_cast<int>(m_items.size()) - 1);
+    return itemTop(lower) + (itemTop(upper) - itemTop(lower)) * (bounded - lower);
 }
 
 int SidebarNav::indexAt(const QPointF& position) const {
@@ -289,7 +317,7 @@ void SidebarNav::paintEvent(QPaintEvent* event) {
     // Selection indicator: one spring, moved from its live position.
     if (!m_items.isEmpty()) {
         const double itemHeight = theme.scaled(t.navItemHeight);
-        const double y = m_itemArea.top() + m_indicatorIndex * itemHeight;
+        const double y = indicatorTop(m_indicatorIndex);
         const QRectF indicator(m_itemArea.left(), y, m_itemArea.width(), itemHeight - 2.0);
         painter.setPen(Qt::NoPen);
         // Neutral selection surface: the accent lives in the left bar and the
