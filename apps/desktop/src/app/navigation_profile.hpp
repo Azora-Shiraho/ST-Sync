@@ -15,11 +15,23 @@
 #include <functional>
 #include <memory>
 #include <utility>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #include "main_window.hpp"
 #include "app/theme.hpp"
 #include "pages/logs_page.hpp"
 
 namespace stsync::desktop {
+
+inline qint64 navigationTimestamp100ns() {
+#ifdef Q_OS_WIN
+    LARGE_INTEGER counter{}, frequency{};
+    if (QueryPerformanceCounter(&counter) && QueryPerformanceFrequency(&frequency))
+        return static_cast<qint64>(static_cast<long double>(counter.QuadPart) * 10000000.0L / frequency.QuadPart);
+#endif
+    return 0;
+}
 
 // Used only when the explicit diagnostics option is present. Ordinary launches
 // still construct QApplication directly and have no notify instrumentation.
@@ -169,6 +181,7 @@ private:
         m_paintMaximum = 0.0; m_layoutMaximum = 0.0;
         m_logAppendMs = 0.0;
         m_active = true; m_phase.start(); m_lastHeartbeat = m_clock.nsecsElapsed();
+        const qint64 phaseStartQpc100ns = navigationTimestamp100ns();
         QElapsedTimer switching; switching.start();
         m_window->switchToPage(m_index, round < 2);
         const qint64 switchNs = switching.nsecsElapsed();
@@ -182,14 +195,18 @@ private:
             m_window->logsPage()->appendLines(batch, true);
             m_logAppendMs = static_cast<double>(duration.nsecsElapsed()) / 1e6;
         });
-        QTimer::singleShot(450, this, [this, round, switchNs, effectInstalled] {
+        QTimer::singleShot(450, this, [this, round, switchNs, effectInstalled, phaseStartQpc100ns] {
             m_active = false;
+            const auto* logText = m_window->logsPage()->findChild<SelectableText*>();
             m_rows.append(QJsonObject{{"round", round}, {"page", m_window->pageAt(m_index)->pageKey()},
+                {"phaseStartQpc100ns", phaseStartQpc100ns},
                 {"pageFadeRequested", round < 2}, {"switchMs", static_cast<double>(switchNs) / 1e6},
                 {"fadeEffectInstalled", effectInstalled},
                 {"fadeSurface", m_window->property("stsyncFadeSurface").toString()},
                 {"activationMs", static_cast<double>(m_activationNs) / 1e6},
                 {"logAppendMs", m_logAppendMs}, {"logRecordCount", m_window->logsPage()->lineCount()},
+                {"logUndoEnabled", logText && logText->document()->isUndoRedoEnabled()},
+                {"logUndoSteps", logText ? logText->document()->availableUndoSteps() : 0},
                 {"settingsProfileReadMs", static_cast<double>(m_window->pageAt(m_index)->property("stsyncProfileIoNs").toLongLong()) / 1e6},
                 {"heartbeatMaxMs", maximum(m_heartbeatGaps)}, {"heartbeatP95Ms", percentile(m_heartbeatGaps, .95)},
                 {"updateGapMaxMs", maximum(m_updateGaps)}, {"updateGapP95Ms", percentile(m_updateGaps, .95)},

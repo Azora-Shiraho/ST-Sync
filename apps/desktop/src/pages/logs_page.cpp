@@ -126,6 +126,9 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
                                                  QStringLiteral("路径与错误信息可以选择和复制"),
                                                  nullptr, logCard));
     m_view = new SelectableText(logCard);
+    // Programmatic log notifications are records, not user-editable text.
+    // Retaining an undo command per inserted block wastes an unbounded history.
+    m_view->setUndoRedoEnabled(false);
     m_view->setMinimumHeight(theme.scaled(240.0));
     logCard->body()->addWidget(m_view, 1);
     // Copy and export live once, in the page header; the log card only holds the

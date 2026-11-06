@@ -927,6 +927,7 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
 
     bool incrementalLogs = false;
     bool filteredLogs = false;
+    bool immutableLogHistory = false;
     if (logView != nullptr) {
         const QString historyBeforeAppend = logView->toPlainText();
         const QString first = QStringLiteral("[信息] [任务] qa-incremental-唯一标记");
@@ -948,9 +949,16 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
             filteredLogs = filteredLogs && logView->toPlainText().contains(QStringLiteral("qa-unmatched-必须保留")) &&
                 logView->toPlainText().endsWith(first + '\n');
         }
+        const QString contentBeforeUndo = logView->toPlainText();
+        const int recordsBeforeUndo = logs->lineCount();
+        logView->document()->undo();
+        immutableLogHistory = !logView->document()->isUndoRedoEnabled() &&
+            logView->document()->availableUndoSteps() == 0 &&
+            logView->toPlainText() == contentBeforeUndo && logs->lineCount() == recordsBeforeUndo;
     }
     recorder.check(incrementalLogs, QStringLiteral("追加日志不删除或重建历史文档且内容完整"));
     recorder.check(filteredLogs, QStringLiteral("增量日志遵守当前筛选且切回全部仍保留所有记录"));
+    recorder.check(immutableLogHistory, QStringLiteral("只读日志追加不积累撤销命令且撤销请求不丢记录"));
 
     model->clearRecords();
     pump(40);
