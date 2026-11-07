@@ -171,3 +171,16 @@ target_compile_definitions(stsync_bootstrap_source_session_tests PRIVATE STSYNC_
 target_link_libraries(stsync_bootstrap_source_session_tests PRIVATE stsync::protocol Threads::Threads)
 add_test(NAME bootstrap_source_session COMMAND stsync_bootstrap_source_session_tests)
 set_tests_properties(bootstrap_source_session PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;synthetic")
+
+# Linux kernel-sealed anonymous content, isolated from production and durable storage.
+add_executable(stsync_bootstrap_private_content_tests
+    ../apps/desktop/tests/bootstrap_private_content.cpp
+    ../apps/desktop/tests/bootstrap_private_content_tests.cpp
+    ../apps/desktop/tests/bootstrap_source_session.cpp
+    ../apps/desktop/tests/bootstrap_source_reader.cpp
+    unit/test_main.cpp)
+target_include_directories(stsync_bootstrap_private_content_tests PRIVATE unit ../apps/desktop/tests)
+target_compile_definitions(stsync_bootstrap_private_content_tests PRIVATE STSYNC_BOOTSTRAP_TEST_BUILD=1)
+target_link_libraries(stsync_bootstrap_private_content_tests PRIVATE stsync::protocol Threads::Threads)
+add_test(NAME bootstrap_private_content COMMAND stsync_bootstrap_private_content_tests)
+set_tests_properties(bootstrap_private_content PROPERTIES TIMEOUT 90 LABELS "desktop;bootstrap;synthetic")

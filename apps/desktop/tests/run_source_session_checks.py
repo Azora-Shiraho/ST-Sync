@@ -2,6 +2,7 @@
 
 Usage: python3 apps/desktop/tests/run_source_session_checks.py --output build/source-checks
 Optional: --sanitizers (ASan+UBSan; the caller controls ASAN_OPTIONS explicitly).
+Use --headers-only for just the independently diagnosed inclusion boundaries.
 This script accepts no source-data directory and never opens user tavern files.
 """
 import argparse
@@ -16,6 +17,7 @@ def main():
     parser.add_argument("--cxx", default="g++")
     parser.add_argument("--output", required=True)
     parser.add_argument("--sanitizers", action="store_true")
+    parser.add_argument("--headers-only", action="store_true")
     args = parser.parse_args()
     root = pathlib.Path(__file__).resolve().parents[3]
     output = pathlib.Path(args.output).resolve()
@@ -36,6 +38,8 @@ def main():
 
     common = sorted(str(p.relative_to(root)) for folder in ("core/src", "protocol/src") for p in (root / folder).glob("*.cpp"))
     sets = {
+        "private-content": ["apps/desktop/tests/bootstrap_private_content.cpp", "apps/desktop/tests/bootstrap_private_content_tests.cpp",
+                            "apps/desktop/tests/bootstrap_source_session.cpp", "apps/desktop/tests/bootstrap_source_reader.cpp"],
         "source-session": ["apps/desktop/tests/bootstrap_source_session.cpp", "apps/desktop/tests/bootstrap_source_session_tests.cpp",
                            "apps/desktop/tests/bootstrap_source_reader.cpp"],
         "source-reader": ["apps/desktop/tests/bootstrap_source_reader.cpp", "apps/desktop/tests/bootstrap_source_reader_tests.cpp",
@@ -43,8 +47,8 @@ def main():
         "core": ["tests/unit/core_tests.cpp"],
         "protocol": ["tests/unit/protocol_tests.cpp", "tests/unit/bootstrap_tests.cpp"],
     }
-    result = {}
-    for name, sources in sets.items():
+    result = {"scope": "headers-only" if args.headers_only else "full"}
+    for name, sources in ({} if args.headers_only else sets).items():
         executable = output / name
         fixture = '-DSTSYNC_FIXTURE_DIR="' + str(root / "tests/fixtures") + '"'
         run(name + "-build", flags + [fixture] + sources + ["tests/unit/test_main.cpp"] + common + ["-o", str(executable)])
@@ -53,16 +57,19 @@ def main():
         if len(lines) != 1 or int(lines[0].split()[0]) <= 0:
             raise RuntimeError(f"{name} executed no verified test cases")
         result[name] = int(lines[0].split()[0])
-    probe = output / "header.cpp"
-    probe.write_text('#include "bootstrap_source_session.hpp"\nint main() { return 0; }\n', encoding="utf-8")
     syntax = [flag for flag in flags if flag != "-DSTSYNC_BOOTSTRAP_TEST_BUILD=1"]
-    run("header-positive", flags + ["-fsyntax-only", str(probe)])
-    run("header-no-test-rejected", syntax + ["-fsyntax-only", str(probe)], False, "requires the isolated test-support build")
-    run("header-production-rejected", syntax + ["-DSTSYNC_BOOTSTRAP_PRODUCTION_BUILD=1", "-fsyntax-only", str(probe)], False,
-        "requires the isolated test-support build")
-    run("header-mixed-rejected", flags + ["-DSTSYNC_BOOTSTRAP_PRODUCTION_BUILD=1", "-fsyntax-only", str(probe)], False,
-        "definitions must not be combined")
-    result["header-boundary"] = 4
+    for header_name in ("bootstrap_source_session.hpp", "bootstrap_private_content.hpp"):
+        prefix = header_name.removesuffix(".hpp")
+        diagnostic = "Bootstrap private content" if "private_content" in header_name else "Bootstrap source session"
+        probe = output / (prefix + ".cpp")
+        probe.write_text('#include "' + header_name + '"\nint main() { return 0; }\n', encoding="utf-8")
+        run(prefix + "-positive", flags + ["-fsyntax-only", str(probe)])
+        run(prefix + "-no-test-rejected", syntax + ["-fsyntax-only", str(probe)], False, diagnostic + " requires the isolated test-support build")
+        run(prefix + "-production-rejected", syntax + ["-DSTSYNC_BOOTSTRAP_PRODUCTION_BUILD=1", "-fsyntax-only", str(probe)], False,
+            diagnostic + " requires the isolated test-support build")
+        run(prefix + "-mixed-rejected", flags + ["-DSTSYNC_BOOTSTRAP_PRODUCTION_BUILD=1", "-fsyntax-only", str(probe)], False,
+            diagnostic + " production and fixture definitions must not be combined")
+    result["header-boundary"] = 8
     result["qt_or_native_windows"] = "not run"
     result["production_publication"] = "unchanged, disabled"
     (output / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

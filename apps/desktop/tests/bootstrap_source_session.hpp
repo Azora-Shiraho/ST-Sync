@@ -3,7 +3,7 @@
 #error "Bootstrap source session requires the isolated test-support build."
 #endif
 #if defined(STSYNC_BOOTSTRAP_PRODUCTION_BUILD)
-#error "Production and fixture bootstrap definitions must not be combined."
+#error "Bootstrap source session production and fixture definitions must not be combined."
 #endif
 
 #include "bootstrap_source_reader.hpp"
