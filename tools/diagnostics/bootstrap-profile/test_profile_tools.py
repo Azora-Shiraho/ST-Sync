@@ -58,8 +58,11 @@ class ProfileTools(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "log"
             for encoding in ("utf-8-sig", "utf-16", "utf-8"):
-                path.write_text("timing\n", encoding=encoding)
-                self.assertEqual(read_text(path), "timing\n")
+                for newline in ("\n", "\r\n"):
+                    with self.subTest(encoding=encoding, newline=repr(newline)):
+                        text = "timing" + newline
+                        path.write_bytes(text.encode(encoding))
+                        self.assertEqual(read_text(path), text)
 
     def overlay(self, source, output, digest=EXPECTED):
         return run([sys.executable, str(HERE / "make_overlay.py"), "--source", str(source),
@@ -73,7 +76,9 @@ class ProfileTools(unittest.TestCase):
             self.assertIn("Source SHA-256 mismatch", bad.stderr)
             self.assertFalse((root / "bad").exists())
             changed = root / "changed.cpp"
-            changed.write_text(SOURCE.read_text().replace("QStorageInfo storage(directory);", "QStorageInfo storage(directory); /* drift */"))
+            changed.write_text(SOURCE.read_text(encoding="utf-8").replace(
+                "QStorageInfo storage(directory);", "QStorageInfo storage(directory); /* drift */"),
+                encoding="utf-8", newline="\n")
             drift = self.overlay(changed, root / "drift", hashlib.sha256(changed.read_bytes()).hexdigest())
             # A source digest alone cannot authorize changed replacement anchors.
             self.assertNotEqual(drift.returncode, 0)
@@ -81,10 +86,10 @@ class ProfileTools(unittest.TestCase):
             output = root / "overlay"
             valid = self.overlay(SOURCE, output)
             self.assertEqual(valid.returncode, 0, valid.stderr)
-            manifest = json.loads((output / "manifest.json").read_text())
+            manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["source_sha256"], EXPECTED)
-            original = SOURCE.read_text()
-            profiled = (output / "native_bootstrap_profiled.cpp").read_text()
+            original = SOURCE.read_text(encoding="utf-8")
+            profiled = (output / "native_bootstrap_profiled.cpp").read_text(encoding="utf-8")
             for operation in ("storage.refresh();", "blob.commit()", "keyfile.flush()", "QFile::setPermissions(blob_path, QFile::ReadOwner)"):
                 self.assertEqual(original.count(operation), profiled.count(operation), operation)
             self.assertEqual(original.count("remaining.refresh();"), profiled.count("observed.refresh();"))
@@ -117,7 +122,7 @@ function(check_targets)
     endforeach()
 endfunction()
 cmake_language(DEFER CALL check_targets)
-''')
+''', encoding="utf-8", newline="\n")
             def configure(suffix, enabled="ON"):
                 return run([args.cmake, "-S", str(source), "-B", str(root / ("bootstrap-profile-" + suffix)),
                             "-DCMAKE_CXX_COMPILER=" + args.compiler,
@@ -129,7 +134,7 @@ cmake_language(DEFER CALL check_targets)
             disabled = configure("disabled", "OFF")
             self.assertNotEqual(disabled.returncode, 0)
             self.assertIn("requires STSYNC_ENABLE_BOOTSTRAP_PROFILE", disabled.stderr)
-            (overlay / "bootstrap_profile.hpp").write_text("// corrupted header")
+            (overlay / "bootstrap_profile.hpp").write_text("// corrupted header", encoding="utf-8")
             corrupted = configure("corrupted")
             self.assertNotEqual(corrupted.returncode, 0)
             self.assertIn("Profiling source hash mismatch", corrupted.stderr)
@@ -137,7 +142,7 @@ cmake_language(DEFER CALL check_targets)
     def test_header_rejects_production(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "header.cpp"
-            source.write_text('#include "bootstrap_profile.hpp"\nint main() {}\n')
+            source.write_text('#include "bootstrap_profile.hpp"\nint main() {}\n', encoding="utf-8", newline="\n")
             if Path(args.compiler).name.lower() in ("cl", "cl.exe"):
                 base = [args.compiler, "/nologo", "/std:c++20", "/Zs", "/I" + str(HERE), str(source)]
                 define = "/D"

@@ -408,8 +408,8 @@ bool NativeSession::queue_binary(quint32 stream, quint32 sequence, const QByteAr
 
 bool NativeSession::send_share_control(p::MessageType type, const p::JsonValue& body,
                                        const NativeShareMapping& expected) {
-    const bool bootstrap = type != p::MessageType::kError && body.find("bootstrap") != nullptr;
-    auto publication = bootstrap && !same_native_share_grant(expected, m_bootstrap_mapping)
+    const bool is_bootstrap = type != p::MessageType::kError && body.find("bootstrap") != nullptr;
+    auto publication = is_bootstrap && !same_native_share_grant(expected, m_bootstrap_mapping)
         ? nullptr : authorize_share_publication(expected);
     if (!publication) {
         p::ErrorMessage denied;

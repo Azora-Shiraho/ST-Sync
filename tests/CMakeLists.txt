@@ -135,5 +135,8 @@ add_executable(stsync_preview_engine_tests
     ../apps/desktop/src/engine/toolchain.cpp)
 target_include_directories(stsync_preview_engine_tests PRIVATE unit ../apps/desktop/src)
 target_link_libraries(stsync_preview_engine_tests PRIVATE stsync::core)
+if(MSVC)
+    target_compile_definitions(stsync_preview_engine_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 add_test(NAME preview_engine COMMAND stsync_preview_engine_tests)
 set_tests_properties(preview_engine PROPERTIES TIMEOUT 30 LABELS "desktop;synthetic")
