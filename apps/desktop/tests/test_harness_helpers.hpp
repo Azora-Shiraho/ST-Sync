@@ -1,12 +1,34 @@
 #pragma once
 
 #include <algorithm>
+#include <filesystem>
 #include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace stsync::desktop::test_harness {
+
+// Stop before fixture creation if stale contents could not be removed. Keeping
+// the original error and path prevents later failures from blaming test data.
+template <typename RemoveAll, typename CreateDirectories>
+std::filesystem::path reset_fixture_directory(const std::filesystem::path& directory,
+    RemoveAll remove_all, CreateDirectories create_directories) {
+    std::error_code code;
+    remove_all(directory, code);
+    if (code) throw std::filesystem::filesystem_error(
+        "cannot reset test fixture directory", directory, code);
+    create_directories(directory, code);
+    if (code) throw std::filesystem::filesystem_error(
+        "cannot create test fixture directory", directory, code);
+    return directory;
+}
+
+inline std::filesystem::path reset_fixture_directory(const std::filesystem::path& directory) {
+    return reset_fixture_directory(directory,
+        [](const auto& path, auto& code) { std::filesystem::remove_all(path, code); },
+        [](const auto& path, auto& code) { std::filesystem::create_directories(path, code); });
+}
 
 // Match the resolved invocation prefix and the entire dependency operation.
 // Do not search for a command token inside a CLI path or accept extra arguments.

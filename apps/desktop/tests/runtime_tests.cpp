@@ -38,6 +38,7 @@
 #include <QJsonObject>
 #include "runtime/native_bootstrap.hpp"
 #include "bootstrap_test_access.hpp"
+#include "test_harness_helpers.hpp"
 #include "stsync/core/sha256.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -113,10 +114,7 @@ fs::path temp_root() {
 
 fs::path make_temp_directory(const std::string& name) {
     const fs::path directory = temp_root() / from_utf8_path(name);
-    std::error_code code;
-    fs::remove_all(directory, code);
-    fs::create_directories(directory, code);
-    return directory;
+    return test_harness::reset_fixture_directory(directory);
 }
 
 bool write_text_file(const fs::path& file, const std::string& text) {
