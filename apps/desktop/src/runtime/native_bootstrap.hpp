@@ -1,4 +1,7 @@
 #pragma once
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+#include "windows_flat_candidate_gate.hpp"
+#endif
 #if defined(STSYNC_BOOTSTRAP_TEST_BUILD) && defined(STSYNC_BOOTSTRAP_PRODUCTION_BUILD)
 #error "Production and fixture bootstrap definitions must not be combined."
 #endif
@@ -48,6 +51,11 @@ private:
     // Only fixture tests may exercise the unfrozen copy engine. A completed
     // private copy is never a publication authority or an OS snapshot.
     bool build_validation_copy(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error);
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+    // Explicit per-call fixture choice. Ordinary builders remain the baseline.
+    bool build_validation_copy_impl(const NativeShareMapping& mapping, const QJsonObject& prepare,
+                                    QString* error, bool windows_flat_source);
+#endif
     // Per-instance fault injection; ordinary callers cannot alter the scan.
     std::function<void(const QString&)> m_before_source_verification;
     std::function<bool(const QString&, const QString&, quint64)> m_storage_checkpoint;

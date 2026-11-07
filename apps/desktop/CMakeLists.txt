@@ -273,6 +273,16 @@ if(STSYNC_BUILD_TESTS)
     set_property(TARGET stsync_desktop_test_support PROPERTY INTERFACE_STSYNC_RECEIVE_HASH_GATE_BUILD FALSE)
     set_property(TARGET stsync_desktop_test_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_RECEIVE_HASH_GATE_BUILD)
     stsync_attach_windows_stamp_candidate(stsync_desktop_test_support)
+    stsync_attach_windows_flat_candidate(stsync_desktop_test_support)
+    if(STSYNC_ENABLE_WINDOWS_FLAT_COPY_CANDIDATE)
+        add_executable(stsync_windows_flat_copy_probe tests/windows_flat_copy_probe.cpp)
+        target_include_directories(stsync_windows_flat_copy_probe PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+        target_link_libraries(stsync_windows_flat_copy_probe PRIVATE stsync_desktop_test_support Qt6::Core)
+        set_target_properties(stsync_windows_flat_copy_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+        # Deliberately no default CTest entry: the runner persists results and
+        # enforces per-case deadlines, including cancelled/failed cleanup.
+    endif()
 
     # Handle-bound source I/O prototype: no source, macro or symbols in production.
     add_executable(stsync_bootstrap_source_reader_tests

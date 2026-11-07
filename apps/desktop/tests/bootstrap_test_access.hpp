@@ -11,6 +11,12 @@ struct NativeBootstrapSourceTestAccess {
                                       const QJsonObject& prepare, QString* error) {
         return source.build_validation_copy(mapping, prepare, error);
     }
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+    static bool build_windows_flat_validation_copy(NativeBootstrapSource& source, const NativeShareMapping& mapping,
+                                                   const QJsonObject& prepare, QString* error) {
+        return source.build_validation_copy_impl(mapping, prepare, error, true);
+    }
+#endif
     static void before_source_verification(NativeBootstrapSource& source,
                                           std::function<void(const QString&)> callback) {
         source.m_before_source_verification = std::move(callback);

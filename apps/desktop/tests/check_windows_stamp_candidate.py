@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 import unittest
 
+from check_windows_flat_candidate import without_flat_candidate
+
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "cmake/stsync_windows_stamp_candidate.cmake"
 GATE = ROOT / "apps/desktop/tests/windows_stamp_candidate_gate.hpp"
@@ -110,7 +112,7 @@ endforeach()
                 self.assertEqual(result.returncode == 0, defines == positive, result.stderr)
 
     def test_disabled_runtime_restores_exact_baseline(self):
-        lines = (ROOT / "apps/desktop/src/runtime/native_bootstrap.cpp").read_text().splitlines(keepends=True)
+        lines = without_flat_candidate((ROOT / "apps/desktop/src/runtime/native_bootstrap.cpp").read_text()).splitlines(keepends=True)
         result = []
         candidate = False
         keep_else = False

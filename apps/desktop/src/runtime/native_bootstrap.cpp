@@ -1,6 +1,11 @@
 #if defined(STSYNC_WINDOWS_STAMP_COPY_CANDIDATE)
 #include "windows_stamp_candidate_gate.hpp"
 #endif
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+#include "windows_flat_candidate_gate.hpp"
+#include "windows_flat_source.hpp"
+#include <vector>
+#endif
 #include "runtime/native_bootstrap.hpp"
 #include "runtime/bootstrap_cleanup_path.hpp"
 #include "runtime/bootstrap_storage_probe.hpp"
@@ -261,6 +266,182 @@ struct IncompleteSnapshotCleanup {
         *done = true;
     }
 };
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+constexpr quint64 kWindowsFlatCopyMaximumEntries = 1000000;
+// Fixed-size handle observations persisted per file, never a successful-check
+// cache. Every pass opens, inspects and reads the source afresh from one root.
+QJsonObject windows_flat_stamp(const test::WindowsSourceMetadataSample& sample) {
+    const auto& id = sample.id.file_id;
+    return QJsonObject{
+        {"file_id", QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(id.data()),
+            static_cast<qsizetype>(id.size())).toHex())},
+        {"volume", QString::number(sample.id.volume_serial_number)},
+        {"file_type", QString::number(sample.file_type)},
+        {"creation_time", QString::number(sample.basic.creation_time)},
+        {"last_write_time", QString::number(sample.basic.last_write_time)},
+        {"change_time", QString::number(sample.basic.change_time)},
+        {"attributes", QString::number(sample.basic.attributes)},
+        {"allocation_size", QString::number(sample.standard.allocation_size)},
+        {"end_of_file", QString::number(sample.standard.end_of_file)},
+        {"number_of_links", QString::number(sample.standard.number_of_links)},
+        {"delete_pending", sample.standard.delete_pending},
+        {"directory", sample.standard.directory},
+        {"tag_attributes", QString::number(sample.attribute_tag.attributes)},
+        {"reparse_tag", QString::number(sample.attribute_tag.reparse_tag)}};
+}
+bool windows_flat_mtime(const test::WindowsSourceMetadataSample& sample, QString* output) {
+    constexpr std::int64_t unix_epoch = 116444736000000000;
+    if (sample.basic.last_write_time < unix_epoch) return false;
+    const auto milliseconds = static_cast<quint64>(sample.basic.last_write_time - unix_epoch) / 10000;
+    if (milliseconds > static_cast<quint64>(std::numeric_limits<qint64>::max()) / 1000000) return false;
+    // Match the existing private-copy mtime field's millisecond precision;
+    // the exact native 100 ns write/change times are separately persisted.
+    *output = QString::number(milliseconds * 1000000);
+    return true;
+}
+bool copy_windows_flat_source(test::WindowsFlatSource& source, const QString& directory,
+        const QJsonObject& prepare, quint64 max_file_bytes, quint64 max_bytes,
+        const std::atomic<bool>& cancelled, const StorageCheckpoint& storage,
+        QFile& records, QFile& exclusions, QJsonObject& category_files, QJsonObject& category_bytes,
+        std::atomic<quint64>& files, std::atomic<quint64>& total_bytes,
+        std::atomic<quint64>& excluded, QString* error) {
+    test::WindowsFlatStatus status;
+    test::WindowsFlatEntry entry;
+    const auto rules = core::default_exclusion_rules();
+    QByteArray buffer(256 * 1024, '\0');
+    while (source.next(entry, status)) {
+        if (cancelled) return reject(error, QStringLiteral("初始化已取消。"));
+        const auto path = QString::fromUtf16(entry.name.data(), static_cast<qsizetype>(entry.name.size()));
+        const auto relative = path.toUtf8().toStdString();
+        if (core::is_excluded(relative, rules)) {
+            ++excluded;
+            QString reason;
+            for (const auto& rule : rules) if (core::is_excluded(relative, {rule})) { reason = QString::fromStdString(rule.pattern); break; }
+            const auto line = QJsonDocument(QJsonObject{{"path", path}, {"rule", reason}, {"reason", "rebuildable_or_local_metadata"}}).toJson(QJsonDocument::Compact) + '\n';
+            if (!storage(QStringLiteral("exclusion_metadata"), static_cast<quint64>(line.size())) ||
+                exclusions.write(line) != line.size()) return reject(error, QStringLiteral("无法保存初始化排除说明、已取消或空间不足。"));
+            continue;
+        }
+        if (!NativeBootstrapSource::valid_relative_path(path) || entry.directory)
+            return reject(error, QStringLiteral("平铺初始化候选不支持此路径或子目录：%1").arg(path));
+        if (!prepare["categories"].toArray().contains(category(path)))
+            return reject(error, QStringLiteral("无法证明所选类别与其他资料独立，请明确批准包含 %1 的完整范围：%2").arg(category(path), path));
+        if (!source.open_file(status)) return reject(error, QStringLiteral("初始化源句柄不可用或内容变化：%1").arg(path));
+        const auto* observed = source.opened_metadata();
+        if (!observed) return reject(error, QStringLiteral("初始化源元数据不可用：%1").arg(path));
+        const auto before = *observed;
+        QString mtime;
+        if (!windows_flat_mtime(before, &mtime)) return reject(error, QStringLiteral("初始化源时间戳不受支持：%1").arg(path));
+        const auto size = static_cast<quint64>(before.standard.end_of_file);
+        if (size > max_file_bytes || total_bytes.load() > max_bytes || size > max_bytes - total_bytes.load())
+            return reject(error, QStringLiteral("初始化内容超过独立容量上限。"));
+        const auto key = path_key(relative);
+        const auto keys = QDir(directory).filePath("keys/" + key.left(2));
+        if (!QDir().mkpath(keys)) return reject(error, QStringLiteral("初始化索引存储失败。"));
+        QFile keyfile(QDir(keys).filePath(key));
+        if (!keyfile.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+            return reject(error, QStringLiteral("初始化路径冲突或索引不可写：%1").arg(path));
+        if (!storage(QStringLiteral("payload"), size))
+            return reject(error, QStringLiteral("初始化已取消或电脑端快照可用空间不足，原资料未修改。"));
+        const auto blob_path = object_path(directory, relative);
+        if (!QDir().mkpath(QFileInfo(blob_path).absolutePath())) return reject(error, QStringLiteral("无法创建初始化快照目录。"));
+        QSaveFile blob(blob_path); blob.setDirectWriteFallback(false);
+        if (!blob.open(QIODevice::WriteOnly)) return reject(error, QStringLiteral("无法写入初始化快照。"));
+        core::Sha256 hash;
+        quint64 read = 0;
+        for (;;) {
+            if (cancelled) return reject(error, QStringLiteral("初始化已取消。"));
+            const auto count = source.read(std::span<char>(buffer.data(), static_cast<std::size_t>(buffer.size())), status);
+            if (status.code != test::WindowsFlatError::None || count > size - read)
+                return reject(error, QStringLiteral("初始化源内容变化：%1").arg(path));
+            if (!count) break;
+            if (blob.write(buffer.constData(), static_cast<qint64>(count)) != static_cast<qint64>(count))
+                return reject(error, QStringLiteral("电脑端快照空间不足或写入失败。"));
+            hash.update(buffer.constData(), count); read += static_cast<quint64>(count);
+        }
+        if (read != size || !source.finish(status))
+            return reject(error, QStringLiteral("初始化源内容变化：%1").arg(path));
+        QJsonObject item{{"path", path}, {"size_bytes", QString::number(size)},
+            {"digest", "sha256:" + QString::fromStdString(core::to_lower_hex(hash.finish()))},
+            {"category", category(path)}, {"object_id", QString::fromStdString(core::sha256_hex(relative))}, {"entry_id", "0"}};
+        QJsonObject stamp_object = item;
+        stamp_object["kind"] = "file";
+        stamp_object["mtime_ns"] = mtime;
+        stamp_object["windows_flat_observation"] = windows_flat_stamp(before);
+        stamp_object["windows_flat_ordinal"] = QString::number(files.load());
+        const auto stamp = QJsonDocument(stamp_object).toJson(QJsonDocument::Compact);
+        if (stamp.size() > 32768 || !storage(QStringLiteral("file_metadata"), static_cast<quint64>(stamp.size()) + 32768) ||
+            keyfile.write(stamp) != stamp.size() || !keyfile.flush() || !blob.commit() ||
+            !QFile::setPermissions(blob_path, QFile::ReadOwner))
+            return reject(error, QStringLiteral("初始化快照或元数据保存失败。"));
+        const auto category_name = category(path);
+        category_files[category_name] = QString::number(category_files[category_name].toString().toULongLong() + 1);
+        category_bytes[category_name] = QString::number(category_bytes[category_name].toString().toULongLong() + size);
+        const auto line = QJsonDocument(item).toJson(QJsonDocument::Compact) + '\n';
+        if (line.size() >= 32768 || records.write(line) != line.size()) return reject(error, QStringLiteral("初始化索引存储失败。"));
+        ++files; total_bytes += size;
+    }
+    return (status.code == test::WindowsFlatError::None && !cancelled) ||
+        reject(error, QStringLiteral("初始化源枚举失败或已取消。"));
+}
+bool verify_windows_flat_source(test::WindowsFlatSource& source, const QString& directory,
+        quint64 expected_files, quint64 expected_directories, const std::atomic<bool>& cancelled) {
+    if (cancelled || expected_directories != 0 || expected_files > kWindowsFlatCopyMaximumEntries) return false;
+    test::WindowsFlatStatus status;
+    if (!source.restart(status)) return false;
+    test::WindowsFlatEntry entry;
+    const auto rules = core::default_exclusion_rules();
+    QByteArray buffer(256 * 1024, '\0');
+    // Native directory enumeration can repeat an entry during concurrent
+    // changes. Enforce once-only membership without retaining names or any
+    // successful observation. At most 125000 bytes, one bit per copied file.
+    std::vector<unsigned char> verified(static_cast<std::size_t>((expected_files + 7) / 8), 0);
+    quint64 files = 0;
+    while (source.next(entry, status)) {
+        if (cancelled) return false;
+        const auto path = QString::fromUtf16(entry.name.data(), static_cast<qsizetype>(entry.name.size()));
+        const auto relative = path.toUtf8().toStdString();
+        if (core::is_excluded(relative, rules)) continue;
+        if (!NativeBootstrapSource::valid_relative_path(path) || entry.directory || ++files > expected_files) return false;
+        const auto key = path_key(relative);
+        // This is a private on-disk stamp, never a source pathname reopen. The
+        // independent private-stamp candidate does not change this code path.
+        QFile stamp(QDir(directory).filePath("keys/" + key.left(2) + "/" + key));
+        if (!stamp.open(QIODevice::ReadOnly) || stamp.size() > 32768) return false;
+        const auto bytes = stamp.read(32769);
+        if (bytes.size() > 32768 || !stamp.atEnd() || stamp.error() != QFileDevice::NoError) return false;
+        const auto expected = QJsonDocument::fromJson(bytes).object();
+        if (expected["path"].toString() != path || expected["kind"] != "file") return false;
+        bool valid_ordinal = false;
+        const auto ordinal_text = expected["windows_flat_ordinal"].toString();
+        const auto ordinal = ordinal_text.toULongLong(&valid_ordinal);
+        if (!valid_ordinal || ordinal >= expected_files || QString::number(ordinal) != ordinal_text) return false;
+        const auto byte = static_cast<std::size_t>(ordinal / 8);
+        const auto bit = static_cast<unsigned char>(1u << (ordinal % 8));
+        if ((verified[byte] & bit) != 0 || !source.open_file(status)) return false;
+        const auto* observed = source.opened_metadata();
+        if (!observed) return false;
+        QString mtime;
+        if (!windows_flat_mtime(*observed, &mtime) || expected["mtime_ns"].toString() != mtime ||
+            expected["windows_flat_observation"].toObject() != windows_flat_stamp(*observed)) return false;
+        bool valid_size = false;
+        const auto size = expected["size_bytes"].toString().toULongLong(&valid_size);
+        if (!valid_size || size != static_cast<quint64>(observed->standard.end_of_file)) return false;
+        core::Sha256 hash; quint64 read = 0;
+        for (;;) {
+            if (cancelled) return false;
+            const auto count = source.read(std::span<char>(buffer.data(), static_cast<std::size_t>(buffer.size())), status);
+            if (status.code != test::WindowsFlatError::None || count > size - read) return false;
+            if (!count) break;
+            hash.update(buffer.constData(), count); read += static_cast<quint64>(count);
+        }
+        if (read != size || !source.finish(status) ||
+            "sha256:" + QString::fromStdString(core::to_lower_hex(hash.finish())) != expected["digest"].toString()) return false;
+        verified[byte] |= bit;
+    }
+    return status.code == test::WindowsFlatError::None && !cancelled && files == expected_files;
+}
+#endif
 // Detect ordinary concurrent additions, removals and writes. This is deliberately
 // not described as a transactional point-in-time snapshot: live applications
 // still require a separately established stop-writing or OS snapshot lease.
@@ -358,6 +539,9 @@ struct NativeBootstrapSource::Work {
     std::function<bool(const QString&, const QString&, quint64)> storage_checkpoint;
     std::function<void(const QString&)> before_completion_claim, after_completion_claim;
 #endif
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+    bool windows_flat_source{false};
+#endif
     std::unique_ptr<QLockFile> lease;
     quint64 max_bytes{0}, max_file_bytes{0};
     std::atomic<bool> cancelled{false}, done{false};
@@ -440,7 +624,15 @@ bool NativeBootstrapSource::start(ManagedSourcePause& pause, const NativeShareMa
     return authorize_publication(pause, mapping, prepare, error);
 }
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
 bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error) {
+    return build_validation_copy_impl(mapping, prepare, error, false);
+}
+bool NativeBootstrapSource::build_validation_copy_impl(const NativeShareMapping& mapping, const QJsonObject& prepare,
+                                                      QString* error, bool windows_flat_source) {
+#else
+bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error) {
+#endif
     if (busy()) return reject(error, QStringLiteral("初始化扫描进行中。"));
     if (!mapping.active || mapping.peer.isEmpty() || mapping.root_id.isEmpty() ||
         QFileInfo(mapping.root_path).canonicalFilePath() != mapping.root_path)
@@ -458,6 +650,9 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
     if (m_thread.joinable()) m_thread.join();
     if (!cleanup_incomplete(error)) return false;
     auto work = std::make_shared<Work>();
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+    work->windows_flat_source = windows_flat_source;
+#endif
     work->mapping = mapping;
     work->prepare = prepare;
     work->before_source_verification = m_before_source_verification;
@@ -468,6 +663,10 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
     work->max_bytes = prepare["max_bytes"].toString().toULongLong(&bytes_ok);
     work->max_file_bytes = prepare["max_file_bytes"].toString().toULongLong(&file_ok);
     const auto source = prepare["source_relative"].toString();
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+    if (windows_flat_source && !source.isEmpty())
+        return reject(error, QStringLiteral("平铺初始化候选仅支持完整授权根。"));
+#endif
     if (!bytes_ok || !file_ok || !work->max_bytes || !work->max_file_bytes ||
         !prepare["categories"].toArray().contains("source") ||
         (!source.isEmpty() && !safe_path(mapping.root_path, source)))
@@ -508,6 +707,23 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
         if (!exclusions.open(QIODevice::WriteOnly)) { finish(QStringLiteral("无法保存初始化排除说明。")); return; }
         QFile records(QDir(work->directory).filePath("unsorted")), offsets(QDir(work->directory).filePath("offsets"));
         if (!records.open(QIODevice::WriteOnly) || !offsets.open(QIODevice::WriteOnly)) { finish(QStringLiteral("无法保存初始化索引。")); return; }
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+        // The worker owns this reader only inside the cleanup guard's lifetime.
+        // All exits release retained source handles before private-file cleanup.
+        std::unique_ptr<test::WindowsFlatSource> flat_source;
+        if (work->windows_flat_source) {
+            test::WindowsFlatStatus status;
+            const auto root_name = QDir::toNativeSeparators(work->mapping.root_path).toStdU16String();
+            flat_source = test::WindowsFlatSource::open(root_name, status,
+                std::shared_ptr<std::atomic_bool>(work, &work->cancelled), kWindowsFlatCopyMaximumEntries);
+            if (!flat_source || !copy_windows_flat_source(*flat_source, work->directory, work->prepare,
+                    work->max_file_bytes, work->max_bytes, work->cancelled, storage, records, exclusions,
+                    category_files, category_bytes, work->entries, work->bytes, work->excluded, &work->error)) {
+                if (work->error.isEmpty()) finish(QStringLiteral("无法固定平铺初始化源句柄。"));
+                return;
+            }
+        } else {
+#endif
         namespace fs = std::filesystem;
         std::error_code ec;
         const auto root = path_from_utf8(work->mapping.root_path.toUtf8().toStdString());
@@ -594,10 +810,24 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
             it.increment(ec);
         }
         if (ec || !records.flush() || !exclusions.flush()) { finish(QStringLiteral("初始化扫描或索引保存失败。")); return; }
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+        }
+        const auto rules = core::default_exclusion_rules();
+        if (flat_source && (!records.flush() || !exclusions.flush())) {
+            finish(QStringLiteral("初始化扫描或索引保存失败。")); return;
+        }
+#endif
         records.close(); offsets.close();
         QString index_digest;
         if (!sort_index(work->directory, work->cancelled, work->entries.load(), storage, &index_digest)) { finish(QStringLiteral("初始化排序失败、空间不足、路径冲突或已取消。")); return; }
         if (work->before_source_verification && !work->cancelled) work->before_source_verification(work->directory);
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+        if (flat_source) {
+            if (!verify_windows_flat_source(*flat_source, work->directory, work->entries.load(), directory_count, work->cancelled)) {
+                finish(QStringLiteral("检测到初始化源树变化，未发布快照。")); return;
+            }
+        } else
+#endif
         if (!verify_source_tree(work->mapping, work->directory, work->entries.load(), directory_count, work->cancelled)) { finish(QStringLiteral("检测到初始化源树变化，未发布快照。")); return; }
         QJsonArray default_exclusions;
         for (const auto& rule : rules) default_exclusions.append(QJsonObject{{"pattern", QString::fromStdString(rule.pattern)}, {"reason", QString::fromLatin1(core::to_string(rule.reason))}});

@@ -48,15 +48,15 @@ public:
     virtual void close(std::uintptr_t) noexcept = 0;
 };
 
-// TEST-ONLY flat-root prerequisite, DISCONNECTED from every copier/production
-// target. No path reopens after the initial root walk: enumeration, metadata,
+// TEST-ONLY flat-root reader. Only the explicit flat fixture-copy candidate
+// may use it; production and the default copier remain disconnected. No path reopens after the initial root walk: enumeration, metadata,
 // reads and the second pass all use retained native handles. Not a source
 // proof, authenticated grant, write freeze or immutable snapshot.
 // Drive-absolute local NTFS only; root <=64 components and <=32767 UTF-16 units.
 // Entry names <=255 units; one active leaf; at most 66 handles total. The native
 // enumeration buffer is 64 KiB and the policy scratch buffer is 256 KiB.
 // Each pass visits at most maximum_entries, including entries a caller skips.
-// No implicit recursion: open_file rejects directories. A future copier must
+// No implicit recursion: open_file rejects directories. Every consumer must
 // reject non-excluded directories, not fall back to pathname traversal.
 // No successful-check/content cache. Fresh ancestor and file observations are
 // required before and after every read and at finish. Writable mappings or

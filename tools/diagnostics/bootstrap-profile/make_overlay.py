@@ -21,7 +21,33 @@ source_hash = hashlib.sha256(source_bytes).hexdigest()
 if source_hash != a.expected_sha256.lower():
     raise SystemExit(f'Source SHA-256 mismatch: {source_hash}')
 original = source_bytes.decode('utf-8')
-text = original
+# The flat candidate has separate timing tools. Hide its complete conditional
+# blocks while matching legacy expression anchors, then restore them unchanged.
+# Neither branch of those blocks is instrumented by this overlay.
+flat_blocks = []
+masked = []
+lines = original.splitlines(keepends=True)
+i = 0
+while i < len(lines):
+    if lines[i].strip() != "#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)":
+        masked.append(lines[i]); i += 1; continue
+    start, depth = i, 1
+    i += 1
+    while i < len(lines) and depth:
+        directive = lines[i].strip()
+        if re.match(r"#\s*(if|ifdef|ifndef)\b", directive):
+            depth += 1
+        elif directive == "#endif":
+            depth -= 1
+        i += 1
+    if depth:
+        raise SystemExit("Unclosed flat candidate conditional block")
+    token = f"/*STSYNC_PROFILE_FLAT_PRESERVE_{len(flat_blocks)}*/\n"
+    if token in original:
+        raise SystemExit("Reserved flat-preservation marker in source")
+    flat_blocks.append((token, "".join(lines[start:i])))
+    masked.append(token)
+text = "".join(masked)
 
 
 def replace(old, new, count=1):
@@ -50,7 +76,7 @@ def diagnostic_expression(expression, function, enumeration, name):
             f'bootstrap_profile::{enumeration}::{name}, [&]() -> decltype(auto) {{ return {expression}; }})/*STSYNC_PROFILE_EXPR_END*/')
 
 
-insert_after('#include "runtime/native_bootstrap.hpp"\n', '#include "bootstrap_profile.hpp"\n')
+insert_after('#include "runtime/native_bootstrap.hpp"\n', '#include "bootstrap_profile.hpp"\n#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)\n#error "The flat candidate requires its separate synthetic probe."\n#endif\n')
 start_span('                const StorageCheckpoint& storage, QString* digest) {\n', 'profile_sort', 'Sort')
 start_span('                           quint64 file_bytes, bool resolve, const std::atomic<bool>& cancelled) {\n', 'profile_query', 'StorageQuery')
 # Keep constructor and refresh as their own inclusive sub-buckets.
@@ -146,6 +172,11 @@ operation('stamp.readAll()', 'VerifyStampRead', 2)
 operation('fs::is_empty(it->path(), ec)', 'DirectoryEmpty', 2)
 operation('test::WindowsStampReader::open(\n        path_from_utf8(directory.toUtf8().toStdString()).make_preferred().wstring(), stamp_status, cancellation)', 'CandidateStampSetup')
 operation('stamp_reader->read(key.toStdString(), stamp_bytes, stamp_status)', 'CandidateStampRead')
+
+for token, block in flat_blocks:
+    if text.count(token) != 1:
+        raise SystemExit("Flat-preservation marker mismatch")
+    text = text.replace(token, block)
 
 # Fail closed if any transformation did more than add timers around the exact
 # original expressions. The same restoration is independently checked in tests.

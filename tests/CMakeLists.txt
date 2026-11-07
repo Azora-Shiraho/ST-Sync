@@ -244,8 +244,8 @@ if(STSYNC_BUILD_WINDOWS_STAMP_QT_PROBE)
     set_target_properties(stsync_windows_stamp_qt_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 endif()
 
-# Disconnected flat-source prerequisite. No source or definition is attached to
-# desktop support, the copier, receiver or production applications.
+# Independent flat-source policy/parser target. The explicit copier candidate
+# has a separate configure gate; production never links this target.
 add_executable(stsync_windows_flat_source_tests
     ../apps/desktop/tests/windows_flat_source.cpp
     ../apps/desktop/tests/windows_flat_source_native.cpp
@@ -280,4 +280,17 @@ if(STSYNC_BUILD_WINDOWS_FLAT_SOURCE_NATIVE_PROBE)
     set_target_properties(stsync_windows_flat_source_native_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     add_test(NAME windows_flat_source_native COMMAND stsync_windows_flat_source_native_probe windows_flat_native_)
     set_tests_properties(windows_flat_source_native PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;native")
+endif()
+
+# Optional tooling checks do not add Python as a dependency of core tests.
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME windows_flat_copy_boundary
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/apps/desktop/tests/check_windows_flat_candidate.py"
+            --cmake "${CMAKE_COMMAND}" --compiler "${CMAKE_CXX_COMPILER}")
+    add_test(NAME windows_flat_copy_report_tools
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/apps/desktop/tests/windows_flat_copy_probe_tools_tests.py")
+    set_tests_properties(windows_flat_copy_boundary windows_flat_copy_report_tools PROPERTIES TIMEOUT 180 LABELS "bootstrap;tooling")
+else()
+    message(STATUS "Python3 unavailable: flat-copy tooling checks are not registered; native probe is separate")
 endif()

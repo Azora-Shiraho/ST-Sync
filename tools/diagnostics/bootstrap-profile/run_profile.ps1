@@ -17,7 +17,7 @@ $build = Join-Path $Repo ('build\bootstrap-profile-' + $candidateName + (Get-Dat
 $inject = Join-Path $artifact 'inject_profile.cmake'
 $overlay = Join-Path $build 'profile-overlay'
 $source = Join-Path $Repo 'apps\desktop\src\runtime\native_bootstrap.cpp'
-$expected = '1d38cceaf882261b7bc325ba7a5645c90af72d68d2741e470d28601fb496cc6e'
+$expected = '142db72b7e5f8067d912d6a86673a6e52f7f4f52ba3d38c88b2a21ea0d2e42fb'
 $overlayArguments = @((Join-Path $artifact 'make_overlay.py'), '--source', $source, '--output', $overlay, '--expected-sha256', $expected)
 if ($WindowsStampCandidate) { $overlayArguments += '--windows-stamp-candidate' }
 & $Python @overlayArguments

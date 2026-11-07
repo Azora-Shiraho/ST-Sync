@@ -16,7 +16,7 @@ run_profile.ps1 接受 Repo、QtBin 与 Python 参数，要求已授权的 MSVC 
 
 测试进程的标准输出与标准错误通过进程 API 分别捕获，避免 Windows PowerShell 5.1 将计时标准错误包装成 NativeCommandError。合并日志按标准输出、标准错误分段保存，不保留两条流之间的原始交错顺序；每条计时流内部的事件顺序和墙钟值保持不变。
 
-make_overlay.py 要求输入源文件、输出目录与预期 SHA-256；所有替换位置也必须匹配。当前原文件摘要为 1d38cceaf882261b7bc325ba7a5645c90af72d68d2741e470d28601fb496cc6e。仓库要求 LF，源文件漂移时必须停止并复核，不可跳过校验。
+make_overlay.py 要求输入源文件、输出目录与预期 SHA-256；所有替换位置也必须匹配。当前原文件摘要为 142db72b7e5f8067d912d6a86673a6e52f7f4f52ba3d38c88b2a21ea0d2e42fb。仓库要求 LF，源文件漂移时必须停止并复核，不可跳过校验。
 
 inject_profile.cmake 在配置结束时只替换 stsync_desktop_test_support 的单个源文件，要求显式启用、独立 bootstrap-profile 构建目录、fixture 属性及源文件、空间查询与排序策略头文件、生成文件和计时头文件摘要一致。STSYNC_BOOTSTRAP_PROFILE_OVERLAY_DIR 可指定独立证据目录；未指定时使用注入脚本同级的 overlay。生产目标不变。
 
@@ -62,3 +62,5 @@ GCC 14.2、C++20 严格警告下，Qt 无关计数器测试和 JSON 核验通过
 计数器的 ASan 与 UBSan 检查通过。LeakSanitizer 因云端 ptrace 环境报错，未完成泄漏检查；该限制不计为通过。
 
 云端无 Qt：第四版完整仪表化 NativeBootstrapSource、Windows 子计时及 run_profile.ps1 未执行。42c7d14 的第三版 Windows 转述结果见路径检查子计时记录；不能代替第四版验收。模拟配置、纯策略和计数器测试不替代 Qt/MSVC 构建。当前默认基线保留上述排序键复用，第三版相对读取候选须显式开启，原始用例时限仍未变。本轮未访问、编译或上传用户实体电脑上的项目。原有 60 秒门槛仍未通过，后续相对读取候选仍须先完成 Windows 原生安全验收，再在相同样本下作性能对照；不能用延长时限代替定位。
+
+平铺源候选使用独立实际复制工具，此第四版 overlay 明确拒绝 STSYNC_ENABLE_WINDOWS_FLAT_COPY_CANDIDATE。新的源摘要包含默认关闭的条件块；只可测量原 fixture 或私有记录模式，不能声称覆盖平铺候选阶段。

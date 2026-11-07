@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[2] / "apps/desktop/src/runtime/native_bootstrap.cpp"
 POLICY = SOURCE.with_name("bootstrap_storage_probe.hpp")
 SORT_POLICY = SOURCE.with_name("bootstrap_sort_record.hpp")
-EXPECTED = "1d38cceaf882261b7bc325ba7a5645c90af72d68d2741e470d28601fb496cc6e"
+EXPECTED = "142db72b7e5f8067d912d6a86673a6e52f7f4f52ba3d38c88b2a21ea0d2e42fb"
 parser = argparse.ArgumentParser()
 parser.add_argument("--header-test", required=True)
 parser.add_argument("--cmake", required=True)
@@ -184,7 +184,8 @@ class ProfileTools(unittest.TestCase):
             for operation in ("return QStorageInfo(directory);", "storage.refresh();", "probe.check(file_bytes, resolve,",
                               "blob.commit()", "keyfile.flush()", "QFile::setPermissions(blob_path, QFile::ReadOwner)",
                               'storage(QStringLiteral("summary"), 32768)'):
-                self.assertEqual(original.count(operation), 1, operation)
+                copies = 2 if operation in ("blob.commit()", "keyfile.flush()", "QFile::setPermissions(blob_path, QFile::ReadOwner)") else 1
+                self.assertEqual(original.count(operation), copies, operation)
                 self.assertEqual(original.count(operation), profiled.count(operation), operation)
 
     def test_cmake_isolation_and_mutation_rejection(self):
@@ -218,14 +219,18 @@ function(check_targets)
 endfunction()
 cmake_language(DEFER CALL check_targets)
 ''', encoding="utf-8", newline="\n")
-            def configure(suffix, enabled="ON"):
+            def configure(suffix, enabled="ON", flat="OFF"):
                 return run([args.cmake, "-S", str(source), "-B", str(root / ("bootstrap-profile-" + suffix)),
                             "-DCMAKE_CXX_COMPILER=" + args.compiler,
                             "-DCMAKE_PROJECT_STSync_INCLUDE=" + str(HERE / "inject_profile.cmake"),
                             "-DSTSYNC_BOOTSTRAP_PROFILE_OVERLAY_DIR=" + str(overlay),
-                            "-DSTSYNC_ENABLE_BOOTSTRAP_PROFILE=" + enabled])
+                            "-DSTSYNC_ENABLE_BOOTSTRAP_PROFILE=" + enabled,
+                            "-DSTSYNC_ENABLE_WINDOWS_FLAT_COPY_CANDIDATE=" + flat])
             valid = configure("valid")
             self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+            flat = configure("flat", flat="ON")
+            self.assertNotEqual(flat.returncode, 0)
+            self.assertIn("Flat copy candidate requires its separate synthetic probe", flat.stderr)
             disabled = configure("disabled", "OFF")
             self.assertNotEqual(disabled.returncode, 0)
             self.assertIn("requires STSYNC_ENABLE_BOOTSTRAP_PROFILE", disabled.stderr)
