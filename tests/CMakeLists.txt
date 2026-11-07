@@ -195,3 +195,36 @@ target_compile_definitions(stsync_vss_async_completion_tests PRIVATE STSYNC_BOOT
 set_target_properties(stsync_vss_async_completion_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 add_test(NAME vss_async_completion COMMAND stsync_vss_async_completion_tests)
 set_tests_properties(vss_async_completion PROPERTIES TIMEOUT 30 LABELS "desktop;bootstrap;synthetic")
+
+# Disconnected Windows private-stamp reader: native adapter on Windows, portable
+# lifecycle/race policy checks elsewhere. Never linked into either copy worker.
+add_executable(stsync_windows_stamp_reader_tests
+    ../apps/desktop/tests/windows_stamp_reader.cpp
+    ../apps/desktop/tests/windows_source_inspection.cpp
+    ../apps/desktop/tests/windows_stamp_reader_tests.cpp
+    unit/test_main.cpp)
+target_include_directories(stsync_windows_stamp_reader_tests PRIVATE unit ../apps/desktop/tests)
+target_compile_definitions(stsync_windows_stamp_reader_tests PRIVATE STSYNC_BOOTSTRAP_TEST_BUILD=1)
+set_target_properties(stsync_windows_stamp_reader_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME windows_stamp_reader COMMAND stsync_windows_stamp_reader_tests)
+set_tests_properties(windows_stamp_reader PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;synthetic")
+
+# Explicit acceptance only: native symlink fixtures require suitable privileges
+# or Developer Mode. Never make that an implicit requirement of normal CTest.
+option(STSYNC_BUILD_WINDOWS_STAMP_NATIVE_PROBE "Build the disconnected native stamp-reader acceptance probe" OFF)
+if(STSYNC_BUILD_WINDOWS_STAMP_NATIVE_PROBE)
+    if(NOT WIN32)
+        message(FATAL_ERROR "The native Windows stamp probe requires Windows and its SDK")
+    endif()
+    add_executable(stsync_windows_stamp_native_probe
+        ../apps/desktop/tests/windows_stamp_reader.cpp
+        ../apps/desktop/tests/windows_source_inspection.cpp
+        ../apps/desktop/tests/windows_stamp_reader_tests.cpp
+        unit/test_main.cpp)
+    target_include_directories(stsync_windows_stamp_native_probe PRIVATE unit ../apps/desktop/tests)
+    target_compile_definitions(stsync_windows_stamp_native_probe PRIVATE
+        STSYNC_BOOTSTRAP_TEST_BUILD=1 STSYNC_WINDOWS_STAMP_NATIVE_PROBE=1)
+    set_target_properties(stsync_windows_stamp_native_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME windows_stamp_native COMMAND stsync_windows_stamp_native_probe windows_stamp_native_)
+    set_tests_properties(windows_stamp_native PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;native")
+endif()
