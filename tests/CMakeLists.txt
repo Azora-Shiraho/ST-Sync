@@ -243,3 +243,41 @@ if(STSYNC_BUILD_WINDOWS_STAMP_QT_PROBE)
     target_link_libraries(stsync_windows_stamp_qt_probe PRIVATE Qt6::Core)
     set_target_properties(stsync_windows_stamp_qt_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 endif()
+
+# Disconnected flat-source prerequisite. No source or definition is attached to
+# desktop support, the copier, receiver or production applications.
+add_executable(stsync_windows_flat_source_tests
+    ../apps/desktop/tests/windows_flat_source.cpp
+    ../apps/desktop/tests/windows_flat_source_native.cpp
+    ../apps/desktop/tests/windows_source_inspection.cpp
+    ../apps/desktop/tests/windows_flat_source_tests.cpp
+    ../apps/desktop/tests/windows_flat_records_tests.cpp
+    unit/test_main.cpp)
+target_include_directories(stsync_windows_flat_source_tests PRIVATE unit ../apps/desktop/tests)
+target_compile_definitions(stsync_windows_flat_source_tests PRIVATE STSYNC_BOOTSTRAP_TEST_BUILD=1)
+set_target_properties(stsync_windows_flat_source_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME windows_flat_source COMMAND stsync_windows_flat_source_tests)
+set_tests_properties(windows_flat_source PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;synthetic")
+
+option(STSYNC_BUILD_WINDOWS_FLAT_SOURCE_NATIVE_PROBE "Build the disconnected native flat-source acceptance probe" OFF)
+if(STSYNC_BUILD_WINDOWS_FLAT_SOURCE_NATIVE_PROBE)
+    if(NOT WIN32)
+        message(FATAL_ERROR "The native flat source probe requires Windows and its SDK")
+    endif()
+    if(NOT CMAKE_BINARY_DIR MATCHES "flat-source-native")
+        message(FATAL_ERROR "Use a separate flat-source-native binary directory")
+    endif()
+    add_executable(stsync_windows_flat_source_native_probe
+        ../apps/desktop/tests/windows_flat_source.cpp
+        ../apps/desktop/tests/windows_flat_source_native.cpp
+        ../apps/desktop/tests/windows_source_inspection.cpp
+        ../apps/desktop/tests/windows_flat_source_tests.cpp
+        ../apps/desktop/tests/windows_flat_records_tests.cpp
+        unit/test_main.cpp)
+    target_include_directories(stsync_windows_flat_source_native_probe PRIVATE unit ../apps/desktop/tests)
+    target_compile_definitions(stsync_windows_flat_source_native_probe PRIVATE
+        STSYNC_BOOTSTRAP_TEST_BUILD=1 STSYNC_WINDOWS_FLAT_NATIVE_PROBE=1)
+    set_target_properties(stsync_windows_flat_source_native_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME windows_flat_source_native COMMAND stsync_windows_flat_source_native_probe windows_flat_native_)
+    set_tests_properties(windows_flat_source_native PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;native")
+endif()
