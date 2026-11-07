@@ -13,7 +13,8 @@ from summarize import PREFIX, read_text, summarize
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[2] / "apps/desktop/src/runtime/native_bootstrap.cpp"
-EXPECTED = "96c66b47e009f4b852cb3de2cc245d5a6219eafb3854d72dbad4f04c5da73118"
+POLICY = SOURCE.with_name("bootstrap_storage_probe.hpp")
+EXPECTED = "07f2006fc06a1b981d0e21e55c093d873191466e7eb59115e0606878a0d274c6"
 parser = argparse.ArgumentParser()
 parser.add_argument("--header-test", required=True)
 parser.add_argument("--cmake", required=True)
@@ -77,7 +78,7 @@ class ProfileTools(unittest.TestCase):
             self.assertFalse((root / "bad").exists())
             changed = root / "changed.cpp"
             changed.write_text(SOURCE.read_text(encoding="utf-8").replace(
-                "QStorageInfo storage(directory);", "QStorageInfo storage(directory); /* drift */"),
+                "return QStorageInfo(directory);", "return QStorageInfo(directory); /* drift */"),
                 encoding="utf-8", newline="\n")
             drift = self.overlay(changed, root / "drift", hashlib.sha256(changed.read_bytes()).hexdigest())
             # A source digest alone cannot authorize changed replacement anchors.
@@ -88,11 +89,14 @@ class ProfileTools(unittest.TestCase):
             self.assertEqual(valid.returncode, 0, valid.stderr)
             manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["source_sha256"], EXPECTED)
+            self.assertEqual(manifest["policy_sha256"], hashlib.sha256(POLICY.read_bytes()).hexdigest())
             original = SOURCE.read_text(encoding="utf-8")
             profiled = (output / "native_bootstrap_profiled.cpp").read_text(encoding="utf-8")
-            for operation in ("storage.refresh();", "blob.commit()", "keyfile.flush()", "QFile::setPermissions(blob_path, QFile::ReadOwner)"):
+            for operation in ("return QStorageInfo(directory);", "storage.refresh();", "probe.check(file_bytes, resolve,",
+                              "blob.commit()", "keyfile.flush()", "QFile::setPermissions(blob_path, QFile::ReadOwner)",
+                              'storage(QStringLiteral("summary"), 32768)'):
+                self.assertEqual(original.count(operation), 1, operation)
                 self.assertEqual(original.count(operation), profiled.count(operation), operation)
-            self.assertEqual(original.count("remaining.refresh();"), profiled.count("observed.refresh();"))
 
     def test_cmake_isolation_and_mutation_rejection(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -101,6 +105,7 @@ class ProfileTools(unittest.TestCase):
             runtime = source / "apps/desktop/src/runtime"
             runtime.mkdir(parents=True)
             (runtime / SOURCE.name).write_bytes(SOURCE.read_bytes())
+            (runtime / POLICY.name).write_bytes(POLICY.read_bytes())
             overlay = root / "overlay"
             self.assertEqual(self.overlay(runtime / SOURCE.name, overlay).returncode, 0)
             (source / "CMakeLists.txt").write_text('''cmake_minimum_required(VERSION 3.24)
@@ -134,6 +139,11 @@ cmake_language(DEFER CALL check_targets)
             disabled = configure("disabled", "OFF")
             self.assertNotEqual(disabled.returncode, 0)
             self.assertIn("requires STSYNC_ENABLE_BOOTSTRAP_PROFILE", disabled.stderr)
+            (runtime / POLICY.name).write_text("// corrupted policy", encoding="utf-8")
+            changed_policy = configure("changed-policy")
+            self.assertNotEqual(changed_policy.returncode, 0)
+            self.assertIn("Profiling source hash mismatch", changed_policy.stderr)
+            (runtime / POLICY.name).write_bytes(POLICY.read_bytes())
             (overlay / "bootstrap_profile.hpp").write_text("// corrupted header", encoding="utf-8")
             corrupted = configure("corrupted")
             self.assertNotEqual(corrupted.returncode, 0)

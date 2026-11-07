@@ -14,7 +14,7 @@ $build = Join-Path $Repo ('build\bootstrap-profile-' + (Get-Date -Format 'yyyyMM
 $inject = Join-Path $artifact 'inject_profile.cmake'
 $overlay = Join-Path $build 'profile-overlay'
 $source = Join-Path $Repo 'apps\desktop\src\runtime\native_bootstrap.cpp'
-$expected = '96c66b47e009f4b852cb3de2cc245d5a6219eafb3854d72dbad4f04c5da73118'
+$expected = '07f2006fc06a1b981d0e21e55c093d873191466e7eb59115e0606878a0d274c6'
 & $Python (Join-Path $artifact 'make_overlay.py') --source $source --output $overlay --expected-sha256 $expected
 if ($LASTEXITCODE -ne 0) { throw 'Profiling source hash guard or overlay generation failed.' }
 Push-Location $Repo

@@ -35,11 +35,12 @@ def start_span(anchor, name, bucket, guard=False):
 
 replace('#include "runtime/native_bootstrap.hpp"', '#include "runtime/native_bootstrap.hpp"\n#ifdef STSYNC_BOOTSTRAP_TEST_BUILD\n#include "bootstrap_profile.hpp"\n#endif')
 start_span('                const StorageCheckpoint& storage, QString* digest) {\n', 'profile_sort', 'Sort')
-replace('    QStorageInfo storage(directory); storage.refresh();', '''    bootstrap_profile::Span profile_query(bootstrap_profile::Bucket::StorageQuery);
-    bootstrap_profile::Span profile_construct(bootstrap_profile::Bucket::StorageConstruct);
-    QStorageInfo storage(directory);
-    profile_construct.stop();
-    bootstrap_profile::timed(bootstrap_profile::Bucket::StorageRefresh, [&] { storage.refresh(); });''')
+start_span('                           quint64 file_bytes, bool resolve, const std::atomic<bool>& cancelled) {\n', 'profile_query', 'StorageQuery')
+replace('        [&] { return QStorageInfo(directory); },', '''        [&] { return bootstrap_profile::timed(bootstrap_profile::Bucket::StorageConstruct,
+            [&] { return QStorageInfo(directory); }); },''')
+replace('        [](QStorageInfo& storage) { storage.refresh(); },', '''        [](QStorageInfo& storage) {
+            bootstrap_profile::timed(bootstrap_profile::Bucket::StorageRefresh, [&] { storage.refresh(); });
+        },''')
 start_span('                        const std::atomic<bool>& cancelled) {\n', 'profile_verify', 'Verify')
 replace('    m_thread = std::thread([work] {\n', '    m_thread = std::thread([work] {\n        bootstrap_profile::Profile profile;\n')
 replace('        const StorageCheckpoint storage = [&](const QString& stage, quint64 bytes) {\n', '''        const StorageCheckpoint storage = [&](const QString& stage, quint64 bytes) {
@@ -53,13 +54,8 @@ replace('                    ++work->entries; work->bytes += size;', '          
 replace('        records.close(); offsets.close();', '        records.close(); offsets.close();\n        profile_scan.stop();\n        bootstrap_profile::phase("sort_begin");')
 replace('        if (work->before_source_verification && !work->cancelled)', '        bootstrap_profile::phase("verify_begin");\n        if (work->before_source_verification && !work->cancelled)')
 replace('        QJsonArray default_exclusions;', '        bootstrap_profile::phase("verify_end");\n        QJsonArray default_exclusions;')
-replace('        QStorageInfo remaining(work->directory); remaining.refresh();', '''        auto remaining = bootstrap_profile::timed(bootstrap_profile::Bucket::StorageQuery, [&] {
-            bootstrap_profile::Span profile_construct(bootstrap_profile::Bucket::StorageConstruct);
-            QStorageInfo observed(work->directory);
-            profile_construct.stop();
-            bootstrap_profile::timed(bootstrap_profile::Bucket::StorageRefresh, [&] { observed.refresh(); });
-            return observed;
-        });''')
+policy = source.with_name('bootstrap_storage_probe.hpp')
+policy_hash = hashlib.sha256(policy.read_bytes()).hexdigest()
 output.mkdir(parents=True, exist_ok=True)
 result = output / 'native_bootstrap_profiled.cpp'
 result.write_text(text, encoding='utf-8')
@@ -67,6 +63,6 @@ header = Path(__file__).with_name('bootstrap_profile.hpp')
 if header.resolve() != (output / header.name).resolve():
     (output / header.name).write_bytes(header.read_bytes())
 (output / 'native_bootstrap_profile.patch').write_text(''.join(difflib.unified_diff(original.splitlines(True), text.splitlines(True), fromfile='a/apps/desktop/src/runtime/native_bootstrap.cpp', tofile='b/apps/desktop/src/runtime/native_bootstrap.cpp')), encoding='utf-8')
-manifest = {'source': str(source), 'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(), 'profiled_sha256': hashlib.sha256(result.read_bytes()).hexdigest(), 'header_sha256': hashlib.sha256(header.read_bytes()).hexdigest(), 'timing': 'inclusive wall nanoseconds, not CPU time', 'behavior': 'all original storage calls/checks and timeout values preserved'}
+manifest = {'source': str(source), 'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(), 'policy_sha256': policy_hash, 'profiled_sha256': hashlib.sha256(result.read_bytes()).hexdigest(), 'header_sha256': hashlib.sha256(header.read_bytes()).hexdigest(), 'timing': 'inclusive wall nanoseconds, not CPU time', 'behavior': 'all original storage calls/checks and timeout values preserved'}
 (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
 print(json.dumps(manifest, indent=2))

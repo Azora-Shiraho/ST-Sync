@@ -140,3 +140,12 @@ if(MSVC)
 endif()
 add_test(NAME preview_engine COMMAND stsync_preview_engine_tests)
 set_tests_properties(preview_engine PROPERTIES TIMEOUT 30 LABELS "desktop;synthetic")
+
+# The exact storage-probe policy used by the Qt copy worker, with fake devices.
+add_executable(stsync_bootstrap_storage_probe_tests
+    ../apps/desktop/tests/bootstrap_storage_probe_tests.cpp
+    unit/test_main.cpp)
+target_include_directories(stsync_bootstrap_storage_probe_tests PRIVATE unit ../apps/desktop/src)
+target_link_libraries(stsync_bootstrap_storage_probe_tests PRIVATE stsync::core)
+add_test(NAME bootstrap_storage_probe COMMAND stsync_bootstrap_storage_probe_tests)
+set_tests_properties(bootstrap_storage_probe PROPERTIES TIMEOUT 30 LABELS "desktop;bootstrap;synthetic")

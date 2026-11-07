@@ -1,5 +1,6 @@
 #include "runtime/native_bootstrap.hpp"
 #include "runtime/bootstrap_cleanup_path.hpp"
+#include "runtime/bootstrap_storage_probe.hpp"
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 #include "runtime/bootstrap_relative_path.hpp"
 #endif
@@ -164,12 +165,13 @@ bool sort_index(const QString& directory, const std::atomic<bool>& cancelled, qu
     return true;
 }
 
-bool enough_snapshot_space(const QString& directory, quint64 file_bytes) {
-    QStorageInfo storage(directory); storage.refresh();
-    // Keep room for the disk index, merge passes, filesystem metadata and a
-    // useful error report. This is a free-space reserve, not a transfer quota.
-    return storage.isValid() && storage.isReady() && !storage.isReadOnly() &&
-        NativeBootstrapSource::snapshot_space_sufficient(storage.bytesAvailable(), file_bytes);
+using SnapshotStorageProbe = detail::BootstrapStorageProbe<QStorageInfo>;
+bool enough_snapshot_space(SnapshotStorageProbe& probe, const QString& directory,
+                           quint64 file_bytes, bool resolve, const std::atomic<bool>& cancelled) {
+    return probe.check(file_bytes, resolve,
+        [&] { return QStorageInfo(directory); },
+        [](QStorageInfo& storage) { storage.refresh(); },
+        [&] { return cancelled.load(); });
 }
 #endif
 QString path_key(const std::string& path) {
@@ -458,12 +460,14 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
         const auto finish = [&](const QString& error) { work->error = error; };
         IncompleteSnapshotCleanup cleanup{work->directory, work->lease.get(), &work->done};
         try {
+        SnapshotStorageProbe storage_probe;
         const StorageCheckpoint storage = [&](const QString& stage, quint64 bytes) {
             if (work->cancelled || (work->storage_checkpoint &&
                 !work->storage_checkpoint(stage, work->directory, bytes))) return false;
-            // Fault hooks may deny a check, but cannot override real free-space
-            // observations or cancellation. This does not reserve disk space.
-            return !work->cancelled && enough_snapshot_space(work->directory, bytes);
+            // Every checkpoint refreshes and validates actual free space. Only
+            // volume resolution is reused, within count/time/byte bounds.
+            return enough_snapshot_space(storage_probe, work->directory, bytes,
+                detail::bootstrap_storage_resolve_boundary(stage.toStdString()), work->cancelled);
         };
         if (!storage(QStringLiteral("initial_metadata"), 32768)) { finish(QStringLiteral("初始化已取消或电脑端元数据空间不足。")); return; }
         QJsonObject category_files{{"source", "0"}, {"user_data", "0"}, {"plugins", "0"}, {"other", "0"}};
@@ -566,21 +570,20 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
         if (!verify_source_tree(work->mapping, work->directory, work->entries.load(), directory_count, work->cancelled)) { finish(QStringLiteral("检测到初始化源树变化，未发布快照。")); return; }
         QJsonArray default_exclusions;
         for (const auto& rule : rules) default_exclusions.append(QJsonObject{{"pattern", QString::fromStdString(rule.pattern)}, {"reason", QString::fromLatin1(core::to_string(rule.reason))}});
-        QStorageInfo remaining(work->directory); remaining.refresh();
+        if (!storage(QStringLiteral("summary"), 32768)) { finish(QStringLiteral("初始化摘要保存失败、已取消或空间不足。")); return; }
         QJsonObject summary{{"default_exclusion_rules", default_exclusions}, {"category_files", category_files}, {"category_bytes", category_bytes},
             {"excluded_roots", QString::number(work->excluded.load())}, {"excluded_details", "exclusions.jsonl"},
             {"source_snapshot_bytes", QString::number(work->bytes.load())},
             {"source_directories_verified", QString::number(directory_count)},
-            {"source_min_free_reserve_bytes", QString::number(64ull * 1024 * 1024)},
-            {"source_free_bytes_after_snapshot", QString::number(remaining.bytesAvailable())},
+            {"source_min_free_reserve_bytes", QString::number(static_cast<quint64>(detail::kBootstrapSpaceReserve))},
+            {"source_free_bytes_after_snapshot", QString::number(static_cast<qint64>(storage_probe.bytes_available()))},
             {"receiver_budget_bytes", QString::number(work->max_bytes)},
             {"receiver_file_budget_bytes", QString::number(work->max_file_bytes)},
             {"live_transaction_consistency_proven", false},
             {"source_space_policy", "payload_plus_index_and_filesystem_overhead_checked_incrementally"},
             {"consistency", "private_copy_with_rescan_not_live_transaction_snapshot"},
             {"plugin_activation", "never"}, {"association_policy", "all_nondefault_content_required"}};
-        if (!storage(QStringLiteral("summary"), 32768) ||
-            !save_object(QDir(work->directory).filePath("summary.json"), summary)) { finish(QStringLiteral("初始化摘要保存失败、已取消或空间不足。")); return; }
+        if (!save_object(QDir(work->directory).filePath("summary.json"), summary)) { finish(QStringLiteral("初始化摘要保存失败、已取消或空间不足。")); return; }
         QJsonObject scope{{"source_relative", work->prepare["source_relative"]}, {"categories", work->prepare["categories"]}, {"mapping_id", work->mapping.mapping_id}, {"root_id", work->mapping.root_id}};
         auto categories = scope["categories"].toArray();
         QStringList sorted_categories; for (const auto& value : categories) sorted_categories.append(value.toString());
@@ -696,9 +699,7 @@ bool NativeBootstrapSource::summary(const NativeShareMapping& mapping, const QSt
     return true;
 }
 bool NativeBootstrapSource::snapshot_space_sufficient(qint64 available, quint64 next_file_bytes) {
-    constexpr quint64 reserve = 64ull * 1024 * 1024;
-    return available >= 0 && next_file_bytes <= static_cast<quint64>(available) &&
-        static_cast<quint64>(available) - next_file_bytes >= reserve;
+    return detail::bootstrap_snapshot_space_sufficient(available, next_file_bytes);
 }
 bool NativeBootstrapSource::valid_relative_path(const QString& path) {
     const auto raw = path.toUtf8().toStdString();
