@@ -5,6 +5,46 @@ import json
 from pathlib import Path
 
 PREFIX = "STSYNC_BOOTSTRAP_PROFILE "
+SAFE_PATH_CONTEXTS = ("other", "scan_before", "scan_after", "verify")
+SAFE_PATH_PARTS = ("validate", "split", "join", "is_symlink", "canonical", "clean")
+
+
+def safe_path_details(event):
+    """Validate nested diagnostics without adding them to disjoint totals."""
+    details = event["safe_path_details"]
+    operations = event.get("operations")
+    if not isinstance(details, dict) or not isinstance(operations, dict) or set(details) != set(operations):
+        raise ValueError("Safe-path diagnostics require matching operation regions")
+    residuals = {}
+    for region, contexts in details.items():
+        if not isinstance(contexts, dict) or set(contexts) != set(SAFE_PATH_CONTEXTS):
+            raise ValueError("Safe-path diagnostic contexts are incomplete")
+        total_ns = total_calls = maximum_ns = 0
+        residuals[region] = {}
+        for context, parent in contexts.items():
+            if not isinstance(parent, dict):
+                raise ValueError("Invalid safe-path parent")
+            parts = parent.get("parts")
+            if not isinstance(parts, dict) or set(parts) != set(SAFE_PATH_PARTS):
+                raise ValueError("Safe-path diagnostic parts are incomplete")
+            for counter in (parent, *parts.values()):
+                if not isinstance(counter, dict) or any(type(counter.get(key)) is not int or counter[key] < 0 for key in ("calls", "ns", "max_ns")):
+                    raise ValueError("Invalid safe-path counter")
+                if counter["max_ns"] > counter["ns"] or (not counter["calls"] and counter["ns"]):
+                    raise ValueError("Invalid safe-path counter duration")
+            child_ns = sum(part["ns"] for part in parts.values())
+            if child_ns > parent["ns"] or (not parent["calls"] and any(part["calls"] for part in parts.values())):
+                raise ValueError("Safe-path children overlap or exceed their parent")
+            # Includes uninstrumented construction, assignments, destruction and
+            # timer overhead. It is not an attribution to filesystem work.
+            residuals[region][context] = parent["ns"] - child_ns
+            total_ns += parent["ns"]
+            total_calls += parent["calls"]
+            maximum_ns = max(maximum_ns, parent["max_ns"])
+        aggregate = operations[region].get("safe_path")
+        if aggregate != {"calls": total_calls, "ns": total_ns, "max_ns": maximum_ns}:
+            raise ValueError("Safe-path parent counters disagree with aggregate")
+    return residuals
 
 
 def read_text(path):
@@ -48,6 +88,9 @@ def summarize(text):
                              if counter["calls"]]
                     for region, counters in event["operations"].items()
                 }
+            if "safe_path_details" in event:
+                profile["safe_path_unattributed_ns"] = safe_path_details(event)
+                profile["safe_path_details"] = event["safe_path_details"]
             profile["storage_wall_fraction"] = buckets["storage_query"]["ns"] / max(1, event["wall_ns"])
             profile["storage_calls"] = buckets["storage_query"]["calls"]
             profile["scan_storage_ns"] = sum(event["checkpoints"][stage]["query_ns"] for stage in
@@ -62,7 +105,7 @@ def summarize(text):
                     raise ValueError("Scan operation timings overlap or exceed the scan duration")
     if not profiles:
         raise ValueError("No bootstrap timing records found")
-    return {"timing": "inclusive wall nanoseconds; nested buckets must not be added",
+    return {"timing": "inclusive wall nanoseconds; nested buckets and safe_path_details must not be added to operation totals",
             "test_success": "not inferred; consult the test exit code and assertions",
             "profiles": list(profiles.values())}
 

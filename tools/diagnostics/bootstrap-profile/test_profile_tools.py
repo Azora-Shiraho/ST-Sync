@@ -67,6 +67,7 @@ class ProfileTools(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "overlap or exceed"):
             summarize("\n".join(PREFIX + json.dumps(row) for row in overlapping))
         old_rows[-1].pop("operations")
+        old_rows[-1].pop("safe_path_details")
         old = summarize("\n".join(PREFIX + json.dumps(row) for row in old_rows))["profiles"][0]
         self.assertNotIn("operations", old)
         self.assertNotIn("scan_unattributed_ns", old)
@@ -78,6 +79,49 @@ class ProfileTools(unittest.TestCase):
             summarize(result.stderr + lines[-1])
         with self.assertRaises(ValueError):
             summarize(PREFIX + "{broken}")
+
+    def test_safe_path_children_are_nested_and_legacy_logs_remain_readable(self):
+        result = run([args.header_test])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [json.loads(line[len(PREFIX):]) for line in result.stderr.splitlines()]
+        profile = summarize(result.stderr)["profiles"][0]
+        details = profile["safe_path_details"]
+        before = details["scan"]["scan_before"]
+        self.assertEqual(before["calls"], 4)
+        self.assertEqual({name: value["calls"] for name, value in before["parts"].items()},
+                         {"validate": 4, "split": 3, "join": 4, "is_symlink": 4, "canonical": 3, "clean": 3})
+        self.assertEqual(details["scan"]["scan_after"]["calls"], 1)
+        self.assertEqual(details["scan"]["scan_after"]["parts"]["canonical"]["calls"], 1)
+        self.assertEqual(details["verify"]["verify"]["calls"], 1)
+        self.assertEqual(details["cleanup"]["other"]["calls"], 1)
+        self.assertEqual(details["finalize"]["other"]["calls"], 1)
+        for contexts in profile["safe_path_unattributed_ns"].values():
+            self.assertTrue(all(value >= 0 for value in contexts.values()))
+        # v3 had aggregate safe_path operations, but no child family. Never
+        # invent children or change disjoint accounting when reading old logs.
+        legacy = json.loads(json.dumps(rows))
+        legacy[-1].pop("safe_path_details")
+        old = summarize("\n".join(PREFIX + json.dumps(row) for row in legacy))["profiles"][0]
+        self.assertNotIn("safe_path_details", old)
+        self.assertEqual(old["operation_totals_ns"], profile["operation_totals_ns"])
+        self.assertEqual(old["scan_unattributed_ns"], profile["scan_unattributed_ns"])
+        for corruption in ("overlap", "parent", "negative", "parts", "contexts", "regions", "operations", "orphan", "parent_type", "part_type", "bool_ns"):
+            broken = json.loads(json.dumps(rows))
+            end = broken[-1]
+            group = end["safe_path_details"]["scan"]["scan_before"]
+            if corruption == "overlap": group["parts"]["validate"]["ns"] = group["ns"] + 1
+            elif corruption == "parent": group["calls"] += 1
+            elif corruption == "negative": group["parts"]["validate"]["ns"] = -1
+            elif corruption == "parts": group["parts"].pop("clean")
+            elif corruption == "contexts": end["safe_path_details"]["scan"].pop("other")
+            elif corruption == "regions": end["safe_path_details"].pop("setup")
+            elif corruption == "operations": end.pop("operations")
+            elif corruption == "orphan": end["safe_path_details"]["setup"]["other"]["parts"]["validate"]["calls"] = 1
+            elif corruption == "parent_type": end["safe_path_details"]["scan"]["scan_before"] = None
+            elif corruption == "part_type": group["parts"]["validate"] = None
+            elif corruption == "bool_ns": group["parts"]["validate"]["ns"] = True
+            with self.subTest(corruption=corruption), self.assertRaises(ValueError):
+                summarize("\n".join(PREFIX + json.dumps(row) for row in broken))
 
     def test_powershell_encodings(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -122,10 +166,19 @@ class ProfileTools(unittest.TestCase):
             original = SOURCE.read_text(encoding="utf-8")
             profiled = (output / "native_bootstrap_profiled.cpp").read_text(encoding="utf-8")
             restored = re.sub(r'/\*STSYNC_PROFILE_INSERT_BEGIN\*/.*?/\*STSYNC_PROFILE_INSERT_END\*/', '', profiled, flags=re.S)
-            restored = re.sub(r'/\*STSYNC_PROFILE_EXPR_BEGIN\*/bootstrap_profile::timed_operation\(bootstrap_profile::Operation::\w+, \[&\]\(\) -> decltype\(auto\) \{ return (.*?); \}\)/\*STSYNC_PROFILE_EXPR_END\*/', r'\1', restored, flags=re.S)
+            for function, enum in (("timed_operation", "Operation"), ("timed_safe_path_part", "SafePathPart"),
+                                   ("with_safe_path_context", "SafePathContext")):
+                pattern = (r'/\*STSYNC_PROFILE_EXPR_BEGIN\*/bootstrap_profile::' + function + r'\(bootstrap_profile::' +
+                           enum + r'::\w+, \[&\]\(\) -> decltype\(auto\) \{ return (.*?); \}\)/\*STSYNC_PROFILE_EXPR_END\*/')
+                restored = re.sub(pattern, r'\1', restored, flags=re.S)
             self.assertEqual(restored, original)
             self.assertNotIn("STSYNC_PROFILE_", restored)
-            self.assertEqual(manifest["profile_schema"], 3)
+            self.assertEqual(manifest["profile_schema"], 4)
+            self.assertEqual(profiled.count('bootstrap_profile::SafePathSpan profile_safe_path;'), 1)
+            for context in ("ScanBefore", "ScanAfter", "Verify"):
+                self.assertEqual(profiled.count('SafePathContext::' + context), 1)
+            for part in ("Validate", "Split", "Join", "IsSymlink", "Canonical", "Clean"):
+                self.assertEqual(profiled.count('SafePathPart::' + part), 1)
             self.assertFalse(manifest["windows_stamp_candidate"])
             self.assertEqual(manifest["stamp_inputs"], [])
             for operation in ("return QStorageInfo(directory);", "storage.refresh();", "probe.check(file_bytes, resolve,",
@@ -232,7 +285,7 @@ endif()
                             '-DOMIT_CANDIDATE_DEFINE=' + omit])
             result = configure('candidate')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for schema in (2, 4, '3-invalid'):
+            for schema in (2, 3, 5, '4-invalid'):
                 manifest['profile_schema'] = schema
                 (overlay / 'manifest.json').write_text(json.dumps(manifest))
                 result = configure('wrong-schema-' + str(schema))

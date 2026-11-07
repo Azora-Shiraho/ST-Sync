@@ -45,6 +45,11 @@ def operation(expression, name, count=1):
             f'bootstrap_profile::Operation::{name}, [&]() -> decltype(auto) {{ return {expression}; }})/*STSYNC_PROFILE_EXPR_END*/', count)
 
 
+def diagnostic_expression(expression, function, enumeration, name):
+    return ('/*STSYNC_PROFILE_EXPR_BEGIN*/bootstrap_profile::' + function + '('
+            f'bootstrap_profile::{enumeration}::{name}, [&]() -> decltype(auto) {{ return {expression}; }})/*STSYNC_PROFILE_EXPR_END*/')
+
+
 insert_after('#include "runtime/native_bootstrap.hpp"\n', '#include "bootstrap_profile.hpp"\n')
 start_span('                const StorageCheckpoint& storage, QString* digest) {\n', 'profile_sort', 'Sort')
 start_span('                           quint64 file_bytes, bool resolve, const std::atomic<bool>& cancelled) {\n', 'profile_query', 'StorageQuery')
@@ -70,7 +75,35 @@ insert_after('        QJsonArray default_exclusions;', '\n        bootstrap_prof
 # All expressions remain in their original position and short-circuit order.
 # Operations are disjoint leaves; their phase is captured at entry.
 insert_after('bool safe_path(const QString& root, const QString& relative) {\n',
-             '    bootstrap_profile::OperationSpan profile_safe_path(bootstrap_profile::Operation::SafePath);\n')
+             '    bootstrap_profile::SafePathSpan profile_safe_path;\n')
+# These child spans are recorded outside the disjoint operation counters. Keep
+# the original || and != expression structure, including skipped RHS calls.
+for expression, part in (("NativeBootstrapSource::valid_relative_path(relative)", 'Validate'),
+                         ("relative.split('/')", 'Split'),
+                         ('QDir(current).filePath(component)', 'Join'),
+                         ('info.isSymLink()', 'IsSymlink'),
+                         ('info.canonicalFilePath()', 'Canonical'),
+                         ('QDir::cleanPath(current)', 'Clean')):
+    # Restrict edits to this exact helper, not identically spelled expressions
+    # in other runtime functions.
+    start = text.index('bool safe_path(')
+    end = text.index('\n#ifdef STSYNC_BOOTSTRAP_TEST_BUILD', start)
+    helper = text[start:end]
+    if helper.count(expression) != 1:
+        raise SystemExit(f'Safe-path child anchor mismatch: {expression}')
+    replace(helper, helper.replace(expression, diagnostic_expression(
+        expression, 'timed_safe_path_part', 'SafePathPart', part)))
+for root, context in (('work->mapping.root_path', 'ScanBefore'), ('mapping.root_path', 'Verify')):
+    expression = f'safe_path({root}, path)'
+    anchor = f'if (it.depth() >= 64 || !{expression})'
+    replace(anchor, anchor.replace(expression, diagnostic_expression(
+        expression, 'with_safe_path_context', 'SafePathContext', context)))
+expression = 'safe_path(work->mapping.root_path, path)'
+# The pre-copy call is now wrapped and still contains its original expression.
+# Target the post-copy checkpoint using its unchanged enclosing line suffix.
+anchor = f'|| !{expression}) {{ finish(QStringLiteral("初始化源内容变化：%1").arg(path)); return; }}'
+replace(anchor, anchor.replace(expression, diagnostic_expression(
+    expression, 'with_safe_path_context', 'SafePathContext', 'ScanAfter')))
 insert_after('QString row_key(const QByteArray& line) {\n',
              '    bootstrap_profile::OperationSpan profile_sort_key(bootstrap_profile::Operation::SortKey);\n')
 insert_after('QString path_key(const std::string& path) {\n',
@@ -117,7 +150,11 @@ operation('stamp_reader->read(key.toStdString(), stamp_bytes, stamp_status)', 'C
 # Fail closed if any transformation did more than add timers around the exact
 # original expressions. The same restoration is independently checked in tests.
 restored = re.sub(r'/\*STSYNC_PROFILE_INSERT_BEGIN\*/.*?/\*STSYNC_PROFILE_INSERT_END\*/', '', text, flags=re.S)
-restored = re.sub(r'/\*STSYNC_PROFILE_EXPR_BEGIN\*/bootstrap_profile::timed_operation\(bootstrap_profile::Operation::\w+, \[&\]\(\) -> decltype\(auto\) \{ return (.*?); \}\)/\*STSYNC_PROFILE_EXPR_END\*/', r'\1', restored, flags=re.S)
+for function, enumeration in (('timed_operation', 'Operation'), ('timed_safe_path_part', 'SafePathPart'),
+                              ('with_safe_path_context', 'SafePathContext')):
+    pattern = (r'/\*STSYNC_PROFILE_EXPR_BEGIN\*/bootstrap_profile::' + function + r'\(bootstrap_profile::' +
+               enumeration + r'::\w+, \[&\]\(\) -> decltype\(auto\) \{ return (.*?); \}\)/\*STSYNC_PROFILE_EXPR_END\*/')
+    restored = re.sub(pattern, r'\1', restored, flags=re.S)
 if restored != original:
     raise SystemExit('Instrumented source did not restore byte-for-byte to the original text.')
 policy = source.with_name('bootstrap_storage_probe.hpp')
@@ -137,6 +174,6 @@ header = Path(__file__).with_name('bootstrap_profile.hpp')
 if header.resolve() != (output / header.name).resolve():
     (output / header.name).write_bytes(header.read_bytes())
 (output / 'native_bootstrap_profile.patch').write_text(''.join(difflib.unified_diff(original.splitlines(True), text.splitlines(True), fromfile='a/apps/desktop/src/runtime/native_bootstrap.cpp', tofile='b/apps/desktop/src/runtime/native_bootstrap.cpp')), encoding='utf-8', newline='\n')
-manifest = {'source': str(source), 'source_sha256': source_hash, 'policy_sha256': policy_hash, 'sort_policy_sha256': sort_policy_hash, 'profiled_sha256': hashlib.sha256(result.read_bytes()).hexdigest(), 'header_sha256': hashlib.sha256(header.read_bytes()).hexdigest(), 'timing': 'inclusive wall nanoseconds, not CPU time; operations are disjoint within each region', 'behavior': 'all original expressions, storage calls/checks and timeout values preserved', 'profile_schema': 3, 'windows_stamp_candidate': a.windows_stamp_candidate, 'stamp_inputs': stamp_inputs}
+manifest = {'source': str(source), 'source_sha256': source_hash, 'policy_sha256': policy_hash, 'sort_policy_sha256': sort_policy_hash, 'profiled_sha256': hashlib.sha256(result.read_bytes()).hexdigest(), 'header_sha256': hashlib.sha256(header.read_bytes()).hexdigest(), 'timing': 'inclusive wall nanoseconds, not CPU time; operations are disjoint within each region; safe_path_details are nested and excluded from those totals', 'behavior': 'all original expressions, storage calls/checks and timeout values preserved', 'profile_schema': 4, 'windows_stamp_candidate': a.windows_stamp_candidate, 'stamp_inputs': stamp_inputs}
 (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
 print(json.dumps(manifest, indent=2))

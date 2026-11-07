@@ -38,11 +38,24 @@ inline constexpr std::array<const char*, static_cast<std::size_t>(Operation::Cou
     "source_open", "source_read", "source_metadata", "payload_hash",
     "verify_stamp_open", "verify_stamp_read", "directory_empty", "candidate_stamp_setup", "candidate_stamp_read"
 };
+// Nested diagnostics only. Never add these to disjoint operation totals.
+enum class SafePathContext : std::size_t { Other, ScanBefore, ScanAfter, Verify, Count };
+inline constexpr std::array<const char*, static_cast<std::size_t>(SafePathContext::Count)> safe_path_context_names{
+    "other", "scan_before", "scan_after", "verify"
+};
+enum class SafePathPart : std::size_t { Validate, Split, Join, IsSymlink, Canonical, Clean, Count };
+inline constexpr std::array<const char*, static_cast<std::size_t>(SafePathPart::Count)> safe_path_part_names{
+    "validate", "split", "join", "is_symlink", "canonical", "clean"
+};
 inline constexpr std::array<const char*, 12> checkpoints{
     "initial_metadata", "payload", "file_metadata", "directory_metadata", "exclusion_metadata",
     "sort_run", "sort_merge", "sort_merge_progress", "index_output", "summary", "completion", "unknown"
 };
 struct Counter { std::uint64_t calls{0}, ns{0}, max_ns{0}; };
+struct SafePathCounters {
+    Counter parent;
+    std::array<Counter, safe_path_part_names.size()> parts{};
+};
 class Profile;
 inline thread_local Profile* active = nullptr;
 inline std::atomic<std::uint64_t> sequence{0};
@@ -55,6 +68,8 @@ public:
     std::array<Counter, checkpoints.size()> stages{};
     std::array<std::uint64_t, checkpoints.size()> stage_queries_ns{}, stage_requested_bytes{};
     std::array<std::array<Counter, operation_names.size()>, region_names.size()> operations{};
+    std::array<std::array<SafePathCounters, safe_path_context_names.size()>, region_names.size()> safe_paths{};
+    SafePathContext safe_path_context{SafePathContext::Other};
     Region region{Region::Setup};
     std::uint64_t files{0};
     Profile() noexcept : previous_(active), start_(Clock::now()), id_(++sequence) { active = this; progress("start"); }
@@ -82,6 +97,23 @@ public:
                 const auto& c = operations[region_index][op];
                 std::fprintf(stderr, "%s\"%s\":{\"calls\":%llu,\"ns\":%llu,\"max_ns\":%llu}",
                     op ? "," : "", operation_names[op], ull(c.calls), ull(c.ns), ull(c.max_ns));
+            }
+            std::fprintf(stderr, "}");
+        }
+        std::fprintf(stderr, "},\"safe_path_details\":{");
+        for (std::size_t r = 0; r < safe_paths.size(); ++r) {
+            std::fprintf(stderr, "%s\"%s\":{", r ? "," : "", region_names[r]);
+            for (std::size_t context = 0; context < safe_path_context_names.size(); ++context) {
+                const auto& group = safe_paths[r][context];
+                const auto& parent = group.parent;
+                std::fprintf(stderr, "%s\"%s\":{\"calls\":%llu,\"ns\":%llu,\"max_ns\":%llu,\"parts\":{",
+                    context ? "," : "", safe_path_context_names[context], ull(parent.calls), ull(parent.ns), ull(parent.max_ns));
+                for (std::size_t part = 0; part < safe_path_part_names.size(); ++part) {
+                    const auto& counter = group.parts[part];
+                    std::fprintf(stderr, "%s\"%s\":{\"calls\":%llu,\"ns\":%llu,\"max_ns\":%llu}",
+                        part ? "," : "", safe_path_part_names[part], ull(counter.calls), ull(counter.ns), ull(counter.max_ns));
+                }
+                std::fprintf(stderr, "}}");
             }
             std::fprintf(stderr, "}");
         }
@@ -140,6 +172,57 @@ public:
 private:
     Profile* profile_; Operation operation_; Region region_; Clock::time_point start_;
 };
+class SafePathContextScope {
+public:
+    explicit SafePathContextScope(SafePathContext context) noexcept : profile_(active) {
+        if (profile_) { previous_ = profile_->safe_path_context; profile_->safe_path_context = context; }
+    }
+    SafePathContextScope(const SafePathContextScope&) = delete;
+    SafePathContextScope& operator=(const SafePathContextScope&) = delete;
+    ~SafePathContextScope() noexcept { if (profile_) profile_->safe_path_context = previous_; }
+private:
+    Profile* profile_; SafePathContext previous_{SafePathContext::Other};
+};
+class SafePathSpan {
+public:
+    // One elapsed sample feeds both parent views; children are strictly nested.
+    explicit SafePathSpan() noexcept : profile_(active),
+            region_(profile_ ? profile_->region : Region::Setup),
+            context_(profile_ ? profile_->safe_path_context : SafePathContext::Other),
+            start_(profile_ ? Clock::now() : Clock::time_point{}) {}
+    SafePathSpan(const SafePathSpan&) = delete;
+    SafePathSpan& operator=(const SafePathSpan&) = delete;
+    ~SafePathSpan() noexcept { stop(); }
+    void stop() noexcept {
+        if (profile_) {
+            const auto ns = elapsed(start_);
+            Profile::add(profile_->safe_paths[static_cast<std::size_t>(region_)][static_cast<std::size_t>(context_)].parent, ns);
+            Profile::add(profile_->operations[static_cast<std::size_t>(region_)][static_cast<std::size_t>(Operation::SafePath)], ns);
+            profile_ = nullptr;
+        }
+    }
+private:
+    Profile* profile_; Region region_; SafePathContext context_; Clock::time_point start_;
+};
+class SafePathPartSpan {
+public:
+    explicit SafePathPartSpan(SafePathPart part) noexcept : profile_(active), part_(part),
+            region_(profile_ ? profile_->region : Region::Setup),
+            context_(profile_ ? profile_->safe_path_context : SafePathContext::Other),
+            start_(profile_ ? Clock::now() : Clock::time_point{}) {}
+    SafePathPartSpan(const SafePathPartSpan&) = delete;
+    SafePathPartSpan& operator=(const SafePathPartSpan&) = delete;
+    ~SafePathPartSpan() noexcept { stop(); }
+    void stop() noexcept {
+        if (profile_) {
+            auto& group = profile_->safe_paths[static_cast<std::size_t>(region_)][static_cast<std::size_t>(context_)];
+            Profile::add(group.parts[static_cast<std::size_t>(part_)], elapsed(start_));
+            profile_ = nullptr;
+        }
+    }
+private:
+    Profile* profile_; SafePathPart part_; Region region_; SafePathContext context_; Clock::time_point start_;
+};
 class Checkpoint {
 public:
     Checkpoint(std::size_t stage, std::uint64_t bytes) noexcept : profile_(active), start_(profile_ ? Clock::now() : Clock::time_point{}),
@@ -161,6 +244,12 @@ private:
 template<class F> decltype(auto) timed(Bucket bucket, F&& f) { Span span(bucket); return std::forward<F>(f)(); }
 template<class F> decltype(auto) timed_operation(Operation operation, F&& f) {
     OperationSpan span(operation); return std::forward<F>(f)();
+}
+template<class F> decltype(auto) timed_safe_path_part(SafePathPart part, F&& f) {
+    SafePathPartSpan span(part); return std::forward<F>(f)();
+}
+template<class F> decltype(auto) with_safe_path_context(SafePathContext context, F&& f) {
+    SafePathContextScope scope(context); return std::forward<F>(f)();
 }
 inline void set_region(Region region) noexcept { if (active) active->region = region; }
 inline void file_done() noexcept {
