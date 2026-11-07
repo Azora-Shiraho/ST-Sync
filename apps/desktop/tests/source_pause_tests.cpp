@@ -117,6 +117,7 @@ STSYNC_TEST(source_pause_holds_both_gates_without_enabling_snapshot_or_restart) 
     STSYNC_CHECK(f.begin(pause)); STSYNC_CHECK(f.held(pause));
     auto receipt = pause.receipt(); STSYNC_CHECK(receipt.has_value()); if (!receipt) return;
     STSYNC_CHECK(receipt->valid()); STSYNC_CHECK(!receipt->external_writers_excluded());
+    STSYNC_CHECK(pause.detail().contains(QStringLiteral("不证明外部写入已排除或应用资料已保存")));
     STSYNC_CHECK(!pause.restoration_eligible());
     STSYNC_CHECK(f.runner.maintenance()); STSYNC_CHECK(f.tasks.busy());
     STSYNC_CHECK(!f.runner.request_start()); STSYNC_CHECK(!f.runner.request_recover());

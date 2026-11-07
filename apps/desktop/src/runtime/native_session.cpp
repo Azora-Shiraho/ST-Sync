@@ -1215,7 +1215,7 @@ void NativeSession::poll_bootstrap() {
     }
     if (!bootstrap_publication_allowed(mapping, m_bootstrap_prepare, &error)) {
         reject(p::ErrorCategory::kAuthorizationDenied,
-               error.isEmpty() ? QStringLiteral("缺少完整源端停写证明，未发布初始化快照。") : error);
+               error.isEmpty() ? QStringLiteral("来源稳定性与应用资料保存一致性尚未验证，未发布初始化快照。") : error);
         return;
     }
     if (page["state"] == "scanning") return;

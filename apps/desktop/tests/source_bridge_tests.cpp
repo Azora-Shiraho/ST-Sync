@@ -150,6 +150,13 @@ struct BootstrapSourceBridgeTestAccess {
 namespace {
 using namespace stsync::desktop;
 namespace p = stsync::protocol;
+void check_source_consistency_blocker(const QString& error) {
+    STSYNC_CHECK(error.contains(QStringLiteral("外部写入影响尚未排除")));
+    STSYNC_CHECK(error.contains(QStringLiteral("应用资料保存一致性也未验证")));
+    STSYNC_CHECK(error.contains(QStringLiteral("停止酒馆或创建系统快照都不能单独证明全部资料已保存")));
+    STSYNC_CHECK(error.contains(QStringLiteral("未创建或发布初始化副本")));
+    STSYNC_CHECK(!error.contains(QStringLiteral("停写或系统快照证明")));
+}
 template<class T> concept UnleasedPublicStart = requires(T& source, const NativeShareMapping& mapping,
                                                         const QJsonObject& request, QString* error) {
     source.start(mapping, request, error);
@@ -341,7 +348,7 @@ STSYNC_TEST(source_bridge_stopped_lease_cannot_start_copy_when_external_writers_
     STSYNC_CHECK(receipt.has_value()); if (!receipt) return;
     NativeBootstrapSource source(f.index_root()); QString error;
     STSYNC_CHECK(!source.start(pause, f.mapping, f.request, &error));
-    STSYNC_CHECK(error.contains(QStringLiteral("外部写入")));
+    check_source_consistency_blocker(error);
     STSYNC_CHECK(!source.busy() && source.snapshot().isEmpty());
     STSYNC_CHECK(!QFileInfo::exists(f.temp.path() + "/staging"));
     STSYNC_CHECK(f.source_unchanged()); STSYNC_CHECK(receipt->valid());
@@ -389,7 +396,7 @@ STSYNC_TEST(source_bridge_valid_relative_source_reaches_the_external_writer_gate
     const auto staging = separate_staging.path() + "/not-created";
     NativeBootstrapSource source(staging);
     STSYNC_CHECK(!source.start(pause, parent_mapping, request, &error));
-    STSYNC_CHECK(error.contains(QStringLiteral("外部写入")));
+    check_source_consistency_blocker(error);
     STSYNC_CHECK(!QFileInfo::exists(staging)); STSYNC_CHECK(f.source_unchanged());
     STSYNC_CHECK(pause.release()); STSYNC_CHECK(f.drained());
 }
@@ -465,7 +472,7 @@ STSYNC_TEST(source_bridge_private_copy_restart_and_forged_metadata_never_grant_p
     ManagedSourcePause pause(f.runner, f.tasks); STSYNC_CHECK(f.hold(pause));
     auto resume = f.request; resume["op"] = "resume"; resume["snapshot_id"] = snapshot;
     STSYNC_CHECK(!restored.authorize_publication(pause, f.mapping, resume, &error));
-    STSYNC_CHECK(error.contains(QStringLiteral("外部写入")));
+    check_source_consistency_blocker(error);
     STSYNC_CHECK(read(metadata_path) == before); STSYNC_CHECK(f.source_unchanged());
     STSYNC_CHECK(pause.release()); STSYNC_CHECK(f.drained());
 }
@@ -487,9 +494,9 @@ STSYNC_TEST(source_bridge_session_request_preparation_refuses_stopped_lease_with
     for (const auto& op : {std::string("prepare"), std::string("resume")}) {
         auto request = f.wire_request(op, op == "resume" ? "old-snapshot" : QString{}); QString error;
         STSYNC_CHECK(!BootstrapSourceBridgeTestAccess::publication_allowed(session, f.mapping, request, &error));
-        STSYNC_CHECK(error.contains(QStringLiteral("外部写入")));
+        check_source_consistency_blocker(error);
         STSYNC_CHECK(!BootstrapSourceBridgeTestAccess::prepare(session, f.mapping, request, &error));
-        STSYNC_CHECK(error.contains(QStringLiteral("外部写入")));
+        check_source_consistency_blocker(error);
         STSYNC_CHECK(BootstrapSourceBridgeTestAccess::idle_without_ready(session));
     }
     STSYNC_CHECK(!QFileInfo::exists(f.temp.path() + "/staging"));
@@ -536,7 +543,7 @@ STSYNC_TEST(source_bridge_queue_controls_refuse_untrusted_source_before_encoding
 #ifdef STSYNC_BOOTSTRAP_QUEUE_TLS_TESTS
         // Unlike the offline harness, valid peer/context state reaches the real
         // source proof gate. A managed stop still grants no publication permit.
-        STSYNC_CHECK(error.contains(QStringLiteral("外部写入")));
+        check_source_consistency_blocker(error);
 #endif
     }
     STSYNC_CHECK(!BootstrapSourceBridgeTestAccess::capabilities(f.session).has(p::kBootstrapCapability));
@@ -769,7 +776,7 @@ STSYNC_TEST(source_bridge_source_guard_does_not_reacquire_share_publication_lock
     STSYNC_CHECK(permit != nullptr);
     const auto error = f.rejected(f.message("ready"));
 #ifdef STSYNC_BOOTSTRAP_QUEUE_TLS_TESTS
-    STSYNC_CHECK(error.contains(QStringLiteral("外部写入")));
+    check_source_consistency_blocker(error);
 #endif
     STSYNC_CHECK(f.source.shares.authorize(f.source.mapping.peer, nullptr) == nullptr);
     permit.reset();

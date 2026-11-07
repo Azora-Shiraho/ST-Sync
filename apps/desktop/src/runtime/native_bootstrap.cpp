@@ -615,9 +615,10 @@ bool NativeBootstrapSource::authorize_publication(ManagedSourcePause& pause, con
         return reject(error, QStringLiteral("初始化临时目录必须与共享范围完全分离。"));
     // Never upgrade a managed-main-process receipt, persisted complete.json,
     // filesystem permissions or a boolean into a whole-source freeze proof.
+    // A system snapshot alone does not establish application consistency.
     // A future issuer must also hold the copy lifetime and drain it before
     // releasing maintenance. The validation copy engine is not used here.
-    return reject(error, QStringLiteral("外部写入尚未排除，缺少完整源端停写或系统快照证明；未创建或发布初始化副本。"));
+    return reject(error, QStringLiteral("外部写入影响尚未排除，应用资料保存一致性也未验证。停止酒馆或创建系统快照都不能单独证明全部资料已保存；未创建或发布初始化副本。"));
 }
 bool NativeBootstrapSource::start(ManagedSourcePause& pause, const NativeShareMapping& mapping,
                                   const QJsonObject& prepare, QString* error) {

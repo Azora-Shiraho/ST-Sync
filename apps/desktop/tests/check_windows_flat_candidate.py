@@ -184,14 +184,26 @@ int main() {{}}
                     self.check_gate(source, candidate, fixture, production, None,
                                     windows and candidate and fixture and not production)
 
-    def test_disabled_source_bytes_match_27f79f2(self):
+    def test_disabled_source_bytes_match_27f79f2_except_reviewed_diagnostics(self):
         expected = {
             "apps/desktop/src/runtime/native_bootstrap.cpp": "1d38cceaf882261b7bc325ba7a5645c90af72d68d2741e470d28601fb496cc6e",
             "apps/desktop/src/runtime/native_bootstrap.hpp": "b2110c5d039a30130193759b43b211866ae58ba2998b3f3102700561f697d35e",
             "apps/desktop/tests/bootstrap_test_access.hpp": "bb6d339b7cbed74718261daf908516e46d5773e8425f35230ceaf2db15f1e7e9",
         }
         for path, digest in expected.items():
-            restored = without_flat_candidate((ROOT / path).read_text())
+            restored = without_flat_candidate((ROOT / path).read_text(encoding="utf-8"))
+            if path.endswith("native_bootstrap.cpp"):
+                # Keep the historical executable baseline pinned. Allow only
+                # these reviewed diagnostic/comment replacements, exactly once.
+                # This is a source boundary check, not a Qt compile or test.
+                changes = (
+                    ("    // A system snapshot alone does not establish application consistency.\n", ""),
+                    ("外部写入影响尚未排除，应用资料保存一致性也未验证。停止酒馆或创建系统快照都不能单独证明全部资料已保存；未创建或发布初始化副本。",
+                     "外部写入尚未排除，缺少完整源端停写或系统快照证明；未创建或发布初始化副本。"),
+                )
+                for current, previous in changes:
+                    self.assertEqual(restored.count(current), 1, path)
+                    restored = restored.replace(current, previous)
             self.assertEqual(hashlib.sha256(restored.encode()).hexdigest(), digest, path)
 
 

@@ -201,7 +201,7 @@ void ManagedSourcePause::completed(const QString& operation, const QString& erro
         m_binding.stopped_store_fingerprint = current->store_fingerprint;
         m_valid = std::make_shared<std::atomic_bool>(true);
         m_phase = Phase::ManagedStopped;
-        m_detail = QStringLiteral("受控主进程记录已核对为退出或不存在；外部写入未排除，不可据此发布初始化快照。");
+        m_detail = QStringLiteral("受控主进程记录已核对为退出或不存在；这不证明外部写入已排除或应用资料已保存，不可据此发布初始化快照。");
     }
 }
 void ManagedSourcePause::revoke() { if (m_valid) m_valid->store(false); }
