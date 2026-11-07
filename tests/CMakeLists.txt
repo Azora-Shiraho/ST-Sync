@@ -184,3 +184,14 @@ target_compile_definitions(stsync_bootstrap_private_content_tests PRIVATE STSYNC
 target_link_libraries(stsync_bootstrap_private_content_tests PRIVATE stsync::protocol Threads::Threads)
 add_test(NAME bootstrap_private_content COMMAND stsync_bootstrap_private_content_tests)
 set_tests_properties(bootstrap_private_content PROPERTIES TIMEOUT 90 LABELS "desktop;bootstrap;synthetic")
+
+# Production-source VSS completion policy; no Qt, COM calls or fake provider.
+add_executable(stsync_vss_async_completion_tests
+    ../apps/desktop/src/engine/vss_async_completion.cpp
+    ../apps/desktop/tests/vss_async_completion_tests.cpp
+    unit/test_main.cpp)
+target_include_directories(stsync_vss_async_completion_tests PRIVATE unit ../apps/desktop/src)
+target_compile_definitions(stsync_vss_async_completion_tests PRIVATE STSYNC_BOOTSTRAP_PRODUCTION_BUILD=1)
+set_target_properties(stsync_vss_async_completion_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME vss_async_completion COMMAND stsync_vss_async_completion_tests)
+set_tests_properties(vss_async_completion PROPERTIES TIMEOUT 30 LABELS "desktop;bootstrap;synthetic")

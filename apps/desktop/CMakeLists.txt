@@ -30,6 +30,8 @@ set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/directory_scan.cpp
     src/engine/toolchain.hpp
     src/engine/toolchain.cpp
+    src/engine/vss_async_completion.hpp
+    src/engine/vss_async_completion.cpp
     src/engine/run_state.hpp
     src/engine/run_state.cpp
     src/engine/macos_process_identity.hpp
