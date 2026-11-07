@@ -158,4 +158,4 @@ Windows 请求器、单卷根映射、权限边界和应用一致性门槛已收
 
 ### 显式 Windows 平铺复制对照
 
-STSYNC_ENABLE_WINDOWS_FLAT_COPY_CANDIDATE 默认关闭，只允许 Windows 桌面测试和独立 flat-copy-candidate 构建目录。新入口逐次明确选择句柄扫描及完整复验，旧 fixture 和生产路径保持原实现；非排除子目录拒绝，无回退。独立实际复制工具与保存结果的脚本只使用自建临时样本。新接线尚未原生编译，完整性、时限和未验收边界见[Windows 平铺复制候选接线](../../docs/验收证据/2026-11-07-Windows平铺复制候选接线.md)。
+STSYNC_ENABLE_WINDOWS_FLAT_COPY_CANDIDATE 默认关闭，只允许 Windows 桌面测试和独立 flat-copy-candidate 构建目录。新入口逐次明确选择句柄扫描及完整复验，旧 fixture 和生产路径保持原实现；非排除子目录拒绝，无回退。独立实际复制工具与保存结果的脚本只使用自建临时样本。a592703 原生对照为 78/82，四次 5002 文件均未通过 60 秒门槛，未证明收益；完整性、时限和未验收边界见[Windows 平铺复制候选接线](../../docs/验收证据/2026-11-07-Windows平铺复制候选接线.md)。

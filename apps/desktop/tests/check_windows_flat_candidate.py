@@ -1,10 +1,12 @@
 """Qt-free policy checks, never a Windows build or copier acceptance.
 
-The synthetic WIN32 flag below exercises only CMake decision logic. Native
-compiler arguments, SDK ABI and source-file integration remain Windows gates.
+The synthetic WIN32 flag exercises only CMake decision logic. Header probes
+check an SDK-free guard with synthetic and compiler-predefined _WIN32 states.
+Native compiler/SDK integration, ABI and copier acceptance remain Windows gates.
 """
 import argparse
 import hashlib
+from itertools import product
 from pathlib import Path
 import re
 import subprocess
@@ -119,19 +121,68 @@ endforeach()
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(diagnostic, result.stderr)
 
+    def compile_probe(self, source, text):
+        source.write_text(text, encoding="utf-8")
+        msvc = Path(args.compiler).stem.lower() in ("cl", "clang-cl")
+        flags = (["/nologo", "/std:c++20", "/Zs", "/utf-8", "/W4", "/WX"] if msvc else
+                 ["-std=c++20", "-fsyntax-only", "-Wall", "-Wextra", "-Wpedantic", "-Werror"])
+        return run([args.compiler] + flags + [str(source)])
+
+    def check_gate(self, source, candidate, fixture, production, windows, expected):
+        states = [("STSYNC_WINDOWS_FLAT_COPY_CANDIDATE", candidate),
+                  ("STSYNC_BOOTSTRAP_TEST_BUILD", fixture),
+                  ("STSYNC_BOOTSTRAP_PRODUCTION_BUILD", production)]
+        if windows is not None:
+            # Only this SDK-free policy fixture overrides the target macro.
+            # Undefine first: Windows-target compilers already define _WIN32.
+            states.append(("_WIN32", windows))
+        text = ""
+        for name, enabled in states:
+            text += f"#undef {name}\n"
+            if enabled:
+                text += f"#define {name} 1\n"
+        text += '#include "' + GATE.as_posix() + '"\nint main() {}\n'
+        result = self.compile_probe(source, text)
+        diagnostic = result.stdout + result.stderr
+        self.assertEqual(result.returncode == 0, expected, diagnostic)
+        if not expected:
+            self.assertIn("explicit candidate definition" if not candidate else
+                          "isolated Windows fixture build", diagnostic)
+
     def test_explicit_gate(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "probe.cpp"
-            source.write_text('#include "' + GATE.as_posix() + '"\nint main() {}\n')
-            candidate, fixture = "STSYNC_WINDOWS_FLAT_COPY_CANDIDATE=1", "STSYNC_BOOTSTRAP_TEST_BUILD=1"
-            positive = [candidate, fixture, "_WIN32=1"]
-            for defines in ([], [candidate], [candidate, fixture], [candidate, "_WIN32=1"],
-                            positive + ["STSYNC_BOOTSTRAP_PRODUCTION_BUILD=1"], positive):
-                msvc = Path(args.compiler).stem.lower() in ("cl", "clang-cl")
-                flags = ["/nologo", "/std:c++20", "/Zs", "/utf-8"] if msvc else ["-std=c++20", "-fsyntax-only"]
-                prefix = "/D" if msvc else "-D"
-                result = run([args.compiler] + flags + [str(source)] + [prefix + x for x in defines])
-                self.assertEqual(result.returncode == 0, defines == positive, result.stderr)
+            for windows, candidate, fixture, production in product((False, True), repeat=4):
+                with self.subTest(windows=windows, candidate=candidate, fixture=fixture,
+                                  production=production):
+                    self.check_gate(source, candidate, fixture, production, windows,
+                                    windows and candidate and fixture and not production)
+
+    def test_compiler_predefined_platform_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "probe.cpp"
+            platform_results = []
+            # Probe the compiler target, not Python's host or its executable name.
+            # Complementary controls distinguish a missing macro from tool failure.
+            for windows in (False, True):
+                condition = "!defined(_WIN32)" if windows else "defined(_WIN32)"
+                result = self.compile_probe(source, f'''#if {condition}
+#error "Compiler _WIN32 state differs from this control."
+#endif
+int main() {{}}
+''')
+                platform_results.append(result)
+            self.assertEqual(sum(result.returncode == 0 for result in platform_results), 1,
+                             "\n".join(result.stdout + result.stderr for result in platform_results))
+            windows = platform_results[1].returncode == 0
+            failed_control = platform_results[0 if windows else 1]
+            self.assertIn("Compiler _WIN32 state differs", failed_control.stdout + failed_control.stderr)
+            for candidate, fixture, production in product((False, True), repeat=3):
+                with self.subTest(windows=windows, candidate=candidate, fixture=fixture,
+                                  production=production):
+                    # None preserves the compiler's unmodified _WIN32 state.
+                    self.check_gate(source, candidate, fixture, production, None,
+                                    windows and candidate and fixture and not production)
 
     def test_disabled_source_bytes_match_27f79f2(self):
         expected = {
