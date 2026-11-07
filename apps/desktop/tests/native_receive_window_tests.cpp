@@ -16,6 +16,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include "runtime/native_store_lock.hpp"
+#include "native_receive_hash_gate.hpp"
 #include <QPointer>
 #include <QTemporaryDir>
 #include <QThread>
@@ -34,8 +35,9 @@ static void pump_until(const std::function<bool()>& predicate) {
 }
 namespace stsync::desktop {
 // Offline fixture access bypasses only handshake/key storage. The real serial
-// worker and session completion/cancellation code run unchanged, with no socket
-// connection, deployment, profile save or access outside QTemporaryDir.
+// worker pauses at the test-only partial hash gate; its session completion and
+// cancellation code is unchanged. No socket connection, deployment, profile save
+// or access outside QTemporaryDir is allowed.
 struct NativeReceiveWindowTestAccess {
     static NativeSession* inject(NativeConnectionDialog& dialog, const NativeReceiveWorker::Request& request) {
         CHECK(dialog.m_session == nullptr);
@@ -76,6 +78,10 @@ struct NativeReceiveWindowTestAccess {
     static void change_root(NativeSession& session) { session.m_root_id = "new-root"; session.poll_receive(); }
     static void new_generation(NativeSession& session) { ++session.m_receive_generation; session.poll_receive(); }
     static std::uint32_t sent(const NativeSession& session) { return session.m_sent; }
+    static NativeReceiveWorker::Snapshot worker_snapshot(const NativeSession& session) {
+        CHECK(session.m_receive_worker);
+        return session.m_receive_worker->snapshot();
+    }
     static void finish_cancel_race(NativeSession& session) {
         session.m_receive_requested = true; session.m_stream = 1;
         session.m_receive_snapshot = session.m_receive_worker->snapshot();
@@ -118,6 +124,21 @@ struct NativeConnectionDisplayTestAccess {
 static void pump_for(int milliseconds) {
     QElapsedTimer elapsed; elapsed.start();
     while (elapsed.elapsed() < milliseconds) { QApplication::processEvents(); QThread::msleep(1); }
+}
+
+static void run_hash_gate_teardown(const NativeReceiveWorker::Request& request) {
+    testing::ScopedNativeReceiveHashGate gate;
+    auto worker = std::make_unique<NativeReceiveWorker>(request);
+    pump_until([&] { return gate.snapshot().reached; });
+    const auto snapshot = worker->snapshot();
+    CHECK(snapshot.phase == NativeReceiveWorker::Phase::Preparing && !snapshot.drained);
+    CHECK(snapshot.checked_bytes > 0 && snapshot.checked_bytes < snapshot.total_bytes);
+    QElapsedTimer elapsed; elapsed.start();
+    // Destruction must cancel the wait itself, without releasing the test gate.
+    worker.reset();
+    CHECK(elapsed.elapsed() < 5000);
+    CHECK(gate.snapshot().cancelled && !gate.snapshot().released);
+    std::cout << "PASS worker destruction cancels partial hash gate without release\n";
 }
 
 static void run_display_regressions(const QString& root) {
@@ -297,17 +318,29 @@ static int run(int argc, char** argv) {
     QString path;
     { NativeReceive seed; QString error; CHECK(seed.begin(request.space, request.peer, request.mapping, request.root, entry, &error));
       CHECK(seed.append(content, &error)); CHECK(seed.finish(&error)); path=seed.path(); }
+    run_hash_gate_teardown(request);
     for (int mode=0; mode<14; ++mode) {
+        testing::ScopedNativeReceiveHashGate gate;
         NativeConnectionDialog dialog(root.path()+"/identity");
         auto* session=NativeReceiveWindowTestAccess::inject(dialog,request);
         QPointer<NativeSession> guard(session);
         dialog.show();
-        pump_until([&] { return session->receive_checked_bytes()>0; });
+        pump_until([&] { return gate.snapshot().reached && session->receive_checked_bytes()>0; });
+        const auto partial = gate.snapshot();
+        CHECK(partial.checked_bytes > 0 && partial.checked_bytes < partial.total_bytes);
+        const auto worker = NativeReceiveWindowTestAccess::worker_snapshot(*session);
+        CHECK(worker.phase == NativeReceiveWorker::Phase::Preparing && !worker.drained);
+        CHECK(worker.checked_bytes == partial.checked_bytes && worker.total_bytes == partial.total_bytes);
         CHECK(session->file_busy() && session->receive_preparing());
         CHECK(!session->request_manifest()); CHECK(!session->receive_file(0,root.path()));
         CHECK(NativeReceiveWindowTestAccess::sent(*session)==0);
         int heartbeats=0; QTimer heartbeat; heartbeat.setInterval(1);
         QObject::connect(&heartbeat,&QTimer::timeout,[&] { ++heartbeats; }); heartbeat.start();
+        // Prove GUI delivery while the real worker is held mid-hash, independent
+        // of file-cache speed or how quickly cancellation later drains it.
+        pump_until([&] { return heartbeats >= 3; });
+        CHECK(session->receive_preparing() && session->receive_checked_bytes() == partial.checked_bytes);
+        CHECK(!gate.snapshot().released && !gate.snapshot().cancelled);
         QElapsedTimer latency; latency.start();
         if (mode==0) {
             dialog.disconnect_node(); CHECK(latency.elapsed()<250);
@@ -346,6 +379,8 @@ static int run(int argc, char** argv) {
         } else if (mode==11) {
             dialog.setReceiveDestination(root.path()+"/changed-destination");
             CHECK(guard && session->receive_worker_active());
+            CHECK(!gate.snapshot().cancelled);
+            gate.release();
             pump_until([&] { return !session->receive_worker_active(); });
             CHECK(session->received_path()==path);
             CHECK(!QFile::exists(root.path()+"/changed-destination/.stsync"));
@@ -358,6 +393,8 @@ static int run(int argc, char** argv) {
                 pump_until([&] { return !dialog.isVisible(); }); CHECK(!guard);
             } else {
                 CHECK(!dialog.isVisible() && guard);
+                CHECK(!gate.snapshot().cancelled);
+                gate.release();
                 pump_until([&] { return !session->receive_worker_active(); });
                 CHECK(session->received_path()==path);
             }
@@ -378,11 +415,15 @@ static int run(int argc, char** argv) {
             CHECK(verification::denied_network.load() == denied + 1);
         } else {
             dialog.reject(); CHECK(!dialog.isVisible()); CHECK(guard);
+            CHECK(!gate.snapshot().cancelled);
+            gate.release();
             pump_until([&] { return !session->receive_worker_active(); });
             CHECK(session->received_path()==path && NativeReceiveWindowTestAccess::sent(*session)==0);
             NativeReceiveWindowTestAccess::revise_grant(*session);
             CHECK(!session->manifest_ready() && !session->receive_file(0,root.path()));
         }
+        if (mode != 7 && mode != 9 && mode != 11)
+            CHECK(gate.snapshot().cancelled && !gate.snapshot().released);
         CHECK(latency.elapsed()<15000); CHECK(heartbeats>0);
         std::cout << "PASS receive UI mode=" << mode << " heartbeat=" << heartbeats << '\n';
     }

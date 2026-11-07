@@ -148,9 +148,12 @@ add_library(stsync_desktop_support STATIC
     ${STSYNC_DESKTOP_ENGINE_SOURCES}
     ${STSYNC_DESKTOP_RUNTIME_SOURCES})
 stsync_configure_desktop_support(stsync_desktop_support)
-target_compile_definitions(stsync_desktop_support PUBLIC STSYNC_BOOTSTRAP_PRODUCTION_BUILD=1)
+target_compile_definitions(stsync_desktop_support PUBLIC
+    STSYNC_BOOTSTRAP_PRODUCTION_BUILD=1 STSYNC_NATIVE_RECEIVE_PRODUCTION_BUILD=1)
 set_property(TARGET stsync_desktop_support PROPERTY INTERFACE_STSYNC_FIXTURE_COPY_BUILD FALSE)
 set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_FIXTURE_COPY_BUILD)
+set_property(TARGET stsync_desktop_support PROPERTY INTERFACE_STSYNC_RECEIVE_HASH_GATE_BUILD FALSE)
+set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_RECEIVE_HASH_GATE_BUILD)
 
 qt_add_resources(STSYNC_APPLICATION_ICON_RESOURCES resources/application_icon.qrc)
 
@@ -261,9 +264,12 @@ if(STSYNC_BUILD_TESTS)
         ${STSYNC_DESKTOP_ENGINE_SOURCES}
         ${STSYNC_DESKTOP_RUNTIME_SOURCES})
     stsync_configure_desktop_support(stsync_desktop_test_support)
-    target_compile_definitions(stsync_desktop_test_support PUBLIC STSYNC_BOOTSTRAP_TEST_BUILD=1)
+    target_compile_definitions(stsync_desktop_test_support PUBLIC
+        STSYNC_BOOTSTRAP_TEST_BUILD=1 STSYNC_NATIVE_RECEIVE_PRODUCTION_BUILD=1)
     set_property(TARGET stsync_desktop_test_support PROPERTY INTERFACE_STSYNC_FIXTURE_COPY_BUILD TRUE)
     set_property(TARGET stsync_desktop_test_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_FIXTURE_COPY_BUILD)
+    set_property(TARGET stsync_desktop_test_support PROPERTY INTERFACE_STSYNC_RECEIVE_HASH_GATE_BUILD FALSE)
+    set_property(TARGET stsync_desktop_test_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_RECEIVE_HASH_GATE_BUILD)
 
     # Handle-bound source I/O prototype: no source, macro or symbols in production.
     add_executable(stsync_bootstrap_source_reader_tests
@@ -423,17 +429,42 @@ endif()
 
 # Offline UI regression: no credential import, network peer or real user tree.
 if(STSYNC_BUILD_TESTS)
+    # Keep the mid-hash gate out of both shipping and bootstrap fixture support.
+    # A complete isolated variant avoids duplicate worker definitions and keeps
+    # every consumer on the same public headers, with no conditional layouts.
+    add_library(stsync_native_receive_window_support STATIC
+        ${STSYNC_DESKTOP_ENGINE_SOURCES}
+        ${STSYNC_DESKTOP_RUNTIME_SOURCES})
+    stsync_configure_desktop_support(stsync_native_receive_window_support)
+    target_include_directories(stsync_native_receive_window_support PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_compile_definitions(stsync_native_receive_window_support
+        PUBLIC STSYNC_BOOTSTRAP_PRODUCTION_BUILD=1
+        PRIVATE STSYNC_NATIVE_RECEIVE_TEST_GATE=1)
+    set_property(TARGET stsync_native_receive_window_support PROPERTY INTERFACE_STSYNC_FIXTURE_COPY_BUILD FALSE)
+    set_property(TARGET stsync_native_receive_window_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_FIXTURE_COPY_BUILD)
+    set_property(TARGET stsync_native_receive_window_support PROPERTY INTERFACE_STSYNC_RECEIVE_HASH_GATE_BUILD TRUE)
+    set_property(TARGET stsync_native_receive_window_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_RECEIVE_HASH_GATE_BUILD)
+
     set(native_receive_window_sources ${STSYNC_DESKTOP_SOURCES})
     list(REMOVE_ITEM native_receive_window_sources src/main.cpp)
     add_executable(stsync_native_receive_window_tests
         ${native_receive_window_sources} tests/native_receive_window_tests.cpp)
     target_include_directories(stsync_native_receive_window_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(stsync_native_receive_window_tests PRIVATE stsync_desktop_support Qt6::Widgets Qt6::Svg Qt6::Network)
-    target_compile_definitions(stsync_native_receive_window_tests PRIVATE STSYNC_DESKTOP_VERSION="${PROJECT_VERSION}-receive-test")
+    target_link_libraries(stsync_native_receive_window_tests PRIVATE stsync_native_receive_window_support Qt6::Widgets Qt6::Svg Qt6::Network)
+    target_compile_definitions(stsync_native_receive_window_tests PRIVATE
+        STSYNC_NATIVE_RECEIVE_TEST_GATE=1 STSYNC_DESKTOP_VERSION="${PROJECT_VERSION}-receive-test")
     set_target_properties(stsync_native_receive_window_tests PROPERTIES AUTOMOC ON)
     add_test(NAME desktop_native_receive_window COMMAND stsync_native_receive_window_tests)
     set_tests_properties(desktop_native_receive_window PROPERTIES TIMEOUT 60 LABELS desktop
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Ninja" AND NOT MSVC)
+        add_test(NAME desktop_native_receive_build_isolation
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_receive_build_isolation.py"
+                --build "${CMAKE_BINARY_DIR}" --source "${CMAKE_SOURCE_DIR}"
+                --ninja "${CMAKE_MAKE_PROGRAM}" --nm "${CMAKE_NM}"
+                --output "${CMAKE_CURRENT_BINARY_DIR}/native-receive-build-isolation")
+        set_tests_properties(desktop_native_receive_build_isolation PROPERTIES TIMEOUT 60 LABELS "desktop;synthetic")
+    endif()
 endif()
 
 # Focused synthetic SyncPage race tests; no startup, network or user profile.

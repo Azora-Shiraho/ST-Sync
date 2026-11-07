@@ -116,3 +116,12 @@ target_include_directories(stsync_tavern_summary_tests PRIVATE unit ../apps/desk
 target_compile_definitions(stsync_tavern_summary_tests PRIVATE STSYNC_FIXTURE_DIR="${STSYNC_FIXTURE_DIR}")
 target_link_libraries(stsync_tavern_summary_tests PRIVATE stsync::protocol)
 add_test(NAME tavern_summary COMMAND stsync_tavern_summary_tests)
+
+# The receive-window synchronization primitive also runs without a Qt SDK.
+find_package(Threads REQUIRED)
+add_executable(stsync_native_receive_hash_gate_tests
+    ../apps/desktop/tests/native_receive_hash_gate_tests.cpp)
+target_compile_definitions(stsync_native_receive_hash_gate_tests PRIVATE STSYNC_NATIVE_RECEIVE_TEST_GATE=1)
+target_link_libraries(stsync_native_receive_hash_gate_tests PRIVATE Threads::Threads)
+add_test(NAME native_receive_hash_gate COMMAND stsync_native_receive_hash_gate_tests)
+set_tests_properties(native_receive_hash_gate PROPERTIES TIMEOUT 30 LABELS "desktop;synthetic")

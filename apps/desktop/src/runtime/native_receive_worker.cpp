@@ -2,6 +2,10 @@
 #include "runtime/native_receive.hpp"
 #include "stsync/protocol/frame.hpp"
 
+#ifdef STSYNC_NATIVE_RECEIVE_TEST_GATE
+#include "native_receive_hash_gate.hpp"
+#endif
+
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -15,6 +19,9 @@ struct NativeReceiveWorker::Work {
     mutable std::mutex mutex;
     std::condition_variable wake;
     std::atomic_bool cancelled{false};
+#ifdef STSYNC_NATIVE_RECEIVE_TEST_GATE
+    const std::shared_ptr<testing::NativeReceiveHashGate> hash_gate{testing::native_receive_hash_gate};
+#endif
     Snapshot state;
     QByteArray chunk;
     bool finish_requested{false};
@@ -32,9 +39,14 @@ struct NativeReceiveWorker::Work {
             QString error;
             const auto stop = [this] { return cancelled.load(std::memory_order_acquire); };
             const auto progress = [this](quint64 bytes, quint64 total) {
-                std::lock_guard lock(mutex);
-                state.checked_bytes = bytes;
-                state.total_bytes = total;
+                {
+                    std::lock_guard lock(mutex);
+                    state.checked_bytes = bytes;
+                    state.total_bytes = total;
+                }
+#ifdef STSYNC_NATIVE_RECEIVE_TEST_GATE
+                if (hash_gate) hash_gate->after_progress(bytes, total);
+#endif
             };
             const bool prepared = receive.begin(request.space, request.peer, request.mapping,
                 request.root, request.entry, &error, stop, progress);
@@ -116,6 +128,9 @@ bool NativeReceiveWorker::finish() {
 }
 void NativeReceiveWorker::cancel() {
     m_work->cancelled.store(true, std::memory_order_release);
+#ifdef STSYNC_NATIVE_RECEIVE_TEST_GATE
+    if (m_work->hash_gate) m_work->hash_gate->cancel();
+#endif
     m_work->wake.notify_one();
 }
 }
