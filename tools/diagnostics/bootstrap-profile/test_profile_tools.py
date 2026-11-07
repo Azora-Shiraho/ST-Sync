@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -38,7 +39,17 @@ class ProfileTools(unittest.TestCase):
         self.assertEqual(profile["storage_calls"], 1)
         self.assertEqual(profile["buckets"]["storage_construct"]["calls"], 1)
         self.assertEqual(profile["buckets"]["storage_refresh"]["calls"], 1)
-        self.assertEqual(profile["buckets"]["verify"]["calls"], 1)
+        self.assertEqual(profile["buckets"]["verify"]["calls"], 2)
+        self.assertEqual(profile["buckets"]["cleanup"]["calls"], 1)
+        operations = profile["operations"]
+        self.assertEqual(operations["scan"]["key_open"]["calls"], 1)
+        self.assertEqual(operations["scan"]["iterator_open"]["calls"], 1)
+        self.assertEqual(operations["scan"]["source_open"]["calls"], 1)
+        self.assertEqual(operations["scan"]["blob_commit"]["calls"], 0)
+        self.assertEqual(operations["scan"]["source_read"]["calls"], 1)
+        self.assertEqual(operations["verify"]["source_read"]["calls"], 1)
+        self.assertEqual(operations["cleanup"]["iterator_next"]["calls"], 1)
+        self.assertEqual(operations["setup"]["blob_commit"]["calls"], 0)
         self.assertEqual(profile["checkpoints"]["completion"]["query_ns"], 0)
         progress = [row["files"] for row in profile["events"] if row["event"] == "scan_progress"]
         self.assertEqual(progress, [1, 256, 512])
@@ -46,6 +57,16 @@ class ProfileTools(unittest.TestCase):
         partial = summarize("\n".join(lines[:-1]))["profiles"][0]
         self.assertFalse(partial["thread_finished"])
         self.assertEqual(partial["files"], 512)
+        # Older logs remain readable; absent leaf data is never invented.
+        old_rows = [json.loads(line[len(PREFIX):]) for line in lines]
+        overlapping = [dict(row) for row in old_rows]
+        overlapping[-1]["buckets"] = {**old_rows[-1]["buckets"], "scan": {"calls": 1, "ns": 0, "max_ns": 0}}
+        with self.assertRaisesRegex(ValueError, "overlap or exceed"):
+            summarize("\n".join(PREFIX + json.dumps(row) for row in overlapping))
+        old_rows[-1].pop("operations")
+        old = summarize("\n".join(PREFIX + json.dumps(row) for row in old_rows))["profiles"][0]
+        self.assertNotIn("operations", old)
+        self.assertNotIn("scan_unattributed_ns", old)
         with self.assertRaises(ValueError):
             summarize("no timing data")
         with self.assertRaises(ValueError):
@@ -72,6 +93,9 @@ class ProfileTools(unittest.TestCase):
     def test_overlay_guards_and_call_preservation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            inside = self.overlay(SOURCE, SOURCE.parent)
+            self.assertNotEqual(inside.returncode, 0)
+            self.assertIn("Output must be outside", inside.stderr)
             bad = self.overlay(SOURCE, root / "bad", "0" * 64)
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("Source SHA-256 mismatch", bad.stderr)
@@ -92,6 +116,11 @@ class ProfileTools(unittest.TestCase):
             self.assertEqual(manifest["policy_sha256"], hashlib.sha256(POLICY.read_bytes()).hexdigest())
             original = SOURCE.read_text(encoding="utf-8")
             profiled = (output / "native_bootstrap_profiled.cpp").read_text(encoding="utf-8")
+            restored = re.sub(r'/\*STSYNC_PROFILE_INSERT_BEGIN\*/.*?/\*STSYNC_PROFILE_INSERT_END\*/', '', profiled, flags=re.S)
+            restored = re.sub(r'/\*STSYNC_PROFILE_EXPR_BEGIN\*/bootstrap_profile::timed_operation\(bootstrap_profile::Operation::\w+, \[&\]\(\) -> decltype\(auto\) \{ return (.*?); \}\)/\*STSYNC_PROFILE_EXPR_END\*/', r'\1', restored, flags=re.S)
+            self.assertEqual(restored, original)
+            self.assertNotIn("STSYNC_PROFILE_", restored)
+            self.assertEqual(manifest["profile_schema"], 2)
             for operation in ("return QStorageInfo(directory);", "storage.refresh();", "probe.check(file_bytes, resolve,",
                               "blob.commit()", "keyfile.flush()", "QFile::setPermissions(blob_path, QFile::ReadOwner)",
                               'storage(QStringLiteral("summary"), 32768)'):

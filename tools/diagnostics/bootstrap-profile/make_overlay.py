@@ -5,6 +5,7 @@ import difflib
 import hashlib
 import json
 from pathlib import Path
+import re
 
 p = argparse.ArgumentParser()
 p.add_argument('--source', required=True, type=Path)
@@ -12,13 +13,15 @@ p.add_argument('--output', required=True, type=Path)
 p.add_argument('--expected-sha256', required=True)
 a = p.parse_args()
 source, output = a.source.resolve(), a.output.resolve()
-if output == source or source.parent in output.parents:
+if output in (source, source.parent) or source.parent in output.parents:
     raise SystemExit('Output must be outside the runtime source directory.')
-source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+source_bytes = source.read_bytes()
+source_hash = hashlib.sha256(source_bytes).hexdigest()
 if source_hash != a.expected_sha256.lower():
     raise SystemExit(f'Source SHA-256 mismatch: {source_hash}')
-original = source.read_text(encoding='utf-8')
+original = source_bytes.decode('utf-8')
 text = original
+
 
 def replace(old, new, count=1):
     global text
@@ -27,42 +30,102 @@ def replace(old, new, count=1):
         raise SystemExit(f'Anchor count mismatch: {actual} != {count}: {old[:100]!r}')
     text = text.replace(old, new)
 
-def start_span(anchor, name, bucket, guard=False):
-    added = f'    bootstrap_profile::Span {name}(bootstrap_profile::Bucket::{bucket});\n'
-    if guard:
-        added = '#ifdef STSYNC_BOOTSTRAP_TEST_BUILD\n' + added + '#endif\n'
-    replace(anchor, anchor + added)
 
-replace('#include "runtime/native_bootstrap.hpp"', '#include "runtime/native_bootstrap.hpp"\n#ifdef STSYNC_BOOTSTRAP_TEST_BUILD\n#include "bootstrap_profile.hpp"\n#endif')
+def insert_after(anchor, added, count=1):
+    replace(anchor, anchor + '/*STSYNC_PROFILE_INSERT_BEGIN*/' + added + '/*STSYNC_PROFILE_INSERT_END*/', count)
+
+
+def start_span(anchor, name, bucket):
+    insert_after(anchor, f'    bootstrap_profile::Span {name}(bootstrap_profile::Bucket::{bucket});\n')
+
+
+def operation(expression, name, count=1):
+    replace(expression, '/*STSYNC_PROFILE_EXPR_BEGIN*/bootstrap_profile::timed_operation('
+            f'bootstrap_profile::Operation::{name}, [&]() -> decltype(auto) {{ return {expression}; }})/*STSYNC_PROFILE_EXPR_END*/', count)
+
+
+insert_after('#include "runtime/native_bootstrap.hpp"\n', '#include "bootstrap_profile.hpp"\n')
 start_span('                const StorageCheckpoint& storage, QString* digest) {\n', 'profile_sort', 'Sort')
 start_span('                           quint64 file_bytes, bool resolve, const std::atomic<bool>& cancelled) {\n', 'profile_query', 'StorageQuery')
-replace('        [&] { return QStorageInfo(directory); },', '''        [&] { return bootstrap_profile::timed(bootstrap_profile::Bucket::StorageConstruct,
-            [&] { return QStorageInfo(directory); }); },''')
-replace('        [](QStorageInfo& storage) { storage.refresh(); },', '''        [](QStorageInfo& storage) {
-            bootstrap_profile::timed(bootstrap_profile::Bucket::StorageRefresh, [&] { storage.refresh(); });
-        },''')
+# Keep constructor and refresh as their own inclusive sub-buckets.
+replace('        [&] { return QStorageInfo(directory); },', '        [&] {/*STSYNC_PROFILE_INSERT_BEGIN*/ bootstrap_profile::Span profile_construct(bootstrap_profile::Bucket::StorageConstruct); /*STSYNC_PROFILE_INSERT_END*/ return QStorageInfo(directory); },')
+insert_after('        [](QStorageInfo& storage) {', '\n            bootstrap_profile::Span profile_refresh(bootstrap_profile::Bucket::StorageRefresh);\n')
 start_span('                        const std::atomic<bool>& cancelled) {\n', 'profile_verify', 'Verify')
-replace('    m_thread = std::thread([work] {\n', '    m_thread = std::thread([work] {\n        bootstrap_profile::Profile profile;\n')
-replace('        const StorageCheckpoint storage = [&](const QString& stage, quint64 bytes) {\n', '''        const StorageCheckpoint storage = [&](const QString& stage, quint64 bytes) {
-            std::size_t profile_stage = 0;
+start_span('    ~IncompleteSnapshotCleanup() {\n', 'profile_cleanup', 'Cleanup')
+insert_after('    m_thread = std::thread([work] {\n', '        bootstrap_profile::Profile profile;\n')
+insert_after('        const StorageCheckpoint storage = [&](const QString& stage, quint64 bytes) {\n', '''            std::size_t profile_stage = 0;
             for (; profile_stage + 1 < bootstrap_profile::checkpoints.size(); ++profile_stage)
                 if (stage == QLatin1StringView(bootstrap_profile::checkpoints[profile_stage])) break;
             bootstrap_profile::Checkpoint profile_checkpoint(profile_stage, bytes);
 ''')
-replace('        namespace fs = std::filesystem;\n', '        bootstrap_profile::Span profile_scan(bootstrap_profile::Bucket::Scan);\n        namespace fs = std::filesystem;\n')
-replace('                    ++work->entries; work->bytes += size;', '                    ++work->entries; work->bytes += size;\n                    bootstrap_profile::file_done();')
-replace('        records.close(); offsets.close();', '        records.close(); offsets.close();\n        profile_scan.stop();\n        bootstrap_profile::phase("sort_begin");')
-replace('        if (work->before_source_verification && !work->cancelled)', '        bootstrap_profile::phase("verify_begin");\n        if (work->before_source_verification && !work->cancelled)')
-replace('        QJsonArray default_exclusions;', '        bootstrap_profile::phase("verify_end");\n        QJsonArray default_exclusions;')
+insert_after('        namespace fs = std::filesystem;\n', '        bootstrap_profile::Span profile_scan(bootstrap_profile::Bucket::Scan);\n')
+insert_after('                    ++work->entries; work->bytes += size;', '\n                    bootstrap_profile::file_done();')
+insert_after('        records.close(); offsets.close();', '\n        profile_scan.stop();\n        bootstrap_profile::phase("sort_begin");')
+# Put the boundary before the callback without changing its condition or scope.
+anchor = '        if (work->before_source_verification && !work->cancelled)'
+replace(anchor, '/*STSYNC_PROFILE_INSERT_BEGIN*/        bootstrap_profile::phase("verify_begin");\n/*STSYNC_PROFILE_INSERT_END*/' + anchor)
+insert_after('        QJsonArray default_exclusions;', '\n        bootstrap_profile::phase("verify_end");\n        bootstrap_profile::set_region(bootstrap_profile::Region::Finalize);')
+
+# All expressions remain in their original position and short-circuit order.
+# Operations are disjoint leaves; their phase is captured at entry.
+insert_after('bool safe_path(const QString& root, const QString& relative) {\n',
+             '    bootstrap_profile::OperationSpan profile_safe_path(bootstrap_profile::Operation::SafePath);\n')
+insert_after('QString row_key(const QByteArray& line) {\n',
+             '    bootstrap_profile::OperationSpan profile_sort_key(bootstrap_profile::Operation::SortKey);\n')
+insert_after('QString path_key(const std::string& path) {\n',
+             '    bootstrap_profile::OperationSpan profile_path_key(bootstrap_profile::Operation::PathKey);\n')
+operation('detail::bootstrap_relative_path_utf8(it->path(), root)', 'RelativePath', 2)
+operation('core::is_excluded(relative, core::default_exclusion_rules())', 'Exclusion')
+operation('core::is_excluded(relative, rules)', 'Exclusion')
+operation('core::is_excluded(relative, {rule})', 'Exclusion')
+operation('it->symlink_status(ec)', 'EntryStatus', 3)
+operation('it.increment(ec)', 'IteratorNext', 4)
+iterator = '    fs::recursive_directory_iterator it(root, fs::directory_options::none, ec), end;'
+replace(iterator, '/*STSYNC_PROFILE_INSERT_BEGIN*/    bootstrap_profile::OperationSpan profile_iterator_open(bootstrap_profile::Operation::IteratorOpen);\n/*STSYNC_PROFILE_INSERT_END*/' + iterator, 2)
+insert_after(iterator, '\n    profile_iterator_open.stop();', 2)
+# The scoped timer for iterator construction must stop before the scan loop.
+# OperationSpan supports stop() just like Span, so no scope around the iterator is added.
+operation('core::fold_for_comparison(relative, core::PathRules::windows())', 'PathKey', 2)
+# The directory fold is nested in sha256_hex; only folding is timed there.
+operation('core::sha256_hex(folded)', 'PathKey')
+operation('QDir().mkpath(keys)', 'KeyMkdir', 2)
+operation('keyfile.open(QIODevice::WriteOnly | QIODevice::NewOnly)', 'KeyOpen')
+operation('marker.open(QIODevice::WriteOnly | QIODevice::NewOnly)', 'KeyOpen')
+operation('keyfile.write(stamp)', 'KeyWrite')
+operation('marker.write(stamp)', 'KeyWrite')
+operation('keyfile.flush()', 'KeyFlush')
+operation('marker.flush()', 'KeyFlush')
+operation('QDir().mkpath(QFileInfo(blob_path).absolutePath())', 'BlobMkdir')
+operation('blob.open(QIODevice::WriteOnly)', 'BlobOpen')
+operation('blob.write(bytes)', 'BlobWrite')
+operation('blob.commit()', 'BlobCommit')
+operation('QFile::setPermissions(blob_path, QFile::ReadOwner)', 'BlobPermissions')
+operation('file.open(QIODevice::ReadOnly)', 'SourceOpen', 3)
+operation('file.read(256 * 1024)', 'SourceRead', 2)
+operation('before.size()', 'SourceMetadata', 2)
+operation('after.size()', 'SourceMetadata')
+operation('before.lastModified()', 'SourceMetadata', 2)
+operation('after.lastModified()', 'SourceMetadata')
+operation('hash.update(bytes.constData(), static_cast<std::size_t>(bytes.size()))', 'PayloadHash', 2)
+operation('stamp.open(QIODevice::ReadOnly)', 'VerifyStampOpen', 2)
+operation('stamp.readAll()', 'VerifyStampRead', 2)
+operation('fs::is_empty(it->path(), ec)', 'DirectoryEmpty', 2)
+
+# Fail closed if any transformation did more than add timers around the exact
+# original expressions. The same restoration is independently checked in tests.
+restored = re.sub(r'/\*STSYNC_PROFILE_INSERT_BEGIN\*/.*?/\*STSYNC_PROFILE_INSERT_END\*/', '', text, flags=re.S)
+restored = re.sub(r'/\*STSYNC_PROFILE_EXPR_BEGIN\*/bootstrap_profile::timed_operation\(bootstrap_profile::Operation::\w+, \[&\]\(\) -> decltype\(auto\) \{ return (.*?); \}\)/\*STSYNC_PROFILE_EXPR_END\*/', r'\1', restored, flags=re.S)
+if restored != original:
+    raise SystemExit('Instrumented source did not restore byte-for-byte to the original text.')
 policy = source.with_name('bootstrap_storage_probe.hpp')
 policy_hash = hashlib.sha256(policy.read_bytes()).hexdigest()
 output.mkdir(parents=True, exist_ok=True)
 result = output / 'native_bootstrap_profiled.cpp'
-result.write_text(text, encoding='utf-8')
+result.write_text(text, encoding='utf-8', newline='\n')
 header = Path(__file__).with_name('bootstrap_profile.hpp')
 if header.resolve() != (output / header.name).resolve():
     (output / header.name).write_bytes(header.read_bytes())
-(output / 'native_bootstrap_profile.patch').write_text(''.join(difflib.unified_diff(original.splitlines(True), text.splitlines(True), fromfile='a/apps/desktop/src/runtime/native_bootstrap.cpp', tofile='b/apps/desktop/src/runtime/native_bootstrap.cpp')), encoding='utf-8')
-manifest = {'source': str(source), 'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(), 'policy_sha256': policy_hash, 'profiled_sha256': hashlib.sha256(result.read_bytes()).hexdigest(), 'header_sha256': hashlib.sha256(header.read_bytes()).hexdigest(), 'timing': 'inclusive wall nanoseconds, not CPU time', 'behavior': 'all original storage calls/checks and timeout values preserved'}
-(output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+(output / 'native_bootstrap_profile.patch').write_text(''.join(difflib.unified_diff(original.splitlines(True), text.splitlines(True), fromfile='a/apps/desktop/src/runtime/native_bootstrap.cpp', tofile='b/apps/desktop/src/runtime/native_bootstrap.cpp')), encoding='utf-8', newline='\n')
+manifest = {'source': str(source), 'source_sha256': source_hash, 'policy_sha256': policy_hash, 'profiled_sha256': hashlib.sha256(result.read_bytes()).hexdigest(), 'header_sha256': hashlib.sha256(header.read_bytes()).hexdigest(), 'timing': 'inclusive wall nanoseconds, not CPU time; operations are disjoint within each region', 'behavior': 'all original expressions, storage calls/checks and timeout values preserved', 'profile_schema': 2}
+(output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
 print(json.dumps(manifest, indent=2))

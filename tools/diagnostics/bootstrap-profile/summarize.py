@@ -36,10 +36,30 @@ def summarize(text):
             buckets = event["buckets"]
             profile["buckets"] = buckets
             profile["checkpoints"] = event["checkpoints"]
+            if "operations" in event:
+                profile["operations"] = event["operations"]
+                profile["operation_totals_ns"] = {
+                    region: sum(counter["ns"] for counter in counters.values())
+                    for region, counters in event["operations"].items()
+                }
+                profile["slowest_operations"] = {
+                    region: [{"operation": name, **counter} for name, counter in
+                             sorted(counters.items(), key=lambda item: item[1]["ns"], reverse=True)
+                             if counter["calls"]]
+                    for region, counters in event["operations"].items()
+                }
             profile["storage_wall_fraction"] = buckets["storage_query"]["ns"] / max(1, event["wall_ns"])
             profile["storage_calls"] = buckets["storage_query"]["calls"]
             profile["scan_storage_ns"] = sum(event["checkpoints"][stage]["query_ns"] for stage in
                 ("payload", "file_metadata", "directory_metadata", "exclusion_metadata"))
+            if "operations" in event:
+                # The generator uses disjoint operations, with storage timed
+                # separately. The remainder includes uninstrumented work and
+                # measurement overhead, not just filesystem I/O.
+                profile["scan_unattributed_ns"] = (buckets["scan"]["ns"] - profile["scan_storage_ns"]
+                                                    - profile["operation_totals_ns"].get("scan", 0))
+                if profile["scan_unattributed_ns"] < 0:
+                    raise ValueError("Scan operation timings overlap or exceed the scan duration")
     if not profiles:
         raise ValueError("No bootstrap timing records found")
     return {"timing": "inclusive wall nanoseconds; nested buckets must not be added",
