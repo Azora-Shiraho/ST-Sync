@@ -2121,6 +2121,33 @@ STSYNC_TEST(native_bootstrap_paged_index_exceeds_daily_limit_and_survives_restar
     STSYNC_CHECK_EQ(summary["plugin_activation"].toString().toStdString(), std::string("never"));
 }
 
+STSYNC_TEST(native_bootstrap_nested_utf8_paths_round_trip_as_generic_index_paths) {
+    test_application(); const auto root = make_temp_directory("bootstrap-nested-utf8-paths");
+    STSYNC_CHECK(write_text_file(root / "source/server.js", "server"));
+    STSYNC_CHECK(write_text_file(root / from_utf8_path("source/data/角色/profile.json"), "profile"));
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    const QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""},
+        {"categories", QJsonArray{"source", "user_data"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
+    NativeBootstrapSource source(path_text(root / "index"));
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error));
+    QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 15000) QThread::msleep(5);
+    STSYNC_CHECK(!source.busy());
+    if (source.busy()) { source.cancel(); return; }
+    QJsonObject page; STSYNC_CHECK(source.page(mapping, source.snapshot(), 0, &page, &error));
+    STSYNC_CHECK(page["state"] == "private_copy" && page["publishable"] == false);
+    const auto entries = page["entries"].toArray();
+    STSYNC_CHECK_EQ(entries.size(), qsizetype{2});
+    if (entries.size() != 2) return;
+    STSYNC_CHECK(entries[0].toObject()["path"] == QStringLiteral("data/角色/profile.json"));
+    STSYNC_CHECK(entries[0].toObject()["category"] == "user_data");
+    ManifestEntry entry; STSYNC_CHECK(source.entry(mapping, source.snapshot(), 0, &entry, &error));
+    STSYNC_CHECK(NativeBootstrapSource::unchanged(mapping, entry));
+    NativeBootstrapSource restored(path_text(root / "index"));
+    QFile copied; STSYNC_CHECK(restored.open_snapshot(mapping, source.snapshot(), 0, &copied, &error));
+    STSYNC_CHECK_EQ(copied.readAll().toStdString(), std::string("profile"));
+}
+
 STSYNC_TEST(native_bootstrap_budget_cancel_and_unselected_categories_fail_closed) {
     test_application(); const fs::path root = make_temp_directory("native-bootstrap-budget");
     STSYNC_CHECK(QDir().mkpath(path_text(root / "source/data")));

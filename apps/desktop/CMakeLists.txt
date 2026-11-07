@@ -305,6 +305,7 @@ if(STSYNC_BUILD_TESTS)
     # with the desktop preset and registered by tests/CMakeLists.txt.
     add_executable(stsync_desktop_tests
         tests/engine_tests.cpp
+        tests/bootstrap_relative_path_tests.cpp
         tests/runtime_tests.cpp
         tests/source_pause_tests.cpp
         tests/source_bridge_tests.cpp

@@ -1,4 +1,7 @@
 #include "runtime/native_bootstrap.hpp"
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
+#include "runtime/bootstrap_relative_path.hpp"
+#endif
 #include "runtime/managed_source_pause.hpp"
 #include "engine/toolchain.hpp"
 #include "stsync/core/relative_path.hpp"
@@ -223,7 +226,7 @@ bool verify_source_tree(const NativeShareMapping& mapping, const QString& direct
     quint64 files = 0, directories = 0;
     while (!ec && it != end) {
         if (cancelled) return false;
-        const auto relative = path_to_utf8(it->path().lexically_relative(root));
+        const auto relative = detail::bootstrap_relative_path_utf8(it->path(), root);
         if (core::is_excluded(relative, core::default_exclusion_rules())) it.disable_recursion_pending();
         else {
             const auto path = QString::fromStdString(relative);
@@ -443,7 +446,7 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
         const auto rules = core::default_exclusion_rules();
         while (!ec && it != end) {
             if (work->cancelled) { finish(QStringLiteral("初始化已取消。")); return; }
-            const auto relative = path_to_utf8(it->path().lexically_relative(root));
+            const auto relative = detail::bootstrap_relative_path_utf8(it->path(), root);
             const QString path = QString::fromUtf8(relative.data(), static_cast<qsizetype>(relative.size()));
             if (core::is_excluded(relative, rules)) {
                 it.disable_recursion_pending(); ++work->excluded;
