@@ -130,6 +130,11 @@ private:
 
     void applyFilters();
     void refreshSummary();
+    struct SelectionSummary {
+        qsizetype count = 0;
+        int firstProxyRow = -1;
+    };
+    SelectionSummary selectionSummary() const;
     void refreshSelection();
     void openDetailForCurrent();
     void applyDecisionToSelection(stsync::core::DecisionChoice choice);
@@ -139,7 +144,7 @@ private:
 
     // Controller state changes.
     void updateBusyUi(bool busy);
-    void applyControllerRecords();
+    void applyControllerRecords(bool preserveRows = false);
     void updateRowFromController(const QString& path);
     void showIssues(const QStringList& problems, const QStringList& exclusions);
     void showRecheck(const QStringList& paths);

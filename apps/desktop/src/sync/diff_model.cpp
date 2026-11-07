@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QFont>
 #include <QLocale>
+#include <QSet>
 
 #include "app/theme.hpp"
 
@@ -159,6 +160,25 @@ void DiffTableModel::setRecords(QVector<DiffRecord> records) {
     m_records = std::move(records);
     endResetModel();
     emit summaryChanged();
+}
+
+bool DiffTableModel::updateRecordsInPlace(QVector<DiffRecord>&& records) {
+    if (records.size() != m_records.size()) return false;
+    QSet<QString> paths;
+    paths.reserve(records.size());
+    for (qsizetype row = 0; row < records.size(); ++row) {
+        const auto& path = records[row].path;
+        if (path != m_records[row].path || paths.contains(path)) return false;
+        paths.insert(path);
+    }
+    // Stable, unique source rows let Qt preserve selection through proxy sorting
+    // and filtering. Recompute identity just as the general reset path does.
+    for (auto& record : records) populate_display_identity(record);
+    m_records = std::move(records);
+    if (!m_records.isEmpty())
+        emit dataChanged(index(0, 0), index(m_records.size() - 1, kColumnCount - 1));
+    emit summaryChanged();
+    return true;
 }
 
 int DiffTableModel::rowForPath(const QString& path) const {

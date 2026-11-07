@@ -193,6 +193,8 @@ public:
     explicit DiffTableModel(QObject* parent = nullptr);
 
     void setRecords(QVector<DiffRecord> records);
+    // Leaves both model and supplied records untouched on failure for reset fallback.
+    bool updateRecordsInPlace(QVector<DiffRecord>&& records);
     void clearRecords();
     // Replaces one row in place. A decision or a re-verification changes a single
     // row, so the table keeps its scroll position and its selection.

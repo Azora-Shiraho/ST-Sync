@@ -164,6 +164,7 @@ private:
     QString m_checkedDataSpace;
     bool m_profileActivationInProgress{false};
 
+    quint64 m_pageActivationGeneration{0};
     SpringAnimator* m_pageFade = nullptr;
     QGraphicsOpacityEffect* m_pageEffect = nullptr;
     QVector<QTimer*> m_taskTimers;

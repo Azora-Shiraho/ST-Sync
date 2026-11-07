@@ -736,6 +736,7 @@ void MainWindow::switchToPage(int index, bool animate) {
     if (index < 0 || index >= m_pages.size()) {
         return;
     }
+    const quint64 activationGeneration = ++m_pageActivationGeneration;
     const Theme& theme = Theme::instance();
     if (m_toolbar->titleSurface()->graphicsEffect() != nullptr) {
         m_pageEffect = nullptr;
@@ -745,8 +746,10 @@ void MainWindow::switchToPage(int index, bool animate) {
     applyPageContext(index);
     // Paint the new page before scheduling any activation work. Never make it
     // completely transparent while a page is preparing its content.
-    QTimer::singleShot(0, this, [this, index] {
-        if (m_stack->currentIndex() != index) return;
+    QTimer::singleShot(0, this, [this, index, activationGeneration] {
+        // A return to the same page must not revive an older queued activation.
+        if (activationGeneration != m_pageActivationGeneration ||
+            m_stack->currentIndex() != index) return;
         if (!property("stsyncNavigationProfiling").toBool()) {
             pageAt(index)->activate();
             return;

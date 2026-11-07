@@ -615,6 +615,40 @@ static void settingsExplicitProfile(const fs::path& root) {
     CHECK(missing.window->settingsPage()->editedProfile().instances.empty());
     std::cout << "PASS Settings explicit profile load/reload and missing profile never use a default archive\n";
 }
+static void navigationActivation(const fs::path& root) {
+    MainWindow window(nullptr, q(root / "unused-profile.json"));
+    window.show();
+    QApplication::processEvents();
+    window.setProperty("stsyncNavigationProfiling", true);
+    QVector<int> activated;
+    QObject::connect(&window, &MainWindow::pageActivationProfiled, &window,
+                     [&](int index, qint64) { activated.append(index); });
+    const auto drain = [&] { for (int i = 0; i < 4; ++i) QApplication::processEvents(); };
+    window.switchToPage(4, false);
+    window.switchToPage(3, false);
+    window.switchToPage(4, false);
+    drain();
+    std::cout << "navigation A-B-A activation_count=" << activated.size() << std::endl;
+    CHECK(activated == QVector<int>{4});
+    activated.clear();
+    for (int i = 0; i < 100; ++i) window.switchToPage(i % 5, false);
+    drain();
+    CHECK(activated == QVector<int>{4});
+    activated.clear();
+    window.switchToPage(3, false); window.switchToPage(-1, false); window.switchToPage(99, false);
+    drain(); CHECK(activated == QVector<int>{3});
+    activated.clear();
+    window.switchToPage(4, false); drain();
+    window.switchToPage(3, false); drain();
+    window.switchToPage(4, false); drain();
+    CHECK(activated == QVector<int>({4, 3, 4}));
+    activated.clear();
+    for (int i = 0; i < 10; ++i) window.switchToPage(4, false);
+    drain(); CHECK(activated == QVector<int>{4});
+    auto pending = std::make_unique<MainWindow>(nullptr, q(root / "destroyed-profile.json"));
+    pending->switchToPage(4, false); pending.reset(); drain();
+    std::cout << "PASS rapid return, burst, invalid index, settled return, repeated request and destruction navigation" << std::endl;
+}
 int main(int argc,char** argv) {
     try {
         QTemporaryDir temporary; CHECK(temporary.isValid()); const auto root=fs::canonical(path_from_utf8(temporary.path().toStdString()));
@@ -627,6 +661,8 @@ int main(int argc,char** argv) {
         qputenv("QT_QPA_PLATFORM","offscreen"); verification::enable_offline();
         QApplication app(argc,argv); app.setQuitOnLastWindowClosed(false); AppSettings::instance().setOnboardingCompleted(true);
         std::cout << std::unitbuf;
+        navigationActivation(root/"navigation");
+        if (app.arguments().contains(QStringLiteral("--navigation-only"))) return 0;
         settingsExplicitProfile(root/"settings-explicit");
         if (app.arguments().contains(QStringLiteral("--settings-profile-only"))) return 0;
         firstSaveAndIsolation(root/"first"); busyReentry(root/"preview",false); busyReentry(root/"execute",true);

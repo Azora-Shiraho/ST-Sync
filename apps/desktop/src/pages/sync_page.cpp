@@ -1553,7 +1553,7 @@ int SyncPage::applyBatchDecision(const QVector<int>& sourceRows, DecisionChoice 
     // The controller binds one generated target to each stable path, then applies
     // the entire batch with one engine refresh and one preview revision.
     const int applied = m_controller->decide_batch(paths, choice);
-    applyControllerRecords();
+    applyControllerRecords(true);
     return applied;
 }
 
@@ -1587,8 +1587,14 @@ void SyncPage::refreshShownDetail() {
     m_detail->updateRecord(m_model->record(row), row);
 }
 
-void SyncPage::applyControllerRecords() {
+void SyncPage::applyControllerRecords(bool preserveRows) {
     if (m_controller == nullptr) {
+        return;
+    }
+    auto records = controllerRecords();
+    if (preserveRows && m_model->updateRecordsInPlace(std::move(records))) {
+        refreshSelection();
+        refreshShownDetail();
         return;
     }
     const QStringList selected = selectedPaths();
@@ -1596,7 +1602,7 @@ void SyncPage::applyControllerRecords() {
     // Resolve selection by stable path after replacing the model. Restoring one
     // row at a time emits selectionChanged for every row and repeatedly opens
     // the detail panel. Coalesce proxy rows and publish one complete selection.
-    m_model->setRecords(controllerRecords());
+    m_model->setRecords(std::move(records));
     if (!keepSelected.isEmpty()) {
         QVector<int> proxyRows;
         proxyRows.reserve(keepSelected.size());
@@ -1732,28 +1738,46 @@ void SyncPage::refreshSummary() {
                                             : QStringLiteral("需要先完成一次预览"));
 }
 
+SyncPage::SelectionSummary SyncPage::selectionSummary() const {
+    const auto* selectionModel = m_table->selectionModel();
+    const auto selection = selectionModel->selection();
+    // This page owns a flat DiffTableModel/ DiffFilterProxy whose valid cells
+    // are all enabled and selectable. A single full-width range therefore has
+    // exactly the same complete rows and first row as selectedRows(). Keep Qt's
+    // enumeration for partial or disjoint ranges, including their row order.
+    if (selection.size() == 1 && selectionModel->model() == m_proxy &&
+        m_proxy->sourceModel() == m_model) {
+        const auto& range = selection.first();
+        if (range.isValid() && range.model() == m_proxy && !range.parent().isValid() &&
+            range.left() == 0 && range.right() == m_proxy->columnCount() - 1) {
+            return {range.height(), range.top()};
+        }
+    }
+    const QModelIndexList selected = selectionModel->selectedRows();
+    return {selected.size(), selected.isEmpty() ? -1 : selected.first().row()};
+}
+
 void SyncPage::refreshSelection() {
-    const QModelIndexList selected = m_table->selectionModel()->selectedRows();
-    if (selected.size() < 2) {
+    const auto selected = selectionSummary();
+    if (selected.count < 2) {
         m_bulkBar->setVisible(false);
-        if (selected.size() == 1) {
-            openDetailForCurrent();
+        if (selected.count == 1) {
+            openDetailForProxyRow(selected.firstProxyRow);
         }
         return;
     }
     m_bulkBar->setVisible(true);
     m_bulkLabel->setText(QStringLiteral("已选 %1 项 · 批量保留只影响冲突，暂缓也适用于新增、更新和删除")
-                             .arg(selected.size()));
-    openDetailForCurrent();
+                             .arg(selected.count));
+    openDetailForProxyRow(selected.firstProxyRow);
 }
 
 void SyncPage::openDetailForCurrent() {
-    const QModelIndexList selected = m_table->selectionModel()->selectedRows();
-    if (selected.isEmpty()) {
+    const auto selected = selectionSummary();
+    if (selected.count == 0) {
         return;
     }
-    const int proxyRow = selected.first().row();
-    openDetailForProxyRow(proxyRow);
+    openDetailForProxyRow(selected.firstProxyRow);
 }
 
 void SyncPage::openDetailForProxyRow(int proxyRow) {
