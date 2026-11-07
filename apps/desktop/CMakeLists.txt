@@ -312,6 +312,7 @@ if(STSYNC_BUILD_TESTS)
         tests/managed_process_probe_tests.cpp
         tests/macos_process_lifecycle_tests.cpp
         tests/install_recovery_tests.cpp
+        tests/test_harness_helpers_tests.cpp
         tests/sync_tests.cpp
         tests/sync_batch_decision_tests.cpp
         tests/sync_controller_tests.cpp

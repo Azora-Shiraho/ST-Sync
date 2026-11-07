@@ -1,5 +1,6 @@
 #include "app/desktop_lifecycle.hpp"
 #include "app/single_instance.hpp"
+#include "test_harness_helpers.hpp"
 
 #include <QApplication>
 #include <QAbstractButton>
@@ -51,11 +52,21 @@ static int result(QProcess& process) {
 }
 static void ready(QProcess& process) {
     QElapsedTimer timer; timer.start(); QByteArray bytes;
-    while (!bytes.contains("primary\n") && timer.elapsed() < 5000) {
+    const auto primary = [&] {
+        return test_harness::contains_complete_line(
+            std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())), "primary");
+    };
+    while (!primary() && timer.elapsed() < 5000) {
         process.waitForReadyRead(100); bytes += process.readAllStandardOutput();
     }
-    if (!bytes.contains("primary\n")) std::cerr << process.readAllStandardError().constData() << " exit=" << process.exitCode() << "\n";
-    CHECK(bytes.contains("primary\n"));
+    if (!primary()) {
+        std::cerr << "owner readiness stdout_hex=" << bytes.toHex(' ').constData()
+                  << " stderr=" << process.readAllStandardError().constData()
+                  << " state=" << static_cast<int>(process.state())
+                  << " error=" << process.errorString().toStdString()
+                  << " exit=" << process.exitCode() << '\n';
+    }
+    CHECK(primary());
 }
 static void checkInstances(const QString& root) {
     const QString path = root + "/single";

@@ -19,6 +19,7 @@
 #include "engine/profile_store.hpp"
 #include "runtime/run_store.hpp"
 #include "runtime/verification_policy.hpp"
+#include "test_harness_helpers.hpp"
 
 namespace {
 using namespace stsync::desktop;
@@ -87,8 +88,28 @@ CommandResult success() {
     return result;
 }
 
+std::string dependency_operation(const InstallStep& step) {
+    STSYNC_CHECK(step.stage == InstallStage::kPrepareDependencies);
+    InstallRequest request;
+    request.instance_directory = step.working_directory;
+    const auto tools = locate_install_tools(request);
+#if defined(_WIN32)
+    constexpr bool windows = true;
+#else
+    constexpr bool windows = false;
+#endif
+    const auto invocation = resolve_npm_invocation(tools.npm, tools.node, windows);
+    STSYNC_CHECK(invocation.ok());
+    STSYNC_CHECK(step.executable == invocation.executable);
+    const auto operation = test_harness::npm_dependency_operation(step.arguments, invocation.prefix_arguments);
+    STSYNC_CHECK(!operation.empty());
+    if (!invocation.ok() || step.executable != invocation.executable) return {};
+    return std::string(operation);
+}
+
 CommandResult fake_dependencies(const InstallStep& step, const std::function<bool()>& cancel) {
     if (step.stage != InstallStage::kPrepareDependencies) return run_install_step(step, cancel);
+    if (dependency_operation(step).empty()) return {};
     write(step.working_directory / "node_modules" / "complete", "ready");
     return success();
 }
@@ -207,12 +228,13 @@ int run_release_state_fixture(int argc, char** argv) {
         STSYNC_CHECK(step.stage == InstallStage::kPrepareDependencies);
         CommandResult result;
         if (step.stage != InstallStage::kPrepareDependencies || step.arguments.empty()) return result;
-        commands.push_back(step.arguments.front());
+        const auto operation = dependency_operation(step);
+        commands.push_back(operation);
         result.started = true;
         result.exit_code = 1;
         if (mode == "fail") {
             write(step.working_directory / "node_modules" / "partial", "incomplete");
-        } else if (step.arguments.front() == "ci") {
+        } else if (operation == "ci") {
             write(step.working_directory / "node_modules" / "complete", "ready");
             return success();
         }
@@ -336,7 +358,7 @@ STSYNC_TEST(install_recovery_dependency_failure_repairs_partial_tree_after_resta
         failed.set_journal_file(journal_at(root));
         failed.set_step_runner([&](const InstallStep& step, const std::function<bool()>& cancel) {
             if (step.stage != InstallStage::kPrepareDependencies) return run_install_step(step, cancel);
-            STSYNC_CHECK_EQ(step.arguments.front(), std::string("ci"));
+            STSYNC_CHECK_EQ(dependency_operation(step), std::string("ci"));
             write(request.instance_directory / "node_modules" / "partial", "incomplete");
             CommandResult result;
             result.started = true;
@@ -350,8 +372,9 @@ STSYNC_TEST(install_recovery_dependency_failure_repairs_partial_tree_after_resta
     std::vector<std::string> commands;
     restored.set_step_runner([&](const InstallStep& step, const std::function<bool()>& cancel) {
         if (step.stage != InstallStage::kPrepareDependencies) return run_install_step(step, cancel);
-        commands.push_back(step.arguments.front());
-        if (step.arguments.front() == "ls") {
+        const auto operation = dependency_operation(step);
+        commands.push_back(operation);
+        if (operation == "ls") {
             CommandResult failure;
             failure.started = true;
             failure.exit_code = 1;
