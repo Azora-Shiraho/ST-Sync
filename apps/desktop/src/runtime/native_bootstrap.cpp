@@ -178,25 +178,53 @@ QString object_path(const QString& directory, const std::string& path) {
     const auto key = path_key(path);
     return QDir(directory).filePath("objects/" + key.left(2) + "/" + key);
 }
-bool remove_owned_snapshot(const QString& directory) {
+bool remove_owned_snapshot(const QString& directory, QJsonObject* failure = nullptr) {
+    const auto failed = [&](const char* stage, int code = 0, const QString& category = QString{}) {
+        if (failure) {
+            failure->insert("cleanup_stage", QString::fromLatin1(stage));
+            if (!category.isEmpty()) {
+                failure->insert("cleanup_error_category", category);
+                failure->insert("cleanup_error_code", code);
+            }
+        }
+        return false;
+    };
     const auto leaf = QFileInfo(directory).fileName();
-    if (QUuid(leaf).isNull() || QUuid(leaf).toString(QUuid::WithoutBraces) != leaf ||
-        QFileInfo(directory).canonicalFilePath() != directory) return false;
+    if (QUuid(leaf).isNull() || QUuid(leaf).toString(QUuid::WithoutBraces) != leaf)
+        return failed("snapshot_id");
+    if (QFileInfo(directory).canonicalFilePath() != directory) return failed("canonical_path");
     QFile owner(QDir(directory).filePath("owner.json"));
-    if (!owner.open(QIODevice::ReadOnly) || owner.size() > 4096) return false;
+    if (!owner.open(QIODevice::ReadOnly))
+        return failed("owner_open", static_cast<int>(owner.error()), QStringLiteral("qt_file"));
+    if (owner.size() > 4096) return failed("owner_size");
     const auto record = QJsonDocument::fromJson(owner.readAll()).object(); owner.close();
-    if (record["kind"] != "stsync-bootstrap-private-copy-v2" || record["snapshot_id"].toString() != leaf) return false;
+    if (record["kind"] != "stsync-bootstrap-private-copy-v2" || record["snapshot_id"].toString() != leaf)
+        return failed("owner_record");
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::recursive_directory_iterator it(path_from_utf8(directory.toUtf8().toStdString()), fs::directory_options::none, ec), end;
+    if (ec) return failed("iterator_open", ec.value(), QString::fromLatin1(ec.category().name()));
+    qint64 last_path_length = 0;
     while (!ec && it != end) {
-        const auto status = it->symlink_status(ec); if (ec) return false;
+        last_path_length = static_cast<qint64>(it->path().native().size());
+        const auto status = it->symlink_status(ec);
+        if (ec) {
+            if (failure) failure->insert("cleanup_native_path_length", last_path_length);
+            return failed("entry_status", ec.value(), QString::fromLatin1(ec.category().name()));
+        }
         if (fs::is_symlink(status)) it.disable_recursion_pending();
         else if (fs::is_regular_file(status)) fs::permissions(it->path(), fs::perms::owner_write, fs::perm_options::add, ec);
-        if (ec) return false;
+        if (ec) {
+            if (failure) failure->insert("cleanup_native_path_length", last_path_length);
+            return failed("entry_permissions", ec.value(), QString::fromLatin1(ec.category().name()));
+        }
         it.increment(ec);
     }
-    return !ec && QDir(directory).removeRecursively();
+    if (ec) {
+        if (failure) failure->insert("cleanup_native_path_length", last_path_length);
+        return failed("iterator_next", ec.value(), QString::fromLatin1(ec.category().name()));
+    }
+    return QDir(directory).removeRecursively() || failed("remove_tree");
 }
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 struct IncompleteSnapshotCleanup {
@@ -205,8 +233,9 @@ struct IncompleteSnapshotCleanup {
     std::atomic<bool>* done;
     bool committed{false};
     ~IncompleteSnapshotCleanup() {
-        if (!committed && !remove_owned_snapshot(directory)) {
-            save_object(QDir(directory).filePath("cleanup-pending.json"), QJsonObject{{"state", "retry_cleanup"}});
+        QJsonObject failure{{"state", "retry_cleanup"}};
+        if (!committed && !remove_owned_snapshot(directory, &failure)) {
+            save_object(QDir(directory).filePath("cleanup-pending.json"), failure);
         }
         lease->unlock();
         *done = true;

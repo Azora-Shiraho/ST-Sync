@@ -2812,6 +2812,35 @@ STSYNC_TEST(native_bootstrap_completion_write_failure_after_claim_cannot_leave_r
     STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
 }
 
+STSYNC_TEST(native_bootstrap_cleanup_diagnostics_preserve_retry_state_and_ownership_refusal) {
+    test_application();
+    const auto root = make_temp_directory("bootstrap-cleanup-diagnostics");
+    STSYNC_CHECK(write_text_file(root / "source/server.js", "fixture"));
+    NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+    STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+    bool blocked = false;
+    NativeBootstrapSource source(path_text(root / "index"));
+    NativeBootstrapSourceTestAccess::completion_boundaries(source, {}, [&](const QString& directory) {
+        QFile owner(QDir(directory).filePath("owner.json"));
+        const QByteArray foreign_owner("{\"kind\":\"foreign-owner\"}");
+        blocked = QDir().mkdir(QDir(directory).filePath("complete.json")) &&
+            owner.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+            owner.write(foreign_owner) == foreign_owner.size() && owner.flush();
+    });
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, bootstrap_cold_prepare(), &error));
+    const auto snapshot = source.snapshot(); STSYNC_CHECK(bootstrap_wait_done(source)); STSYNC_CHECK(blocked);
+    const auto directory = QDir(path_text(root / "index")).filePath(snapshot);
+    QFile marker(QDir(directory).filePath("cleanup-pending.json"));
+    STSYNC_CHECK(marker.open(QIODevice::ReadOnly));
+    const auto failure = QJsonDocument::fromJson(marker.readAll()).object();
+    STSYNC_CHECK(failure["state"] == "retry_cleanup");
+    STSYNC_CHECK(failure["cleanup_stage"] == "owner_record");
+    STSYNC_CHECK(!failure.contains("cleanup_error_category") && !failure.contains("cleanup_error_code"));
+    STSYNC_CHECK(QFileInfo::exists(QDir(directory).filePath("owner.json")));
+    QJsonObject page; STSYNC_CHECK(!source.page(mapping, snapshot, 0, &page, &error));
+    STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
+}
+
 STSYNC_TEST(native_bootstrap_external_same_size_write_with_restored_mtime_is_not_a_consistent_candidate) {
     test_application();
     const auto root = make_temp_directory("bootstrap-restored-mtime-write");
