@@ -46,9 +46,17 @@ STSYNC_TEST(bootstrap_cleanup_windows_paths_extend_only_absolute_drive_and_unc_n
         const auto result = bootstrap_windows_extended_path(path);
         STSYNC_CHECK(result && *result == path);
     }
+    const auto long_suffix = std::wstring(180, L'a') + L"\\" + std::wstring(100, L'b');
+    for (const auto& prefix : {std::wstring(L"C:\\owned\\"), std::wstring(L"\\\\server\\share\\owned\\")}) {
+        const auto path = prefix + long_suffix;
+        const auto result = bootstrap_windows_extended_path(path);
+        const auto expected = prefix.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + path.substr(2) : L"\\\\?\\" + path;
+        STSYNC_CHECK(path.size() > 260 && result && *result == expected);
+        STSYNC_CHECK(bootstrap_windows_extended_path(expected) == result);
+    }
     for (const auto* path : {L"relative\\blob", L"C:relative\\blob", L"\\rooted\\blob", L"\\\\server", L"\\\\server\\",
             L"\\\\.\\C:\\blob", L"\\\\?\\GLOBALROOT\\Device\\blob", L"C:\\owned\\..\\blob", L"C:\\owned\\.\\blob",
-            L"C:\\owned.\\blob", L"C:\\owned \\blob", L"C:\\owned\\\\blob"})
+            L"C:\\owned.\\blob", L"C:\\owned \\blob", L"C:\\owned\\\\blob", L"C:\\owned\\blob:stream"})
         STSYNC_CHECK(!bootstrap_windows_extended_path(path));
 }
 
