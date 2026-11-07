@@ -2275,6 +2275,27 @@ STSYNC_TEST(native_bootstrap_cleanup_removes_only_owned_inactive_incomplete_jobs
     STSYNC_CHECK(QFileInfo::exists(QDir(index).filePath(unknown + "/blob")));
 }
 
+STSYNC_TEST(native_bootstrap_cleanup_removes_owned_readonly_payload_beyond_windows_max_path) {
+    test_application(); QTemporaryDir root; STSYNC_CHECK(root.isValid());
+    const auto padding = std::max<qsizetype>(1, 180 - root.path().size() - 8);
+    const auto index = root.path() + '/' + QString(padding, QLatin1Char('a')) + "/index";
+    const QString id = QStringLiteral("11111111-1111-4111-8111-111111111111");
+    const auto directory = QDir(index).filePath(id);
+    const auto objects = QDir(directory).filePath("objects/aa");
+    STSYNC_CHECK(QDir().mkpath(objects));
+    const auto blob_path = QDir(objects).filePath(QString(64, QLatin1Char('a')));
+    STSYNC_CHECK(blob_path.size() > 260);
+    QFile blob(blob_path); STSYNC_CHECK(blob.open(QIODevice::WriteOnly));
+    STSYNC_CHECK(blob.write("fixture") == 7); blob.close();
+    STSYNC_CHECK(blob.setPermissions(QFile::ReadOwner));
+    QFile owner(QDir(directory).filePath("owner.json")); STSYNC_CHECK(owner.open(QIODevice::WriteOnly));
+    const auto bytes = QJsonDocument(QJsonObject{{"kind", "stsync-bootstrap-private-copy-v2"}, {"snapshot_id", id}}).toJson(QJsonDocument::Compact);
+    STSYNC_CHECK(owner.write(bytes) == bytes.size()); owner.close();
+    NativeBootstrapSource source(index); QString error;
+    STSYNC_CHECK(source.cleanup_incomplete(&error));
+    STSYNC_CHECK(!QFileInfo::exists(directory));
+}
+
 STSYNC_TEST(native_bootstrap_index_must_stay_outside_source_even_through_alias) {
     test_application(); const fs::path root = make_temp_directory("bootstrap-index-alias");
     STSYNC_CHECK(QDir().mkpath(path_text(root / "source")));

@@ -1,6 +1,7 @@
 #include <test_support.hpp>
 
 #include "runtime/bootstrap_relative_path.hpp"
+#include "runtime/bootstrap_cleanup_path.hpp"
 
 namespace {
 namespace fs = std::filesystem;
@@ -30,5 +31,36 @@ STSYNC_TEST(bootstrap_relative_paths_preserve_platform_filename_semantics) {
     // different, otherwise valid nested wire path.
     STSYNC_CHECK_EQ(bootstrap_relative_path_utf8(path, root),
                     std::string("data\\profile.json"));
+#endif
+}
+
+STSYNC_TEST(bootstrap_cleanup_windows_paths_extend_only_absolute_drive_and_unc_names) {
+    using stsync::desktop::detail::bootstrap_windows_extended_path;
+    for (const auto& path : {std::wstring(L"C:\\owned\\objects\\blob"), std::wstring(L"C:/owned/objects/blob")}) {
+        const auto result = bootstrap_windows_extended_path(path);
+        STSYNC_CHECK(result && *result == L"\\\\?\\C:\\owned\\objects\\blob");
+    }
+    const auto unc = bootstrap_windows_extended_path(L"\\\\server\\share\\owned\\blob");
+    STSYNC_CHECK(unc && *unc == L"\\\\?\\UNC\\server\\share\\owned\\blob");
+    for (const auto& path : {std::wstring(L"\\\\?\\C:\\owned\\blob"), std::wstring(L"\\\\?\\UNC\\server\\share\\blob")}) {
+        const auto result = bootstrap_windows_extended_path(path);
+        STSYNC_CHECK(result && *result == path);
+    }
+    for (const auto* path : {L"relative\\blob", L"C:relative\\blob", L"\\rooted\\blob", L"\\\\server", L"\\\\server\\",
+            L"\\\\.\\C:\\blob", L"\\\\?\\GLOBALROOT\\Device\\blob", L"C:\\owned\\..\\blob", L"C:\\owned\\.\\blob",
+            L"C:\\owned.\\blob", L"C:\\owned \\blob", L"C:\\owned\\\\blob"})
+        STSYNC_CHECK(!bootstrap_windows_extended_path(path));
+}
+
+STSYNC_TEST(bootstrap_cleanup_permission_adapter_preserves_platform_path_semantics) {
+    using stsync::desktop::detail::bootstrap_cleanup_permissions_path;
+#if defined(_WIN32)
+    const auto result = bootstrap_cleanup_permissions_path(fs::path(L"C:\\owned\\blob"));
+    STSYNC_CHECK(result && result->native() == L"\\\\?\\C:\\owned\\blob");
+    STSYNC_CHECK(!bootstrap_cleanup_permissions_path(fs::path(L"relative\\blob")));
+#else
+    const fs::path path("/owned/literal\\name");
+    const auto result = bootstrap_cleanup_permissions_path(path);
+    STSYNC_CHECK(result && *result == path);
 #endif
 }

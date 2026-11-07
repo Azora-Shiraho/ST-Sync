@@ -1,4 +1,5 @@
 #include "runtime/native_bootstrap.hpp"
+#include "runtime/bootstrap_cleanup_path.hpp"
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 #include "runtime/bootstrap_relative_path.hpp"
 #endif
@@ -213,7 +214,11 @@ bool remove_owned_snapshot(const QString& directory, QJsonObject* failure = null
             return failed("entry_status", ec.value(), QString::fromLatin1(ec.category().name()));
         }
         if (fs::is_symlink(status)) it.disable_recursion_pending();
-        else if (fs::is_regular_file(status)) fs::permissions(it->path(), fs::perms::owner_write, fs::perm_options::add, ec);
+        else if (fs::is_regular_file(status)) {
+            const auto permission_path = detail::bootstrap_cleanup_permissions_path(it->path());
+            if (permission_path) fs::permissions(*permission_path, fs::perms::owner_write, fs::perm_options::add, ec);
+            else ec = std::make_error_code(std::errc::invalid_argument);
+        }
         if (ec) {
             if (failure) failure->insert("cleanup_native_path_length", last_path_length);
             return failed("entry_permissions", ec.value(), QString::fromLatin1(ec.category().name()));
