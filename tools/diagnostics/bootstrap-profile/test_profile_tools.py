@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Qt-free checks of the opt-in tooling, not of the Qt bootstrap runtime."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from summarize import PREFIX, read_text, summarize
+
+HERE = Path(__file__).resolve().parent
+SOURCE = HERE.parents[2] / "apps/desktop/src/runtime/native_bootstrap.cpp"
+EXPECTED = "96c66b47e009f4b852cb3de2cc245d5a6219eafb3854d72dbad4f04c5da73118"
+parser = argparse.ArgumentParser()
+parser.add_argument("--header-test", required=True)
+parser.add_argument("--cmake", required=True)
+parser.add_argument("--compiler", required=True)
+args = parser.parse_args()
+
+
+def run(command):
+    return subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace")
+
+
+class ProfileTools(unittest.TestCase):
+    def test_counter_json_and_partial_log(self):
+        result = run([args.header_test])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = summarize(result.stderr)
+        self.assertEqual(len(report["profiles"]), 1)
+        profile = report["profiles"][0]
+        self.assertTrue(profile["thread_finished"])
+        self.assertEqual(profile["files"], 512)
+        self.assertEqual(profile["storage_calls"], 1)
+        self.assertEqual(profile["buckets"]["storage_construct"]["calls"], 1)
+        self.assertEqual(profile["buckets"]["storage_refresh"]["calls"], 1)
+        self.assertEqual(profile["buckets"]["verify"]["calls"], 1)
+        self.assertEqual(profile["checkpoints"]["completion"]["query_ns"], 0)
+        progress = [row["files"] for row in profile["events"] if row["event"] == "scan_progress"]
+        self.assertEqual(progress, [1, 256, 512])
+        lines = result.stderr.splitlines()
+        partial = summarize("\n".join(lines[:-1]))["profiles"][0]
+        self.assertFalse(partial["thread_finished"])
+        self.assertEqual(partial["files"], 512)
+        with self.assertRaises(ValueError):
+            summarize("no timing data")
+        with self.assertRaises(ValueError):
+            summarize("\n".join(lines[1:]))
+        with self.assertRaises(ValueError):
+            summarize(result.stderr + lines[-1])
+        with self.assertRaises(ValueError):
+            summarize(PREFIX + "{broken}")
+
+    def test_powershell_encodings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "log"
+            for encoding in ("utf-8-sig", "utf-16", "utf-8"):
+                path.write_text("timing\n", encoding=encoding)
+                self.assertEqual(read_text(path), "timing\n")
+
+    def overlay(self, source, output, digest=EXPECTED):
+        return run([sys.executable, str(HERE / "make_overlay.py"), "--source", str(source),
+                    "--output", str(output), "--expected-sha256", digest])
+
+    def test_overlay_guards_and_call_preservation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bad = self.overlay(SOURCE, root / "bad", "0" * 64)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("Source SHA-256 mismatch", bad.stderr)
+            self.assertFalse((root / "bad").exists())
+            changed = root / "changed.cpp"
+            changed.write_text(SOURCE.read_text().replace("QStorageInfo storage(directory);", "QStorageInfo storage(directory); /* drift */"))
+            drift = self.overlay(changed, root / "drift", hashlib.sha256(changed.read_bytes()).hexdigest())
+            # A source digest alone cannot authorize changed replacement anchors.
+            self.assertNotEqual(drift.returncode, 0)
+            self.assertFalse((root / "drift").exists())
+            output = root / "overlay"
+            valid = self.overlay(SOURCE, output)
+            self.assertEqual(valid.returncode, 0, valid.stderr)
+            manifest = json.loads((output / "manifest.json").read_text())
+            self.assertEqual(manifest["source_sha256"], EXPECTED)
+            original = SOURCE.read_text()
+            profiled = (output / "native_bootstrap_profiled.cpp").read_text()
+            for operation in ("storage.refresh();", "blob.commit()", "keyfile.flush()", "QFile::setPermissions(blob_path, QFile::ReadOwner)"):
+                self.assertEqual(original.count(operation), profiled.count(operation), operation)
+            self.assertEqual(original.count("remaining.refresh();"), profiled.count("observed.refresh();"))
+
+    def test_cmake_isolation_and_mutation_rejection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            runtime = source / "apps/desktop/src/runtime"
+            runtime.mkdir(parents=True)
+            (runtime / SOURCE.name).write_bytes(SOURCE.read_bytes())
+            overlay = root / "overlay"
+            self.assertEqual(self.overlay(runtime / SOURCE.name, overlay).returncode, 0)
+            (source / "CMakeLists.txt").write_text('''cmake_minimum_required(VERSION 3.24)
+project(STSync LANGUAGES CXX)
+foreach(target stsync_desktop_support stsync_desktop_test_support stsync_native_receive_window_support)
+    add_library(${target} STATIC apps/desktop/src/runtime/native_bootstrap.cpp)
+endforeach()
+set_property(TARGET stsync_desktop_test_support PROPERTY INTERFACE_STSYNC_FIXTURE_COPY_BUILD TRUE)
+function(check_targets)
+    foreach(target stsync_desktop_support stsync_desktop_test_support stsync_native_receive_window_support)
+        get_target_property(sources ${target} SOURCES)
+        if(target STREQUAL "stsync_desktop_test_support")
+            if(NOT sources MATCHES "native_bootstrap_profiled[.]cpp$")
+                message(FATAL_ERROR "Missing profiling overlay")
+            endif()
+        elseif(NOT sources STREQUAL "apps/desktop/src/runtime/native_bootstrap.cpp")
+            message(FATAL_ERROR "Production source modified")
+        endif()
+    endforeach()
+endfunction()
+cmake_language(DEFER CALL check_targets)
+''')
+            def configure(suffix, enabled="ON"):
+                return run([args.cmake, "-S", str(source), "-B", str(root / ("bootstrap-profile-" + suffix)),
+                            "-DCMAKE_CXX_COMPILER=" + args.compiler,
+                            "-DCMAKE_PROJECT_STSync_INCLUDE=" + str(HERE / "inject_profile.cmake"),
+                            "-DSTSYNC_BOOTSTRAP_PROFILE_OVERLAY_DIR=" + str(overlay),
+                            "-DSTSYNC_ENABLE_BOOTSTRAP_PROFILE=" + enabled])
+            valid = configure("valid")
+            self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+            disabled = configure("disabled", "OFF")
+            self.assertNotEqual(disabled.returncode, 0)
+            self.assertIn("requires STSYNC_ENABLE_BOOTSTRAP_PROFILE", disabled.stderr)
+            (overlay / "bootstrap_profile.hpp").write_text("// corrupted header")
+            corrupted = configure("corrupted")
+            self.assertNotEqual(corrupted.returncode, 0)
+            self.assertIn("Profiling source hash mismatch", corrupted.stderr)
+
+    def test_header_rejects_production(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "header.cpp"
+            source.write_text('#include "bootstrap_profile.hpp"\nint main() {}\n')
+            if Path(args.compiler).name.lower() in ("cl", "cl.exe"):
+                base = [args.compiler, "/nologo", "/std:c++20", "/Zs", "/I" + str(HERE), str(source)]
+                define = "/D"
+            else:
+                base = [args.compiler, "-std=c++20", "-fsyntax-only", "-I" + str(HERE), str(source)]
+                define = "-D"
+            missing = run(base)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("Profiling requires the isolated fixture build", missing.stdout + missing.stderr)
+            mixed = run(base + [define + "STSYNC_BOOTSTRAP_TEST_BUILD=1", define + "STSYNC_BOOTSTRAP_PRODUCTION_BUILD=1"])
+            self.assertNotEqual(mixed.returncode, 0)
+            self.assertIn("Production and profiling definitions must not be combined", mixed.stdout + mixed.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(argv=[sys.argv[0]])

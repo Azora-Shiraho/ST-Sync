@@ -16,6 +16,9 @@ namespace {
 
 namespace fs = std::filesystem;
 
+template<typename Contains>
+std::string renamed_target(const std::string& path, const Contains& contains);
+
 std::string join_absolute(const std::string& root, const std::string& relative) {
     if (relative.empty()) {
         return root;
@@ -153,8 +156,8 @@ SyncSession build_sync_session(const std::string& mapping_id, const std::string&
     // that exists on disk is not part of the preview. The local side carries the
     // rule names; the peer side is reported with the same shape.
     std::set<std::string> seen_exclusions;
-    for (const Manifest& side : {local, remote}) {
-        for (const ManifestExclusion& exclusion : side.excluded) {
+    for (const Manifest* side : {&local, &remote}) {
+        for (const ManifestExclusion& exclusion : side->excluded) {
             if (!seen_exclusions.insert(exclusion.path).second) {
                 continue;
             }
@@ -204,12 +207,22 @@ SyncSession build_sync_session(const std::string& mapping_id, const std::string&
     std::vector<core::PlanEntry> plan_entries;
     plan_entries.reserve(paths.size());
 
+    // Manifest vectors may be unsorted and contain duplicate paths. Index each
+    // immutable input for this build only, preserving find()'s first match.
+    std::map<std::string, const ManifestEntry*> local_entries, remote_entries;
+    for (const auto& entry : local.entries) local_entries.emplace(entry.path, &entry);
+    for (const auto& entry : remote.entries) remote_entries.emplace(entry.path, &entry);
+    const auto lookup = [](const auto& entries, const std::string& path) {
+        const auto found = entries.find(path);
+        return found == entries.end() ? nullptr : found->second;
+    };
+    session.items.reserve(paths.size());
     for (const std::string& path : paths) {
         SyncItem item;
         item.path = path;
 
-        const ManifestEntry* local_entry = local.find(path);
-        const ManifestEntry* remote_entry = remote.find(path);
+        const ManifestEntry* local_entry = lookup(local_entries, path);
+        const ManifestEntry* remote_entry = lookup(remote_entries, path);
         const bool managed = (local_entry != nullptr && local_entry->managed_program) ||
                              (remote_entry != nullptr && remote_entry->managed_program);
         item.managed_program = managed;
@@ -246,19 +259,17 @@ SyncSession build_sync_session(const std::string& mapping_id, const std::string&
 
     // Keep the plan entries and the items in step: the session reads the plan for
     // its summary, and the interface reads the items for their observations.
+    std::map<std::string, const core::PlanEntry*> planned_entries;
+    for (const auto& entry : session.plan.entries) planned_entries.emplace(entry.path, &entry);
     for (SyncItem& item : session.items) {
-        const core::PlanEntry* entry = nullptr;
-        for (const core::PlanEntry& candidate : session.plan.entries) {
-            if (candidate.path == item.path) {
-                entry = &candidate;
-                break;
-            }
-        }
-        if (entry != nullptr) {
-            item.entry = *entry;
+        const auto found = planned_entries.find(item.path);
+        if (found != planned_entries.end()) {
+            item.entry = *found->second;
         }
         if (item.needs_target_name) {
-            item.entry.peer_path = suggest_renamed_target(session, item.path);
+            item.entry.peer_path = renamed_target(item.path, [&](const std::string& candidate) {
+                return paths.contains(candidate);
+            });
         }
     }
 

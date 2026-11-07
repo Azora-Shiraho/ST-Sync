@@ -235,20 +235,31 @@ STSYNC_TEST(sync_preview_progress_nested_events_complete_and_restart_without_old
     ProgressFixture fixture;
     ProgressFixture::files(fixture.local, "local-", 10000);
     ProgressFixture::files(fixture.peer, "peer-", 10000);
+    // The first full scan exercises timer publication. Restart isolation needs
+    // only a distinct small snapshot, not a second disk-throughput benchmark.
+    const fs::path nextLocal = fixture.space / "next";
+    const fs::path nextPeer = fixture.space / "next-peer";
+    ProgressFixture::files(nextLocal, "new-local-", 1);
+    ProgressFixture::files(nextPeer, "new-peer-", 1);
+    auto next = fixture.request(QStringLiteral("nested-map"));
+    next.sourceRoot = QString::fromStdString(path_to_utf8(nextLocal));
+    next.targetRoot = QString::fromStdString(path_to_utf8(nextPeer));
+    next.mappingRange.source_relative = "next";
     SyncController controller;
     controller.set_data_space(fixture.request().dataSpaceRoot);
     QObject receiver;
     GuiEvents events(&controller, &receiver);
     int run = 0, ready = 0;
-    bool nested = false, late = false, done = false;
+    bool nested = false, late = false, done = false, stale = false;
     QObject::connect(&controller, &SyncController::previewStarted, &receiver, [&] { ++run; });
     QObject::connect(&controller, &SyncController::previewReady, &receiver, [&] { ++ready; });
     QObject::connect(&controller, &SyncController::busyChanged, &receiver, [&](bool busy) {
-        if (!busy && run == 1) controller.start_preview(fixture.request(QStringLiteral("nested-map")));
+        if (!busy && run == 1) controller.start_preview(next);
         else if (!busy && run == 2) done = true;
     });
-    QObject::connect(&controller, &SyncController::previewProgress, &receiver, [&](int, const QString&) {
+    QObject::connect(&controller, &SyncController::previewProgress, &receiver, [&](int, const QString& path) {
         late |= done;
+        if (run == 2) stale |= !path.contains(QStringLiteral("new-"));
         if (!nested && events.timers > 0) {
             nested = true;
             STSYNC_CHECK(ProgressFixture::until([&] { return done; }));
@@ -259,7 +270,8 @@ STSYNC_TEST(sync_preview_progress_nested_events_complete_and_restart_without_old
     ProgressFixture::drain();
     STSYNC_CHECK(nested);
     STSYNC_CHECK_EQ(ready, 2);
-    STSYNC_CHECK(!late);
+    STSYNC_CHECK(!late && !stale);
+    STSYNC_CHECK_EQ(controller.preview_item_count(), 2);
     STSYNC_CHECK(controller.preview_mapping_id() == QStringLiteral("nested-map"));
 }
 

@@ -125,3 +125,15 @@ target_compile_definitions(stsync_native_receive_hash_gate_tests PRIVATE STSYNC_
 target_link_libraries(stsync_native_receive_hash_gate_tests PRIVATE Threads::Threads)
 add_test(NAME native_receive_hash_gate COMMAND stsync_native_receive_hash_gate_tests)
 set_tests_properties(native_receive_hash_gate PROPERTIES TIMEOUT 30 LABELS "desktop;synthetic")
+
+# Preview planning is Qt-free: isolate its CPU cost from disk and GUI timing.
+add_executable(stsync_preview_engine_tests
+    ../apps/desktop/tests/sync_preview_engine_tests.cpp
+    unit/test_main.cpp
+    ../apps/desktop/src/engine/sync_session.cpp
+    ../apps/desktop/src/engine/manifest.cpp
+    ../apps/desktop/src/engine/toolchain.cpp)
+target_include_directories(stsync_preview_engine_tests PRIVATE unit ../apps/desktop/src)
+target_link_libraries(stsync_preview_engine_tests PRIVATE stsync::core)
+add_test(NAME preview_engine COMMAND stsync_preview_engine_tests)
+set_tests_properties(preview_engine PROPERTIES TIMEOUT 30 LABELS "desktop;synthetic")

@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Summarize fixture timing without interpreting thread exit as test success."""
+import argparse
+import json
+from pathlib import Path
+
+PREFIX = "STSYNC_BOOTSTRAP_PROFILE "
+
+
+def read_text(path):
+    data = path.read_bytes()
+    return data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
+
+
+def summarize(text):
+    profiles = {}
+    for line in text.splitlines():
+        if PREFIX not in line:
+            continue
+        event = json.loads(line.split(PREFIX, 1)[1])
+        identity = event["id"]
+        profile = profiles.setdefault(identity, {"id": identity, "events": []})
+        if profile.get("thread_finished"):
+            raise ValueError("Timing events continued after the final record")
+        previous = profile["events"][-1] if profile["events"] else None
+        if previous and (event["wall_ns"] < previous["wall_ns"] or event["files"] < previous["files"]):
+            raise ValueError("Timing progress went backwards")
+        if not previous and event["event"] != "start":
+            raise ValueError("Missing initial timing record")
+        profile["events"].append({key: event[key] for key in ("event", "wall_ns", "files")})
+        profile["thread_finished"] = event["event"] == "done"
+        profile["last_event"] = event["event"]
+        profile["files"] = event["files"]
+        profile["wall_ms"] = event["wall_ns"] / 1e6
+        if event["event"] == "done":
+            buckets = event["buckets"]
+            profile["buckets"] = buckets
+            profile["checkpoints"] = event["checkpoints"]
+            profile["storage_wall_fraction"] = buckets["storage_query"]["ns"] / max(1, event["wall_ns"])
+            profile["storage_calls"] = buckets["storage_query"]["calls"]
+            profile["scan_storage_ns"] = sum(event["checkpoints"][stage]["query_ns"] for stage in
+                ("payload", "file_metadata", "directory_metadata", "exclusion_metadata"))
+    if not profiles:
+        raise ValueError("No bootstrap timing records found")
+    return {"timing": "inclusive wall nanoseconds; nested buckets must not be added",
+            "test_success": "not inferred; consult the test exit code and assertions",
+            "profiles": list(profiles.values())}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    result = json.dumps(summarize(read_text(args.log)), indent=2) + "\n"
+    if args.output:
+        args.output.write_text(result, encoding="utf-8")
+    else:
+        print(result, end="")
+
+
+if __name__ == "__main__":
+    main()
