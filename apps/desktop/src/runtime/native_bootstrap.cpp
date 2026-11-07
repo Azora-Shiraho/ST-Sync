@@ -1,9 +1,15 @@
+#if defined(STSYNC_WINDOWS_STAMP_COPY_CANDIDATE)
+#include "windows_stamp_candidate_gate.hpp"
+#endif
 #include "runtime/native_bootstrap.hpp"
 #include "runtime/bootstrap_cleanup_path.hpp"
 #include "runtime/bootstrap_storage_probe.hpp"
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 #include "runtime/bootstrap_relative_path.hpp"
 #include "runtime/bootstrap_sort_record.hpp"
+#endif
+#if defined(STSYNC_WINDOWS_STAMP_COPY_CANDIDATE)
+#include "windows_stamp_reader.hpp"
 #endif
 #include "runtime/managed_source_pause.hpp"
 #include "engine/toolchain.hpp"
@@ -260,9 +266,20 @@ struct IncompleteSnapshotCleanup {
 // still require a separately established stop-writing or OS snapshot lease.
 bool verify_source_tree(const NativeShareMapping& mapping, const QString& directory,
                         quint64 expected_files, quint64 expected_directories,
-                        const std::atomic<bool>& cancelled) {
+                        std::atomic<bool>& cancelled) {
     namespace fs = std::filesystem;
     if (cancelled) return false;
+#if defined(STSYNC_WINDOWS_STAMP_COPY_CANDIDATE)
+    test::WindowsStampStatus stamp_status;
+    // Borrow only within this synchronous verification scope. The worker owns
+    // the atomic and outlives this function; the reader cannot escape the scope.
+    const auto cancellation = std::shared_ptr<std::atomic_bool>(&cancelled, [](std::atomic_bool*) noexcept {});
+    auto stamp_reader = test::WindowsStampReader::open(
+        path_from_utf8(directory.toUtf8().toStdString()).make_preferred().wstring(), stamp_status, cancellation);
+    if (!stamp_reader) return false;
+    // All return/exception paths destroy the reader before the outer worker's
+    // IncompleteSnapshotCleanup can rename/delete its pinned private directories.
+#endif
     std::error_code ec;
     const auto root = path_from_utf8(mapping.root_path.toUtf8().toStdString());
     fs::recursive_directory_iterator it(root, fs::directory_options::none, ec), end;
@@ -277,9 +294,16 @@ bool verify_source_tree(const NativeShareMapping& mapping, const QString& direct
             const auto status = it->symlink_status(ec); if (ec) return false;
             if (fs::is_regular_file(status) || fs::is_directory(status)) {
                 const auto key = path_key(relative);
+#if defined(STSYNC_WINDOWS_STAMP_COPY_CANDIDATE)
+                std::string stamp_bytes;
+                if (!stamp_reader->read(key.toStdString(), stamp_bytes, stamp_status)) return false;
+                const auto expected = QJsonDocument::fromJson(
+                    QByteArray(stamp_bytes.data(), static_cast<qsizetype>(stamp_bytes.size()))).object();
+#else
                 QFile stamp(QDir(directory).filePath("keys/" + key.left(2) + "/" + key));
                 if (!stamp.open(QIODevice::ReadOnly) || stamp.size() > 32768) return false;
                 const auto expected = QJsonDocument::fromJson(stamp.readAll()).object();
+#endif
                 if (expected["path"].toString() != path) return false;
                 if (fs::is_directory(status)) {
                     // Membership plus the final count catches renames, new

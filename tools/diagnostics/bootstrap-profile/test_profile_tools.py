@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[2] / "apps/desktop/src/runtime/native_bootstrap.cpp"
 POLICY = SOURCE.with_name("bootstrap_storage_probe.hpp")
 SORT_POLICY = SOURCE.with_name("bootstrap_sort_record.hpp")
-EXPECTED = "803ce057dba5fa0441ea953cec86da8a10283e86b5afeb5f91541160fc433cc6"
+EXPECTED = "1d38cceaf882261b7bc325ba7a5645c90af72d68d2741e470d28601fb496cc6e"
 parser = argparse.ArgumentParser()
 parser.add_argument("--header-test", required=True)
 parser.add_argument("--cmake", required=True)
@@ -49,6 +49,8 @@ class ProfileTools(unittest.TestCase):
         self.assertEqual(operations["scan"]["blob_commit"]["calls"], 0)
         self.assertEqual(operations["scan"]["source_read"]["calls"], 1)
         self.assertEqual(operations["verify"]["source_read"]["calls"], 1)
+        self.assertEqual(operations["verify"]["candidate_stamp_setup"]["calls"], 1)
+        self.assertEqual(operations["verify"]["candidate_stamp_read"]["calls"], 1)
         self.assertEqual(operations["cleanup"]["iterator_next"]["calls"], 1)
         self.assertEqual(operations["setup"]["blob_commit"]["calls"], 0)
         self.assertEqual(profile["checkpoints"]["completion"]["query_ns"], 0)
@@ -87,9 +89,10 @@ class ProfileTools(unittest.TestCase):
                         path.write_bytes(text.encode(encoding))
                         self.assertEqual(read_text(path), text)
 
-    def overlay(self, source, output, digest=EXPECTED):
+    def overlay(self, source, output, digest=EXPECTED, candidate=False):
         return run([sys.executable, str(HERE / "make_overlay.py"), "--source", str(source),
-                    "--output", str(output), "--expected-sha256", digest])
+                    "--output", str(output), "--expected-sha256", digest] +
+                   (["--windows-stamp-candidate"] if candidate else []))
 
     def test_overlay_guards_and_call_preservation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -122,7 +125,9 @@ class ProfileTools(unittest.TestCase):
             restored = re.sub(r'/\*STSYNC_PROFILE_EXPR_BEGIN\*/bootstrap_profile::timed_operation\(bootstrap_profile::Operation::\w+, \[&\]\(\) -> decltype\(auto\) \{ return (.*?); \}\)/\*STSYNC_PROFILE_EXPR_END\*/', r'\1', restored, flags=re.S)
             self.assertEqual(restored, original)
             self.assertNotIn("STSYNC_PROFILE_", restored)
-            self.assertEqual(manifest["profile_schema"], 2)
+            self.assertEqual(manifest["profile_schema"], 3)
+            self.assertFalse(manifest["windows_stamp_candidate"])
+            self.assertEqual(manifest["stamp_inputs"], [])
             for operation in ("return QStorageInfo(directory);", "storage.refresh();", "probe.check(file_bytes, resolve,",
                               "blob.commit()", "keyfile.flush()", "QFile::setPermissions(blob_path, QFile::ReadOwner)",
                               'storage(QStringLiteral("summary"), 32768)'):
@@ -185,6 +190,75 @@ cmake_language(DEFER CALL check_targets)
             corrupted = configure("corrupted")
             self.assertNotEqual(corrupted.returncode, 0)
             self.assertIn("Profiling source hash mismatch", corrupted.stderr)
+
+    def test_candidate_mode_inputs_and_macro_are_guarded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            runtime = source / "apps/desktop/src/runtime"
+            runtime.mkdir(parents=True)
+            for path in (SOURCE, POLICY, SORT_POLICY):
+                (runtime / path.name).write_bytes(path.read_bytes())
+            inputs = ('apps/desktop/tests/windows_stamp_reader.hpp', 'apps/desktop/tests/windows_stamp_reader.cpp',
+                      'apps/desktop/tests/windows_source_inspection.hpp', 'apps/desktop/tests/windows_source_inspection.cpp',
+                      'apps/desktop/tests/windows_stamp_candidate_gate.hpp', 'cmake/stsync_windows_stamp_candidate.cmake')
+            repository = SOURCE.parents[4]
+            for relative in inputs:
+                target = source / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((repository / relative).read_bytes())
+            overlay = root / "overlay"
+            generated = self.overlay(runtime / SOURCE.name, overlay, candidate=True)
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            original_manifest = (overlay / 'manifest.json').read_text()
+            manifest = json.loads(original_manifest)
+            self.assertTrue(manifest['windows_stamp_candidate'])
+            self.assertEqual([item['path'] for item in manifest['stamp_inputs']], list(inputs))
+            (source / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)
+project(STSync LANGUAGES CXX)
+add_library(stsync_desktop_test_support STATIC apps/desktop/src/runtime/native_bootstrap.cpp)
+set_property(TARGET stsync_desktop_test_support PROPERTY INTERFACE_STSYNC_FIXTURE_COPY_BUILD TRUE)
+if(NOT OMIT_CANDIDATE_DEFINE)
+  target_compile_definitions(stsync_desktop_test_support PRIVATE STSYNC_WINDOWS_STAMP_COPY_CANDIDATE=1)
+endif()
+''')
+            def configure(label, mode='ON', omit='OFF'):
+                return run([args.cmake, '-S', str(source), '-B', str(root / ('bootstrap-profile-' + label)),
+                            '-DCMAKE_CXX_COMPILER=' + args.compiler,
+                            '-DCMAKE_PROJECT_STSync_INCLUDE=' + str(HERE / 'inject_profile.cmake'),
+                            '-DSTSYNC_BOOTSTRAP_PROFILE_OVERLAY_DIR=' + str(overlay),
+                            '-DSTSYNC_ENABLE_BOOTSTRAP_PROFILE=ON',
+                            '-DSTSYNC_ENABLE_WINDOWS_STAMP_COPY_CANDIDATE=' + mode,
+                            '-DOMIT_CANDIDATE_DEFINE=' + omit])
+            result = configure('candidate')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for schema in (2, 4, '3-invalid'):
+                manifest['profile_schema'] = schema
+                (overlay / 'manifest.json').write_text(json.dumps(manifest))
+                result = configure('wrong-schema-' + str(schema))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Unsupported bootstrap profiling manifest schema', result.stderr)
+            (overlay / 'manifest.json').write_text(original_manifest)
+            manifest = json.loads(original_manifest)
+            for label, mode, omit, diagnostic in (
+                    ('mode-mismatch', 'OFF', 'OFF', 'candidate mode mismatch'),
+                    ('missing-definition', 'ON', 'ON', 'candidate definition is missing')):
+                result = configure(label, mode, omit)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+            for index, relative in enumerate(inputs):
+                original = (source / relative).read_bytes()
+                (source / relative).write_bytes(original + b'\n// drift\n')
+                result = configure('changed-input-' + str(index))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('candidate input hash mismatch', result.stderr)
+                (source / relative).write_bytes(original)
+            manifest['stamp_inputs'][0]['path'] = '../other-file'
+            (overlay / 'manifest.json').write_text(json.dumps(manifest))
+            result = configure('wrong-path')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Unexpected profiling stamp candidate input path', result.stderr)
+            (overlay / 'manifest.json').write_text(original_manifest)
 
     def test_header_rejects_production(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -3,24 +3,29 @@
 [CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$Repo,
       [string]$QtBin='D:\Qt\6.11.2\msvc2022_64\bin',
-      [string]$Python='python')
+      [string]$Python='python',
+      [switch]$WindowsStampCandidate)
 $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path $Repo).Path
 $cmake = (Get-Command cmake.exe -ErrorAction Stop).Source
 $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
 $null = Get-Command cl.exe -ErrorAction Stop
 $artifact = $PSScriptRoot
-$build = Join-Path $Repo ('build\bootstrap-profile-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$candidateName = if ($WindowsStampCandidate) { 'stamp-copy-candidate-' } else { '' }
+$candidateOption = if ($WindowsStampCandidate) { 'ON' } else { 'OFF' }
+$build = Join-Path $Repo ('build\bootstrap-profile-' + $candidateName + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inject = Join-Path $artifact 'inject_profile.cmake'
 $overlay = Join-Path $build 'profile-overlay'
 $source = Join-Path $Repo 'apps\desktop\src\runtime\native_bootstrap.cpp'
-$expected = '803ce057dba5fa0441ea953cec86da8a10283e86b5afeb5f91541160fc433cc6'
-& $Python (Join-Path $artifact 'make_overlay.py') --source $source --output $overlay --expected-sha256 $expected
+$expected = '1d38cceaf882261b7bc325ba7a5645c90af72d68d2741e470d28601fb496cc6e'
+$overlayArguments = @((Join-Path $artifact 'make_overlay.py'), '--source', $source, '--output', $overlay, '--expected-sha256', $expected)
+if ($WindowsStampCandidate) { $overlayArguments += '--windows-stamp-candidate' }
+& $Python @overlayArguments
 if ($LASTEXITCODE -ne 0) { throw 'Profiling source hash guard or overlay generation failed.' }
 Push-Location $Repo
 try {
     # The preset preserves strict warnings and supported Qt/MSVC options.
-    & cmd.exe /c "chcp 65001 >nul && `"$cmake`" --preset windows-msvc-strict -B `"$build`" -DCMAKE_PROJECT_STSync_INCLUDE=`"$inject`" -DSTSYNC_ENABLE_BOOTSTRAP_PROFILE=ON -DSTSYNC_BOOTSTRAP_PROFILE_OVERLAY_DIR=`"$overlay`""
+    & cmd.exe /c "chcp 65001 >nul && `"$cmake`" --preset windows-msvc-strict -B `"$build`" -DCMAKE_PROJECT_STSync_INCLUDE=`"$inject`" -DSTSYNC_ENABLE_BOOTSTRAP_PROFILE=ON -DSTSYNC_BOOTSTRAP_PROFILE_OVERLAY_DIR=`"$overlay`" -DSTSYNC_ENABLE_WINDOWS_STAMP_COPY_CANDIDATE=$candidateOption"
     if ($LASTEXITCODE -ne 0) { throw 'Profile configure failed.' }
     & cmd.exe /c "chcp 65001 >nul && `"$cmake`" --build `"$build`" --target stsync_desktop_tests"
     if ($LASTEXITCODE -ne 0) { throw 'Profile build failed.' }
@@ -72,7 +77,7 @@ try {
             $summary = Join-Path $build ($filter + '.profile.json')
             & $Python (Join-Path $artifact 'summarize.py') $stderrLog --output $summary
             if ($LASTEXITCODE -ne 0) { throw "Profiling log validation failed: $log" }
-            $results += [pscustomobject]@{ test=$filter; exit_code=$code; wall_ms=$timer.ElapsedMilliseconds; log=$log; profile=$summary }
+            $results += [pscustomobject]@{ test=$filter; windows_stamp_candidate=[bool]$WindowsStampCandidate; exit_code=$code; wall_ms=$timer.ElapsedMilliseconds; log=$log; profile=$summary }
             $results | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $build 'profile-results.json')
             Write-Host "$filter exit=$code elapsed=$($timer.ElapsedMilliseconds)ms log=$log"
         }

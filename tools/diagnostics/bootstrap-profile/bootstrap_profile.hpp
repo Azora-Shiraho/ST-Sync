@@ -29,14 +29,14 @@ enum class Operation : std::size_t {
     PathKey, SortKey, KeyMkdir, KeyOpen, KeyWrite, KeyFlush,
     BlobMkdir, BlobOpen, BlobWrite, BlobCommit, BlobPermissions,
     SourceOpen, SourceRead, SourceMetadata, PayloadHash,
-    VerifyStampOpen, VerifyStampRead, DirectoryEmpty, Count
+    VerifyStampOpen, VerifyStampRead, DirectoryEmpty, CandidateStampSetup, CandidateStampRead, Count
 };
 inline constexpr std::array<const char*, static_cast<std::size_t>(Operation::Count)> operation_names{
     "safe_path", "relative_path", "exclusion", "entry_status", "iterator_open", "iterator_next",
     "path_key", "sort_key", "key_mkdir", "key_open", "key_write", "key_flush",
     "blob_mkdir", "blob_open", "blob_write", "blob_commit", "blob_permissions",
     "source_open", "source_read", "source_metadata", "payload_hash",
-    "verify_stamp_open", "verify_stamp_read", "directory_empty"
+    "verify_stamp_open", "verify_stamp_read", "directory_empty", "candidate_stamp_setup", "candidate_stamp_read"
 };
 inline constexpr std::array<const char*, 12> checkpoints{
     "initial_metadata", "payload", "file_metadata", "directory_metadata", "exclusion_metadata",

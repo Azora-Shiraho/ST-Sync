@@ -2654,6 +2654,54 @@ STSYNC_TEST(native_bootstrap_cancel_at_source_verification_never_publishes) {
     STSYNC_CHECK_EQ(read_text_file(root / "source/server.js"), std::string("fixture"));
 }
 
+STSYNC_TEST(native_bootstrap_source_file_stamp_errors_release_before_cleanup) {
+    test_application();
+    // Runs unchanged against QFile and the explicitly enabled Windows reader.
+    // Parsing/revalidation failures occur after a real metadata leaf read; the
+    // outer cleanup must not retain any candidate directory pins.
+    for (const std::string mutation : {"missing", "empty", "malformed", "oversized", "wrong_path", "wrong_kind", "wrong_size", "wrong_digest"}) {
+        const auto root = make_temp_directory("bootstrap-file-stamp-" + mutation);
+        STSYNC_CHECK(write_text_file(root / "source/server.js", "fixture"));
+        STSYNC_CHECK(write_text_file(root / "source/data/profile.txt", "profile"));
+        NativeShareStore shares(path_text(root / "shares")); NativeShareMapping mapping; QString error;
+        STSYNC_CHECK(shares.grant("peer", path_text(root / "source"), &mapping, &error));
+        const QJsonObject prepare{{"job_id", "job"}, {"source_relative", ""},
+            {"categories", QJsonArray{"source", "user_data"}}, {"max_bytes", "100"}, {"max_file_bytes", "100"}};
+        bool mutated = false;
+        NativeBootstrapSource source(path_text(root / "index"));
+        NativeBootstrapSourceTestAccess::before_source_verification(source, [&](const QString& directory) {
+            const auto key = QString::fromStdString(stsync::core::sha256_hex("data/profile.txt"));
+            QFile stamp(QDir(directory).filePath("keys/" + key.left(2) + "/" + key));
+            if (mutation == "missing") { mutated = stamp.remove(); return; }
+            if (!stamp.open(QIODevice::ReadOnly)) return;
+            auto expected = QJsonDocument::fromJson(stamp.readAll()).object(); stamp.close();
+            QByteArray bytes;
+            if (mutation == "malformed") bytes = "{broken";
+            else if (mutation == "oversized") bytes = QByteArray(32769, ' ');
+            else if (mutation != "empty") {
+                if (mutation == "wrong_path") expected["path"] = "data/other.txt";
+                if (mutation == "wrong_kind") expected["kind"] = "directory";
+                if (mutation == "wrong_size") expected["size_bytes"] = "8";
+                if (mutation == "wrong_digest") expected["digest"] = "sha256:" + QString(64, QLatin1Char('0'));
+                bytes = QJsonDocument(expected).toJson(QJsonDocument::Compact);
+            }
+            if (!stamp.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+            mutated = stamp.write(bytes) == bytes.size() && stamp.flush();
+        });
+        STSYNC_CHECK(NativeBootstrapSourceTestAccess::build_validation_copy(source, mapping, prepare, &error));
+        const auto snapshot = source.snapshot();
+        QElapsedTimer timer; timer.start(); while (source.busy() && timer.elapsed() < 10000) QThread::msleep(5);
+        STSYNC_CHECK(!source.busy());
+        if (source.busy()) { source.cancel(); continue; }
+        STSYNC_CHECK(mutated);
+        QJsonObject page;
+        STSYNC_CHECK(!source.page(mapping, snapshot, 0, &page, &error));
+        STSYNC_CHECK(error.contains(QStringLiteral("源树变化")));
+        STSYNC_CHECK(!QFileInfo::exists(QDir(path_text(root / "index")).filePath(snapshot)));
+        STSYNC_CHECK_EQ(read_text_file(root / "source/data/profile.txt"), std::string("profile"));
+    }
+}
+
 namespace {
 struct BootstrapCompletionBarrier {
     std::mutex mutex;

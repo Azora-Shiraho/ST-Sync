@@ -56,6 +56,8 @@ int main() {
         {
             bp::Span verify(bp::Bucket::Verify);
             bp::timed_operation(bp::Operation::SourceRead, [] {});
+            bp::timed_operation(bp::Operation::CandidateStampSetup, [] { return std::make_unique<int>(1); });
+            bp::timed_operation(bp::Operation::CandidateStampRead, [] { return true; });
         }
         bp::set_region(bp::Region::Finalize);
         {

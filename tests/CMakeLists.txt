@@ -138,6 +138,7 @@ target_link_libraries(stsync_preview_engine_tests PRIVATE stsync::core)
 if(MSVC)
     target_compile_definitions(stsync_preview_engine_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
+
 add_test(NAME preview_engine COMMAND stsync_preview_engine_tests)
 set_tests_properties(preview_engine PROPERTIES TIMEOUT 30 LABELS "desktop;synthetic")
 
@@ -196,8 +197,8 @@ set_target_properties(stsync_vss_async_completion_tests PROPERTIES CXX_STANDARD 
 add_test(NAME vss_async_completion COMMAND stsync_vss_async_completion_tests)
 set_tests_properties(vss_async_completion PROPERTIES TIMEOUT 30 LABELS "desktop;bootstrap;synthetic")
 
-# Disconnected Windows private-stamp reader: native adapter on Windows, portable
-# lifecycle/race policy checks elsewhere. Never linked into either copy worker.
+# Standalone Windows private-stamp tests: native adapter on Windows, portable
+# lifecycle/race policy elsewhere. Fixture integration is separately opt-in.
 add_executable(stsync_windows_stamp_reader_tests
     ../apps/desktop/tests/windows_stamp_reader.cpp
     ../apps/desktop/tests/windows_source_inspection.cpp
@@ -227,4 +228,18 @@ if(STSYNC_BUILD_WINDOWS_STAMP_NATIVE_PROBE)
     set_target_properties(stsync_windows_stamp_native_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     add_test(NAME windows_stamp_native COMMAND stsync_windows_stamp_native_probe windows_stamp_native_)
     set_tests_properties(windows_stamp_native PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;native")
+endif()
+
+# Explicit synthetic QFile comparison, independently usable with desktop OFF.
+# It cannot accept a user-data root and never enables the copier candidate.
+if(STSYNC_BUILD_WINDOWS_STAMP_QT_PROBE)
+    find_package(Qt6 6.11 REQUIRED COMPONENTS Core)
+    add_executable(stsync_windows_stamp_qt_probe
+        ../apps/desktop/tests/windows_stamp_qt_probe.cpp
+        ../apps/desktop/tests/windows_stamp_reader.cpp
+        ../apps/desktop/tests/windows_source_inspection.cpp)
+    target_include_directories(stsync_windows_stamp_qt_probe PRIVATE ../apps/desktop/tests)
+    target_compile_definitions(stsync_windows_stamp_qt_probe PRIVATE STSYNC_BOOTSTRAP_TEST_BUILD=1)
+    target_link_libraries(stsync_windows_stamp_qt_probe PRIVATE Qt6::Core)
+    set_target_properties(stsync_windows_stamp_qt_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 endif()

@@ -272,6 +272,7 @@ if(STSYNC_BUILD_TESTS)
     set_property(TARGET stsync_desktop_test_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_FIXTURE_COPY_BUILD)
     set_property(TARGET stsync_desktop_test_support PROPERTY INTERFACE_STSYNC_RECEIVE_HASH_GATE_BUILD FALSE)
     set_property(TARGET stsync_desktop_test_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_RECEIVE_HASH_GATE_BUILD)
+    stsync_attach_windows_stamp_candidate(stsync_desktop_test_support)
 
     # Handle-bound source I/O prototype: no source, macro or symbols in production.
     add_executable(stsync_bootstrap_source_reader_tests

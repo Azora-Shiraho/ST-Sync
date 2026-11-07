@@ -20,6 +20,7 @@ option(STSYNC_BUILD_DESKTOP "Build the Qt Widgets desktop application" ON)
 option(STSYNC_BUILD_TESTS "Build unit and fixture tests" ON)
 option(STSYNC_BUILD_JNI "Build the JNI bridge library for the Android application" OFF)
 option(STSYNC_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+include(stsync_windows_stamp_candidate)
 
 if(MSVC)
     add_compile_options(/utf-8 /permissive- /W4 /EHsc)

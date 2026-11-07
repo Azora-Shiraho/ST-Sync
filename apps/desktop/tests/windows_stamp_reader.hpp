@@ -41,8 +41,9 @@ public:
     virtual void close(std::uintptr_t) noexcept = 0;
 };
 
-// TEST-ONLY Windows private-metadata reader prerequisite. Not connected to
-// NativeBootstrapSource, not a source-tree reader, issuer or publication permit.
+// TEST-ONLY Windows private-metadata reader. Used only by an explicitly enabled
+// fixture-copy candidate; default copier and all production targets exclude it.
+// Not a source-tree reader, issuer or publication permit.
 // Opens an existing snapshot directory; does not write or create anything.
 // Accepts drive-absolute local NTFS paths only, at most 64 root components.
 // The path must name the private snapshot root, not its keys directory.

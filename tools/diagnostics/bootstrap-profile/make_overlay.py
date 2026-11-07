@@ -11,6 +11,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--source', required=True, type=Path)
 p.add_argument('--output', required=True, type=Path)
 p.add_argument('--expected-sha256', required=True)
+p.add_argument('--windows-stamp-candidate', action='store_true')
 a = p.parse_args()
 source, output = a.source.resolve(), a.output.resolve()
 if output in (source, source.parent) or source.parent in output.parents:
@@ -50,7 +51,7 @@ start_span('                           quint64 file_bytes, bool resolve, const s
 # Keep constructor and refresh as their own inclusive sub-buckets.
 replace('        [&] { return QStorageInfo(directory); },', '        [&] {/*STSYNC_PROFILE_INSERT_BEGIN*/ bootstrap_profile::Span profile_construct(bootstrap_profile::Bucket::StorageConstruct); /*STSYNC_PROFILE_INSERT_END*/ return QStorageInfo(directory); },')
 insert_after('        [](QStorageInfo& storage) {', '\n            bootstrap_profile::Span profile_refresh(bootstrap_profile::Bucket::StorageRefresh);\n')
-start_span('                        const std::atomic<bool>& cancelled) {\n', 'profile_verify', 'Verify')
+start_span('                        std::atomic<bool>& cancelled) {\n', 'profile_verify', 'Verify')
 start_span('    ~IncompleteSnapshotCleanup() {\n', 'profile_cleanup', 'Cleanup')
 insert_after('    m_thread = std::thread([work] {\n', '        bootstrap_profile::Profile profile;\n')
 insert_after('        const StorageCheckpoint storage = [&](const QString& stage, quint64 bytes) {\n', '''            std::size_t profile_stage = 0;
@@ -110,6 +111,8 @@ operation('hash.update(bytes.constData(), static_cast<std::size_t>(bytes.size())
 operation('stamp.open(QIODevice::ReadOnly)', 'VerifyStampOpen', 2)
 operation('stamp.readAll()', 'VerifyStampRead', 2)
 operation('fs::is_empty(it->path(), ec)', 'DirectoryEmpty', 2)
+operation('test::WindowsStampReader::open(\n        path_from_utf8(directory.toUtf8().toStdString()).make_preferred().wstring(), stamp_status, cancellation)', 'CandidateStampSetup')
+operation('stamp_reader->read(key.toStdString(), stamp_bytes, stamp_status)', 'CandidateStampRead')
 
 # Fail closed if any transformation did more than add timers around the exact
 # original expressions. The same restoration is independently checked in tests.
@@ -120,6 +123,13 @@ if restored != original:
 policy = source.with_name('bootstrap_storage_probe.hpp')
 policy_hash = hashlib.sha256(policy.read_bytes()).hexdigest()
 sort_policy_hash = hashlib.sha256(source.with_name('bootstrap_sort_record.hpp').read_bytes()).hexdigest()
+repository = source.parents[4]
+stamp_inputs = []
+if a.windows_stamp_candidate:
+    for path in ('apps/desktop/tests/windows_stamp_reader.hpp', 'apps/desktop/tests/windows_stamp_reader.cpp',
+                 'apps/desktop/tests/windows_source_inspection.hpp', 'apps/desktop/tests/windows_source_inspection.cpp',
+                 'apps/desktop/tests/windows_stamp_candidate_gate.hpp', 'cmake/stsync_windows_stamp_candidate.cmake'):
+        stamp_inputs.append({'path': path, 'sha256': hashlib.sha256((repository / path).read_bytes()).hexdigest()})
 output.mkdir(parents=True, exist_ok=True)
 result = output / 'native_bootstrap_profiled.cpp'
 result.write_text(text, encoding='utf-8', newline='\n')
@@ -127,6 +137,6 @@ header = Path(__file__).with_name('bootstrap_profile.hpp')
 if header.resolve() != (output / header.name).resolve():
     (output / header.name).write_bytes(header.read_bytes())
 (output / 'native_bootstrap_profile.patch').write_text(''.join(difflib.unified_diff(original.splitlines(True), text.splitlines(True), fromfile='a/apps/desktop/src/runtime/native_bootstrap.cpp', tofile='b/apps/desktop/src/runtime/native_bootstrap.cpp')), encoding='utf-8', newline='\n')
-manifest = {'source': str(source), 'source_sha256': source_hash, 'policy_sha256': policy_hash, 'sort_policy_sha256': sort_policy_hash, 'profiled_sha256': hashlib.sha256(result.read_bytes()).hexdigest(), 'header_sha256': hashlib.sha256(header.read_bytes()).hexdigest(), 'timing': 'inclusive wall nanoseconds, not CPU time; operations are disjoint within each region', 'behavior': 'all original expressions, storage calls/checks and timeout values preserved', 'profile_schema': 2}
+manifest = {'source': str(source), 'source_sha256': source_hash, 'policy_sha256': policy_hash, 'sort_policy_sha256': sort_policy_hash, 'profiled_sha256': hashlib.sha256(result.read_bytes()).hexdigest(), 'header_sha256': hashlib.sha256(header.read_bytes()).hexdigest(), 'timing': 'inclusive wall nanoseconds, not CPU time; operations are disjoint within each region', 'behavior': 'all original expressions, storage calls/checks and timeout values preserved', 'profile_schema': 3, 'windows_stamp_candidate': a.windows_stamp_candidate, 'stamp_inputs': stamp_inputs}
 (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
 print(json.dumps(manifest, indent=2))
