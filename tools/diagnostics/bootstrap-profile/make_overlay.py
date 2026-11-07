@@ -119,6 +119,7 @@ if restored != original:
     raise SystemExit('Instrumented source did not restore byte-for-byte to the original text.')
 policy = source.with_name('bootstrap_storage_probe.hpp')
 policy_hash = hashlib.sha256(policy.read_bytes()).hexdigest()
+sort_policy_hash = hashlib.sha256(source.with_name('bootstrap_sort_record.hpp').read_bytes()).hexdigest()
 output.mkdir(parents=True, exist_ok=True)
 result = output / 'native_bootstrap_profiled.cpp'
 result.write_text(text, encoding='utf-8', newline='\n')
@@ -126,6 +127,6 @@ header = Path(__file__).with_name('bootstrap_profile.hpp')
 if header.resolve() != (output / header.name).resolve():
     (output / header.name).write_bytes(header.read_bytes())
 (output / 'native_bootstrap_profile.patch').write_text(''.join(difflib.unified_diff(original.splitlines(True), text.splitlines(True), fromfile='a/apps/desktop/src/runtime/native_bootstrap.cpp', tofile='b/apps/desktop/src/runtime/native_bootstrap.cpp')), encoding='utf-8', newline='\n')
-manifest = {'source': str(source), 'source_sha256': source_hash, 'policy_sha256': policy_hash, 'profiled_sha256': hashlib.sha256(result.read_bytes()).hexdigest(), 'header_sha256': hashlib.sha256(header.read_bytes()).hexdigest(), 'timing': 'inclusive wall nanoseconds, not CPU time; operations are disjoint within each region', 'behavior': 'all original expressions, storage calls/checks and timeout values preserved', 'profile_schema': 2}
+manifest = {'source': str(source), 'source_sha256': source_hash, 'policy_sha256': policy_hash, 'sort_policy_sha256': sort_policy_hash, 'profiled_sha256': hashlib.sha256(result.read_bytes()).hexdigest(), 'header_sha256': hashlib.sha256(header.read_bytes()).hexdigest(), 'timing': 'inclusive wall nanoseconds, not CPU time; operations are disjoint within each region', 'behavior': 'all original expressions, storage calls/checks and timeout values preserved', 'profile_schema': 2}
 (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
 print(json.dumps(manifest, indent=2))

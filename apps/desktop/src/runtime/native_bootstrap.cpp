@@ -3,6 +3,7 @@
 #include "runtime/bootstrap_storage_probe.hpp"
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 #include "runtime/bootstrap_relative_path.hpp"
+#include "runtime/bootstrap_sort_record.hpp"
 #endif
 #include "runtime/managed_source_pause.hpp"
 #include "engine/toolchain.hpp"
@@ -91,20 +92,25 @@ QString row_key(const QByteArray& line) {
 using StorageCheckpoint = std::function<bool(const QString&, quint64)>;
 bool sort_index(const QString& directory, const std::atomic<bool>& cancelled, quint64 expected_files,
                 const StorageCheckpoint& storage, QString* digest) {
+    using SortRecord = detail::BootstrapSortRecord<QByteArray, QByteArray>;
+    const auto keyed = [](QByteArray row) {
+        return SortRecord(std::move(row), [](const QByteArray& bytes) { return row_key(bytes).toUtf8(); });
+    };
     const auto name = [&](quint64 pass, quint64 run) { return QDir(directory).filePath(QString("sort-%1-%2").arg(pass).arg(run)); };
     QFile input(QDir(directory).filePath("unsorted"));
     if (!input.open(QIODevice::ReadOnly)) return false;
     quint64 runs = 0;
     while (!input.atEnd()) {
         if (cancelled) return false;
-        std::vector<QByteArray> rows;
-        for (int i = 0; i < 1024 && !input.atEnd(); ++i) { const auto row = input.readLine(32768); if (!row.endsWith('\n')) return false; rows.push_back(row); }
-        std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return row_key(a).toUtf8() < row_key(b).toUtf8(); });
+        std::vector<SortRecord> rows;
+        rows.reserve(1024);
+        for (int i = 0; i < 1024 && !input.atEnd(); ++i) { const auto row = input.readLine(32768); if (!row.endsWith('\n')) return false; rows.push_back(keyed(row)); }
+        std::sort(rows.begin(), rows.end(), detail::bootstrap_sort_record_less<SortRecord>);
         quint64 run_bytes = 0;
-        for (const auto& row : rows) run_bytes += static_cast<quint64>(row.size());
+        for (const auto& row : rows) run_bytes += static_cast<quint64>(row.row().size());
         if (!storage(QStringLiteral("sort_run"), run_bytes)) return false;
         QFile run(name(0, runs++)); if (!run.open(QIODevice::WriteOnly)) return false;
-        for (const auto& row : rows) if (run.write(row) != row.size()) return false;
+        for (const auto& row : rows) if (run.write(row.row()) != row.row().size()) return false;
         if (!run.flush()) return false;
     }
     if (!runs) return false;
@@ -116,12 +122,13 @@ bool sort_index(const QString& directory, const std::atomic<bool>& cancelled, qu
             if (!left.open(QIODevice::ReadOnly) || (i + 1 < runs && !right.open(QIODevice::ReadOnly))) return false;
             const auto merge_bytes = static_cast<quint64>(left.size()) + static_cast<quint64>(right.isOpen() ? right.size() : 0);
             if (!storage(QStringLiteral("sort_merge"), merge_bytes) || !output.open(QIODevice::WriteOnly)) return false;
-            QByteArray a = left.readLine(32768), b = right.isOpen() ? right.readLine(32768) : QByteArray{};
+            auto a = keyed(left.readLine(32768));
+            auto b = keyed(right.isOpen() ? right.readLine(32768) : QByteArray{});
             quint64 checked_output = 0;
-            while (!a.isEmpty() || !b.isEmpty()) {
+            while (!a.row().isEmpty() || !b.row().isEmpty()) {
                 if (cancelled) return false;
-                const bool take_left = b.isEmpty() || (!a.isEmpty() && row_key(a).toUtf8() < row_key(b).toUtf8());
-                const auto& row = take_left ? a : b;
+                const bool take_left = detail::bootstrap_merge_take_left(!a.row().isEmpty(), a, !b.row().isEmpty(), b);
+                const auto& row = (take_left ? a : b).row();
                 if (!row.endsWith('\n') || output.write(row) != row.size()) return false;
                 const auto written = static_cast<quint64>(output.pos());
                 if (written > merge_bytes) return false;
@@ -129,7 +136,7 @@ bool sort_index(const QString& directory, const std::atomic<bool>& cancelled, qu
                     if (!storage(QStringLiteral("sort_merge_progress"), merge_bytes - written)) return false;
                     checked_output = written;
                 }
-                if (take_left) a = left.readLine(32768); else b = right.readLine(32768);
+                if (take_left) a = keyed(left.readLine(32768)); else b = keyed(right.readLine(32768));
             }
             if (!output.flush()) return false;
             left.close(); right.close(); QFile::remove(name(pass, i)); QFile::remove(name(pass, i + 1));

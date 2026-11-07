@@ -149,3 +149,12 @@ target_include_directories(stsync_bootstrap_storage_probe_tests PRIVATE unit ../
 target_link_libraries(stsync_bootstrap_storage_probe_tests PRIVATE stsync::core)
 add_test(NAME bootstrap_storage_probe COMMAND stsync_bootstrap_storage_probe_tests)
 set_tests_properties(bootstrap_storage_probe PROPERTIES TIMEOUT 30 LABELS "desktop;bootstrap;synthetic")
+
+# Bounded key caching shares the exact comparison/merge selection with Qt code.
+add_executable(stsync_bootstrap_sort_record_tests
+    ../apps/desktop/tests/bootstrap_sort_record_tests.cpp
+    unit/test_main.cpp)
+target_include_directories(stsync_bootstrap_sort_record_tests PRIVATE unit ../apps/desktop/src)
+target_link_libraries(stsync_bootstrap_sort_record_tests PRIVATE stsync::protocol)
+add_test(NAME bootstrap_sort_record COMMAND stsync_bootstrap_sort_record_tests)
+set_tests_properties(bootstrap_sort_record PROPERTIES TIMEOUT 120 LABELS "desktop;bootstrap;synthetic")

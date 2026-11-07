@@ -15,7 +15,8 @@ from summarize import PREFIX, read_text, summarize
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[2] / "apps/desktop/src/runtime/native_bootstrap.cpp"
 POLICY = SOURCE.with_name("bootstrap_storage_probe.hpp")
-EXPECTED = "07f2006fc06a1b981d0e21e55c093d873191466e7eb59115e0606878a0d274c6"
+SORT_POLICY = SOURCE.with_name("bootstrap_sort_record.hpp")
+EXPECTED = "803ce057dba5fa0441ea953cec86da8a10283e86b5afeb5f91541160fc433cc6"
 parser = argparse.ArgumentParser()
 parser.add_argument("--header-test", required=True)
 parser.add_argument("--cmake", required=True)
@@ -114,6 +115,7 @@ class ProfileTools(unittest.TestCase):
             manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["source_sha256"], EXPECTED)
             self.assertEqual(manifest["policy_sha256"], hashlib.sha256(POLICY.read_bytes()).hexdigest())
+            self.assertEqual(manifest["sort_policy_sha256"], hashlib.sha256(SORT_POLICY.read_bytes()).hexdigest())
             original = SOURCE.read_text(encoding="utf-8")
             profiled = (output / "native_bootstrap_profiled.cpp").read_text(encoding="utf-8")
             restored = re.sub(r'/\*STSYNC_PROFILE_INSERT_BEGIN\*/.*?/\*STSYNC_PROFILE_INSERT_END\*/', '', profiled, flags=re.S)
@@ -135,6 +137,7 @@ class ProfileTools(unittest.TestCase):
             runtime.mkdir(parents=True)
             (runtime / SOURCE.name).write_bytes(SOURCE.read_bytes())
             (runtime / POLICY.name).write_bytes(POLICY.read_bytes())
+            (runtime / SORT_POLICY.name).write_bytes(SORT_POLICY.read_bytes())
             overlay = root / "overlay"
             self.assertEqual(self.overlay(runtime / SOURCE.name, overlay).returncode, 0)
             (source / "CMakeLists.txt").write_text('''cmake_minimum_required(VERSION 3.24)
@@ -173,6 +176,11 @@ cmake_language(DEFER CALL check_targets)
             self.assertNotEqual(changed_policy.returncode, 0)
             self.assertIn("Profiling source hash mismatch", changed_policy.stderr)
             (runtime / POLICY.name).write_bytes(POLICY.read_bytes())
+            (runtime / SORT_POLICY.name).write_text("// corrupted sort policy", encoding="utf-8")
+            changed_sort_policy = configure("changed-sort-policy")
+            self.assertNotEqual(changed_sort_policy.returncode, 0)
+            self.assertIn("Profiling source hash mismatch", changed_sort_policy.stderr)
+            (runtime / SORT_POLICY.name).write_bytes(SORT_POLICY.read_bytes())
             (overlay / "bootstrap_profile.hpp").write_text("// corrupted header", encoding="utf-8")
             corrupted = configure("corrupted")
             self.assertNotEqual(corrupted.returncode, 0)
