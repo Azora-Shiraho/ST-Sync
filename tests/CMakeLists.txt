@@ -158,3 +158,16 @@ target_include_directories(stsync_bootstrap_sort_record_tests PRIVATE unit ../ap
 target_link_libraries(stsync_bootstrap_sort_record_tests PRIVATE stsync::protocol)
 add_test(NAME bootstrap_sort_record COMMAND stsync_bootstrap_sort_record_tests)
 set_tests_properties(bootstrap_sort_record PROPERTIES TIMEOUT 120 LABELS "desktop;bootstrap;synthetic")
+
+# Test-only actual pinned-reader integration, also buildable without Qt.
+# This target has no production issuer, snapshot or publication entry point.
+add_executable(stsync_bootstrap_source_session_tests
+    ../apps/desktop/tests/bootstrap_source_session.cpp
+    ../apps/desktop/tests/bootstrap_source_session_tests.cpp
+    ../apps/desktop/tests/bootstrap_source_reader.cpp
+    unit/test_main.cpp)
+target_include_directories(stsync_bootstrap_source_session_tests PRIVATE unit ../apps/desktop/tests)
+target_compile_definitions(stsync_bootstrap_source_session_tests PRIVATE STSYNC_BOOTSTRAP_TEST_BUILD=1)
+target_link_libraries(stsync_bootstrap_source_session_tests PRIVATE stsync::protocol Threads::Threads)
+add_test(NAME bootstrap_source_session COMMAND stsync_bootstrap_source_session_tests)
+set_tests_properties(bootstrap_source_session PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;synthetic")
