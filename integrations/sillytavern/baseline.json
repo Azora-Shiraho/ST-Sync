@@ -41,10 +41,16 @@
       "output_sha256": "cfed3abf6984ab84fd7d37ba1d2ccb470293f64b9a0cf424712be906d4f42392"
     },
     {
+      "path": "src/endpoints/chats.js",
+      "input_sha256": "40012ebc71a75357e62f7532e5b20def0d8b6c132bb6ab48f662993cc97b9063",
+      "input_git_blob": "390abc3cb2aeefd0edeffe4294186f199a14b3ec",
+      "output_sha256": "954ca80e6657c829663649bfd518fc7a3e38220787fc8ee9bfdefc2eab9cd01c"
+    },
+    {
       "path": "src/endpoints/settings.js",
       "input_sha256": "bbc3d36ad758b1fc567f63f1e24eada063172791005c5b3baadc195b78726955",
       "input_git_blob": "3892ad2d3e908fb594b3ef66ecf36c782f143128",
-      "output_sha256": "29a63507c6070f67c0a458cfe42d4bf0c89a75ab15a7dfc3720894a885546065"
+      "output_sha256": "6cc47b25591cdfc44275c906455af5982c87830790554b3d3dfbb5eb9200046e"
     },
     {
       "path": "src/endpoints/stats.js",
@@ -56,13 +62,25 @@
       "path": "src/server-main.js",
       "input_sha256": "567d8a9d52e70816e74f119409933f2b42ad03132d7ef01f8db3ae145c2fe7bf",
       "input_git_blob": "bcf5bed8d6248af1db5ed0d59796e2c284bde95b",
-      "output_sha256": "a024f5d7108829cc1624ef1129b261f489f18b287784282b805ff654fba9c92a"
+      "output_sha256": "b1ffb8cc6bdf9f3f330afcecfff560f122772ae3cd80ecedd0184a191c25cab9"
+    },
+    {
+      "path": "src/stsync/chat-backup-drain.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "5ba67334eae1678d9f9d6555a97e034dcc2a785c9f2dded2594ac9b05e2acd74"
     },
     {
       "path": "src/stsync/page-fence.mjs",
       "input_sha256": null,
       "input_git_blob": null,
       "output_sha256": "44902b1fbbfe23090fd9ca4d8fbdd1d558643d76bb11d0b070d97b2c54555cf5"
+    },
+    {
+      "path": "src/stsync/settings-backup-lifecycle.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "20895f6522f9b30e7b4c5d090ab2aec629370f1d7726ff97a6029de9265266cb"
     },
     {
       "path": "src/stsync/stats-drain.js",
@@ -79,6 +97,10 @@
     {
       "path": "patches/coordination.patch",
       "sha256": "7dedb87bbd3a188a618c5be582919e35aef4f9b73f9909209fa8ad7e5edefde9"
+    },
+    {
+      "path": "patches/backup-drain.patch",
+      "sha256": "7a5cf3e370350051ae5fafdfe2595574f67013b8997df067656676913228da36"
     }
   ]
 }

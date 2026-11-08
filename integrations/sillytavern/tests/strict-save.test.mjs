@@ -193,19 +193,12 @@ for (const [name, json] of [
     ]) assert.equal((await call()).status, 'failed');
 });
 
-const serverSettings = await readFile(resolve(tree, 'src/endpoints/settings.js'), 'utf8');
-const serverSave = extract(serverSettings, "router.post('/save', function", '// Wintermute');
-for (const throws of [false, true]) test(`actual patched settings route ${throws ? 'fails with 500' : 'returns explicit success'}`, () => {
-    let handler; const writes = []; const response = { statusCode: 200, body: undefined,
-        status(code) { this.statusCode = code; return this; }, send(body) { this.body = body; return this; } };
-    vm.runInNewContext(serverSave, {
-        router: { post: (_, fn) => { handler = fn; } }, path: { join: (...parts) => parts.join('/') },
-        SETTINGS_FILE: 'settings.json', console: { error() {} },
-        writeFileAtomicSync: (...args) => { if (throws) throw new Error('disk-full'); writes.push(args); },
-        triggerAutoSave: () => {},
-    });
-    handler({ user: { directories: { root: '/test' }, profile: { handle: 'test' } }, body: { sample: true } }, response);
-    assert.equal(response.statusCode, throws ? 500 : 200);
-    assert.equal(response.body[throws ? 'error' : 'result'], throws ? 'settings-save-failed' : 'ok');
-    assert.equal(writes.length, throws ? 0 : 1);
+// The server checks execute the complete patched settings module.
+const { fixture: settingsFixture } = await import('./helpers/settings-backup-fixture.mjs');
+for (const throws of [false, true]) test(`actual patched settings route ${throws ? 'fails with 500' : 'returns explicit success'}`, async t => {
+    const f = await settingsFixture(t, { writeFailure: throws });
+    const result = f.request('/save', { sample: true });
+    assert.equal(result.response.code, throws ? 500 : 200);
+    assert.equal(result.response.value[throws ? 'error' : 'result'], throws ? 'settings-save-failed' : 'ok');
+    assert.equal(f.events.filter(item => item[0] === 'write').length, throws ? 0 : 1);
 });

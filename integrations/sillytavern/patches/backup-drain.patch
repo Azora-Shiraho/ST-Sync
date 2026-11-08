@@ -1,0 +1,444 @@
+--- a/src/endpoints/chats.js
++++ b/src/endpoints/chats.js
+@@ -1,3 +1,5 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
++// ST-Sync modification, 2026-11-08: scoped save and backup lifecycle.
+ import crypto from 'node:crypto';
+ import fs from 'node:fs';
+ import path from 'node:path';
+@@ -8,6 +10,7 @@
+ import sanitize from 'sanitize-filename';
+ import { sync as writeFileAtomicSync } from 'write-file-atomic';
+ import _ from 'lodash';
++import { createChatBackupLifecycle } from '../stsync/chat-backup-drain.js';
+ 
+ import validateAvatarUrlMiddleware from '../middleware/validateFileName.js';
+ import {
+@@ -29,6 +32,19 @@
+ const throttleInterval = Number(getConfigValue('backups.chat.throttleInterval', 10_000, 'number'));
+ const checkIntegrity = !!getConfigValue('backups.chat.checkIntegrity', true, 'boolean');
+ 
++let chatBackupLifecycle = null;
++let chatSaveStarted = false;
++
++/** Enable only during startup, before the first save (even with backups disabled). */
++export function enableChatBackupLifecycle() {
++    if (chatBackupLifecycle || chatSaveStarted || backupFunctions.size) {
++        throw new Error('Enable chat backup lifecycle before chat saves');
++    }
++    chatBackupLifecycle = createChatBackupLifecycle(backupChat, throttleInterval);
++    const { stop, drain, resume } = chatBackupLifecycle;
++    return Object.freeze({ stop, drain, resume });
++}
++
+ export const CHAT_BACKUPS_PREFIX = 'chat_';
+ 
+ /**
+@@ -74,6 +90,7 @@
+         removeOldBackups(directory, backupPrefix, maxTotalChatBackups);
+     } catch (err) {
+         console.error(`Could not backup chat for ${name}`, err);
++        if (chatBackupLifecycle) throw err;
+     }
+ }
+ 
+@@ -116,6 +133,10 @@
+ }
+ 
+ process.on('exit', () => {
++    if (chatBackupLifecycle) {
++        chatBackupLifecycle.flushOnExit();
++        return;
++    }
+     for (const func of backupFunctions.values()) {
+         func.flush();
+     }
+@@ -530,16 +551,24 @@
+  * @param {string} backupDirectory Passed to backupChat.
+  */
+ export async function trySaveChat(chatData, filePath, skipIntegrityCheck = false, handle, cardName, backupDirectory) {
+-    const jsonlData = chatData?.map(m => JSON.stringify(m)).join('\n');
+-
+-    const doIntegrityCheck = (checkIntegrity && !skipIntegrityCheck);
+-    const chatIntegritySlug = doIntegrityCheck ? chatData?.[0]?.chat_metadata?.integrity : undefined;
+-
+-    if (chatIntegritySlug && !await checkChatIntegrity(filePath, chatIntegritySlug)) {
+-        throw new IntegrityMismatchError(`Chat integrity check failed for "${filePath}". The expected integrity slug was "${chatIntegritySlug}".`);
+-    }
+-    tryWriteFileSync(filePath, jsonlData);
+-    getBackupFunction(handle, cardName)(backupDirectory, cardName, jsonlData);
++    chatSaveStarted = true;
++    const save = async () => {
++        const jsonlData = chatData?.map(m => JSON.stringify(m)).join('\n');
++
++        const doIntegrityCheck = (checkIntegrity && !skipIntegrityCheck);
++        const chatIntegritySlug = doIntegrityCheck ? chatData?.[0]?.chat_metadata?.integrity : undefined;
++
++        if (chatIntegritySlug && !await checkChatIntegrity(filePath, chatIntegritySlug)) {
++            throw new IntegrityMismatchError(`Chat integrity check failed for "${filePath}". The expected integrity slug was "${chatIntegritySlug}".`);
++        }
++        tryWriteFileSync(filePath, jsonlData);
++        if (chatBackupLifecycle) {
++            if (isBackupEnabled) chatBackupLifecycle.enqueue(handle, cardName, [backupDirectory, cardName, jsonlData]);
++        } else {
++            getBackupFunction(handle, cardName)(backupDirectory, cardName, jsonlData);
++        }
++    };
++    return chatBackupLifecycle ? chatBackupLifecycle.runSave(save) : save();
+ }
+ 
+ router.post('/save', validateAvatarUrlMiddleware, async function (request, response) {
+--- a/src/endpoints/settings.js
++++ b/src/endpoints/settings.js
+@@ -1,4 +1,7 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
++// ST-Sync modification, 2026-11-08: scoped save and backup lifecycle.
+ // ST-Sync modification, 2026-11-08: strict save outcomes.
++import { createSettingsBackupLifecycle } from '../stsync/settings-backup-lifecycle.mjs';
+ import fs from 'node:fs';
+ import path from 'node:path';
+ 
+@@ -29,14 +32,58 @@
+  */
+ const AUTOSAVE_FUNCTIONS = new Map();
+ 
++let settingsBackupLifecycle;
++let settingsBackupController;
++let settingsInitializationStarted = false;
++let settingsMutationStarted = false;
++
++/** Enable only before init; the normal upstream path remains disabled by default. */
++export function enableSettingsBackupLifecycle() {
++    if (settingsBackupLifecycle) return settingsBackupController;
++    if (settingsInitializationStarted || settingsMutationStarted || AUTOSAVE_FUNCTIONS.size) {
++        throw new Error('Enable settings backup lifecycle before initialization or writes');
++    }
++    settingsBackupLifecycle = createSettingsBackupLifecycle({
++        backup: handle => backupUserSettings(handle, true),
++        cancelTimers: () => {
++            for (const timer of AUTOSAVE_FUNCTIONS.values()) timer.cancel();
++            AUTOSAVE_FUNCTIONS.clear();
++        },
++    });
++    settingsBackupController = Object.freeze({
++        stopAndDrain: settingsBackupLifecycle.stopAndDrain,
++        resume: settingsBackupLifecycle.resume,
++    });
++    return settingsBackupController;
++}
++
++function settingsWriteRoute(handler) {
++    return (request, response) => {
++        settingsMutationStarted = true;
++        if (!settingsBackupLifecycle) return handler(request, response);
++        try {
++            return settingsBackupLifecycle.run(() => handler(request, response));
++        } catch (error) {
++            if (error?.code === 'STSYNC_SETTINGS_QUIESCED') {
++                return response.status(503).send({ error: 'settings-quiesced' });
++            }
++            throw error;
++        }
++    };
++}
++
++
+ /**
+  * Triggers autosave for a user every 10 minutes.
+  * @param {string} handle User handle
+  * @returns {void}
+  */
+ function triggerAutoSave(handle) {
++    settingsBackupLifecycle?.schedule(handle);
+     if (!AUTOSAVE_FUNCTIONS.has(handle)) {
+-        const throttledAutoSave = _.throttle(() => backupUserSettings(handle, true), AUTOSAVE_INTERVAL);
++        const throttledAutoSave = _.throttle(settingsBackupLifecycle
++            ? settingsBackupLifecycle.callback(handle)
++            : () => backupUserSettings(handle, true), AUTOSAVE_INTERVAL);
+         AUTOSAVE_FUNCTIONS.set(handle, throttledAutoSave);
+     }
+ 
+@@ -125,6 +172,7 @@
+         }
+     } catch (err) {
+         console.error('Could not backup settings file', err);
++        if (settingsBackupLifecycle) throw err;
+     }
+ }
+ 
+@@ -204,17 +252,18 @@
+ 
+ export const router = express.Router();
+ 
+-router.post('/save', function (request, response) {
++router.post('/save', settingsWriteRoute(function (request, response) {
+     try {
+         const pathToSettings = path.join(request.user.directories.root, SETTINGS_FILE);
+         writeFileAtomicSync(pathToSettings, JSON.stringify(request.body, null, 4), 'utf8');
+         triggerAutoSave(request.user.profile.handle);
+         response.send({ result: 'ok' });
+     } catch (err) {
++        settingsBackupLifecycle?.recordFailure(err);
+         console.error(err);
+         response.status(500).send({ error: 'settings-save-failed' });
+     }
+-});
++}));
+ 
+ // Wintermute's code
+ router.post('/get', (request, response) => {
+@@ -338,17 +387,18 @@
+     }
+ });
+ 
+-router.post('/make-snapshot', async (request, response) => {
++router.post('/make-snapshot', settingsWriteRoute(async (request, response) => {
+     try {
+         backupUserSettings(request.user.profile.handle, false);
+         response.sendStatus(204);
+     } catch (error) {
++        settingsBackupLifecycle?.recordFailure(error);
+         console.error(error);
+         response.sendStatus(500);
+     }
+-});
+-
+-router.post('/restore-snapshot', getFileNameValidationFunction('name'), async (request, response) => {
++}));
++
++router.post('/restore-snapshot', getFileNameValidationFunction('name'), settingsWriteRoute(async (request, response) => {
+     try {
+         const userFilesPattern = getSettingsBackupFilePrefix(request.user.profile.handle);
+ 
+@@ -369,14 +419,20 @@
+ 
+         response.sendStatus(204);
+     } catch (error) {
++        settingsBackupLifecycle?.recordFailure(error);
+         console.error(error);
+         response.sendStatus(500);
+     }
+-});
++}));
+ 
+ /**
+  * Initializes the settings endpoint
+  */
+ export async function init() {
+-    await backupSettings();
+-}
++    settingsInitializationStarted = true;
++    if (settingsBackupLifecycle) {
++        await settingsBackupLifecycle.run(backupSettings);
++    } else {
++        await backupSettings();
++    }
++}
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -71,7 +71,8 @@
+ import { router as usersPublicRouter } from './endpoints/users-public.js';
+ import { init as statsInit, onExit as statsOnExit, enableStatsDrain } from './endpoints/stats.js';
+ import { checkForNewContent } from './endpoints/content-manager.js';
+-import { init as settingsInit } from './endpoints/settings.js';
++import { init as settingsInit, enableSettingsBackupLifecycle } from './endpoints/settings.js';
++import { enableChatBackupLifecycle } from './endpoints/chats.js';
+ import { redirectDeprecatedEndpoints, ServerStartup, setupPrivateEndpoints } from './server-startup.js';
+ import { diskCache } from './endpoints/characters.js';
+ import { migrateFlatSecrets } from './endpoints/secrets.js';
+@@ -108,6 +109,12 @@
+ const stsyncStatsDrain = process.env.STSYNC_OFFLINE_STATS_DRAIN === '1' ? enableStatsDrain() : null;
+ // Kept private: no unvalidated HTTP controller or source-proof export.
+ void stsyncStatsDrain;
++// Startup-only offline candidate: neither controller is exposed to HTTP.
++const stsyncBackupDrain = process.env.STSYNC_OFFLINE_BACKUP_DRAIN === '1' ? Object.freeze({
++    settings: enableSettingsBackupLifecycle(),
++    chats: enableChatBackupLifecycle(),
++}) : null;
++void stsyncBackupDrain;
+ const app = express();
+ app.use(helmet({
+     contentSecurityPolicy: false,
+--- /dev/null
++++ b/src/stsync/chat-backup-drain.js
+@@ -0,0 +1,80 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
++// ST-Sync modification, 2026-11-08: scoped save and backup lifecycle.
++/** Tracks only admitted trySaveChat calls and their coalesced backup work. */
++export function createChatBackupLifecycle(backup, interval) {
++    let stopped = false, generation = 0, receipt = null, draining = null;
++    const active = new Set(), pending = new Map(), timers = new Map(), errors = [];
++    function fail(error) { errors.push(error); }
++    function flush(key) {
++        const args = pending.get(key);
++        if (!args) return;
++        pending.delete(key);
++        try { backup(...args); } catch (error) { fail(error); throw error; }
++    }
++    function schedule(key) {
++        const epoch = generation;
++        const timer = setTimeout(() => {
++            if (stopped || epoch !== generation || timers.get(key) !== timer) return;
++            timers.delete(key);
++            try { flush(key); } catch { /* Retained for drain; never report success. */ }
++        }, interval);
++        timers.set(key, timer);
++    }
++    return Object.freeze({
++        async runSave(operation) {
++            if (stopped) throw new Error('Chat save admission is closed');
++            let finish;
++            const settled = new Promise(resolve => { finish = resolve; });
++            active.add(settled);
++            try { return await operation(); }
++            catch (error) { fail(error); throw error; }
++            finally { active.delete(settled); finish(); }
++        },
++        enqueue(handle, name, args) {
++            // Called only inside an admitted save, including one finishing after stop.
++            const key = JSON.stringify([handle, name]);
++            pending.set(key, args);
++            if (stopped || timers.has(key)) return;
++            // Keep leading and trailing coalescing; each timer owns its generation.
++            schedule(key);
++            flush(key);
++        },
++        stop() {
++            if (stopped) return;
++            stopped = true;
++            generation++;
++            receipt = null;
++            for (const timer of timers.values()) clearTimeout(timer);
++            timers.clear();
++        },
++        drain() {
++            if (!stopped) return Promise.reject(new Error('Stop chat saves before drain'));
++            if (draining) return draining;
++            draining = (async () => {
++                await Promise.all([...active]);
++                for (const key of [...pending.keys()]) {
++                    try { flush(key); } catch { /* Flush remaining keys before rejecting. */ }
++                }
++                if (errors.length) throw new AggregateError([...errors], 'Chat save or backup drain failed');
++                receipt = Object.freeze({ scope: 'trySaveChat-and-backups', productionEligible: false });
++                return receipt;
++            })();
++            return draining;
++        },
++        resume(value) {
++            if (!stopped || !receipt || value !== receipt || errors.length || active.size || pending.size) {
++                throw new Error('Invalid chat drain receipt');
++            }
++            receipt = null;
++            draining = null;
++            stopped = false;
++            generation++;
++        },
++        flushOnExit() {
++            if (stopped) return;
++            for (const key of [...pending.keys()]) {
++                try { flush(key); } catch { /* Already retained and logged by backupChat. */ }
++            }
++        },
++    });
++}
+--- /dev/null
++++ b/src/stsync/settings-backup-lifecycle.mjs
+@@ -0,0 +1,97 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
++// ST-Sync modification, 2026-11-08: scoped save and backup lifecycle.
++// ST-Sync modification, 2026-11-08: opt-in settings backup lifecycle.
++export function createSettingsBackupLifecycle({ backup, cancelTimers }) {
++    let open = true;
++    let epoch = 0;
++    let draining = null;
++    let successfulReceipt = null;
++    const active = new Set();
++    const pending = new Set();
++    const failures = [];
++
++    function assertOpen() {
++        if (!open) {
++            const error = new Error('Settings writes are quiesced');
++            error.code = 'STSYNC_SETTINGS_QUIESCED';
++            throw error;
++        }
++    }
++
++    function run(operation) {
++        assertOpen();
++        let result;
++        try { result = operation(); } catch (error) {
++            failures.push(error);
++            throw error;
++        }
++        if (!result || typeof result.then !== 'function') return result;
++        const task = Promise.resolve(result);
++        active.add(task);
++        task.then(() => active.delete(task), error => {
++            active.delete(task);
++            failures.push(error);
++        });
++        return task;
++    }
++
++    function schedule(handle) {
++        assertOpen();
++        pending.add(handle);
++    }
++
++    function callback(handle) {
++        const admittedEpoch = epoch;
++        return () => {
++            if (!open || admittedEpoch !== epoch || !pending.has(handle)) return;
++            // Keep failed work pending for an explicit drain retry.
++            try {
++                run(() => backup(handle));
++                pending.delete(handle);
++            } catch (error) {
++                // run() already retained the failure.
++            }
++        };
++    }
++
++    function stopAndDrain() {
++        if (draining) return draining;
++        open = false;
++        successfulReceipt = null;
++        epoch++;
++        // Closing admissions and cancelling timers precede the first await.
++        let cancellationFailed = false;
++        let cancelError;
++        try { cancelTimers(); } catch (error) { cancellationFailed = true; cancelError = error; }
++        draining = (async () => {
++            await Promise.allSettled([...active]);
++            const errors = [...failures];
++            if (cancellationFailed) { failures.push(cancelError); errors.push(cancelError); }
++            for (const handle of pending) {
++                try {
++                    backup(handle);
++                    pending.delete(handle);
++                } catch (error) {
++                    failures.push(error);
++                    errors.push(error);
++                }
++            }
++            if (errors.length) throw new AggregateError(errors, 'Settings backup drain failed');
++            successfulReceipt = Object.freeze({ epoch, scope: 'settings-and-settings-backups', productionEligible: false });
++            return successfulReceipt;
++        })();
++        // Failures are sticky: do not certify continuity after a failed admitted task.
++        draining.then(() => { draining = null; }, () => { draining = null; });
++        return draining;
++    }
++
++    function resume(receipt) {
++        if (!successfulReceipt || receipt !== successfulReceipt || draining || active.size || pending.size || failures.length) {
++            throw new Error('Settings backup drain must complete before resume');
++        }
++        successfulReceipt = null;
++        open = true;
++    }
++
++    return { run, schedule, callback, stopAndDrain, resume, recordFailure: error => failures.push(error) };
++}

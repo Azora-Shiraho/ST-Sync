@@ -1,14 +1,15 @@
 // Execute actual patched browser/server save functions over real isolated HTTP.
-// Authentication, DOM, compression, backup scheduling and atomic-write package are
-// declared fixture replacements. This is not a full browser/Express installation.
+// Authentication, DOM, compression, lodash timing and atomic-write package are
+// declared replacements. The complete patched settings module runs with real files.
+// This is not a full browser/Express installation.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
+import { fixture as settingsFixture } from './helpers/settings-backup-fixture.mjs';
 
 if (!process.env.STSYNC_PATCHED_TREE) throw new Error('Missing actual patched tree');
 const tree = resolve(process.env.STSYNC_PATCHED_TREE);
@@ -22,10 +23,16 @@ const extract = (source, start, end) => {
     return source.slice(a, b).replace(/^export /gm, '');
 };
 
-async function fixture(t, failWrite = false) {
-    const root = fs.mkdtempSync(join(tmpdir(), 'stsync-coordinated-http-'));
+async function fixture(t, failWrite = false, failBackup = false) {
+    const order = [];
+    const backend = await settingsFixture(t, { copyFailure: () => failBackup, writeFailure: () => {
+        order.push('write-attempted');
+        if (failWrite) throw new Error('fixture-disk-full');
+    } });
+    const root = backend.root;
     const target = join(root, 'settings.json'); fs.writeFileSync(target, '{"before":true}');
-    const pageFence = new CandidatePageFence(); const session = {}; const order = [];
+    const backups = backend.api.enableSettingsBackupLifecycle();
+    const pageFence = new CandidatePageFence(); const session = {};
     let route, gate, save;
     const login = () => {};
     const serverContext = { stsyncPageFence: pageFence, cacheBuster: { middleware() {} }, shouldRedirectToLogin: () => false,
@@ -35,20 +42,12 @@ async function fixture(t, failWrite = false) {
     };
     vm.runInNewContext(extract(serverMain, 'app.get(stsyncPageFence ?', '\n// Callback endpoint') + '\n'
         + extract(serverMain, 'app.use(requireLoginMiddleware);', "app.post('/api/ping'"), serverContext);
-    vm.runInNewContext(extract(read('src/endpoints/settings.js'), "router.post('/save', function", '// Wintermute'), {
-        router: { post: (_, handler) => { save = handler; } }, path: { join }, SETTINGS_FILE: 'settings.json', console: { error() {} },
-        writeFileAtomicSync(file, value) {
-            order.push('write-attempted');
-            if (failWrite) throw new Error('fixture-disk-full');
-            fs.writeFileSync(file + '.tmp', value); fs.renameSync(file + '.tmp', file); order.push('file-written');
-        },
-        triggerAutoSave() { order.push('backup-not-tested'); },
-    });
+    save = backend.routes.get('/save');
     const server = createServer(async (req, res) => {
-        req.user = { profile: { handle: 'fixture-user' }, directories: { root } }; req.session = session;
+        req.user = { profile: { handle: 'alice' }, directories: backend.directories }; req.session = session;
         const reply = { status(code) { res.statusCode = code; return this; }, set(name, value) { res.setHeader(name, value); return this; },
             vary(value) { res.setHeader('Vary', value); return this; }, type() { return this; },
-            send(value) { order.push('response-sent'); res.end(typeof value === 'string' ? value : JSON.stringify(value)); return this; },
+            send(value) { if (backend.events.some(item => item[0] === 'write')) order.push('file-written'); order.push('response-sent'); res.end(typeof value === 'string' ? value : JSON.stringify(value)); return this; },
             json(value) { res.end(JSON.stringify(value)); return this; } };
         if (req.url === '/') return route(req, reply);
         return gate(req, reply, () => {
@@ -58,7 +57,7 @@ async function fixture(t, failWrite = false) {
         });
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); fs.rmSync(root, { recursive: true }); });
+    t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve));  });
     const url = `http://127.0.0.1:${server.address().port}`;
     const html = await (await fetch(url)).text();
     const token = html.match(/name="stsync-page-ticket" content="([A-Za-z0-9_-]{43})"/)[1];
@@ -89,7 +88,7 @@ async function fixture(t, failWrite = false) {
     ].join('\n').replace(/^export /gm, ''), context);
     context.coreSaveScheduler.enable({ epoch: token, currentEpoch: () => token });
     order.length = 0;
-    return { context, pageFence, order, disk: () => JSON.parse(fs.readFileSync(target, 'utf8')) };
+    return { context, pageFence, order, backend, backups, disk: () => JSON.parse(fs.readFileSync(target, 'utf8')) };
 }
 
 test('actual scheduled settings save crosses document gate and reaches disk before drain success', async t => {
@@ -102,6 +101,9 @@ test('actual scheduled settings save crosses document gate and reaches disk befo
     assert.ok(f.order.indexOf('file-written') < f.order.indexOf('response-received'));
     assert.ok(f.order.indexOf('response-received') < f.order.indexOf('settings-event'));
     f.pageFence.closeAdmission();
+    const receipt = await f.backups.stopAndDrain();
+    assert.equal(receipt.productionEligible, false);
+    assert.equal(f.backend.events.filter(item => item[0] === 'copy').length, 1);
     assert.equal(f.pageFence.diagnostic.drainsRequests, false);
 });
 
@@ -119,4 +121,17 @@ test('real HTTP server write error cannot become successful client scheduler dra
     assert.equal(result.status, 'failed'); assert.equal(result.unresolved, 1);
     assert.deepEqual(f.disk(), { before: true }); assert.equal(f.order.includes('settings-event'), false);
     assert.equal(f.order.includes('http-status:500'), true); assert.equal(f.order.includes('write-attempted'), true);
+    await assert.rejects(f.backups.stopAndDrain(), /Settings backup drain failed/);
+});
+
+
+test('server save success does not conceal a failed background settings backup drain', async t => {
+    const f = await fixture(t, false, true);
+    f.context.saveSettingsDebounced(); f.context.coreSaveScheduler.stop();
+    const saved = await f.context.coreSaveScheduler.drain();
+    assert.equal(saved.status, 'saved');
+    assert.equal(f.order.includes('http-status:200'), true);
+    f.pageFence.closeAdmission();
+    await assert.rejects(f.backups.stopAndDrain(), /Settings backup drain failed/);
+    assert.throws(() => f.backups.resume({}));
 });
