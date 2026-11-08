@@ -50,7 +50,7 @@ def main():
             if actual != item['input_sha256']:
                 raise RuntimeError(f'Input changed during checks: {item["path"]}')
     summary['source_unchanged'] = True
-    summary['scope'] = 'patched functions/full modules, six partial server scopes and pinned test dependency; isolated HTTP/files, not a complete SillyTavern browser/server'
+    summary['scope'] = 'actual browser event/ended/edit prerequisites and six partial server scopes; isolated HTTP/files/DOM/storage boundaries, not a complete SillyTavern browser/server'
     (evidence / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(json.dumps(summary, indent=2))
     return 0

@@ -18,17 +18,31 @@ const extract=(s,a,b='\n/**')=>{const i=s.indexOf(a);assert(i>=0,a);const j=s.in
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{resolve,promise};};
 const turn=()=>new Promise(r=>setImmediate(r));
 function context(extra={}) {const c={ console:{log(){},error(){},trace(){},debug(){}},localStorage:{getItem:()=>null}, ...extra};vm.createContext(c);return c;}
-const emitterCode=s=>s.replace(/^export \{ EventEmitter \};?$/m,'');
+async function loadEmitter(c, source = emitter) {
+ let ownership;
+ const module = new vm.SourceTextModule(source, { context: c });
+ await module.link(async specifier => {
+  assert.equal(specifier, './st-sync-event-ownership.js');
+  ownership = new vm.SourceTextModule(await read(candidate, 'public/lib/st-sync-event-ownership.js'), { context: c });
+  return ownership;
+ });
+ await module.evaluate();
+ c.EventEmitter = module.namespace.EventEmitter;
+ if (ownership) {
+  c.isAudited = ownership.namespace.isAudited;
+  c.emitOwned = ownership.namespace.emitOwned;
+ }
+}
 function statsCode(s) {return [extract(s,'async function getStats('),extract(s,'function calculateGenTime('),extract(s,'async function updateStats('),extract(s,'function countWords('),extract(s,'async function statMesProcess(', '\nexport function initStats'),'var charStats = {};'].join('\n');}
 const data={avatar:{total_gen_time:0,user_msg_count:0,user_word_count:0,non_user_msg_count:0,non_user_word_count:0,date_first_chat:1}};
 const args=[{mes:'hello',is_user:true},'user',[{avatar:'avatar'}],0,''];
 test('actual upstream normal hideStopButton returns before GENERATION_ENDED listener completes',async()=>{
  const wait=deferred();let finished=false;let display='flex';const c=context({chat:[],event_types:{GENERATION_ENDED:'ended'},$(){return{css(arg){if(typeof arg==='object')display=arg.display;return display;}};}});
- vm.runInContext(emitterCode(baseEmitter)+'\nvar eventSource = new EventEmitter();\n'+extract(main,'function hideStopButton()','\nclass StreamingProcessor'),c);
+ await loadEmitter(c, baseEmitter);vm.runInContext('var eventSource = new EventEmitter();\n'+extract(main,'function hideStopButton(','\nclass StreamingProcessor'),c);
  c.eventSource.on('ended',async()=>{await wait.promise;finished=true;});c.hideStopButton();await turn();assert.equal(finished,false);wait.resolve();await turn();assert.equal(finished,true);
 });
 test('actual upstream emitter swallows failures; strict method rejects unknown identity before listeners and propagates known failures',async()=>{
- const c=context();vm.runInContext(emitterCode(emitter)+'\nvar bus=new EventEmitter();',c);let called=0;
+ const c=context();await loadEmitter(c);vm.runInContext('var bus=new EventEmitter();',c);let called=0;
  const fn=async()=>{called++;throw Error('failed listener');};c.bus.on('event',fn);
  await c.bus.emit('event');assert.equal(called,1);
  await assert.rejects(c.bus.emitStrict('event',[]),/Unverified/);assert.equal(called,1);
@@ -49,7 +63,7 @@ test('strict actual stats propagates HTTP update failure and missing character; 
 });
 test('strict actual token and prompt saves await storage; failures no longer resolve as success',async()=>{
  const wait=deferred();const c=context({tokenCache:{},objectStore:{setItem:()=>wait.promise},itemizedPrompts:[],promptStorage:{setItem:async()=>{throw Error('disk');}},event_types:{ITEMIZED_PROMPTS_SAVED:'saved'}});
- vm.runInContext(emitterCode(emitter)+'\nvar eventSource=new EventEmitter();\n'+extract(tokens,'export async function saveTokenCache()'.replace('()','('),'\nasync function resetTokenCache')+'\n'+extract(prompts,'export async function saveItemizedPrompts('),c);
+ await loadEmitter(c);vm.runInContext('var eventSource=new EventEmitter();\n'+extract(tokens,'export async function saveTokenCache()'.replace('()','('),'\nasync function resetTokenCache')+'\n'+extract(prompts,'export async function saveItemizedPrompts('),c);
  let done=false;const run=c.saveTokenCache({strict:true}).then(()=>{done=true;});await turn();assert.equal(done,false);wait.resolve();await run;
  c.objectStore.setItem=async()=>{throw Error('cache');};await assert.rejects(c.saveTokenCache({strict:true}),/cache/);await c.saveTokenCache();
  await assert.rejects(c.saveItemizedPrompts('chat',{strict:true}),/disk/);await c.saveItemizedPrompts('chat');
@@ -57,18 +71,18 @@ test('strict actual token and prompt saves await storage; failures no longer res
 });
 test('actual prompt strict save waits real event emitter listener and rejects unverified listeners',async()=>{
  const wait=deferred();let done=false;const c=context({itemizedPrompts:[],promptStorage:{setItem:async()=>{}},event_types:{ITEMIZED_PROMPTS_SAVED:'saved'}});
- vm.runInContext(emitterCode(emitter)+'\nvar eventSource=new EventEmitter();\n'+extract(prompts,'export async function saveItemizedPrompts('),c);
+ await loadEmitter(c);vm.runInContext('var eventSource=new EventEmitter();\n'+extract(prompts,'export async function saveItemizedPrompts('),c);
  const fn=()=>wait.promise;c.eventSource.on('saved',fn);await assert.rejects(c.saveItemizedPrompts('chat',{strict:true}),/Unverified/);
  const run=c.saveItemizedPrompts('chat',{strict:true,permittedListeners:[fn]}).then(()=>{done=true;});await turn();assert.equal(done,false);wait.resolve();await run;
 });
 test('known listener identity alone still cannot certify work detached by listener',async()=>{
- const wait=deferred();let changed=false;const c=context();vm.runInContext(emitterCode(emitter)+'\nvar bus=new EventEmitter();',c);
+ const wait=deferred();let changed=false;const c=context();await loadEmitter(c);vm.runInContext('var bus=new EventEmitter();',c);
  const fn=()=>{void wait.promise.then(()=>{changed=true;});};c.bus.on('event',fn);await c.bus.emitStrict('event',[fn]);assert.equal(changed,false);wait.resolve();await turn();assert.equal(changed,true);
 });
 
 test('actual once wrapper detaches its async listener even when that wrapper identity is permitted', async () => {
  const wait = deferred(); let finished = false; const c = context();
- vm.runInContext(emitterCode(emitter) + '\nvar bus=new EventEmitter();', c);
+ await loadEmitter(c);vm.runInContext('var bus=new EventEmitter();', c);
  c.bus.once('event', async () => { await wait.promise; finished = true; });
  const wrapper = c.bus.events.event[0];
  await c.bus.emitStrict('event', [wrapper]);
