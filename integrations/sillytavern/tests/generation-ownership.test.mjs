@@ -41,9 +41,9 @@ test('actual strict token-cache wrapper waits real storage Promise and propagate
  const run=a.controller.run(owner=>c.saveGenerationTokenCacheForSync(owner)).then(()=>{done=true;});await turn();assert.equal(done,false);wait.resolve();await run;
  c.objectStore.setItem=async()=>{throw Error('disk');};await assert.rejects(a.controller.run(owner=>c.saveGenerationTokenCacheForSync(owner)),/disk/);
 });
-test('normal strict entry cannot mint a capability or report generation success',async()=>{
+test('ordinary page cannot admit a strict normal generation or mint a capability',async()=>{
  const c=ctx({requireSupportedNormalGeneration});vm.runInContext(extract(main,'export async function generateNormalForSync(','\nexport async function Generate'),c);
- await assert.rejects(c.generateNormalForSync(),/trusted-loader-and-listener/);
+ await assert.rejects(c.generateNormalForSync(),/offline-startup-phase:ordinary:expected:ready/);
 });
 
 for (const value of [undefined,null,false,0,'']) for (const level of [0,1,2]) test(`falsy failure ${String(value)} depth ${level} stays failed`,async()=>{

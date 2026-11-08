@@ -20,7 +20,7 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "8a02ce6e6f9ba4ec231a954618693189d2774cc4da1468e2fa39ed6b0c4affcf"
+      "output_sha256": "c2e9c2283956cda7e2a6fc0c4fd48a894b03b54bbdc2208cfa497a447eafbc5a"
     },
     {
       "path": "public/scripts/PromptManager.js",
@@ -38,7 +38,7 @@
       "path": "public/scripts/extensions.js",
       "input_sha256": "f5ee3fee55d52e8b7041ceafb260dba5a2b2dada53081f930045ab8b6447d30d",
       "input_git_blob": "3c1cd876e603a64af9bc74c6e63e93470d46c2a2",
-      "output_sha256": "208339a21309f112ff2e3569e34007826fb9e0ec80edad90c292807767929f71"
+      "output_sha256": "e6407d5d49ab0560b8da8c6910667837529acf5451b2629b39bca54ecb53532c"
     },
     {
       "path": "public/scripts/extensions/regex/engine.js",
@@ -92,13 +92,13 @@
       "path": "public/scripts/stsync-core-event-bootstrap.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "87dd795d5995135a063ea21c68bc053cd6c0d1ada2004102ed715b2f009919ae"
+      "output_sha256": "41af2c12f1652f63c3d42259149374bacd675fe8126846cfab99e03bf858a212"
     },
     {
       "path": "public/scripts/stsync-core-event-profile.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "44c73a66c3f330fb76dccabda190a23af8d3d975503f5d2eb5f3320b1ceff690"
+      "output_sha256": "2e476c4bea10ab8210fbebabd99ca22a286a013584de273b6f61f56eb5fd92de"
     },
     {
       "path": "public/scripts/stsync-core-render-timer.js",
@@ -110,7 +110,19 @@
       "path": "public/scripts/stsync-generation-ownership.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "d0bd418f83e36970888814bef95f59df917fcdd76f9599207198b96eef2badf4"
+      "output_sha256": "2850c0f6e7b1192d8843ef093f4b78641cd18a8ddaf6e85e05696abe3d3331c6"
+    },
+    {
+      "path": "public/scripts/stsync-offline-entry.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "c52046428d572ad46e3a41cfdb9b59235fbb50af653a714f6307875f498a5624"
+    },
+    {
+      "path": "public/scripts/stsync-offline-startup.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "7dec2fcd42ab85dbcefa2cc04cae6f00761acd5bf4d694f10ad9002d544ac209"
     },
     {
       "path": "public/scripts/stsync-page-identity.js",
@@ -261,6 +273,10 @@
     {
       "path": "patches/core-listeners.patch",
       "sha256": "10c381ff49334e880c5c35ee1fc99a746d28a8b7237294259ae4fd3b3bfb4b30"
+    },
+    {
+      "path": "patches/startup-generation.patch",
+      "sha256": "3787bdb28f954b550bc4496d93f08c8a771e270119fc47432106e4cccb3a94d3"
     }
   ]
 }
