@@ -36,14 +36,17 @@ function transformHtml(bytes) {
         text = text.replace(old, index === 0
             ? '<script type="module" src="scripts/stsync-offline-entry.js"></script>' : '');
     });
+    const base = '<base href="/">';
+    if (text.split(base).length !== 2) throw new Error('Unexpected pinned base element');
+    text = text.replace(base, base + '\n    <script src="scripts/stsync-input-fence-early.js"></script>');
     return Buffer.from(text);
 }
 
 function validateBaseline(baseline) {
     if (baseline?.schema !== 2 || baseline.repository !== 'SillyTavern/SillyTavern'
         || baseline.commit !== COMMIT || baseline.status !== 'offline-candidate-only'
-        || !Array.isArray(baseline.files) || baseline.files.length !== 40) {
-        throw new Error('Expected fixed-commit offline candidate baseline with 40 outputs');
+        || !Array.isArray(baseline.files) || baseline.files.length !== 44) {
+        throw new Error('Expected fixed-commit offline candidate baseline with 44 outputs');
     }
     const seen = new Set();
     let originals = 0;
@@ -107,49 +110,58 @@ function verifyOverlay(upstreamArg, patchedArg, baseline, manifest) {
         .map(match => ({ src: match[1].match(/\bsrc="([^"]+)"/)?.[1],
             type: match[1].match(/\btype="([^"]+)"/)?.[1] || 'classic' }))
         .filter(item => item.src).map(item => ({ path: 'public/' + item.src, type: item.type }));
-    if (roots.length !== 15 || roots.filter(root => root.type === 'module').length !== 1
+    if (roots.length !== 16 || roots.filter(root => root.type === 'module').length !== 1
         || roots.find(root => root.type === 'module').path !== ENTRY) {
         throw new Error('Candidate root substitution guard failed');
     }
     const allowedBare = new Set(upstreamReport.bareImports.map(edge => `${edge.from}\0${edge.kind}\0${edge.specifier}`));
     const allowedDynamic = new Set(upstreamReport.computedDynamicImports.map(edge => `${edge.from}\0${edge.expression}`));
     const acorn = original.loadParser();
-    const seen = new Set();
-    const edges = [];
-    const dynamic = [];
-    const queue = roots.map(root => root.path);
-    while (queue.length) {
-        const name = queue.shift();
-        if (seen.has(name)) continue;
-        seen.add(name);
-        if (!contents.has(name)) throw new Error(`Missing or unlisted candidate import: ${name}`);
-        for (const record of original.astImports(acorn, contents.get(name).toString('utf8'), name)) {
-            if (record.kind === 'dynamic-computed') {
-                if (!allowedDynamic.has(`${name}\0${record.expression}`)) {
-                    throw new Error(`New unlisted computed import: ${name}: ${record.expression}`);
+    function walk(seeds, excluded = new Set()) {
+        const seen = new Set();
+        const edges = [];
+        const dynamic = [];
+        const queue = [...seeds];
+        while (queue.length) {
+            const name = queue.shift();
+            if (seen.has(name) || excluded.has(name)) continue;
+            seen.add(name);
+            if (!contents.has(name)) throw new Error(`Missing or unlisted candidate import: ${name}`);
+            for (const record of original.astImports(acorn, contents.get(name).toString('utf8'), name)) {
+                if (record.kind === 'dynamic-computed') {
+                    if (!allowedDynamic.has(`${name}\0${record.expression}`)) {
+                        throw new Error(`New unlisted computed import: ${name}: ${record.expression}`);
+                    }
+                    dynamic.push(record);
+                    continue;
                 }
-                dynamic.push(record);
-                continue;
-            }
-            const spec = record.specifier;
-            if (typeof spec !== 'string') throw new Error('Non-string import specifier');
-            let resolved = null;
-            if (spec.startsWith('.') || spec.startsWith('/')) {
-                if (/[\\\x00-\x1f\x7f:?#%]/.test(spec) || spec.startsWith('//')) {
-                    throw new Error(`Unsafe candidate import: ${spec}`);
+                const spec = record.specifier;
+                if (typeof spec !== 'string') throw new Error('Non-string import specifier');
+                let resolved = null;
+                if (spec.startsWith('.') || spec.startsWith('/')) {
+                    if (/[\\\x00-\x1f\x7f:?#%]/.test(spec) || spec.startsWith('//')) {
+                        throw new Error(`Unsafe candidate import: ${spec}`);
+                    }
+                    resolved = spec.startsWith('.')
+                        ? path.posix.normalize(path.posix.join(path.posix.dirname(name), spec)) : 'public' + spec;
+                    canonical(resolved);
+                    if (!resolved.startsWith('public/')) throw new Error(`Candidate import escapes public tree: ${spec}`);
+                    if (!contents.has(resolved)) throw new Error(`Missing or unlisted candidate import: ${resolved}`);
+                    queue.push(resolved);
+                } else if (!allowedBare.has(`${name}\0${record.kind}\0${spec}`)) {
+                    throw new Error(`New unlisted bare import: ${name}: ${spec}`);
                 }
-                resolved = spec.startsWith('.')
-                    ? path.posix.normalize(path.posix.join(path.posix.dirname(name), spec)) : 'public' + spec;
-                canonical(resolved);
-                if (!resolved.startsWith('public/')) throw new Error(`Candidate import escapes public tree: ${spec}`);
-                if (!contents.has(resolved)) throw new Error(`Missing or unlisted candidate import: ${resolved}`);
-                queue.push(resolved);
-            } else if (!allowedBare.has(`${name}\0${record.kind}\0${spec}`)) {
-                throw new Error(`New unlisted bare import: ${name}: ${spec}`);
+                edges.push({ ...record, resolved });
             }
-            edges.push({ ...record, resolved });
         }
+        return {seen, edges, dynamic};
     }
+    const {seen, edges, dynamic} = walk(roots.map(root => root.path));
+    // These private local modules are not startup roots. Validate their own
+    // dependencies separately without inflating the HTML-reachable graph.
+    const dormantRoots = baseline.files.map(row => row.path)
+        .filter(name => name.startsWith('public/') && !seen.has(name)).sort();
+    const dormant = walk(dormantRoots, seen);
     const staticSet = new Set(roots.map(root => root.path));
     let changed = true;
     while (changed) {
@@ -161,9 +173,9 @@ function verifyOverlay(upstreamArg, patchedArg, baseline, manifest) {
             }
         }
     }
-    if (staticSet.size !== 17 || seen.size !== 174 || edges.length !== 986
+    if (staticSet.size !== 19 || seen.size !== 177 || edges.length !== 994
         || dynamic.length !== 2 || edges.filter(edge => !edge.resolved).length !== 27) {
-        throw new Error('Candidate fixed graph count guard failed');
+        throw new Error(`Candidate fixed graph count guard failed: ${staticSet.size}/${seen.size}/${edges.length}/${dynamic.length}/${edges.filter(edge => !edge.resolved).length}`);
     }
     const outputs = [...baseline.files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
     return {
@@ -176,9 +188,17 @@ function verifyOverlay(upstreamArg, patchedArg, baseline, manifest) {
         originalInputsVerified: 21,
         marker,
         htmlTransform: { originalSha256: originalHtmlSha256,
-            transformedSha256: digest(html), method: 'Pinned five roots replaced with one offline entry',
+            transformedSha256: digest(html), method: 'Pinned five module roots replaced with one offline entry; native input fence inserted after base before original scripts',
             writtenToSource: false },
         roots,
+        dormantCandidateDependencies: {
+            scope: 'dormant-public-candidate-modules-source-only',
+            roots: dormantRoots,
+            reachable: [...dormant.seen].sort(),
+            edges: dormant.edges,
+            computedDynamicImports: dormant.dynamic,
+            startupRegistered: false, runtimeExecuted: false,
+        },
         staticReachableCount: staticSet.size,
         literalImportReachableCount: seen.size,
         staticReachable: [...staticSet].sort(),
@@ -211,7 +231,7 @@ function main(args) {
     if (output) writeReport(output, report, upstream, patched, baselinePath, manifestPath);
     console.log(JSON.stringify({ outputFilesVerified: report.outputFilesVerified, roots: report.roots.length,
         staticReachableCount: report.staticReachableCount, literalImportReachableCount: report.literalImportReachableCount,
-        edges: report.edges.length, bare: report.bareImports.length, computed: report.computedDynamicImports.length,
+        edges: report.edges.length, dormantModules: report.dormantCandidateDependencies.reachable.length, bare: report.bareImports.length, computed: report.computedDynamicImports.length,
         productionEnabled: false, runtimeExecuted: false, runtimeClosureComplete: false }));
 }
 module.exports = { verifyOverlay, validateBaseline, validateMarker, transformHtml, writeReport };

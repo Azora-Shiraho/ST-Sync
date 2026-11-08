@@ -19,7 +19,7 @@ export function installJointEdit(h,{messageId=0}={}) {
   messageFormatting:value=>value,appendMediaToMessage:()=>{},addCopyToCodeBlocks:()=>{},
   completeReasoningEdit:()=>{throw Error('No reasoning editor in this DOM fixture');}});
  const script=read('public/script.js');
- const code=[read('public/scripts/sync-edit-completion.js').replace('export const','const'),
+ const code=[...(c.editCompletionGate ? [] : [read('public/scripts/sync-edit-completion.js').replace('export const','const')]),
   read('public/scripts/stsync-save-scheduler.js').replace('export const','const'),
   ...['createMessageEditCompletionCandidate','updateMessage','messageEditDoneImpl'].map(name=>fn(script,name)),
   'coreSaveScheduler.enable({epoch:1,currentEpoch:()=>1}); globalThis.scheduler=coreSaveScheduler; globalThis.editCandidate=createMessageEditCompletionCandidate(); globalThis.editGate=editCompletionGate;'].join('\n');

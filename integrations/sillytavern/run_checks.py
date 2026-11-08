@@ -42,6 +42,7 @@ def main():
         ('source-graph-before', graph_command + [str(evidence / 'source-graph-before.json')]),
         ('source-graph-regressions', ['node', str(graph / 'test-browser-source-graph.cjs')]),
         ('preparation', [sys.executable, '-m', 'unittest', 'discover', '-s', str(ROOT / 'tests'), '-p', 'test_*.py', '-v']),
+        ('bundle-prerequisite-regressions', [sys.executable, '-m', 'unittest', 'discover', '-s', str(graph), '-p', 'test_prepare_bundle_prerequisites.py', '-v']),
         ('node-tests', ['node', '--experimental-vm-modules', '--test', *[str(path) for path in sorted((ROOT / 'tests').glob('*.test.mjs'))]]),
     ]
     checks += [(f'syntax-{i}', ['node', '--check', str(candidate / item['path'])]) for i, item in enumerate(manifest['files'])]
@@ -76,7 +77,7 @@ def main():
     summary['candidate_graph_unchanged'] = True
     summary['html_fixture_input'] = {'path': 'public/index.html', 'sha256': HTML_SHA256, 'production_html_modified': False}
     summary['source_unchanged'] = True
-    summary['scope'] = 'staged actual edit, limited generation, selected shared events and six server scopes; original and candidate source graphs verified, full browser/runtime and full storage continuity remain unverified'
+    summary['scope'] = 'native input admission, token/itemized cache writers, staged edit and limited generation, selected events and six server scopes including audited character business operations; startup and dormant candidate source graphs verified, full browser/runtime and storage continuity remain unverified'
     (evidence / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(json.dumps(summary, indent=2))
     return 0

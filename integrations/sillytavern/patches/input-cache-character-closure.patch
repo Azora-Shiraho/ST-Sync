@@ -1,0 +1,710 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -5723,8 +5723,8 @@
+         if (syncOwner !== null) {
+             recordNormalGenerationChat(syncOwner);
+             await saveNormalGenerationChat(syncOwner);
+-            await generationOwnership.child(syncOwner, () => saveTokenCache({ strict: true }));
+-            await generationOwnership.child(syncOwner, () => saveItemizedPrompts(getCurrentChatId(), { strict: true }));
++            await generationOwnership.child(syncOwner, () => saveTokenCache({ strict: true, generationOwner: syncOwner }));
++            await generationOwnership.child(syncOwner, () => saveItemizedPrompts(getCurrentChatId(), { strict: true, generationOwner: syncOwner }));
+             assertNormalGeneration(syncOwner);
+         }
+         streamingProcessor = null;
+@@ -8446,9 +8446,9 @@
+                 const result = await saveChatConditionalImpl({ strict: true, assertContext: check });
+                 check();
+                 if (result?.schema !== 1 || result?.status !== 'saved' || result?.scope !== 'server-save-only') throw new Error(result?.reason || 'edit-chat-save-failed');
+-                await saveTokenCache({ strict: true });
++                await saveTokenCache({ strict: true, editOwner: owner });
+                 check();
+-                await saveItemizedPrompts(chatId, { strict: true });
++                await saveItemizedPrompts(chatId, { strict: true, editOwner: owner });
+                 check();
+             },
+         };
+@@ -12985,5 +12985,5 @@
+ 
+ export async function saveGenerationTokenCacheForSync(syncOwner) {
+     generationOwnership.assert(syncOwner);
+-    return generationOwnership.child(syncOwner, () => saveTokenCache({ strict: true }));
+-}
++    return generationOwnership.child(syncOwner, () => saveTokenCache({ strict: true, generationOwner: syncOwner }));
++}
+--- a/public/scripts/itemized-prompts.js
++++ b/public/scripts/itemized-prompts.js
+@@ -1,3 +1,4 @@
++import { createCacheWriter } from './stsync-browser-storage.js';
+ import { isCoreProfileEmitter, requireCoreProfileReady } from './stsync-core-event-profile.js';
+ import { isAudited, emitOwned } from '../lib/st-sync-event-ownership.js';
+ // SPDX-License-Identifier: AGPL-3.0-or-later
+@@ -16,6 +17,8 @@
+ let priorPromptArrayItemForRawPromptDisplay;
+ 
+ const promptStorage = localforage.createInstance({ name: 'SillyTavern_Prompts' });
++const promptWriter = createCacheWriter(promptStorage, getCurrentChatId, () => itemizedPrompts);
++export const itemizedPromptsLifecycle = promptWriter.lifecycle;
+ export let itemizedPrompts = [];
+ 
+ /**
+@@ -46,7 +49,7 @@
+  * Saves the itemized prompts for a chat.
+  * @param {string} chatId Chat ID to save itemized prompts for
+  */
+-export async function saveItemizedPrompts(chatId, { strict = false, permittedListeners = [] } = {}) {
++export async function saveItemizedPrompts(chatId, { strict = false, permittedListeners = [], generationOwner, editOwner } = {}) {
+     try {
+         if (!chatId) {
+             if (strict) throw new Error('Prompt storage chat context missing');
+@@ -54,7 +57,8 @@
+         }
+ 
+         if (strict && isCoreProfileEmitter(eventSource)) requireCoreProfileReady(eventSource, [event_types.ITEMIZED_PROMPTS_SAVED]);
+-        await promptStorage.setItem(chatId, itemizedPrompts);
++        if (strict && chatId !== getCurrentChatId()) throw new Error('cache-chat-context-mismatch');
++        await promptWriter.setItem(chatId, itemizedPrompts, { generationOwner, editOwner });
+         if (strict) {
+             if (isAudited(eventSource) || isCoreProfileEmitter(eventSource)) await emitOwned(eventSource, event_types.ITEMIZED_PROMPTS_SAVED, [{ chatId: chatId }]);
+             else await eventSource.emitStrict(event_types.ITEMIZED_PROMPTS_SAVED, permittedListeners, { chatId: chatId });
+@@ -62,7 +66,7 @@
+             await eventSource.emit(event_types.ITEMIZED_PROMPTS_SAVED, { chatId: chatId });
+         }
+     } catch (error) {
+-        if (strict) throw error;
++        if (strict || itemizedPromptsLifecycle.closed) throw error;
+         console.log('Error saving itemized prompts for chat', chatId);
+     }
+ }
+@@ -97,9 +101,10 @@
+             return;
+         }
+ 
+-        await promptStorage.removeItem(chatId);
++        await promptWriter.removeItem(chatId);
+         await eventSource.emit(event_types.ITEMIZED_PROMPTS_DELETED, { chatId: chatId, all: false });
+-    } catch {
++    } catch (error) {
++        if (itemizedPromptsLifecycle.closed) throw error;
+         console.log('Error deleting itemized prompts for chat', chatId);
+     }
+ }
+@@ -109,10 +114,11 @@
+  */
+ export async function clearItemizedPrompts() {
+     try {
+-        await promptStorage.clear();
++        await promptWriter.clear();
+         itemizedPrompts = [];
+         await eventSource.emit(event_types.ITEMIZED_PROMPTS_DELETED, { all: true });
+-    } catch {
++    } catch (error) {
++        if (itemizedPromptsLifecycle.closed) throw error;
+         console.log('Error clearing itemized prompts');
+     }
+ }
+--- /dev/null
++++ b/public/scripts/stsync-browser-storage.js
+@@ -0,0 +1,104 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Fixed cache writers only. Driver completion is not an OS durability guarantee.
++import { isOfflineGenerationStartup } from './stsync-core-event-bootstrap.js';
++const enabledAtImport = isOfflineGenerationStartup();
++import { generationOwnership } from './stsync-generation-ownership.js';
++import { editCompletionGate } from './sync-edit-completion.js';
++
++export function createCacheWriter(store, currentContext, currentValue) {
++    let sealed = false, closed = false, failed = false, failure, receipt;
++    const pending = new Set();
++    let invoking = false;
++    const requireEnabled = () => { if (!enabledAtImport) throw new Error('cache-profile-unavailable'); };
++    function fail(error) { if (!failed) { failed = true; failure = error; } closed = true; receipt = undefined; }
++    function assert(options) {
++        if (failed) throw failure;
++        if (sealed) throw new Error('cache-already-drained');
++        const { generationOwner, editOwner } = options;
++        if (generationOwner !== undefined && editOwner !== undefined) throw new Error('cache-owner-ambiguous');
++        if (generationOwner !== undefined) generationOwnership.assert(generationOwner);
++        else if (editOwner !== undefined) editCompletionGate.assert(editOwner);
++        else if (closed) throw new Error('cache-admission-closed');
++    }
++    async function write(method, key, value, options = {}) {
++        if (!enabledAtImport) {
++            if (method === 'setItem') return store.setItem(key, value);
++            if (method === 'removeItem') return store.removeItem(key);
++            return store.clear();
++        }
++        // Admission happens synchronously before any driver work is scheduled.
++        assert(options);
++        receipt = undefined;
++        let context, serialized, snapshot;
++        // Snapshot preparation is admitted work too: failure must survive a caller
++        // swallowing this rejection, and getters may synchronously reenter drain.
++        invoking = true;
++        try {
++            context = currentContext();
++            serialized = method === 'setItem' ? JSON.stringify(value) : undefined;
++            snapshot = method === 'setItem' ? structuredClone(value) : undefined;
++        } catch (error) { fail(error); throw error; }
++        finally { invoking = false; }
++        const check = () => {
++            assert(options);
++            if (currentContext() !== context) throw new Error('cache-context-changed');
++            if (method === 'setItem' && ((currentValue && currentValue() !== value) || JSON.stringify(value) !== serialized)) throw new Error('cache-source-changed');
++        };
++        // An admitted ordinary write may settle after stop. It cannot spawn writes.
++        const validateCompletion = () => {
++            if (failed) throw failure;
++            if (options.generationOwner !== undefined || options.editOwner !== undefined) check();
++            else {
++                if (currentContext() !== context) throw new Error('cache-context-changed');
++                if (method === 'setItem' && ((currentValue && currentValue() !== value) || JSON.stringify(value) !== serialized)) throw new Error('cache-source-changed');
++            }
++        };
++        const task = Promise.resolve().then(async () => {
++            try {
++                validateCompletion();
++                let driverResult;
++                invoking = true;
++                try { driverResult = method === 'setItem' ? store.setItem(key, snapshot)
++                    : method === 'removeItem' ? store.removeItem(key) : store.clear(); }
++                finally { invoking = false; }
++                const result = await driverResult;
++                validateCompletion();
++                if (method === 'setItem' && JSON.stringify(result) !== serialized) throw new Error('cache-driver-unconfirmed');
++                // localForage removeItem/clear resolve undefined on success.
++                if (method !== 'setItem' && result !== undefined && result !== null) throw new Error('cache-driver-unconfirmed');
++                return result;
++            } catch (error) { fail(error); throw error; }
++        });
++        pending.add(task);
++        try { return await task; } finally { pending.delete(task); }
++    }
++    const lifecycle = Object.freeze({
++        get active() { return enabledAtImport; },
++        get closed() { return closed; },
++        stop() { requireEnabled(); closed = true; },
++        abort(error) { requireEnabled(); fail(error); },
++        async drain({ timeoutMs = 1000 } = {}) {
++            requireEnabled();
++            if (invoking) { const error = new Error('cache-reentrant-drain'); fail(error); throw error; }
++            if (!closed) throw new Error('cache-stop-required');
++            if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new Error('cache-timeout-invalid');
++            let timer;
++            try {
++                await Promise.race([Promise.allSettled([...pending]), new Promise((_, reject) => {
++                    timer = setTimeout(() => { const error = new Error('cache-drain-timeout'); fail(error); reject(error); }, timeoutMs);
++                })]);
++                if (failed) throw failure;
++                if (pending.size) throw new Error('cache-writers-still-active');
++                sealed = true;
++                receipt = Object.freeze({ schema: 1, scope: 'audited-localforage-writer-only', productionEligible: false, fullStateComplete: false });
++                return receipt;
++            } catch (error) { fail(error); throw error; }
++            finally { clearTimeout(timer); }
++        },
++        assertCompleted(value) { if (failed) throw failure; if (!receipt || value !== receipt || pending.size) throw new Error('cache-receipt-invalid'); },
++    });
++    return Object.freeze({ lifecycle,
++        setItem: (key, value, options) => write('setItem', key, value, options),
++        removeItem: key => write('removeItem', key), clear: () => write('clear'),
++    });
++}
+--- /dev/null
++++ b/public/scripts/stsync-cache-participant.js
+@@ -0,0 +1,22 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Trusted local binding; caller must finish generation/edit/event roots before drain.
++import { tokenCacheLifecycle } from './tokenizers.js';
++import { itemizedPromptsLifecycle } from './itemized-prompts.js';
++const writers = [tokenCacheLifecycle, itemizedPromptsLifecycle];
++let receipt;
++let proofs;
++export const browserCacheParticipant = Object.freeze({
++    stop() { for (const writer of writers) writer.stop(); },
++    abort(error) { receipt = undefined; for (const writer of writers) writer.abort(error); },
++    async drain(options) {
++        try {
++            proofs = await Promise.all(writers.map(writer => writer.drain(options)));
++            receipt = Object.freeze({schema: 1, scope: 'token-and-itemized-cache-only', productionEligible: false, fullStateComplete: false});
++            return receipt;
++        } catch (error) { browserCacheParticipant.abort(error); throw error; }
++    },
++    assertCompleted(value) {
++        if (!receipt || value !== receipt) throw new Error('browser-cache-receipt-invalid');
++        writers.forEach((writer, index) => writer.assertCompleted(proofs[index]));
++    },
++});
+--- a/public/scripts/stsync-core-event-bootstrap.js
++++ b/public/scripts/stsync-core-event-bootstrap.js
+@@ -25,6 +25,7 @@
+     if (startupPhase !== 'ordinary') {
+         if (startupPhase !== 'failed') startupFailure = error;
+         startupPhase = 'failed';
++        try { startupInputFence?.abort(startupFailure); } catch { /* Preserve the first startup failure. */ }
+     }
+     return error;
+ }
+@@ -39,3 +40,12 @@
+ export function assertOptionalExtensionExecutionAllowed() {
+     if (isOfflineGenerationStartup()) throw failOfflineGenerationStartup(new Error('offline-startup-optional-extension-execution-excluded'));
+ }
++
++// Private candidate bootstrap binding, not a production or network control API.
++let startupInputFence;
++export function bindOfflineStartupInputFence(fence) {
++    if (startupInputFence || startupPhase !== 'ordinary' || typeof fence?.abort !== 'function') {
++        throw new Error('offline-input-fence-binding-once-before-startup');
++    }
++    startupInputFence = fence;
++}
+--- /dev/null
++++ b/public/scripts/stsync-input-fence-early.js
+@@ -0,0 +1,107 @@
++// SPDX-License-Identifier: Apache-2.0
++// Candidate-only FIRST classic script. No global control handle and no resume.
++(() => {
++    'use strict';
++    const host = window, doc = document, root = doc.documentElement;
++    const kinds = Object.freeze(('pointerdown pointerup pointermove pointercancel pointerover pointerout pointerenter pointerleave gotpointercapture lostpointercapture '
++        + 'mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave click dblclick auxclick contextmenu wheel '
++        + 'touchstart touchmove touchend touchcancel keydown keypress keyup beforeinput input change submit reset '
++        + 'focus blur focusin focusout compositionstart compositionupdate compositionend '
++        + 'copy cut paste dragstart drag dragenter dragover dragleave drop dragend select selectstart selectionchange').split(' '));
++    const gaps = Object.freeze(['programmatic-mutation', 'jquery-trigger', 'already-running-callbacks',
++        'unowned-timers', 'browser-storage', 'other-documents-and-frames', 'native-value-buffer-export',
++        'browser-chrome-and-navigation', 'shadow-dom-noncomposed-events', 'task-owned-dom-mutation',
++        'root-replacement-revokes-not-restores', 'full-browser-validation']);
++    let body, state = 'installed', failed = false, failure, activated = false, receipt, applyingFailureInert = false;
++    function fail(error) {
++        if (!failed) { failed = true; failure = error; }
++        state = 'failed';
++        // Failure closes admission first; inert is a best-effort extra barrier.
++        if (!applyingFailureInert) {
++            applyingFailureInert = true;
++            try { if (body && body.inert !== true) body.inert = true; } catch { /* Failure stays latched. */ }
++            finally { applyingFailureInert = false; }
++        }
++    }
++    function identity() {
++        if (host.document !== doc || doc.defaultView !== host || doc.documentElement !== root
++            || root.ownerDocument !== doc || !root.isConnected
++            || (body && (doc.body !== body || body.ownerDocument !== doc || !body.isConnected || !root.contains(body)))) {
++            throw new Error('input-fence-stale-document-root');
++        }
++    }
++    function assertIdentity() { try { identity(); } catch (error) { fail(error); throw error; } }
++    function suppress(event) {
++        try { assertIdentity(); } catch { /* Still suppress after identity loss. */ }
++        if (state === 'open') return;
++        // Do not trust isTrusted as a bypass. Native dispatchEvent is also fenced;
++        // jQuery's direct invocation and programmatic mutations are not.
++        event.stopImmediatePropagation();
++        if (event.cancelable) event.preventDefault();
++    }
++    function assertFrozen() {
++        if (failed) throw failure;
++        assertIdentity();
++        if (state !== 'frozen' || !body || body.inert !== true) {
++            const error = new Error('input-fence-not-frozen'); fail(error); throw error;
++        }
++        return receipt;
++    }
++    function activate() {
++        if (failed) throw failure;
++        if (activated || state !== 'installed') throw new Error('input-fence-activation-once');
++        activated = true;
++        try {
++            body = doc.body;
++            if (!body || !('inert' in body)) throw new Error('input-fence-inert-unavailable');
++            assertIdentity();
++            // Initial activation only, before the application module graph loads.
++            state = 'open';
++        } catch (error) { fail(error); throw error; }
++    }
++    function freeze() {
++        if (failed) throw failure;
++        if (state !== 'open') {
++            const error = new Error('input-fence-freeze-once'); fail(error); throw error;
++        }
++        // Close admission BEFORE touching inert: blur/composition may fire inline.
++        state = 'freezing';
++        try {
++            assertIdentity();
++            body.inert = true;
++            if (failed) throw failure;
++            assertIdentity();
++            if (body.inert !== true) throw new Error('input-fence-inert-not-applied');
++            state = 'frozen';
++            receipt = Object.freeze({schema: 1, scope: 'native-document-input-admission-only',
++                productionEligible: false, fullApplicationConsistency: false, exportReady: false,
++                gaps, eventTypes: kinds});
++            return assertFrozen();
++        } catch (error) { fail(error); throw error; }
++    }
++    const control = Object.freeze({activate, freeze, abort: fail, assertFrozen,
++        assertOpen() { if (failed) throw failure; assertIdentity(); if (state !== 'open') throw new Error('input-fence-not-open'); },
++        accepts(value) { assertFrozen(); return receipt !== undefined && value === receipt; },
++        get state() { return state; }});
++    try {
++        assertIdentity();
++        for (const kind of kinds) host.addEventListener(kind, suppress, {capture: true, passive: false});
++        host.addEventListener('pagehide', () => fail(new Error('input-fence-page-hidden')), {capture: true});
++        const observer = new MutationObserver(records => {
++            try {
++                // Even detach-and-reattach in one turn revokes this identity.
++                for (const record of records) for (const node of record.removedNodes ?? []) {
++                    if (node === root || node === body || node.contains?.(root) || (body && node.contains?.(body))) {
++                        throw new Error('input-fence-root-detached');
++                    }
++                }
++                assertIdentity();
++                if ((state === 'frozen' || state === 'freezing') && body.inert !== true) throw new Error('input-fence-inert-removed');
++            } catch (error) { fail(error); }
++        });
++        observer.observe(doc, {childList: true, subtree: true, attributes: true, attributeFilter: ['inert']});
++    } catch (error) { fail(error); }
++    // Module registry is private to this realm, not an authentication boundary.
++    // Failure importing this bridge leaves input closed; the entry has a timeout.
++    import('./stsync-input-fence.js').then(module => module.registerEarlyInputFence(control)).catch(fail);
++})();
+--- /dev/null
++++ b/public/scripts/stsync-input-fence.js
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: Apache-2.0
++// Private module rendezvous. Same-origin hostile script is outside this model.
++let control, claimed = false, failed = false, failure, resolve;
++const available = new Promise(done => { resolve = done; });
++export function registerEarlyInputFence(value) {
++    if (control || failed) {
++        const error = new Error('input-fence-duplicate-installation');
++        failed = true; failure = error;
++        control?.abort(error); value?.abort(error); throw error;
++    }
++    control = value;
++    resolve();
++}
++export async function claimEarlyInputFence({timeoutMs = 5000} = {}) {
++    if (claimed) throw new Error('input-fence-already-claimed');
++    claimed = true;
++    let timer;
++    try {
++        await Promise.race([available, new Promise((_, reject) => {
++            timer = setTimeout(() => reject(new Error('input-fence-installation-timeout')), timeoutMs);
++        })]);
++        if (failed) throw failure;
++        if (!control || control.state !== 'installed') throw new Error('input-fence-installation-failed');
++        return control;
++    } catch (error) { failed = true; failure = error; control?.abort(error); throw error; }
++    finally { clearTimeout(timer); }
++}
+--- a/public/scripts/stsync-offline-entry.js
++++ b/public/scripts/stsync-offline-entry.js
+@@ -1,3 +1,13 @@
+ // SPDX-License-Identifier: AGPL-3.0-only
++import { bindOfflineStartupInputFence } from './stsync-core-event-bootstrap.js';
++import { claimEarlyInputFence } from './stsync-input-fence.js';
+ import { startOfflineGenerationStartup } from './stsync-offline-startup.js';
+-await startOfflineGenerationStartup();
++const inputFence = await claimEarlyInputFence();
++try {
++    bindOfflineStartupInputFence(inputFence);
++    inputFence.activate();
++    await startOfflineGenerationStartup();
++    inputFence.assertOpen();
++} catch (error) { inputFence.abort(error); throw error; }
++// Trusted local composition imports the capability; no window or HTTP API.
++export { inputFence };
+--- a/public/scripts/tokenizers.js
++++ b/public/scripts/tokenizers.js
+@@ -1,6 +1,7 @@
++import { createCacheWriter } from './stsync-browser-storage.js';
+ // SPDX-License-Identifier: AGPL-3.0-or-later
+ import { localforage } from '../lib.js';
+-import { characters, event_types, eventSource, main_api, nai_settings, online_status, this_chid } from '../script.js';
++import { getCurrentChatId, characters, event_types, eventSource, main_api, nai_settings, online_status, this_chid } from '../script.js';
+ import { power_user, registerDebugFunction } from './power-user.js';
+ import { chat_completion_sources, model_list, oai_settings } from './openai.js';
+ import { groups, selected_group } from './group-chats.js';
+@@ -157,6 +158,8 @@
+ const textEncoder = new TextEncoder();
+ const objectStore = localforage.createInstance({ name: 'SillyTavern_ChatCompletions' });
+ 
++const tokenCacheWriter = createCacheWriter(objectStore, getCurrentChatId, () => tokenCache);
++export const tokenCacheLifecycle = tokenCacheWriter.lifecycle;
+ let tokenCache = {};
+ 
+ /**
+@@ -179,12 +182,12 @@
+     }
+ }
+ 
+-export async function saveTokenCache({ strict = false } = {}) {
++export async function saveTokenCache({ strict = false, generationOwner, editOwner } = {}) {
+     try {
+         console.debug('Chat Completions: saving token cache');
+-        await objectStore.setItem('tokenCache', tokenCache);
++        await tokenCacheWriter.setItem('tokenCache', tokenCache, { generationOwner, editOwner });
+     } catch (e) {
+-        if (strict) throw e;
++        if (strict || tokenCacheLifecycle.closed) throw e;
+         console.log('Chat Completions: unable to save token cache', e);
+     }
+ }
+@@ -192,10 +195,12 @@
+ async function resetTokenCache() {
+     try {
+         console.debug('Chat Completions: resetting token cache');
+-        Object.keys(tokenCache).forEach(key => delete tokenCache[key]);
+-        await objectStore.removeItem('tokenCache');
++        if (!tokenCacheLifecycle.active) Object.keys(tokenCache).forEach(key => delete tokenCache[key]);
++        await tokenCacheWriter.removeItem('tokenCache');
++        if (tokenCacheLifecycle.active) Object.keys(tokenCache).forEach(key => delete tokenCache[key]);
+         toastr.success('Token cache cleared. Please reload the chat to re-tokenize it.');
+     } catch (e) {
++        if (tokenCacheLifecycle.closed) throw e;
+         console.log('Chat Completions: unable to reset token cache', e);
+     }
+ }
+--- a/src/endpoints/characters.js
++++ b/src/endpoints/characters.js
+@@ -72,6 +72,40 @@
+             const handle = getHandle();
+             if (handle) this.#managed.queue(handle);
+             if (result !== true) throw new Error('Character write failed');
++            return result;
++        });
++    }
++
++    routeManaged(route, work, request, response) {
++        this.#used = true;
++        if (!this.#managed) return undefined;
++        return this.#managed.run(async () => {
++            // These formats call auxiliary writers with suppressed errors. No writes
++            // (including upload cleanup) are admitted until those helpers are strict.
++            if (route === '/import' && !['yaml', 'yml'].includes(request.body?.file_type)) {
++                throw new Error('Unsupported managed character import format');
++            }
++            if (!['/all', '/get', '/chats', '/export'].includes(route) && request.user?.profile?.handle) {
++                this.#managed.queue(request.user.profile.handle);
++            }
++            let failedPayload = false;
++            const observedResponse = new Proxy(response, {
++                get(target, key) {
++                    const value = target[key];
++                    if (typeof value !== 'function') return value;
++                    return (...args) => {
++                        if (key === 'send' || key === 'json') {
++                            const body = args[0];
++                            if (body?.error || (Array.isArray(body?.failed) && body.failed.length)) failedPayload = true;
++                        }
++                        const result = value.apply(target, args);
++                        return result === target ? observedResponse : result;
++                    };
++                },
++            });
++            // Handler promise settlement, not response finish/close, owns completion.
++            const result = await work(request, observedResponse);
++            if (response.statusCode >= 400 || failedPayload) throw new Error('Character route failed: ' + route);
+             return result;
+         });
+     }
+@@ -1077,8 +1111,21 @@
+ }
+ 
+ export const router = express.Router();
+-
+-router.post('/create', getFileNameValidationFunction('file_name'), async function (request, response) {
++function registerCharacterRoute(route, ...handlers) {
++    const work = handlers.pop();
++    router.post(route, ...handlers, async (request, response, next) => {
++        const managed = diskCache.routeManaged(route, work, request, response);
++        if (!managed) return work(request, response, next);
++        try {
++            return await managed;
++        } catch (error) {
++            if (!response.headersSent) return response.status(503).send({ error: 'Character operation unavailable' });
++            // The lifecycle already retains this failure for strict drain.
++        }
++    });
++}
++
++registerCharacterRoute('/create', getFileNameValidationFunction('file_name'), async function (request, response) {
+     try {
+         if (!request.body) return response.sendStatus(400);
+ 
+@@ -1107,7 +1154,7 @@
+     }
+ });
+ 
+-router.post('/rename', validateAvatarUrlMiddleware, async function (request, response) {
++registerCharacterRoute('/rename', validateAvatarUrlMiddleware, async function (request, response) {
+     if (!request.body.avatar_url || !request.body.new_name) {
+         return response.sendStatus(400);
+     }
+@@ -1155,7 +1202,7 @@
+     }
+ });
+ 
+-router.post('/edit', validateAvatarUrlMiddleware, async function (request, response) {
++registerCharacterRoute('/edit', validateAvatarUrlMiddleware, async function (request, response) {
+     if (!request.body) {
+         console.warn('Error: no response body detected');
+         response.status(400).send('Error: no response body detected');
+@@ -1196,7 +1243,7 @@
+     }
+ });
+ 
+-router.post('/edit-avatar', validateAvatarUrlMiddleware, async function (request, response) {
++registerCharacterRoute('/edit-avatar', validateAvatarUrlMiddleware, async function (request, response) {
+     try {
+         if (!request.file) {
+             return response.status(400).send('Error: no file uploaded');
+@@ -1247,7 +1294,7 @@
+  * @param {Object} response - The HTTP response object.
+  * @returns {void}
+  */
+-router.post('/edit-attribute', validateAvatarUrlMiddleware, async function (request, response) {
++registerCharacterRoute('/edit-attribute', validateAvatarUrlMiddleware, async function (request, response) {
+     console.debug(request.body);
+     if (!request.body) {
+         console.warn('Error: no response body detected');
+@@ -1382,7 +1429,7 @@
+  * @param {import("express").Response} response - The HTTP response object
+  * @returns {void}
+  */
+-router.post('/merge-attributes', getFileNameValidationFunction('avatar'), async function (request, response) {
++registerCharacterRoute('/merge-attributes', getFileNameValidationFunction('avatar'), async function (request, response) {
+     try {
+         // ── Bulk mode: avatars array is present ──────────────────
+         if (Array.isArray(request.body.avatars)) {
+@@ -1470,7 +1517,7 @@
+     }
+ });
+ 
+-router.post('/delete', validateAvatarUrlMiddleware, async function (request, response) {
++registerCharacterRoute('/delete', validateAvatarUrlMiddleware, async function (request, response) {
+     if (!request.body || !request.body.avatar_url) {
+         return response.sendStatus(400);
+     }
+@@ -1520,7 +1567,7 @@
+  * @param  {import("express").Response} response The HTTP response object.
+  * @return {void}
+  */
+-router.post('/all', async function (request, response) {
++registerCharacterRoute('/all', async function (request, response) {
+     try {
+         const files = fs.readdirSync(request.user.directories.characters);
+         const pngFiles = files.filter(file => file.endsWith('.png'));
+@@ -1534,7 +1581,7 @@
+     }
+ });
+ 
+-router.post('/get', validateAvatarUrlMiddleware, async function (request, response) {
++registerCharacterRoute('/get', validateAvatarUrlMiddleware, async function (request, response) {
+     try {
+         if (!request.body) return response.sendStatus(400);
+         const item = request.body.avatar_url;
+@@ -1553,7 +1600,7 @@
+     }
+ });
+ 
+-router.post('/chats', validateAvatarUrlMiddleware, async function (request, response) {
++registerCharacterRoute('/chats', validateAvatarUrlMiddleware, async function (request, response) {
+     try {
+         if (!request.body) return response.sendStatus(400);
+ 
+@@ -1614,7 +1661,7 @@
+         : undefined;
+ }
+ 
+-router.post('/import', async function (request, response) {
++registerCharacterRoute('/import', async function (request, response) {
+     if (!request.body || !request.file) return response.sendStatus(400);
+ 
+     const uploadPath = path.join(request.file.destination, request.file.filename);
+@@ -1655,7 +1702,7 @@
+     }
+ });
+ 
+-router.post('/duplicate', validateAvatarUrlMiddleware, async function (request, response) {
++registerCharacterRoute('/duplicate', validateAvatarUrlMiddleware, async function (request, response) {
+     try {
+         if (!request.body.avatar_url) {
+             console.warn('avatar URL not found in request body');
+@@ -1700,7 +1747,7 @@
+     }
+ });
+ 
+-router.post('/export', validateAvatarUrlMiddleware, async function (request, response) {
++registerCharacterRoute('/export', validateAvatarUrlMiddleware, async function (request, response) {
+     try {
+         if (!request.body.format || !request.body.avatar_url) {
+             return response.sendStatus(400);
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -128,7 +128,7 @@
+         settings: { controller: stsyncBackupDrain.settings, scope: 'settings-and-settings-backups' },
+         chats: { controller: stsyncBackupDrain.chats, scope: 'trySaveChat-and-backups' },
+         stats: { controller: stsyncStatsDrain, scope: 'stats.json' },
+-        characters: { controller: stsyncCharacterDrain, scope: 'character-disk-cache-managed-work' },
++        characters: { controller: stsyncCharacterDrain, scope: 'audited-character-route-operations-and-cache' },
+         groups: { controller: stsyncGroupDrain, scope: 'groups-audited-entries' },
+         worldInfo: { controller: stsyncWorldInfoDrain, scope: 'worldinfo-audited-entries' },
+     },
+--- a/src/stsync/character-disk-lifecycle.mjs
++++ b/src/stsync/character-disk-lifecycle.mjs
+@@ -1,8 +1,10 @@
+ // SPDX-License-Identifier: AGPL-3.0-only
+-// Pinned node-persist 4.0.4 only. Not a whole-route or production barrier.
++// Candidate-only audited character routes and pinned node-persist 4.0.4.
++import { AsyncLocalStorage } from 'node:async_hooks';
+ export function createCharacterDiskLifecycle({ create, cachePath, fs, path, getCacheKey, getUserDirectories, setInterval, clearInterval, interval }) {
+     let phase = 'running', generation = 1, instance, initialization, timer, draining, receipt;
+     const pending = new Set(), failures = [], queue = new Set();
++    const ownership = new AsyncLocalStorage();
+     function stop() {
+         if (timer !== undefined) clearInterval(timer);
+         timer = undefined;
+@@ -12,15 +14,22 @@
+         const epoch = generation;
+         timer = setInterval(() => {
+             if (phase !== 'running' || generation !== epoch) return;
+-            run(() => flush()).catch(() => {});
++            ownership.exit(() => run(() => flush())).catch(() => {});
+         }, interval);
+     }
+     function run(work) {
+-        if (phase !== 'running') return Promise.reject(new Error('Character disk cache is closed'));
+-        // Register synchronously before the first await, including nested cache work.
+-        const promise = Promise.resolve().then(work);
++        const parent = ownership.getStore();
++        // A live operation may admit tracked children after stop, never a new root.
++        // Context inherited by a detached callback is not authority after settlement.
++        if (parent ? !parent.active : phase !== 'running') {
++            return Promise.reject(new Error('Character disk cache is closed'));
++        }
++        const token = { active: true };
++        const promise = Promise.resolve().then(() => ownership.run(token, work));
+         pending.add(promise);
+-        promise.then(() => pending.delete(promise), error => { failures.push(error); pending.delete(promise); });
++        promise.then(() => { token.active = false; pending.delete(promise); }, error => {
++            token.active = false; failures.push(error); pending.delete(promise);
++        });
+         return promise;
+     }
+     async function ready() {
+@@ -94,12 +103,12 @@
+             this.stop();
+             if (draining) return draining;
+             draining = (async () => {
+-                await Promise.allSettled([...pending]);
++                while (pending.size) await Promise.allSettled([...pending]);
+                 try { await flush(); } catch (error) { failures.push(error); }
+                 if (failures.length) throw new AggregateError(failures, 'Character disk cache drain failed');
+                 phase = 'drained';
+                 return receipt = Object.freeze({ component: 'character-disk-cache', generation, productionEligible: false,
+-                    scope: 'character-disk-cache-managed-work' });
++                    scope: 'audited-character-route-operations-and-cache' });
+             })();
+             return draining;
+         },

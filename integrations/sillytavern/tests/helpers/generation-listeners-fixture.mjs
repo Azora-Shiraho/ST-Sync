@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { mkdtemp, mkdir, cp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, cp, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,11 +25,28 @@ export async function generationListenersFixture(t,options={}) {
  const state=globalThis[key]={modules:{},app:c};
  t.after(async()=>{delete globalThis[key];await rm(directory,{recursive:true,force:true});});
  await writeFile(join(directory,'package.json'),'{"type":"module"}');
- for(const name of ['public/lib/eventemitter.js','public/lib/st-sync-event-ownership.js','public/scripts/events.js','public/scripts/stsync-core-event-bootstrap.js','public/scripts/stsync-core-event-profile.js','public/scripts/stsync-offline-startup.js','public/scripts/stsync-generation-ownership.js']) {
+ for(const name of ['public/lib/eventemitter.js','public/lib/st-sync-event-ownership.js','public/scripts/events.js','public/scripts/stsync-core-event-bootstrap.js','public/scripts/stsync-core-event-profile.js','public/scripts/stsync-offline-startup.js','public/scripts/stsync-generation-ownership.js','public/scripts/sync-edit-completion.js','public/scripts/stsync-browser-storage.js','public/scripts/stsync-cache-participant.js','public/scripts/stsync-input-fence.js']) {
   await mkdir(join(directory,name,'..'),{recursive:true});await cp(join(candidate,name),join(directory,name));
  }
  const load=name=>import(pathToFileURL(join(directory,name)).href);
- const bootstrap=await load('public/scripts/stsync-core-event-bootstrap.js');bootstrap.selectOfflineGenerationStartup();
+ const bootstrap=await load('public/scripts/stsync-core-event-bootstrap.js');
+ // The real first-head classic script and private bridge run against an explicit DOM double.
+ const handlers=new Map();
+ const doc={};const root={ownerDocument:doc,isConnected:true,contains:value=>value===doc.body};
+ const body={ownerDocument:doc,isConnected:true,inert:false};
+ Object.assign(doc,{documentElement:root,body});
+ const host={document:doc,addEventListener(kind,fn){const list=handlers.get(kind)??[];list.push(fn);handlers.set(kind,list);}};
+ doc.defaultView=host;
+ const domContext=vm.createContext({window:host,document:doc,MutationObserver:class{observe(){}},setTimeout,clearTimeout});
+ vm.runInContext(await readFile(join(candidate,'public/scripts/stsync-input-fence-early.js'),'utf8'),domContext,
+  {importModuleDynamically:()=>load('public/scripts/stsync-input-fence.js')});
+ const inputModule=await load('public/scripts/stsync-input-fence.js');
+ const inputFence=await inputModule.claimEarlyInputFence();
+ bootstrap.bindOfflineStartupInputFence(inputFence);inputFence.activate();bootstrap.selectOfflineGenerationStartup();
+ const dispatchNativeInput=(kind='input')=>{let prevented=false,stopped=false;
+  const event={cancelable:true,stopImmediatePropagation(){stopped=true;},preventDefault(){prevented=true;}};
+  for(const handler of handlers.get(kind)??[]){handler(event);if(stopped)break;}
+  return {prevented,stopped};};
  const api=await load('public/scripts/events.js');
  const profile=await load('public/scripts/stsync-core-event-profile.js');
  const ownership=await load('public/lib/st-sync-event-ownership.js');
@@ -67,6 +84,18 @@ export async function generationListenersFixture(t,options={}) {
  const receipt=await startup.completeOfflineGenerationStartup();
  const generation=await load('public/scripts/stsync-generation-ownership.js');
  Object.assign(c,{requireSupportedNormalGeneration:generation.requireSupportedNormalGeneration,runSupportedNormalGeneration:generation.runSupportedNormalGeneration,generationOwnership:generation.generationOwnership,authority:{controller:generation.normalGenerationLifecycle}});
+ // Actual cache save functions already execute in Generate's VM. Their writers now
+ // use the genuine fixed storage module and the same private generation/edit owners.
+ const edit=await load('public/scripts/sync-edit-completion.js');
+ const storage=await load('public/scripts/stsync-browser-storage.js');
+ c.editCompletionGate=edit.editCompletionGate;
+ c.tokenCacheWriter=storage.createCacheWriter(c.objectStore,()=>c.getCurrentChatId(),()=>c.tokenCache);
+ c.tokenCacheLifecycle=c.tokenCacheWriter.lifecycle;
+ c.promptWriter=storage.createCacheWriter(c.promptStorage,()=>c.getCurrentChatId(),()=>c.itemizedPrompts);
+ c.itemizedPromptsLifecycle=c.promptWriter.lifecycle;
+ for(const [file,name] of [['tokenizers.js','tokenCacheLifecycle'],['itemized-prompts.js','itemizedPromptsLifecycle']])
+  await writeFile(join(directory,'public/scripts',file),`export const ${name}=globalThis[${JSON.stringify(key)}].app.${name};`);
+ const {browserCacheParticipant}=await load('public/scripts/stsync-cache-participant.js');
  const tick=async()=>{await turn();await manager.tick();await logprobs.tick();await turn();};
  // Real filesystem operations can outlive any fixed number of event-loop turns
  // under the parallel suite. Pump UI timers until the observed promise settles,
@@ -91,5 +120,5 @@ export async function generationListenersFixture(t,options={}) {
    return await Promise.race([watched,deadline]);
   } finally {done=true;clearTimeout(timer);}
  };
- return {...h,...api,profile,receipt,macros,stateMacros,reasoning,manager,logprobs,app,tick,settle};
+ return {...h,...api,inputFence,browserCacheParticipant,dispatchNativeInput,domDouble:{doc,body,root},profile,receipt,macros,stateMacros,reasoning,manager,logprobs,app,tick,settle};
 }

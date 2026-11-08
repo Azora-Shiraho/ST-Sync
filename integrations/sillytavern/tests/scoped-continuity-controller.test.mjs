@@ -64,6 +64,12 @@ async function fixture(t) {
 
 import { createScopedBrowserParticipant, createScopedContinuityController } from '../src/scoped-continuity-controller.mjs';
 import { actualEditFixture } from './helpers/actual-edit-fixture.mjs';
+// Explicit low-level composition doubles. Actual joint tests below use real modules.
+function lowLevelClosureDoubles(calls=[]) {
+ const receipt={};let cached;
+ return {inputFence:{freeze(){calls.push('input');return receipt;},assertFrozen(){return receipt;},accepts:r=>r===receipt,abort(){calls.push('input-abort');}},
+ browserCacheParticipant:{stop(){calls.push('cache');},abort(){calls.push('cache-abort');},async drain(){return cached={schema:1,scope:'token-and-itemized-cache-only',productionEligible:false,fullStateComplete:false};},assertCompleted:r=>assert.equal(r,cached)}};
+}
 async function browserFixture(f, options = {}) {
     const h = actualEditFixture();
     const {c, log} = h;
@@ -80,7 +86,7 @@ async function browserFixture(f, options = {}) {
         log.push('final-end');
         return result;
     };
-    const browser = createScopedBrowserParticipant({scheduler, generation, edit:c.candidate, editRoot:c.div, documentIdentity,
+    const browser = createScopedBrowserParticipant({...lowLevelClosureDoubles(),scheduler, generation, edit:c.candidate, editRoot:c.div, documentIdentity,
         currentDocument:()=>current, assertEventsReady(){options.ready?.();},
         abortEvents(){},drainEvents:async()=>({schema:1,scope:'shared-core-events-only',productionEligible:false,fullStateComplete:false})});
     return {browser,scheduler,generation,editGate,log,stale:()=>{current={};},c};
@@ -247,7 +253,7 @@ async function jointSetup(t,options={}) {
  h.c.power_user.reasoning.auto_parse=false;
  h.c.chat.push({mes:'before edit',name:'Character',is_user:false,extra:{},swipe_id:0,swipes:['before edit']});
  const e=installJointEdit(h),identity={};let current=identity;
- const b=createScopedBrowserParticipant({scheduler:e.scheduler,generation:h.c.authority.controller,
+ const b=createScopedBrowserParticipant({inputFence:h.inputFence,browserCacheParticipant:h.browserCacheParticipant,scheduler:e.scheduler,generation:h.c.authority.controller,
   edit:e.candidate,editRoot:e.root,documentIdentity:identity,currentDocument:()=>current,
   drainEvents:h.drainCoreGenerationEvents,abortEvents:h.profile.abortCoreGenerationEvents,
   assertEventsReady:()=>h.profile.requireCoreProfileReady(h.eventSource,[h.event_types.MESSAGE_EDITED,h.event_types.MESSAGE_UPDATED])});
@@ -281,13 +287,13 @@ test('actual normal Generate, staged message edit and shared real callbacks prec
 
 test('failure closing one root still synchronously attempts every browser admission',async()=>{
  const calls=[];const boom=Error('stop failed');
- const browser=createScopedBrowserParticipant({
+ const browser=createScopedBrowserParticipant({...lowLevelClosureDoubles(calls),
   scheduler:{stop(){calls.push('scheduler');throw boom;},drain(){}},
   generation:{stop(){calls.push('generation');throw boom;},drain(){}},
   edit:{freeze(){calls.push('edit');},complete(){},cancel(){calls.push('cancel');},assertCompleted(){}},
   abortEvents(){calls.push('event-abort');},drainEvents(){calls.push('event-close');},assertEventsReady(){calls.push('events');},documentIdentity:boom,currentDocument:()=>boom});
  assert.throws(()=>browser.freeze(),/Browser freeze failed/);
- assert.deepEqual(calls,['generation','scheduler','edit','events','cancel','event-abort','event-close']);assert.equal(browser.state,'failed');
+ assert.deepEqual(calls,['input','generation','scheduler','edit','cache','events','input-abort','cache-abort','cancel','event-abort','event-close']);assert.equal(browser.state,'failed');
 });
 
 for(const phase of ['generation','final-cache'])test(`actual joint cancellation during ${phase} cannot accept late completion`,async t=>{
@@ -355,3 +361,132 @@ test('controller cancellation synchronously revokes pending actual edit DOM time
  assert.equal(j.h.logprobs.counters.uiVisibilityChecks,queries);
  assert.equal(j.controller.state,'failed');assert.equal(j.b.state,'failed');
 });
+
+test('real native input capture closes synchronously before any other admission, including inert reentry',async t=>{
+ const j=await jointSetup(t);await j.h.settle(j.h.run());const seen=[];let inert=false;
+ assert.deepEqual(j.h.dispatchNativeInput(),{prevented:false,stopped:false});
+ Object.defineProperty(j.h.domDouble.body,'inert',{get:()=>inert,set:value=>{
+  seen.push(j.h.dispatchNativeInput('beforeinput'));
+  j.e.gate.assert(); // Input closure is first, before edit admission is frozen.
+  inert=value;
+ }});
+ const pending=j.controller.run();
+ assert.deepEqual(seen,[{prevented:true,stopped:true}]);
+ assert.deepEqual(j.h.dispatchNativeInput('keydown'),{prevented:true,stopped:true});
+ await j.h.settle(pending);
+ const proof=j.h.inputFence.assertFrozen();
+ assert.equal(j.h.inputFence.accepts(proof),true);assert.equal(j.h.inputFence.accepts({...proof}),false);
+ assert.throws(()=>j.h.browserCacheParticipant.assertCompleted({schema:1}),/receipt/);
+});
+
+test('actual ordinary cache write remains tracked until storage drain last, with server still open',async t=>{
+ const blocked=deferred(),entered=deferred();let writes=0,armed=false;
+ const j=await jointSetup(t,{tokenStore:async()=>{if(armed&&++writes===1){entered.resolve();await blocked.promise;}}});
+ await j.h.settle(j.h.run());armed=true;
+ const ordinary=j.h.c.saveTokenCache({strict:true});await entered.promise;
+ const pending=j.controller.run();let done=false;pending.then(()=>{done=true;});
+ for(let n=0;n<30;n++)await j.h.tick();
+ assert.equal(j.h.c.chat[0].mes,'edited actual message');
+ assert.equal(done,false);assert.equal(j.f.pageFence.diagnostic.state,'open');
+ await assert.rejects(j.h.c.saveTokenCache({strict:true}),/admission-closed/);
+ await assert.rejects(j.h.c.promptWriter.clear(),/admission-closed|already-drained/);
+ blocked.resolve();await ordinary;await j.h.settle(pending);
+ assert.equal(j.f.pageFence.diagnostic.state,'closed');
+});
+
+for(const defect of ['stale-input','cache-driver-failure'])test(`actual ${defect} fails closed across all browser authorities`,async t=>{
+ const blocked=deferred(),entered=deferred();let armed=false;
+ const j=await jointSetup(t,{tokenStore:async()=>{if(armed){entered.resolve();await blocked.promise;}}});
+ await j.h.settle(j.h.run());armed=true;
+ const pending=j.controller.run();pending.catch(()=>{});
+ for(let n=0;n<80&&j.h.stores.length<3;n++)await j.h.tick();
+ await entered.promise;
+ if(defect==='stale-input')j.h.domDouble.doc.body={};
+ if(defect==='cache-driver-failure')blocked.reject(Error('actual-driver-failed'));else blocked.resolve();
+ await assert.rejects(j.h.settle(pending),/stale|driver-failed/);await tick();
+ assert.equal(j.b.state,'failed');assert.equal(j.controller.state,'failed');
+ assert.deepEqual(j.h.dispatchNativeInput('paste'),{prevented:true,stopped:true});
+ await assert.rejects(j.h.c.saveTokenCache({strict:true}));
+ await assert.rejects(j.h.c.promptWriter.clear());
+ assert.throws(()=>j.e.gate.assert(),/frozen/);
+ assert.equal(j.f.pageFence.diagnostic.state,'closed');
+});
+
+test('actual cache participant receipt clone cannot substitute for its private completion',async t=>{
+ const j=await jointSetup(t),cache=j.h.browserCacheParticipant;await j.h.settle(j.h.run());
+ const b=createScopedBrowserParticipant({inputFence:j.h.inputFence,
+  browserCacheParticipant:{stop:cache.stop,abort:cache.abort,assertCompleted:cache.assertCompleted,async drain(options){return {...await cache.drain(options)};}},
+  scheduler:j.e.scheduler,generation:j.h.c.authority.controller,edit:j.e.candidate,editRoot:j.e.root,
+  documentIdentity:j.h.domDouble.doc,currentDocument:()=>j.h.domDouble.doc,
+  assertEventsReady:()=>{},drainEvents:j.h.drainCoreGenerationEvents,abortEvents:j.h.profile.abortCoreGenerationEvents});
+ const controller=createScopedContinuityController({browser:b,server:j.f.coordinator});
+ await assert.rejects(j.h.settle(controller.run()),/cache-receipt/);await tick();
+ assert.equal(controller.state,'failed');assert.equal(j.f.pageFence.diagnostic.state,'closed');
+});
+
+test('server failure revokes already-drained real browser receipts and never reopens input',async t=>{
+ const j=await jointSetup(t);await j.h.settle(j.h.run());
+ const controller=createScopedContinuityController({browser:j.b,server:{async stopAndDrain(options){
+  await j.f.coordinator.stopAndDrain(options);throw Error('server-final-failure');
+ }}});
+ await assert.rejects(j.h.settle(controller.run()),/server-final-failure/);
+ assert.equal(j.b.state,'failed');assert.throws(()=>j.h.inputFence.assertFrozen(),/server-final-failure/);
+ await assert.rejects(j.h.browserCacheParticipant.drain({timeoutMs:100}),/server-final-failure/);
+ assert.deepEqual(j.h.dispatchNativeInput('click'),{prevented:true,stopped:true});
+});
+
+test('remaining absolute deadline includes real storage drain and rejects expired receipt before server success',async t=>{
+ const j=await jointSetup(t);await j.h.settle(j.h.run());
+ const original=Date.now;let offset=0;Date.now=()=>original()+offset;t.after(()=>{Date.now=original;});
+ const cache=j.h.browserCacheParticipant;let receivedBudget;
+ const b=createScopedBrowserParticipant({inputFence:j.h.inputFence,
+  browserCacheParticipant:{stop:cache.stop,abort:cache.abort,assertCompleted:cache.assertCompleted,async drain(options){
+   receivedBudget=options.timeoutMs;const receipt=await cache.drain(options);offset+=5000;return receipt;
+  }},scheduler:j.e.scheduler,generation:j.h.c.authority.controller,edit:j.e.candidate,editRoot:j.e.root,
+  documentIdentity:j.h.domDouble.doc,currentDocument:()=>j.h.domDouble.doc,
+  assertEventsReady:()=>{offset+=100;},drainEvents:j.h.drainCoreGenerationEvents,abortEvents:j.h.profile.abortCoreGenerationEvents});
+ const controller=createScopedContinuityController({browser:b,server:j.f.coordinator});
+ await assert.rejects(j.h.settle(controller.run({timeoutMs:4000})),/deadline/);await tick();
+ assert.ok(receivedBudget>0&&receivedBudget<=3900);assert.equal(b.state,'failed');
+ assert.equal(j.f.pageFence.diagnostic.state,'closed');
+});
+
+// The browser receipt remains a live proof while the server is draining and
+// after return. Identity alone is never a durable authorization token.
+for (const defect of ['browser-abort','document-replacement','root-replacement','input-revocation','cache-revocation']) {
+ function revoke(j) {
+  const error=Error('proof-revoked:'+defect);
+  if(defect==='browser-abort')j.b.abort(error);
+  else if(defect==='document-replacement')j.stale();
+  else if(defect==='root-replacement')j.h.domDouble.doc.documentElement={};
+  else if(defect==='input-revocation')j.h.inputFence.abort(error);
+  else j.h.browserCacheParticipant.abort(error);
+ }
+ test(`delayed server rejects ${defect} after browser drain`,async t=>{
+  const j=await jointSetup(t);await j.h.settle(j.h.run());
+  const entered=deferred(),release=deferred();let proof;
+  const browser={...j.b,async drain(options){proof=await j.b.drain(options);return proof;}};
+  const controller=createScopedContinuityController({browser,server:{async stopAndDrain(options){
+   const receipt=await j.f.coordinator.stopAndDrain(options);entered.resolve();await release.promise;return receipt;
+  }}});
+  const pending=controller.run();pending.catch(()=>{});
+  await j.h.settle(entered.promise);
+  assert.equal(j.b.state,'drained');assert.equal(j.b.accepts(proof),true);
+  revoke(j);release.resolve();
+  await assert.rejects(j.h.settle(pending),/Revoked browser receipt/);
+  assert.equal(controller.state,'failed');assert.equal(j.b.state,'failed');
+  assert.equal(j.b.accepts(proof),false);assert.equal(controller.accepts({}),false);
+  assert.deepEqual(j.h.dispatchNativeInput('click'),{prevented:true,stopped:true});
+ });
+ test(`returned local result loses acceptance after ${defect}`,async t=>{
+  const j=await jointSetup(t);await j.h.settle(j.h.run());let proof;
+  const browser={...j.b,async drain(options){proof=await j.b.drain(options);return proof;}};
+  const controller=createScopedContinuityController({browser,server:j.f.coordinator});
+  const result=await j.h.settle(controller.run());
+  assert.equal(controller.accepts(result),true);assert.equal(j.b.accepts(proof),true);
+  revoke(j);
+  assert.equal(controller.accepts(result),false);assert.equal(controller.state,'failed');
+  assert.equal(j.b.accepts(proof),false);assert.equal(j.b.state,'failed');
+  assert.equal(controller.accepts(result),false);
+ });
+}

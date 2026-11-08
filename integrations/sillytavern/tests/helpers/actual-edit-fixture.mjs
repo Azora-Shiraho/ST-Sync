@@ -53,6 +53,9 @@ export function actualEditFixture({ failure, reasoningVisible=true, unknown=fals
         promptStorage:{setItem:async()=>{await sleep(4);log.push('prompt');if(failure==='prompt')throw Error('prompt');}},itemizedPrompts:[],
         div:node('root'),log,
     };
+    // Explicit legacy storage-driver pass-through doubles; joint tests use actual writers.
+    c.tokenCacheWriter={setItem:(...args)=>c.objectStore.setItem(...args)};c.tokenCacheLifecycle={closed:false};
+    c.promptWriter={setItem:(...args)=>c.promptStorage.setItem(...args)};c.itemizedPromptsLifecycle={closed:false};
     vm.createContext(c);
     let source=read('public/scripts/sync-edit-completion.js').replace('export const','const');
     for(const name of ['hasUnsupportedNormalRegex','createMessageEditCompletionCandidate','updateMessage','messageEditAuto','messageEditDone','messageEditDoneImpl','saveChatConditional','saveChatConditionalImpl']) source+='\n'+fn(script,name);

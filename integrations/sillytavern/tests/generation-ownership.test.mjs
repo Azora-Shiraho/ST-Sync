@@ -11,7 +11,13 @@ const main=await readFile(new URL('public/script.js',base),'utf8');
 const read=p=>readFile(new URL(p,base),'utf8');
 const stats=await read('public/scripts/stats.js'), tokens=await read('public/scripts/tokenizers.js');
 function extract(s,a,b='\n/**'){const i=s.indexOf(a);assert(i>=0,a);const j=s.indexOf(b,i);assert(j>i,b);return s.slice(i,j).replace(/^export /gm,'');}
-function ctx(extra={}){return vm.createContext({console,getRequestHeaders:()=>({}),...extra});}
+function ctx(extra={}){const c=vm.createContext({console,getRequestHeaders:()=>({}),...extra});
+    // Explicit ordinary-mode storage driver bindings for extracted save functions.
+    // These retain the driver's Promise/rejection; storage ownership is tested separately.
+    c.tokenCacheWriter={setItem:(...args)=>c.objectStore.setItem(...args)};c.tokenCacheLifecycle={closed:false};
+    c.promptWriter={setItem:(...args)=>c.promptStorage.setItem(...args)};c.itemizedPromptsLifecycle={closed:false};
+    return c;
+}
 const defer=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const turn=()=>new Promise(r=>setImmediate(r));
 test('private owners: no forgery, cross-authority use or reuse; stop denies roots but accepts already-owned children',async()=>{

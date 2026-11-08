@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Trusted local composition only. No network authority, source proof, or resume.
-const gaps = Object.freeze(['complete-browser-editors-and-storage', 'all-generation-and-event-paths',
+const gaps = Object.freeze(['non-native-input-and-unsupported-browser-storage', 'all-generation-and-event-paths',
     'all-server-writers-and-uploads', 'authenticated-browser-control-channel',
     'external-writer-exclusion-and-native-seal', 'cross-device-recovery']);
 const thenable = value => value != null && typeof value.then === 'function';
@@ -23,8 +23,17 @@ function saved(result, scope) {
  * supplied by the private loader; no arbitrary completion callback or serialized
  * receipt can authorize its completion. This is not source identity proof.
  */
-export function createScopedBrowserParticipant({ scheduler, generation, edit, editRoot,
+export function createScopedBrowserParticipant({ scheduler, generation, edit, editRoot, inputFence, browserCacheParticipant,
     assertEventsReady, drainEvents, abortEvents, documentIdentity, currentDocument }) {
+    const freezeInput = method(inputFence, 'freeze'), assertInput = method(inputFence, 'assertFrozen');
+    const acceptsInput = method(inputFence, 'accepts'), abortInput = method(inputFence, 'abort');
+    const stopCache = method(browserCacheParticipant, 'stop'), drainCache = method(browserCacheParticipant, 'drain');
+    const abortCache = method(browserCacheParticipant, 'abort'), assertCache = method(browserCacheParticipant, 'assertCompleted');
+    let inputReceipt;
+    const inputIdentity = () => {
+        const current = sync(assertInput, 'input-state');
+        if (current !== inputReceipt || !sync(() => acceptsInput(inputReceipt), 'input-receipt')) throw new Error('Foreign input receipt');
+    };
     const stopScheduler = method(scheduler, 'stop'), drainScheduler = method(scheduler, 'drain');
     const stopGeneration = method(generation, 'stop'), drainGeneration = method(generation, 'drain');
     const freezeEdit = method(edit, 'freeze'), completeEdit = method(edit, 'complete');
@@ -33,7 +42,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
         || !documentIdentity || typeof documentIdentity !== 'object') throw new TypeError('Missing scoped browser capabilities');
     const identity = () => { if (currentDocument() !== documentIdentity) throw new Error('stale-browser-document'); };
     identity();
-    let state = 'open', receipt, failure, failed = false, eventsFlight;
+    let state = 'open', receipt, cacheReceipt, failure, failed = false, eventsFlight;
     function closeEvents(timeoutMs) {
         if (!eventsFlight) {
             try { eventsFlight = Promise.resolve(drainEvents({timeoutMs})); }
@@ -47,17 +56,19 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
         state = 'frozen';
         const errors = [];
         // Always attempt every mutation admission, including on partial closure.
-        for (const [name, close] of [['generation', stopGeneration], ['scheduler', stopScheduler],
-            ['edit', () => freezeEdit(editRoot)]]) {
+        for (const [name, close] of [['input', () => { inputReceipt = freezeInput(); if (thenable(inputReceipt)) return inputReceipt; inputIdentity(); }],
+            ['generation', stopGeneration], ['scheduler', stopScheduler],
+            ['edit', () => freezeEdit(editRoot)], ['cache', stopCache]]) {
             try { sync(close, name); } catch (error) { errors.push(error); }
         }
         try { identity(); sync(assertEventsReady, 'events'); } catch (error) { errors.push(error); }
         if (errors.length) { abort(new AggregateError(errors, 'Browser freeze failed')); throw failure; }
     }
     function abort(error) {
-        if (state === 'drained') return;
         state = 'failed';
         if (!failed) { failed = true; failure = error; }
+        try { sync(() => abortInput(failure), 'input-abort'); } catch { /* Original failure wins. */ }
+        try { sync(() => abortCache(failure), 'cache-abort'); } catch { /* Original failure wins. */ }
         // Revoke the real edit owner even while its HTTP/cache await is pending.
         try { sync(() => cancelEdit(failure), 'edit-cancel'); } catch { /* Original failure wins. */ }
         try { sync(() => abortEvents(failure), 'event-abort'); } catch { /* Still preserve original failure. */ }
@@ -75,10 +86,11 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
             assertActive();
             if (Date.now() >= end) throw new Error('Browser deadline exceeded');
             identity();
+            inputIdentity();
         };
         try {
             assertPhase();
-            const generated = await drainGeneration({timeoutMs});
+            const generated = await drainGeneration({timeoutMs: end - Date.now()});
             assertPhase();
             if (generated?.scope !== 'explicit-generation-children-only' || generated.productionEligible !== false) throw new Error('Invalid generation receipt');
             const scheduled = await drainScheduler();
@@ -93,12 +105,28 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
             assertPhase();
             if (events?.schema !== 1 || events.scope !== 'shared-core-events-only' || events.productionEligible !== false
                 || events.fullStateComplete !== false) throw new Error('Invalid scoped event result');
+            const cached = await drainCache({timeoutMs: end - Date.now()});
+            assertPhase();
+            sync(() => assertCache(cached), 'cache-receipt');
+            if (cached?.schema !== 1 || cached.scope !== 'token-and-itemized-cache-only'
+                || cached.productionEligible !== false || cached.fullStateComplete !== false) throw new Error('Invalid cache scope');
+            assertPhase();
+            cacheReceipt = cached;
             state = 'drained';
             receipt = Object.freeze({scope: 'local-browser-prerequisites', productionEligible: false});
             return receipt;
         } catch (error) { abort(error); throw failure; }
     }
-    return Object.freeze({freeze, drain, abort, accepts: value => receipt !== undefined && value === receipt,
+    function accepts(value) {
+        if (failed || state !== 'drained' || receipt === undefined || value !== receipt) return false;
+        try {
+            identity();
+            inputIdentity();
+            sync(() => assertCache(cacheReceipt), 'cache-receipt');
+            return !failed && state === 'drained';
+        } catch (error) { abort(error); return false; }
+    }
+    return Object.freeze({freeze, drain, abort, accepts,
         get state() { return state; }});
 }
 
@@ -107,7 +135,7 @@ export function createScopedContinuityController({ browser, server }) {
     const freeze = method(browser, 'freeze'), drain = method(browser, 'drain');
     const accepts = method(browser, 'accepts'), abort = method(browser, 'abort');
     const closeServer = method(server, 'stopAndDrain');
-    let state = 'open', flight, result;
+    let state = 'open', flight, result, completedBrowserReceipt;
     function run({timeoutMs = 5000, signal} = {}) {
         if (flight) return flight;
         if (state !== 'open') throw new Error('Continuity run already closing');
@@ -152,12 +180,15 @@ export function createScopedContinuityController({ browser, server }) {
             assertActive();
             const serverReceipt = await close();
             assertActive();
+            if (!accepts(browserReceipt)) throw new Error('Revoked browser receipt');
+            assertActive();
             if (serverReceipt?.kind !== 'scoped-server-drain-result' || serverReceipt.productionEligible !== false
                 || serverReceipt.fullApplicationConsistency !== false || serverReceipt.scopes?.length !== 6) throw new Error('Invalid scoped server result');
             result = Object.freeze({schema: 1, kind: 'local-scoped-continuity-result', productionEligible: false,
                 fullApplicationConsistency: false, exportReady: false, gaps,
                 scopes: Object.freeze(['local-browser-prerequisites', ...serverReceipt.scopes.map(x => x.scope)])});
             assertActive();
+            completedBrowserReceipt = browserReceipt;
             state = 'drained';
             return result;
         });
@@ -168,6 +199,17 @@ export function createScopedContinuityController({ browser, server }) {
         catch (error) { start.resolve({ok: false, error}); }
         return flight;
     }
-    return Object.freeze({run, accepts: value => result !== undefined && state === 'drained' && value === result,
+    function acceptsResult(value) {
+        if (result === undefined || state !== 'drained' || value !== result) return false;
+        try {
+            if (!sync(() => accepts(completedBrowserReceipt), 'browser-receipt')) throw new Error('Revoked browser receipt');
+            return state === 'drained';
+        } catch (error) {
+            state = 'failed';
+            try { abort(error); } catch { /* Revocation stays terminal. */ }
+            return false;
+        }
+    }
+    return Object.freeze({run, accepts: acceptsResult,
         get state() { return state; }});
 }

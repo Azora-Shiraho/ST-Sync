@@ -17,7 +17,12 @@ const prompts = await read(candidate, 'public/scripts/itemized-prompts.js');
 const extract=(s,a,b='\n/**')=>{const i=s.indexOf(a);assert(i>=0,a);const j=s.indexOf(b,i);assert(j>i,b);return s.slice(i,j).replace(/^export /gm,'');};
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{resolve,promise};};
 const turn=()=>new Promise(r=>setImmediate(r));
-function context(extra={}) {const c={ console:{log(){},error(){},trace(){},debug(){}},localStorage:{getItem:()=>null}, ...extra};vm.createContext(c);return c;}
+function context(extra={}) {const c={ getCurrentChatId:()=> 'chat', console:{log(){},error(){},trace(){},debug(){}},localStorage:{getItem:()=>null}, ...extra};
+    // Explicit ordinary-mode storage driver bindings for extracted save functions.
+    // These retain the driver's Promise/rejection; storage ownership is tested separately.
+    c.tokenCacheWriter={setItem:(...args)=>c.objectStore.setItem(...args)};c.tokenCacheLifecycle={closed:false};
+    c.promptWriter={setItem:(...args)=>c.promptStorage.setItem(...args)};c.itemizedPromptsLifecycle={closed:false};
+vm.createContext(c);return c;}
 async function loadEmitter(c, source = emitter) {
  const cache = new Map();
  const create = (name, contents) => {

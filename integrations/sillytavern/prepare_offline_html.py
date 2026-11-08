@@ -25,6 +25,8 @@ def transform(data):
         if text.count(old) != 1:
             raise ValueError('Missing or duplicated module root')
         text = text.replace(old, '<script type="module" src="scripts/stsync-offline-entry.js"></script>' if index == 0 else '')
+    # A parser-blocking script precedes every library and inline event binding.
+    text = text.replace('<base href="/">', '<base href="/">\n    <script src="scripts/stsync-input-fence-early.js"></script>', 1)
     return text.encode('utf-8')
 if __name__ == '__main__':
     source, target = map(Path, sys.argv[1:])

@@ -1,4 +1,5 @@
 import vm from 'node:vm';
+import { AsyncResource } from 'node:async_hooks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,7 +43,7 @@ export async function fixture(t, hooks = {}) {
         stsyncCharacterCacheRequire: undefined,
         globalThis:{DATA_ROOT:dir},useDiskCache:true,isAndroid:false,memoryCache:new Map(),storage: hooks.realStorage ? require('../vendor/node-persist/src/node-persist.js') : storage,
         getUserDirectories:() => ({characters}),parse:async()=> {events.push('parse'); await hooks.parse?.(); return 'card';},
-        setInterval(fn) { const timer={fn,cleared:false};timers.push(timer);return timer; },clearInterval(timer){timer.cleared=true;},
+        setInterval(fn) { const timer={fn:AsyncResource.bind(fn),cleared:false};timers.push(timer);return timer; },clearInterval(timer){timer.cleared=true;},
         tryReadImage:async()=>Buffer.from('png'),parseImageBuffer:async()=>Buffer.from('png'),write:()=>Buffer.from('card'),
         writeFileAtomicSync(file,data){ if(hooks.write) hooks.write(); fs.writeFileSync(file,data); },
     });

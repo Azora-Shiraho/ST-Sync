@@ -38,13 +38,20 @@ try {
     test('candidate closure and deterministic output ordering', () => {
         report = api.verifyOverlay(upstream, candidate, { ...baseline, files: [...baseline.files].reverse() }, manifest);
         assert.deepEqual(report, first);
-        assert.equal(report.staticReachableCount, 17);
-        assert.equal(report.literalImportReachableCount, 174);
-        assert.equal(report.edges.length, 986);
+        assert.equal(report.staticReachableCount, 19);
+        assert.equal(report.literalImportReachableCount, 177);
+        assert.equal(report.edges.length, 994);
         assert.equal(report.productionEnabled, false);
         assert.equal(report.runtimeExecuted, false);
         assert.equal(report.runtimeClosureComplete, false);
         assert.notEqual(report.htmlTransform.originalSha256, report.htmlTransform.transformedSha256);
+        const dormant = 'public/scripts/stsync-cache-participant.js';
+        assert.ok(!report.literalReachable.includes(dormant));
+        assert.deepEqual(report.dormantCandidateDependencies.roots, [dormant]);
+        assert.deepEqual(report.dormantCandidateDependencies.reachable, [dormant]);
+        assert.equal(report.dormantCandidateDependencies.edges.length, 2);
+        assert.equal(report.dormantCandidateDependencies.startupRegistered, false);
+        assert.equal(report.dormantCandidateDependencies.runtimeExecuted, false);
     });
     test('unsafe output paths, duplicate entries and digest metadata rejected', () => {
         for (const name of ['../escape.js', '/absolute.js', 'public//x.js', 'public/a\\x.js']) {
@@ -73,6 +80,9 @@ try {
         const transformed = api.transformHtml(html).toString('utf8');
         assert.equal((transformed.match(/type="module"/g) || []).length, 1);
         assert.ok(transformed.includes('scripts/stsync-offline-entry.js'));
+        assert.equal((transformed.match(/<script\b/g) || []).length, 17);
+        assert.equal(transformed.indexOf('<script src="scripts/stsync-input-fence-early.js">'), transformed.indexOf('<script'));
+        assert.equal(crypto.createHash('sha256').update(transformed).digest('hex'), '4ce87fc52e35f364e8dc0ee5cdb786fb8cb93d74497b177f718e8f9bf9ba611a');
     });
     const entry = 'public/scripts/stsync-offline-entry.js';
     const target = path.join(candidate, entry);
@@ -112,6 +122,21 @@ try {
     });
     test('hash-consistent escaping import rejected', () => {
         addedImport("import '../../../outside.js';", /escapes public|Unsafe overlay path/);
+    });
+    for (const [name, statement, pattern] of [
+        ['unlisted relative', "import './stsync-missing-review-probe.js';", /Missing or unlisted candidate import/],
+        ['new bare', "import 'unlisted-package';", /New unlisted bare/],
+        ['computed dynamic', 'import(globalThis.unlistedModule);', /New unlisted computed/],
+        ['escaping', "import '../../../outside.js';", /escapes public|Unsafe overlay path/],
+    ]) test(`hash-consistent dormant module ${name} import rejected`, () => {
+        const dormant = 'public/scripts/stsync-cache-participant.js';
+        const file = path.join(candidate, dormant), before = fs.readFileSync(file);
+        const after = Buffer.concat([before, Buffer.from('\n' + statement + '\n')]);
+        const changed = structuredClone(baseline);
+        changed.files.find(row => row.path === dormant).output_sha256 = crypto.createHash('sha256').update(after).digest('hex');
+        fs.writeFileSync(file, after);
+        try { assert.throws(() => api.verifyOverlay(upstream, candidate, changed, manifest), pattern); }
+        finally { fs.writeFileSync(file, before); }
     });
     test('reports cannot overwrite either source tree, baseline, or existing output', () => {
         for (const output of [path.join(candidate, 'new-report.json'), target, baselinePath]) {
