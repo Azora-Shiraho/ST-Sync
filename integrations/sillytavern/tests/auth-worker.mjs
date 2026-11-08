@@ -69,13 +69,64 @@ try {
   host.terminate();request.method='POST';request.path='/api/users/logout';const res=response();let admitted=false;await ctx.setUserDataMiddleware(request,res,()=>admitted=true);assert.equal(admitted,true);
   request.path='/logout';await route('users-private.js','logout')(request,res);assert.equal(res.code,204);assert.equal(request.session,null);assert.equal(host.state,'terminal');console.log('PASS',mode);throw done;
  }
+
+ if(mode==='grant-budget'){
+  for(let i=1;i<16;i++)await login();
+  await assert.rejects(login());assert.equal(host.state,'terminal');console.log('PASS',mode);throw done;
+ }
+ if(mode==='grant-release'){
+  for(let i=0;i<32;i++){const fresh=await login();host.logout(fresh);}
+  assert.equal(host.state,'ready');console.log('PASS',mode);throw done;
+ }
+ if(mode==='listener-budget'){
+  const unsub=host.subscribe(()=>{});unsub();
+  for(let i=0;i<128;i++)host.subscribe(()=>{});
+  assert.throws(()=>host.subscribe(()=>{}));assert.equal(host.state,'terminal');console.log('PASS',mode);throw done;
+ }
+ if(mode==='document-budget' || mode==='document-release'){
+  request.session.stsyncDocumentSession='test-document-session';
+  const binding={bootId:'test-boot',user:'alice',session:'test-document-session'};
+  for(let i=0;i<128;i++)host.bindDocument(request,{...binding,document:'document-'+i});
+  if(mode==='document-budget'){assert.throws(()=>host.bindDocument(request,{...binding,document:'overflow'}));assert.equal(host.state,'terminal');}
+  else {
+   host.logout(request);const fresh=await login();await observe(fresh);fresh.session.stsyncDocumentSession='test-document-session';
+   host.bindDocument(fresh,{...binding,document:'replacement'});assert.equal(host.state,'ready');
+  }
+  console.log('PASS',mode);throw done;
+ }
  const cookieCopy=JSON.parse(JSON.stringify(request.session));
  if(mode==='old-boot'){
   const child=spawnSync(process.execPath,[new URL('./auth-worker.mjs',import.meta.url).pathname,'restart-replay',JSON.stringify(cookieCopy)],{env:process.env,encoding:'utf8',timeout:10000});assert.equal(child.status,0,child.stderr);assert.match(child.stdout,/PASS restart-replay/);console.log('PASS',mode);throw done;
  }
  const fence=new CandidatePageFence();const html=fence.renderDocument(request,'<head></head>',{controlTransport:true});const document=html.match(/stsync-page-ticket" content="([^"]+)/)[1];
  const binding=fence.controlDocument(document,'alice',request.session.stsyncDocumentSession);assert.equal(host.current(binding),true);
- const server={async stopAndDrain(){fence.closeAdmission();if(mode==='during-drain')await new Promise(r=>drainRelease=r);return {schema:1,kind:'scoped-server-drain-result',productionEligible:false,fullApplicationConsistency:false,scopes:['settings','chats','stats','characters','groups','worldInfo','uploads'].map(participant=>({participant,scope:'fixture-server-scope'}))}}};
+ if(mode.startsWith('observation-')){
+  const firstProfile=request.user.profile, firstSession=request.session;
+  let fresh;
+  const count=mode==='observation-budget'?4095:1300;
+  for(let i=0;i<count;i++){
+   fresh={session:JSON.parse(JSON.stringify(firstSession))};await observe(fresh);
+   assert.notEqual(fresh.user.profile,firstProfile);
+   assert.notEqual(fresh.session,firstSession);
+  }
+  assert.equal(host.current(binding),true);
+  if(mode==='observation-budget'){
+   // Re-observing the same pair at the exact budget is not new retention.
+   for(let i=0;i<16;i++)host.observeRequest(fresh);
+   assert.equal(host.current(binding),true);
+   await assert.rejects(observe({session:JSON.parse(JSON.stringify(firstSession))}));
+   assert.equal(host.state,'terminal');assert.equal(host.current(binding),false);
+  }else if(mode==='observation-old-profile'){
+   firstProfile.enabled=false;assert.equal(host.current(binding),false);assert.equal(host.state,'terminal');
+  }else if(mode==='observation-old-session'){
+   firstSession.version='changed';assert.equal(host.current(binding),false);assert.equal(host.state,'terminal');
+  }else if(mode==='observation-logout'){
+   host.logout(fresh);assert.equal(host.current(binding),false);
+   await observe({session:JSON.parse(JSON.stringify(firstSession))});assert.equal(host.current(binding),false);
+  }
+  console.log('PASS',mode);throw done;
+ }
+ const server={async stopAndDrain(){fence.closeAdmission();if(mode==='during-drain')await new Promise(r=>drainRelease=r);return {schema:1,kind:'scoped-server-drain-result',productionEligible:false,fullApplicationConsistency:false,scopes:['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat'].map(participant=>({participant,scope:'fixture-server-scope'}))}}};
  const control=createPinnedScopedCommandControl({pageFence:fence,server,origin:'http://localhost',csrfEnabled:true});
  const run=control.begin({document,user:'alice',session:binding.session,job:'auth-test',timeoutMs:mode==='timeout'?15:2000});
  async function call(url,body){const res=response();await control.handle({method:'POST',path:url,headers:{origin:'http://localhost','sec-fetch-site':'same-origin','content-type':'application/json','x-csrf-token':request.session?.csrfToken,'x-stsync-page':document},session:request.session,user:request.user,body},res);return res;}

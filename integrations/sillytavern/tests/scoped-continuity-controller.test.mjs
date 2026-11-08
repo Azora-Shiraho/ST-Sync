@@ -1,4 +1,4 @@
-// Actual private startup wiring and seven real candidate controllers, not a browser handshake.
+// Actual private startup wiring and eight real candidate controllers, not a browser handshake.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -16,6 +16,7 @@ const tree = process.env.STSYNC_PATCHED_TREE;
 if (!tree) throw new Error('Missing actual patched tree');
 const { CandidatePageFence } = await import(pathToFileURL(path.join(tree, 'src/stsync/page-fence.mjs')));
 const { createScopedServerDrain } = await import(pathToFileURL(path.join(tree, 'src/stsync/server-drain-coordinator.mjs')));
+const { createHeartbeatLifecycle, HEARTBEAT_SCOPE } = await import(pathToFileURL(path.join(tree, 'src/stsync/heartbeat-lifecycle.mjs')));
 const {createCharacterUploadLifecycle, bindCharacterUploadOperation, UPLOAD_SCOPE} = await import(pathToFileURL(path.join(tree, 'src/stsync/character-upload-lifecycle.mjs')));
 // Explicit unused multipart parser boundary. These tests exercise real lifecycle construction/drain, not parsing.
 const multer = () => ({single:()=>()=>{throw Error('Multipart parser not provisioned in this fixture');}});
@@ -56,7 +57,7 @@ async function fixture(t, options={}) {
         createPinnedScopedCommandControl() { assert.fail('Disabled command boundary must not construct a transport'); },
         // Explicit pinned-dependency verification boundary; parser contract is tested separately.
         bindPinnedUploadDependency:value=>value,stsyncCreateRequire:()=>({}),
-        path, cliArgs:{dataRoot:characters.dir}, UPLOADS_DIRECTORY:'uploads', multer:options.multer??multer, createCharacterUploadLifecycle, UPLOAD_SCOPE,
+        createHeartbeatLifecycle, HEARTBEAT_SCOPE, path, cliArgs:{dataRoot:characters.dir,heartbeatInterval:0}, UPLOADS_DIRECTORY:'uploads', multer:options.multer??multer, createCharacterUploadLifecycle, UPLOAD_SCOPE,
         process: { env: { STSYNC_OFFLINE_SCOPED_DRAIN: '1' } }, CandidatePageFence, createScopedServerDrain:trackedCoordinator,
         enableStatsDrain: stats.ns.enableStatsDrain,
         enableSettingsBackupLifecycle: settings.api.enableSettingsBackupLifecycle,
@@ -69,6 +70,8 @@ async function fixture(t, options={}) {
     assert.equal(vm.runInContext('stsyncControlEnabled', context), false);
     assert.equal(vm.runInContext('stsyncCommandEnabled', context), false);
     assert.equal(vm.runInContext('stsyncCommand', context), null);
+    // The complete postSetupTasks host is covered separately; this fixture starts the real disabled heartbeat participant.
+    vm.runInContext('stsyncHeartbeatDrain.start()', context);
     const coordinator = vm.runInContext('stsyncScopedServerDrain', context);
     const pageFence = vm.runInContext('stsyncPageFence', context);
     return { settings, chats, stats, characters, groups, worlds, coordinator, pageFence, uploads:vm.runInContext('stsyncUploadDrain',context) };
@@ -112,7 +115,7 @@ async function setup(t, options) {
     return {f,b,controller};
 }
 
-test('real scheduler, edit gate and generation ownership precede actual seven-domain shutdown', async t => {
+test('real scheduler, edit gate and generation ownership precede actual eight-domain shutdown', async t => {
     const {f,b,controller} = await setup(t);
     const block = deferred();
     const generating = b.generation.run(async () => {await block.promise; b.log.push('generation-end');});
@@ -276,7 +279,7 @@ async function jointSetup(t,options={}) {
  const controller=createScopedContinuityController({browser:b,server:f.coordinator});
  return {f,h,e,b,controller,log,stale:()=>{current={};}};
 }
-test('actual normal Generate, staged message edit and shared real callbacks precede seven server drains',async t=>{
+test('actual normal Generate, staged message edit and shared real callbacks precede eight server drains',async t=>{
  const blocked=deferred(),entered=deferred();
  const j=await jointSetup(t,{request:async url=>{if(url==='/api/backends/text-completions/generate'){entered.resolve();await blocked.promise;}}});
  const generating=j.h.run();await entered.promise;
@@ -335,7 +338,7 @@ for(const phase of ['generation','final-cache'])test(`actual joint cancellation 
  assert.throws(()=>j.e.gate.assert(),/frozen/);
 });
 
-test('actual shared edit descendant failure prevents final save and closes seven server domains',async t=>{
+test('actual shared edit descendant failure prevents final save and closes eight server domains',async t=>{
  const j=await jointSetup(t);await j.h.settle(j.h.run());
  // Actual owned logprobs timer rejects at its DOM query boundary after model edit.
  j.h.logprobs.c.$=()=>{throw Error('edit-render-failed');};
@@ -510,7 +513,7 @@ for (const defect of ['browser-abort','document-replacement','root-replacement',
 }
 
 
-test('actual Generate clear, Ross listener and draft flush precede upload business completion and seven drains',async t=>{
+test('actual Generate clear, Ross listener and draft flush precede upload business completion and eight drains',async t=>{
  const stream=new PassThrough(),parsed=deferred(),business=deferred();
  // Multer parser contract boundary only. Real lifecycle creates wx files and owns pipeline cleanup.
  const parser=options=>({single:field=>{
@@ -604,7 +607,7 @@ verifySourceFixture();
 const uploadSourceRequire=createUploadSourceRequire(new URL('./vendor/multer-source/source-fixture/entry.cjs',import.meta.url));
 const {bindPinnedUploadDependency:bindRealUploadDependency}=await import(pathToFileURL(path.join(tree,'src/stsync/character-upload-lifecycle.mjs')));
 const realSourceMulter=bindRealUploadDependency(uploadSourceRequire('multer'),uploadSourceRequire);
-for(const defect of ['none','truncated'])test(`real source multipart and actual create route join account storage and seven drains: ${defect}`,async t=>{
+for(const defect of ['none','truncated'])test(`real source multipart and actual create route join account storage and eight drains: ${defect}`,async t=>{
  const j=await jointSetup(t,{multer:realSourceMulter}),business=deferred(),entered=deferred();
  const boundary='stage11-real-joint';
  const req=Object.assign(new PassThrough(),{method:'POST',path:'/api/characters/create',query:{},headers:{'content-type':`multipart/form-data; boundary=${boundary}`,'transfer-encoding':'chunked'},user:{profile:{handle:'alice'},directories:{characters:j.f.characters.characters,chats:path.join(j.f.characters.dir,'chats')}}});

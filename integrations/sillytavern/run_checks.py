@@ -88,7 +88,7 @@ def main():
     summary['candidate_graph_unchanged'] = True
     summary['html_fixture_input'] = {'path': 'public/index.html', 'sha256': HTML_SHA256, 'production_html_modified': False}
     summary['source_unchanged'] = True
-    summary['scope'] = 'fixed core browser storage and private save participants; actual per-boot password/session authorization host with scoped account revocation; real-source multipart and seven server scopes; V8 source linkage only; no production/source/export authority and no whole-browser/writer closure'
+    summary['scope'] = 'fixed core browser storage and private save participants; actual per-boot password/session authorization host with scoped account revocation; real-source multipart, bounded authorization polling and eight server scopes including heartbeat; V8 source linkage only; no production/source/export authority and no whole-browser/writer closure'
     (evidence / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(json.dumps(summary, indent=2))
     return 0

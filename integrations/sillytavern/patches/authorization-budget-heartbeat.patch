@@ -1,0 +1,245 @@
+--- a/public/scripts/stsync-scoped-browser-participant.mjs
++++ b/public/scripts/stsync-scoped-browser-participant.mjs
+@@ -215,7 +215,7 @@
+             if (!accepts(browserReceipt)) throw new Error('Revoked browser receipt');
+             assertActive();
+             if (serverReceipt?.kind !== 'scoped-server-drain-result' || serverReceipt.productionEligible !== false
+-                || serverReceipt.fullApplicationConsistency !== false || serverReceipt.scopes?.length !== 7) throw new Error('Invalid scoped server result');
++                || serverReceipt.fullApplicationConsistency !== false || serverReceipt.scopes?.length !== 8) throw new Error('Invalid scoped server result');
+             result = Object.freeze({schema: 1, kind: 'local-scoped-continuity-result', productionEligible: false,
+                 fullApplicationConsistency: false, exportReady: false, gaps,
+                 scopes: Object.freeze(['local-browser-prerequisites', ...serverReceipt.scopes.map(x => x.scope)])});
+--- a/public/scripts/stsync-scoped-command-client.js
++++ b/public/scripts/stsync-scoped-command-client.js
+@@ -12,6 +12,18 @@
+         if(state==='failed'||document!==page||Date.now()>=end)throw Error('scoped-client-revoked');
+         if(localReceipt!==undefined&&sync(()=>browser.accepts(localReceipt))!==true)throw Error('scoped-local-proof-revoked');
+     };
++    function waitForPoll() {
++        // No overlapping poll requests or orphan sleep after abort/deadline.
++        return new Promise((resolve,reject)=>{
++            const signal=controller.signal;
++            let delay;
++            const cleanup=()=>{clearTimeout(delay);signal.removeEventListener('abort',aborted);};
++            const aborted=()=>{cleanup();reject(Error('scoped-client-cancelled'));};
++            if(signal.aborted){aborted();return;}
++            signal.addEventListener('abort',aborted,{once:true});
++            delay=setTimeout(()=>{cleanup();resolve();},Math.min(250,Math.max(1,end-Date.now())));
++        });
++    }
+     async function run({signal}={}) {
+         if(used)throw Error('scoped-client-once');used=true;
+         controller=new AbortController();
+@@ -42,7 +54,7 @@
+             await ack(1);state='awaiting-server';
+             for(;;){
+                 assertLocal();const response=await post('poll',{...identity,sequence:2});assertLocal();
+-                if(response.status===204){await new Promise(r=>setTimeout(r,10));continue;}
++                if(response.status===204){await waitForPoll();continue;}
+                 if(!response.ok)throw Error('scoped-recheck-denied');const recheck=await response.json();valid(recheck,3,'recheck-scoped');
+                 if(['job','round','nonce','deadline'].some(k=>recheck[k]!==command[k]))throw Error('scoped-round-changed');break;
+             }
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -1,3 +1,4 @@
++import { createHeartbeatLifecycle, HEARTBEAT_SCOPE } from './stsync/heartbeat-lifecycle.mjs';
+ import { pinnedAuthorization } from './stsync/pinned-authorization.mjs';
+ import { router as stsyncUsersPrivateRouter } from './endpoints/users-private.js';
+ import { createPinnedScopedCommandControl } from './stsync/pinned-scoped-command.mjs';
+@@ -134,6 +135,7 @@
+ // Private partial server coordinator only; no browser handshake or source proof.
+ const uploadsPath = path.join(cliArgs.dataRoot, UPLOADS_DIRECTORY);
+ const stsyncUploadDrain = stsyncScopedDrainEnabled ? createCharacterUploadLifecycle({ multer: bindPinnedUploadDependency(multer, stsyncCreateRequire(import.meta.url)), destination: path.resolve(uploadsPath), characterController: stsyncCharacterDrain }) : null;
++const stsyncHeartbeatDrain = stsyncScopedDrainEnabled ? createHeartbeatLifecycle({ dataRoot: cliArgs.dataRoot, intervalSeconds: cliArgs.heartbeatInterval }) : null;
+ const stsyncScopedServerDrain = stsyncScopedDrainEnabled ? createScopedServerDrain({
+     pageFence: stsyncPageFence,
+     bindings: {
+@@ -144,6 +146,7 @@
+         groups: { controller: stsyncGroupDrain, scope: 'groups-audited-entries' },
+         worldInfo: { controller: stsyncWorldInfoDrain, scope: 'worldinfo-audited-entries' },
+         uploads: { controller: stsyncUploadDrain, scope: UPLOAD_SCOPE },
++        heartbeat: { controller: stsyncHeartbeatDrain, scope: HEARTBEAT_SCOPE },
+     },
+ }) : null;
+ void stsyncScopedServerDrain;
+@@ -479,7 +482,9 @@
+         }
+     }
+ 
+-    if (cliArgs.heartbeatInterval > 0) {
++    if (stsyncHeartbeatDrain) {
++        stsyncHeartbeatDrain.start();
++    } else if (cliArgs.heartbeatInterval > 0) {
+         // Convert seconds to milliseconds for the timer
+         const intervalMs = cliArgs.heartbeatInterval * 1000;
+         const heartbeatPath = path.join(globalThis.DATA_ROOT, 'heartbeat.json');
+--- /dev/null
++++ b/src/stsync/heartbeat-lifecycle.mjs
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: Apache-2.0
++// Fixed server-main heartbeat only; no external-process or directory authority.
++import fs from 'node:fs';
++import path from 'node:path';
++
++export const HEARTBEAT_SCOPE = 'server-main-heartbeat.json';
++export function createHeartbeatLifecycle({ dataRoot, intervalSeconds }) {
++    if (typeof dataRoot !== 'string' || !path.isAbsolute(dataRoot)
++        || typeof intervalSeconds !== 'number' || !Number.isFinite(intervalSeconds)
++        || intervalSeconds < 0 || intervalSeconds * 1000 > 2147483647) {
++        throw new TypeError('Unsupported heartbeat configuration');
++    }
++    const target = path.join(dataRoot, 'heartbeat.json');
++    let state = 'uninitialized', timer, failure, receipt;
++    let failed = false;
++    function fail(error) {
++        if (!failed) { failed = true; failure = error; }
++        state = 'failed'; clearInterval(timer);
++    }
++    function write() {
++        if (state !== 'open') return;
++        try {
++            // Same synchronous write as fixed upstream. No callback can outlive it.
++            fs.writeFileSync(target, JSON.stringify({ timestamp: Date.now() }));
++        } catch (error) { fail(error); }
++    }
++    function start() {
++        if (state !== 'uninitialized') throw new Error('Heartbeat cannot start or restart');
++        state = 'open';
++        if (intervalSeconds > 0) {
++            try {
++                write();
++                if (failed) throw failure;
++                timer = setInterval(write, intervalSeconds * 1000);
++                timer.unref?.();
++            } catch (error) { fail(error); throw error; }
++        }
++    }
++    function stop() {
++        clearInterval(timer);
++        if (state === 'uninitialized') fail(new Error('Heartbeat startup not completed'));
++        else if (state === 'open') state = 'stopped';
++    }
++    async function drain() {
++        if (failed) throw failure;
++        if (state === 'drained') return receipt;
++        if (state !== 'stopped') throw new Error('Heartbeat admission is not stopped');
++        state = 'drained';
++        receipt = Object.freeze({ scope: HEARTBEAT_SCOPE, productionEligible: false,
++            fullApplicationConsistency: false, externalWritersExcluded: false });
++        return receipt;
++    }
++    return Object.freeze({ start, stop, drain, get state() { return state; } });
++}
+--- a/src/stsync/pinned-authorization.mjs
++++ b/src/stsync/pinned-authorization.mjs
+@@ -9,6 +9,10 @@
+ const version = user => createHash('shake256', {outputLength:8}).update(JSON.stringify([user.handle,user.password,user.salt])).digest('hex');
+ const fingerprint = user => createHash('sha256').update(JSON.stringify([user.handle,user.password,user.salt,user.enabled,user.admin,user.created])).digest('hex');
+ const token = () => randomBytes(32).toString('base64url');
++// Strong observations survive response completion: old references can still mutate.
++// 250ms serial polling uses at most 1201 observations in a five-minute grant.
++const observationLimit = 4096;
++const grantLimit = 16, documentLimit = 128, listenerLimit = 128;
+ const hashes = Object.freeze({
+     'package.json':'99e280d65e9f80b41531fd4b0303e06bf0f8ddd7267e39a9a012a425d3f5650c',
+     'src/node-persist.js':'036650af261ae5615387f8f813b73d1835c27daa3da0a4b7285b988b3b34eb4a',
+@@ -20,7 +24,7 @@
+ function terminate(reason='authorization-revoked') {
+     if(!enabled || state==='terminal')return;
+     state='terminal';
+-    for(const r of sessions.values())clearTimeout(r.timer);
++    for(const r of sessions.values())releaseObservations(r);
+     sessions.clear();documents.clear();
+     for(const listener of [...listeners]) {try{listener(reason);}catch{ /* All records are already revoked. */ }}
+     listeners.clear();
+@@ -35,8 +39,11 @@
+     if(!r || r.expires<=Date.now() || session.handle!==r.user || session.version!==r.version)throw deny();
+     return r;
+ }
++function releaseObservations(r) {
++    clearTimeout(r.timer);r.profiles.clear();r.sessionObjects.clear();
++}
+ function revoke(r) {
+-    clearTimeout(r.timer);sessions.delete(r.id);
++    releaseObservations(r);sessions.delete(r.id);
+     for(const [key,d] of documents)if(d.record===r)documents.delete(key);
+     for(const listener of [...listeners]){try{listener('session-revoked');}catch{}}
+ }
+@@ -88,6 +95,7 @@
+         if(Buffer.byteLength(actual)!==Buffer.byteLength(user.password) || !timingSafeEqual(Buffer.from(actual),Buffer.from(user.password)))throw deny();
+         if(request.session.handle!==user.handle || request.session.version!==version(user))throw deny();
+         const previous=sessions.get(request.session.stsyncAuthorization);if(previous)revoke(previous);
++        if(sessions.size>=grantLimit)throw deny();
+         const age=request.sessionOptions?.maxAge;
+         const duration=typeof age==='number' && age>0 ? Math.min(300000,age) : 300000;
+         const id=token();const r={id,user:user.handle,version:version(user),fingerprint:fingerprint(user),expires:Date.now()+duration,profiles:new Set(),sessionObjects:new Set()};
+@@ -105,7 +113,8 @@
+     try{
+         const r=record(request);
+         if(!request.user?.profile || fingerprint(request.user.profile)!==r.fingerprint)throw deny();
+-        if(r.profiles.size>=256 || r.sessionObjects.size>=256)throw deny();
++        if((!r.profiles.has(request.user.profile) && r.profiles.size>=observationLimit) ||
++            (!r.sessionObjects.has(request.session) && r.sessionObjects.size>=observationLimit))throw deny();
+         r.profiles.add(request.user.profile);r.sessionObjects.add(request.session);
+         requests.set(request,r);
+     }catch(e){terminate('current-request-unconfirmed');throw e;}
+@@ -113,6 +122,7 @@
+ function bindDocument(request,binding) {
+     const r=record(request);
+     if(requests.get(request)!==r || binding.user!==r.user || binding.session!==request.session.stsyncDocumentSession || !binding.bootId || !binding.document)throw deny();
++    if(!documents.has(binding.document) && documents.size>=documentLimit){terminate('document-budget-exhausted');throw deny();}
+     documents.set(binding.document,{...binding,record:r});
+ }
+ function current(binding) {
+@@ -131,7 +141,9 @@
+     if(enabled && request.method==='POST' && accountMutationPaths.has(request.path))terminate('account-mutation-intent');
+ }
+ function subscribe(listener) {
+-    alive();listeners.add(listener);return ()=>listeners.delete(listener);
++    alive();
++    if(!listeners.has(listener) && listeners.size>=listenerLimit){terminate('listener-budget-exhausted');throw deny();}
++    listeners.add(listener);return ()=>listeners.delete(listener);
+ }
+ export const pinnedAuthorization=Object.freeze({initialize,acceptPasswordLogin,observeRequest,bindDocument,current,logout,terminate,subscribe,beforeWriterFence,
+     get enabled(){return enabled;},get state(){return state;}});
+--- a/src/stsync/scoped-command-control.mjs
++++ b/src/stsync/scoped-command-control.mjs
+@@ -1,14 +1,14 @@
+ // SPDX-License-Identifier: Apache-2.0
+-// Separate offline protocol. Never installed by server-main or report-only mode.
++// Separate offline protocol; only the fixed isolated command host installs it.
+ import { randomBytes, timingSafeEqual } from 'node:crypto';
+ const token = () => randomBytes(32).toString('base64url');
+ const same = (a,b) => typeof a === 'string' && typeof b === 'string' && a.length < 257 && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a),Buffer.from(b));
+ const deny = () => new Error('scoped-command-denied');
+ const sync = f => { const x=f(); if(x?.then){Promise.resolve(x).catch(()=>{});throw deny();} return x; };
+ const keys = (x,k) => x && Object.getPrototypeOf(x) === Object.prototype && Object.keys(x).sort().join() === k.sort().join();
+-/** liveAuthorization is a REQUIRED unresolved trusted host boundary, not a request
+- * field or a supplied proof. No built-in implementation claims live session validity.
+- * A host without a real synchronous revocation oracle must not construct this.
++/** liveAuthorization is a required private host query, never a request field or proof.
++ * The pinned offline host supplies a bounded per-boot implementation; it does not
++ * establish external-writer exclusion or whole-process session authority.
+  */
+ export function createScopedCommandControl({pageFence, server, origin, csrfEnabled, liveAuthorization}) {
+     if(!csrfEnabled || new URL(origin).origin !== origin || !['http:','https:'].includes(new URL(origin).protocol) ||
+@@ -71,7 +71,7 @@
+                 // Await owned server work; the ACK does not become a private browser receipt.
+                 closeServer().then(value=>{
+                     if(state!=='server-draining')return;
+-                    try{binding();if(value?.schema!==1||value.kind!=='scoped-server-drain-result'||value.productionEligible!==false||value.fullApplicationConsistency!==false||!Array.isArray(value.scopes)||value.scopes.length!==7||['settings','chats','stats','characters','groups','worldInfo','uploads'].some((name,i)=>value.scopes[i]?.participant!==name||typeof value.scopes[i]?.scope!=='string'||!value.scopes[i].scope))throw deny();state='awaiting-recheck';}catch(e){fail(e);}
++                    try{binding();if(value?.schema!==1||value.kind!=='scoped-server-drain-result'||value.productionEligible!==false||value.fullApplicationConsistency!==false||!Array.isArray(value.scopes)||value.scopes.length!==8||['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat'].some((name,i)=>value.scopes[i]?.participant!==name||typeof value.scopes[i]?.scope!=='string'||!value.scopes[i].scope))throw deny();state='awaiting-recheck';}catch(e){fail(e);}
+                 },fail);
+                 return res.json({acceptedClaim:true,exportReady:false});
+             }
+--- a/src/stsync/server-drain-coordinator.mjs
++++ b/src/stsync/server-drain-coordinator.mjs
+@@ -2,7 +2,7 @@
+ // ST-Sync offline candidate, 2026-11-08. Trusted in-process wiring only.
+ // This joins named partial server scopes. It is not a browser controller,
+ // request-lifetime tracker, full-directory proof, or production source issuer.
+-const REQUIRED = Object.freeze(['settings', 'chats', 'stats', 'characters', 'groups', 'worldInfo', 'uploads']);
++const REQUIRED = Object.freeze(['settings', 'chats', 'stats', 'characters', 'groups', 'worldInfo', 'uploads', 'heartbeat']);
+ 
+ export function createScopedServerDrain({ pageFence, bindings }) {
+     if (!pageFence || typeof pageFence.closeAdmission !== 'function' || !bindings
