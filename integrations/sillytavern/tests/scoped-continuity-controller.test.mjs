@@ -49,10 +49,11 @@ async function fixture(t, options={}) {
     const groups = await groupWorldFixture(t, { enabled: false });
     const worlds = await groupWorldFixture(t, { name: 'worldinfo', enabled: false });
     // Execute the real disabled control flag, without constructing its unrelated transport.
-    const start = source.indexOf('const stsyncControlEnabled =');
-    const end = source.indexOf('const stsyncControl =', start);
+    const start = source.indexOf('const stsyncCommandEnabled =');
+    const end = source.indexOf('const app = express();', start);
     assert.ok(start >= 0 && end > start);
     const context = vm.createContext({
+        createPinnedScopedCommandControl() { assert.fail('Disabled command boundary must not construct a transport'); },
         // Explicit pinned-dependency verification boundary; parser contract is tested separately.
         bindPinnedUploadDependency:value=>value,stsyncCreateRequire:()=>({}),
         path, cliArgs:{dataRoot:characters.dir}, UPLOADS_DIRECTORY:'uploads', multer:options.multer??multer, createCharacterUploadLifecycle, UPLOAD_SCOPE,
@@ -66,6 +67,8 @@ async function fixture(t, options={}) {
     });
     vm.runInContext(source.slice(start, end).replaceAll('import.meta.url',JSON.stringify(pathToFileURL(path.join(tree,'src/server-main.js')).href)), context);
     assert.equal(vm.runInContext('stsyncControlEnabled', context), false);
+    assert.equal(vm.runInContext('stsyncCommandEnabled', context), false);
+    assert.equal(vm.runInContext('stsyncCommand', context), null);
     const coordinator = vm.runInContext('stsyncScopedServerDrain', context);
     const pageFence = vm.runInContext('stsyncPageFence', context);
     return { settings, chats, stats, characters, groups, worlds, coordinator, pageFence, uploads:vm.runInContext('stsyncUploadDrain',context) };
@@ -76,8 +79,8 @@ import { createScopedBrowserParticipant, createScopedContinuityController } from
 import { actualEditFixture } from './helpers/actual-edit-fixture.mjs';
 // Explicit low-level composition doubles. Actual joint tests below use real modules.
 function lowLevelClosureDoubles(calls=[]) {
- const receipt={};let cached,drafted,accounted;
- return {accountStorageParticipant:{stop(){calls.push('account');},abort(){calls.push('account-abort');},async drain(){return accounted={schema:1,scope:'account-storage-settings-only',productionEligible:false,fullStateComplete:false,exportReady:false};},assertCompleted:r=>assert.equal(r,accounted)},draftStorageParticipant:{stop(){calls.push('draft');},abort(){calls.push('draft-abort');},async drain(){return drafted={schema:1,scope:'composer-localStorage-only',productionEligible:false,fullStateComplete:false,exportReady:false};},assertCompleted:r=>assert.equal(r,drafted)},inputFence:{freeze(){calls.push('input');return receipt;},assertFrozen(){return receipt;},accepts:r=>r===receipt,abort(){calls.push('input-abort');}},
+ const receipt={};let cached,drafted,accounted,cored;
+ return {coreStorageParticipant:{stop(){calls.push('core-storage');},abort(){calls.push('core-storage-abort');},drain(){return cored={schema:1,scope:'fixed-core-storage-only',productionEligible:false,fullStateComplete:false,exportReady:false};},assertCompleted:r=>assert.equal(r,cored)},accountStorageParticipant:{stop(){calls.push('account');},abort(){calls.push('account-abort');},async drain(){return accounted={schema:1,scope:'account-storage-settings-only',productionEligible:false,fullStateComplete:false,exportReady:false};},assertCompleted:r=>assert.equal(r,accounted)},draftStorageParticipant:{stop(){calls.push('draft');},abort(){calls.push('draft-abort');},async drain(){return drafted={schema:1,scope:'composer-localStorage-only',productionEligible:false,fullStateComplete:false,exportReady:false};},assertCompleted:r=>assert.equal(r,drafted)},inputFence:{freeze(){calls.push('input');return receipt;},assertFrozen(){return receipt;},accepts:r=>r===receipt,abort(){calls.push('input-abort');}},
  browserCacheParticipant:{stop(){calls.push('cache');},abort(){calls.push('cache-abort');},async drain(){return cached={schema:1,scope:'token-and-itemized-cache-only',productionEligible:false,fullStateComplete:false};},assertCompleted:r=>assert.equal(r,cached)}};
 }
 async function browserFixture(f, options = {}) {
@@ -266,7 +269,7 @@ async function jointSetup(t,options={}) {
  h.c.chat.push({mes:'before edit',name:'Character',is_user:false,extra:{},swipe_id:0,swipes:['before edit']});
  const e=installJointEdit(h),identity={};let current=identity;
  installJointAccount(h);
- const b=createScopedBrowserParticipant({accountStorageParticipant:h.accountStorageParticipant,inputFence:h.inputFence,browserCacheParticipant:h.browserCacheParticipant,draftStorageParticipant:h.draftStorageParticipant,scheduler:e.scheduler,generation:h.c.authority.controller,
+ const b=createScopedBrowserParticipant({coreStorageParticipant:h.coreStorageParticipant,accountStorageParticipant:h.accountStorageParticipant,inputFence:h.inputFence,browserCacheParticipant:h.browserCacheParticipant,draftStorageParticipant:h.draftStorageParticipant,scheduler:e.scheduler,generation:h.c.authority.controller,
   edit:e.candidate,editRoot:e.root,documentIdentity:identity,currentDocument:()=>current,
   drainEvents:h.drainCoreGenerationEvents,abortEvents:h.profile.abortCoreGenerationEvents,
   assertEventsReady:()=>h.profile.requireCoreProfileReady(h.eventSource,[h.event_types.MESSAGE_EDITED,h.event_types.MESSAGE_UPDATED])});
@@ -306,7 +309,7 @@ test('failure closing one root still synchronously attempts every browser admiss
   edit:{freeze(){calls.push('edit');},complete(){},cancel(){calls.push('cancel');},assertCompleted(){}},
   abortEvents(){calls.push('event-abort');},drainEvents(){calls.push('event-close');},assertEventsReady(){calls.push('events');},documentIdentity:boom,currentDocument:()=>boom});
  assert.throws(()=>browser.freeze(),/Browser freeze failed/);
- assert.deepEqual(calls,['input','generation','account','scheduler','edit','cache','draft','events','input-abort','cache-abort','draft-abort','account-abort','cancel','event-abort','event-close']);assert.equal(browser.state,'failed');
+ assert.deepEqual(calls,['input','generation','core-storage','account','scheduler','edit','cache','draft','events','input-abort','cache-abort','draft-abort','account-abort','core-storage-abort','cancel','event-abort','event-close']);assert.equal(browser.state,'failed');
 });
 
 for(const phase of ['generation','final-cache'])test(`actual joint cancellation during ${phase} cannot accept late completion`,async t=>{
@@ -427,7 +430,7 @@ for(const defect of ['stale-input','cache-driver-failure'])test(`actual ${defect
 
 test('actual cache participant receipt clone cannot substitute for its private completion',async t=>{
  const j=await jointSetup(t),cache=j.h.browserCacheParticipant;await j.h.settle(j.h.run());
- const b=createScopedBrowserParticipant({accountStorageParticipant:j.h.accountStorageParticipant,inputFence:j.h.inputFence,draftStorageParticipant:j.h.draftStorageParticipant,
+ const b=createScopedBrowserParticipant({coreStorageParticipant:j.h.coreStorageParticipant,accountStorageParticipant:j.h.accountStorageParticipant,inputFence:j.h.inputFence,draftStorageParticipant:j.h.draftStorageParticipant,
   browserCacheParticipant:{stop:cache.stop,abort:cache.abort,assertCompleted:cache.assertCompleted,async drain(options){return {...await cache.drain(options)};}},
   scheduler:j.e.scheduler,generation:j.h.c.authority.controller,edit:j.e.candidate,editRoot:j.e.root,
   documentIdentity:j.h.domDouble.doc,currentDocument:()=>j.h.domDouble.doc,
@@ -452,7 +455,7 @@ test('remaining absolute deadline includes real storage drain and rejects expire
  const j=await jointSetup(t);await j.h.settle(j.h.run());
  const original=Date.now;let offset=0;Date.now=()=>original()+offset;t.after(()=>{Date.now=original;});
  const cache=j.h.browserCacheParticipant;let receivedBudget;
- const b=createScopedBrowserParticipant({accountStorageParticipant:j.h.accountStorageParticipant,inputFence:j.h.inputFence,draftStorageParticipant:j.h.draftStorageParticipant,
+ const b=createScopedBrowserParticipant({coreStorageParticipant:j.h.coreStorageParticipant,accountStorageParticipant:j.h.accountStorageParticipant,inputFence:j.h.inputFence,draftStorageParticipant:j.h.draftStorageParticipant,
   browserCacheParticipant:{stop:cache.stop,abort:cache.abort,assertCompleted:cache.assertCompleted,async drain(options){
    receivedBudget=options.timeoutMs;const receipt=await cache.drain(options);offset+=5000;return receipt;
   }},scheduler:j.e.scheduler,generation:j.h.c.authority.controller,edit:j.e.candidate,editRoot:j.e.root,
@@ -558,7 +561,7 @@ for(const defect of ['storage-write','synthetic-input','forged-clear','cloned-re
  let browser=j.b;
  if(defect==='cloned-receipt') {
   const d=j.h.draftStorageParticipant;
-  browser=createScopedBrowserParticipant({accountStorageParticipant:j.h.accountStorageParticipant,inputFence:j.h.inputFence,browserCacheParticipant:j.h.browserCacheParticipant,
+  browser=createScopedBrowserParticipant({coreStorageParticipant:j.h.coreStorageParticipant,accountStorageParticipant:j.h.accountStorageParticipant,inputFence:j.h.inputFence,browserCacheParticipant:j.h.browserCacheParticipant,
    draftStorageParticipant:{stop:d.stop,abort:d.abort,assertCompleted:d.assertCompleted,async drain(o){return {...await d.drain(o)};}},
    scheduler:j.e.scheduler,generation:j.h.c.authority.controller,edit:j.e.candidate,editRoot:j.e.root,
    documentIdentity:j.h.domDouble.doc,currentDocument:()=>j.h.domDouble.doc,

@@ -23,7 +23,7 @@ function saved(result, scope) {
  * supplied by the private loader; no arbitrary completion callback or serialized
  * receipt can authorize its completion. This is not source identity proof.
  */
-export function createScopedBrowserParticipant({ scheduler, generation, edit, editRoot, inputFence, browserCacheParticipant, draftStorageParticipant, accountStorageParticipant,
+export function createScopedBrowserParticipant({ scheduler, generation, edit, editRoot, inputFence, browserCacheParticipant, draftStorageParticipant, accountStorageParticipant, coreStorageParticipant,
     assertEventsReady, drainEvents, abortEvents, documentIdentity, currentDocument }) {
     const freezeInput = method(inputFence, 'freeze'), assertInput = method(inputFence, 'assertFrozen');
     const acceptsInput = method(inputFence, 'accepts'), abortInput = method(inputFence, 'abort');
@@ -33,6 +33,9 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
     const abortDraft = method(draftStorageParticipant, 'abort'), assertDraft = method(draftStorageParticipant, 'assertCompleted');
     const stopAccount = method(accountStorageParticipant, 'stop'), drainAccount = method(accountStorageParticipant, 'drain');
     const abortAccount = method(accountStorageParticipant, 'abort'), assertAccount = method(accountStorageParticipant, 'assertCompleted');
+    const stopCore = method(coreStorageParticipant, 'stop'), drainCore = method(coreStorageParticipant, 'drain');
+    const abortCore = method(coreStorageParticipant, 'abort'), assertCore = method(coreStorageParticipant, 'assertCompleted');
+    let coreReceipt;
     let inputReceipt;
     const inputIdentity = () => {
         const current = sync(assertInput, 'input-state');
@@ -61,7 +64,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
         const errors = [];
         // Always attempt every mutation admission, including on partial closure.
         for (const [name, close] of [['input', () => { inputReceipt = freezeInput(); if (thenable(inputReceipt)) return inputReceipt; inputIdentity(); }],
-            ['generation', stopGeneration], ['account', stopAccount], ['scheduler', stopScheduler],
+            ['generation', stopGeneration], ['core-storage', stopCore], ['account', stopAccount], ['scheduler', stopScheduler],
             ['edit', () => freezeEdit(editRoot)], ['cache', stopCache], ['draft', stopDraft]]) {
             try { sync(close, name); } catch (error) { errors.push(error); }
         }
@@ -75,6 +78,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
         try { sync(() => abortCache(failure), 'cache-abort'); } catch { /* Original failure wins. */ }
         try { sync(() => abortDraft(failure), 'draft-abort'); } catch { /* Original failure wins. */ }
         try { sync(() => abortAccount(failure), 'account-abort'); } catch { /* Original failure wins. */ }
+        try { sync(() => abortCore(failure), 'core-storage-abort'); } catch { /* Original failure wins. */ }
         // Revoke the real edit owner even while its HTTP/cache await is pending.
         try { sync(() => cancelEdit(failure), 'edit-cancel'); } catch { /* Original failure wins. */ }
         try { sync(() => abortEvents(failure), 'event-abort'); } catch { /* Still preserve original failure. */ }
@@ -128,6 +132,12 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
             sync(() => assertAccount(accounted), 'account-receipt');
             if (accounted?.schema !== 1 || accounted.scope !== 'account-storage-settings-only'
                 || accounted.productionEligible !== false || accounted.fullStateComplete !== false || accounted.exportReady !== false) throw new Error('Invalid account scope');
+            const cored = sync(drainCore, 'core-storage-drain');
+            assertPhase();
+            sync(() => assertCore(cored), 'core-storage-receipt');
+            if (cored?.schema !== 1 || cored.scope !== 'fixed-core-storage-only' || cored.productionEligible !== false
+                || cored.fullStateComplete !== false || cored.exportReady !== false) throw new Error('Invalid core storage scope');
+            coreReceipt = cored;
             accountReceipt = accounted;
             cacheReceipt = cached;
             draftReceipt = drafted;
@@ -144,6 +154,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
             sync(() => assertCache(cacheReceipt), 'cache-receipt');
             sync(() => assertDraft(draftReceipt), 'draft-receipt');
             sync(() => assertAccount(accountReceipt), 'account-receipt');
+            sync(() => assertCore(coreReceipt), 'core-storage-receipt');
             return !failed && state === 'drained';
         } catch (error) { abort(error); return false; }
     }

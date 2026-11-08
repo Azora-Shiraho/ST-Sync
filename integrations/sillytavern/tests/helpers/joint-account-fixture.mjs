@@ -17,5 +17,10 @@ export function installJointAccount(h) {
   extract('export async function saveSettings(','\n/**\n * Sets the generation')+'\n'+
   'accountStorage.init({__migrated:"1"});globalThis.jointAccount=accountStorageParticipant;',c);
  h.accountStorageParticipant=c.jointAccount;
+ // Explicit session Storage double; actual core participant and lifecycle code.
+ c.sessionStorage ??= {getItem:()=>null,setItem(){},removeItem(){}};
+ const core=fs.readFileSync(tree+'/public/scripts/stsync-core-storage.js','utf8').replace(/^import .*;$/gm,'').replace(/^export /gm,'');
+ vm.runInContext('globalThis.jointCore=(()=>{'+core+';return coreStorageParticipant;})();',c);
+ h.coreStorageParticipant=c.jointCore;
  return c.jointAccount;
 }

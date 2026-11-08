@@ -35,13 +35,21 @@ async function fixture(t, failWrite = false, failBackup = false) {
     const pageFence = new CandidatePageFence(); const session = {};
     let route, gate, save;
     const login = () => {};
-    // Explicit control-disabled boundary: scheduled-save HTTP remains independent.
-    const serverContext = { stsyncControl: null, stsyncControlEnabled: false, stsyncPageFence: pageFence, cacheBuster: { middleware() {} }, shouldRedirectToLogin: () => false,
+    // Explicit report/control-disabled boundary: scheduled-save HTTP remains independent.
+    const serverContext = { process: { env: {} }, cliArgs: {},
+        createPinnedScopedCommandControl() { assert.fail('Disabled command boundary must not construct a transport'); },
+        stsyncControl: null, stsyncControlEnabled: false, stsyncPageFence: pageFence, cacheBuster: { middleware() {} }, shouldRedirectToLogin: () => false,
         fs: { promises: { readFile: async () => '<html><head><title>fixture</title></head><body></body></html>' } },
         path: { join: (...parts) => parts.join('/') }, serverDirectory: '/fixture', requireLoginMiddleware: login,
         app: { get: (_, __, handler) => { route = handler; }, use: handler => { if (handler !== login) gate = handler; } },
     };
-    vm.runInNewContext(extract(serverMain, 'app.get(stsyncPageFence ?', '\n// Callback endpoint') + '\n'
+    vm.createContext(serverContext);
+    // Evaluate the actual flag/preconditions and disabled command initializer.
+    vm.runInContext(extract(serverMain, 'const stsyncCommandEnabled =', 'const stsyncControlEnabled =') + '\n'
+        + extract(serverMain, 'const stsyncCommand =', 'const app = express();'), serverContext);
+    assert.equal(vm.runInContext('stsyncCommandEnabled', serverContext), false);
+    assert.equal(vm.runInContext('stsyncCommand', serverContext), null);
+    vm.runInContext(extract(serverMain, 'app.get(stsyncPageFence ?', '\n// Callback endpoint') + '\n'
         + extract(serverMain, 'app.use(requireLoginMiddleware);', "app.post('/api/ping'"), serverContext);
     save = backend.routes.get('/save');
     const server = createServer(async (req, res) => {

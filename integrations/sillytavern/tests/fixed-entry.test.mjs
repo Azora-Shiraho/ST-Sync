@@ -11,7 +11,7 @@ const read=n=>fs.readFileSync(new URL('public/'+n,runtime),'utf8');
 test('actual fixed script binding selects application identities and rejects unsupported startup/editor',()=>{
  const source=read('script.js').slice(read('script.js').indexOf('// Fixed offline application binding.')).replace('export function','function');
  let ready=false,opened=false,count=1;const scheduler={active:true};const doc={};const root={get length(){return count;}};
- const context={document:doc,this_edit_mes_id:2,coreSaveScheduler:scheduler,normalGenerationLifecycle:{},browserCacheParticipant:{},draftStorageParticipant:{},accountStorageParticipant:{},
+ const context={document:doc,this_edit_mes_id:2,coreSaveScheduler:scheduler,normalGenerationLifecycle:{},browserCacheParticipant:{},draftStorageParticipant:{},accountStorageParticipant:{},coreStorageParticipant:{},
   eventSource:{},event_types:{MESSAGE_EDITED:'edit',MESSAGE_UPDATED:'update'},
   assertOfflineGenerationStartupScope(){if(!ready)throw Error('startup');},requireCoreProfileReady(){if(!opened)throw Error('not-open');},
   createMessageEditCompletionCandidate:()=>({}),drainCoreGenerationEvents(){},abortCoreGenerationEvents(){},

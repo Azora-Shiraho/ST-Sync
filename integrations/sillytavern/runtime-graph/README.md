@@ -13,3 +13,13 @@ bundle-lock-inventory.json 和 html-nonscript-resources.json 是本次固定源�
 prepare_bundle_prerequisites.py 仅核验固定来源与以后提供的离线 npm 归档，不下载、安装、解包或执行依赖。它使用同一 204 文件清单，按完整锁文件保守列出 829 个包路径和 754 个不同归档；这不是最小构建闭包。提供归档时核验 SHA-512、包身份及归档成员边界，缺少或不符时明确拒绝。测试由统一检查入口执行。
 
 当前没有可用的 Webpack 或其 23 个直接供应库，未产生 bundle。即使离线归档齐备，工具也只报告前置核验通过而尚未构建；完整构建源码、官方配置依赖、实际工具链与输出仍需另行核验。返回码和输入参数见程序本身，不存在可以冒充构建通过的成功标志。
+
+## 候选 ESM 链接门槛
+
+verify-candidate-esm-linkage.cjs 在同一固定来源及候选摘要门槛内，使用 Node 内置 V8 SourceTextModule 真正建立 ESM 链接。它检查具名导入、默认导入、重导出及被导入的星号导出歧义，遍历字面动态目标与候选未注册模块，并记录静态循环强连通分量。经典脚本只按 Script 语法解析，不冒充 ESM，也不执行。统一检查前后各生成一份报告并比较，回归另由 test-candidate-esm-linkage.cjs 执行。
+
+官方 lib.js 的 23 个包输入采用 esm-package-boundaries.json 中限定来源、导入方式及导出名的 synthetic 边界；它们不是包实现，也没有安装、构建或执行。命名空间边界不验证属性。pdf 的四个 Node 专用字面动态包单独排除，不连接本机 fs、http、https 或 url；两个计算动态导入仍未闭合。来源和候选内容在链接前后校验，报告写入沿用禁止覆盖输入的独占规则。
+
+check-fixed-binding-scope.cjs 另只检查实际 script.js 中 createOfflineBrowserBindings 的自由标识符，依据真实顶层导入/声明与函数内词法作用域，不把测试 context 注入变量当作有效声明。仅放行当前明确列出的浏览器及语言全局；不支持的函数语法拒绝通过。该门槛可发现 AccountStorage 参与者引用缺少导入的回归，但不是整份应用的通用变量分析。
+
+链接不等于执行。模块状态停在 linked；没有调用 evaluate，没有浏览器、DOM 仿真、网络或持久化，没有证明变量值、循环初始化次序、顶层副作用、全应用启动或真实用户资料连续性。绑定函数自由引用检查也不证明变量初始化时机。本门槛不放宽生产启用条件。

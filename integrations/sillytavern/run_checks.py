@@ -35,8 +35,11 @@ def main():
     graph = ROOT / 'runtime-graph'
     graph_command = ['node', str(graph / 'verify-browser-source-graph.cjs'), str(args.source_tree.resolve()), str(graph / 'source-manifest.json')]
     overlay_command = ['node', str(graph / 'verify-candidate-overlay-graph.cjs'), str(args.source_tree.resolve()), str(candidate), str(ROOT / 'baseline.json'), str(graph / 'source-manifest.json')]
+    linkage_command = ['node', '--experimental-vm-modules', str(graph / 'verify-candidate-esm-linkage.cjs'), str(args.source_tree.resolve()), str(candidate), str(ROOT / 'baseline.json'), str(graph / 'source-manifest.json')]
     checks = [
         ('offline-html', [sys.executable, str(ROOT / 'prepare_offline_html.py'), str(html_source), str(evidence / 'offline-index.html')]),
+        ('candidate-esm-before', linkage_command + [str(evidence / 'candidate-esm-before.json')]),
+        ('candidate-esm-regressions', ['node', '--experimental-vm-modules', '--test', str(graph / 'test-candidate-esm-linkage.cjs')]),
         ('candidate-graph-before', overlay_command + [str(evidence / 'candidate-graph-before.json')]),
         ('candidate-graph-regressions', ['node', str(graph / 'test-candidate-overlay-graph.cjs')]),
         ('source-graph-before', graph_command + [str(evidence / 'source-graph-before.json')]),
@@ -51,6 +54,8 @@ def main():
     checks += [('graph-verifier-syntax', ['node', '--check', str(graph / 'verify-browser-source-graph.cjs')]), ('graph-regressions-syntax', ['node', '--check', str(graph / 'test-browser-source-graph.cjs')])]
     checks += [('source-graph-after', graph_command + [str(evidence / 'source-graph-after.json')]), ('source-graph-compare', ['node', str(graph / 'verify-browser-source-graph.cjs'), '--compare', str(evidence / 'source-graph-before.json'), str(evidence / 'source-graph-after.json')])]
     checks += [('overlay-verifier-syntax', ['node', '--check', str(graph / 'verify-candidate-overlay-graph.cjs')]), ('overlay-regressions-syntax', ['node', '--check', str(graph / 'test-candidate-overlay-graph.cjs')]), ('candidate-graph-after', overlay_command + [str(evidence / 'candidate-graph-after.json')])]
+    checks += [(f'esm-syntax-{name}', ['node', '--check', str(graph / name)]) for name in ['verify-candidate-esm-linkage.cjs', 'check-fixed-binding-scope.cjs', 'test-candidate-esm-linkage.cjs']]
+    checks += [('candidate-esm-after', linkage_command + [str(evidence / 'candidate-esm-after.json')])]
     summary = {'upstream_commit': manifest['commit'], 'production_enabled': False, 'checks': []}
     for name, command in checks:
         completed = subprocess.run(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -74,10 +79,16 @@ def main():
         raise RuntimeError('Candidate source graph changed during checks')
     if hashlib.sha256((evidence / 'offline-index.html').read_bytes()).hexdigest() != overlay_after['htmlTransform']['transformedSha256']:
         raise RuntimeError('Independent HTML transformations differ')
+    linkage_before = json.loads((evidence / 'candidate-esm-before.json').read_text())
+    linkage_after = json.loads((evidence / 'candidate-esm-after.json').read_text())
+    if linkage_before != linkage_after:
+        raise RuntimeError('Candidate ESM linkage changed during checks')
+    summary['candidate_esm_linkage_unchanged'] = True
+    summary['candidate_esm_linkage_scope'] = 'V8 link-only; fixed binding free-reference check; no module evaluation or initialization-order proof'
     summary['candidate_graph_unchanged'] = True
     summary['html_fixture_input'] = {'path': 'public/index.html', 'sha256': HTML_SHA256, 'production_html_modified': False}
     summary['source_unchanged'] = True
-    summary['scope'] = 'native input plus composer draft, token/itemized and AccountStorage writers; actual official-source multipart and selected seven server scopes; separate two-phase remote claim candidate requiring unimplemented live authorization, no source/export authority; full browser/runtime and whole-state continuity unverified'
+    summary['scope'] = 'fixed core browser storage and private save participants; actual per-boot password/session authorization host with scoped account revocation; real-source multipart and seven server scopes; V8 source linkage only; no production/source/export authority and no whole-browser/writer closure'
     (evidence / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(json.dumps(summary, indent=2))
     return 0

@@ -42,13 +42,21 @@ function browser(html) {
 function actualServerHooks(fence, shouldRedirectToLogin = () => false) {
     let route, paths, gate;
     const login = () => {};
-    // Explicit control-disabled boundary: these tests cover the page/write gate only.
-    const context = { stsyncControl: null, stsyncControlEnabled: false, stsyncPageFence: fence, cacheBuster: { middleware() {} }, shouldRedirectToLogin,
+    // Explicit report/control-disabled boundary: these tests cover the page/write gate only.
+    const context = { process: { env: {} }, cliArgs: {},
+        createPinnedScopedCommandControl() { assert.fail('Disabled command boundary must not construct a transport'); },
+        stsyncControl: null, stsyncControlEnabled: false, stsyncPageFence: fence, cacheBuster: { middleware() {} }, shouldRedirectToLogin,
         fs: { promises: { readFile: async () => template } }, path: { join: (...parts) => parts.join('/') }, serverDirectory: '/offline',
         requireLoginMiddleware: login,
         app: { get: (registeredPaths, _, handler) => { paths = registeredPaths; route = handler; }, use: handler => { if (handler !== login) gate = handler; } },
     };
-    vm.runInNewContext(extract(serverMain, 'app.get(stsyncPageFence ?', '\n// Callback endpoint') + '\n'
+    vm.createContext(context);
+    // Evaluate the actual flag/preconditions and disabled command initializer.
+    vm.runInContext(extract(serverMain, 'const stsyncCommandEnabled =', 'const stsyncControlEnabled =') + '\n'
+        + extract(serverMain, 'const stsyncCommand =', 'const app = express();'), context);
+    assert.equal(vm.runInContext('stsyncCommandEnabled', context), false);
+    assert.equal(vm.runInContext('stsyncCommand', context), null);
+    vm.runInContext(extract(serverMain, 'app.get(stsyncPageFence ?', '\n// Callback endpoint') + '\n'
         + extract(serverMain, 'app.use(requireLoginMiddleware);', "app.post('/api/ping'"), context);
     return { route, gate, paths };
 }
@@ -172,12 +180,15 @@ test('isolated HTTP root and real file endpoint refuse missing/stale headers bef
 });
 
 test('actual candidate startup enables stats only under its explicit flag and before stats init', () => {
-    const snippet = extract(serverMain, "const stsyncControlEnabled =", 'const app = express();');
+    const snippet = extract(serverMain, "const stsyncCommandEnabled =", 'const app = express();');
     for (const enabled of [false, true]) {
         let calls = 0;
         const context = vm.createContext({ path:{join:(...parts)=>parts.join('/')},cliArgs:{dataRoot:'/fixture'},UPLOADS_DIRECTORY:'uploads', process: { env: enabled ? { STSYNC_OFFLINE_STATS_DRAIN: '1' } : {} },
+            createPinnedScopedCommandControl() { assert.fail('Disabled command boundary must not construct a transport'); },
             CandidatePageFence, enableStatsDrain: () => { calls++; return Object.freeze({ candidateOnly: true }); } });
         vm.runInContext(snippet.replaceAll('import.meta.url',JSON.stringify(pathToFileURL(join(tree,'src/server-main.js')).href)), context);
+        assert.equal(vm.runInContext('stsyncCommandEnabled', context), false);
+        assert.equal(vm.runInContext('stsyncCommand', context), null);
         assert.equal(calls, enabled ? 1 : 0);
         assert.equal(vm.runInContext('stsyncPageFence', context), null);
     }

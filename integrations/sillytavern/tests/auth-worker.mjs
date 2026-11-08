@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import vm from 'node:vm';
+import {spawnSync} from 'node:child_process';
+import {createRequire} from 'node:module';
+import {pathToFileURL} from 'node:url';
+const root=pathToFileURL(path.resolve(process.env.STSYNC_PATCHED_TREE || new URL('../runtime/',import.meta.url).pathname)+'/');
+const {pinnedAuthorization:host}=await import(new URL('src/stsync/pinned-authorization.mjs',root));
+const {CandidatePageFence}=await import(new URL('src/stsync/page-fence.mjs',root));
+const {createPinnedScopedCommandControl}=await import(new URL('src/stsync/pinned-scoped-command.mjs',root));
+const mode=process.argv[2];
+const temp=fs.mkdtempSync(path.join(os.tmpdir(),'stsync-account-host-'));
+const vendor=path.resolve(process.env.STSYNC_VENDOR || new URL('./vendor/node-persist/',import.meta.url).pathname);
+fs.mkdirSync(path.join(temp,'node_modules'));fs.symlinkSync(vendor,path.join(temp,'node_modules/node-persist'));
+const require=createRequire(path.join(temp,'fixture.cjs'));const storage=require('node-persist');
+const read=p=>fs.readFileSync(new URL(p,root),'utf8');
+const users=read('src/users.js');
+function fn(name){const start=users.search(new RegExp('export (?:async )?function '+name+'\\('));assert.ok(start>=0);const tail=users.slice(start);return tail.slice(0,tail.search(/^}/m)+1).replace('export ','').replaceAll('import.meta.url',JSON.stringify(import.meta.url));}
+const color=new Proxy({}, {get:()=>x=>x});
+const ctx={storage,crypto,path,console:{log(){},warn(){},error(){},info(){}},color,KEY_PREFIX:'user:',ENABLE_ACCOUNTS:mode!=='unsupported',AUTHELIA_AUTH:false,AUTHENTIK_AUTH:false,PER_USER_BASIC_AUTH:false,
+ getConfigValue:()=>false,pinnedAuthorization:host,stsyncAuthorizationRequire:()=>require,toKey:x=>'user:'+x,toAvatarKey:x=>'avatar:'+x,getUserDirectories:()=>({root:temp}),getIpAddress:()=> 'fixture',PREFER_REAL_IP_HEADER:false,
+ loginLimiter:{async consume(){},async delete(){}},RateLimiterRes:class {},resetLimiter:{async get(){return null},async consume(){},async delete(){}},getPasswordSalt:()=> 'new-salt',requireAdminMiddleware(){},slugify:x=>x,
+ DEFAULT_USER:{handle:'default',password:'',salt:'',enabled:true},MFA_CACHE:new Map(),RESET_CACHE:new Map(),fsPromises:fs.promises,ensurePublicDirectoriesExist:async()=>{},checkForNewContent:async()=>{},retryAfter:r=>r};
+vm.createContext(ctx);for(const name of ['getPasswordHash','getAccountVersion','getAllUserHandles','initUserStorage','setUserDataMiddleware'])vm.runInContext(fn(name),ctx);
+const account={handle:'alice',enabled:true,admin:true,created:1,password:ctx.getPasswordHash('pw','salt'),salt:'salt',name:'Alice'};
+const other={...account,handle:'bob',admin:false};
+function response(){return {code:200,value:null,status(n){this.code=n;return this},json(x){this.value=x;return this},sendStatus(n){this.code=n;return this},end(){return this},set(){return this}}}
+function route(file,name){const text=read('src/endpoints/'+file);const start=text.indexOf("router.post('/"+name+"'");assert.ok(start>=0);const end=text.indexOf('\n});',start)+4;const c={...ctx,router:{post(_path,...handlers){c.handler=handlers.at(-1)}}};vm.createContext(c);vm.runInContext(text.slice(start,end),c);return c.handler;}
+async function login(){const request={method:'POST',path:'/login',body:{handle:'alice',password:'pw'},session:{csrfToken:'fixture-csrf'}};const res=response();await route('users-public.js','login')(request,res);assert.equal(res.code,200);assert.match(request.session.stsyncAuthorization,/^[\w-]{43}$/);return request;}
+async function observe(request){request.path='/';request.method='GET';const res=response();let next=false;await ctx.setUserDataMiddleware(request,res,()=>next=true);assert.equal(next,true);assert.equal(res.code,200);}
+const tick=()=>new Promise(r=>setImmediate(r));
+let drainRelease;const done=Symbol('done');
+try {
+ await storage.init({dir:path.join(temp,'_storage'),ttl:false,expiredInterval:0,writeQueue:false});await storage.setItem('user:alice',account);await storage.setItem('user:bob',other);storage.stopWriteQueueInterval();
+ // Execute the fixed actual initUserStorage, not an injected authorization callback.
+ if(mode==='unsupported'){await assert.rejects(ctx.initUserStorage(temp));assert.equal(host.state,'terminal');console.log('PASS',mode);throw done;}
+ await ctx.initUserStorage(temp);
+ if(mode==='ordinary'){
+  assert.equal(host.enabled,false);assert.equal(host.state,'uninitialized');
+  const request={method:'POST',path:'/login',body:{handle:'alice',password:'pw'},session:{csrfToken:'fixture-csrf'}};const res=response();await route('users-public.js','login')(request,res);assert.equal(res.code,200);assert.equal(request.session.stsyncAuthorization,undefined);await observe(request);
+  const page=new CandidatePageFence();assert.match(page.renderDocument(request,'<head></head>'),/stsync-page-ticket/);assert.throws(()=>createPinnedScopedCommandControl({}));
+  host.terminate();assert.equal(host.state,'uninitialized');console.log('PASS',mode);throw done;
+ }
+ assert.equal(host.state,'ready');
+ if(mode==='wrong-password'){
+  const req={method:'POST',path:'/login',body:{handle:'alice',password:'bad'},session:{handle:'alice',version:ctx.getAccountVersion(account)}};
+  await assert.rejects(host.acceptPasswordLogin(req));assert.equal(req.session.stsyncAuthorization,undefined);assert.equal(host.state,'terminal');console.log('PASS',mode);throw done;
+ }
+ if(mode==='restart-replay'){
+  const request={method:'GET',path:'/',session:JSON.parse(process.argv[3])};const res=response();let next=false;await ctx.setUserDataMiddleware(request,res,()=>next=true);assert.equal(next,true);assert.throws(()=>new CandidatePageFence().renderDocument(request,'<head></head>'));assert.equal(host.state,'ready');console.log('PASS',mode);throw done;
+ }
+ if(['existing-cookie-login','old-cookie-login'].includes(mode)){
+  const request={method:'POST',path:'/api/users/login',body:{handle:'alice',password:'pw'},session:{handle:'alice',version:ctx.getAccountVersion(account),csrfToken:'fixture-csrf',...(mode==='old-cookie-login'?{stsyncAuthorization:'old-boot-opaque-token'}:{})}};
+  const res=response();const bootstrapFence=new CandidatePageFence();
+  for(const pathname of ['/','/csrf-token','/login','/script.js']){request.method='GET';request.path=pathname;let admitted=false;await ctx.setUserDataMiddleware(request,res,()=>admitted=true);assert.equal(admitted,true);if(pathname==='/'){assert.throws(()=>bootstrapFence.renderDocument(request,'<head></head>'));assert.equal(bootstrapFence.diagnostic.documents,0);}assert.equal(host.state,'ready');}
+  request.method='POST';request.path='/api/users/login';let admitted=false;await ctx.setUserDataMiddleware(request,res,()=>admitted=true);assert.equal(admitted,true);assert.equal(host.state,'ready');assert.equal(request.session.stsyncAuthorization,mode==='old-cookie-login'?'old-boot-opaque-token':undefined);
+  request.path='/login';await route('users-public.js','login')(request,res);assert.equal(res.code,200);assert.match(request.session.stsyncAuthorization,/^[\w-]{43}$/);await observe(request);assert.match(bootstrapFence.renderDocument(request,'<head></head>'),/stsync-page-ticket/);assert.equal(bootstrapFence.diagnostic.documents,1);console.log('PASS',mode);throw done;
+ }
+ const request=await login();await observe(request);
+ if(mode==='logout-writer-fence'){
+  const page=new CandidatePageFence();const html=page.renderDocument(request,'<head></head>');const doc=html.match(/stsync-page-ticket\" content=\"([^\"]+)/)[1];
+  const replay={...request,session:JSON.parse(JSON.stringify(request.session)),headers:{'x-stsync-page':doc}};
+  await route('users-private.js','logout')(request,response());let passed=false;const res=response();page.middleware(replay,res,()=>passed=true);assert.equal(passed,false);assert.equal(res.code,409);console.log('PASS',mode);throw done;
+ }
+ if(mode==='logout-after-revocation'){
+  host.terminate();request.method='POST';request.path='/api/users/logout';const res=response();let admitted=false;await ctx.setUserDataMiddleware(request,res,()=>admitted=true);assert.equal(admitted,true);
+  request.path='/logout';await route('users-private.js','logout')(request,res);assert.equal(res.code,204);assert.equal(request.session,null);assert.equal(host.state,'terminal');console.log('PASS',mode);throw done;
+ }
+ const cookieCopy=JSON.parse(JSON.stringify(request.session));
+ if(mode==='old-boot'){
+  const child=spawnSync(process.execPath,[new URL('./auth-worker.mjs',import.meta.url).pathname,'restart-replay',JSON.stringify(cookieCopy)],{env:process.env,encoding:'utf8',timeout:10000});assert.equal(child.status,0,child.stderr);assert.match(child.stdout,/PASS restart-replay/);console.log('PASS',mode);throw done;
+ }
+ const fence=new CandidatePageFence();const html=fence.renderDocument(request,'<head></head>',{controlTransport:true});const document=html.match(/stsync-page-ticket" content="([^"]+)/)[1];
+ const binding=fence.controlDocument(document,'alice',request.session.stsyncDocumentSession);assert.equal(host.current(binding),true);
+ const server={async stopAndDrain(){fence.closeAdmission();if(mode==='during-drain')await new Promise(r=>drainRelease=r);return {schema:1,kind:'scoped-server-drain-result',productionEligible:false,fullApplicationConsistency:false,scopes:['settings','chats','stats','characters','groups','worldInfo','uploads'].map(participant=>({participant,scope:'fixture-server-scope'}))}}};
+ const control=createPinnedScopedCommandControl({pageFence:fence,server,origin:'http://localhost',csrfEnabled:true});
+ const run=control.begin({document,user:'alice',session:binding.session,job:'auth-test',timeoutMs:mode==='timeout'?15:2000});
+ async function call(url,body){const res=response();await control.handle({method:'POST',path:url,headers:{origin:'http://localhost','sec-fetch-site':'same-origin','content-type':'application/json','x-csrf-token':request.session?.csrfToken,'x-stsync-page':document},session:request.session,user:request.user,body},res);return res;}
+ const poll=sequence=>call('/poll',{bootId:binding.bootId,document,sequence});
+ const ack=c=>call('/ack',{bootId:c.bootId,document:c.document,job:c.job,round:c.round,nonce:c.nonce,sequence:c.sequence,claim:'success'});
+ if(mode==='timeout'){await assert.rejects(run.result);assert.equal(control.state,'failed');console.log('PASS',mode);throw done;}
+ if(mode.startsWith('mutation-')){
+  const name=mode.slice(9);const file=['disable','enable','promote','demote','delete','create'].includes(name)?'users-admin.js':name==='recover-step2'?'users-public.js':'users-private.js';
+  // Empty request is intentional: even a rejected account write revokes BEFORE its first await.
+  const pending=route(file,name)({...request,body:{}},response());assert.equal(host.current(binding),false);assert.equal(control.state,'failed');await pending;await assert.rejects(run.result);console.log('PASS',mode);throw done;
+ }
+ if(mode==='store-alias'){
+  const pending=storage.set('user:bob',{...other,enabled:false});assert.equal(host.current(binding),false);assert.equal(control.state,'failed');await assert.rejects(run.result);await pending;console.log('PASS',mode);throw done;
+ }
+ if(mode==='storage-failure'){
+  const circular={};circular.self=circular;assert.throws(()=>storage.setItem('user:bob',circular));assert.equal(host.current(binding),false);await assert.rejects(run.result);console.log('PASS',mode);throw done;
+ }
+ const first=await poll(0);assert.equal(first.code,200);await ack(first.value);await tick();
+ if(mode==='during-drain'){
+  await route('users-private.js','logout')(request,response());assert.equal(control.state,'failed');await assert.rejects(run.result);drainRelease();await tick();assert.equal(control.state,'failed');console.log('PASS',mode);throw done;
+ }
+ const second=await poll(2);assert.equal(second.value.command,'recheck-scoped');await ack(second.value);const receipt=await run.result;assert.equal(run.accepts(receipt),true);assert.equal(receipt.exportReady,false);
+ if(mode==='fenced-account-intent'){
+  host.beforeWriterFence({method:'POST',path:'/change-password'});assert.equal(run.accepts(receipt),false);assert.equal(control.state,'failed');
+ } else if(mode==='reader-tamper'){
+  storage.defaultInstance.readFile=async()=>({value:account});assert.equal(run.accepts(receipt),false);assert.equal(control.state,'failed');
+ } else if(mode==='profile-mutation'){
+  request.user.profile.enabled=false;assert.equal(run.accepts(receipt),false);assert.equal(control.state,'failed');
+ } else if(mode.startsWith('actual-')){
+  const name=mode.slice(7);const res=response();const pending=route(name==='change-password'?'users-private.js':'users-admin.js',name)({...request,body:{handle:'bob',newPassword:'new-pass'}},res);
+  assert.equal(run.accepts(receipt),false);assert.equal(control.state,'failed');await pending;assert.equal(res.code,204);
+  const stored=await storage.getItem('user:bob');if(name==='disable')assert.equal(stored.enabled,false);if(name==='delete')assert.equal(stored,undefined);if(name==='change-password')assert.equal(stored.password,ctx.getPasswordHash('new-pass','new-salt'));
+ } else if(mode==='after-ack'){
+  await route('users-private.js','logout')(request,response());assert.equal(control.state,'failed');assert.equal(run.accepts(receipt),false);
+  const replay={method:'GET',path:'/',session:cookieCopy};const res=response();let next=false;await ctx.setUserDataMiddleware(replay,res,()=>next=true);assert.equal(next,true);assert.throws(()=>new CandidatePageFence().renderDocument(replay,'<head></head>'));assert.equal(host.current(binding),false);
+ } else {run.cancel();assert.equal(run.accepts(receipt),false);}
+ console.log('PASS',mode);
+} catch(e) {if(e!==done)throw e;} finally {storage.stopWriteQueueInterval?.();storage.stopExpiredKeysInterval?.();fs.rmSync(temp,{recursive:true,force:true});}

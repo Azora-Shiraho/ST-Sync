@@ -1,0 +1,208 @@
+[
+  {
+    "specifier": "@adobe/css-tools",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "@iconfu/svg-inject",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "@mozilla/readability",
+    "kind": "static",
+    "exports": [
+      "Readability",
+      "isProbablyReaderable"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "@popperjs/core",
+    "kind": "static",
+    "exports": [],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "bowser",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "chalk",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "chevrotain",
+    "kind": "static",
+    "exports": [],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "diff-match-patch",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "dompurify",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "droll",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "fflate",
+    "kind": "static",
+    "exports": [
+      "gzip",
+      "gzipSync"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "fuse.js",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "handlebars",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "highlight.js",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "js-sha256",
+    "kind": "static",
+    "exports": [
+      "sha256"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "localforage",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "lodash",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "moment",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "morphdom",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "seedrandom",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "showdown",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "slidetoggle",
+    "kind": "static",
+    "exports": [
+      "toggle"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "yaml",
+    "kind": "static",
+    "exports": [
+      "default"
+    ],
+    "from": "public/lib.js"
+  },
+  {
+    "specifier": "fs",
+    "kind": "dynamic-literal",
+    "exports": null,
+    "from": "public/lib/pdf.min.mjs"
+  },
+  {
+    "specifier": "http",
+    "kind": "dynamic-literal",
+    "exports": null,
+    "from": "public/lib/pdf.min.mjs"
+  },
+  {
+    "specifier": "https",
+    "kind": "dynamic-literal",
+    "exports": null,
+    "from": "public/lib/pdf.min.mjs"
+  },
+  {
+    "specifier": "url",
+    "kind": "dynamic-literal",
+    "exports": null,
+    "from": "public/lib/pdf.min.mjs"
+  }
+]

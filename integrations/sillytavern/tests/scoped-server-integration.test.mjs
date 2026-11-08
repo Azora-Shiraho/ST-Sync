@@ -25,11 +25,12 @@ async function fixture(t) {
     const characters = await characterFixture(t, { realStorage: true });
     const groups = await groupWorldFixture(t, { enabled: false });
     const worlds = await groupWorldFixture(t, { name: 'worldinfo', enabled: false });
-    const start = source.indexOf('const stsyncControlEnabled =');
+    const start = source.indexOf('const stsyncCommandEnabled =');
     const end = source.indexOf('const app = express();', start);
     assert.ok(start >= 0 && end > start);
     // Evaluate the actual control flag with no transport opt-in in this private-drain fixture.
     const context = vm.createContext({
+        createPinnedScopedCommandControl() { assert.fail('Disabled command boundary must not construct a transport'); },
         // Explicit pinned-dependency verification boundary; parser contract is tested separately.
         bindPinnedUploadDependency:value=>value,stsyncCreateRequire:()=>({}),
         path, cliArgs:{dataRoot:characters.dir}, UPLOADS_DIRECTORY:'uploads', multer, createCharacterUploadLifecycle, UPLOAD_SCOPE,
@@ -42,6 +43,8 @@ async function fixture(t) {
         enableWorldInfoWriteLifecycle: worlds.ns.enableWorldInfoWriteLifecycle,
     });
     vm.runInContext(source.slice(start, end).replaceAll('import.meta.url',JSON.stringify(pathToFileURL(path.join(tree,'src/server-main.js')).href)), context);
+    assert.equal(vm.runInContext('stsyncCommandEnabled', context), false);
+    assert.equal(vm.runInContext('stsyncCommand', context), null);
     const coordinator = vm.runInContext('stsyncScopedServerDrain', context);
     const pageFence = vm.runInContext('stsyncPageFence', context);
     return { settings, chats, stats, characters, groups, worlds, coordinator, pageFence };

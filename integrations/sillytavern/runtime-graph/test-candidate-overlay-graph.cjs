@@ -38,18 +38,19 @@ try {
     test('candidate closure and deterministic output ordering', () => {
         report = api.verifyOverlay(upstream, candidate, { ...baseline, files: [...baseline.files].reverse() }, manifest);
         assert.deepEqual(report, first);
+        assert.equal(report.originalInputsVerified, baseline.files.filter(row => row.input_sha256 !== null).length);
         assert.equal(report.staticReachableCount, 20);
-        assert.equal(report.literalImportReachableCount, 180);
-        assert.equal(report.edges.length, 1008);
+        assert.equal(report.literalImportReachableCount, 181);
+        assert.equal(report.edges.length, 1016);
         assert.equal(report.productionEnabled, false);
         assert.equal(report.runtimeExecuted, false);
         assert.equal(report.runtimeClosureComplete, false);
         assert.notEqual(report.htmlTransform.originalSha256, report.htmlTransform.transformedSha256);
         const dormant = 'public/scripts/stsync-scoped-command-entry.js';
         assert.ok(!report.literalReachable.includes(dormant));
-        assert.deepEqual(report.dormantCandidateDependencies.roots, ['public/scripts/stsync-scoped-browser-participant.mjs', 'public/scripts/stsync-scoped-command-client.js', dormant]);
+        assert.deepEqual(report.dormantCandidateDependencies.roots, ['public/scripts/f-localStorage.js', 'public/scripts/stsync-scoped-browser-participant.mjs', 'public/scripts/stsync-scoped-command-client.js', dormant]);
         assert.deepEqual(report.dormantCandidateDependencies.reachable, report.dormantCandidateDependencies.roots);
-        assert.equal(report.dormantCandidateDependencies.edges.length, 7);
+        assert.equal(report.dormantCandidateDependencies.edges.length, 8);
         assert.equal(report.dormantCandidateDependencies.startupRegistered, false);
         assert.equal(report.dormantCandidateDependencies.runtimeExecuted, false);
     });
