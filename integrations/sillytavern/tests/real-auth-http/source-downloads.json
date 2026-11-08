@@ -1,0 +1,310 @@
+{
+  "downloads": [
+    {
+      "package": "cookie-session",
+      "path": "LICENSE",
+      "sha": "eb614c5f7d1934f3a81b0ad3f0c73031a595deb8",
+      "url": "https://raw.githubusercontent.com/expressjs/cookie-session/beb3ece1bacf56b4e9970bce628f8831855560d6/LICENSE"
+    },
+    {
+      "package": "cookie-session",
+      "path": "index.js",
+      "sha": "ea2b04ec0be59329ebe8ba42d5dda6a6cfa050c1",
+      "url": "https://raw.githubusercontent.com/expressjs/cookie-session/beb3ece1bacf56b4e9970bce628f8831855560d6/index.js"
+    },
+    {
+      "package": "cookie-session",
+      "path": "package.json",
+      "sha": "15b598236de10421aae0717f01c7c0858cb46465",
+      "url": "https://raw.githubusercontent.com/expressjs/cookie-session/beb3ece1bacf56b4e9970bce628f8831855560d6/package.json"
+    },
+    {
+      "package": "cookies",
+      "path": "LICENSE",
+      "sha": "687e1e6d00cc5772e94900543a5af3ddd401f2b8",
+      "url": "https://raw.githubusercontent.com/pillarjs/cookies/b58c7207bb80a900f8db527bc847b4e0a8d49009/LICENSE"
+    },
+    {
+      "package": "cookies",
+      "path": "index.js",
+      "sha": "133e4d1f310488077ff73fea708e4e2d29e044e5",
+      "url": "https://raw.githubusercontent.com/pillarjs/cookies/b58c7207bb80a900f8db527bc847b4e0a8d49009/index.js"
+    },
+    {
+      "package": "cookies",
+      "path": "package.json",
+      "sha": "29a9ce63600cdea1bfd52f1054790c624478946e",
+      "url": "https://raw.githubusercontent.com/pillarjs/cookies/b58c7207bb80a900f8db527bc847b4e0a8d49009/package.json"
+    },
+    {
+      "package": "keygrip",
+      "path": "LICENSE",
+      "sha": "38b64a175e5daaa50f69ebc7d40e61babae43d11",
+      "url": "https://raw.githubusercontent.com/crypto-utils/keygrip/8c1174d6aab9e2284a5305ab4b7a417984e65dda/LICENSE"
+    },
+    {
+      "package": "keygrip",
+      "path": "index.js",
+      "sha": "dbdb1e74e586dbfd043ded4467cf9efd4c7162b2",
+      "url": "https://raw.githubusercontent.com/crypto-utils/keygrip/8c1174d6aab9e2284a5305ab4b7a417984e65dda/index.js"
+    },
+    {
+      "package": "keygrip",
+      "path": "package.json",
+      "sha": "0b33c459c2fd9dd98a0f59e69f5fcf185c35224e",
+      "url": "https://raw.githubusercontent.com/crypto-utils/keygrip/8c1174d6aab9e2284a5305ab4b7a417984e65dda/package.json"
+    },
+    {
+      "package": "tsscmp",
+      "path": "LICENSE",
+      "sha": "c62e51bf1e057b409a880b45a674226b2cb1147d",
+      "url": "https://raw.githubusercontent.com/suryagh/tsscmp/78e335e7395d392031333b2e6016419ae5d91bf2/LICENSE"
+    },
+    {
+      "package": "tsscmp",
+      "path": "lib/index.js",
+      "sha": "d52e5b542ba8730758244421c2c9378b1a7bd5f0",
+      "url": "https://raw.githubusercontent.com/suryagh/tsscmp/78e335e7395d392031333b2e6016419ae5d91bf2/lib/index.js"
+    },
+    {
+      "package": "tsscmp",
+      "path": "package.json",
+      "sha": "a88010b6ea1e824e6bdbbe03e1878f4f29036ff9",
+      "url": "https://raw.githubusercontent.com/suryagh/tsscmp/78e335e7395d392031333b2e6016419ae5d91bf2/package.json"
+    },
+    {
+      "package": "on-headers",
+      "path": "LICENSE",
+      "sha": "b7dce6cf9a0edc74d1d1624b04cb7b2182b856a6",
+      "url": "https://raw.githubusercontent.com/jshttp/on-headers/4b017af88f5375bbdf3ad2ee732d2c122e4f52b0/LICENSE"
+    },
+    {
+      "package": "on-headers",
+      "path": "index.js",
+      "sha": "d691cc7fb4108b9b91aa354848ab16c487d32d0b",
+      "url": "https://raw.githubusercontent.com/jshttp/on-headers/4b017af88f5375bbdf3ad2ee732d2c122e4f52b0/index.js"
+    },
+    {
+      "package": "on-headers",
+      "path": "package.json",
+      "sha": "341ce2f111261e04495ba8b27a3e184fd402101d",
+      "url": "https://raw.githubusercontent.com/jshttp/on-headers/4b017af88f5375bbdf3ad2ee732d2c122e4f52b0/package.json"
+    },
+    {
+      "package": "cookie-session/node_modules/debug",
+      "path": "LICENSE",
+      "sha": "658c933d28255e8c716899789e8c0f846e5dc125",
+      "url": "https://raw.githubusercontent.com/debug-js/debug/338326076faaf6d230090903de97f459c4bccabc/LICENSE"
+    },
+    {
+      "package": "cookie-session/node_modules/debug",
+      "path": "package.json",
+      "sha": "191c8154787cb9f8662967d4c4f8f9f3467a2bbf",
+      "url": "https://raw.githubusercontent.com/debug-js/debug/338326076faaf6d230090903de97f459c4bccabc/package.json"
+    },
+    {
+      "package": "cookie-session/node_modules/debug",
+      "path": "src/browser.js",
+      "sha": "c924b0ac4d4882e4a72a116436ed17a487c2fc05",
+      "url": "https://raw.githubusercontent.com/debug-js/debug/338326076faaf6d230090903de97f459c4bccabc/src/browser.js"
+    },
+    {
+      "package": "cookie-session/node_modules/debug",
+      "path": "src/common.js",
+      "sha": "e0de3fb530f1c2ea33c4c65bcfd39b98a53600d7",
+      "url": "https://raw.githubusercontent.com/debug-js/debug/338326076faaf6d230090903de97f459c4bccabc/src/common.js"
+    },
+    {
+      "package": "cookie-session/node_modules/debug",
+      "path": "src/index.js",
+      "sha": "021731593ac517b224bddda8c450bac52889843a",
+      "url": "https://raw.githubusercontent.com/debug-js/debug/338326076faaf6d230090903de97f459c4bccabc/src/index.js"
+    },
+    {
+      "package": "cookie-session/node_modules/debug",
+      "path": "src/node.js",
+      "sha": "1e6a5f16aecdd38a2bfb607f3d82e299f7624f9a",
+      "url": "https://raw.githubusercontent.com/debug-js/debug/338326076faaf6d230090903de97f459c4bccabc/src/node.js"
+    },
+    {
+      "package": "cookie-session/node_modules/ms",
+      "path": "index.js",
+      "sha": "ea734fb73820316ed1c0f6a2f6e96dce0e3eb6f0",
+      "url": "https://raw.githubusercontent.com/vercel/ms/1c6264b795492e8fdecbc82cb8802fcfbfc08d26/index.js"
+    },
+    {
+      "package": "cookie-session/node_modules/ms",
+      "path": "license.md",
+      "sha": "fa5d39b6213f8a5e142b643575f99d9149cc71c6",
+      "url": "https://raw.githubusercontent.com/vercel/ms/1c6264b795492e8fdecbc82cb8802fcfbfc08d26/license.md"
+    },
+    {
+      "package": "cookie-session/node_modules/ms",
+      "path": "package.json",
+      "sha": "49971890df8e2b9a4a5f4909fbd6678b862d8a50",
+      "url": "https://raw.githubusercontent.com/vercel/ms/1c6264b795492e8fdecbc82cb8802fcfbfc08d26/package.json"
+    },
+    {
+      "package": "cookie-session/node_modules/safe-buffer",
+      "path": "LICENSE",
+      "sha": "0c068ceecbd48fc4e8279e6451793fec2bf12178",
+      "url": "https://raw.githubusercontent.com/feross/safe-buffer/e4d9032c56faa8a024dce8b501b4e31d5c2ab300/LICENSE"
+    },
+    {
+      "package": "cookie-session/node_modules/safe-buffer",
+      "path": "index.js",
+      "sha": "054c8d30ddafb4f439f217b7dd23c0b8cbaa064e",
+      "url": "https://raw.githubusercontent.com/feross/safe-buffer/e4d9032c56faa8a024dce8b501b4e31d5c2ab300/index.js"
+    },
+    {
+      "package": "cookie-session/node_modules/safe-buffer",
+      "path": "package.json",
+      "sha": "d66801596e7dc61163dc343f1d376209f5dc993a",
+      "url": "https://raw.githubusercontent.com/feross/safe-buffer/e4d9032c56faa8a024dce8b501b4e31d5c2ab300/package.json"
+    },
+    {
+      "package": "inherits",
+      "path": "LICENSE",
+      "sha": "dea3013d6710ee273f49ac606a65d5211d480c88",
+      "url": "https://raw.githubusercontent.com/isaacs/inherits/9a2c29400c6d491e0b7beefe0c32efa3b462545d/LICENSE"
+    },
+    {
+      "package": "inherits",
+      "path": "inherits.js",
+      "sha": "f71f2d93294a67ad5d9300aae07973e259f26068",
+      "url": "https://raw.githubusercontent.com/isaacs/inherits/9a2c29400c6d491e0b7beefe0c32efa3b462545d/inherits.js"
+    },
+    {
+      "package": "inherits",
+      "path": "inherits_browser.js",
+      "sha": "86bbb3dc29e4847df14de2c2b4b168e065184643",
+      "url": "https://raw.githubusercontent.com/isaacs/inherits/9a2c29400c6d491e0b7beefe0c32efa3b462545d/inherits_browser.js"
+    },
+    {
+      "package": "inherits",
+      "path": "package.json",
+      "sha": "37b4366b83e63e037cd447090ec25b39fce27e01",
+      "url": "https://raw.githubusercontent.com/isaacs/inherits/9a2c29400c6d491e0b7beefe0c32efa3b462545d/package.json"
+    },
+    {
+      "package": "setprototypeof",
+      "path": "LICENSE",
+      "sha": "61afa2f18532ecd749469c7d9bdd15940a852f5f",
+      "url": "https://raw.githubusercontent.com/wesleytodd/setprototypeof/52d00b3a6dbd92fbf36c8019a1e36179b4a0f308/LICENSE"
+    },
+    {
+      "package": "setprototypeof",
+      "path": "index.js",
+      "sha": "c5270551e93921ccd9eda9ce2b33e54490e57f05",
+      "url": "https://raw.githubusercontent.com/wesleytodd/setprototypeof/52d00b3a6dbd92fbf36c8019a1e36179b4a0f308/index.js"
+    },
+    {
+      "package": "setprototypeof",
+      "path": "package.json",
+      "sha": "f20915bea42e4016313176f9e8c1a154f457db3d",
+      "url": "https://raw.githubusercontent.com/wesleytodd/setprototypeof/52d00b3a6dbd92fbf36c8019a1e36179b4a0f308/package.json"
+    },
+    {
+      "package": "toidentifier",
+      "path": "LICENSE",
+      "sha": "de22d1597600c04a9a62ffa597463413baf741fb",
+      "url": "https://raw.githubusercontent.com/component/toidentifier/a885785de8dc9eb3f5dba0c38de034ffdb68223f/LICENSE"
+    },
+    {
+      "package": "toidentifier",
+      "path": "index.js",
+      "sha": "9295d024a8c94ee27b3e2b437769599ac5f2b65d",
+      "url": "https://raw.githubusercontent.com/component/toidentifier/a885785de8dc9eb3f5dba0c38de034ffdb68223f/index.js"
+    },
+    {
+      "package": "toidentifier",
+      "path": "package.json",
+      "sha": "42db1a664264217f0b57017aba9c6d05e3d8f827",
+      "url": "https://raw.githubusercontent.com/component/toidentifier/a885785de8dc9eb3f5dba0c38de034ffdb68223f/package.json"
+    },
+    {
+      "package": "csrf-sync",
+      "path": "LICENSE.md",
+      "sha": "ff93ab6ff69bfbb08d802e3018decab7481a4142",
+      "url": "https://raw.githubusercontent.com/Psifi-Solutions/csrf-sync/b1b2a4d766409f3d08db06a8d4d9a2eec0d71937/LICENSE.md"
+    },
+    {
+      "package": "csrf-sync",
+      "path": "package.json",
+      "sha": "c9292c61c2c63726f3d73bb2093f2bc8abb0d0ad",
+      "url": "https://raw.githubusercontent.com/Psifi-Solutions/csrf-sync/b1b2a4d766409f3d08db06a8d4d9a2eec0d71937/package.json"
+    },
+    {
+      "package": "csrf-sync",
+      "path": "src/index.ts",
+      "sha": "8ce737dd15134eeca3cc23973467029ea8f5d036",
+      "url": "https://raw.githubusercontent.com/Psifi-Solutions/csrf-sync/b1b2a4d766409f3d08db06a8d4d9a2eec0d71937/src/index.ts"
+    },
+    {
+      "package": "csrf-sync",
+      "path": "src/types.ts",
+      "sha": "651255851baedcbe5bee3f1aa315ef1a1f3f3e51",
+      "url": "https://raw.githubusercontent.com/Psifi-Solutions/csrf-sync/b1b2a4d766409f3d08db06a8d4d9a2eec0d71937/src/types.ts"
+    },
+    {
+      "package": "depd",
+      "path": "LICENSE",
+      "sha": "248de7af2bd16cc7f2b4d8017bbeb9e7a0b2ccd6",
+      "url": "https://raw.githubusercontent.com/dougwilson/nodejs-depd/6d59c85d093092e65ec77033576417d743079fa0/LICENSE"
+    },
+    {
+      "package": "depd",
+      "path": "index.js",
+      "sha": "1bf2fcfdeffc984e5ad792eec08744c29d4a4590",
+      "url": "https://raw.githubusercontent.com/dougwilson/nodejs-depd/6d59c85d093092e65ec77033576417d743079fa0/index.js"
+    },
+    {
+      "package": "depd",
+      "path": "package.json",
+      "sha": "3857e199184a0a3f0d921e740525278af0f86ff3",
+      "url": "https://raw.githubusercontent.com/dougwilson/nodejs-depd/6d59c85d093092e65ec77033576417d743079fa0/package.json"
+    },
+    {
+      "package": "http-errors",
+      "path": "LICENSE",
+      "sha": "82af4df54b4ce9aad915485c4660a0abab727a07",
+      "url": "https://raw.githubusercontent.com/jshttp/http-errors/206aa2c15635dc1212c06c279540972aa90e23ea/LICENSE"
+    },
+    {
+      "package": "http-errors",
+      "path": "index.js",
+      "sha": "c425f1ee9d0944b1e2274ebb78528febf563d17e",
+      "url": "https://raw.githubusercontent.com/jshttp/http-errors/206aa2c15635dc1212c06c279540972aa90e23ea/index.js"
+    },
+    {
+      "package": "http-errors",
+      "path": "package.json",
+      "sha": "4cb6d7edad5952ce18bc5d1a65483a1da82a485b",
+      "url": "https://raw.githubusercontent.com/jshttp/http-errors/206aa2c15635dc1212c06c279540972aa90e23ea/package.json"
+    },
+    {
+      "package": "statuses",
+      "path": "LICENSE",
+      "sha": "28a31618205d7dbeed5b966fe9d2c682bd9367f5",
+      "url": "https://raw.githubusercontent.com/jshttp/statuses/d6b7ddc474bd621bb9539b611e4da9dfd845d30e/LICENSE"
+    },
+    {
+      "package": "statuses",
+      "path": "codes.json",
+      "sha": "1333ed10bab28344b55c217d80ce4f6cc2555793",
+      "url": "https://raw.githubusercontent.com/jshttp/statuses/d6b7ddc474bd621bb9539b611e4da9dfd845d30e/codes.json"
+    },
+    {
+      "package": "statuses",
+      "path": "index.js",
+      "sha": "ea351c553520e1bc62d53b97a316194c48ac49e6",
+      "url": "https://raw.githubusercontent.com/jshttp/statuses/d6b7ddc474bd621bb9539b611e4da9dfd845d30e/index.js"
+    },
+    {
+      "package": "statuses",
+      "path": "package.json",
+      "sha": "8c3e719b50cdaa58f6a3fa38c84d8faeefdfc00f",
+      "url": "https://raw.githubusercontent.com/jshttp/statuses/d6b7ddc474bd621bb9539b611e4da9dfd845d30e/package.json"
+    }
+  ]
+}

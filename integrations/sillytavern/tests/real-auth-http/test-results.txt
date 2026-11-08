@@ -1,0 +1,19 @@
+(node:15) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ immutable source bytes, exact nested lock versions, license presence (5.613922ms)
+✔ real cookie-session, CSRF source and loopback HTTP: success (358.435261ms)
+✔ real cookie-session, CSRF source and loopback HTTP: during-drain (383.190318ms)
+✔ real cookie-session, CSRF source and loopback HTTP: logout-open (331.544174ms)
+✔ real cookie-session, CSRF source and loopback HTTP: account-intent (373.202024ms)
+✔ real cookie-session, CSRF source and loopback HTTP: polling-budget (1059.777974ms)
+✔ all 15 locked runtime dependency positions resolve within the source fixture (5.141839ms)
+✔ source validation happens before isolated temporary CSRF derivation (49.954162ms)
+✔ tampered metadata, changed source, extra shadow entry, and symlink reject before execution (14.361467ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2693.293127

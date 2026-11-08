@@ -1,0 +1,92 @@
+[
+  {
+    "name": "cookie-session",
+    "repo": "expressjs/cookie-session",
+    "sha": "beb3ece1bacf56b4e9970bce628f8831855560d6",
+    "tree": "beb3ece1bacf56b4e9970bce628f8831855560d6"
+  },
+  {
+    "name": "cookies",
+    "repo": "pillarjs/cookies",
+    "sha": "b58c7207bb80a900f8db527bc847b4e0a8d49009",
+    "tree": "b58c7207bb80a900f8db527bc847b4e0a8d49009"
+  },
+  {
+    "name": "keygrip",
+    "repo": "crypto-utils/keygrip",
+    "sha": "8c1174d6aab9e2284a5305ab4b7a417984e65dda",
+    "tree": "8c1174d6aab9e2284a5305ab4b7a417984e65dda"
+  },
+  {
+    "name": "tsscmp",
+    "repo": "suryagh/tsscmp",
+    "sha": "78e335e7395d392031333b2e6016419ae5d91bf2",
+    "tree": "78e335e7395d392031333b2e6016419ae5d91bf2"
+  },
+  {
+    "name": "on-headers",
+    "repo": "jshttp/on-headers",
+    "sha": "4b017af88f5375bbdf3ad2ee732d2c122e4f52b0",
+    "tree": "4b017af88f5375bbdf3ad2ee732d2c122e4f52b0"
+  },
+  {
+    "name": "cookie-session/node_modules/debug",
+    "repo": "debug-js/debug",
+    "sha": "338326076faaf6d230090903de97f459c4bccabc",
+    "tree": "338326076faaf6d230090903de97f459c4bccabc"
+  },
+  {
+    "name": "cookie-session/node_modules/ms",
+    "repo": "vercel/ms",
+    "sha": "1c6264b795492e8fdecbc82cb8802fcfbfc08d26",
+    "tree": "1c6264b795492e8fdecbc82cb8802fcfbfc08d26"
+  },
+  {
+    "name": "cookie-session/node_modules/safe-buffer",
+    "repo": "feross/safe-buffer",
+    "sha": "e4d9032c56faa8a024dce8b501b4e31d5c2ab300",
+    "tree": "e4d9032c56faa8a024dce8b501b4e31d5c2ab300"
+  },
+  {
+    "name": "inherits",
+    "repo": "isaacs/inherits",
+    "sha": "9a2c29400c6d491e0b7beefe0c32efa3b462545d",
+    "tree": "9a2c29400c6d491e0b7beefe0c32efa3b462545d"
+  },
+  {
+    "name": "setprototypeof",
+    "repo": "wesleytodd/setprototypeof",
+    "sha": "52d00b3a6dbd92fbf36c8019a1e36179b4a0f308",
+    "tree": "52d00b3a6dbd92fbf36c8019a1e36179b4a0f308"
+  },
+  {
+    "name": "toidentifier",
+    "repo": "component/toidentifier",
+    "sha": "a885785de8dc9eb3f5dba0c38de034ffdb68223f",
+    "tree": "a885785de8dc9eb3f5dba0c38de034ffdb68223f"
+  },
+  {
+    "name": "csrf-sync",
+    "repo": "Psifi-Solutions/csrf-sync",
+    "sha": "b1b2a4d766409f3d08db06a8d4d9a2eec0d71937",
+    "tree": "b1b2a4d766409f3d08db06a8d4d9a2eec0d71937"
+  },
+  {
+    "name": "depd",
+    "repo": "dougwilson/nodejs-depd",
+    "sha": "6d59c85d093092e65ec77033576417d743079fa0",
+    "tree": "6d59c85d093092e65ec77033576417d743079fa0"
+  },
+  {
+    "name": "http-errors",
+    "repo": "jshttp/http-errors",
+    "sha": "206aa2c15635dc1212c06c279540972aa90e23ea",
+    "tree": "206aa2c15635dc1212c06c279540972aa90e23ea"
+  },
+  {
+    "name": "statuses",
+    "repo": "jshttp/statuses",
+    "sha": "d6b7ddc474bd621bb9539b611e4da9dfd845d30e",
+    "tree": "d6b7ddc474bd621bb9539b611e4da9dfd845d30e"
+  }
+]
