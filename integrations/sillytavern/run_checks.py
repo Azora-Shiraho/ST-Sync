@@ -32,13 +32,24 @@ def main():
     candidate = evidence / 'patched-fixture'
     manifest = prepare(args.source_tree, candidate)
     env = dict(os.environ, STSYNC_PATCHED_TREE=str(candidate), STSYNC_UPSTREAM_TREE=str(args.source_tree.resolve()))
+    graph = ROOT / 'runtime-graph'
+    graph_command = ['node', str(graph / 'verify-browser-source-graph.cjs'), str(args.source_tree.resolve()), str(graph / 'source-manifest.json')]
+    overlay_command = ['node', str(graph / 'verify-candidate-overlay-graph.cjs'), str(args.source_tree.resolve()), str(candidate), str(ROOT / 'baseline.json'), str(graph / 'source-manifest.json')]
     checks = [
+        ('offline-html', [sys.executable, str(ROOT / 'prepare_offline_html.py'), str(html_source), str(evidence / 'offline-index.html')]),
+        ('candidate-graph-before', overlay_command + [str(evidence / 'candidate-graph-before.json')]),
+        ('candidate-graph-regressions', ['node', str(graph / 'test-candidate-overlay-graph.cjs')]),
+        ('source-graph-before', graph_command + [str(evidence / 'source-graph-before.json')]),
+        ('source-graph-regressions', ['node', str(graph / 'test-browser-source-graph.cjs')]),
         ('preparation', [sys.executable, '-m', 'unittest', 'discover', '-s', str(ROOT / 'tests'), '-p', 'test_*.py', '-v']),
         ('node-tests', ['node', '--experimental-vm-modules', '--test', *[str(path) for path in sorted((ROOT / 'tests').glob('*.test.mjs'))]]),
     ]
     checks += [(f'syntax-{i}', ['node', '--check', str(candidate / item['path'])]) for i, item in enumerate(manifest['files'])]
     checks += [('barrier-syntax', ['node', '--check', str(ROOT / 'src/write-barrier.mjs')])]
     checks += [('controller-syntax', ['node', '--check', str(ROOT / 'src/scoped-continuity-controller.mjs')])]
+    checks += [('graph-verifier-syntax', ['node', '--check', str(graph / 'verify-browser-source-graph.cjs')]), ('graph-regressions-syntax', ['node', '--check', str(graph / 'test-browser-source-graph.cjs')])]
+    checks += [('source-graph-after', graph_command + [str(evidence / 'source-graph-after.json')]), ('source-graph-compare', ['node', str(graph / 'verify-browser-source-graph.cjs'), '--compare', str(evidence / 'source-graph-before.json'), str(evidence / 'source-graph-after.json')])]
+    checks += [('overlay-verifier-syntax', ['node', '--check', str(graph / 'verify-candidate-overlay-graph.cjs')]), ('overlay-regressions-syntax', ['node', '--check', str(graph / 'test-candidate-overlay-graph.cjs')]), ('candidate-graph-after', overlay_command + [str(evidence / 'candidate-graph-after.json')])]
     summary = {'upstream_commit': manifest['commit'], 'production_enabled': False, 'checks': []}
     for name, command in checks:
         completed = subprocess.run(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -56,9 +67,16 @@ def main():
                 raise RuntimeError(f'Input changed during checks: {item["path"]}')
     if hashlib.sha256(html_source.read_bytes()).hexdigest() != HTML_SHA256:
         raise RuntimeError('Pinned HTML source changed during checks')
+    overlay_before = json.loads((evidence / 'candidate-graph-before.json').read_text())
+    overlay_after = json.loads((evidence / 'candidate-graph-after.json').read_text())
+    if overlay_before != overlay_after:
+        raise RuntimeError('Candidate source graph changed during checks')
+    if hashlib.sha256((evidence / 'offline-index.html').read_bytes()).hexdigest() != overlay_after['htmlTransform']['transformedSha256']:
+        raise RuntimeError('Independent HTML transformations differ')
+    summary['candidate_graph_unchanged'] = True
     summary['html_fixture_input'] = {'path': 'public/index.html', 'sha256': HTML_SHA256, 'production_html_modified': False}
     summary['source_unchanged'] = True
-    summary['scope'] = 'offline startup ordering, excluded optional extensions, limited actual normal generation and six server scopes; explicit module/DOM/model/storage boundaries, not whole browser/server continuity'
+    summary['scope'] = 'staged actual edit, limited generation, selected shared events and six server scopes; original and candidate source graphs verified, full browser/runtime and full storage continuity remain unverified'
     (evidence / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(json.dumps(summary, indent=2))
     return 0

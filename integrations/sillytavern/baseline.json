@@ -20,13 +20,13 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "c2e9c2283956cda7e2a6fc0c4fd48a894b03b54bbdc2208cfa497a447eafbc5a"
+      "output_sha256": "ba37a7e9da06b6d2afffccf1c90a5f00d06504f38c20a2345cc4d8d7e18e4463"
     },
     {
       "path": "public/scripts/PromptManager.js",
       "input_sha256": "b0054793b763d92b265f5f487645b68b4eca0867cb5ad6b5deb1034004b2c1cc",
       "input_git_blob": "20219dc45ffa232ef61ebbfac0836241f168a55a",
-      "output_sha256": "74d71d6eb1787c752ba1581cc00cf00cdf3832333d790b755bf1a079e5cbb3a7"
+      "output_sha256": "0fa48eb2e596e43667baabdde2cdf87e42a4f17f3ce6ecbee4aa2982e8ff7f9e"
     },
     {
       "path": "public/scripts/events.js",
@@ -62,7 +62,7 @@
       "path": "public/scripts/logprobs.js",
       "input_sha256": "970780e6384070ae177dfe13bb8e33f17758a21c8d4bff21a49830987da038d1",
       "input_git_blob": "90a1c6904156ea8577ad7fad1ebf163553b3629d",
-      "output_sha256": "074481aaa77baf9daf3376d282cb1e74cba4b547419c1a6d7c2bed11bddf581c"
+      "output_sha256": "7e1b8a8b7e9f538458b08131410f17fff4b23b93f227a4a2c1297ed2df146420"
     },
     {
       "path": "public/scripts/macros.js",
@@ -80,7 +80,7 @@
       "path": "public/scripts/reasoning.js",
       "input_sha256": "c489812f2598d1a4879b1a7287abde092741adafdf67f5b15cf18f2dd71d82d1",
       "input_git_blob": "c82e95fc1abc4d8547254886c758c8b926cf4453",
-      "output_sha256": "5ee9f2dfe68d1bcec3f7f91f9ab4f561e4d572be5ed4de7ca3e04f9e5e2c2caf"
+      "output_sha256": "a9a0efd80d19e386ce1feeaaa8ca6e6cb0a1d3f6357d7c028c052c6e91aca20d"
     },
     {
       "path": "public/scripts/stats.js",
@@ -98,7 +98,7 @@
       "path": "public/scripts/stsync-core-event-profile.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "2e476c4bea10ab8210fbebabd99ca22a286a013584de273b6f61f56eb5fd92de"
+      "output_sha256": "cb23f6645459cc2d8383dcc71006f7a6d9600e20cb2a053d4dcbb98efe019907"
     },
     {
       "path": "public/scripts/stsync-core-render-timer.js",
@@ -146,7 +146,7 @@
       "path": "public/scripts/sync-edit-completion.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "e9ea77a623be8fa838a7b0d807c06b11a9f9381da87d2c286ff4cde936001328"
+      "output_sha256": "689a4fd55ea81a6258fcd69a6d2c652a021b0b2ce0aa2021db31a7f4cecfcf72"
     },
     {
       "path": "public/scripts/tokenizers.js",
@@ -277,6 +277,10 @@
     {
       "path": "patches/startup-generation.patch",
       "sha256": "3787bdb28f954b550bc4496d93f08c8a771e270119fc47432106e4cccb3a94d3"
+    },
+    {
+      "path": "patches/staged-edit-controller.patch",
+      "sha256": "0f0521fe5a7334e918a187a4a78d53cd21f066b1558cd9a4aa78bd6e3f20e004"
     }
   ]
 }

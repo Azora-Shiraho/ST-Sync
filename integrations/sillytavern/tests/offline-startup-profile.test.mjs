@@ -12,9 +12,9 @@ const source = pathToFileURL(candidate.replace(/\/$/, '') + '/');
 const modules = [
     ['macros.js', [['macros.lastGenerationType', 'generation_started']]],
     ['macros/definitions/state-macros.js', [['stateMacros.lastGenerationType', 'generation_started']]],
-    ['reasoning.js', [['reasoning.messageReceived', 'message_received'], ['reasoning.generationEnded', 'generation_ended'], ['reasoning.generationStopped', 'generation_stopped']]],
-    ['PromptManager.js', [['promptManager.messageReceived', 'message_received']]],
-    ['logprobs.js', [['logprobs.characterMessageRendered', 'character_message_rendered']]],
+    ['reasoning.js', [['reasoning.messageReceived', 'message_received'], ['reasoning.messageUpdated', 'message_updated'], ['reasoning.generationEnded', 'generation_ended'], ['reasoning.generationStopped', 'generation_stopped']]],
+    ['PromptManager.js', [['promptManager.messageReceived', 'message_received'], ['promptManager.messageEdited', 'message_edited']]],
+    ['logprobs.js', [['logprobs.characterMessageRendered', 'character_message_rendered'], ['logprobs.messageEdited', 'message_edited']]],
 ];
 async function fixture(t, { selected = true, omit, mismatch, reverse = false } = {}) {
     const dir = await mkdtemp(join(tmpdir(), 'stsync-shared-events-'));

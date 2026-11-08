@@ -16,6 +16,27 @@ const { CandidatePageFence } = await import(pathToFileURL(path.join(tree, 'src/s
 const { createScopedServerDrain } = await import(pathToFileURL(path.join(tree, 'src/stsync/server-drain-coordinator.mjs')));
 const source = fs.readFileSync(path.join(tree, 'src/server-main.js'), 'utf8');
 async function fixture(t) {
+    // Failure intentionally rejects before every server write settles. Capture the
+    // actual participant promises, not just the coordinator's deadline race, and
+    // finish them before removing isolated directories.
+    const cleanup=[], serverWork=[];
+    const owner=t;t={after:fn=>cleanup.push(fn)};
+    owner.after(async()=>{
+        await Promise.allSettled(serverWork);
+        for(const dispose of cleanup)await dispose();
+    });
+    const trackedCoordinator=({pageFence,bindings})=>createScopedServerDrain({pageFence,
+        bindings:Object.fromEntries(Object.entries(bindings).map(([name,binding])=>{
+            const controller={};
+            for(const method of ['stop','drain','stopAndDrain'])if(typeof binding.controller[method]==='function') {
+                controller[method]=(...args)=>{
+                    const result=binding.controller[method](...args);
+                    if(method!=='stop')serverWork.push(Promise.resolve(result));
+                    return result;
+                };
+            }
+            return [name,{...binding,controller}];
+        }))});
     const settings = await settingsFixture(t);
     const chats = await chatBackupFixture(t, { enabled: false });
     const stats = await statsFixture(t, false);
@@ -26,7 +47,7 @@ async function fixture(t) {
     const end = source.indexOf('const app = express();', start);
     assert.ok(start >= 0 && end > start);
     const context = vm.createContext({
-        process: { env: { STSYNC_OFFLINE_SCOPED_DRAIN: '1' } }, CandidatePageFence, createScopedServerDrain,
+        process: { env: { STSYNC_OFFLINE_SCOPED_DRAIN: '1' } }, CandidatePageFence, createScopedServerDrain:trackedCoordinator,
         enableStatsDrain: stats.ns.enableStatsDrain,
         enableSettingsBackupLifecycle: settings.api.enableSettingsBackupLifecycle,
         enableChatBackupLifecycle: chats.ns.enableChatBackupLifecycle,
@@ -42,38 +63,27 @@ async function fixture(t) {
 
 
 import { createScopedBrowserParticipant, createScopedContinuityController } from '../src/scoped-continuity-controller.mjs';
-let serial = 0;
-async function fresh(relative) {
-    const code = fs.readFileSync(path.join(tree, relative), 'utf8');
-    return import('data:text/javascript;base64,' + Buffer.from(code + '\n// fresh ' + serial++).toString('base64'));
-}
+import { actualEditFixture } from './helpers/actual-edit-fixture.mjs';
 async function browserFixture(f, options = {}) {
-    const { coreSaveScheduler: scheduler } = await fresh('public/scripts/stsync-save-scheduler.js');
-    const { editCompletionGate: editGate } = await fresh('public/scripts/sync-edit-completion.js');
+    const h = actualEditFixture();
+    const {c, log} = h;
+    const scheduler=c.scheduler, editGate=c.gate;
     const { createGenerationOwnership } = await import(pathToFileURL(path.join(tree, 'public/scripts/stsync-generation-ownership.js')));
     const { controller: generation } = createGenerationOwnership();
     const documentIdentity = Object.freeze({}); let current = documentIdentity;
-    scheduler.enable({epoch: documentIdentity, currentEpoch: () => current});
-    const { EventEmitter } = await import(pathToFileURL(path.join(tree, 'public/lib/eventemitter.js')));
-    const { requireOwnedReady, emitOwned } = await import(pathToFileURL(path.join(tree, 'public/lib/st-sync-event-ownership.js')));
-    const events = new EventEmitter([], {audited:true});
-    events.onOwned('final', scope => { scope.spawn(async () => { await tick(); }); }, {id:'test-owned-final'});
-    events.freezeOwnedRegistry();
-    const log = [];
-    const browser = createScopedBrowserParticipant({scheduler, generation, editGate, documentIdentity,
-        currentDocument: () => current, assertEventsReady() { requireOwnedReady(events, ['final']); options.ready?.(); },
-        async completeEdit(owner) {
-            editGate.assert(owner); log.push('final-start');
-            assert.equal(f.pageFence.diagnostic.state, 'open');
-            await options.final?.();
-            // Actual patched complete settings module writes a real isolated file.
-            const response = f.settings.request('/save', { final: 'browser-final' }).response;
-            assert.equal(response.code, 200);
-            await emitOwned(events, 'final', []);
-            log.push('final-end');
-            return {schema:1,status:'saved',scope:'message-edit-prerequisite',productionEligible:false,fullApplicationConsistency:false};
-        }});
-    return {browser,scheduler,generation,editGate,log,stale:()=>{current={};}};
+    const save=c.saveChat;
+    c.saveChat=async args=>{
+        log.push('final-start');
+        assert.equal(f.pageFence.diagnostic.state, 'open');
+        await options.final?.();
+        const result=await save(args);
+        log.push('final-end');
+        return result;
+    };
+    const browser = createScopedBrowserParticipant({scheduler, generation, edit:c.candidate, editRoot:c.div, documentIdentity,
+        currentDocument:()=>current, assertEventsReady(){options.ready?.();},
+        abortEvents(){},drainEvents:async()=>({schema:1,scope:'shared-core-events-only',productionEligible:false,fullStateComplete:false})});
+    return {browser,scheduler,generation,editGate,log,stale:()=>{current={};},c};
 }
 async function setup(t, options) {
     const f = await fixture(t);
@@ -95,12 +105,12 @@ test('real scheduler, edit gate and generation ownership precede actual six-doma
     const pending = controller.run(); await tick();
     assert.throws(() => b.editGate.assert(), /frozen/);
     await assert.rejects(b.generation.run(() => {}), /closed/);
-    assert.equal(f.pageFence.diagnostic.state, 'open'); assert.deepEqual(b.log, []);
+    assert.equal(f.pageFence.diagnostic.state, 'open'); assert.equal(b.log.includes('final-start'),false);
     block.resolve(); await generating;
     const receipt = await pending;
-    assert.deepEqual(b.log, ['generation-end','scheduled','final-start','final-end']);
+    assert.deepEqual(b.log.filter(x=>['generation-end','scheduled','final-start','final-end'].includes(x)), ['generation-end','scheduled','final-start','final-end']);
     assert.equal(f.pageFence.diagnostic.state, 'closed'); assert.equal(f.coordinator.state, 'drained');
-    assert.equal(JSON.parse(fs.readFileSync(path.join(f.settings.root,'settings.json'),'utf8')).final,'browser-final');
+    assert.equal(b.c.chat[0].mes,'new message');
     assert.equal(receipt.exportReady,false); assert.equal(receipt.productionEligible,false);
     assert.equal(controller.accepts(receipt),true); assert.equal(controller.accepts({...receipt}),false);
     assert.equal(b.browser.accepts({scope:'local-browser-prerequisites',productionEligible:false}),false);
@@ -111,7 +121,7 @@ test('stale identity rejects final export and shuts server despite browser failu
     const {f,b,controller}=await setup(t); b.stale();
     await assert.rejects(controller.run(), /Browser freeze failed/); await tick();
     assert.equal(f.pageFence.diagnostic.state,'closed'); assert.equal(controller.state,'failed');
-    assert.deepEqual(b.log,[]); assert.throws(()=>b.editGate.assert(),/frozen/);
+    assert.equal(b.log.includes('final-start'),false); assert.throws(()=>b.editGate.assert(),/frozen/);
 });
 
 test('timeout and cancellation stay terminal after accepted late generation finishes', async t => {
@@ -123,7 +133,7 @@ test('timeout and cancellation stay terminal after accepted late generation fini
         await assert.rejects(pending,/cancelled|deadline|timeout/); await tick();
         assert.equal(f.pageFence.diagnostic.state,'closed'); assert.equal(controller.state,'failed');
         block.resolve(); await generation.catch(()=>{}); await tick();
-        assert.equal(controller.state,'failed'); assert.deepEqual(b.log,[]);
+        assert.equal(controller.state,'failed'); assert.equal(b.log.includes('final-start'),false);
     }
 });
 
@@ -198,7 +208,7 @@ test('elapsed deadlines are checked even before the timer gets an event-loop tur
         assert.equal(controller.state,'failed',phase);
         assert.equal(controller.accepts({}),false);
         assert.equal(f.pageFence.diagnostic.state,'closed');
-        if(phase==='freeze')assert.deepEqual(b.log,[]);
+        if(phase==='freeze')assert.equal(b.log.includes('final-start'),false);
     }
 });
 
@@ -216,4 +226,132 @@ test('first falsy browser failure survives a later abort and late completion',as
         assert.equal(rejected,true);assert.equal(controller.state,'failed');
         await b.browser.drain({timeoutMs:100}).then(()=>assert.fail('unexpected drain'),error=>assert.equal(error,reason));
     }
+});
+
+import { generationListenersFixture } from './helpers/generation-listeners-fixture.mjs';
+import { installJointEdit } from './helpers/joint-edit-fixture.mjs';
+function fSettingsSave(f,body){const {response}=f.settings.request('/save',body);assert.equal(response.code,200);}
+async function jointSetup(t,options={}) {
+ const f=await fixture(t);await f.settings.api.init();await f.stats.ns.init();await f.characters.read();
+ const log=[];
+ const h=await generationListenersFixture(t,{generationBody:{choices:[{text:'answer'}]},...options,
+  request:async(url,request,c)=>{
+   assert.equal(f.pageFence.diagnostic.state,'open','real browser persistence precedes server shutdown');
+   await options.request?.(url,request,c);
+   if(url==='/api/chats/save') {
+    const rows=JSON.parse(request.body).chat;
+    await f.chats.ns.trySaveChat(rows,f.chats.filePath,false,'user','card',f.chats.backupDirectory);
+    log.push(['chat',rows.at(-1).mes]);
+   }
+  }});
+ h.c.power_user.reasoning.auto_parse=false;
+ h.c.chat.push({mes:'before edit',name:'Character',is_user:false,extra:{},swipe_id:0,swipes:['before edit']});
+ const e=installJointEdit(h),identity={};let current=identity;
+ const b=createScopedBrowserParticipant({scheduler:e.scheduler,generation:h.c.authority.controller,
+  edit:e.candidate,editRoot:e.root,documentIdentity:identity,currentDocument:()=>current,
+  drainEvents:h.drainCoreGenerationEvents,abortEvents:h.profile.abortCoreGenerationEvents,
+  assertEventsReady:()=>h.profile.requireCoreProfileReady(h.eventSource,[h.event_types.MESSAGE_EDITED,h.event_types.MESSAGE_UPDATED])});
+ const controller=createScopedContinuityController({browser:b,server:f.coordinator});
+ return {f,h,e,b,controller,log,stale:()=>{current={};}};
+}
+test('actual normal Generate, staged message edit and shared real callbacks precede six server drains',async t=>{
+ const blocked=deferred(),entered=deferred();
+ const j=await jointSetup(t,{request:async url=>{if(url==='/api/backends/text-completions/generate'){entered.resolve();await blocked.promise;}}});
+ const generating=j.h.run();await entered.promise;
+ j.e.scheduler.schedule('settings-final','chat',()=> 'chat',async()=>{
+  assert.equal(j.h.c.chat[0].mes,'before edit');
+  assert.equal(j.h.c.chat.at(-1).mes,'answer');
+  fSettingsSave(j.f,{phase:'after-generation-before-edit'});
+  return {schema:1,status:'saved',scope:'server-save-only'};
+ },100000);
+ const pending=j.controller.run();
+ assert.throws(()=>j.e.gate.assert(),/frozen/);
+ assert.equal(j.h.c.chat[0].mes,'before edit');
+ assert.equal(j.f.pageFence.diagnostic.state,'open');
+ blocked.resolve();await j.h.settle(generating);const result=await j.h.settle(pending);
+ assert.equal(j.h.c.chat[0].mes,'edited actual message');
+ const rows=fs.readFileSync(j.f.chats.filePath,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+ assert.equal(rows[1].mes,'edited actual message');assert.equal(rows.at(-1).mes,'answer');
+ assert.equal(j.f.pageFence.diagnostic.state,'closed');assert.equal(j.f.coordinator.state,'drained');
+ assert.equal(result.exportReady,false);assert.equal(result.fullApplicationConsistency,false);assert.equal(result.productionEligible,false);
+ assert.equal(j.controller.accepts(result),true);assert.equal(j.controller.accepts({...result}),false);
+ assert.throws(()=>j.e.candidate.assertCompleted({...result}),/receipt/);
+ await assert.rejects(j.h.eventSource.emit(j.h.event_types.MESSAGE_EDITED,0),/closed|open/);
+});
+
+test('failure closing one root still synchronously attempts every browser admission',async()=>{
+ const calls=[];const boom=Error('stop failed');
+ const browser=createScopedBrowserParticipant({
+  scheduler:{stop(){calls.push('scheduler');throw boom;},drain(){}},
+  generation:{stop(){calls.push('generation');throw boom;},drain(){}},
+  edit:{freeze(){calls.push('edit');},complete(){},cancel(){calls.push('cancel');},assertCompleted(){}},
+  abortEvents(){calls.push('event-abort');},drainEvents(){calls.push('event-close');},assertEventsReady(){calls.push('events');},documentIdentity:boom,currentDocument:()=>boom});
+ assert.throws(()=>browser.freeze(),/Browser freeze failed/);
+ assert.deepEqual(calls,['generation','scheduler','edit','events','cancel','event-abort','event-close']);assert.equal(browser.state,'failed');
+});
+
+for(const phase of ['generation','final-cache'])test(`actual joint cancellation during ${phase} cannot accept late completion`,async t=>{
+ const blocked=deferred(),entered=deferred();let tokenWrites=0;
+ const j=await jointSetup(t,{
+  request:async url=>{if(phase==='generation'&&url==='/api/backends/text-completions/generate'){entered.resolve();await blocked.promise;}},
+  tokenStore:async()=>{tokenWrites++;if(phase==='final-cache'&&tokenWrites===2){entered.resolve();await blocked.promise;}},
+ });
+ const generating=j.h.run();generating.catch(()=>{});
+ if(phase==='generation')await entered.promise;
+ else await j.h.settle(generating);
+ const ac=new AbortController(),pending=j.controller.run({signal:ac.signal});pending.catch(()=>{});
+ if(phase==='final-cache') {
+  for(let n=0;n<80&&tokenWrites<2;n++)await j.h.tick();
+  assert.equal(tokenWrites,2);
+ }
+ ac.abort();await assert.rejects(pending,/cancelled/);await tick();
+ const promptWrites=j.h.stores.filter(([kind])=>kind==='prompts').length;
+ blocked.resolve();await j.h.settle(generating).catch(()=>{});for(let n=0;n<10;n++)await j.h.tick();
+ assert.equal(j.controller.state,'failed');assert.equal(j.b.state,'failed');assert.equal(j.controller.accepts({}),false);
+ assert.equal(j.f.pageFence.diagnostic.state,'closed');
+ assert.equal(j.h.stores.filter(([kind])=>kind==='prompts').length,promptWrites,'late cache completion cannot start the next cache write');
+ assert.throws(()=>j.e.gate.assert(),/frozen/);
+});
+
+test('actual shared edit descendant failure prevents final save and closes six server domains',async t=>{
+ const j=await jointSetup(t);await j.h.settle(j.h.run());
+ // Actual owned logprobs timer rejects at its DOM query boundary after model edit.
+ j.h.logprobs.c.$=()=>{throw Error('edit-render-failed');};
+ const count=j.log.length;
+ await assert.rejects(j.h.settle(j.controller.run()),/edit-render-failed/);await tick();
+ assert.equal(j.controller.state,'failed');assert.equal(j.f.pageFence.diagnostic.state,'closed');
+ assert.equal(j.log.length,count,'no final HTTP save after failed edit descendant');
+});
+
+test('accepted actual Generate reasoning save survives closed ordinary scheduler without a forged bypass',async t=>{
+ const blocked=deferred(),entered=deferred();
+ const j=await jointSetup(t,{generationBody:{choices:[{text:'<think>idea</think>answer'}]},
+  request:async url=>{if(url==='/api/backends/text-completions/generate'){entered.resolve();await blocked.promise;}}});
+ j.h.c.power_user.reasoning.auto_parse=true;
+ const generating=j.h.run();await entered.promise;
+ j.e.scheduler.stop();j.h.c.authority.controller.stop();
+ blocked.resolve();await j.h.settle(generating);
+ assert.equal(j.h.c.chat.at(-1).extra.reasoning,'idea');
+ assert.equal(j.h.c.chat.at(-1).mes,'answer');
+ await assert.rejects(j.h.c.saveCoreEventChat({assertContext(){}},{strict:true}),/scope|owner/);
+ assert.equal((await j.h.c.saveChatConditional({strict:true})).status,'failed');
+ await j.h.c.authority.controller.drain();await j.h.drainCoreGenerationEvents();
+ await j.f.coordinator.stopAndDrain();
+});
+
+test('controller cancellation synchronously revokes pending actual edit DOM timer scope',async t=>{
+ const j=await jointSetup(t);await j.h.settle(j.h.run());
+ const managerBefore=j.h.manager.counters.scheduled, logprobsBefore=j.h.logprobs.counters.scheduled;
+ const ac=new AbortController(),pending=j.controller.run({signal:ac.signal});pending.catch(()=>{});
+ for(let n=0;n<80&&j.h.manager.counters.scheduled===managerBefore;n++)await tick();
+ assert.equal(j.h.manager.counters.scheduled,managerBefore+1);
+ await j.h.manager.tick();
+ for(let n=0;n<80&&j.h.logprobs.counters.scheduled===logprobsBefore;n++)await tick();
+ assert.equal(j.h.logprobs.counters.scheduled,logprobsBefore+1);
+ const queries=j.h.logprobs.counters.uiVisibilityChecks;
+ ac.abort();await assert.rejects(pending,/cancelled/);
+ // Flush without waiting for any event-profile timeout to expire.
+ await j.h.logprobs.tick();await tick();
+ assert.equal(j.h.logprobs.counters.uiVisibilityChecks,queries);
+ assert.equal(j.controller.state,'failed');assert.equal(j.b.state,'failed');
 });

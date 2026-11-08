@@ -19,60 +19,57 @@ function saved(result, scope) {
 }
 
 /**
- * Construct only from a trusted, fixed local loader. Callbacks are capabilities,
- * not proof of their code identity. In particular completeEdit must use the owner
- * with actual guarded edit/final-save paths. The existing monolithic
- * createMessageEditCompletionCandidate is NOT silently adapted by this helper.
+ * Fixed local composition only. The staged actual application edit candidate is
+ * supplied by the private loader; no arbitrary completion callback or serialized
+ * receipt can authorize its completion. This is not source identity proof.
  */
-export function createScopedBrowserParticipant({ scheduler, generation, editGate, completeEdit,
-    assertEventsReady, documentIdentity, currentDocument }) {
-    const stopScheduler = method(scheduler, 'stop'); const drainScheduler = method(scheduler, 'drain');
-    const stopGeneration = method(generation, 'stop'); const drainGeneration = method(generation, 'drain');
-    const createEdit = method(editGate, 'create');
-    if (typeof completeEdit !== 'function' || typeof assertEventsReady !== 'function'
-        || typeof currentDocument !== 'function' || !documentIdentity || typeof documentIdentity !== 'object') {
-        throw new TypeError('Missing scoped browser capabilities');
-    }
+export function createScopedBrowserParticipant({ scheduler, generation, edit, editRoot,
+    assertEventsReady, drainEvents, abortEvents, documentIdentity, currentDocument }) {
+    const stopScheduler = method(scheduler, 'stop'), drainScheduler = method(scheduler, 'drain');
+    const stopGeneration = method(generation, 'stop'), drainGeneration = method(generation, 'drain');
+    const freezeEdit = method(edit, 'freeze'), completeEdit = method(edit, 'complete');
+    const cancelEdit = method(edit, 'cancel'), assertCompleted = method(edit, 'assertCompleted');
+    if (typeof assertEventsReady !== 'function' || typeof drainEvents !== 'function' || typeof abortEvents !== 'function' || typeof currentDocument !== 'function'
+        || !documentIdentity || typeof documentIdentity !== 'object') throw new TypeError('Missing scoped browser capabilities');
     const identity = () => { if (currentDocument() !== documentIdentity) throw new Error('stale-browser-document'); };
     identity();
-    const release = deferred();
-    let state = 'open', completion, receipt, failure, failed = false;
-    let assertPhase = identity;
-    const edit = createEdit(async owner => {
-        const decision = await release.promise;
-        if (!decision.ok) throw decision.error;
-        assertPhase();
-        const result = await completeEdit(owner);
-        assertPhase(); saved(result, 'message-edit-prerequisite');
-        if (result.productionEligible !== false || result.fullApplicationConsistency !== false) throw new Error('Invalid edit scope');
-        return result;
-    });
-    const freezeEdit = method(edit, 'freezeAndComplete');
+    let state = 'open', receipt, failure, failed = false, eventsFlight;
+    function closeEvents(timeoutMs) {
+        if (!eventsFlight) {
+            try { eventsFlight = Promise.resolve(drainEvents({timeoutMs})); }
+            catch (error) { eventsFlight = Promise.reject(error); }
+            eventsFlight.catch(() => {});
+        }
+        return eventsFlight;
+    }
     function freeze() {
         if (state !== 'open') throw new Error('Browser participant already frozen');
         state = 'frozen';
         const errors = [];
-        // Every admission is attempted even when an earlier stop fails.
-        for (const [name, close] of [['generation', stopGeneration], ['scheduler', stopScheduler]]) {
+        // Always attempt every mutation admission, including on partial closure.
+        for (const [name, close] of [['generation', stopGeneration], ['scheduler', stopScheduler],
+            ['edit', () => freezeEdit(editRoot)]]) {
             try { sync(close, name); } catch (error) { errors.push(error); }
         }
-        try { completion = Promise.resolve(freezeEdit()); completion.catch(() => {}); }
-        catch (error) { errors.push(error); }
-        try { identity(); assertEventsReady(); } catch (error) { errors.push(error); }
+        try { identity(); sync(assertEventsReady, 'events'); } catch (error) { errors.push(error); }
         if (errors.length) { abort(new AggregateError(errors, 'Browser freeze failed')); throw failure; }
     }
     function abort(error) {
         if (state === 'drained') return;
         state = 'failed';
         if (!failed) { failed = true; failure = error; }
-        release.resolve({ok: false, error: failure});
+        // Revoke the real edit owner even while its HTTP/cache await is pending.
+        try { sync(() => cancelEdit(failure), 'edit-cancel'); } catch { /* Original failure wins. */ }
+        try { sync(() => abortEvents(failure), 'event-abort'); } catch { /* Still preserve original failure. */ }
+        // Accepted I/O may settle later; revocation does not roll it back.
+        closeEvents(1);
     }
     async function drain({timeoutMs, assertActive = () => {}}) {
         if (failed) throw failure;
         if (state !== 'frozen') throw new Error('Browser freeze required');
         if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || typeof assertActive !== 'function') throw new TypeError('Invalid browser drain budget');
         const end = Date.now() + timeoutMs;
-        assertPhase = () => {
+        const assertPhase = () => {
             if (failed) throw failure;
             if (state !== 'frozen') throw new Error('Browser no longer owns completion');
             assertActive();
@@ -84,14 +81,18 @@ export function createScopedBrowserParticipant({ scheduler, generation, editGate
             const generated = await drainGeneration({timeoutMs});
             assertPhase();
             if (generated?.scope !== 'explicit-generation-children-only' || generated.productionEligible !== false) throw new Error('Invalid generation receipt');
-            assertPhase();
             const scheduled = await drainScheduler();
             assertPhase(); saved(scheduled, 'server-save-only');
             if (scheduled.unresolved !== 0) throw new Error('Unresolved scheduled saves');
+            const edited = await completeEdit({assertActive: assertPhase});
             assertPhase();
-            release.resolve({ok: true});
-            await completion;
+            sync(() => assertCompleted(edited), 'edit-receipt');
+            saved(edited, 'message-edit-prerequisite');
+            if (edited.productionEligible !== false || edited.fullApplicationConsistency !== false) throw new Error('Invalid edit scope');
+            const events = await closeEvents(Math.max(1, end - Date.now()));
             assertPhase();
+            if (events?.schema !== 1 || events.scope !== 'shared-core-events-only' || events.productionEligible !== false
+                || events.fullStateComplete !== false) throw new Error('Invalid scoped event result');
             state = 'drained';
             receipt = Object.freeze({scope: 'local-browser-prerequisites', productionEligible: false});
             return receipt;

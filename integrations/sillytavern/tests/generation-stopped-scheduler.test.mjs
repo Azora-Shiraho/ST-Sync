@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import vm from 'node:vm';
+import { strictSetup } from './helpers/normal-generation-fixture.mjs';
+const scheduler = await fs.readFile(process.env.STSYNC_PATCHED_TREE+'/public/scripts/stsync-save-scheduler.js','utf8');
+test('accepted actual Generate saves strictly after scheduler and root admission close',async()=>{
+    const h=strictSetup();const c=h.c;
+    vm.runInContext(scheduler.replace('export const','const')+'\n coreSaveScheduler.enable({epoch:1,currentEpoch:()=>1});globalThis.scheduler=coreSaveScheduler;',c);
+    let release, reached; const entered=new Promise(r=>reached=r);
+    c.pingServer=async()=>{reached();return new Promise(r=>release=r);};
+    const run=h.run();await entered;c.scheduler.stop();c.authority.controller.stop();
+    await assert.rejects(c.authority.controller.run(()=>42),/admission-closed/);
+    release(true);assert.equal(String(await run),'reply');await c.authority.controller.drain();
+    assert.equal(h.requests.filter(x=>x[0]==='/api/chats/save').length,3);
+    assert.equal((await c.scheduler.drain()).status,'saved');
+    const before=h.requests.length;const ordinary=await c.saveChatConditional({strict:true});
+    assert.equal(ordinary.status,'failed');assert.equal(ordinary.reason,'scheduler-closed');assert.equal(h.requests.length,before);
+    await assert.rejects(c.saveNormalGenerationChat({}),/invalid-generation-owner/);
+});

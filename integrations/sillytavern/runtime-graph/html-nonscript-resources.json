@@ -1,0 +1,308 @@
+[
+  {
+    "tag": "base",
+    "attribute": "href",
+    "url": "/",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "style.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "manifest.json",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "webfonts/NotoSans/stylesheet.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "webfonts/NotoSansMono/stylesheet.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/fontawesome.min.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/solid.min.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/brands.min.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/jquery-ui.min.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/bright.min.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/cropper.min.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/toastr.min.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/select2.min.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "img/apple-icon-57x57.png",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "img/apple-icon-72x72.png",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "img/apple-icon-114x114.png",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "img/apple-icon-144x144.png",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "style.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/st-tailwind.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/rm-groups.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/group-avatars.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/toggle-dependent.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/world-info.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/extensions-panel.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/select2-overrides.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/mobile-styles.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/macros.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "css/user.css",
+    "localFilePresent": false
+  },
+  {
+    "tag": "link",
+    "attribute": "href",
+    "url": "favicon.ico",
+    "localFilePresent": false
+  },
+  {
+    "tag": "audio",
+    "attribute": "src",
+    "url": "sounds/message.mp3",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "img/ai4.png",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "img/ai4.png",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  },
+  {
+    "tag": "img",
+    "attribute": "src",
+    "url": "",
+    "localFilePresent": false
+  }
+]

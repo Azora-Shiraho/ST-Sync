@@ -46,6 +46,9 @@ export function setup({owned=true, registerCoreGenerationListener, event_types, 
   saveTokenCache:()=>{throw Error('unexpected cache export');},saveItemizedPrompts:()=>{throw Error('unexpected cache export');},
  };
  Object.assign(c,sharedAppState);
+ // Standalone callback tests use an explicit save-authority boundary double.
+ // Joint tests replace it with the real live-scope checked script entry.
+ c.saveCoreEventChat ??= (scope,options) => { scope.assert(); return c.saveChatConditional(options); };
  if(registerCoreGenerationListener)c.registerCoreGenerationListener=registerCoreGenerationListener;
  if(event_types)c.event_types=event_types;
  vm.createContext(c);vm.runInContext(sources.join('\n')+'\nregisterReasoningAppEvents();globalThis.PromptReasoning = PromptReasoning;globalThis.getStsyncCoreGenerationBindings = getStsyncCoreGenerationBindings;',c);

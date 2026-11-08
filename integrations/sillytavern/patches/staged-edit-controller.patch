@@ -1,0 +1,372 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -1,6 +1,6 @@
+ import { failOfflineGenerationStartup, isOfflineGenerationStartup } from './scripts/stsync-core-event-bootstrap.js';
+ import { completeOfflineGenerationStartup } from './scripts/stsync-offline-startup.js';
+-import { freezeCoreGenerationContext } from './scripts/stsync-core-event-profile.js';
++import { assertLiveCoreEventScope, freezeCoreGenerationContext } from './scripts/stsync-core-event-profile.js';
+ import { requireOwnedReady, emitOwned } from './lib/st-sync-event-ownership.js';
+ import { generationOwnership, requireSupportedNormalGeneration, runSupportedNormalGeneration } from './scripts/stsync-generation-ownership.js';
+ import { editCompletionGate } from './scripts/sync-edit-completion.js';
+@@ -4361,7 +4361,7 @@
+ }
+ async function saveNormalGenerationChat(owner) {
+     assertNormalGeneration(owner);
+-    const result = await generationOwnership.child(owner, () => saveChatConditional({
++    const result = await generationOwnership.child(owner, () => saveChatConditionalImpl({
+         strict: true, assertContext: () => assertNormalGeneration(owner),
+     }));
+     assertNormalGeneration(owner);
+@@ -8367,17 +8367,57 @@
+ }
+ 
+ /** Offline partial prerequisite; requires an actually owned event registry and save scheduler. */
++// Only the exact live shared-profile scope can bypass ordinary scheduler admission.
++export async function saveCoreEventChat(scope, options = {}) {
++    const assertContext = () => {
++        assertLiveCoreEventScope(scope);
++        options.assertContext?.();
++    };
++    assertContext();
++    const result = await saveChatConditionalImpl({ ...options, strict: true, assertContext });
++    assertContext();
++    return result;
++}
++
+ export function createMessageEditCompletionCandidate() {
+-    return editCompletionGate.create(async (owner, div) => {
++    return editCompletionGate.create((owner, finish) => finish(owner), div => {
+         if (selected_group) throw new Error('owned-edit-group-unsupported');
++        if (power_user.reasoning?.auto_parse === true) throw new Error('owned-edit-reasoning-auto-parse-unsupported');
+         const chatId = getCurrentChatId();
+         const messageId = this_edit_mes_id;
++        const chatAtFreeze = chat;
+         const message = chat[messageId];
+         if (!chatId || !message || !(messageId >= 0)) throw new Error('edit-context-missing');
+         if (Number(div.closest('.mes').attr('mesid')) !== Number(messageId)) throw new Error('edit-context-mismatch');
++        const rootAtFreeze = div.closest('.mes')[0];
++        const blockAtFreeze = div.closest('.mes_block')[0];
++        const editor = div.closest('.mes_block').find('.edit_textarea');
++        const reasoningEditor = div.closest('.mes_block').find('.reasoning_edit_textarea');
++        const textAtFreeze = editor.val();
++        const reasoningAtFreeze = reasoningEditor.val();
++        const presetAtFreeze = getPresetManager();
++        const readSettings = () => JSON.stringify([power_user, extension_settings, characters.map(character => character?.data?.extensions?.regex_scripts), getPresetManager()?.getSelectedPresetName()]);
++        const settingsAtFreeze = readSettings();
++        const checkSupported = () => {
++            if (power_user.reasoning?.auto_parse === true) throw new Error('owned-edit-reasoning-auto-parse-unsupported');
++            if (hasUnsupportedNormalRegex() || characters.some(character => {
++                const scripts = character?.data?.extensions?.regex_scripts;
++                return scripts !== undefined && (!Array.isArray(scripts) || scripts.length !== 0);
++            })) throw new Error('owned-edit-regex-unsupported');
++            if ([textAtFreeze, reasoningAtFreeze].some(text => /\{\{/.test(String(text)))) throw new Error('owned-edit-macros-unsupported');
++            if (presetAtFreeze !== getPresetManager() || settingsAtFreeze !== readSettings()) throw new Error('edit-settings-changed');
++        };
++        checkSupported();
++        // Disable the captured native editors synchronously; model/DOM drift still rejects.
++        editor.prop('disabled', true);
++        reasoningEditor.prop('disabled', true);
++        return async owner => {
+         const check = () => {
+             editCompletionGate.assert(owner);
+-            if (chatId !== getCurrentChatId() || message !== chat[messageId] || messageId !== this_edit_mes_id) {
++            checkSupported();
++            if (div.closest('.mes')[0] !== rootAtFreeze || div.closest('.mes_block')[0] !== blockAtFreeze
++                || Number(div.closest('.mes').attr('mesid')) !== Number(messageId)) throw new Error('edit-dom-context-changed');
++            if (chatAtFreeze !== chat || chatId !== getCurrentChatId() || message !== chat[messageId] || messageId !== this_edit_mes_id) {
+                 throw new Error('edit-context-changed');
+             }
+         };
+@@ -8390,8 +8430,16 @@
+         const drained = await coreSaveScheduler.drain();
+         if (drained?.schema !== 1 || drained?.status !== 'saved' || drained?.scope !== 'server-save-only' || drained?.unresolved !== 0) throw new Error(drained?.reason || 'edit-save-scheduler-not-drained');
+         check();
++        if (div.closest('.mes_block').find('.edit_textarea')[0] !== editor[0]
++            || div.closest('.mes_block').find('.reasoning_edit_textarea')[0] !== reasoningEditor[0]
++            || editor.val() !== textAtFreeze || reasoningEditor.val() !== reasoningAtFreeze) throw new Error('edit-buffer-changed');
+         const completion = {
+             owner,
++            checkReasoning() {
++                check();
++                if (div.closest('.mes_block').find('.reasoning_edit_textarea')[0] !== reasoningEditor[0]
++                    || reasoningEditor.val() !== reasoningAtFreeze) throw new Error('edit-reasoning-buffer-changed');
++            },
+             async emit(event, ...args) { check(); await emitOwned(eventSource, event, args); check(); },
+             async save() {
+                 check();
+@@ -8406,6 +8454,7 @@
+         };
+         await messageEditDoneImpl(div, completion);
+         return Object.freeze({ schema: 1, status: 'saved', scope: 'message-edit-prerequisite', productionEligible: false, fullApplicationConsistency: false, fullApplication: false });
++        };
+     });
+ }
+ 
+@@ -8723,7 +8772,10 @@
+ 
+     const reasoningEditDone = mesBlock.find('.mes_reasoning_edit_done:visible');
+     if (reasoningEditDone.length > 0) {
+-        if (completion) await completeReasoningEdit(reasoningEditDone[0], completion);
++        if (completion) {
++            completion.checkReasoning();
++            await completeReasoningEdit(reasoningEditDone[0], completion);
++        }
+         else reasoningEditDone.trigger('click');
+     }
+ 
+--- a/public/scripts/PromptManager.js
++++ b/public/scripts/PromptManager.js
+@@ -761,11 +761,12 @@
+ 
+         // Re-render when chat history changes.
+         eventSource.on(event_types.MESSAGE_DELETED, () => this.renderDebounced());
+-        eventSource.on(event_types.MESSAGE_EDITED, () => this.renderDebounced());
+         const ownedRender = createCoreGenerationDebounce(
+             this.render.bind(this), debounce_timeout.relaxed,
+             () => captureCoreRenderContext(() => main_api, getCurrentChatId),
+         );
++        stsyncCoreGenerationBindings['promptManager.messageEdited'] = ownedRender;
++        registerCoreGenerationListener('promptManager.messageEdited', event_types.MESSAGE_EDITED, () => this.renderDebounced(), ownedRender);
+         stsyncCoreGenerationBindings['promptManager.messageReceived'] = ownedRender;
+         registerCoreGenerationListener('promptManager.messageReceived', event_types.MESSAGE_RECEIVED, () => this.renderDebounced(), ownedRender);
+ 
+--- a/public/scripts/logprobs.js
++++ b/public/scripts/logprobs.js
+@@ -622,7 +622,8 @@
+     registerCoreGenerationListener('logprobs.characterMessageRendered', event_types.CHARACTER_MESSAGE_RENDERED, debouncedRender, ownedRender);
+     eventSource.on(event_types.IMPERSONATE_READY, debouncedRender);
+     eventSource.on(event_types.MESSAGE_DELETED, debouncedRender);
+-    eventSource.on(event_types.MESSAGE_EDITED, debouncedRender);
++    stsyncCoreGenerationBindings['logprobs.messageEdited'] = ownedRender;
++    registerCoreGenerationListener('logprobs.messageEdited', event_types.MESSAGE_EDITED, debouncedRender, ownedRender);
+     eventSource.on(event_types.MESSAGE_SWIPED, debouncedRender);
+ }
+ 
+--- a/public/scripts/reasoning.js
++++ b/public/scripts/reasoning.js
+@@ -1,7 +1,7 @@
+ import { registerCoreGenerationListener } from './events.js';
+ import { extension_settings } from './extensions.js';
+ import { selected_group } from './group-chats.js';
+-import { coreSaveContext } from '../script.js';
++import { coreSaveContext, saveCoreEventChat } from '../script.js';
+ import { editCompletionGate } from './sync-edit-completion.js';
+ import {
+     moment,
+@@ -1605,6 +1605,16 @@
+     };
+ }
+ 
++// Pure admission check for a projected editor message; no model or DOM mutation.
++export function assertStsyncReasoningEditSupported(message) {
++    if (!message || typeof message !== 'object') throw new Error('reasoning-owned-message-missing');
++    if (!power_user.reasoning.auto_parse || !message.mes || message.mes === '...' || message.extra?.reasoning) return;
++    const parsed = parseReasoningFromString(message.mes);
++    if (parsed && (parsed.reasoning || parsed.content !== message.mes)) {
++        throw new Error('reasoning-owned-edit-parser-mutation-unsupported');
++    }
++}
++
+ function registerReasoningAppEvents() {
+     const eventHandler = (/** @type {string} */ type, /** @type {number} */ idx, owned = null) => {
+         owned?.assertContext();
+@@ -1666,7 +1676,7 @@
+                 return owned.scope.spawn(async (child) => {
+                     const assertContext = () => { child.assert(); owned.assertContext(); };
+                     assertContext();
+-                    const result = await saveChatConditional({ strict: true, assertContext });
++                    const result = await saveCoreEventChat(child, { strict: true, assertContext });
+                     assertContext();
+                     if (result?.schema !== 1 || result.status !== 'saved' || result.scope !== 'server-save-only') {
+                         throw new Error(result?.reason || 'reasoning-owned-save-unconfirmed');
+@@ -1689,16 +1699,40 @@
+         const assertContext = captureReasoningContext(scope, idx);
+         return eventHandler(event_types.MESSAGE_RECEIVED, idx, { scope, assertContext });
+     };
++    const ownedUpdated = (scope, idx) => {
++        scope.assert();
++        // Editing targets already-rendered and possibly non-last messages. The
++        // received-message proof cannot cover their parser/swipe/render descendants.
++        // Refuse parsing rather than silently skipping autosave or DOM semantics.
++        assertStsyncReasoningEditSupported(chat[idx]);
++        if (selected_group || main_api !== 'textgenerationwebui'
++            || !Number.isInteger(idx) || !chat[idx]) throw new Error('reasoning-owned-edit-context-unsupported');
++        const messages = chat, message = chat[idx], context = coreSaveContext();
++        const autoParse = power_user.reasoning.auto_parse;
++        const assertContext = () => {
++            scope.assert();
++            if (power_user.reasoning.auto_parse !== autoParse || messages !== chat || message !== chat[idx]
++                || context !== coreSaveContext() || selected_group || main_api !== 'textgenerationwebui') {
++                throw new Error('reasoning-owned-edit-context-changed');
++            }
++        };
++        assertContext();
++        const result = eventHandler(event_types.MESSAGE_UPDATED, idx, { scope, assertContext });
++        assertContext();
++        return result;
++    };
+     const ownedEnded = (scope) => { scope.assert(); PromptReasoning.clearLatest(); };
+     const ownedStopped = (scope) => { scope.assert(); PromptReasoning.clearLatest(); };
+     stsyncCoreGenerationBindings = Object.freeze({
+         'reasoning.messageReceived': ownedReceived,
++        'reasoning.messageUpdated': ownedUpdated,
+         'reasoning.generationEnded': ownedEnded,
+         'reasoning.generationStopped': ownedStopped,
+     });
+     registerCoreGenerationListener('reasoning.messageReceived', event_types.MESSAGE_RECEIVED,
+         (idx) => eventHandler(event_types.MESSAGE_RECEIVED, idx), ownedReceived);
+-    eventSource.on(event_types.MESSAGE_UPDATED, (idx) => eventHandler(event_types.MESSAGE_UPDATED, idx));
++    registerCoreGenerationListener('reasoning.messageUpdated', event_types.MESSAGE_UPDATED,
++        (idx) => eventHandler(event_types.MESSAGE_UPDATED, idx), ownedUpdated);
+     registerCoreGenerationListener('reasoning.generationEnded', event_types.GENERATION_ENDED,
+         () => PromptReasoning.clearLatest(), ownedEnded);
+     registerCoreGenerationListener('reasoning.generationStopped', event_types.GENERATION_STOPPED,
+--- a/public/scripts/stsync-core-event-profile.js
++++ b/public/scripts/stsync-core-event-profile.js
+@@ -3,6 +3,9 @@
+ import { consumeCoreEventProfileSelection } from './stsync-core-event-bootstrap.js';
+ 
+ const expected = Object.freeze({
++    message_edited: Object.freeze(['promptManager.messageEdited', 'logprobs.messageEdited']),
++    message_updated: Object.freeze(['reasoning.messageUpdated']),
++    message_reasoning_edited: Object.freeze([]),
+     generation_started: Object.freeze(['macros.lastGenerationType', 'stateMacros.lastGenerationType']),
+     GENERATION_AFTER_COMMANDS: Object.freeze([]),
+     message_sent: Object.freeze([]),
+@@ -21,6 +24,13 @@
+     itemized_prompts_saved: Object.freeze([]),
+ });
+ const states = new WeakMap();
++// Only scopes issued by invoke can authorize a draining event descendant save.
++const liveScopes = new WeakMap();
++export function assertLiveCoreEventScope(scope) {
++    const assertLive = liveScopes.get(scope);
++    if (!assertLive) throw new Error('core-profile-unowned-or-expired-scope');
++    assertLive();
++}
+ let shared;
+ const own = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
+ function poison(s, reason) {
+@@ -188,6 +198,7 @@
+         },
+         emit(event, ...values) { assert(); const child = dispatch(emitter, s, event, values); children.push(child); return child; },
+     });
++    liveScopes.set(scope, assert);
+     let value, failed = false, failure;
+     try {
+         assert(); s.depth++;
+@@ -196,7 +207,7 @@
+         value = await result;
+         assert();
+     } catch (error) { failed = true; failure = error; poison(s, error); }
+-    finally { live = false; }
++    finally { live = false; liveScopes.delete(scope); }
+     const outcomes = await Promise.allSettled(children);
+     if (failed) throw failure;
+     const rejected = outcomes.find(x => x.status === 'rejected');
+@@ -218,6 +229,14 @@
+     if (s.phase !== 'open') reject(s, 'core-profile-event-admission-closed');
+     return dispatch(emitter, s, event, args);
+ }
++// Synchronously revoke every issued scope. In-flight I/O is not undone;
++// settlement remains the caller's separate responsibility.
++export function abortCoreGenerationEvents(reason) {
++    const s = states.get(shared);
++    if (!s) throw new Error('core-profile-not-selected-at-startup');
++    poison(s, reason);
++}
++
+ export async function drainCoreGenerationEvents({ timeoutMs = 1000 } = {}) {
+     const s = state(shared);
+     if (s.depth) reject(s, 'core-profile-reentrant-drain');
+--- a/public/scripts/sync-edit-completion.js
++++ b/public/scripts/sync-edit-completion.js
+@@ -1,14 +1,16 @@
+ // SPDX-License-Identifier: AGPL-3.0-only
+ // ST-Sync modification, 2026-11-08.
+-// Explicit offline edit prerequisite. No ambient owner or UI-wide freeze claim.
++// Private staged edit admission. Failure requires a fresh document.
+ export const editCompletionGate = (() => {
+     let frozen = false;
+     let active = 0;
+     let created = false;
+     const owners = new WeakSet();
++    const guards = new WeakMap();
+     function assert(owner) {
+         if (owner !== undefined && !owners.has(owner)) throw new Error('edit-owner-invalid');
+         if (frozen && !owners.has(owner)) throw new Error('edit-entry-frozen');
++        if (owner !== undefined) guards.get(owner)?.();
+     }
+     return Object.freeze({
+         assert,
+@@ -18,22 +20,59 @@
+             let ended = false;
+             return () => { if (!ended) { ended = true; active--; } };
+         },
+-        create(work) {
++        create(work, prepare = value => value) {
+             if (created) throw new Error('edit-candidate-already-created');
+             created = true;
+-            let used = false;
+-            return Object.freeze({
++            let state = 'new';
++            let prepared, owner, receipt, failure;
++            const fail = reason => {
++                failure ||= reason instanceof Error ? reason : new Error(String(reason || 'edit-cancelled'));
++                state = 'failed';
++                if (owner) owners.delete(owner);
++                return failure;
++            };
++            const candidate = Object.freeze({
++                freeze(div) {
++                    if (state !== 'new') throw new Error('edit-candidate-already-used');
++                    frozen = true;
++                    state = 'frozen';
++                    try {
++                        if (active) throw new Error('edit-operation-in-flight');
++                        prepared = prepare(div);
++                        if (prepared?.then) {
++                            Promise.resolve(prepared).catch(() => {});
++                            throw new Error('edit-freeze-must-be-synchronous');
++                        }
++                        return Object.freeze({ frozen: true });
++                    } catch (error) { throw fail(error); }
++                },
++                async complete({ assertActive } = {}) {
++                    if (state !== 'frozen') throw failure || new Error('edit-completion-not-frozen');
++                    if (assertActive !== undefined && typeof assertActive !== 'function') throw fail('edit-guard-invalid');
++                    state = 'completing';
++                    owner = Object.freeze({});
++                    owners.add(owner);
++                    if (assertActive) guards.set(owner, assertActive);
++                    try {
++                        const result = await work(owner, prepared);
++                        assert(owner);
++                        if (state !== 'completing') throw failure || new Error('edit-completion-invalid');
++                        receipt = result;
++                        state = 'completed';
++                        return receipt;
++                    } catch (error) { throw fail(error); }
++                    finally { owners.delete(owner); guards.delete(owner); }
++                },
++                cancel(reason) { frozen = true; fail(reason); },
++                assertCompleted(result) {
++                    if (state !== 'completed' || !receipt || result !== receipt) throw failure || new Error('edit-receipt-invalid');
++                },
+                 async freezeAndComplete(div) {
+-                    if (used) throw new Error('edit-candidate-already-used');
+-                    used = true;
+-                    frozen = true;
+-                    if (active) throw new Error('edit-operation-in-flight');
+-                    const owner = Object.freeze({});
+-                    owners.add(owner);
+-                    try { return await work(owner, div); }
+-                    finally { owners.delete(owner); }
++                    candidate.freeze(div);
++                    return candidate.complete();
+                 },
+             });
++            return candidate;
+         },
+     });
+ })();

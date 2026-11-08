@@ -1,0 +1,1431 @@
+[
+  {
+    "path": "public/scripts/autocomplete/AutoComplete.js",
+    "git_blob_sha": "c9de200cb11b5c65a82f8b62905f455b9ec28a43",
+    "sha256": "f4320743bec5a5bc961bb355ddf933cf3f67aaa6318ca3d11f94b0928ca20825",
+    "bytes": 39044,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/autocomplete/AutoComplete.js"
+  },
+  {
+    "path": "public/scripts/autocomplete/AutoCompleteNameResultBase.js",
+    "git_blob_sha": "6e8408dc2f5fa5aa24bb67a906e5803618664168",
+    "sha256": "861786a1ab31d15c4a4f3df7e3586cba9a763e5bbdc7e817e1fed270765de95d",
+    "bytes": 1420,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/autocomplete/AutoCompleteNameResultBase.js"
+  },
+  {
+    "path": "public/scripts/autocomplete/AutoCompleteNameResult.js",
+    "git_blob_sha": "f146dc82543f364c7e09433cfc934a70be4f2306",
+    "sha256": "f1d61538c0952f04ec4ecfbe16c2c7891fe3503baa8e7e643a800bce4d8a0752",
+    "bytes": 592,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/autocomplete/AutoCompleteNameResult.js"
+  },
+  {
+    "path": "public/scripts/autocomplete/BlankAutoCompleteOption.js",
+    "git_blob_sha": "12b1da95b27e21e5d7fd9a6095759b97678d5ceb",
+    "sha256": "c33e211f11b4ae2362b4c479a3fc695eac5420348cd679f1a09c76e2b8bd35dd",
+    "bytes": 629,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/autocomplete/BlankAutoCompleteOption.js"
+  },
+  {
+    "path": "public/scripts/autocomplete/EnhancedMacroAutoCompleteOption.js",
+    "git_blob_sha": "9cc749e7badb974a62704d04b31a798a8373690f",
+    "sha256": "5bd98618d64e86a73aa57ef3df20402b3dff4d618aa2da06aa0781fcd9db37ca",
+    "bytes": 76879,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/autocomplete/EnhancedMacroAutoCompleteOption.js"
+  },
+  {
+    "path": "public/scripts/autocomplete/AutoCompleteSecondaryNameResult.js",
+    "git_blob_sha": "e0e65fc7c5d66b456fcc4c9df152b94903071e6c",
+    "sha256": "52adff3686e1d90caf89e1a458cdf7dd91de2c6b85253a458da1b8855029633d",
+    "bytes": 252,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/autocomplete/AutoCompleteSecondaryNameResult.js"
+  },
+  {
+    "path": "public/scripts/autocomplete/AutoCompleteOption.js",
+    "git_blob_sha": "2ca3d44dd15c77f207f2331d7c76d23694d28519",
+    "sha256": "aea62b263d335c49637c0ac81b989ecddd1179701297391c4025cf3e5d175244",
+    "bytes": 10820,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/autocomplete/AutoCompleteOption.js"
+  },
+  {
+    "path": "public/scripts/autocomplete/MacroAutoCompleteHelper.js",
+    "git_blob_sha": "2a3bb1431a45690f2735797bd6ceeb69f8fa40fa",
+    "sha256": "1290d8362e21cee619eb8b70a01b44896dfbae7f7994b2642c047d888247a89c",
+    "bytes": 56748,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/autocomplete/MacroAutoCompleteHelper.js"
+  },
+  {
+    "path": "public/scripts/autocomplete/MacroAutoComplete.js",
+    "git_blob_sha": "59d7a8578843bc16fa4b0d9a0175fbbeda70989e",
+    "sha256": "1f09661a92977b6df65701bb70bb82758ba48d749e95e219814cb0de621a352b",
+    "bytes": 12246,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/autocomplete/MacroAutoComplete.js"
+  },
+  {
+    "path": "public/scripts/autocomplete/AutoCompleteFuzzyScore.js",
+    "git_blob_sha": "0ecb54266db1ead981f872e7f800bb6a8cfa65b6",
+    "sha256": "283a454bf4bced07875595a08a15d3838651f4c0919ef47002be19893d2c29cd",
+    "bytes": 336,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/autocomplete/AutoCompleteFuzzyScore.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/AbstractEventTarget.js",
+    "git_blob_sha": "717d1c5154c30fab821df99c0131c02819df6f4f",
+    "sha256": "cd1dcd29778d7017d05460c9c69cdd809264a908c315b950d7676a7335382997",
+    "bytes": 880,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/AbstractEventTarget.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandBreakPoint.js",
+    "git_blob_sha": "e29d1583860e256b85fedeb46c6f495f0347b7ad",
+    "sha256": "80c43c84ecb319f355b165ed22058c77e7a51bf17b8f311c15b6f0ed0925a5f0",
+    "bytes": 135,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandBreakPoint.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandAutoCompleteNameResult.js",
+    "git_blob_sha": "d565828511fbf0e2a25629b3b07d6ab6b8bc53fb",
+    "sha256": "38f2d1be5c0c3cb0528e4bbe64268facf20f5d40ff3a3c8d65eac0d457668d00",
+    "bytes": 8923,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandAutoCompleteNameResult.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandBreakController.js",
+    "git_blob_sha": "c63cf491f0a53ccbef914d424c2bcabf6ff45f1f",
+    "sha256": "d57b58d2ccd53980437ac82e3a95e31336872c8df7ad64e443391df6c8a267a7",
+    "bytes": 138,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandBreakController.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommand.js",
+    "git_blob_sha": "c34d17c131eecb6b9b6596b66a0fd734ebc18ba0",
+    "sha256": "013016f70af2e8de7c3dd30dcb8dd8aa9278a2b4229e91dfe5010862a5e95f09",
+    "bytes": 25267,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommand.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandBreak.js",
+    "git_blob_sha": "689bd9453128e327b209c5cfcb94d94293d50294",
+    "sha256": "7cf4a943bf5d2b170ba484bc5c57c6fb3c83e255bacda7d500e44d3c27d517ae",
+    "bytes": 206,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandBreak.js"
+  },
+  {
+    "path": "public/scripts/autocomplete/MacroAutoCompleteOption.js",
+    "git_blob_sha": "c871108872bee0e6ef500dae5b4e7eb533e23a25",
+    "sha256": "93b94ce6fd4fddf7dc4e6c54a3f45bf6e768a849898ea1e2bd5c89e445faec7d",
+    "bytes": 1324,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/autocomplete/MacroAutoCompleteOption.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandArgument.js",
+    "git_blob_sha": "db3ce62959076b50ab14cdc1b859a1b3fdc89c13",
+    "sha256": "5219d4e8153b48783c93c4e01751d412a80743040ff0301a33bfb210a956b3fd",
+    "bytes": 6878,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandArgument.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandAbortController.js",
+    "git_blob_sha": "b55e77ae60b15dc5a54ed992a387a9b63642e7a2",
+    "sha256": "7cbf738791df408fc9ff3f7f96e343be6df048e24325c97a177180fad4dfaeb2",
+    "bytes": 1038,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandAbortController.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandBrowser.js",
+    "git_blob_sha": "12fecbf921a42d6b900b5be63a8f1f40b0b22e65",
+    "sha256": "f2e4a710cdfdc0c140efb0bc7274af032078b083e046f5ba54f0a9c4191240a6",
+    "bytes": 8309,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandBrowser.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandEnumAutoCompleteOption.js",
+    "git_blob_sha": "77a408ef2f1b85be27b305fbbc91b607f3246848",
+    "sha256": "78a9a2d2157882c9dd7eff866c7095c46f464f898293ff1b893e8456b8b1e842",
+    "bytes": 1528,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandEnumAutoCompleteOption.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandExecutionError.js",
+    "git_blob_sha": "dd92cede99be2fbbd04aa76fcf3363990b149270",
+    "sha256": "c134cf5fd4634212a08da5ce05261aaa22133f660a6dc3a4b63ae8c07a31733e",
+    "bytes": 2012,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandExecutionError.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandDebugController.js",
+    "git_blob_sha": "4ce3da830dff4b355f2eb05b98297cea607b4d50",
+    "sha256": "64a972a6fab07804e1da94406768391fabac76a4b5486f9f6ce2fef7aceb284d",
+    "bytes": 2491,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandDebugController.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandClosure.js",
+    "git_blob_sha": "460dd893fe2481cc8bce34cf4594faeabb236ebd",
+    "sha256": "a0aab000ed491ca809fb5d33cb2b7a005ea4f97c3d641490f1026fa1e563bbe3",
+    "bytes": 28700,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandClosure.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandClosureResult.js",
+    "git_blob_sha": "4ea0a6ed6da0e86fdda38bcffc3230cf23c06bd3",
+    "sha256": "72cc71ab8373fdbe8d529867ac0dd5aa29a7d55fdb705eb6ce0ff386948f9602",
+    "bytes": 371,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandClosureResult.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandEnumValue.js",
+    "git_blob_sha": "6978804c2fe288415d3980f9ada6fb5705e51d5a",
+    "sha256": "df4c88a4efe2e86958c6ca260837ca862747912dce6ae96c2d9b9a1e425b1291",
+    "bytes": 3392,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandEnumValue.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandCommonEnumsProvider.js",
+    "git_blob_sha": "430bfee27677f8f9cc95ff359c6b6d9418efdd32",
+    "sha256": "b0585af8d51c8ae8c6f8d38234069726dbabc2255d60083ca9a809651ed6b890",
+    "bytes": 16596,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandCommonEnumsProvider.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandNamedArgumentAssignment.js",
+    "git_blob_sha": "5c9cdfc7b9bf6aadc7f47308693f85c4ad2f7769",
+    "sha256": "6c8122bfe6a0e180785dd20ecbdf3be1c50ac46620f63cb4eb52f5d75c2db13b",
+    "bytes": 295,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandNamedArgumentAssignment.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandCommandAutoCompleteOption.js",
+    "git_blob_sha": "36909c8ac8e5f9c7efaf0ffdfff1de52ba6d980b",
+    "sha256": "ecad7fd1009ac1ba652fc53b417e6dbae4157f9b9f2096fb9e6d0e84a9ffd168",
+    "bytes": 786,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandCommandAutoCompleteOption.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandExecutor.js",
+    "git_blob_sha": "8536fb5f13d39984a42b63ff5956ff3294862a60",
+    "sha256": "ec801ec399c82e99ff35a9d5171490a6a499ad3adb7cb06aa397c371670dc6f7",
+    "bytes": 2361,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandExecutor.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandNamedArgumentAutoCompleteOption.js",
+    "git_blob_sha": "e1ca9e89458e6688755a7f980d3089f59e99acc5",
+    "sha256": "4653519d0d4c13a5f4f35fb8f5d58e2d2e493a63d243fa29646d74d0ee86b49c",
+    "bytes": 939,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandNamedArgumentAutoCompleteOption.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandVariableAutoCompleteOption.js",
+    "git_blob_sha": "8e9acf9f6d3dce3441312bb5e642e6d552618ac8",
+    "sha256": "2378d22772dc0d29442c84cf20248bb8610d7a1f2f9fd967600d657729f14945",
+    "bytes": 1157,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandVariableAutoCompleteOption.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandParserError.js",
+    "git_blob_sha": "5124fce738bc0e7077a918da70138ed20cca19a3",
+    "sha256": "3d02b441c7561118fa8b7d269d25eb1cef28ebbd126da06656a7bd13d14bb432",
+    "bytes": 1699,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandParserError.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandUnnamedArgumentAssignment.js",
+    "git_blob_sha": "b4db89e010530c95167d0db65408cac9380979fc",
+    "sha256": "f6dac2d450db9eed8adbfee841622d7b6a67649c734079d05439b79f457c8acc",
+    "bytes": 265,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandUnnamedArgumentAssignment.js"
+  },
+  {
+    "path": "public/scripts/util/AccountStorage.js",
+    "git_blob_sha": "5e39cdf450056e13cfb9b96038e537899991f120",
+    "sha256": "f2f9add1de47c23b8c17b61d9309689620790bfcaf4b4c45251f540be9b44fdd",
+    "bytes": 3761,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/util/AccountStorage.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandReturnHelper.js",
+    "git_blob_sha": "7b8da1a80648561e656058278b83515dfec436de",
+    "sha256": "fa1f733d000f9774dc7f84c5e372c9e5aca84fdb7b86c0dc90f634ff108c5b24",
+    "bytes": 5311,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandReturnHelper.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandScope.js",
+    "git_blob_sha": "f23bd7bb06c86189b14844dd7f85e9762a29c54b",
+    "sha256": "669e6912a90f5bbbdd145263b53591d09293588f0127bac47bb0a9c24dea7e36",
+    "bytes": 4145,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandScope.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandParser.js",
+    "git_blob_sha": "c1b0295fbd571e4667380f85ab566d0c5fada238",
+    "sha256": "2ed3512bf887be9e944bacc5f29461ad460a87bd876277f5898e9a53766017eb",
+    "bytes": 54828,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandParser.js"
+  },
+  {
+    "path": "public/scripts/util/AbortReason.js",
+    "git_blob_sha": "3218fdb872b50450cfd2c9890dc53e88696e49d1",
+    "sha256": "dd873e375dc04f69968dbef6b2b4b0f64ce25b234b02107fdbf2fef4e3f97282",
+    "bytes": 143,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/util/AbortReason.js"
+  },
+  {
+    "path": "public/scripts/slash-commands/SlashCommandQuickReplyAutoCompleteOption.js",
+    "git_blob_sha": "871d73c8eb42256e9b964e7e8f7be89f06196179",
+    "sha256": "21a453532d3ab830950ef8e09916eccf910a43f1754271a62a28d8aa6aa1a435",
+    "bytes": 1145,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands/SlashCommandQuickReplyAutoCompleteOption.js"
+  },
+  {
+    "path": "public/scripts/util/stream-fadein.js",
+    "git_blob_sha": "20e74e736d1a78136fc9ffa9b46fee33e0844987",
+    "sha256": "a3dfddb3a69431927b35d68739d29daefb199eae28564d916b083adf6f2bdb33",
+    "bytes": 2557,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/util/stream-fadein.js"
+  },
+  {
+    "path": "public/scripts/util/showdown-patch.js",
+    "git_blob_sha": "d11ce57233475ed5c418a366cccdd85b65135017",
+    "sha256": "d6406f16f8b8ea521d93b3963dee88db736882b9fe67918d48ef32d7f789c5c1",
+    "bytes": 1167,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/util/showdown-patch.js"
+  },
+  {
+    "path": "public/scripts/util/StructuredCloneMap.js",
+    "git_blob_sha": "42dea5faa219c267170510c0a90934d8eb8029d0",
+    "sha256": "086902fdb5ddd1d34a6c3c93a64ddb240d6b4336b43fbd973c3e372d883a7f10",
+    "bytes": 2078,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/util/StructuredCloneMap.js"
+  },
+  {
+    "path": "public/scripts/util/ThemeGenerator.js",
+    "git_blob_sha": "9e993ed1054eab221c785e02753e41ff0730fa22",
+    "sha256": "fde2a6280150896ae3e493b8af30629d12ebdd8c28866f008afa3020ae1e43aa",
+    "bytes": 12404,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/util/ThemeGenerator.js"
+  },
+  {
+    "path": "public/scripts/util/SimpleMutex.js",
+    "git_blob_sha": "a7ca507691be7b09470c3aaf5a19676a6134ee08",
+    "sha256": "1cc9c206647912ee5b05902f2b55995c6d46c4bb373a127193cf1b76dee50cc7",
+    "bytes": 887,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/util/SimpleMutex.js"
+  },
+  {
+    "path": "public/scripts/audio-player.js",
+    "git_blob_sha": "b3bd07af326c4883c336666ef982dbd4156b6a8a",
+    "sha256": "70b87a892c1f68307b43cf4ba70e593636e5e9be501668b69c9aac523fc46f7b",
+    "bytes": 19280,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/audio-player.js"
+  },
+  {
+    "path": "public/scripts/authors-note.js",
+    "git_blob_sha": "0ef3d03d783d3452f1a2d288fac10ebf9178cbad",
+    "sha256": "6a7bf7bd185a4881a847350acf25861a44df24c528e746652bdb8a7150e5144b",
+    "bytes": 23351,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/authors-note.js"
+  },
+  {
+    "path": "public/lib/eventemitter.js",
+    "git_blob_sha": "03dd3bd09bbcad054c2a977631b9ff6c377e78a0",
+    "sha256": "a43e0c8b85efe8defd0c70d5f5ef4464b152d427233022393cfbfce562fcfc1e",
+    "bytes": 5097,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/eventemitter.js"
+  },
+  {
+    "path": "public/scripts/action-loader.js",
+    "git_blob_sha": "2108a9a77df889dd460bc62ce9d9a83a8ba90d14",
+    "sha256": "57a65605efe809743c28386e6e272c221fd1773d45e0da92dbc4c728b41f917b",
+    "bytes": 19283,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/action-loader.js"
+  },
+  {
+    "path": "public/scripts/action-loader-slashcommands.js",
+    "git_blob_sha": "278752c9aa90f49b985372475679b3ce48c61920",
+    "sha256": "974fa17f413812b36665030e19b451c8414bd5d1e571521339dbcc78a8916291",
+    "bytes": 17426,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/action-loader-slashcommands.js"
+  },
+  {
+    "path": "public/scripts/RossAscends-mods.js",
+    "git_blob_sha": "8ad8072ddc3a2756223a4aba756e2f97adab84cc",
+    "sha256": "ae4968fa137438f2dd0116f5464239cd9dfd8c976313c093eb2cbdbb54110636",
+    "bytes": 54086,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/RossAscends-mods.js"
+  },
+  {
+    "path": "public/scripts/a11y.js",
+    "git_blob_sha": "888a857fac8b16c3439d516525d8672f796f9f84",
+    "sha256": "f07091a0e0d4b766e3873c71e5163ff91486944f2b9d8cb2bf773d08aba94e87",
+    "bytes": 3578,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/a11y.js"
+  },
+  {
+    "path": "public/scripts/PromptManager.js",
+    "git_blob_sha": "20219dc45ffa232ef61ebbfac0836241f168a55a",
+    "sha256": "b0054793b763d92b265f5f487645b68b4eca0867cb5ad6b5deb1034004b2c1cc",
+    "bytes": 90717,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/PromptManager.js"
+  },
+  {
+    "path": "public/scripts/BulkEditOverlay.js",
+    "git_blob_sha": "a43780cc2a9362aa896c66209630c36bdc2191b6",
+    "sha256": "75e5974e53d92dadf2b21d49c94e9e208f795deeb3d0c001f6f5419b3b0b2129",
+    "bytes": 33570,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/BulkEditOverlay.js"
+  },
+  {
+    "path": "public/scripts/backgrounds.js",
+    "git_blob_sha": "1d1d0f78ddd7fc599551fbc66062c13dd1be2683",
+    "sha256": "87f085e4c7d49b189f1461bb9b40557b9a45e738ab6e3d5a97ead0e1141731fc",
+    "bytes": 65623,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/backgrounds.js"
+  },
+  {
+    "path": "public/scripts/char-data.js",
+    "git_blob_sha": "ac5d4e6750ce21f143190fcfe0467da8d722c617",
+    "sha256": "81237786ad20fc7127242afc9b32882d205e16fc71a7de76a870c4bf3897b0ea",
+    "bytes": 8905,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/char-data.js"
+  },
+  {
+    "path": "public/scripts/chat-backups.js",
+    "git_blob_sha": "966bd78fe0ccbe3b64be3743074744e49b7779bd",
+    "sha256": "15eeab6b1c2022755f4fec834661833915e2ea64950c84626db294c25d4e5f5a",
+    "bytes": 11640,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/chat-backups.js"
+  },
+  {
+    "path": "public/scripts/chat-templates.js",
+    "git_blob_sha": "b616a0025f5ad2100729880c1aa9df178f68610b",
+    "sha256": "94a2d7b82a33a7dda6c8a8677c855de58329ca5c718a0b84060e315e900d9bcb",
+    "bytes": 6864,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/chat-templates.js"
+  },
+  {
+    "path": "public/scripts/custom-request.js",
+    "git_blob_sha": "4ace1f62a46c16d6a3fc607852a0e8a179302fba",
+    "sha256": "8472c22a5bb34eaa4066f898ba52a8271a1ad5ca130ea79acecfb55c3c79e5df",
+    "bytes": 25992,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/custom-request.js"
+  },
+  {
+    "path": "public/scripts/bulk-edit.js",
+    "git_blob_sha": "bb09551ccc4414d88ce34614669ed2b0cdd04be4",
+    "sha256": "64698d5ebd4e34e9550cca75e90047f64335d1ed8db539626c50f7d55fd212e1",
+    "bytes": 4660,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/bulk-edit.js"
+  },
+  {
+    "path": "public/scripts/bookmarks.js",
+    "git_blob_sha": "713b106de27018c999422578d192c3fcc9e9ff91",
+    "sha256": "5c3a68aa82e58c0d82777065b8466572fc1b202cad98a92ba4daa852c386ad1b",
+    "bytes": 26627,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/bookmarks.js"
+  },
+  {
+    "path": "public/scripts/cfg-scale.js",
+    "git_blob_sha": "56b5995e8015cfffa83607e86efaf71dc262db04",
+    "sha256": "2e507b047a34edf552bcba9965c0c8f05823db5bfc44e4c7bddc5dd1e5f86df6",
+    "bytes": 17135,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/cfg-scale.js"
+  },
+  {
+    "path": "public/scripts/chats.js",
+    "git_blob_sha": "9105f3f8bb1e8599f6569a5e22cf182085bff8e9",
+    "sha256": "2b870d44c55f99c622b5afcd7b1fd563219b9444bc70e8653611327d6e7f7be6",
+    "bytes": 87164,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/chats.js"
+  },
+  {
+    "path": "public/scripts/constants.js",
+    "git_blob_sha": "83777915216056d8c2bb6ce0e5e2deca4d000fb2",
+    "sha256": "953a09a8cea181f6d82e2aafbb021e7bc3649a41a144d0e798d8e19b99cf4066",
+    "bytes": 4942,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/constants.js"
+  },
+  {
+    "path": "public/scripts/browser-fixes.js",
+    "git_blob_sha": "4cdc1748acc35bb74f85c7926ff4a841b981bae8",
+    "sha256": "c126c5c7faa6b46ea8f8eab1237329e4eee85a31ec1cf56e701d069ed572bfb7",
+    "bytes": 3611,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/browser-fixes.js"
+  },
+  {
+    "path": "public/scripts/dynamic-styles.js",
+    "git_blob_sha": "6c54076ae9be59c382861a7902ee4cac76e940c2",
+    "sha256": "a24cff71b67a1c6bf098dd430b9da85b6679e27334050aca88c410c42529f008",
+    "bytes": 9659,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/dynamic-styles.js"
+  },
+  {
+    "path": "public/scripts/f-localStorage.js",
+    "git_blob_sha": "67c728372f9c26a627c9cd310dfa427e2f465f5e",
+    "sha256": "f8308454f85995a4f5f0206975c649a4fc85f60b23f867728eaba995efe0c1f0",
+    "bytes": 1223,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/f-localStorage.js"
+  },
+  {
+    "path": "public/scripts/events.js",
+    "git_blob_sha": "852eaa7fc9e725f7646eb00f8d5f41c39307ef02",
+    "sha256": "2aa1c20f140fab8967e6f850bd6e253bd0aa6e7c6a2e0540778cb11dd0f3a6ea",
+    "bytes": 5629,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/events.js"
+  },
+  {
+    "path": "public/scripts/dom-handlers.js",
+    "git_blob_sha": "c68fd8826fc859ae63ca7898e172a8d32a5c81ad",
+    "sha256": "10b166c49c6ec01377bd2e451303c3b41340be6e884917fdf9082b735776e247",
+    "bytes": 2882,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/dom-handlers.js"
+  },
+  {
+    "path": "public/scripts/group-chats.js",
+    "git_blob_sha": "7b82ca84132f2e04ab41ee8ee26a1bf7c1796a1f",
+    "sha256": "862eb24dfe1f596a2bd6d039a69397667829e0fc34471d22d2028d7781a5c73c",
+    "bytes": 88784,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/group-chats.js"
+  },
+  {
+    "path": "public/scripts/data-maid.js",
+    "git_blob_sha": "7d706eabdbcf62d53924282e09824cf948b82649",
+    "sha256": "8b55769784adb4cbfa104be17fa066fff6c9d1d51565bfe54280c5e1ead8a09e",
+    "bytes": 14537,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/data-maid.js"
+  },
+  {
+    "path": "public/scripts/extensions.js",
+    "git_blob_sha": "3c1cd876e603a64af9bc74c6e63e93470d46c2a2",
+    "sha256": "f5ee3fee55d52e8b7041ceafb260dba5a2b2dada53081f930045ab8b6447d30d",
+    "bytes": 88263,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions.js"
+  },
+  {
+    "path": "public/scripts/extensions-slashcommands.js",
+    "git_blob_sha": "e32f3945194159f596bec34d346ad4bcb2aecc77",
+    "sha256": "fc7e72a18eaa91da3cd345d790f209e028a0585cf7518f1ebb24f03ce6308af3",
+    "bytes": 13286,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions-slashcommands.js"
+  },
+  {
+    "path": "public/scripts/filters.js",
+    "git_blob_sha": "932f247565db7ca71329ecd7a5e03a447685009c",
+    "sha256": "e57044b3f05458b6e21cd93260eb84f7fc12b5117c0e4d0dfdd02a16314d7c59",
+    "bytes": 17179,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/filters.js"
+  },
+  {
+    "path": "public/scripts/loader.js",
+    "git_blob_sha": "ab3abbe011ef7d53936cc7342ccb25cf69056df7",
+    "sha256": "74f5c655cd04df13976804bfea153fffcd6997c72e7c18437ec692238827680d",
+    "bytes": 1813,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/loader.js"
+  },
+  {
+    "path": "public/scripts/logit-bias.js",
+    "git_blob_sha": "35ad98859aabf6c7b94f5fdd2270f8b41417edaa",
+    "sha256": "8fb0375f35abcd0f5ea64d7253f9092de2a7218d528442ef9f1319abaa66241e",
+    "bytes": 4984,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/logit-bias.js"
+  },
+  {
+    "path": "public/scripts/horde.js",
+    "git_blob_sha": "13ed75682f93fb3f03e08febe550f5f1bd0480c5",
+    "sha256": "f969d1aef5ab653127610e520c6f73ef151869517d6a4642865eab2f93f1254a",
+    "bytes": 16187,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/horde.js"
+  },
+  {
+    "path": "public/scripts/kai-settings.js",
+    "git_blob_sha": "9adda3d87f656aa72efc22658f3c324b82787c0a",
+    "sha256": "b458e83b59dfbb0e8c7700a0ce4275a3985347b608816e26fb8d50fb3d052791",
+    "bytes": 18257,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/kai-settings.js"
+  },
+  {
+    "path": "public/scripts/itemized-prompts.js",
+    "git_blob_sha": "8bc9b78e5106ae9447d821265b57053bc0a08319",
+    "sha256": "945789e8dedfaa154b5973265e6a37b9e50ce9329b7327c1391f56913f46d257",
+    "bytes": 18781,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/itemized-prompts.js"
+  },
+  {
+    "path": "public/scripts/input-md-formatting.js",
+    "git_blob_sha": "ce0389273037afb996d967368f0a20e57b134882",
+    "sha256": "a1f9e1bb4055ba48c443fc75f40f41e46c064bcbe9d23db4ec94b89f3636faf8",
+    "bytes": 7392,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/input-md-formatting.js"
+  },
+  {
+    "path": "public/scripts/keyboard.js",
+    "git_blob_sha": "077feb49f42ea3f1e8d3c17526694e780cbd8446",
+    "sha256": "bf641135033099f3b98efdc22bc6f3b4995500400fd52f9dd630bf2906a1ec7c",
+    "bytes": 11122,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/keyboard.js"
+  },
+  {
+    "path": "public/scripts/instruct-mode.js",
+    "git_blob_sha": "cd248fa91af293d06ae2b3684a1b91be51d5abcc",
+    "sha256": "f54feef66a7b9e5b62878ab0189aefa60f8f8e178d2faa338501b4bb3228baae",
+    "bytes": 34743,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/instruct-mode.js"
+  },
+  {
+    "path": "public/scripts/login.js",
+    "git_blob_sha": "9bb4434c2a455aebb1e11e5e5ca27203e4977785",
+    "sha256": "52fac085246abbf8da42ed2dd5461c019addf4bec189fe1ff48550411fa298e3",
+    "bytes": 8284,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/login.js"
+  },
+  {
+    "path": "public/scripts/i18n.js",
+    "git_blob_sha": "7469ab64fb8bab2869069b84ded21dc659fbc473",
+    "sha256": "ba05c8722f1a67e611f3864398f42ad7791deddf95af41756f6341238023762b",
+    "bytes": 13185,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/i18n.js"
+  },
+  {
+    "path": "public/scripts/nai-settings.js",
+    "git_blob_sha": "fa10c37c64474d71016e55de4026dfeb4f0641d3",
+    "sha256": "3af2158c429ee985db301c9c86a3c2af5d7681a06c1de4e6d6ef4812c39cb4a4",
+    "bytes": 35349,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/nai-settings.js"
+  },
+  {
+    "path": "public/scripts/logprobs.js",
+    "git_blob_sha": "90a1c6904156ea8577ad7fad1ebf163553b3629d",
+    "sha256": "970780e6384070ae177dfe13bb8e33f17758a21c8d4bff21a49830987da038d1",
+    "bytes": 22248,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/logprobs.js"
+  },
+  {
+    "path": "public/scripts/popup.js",
+    "git_blob_sha": "78a906c233bf64efea972cdc88fe1f051fc4271e",
+    "sha256": "b36f36824c52b9d70d8db078f223e1c5ee4997a050934157e6e405879d6f46fd",
+    "bytes": 47025,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/popup.js"
+  },
+  {
+    "path": "public/scripts/reasoning.js",
+    "git_blob_sha": "c82e95fc1abc4d8547254886c758c8b926cf4453",
+    "sha256": "c489812f2598d1a4879b1a7287abde092741adafdf67f5b15cf18f2dd71d82d1",
+    "bytes": 68726,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/reasoning.js"
+  },
+  {
+    "path": "public/scripts/message-formatter.js",
+    "git_blob_sha": "3baa8c46227684fb1c90c1f67cb55671d5f3dcf4",
+    "sha256": "f09a5f5051b8dab6ce5f3a53889c29334804b0ece04b64b8bfed96b0e480a16d",
+    "bytes": 10793,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/message-formatter.js"
+  },
+  {
+    "path": "public/scripts/personas.js",
+    "git_blob_sha": "1b70e0f7410297e412eb48b0e93d5d3c38ac2915",
+    "sha256": "9cef6f9ad424f9c59628b039a65b8e141ffa71aa4519c7108e8c33b5d97f090c",
+    "bytes": 121771,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/personas.js"
+  },
+  {
+    "path": "public/scripts/macros.js",
+    "git_blob_sha": "cbe174264179ba2e3432dfb37b5cbd4521718062",
+    "sha256": "1926c394e22a35827f594a4c4bfb044ed4c80dcc911680875991a880f8e53f11",
+    "bytes": 27109,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros.js"
+  },
+  {
+    "path": "public/scripts/preset-manager.js",
+    "git_blob_sha": "18196ad4ec2419b393b188c11384013b18449ae1",
+    "sha256": "6a4bf761140e105069f251e8db8f6a68144d6236b5175b452494a725a9a4df4c",
+    "bytes": 46318,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/preset-manager.js"
+  },
+  {
+    "path": "public/scripts/openai.js",
+    "git_blob_sha": "bab82eec57e0927b809b0571534e96f1b13360e1",
+    "sha256": "0b77c30282825540265d5a09e681e5ccacf6760b05111ec880ffe237a9250604",
+    "bytes": 307267,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/openai.js"
+  },
+  {
+    "path": "public/scripts/power-user.js",
+    "git_blob_sha": "ec68147da7fc43a6055d0b5f4f6f1bb65ca538a8",
+    "sha256": "bb62dd0116183cdc2a06a0cf98dd18496da1619c48254053bcf2c69ef97bcb7f",
+    "bytes": 172896,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/power-user.js"
+  },
+  {
+    "path": "public/scripts/showdown-exclusion.js",
+    "git_blob_sha": "387b9c7f812e022dedebda222eed9d6e652a1c16",
+    "sha256": "f861bbf3b97350613e824504907324c48c7fcde22709b267607d6956e90112cb",
+    "bytes": 1566,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/showdown-exclusion.js"
+  },
+  {
+    "path": "public/scripts/request-compression.js",
+    "git_blob_sha": "2b1090a8fda49e430aa9441ff39f1be4fa92a2c3",
+    "sha256": "0222d3418ab2ac604f7170d924575bc1419c31259c028cf4164c0dc566c4c50f",
+    "bytes": 4400,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/request-compression.js"
+  },
+  {
+    "path": "public/scripts/server-history.js",
+    "git_blob_sha": "7f33c14fcdb78eaf05d2529903722bee72382909",
+    "sha256": "16ee92e65c0869f033bf2dd7276c7fef895c5c6600cd269a4a3f060e2d52ad72",
+    "bytes": 2629,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/server-history.js"
+  },
+  {
+    "path": "public/scripts/showdown-underscore.js",
+    "git_blob_sha": "38eacbf8ff88c4ab4e5d3c5ce6a73caf1457c6b8",
+    "sha256": "ffbb3fd54f7a0d3c973c8bf839188c767ed200948f00393875242bbce01e4835",
+    "bytes": 1341,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/showdown-underscore.js"
+  },
+  {
+    "path": "public/scripts/sse-stream.js",
+    "git_blob_sha": "2e702f0a557b5490a31a57ef4e5b44da8ab885a2",
+    "sha256": "fd9db678224f981081cb76720b4bbe39af6c2d05d10cb30ca3b51bf760ca98eb",
+    "bytes": 16842,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/sse-stream.js"
+  },
+  {
+    "path": "public/scripts/samplerSelect.js",
+    "git_blob_sha": "dedcfef98edc79558f5e34c693d0ae5d2b9d06c8",
+    "sha256": "0b01c4c6deb63e69eedcfbbb30ace79a6b02e23fe048ce21fdf34be0749cee53",
+    "bytes": 17748,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/samplerSelect.js"
+  },
+  {
+    "path": "public/scripts/scrapers.js",
+    "git_blob_sha": "544103669da63d68b56bc12047697cbde49318d5",
+    "sha256": "d2d98a6597a00763b06c610e29346412d61a73dbf913bbc69d76808a145f7d4a",
+    "bytes": 19304,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/scrapers.js"
+  },
+  {
+    "path": "public/scripts/secrets.js",
+    "git_blob_sha": "e7cf37f1f5f0323635b3be765ea981a44fc729ba",
+    "sha256": "ae6a701e2e6d5a764963843e5fdb251077118a18c11986105967a86b4da432d5",
+    "bytes": 50415,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/secrets.js"
+  },
+  {
+    "path": "public/scripts/setting-search.js",
+    "git_blob_sha": "a349efea8573a439afa3a150e29ed52725f6bf94",
+    "sha256": "4007056588f4226b3bb547cd4391a07d5da14e5353446002ffdb0a7e5e77d5f3",
+    "bytes": 2064,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/setting-search.js"
+  },
+  {
+    "path": "public/scripts/slash-commands.js",
+    "git_blob_sha": "78018cc5fc76158202d4eadc87068afd3fae38c6",
+    "sha256": "3da6aa888a52d09fd5d54eadee1724b7c3b7dbc208a3d56fe98c7d23d86fcde3",
+    "bytes": 295254,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/slash-commands.js"
+  },
+  {
+    "path": "public/scripts/stats.js",
+    "git_blob_sha": "abd04e27951bf6059c21f7c67243250781a7bd52",
+    "sha256": "92eec99668ba7bff3aafbd058083a9b209b2df4921e77f7ad568b20f1fcb8219",
+    "bytes": 11320,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/stats.js"
+  },
+  {
+    "path": "public/scripts/templates.js",
+    "git_blob_sha": "69a8eaba5f1961ffb8af203244ef1b7967715ee5",
+    "sha256": "9d5784bdc62b5277e1e95045036a03823126e84244e89757e55be7a8540a37e2",
+    "bytes": 4760,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/templates.js"
+  },
+  {
+    "path": "public/scripts/streaming-display.js",
+    "git_blob_sha": "8a378e01693cf732878951fddce4213a526ebb88",
+    "sha256": "afe8f9cf28cc9731eb1c3937b55ff39c84e76d253cbb35806d705c2b492b2b98",
+    "bytes": 16242,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/streaming-display.js"
+  },
+  {
+    "path": "public/scripts/swipe-picker.js",
+    "git_blob_sha": "843cc45d8463a523c99c0f8d64dcb3621333d5ba",
+    "sha256": "7643e18b6fcff3d7ac782fa9cc22a3d864cf2fa65726f460bfa1761eaf97c065",
+    "bytes": 17967,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/swipe-picker.js"
+  },
+  {
+    "path": "public/scripts/st-context.js",
+    "git_blob_sha": "190e69c6b65233a8a97184a980d066e232f6d477",
+    "sha256": "5a91ce36a343041c81351953baba10a54a7576f15571c01ef1af8c19bcc0e30d",
+    "bytes": 10862,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/st-context.js"
+  },
+  {
+    "path": "public/scripts/sysprompt.js",
+    "git_blob_sha": "9b26c972321ecc8daed51d8af08e9d78f02d0260",
+    "sha256": "49cb24fc0fc6c224be1fdc157cd91f481cbfc60d5db27b3213a15f53c622f230",
+    "bytes": 10171,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/sysprompt.js"
+  },
+  {
+    "path": "public/scripts/textgen-models.js",
+    "git_blob_sha": "85a7eefeed759f1e1fa0d7fad7257ad7e4ccf62d",
+    "sha256": "93ffc65745993b28e5a708530d33d942114009295777d9fed154b84c59a7ffa0",
+    "bytes": 49349,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/textgen-models.js"
+  },
+  {
+    "path": "public/scripts/tags.js",
+    "git_blob_sha": "df93d614c1dc1488b312dd976b1a8e3f1cd43b17",
+    "sha256": "e3325b48548003832bab0ad9a6a3d3e0634289eadc7eaeba9f4dc2171f35a3dc",
+    "bytes": 118581,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/tags.js"
+  },
+  {
+    "path": "public/scripts/system-messages.js",
+    "git_blob_sha": "a60fc8016c58fbc16773b110168a88891a938c2a",
+    "sha256": "20f947763c5aeaf88cfc0ef560b0408b3875dcc64ef7d6798e78f605c72b2422",
+    "bytes": 6172,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/system-messages.js"
+  },
+  {
+    "path": "public/scripts/textgen-settings.js",
+    "git_blob_sha": "27759770406585ac6c72a348e0d996840f23bc68",
+    "sha256": "216705649b725bfaae557045a04f045d98335bf5b6f80d0609680df8bcec0e3f",
+    "bytes": 70529,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/textgen-settings.js"
+  },
+  {
+    "path": "public/scripts/tokenizers.js",
+    "git_blob_sha": "5e445ec077de6559b90df4d30cbc540c0e662e82",
+    "sha256": "59abb66e4d2ad0ff7171c2ec9f3009d26ed79088e78b87eb0b60638eaae4d6f9",
+    "bytes": 42875,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/tokenizers.js"
+  },
+  {
+    "path": "public/scripts/user.js",
+    "git_blob_sha": "2ceaf4332fd1c4d72cc47475c0354d8ab615a6d9",
+    "sha256": "d4e29b231527dd375034bb36699e308650d5ce16a47c8a8f15dcb5adb3af4b39",
+    "bytes": 31221,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/user.js"
+  },
+  {
+    "path": "public/scripts/world-info.js",
+    "git_blob_sha": "1941041a7d3d520bc2239117e3853cd0058feac8",
+    "sha256": "111c7f47945839e75b021e09bdbb112a54f0a9b7857d2b95435f573efc7cd9a5",
+    "bytes": 265081,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/world-info.js"
+  },
+  {
+    "path": "public/scripts/tool-calling.js",
+    "git_blob_sha": "41a3b78ce12926d27dbfb77ca3d74b65bef2a60f",
+    "sha256": "934be74f6bd672a821e5f3e5dc34ad4548c1cac60ee41c48feaa630e6e2f7712",
+    "bytes": 48987,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/tool-calling.js"
+  },
+  {
+    "path": "public/scripts/welcome-screen.js",
+    "git_blob_sha": "6d1f69cc95f73d9579e8eafd65f340921e5b3f4e",
+    "sha256": "68877b37728cd4a37938ff0026a4ff54aae99249ba0e74ff4dd3cc864029cdb9",
+    "bytes": 34586,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/welcome-screen.js"
+  },
+  {
+    "path": "public/scripts/utils.js",
+    "git_blob_sha": "6d57bb7b1700c06d160df049dea87dd56cbc9f28",
+    "sha256": "2a2cfe240d5a84ce2e09ba053db6c0c71473b6406173f614f3521d89f50ada61",
+    "bytes": 113042,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/utils.js"
+  },
+  {
+    "path": "public/scripts/variables.js",
+    "git_blob_sha": "7e5f7d092f9a74bbea3f1fe3ec8c70c8e0a7b680",
+    "sha256": "92e1bfa793e6072c2daeecdbb6d7429faf990e251bfc5f8d97c0ba7088a1282a",
+    "bytes": 91581,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/variables.js"
+  },
+  {
+    "path": "public/scripts/extensions/expressions/manifest.json",
+    "git_blob_sha": "d063c427fe5b96988a11826ab3ef80593dc6d670",
+    "sha256": "a1c8d924960d0f02d3a8ffc1d30cb5939c5b6018d2df91945d65c4b3d203ea4f",
+    "bytes": 345,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/expressions/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/quick-reply/src/AutoExecuteHandler.js",
+    "git_blob_sha": "5318b38333a8bed523ebcbc61f211de25f7311b7",
+    "sha256": "435bbee8ae36c2ce393d2be7e6dab4e12f0e2ff1085b1c610b06d9ae686edff8",
+    "bytes": 3392,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/quick-reply/src/AutoExecuteHandler.js"
+  },
+  {
+    "path": "public/scripts/extensions/connection-manager/manifest.json",
+    "git_blob_sha": "0bbffc0d43b10a1ff935c2067946c4b74cc92af7",
+    "sha256": "32efb3cb41e0c7726bba883ec6060697686cbf7e6da723c1f7f807f4b24ecdad",
+    "bytes": 318,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/connection-manager/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/assets/manifest.json",
+    "git_blob_sha": "f10a02a70f9be689e4ca9f52a9e9c5f37e3cb41c",
+    "sha256": "4221e7a330614a907bd47d20ac969022493a1f2f261e734b2cc29768a9fe4967",
+    "bytes": 306,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/assets/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/caption/manifest.json",
+    "git_blob_sha": "f5099a01cf9e738ceacf71376540286ad202d739",
+    "sha256": "db0171f4166e72e18b7f86439ca8d029c0f69c3e669f5a11049f317e69e085ed",
+    "bytes": 339,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/caption/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/quick-reply/manifest.json",
+    "git_blob_sha": "31cdff787e27218412e58aa119beb304578b7512",
+    "sha256": "4fdd31aa3f99cc3a3f5e7526bf7e0f437d5beb07a8c37f683c2109d7b6fd6579",
+    "bytes": 320,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/quick-reply/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/regex/engine.js",
+    "git_blob_sha": "2b6bdc235816542c6348a558665804388f71e73b",
+    "sha256": "091bb3402a12552cf1754d6e4d2b44df38d3553aa374539896c716e78905d350",
+    "bytes": 16189,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/regex/engine.js"
+  },
+  {
+    "path": "public/scripts/extensions/memory/manifest.json",
+    "git_blob_sha": "791e43ffe638264d9403b10b712c50a8f3d7e9f2",
+    "sha256": "4027a4ece282d363d7c453b41cf9a61281a762ae603f6d63a111d1bf42fd5bb5",
+    "bytes": 334,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/memory/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/gallery/manifest.json",
+    "git_blob_sha": "8fcf0e83bb24383d86deb05f357f0f643eed7a42",
+    "sha256": "3d86e941cec495fa089ac407fae3fd663340d7fd6b97c7e865f3110caa5288a3",
+    "bytes": 311,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/gallery/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/attachments/manifest.json",
+    "git_blob_sha": "0b2fdf0274bfddd7849129fcfe2b4a92ec3d9622",
+    "sha256": "f2b32969fda10727fbaa2c6d1876987046717c52b2b58ff9062bad289783baf1",
+    "bytes": 327,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/attachments/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/vectors/manifest.json",
+    "git_blob_sha": "1849d9c8853e08b5bffa2df7e03a987158250f31",
+    "sha256": "fa6522eb6f7395f118680797bab08a0657ebad55f18c6a379358352fcf16b01a",
+    "bytes": 395,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/vectors/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/tts/manifest.json",
+    "git_blob_sha": "509d3a54b5576191108aea1e1d9065b8b6119f67",
+    "sha256": "57ac6762d9fb50cc7605d6981c9e3f913007d3163453e8c80b791d4d46f7c8d1",
+    "bytes": 337,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/tts/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/translate/manifest.json",
+    "git_blob_sha": "9ec8c918a32d59895144d1e2b3631713b0027224",
+    "sha256": "87e458609b4a74525859c9fb798c64e130695d0a4c3fbeff7e09dfb684074fcd",
+    "bytes": 316,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/translate/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/regex/manifest.json",
+    "git_blob_sha": "431af371c02b89005b67423d99f78d3492efd3b4",
+    "sha256": "8219d865b273177eb0efec7938d30466052efb789587114055075771319a3b4a",
+    "bytes": 302,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/regex/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/token-counter/manifest.json",
+    "git_blob_sha": "caa0ad15d02e313a01446fcac2f9662ac004811f",
+    "sha256": "d0691282674e8d0af64231914bf1bd49a2380da54bacd072f189fee662d9436b",
+    "bytes": 314,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/token-counter/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/stable-diffusion/manifest.json",
+    "git_blob_sha": "1ecdc6f2686198b984686c06e9cfb2b7a2629390",
+    "sha256": "9780950644f01ae65f02575d3ca4bf43e69b5dcced3f48442bdc87b4c1c5cdfb",
+    "bytes": 385,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/stable-diffusion/manifest.json"
+  },
+  {
+    "path": "public/scripts/extensions/assets/index.js",
+    "git_blob_sha": "7067d349734f7264065cd819d7fb746901a068ef",
+    "sha256": "8c1ff364658de07254ae010f68f3e92c8dc2705d67ca5fed8187e23a7e5b6191",
+    "bytes": 24173,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/assets/index.js"
+  },
+  {
+    "path": "public/scripts/extensions/gallery/index.js",
+    "git_blob_sha": "6a581cbcb4f45ad0a4a2786fb8a4124d9ed68beb",
+    "sha256": "7288a9ad3c45edf1af0283d3ac9a62c1a4c590d1e31339b63eb3ea82861644a2",
+    "bytes": 32599,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/gallery/index.js"
+  },
+  {
+    "path": "public/scripts/extensions/memory/index.js",
+    "git_blob_sha": "af268ba58f2e22d22c5d20d0d5f60b73a0c14338",
+    "sha256": "00cc5ec3146899de0392226b1d1e496bb604cfe4e3b590e0e9d47e65249300d9",
+    "bytes": 41777,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/memory/index.js"
+  },
+  {
+    "path": "public/scripts/extensions/attachments/index.js",
+    "git_blob_sha": "31e858fd7c4a0d8e40294bca186bd7026e66a072",
+    "sha256": "3d6ca95f22e50d1082b048d3d393431ff2967a613ac3dc94e020ddd3859deac5",
+    "bytes": 16908,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/attachments/index.js"
+  },
+  {
+    "path": "public/scripts/extensions/connection-manager/index.js",
+    "git_blob_sha": "6a4c2b0a09bbe630f3ee17da6fb10b2a2fd6e328",
+    "sha256": "008c5be223cdd28208f082652d5b893e0e2e4255291d5d85fa305301d3fc2dc7",
+    "bytes": 45348,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/connection-manager/index.js"
+  },
+  {
+    "path": "public/scripts/extensions/expressions/index.js",
+    "git_blob_sha": "f07a89c1068ce06520e37fcf5e158a7b77cf1dc2",
+    "sha256": "8a22921607cb9ce8a2c00391fd412a3927ee7991e33b3170104d4b0bb3356067",
+    "bytes": 109613,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/expressions/index.js"
+  },
+  {
+    "path": "public/scripts/dragdrop.js",
+    "git_blob_sha": "c73e9e245ba08d1cc53150e44e3819a11e1dec0f",
+    "sha256": "73fc448503f0d7b54bc232eb2181cc128ba94a705483b8a5af13621f88d1fc5c",
+    "bytes": 4016,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/dragdrop.js"
+  },
+  {
+    "path": "public/scripts/extensions/caption/index.js",
+    "git_blob_sha": "25ae080efcad2e6c5a0fbe63152b17de6871251d",
+    "sha256": "a876a122c2a3b33d074a4cc43f8247a801bc225e3f24904907aa015ee0c715db",
+    "bytes": 33659,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/caption/index.js"
+  },
+  {
+    "path": "public/scripts/extensions/quick-reply/index.js",
+    "git_blob_sha": "fd699945b53d48b2f5fa6ab9d4e0f1fe162aac52",
+    "sha256": "d486692119260c299545f8b1a0390dedc003888c5508e2b4b59abb131c0b4911",
+    "bytes": 11538,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/quick-reply/index.js"
+  },
+  {
+    "path": "public/script.js",
+    "git_blob_sha": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
+    "sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
+    "bytes": 497669,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/script.js"
+  },
+  {
+    "path": "public/scripts/extensions/translate/index.js",
+    "git_blob_sha": "9ff1c234d6e20ceb535127a16d3e14a6f8f55a32",
+    "sha256": "90ef10dff55342287f49397a1f30b3248f50d0751b6e985ad9373abb29b93d82",
+    "bytes": 26595,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/translate/index.js"
+  },
+  {
+    "path": "public/scripts/extensions/token-counter/index.js",
+    "git_blob_sha": "ed952867c08a81aefe57c1a4368e74aac2e39917",
+    "sha256": "5bfa108bf5050b80a1baec82f2bbbb52267c36b3875a862a7dae4cc498398ca5",
+    "bytes": 4555,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/token-counter/index.js"
+  },
+  {
+    "path": "public/scripts/macros/definitions/instruct-macros.js",
+    "git_blob_sha": "c7d7589374e5c4b1b11c5aa9891eb5e7202b1fa8",
+    "sha256": "2c2bce3ec27ca24469ee2eb6ea09077e79e98037e3dc42940951f5a81743b75f",
+    "bytes": 4957,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/definitions/instruct-macros.js"
+  },
+  {
+    "path": "public/scripts/macros/definitions/core-macros.js",
+    "git_blob_sha": "b20fd5780f84d86168bd9fda10e2010446f3cb41",
+    "sha256": "a45ced11240d0174b75f1cc31a17c4670236e96be92a7d2264cf9a0802c37a7f",
+    "bytes": 21290,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/definitions/core-macros.js"
+  },
+  {
+    "path": "public/scripts/extensions/tts/index.js",
+    "git_blob_sha": "1f213e11eac9668e56a0f76b291abe28f405dc20",
+    "sha256": "fc75e205ca03f564b2c5a5111948230b1ba69048968926697849b377466f1381",
+    "bytes": 59410,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/tts/index.js"
+  },
+  {
+    "path": "public/scripts/extensions/stable-diffusion/index.js",
+    "git_blob_sha": "c9e947db4d8183c2840fad0aff8e566e55ec2939",
+    "sha256": "8787b1ec791b8ec6716250d2ae296143291776d97c3bffdc4283a5356413c2c9",
+    "bytes": 221238,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/stable-diffusion/index.js"
+  },
+  {
+    "path": "public/scripts/macros/definitions/chat-macros.js",
+    "git_blob_sha": "0dd179eecf24e26f821ce1b1266ef7294301c7d1",
+    "sha256": "0e5c005533b64e8a93bc0cff4e58bc33a9710db49b5cb279b2e1451e9d31f4e0",
+    "bytes": 5207,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/definitions/chat-macros.js"
+  },
+  {
+    "path": "public/scripts/extensions/vectors/index.js",
+    "git_blob_sha": "e671234c55ed9998b36233899979adfc5dd888c3",
+    "sha256": "f107cef68090ac3981a5330cd10db8bb20ca4b9118e5ed5acb2b519e244dba4d",
+    "bytes": 93152,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/vectors/index.js"
+  },
+  {
+    "path": "public/scripts/macros/definitions/env-macros.js",
+    "git_blob_sha": "a62566090356122c17e6b660056861cf83fa7544",
+    "sha256": "14ff92d8ee9fe12d3ded8914b714cea239342d458dbe6f5be32f00c6d2f1da58",
+    "bytes": 8485,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/definitions/env-macros.js"
+  },
+  {
+    "path": "public/scripts/extensions/regex/index.js",
+    "git_blob_sha": "ca51b606cdf04942dacdcb1d9d9589ae38bd62aa",
+    "sha256": "7a43b7d6e40a1b6f38a8a7c53a4d552e1aa56c4a13e893224fddf79b663ecb7f",
+    "bytes": 85485,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/regex/index.js"
+  },
+  {
+    "path": "public/scripts/macros/engine/MacroEnv.types.js",
+    "git_blob_sha": "0d42af34463babc5f7db9760adb12f49cbdf607b",
+    "sha256": "143d10868052c8d773a1d244d5ee6ec4393665022396cae959b0b28a58051738",
+    "bytes": 2365,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/engine/MacroEnv.types.js"
+  },
+  {
+    "path": "public/scripts/macros/engine/MacroEngine.js",
+    "git_blob_sha": "7c7536e02475d79870c4783bc174f5fcb209b4bb",
+    "sha256": "267a4f8dea81854b825aaf0423d90a0a9d48d3a123ea118bbac11c9ca5121c4b",
+    "bytes": 16723,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/engine/MacroEngine.js"
+  },
+  {
+    "path": "public/scripts/macros/definitions/state-macros.js",
+    "git_blob_sha": "8a4b430e10d6d7d6db4e07fb4ef66125a672d4f7",
+    "sha256": "6e21a98c580e4c79e95aafa2ffec048f3296f2a7a5c0ff3a60bcae3a7e5073b8",
+    "bytes": 2180,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/definitions/state-macros.js"
+  },
+  {
+    "path": "public/scripts/macros/definitions/time-macros.js",
+    "git_blob_sha": "ddbf6fe83fb9fe645ea0877acd5dc79aa34eeea6",
+    "sha256": "cee858a3549285f2b4239c8941b54eb02863bea0dbc8ccfc07aec40ba83f3e06",
+    "bytes": 5534,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/definitions/time-macros.js"
+  },
+  {
+    "path": "public/scripts/macros/engine/MacroEnvBuilder.js",
+    "git_blob_sha": "e25cc65d36e5d30c470c3e8d47dd539c5db79601",
+    "sha256": "95a3cfef74e2987120dfe124ae876339d99d75c950293106c9a671ef77498506",
+    "bytes": 8479,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/engine/MacroEnvBuilder.js"
+  },
+  {
+    "path": "public/scripts/macros/engine/MacroBrowser.js",
+    "git_blob_sha": "6d74ff1e82ebb505f9d397574ef3cef2263d9840",
+    "sha256": "ba5e6be53b52641e878bca8204d69e866d85c8ca8890f87db018f3a84ebd960f",
+    "bytes": 25595,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/engine/MacroBrowser.js"
+  },
+  {
+    "path": "public/scripts/macros/engine/MacroCstWalker.js",
+    "git_blob_sha": "3dd3dff650dbe7f553a5b3e951c82e3cc4a7d6a3",
+    "sha256": "52e9fd2af42d6b54dfbd7ce9e8dc12390e210d4a4921fed55c8a589292cdb766",
+    "bytes": 58231,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/engine/MacroCstWalker.js"
+  },
+  {
+    "path": "public/scripts/macros/engine/MacroFlags.js",
+    "git_blob_sha": "436a6b860585ad012484d2ec024ce127d31b88bf",
+    "sha256": "dfa56918fdc78648baad8343fba77d98d7bf80aec244d4ac97d4a77952cb767c",
+    "bytes": 7348,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/engine/MacroFlags.js"
+  },
+  {
+    "path": "public/scripts/macros/definitions/variable-macros.js",
+    "git_blob_sha": "f882ecb146f104b5c1d3ff1106d7103825339d67",
+    "sha256": "ea6ce2cc4595440c55e7921147cff1a17004236241ad5add4a84d82372ed179c",
+    "bytes": 16951,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/definitions/variable-macros.js"
+  },
+  {
+    "path": "public/scripts/macros/engine/MacroDiagnostics.js",
+    "git_blob_sha": "98d5123ca50cf1d146f76c3a7d675a29aad014f5",
+    "sha256": "35db082a5f8b44b599118b641088d068de6fc456c477703ea10f28a9396a6c72",
+    "bytes": 9079,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/engine/MacroDiagnostics.js"
+  },
+  {
+    "path": "public/scripts/macros/macro-system.js",
+    "git_blob_sha": "01512c25ee1f21145f31284d38c238724ce6e60f",
+    "sha256": "de20c4240785bc6fbb03ffa34506014e287bb65dd2fe41a05a08a029896c3d3e",
+    "bytes": 3396,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/macro-system.js"
+  },
+  {
+    "path": "public/scripts/macros/engine/MacroLexer.js",
+    "git_blob_sha": "205c55959a52be467a2c5ed74c2333cb9b2f2f94",
+    "sha256": "b213046d93b21a4a024b97145628f1f7c25d759578e64fbbf1605f30fc636d08",
+    "bytes": 19916,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/engine/MacroLexer.js"
+  },
+  {
+    "path": "public/scripts/macros/engine/MacroParser.js",
+    "git_blob_sha": "d481707db0b1c66c1031e0c0b3d5dea7be0ef37c",
+    "sha256": "e0f94a641c4fd7ec41e75c363303e56f34f297959413f419f9328058c4221f11",
+    "bytes": 10003,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/engine/MacroParser.js"
+  },
+  {
+    "path": "public/scripts/macros/engine/MacroRegistry.js",
+    "git_blob_sha": "450cdd932e8da1dbefe61adf5b8d12f6bdf00804",
+    "sha256": "d02328f1886e896d328a5603b9a135ebaf68fd0746070e2634b697857de283f2",
+    "bytes": 39325,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/macros/engine/MacroRegistry.js"
+  },
+  {
+    "path": "public/lib.js",
+    "git_blob_sha": "ea3369be8bfa51f66a85a995b2482179b351c8b5",
+    "sha256": "df877daae2d037af354ceaa47a2f17ceedd43f697502a1241e757a831bc33a7e",
+    "bytes": 3085,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib.js"
+  },
+  {
+    "path": "public/lib/pdf.worker.min.mjs",
+    "git_blob_sha": "ba391b489b6742527663d143620bf7b75eb8bab6",
+    "sha256": "d2e6ef4cbc6f0e2c1ccb8a4a71d92d09f6242a96a0af07991f08f31e62cc7181",
+    "bytes": 1366356,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/pdf.worker.min.mjs"
+  },
+  {
+    "path": "public/lib/jquery.ui.touch-punch.min.js",
+    "git_blob_sha": "e1799f62c1149cf337fb1f25bf71c68307d199b5",
+    "sha256": "eaf381425cd6ad28c88bc38be506fe5edb50de396eace3bd6887a1065328d7b5",
+    "bytes": 7994,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/jquery.ui.touch-punch.min.js"
+  },
+  {
+    "path": "public/scripts/extensions/shared.js",
+    "git_blob_sha": "baf7c5cc944d03752851ff308c6157c5bce99eff",
+    "sha256": "217ba94eae0eac4205c270f5dfb5fa5a061c7bebfa3a90ab56597e76cd38f1ec",
+    "bytes": 32895,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/scripts/extensions/shared.js"
+  },
+  {
+    "path": "public/lib/pdf.min.mjs",
+    "git_blob_sha": "f32bf4469cdaa8b421517998e30bf226e8689f1f",
+    "sha256": "49e26487d87a86cb96f6a21740cf7e678bd43db0ccf4e82a6877a806c4d7d5e4",
+    "bytes": 336222,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/pdf.min.mjs"
+  },
+  {
+    "path": "public/lib/jquery-cropper.min.js",
+    "git_blob_sha": "c0a2a368b0ff9af76c28563484d1cd2ef7a0bee5",
+    "sha256": "bd3ce6e85ef9be0afac5269912abf1b454ac4e64f79d7cc91604e3a5fa0103ed",
+    "bytes": 1114,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/jquery-cropper.min.js"
+  },
+  {
+    "path": "src/middleware/webpack-serve.js",
+    "git_blob_sha": "f028573cb695cc2e0b098d420b18c943da59292d",
+    "sha256": "23ec22ec48760ea1cc87aa288154a9fdafd51f7c8b3b8b8529e7b65b733f63cf",
+    "bytes": 2027,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/src/middleware/webpack-serve.js"
+  },
+  {
+    "path": "public/lib/structured-clone/monkey-patch.js",
+    "git_blob_sha": "8489dc8921f2617a10f601b7b7a9e6c88dbcf11f",
+    "sha256": "bd2adcbb51ddc422bfbe1fa11f1d5dbee84fac6b4bef54642fd2cf705f102fe6",
+    "bytes": 191,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/structured-clone/monkey-patch.js"
+  },
+  {
+    "path": "package-lock.json",
+    "git_blob_sha": "ce010de8619da05fedb4e09048c7c0935dcc7b34",
+    "sha256": "5ee4095a82d2b326e30290480b33529553cba60d2f418bc086ed3c08d874d888",
+    "bytes": 424669,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/package-lock.json"
+  },
+  {
+    "path": "public/lib/jquery-ui.min.js",
+    "git_blob_sha": "50b036f4d213175cf4b353e5289d2ce7beda715a",
+    "sha256": "9528ca634fecad433d044ddd3e6f9ce1f068d5d932dafdbb19d8e6daea1968bd",
+    "bytes": 255084,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/jquery-ui.min.js"
+  },
+  {
+    "path": "public/lib/dialog-polyfill.esm.js",
+    "git_blob_sha": "f40e02f5896153cdb960f1e77c69cb66d3a3f2fe",
+    "sha256": "633e2f767762ac1b576e0e1bb5cef497ce0e3d04d7c5d71c5067991566fffd36",
+    "bytes": 27358,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/dialog-polyfill.esm.js"
+  },
+  {
+    "path": "package.json",
+    "git_blob_sha": "ea41cec0158fc2678f16d587d7bcf880be3fc302",
+    "sha256": "5b6e0634a63872c33603bf803217613a388f2e5dbd5990f7b30d254bfbf027c2",
+    "bytes": 5941,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/package.json"
+  },
+  {
+    "path": "LICENSE",
+    "git_blob_sha": "0ad25db4bd1d86c452db3f9602ccdbe172438f52",
+    "sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
+    "bytes": 34523,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/LICENSE"
+  },
+  {
+    "path": "webpack.config.js",
+    "git_blob_sha": "2d2fcf3e564d137f2911b120c7f46ec865ede7dd",
+    "sha256": "ed61aed24c3779b13d95b46a53a190463fc072bdca746dff7170cb4db02c36fc",
+    "bytes": 4203,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/webpack.config.js"
+  },
+  {
+    "path": "public/lib/structured-clone/index.js",
+    "git_blob_sha": "d3b47479adfc55679022b9098fa0b968fed8d818",
+    "sha256": "7ddb0560a1215343ca695210f659fb348ec5d93d0b0e76bbc5959f88cdc2036b",
+    "bytes": 829,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/structured-clone/index.js"
+  },
+  {
+    "path": "public/lib/toastr.min.js",
+    "git_blob_sha": "4b5f34a0591d318d514c69879b319174dc317dcf",
+    "sha256": "ddb96c25de07962ffbc0243e6e68177ce74aee9fd950cb4f5d8d3c8e6c524a09",
+    "bytes": 5537,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/toastr.min.js"
+  },
+  {
+    "path": "public/lib/jszip.min.js",
+    "git_blob_sha": "ff4cfd5e8fdc49176c2d1d409afa897f40be01f4",
+    "sha256": "acc7e41455a80765b5fd9c7ee1b8078a6d160bbbca455aeae854de65c947d59e",
+    "bytes": 97630,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/jszip.min.js"
+  },
+  {
+    "path": "public/lib/structured-clone/deserialize.js",
+    "git_blob_sha": "0fa70897dc050ec4e926d14208e7cd41297e29db",
+    "sha256": "0aec8f37c86d7ecc1f8c5f1873140c67e60487ca0e5c1b2839ffcf021216e569",
+    "bytes": 1956,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/structured-clone/deserialize.js"
+  },
+  {
+    "path": "public/lib/select2-search-placeholder.js",
+    "git_blob_sha": "88ac6e397013a0e5839f4d512e3e4ddd07fb40e9",
+    "sha256": "d7cef4bb98d0b891c533ea3e2a0974c1b17c45e5dda598532bbc134491e452ea",
+    "bytes": 744,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/select2-search-placeholder.js"
+  },
+  {
+    "path": "public/lib/swiped-events.js",
+    "git_blob_sha": "b38054aba49b209aed676431113605b90efd67e1",
+    "sha256": "79200528ca278eb077336383e1ab5311beba53dbe3c8cd32cc23161bb0572219",
+    "bytes": 5589,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/swiped-events.js"
+  },
+  {
+    "path": "public/lib/cropper.min.js",
+    "git_blob_sha": "03aed4cc9e787b1f75b1cf70d7d30d6787bf5996",
+    "sha256": "615835110d07d9842d1c0a995e9fc79fb4dfa8d2c1b879ff0d648570714ee1c7",
+    "bytes": 37035,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/cropper.min.js"
+  },
+  {
+    "path": "public/lib/structured-clone/serialize.js",
+    "git_blob_sha": "8e098ddca777a7e96adce18bef6488e70ed2b8aa",
+    "sha256": "1b493581f745880d686515dd3f22d7fd1a9da66dc463376ed135c1f1dc7e2638",
+    "bytes": 4119,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/structured-clone/serialize.js"
+  },
+  {
+    "path": "public/lib/jquery-cookie-1.4.1.min.js",
+    "git_blob_sha": "c0f19d8a3b4097a2f5dfbb731c248d9d8bdbded5",
+    "sha256": "d40efcac911d8964f3728eaa767de281306ff55ba9377435a3364d4d1e1613f6",
+    "bytes": 1300,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/jquery-cookie-1.4.1.min.js"
+  },
+  {
+    "path": "public/lib/toolcool-color-picker.js",
+    "git_blob_sha": "54d7a751e1482ef2d2b26ae23b95ee9f0b59c809",
+    "sha256": "108eab340d9e8e089a630be9bf03dc6e3bd9c7956c3a7930792ee33162af03a6",
+    "bytes": 48971,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/toolcool-color-picker.js"
+  },
+  {
+    "path": "public/lib/epub.min.js",
+    "git_blob_sha": "918bae79703dffdf17babcd6ffcfd0e027fd68fe",
+    "sha256": "06eae15745107b4aa508c95538275251f69bfb9f1175621fc458d9f42ed082d4",
+    "bytes": 223875,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/epub.min.js"
+  },
+  {
+    "path": "public/lib/polyfill.js",
+    "git_blob_sha": "cef73b4e59bef16d614e1dee6c42a1ba84e4eea7",
+    "sha256": "f8bb4a14bb8fb5a697473899a8940190664c803afc814577684d77f76a79c1a7",
+    "bytes": 558,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/polyfill.js"
+  },
+  {
+    "path": "public/lib/structured-clone/types.js",
+    "git_blob_sha": "50e60ca067667f4df09393a3898137f0c933604e",
+    "sha256": "c0978dfc8d304b12d62aadc583977355f714ee8c1e4d1290620226fb78247800",
+    "bytes": 319,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/structured-clone/types.js"
+  },
+  {
+    "path": "public/lib/jquery.izoomify.js",
+    "git_blob_sha": "f8a9e1e911ac9cb19ce0dc87f6b1ae64d43c6ef4",
+    "sha256": "b9e986e78f79bdba7df1b84e78c7022631c2b34ad0b45f949e34f0128107d493",
+    "bytes": 7022,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/jquery.izoomify.js"
+  },
+  {
+    "path": "public/lib/jquery.transit.min.js",
+    "git_blob_sha": "8e144fb14d601ef3c77ff6bf53d03bb36a62a882",
+    "sha256": "44fda2ae98e3f1e0e24e75a854b38b700cf1d76f3a1412790db2d22160801fc3",
+    "bytes": 7830,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/jquery.transit.min.js"
+  },
+  {
+    "path": "public/lib/select2.min.js",
+    "git_blob_sha": "cc9a83f1e2c258b3039b7a7d6b1245c74137950e",
+    "sha256": "f7244fff610595b944f76bf3080d74e3af42b5dd234f8f079e698cc39ac966b0",
+    "bytes": 73163,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/select2.min.js"
+  },
+  {
+    "path": "public/lib/jquery-3.5.1.min.js",
+    "git_blob_sha": "b0614034ad3a95e4ae9f53c2b015eeb3e8d68bde",
+    "sha256": "f7f6a5894f1d19ddad6fa392b2ece2c5e578cbf7da4ea805b6885eb6985b6e3d",
+    "bytes": 89476,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/jquery-3.5.1.min.js"
+  },
+  {
+    "path": "public/lib/pagination.js",
+    "git_blob_sha": "26c8868abcca1fbb44dedb21d8fa6b444fb8cdc4",
+    "sha256": "b03ad608999a2ab424ca46025cd2dc2127d04279ee65da27f2f19e69510c1ec1",
+    "bytes": 40437,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/lib/pagination.js"
+  },
+  {
+    "path": "public/index.html",
+    "sha": "7b028e4098dd67ffde59f6b1968eec5c7a96a7a0",
+    "sha256": "647c22a47feff92148c07a0f821bbd84feea7400e543085841a95a418679419f",
+    "bytes": 734837,
+    "url": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/public/index.html",
+    "git_blob_sha": "7b028e4098dd67ffde59f6b1968eec5c7a96a7a0"
+  }
+]

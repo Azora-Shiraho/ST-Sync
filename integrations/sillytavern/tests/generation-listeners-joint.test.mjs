@@ -36,7 +36,7 @@ async function fixture(t,options={}) {
  Object.assign(c,{settingsReady:true,event_types:api.event_types,eventSource:api.eventSource,
   requireOwnedReady:ownership.requireOwnedReady,emitOwned:ownership.emitOwned,
   requireCoreProfileReady:profile.requireCoreProfileReady,isCoreProfileEmitter:profile.isCoreProfileEmitter,
-  freezeCoreGenerationContext:profile.freezeCoreGenerationContext});
+  assertLiveCoreEventScope:profile.assertLiveCoreEventScope,freezeCoreGenerationContext:profile.freezeCoreGenerationContext});
  c.power_user.reasoning={auto_parse:true,prefix:'<think>',suffix:'</think>'};
  const shared={};for(const name of ['settingsReady','main_api','streamingProcessor','this_chid','selected_group','chat','chat_metadata','getCurrentChatId'])Object.defineProperty(shared,name,{enumerable:true,get:()=>c[name],set:value=>{c[name]=value;}});
  const renderOptions={sourceRoot:candidate,event_types:api.event_types,eventSource:api.eventSource,
@@ -47,7 +47,7 @@ async function fixture(t,options={}) {
  const reasoning=reasoningSetup({registerCoreGenerationListener:api.registerCoreGenerationListener,event_types:api.event_types,
   sharedAppState:{chat:c.chat,chat_metadata:c.chat_metadata,characters:c.characters,power_user:c.power_user,eventSource:api.eventSource,getCurrentChatId:()=>c.getCurrentChatId()}});
  // Live imported app state and the exact strict persistence function used by Generate.
- for(const name of ['main_api','this_chid','selected_group','chat','chat_metadata','characters','power_user','saveChatConditional'])
+ for(const name of ['main_api','this_chid','selected_group','chat','chat_metadata','characters','power_user','saveChatConditional','saveCoreEventChat'])
   Object.defineProperty(reasoning.c,name,{configurable:true,get:()=>c[name],set:value=>{c[name]=value;}});
  const manager=harness(renderOptions);prompt(manager);
  const logprobs=harness(renderOptions);logprobs.load('logprobs.js');vm.runInContext('initLogprobs()',logprobs.c);
@@ -73,8 +73,8 @@ async function fixture(t,options={}) {
 }
 test('real Generate uses startup seal, six core callbacks and strict persistence on one shared chat',async t=>{
  const f=await fixture(t);
- assert.equal(f.receipt.productionEligible,false);assert.equal(f.receipt.core.roster.length,16);
- assert.equal(f.receipt.core.roster.reduce((n,r)=>n+r.slots.length,0),7);
+ assert.equal(f.receipt.productionEligible,false);assert.equal(f.receipt.core.roster.length,19);
+ assert.equal(f.receipt.core.roster.reduce((n,r)=>n+r.slots.length,0),10);
  const pending=new f.reasoning.c.PromptReasoning();pending.prefixIncomplete=true;pending.prefixReasoningFormatted='';
  f.c.compressRequest=async request=>{if(JSON.parse(request.body).chat?.at(-1)?.extra?.reasoning==='idea')pending.prefixReasoningFormatted='pending';return request;};
  assert.equal(String(await f.settle(f.run())),'<think>idea</think>answer');
@@ -139,4 +139,102 @@ test('actual strict reasoning save rejection poisons generation and shared core 
  const f=await fixture(t,{request:async(url,request)=>{if(url==='/api/chats/save'&&JSON.parse(request.body).chat?.at(-1)?.extra?.reasoning==='idea')throw Error('reasoning-save-failed');}});
  await assert.rejects(f.settle(f.run()),/chat-save-failed/);assert.equal(f.stores.length,0);
  f.c.authority.controller.stop();await assert.rejects(f.c.authority.controller.drain(),/chat-save-failed/);await assert.rejects(f.drainCoreGenerationEvents(),/chat-save-failed/);
+});
+
+test('actual editor roster owns PromptManager/logprobs timers and safe updated reasoning',async t=>{
+ const f=await fixture(t);f.profile.freezeCoreGenerationContext();
+ f.c.power_user.reasoning.auto_parse=false;f.c.chat.push({mes:'edit target',extra:{}});
+ const slots=f.profile.requireCoreProfileReady(f.eventSource,[f.event_types.MESSAGE_EDITED,f.event_types.MESSAGE_UPDATED,f.event_types.MESSAGE_REASONING_EDITED]);
+ assert.deepEqual(slots.map(x=>x.listeners.length),[2,1,0]);
+ let done=false;const pending=f.eventSource.emit(f.event_types.MESSAGE_EDITED,0).then(()=>done=true);
+ await turn();assert.equal(done,false);await f.settle(pending);
+ assert.equal(f.manager.counters.fired,1);assert.equal(f.logprobs.counters.uiVisibilityChecks,1);
+ await f.eventSource.emit(f.event_types.MESSAGE_UPDATED,0);
+ await f.eventSource.emit(f.event_types.MESSAGE_REASONING_EDITED,0);
+ assert.equal(f.requests.length,0);
+});
+test('unknown edit listener and raw reasoning listener are rejected',async t=>{
+ for(const type of ['MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_REASONING_EDITED']){
+ const f=await fixture(t);assert.throws(()=>f.eventSource.on(f.event_types[type],()=>{}),/unclassified/);
+ }
+});
+test('actual editor timer context drift and render error poison completion',async t=>{
+ for(const mode of ['stale','throw']){
+ const f=await fixture(t);f.profile.freezeCoreGenerationContext();
+ if(mode==='throw')f.logprobs.c.$=()=>{throw Error('actual edit render failed');};
+ const pending=f.eventSource.emit(f.event_types.MESSAGE_EDITED,0);pending.catch(()=>{});await turn();
+ if(mode==='stale')f.c.getCurrentChatId=()=>'other';
+ await assert.rejects(f.settle(pending),mode==='throw'?/actual edit render failed/:/context/);
+ await assert.rejects(f.profile.drainCoreGenerationEvents(),/failed|context/);
+ }
+});
+test('actual updated callback permits only no-mutation parser branches and preserves legacy autosave',async()=>{
+ for(const message of [{mes:''},{mes:'...'},{mes:'plain answer'},{mes:'<think>x</think>body',extra:{reasoning:'existing'}}]){
+ const h=reasoningSetup();h.c.chat=[message];h.c.document.querySelector=()=>({});
+ h.callbacks.MESSAGE_UPDATED(h.scope,0);assert.equal(h.requests.length,0);assert.equal(h.debounce,0);assert.equal(h.updates,0);
+ }
+ const h=reasoningSetup();const before=JSON.stringify(h.c.chat);h.c.document.querySelector=()=>({});
+ assert.throws(()=>h.callbacks.MESSAGE_UPDATED(h.scope,0),/parser-mutation-unsupported/);assert.equal(JSON.stringify(h.c.chat),before);assert.equal(h.debounce,0);
+ h.scope.active=false;assert.throws(()=>h.callbacks.MESSAGE_UPDATED(h.scope,0),/expired/);
+ const old=reasoningSetup({owned:false});old.c.document.querySelector=()=>({});old.callbacks.MESSAGE_UPDATED(0);
+ assert.equal(old.debounce,1);assert.equal(old.updates,1);assert.equal(old.c.chat[0].mes,'answer');
+});
+
+test('actual event-save entry rejects forged scopes and completed authentic scope',async t=>{
+ const f=await fixture(t);const save=f.c.saveCoreEventChat;let captured;
+ f.c.saveCoreEventChat=(scope,options)=>{captured=scope;f.profile.assertLiveCoreEventScope(scope);return save(scope,options);};
+ await assert.rejects(save({assert(){},assertContext(){}},{assertContext(){}}),/unowned-or-expired/);
+ assert.equal(f.requests.length,0);
+ await f.settle(f.run());assert.ok(captured);
+ assert.throws(()=>f.profile.assertLiveCoreEventScope(captured),/unowned-or-expired/);
+ const count=f.requests.length;await assert.rejects(save(captured),/unowned-or-expired/);assert.equal(f.requests.length,count);
+});
+test('accepted actual generation reasoning save drains after ordinary scheduler admission closes',async t=>{
+ const gate=deferred();let entered=false;
+ const f=await fixture(t,{request:async url=>{if(url==='/api/backends/text-completions/generate'){entered=true;await gate.promise;}}});
+ const running=f.run();running.catch(()=>{});for(let i=0;i<30&&!entered;i++)await f.tick();assert.ok(entered);
+ // Scheduler double models closed admission; the sibling controller suite uses
+ // the actual scheduler lifecycle. No callback is substituted in this test.
+ f.c.coreSaveScheduler={active:true,direct(){throw Error('ordinary admission closed');},ordinary(){throw Error('ordinary admission closed');}};
+ await assert.rejects(f.c.saveChatConditional(),/ordinary admission closed/);
+ gate.resolve();await f.settle(running);
+ assert.equal(f.c.chat.at(-1).extra.reasoning,'idea');
+ assert.ok(f.requests.some(([url])=>url==='/api/chats/save'));
+});
+test('authentic event scope validates context after save awaits and becomes invalid after failure',async t=>{
+ const f=await fixture(t);let captured;const save=f.c.saveCoreEventChat;
+ f.c.saveCoreEventChat=(scope,options)=>{captured=scope;return save(scope,options);};
+ f.c.compressRequest=async request=>{if(JSON.parse(request.body).chat?.at(-1)?.extra?.reasoning==='idea')f.c.this_chid=9;return request;};
+ await assert.rejects(f.settle(f.run()),/context|save|chat/);
+ assert.ok(captured);assert.throws(()=>f.profile.assertLiveCoreEventScope(captured),/unowned-or-expired|context/);
+ assert.equal(f.requests.filter(([url,request])=>url==='/api/chats/save' && JSON.parse(request.body).chat?.at(-1)?.extra?.reasoning==='idea').length,0);
+});
+
+test('synchronous abort revokes pending real render timers and preserves first falsy failure',async t=>{
+ for(const reason of [undefined,null,false,0,'']){
+ const f=await fixture(t);f.profile.freezeCoreGenerationContext();
+ const pending=f.eventSource.emit(f.event_types.MESSAGE_EDITED,0);
+ const outcome=pending.then(()=>({ok:true}),error=>({ok:false,error}));
+ await turn();assert.equal(f.manager.counters.scheduled,1);
+ f.profile.abortCoreGenerationEvents(reason);
+ f.profile.abortCoreGenerationEvents(new Error('later failure'));
+ // Run the actually queued timer: its issued child scope must reject before render.
+ await f.tick();await turn();
+ const result=await outcome;assert.equal(result.ok,false);assert.equal(result.error,reason);
+ assert.equal(f.logprobs.counters.uiVisibilityChecks,0);assert.equal(f.requests.length,0);
+ const drain=await f.profile.drainCoreGenerationEvents().then(()=>({ok:true}),error=>({ok:false,error}));
+ assert.equal(drain.ok,false);assert.equal(drain.error,reason);
+ }
+});
+test('synchronous abort prevents a real reasoning save after compression has awaited',async t=>{
+ const f=await fixture(t);const wait=deferred();let entered=false;
+ f.c.compressRequest=async request=>{
+  if(JSON.parse(request.body).chat?.at(-1)?.extra?.reasoning==='idea'){entered=true;await wait.promise;}
+  return request;
+ };
+ const running=f.run();const outcome=running.then(()=>({ok:true}),error=>({ok:false,error}));
+ for(let i=0;i<50&&!entered;i++)await f.tick();assert.ok(entered);
+ const failure=new Error('synchronous controller abort');f.profile.abortCoreGenerationEvents(failure);
+ wait.resolve();const result=await f.settle(outcome);assert.equal(result.ok,false);
+ assert.equal(f.requests.filter(([url,request])=>url==='/api/chats/save' && JSON.parse(request.body).chat?.at(-1)?.extra?.reasoning==='idea').length,0);
 });

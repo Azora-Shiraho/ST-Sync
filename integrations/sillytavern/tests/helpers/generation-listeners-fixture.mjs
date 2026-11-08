@@ -1,0 +1,95 @@
+// Genuine normal Generate/persistence + shared emitter and real core callbacks.
+// VM extraction and fixed-path ESM bridges are explicit import-graph boundaries;
+// DOM, HTTP, model response, tokenizer and storage adapters remain test doubles.
+// Startup sealing is real; browser startup and extension loader execution are NOT proved.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { mkdtemp, mkdir, cp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { strictSetup } from './normal-generation-fixture.mjs';
+import { harness, prompt } from './core-render-fixture.mjs';
+import { setup as reasoningSetup, deferred } from './reasoning-event-fixture.mjs';
+const candidate=process.env.STSYNC_PATCHED_TREE;
+if(!candidate)throw Error('STSYNC_PATCHED_TREE required');
+const turn=()=>new Promise(r=>setImmediate(r));
+const quiet={debug(){},trace(){},warn(){},error(){},log(){}};
+globalThis.localStorage={getItem:()=>null};
+export async function generationListenersFixture(t,options={}) {
+ const h=strictSetup({generationBody:{choices:[{text:'<think>idea</think>answer'}]},...options}),c=h.c;
+ const directory=await mkdtemp(join(tmpdir(),'stsync-generation-listeners-'));
+ const key='stsyncJoint_'+randomUUID();
+ const state=globalThis[key]={modules:{},app:c};
+ t.after(async()=>{delete globalThis[key];await rm(directory,{recursive:true,force:true});});
+ await writeFile(join(directory,'package.json'),'{"type":"module"}');
+ for(const name of ['public/lib/eventemitter.js','public/lib/st-sync-event-ownership.js','public/scripts/events.js','public/scripts/stsync-core-event-bootstrap.js','public/scripts/stsync-core-event-profile.js','public/scripts/stsync-offline-startup.js','public/scripts/stsync-generation-ownership.js']) {
+  await mkdir(join(directory,name,'..'),{recursive:true});await cp(join(candidate,name),join(directory,name));
+ }
+ const load=name=>import(pathToFileURL(join(directory,name)).href);
+ const bootstrap=await load('public/scripts/stsync-core-event-bootstrap.js');bootstrap.selectOfflineGenerationStartup();
+ const api=await load('public/scripts/events.js');
+ const profile=await load('public/scripts/stsync-core-event-profile.js');
+ const ownership=await load('public/lib/st-sync-event-ownership.js');
+ Object.assign(c,{settingsReady:true,event_types:api.event_types,eventSource:api.eventSource,
+  requireOwnedReady:ownership.requireOwnedReady,emitOwned:ownership.emitOwned,
+  requireCoreProfileReady:profile.requireCoreProfileReady,isCoreProfileEmitter:profile.isCoreProfileEmitter,
+  freezeCoreGenerationContext:profile.freezeCoreGenerationContext,assertLiveCoreEventScope:profile.assertLiveCoreEventScope});
+ c.power_user.reasoning={auto_parse:true,prefix:'<think>',suffix:'</think>'};
+ const shared={};for(const name of ['settingsReady','main_api','streamingProcessor','this_chid','selected_group','chat','chat_metadata','getCurrentChatId'])Object.defineProperty(shared,name,{enumerable:true,get:()=>c[name],set:value=>{c[name]=value;}});
+ const renderOptions={sourceRoot:candidate,event_types:api.event_types,eventSource:api.eventSource,
+  registerCoreGenerationListener:api.registerCoreGenerationListener,isCoreGenerationProfileEnabled:api.isCoreGenerationProfileEnabled,
+  globals:{console:quiet},appState:shared};
+ const macros=harness(renderOptions);macros.load('macros.js');vm.runInContext('initMacros()',macros.c);
+ const stateMacros=harness(renderOptions);stateMacros.load('macros/definitions/state-macros.js');vm.runInContext('registerStateMacros()',stateMacros.c);
+ const reasoning=reasoningSetup({registerCoreGenerationListener:api.registerCoreGenerationListener,event_types:api.event_types,
+  sharedAppState:{chat:c.chat,chat_metadata:c.chat_metadata,characters:c.characters,power_user:c.power_user,eventSource:api.eventSource,getCurrentChatId:()=>c.getCurrentChatId()}});
+ // Live imported app state and the exact strict persistence function used by Generate.
+ for(const name of ['main_api','this_chid','selected_group','chat','chat_metadata','characters','power_user','saveChatConditional','saveCoreEventChat'])
+  Object.defineProperty(reasoning.c,name,{configurable:true,get:()=>c[name],set:value=>{c[name]=value;}});
+ const manager=harness(renderOptions);prompt(manager);
+ const logprobs=harness(renderOptions);logprobs.load('logprobs.js');vm.runInContext('initLogprobs()',logprobs.c);
+ Object.assign(state.modules,{macros,stateMacros,reasoning,promptManager:manager,logprobs});
+ for(const [path,name]of [['macros.js','macros'],['macros/definitions/state-macros.js','stateMacros'],['reasoning.js','reasoning'],['PromptManager.js','promptManager'],['logprobs.js','logprobs']]){
+  await mkdir(join(directory,'public/scripts',path,'..'),{recursive:true});
+  await writeFile(join(directory,'public/scripts',path),`export function getStsyncCoreGenerationBindings(){return globalThis[${JSON.stringify(key)}].modules[${JSON.stringify(name)}].getStsyncCoreGenerationBindings();}`);
+ }
+ await writeFile(join(directory,'public/script.js'),`const state=globalThis[${JSON.stringify(key)}].app;
+ export let main_api=state.main_api,settingsReady=state.settingsReady,this_chid=state.this_chid,streamingProcessor=state.streamingProcessor,chat=state.chat,chat_metadata=state.chat_metadata;
+ export const getCurrentChatId=()=>state.getCurrentChatId();
+ export function refreshState(){main_api=state.main_api;settingsReady=state.settingsReady;this_chid=state.this_chid;streamingProcessor=state.streamingProcessor;chat=state.chat;chat_metadata=state.chat_metadata;}`);
+ await writeFile(join(directory,'public/scripts/group-chats.js'),'export let selected_group=null;');
+ // Explicit extension-loader boundary, not a claim that the real loader was initialized.
+ await writeFile(join(directory,'public/scripts/extensions.js'),'export function assertStsyncOptionalExtensionsExcluded() {}');
+ const app=await load('public/script.js'),startup=await load('public/scripts/stsync-offline-startup.js');
+ const receipt=await startup.completeOfflineGenerationStartup();
+ const generation=await load('public/scripts/stsync-generation-ownership.js');
+ Object.assign(c,{requireSupportedNormalGeneration:generation.requireSupportedNormalGeneration,runSupportedNormalGeneration:generation.runSupportedNormalGeneration,generationOwnership:generation.generationOwnership,authority:{controller:generation.normalGenerationLifecycle}});
+ const tick=async()=>{await turn();await manager.tick();await logprobs.tick();await turn();};
+ // Real filesystem operations can outlive any fixed number of event-loop turns
+ // under the parallel suite. Pump UI timers until the observed promise settles,
+ // with a wall-clock deadline and no background pump after return/rejection.
+ const settle=async(promise,{timeoutMs=15000}={})=>{
+  let done=false,timer;
+  const watched=Promise.resolve(promise).finally(()=>{done=true;});
+  watched.catch(()=>{});
+  const deadline=new Promise((_,reject)=>{
+   timer=setTimeout(()=>{done=true;reject(Error('joint operation did not settle before deadline'));},timeoutMs);
+  });
+  deadline.catch(()=>{});
+  try {
+   while(!done) {
+    await tick();
+    if(!done) {
+     let yieldTimer;
+     try {await Promise.race([watched,deadline,new Promise(resolve=>{yieldTimer=setTimeout(resolve,1);})]);}
+     finally {clearTimeout(yieldTimer);}
+    }
+   }
+   return await Promise.race([watched,deadline]);
+  } finally {done=true;clearTimeout(timer);}
+ };
+ return {...h,...api,profile,receipt,macros,stateMacros,reasoning,manager,logprobs,app,tick,settle};
+}

@@ -33,14 +33,14 @@ function setup({ failure, reasoningVisible=true, unknown=false }={}) {
         length: key==='.mes_reasoning_edit_done:visible' ? Number(reasoningVisible):1,
         0:{kind:key}, closest(){return node('root');}, find:node,
         attr(){return '0';}, val(){return key==='.reasoning_edit_textarea'?'new reasoning':'new message';}, text(){return 'old';},
-        addClass(){return this;}, empty(){return this;}, css(){return this;}, append(){return this;}, remove(){log.push('remove');return this;},
+        prop(){return this;}, addClass(){return this;}, empty(){return this;}, css(){return this;}, append(){return this;}, remove(){log.push('remove');return this;},
         trigger(){log.push('CLICK');return this;},
     }); }
     const c={console,setTimeout,clearTimeout, Promise, Object, WeakSet,
         chat:[message],chat_metadata:{},this_edit_mes_id:0,this_edit_mes_chname:'bot',getCurrentChatId:()=> 'chat-1',
         event_types:{MESSAGE_EDITED:'edited',MESSAGE_UPDATED:'updated',MESSAGE_REASONING_EDITED:'reasoning',ITEMIZED_PROMPTS_SAVED:'prompts'},
         eventSource:unknown ? new EventEmitter() : events,requireOwnedReady,emitOwned,isAudited,isCoreProfileEmitter,requireCoreProfileReady,
-        power_user:{trim_spaces:false}, regex_placement:{AI_OUTPUT:'ai',REASONING:'reasoning'},system_message_types:{NARRATOR:'narrator'},
+        extension_settings:{},characters:[{}],this_chid:0,getPresetManager:()=>null,power_user:{trim_spaces:false}, regex_placement:{AI_OUTPUT:'ai',REASONING:'reasoning'},system_message_types:{NARRATOR:'narrator'},
         getRegexedString:x=>x,substituteParams:x=>x,extractMessageBias:()=>'',removeMacros:x=>x,ensureSwipes:()=>{},
         messageFormatting:x=>x,appendMediaToMessage:()=>{},addCopyToCodeBlocks:()=>{},showSwipeButtons:()=>log.push('show'),
         getMessageFromJquery:()=>({message,messageId:0,messageBlock:node('root')}),
@@ -55,7 +55,7 @@ function setup({ failure, reasoningVisible=true, unknown=false }={}) {
     };
     vm.createContext(c);
     let source=read('public/scripts/sync-edit-completion.js').replace('export const','const');
-    for(const name of ['createMessageEditCompletionCandidate','updateMessage','messageEditAuto','messageEditDone','messageEditDoneImpl','saveChatConditional','saveChatConditionalImpl']) source+='\n'+fn(script,name);
+    for(const name of ['hasUnsupportedNormalRegex','createMessageEditCompletionCandidate','updateMessage','messageEditAuto','messageEditDone','messageEditDoneImpl','saveChatConditional','saveChatConditionalImpl']) source+='\n'+fn(script,name);
     source+='\n'+fn(reasoning,'completeReasoningEdit');
     // Nested original helper has one indentation level; normalize only for extraction.
     source+='\n'+fn(reasoning.replace(/^    /gm,''),'updateReasoningFromValue');

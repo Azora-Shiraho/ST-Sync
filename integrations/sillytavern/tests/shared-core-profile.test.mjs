@@ -12,9 +12,9 @@ const source = pathToFileURL(candidate.replace(/\/$/, '') + '/');
 const modules = [
     ['macros.js', [['macros.lastGenerationType', 'generation_started']]],
     ['macros/definitions/state-macros.js', [['stateMacros.lastGenerationType', 'generation_started']]],
-    ['reasoning.js', [['reasoning.messageReceived', 'message_received'], ['reasoning.generationEnded', 'generation_ended'], ['reasoning.generationStopped', 'generation_stopped']]],
-    ['PromptManager.js', [['promptManager.messageReceived', 'message_received']]],
-    ['logprobs.js', [['logprobs.characterMessageRendered', 'character_message_rendered']]],
+    ['reasoning.js', [['reasoning.messageReceived', 'message_received'], ['reasoning.messageUpdated', 'message_updated'], ['reasoning.generationEnded', 'generation_ended'], ['reasoning.generationStopped', 'generation_stopped']]],
+    ['PromptManager.js', [['promptManager.messageReceived', 'message_received'], ['promptManager.messageEdited', 'message_edited']]],
+    ['logprobs.js', [['logprobs.characterMessageRendered', 'character_message_rendered'], ['logprobs.messageEdited', 'message_edited']]],
 ];
 async function fixture(t, { selected = true, omit, mismatch, reverse = false } = {}) {
     const dir = await mkdtemp(join(tmpdir(), 'stsync-shared-events-'));
@@ -55,7 +55,7 @@ test('default shared source keeps legacy listeners and does not allow late upgra
 });
 test('fixed exact module roster seals with explicit zero-listener events', async t => {
     const f = await fixture(t); const result = await f.sealCoreGenerationProfile();
-    assert.equal(result.roster.length, 16); assert.equal(result.roster.find(r => r.event === 'message_sent').slots.length, 0);
+    assert.equal(result.roster.length, 19); assert.equal(result.roster.find(r => r.event === 'message_sent').slots.length, 0);
     assert.equal(result.productionEligible, false);
     await f.eventSource.emit('message_sent'); await f.eventSource.emit('message_received', 1);
     assert.deepEqual(f.loaded['reasoning.js'].calls, ['reasoning.messageReceived']);
@@ -137,7 +137,7 @@ test('context transition notification poisons even if current identity appears u
 });
 test('unselected descendant event rejects and poisons', async t => {
     const f=await fixture(t);
-    f.loaded['reasoning.js'].actions['reasoning.generationEnded']=scope=>scope.emit('message_updated',1);
+    f.loaded['reasoning.js'].actions['reasoning.generationEnded']=scope=>scope.emit('message_deleted',1);
     await f.sealCoreGenerationProfile();f.eventSource.emitAndWait('generation_ended');
     await assert.rejects(f.drainCoreGenerationEvents(),/unselected-descendant/);
 });
@@ -174,7 +174,7 @@ test('stage5 interop cannot declare the whole shared emitter audited', async t =
 });
 test('stage5 interop cannot emit unsupported event through owned helper', async t => {
     const f=await fixture(t); await f.sealCoreGenerationProfile();
-    assert.throws(()=>f.owned.emitOwned(f.eventSource,'message_updated',[]),/unselected-descendant/);
+    assert.throws(()=>f.owned.emitOwned(f.eventSource,'message_deleted',[]),/unselected-descendant/);
     await assert.rejects(f.drainCoreGenerationEvents(),/unselected-descendant/);
 });
 test('actual ignored async emit failure is observed and prevents successful drain', async t => {

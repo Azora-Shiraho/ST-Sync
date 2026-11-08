@@ -38,15 +38,15 @@ test('auto_parse false is no-save no-mutation',()=>{const h=setup();h.c.power_us
 test('strict save rejects nonfunction guard and group before writes',async()=>{const h=setup();assert.equal((await h.c.saveChatConditional({strict:true,assertContext:false})).status,'failed');h.c.selected_group='g';assert.equal((await h.c.saveChatConditional({strict:true,assertContext:()=>{}})).status,'failed');assert.equal(h.requests.length,0);});
 test('owned parser no-change path does not create unsaved extra',()=>{const h=setup();h.c.chat[0]={mes:'plain'};assert.equal(h.run(),undefined);assert.equal(Object.hasOwn(h.c.chat[0],'extra'),false);});
 test('HTTP error and invalid JSON fail actual save',async()=>{for(const jsonError of [false,true]){const h=setup();h.c.fetch=async()=>({ok:jsonError,json:async()=>{throw Error('invalid JSON');}});await assert.rejects(h.run());}});
-test('actual scheduler pending direct save refusal stays failed through drain',async()=>{
+test('ordinary strict save refusal stays failed through actual scheduler drain',async()=>{
  const source=fs.readFileSync(new URL('public/scripts/stsync-save-scheduler.js',prerequisiteRoot),'utf8');
  const {coreSaveScheduler:scheduler}=await import('data:text/javascript,'+encodeURIComponent(source)+'#'+Math.random());
  const h=setup(),gate=deferred();scheduler.enable({epoch:1,currentEpoch:()=>1});h.c.coreSaveScheduler=scheduler;
  const prior=scheduler.direct('a',()=> 'a',async()=>{await gate.promise;return {schema:1,status:'saved',scope:'server-save-only'};});await Promise.resolve();
- await assert.rejects(h.run(),/direct-save-during-save/);gate.resolve();await prior;scheduler.stop();assert.equal((await scheduler.drain()).status,'failed');assert.equal(h.requests.length,0);
+ const result=await h.c.saveChatConditional({strict:true});assert.equal(result.status,'failed');assert.match(result.reason,/direct-save-during-save/);gate.resolve();await prior;scheduler.stop();assert.equal((await scheduler.drain()).status,'failed');assert.equal(h.requests.length,0);
 });
 test('guarded message-edit candidate rejects group at entry before mutation',async()=>{
  const source=region(script,'export function createMessageEditCompletionCandidate()','// Common code for message editor done');
- let mutated=false;const c={selected_group:'g',editCompletionGate:{create:fn=>fn},messageEditDoneImpl:()=>{mutated=true;}};vm.createContext(c);vm.runInContext(source,c);
+ let mutated=false;const c={selected_group:'g',editCompletionGate:{create:(work,prepare)=>async(owner,div)=>work(owner,prepare(div))},messageEditDoneImpl:()=>{mutated=true;}};vm.createContext(c);vm.runInContext(source,c);
  await assert.rejects(c.createMessageEditCompletionCandidate()({},{}),/owned-edit-group-unsupported/);assert.equal(mutated,false);
 });

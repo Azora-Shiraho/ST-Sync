@@ -38,6 +38,8 @@ async function fixture(t) {
  const reasoning = setup({ registerCoreGenerationListener:api.registerCoreGenerationListener,event_types:api.event_types,
   sharedAppState:{ ...shared, eventSource:api.eventSource } });
  // ESM import bridges preserve the same real message/state references and callable getter.
+ reasoning.c.assertLiveCoreEventScope = (await load('public/scripts/stsync-core-event-profile.js')).assertLiveCoreEventScope;
+ vm.runInContext(region(script,'export async function saveCoreEventChat(', '\n/**'),reasoning.c);
  state.app = reasoning.c;
  Object.assign(shared,{chat:reasoning.c.chat,chat_metadata:reasoning.c.chat_metadata,getCurrentChatId:()=>reasoning.c.getCurrentChatId()});
  const manager = harness(renderOptions); prompt(manager);
@@ -59,8 +61,8 @@ async function fixture(t) {
 }
 test('all six real normal-path callbacks share exact roster and actual save/render descendants',async t=>{
  const f=await fixture(t), a=f.event_types;
- assert.equal(f.receipt.roster.length,16);
- assert.equal(f.receipt.roster.reduce((n,row)=>n+row.slots.length,0),7);
+ assert.equal(f.receipt.roster.length,19);
+ assert.equal(f.receipt.roster.reduce((n,row)=>n+row.slots.length,0),10);
  await f.eventSource.emit(a.GENERATION_STARTED,'normal',{},false);
  assert.equal(vm.runInContext("MacrosParser.get('lastGenerationType')",f.macros.c)(),'normal');
  assert.equal(f.stateMacros.macros.get('lastGenerationType')(),'normal');
