@@ -76,8 +76,8 @@ import { createScopedBrowserParticipant, createScopedContinuityController } from
 import { actualEditFixture } from './helpers/actual-edit-fixture.mjs';
 // Explicit low-level composition doubles. Actual joint tests below use real modules.
 function lowLevelClosureDoubles(calls=[]) {
- const receipt={};let cached,drafted;
- return {draftStorageParticipant:{stop(){calls.push('draft');},abort(){calls.push('draft-abort');},async drain(){return drafted={schema:1,scope:'composer-localStorage-only',productionEligible:false,fullStateComplete:false,exportReady:false};},assertCompleted:r=>assert.equal(r,drafted)},inputFence:{freeze(){calls.push('input');return receipt;},assertFrozen(){return receipt;},accepts:r=>r===receipt,abort(){calls.push('input-abort');}},
+ const receipt={};let cached,drafted,accounted;
+ return {accountStorageParticipant:{stop(){calls.push('account');},abort(){calls.push('account-abort');},async drain(){return accounted={schema:1,scope:'account-storage-settings-only',productionEligible:false,fullStateComplete:false,exportReady:false};},assertCompleted:r=>assert.equal(r,accounted)},draftStorageParticipant:{stop(){calls.push('draft');},abort(){calls.push('draft-abort');},async drain(){return drafted={schema:1,scope:'composer-localStorage-only',productionEligible:false,fullStateComplete:false,exportReady:false};},assertCompleted:r=>assert.equal(r,drafted)},inputFence:{freeze(){calls.push('input');return receipt;},assertFrozen(){return receipt;},accepts:r=>r===receipt,abort(){calls.push('input-abort');}},
  browserCacheParticipant:{stop(){calls.push('cache');},abort(){calls.push('cache-abort');},async drain(){return cached={schema:1,scope:'token-and-itemized-cache-only',productionEligible:false,fullStateComplete:false};},assertCompleted:r=>assert.equal(r,cached)}};
 }
 async function browserFixture(f, options = {}) {
@@ -245,6 +245,7 @@ test('first falsy browser failure survives a later abort and late completion',as
 });
 
 import { generationListenersFixture } from './helpers/generation-listeners-fixture.mjs';
+import { installJointAccount } from './helpers/joint-account-fixture.mjs';
 import { installJointEdit } from './helpers/joint-edit-fixture.mjs';
 function fSettingsSave(f,body){const {response}=f.settings.request('/save',body);assert.equal(response.code,200);}
 async function jointSetup(t,options={}) {
@@ -254,6 +255,7 @@ async function jointSetup(t,options={}) {
   request:async(url,request,c)=>{
    assert.equal(f.pageFence.diagnostic.state,'open','real browser persistence precedes server shutdown');
    await options.request?.(url,request,c);
+   if(url==='/api/settings/save') fSettingsSave(f,JSON.parse(request.body));
    if(url==='/api/chats/save') {
     const rows=JSON.parse(request.body).chat;
     await f.chats.ns.trySaveChat(rows,f.chats.filePath,false,'user','card',f.chats.backupDirectory);
@@ -263,7 +265,8 @@ async function jointSetup(t,options={}) {
  h.c.power_user.reasoning.auto_parse=false;
  h.c.chat.push({mes:'before edit',name:'Character',is_user:false,extra:{},swipe_id:0,swipes:['before edit']});
  const e=installJointEdit(h),identity={};let current=identity;
- const b=createScopedBrowserParticipant({inputFence:h.inputFence,browserCacheParticipant:h.browserCacheParticipant,draftStorageParticipant:h.draftStorageParticipant,scheduler:e.scheduler,generation:h.c.authority.controller,
+ installJointAccount(h);
+ const b=createScopedBrowserParticipant({accountStorageParticipant:h.accountStorageParticipant,inputFence:h.inputFence,browserCacheParticipant:h.browserCacheParticipant,draftStorageParticipant:h.draftStorageParticipant,scheduler:e.scheduler,generation:h.c.authority.controller,
   edit:e.candidate,editRoot:e.root,documentIdentity:identity,currentDocument:()=>current,
   drainEvents:h.drainCoreGenerationEvents,abortEvents:h.profile.abortCoreGenerationEvents,
   assertEventsReady:()=>h.profile.requireCoreProfileReady(h.eventSource,[h.event_types.MESSAGE_EDITED,h.event_types.MESSAGE_UPDATED])});
@@ -303,7 +306,7 @@ test('failure closing one root still synchronously attempts every browser admiss
   edit:{freeze(){calls.push('edit');},complete(){},cancel(){calls.push('cancel');},assertCompleted(){}},
   abortEvents(){calls.push('event-abort');},drainEvents(){calls.push('event-close');},assertEventsReady(){calls.push('events');},documentIdentity:boom,currentDocument:()=>boom});
  assert.throws(()=>browser.freeze(),/Browser freeze failed/);
- assert.deepEqual(calls,['input','generation','scheduler','edit','cache','draft','events','input-abort','cache-abort','draft-abort','cancel','event-abort','event-close']);assert.equal(browser.state,'failed');
+ assert.deepEqual(calls,['input','generation','account','scheduler','edit','cache','draft','events','input-abort','cache-abort','draft-abort','account-abort','cancel','event-abort','event-close']);assert.equal(browser.state,'failed');
 });
 
 for(const phase of ['generation','final-cache'])test(`actual joint cancellation during ${phase} cannot accept late completion`,async t=>{
@@ -424,7 +427,7 @@ for(const defect of ['stale-input','cache-driver-failure'])test(`actual ${defect
 
 test('actual cache participant receipt clone cannot substitute for its private completion',async t=>{
  const j=await jointSetup(t),cache=j.h.browserCacheParticipant;await j.h.settle(j.h.run());
- const b=createScopedBrowserParticipant({inputFence:j.h.inputFence,draftStorageParticipant:j.h.draftStorageParticipant,
+ const b=createScopedBrowserParticipant({accountStorageParticipant:j.h.accountStorageParticipant,inputFence:j.h.inputFence,draftStorageParticipant:j.h.draftStorageParticipant,
   browserCacheParticipant:{stop:cache.stop,abort:cache.abort,assertCompleted:cache.assertCompleted,async drain(options){return {...await cache.drain(options)};}},
   scheduler:j.e.scheduler,generation:j.h.c.authority.controller,edit:j.e.candidate,editRoot:j.e.root,
   documentIdentity:j.h.domDouble.doc,currentDocument:()=>j.h.domDouble.doc,
@@ -449,7 +452,7 @@ test('remaining absolute deadline includes real storage drain and rejects expire
  const j=await jointSetup(t);await j.h.settle(j.h.run());
  const original=Date.now;let offset=0;Date.now=()=>original()+offset;t.after(()=>{Date.now=original;});
  const cache=j.h.browserCacheParticipant;let receivedBudget;
- const b=createScopedBrowserParticipant({inputFence:j.h.inputFence,draftStorageParticipant:j.h.draftStorageParticipant,
+ const b=createScopedBrowserParticipant({accountStorageParticipant:j.h.accountStorageParticipant,inputFence:j.h.inputFence,draftStorageParticipant:j.h.draftStorageParticipant,
   browserCacheParticipant:{stop:cache.stop,abort:cache.abort,assertCompleted:cache.assertCompleted,async drain(options){
    receivedBudget=options.timeoutMs;const receipt=await cache.drain(options);offset+=5000;return receipt;
   }},scheduler:j.e.scheduler,generation:j.h.c.authority.controller,edit:j.e.candidate,editRoot:j.e.root,
@@ -555,7 +558,7 @@ for(const defect of ['storage-write','synthetic-input','forged-clear','cloned-re
  let browser=j.b;
  if(defect==='cloned-receipt') {
   const d=j.h.draftStorageParticipant;
-  browser=createScopedBrowserParticipant({inputFence:j.h.inputFence,browserCacheParticipant:j.h.browserCacheParticipant,
+  browser=createScopedBrowserParticipant({accountStorageParticipant:j.h.accountStorageParticipant,inputFence:j.h.inputFence,browserCacheParticipant:j.h.browserCacheParticipant,
    draftStorageParticipant:{stop:d.stop,abort:d.abort,assertCompleted:d.assertCompleted,async drain(o){return {...await d.drain(o)};}},
    scheduler:j.e.scheduler,generation:j.h.c.authority.controller,edit:j.e.candidate,editRoot:j.e.root,
    documentIdentity:j.h.domDouble.doc,currentDocument:()=>j.h.domDouble.doc,
@@ -587,4 +590,46 @@ test('draft context change while actual generation is awaiting cannot be adopted
  await assert.rejects(j.h.settle(closing),/draft-context-changed/);await tick();
  assert.equal(j.controller.state,'failed');assert.equal(j.f.pageFence.diagnostic.state,'closed');
  assert.equal(j.h.draftWrites.length,0);
+});
+
+// Official-source Multer/Busboy are loaded cold only after byte/closure verification.
+// HTTP transport and image processing are separate boundaries; this test executes
+// actual fixed /create route body, registration adapter and writeCharacterData.
+import { createRequire as createUploadSourceRequire } from 'node:module';
+import { verifySourceFixture } from './vendor/multer-source/verify-source-fixture.mjs';
+verifySourceFixture();
+const uploadSourceRequire=createUploadSourceRequire(new URL('./vendor/multer-source/source-fixture/entry.cjs',import.meta.url));
+const {bindPinnedUploadDependency:bindRealUploadDependency}=await import(pathToFileURL(path.join(tree,'src/stsync/character-upload-lifecycle.mjs')));
+const realSourceMulter=bindRealUploadDependency(uploadSourceRequire('multer'),uploadSourceRequire);
+for(const defect of ['none','truncated'])test(`real source multipart and actual create route join account storage and seven drains: ${defect}`,async t=>{
+ const j=await jointSetup(t,{multer:realSourceMulter}),business=deferred(),entered=deferred();
+ const boundary='stage11-real-joint';
+ const req=Object.assign(new PassThrough(),{method:'POST',path:'/api/characters/create',query:{},headers:{'content-type':`multipart/form-data; boundary=${boundary}`,'transfer-encoding':'chunked'},user:{profile:{handle:'alice'},directories:{characters:j.f.characters.characters,chats:path.join(j.f.characters.dir,'chats')}}});
+ fs.mkdirSync(req.user.directories.chats);
+ const res={headersSent:false,statusCode:200,body:undefined,status(code){this.statusCode=code;return this},send(body){this.body=body;this.headersSent=true;return this},sendStatus(code){this.statusCode=code;this.headersSent=true;return this}};
+ const code=fs.readFileSync(path.join(tree,'src/endpoints/characters.js'),'utf8');
+ const begin=code.indexOf('function registerCharacterRoute('),end=code.indexOf("\nregisterCharacterRoute('/rename'",begin);assert.ok(begin>=0&&end>begin);
+ let route;
+ const context=vm.createContext({fs,path,console,diskCache:j.f.characters.diskCache,bindCharacterUploadOperation,
+  router:{post(name,...chain){assert.equal(name,'/create');route=chain.at(-1)}},
+  getFileNameValidationFunction:()=>()=>{},sanitize:value=>value,charaFormatData:body=>({name:body.ch_name}),getPngName:()=>{throw Error('Explicit file_name required')},tryParse:()=>undefined,
+  async writeCharacterData(...args){entered.resolve();await business.promise;return j.f.characters.writeCharacterData(...args);}});
+ vm.runInContext(code.slice(begin,end),context);
+ const upload=j.f.uploads.middleware(req,res,()=>route(req,res));upload.catch(()=>{});
+ const body=`--${boundary}\r\nContent-Disposition: form-data; name="ch_name"\r\n\r\nJoint\r\n--${boundary}\r\nContent-Disposition: form-data; name="file_name"\r\n\r\nactual-joint\r\n--${boundary}\r\nContent-Disposition: form-data; name="avatar"; filename="avatar.png"\r\nContent-Type: image/png\r\n\r\nfixture-image`;
+ req.write(body);
+ await j.h.settle(j.h.run());
+ const pending=j.controller.run();pending.catch(()=>{});let done=false;pending.then(()=>done=true,()=>done=true);
+ for(let n=0;n<80&&j.f.pageFence.diagnostic.state!=='closed';n++)await j.h.tick();
+ assert.equal(j.f.pageFence.diagnostic.state,'closed');assert.equal(done,false);assert.equal(j.b.state,'drained');
+ req.end(defect==='none'?`\r\n--${boundary}--\r\n`:'');
+ if(defect==='truncated'){
+  await assert.rejects(upload);await assert.rejects(j.h.settle(pending));assert.equal(j.controller.state,'failed');assert.equal(res.statusCode,503);
+  assert.equal(fs.existsSync(path.join(j.f.characters.characters,'actual-joint.png')),false);
+ } else {
+  await entered.promise;await tick();assert.equal(done,false);assert.equal(res.headersSent,false);business.resolve();await upload;
+  const receipt=await j.h.settle(pending);assert.equal(j.controller.accepts(receipt),true);assert.equal(receipt.exportReady,false);assert.equal(receipt.productionEligible,false);
+  assert.equal(res.body,'actual-joint.png');assert.equal(fs.readFileSync(path.join(j.f.characters.characters,'actual-joint.png'),'utf8'),'card');
+ }
+ assert.deepEqual(fs.readdirSync(path.join(j.f.characters.dir,'uploads')),[]);
 });

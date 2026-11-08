@@ -1,0 +1,700 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -1,3 +1,8 @@
++import { normalGenerationLifecycle } from './scripts/stsync-generation-ownership.js';
++import { browserCacheParticipant } from './scripts/stsync-cache-participant.js';
++import { draftStorageParticipant } from './scripts/RossAscends-mods.js';
++import { requireCoreProfileReady, drainCoreGenerationEvents, abortCoreGenerationEvents } from './scripts/stsync-core-event-profile.js';
++import { assertOfflineGenerationStartupScope } from './scripts/stsync-offline-startup.js';
+ import { failOfflineGenerationStartup, isOfflineGenerationStartup } from './scripts/stsync-core-event-bootstrap.js';
+ import { completeOfflineGenerationStartup } from './scripts/stsync-offline-startup.js';
+ import { assertLiveCoreEventScope, freezeCoreGenerationContext } from './scripts/stsync-core-event-profile.js';
+@@ -281,7 +286,8 @@
+ import { initBulkEdit } from './scripts/bulk-edit.js';
+ import { getContext } from './scripts/st-context.js';
+ import { completeReasoningEdit, extractReasoningFromData, extractReasoningSignatureFromData, initReasoning, parseReasoningInSwipes, PromptReasoning, ReasoningHandler, removeReasoningFromString, updateReasoningUI } from './scripts/reasoning.js';
+-import { accountStorage } from './scripts/util/AccountStorage.js';
++import { accountStorage, bindAccountStorageSettingsOwner } from './scripts/util/AccountStorage.js';
++const accountStorageSettingsOwner = bindAccountStorageSettingsOwner();
+ import { initWelcomeScreen, openPermanentAssistantChat, openPermanentAssistantCard, getPermanentAssistantAvatar } from './scripts/welcome-screen.js';
+ import { initDataMaid } from './scripts/data-maid.js';
+ import { clearItemizedPrompts, deleteItemizedPromptForMessage, deleteItemizedPrompts, findItemizedPromptSet, initItemizedPrompts, itemizedParams, itemizedPrompts, loadItemizedPrompts, promptItemize, replaceItemizedPromptText, saveItemizedPrompts, swapItemizedPrompts } from './scripts/itemized-prompts.js';
+@@ -8318,6 +8324,7 @@
+             selected_proxy: selected_proxy,
+         };
+     
++        const accountStorageTicket = accountStorageSettingsOwner.capture(payload.accountStorage);
+         try {
+             const saveSettingsRequest = await compressRequest({
+                 method: 'POST',
+@@ -8334,6 +8341,7 @@
+             if (strict && (await result.json())?.result !== 'ok') return syncSaveResult(true, 'failed', 'settings-save-unconfirmed');
+             settings = payload;
+             await eventSource.emit(event_types.SETTINGS_UPDATED);
++            accountStorageSettingsOwner.confirm(accountStorageTicket, payload.accountStorage);
+             return syncSaveResult(strict, 'saved');
+         } catch (error) {
+             if (strict) return syncSaveResult(true, 'failed', 'settings-save-failed');
+@@ -12988,3 +12996,21 @@
+     generationOwnership.assert(syncOwner);
+     return generationOwnership.child(syncOwner, () => saveTokenCache({ strict: true, generationOwner: syncOwner }));
+ }
++
++// Fixed offline application binding. No caller-selected root, callbacks or receipt.
++let stsyncBrowserBindingsClaimed = false;
++export function createOfflineBrowserBindings({ inputFence }) {
++    assertOfflineGenerationStartupScope();
++    if (stsyncBrowserBindingsClaimed || !coreSaveScheduler.active) throw new Error('offline-browser-binding-unavailable');
++    requireCoreProfileReady(eventSource, [event_types.MESSAGE_EDITED, event_types.MESSAGE_UPDATED]);
++    const root = $('.mes').filter((_, node) => Number(node.getAttribute('mesid')) === Number(this_edit_mes_id)).find('.mes_edit_done');
++    if (root.length !== 1 || !(this_edit_mes_id >= 0)) throw new Error('offline-single-active-message-editor-required');
++    stsyncBrowserBindingsClaimed = true;
++    const capturedDocument = document;
++    return Object.freeze({ inputFence, scheduler: coreSaveScheduler, generation: normalGenerationLifecycle,
++        edit: createMessageEditCompletionCandidate(), editRoot: root,
++        browserCacheParticipant, draftStorageParticipant, accountStorageParticipant,
++        assertEventsReady: () => requireCoreProfileReady(eventSource, [event_types.MESSAGE_EDITED, event_types.MESSAGE_UPDATED]),
++        drainEvents: drainCoreGenerationEvents, abortEvents: abortCoreGenerationEvents,
++        documentIdentity: capturedDocument, currentDocument: () => document });
++}
+--- /dev/null
++++ b/public/scripts/stsync-scoped-browser-participant.mjs
+@@ -0,0 +1,236 @@
++// SPDX-License-Identifier: Apache-2.0
++// Trusted local composition only. No network authority, source proof, or resume.
++const gaps = Object.freeze(['non-native-input-and-unsupported-browser-storage', 'all-generation-and-event-paths',
++    'all-server-writers-and-uploads', 'authenticated-browser-control-channel',
++    'external-writer-exclusion-and-native-seal', 'cross-device-recovery']);
++const thenable = value => value != null && typeof value.then === 'function';
++function method(object, name) {
++    if (typeof object?.[name] !== 'function') throw new TypeError(`Missing local binding: ${name}`);
++    return object[name].bind(object);
++}
++function sync(call, name) {
++    const result = call();
++    if (thenable(result)) { Promise.resolve(result).catch(() => {}); throw new Error(`Async closure: ${name}`); }
++    return result;
++}
++function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return {promise, resolve}; }
++function saved(result, scope) {
++    if (result?.schema !== 1 || result.status !== 'saved' || result.scope !== scope) throw new Error(`Unconfirmed save: ${scope}`);
++}
++
++/**
++ * Fixed local composition only. The staged actual application edit candidate is
++ * supplied by the private loader; no arbitrary completion callback or serialized
++ * receipt can authorize its completion. This is not source identity proof.
++ */
++export function createScopedBrowserParticipant({ scheduler, generation, edit, editRoot, inputFence, browserCacheParticipant, draftStorageParticipant, accountStorageParticipant,
++    assertEventsReady, drainEvents, abortEvents, documentIdentity, currentDocument }) {
++    const freezeInput = method(inputFence, 'freeze'), assertInput = method(inputFence, 'assertFrozen');
++    const acceptsInput = method(inputFence, 'accepts'), abortInput = method(inputFence, 'abort');
++    const stopCache = method(browserCacheParticipant, 'stop'), drainCache = method(browserCacheParticipant, 'drain');
++    const abortCache = method(browserCacheParticipant, 'abort'), assertCache = method(browserCacheParticipant, 'assertCompleted');
++    const stopDraft = method(draftStorageParticipant, 'stop'), drainDraft = method(draftStorageParticipant, 'drain');
++    const abortDraft = method(draftStorageParticipant, 'abort'), assertDraft = method(draftStorageParticipant, 'assertCompleted');
++    const stopAccount = method(accountStorageParticipant, 'stop'), drainAccount = method(accountStorageParticipant, 'drain');
++    const abortAccount = method(accountStorageParticipant, 'abort'), assertAccount = method(accountStorageParticipant, 'assertCompleted');
++    let inputReceipt;
++    const inputIdentity = () => {
++        const current = sync(assertInput, 'input-state');
++        if (current !== inputReceipt || !sync(() => acceptsInput(inputReceipt), 'input-receipt')) throw new Error('Foreign input receipt');
++    };
++    const stopScheduler = method(scheduler, 'stop'), drainScheduler = method(scheduler, 'drain');
++    const stopGeneration = method(generation, 'stop'), drainGeneration = method(generation, 'drain');
++    const freezeEdit = method(edit, 'freeze'), completeEdit = method(edit, 'complete');
++    const cancelEdit = method(edit, 'cancel'), assertCompleted = method(edit, 'assertCompleted');
++    if (typeof assertEventsReady !== 'function' || typeof drainEvents !== 'function' || typeof abortEvents !== 'function' || typeof currentDocument !== 'function'
++        || !documentIdentity || typeof documentIdentity !== 'object') throw new TypeError('Missing scoped browser capabilities');
++    const identity = () => { if (currentDocument() !== documentIdentity) throw new Error('stale-browser-document'); };
++    identity();
++    let state = 'open', receipt, cacheReceipt, draftReceipt, accountReceipt, failure, failed = false, eventsFlight;
++    function closeEvents(timeoutMs) {
++        if (!eventsFlight) {
++            try { eventsFlight = Promise.resolve(drainEvents({timeoutMs})); }
++            catch (error) { eventsFlight = Promise.reject(error); }
++            eventsFlight.catch(() => {});
++        }
++        return eventsFlight;
++    }
++    function freeze() {
++        if (state !== 'open') throw new Error('Browser participant already frozen');
++        state = 'frozen';
++        const errors = [];
++        // Always attempt every mutation admission, including on partial closure.
++        for (const [name, close] of [['input', () => { inputReceipt = freezeInput(); if (thenable(inputReceipt)) return inputReceipt; inputIdentity(); }],
++            ['generation', stopGeneration], ['account', stopAccount], ['scheduler', stopScheduler],
++            ['edit', () => freezeEdit(editRoot)], ['cache', stopCache], ['draft', stopDraft]]) {
++            try { sync(close, name); } catch (error) { errors.push(error); }
++        }
++        try { identity(); sync(assertEventsReady, 'events'); } catch (error) { errors.push(error); }
++        if (errors.length) { abort(new AggregateError(errors, 'Browser freeze failed')); throw failure; }
++    }
++    function abort(error) {
++        state = 'failed';
++        if (!failed) { failed = true; failure = error; }
++        try { sync(() => abortInput(failure), 'input-abort'); } catch { /* Original failure wins. */ }
++        try { sync(() => abortCache(failure), 'cache-abort'); } catch { /* Original failure wins. */ }
++        try { sync(() => abortDraft(failure), 'draft-abort'); } catch { /* Original failure wins. */ }
++        try { sync(() => abortAccount(failure), 'account-abort'); } catch { /* Original failure wins. */ }
++        // Revoke the real edit owner even while its HTTP/cache await is pending.
++        try { sync(() => cancelEdit(failure), 'edit-cancel'); } catch { /* Original failure wins. */ }
++        try { sync(() => abortEvents(failure), 'event-abort'); } catch { /* Still preserve original failure. */ }
++        // Accepted I/O may settle later; revocation does not roll it back.
++        closeEvents(1);
++    }
++    async function drain({timeoutMs, assertActive = () => {}}) {
++        if (failed) throw failure;
++        if (state !== 'frozen') throw new Error('Browser freeze required');
++        if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || typeof assertActive !== 'function') throw new TypeError('Invalid browser drain budget');
++        const end = Date.now() + timeoutMs;
++        const assertPhase = () => {
++            if (failed) throw failure;
++            if (state !== 'frozen') throw new Error('Browser no longer owns completion');
++            assertActive();
++            if (Date.now() >= end) throw new Error('Browser deadline exceeded');
++            identity();
++            inputIdentity();
++        };
++        try {
++            assertPhase();
++            const generated = await drainGeneration({timeoutMs: end - Date.now()});
++            assertPhase();
++            if (generated?.scope !== 'explicit-generation-children-only' || generated.productionEligible !== false) throw new Error('Invalid generation receipt');
++            const scheduled = await drainScheduler();
++            assertPhase(); saved(scheduled, 'server-save-only');
++            if (scheduled.unresolved !== 0) throw new Error('Unresolved scheduled saves');
++            const edited = await completeEdit({assertActive: assertPhase});
++            assertPhase();
++            sync(() => assertCompleted(edited), 'edit-receipt');
++            saved(edited, 'message-edit-prerequisite');
++            if (edited.productionEligible !== false || edited.fullApplicationConsistency !== false) throw new Error('Invalid edit scope');
++            const events = await closeEvents(Math.max(1, end - Date.now()));
++            assertPhase();
++            if (events?.schema !== 1 || events.scope !== 'shared-core-events-only' || events.productionEligible !== false
++                || events.fullStateComplete !== false) throw new Error('Invalid scoped event result');
++            const cached = await drainCache({timeoutMs: end - Date.now()});
++            assertPhase();
++            sync(() => assertCache(cached), 'cache-receipt');
++            if (cached?.schema !== 1 || cached.scope !== 'token-and-itemized-cache-only'
++                || cached.productionEligible !== false || cached.fullStateComplete !== false) throw new Error('Invalid cache scope');
++            assertPhase();
++            const drafted = await drainDraft({timeoutMs: end - Date.now()});
++            assertPhase();
++            sync(() => assertDraft(drafted), 'draft-receipt');
++            if (drafted?.schema !== 1 || drafted.scope !== 'composer-localStorage-only'
++                || drafted.productionEligible !== false || drafted.fullStateComplete !== false || drafted.exportReady !== false) throw new Error('Invalid draft scope');
++            assertPhase();
++            const accounted = await drainAccount();
++            assertPhase();
++            sync(() => assertAccount(accounted), 'account-receipt');
++            if (accounted?.schema !== 1 || accounted.scope !== 'account-storage-settings-only'
++                || accounted.productionEligible !== false || accounted.fullStateComplete !== false || accounted.exportReady !== false) throw new Error('Invalid account scope');
++            accountReceipt = accounted;
++            cacheReceipt = cached;
++            draftReceipt = drafted;
++            state = 'drained';
++            receipt = Object.freeze({scope: 'local-browser-prerequisites', productionEligible: false});
++            return receipt;
++        } catch (error) { abort(error); throw failure; }
++    }
++    function accepts(value) {
++        if (failed || state !== 'drained' || receipt === undefined || value !== receipt) return false;
++        try {
++            identity();
++            inputIdentity();
++            sync(() => assertCache(cacheReceipt), 'cache-receipt');
++            sync(() => assertDraft(draftReceipt), 'draft-receipt');
++            sync(() => assertAccount(accountReceipt), 'account-receipt');
++            return !failed && state === 'drained';
++        } catch (error) { abort(error); return false; }
++    }
++    return Object.freeze({freeze, drain, abort, accepts,
++        get state() { return state; }});
++}
++
++/** Single local run, bound to one participant instance. Serialized receipts never authorize anything. */
++export function createScopedContinuityController({ browser, server }) {
++    const freeze = method(browser, 'freeze'), drain = method(browser, 'drain');
++    const accepts = method(browser, 'accepts'), abort = method(browser, 'abort');
++    const closeServer = method(server, 'stopAndDrain');
++    let state = 'open', flight, result, completedBrowserReceipt;
++    function run({timeoutMs = 5000, signal} = {}) {
++        if (flight) return flight;
++        if (state !== 'open') throw new Error('Continuity run already closing');
++        if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) throw new TypeError('Invalid continuity timeout');
++        if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError('Invalid cancellation signal');
++        state = 'closing';
++        const end = Date.now() + timeoutMs;
++        const remaining = () => Math.max(1, end - Date.now());
++        const assertActive = () => {
++            if (state !== 'closing') throw new Error('Continuity run no longer owns completion');
++            if (signal?.aborted) throw new Error('Continuity cancelled');
++            if (Date.now() >= end) throw new Error('Continuity deadline exceeded');
++        };
++        let timer, listener, serverFlight;
++        const close = () => {
++            // Failure also closes server admission, without claiming final save succeeded.
++            if (!serverFlight) { serverFlight = Promise.resolve().then(() => closeServer({timeoutMs: remaining()})); serverFlight.catch(() => {}); }
++            return serverFlight;
++        };
++        const fail = error => {
++            state = 'failed';
++            try { abort(error); } catch { /* Still close the server. */ }
++            close();
++            throw error;
++        };
++        // Create the public flight before invoking any participant to fence reentry.
++        const start = deferred();
++        const deadline = new Promise((_, reject) => {
++            timer = setTimeout(() => reject(new Error('Continuity deadline exceeded')), timeoutMs);
++            if (signal) {
++                listener = () => reject(new Error('Continuity cancelled'));
++                signal.addEventListener('abort', listener, {once: true});
++                if (signal.aborted) listener();
++            }
++        });
++        const work = start.promise.then(async outcome => {
++            if (!outcome.ok) throw outcome.error;
++            assertActive();
++            const browserReceipt = await drain({timeoutMs: remaining(), assertActive});
++            assertActive();
++            if (!accepts(browserReceipt)) throw new Error('Foreign browser receipt');
++            assertActive();
++            const serverReceipt = await close();
++            assertActive();
++            if (!accepts(browserReceipt)) throw new Error('Revoked browser receipt');
++            assertActive();
++            if (serverReceipt?.kind !== 'scoped-server-drain-result' || serverReceipt.productionEligible !== false
++                || serverReceipt.fullApplicationConsistency !== false || serverReceipt.scopes?.length !== 7) throw new Error('Invalid scoped server result');
++            result = Object.freeze({schema: 1, kind: 'local-scoped-continuity-result', productionEligible: false,
++                fullApplicationConsistency: false, exportReady: false, gaps,
++                scopes: Object.freeze(['local-browser-prerequisites', ...serverReceipt.scopes.map(x => x.scope)])});
++            assertActive();
++            completedBrowserReceipt = browserReceipt;
++            state = 'drained';
++            return result;
++        });
++        flight = Promise.race([work, deadline]).catch(fail).finally(() => {
++            clearTimeout(timer); if (listener) signal.removeEventListener('abort', listener);
++        });
++        try { sync(freeze, 'browser'); assertActive(); start.resolve({ok: true}); }
++        catch (error) { start.resolve({ok: false, error}); }
++        return flight;
++    }
++    function acceptsResult(value) {
++        if (result === undefined || state !== 'drained' || value !== result) return false;
++        try {
++            if (!sync(() => accepts(completedBrowserReceipt), 'browser-receipt')) throw new Error('Revoked browser receipt');
++            return state === 'drained';
++        } catch (error) {
++            state = 'failed';
++            try { abort(error); } catch { /* Revocation stays terminal. */ }
++            return false;
++        }
++    }
++    return Object.freeze({run, accepts: acceptsResult,
++        get state() { return state; }});
++}
+--- /dev/null
++++ b/public/scripts/stsync-scoped-command-client.js
+@@ -0,0 +1,55 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Private offline loader only. This factory is not exported to window or HTTP.
++// The fixed offline entry supplies the actual browser participant, not a receipt.
++export function createScopedCommandClient({browser, page=document, fetcher=fetch}) {
++    for(const method of ['freeze','drain','accepts','abort'])if(typeof browser?.[method]!=='function')throw Error('missing-browser-participant');
++    const sync=f=>{const x=f();if(x?.then){Promise.resolve(x).catch(()=>{});throw Error('async-browser-assertion');}return x;};
++    const meta=name=>{const n=page.querySelectorAll(`meta[name="${name}"]`);if(n.length!==1)throw Error('missing-control-identity');return n[0].getAttribute('content');};
++    const identity=Object.freeze({bootId:meta('stsync-control-boot'),document:meta('stsync-page-ticket')});
++    let used=false, state='open', localReceipt, end=0, cancel, timer, controller;
++    const fail=e=>{state='failed';clearTimeout(timer);try{browser.abort(e);}catch{}controller?.abort();};
++    const assertLocal=()=>{
++        if(state==='failed'||document!==page||Date.now()>=end)throw Error('scoped-client-revoked');
++        if(localReceipt!==undefined&&sync(()=>browser.accepts(localReceipt))!==true)throw Error('scoped-local-proof-revoked');
++    };
++    async function run({signal}={}) {
++        if(used)throw Error('scoped-client-once');used=true;
++        controller=new AbortController();
++        cancel=()=>fail(Error('scoped-client-cancelled'));signal?.addEventListener('abort',cancel,{once:true});
++        let command;
++        try {
++            if(signal?.aborted)throw Error('scoped-client-cancelled');
++            // Bootstrap is bounded independently of a command supplied by the server.
++            end=Date.now()+30000;timer=setTimeout(()=>fail(Error('scoped-client-deadline')),30000);
++            const csrf=await fetcher('/csrf-token',{credentials:'same-origin',cache:'no-store',signal:controller.signal});
++            if(!csrf.ok)throw Error('csrf-required');const {token}=await csrf.json();
++            if(typeof token!=='string'||!token||token==='disabled')throw Error('csrf-required');
++            const post=(path,body)=>fetcher(`/api/stsync-scoped-command/${path}`,{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
++                headers:{'Content-Type':'application/json','X-CSRF-Token':token,'X-STSync-Page':identity.document},body:JSON.stringify(body)});
++            const poll=await post('poll',{...identity,sequence:0});
++            if(!poll.ok||poll.status===204)throw Error('scoped-command-unavailable');command=await poll.json();
++            function valid(x,sequence,name) {
++                if(x.bootId!==identity.bootId||x.document!==identity.document||x.sequence!==sequence||x.command!==name||
++                    !Number.isSafeInteger(x.deadline)||x.deadline<=Date.now()||x.deadline>end||
++                    typeof x.job!=='string'||!/^[A-Za-z0-9_-]{1,96}$/.test(x.job)||!(/^[A-Za-z0-9_-]{43}$/).test(x.round)||!(/^[A-Za-z0-9_-]{43}$/).test(x.nonce))throw Error('invalid-scoped-command');
++            }
++            valid(command,1,'freeze-drain-scoped');end=command.deadline;
++            clearTimeout(timer);timer=setTimeout(()=>fail(Error('scoped-client-deadline')),Math.max(1,end-Date.now()));
++            assertLocal();state='draining';sync(()=>browser.freeze());
++            localReceipt=await browser.drain({timeoutMs:end-Date.now(),assertActive:assertLocal});
++            if(localReceipt===undefined||sync(()=>browser.accepts(localReceipt))!==true)throw Error('invalid-local-browser-receipt');assertLocal();
++            const ack=async sequence=>{assertLocal();const r=await post('ack',{...identity,job:command.job,round:command.round,nonce:command.nonce,sequence,claim:'success'});if(!r.ok)throw Error('scoped-ack-denied');assertLocal();};
++            await ack(1);state='awaiting-server';
++            for(;;){
++                assertLocal();const response=await post('poll',{...identity,sequence:2});assertLocal();
++                if(response.status===204){await new Promise(r=>setTimeout(r,10));continue;}
++                if(!response.ok)throw Error('scoped-recheck-denied');const recheck=await response.json();valid(recheck,3,'recheck-scoped');
++                if(['job','round','nonce','deadline'].some(k=>recheck[k]!==command[k]))throw Error('scoped-round-changed');break;
++            }
++            await ack(3);state='claimed';
++            return Object.freeze({kind:'local-scoped-command-completion',productionEligible:false,fullStateComplete:false,exportReady:false});
++        } catch(e){fail(e);throw e;}
++        // Keep cancellation/deadline armed after success. No resumption exists.
++    }
++    return Object.freeze({run,assertCurrent(){try{if(state!=='claimed')throw Error('scoped-client-incomplete');assertLocal();return true;}catch(e){fail(e);throw e;}},get state(){return state;}});
++}
+--- /dev/null
++++ b/public/scripts/stsync-scoped-command-entry.js
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Separate explicit offline entry; neither ordinary HTML nor report-only entry loads it.
++import { bindOfflineStartupInputFence } from './stsync-core-event-bootstrap.js';
++import { claimEarlyInputFence } from './stsync-input-fence.js';
++import { coreSaveScheduler } from './stsync-save-scheduler.js';
++import { startOfflineGenerationStartup } from './stsync-offline-startup.js';
++import { createScopedBrowserParticipant } from './stsync-scoped-browser-participant.mjs';
++import { createScopedCommandClient } from './stsync-scoped-command-client.js';
++const page = document;
++const inputFence = await claimEarlyInputFence();
++try {
++    bindOfflineStartupInputFence(inputFence);
++    coreSaveScheduler.enable({epoch:page,currentEpoch:()=>document});
++    inputFence.activate();
++    await startOfflineGenerationStartup();
++    inputFence.assertOpen();
++} catch (error) { inputFence.abort(error); throw error; }
++let claimed = false;
++// Trusted private loader calls this only after actual APP_READY and a supported
++// generation has fixed the core event context, with one active message editor.
++export async function runOfflineScopedCommand(options) {
++    if(claimed || document!==page)throw Error('offline-command-fresh-page-required');claimed=true;
++    try {
++        const {createOfflineBrowserBindings}=await import('../script.js');
++        const browser=createScopedBrowserParticipant(createOfflineBrowserBindings({inputFence}));
++        const client=createScopedCommandClient({browser,page});
++        const result=await client.run(options);
++        // The private object stays in this process, never serialized as server authority.
++        return Object.freeze({result,assertCurrent:client.assertCurrent});
++    }catch(error){inputFence.abort(error);throw error;}
++}
+--- a/public/scripts/util/AccountStorage.js
++++ b/public/scripts/util/AccountStorage.js
+@@ -1,4 +1,7 @@
+ import { saveSettingsDebounced } from '../../script.js';
++import { isOfflineGenerationStartup } from '../stsync-core-event-bootstrap.js';
++import { coreSaveScheduler } from '../stsync-save-scheduler.js';
++import { getCurrentUserHandle } from '../user.js';
+ 
+ const MIGRATED_MARKER = '__migrated';
+ const MIGRATABLE_KEYS = [
+@@ -34,6 +37,109 @@
+     /^world_info_sort_order$/,
+ ];
+ 
++// Candidate-only guard for this exact writer. No Storage prototype interception.
++const candidate = isOfflineGenerationStartup();
++let closed = false, failed = false, failure, invoking = false, initialized = false;
++let revision = 0, persisted = -1, receipt, ownerBound = false, page, user, userBound = false;
++const snapshots = new WeakMap();
++const migrations = [];
++function fail(error) {
++    if (!failed) { failed = true; failure = error; }
++    closed = true; receipt = undefined;
++}
++function check() {
++    if (failed) throw failure;
++    if (!ownerBound || globalThis.document !== page || !coreSaveScheduler.active) throw new Error('account-settings-owner-unavailable');
++    if (userBound && getCurrentUserHandle() !== user) throw new Error('account-settings-user-changed');
++}
++function bindUser() {
++    // init precedes setUserControls in real startup. Bind only at settings save
++    // (after settingsReady) or freeze, never to the pre-login default handle.
++    if (!userBound) { user = getCurrentUserHandle(); userBound = true; }
++    check();
++}
++function guarded(fn) {
++    if (invoking) { const error = new Error('account-reentrant-operation'); fail(error); throw error; }
++    invoking = true;
++    try { check(); const result = fn(); check(); return result; }
++    catch (error) { fail(error); throw error; }
++    finally { invoking = false; }
++}
++function admission() {
++    check();
++    if (closed) throw new Error('account-storage-closed');
++}
++function keyString(key) {
++    // No user coercion, symbols, inherited setters or prototype keys in candidate mode.
++    if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key)) throw new TypeError('account-unsupported-key');
++    return key;
++}
++function changed() {
++    revision++; receipt = undefined;
++    const result = saveSettingsDebounced();
++    check();
++    if (result !== undefined) throw new Error('account-settings-schedule-unconfirmed');
++}
++// Claimed once at actual script.js module initialization. The returned capability
++// stays lexical there; the participant has no public acknowledge/complete method.
++export function bindAccountStorageSettingsOwner() {
++    if (!candidate) return Object.freeze({capture: () => null, confirm: () => {}});
++    if (ownerBound) throw new Error('account-settings-owner-already-bound');
++    page = globalThis.document;
++    if (!page) throw new Error('account-document-required');
++    ownerBound = true;
++    return Object.freeze({
++        capture(state) {
++            return guarded(() => {
++                if (!initialized) throw new Error('account-not-initialized');
++                bindUser();
++                const ticket = Object.freeze({});
++                snapshots.set(ticket, {revision, state: JSON.stringify(state)});
++                if (JSON.stringify(accountStorage.getState()) !== JSON.stringify(state)) throw new Error('account-settings-snapshot-mismatch');
++                return ticket;
++            });
++        },
++        confirm(ticket, state) {
++            return guarded(() => {
++                const saved = snapshots.get(ticket);
++                if (!saved || saved.state !== JSON.stringify(state)) throw new Error('account-settings-snapshot-unowned');
++                snapshots.delete(ticket);
++                // Remove only after this exact settings snapshot succeeded. Failure
++                // before this point retains the original durable migration source.
++                for (const migration of migrations) {
++                    if (migration.done) continue;
++                    if (globalThis.localStorage !== migration.storage) throw new Error('account-migration-storage-changed');
++                    if (state[migration.key] !== migration.value) throw new Error('account-migration-snapshot-changed');
++                    const before = migration.storage.getItem(migration.key);
++                    check();
++                    if (before !== migration.value) throw new Error('account-migration-source-changed');
++                    const result = migration.storage.removeItem(migration.key);
++                    check();
++                    if (result !== undefined || migration.storage.getItem(migration.key) !== null) throw new Error('account-migration-remove-unconfirmed');
++                    check(); migration.done = true;
++                }
++                persisted = Math.max(persisted, saved.revision);
++            });
++        },
++    });
++}
++export const accountStorageParticipant = Object.freeze({
++    stop() { return guarded(() => { if (!initialized) throw new Error('account-not-initialized'); bindUser(); closed = true; }); },
++    abort(error) { fail(error); },
++    async drain() {
++        return guarded(() => {
++            if (!closed || !initialized || persisted !== revision) throw new Error('account-settings-not-persisted');
++            receipt ??= Object.freeze({schema: 1, scope: 'account-storage-settings-only', productionEligible: false, fullStateComplete: false, exportReady: false});
++            return receipt;
++        });
++    },
++    assertCompleted(value) {
++        return guarded(() => {
++            if (!closed || !receipt || value !== receipt || persisted !== revision) throw new Error('account-private-receipt-required');
++        });
++    },
++});
++
+ /**
+  * Provides access to account storage of arbitrary key-value pairs.
+  */
+@@ -67,6 +173,42 @@
+      * @param {Object} state Initial state
+      */
+     init(state) {
++        if (candidate) return guarded(() => {
++            admission();
++            if (initialized) throw new Error('account-init-once');
++            const next = Object.create(null);
++            if (state !== undefined && state !== null) {
++                if (typeof state !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(state))) throw new TypeError('account-unsupported-state');
++                for (const key of Reflect.ownKeys(state)) {
++                    keyString(key);
++                    const property = Object.getOwnPropertyDescriptor(state, key);
++                    if (!property || !Object.hasOwn(property, 'value') || typeof property.value !== 'string') throw new TypeError('account-unsupported-property');
++                    next[key] = property.value;
++                }
++            }
++            check(); admission();
++            this.#state = next;
++            if (!Object.hasOwn(next, MIGRATED_MARKER)) {
++                const storage = globalThis.localStorage;
++                const keys = [];
++                const length = storage.length;
++                if (!Number.isSafeInteger(length) || length < 0) throw new Error('account-storage-length');
++                for (let i = 0; i < length; i++) { admission(); keys.push(keyString(storage.key(i))); check(); }
++                for (const key of keys) {
++                    if (!MIGRATABLE_KEYS.some(pattern => pattern.test(key))) continue;
++                    admission();
++                    const value = storage.getItem(key);
++                    check(); admission();
++                    if (typeof value !== 'string') throw new Error('account-migration-value');
++                    this.#state[key] = value;
++                    migrations.push({storage, key, value, done: false});
++                }
++                this.#state[MIGRATED_MARKER] = '1';
++            }
++            initialized = true; this.#ready = true;
++            // Also confirm an already-migrated startup snapshot through the actual settings writer.
++            changed();
++        });
+         if (state && typeof state === 'object') {
+             this.#state = Object.assign(this.#state, state);
+         }
+@@ -86,6 +228,7 @@
+      * @returns {string|null} Value of the key
+      */
+     getItem(key) {
++        if (candidate) { keyString(key); check(); }
+         if (!this.#ready) {
+             console.warn(`AccountStorage not ready (trying to read from ${key})`);
+         }
+@@ -99,6 +242,12 @@
+      * @param {string} value Value to set
+      */
+     setItem(key, value) {
++        if (candidate) return guarded(() => {
++            admission(); keyString(key);
++            if (!initialized || typeof value !== 'string') throw new TypeError('account-unsupported-value');
++            if (Object.hasOwn(this.#state, key) && this.#state[key] === value) return;
++            this.#state[key] = value; changed();
++        });
+         if (!this.#ready) {
+             console.warn(`AccountStorage not ready (trying to write to ${key})`);
+         }
+@@ -118,6 +267,12 @@
+      * @param {string} key Key to remove
+      */
+     removeItem(key) {
++        if (candidate) return guarded(() => {
++            admission(); keyString(key);
++            if (!initialized) throw new Error('account-not-initialized');
++            if (!Object.hasOwn(this.#state, key)) return;
++            delete this.#state[key]; changed();
++        });
+         if (!this.#ready) {
+             console.warn(`AccountStorage not ready (trying to remove ${key})`);
+         }
+--- a/src/stsync/page-fence.mjs
++++ b/src/stsync/page-fence.mjs
+@@ -52,6 +52,11 @@
+     // Trusted server lookup only; never serialized as a capability.
+     controlDocument(token, user, session) {
+         if (this.#closed) throw new Error('page-admission-closed');
++        return this.controlTerminalDocument(token, user, session);
++    }
++
++    // Private control-only lookup after terminal write closure; never admits writes.
++    controlTerminalDocument(token, user, session) {
+         const record = validToken(token) ? this.#documents.get(token) : undefined;
+         if (!record || record.user !== user || record.session !== session) throw new Error('document-binding-mismatch');
+         if ([...this.#documents.values()].filter(value => value.user === user).length !== 1) {
+--- /dev/null
++++ b/src/stsync/scoped-command-control.mjs
+@@ -0,0 +1,96 @@
++// SPDX-License-Identifier: Apache-2.0
++// Separate offline protocol. Never installed by server-main or report-only mode.
++import { randomBytes, timingSafeEqual } from 'node:crypto';
++const token = () => randomBytes(32).toString('base64url');
++const same = (a,b) => typeof a === 'string' && typeof b === 'string' && a.length < 257 && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a),Buffer.from(b));
++const deny = () => new Error('scoped-command-denied');
++const sync = f => { const x=f(); if(x?.then){Promise.resolve(x).catch(()=>{});throw deny();} return x; };
++const keys = (x,k) => x && Object.getPrototypeOf(x) === Object.prototype && Object.keys(x).sort().join() === k.sort().join();
++/** liveAuthorization is a REQUIRED unresolved trusted host boundary, not a request
++ * field or a supplied proof. No built-in implementation claims live session validity.
++ * A host without a real synchronous revocation oracle must not construct this.
++ */
++export function createScopedCommandControl({pageFence, server, origin, csrfEnabled, liveAuthorization}) {
++    if(!csrfEnabled || new URL(origin).origin !== origin || !['http:','https:'].includes(new URL(origin).protocol) ||
++       typeof liveAuthorization !== 'function' || typeof server?.stopAndDrain !== 'function' ||
++       typeof pageFence?.controlTerminalDocument !== 'function') throw deny();
++    let round, state='open', receipt, timer, signal, onAbort, resolve, reject, serverFlight;
++    function binding() {
++        const b=pageFence.controlTerminalDocument(round.document,round.user,round.session);
++        if(b.bootId!==round.bootId || sync(()=>liveAuthorization(Object.freeze({...b}))) !== true) throw deny();
++        if(signal?.aborted || Date.now()>=round.deadline) throw deny();
++        return b;
++    }
++    function closeServer() {
++        if(!serverFlight) { serverFlight=Promise.resolve().then(()=>server.stopAndDrain({timeoutMs:Math.max(1,round.deadline-Date.now())}));serverFlight.catch(()=>{}); }
++        return serverFlight;
++    }
++    function fail(error=deny()) {
++        if(state==='failed') return;
++        state='failed'; clearTimeout(timer); signal?.removeEventListener('abort',onAbort);
++        if(round) closeServer(); reject?.(error);
++    }
++    function begin({document,user,session,job,timeoutMs=5000,signal:cancel}={}) {
++        if(state!=='open') throw deny();
++        if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000||typeof job!=='string'||!(/^[A-Za-z0-9_-]{1,96}$/).test(job)||
++           (cancel!==undefined && !(cancel instanceof AbortSignal))) throw deny();
++        const b=pageFence.controlDocument(document,user,session);
++        round={...b,job,round:token(),nonce:token(),deadline:Date.now()+timeoutMs}; signal=cancel;
++        state='queued';
++        const result=new Promise((yes,no)=>{resolve=yes;reject=no;}); result.catch(()=>{});
++        onAbort=()=>fail(); signal?.addEventListener('abort',onAbort,{once:true});
++        timer=setTimeout(()=>fail(),timeoutMs);
++        try{binding();}catch(e){fail(e);}
++        return Object.freeze({result,cancel:()=>fail(), accepts(value){
++            if(state!=='claimed'||value!==receipt)return false;
++            try{binding();return true;}catch(e){fail(e);return false;}
++        }});
++    }
++    function command(sequence,command) {return {bootId:round.bootId,document:round.document,job:round.job,round:round.round,nonce:round.nonce,deadline:round.deadline,sequence,command};}
++    async function handle(req,res) {
++        res.set('Cache-Control','no-store');
++        try {
++            if(!round || state==='failed' || req.method!=='POST'||!['/poll','/ack'].includes(req.path)||req.headers.origin!==origin||
++                req.headers['sec-fetch-site']!=='same-origin'||req.headers['content-type']!=='application/json'||
++                !same(req.headers['x-csrf-token'],req.session?.csrfToken)||!req.session?.csrfToken)throw deny();
++            let b;try{b=binding();}catch(e){fail(e);throw e;}const x=req.body;
++            if(req.headers['x-stsync-page']!==b.document||req.user?.profile?.handle!==b.user||req.session?.stsyncDocumentSession!==b.session||
++               !x||Buffer.byteLength(JSON.stringify(x))>1024||x.bootId!==b.bootId||x.document!==b.document)throw deny();
++            if(req.path==='/poll') {
++                if(!keys(x,['bootId','document','sequence']))throw deny();
++                if(state==='queued'&&x.sequence===0){state='delivered';return res.json(command(1,'freeze-drain-scoped'));}
++                if(state==='awaiting-recheck'&&x.sequence===2){state='recheck-delivered';return res.json(command(3,'recheck-scoped'));}
++                if(state==='server-draining'&&x.sequence===2)return res.status(204).end();
++                throw deny();
++            }
++            if(!keys(x,['bootId','document','job','round','nonce','sequence','claim'])||x.job!==round.job||x.round!==round.round||!same(x.nonce,round.nonce)||
++               !['success','failure'].includes(x.claim)||!((state==='delivered'&&x.sequence===1)||(state==='recheck-delivered'&&x.sequence===3)))throw deny();
++            if(x.claim==='failure'){fail();return res.json({acceptedClaim:true,exportReady:false});}
++            if(x.sequence===1){
++                state='server-draining';
++                // Await owned server work; the ACK does not become a private browser receipt.
++                closeServer().then(value=>{
++                    if(state!=='server-draining')return;
++                    try{binding();if(value?.schema!==1||value.kind!=='scoped-server-drain-result'||value.productionEligible!==false||value.fullApplicationConsistency!==false||!Array.isArray(value.scopes)||value.scopes.length!==7||['settings','chats','stats','characters','groups','worldInfo','uploads'].some((name,i)=>value.scopes[i]?.participant!==name||typeof value.scopes[i]?.scope!=='string'||!value.scopes[i].scope))throw deny();state='awaiting-recheck';}catch(e){fail(e);}
++                },fail);
++                return res.json({acceptedClaim:true,exportReady:false});
++            }
++            binding(); state='claimed';
++            receipt=Object.freeze({kind:'remote-scoped-quiescence-claim',browserClaim:'rechecked-at-ack-only',productionEligible:false,fullApplicationConsistency:false,fullStateComplete:false,exportReady:false});
++            // Keep deadline and cancellation armed: this is a bounded claim, not ongoing browser proof.
++            resolve(receipt);return res.json({acceptedClaim:true,exportReady:false});
++        } catch { return res.status(409).json({error:'scoped-command-denied'}); }
++    }
++    return Object.freeze({begin,handle,get state(){return state;}});
++}
++
++// Must precede all general parsers and be mounted separately from report-only.
++export function installScopedCommandBodyGuard(app, bodyParser) {
++    app.use('/api/stsync-scoped-command', (req,res,next) => {
++        if(req.method!=='POST')return res.status(405).json({error:'post-required'});
++        if(req.headers['content-type']!=='application/json'||req.headers['content-encoding'])return res.status(415).json({error:'plain-json-required'});
++        return next();
++    }, bodyParser.json({limit:1024,strict:true,inflate:false}), (err,req,res,next) => {
++        if(!err)return next();return res.status(err.status===413?413:400).json({error:'invalid-control-body'});
++    });
++}

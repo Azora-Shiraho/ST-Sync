@@ -50,6 +50,8 @@ function fixture(overrides = {}) {
         fetch: async (url, request) => { calls.push({ url, request }); return success(); },
         settingsReady: true, saveSettingsDebounced: () => calls.push('settings-timer'),
         TempResponseLength: { isCustomized: () => false, restore: () => calls.push('restore') },
+        // Legacy save-only fixture: account writer is exercised separately.
+        accountStorageSettingsOwner: { capture: () => null, confirm() {} },
         accountStorage: { getState: () => ({}) }, getWorldInfoSettings: () => ({}),
         eventSource: { emit: async () => calls.push('settings-event') }, event_types: { SETTINGS_UPDATED: 'updated' },
         selected_group: null, this_chid: 0, characters: [{ name: 'test', chat: 'chat', avatar: 'test.png' }],

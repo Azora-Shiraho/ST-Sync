@@ -1,0 +1,608 @@
+{
+  "kind": "official-github-source-fixture",
+  "npmArchiveIntegrityVerified": false,
+  "productionEligible": false,
+  "node": "v24.22.1",
+  "files": 82,
+  "packages": 16,
+  "dependencyEdges": [
+    {
+      "from": "node_modules/busboy",
+      "request": "streamsearch",
+      "to": "node_modules/streamsearch",
+      "version": "1.1.0"
+    },
+    {
+      "from": "node_modules/string_decoder",
+      "request": "safe-buffer",
+      "to": "node_modules/safe-buffer",
+      "version": "5.1.2"
+    },
+    {
+      "from": "node_modules/concat-stream",
+      "request": "buffer-from",
+      "to": "node_modules/buffer-from",
+      "version": "1.1.2"
+    },
+    {
+      "from": "node_modules/concat-stream",
+      "request": "inherits",
+      "to": "node_modules/inherits",
+      "version": "2.0.4"
+    },
+    {
+      "from": "node_modules/concat-stream",
+      "request": "readable-stream",
+      "to": "node_modules/concat-stream/node_modules/readable-stream",
+      "version": "3.6.2"
+    },
+    {
+      "from": "node_modules/concat-stream",
+      "request": "typedarray",
+      "to": "node_modules/typedarray",
+      "version": "0.0.6"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream",
+      "request": "inherits",
+      "to": "node_modules/inherits",
+      "version": "2.0.4"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream",
+      "request": "string_decoder",
+      "to": "node_modules/string_decoder",
+      "version": "1.1.1"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream",
+      "request": "util-deprecate",
+      "to": "node_modules/util-deprecate",
+      "version": "1.0.2"
+    },
+    {
+      "from": "node_modules/multer",
+      "request": "append-field",
+      "to": "node_modules/append-field",
+      "version": "1.0.0"
+    },
+    {
+      "from": "node_modules/multer",
+      "request": "busboy",
+      "to": "node_modules/busboy",
+      "version": "1.6.0"
+    },
+    {
+      "from": "node_modules/multer",
+      "request": "concat-stream",
+      "to": "node_modules/concat-stream",
+      "version": "2.0.0"
+    },
+    {
+      "from": "node_modules/multer",
+      "request": "type-is",
+      "to": "node_modules/type-is",
+      "version": "1.6.18"
+    },
+    {
+      "from": "node_modules/type-is/node_modules/mime-types",
+      "request": "mime-db",
+      "to": "node_modules/mime-db",
+      "version": "1.52.0"
+    },
+    {
+      "from": "node_modules/type-is",
+      "request": "media-typer",
+      "to": "node_modules/media-typer",
+      "version": "0.3.0"
+    },
+    {
+      "from": "node_modules/type-is",
+      "request": "mime-types",
+      "to": "node_modules/type-is/node_modules/mime-types",
+      "version": "2.1.35"
+    }
+  ],
+  "requireEdges": [
+    {
+      "from": "node_modules/append-field/index.js",
+      "request": "./lib/parse-path",
+      "to": "node_modules/append-field/lib/parse-path.js"
+    },
+    {
+      "from": "node_modules/append-field/index.js",
+      "request": "./lib/set-value",
+      "to": "node_modules/append-field/lib/set-value.js"
+    },
+    {
+      "from": "node_modules/busboy/lib/index.js",
+      "request": "./utils.js",
+      "to": "node_modules/busboy/lib/utils.js"
+    },
+    {
+      "from": "node_modules/busboy/lib/index.js",
+      "request": "./types/multipart",
+      "to": "node_modules/busboy/lib/types/multipart.js"
+    },
+    {
+      "from": "node_modules/busboy/lib/index.js",
+      "request": "./types/urlencoded",
+      "to": "node_modules/busboy/lib/types/urlencoded.js"
+    },
+    {
+      "from": "node_modules/busboy/lib/types/multipart.js",
+      "request": "stream",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/busboy/lib/types/multipart.js",
+      "request": "streamsearch",
+      "to": "node_modules/streamsearch/lib/sbmh.js"
+    },
+    {
+      "from": "node_modules/busboy/lib/types/multipart.js",
+      "request": "../utils.js",
+      "to": "node_modules/busboy/lib/utils.js"
+    },
+    {
+      "from": "node_modules/busboy/lib/types/urlencoded.js",
+      "request": "stream",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/busboy/lib/types/urlencoded.js",
+      "request": "../utils.js",
+      "to": "node_modules/busboy/lib/utils.js"
+    },
+    {
+      "from": "node_modules/concat-stream/index.js",
+      "request": "readable-stream",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/readable.js"
+    },
+    {
+      "from": "node_modules/concat-stream/index.js",
+      "request": "inherits",
+      "to": "node_modules/inherits/inherits.js"
+    },
+    {
+      "from": "node_modules/concat-stream/index.js",
+      "request": "buffer-from",
+      "to": "node_modules/buffer-from/index.js"
+    },
+    {
+      "from": "node_modules/concat-stream/index.js",
+      "request": "typedarray",
+      "to": "node_modules/typedarray/index.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_duplex.js",
+      "request": "./_stream_readable",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_duplex.js",
+      "request": "./_stream_writable",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_duplex.js",
+      "request": "inherits",
+      "to": "node_modules/inherits/inherits.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_passthrough.js",
+      "request": "./_stream_transform",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_transform.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_passthrough.js",
+      "request": "inherits",
+      "to": "node_modules/inherits/inherits.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "events",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "./internal/streams/stream",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/stream.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "buffer",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "util",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "./internal/streams/buffer_list",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/buffer_list.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "./internal/streams/destroy",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/destroy.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "./internal/streams/state",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/state.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "../errors",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/errors.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "inherits",
+      "to": "node_modules/inherits/inherits.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "./_stream_duplex",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_duplex.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "string_decoder/",
+      "to": "node_modules/string_decoder/lib/string_decoder.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "./_stream_duplex",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_duplex.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "string_decoder/",
+      "to": "node_modules/string_decoder/lib/string_decoder.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "./internal/streams/async_iterator",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/async_iterator.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js",
+      "request": "./internal/streams/from",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/from.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_transform.js",
+      "request": "../errors",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/errors.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_transform.js",
+      "request": "./_stream_duplex",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_duplex.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_transform.js",
+      "request": "inherits",
+      "to": "node_modules/inherits/inherits.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js",
+      "request": "util-deprecate",
+      "to": "node_modules/util-deprecate/node.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js",
+      "request": "./internal/streams/stream",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/stream.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js",
+      "request": "buffer",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js",
+      "request": "./internal/streams/destroy",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/destroy.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js",
+      "request": "./internal/streams/state",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/state.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js",
+      "request": "../errors",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/errors.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js",
+      "request": "inherits",
+      "to": "node_modules/inherits/inherits.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js",
+      "request": "./_stream_duplex",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_duplex.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js",
+      "request": "./_stream_duplex",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_duplex.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/async_iterator.js",
+      "request": "./end-of-stream",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/end-of-stream.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/buffer_list.js",
+      "request": "buffer",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/buffer_list.js",
+      "request": "util",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/end-of-stream.js",
+      "request": "../../../errors",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/errors.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/from.js",
+      "request": "../../../errors",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/errors.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/pipeline.js",
+      "request": "../../../errors",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/errors.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/pipeline.js",
+      "request": "./end-of-stream",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/end-of-stream.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/state.js",
+      "request": "../../../errors",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/errors.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/stream-browser.js",
+      "request": "events",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/stream.js",
+      "request": "stream",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable-browser.js",
+      "request": "./lib/_stream_readable.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable-browser.js",
+      "request": "./lib/_stream_writable.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable-browser.js",
+      "request": "./lib/_stream_duplex.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_duplex.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable-browser.js",
+      "request": "./lib/_stream_transform.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_transform.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable-browser.js",
+      "request": "./lib/_stream_passthrough.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_passthrough.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable-browser.js",
+      "request": "./lib/internal/streams/end-of-stream.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/end-of-stream.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable-browser.js",
+      "request": "./lib/internal/streams/pipeline.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/pipeline.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable.js",
+      "request": "stream",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable.js",
+      "request": "./lib/_stream_readable.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_readable.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable.js",
+      "request": "./lib/_stream_writable.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_writable.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable.js",
+      "request": "./lib/_stream_duplex.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_duplex.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable.js",
+      "request": "./lib/_stream_transform.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_transform.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable.js",
+      "request": "./lib/_stream_passthrough.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/_stream_passthrough.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable.js",
+      "request": "./lib/internal/streams/end-of-stream.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/end-of-stream.js"
+    },
+    {
+      "from": "node_modules/concat-stream/node_modules/readable-stream/readable.js",
+      "request": "./lib/internal/streams/pipeline.js",
+      "to": "node_modules/concat-stream/node_modules/readable-stream/lib/internal/streams/pipeline.js"
+    },
+    {
+      "from": "node_modules/inherits/inherits.js",
+      "request": "util",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/inherits/inherits.js",
+      "request": "./inherits_browser.js",
+      "to": "node_modules/inherits/inherits_browser.js"
+    },
+    {
+      "from": "node_modules/mime-db/index.js",
+      "request": "./db.json",
+      "to": "node_modules/mime-db/db.json"
+    },
+    {
+      "from": "node_modules/multer/index.js",
+      "request": "./lib/make-middleware",
+      "to": "node_modules/multer/lib/make-middleware.js"
+    },
+    {
+      "from": "node_modules/multer/index.js",
+      "request": "./storage/disk",
+      "to": "node_modules/multer/storage/disk.js"
+    },
+    {
+      "from": "node_modules/multer/index.js",
+      "request": "./storage/memory",
+      "to": "node_modules/multer/storage/memory.js"
+    },
+    {
+      "from": "node_modules/multer/index.js",
+      "request": "./lib/multer-error",
+      "to": "node_modules/multer/lib/multer-error.js"
+    },
+    {
+      "from": "node_modules/multer/lib/counter.js",
+      "request": "events",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/multer/lib/make-middleware.js",
+      "request": "type-is",
+      "to": "node_modules/type-is/index.js"
+    },
+    {
+      "from": "node_modules/multer/lib/make-middleware.js",
+      "request": "busboy",
+      "to": "node_modules/busboy/lib/index.js"
+    },
+    {
+      "from": "node_modules/multer/lib/make-middleware.js",
+      "request": "append-field",
+      "to": "node_modules/append-field/index.js"
+    },
+    {
+      "from": "node_modules/multer/lib/make-middleware.js",
+      "request": "./counter",
+      "to": "node_modules/multer/lib/counter.js"
+    },
+    {
+      "from": "node_modules/multer/lib/make-middleware.js",
+      "request": "./multer-error",
+      "to": "node_modules/multer/lib/multer-error.js"
+    },
+    {
+      "from": "node_modules/multer/lib/make-middleware.js",
+      "request": "./file-appender",
+      "to": "node_modules/multer/lib/file-appender.js"
+    },
+    {
+      "from": "node_modules/multer/lib/make-middleware.js",
+      "request": "./remove-uploaded-files",
+      "to": "node_modules/multer/lib/remove-uploaded-files.js"
+    },
+    {
+      "from": "node_modules/multer/lib/multer-error.js",
+      "request": "util",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/multer/storage/disk.js",
+      "request": "fs",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/multer/storage/disk.js",
+      "request": "os",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/multer/storage/disk.js",
+      "request": "path",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/multer/storage/disk.js",
+      "request": "crypto",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/multer/storage/memory.js",
+      "request": "concat-stream",
+      "to": "node_modules/concat-stream/index.js"
+    },
+    {
+      "from": "node_modules/safe-buffer/index.js",
+      "request": "buffer",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/safe-buffer/index.js",
+      "request": "buffer",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/string_decoder/lib/string_decoder.js",
+      "request": "safe-buffer",
+      "to": "node_modules/safe-buffer/index.js"
+    },
+    {
+      "from": "node_modules/type-is/index.js",
+      "request": "media-typer",
+      "to": "node_modules/media-typer/index.js"
+    },
+    {
+      "from": "node_modules/type-is/index.js",
+      "request": "mime-types",
+      "to": "node_modules/type-is/node_modules/mime-types/index.js"
+    },
+    {
+      "from": "node_modules/type-is/node_modules/mime-types/index.js",
+      "request": "mime-db",
+      "to": "node_modules/mime-db/index.js"
+    },
+    {
+      "from": "node_modules/type-is/node_modules/mime-types/index.js",
+      "request": "path",
+      "builtin": true
+    },
+    {
+      "from": "node_modules/util-deprecate/node.js",
+      "request": "util",
+      "builtin": true
+    }
+  ]
+}

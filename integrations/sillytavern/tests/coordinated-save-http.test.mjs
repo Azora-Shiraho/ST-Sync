@@ -69,7 +69,9 @@ async function fixture(t, failWrite = false, failBackup = false) {
         fetch: async (path, options) => { order.push('request-started'); const response = await fetch(url + path, options); order.push('response-received'); order.push(`http-status:${response.status}`); return response; },
         debounce: callback => callback, DEFAULT_SAVE_EDIT_TIMEOUT: 100,
         console: { warn() {}, error() {} }, settingsReady: true,
-        TempResponseLength: { isCustomized: () => false }, accountStorage: { getState: () => ({}) },
+        TempResponseLength: { isCustomized: () => false }, // Legacy save-only fixture: account writer is exercised separately.
+        accountStorageSettingsOwner: { capture: () => null, confirm() {} },
+        accountStorage: { getState: () => ({}) },
         getWorldInfoSettings: () => ({}), compressRequest: async value => value,
         eventSource: { emit: async () => order.push('settings-event') }, event_types: { SETTINGS_UPDATED: 'updated' },
         t: parts => parts.join(''), toastr: { error() {} },

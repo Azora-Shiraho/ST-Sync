@@ -39,17 +39,17 @@ try {
         report = api.verifyOverlay(upstream, candidate, { ...baseline, files: [...baseline.files].reverse() }, manifest);
         assert.deepEqual(report, first);
         assert.equal(report.staticReachableCount, 20);
-        assert.equal(report.literalImportReachableCount, 179);
-        assert.equal(report.edges.length, 998);
+        assert.equal(report.literalImportReachableCount, 180);
+        assert.equal(report.edges.length, 1008);
         assert.equal(report.productionEnabled, false);
         assert.equal(report.runtimeExecuted, false);
         assert.equal(report.runtimeClosureComplete, false);
         assert.notEqual(report.htmlTransform.originalSha256, report.htmlTransform.transformedSha256);
-        const dormant = 'public/scripts/stsync-cache-participant.js';
+        const dormant = 'public/scripts/stsync-scoped-command-entry.js';
         assert.ok(!report.literalReachable.includes(dormant));
-        assert.deepEqual(report.dormantCandidateDependencies.roots, [dormant]);
-        assert.deepEqual(report.dormantCandidateDependencies.reachable, [dormant]);
-        assert.equal(report.dormantCandidateDependencies.edges.length, 2);
+        assert.deepEqual(report.dormantCandidateDependencies.roots, ['public/scripts/stsync-scoped-browser-participant.mjs', 'public/scripts/stsync-scoped-command-client.js', dormant]);
+        assert.deepEqual(report.dormantCandidateDependencies.reachable, report.dormantCandidateDependencies.roots);
+        assert.equal(report.dormantCandidateDependencies.edges.length, 7);
         assert.equal(report.dormantCandidateDependencies.startupRegistered, false);
         assert.equal(report.dormantCandidateDependencies.runtimeExecuted, false);
     });
@@ -129,7 +129,7 @@ try {
         ['computed dynamic', 'import(globalThis.unlistedModule);', /New unlisted computed/],
         ['escaping', "import '../../../outside.js';", /escapes public|Unsafe overlay path/],
     ]) test(`hash-consistent dormant module ${name} import rejected`, () => {
-        const dormant = 'public/scripts/stsync-cache-participant.js';
+        const dormant = 'public/scripts/stsync-scoped-command-entry.js';
         const file = path.join(candidate, dormant), before = fs.readFileSync(file);
         const after = Buffer.concat([before, Buffer.from('\n' + statement + '\n')]);
         const changed = structuredClone(baseline);

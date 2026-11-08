@@ -38,6 +38,8 @@ function fixture(overrides = {}) {
         fetch: async (url, request) => { calls.push({ url, request }); return success(); },
         settingsReady: true, saveSettingsDebounced: () => calls.push('settings-timer'),
         TempResponseLength: { isCustomized: () => false, restore: () => calls.push('restore') },
+        // Legacy save-only fixture: account writer is exercised separately.
+        accountStorageSettingsOwner: { capture: () => null, confirm() {} },
         accountStorage: { getState: () => ({}) }, getWorldInfoSettings: () => ({}),
         eventSource: { emit: async () => calls.push('settings-event') }, event_types: { SETTINGS_UPDATED: 'updated' },
         selected_group: null, this_chid: 0, characters: [{ name: 'test', chat: 'chat', avatar: 'test.png' }],
@@ -89,7 +91,9 @@ for (const [name, fetch] of [
 });
 
 test('serialization failure before fetch is a failure, not a fulfilled success', async () => {
-    const { context, calls } = fixture({ accountStorage: { getState: () => { throw new Error('cannot-serialize'); } } });
+    const { context, calls } = fixture({ // Legacy save-only fixture: account writer is exercised separately.
+        accountStorageSettingsOwner: { capture: () => null, confirm() {} },
+        accountStorage: { getState: () => { throw new Error('cannot-serialize'); } } });
     result(await context.saveSettings(0, { strict: true }), 'failed', 'settings-save-failed'); assert.deepEqual(calls, []);
 });
 

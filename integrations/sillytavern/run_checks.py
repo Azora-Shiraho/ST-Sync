@@ -77,7 +77,7 @@ def main():
     summary['candidate_graph_unchanged'] = True
     summary['html_fixture_input'] = {'path': 'public/index.html', 'sha256': HTML_SHA256, 'production_html_modified': False}
     summary['source_unchanged'] = True
-    summary['scope'] = 'native input and composer draft/token/itemized writers; selected generation/edit/events and seven server scopes with partial multipart contract; separate authenticated-at-receipt claims only, no remote controller authority; full browser/runtime and whole-state continuity unverified'
+    summary['scope'] = 'native input plus composer draft, token/itemized and AccountStorage writers; actual official-source multipart and selected seven server scopes; separate two-phase remote claim candidate requiring unimplemented live authorization, no source/export authority; full browser/runtime and whole-state continuity unverified'
     (evidence / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(json.dumps(summary, indent=2))
     return 0

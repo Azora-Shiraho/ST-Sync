@@ -43,7 +43,7 @@ test('actual strict statistics wrapper waits actual getStats/statMesProcess/upda
 test('actual strict token-cache wrapper waits real storage Promise and propagates failure',async()=>{
  const a=createGenerationOwnership(),wait=defer();let done=false;
  const c=ctx({generationOwnership:a.access,tokenCache:{},objectStore:{setItem:()=>wait.promise}});
- vm.runInContext(extract(tokens,'export async function saveTokenCache(','\nasync function resetTokenCache')+'\n'+main.slice(main.indexOf('export async function saveGenerationTokenCacheForSync(')).replace('export ',''),c);
+ vm.runInContext(extract(tokens,'export async function saveTokenCache(','\nasync function resetTokenCache')+'\n'+extract(main,'export async function saveGenerationTokenCacheForSync(','\n// Fixed offline application binding.'),c);
  const run=a.controller.run(owner=>c.saveGenerationTokenCacheForSync(owner)).then(()=>{done=true;});await turn();assert.equal(done,false);wait.resolve();await run;
  c.objectStore.setItem=async()=>{throw Error('disk');};await assert.rejects(a.controller.run(owner=>c.saveGenerationTokenCacheForSync(owner)),/disk/);
 });

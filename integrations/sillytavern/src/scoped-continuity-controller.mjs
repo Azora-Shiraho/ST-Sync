@@ -23,7 +23,7 @@ function saved(result, scope) {
  * supplied by the private loader; no arbitrary completion callback or serialized
  * receipt can authorize its completion. This is not source identity proof.
  */
-export function createScopedBrowserParticipant({ scheduler, generation, edit, editRoot, inputFence, browserCacheParticipant, draftStorageParticipant,
+export function createScopedBrowserParticipant({ scheduler, generation, edit, editRoot, inputFence, browserCacheParticipant, draftStorageParticipant, accountStorageParticipant,
     assertEventsReady, drainEvents, abortEvents, documentIdentity, currentDocument }) {
     const freezeInput = method(inputFence, 'freeze'), assertInput = method(inputFence, 'assertFrozen');
     const acceptsInput = method(inputFence, 'accepts'), abortInput = method(inputFence, 'abort');
@@ -31,6 +31,8 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
     const abortCache = method(browserCacheParticipant, 'abort'), assertCache = method(browserCacheParticipant, 'assertCompleted');
     const stopDraft = method(draftStorageParticipant, 'stop'), drainDraft = method(draftStorageParticipant, 'drain');
     const abortDraft = method(draftStorageParticipant, 'abort'), assertDraft = method(draftStorageParticipant, 'assertCompleted');
+    const stopAccount = method(accountStorageParticipant, 'stop'), drainAccount = method(accountStorageParticipant, 'drain');
+    const abortAccount = method(accountStorageParticipant, 'abort'), assertAccount = method(accountStorageParticipant, 'assertCompleted');
     let inputReceipt;
     const inputIdentity = () => {
         const current = sync(assertInput, 'input-state');
@@ -44,7 +46,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
         || !documentIdentity || typeof documentIdentity !== 'object') throw new TypeError('Missing scoped browser capabilities');
     const identity = () => { if (currentDocument() !== documentIdentity) throw new Error('stale-browser-document'); };
     identity();
-    let state = 'open', receipt, cacheReceipt, draftReceipt, failure, failed = false, eventsFlight;
+    let state = 'open', receipt, cacheReceipt, draftReceipt, accountReceipt, failure, failed = false, eventsFlight;
     function closeEvents(timeoutMs) {
         if (!eventsFlight) {
             try { eventsFlight = Promise.resolve(drainEvents({timeoutMs})); }
@@ -59,7 +61,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
         const errors = [];
         // Always attempt every mutation admission, including on partial closure.
         for (const [name, close] of [['input', () => { inputReceipt = freezeInput(); if (thenable(inputReceipt)) return inputReceipt; inputIdentity(); }],
-            ['generation', stopGeneration], ['scheduler', stopScheduler],
+            ['generation', stopGeneration], ['account', stopAccount], ['scheduler', stopScheduler],
             ['edit', () => freezeEdit(editRoot)], ['cache', stopCache], ['draft', stopDraft]]) {
             try { sync(close, name); } catch (error) { errors.push(error); }
         }
@@ -72,6 +74,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
         try { sync(() => abortInput(failure), 'input-abort'); } catch { /* Original failure wins. */ }
         try { sync(() => abortCache(failure), 'cache-abort'); } catch { /* Original failure wins. */ }
         try { sync(() => abortDraft(failure), 'draft-abort'); } catch { /* Original failure wins. */ }
+        try { sync(() => abortAccount(failure), 'account-abort'); } catch { /* Original failure wins. */ }
         // Revoke the real edit owner even while its HTTP/cache await is pending.
         try { sync(() => cancelEdit(failure), 'edit-cancel'); } catch { /* Original failure wins. */ }
         try { sync(() => abortEvents(failure), 'event-abort'); } catch { /* Still preserve original failure. */ }
@@ -120,6 +123,12 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
             if (drafted?.schema !== 1 || drafted.scope !== 'composer-localStorage-only'
                 || drafted.productionEligible !== false || drafted.fullStateComplete !== false || drafted.exportReady !== false) throw new Error('Invalid draft scope');
             assertPhase();
+            const accounted = await drainAccount();
+            assertPhase();
+            sync(() => assertAccount(accounted), 'account-receipt');
+            if (accounted?.schema !== 1 || accounted.scope !== 'account-storage-settings-only'
+                || accounted.productionEligible !== false || accounted.fullStateComplete !== false || accounted.exportReady !== false) throw new Error('Invalid account scope');
+            accountReceipt = accounted;
             cacheReceipt = cached;
             draftReceipt = drafted;
             state = 'drained';
@@ -134,6 +143,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
             inputIdentity();
             sync(() => assertCache(cacheReceipt), 'cache-receipt');
             sync(() => assertDraft(draftReceipt), 'draft-receipt');
+            sync(() => assertAccount(accountReceipt), 'account-receipt');
             return !failed && state === 'drained';
         } catch (error) { abort(error); return false; }
     }
