@@ -22,7 +22,7 @@ test('actual startup keeps backup controllers private and requires exact explici
     const source = serverMain.slice(start, end) + '\nresult = stsyncBackupDrain;';
     for (const option of [undefined, '0', 'true', '1']) {
         const calls = [];
-        const context = { process: { env: { STSYNC_OFFLINE_BACKUP_DRAIN: option } },
+        const context = { stsyncScopedDrainEnabled: false, process: { env: { STSYNC_OFFLINE_BACKUP_DRAIN: option } },
             enableSettingsBackupLifecycle: () => { calls.push('settings'); return {}; },
             enableChatBackupLifecycle: () => { calls.push('chats'); return {}; },
         };

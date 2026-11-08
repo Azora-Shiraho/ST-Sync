@@ -1,0 +1,128 @@
+--- a/public/lib/eventemitter.js
++++ b/public/lib/eventemitter.js
+@@ -1,3 +1,4 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
+ /* Polyfill indexOf. */
+ var indexOf;
+ 
+@@ -157,6 +158,24 @@
+     }
+ };
+ 
++/**
++ * Offline prerequisite only: explicit caller-owned listener identities.
++ * This does not certify listeners or capture work they detach.
++ */
++EventEmitter.prototype.emitStrict = async function (event, permittedListeners, ...args) {
++    if (!Array.isArray(permittedListeners)) throw new Error('Listener roster required');
++    const listeners = typeof this.events[event] === 'object' ? this.events[event].slice() : [];
++    if (listeners.some(listener => !permittedListeners.includes(listener))) {
++        throw new Error('Unverified event listener');
++    }
++    for (const listener of listeners) {
++        await listener.apply(this, args);
++    }
++    if (this.autoFireAfterEmit.has(event)) {
++        this.autoFireLastArgs.set(event, args);
++    }
++};
++
+ EventEmitter.prototype.emitAndWait = function (event) {
+     let args = [].slice.call(arguments, 1);
+     if (localStorage.getItem('eventTracing') === 'true') {
+--- a/public/scripts/itemized-prompts.js
++++ b/public/scripts/itemized-prompts.js
+@@ -1,3 +1,4 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
+ import { DiffMatchPatch, DOMPurify, localforage } from '../lib.js';
+ import { chat, event_types, eventSource, getCurrentChatId, reloadCurrentChat } from '../script.js';
+ import { t } from './i18n.js';
+@@ -43,15 +44,21 @@
+  * Saves the itemized prompts for a chat.
+  * @param {string} chatId Chat ID to save itemized prompts for
+  */
+-export async function saveItemizedPrompts(chatId) {
++export async function saveItemizedPrompts(chatId, { strict = false, permittedListeners = [] } = {}) {
+     try {
+         if (!chatId) {
++            if (strict) throw new Error('Prompt storage chat context missing');
+             return;
+         }
+ 
+         await promptStorage.setItem(chatId, itemizedPrompts);
+-        await eventSource.emit(event_types.ITEMIZED_PROMPTS_SAVED, { chatId: chatId });
+-    } catch {
++        if (strict) {
++            await eventSource.emitStrict(event_types.ITEMIZED_PROMPTS_SAVED, permittedListeners, { chatId: chatId });
++        } else {
++            await eventSource.emit(event_types.ITEMIZED_PROMPTS_SAVED, { chatId: chatId });
++        }
++    } catch (error) {
++        if (strict) throw error;
+         console.log('Error saving itemized prompts for chat', chatId);
+     }
+ }
+--- a/public/scripts/stats.js
++++ b/public/scripts/stats.js
+@@ -1,3 +1,4 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
+ // statsHelper.js
+ import { moment } from '../lib.js';
+ import { getRequestHeaders, characters, this_chid } from '../script.js';
+@@ -234,7 +235,7 @@
+ /**
+  * Sends a POST request to the server to update the statistics.
+  */
+-async function updateStats() {
++async function updateStats({ strict = false } = {}) {
+     const response = await fetch('/api/stats/update', {
+         method: 'POST',
+         headers: getRequestHeaders(),
+@@ -242,6 +243,7 @@
+     });
+ 
+     if (response.status !== 200) {
++        if (strict) throw new Error('Statistics update rejected');
+         console.error('Failed to update stats');
+         console.log(response.status);
+     }
+@@ -268,8 +270,9 @@
+  * @param {string} this_chid - The character id.
+  * @param {string} oldMessage - The old message that's being processed.
+  */
+-async function statMesProcess(line, type, characters, this_chid, oldMessage) {
++async function statMesProcess(line, type, characters, this_chid, oldMessage, { strict = false } = {}) {
+     if (this_chid === undefined || characters[this_chid] === undefined) {
++        if (strict) throw new Error('Statistics character context missing');
+         return;
+     }
+     await getStats();
+@@ -320,6 +323,7 @@
+         stat.date_first_chat ?? new Date('9999-12-31T23:59:59.999Z').getTime(),
+         Date.now(),
+     );
++    if (strict) return await updateStats({ strict });
+     updateStats();
+ }
+ 
+--- a/public/scripts/tokenizers.js
++++ b/public/scripts/tokenizers.js
+@@ -1,3 +1,4 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
+ import { localforage } from '../lib.js';
+ import { characters, event_types, eventSource, main_api, nai_settings, online_status, this_chid } from '../script.js';
+ import { power_user, registerDebugFunction } from './power-user.js';
+@@ -178,11 +179,12 @@
+     }
+ }
+ 
+-export async function saveTokenCache() {
++export async function saveTokenCache({ strict = false } = {}) {
+     try {
+         console.debug('Chat Completions: saving token cache');
+         await objectStore.setItem('tokenCache', tokenCache);
+     } catch (e) {
++        if (strict) throw e;
+         console.log('Chat Completions: unable to save token cache', e);
+     }
+ }

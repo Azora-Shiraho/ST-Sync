@@ -171,7 +171,7 @@ test('isolated HTTP root and real file endpoint refuse missing/stale headers bef
 });
 
 test('actual candidate startup enables stats only under its explicit flag and before stats init', () => {
-    const snippet = extract(serverMain, "const stsyncPageFence = process.env", 'const app = express();');
+    const snippet = extract(serverMain, "const stsyncScopedDrainEnabled =", 'const app = express();');
     for (const enabled of [false, true]) {
         let calls = 0;
         const context = vm.createContext({ process: { env: enabled ? { STSYNC_OFFLINE_STATS_DRAIN: '1' } : {} },

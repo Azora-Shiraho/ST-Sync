@@ -1,0 +1,17 @@
+{
+  "node-persist-4.0.4.tgz": {
+    "sha256": "299587b834445cbbbe9cb788743f9773683624922eed62212713d4658875c40d",
+    "integrity": "sha512-8sPAz/7tw1mCCc8xBG4f0wi+flHkSSgQeX998iQ75Pu27evA6UUWCjSE7xnrYTg2q33oU5leJ061EKPDv6BocQ==",
+    "resolved": "https://registry.npmjs.org/node-persist/-/node-persist-4.0.4.tgz"
+  },
+  "p-limit-3.1.0.tgz": {
+    "sha256": "36e6519736cafaa158dc1bca8137683f5bf1bc1c476d40519028b3f3a96bc9e0",
+    "integrity": "sha512-TYOanM3wGwNGsZN2cVTYPArw454xnXj5qmWF1bEoAc4+cU/ol7GVh7odevjp1FNHduHc3KZMcFduxU5Xc6uJRQ==",
+    "resolved": "https://registry.npmjs.org/p-limit/-/p-limit-3.1.0.tgz"
+  },
+  "yocto-queue-0.1.0.tgz": {
+    "sha256": "c772bceca58f20f0ea08ac6121ba385f55db715cd3c2c46b2b38d06d3c6129f1",
+    "integrity": "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==",
+    "resolved": "https://registry.npmjs.org/yocto-queue/-/yocto-queue-0.1.0.tgz"
+  }
+}

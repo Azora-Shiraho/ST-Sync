@@ -1,0 +1,12 @@
+{
+  "package.json": "99e280d65e9f80b41531fd4b0303e06bf0f8ddd7267e39a9a012a425d3f5650c",
+  "src/node-persist.js": "036650af261ae5615387f8f813b73d1835c27daa3da0a4b7285b988b3b34eb4a",
+  "src/local-storage.js": "3021336e6c040481ad46ef278e6f2c81ef29702eb52f11fea01dec10f7bc0260",
+  "node_modules/p-limit/package.json": "0de84d3e2ad5bc3a7bac54354fe6f049ce7b351d67fcc57eda6660f9fa2e83b5",
+  "node_modules/p-limit/index.js": "ec25b742450df200d287bd9790451e203e2a99066f615b43f034e731afa0697f",
+  "node_modules/yocto-queue/package.json": "e94d571d03c65c94eab2216f4fde773918a152d5d36e5672e1f5c158ff6ac42d",
+  "node_modules/yocto-queue/index.js": "03423d2c5abaa4c0c64eac47cc67f29cb7c7ed716393aad5b10ccfd27e947949",
+  "LICENSE": "e5b92b80bef418ed91217b42ca09003a7f21fd31cdcb67b667dcbf5600756235",
+  "node_modules/p-limit/license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+  "node_modules/yocto-queue/license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+}

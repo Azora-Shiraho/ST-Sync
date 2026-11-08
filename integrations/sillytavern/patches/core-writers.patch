@@ -1,0 +1,800 @@
+--- a/src/endpoints/characters.js
++++ b/src/endpoints/characters.js
+@@ -1,4 +1,9 @@
++// SPDX-License-Identifier: AGPL-3.0-only
+ import path from 'node:path';
++import { createCharacterDiskLifecycle } from '../stsync/character-disk-lifecycle.mjs';
++import { bindCharacterCacheDependency } from '../stsync/character-cache-dependency.mjs';
++import { createRequire } from 'node:module';
++const stsyncCharacterCacheRequire = createRequire(import.meta.url);
+ import fs from 'node:fs';
+ import { promises as fsPromises } from 'node:fs';
+ import { Buffer } from 'node:buffer';
+@@ -36,6 +41,45 @@
+ const useDiskCache = !!getConfigValue('performance.useDiskCache', true, 'boolean');
+ 
+ class DiskCache {
++    #managed;
++    #used = false;
++
++    enableLifecycle() {
++        if (this.#used || this.#managed || this.syncQueue.size) throw new Error('Enable before first character cache operation');
++        if (!useDiskCache) throw new Error('Disk cache is disabled');
++        this.#managed = createCharacterDiskLifecycle({ create: bindCharacterCacheDependency(storage, stsyncCharacterCacheRequire),
++            cachePath: () => this.cachePath, fs, path, getCacheKey, getUserDirectories,
++            setInterval, clearInterval, interval: DiskCache.SYNC_INTERVAL });
++        return Object.freeze({ stop: () => this.#managed.stop(), drain: () => this.#managed.drain(),
++            resume: receipt => this.#managed.resume(receipt) });
++    }
++
++    readManaged(inputFile, inputFormat) {
++        this.#used = true;
++        if (!this.#managed) return undefined;
++        return this.#managed.read(() => getCacheKey(inputFile), async (cacheKey) => {
++            const result = await parse(inputFile, inputFormat);
++            !isAndroid && memoryCache.set(cacheKey, result);
++            return result;
++        });
++    }
++
++    writeManaged(work, getHandle) {
++        this.#used = true;
++        if (!this.#managed) return undefined;
++        return this.#managed.run(async () => {
++            const result = await work();
++            const handle = getHandle();
++            if (handle) this.#managed.queue(handle);
++            if (result !== true) throw new Error('Character write failed');
++            return result;
++        });
++    }
++
++    queueSync(handle) {
++        if (!this.#managed) this.syncQueue.add(handle);
++    }
++
+     /**
+      * @type {string}
+      * @readonly
+@@ -101,6 +145,8 @@
+      * @returns {Promise<import('node-persist').LocalStorage>}
+      */
+     async instance() {
++        this.#used = true;
++        if (this.#managed) throw new Error('Raw character cache access is disabled in managed mode');
+         if (this.#instance) {
+             return this.#instance;
+         }
+@@ -124,6 +170,8 @@
+      * @returns {Promise<void>}
+      */
+     async verify(directoriesList) {
++        this.#used = true;
++        if (this.#managed) return this.#managed.verify(directoriesList);
+         try {
+             if (!useDiskCache) {
+                 return;
+@@ -150,6 +198,7 @@
+     }
+ 
+     dispose() {
++        this.#managed?.stop();
+         if (this.#syncInterval) {
+             clearInterval(this.#syncInterval);
+         }
+@@ -179,6 +228,8 @@
+  * @returns {Promise<string | undefined>} - Character card data
+  */
+ async function readCharacterData(inputFile, inputFormat = 'png') {
++    const managed = diskCache.readManaged(inputFile, inputFormat);
++    if (managed) return managed;
+     const cacheKey = getCacheKey(inputFile);
+     if (memoryCache.has(cacheKey)) {
+         return memoryCache.get(cacheKey);
+@@ -218,6 +269,12 @@
+  * @returns {Promise<boolean>} - True if the operation was successful
+  */
+ async function writeCharacterData(inputFile, data, outputFile, request, crop = undefined) {
++    const work = () => writeCharacterDataUnmanaged(inputFile, data, outputFile, request, crop);
++    const managed = diskCache.writeManaged(work, () => !Buffer.isBuffer(inputFile) ? request.user.profile.handle : undefined);
++    return managed || work();
++}
++
++async function writeCharacterDataUnmanaged(inputFile, data, outputFile, request, crop = undefined) {
+     try {
+         // Reset the cache
+         for (const key of memoryCache.keys()) {
+@@ -230,7 +287,7 @@
+             }
+         }
+         if (useDiskCache && !Buffer.isBuffer(inputFile)) {
+-            diskCache.syncQueue.add(request.user.profile.handle);
++            diskCache.queueSync(request.user.profile.handle);
+         }
+         /**
+          * Read the image, resize, and save it as a PNG into the buffer.
+--- a/src/endpoints/groups.js
++++ b/src/endpoints/groups.js
+@@ -1,3 +1,7 @@
++import { createGroupWorldEntry } from '../stsync/group-world-drain.js';
++const stsyncEntry = createGroupWorldEntry('groups-audited-entries');
++export function enableGroupWriteLifecycle() { return stsyncEntry.enable(); }
++
+ import fs from 'node:fs';
+ import { promises as fsPromises } from 'node:fs';
+ import path from 'node:path';
+@@ -31,7 +35,11 @@
+  * Migrates group metadata to include chat metadata for each group chat instead of the group itself.
+  * @param {import('../users.js').UserDirectoryList[]} userDirectories Listing of all users' directories
+  */
+-export async function migrateGroupChatsMetadataFormat(userDirectories) {
++export function migrateGroupChatsMetadataFormat(userDirectories) {
++    return stsyncEntry.run(operation => migrateGroupChatsMetadataFormatImpl(userDirectories, operation));
++}
++
++async function migrateGroupChatsMetadataFormatImpl(userDirectories, operation) {
+     for (const userDirs of userDirectories) {
+         try {
+             let anyDataMigrated = false;
+@@ -60,14 +68,18 @@
+                         [groupData.chat_id]: (groupData.chat_metadata || {}),
+                     };
+                     if (!Array.isArray(groupData.chats)) {
++                        operation?.fail(new Error('Group has no chats array'));
+                         console.warn(color.yellow(`Group ${groupFile.name} has no chats array, skipping migration.`));
+                         continue;
+                     }
++                    let chatMigrationFailed = false;
+                     for (const chatId of groupData.chats) {
+                         try {
+                             const chatFileName = sanitize(`${chatId}.jsonl`);
+                             const chatFileDirent = groupChatFiles.find(f => f.isFile() && f.name === chatFileName);
+                             if (!chatFileDirent) {
++                                chatMigrationFailed = true;
++                                operation?.fail(new Error('Group chat file missing'));
+                                 console.warn(color.yellow(`Group chat file ${chatId} not found, skipping migration.`));
+                                 continue;
+                             }
+@@ -88,15 +100,19 @@
+                             console.log(`Updated group chat data format for ${chatId}`);
+                             anyDataMigrated = true;
+                         } catch (chatError) {
++                            chatMigrationFailed = true;
++                            operation?.fail(chatError);
+                             console.error(color.red(`Could not update existing chat data for ${chatId}`), chatError);
+                         }
+                     }
++                    if (operation && chatMigrationFailed) continue;
+                     delete groupData.chat_metadata;
+                     delete groupData.past_metadata;
+                     await writeFileAtomic(groupFilePath, JSON.stringify(groupData, null, 4), 'utf8');
+                     console.log(`Migrated group chats metadata for group: ${groupData.id}`);
+                     anyDataMigrated = true;
+                 } catch (groupError) {
++                            operation?.fail(groupError);
+                     console.error(color.red(`Could not process group file ${groupFile.name}`), groupError);
+                 }
+             }
+@@ -105,12 +121,13 @@
+                 console.log(color.cyan(`Backups of modified files are located at ${backupPath}`));
+             }
+         } catch (directoryError) {
++                            operation?.fail(directoryError);
+             console.error(color.red(`Error migrating group chats metadata for user at ${userDirs.root}`), directoryError);
+         }
+     }
+ }
+ 
+-router.post('/all', (request, response) => {
++router.post('/all', stsyncEntry.route((request, response, next, operation) => {
+     const groups = [];
+ 
+     if (!fs.existsSync(request.user.directories.groups)) {
+@@ -146,16 +163,17 @@
+             group.chat_size = chat_size;
+             groups.push(group);
+         } catch (error) {
++            operation?.fail(error);
+             console.error(error);
+         }
+     });
+ 
+     return response.send(groups);
+-});
+-
+-router.post('/create', (request, response) => {
++}));
++
++router.post('/create', stsyncEntry.route((request, response, next, operation) => {
+     if (!request.body) {
+-        return response.sendStatus(400);
++        operation?.fail(new Error('Invalid request')); return response.sendStatus(400);
+     }
+ 
+     warnOnGroupMetadata(request.body);
+@@ -185,11 +203,11 @@
+ 
+     writeFileAtomicSync(pathToFile, fileData);
+     return response.send(groupMetadata);
+-});
+-
+-router.post('/edit', getFileNameValidationFunction('id'), (request, response) => {
++}));
++
++router.post('/edit', getFileNameValidationFunction('id'), stsyncEntry.route((request, response, next, operation) => {
+     if (!request.body || !request.body.id) {
+-        return response.sendStatus(400);
++        operation?.fail(new Error('Invalid request')); return response.sendStatus(400);
+     }
+     warnOnGroupMetadata(request.body);
+     const id = request.body.id;
+@@ -198,11 +216,11 @@
+ 
+     writeFileAtomicSync(pathToFile, fileData);
+     return response.send({ ok: true });
+-});
+-
+-router.post('/delete', getFileNameValidationFunction('id'), async (request, response) => {
++}));
++
++router.post('/delete', getFileNameValidationFunction('id'), stsyncEntry.route(async (request, response, next, operation) => {
+     if (!request.body || !request.body.id) {
+-        return response.sendStatus(400);
++        operation?.fail(new Error('Invalid request')); return response.sendStatus(400);
+     }
+ 
+     const id = request.body.id;
+@@ -223,7 +241,9 @@
+             }
+         }
+     } catch (error) {
++        operation?.fail(error);
+         console.error('Could not delete group chats. Clean them up manually.', error);
++        if (operation) return response.status(500).send({ ok: false });
+     }
+ 
+     if (fs.existsSync(pathToGroup)) {
+@@ -231,4 +251,4 @@
+     }
+ 
+     return response.send({ ok: true });
+-});
++}));
+--- a/src/endpoints/worldinfo.js
++++ b/src/endpoints/worldinfo.js
+@@ -1,3 +1,7 @@
++import { createGroupWorldEntry } from '../stsync/group-world-drain.js';
++const stsyncEntry = createGroupWorldEntry('worldinfo-audited-entries');
++export function enableWorldInfoWriteLifecycle() { return stsyncEntry.enable(); }
++
+ import fs from 'node:fs';
+ import path from 'node:path';
+ 
+@@ -78,9 +82,9 @@
+     return response.send(file);
+ });
+ 
+-router.post('/delete', (request, response) => {
++router.post('/delete', stsyncEntry.route((request, response, next, operation) => {
+     if (!request.body?.name) {
+-        return response.sendStatus(400);
++        operation?.fail(new Error('Invalid request')); return response.sendStatus(400);
+     }
+ 
+     const worldInfoName = request.body.name;
+@@ -94,10 +98,10 @@
+     fs.unlinkSync(pathToWorldInfo);
+ 
+     return response.sendStatus(200);
+-});
++}));
+ 
+-router.post('/import', (request, response) => {
+-    if (!request.file) return response.sendStatus(400);
++router.post('/import', stsyncEntry.route((request, response, next, operation) => {
++    if (!request.file) { operation?.fail(new Error('Invalid request')); return response.sendStatus(400); }
+ 
+     const filename = `${path.parse(sanitize(request.file.originalname)).name}.json`;
+ 
+@@ -117,27 +121,27 @@
+             throw new Error('File must contain a world info entries list');
+         }
+     } catch (err) {
+-        return response.status(400).send('Is not a valid world info file');
++        operation?.fail(new Error('Invalid request')); return response.status(400).send('Is not a valid world info file');
+     }
+ 
+     const pathToNewFile = path.join(request.user.directories.worlds, filename);
+     const worldName = path.parse(pathToNewFile).name;
+ 
+     if (!worldName) {
+-        return response.status(400).send('World file must have a name');
++        operation?.fail(new Error('Invalid request')); return response.status(400).send('World file must have a name');
+     }
+ 
+     writeFileAtomicSync(pathToNewFile, fileContents);
+     return response.send({ name: worldName });
+-});
++}));
+ 
+-router.post('/edit', (request, response) => {
++router.post('/edit', stsyncEntry.route((request, response, next, operation) => {
+     if (!request.body) {
+-        return response.sendStatus(400);
++        operation?.fail(new Error('Invalid request')); return response.sendStatus(400);
+     }
+ 
+     if (!request.body.name) {
+-        return response.status(400).send('World file must have a name');
++        operation?.fail(new Error('Invalid request')); return response.status(400).send('World file must have a name');
+     }
+ 
+     try {
+@@ -145,7 +149,7 @@
+             throw new Error('World info must contain an entries list');
+         }
+     } catch (err) {
+-        return response.status(400).send('Is not a valid world info file');
++        operation?.fail(new Error('Invalid request')); return response.status(400).send('Is not a valid world info file');
+     }
+ 
+     const filename = sanitize(`${request.body.name}.json`);
+@@ -154,4 +158,4 @@
+     writeFileAtomicSync(pathToFile, JSON.stringify(request.body.data, null, 4));
+ 
+     return response.send({ ok: true });
+-});
++}));
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -1,5 +1,6 @@
+ // ST-Sync modification, 2026-11-08: offline candidate page admission.
+ import { CandidatePageFence } from './stsync/page-fence.mjs';
++import { createScopedServerDrain } from './stsync/server-drain-coordinator.mjs';
+ // native node modules
+ import fs from 'node:fs';
+ import path from 'node:path';
+@@ -76,7 +77,8 @@
+ import { redirectDeprecatedEndpoints, ServerStartup, setupPrivateEndpoints } from './server-startup.js';
+ import { diskCache } from './endpoints/characters.js';
+ import { migrateFlatSecrets } from './endpoints/secrets.js';
+-import { migrateGroupChatsMetadataFormat } from './endpoints/groups.js';
++import { migrateGroupChatsMetadataFormat, enableGroupWriteLifecycle } from './endpoints/groups.js';
++import { enableWorldInfoWriteLifecycle } from './endpoints/worldinfo.js';
+ 
+ // Work around a node v20.0.0, v20.1.0, and v20.2.0 bug. The issue was fixed in v20.3.0.
+ // https://github.com/nodejs/node/issues/47822#issuecomment-1564708870
+@@ -104,17 +106,34 @@
+ https.globalAgent = new https.Agent({ keepAlive: cliArgs.enableKeepAlive });
+ 
+ // This opt-in is confined to the offline integration candidate, not source proof.
+-const stsyncPageFence = process.env.STSYNC_OFFLINE_PAGE_FENCE === '1' ? new CandidatePageFence() : null;
++const stsyncScopedDrainEnabled = process.env.STSYNC_OFFLINE_SCOPED_DRAIN === '1';
++const stsyncPageFence = (stsyncScopedDrainEnabled || process.env.STSYNC_OFFLINE_PAGE_FENCE === '1') ? new CandidatePageFence() : null;
+ // Explicit candidate startup activation, before preSetupTasks can initialize stats.
+-const stsyncStatsDrain = process.env.STSYNC_OFFLINE_STATS_DRAIN === '1' ? enableStatsDrain() : null;
++const stsyncStatsDrain = (stsyncScopedDrainEnabled || process.env.STSYNC_OFFLINE_STATS_DRAIN === '1') ? enableStatsDrain() : null;
+ // Kept private: no unvalidated HTTP controller or source-proof export.
+ void stsyncStatsDrain;
+ // Startup-only offline candidate: neither controller is exposed to HTTP.
+-const stsyncBackupDrain = process.env.STSYNC_OFFLINE_BACKUP_DRAIN === '1' ? Object.freeze({
++const stsyncBackupDrain = (stsyncScopedDrainEnabled || process.env.STSYNC_OFFLINE_BACKUP_DRAIN === '1') ? Object.freeze({
+     settings: enableSettingsBackupLifecycle(),
+     chats: enableChatBackupLifecycle(),
+ }) : null;
+ void stsyncBackupDrain;
++const stsyncCharacterDrain = (stsyncScopedDrainEnabled || process.env.STSYNC_OFFLINE_CHARACTER_DRAIN === '1') ? diskCache.enableLifecycle() : null;
++const stsyncGroupDrain = (stsyncScopedDrainEnabled || process.env.STSYNC_OFFLINE_GROUP_WORLD_DRAIN === '1') ? enableGroupWriteLifecycle() : null;
++const stsyncWorldInfoDrain = (stsyncScopedDrainEnabled || process.env.STSYNC_OFFLINE_GROUP_WORLD_DRAIN === '1') ? enableWorldInfoWriteLifecycle() : null;
++// Private partial server coordinator only; no browser handshake or source proof.
++const stsyncScopedServerDrain = stsyncScopedDrainEnabled ? createScopedServerDrain({
++    pageFence: stsyncPageFence,
++    bindings: {
++        settings: { controller: stsyncBackupDrain.settings, scope: 'settings-and-settings-backups' },
++        chats: { controller: stsyncBackupDrain.chats, scope: 'trySaveChat-and-backups' },
++        stats: { controller: stsyncStatsDrain, scope: 'stats.json' },
++        characters: { controller: stsyncCharacterDrain, scope: 'character-disk-cache-managed-work' },
++        groups: { controller: stsyncGroupDrain, scope: 'groups-audited-entries' },
++        worldInfo: { controller: stsyncWorldInfoDrain, scope: 'worldinfo-audited-entries' },
++    },
++}) : null;
++void stsyncScopedServerDrain;
+ const app = express();
+ app.use(helmet({
+     contentSecurityPolicy: false,
+--- /dev/null
++++ b/src/stsync/character-cache-dependency.mjs
+@@ -0,0 +1,90 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Generated identities from npm tarballs matching pinned upstream package-lock.json.
++import fs from 'node:fs';
++import path from 'node:path';
++import { createHash } from 'node:crypto';
++import { createRequire } from 'node:module';
++const require = createRequire(import.meta.url);
++const expectedFiles = {
++    "package.json": "99e280d65e9f80b41531fd4b0303e06bf0f8ddd7267e39a9a012a425d3f5650c",
++    "src/node-persist.js": "036650af261ae5615387f8f813b73d1835c27daa3da0a4b7285b988b3b34eb4a",
++    "src/local-storage.js": "3021336e6c040481ad46ef278e6f2c81ef29702eb52f11fea01dec10f7bc0260",
++    "node_modules/p-limit/package.json": "0de84d3e2ad5bc3a7bac54354fe6f049ce7b351d67fcc57eda6660f9fa2e83b5",
++    "node_modules/p-limit/index.js": "ec25b742450df200d287bd9790451e203e2a99066f615b43f034e731afa0697f",
++    "node_modules/yocto-queue/package.json": "e94d571d03c65c94eab2216f4fde773918a152d5d36e5672e1f5c158ff6ac42d",
++    "node_modules/yocto-queue/index.js": "03423d2c5abaa4c0c64eac47cc67f29cb7c7ed716393aad5b10ccfd27e947949"
++};
++const expectedMethods = {
++    "init": "002e0f18a3fb1372a415702c7587cd58ee3298efb99568343d40e6963c70e1f8",
++    "initSync": "cffccbc8f3a78c22040ffb196c1c8dbed50b073b544bd086ee1ebdd07d537210",
++    "setOptions": "bde8dc89bb3b01bb22640ee341b8c7d8cae6a665e2596cab20e1cf0e986e13e6",
++    "data": "ffe456e215790fe0e2f7fa1ae37f178ba64a9af873d0539f415e03556b041902",
++    "keys": "a4cb5b3247dd75a483e7803fb7e7ddcef66c8720bc58314e6d07c222f25f1b10",
++    "values": "9c29f3db6d6b24b6773cbc85ad88c59df7da0124fc08efadf8c17fa00b71cb17",
++    "length": "3f6da5b72a5829545e66fb0fa92f68168f8e14ca8b0f18ed9ddb3db88d9617ad",
++    "forEach": "56c749540dcfc1fa6cc871be04eab8fd532f324d5025cb30ed6f0ee8084f341a",
++    "valuesWithKeyMatch": "f2eb05b9e5e372546c712630b8559ba4638a1b75611a333e233d7af861680aee",
++    "set": "7e1a59c04850d3b51cf40381682a7ed2797c483a6fc3a93275e7c40e02a7b2e3",
++    "setItem": "869e344b80b13f27a0e47234111fa345074748953234b75c2633bc8e4923fa5c",
++    "update": "b28b2fd107acff4f43b22c106ed2598cb27d235207984eb82a448c476b50147d",
++    "updateItem": "59aaf12c0555d425123fcc0b3c002aa166585771fe2c20dae23d7f9dddd290fa",
++    "get": "c880216ad06a947d33340328556c16415622058d701875060a12459cad78db44",
++    "getItem": "b0dbd5e63fd6166f0c381662cd20210aace86a5e90d50de32c1cc1e0586d11aa",
++    "getDatum": "d6b913cd7a1eae0af38f9a92ac0ec513901eecbea2156b9130070435ed8dd4b0",
++    "getRawDatum": "a7e35b83435a30d7ffaff230e96226c4e5dd251de5f1cf266b3da5e15c924928",
++    "getDatumValue": "6b9b019b8923859e73c2956c87d69ba59a502a4993a688af0e1a1b565c5930dd",
++    "getDatumPath": "d10e7ca3750d147f567fea801bd7a6ad8723270b2d4f37ac44719819887cf493",
++    "del": "f0d243e4936914e8f8d0b7b62344dc9db5d4628b36b820251d0fc77ed7ad7cd8",
++    "rm": "f0d243e4936914e8f8d0b7b62344dc9db5d4628b36b820251d0fc77ed7ad7cd8",
++    "removeItem": "7c12a54600b1eb999f34bd8eb27146ed00e501afd6d776d582d97e8fb51317e7",
++    "removeExpiredItems": "3c8b1c38c688f2ffcc8932d4c8870a7a4887af85feb4670b072498290444629b",
++    "clear": "6a5e3fc905f8581c9c694d3ce9c1893616301b77f636bd62428e127d0ba2d193",
++    "ensureDirectory": "f41d220bc4e7eff646feb209ab0a41886026dc996765bb117e2cce0e6ceb659a",
++    "ensureDirectorySync": "b00e61d03f57536008048951d0240731be77a7fd108254c3ca2351e0c2109494",
++    "readDirectory": "6ede4727b700ceb226719ba8047f1926527987aeb99e69e4135191e479f253c7",
++    "readFile": "32fee627eabb5909938fb5fbd802d00d483c8de4e4a3cee68ae255043e23cd33",
++    "queueWriteFile": "f87e85fa62ff17bc0988242e9ecb5c35904b023193f4637fa35a452cb5ef03ef",
++    "processWriteQueue": "aabada133c8c50527df647b8e57b947a20fb05e5fb39ac61440fc6711f4f7119",
++    "startWriteQueueInterval": "e004a29374a08a9c343e594fdeeee51941441fc6fbb63f5197c1dd06d6bfdf35",
++    "stopWriteQueueInterval": "899518134ca4c768c397335da89d59dc0cf4b86ebfccf0d73c07cc3c97f141a8",
++    "writeFile": "50d3610c32b51d156eac98d59006a15dff4fcac1e27b92f423e4e680e5ed7be5",
++    "deleteFile": "21d539ee07514c2536515f38a152437a69b04233e6cdc6dd294265821b9c55c0",
++    "stringify": "206855ca7f5a3340770ec2b3ce1d5c8371f3877a97c10d84d9733432227295b4",
++    "parse": "996d2f3ea1e644a066424c00d4c0f923cd11e5faf3c096f99a65c6937cf4c494",
++    "copy": "eca4fee526ae3fe8871a34f4933e8f9e38c0c0f169519fb504353ab2099e4722",
++    "startExpiredKeysInterval": "57765a748f1304056b2da132f0f06434d573001a681830170fa5008a6f4a00e8",
++    "stopExpiredKeysInterval": "197493a801df4c3e0fa7db6f98159dd68e78b11586f991deacf74de9c1bdec7e",
++    "log": "d31b71c9d45c7d4838a3cbc5640871b53c261b098bfa8c5ffa7ce35659b0e9aa",
++    "calcTTL": "af57b55f51e423de2d69b44617bc82510d5e4b31ed835ddcb101fc30d5ca2f4a"
++};
++const digest = value => createHash('sha256').update(value).digest('hex');
++const functionDigest = value => typeof value === 'function' ? digest(Function.prototype.toString.call(value)) : '';
++export function bindCharacterCacheDependency(storage, resolver = require) {
++    const entry = resolver.resolve('node-persist');
++    const root = path.dirname(path.dirname(entry));
++    if (entry !== path.join(root, 'src/node-persist.js') || resolver(entry) !== storage) throw new Error('Character cache dependency identity mismatch');
++    const limitEntry = createRequire(entry).resolve('p-limit');
++    const queueEntry = createRequire(limitEntry).resolve('yocto-queue');
++    if (path.basename(limitEntry) !== 'index.js' || path.basename(queueEntry) !== 'index.js') throw new Error('Character cache dependency entry mismatch');
++    for (const [relative, expected] of Object.entries(expectedFiles)) {
++        const limitPrefix = 'node_modules/p-limit/';
++        const queuePrefix = 'node_modules/yocto-queue/';
++        const base = relative.startsWith(limitPrefix) ? path.dirname(limitEntry) : relative.startsWith(queuePrefix) ? path.dirname(queueEntry) : root;
++        const local = relative.startsWith(limitPrefix) ? relative.slice(limitPrefix.length) : relative.startsWith(queuePrefix) ? relative.slice(queuePrefix.length) : relative;
++        let current = base;
++        for (const segment of local.split('/')) {
++            current = path.join(current, segment);
++            if (fs.lstatSync(current).isSymbolicLink()) throw new Error('Character cache dependency symlink rejected');
++        }
++        if (digest(fs.readFileSync(current)) !== expected) throw new Error('Character cache dependency digest mismatch: ' + relative);
++    }
++    if (functionDigest(storage.create) !== '9b56066c0bc5bf32ff0f5d6a616528d4ea1a320b9e7734e61bb18746780eaf0e') throw new Error('Character cache factory mismatch');
++    const create = storage.create;
++    return options => {
++        const instance = create(options);
++        for (const [name, expected] of Object.entries(expectedMethods)) {
++            if (functionDigest(instance[name]) !== expected) throw new Error('Character cache method mismatch: ' + name);
++        }
++        return instance;
++    };
++}
+--- /dev/null
++++ b/src/stsync/character-disk-lifecycle.mjs
+@@ -0,0 +1,113 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Pinned node-persist 4.0.4 only. Not a whole-route or production barrier.
++export function createCharacterDiskLifecycle({ create, cachePath, fs, path, getCacheKey, getUserDirectories, setInterval, clearInterval, interval }) {
++    let phase = 'running', generation = 1, instance, initialization, timer, draining, receipt;
++    const pending = new Set(), failures = [], queue = new Set();
++    function stop() {
++        if (timer !== undefined) clearInterval(timer);
++        timer = undefined;
++    }
++    function start() {
++        if (phase !== 'running' || timer !== undefined) return;
++        const epoch = generation;
++        timer = setInterval(() => {
++            if (phase !== 'running' || generation !== epoch) return;
++            run(() => flush()).catch(() => {});
++        }, interval);
++    }
++    function run(work) {
++        if (phase !== 'running') return Promise.reject(new Error('Character disk cache is closed'));
++        // Register synchronously before the first await, including nested cache work.
++        const promise = Promise.resolve().then(work);
++        pending.add(promise);
++        promise.then(() => pending.delete(promise), error => { failures.push(error); pending.delete(promise); });
++        return promise;
++    }
++    async function ready() {
++        if (!initialization) {
++            initialization = (async () => {
++                instance = create({ dir: cachePath(), ttl: false, forgiveParseErrors: false,
++                    expiredInterval: 0, maxFileDescriptors: 100, writeQueue: false });
++                const methods = ['init', 'getItem', 'setItem', 'removeItem', 'getDatumPath', 'queueWriteFile', 'startWriteQueueInterval'];
++                if (methods.some(name => typeof instance[name] !== 'function') || instance.options?.writeQueue !== false || instance.options?.expiredInterval !== 0 || instance.options?.ttl !== false) {
++                    throw new Error('Unsupported character cache queue contract');
++                }
++                // init() starts this even when writeQueue:false in pinned 4.0.4.
++                // No raw instance is exported, and queueWriteFile directly awaits writes.
++                instance.startWriteQueueInterval = () => {};
++                await instance.init();
++                start();
++                return instance;
++            })();
++        }
++        return initialization;
++    }
++    async function verify(directories) {
++        const cache = await ready();
++        const valid = new Set();
++        for (const dir of directories) {
++            for (const file of fs.readdirSync(dir.characters, { withFileTypes: true })) {
++                if (file.isFile() && path.extname(file.name) === '.png') {
++                    valid.add(path.basename(cache.getDatumPath(getCacheKey(path.join(dir.characters, file.name)))));
++                }
++            }
++        }
++        for (const name of fs.readdirSync(cachePath())) {
++            if (valid.has(name)) continue;
++            // removeItem accepts the original key, not the hashed filename.
++            const filename = path.join(cachePath(), name);
++            const datum = JSON.parse(await fs.promises.readFile(filename, 'utf8'));
++            if (typeof datum.key !== 'string' || path.basename(cache.getDatumPath(datum.key)) !== name) {
++                throw new Error('Unverifiable character cache entry');
++            }
++            if (!directories.some(dir => datum.key.startsWith(dir.characters + path.sep))) continue;
++            await cache.removeItem(datum.key);
++            // node-persist deleteFile treats any access error as absent: fail closed.
++            try { await fs.promises.lstat(filename); }
++            catch (error) { if (error?.code === 'ENOENT') continue; throw error; }
++            throw new Error('Character cache entry was not removed');
++        }
++    }
++    async function flush() {
++        if (!queue.size) return;
++        const handles = [...queue];
++        for (const handle of handles) queue.delete(handle);
++        try { await verify(handles.map(getUserDirectories)); }
++        catch (error) { for (const handle of handles) queue.add(handle); throw error; }
++    }
++    return Object.freeze({
++        run,
++        read(keyForRead, load) { return run(async () => {
++            const key = keyForRead();
++            const cache = await ready();
++            const hit = await cache.getItem(key);
++            if (hit) return hit;
++            const result = await load(key);
++            await cache.setItem(key, result);
++            return result;
++        }); },
++        verify(directories) { return run(() => verify(directories)); },
++        // Only invoked inside an already admitted write operation; not exported by DiskCache.
++        queue(handle) { queue.add(handle); },
++        stop() { if (phase === 'running') phase = 'closed'; stop(); },
++        drain() {
++            this.stop();
++            if (draining) return draining;
++            draining = (async () => {
++                await Promise.allSettled([...pending]);
++                try { await flush(); } catch (error) { failures.push(error); }
++                if (failures.length) throw new AggregateError(failures, 'Character disk cache drain failed');
++                phase = 'drained';
++                return receipt = Object.freeze({ component: 'character-disk-cache', generation, productionEligible: false,
++                    scope: 'character-disk-cache-managed-work' });
++            })();
++            return draining;
++        },
++        resume(candidate) {
++            if (phase !== 'drained') throw new Error('Successful drain required');
++            if (!receipt || candidate !== receipt) throw new Error('Exact successful character cache receipt required');
++            receipt = undefined;
++            generation++; phase = 'running'; draining = undefined; start();
++        },
++    });
++}
+--- /dev/null
++++ b/src/stsync/group-world-drain.js
+@@ -0,0 +1,85 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
++/** Candidate-only lifecycle for explicitly audited group/world operations. */
++export function createGroupWorldLifecycle(scope) {
++    let stopped = false, draining = null, receipt = null, generation = 0;
++    const active = new Set(), errors = [];
++    const fail = error => { errors.push(error || new Error('Unsuccessful write operation')); };
++    return Object.freeze({
++        run(operation) {
++            if (stopped) throw new Error(`${scope} admission is closed`);
++            let finish;
++            const settled = new Promise(resolve => { finish = resolve; });
++            active.add(settled);
++            const children = [];
++            const token = Object.freeze({
++                fail,
++                child(work) {
++                    // A child is admitted synchronously under its parent's live ownership.
++                    if (!active.has(settled)) throw new Error('Operation ownership expired');
++                    const promise = Promise.resolve().then(() => work(token)).then(value => {
++                        if (value === false) fail(new Error('Child operation returned false'));
++                        return value;
++                    }).catch(error => { fail(error); throw error; });
++                    children.push(promise);
++                    promise.catch(() => {});
++                    return promise;
++                },
++            });
++            return (async () => {
++                try {
++                    const result = await operation(token);
++                    if (result === false) fail(new Error('Operation returned false'));
++                    return result;
++                } catch (error) { fail(error); throw error; }
++                finally {
++                    // Children may register more children while they remain owned.
++                    let offset = 0;
++                    while (offset < children.length) {
++                        const batch = children.slice(offset); offset = children.length;
++                        await Promise.allSettled(batch);
++                    }
++                    active.delete(settled); finish();
++                }
++            })();
++        },
++        stop() { if (stopped) return; stopped = true; receipt = null; },
++        drain() {
++            if (!stopped) return Promise.reject(new Error('Stop admission before drain'));
++            return draining ??= (async () => {
++                await Promise.all([...active]);
++                if (errors.length) throw new AggregateError([...errors], `${scope} drain failed`);
++                receipt = Object.freeze({ scope, generation, productionEligible: false });
++                return receipt;
++            })();
++        },
++        resume(value) {
++            if (!stopped || !receipt || value !== receipt || active.size || errors.length) throw new Error('Invalid drain receipt');
++            receipt = null; draining = null; generation++; stopped = false;
++        },
++    });
++}
++
++/** Default-off; enabling after any audited entry has run is forbidden. */
++export function createGroupWorldEntry(scope) {
++    let started = false, controller = null;
++    const thisEntry = Object.freeze({
++        enable() {
++            if (started || controller) throw new Error('Enable lifecycle once before first relevant operation');
++            controller = createGroupWorldLifecycle(scope);
++            return controller;
++        },
++        run(operation) {
++            started = true;
++            return controller ? controller.run(operation) : operation(undefined);
++        },
++        route(handler) {
++            return function(request, response, next) {
++                try {
++                    const result = thisEntry.run(token => handler(request, response, next, token));
++                    return result && typeof result.catch === 'function' && next ? result.catch(next) : result;
++                } catch (error) { if (next) return next(error); throw error; }
++            };
++        },
++    });
++    return thisEntry;
++}
+--- /dev/null
++++ b/src/stsync/server-drain-coordinator.mjs
+@@ -0,0 +1,96 @@
++// SPDX-License-Identifier: Apache-2.0
++// ST-Sync offline candidate, 2026-11-08. Trusted in-process wiring only.
++// This joins named partial server scopes. It is not a browser controller,
++// request-lifetime tracker, full-directory proof, or production source issuer.
++const REQUIRED = Object.freeze(['settings', 'chats', 'stats', 'characters', 'groups', 'worldInfo']);
++
++export function createScopedServerDrain({ pageFence, bindings }) {
++    if (!pageFence || typeof pageFence.closeAdmission !== 'function' || !bindings
++        || Object.keys(bindings).length !== REQUIRED.length
++        || REQUIRED.some(name => !Object.hasOwn(bindings, name))) {
++        throw new TypeError('Incomplete scoped server drain bindings');
++    }
++    const closePages = pageFence.closeAdmission.bind(pageFence);
++    const participants = REQUIRED.map(name => {
++        const binding = bindings[name];
++        const controller = binding?.controller;
++        const scope = binding?.scope;
++        if (typeof scope !== 'string' || !scope || !controller) throw new TypeError(`Invalid drain binding: ${name}`);
++        if (name === 'settings') {
++            if (typeof controller.stopAndDrain !== 'function') throw new TypeError('Invalid settings drain controller');
++            return { name, scope, combined: controller.stopAndDrain.bind(controller) };
++        }
++        if (typeof controller.stop !== 'function' || typeof controller.drain !== 'function') throw new TypeError(`Invalid drain controller: ${name}`);
++        return { name, scope, stop: controller.stop.bind(controller), drain: controller.drain.bind(controller) };
++    });
++    let state = 'open';
++    let flight;
++    const failure = errors => new AggregateError(errors, 'Scoped server drain failed');
++    const isThenable = value => value != null && typeof value.then === 'function';
++
++    // Call only after the independent browser final-save phase has succeeded.
++    // It deliberately offers no resume: the document fence is terminal.
++    function stopAndDrain({ timeoutMs = 5000 } = {}) {
++        if (flight) return flight;
++        if (state !== 'open') throw new Error('Scoped server drain is already closing');
++        if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new TypeError('Invalid scoped drain timeout');
++        state = 'closing';
++        const errors = [];
++        const started = [];
++        try {
++            const closed = closePages();
++            if (isThenable(closed)) {
++                Promise.resolve(closed).catch(() => {});
++                throw new TypeError('Asynchronous page admission closure is unsupported');
++            }
++        } catch (error) { errors.push(error); }
++        // Every stop is invoked in this stack before any Promise continuation.
++        // A failing component must not prevent the others from closing admission.
++        for (const participant of participants) {
++            try {
++                if (participant.combined) {
++                    const promise = participant.combined();
++                    if (!isThenable(promise)) throw new TypeError('Combined stop/drain did not return a Promise');
++                    started.push({ participant, promise: Promise.resolve(promise) });
++                } else {
++                    const result = participant.stop();
++                    if (isThenable(result)) {
++                        Promise.resolve(result).catch(() => {});
++                        throw new TypeError(`Asynchronous stop is unsupported: ${participant.name}`);
++                    }
++                    started.push({ participant });
++                }
++            } catch (error) { errors.push(error); }
++        }
++        const work = started.map(({ participant, promise }) => {
++            const operation = promise || Promise.resolve().then(() => participant.drain());
++            return operation.then(receipt => {
++                if (!receipt || receipt.scope !== participant.scope || receipt.productionEligible !== false) {
++                    throw new TypeError(`Invalid scoped drain receipt: ${participant.name}`);
++                }
++                return Object.freeze({ participant: participant.name, scope: participant.scope });
++            });
++        });
++        let timeout;
++        const deadline = new Promise((_, reject) => {
++            timeout = setTimeout(() => {
++                state = 'failed';
++                reject(failure([new Error('Scoped server drain timed out')]));
++            }, timeoutMs);
++        });
++        const completed = Promise.allSettled(work).then(results => {
++            for (const result of results) if (result.status === 'rejected') errors.push(result.reason);
++            if (errors.length || state !== 'closing') throw failure(errors);
++            state = 'drained';
++            return Object.freeze({ schema: 1, kind: 'scoped-server-drain-result',
++                scopes: Object.freeze(results.map(result => result.value)),
++                fullApplicationConsistency: false, productionEligible: false });
++        });
++        flight = Promise.race([completed, deadline]).catch(error => {
++            state = 'failed';
++            throw error;
++        }).finally(() => clearTimeout(timeout));
++        return flight;
++    }
++    return Object.freeze({ stopAndDrain, get state() { return state; } });
++}
