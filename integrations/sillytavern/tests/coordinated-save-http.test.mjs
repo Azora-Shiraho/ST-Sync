@@ -35,7 +35,8 @@ async function fixture(t, failWrite = false, failBackup = false) {
     const pageFence = new CandidatePageFence(); const session = {};
     let route, gate, save;
     const login = () => {};
-    const serverContext = { stsyncPageFence: pageFence, cacheBuster: { middleware() {} }, shouldRedirectToLogin: () => false,
+    // Explicit control-disabled boundary: scheduled-save HTTP remains independent.
+    const serverContext = { stsyncControl: null, stsyncControlEnabled: false, stsyncPageFence: pageFence, cacheBuster: { middleware() {} }, shouldRedirectToLogin: () => false,
         fs: { promises: { readFile: async () => '<html><head><title>fixture</title></head><body></body></html>' } },
         path: { join: (...parts) => parts.join('/') }, serverDirectory: '/fixture', requireLoginMiddleware: login,
         app: { get: (_, __, handler) => { route = handler; }, use: handler => { if (handler !== login) gate = handler; } },

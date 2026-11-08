@@ -1,4 +1,4 @@
-// Actual private startup wiring and six real candidate controllers, not a browser handshake.
+// Actual private startup wiring and seven real candidate controllers, not a browser handshake.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -14,6 +14,9 @@ const tree = process.env.STSYNC_PATCHED_TREE;
 if (!tree) throw new Error('Missing actual patched tree');
 const { CandidatePageFence } = await import(pathToFileURL(path.join(tree, 'src/stsync/page-fence.mjs')));
 const { createScopedServerDrain } = await import(pathToFileURL(path.join(tree, 'src/stsync/server-drain-coordinator.mjs')));
+const {createCharacterUploadLifecycle, UPLOAD_SCOPE} = await import(pathToFileURL(path.join(tree, 'src/stsync/character-upload-lifecycle.mjs')));
+// Explicit unused multipart parser boundary. These tests exercise real lifecycle construction/drain, not parsing.
+const multer = () => ({single:()=>()=>{throw Error('Multipart parser not provisioned in this fixture');}});
 const source = fs.readFileSync(path.join(tree, 'src/server-main.js'), 'utf8');
 async function fixture(t) {
     const settings = await settingsFixture(t);
@@ -22,10 +25,14 @@ async function fixture(t) {
     const characters = await characterFixture(t, { realStorage: true });
     const groups = await groupWorldFixture(t, { enabled: false });
     const worlds = await groupWorldFixture(t, { name: 'worldinfo', enabled: false });
-    const start = source.indexOf('const stsyncScopedDrainEnabled =');
+    const start = source.indexOf('const stsyncControlEnabled =');
     const end = source.indexOf('const app = express();', start);
     assert.ok(start >= 0 && end > start);
+    // Evaluate the actual control flag with no transport opt-in in this private-drain fixture.
     const context = vm.createContext({
+        // Explicit pinned-dependency verification boundary; parser contract is tested separately.
+        bindPinnedUploadDependency:value=>value,stsyncCreateRequire:()=>({}),
+        path, cliArgs:{dataRoot:characters.dir}, UPLOADS_DIRECTORY:'uploads', multer, createCharacterUploadLifecycle, UPLOAD_SCOPE,
         process: { env: { STSYNC_OFFLINE_SCOPED_DRAIN: '1' } }, CandidatePageFence, createScopedServerDrain,
         enableStatsDrain: stats.ns.enableStatsDrain,
         enableSettingsBackupLifecycle: settings.api.enableSettingsBackupLifecycle,
@@ -34,13 +41,13 @@ async function fixture(t) {
         enableGroupWriteLifecycle: groups.ns.enableGroupWriteLifecycle,
         enableWorldInfoWriteLifecycle: worlds.ns.enableWorldInfoWriteLifecycle,
     });
-    vm.runInContext(source.slice(start, end), context);
+    vm.runInContext(source.slice(start, end).replaceAll('import.meta.url',JSON.stringify(pathToFileURL(path.join(tree,'src/server-main.js')).href)), context);
     const coordinator = vm.runInContext('stsyncScopedServerDrain', context);
     const pageFence = vm.runInContext('stsyncPageFence', context);
     return { settings, chats, stats, characters, groups, worlds, coordinator, pageFence };
 }
 
-test('actual private startup joins six controllers and waits accepted chat and migration work', async t => {
+test('actual private startup joins seven controllers and waits accepted chat and migration work', async t => {
     const f = await fixture(t);
     await f.settings.api.init(); await f.stats.ns.init(); await f.characters.read();
     await f.chats.save('before');
@@ -66,7 +73,7 @@ test('actual private startup joins six controllers and waits accepted chat and m
     migrationGate.resolve(); chatGate.resolve();
     await Promise.all([migration, chatSave]);
     const result = await closing;
-    assert.equal(result.scopes.length, 6);
+    assert.equal(result.scopes.length, 7);
     assert.equal(result.productionEligible, false); assert.equal(result.fullApplicationConsistency, false);
     assert.equal(f.chats.disk(), 'final');
     assert.equal(JSON.parse(fs.readFileSync(path.join(f.settings.root, 'settings.json'), 'utf8')).final, 2);

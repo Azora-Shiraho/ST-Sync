@@ -42,7 +42,8 @@ function browser(html) {
 function actualServerHooks(fence, shouldRedirectToLogin = () => false) {
     let route, paths, gate;
     const login = () => {};
-    const context = { stsyncPageFence: fence, cacheBuster: { middleware() {} }, shouldRedirectToLogin,
+    // Explicit control-disabled boundary: these tests cover the page/write gate only.
+    const context = { stsyncControl: null, stsyncControlEnabled: false, stsyncPageFence: fence, cacheBuster: { middleware() {} }, shouldRedirectToLogin,
         fs: { promises: { readFile: async () => template } }, path: { join: (...parts) => parts.join('/') }, serverDirectory: '/offline',
         requireLoginMiddleware: login,
         app: { get: (registeredPaths, _, handler) => { paths = registeredPaths; route = handler; }, use: handler => { if (handler !== login) gate = handler; } },
@@ -137,7 +138,7 @@ test('fresh server identity rejects a previous boot token even with unchanged se
 test('actual server placement precedes ping, proxy, multer and private route registration', () => {
     const position = serverMain.indexOf('app.use((request, response, next) => stsyncPageFence');
     assert.ok(position > serverMain.indexOf('app.use(requireLoginMiddleware);'));
-    for (const fragment of ["app.post('/api/ping'", "app.use('/proxy/:url(*)'", 'app.use(multer(', 'setupPrivateEndpoints(app);']) {
+    for (const fragment of ["app.post('/api/ping'", "app.use('/proxy/:url(*)'", 'app.use(stsyncUploadDrain ?', 'setupPrivateEndpoints(app);']) {
         assert.ok(position < serverMain.indexOf(fragment), fragment);
     }
     assert.ok(serverMain.includes("process.env.STSYNC_OFFLINE_PAGE_FENCE === '1'"));
@@ -171,12 +172,12 @@ test('isolated HTTP root and real file endpoint refuse missing/stale headers bef
 });
 
 test('actual candidate startup enables stats only under its explicit flag and before stats init', () => {
-    const snippet = extract(serverMain, "const stsyncScopedDrainEnabled =", 'const app = express();');
+    const snippet = extract(serverMain, "const stsyncControlEnabled =", 'const app = express();');
     for (const enabled of [false, true]) {
         let calls = 0;
-        const context = vm.createContext({ process: { env: enabled ? { STSYNC_OFFLINE_STATS_DRAIN: '1' } : {} },
+        const context = vm.createContext({ path:{join:(...parts)=>parts.join('/')},cliArgs:{dataRoot:'/fixture'},UPLOADS_DIRECTORY:'uploads', process: { env: enabled ? { STSYNC_OFFLINE_STATS_DRAIN: '1' } : {} },
             CandidatePageFence, enableStatsDrain: () => { calls++; return Object.freeze({ candidateOnly: true }); } });
-        vm.runInContext(snippet, context);
+        vm.runInContext(snippet.replaceAll('import.meta.url',JSON.stringify(pathToFileURL(join(tree,'src/server-main.js')).href)), context);
         assert.equal(calls, enabled ? 1 : 0);
         assert.equal(vm.runInContext('stsyncPageFence', context), null);
     }

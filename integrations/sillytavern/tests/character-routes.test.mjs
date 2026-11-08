@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { pathToFileURL } from 'node:url';
+const {bindCharacterUploadOperation}=await import(pathToFileURL(path.join(process.env.STSYNC_PATCHED_TREE,'src/stsync/character-upload-lifecycle.mjs')));
 import { fixture, deferred } from './helpers/character-disk-fixture.mjs';
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const source = fs.readFileSync(path.join(process.env.STSYNC_PATCHED_TREE, 'src/endpoints/characters.js'), 'utf8');
 function routes(f, overrides = {}) {
  const handlers = new Map();
- const context = vm.createContext({ diskCache:f.diskCache, fs, fsPromises:fs.promises, path,
+ const context = vm.createContext({ diskCache:f.diskCache, bindCharacterUploadOperation, fs, fsPromises:fs.promises, path,
   express:{Router:()=>({post(name,...chain){handlers.set(name,chain.at(-1));}})},
   sanitize:x=>x, getUniqueName:x=>x, validateAvatarUrlMiddleware(){},getFileNameValidationFunction:()=>()=>{},
   console:{info(){},error(){},warn(){},debug(){}}, invalidateThumbnail(){}, ...overrides });

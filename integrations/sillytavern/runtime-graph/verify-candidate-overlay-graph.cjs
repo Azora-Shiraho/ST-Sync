@@ -45,8 +45,8 @@ function transformHtml(bytes) {
 function validateBaseline(baseline) {
     if (baseline?.schema !== 2 || baseline.repository !== 'SillyTavern/SillyTavern'
         || baseline.commit !== COMMIT || baseline.status !== 'offline-candidate-only'
-        || !Array.isArray(baseline.files) || baseline.files.length !== 44) {
-        throw new Error('Expected fixed-commit offline candidate baseline with 44 outputs');
+        || !Array.isArray(baseline.files) || baseline.files.length !== 49) {
+        throw new Error('Expected fixed-commit offline candidate baseline with 49 outputs');
     }
     const seen = new Set();
     let originals = 0;
@@ -65,7 +65,7 @@ function validateBaseline(baseline) {
         }
         originals++;
     }
-    if (originals !== 21 || !seen.has(ENTRY)) throw new Error('Expected 21 original inputs and offline entry');
+    if (originals !== 22 || !seen.has(ENTRY)) throw new Error('Expected 22 original inputs and offline entry');
 }
 
 function validateMarker(bytes) {
@@ -173,7 +173,7 @@ function verifyOverlay(upstreamArg, patchedArg, baseline, manifest) {
             }
         }
     }
-    if (staticSet.size !== 19 || seen.size !== 177 || edges.length !== 994
+    if (staticSet.size !== 20 || seen.size !== 179 || edges.length !== 998
         || dynamic.length !== 2 || edges.filter(edge => !edge.resolved).length !== 27) {
         throw new Error(`Candidate fixed graph count guard failed: ${staticSet.size}/${seen.size}/${edges.length}/${dynamic.length}/${edges.filter(edge => !edge.resolved).length}`);
     }
@@ -185,7 +185,7 @@ function verifyOverlay(upstreamArg, patchedArg, baseline, manifest) {
         upstreamSourceSetDigest: upstreamReport.sourceSetDigest,
         baselineOutputSetDigest: digest(Buffer.from(JSON.stringify(outputs))),
         outputFilesVerified: outputs.length,
-        originalInputsVerified: 21,
+        originalInputsVerified: 22,
         marker,
         htmlTransform: { originalSha256: originalHtmlSha256,
             transformedSha256: digest(html), method: 'Pinned five module roots replaced with one offline entry; native input fence inserted after base before original scripts',

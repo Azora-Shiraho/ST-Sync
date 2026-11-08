@@ -129,7 +129,13 @@ test('actual offline entry waits for installation before application import; lat
         });
     }, {context});
     const entry = new vm.SourceTextModule(fs.readFileSync(path.join(tree, 'public/scripts/stsync-offline-entry.js'), 'utf8'), {context});
-    await entry.link(specifier => specifier.includes('core-event-bootstrap') ? gate : specifier.includes('offline-startup') ? startup : rendezvous);
+    // Explicit unused transport boundary. Entry must not automatically poll or report.
+    const controlReport = new vm.SyntheticModule(['reportUnsupportedControlRound'], function() {
+        this.setExport('reportUnsupportedControlRound', () => { throw new Error('Unexpected automatic control probe'); });
+    }, {context});
+    await entry.link(specifier => specifier.includes('core-event-bootstrap') ? gate
+        : specifier.includes('offline-startup') ? startup
+        : specifier.includes('stsync-control-report') ? controlReport : rendezvous);
     const evaluation = entry.evaluate();
     await Promise.resolve();
     assert.equal(f.control.state, 'installed');

@@ -1,7 +1,9 @@
-// Actual private startup wiring and six real candidate controllers, not a browser handshake.
+// Actual private startup wiring and seven real candidate controllers, not a browser handshake.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {EventEmitter} from 'node:events';
+import {PassThrough} from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -14,8 +16,11 @@ const tree = process.env.STSYNC_PATCHED_TREE;
 if (!tree) throw new Error('Missing actual patched tree');
 const { CandidatePageFence } = await import(pathToFileURL(path.join(tree, 'src/stsync/page-fence.mjs')));
 const { createScopedServerDrain } = await import(pathToFileURL(path.join(tree, 'src/stsync/server-drain-coordinator.mjs')));
+const {createCharacterUploadLifecycle, bindCharacterUploadOperation, UPLOAD_SCOPE} = await import(pathToFileURL(path.join(tree, 'src/stsync/character-upload-lifecycle.mjs')));
+// Explicit unused multipart parser boundary. These tests exercise real lifecycle construction/drain, not parsing.
+const multer = () => ({single:()=>()=>{throw Error('Multipart parser not provisioned in this fixture');}});
 const source = fs.readFileSync(path.join(tree, 'src/server-main.js'), 'utf8');
-async function fixture(t) {
+async function fixture(t, options={}) {
     // Failure intentionally rejects before every server write settles. Capture the
     // actual participant promises, not just the coordinator's deadline race, and
     // finish them before removing isolated directories.
@@ -43,10 +48,14 @@ async function fixture(t) {
     const characters = await characterFixture(t, { realStorage: true });
     const groups = await groupWorldFixture(t, { enabled: false });
     const worlds = await groupWorldFixture(t, { name: 'worldinfo', enabled: false });
-    const start = source.indexOf('const stsyncScopedDrainEnabled =');
-    const end = source.indexOf('const app = express();', start);
+    // Execute the real disabled control flag, without constructing its unrelated transport.
+    const start = source.indexOf('const stsyncControlEnabled =');
+    const end = source.indexOf('const stsyncControl =', start);
     assert.ok(start >= 0 && end > start);
     const context = vm.createContext({
+        // Explicit pinned-dependency verification boundary; parser contract is tested separately.
+        bindPinnedUploadDependency:value=>value,stsyncCreateRequire:()=>({}),
+        path, cliArgs:{dataRoot:characters.dir}, UPLOADS_DIRECTORY:'uploads', multer:options.multer??multer, createCharacterUploadLifecycle, UPLOAD_SCOPE,
         process: { env: { STSYNC_OFFLINE_SCOPED_DRAIN: '1' } }, CandidatePageFence, createScopedServerDrain:trackedCoordinator,
         enableStatsDrain: stats.ns.enableStatsDrain,
         enableSettingsBackupLifecycle: settings.api.enableSettingsBackupLifecycle,
@@ -55,10 +64,11 @@ async function fixture(t) {
         enableGroupWriteLifecycle: groups.ns.enableGroupWriteLifecycle,
         enableWorldInfoWriteLifecycle: worlds.ns.enableWorldInfoWriteLifecycle,
     });
-    vm.runInContext(source.slice(start, end), context);
+    vm.runInContext(source.slice(start, end).replaceAll('import.meta.url',JSON.stringify(pathToFileURL(path.join(tree,'src/server-main.js')).href)), context);
+    assert.equal(vm.runInContext('stsyncControlEnabled', context), false);
     const coordinator = vm.runInContext('stsyncScopedServerDrain', context);
     const pageFence = vm.runInContext('stsyncPageFence', context);
-    return { settings, chats, stats, characters, groups, worlds, coordinator, pageFence };
+    return { settings, chats, stats, characters, groups, worlds, coordinator, pageFence, uploads:vm.runInContext('stsyncUploadDrain',context) };
 }
 
 
@@ -66,8 +76,8 @@ import { createScopedBrowserParticipant, createScopedContinuityController } from
 import { actualEditFixture } from './helpers/actual-edit-fixture.mjs';
 // Explicit low-level composition doubles. Actual joint tests below use real modules.
 function lowLevelClosureDoubles(calls=[]) {
- const receipt={};let cached;
- return {inputFence:{freeze(){calls.push('input');return receipt;},assertFrozen(){return receipt;},accepts:r=>r===receipt,abort(){calls.push('input-abort');}},
+ const receipt={};let cached,drafted;
+ return {draftStorageParticipant:{stop(){calls.push('draft');},abort(){calls.push('draft-abort');},async drain(){return drafted={schema:1,scope:'composer-localStorage-only',productionEligible:false,fullStateComplete:false,exportReady:false};},assertCompleted:r=>assert.equal(r,drafted)},inputFence:{freeze(){calls.push('input');return receipt;},assertFrozen(){return receipt;},accepts:r=>r===receipt,abort(){calls.push('input-abort');}},
  browserCacheParticipant:{stop(){calls.push('cache');},abort(){calls.push('cache-abort');},async drain(){return cached={schema:1,scope:'token-and-itemized-cache-only',productionEligible:false,fullStateComplete:false};},assertCompleted:r=>assert.equal(r,cached)}};
 }
 async function browserFixture(f, options = {}) {
@@ -99,7 +109,7 @@ async function setup(t, options) {
     return {f,b,controller};
 }
 
-test('real scheduler, edit gate and generation ownership precede actual six-domain shutdown', async t => {
+test('real scheduler, edit gate and generation ownership precede actual seven-domain shutdown', async t => {
     const {f,b,controller} = await setup(t);
     const block = deferred();
     const generating = b.generation.run(async () => {await block.promise; b.log.push('generation-end');});
@@ -238,7 +248,7 @@ import { generationListenersFixture } from './helpers/generation-listeners-fixtu
 import { installJointEdit } from './helpers/joint-edit-fixture.mjs';
 function fSettingsSave(f,body){const {response}=f.settings.request('/save',body);assert.equal(response.code,200);}
 async function jointSetup(t,options={}) {
- const f=await fixture(t);await f.settings.api.init();await f.stats.ns.init();await f.characters.read();
+ const f=await fixture(t,options);await f.settings.api.init();await f.stats.ns.init();await f.characters.read();
  const log=[];
  const h=await generationListenersFixture(t,{generationBody:{choices:[{text:'answer'}]},...options,
   request:async(url,request,c)=>{
@@ -253,14 +263,14 @@ async function jointSetup(t,options={}) {
  h.c.power_user.reasoning.auto_parse=false;
  h.c.chat.push({mes:'before edit',name:'Character',is_user:false,extra:{},swipe_id:0,swipes:['before edit']});
  const e=installJointEdit(h),identity={};let current=identity;
- const b=createScopedBrowserParticipant({inputFence:h.inputFence,browserCacheParticipant:h.browserCacheParticipant,scheduler:e.scheduler,generation:h.c.authority.controller,
+ const b=createScopedBrowserParticipant({inputFence:h.inputFence,browserCacheParticipant:h.browserCacheParticipant,draftStorageParticipant:h.draftStorageParticipant,scheduler:e.scheduler,generation:h.c.authority.controller,
   edit:e.candidate,editRoot:e.root,documentIdentity:identity,currentDocument:()=>current,
   drainEvents:h.drainCoreGenerationEvents,abortEvents:h.profile.abortCoreGenerationEvents,
   assertEventsReady:()=>h.profile.requireCoreProfileReady(h.eventSource,[h.event_types.MESSAGE_EDITED,h.event_types.MESSAGE_UPDATED])});
  const controller=createScopedContinuityController({browser:b,server:f.coordinator});
  return {f,h,e,b,controller,log,stale:()=>{current={};}};
 }
-test('actual normal Generate, staged message edit and shared real callbacks precede six server drains',async t=>{
+test('actual normal Generate, staged message edit and shared real callbacks precede seven server drains',async t=>{
  const blocked=deferred(),entered=deferred();
  const j=await jointSetup(t,{request:async url=>{if(url==='/api/backends/text-completions/generate'){entered.resolve();await blocked.promise;}}});
  const generating=j.h.run();await entered.promise;
@@ -293,7 +303,7 @@ test('failure closing one root still synchronously attempts every browser admiss
   edit:{freeze(){calls.push('edit');},complete(){},cancel(){calls.push('cancel');},assertCompleted(){}},
   abortEvents(){calls.push('event-abort');},drainEvents(){calls.push('event-close');},assertEventsReady(){calls.push('events');},documentIdentity:boom,currentDocument:()=>boom});
  assert.throws(()=>browser.freeze(),/Browser freeze failed/);
- assert.deepEqual(calls,['input','generation','scheduler','edit','cache','events','input-abort','cache-abort','cancel','event-abort','event-close']);assert.equal(browser.state,'failed');
+ assert.deepEqual(calls,['input','generation','scheduler','edit','cache','draft','events','input-abort','cache-abort','draft-abort','cancel','event-abort','event-close']);assert.equal(browser.state,'failed');
 });
 
 for(const phase of ['generation','final-cache'])test(`actual joint cancellation during ${phase} cannot accept late completion`,async t=>{
@@ -319,7 +329,7 @@ for(const phase of ['generation','final-cache'])test(`actual joint cancellation 
  assert.throws(()=>j.e.gate.assert(),/frozen/);
 });
 
-test('actual shared edit descendant failure prevents final save and closes six server domains',async t=>{
+test('actual shared edit descendant failure prevents final save and closes seven server domains',async t=>{
  const j=await jointSetup(t);await j.h.settle(j.h.run());
  // Actual owned logprobs timer rejects at its DOM query boundary after model edit.
  j.h.logprobs.c.$=()=>{throw Error('edit-render-failed');};
@@ -414,7 +424,7 @@ for(const defect of ['stale-input','cache-driver-failure'])test(`actual ${defect
 
 test('actual cache participant receipt clone cannot substitute for its private completion',async t=>{
  const j=await jointSetup(t),cache=j.h.browserCacheParticipant;await j.h.settle(j.h.run());
- const b=createScopedBrowserParticipant({inputFence:j.h.inputFence,
+ const b=createScopedBrowserParticipant({inputFence:j.h.inputFence,draftStorageParticipant:j.h.draftStorageParticipant,
   browserCacheParticipant:{stop:cache.stop,abort:cache.abort,assertCompleted:cache.assertCompleted,async drain(options){return {...await cache.drain(options)};}},
   scheduler:j.e.scheduler,generation:j.h.c.authority.controller,edit:j.e.candidate,editRoot:j.e.root,
   documentIdentity:j.h.domDouble.doc,currentDocument:()=>j.h.domDouble.doc,
@@ -439,7 +449,7 @@ test('remaining absolute deadline includes real storage drain and rejects expire
  const j=await jointSetup(t);await j.h.settle(j.h.run());
  const original=Date.now;let offset=0;Date.now=()=>original()+offset;t.after(()=>{Date.now=original;});
  const cache=j.h.browserCacheParticipant;let receivedBudget;
- const b=createScopedBrowserParticipant({inputFence:j.h.inputFence,
+ const b=createScopedBrowserParticipant({inputFence:j.h.inputFence,draftStorageParticipant:j.h.draftStorageParticipant,
   browserCacheParticipant:{stop:cache.stop,abort:cache.abort,assertCompleted:cache.assertCompleted,async drain(options){
    receivedBudget=options.timeoutMs;const receipt=await cache.drain(options);offset+=5000;return receipt;
   }},scheduler:j.e.scheduler,generation:j.h.c.authority.controller,edit:j.e.candidate,editRoot:j.e.root,
@@ -453,14 +463,16 @@ test('remaining absolute deadline includes real storage drain and rejects expire
 
 // The browser receipt remains a live proof while the server is draining and
 // after return. Identity alone is never a durable authorization token.
-for (const defect of ['browser-abort','document-replacement','root-replacement','input-revocation','cache-revocation']) {
+for (const defect of ['browser-abort','document-replacement','root-replacement','input-revocation','cache-revocation','draft-revocation','draft-storage-tamper']) {
  function revoke(j) {
   const error=Error('proof-revoked:'+defect);
   if(defect==='browser-abort')j.b.abort(error);
   else if(defect==='document-replacement')j.stale();
   else if(defect==='root-replacement')j.h.domDouble.doc.documentElement={};
   else if(defect==='input-revocation')j.h.inputFence.abort(error);
-  else j.h.browserCacheParticipant.abort(error);
+  else if(defect==='cache-revocation')j.h.browserCacheParticipant.abort(error);
+  else if(defect==='draft-revocation')j.h.draftStorageParticipant.abort(error);
+  else j.h.drafts.set('alice_userInput','foreign');
  }
  test(`delayed server rejects ${defect} after browser drain`,async t=>{
   const j=await jointSetup(t);await j.h.settle(j.h.run());
@@ -490,3 +502,89 @@ for (const defect of ['browser-abort','document-replacement','root-replacement',
   assert.equal(controller.accepts(result),false);
  });
 }
+
+
+test('actual Generate clear, Ross listener and draft flush precede upload business completion and seven drains',async t=>{
+ const stream=new PassThrough(),parsed=deferred(),business=deferred();
+ // Multer parser contract boundary only. Real lifecycle creates wx files and owns pipeline cleanup.
+ const parser=options=>({single:field=>{
+  assert.equal(field,'avatar');return (request,response,callback)=>options.storage._handleFile(request,{stream},(error,info)=>{
+   request.file=info;callback(error);parsed.resolve();
+  });
+ }});
+ const j=await jointSetup(t,{multer:parser,draftWrite:()=>assert.equal(j.f.pageFence.diagnostic.state,'open')});
+ j.h.composer.dispatchEvent(new j.h.c.Event('input'));
+ const req=Object.assign(new EventEmitter(),{method:'POST',path:'/api/characters/create',
+  headers:{'content-type':'multipart/form-data; boundary=test'},readableEnded:true});
+ const res={headersSent:false,status(){return this;},send(){this.headersSent=true;return this;}};
+ // Execute the actual registered-route adapter. Only business image processing is replaced;
+ // its awaited leaf is the actual writeCharacterData function and real isolated filesystem.
+ const charactersSource=fs.readFileSync(path.join(tree,'src/endpoints/characters.js'),'utf8');
+ const begin=charactersSource.indexOf('function registerCharacterRoute(');
+ const end=charactersSource.indexOf("\nregisterCharacterRoute(",begin);
+ assert.ok(begin>=0&&end>begin);
+ let route;
+ const context=vm.createContext({diskCache:j.f.characters.diskCache,bindCharacterUploadOperation,
+  router:{post(_route,...chain){route=chain.at(-1);}}});
+ vm.runInContext(charactersSource.slice(begin,end),context);
+ context.work=async()=>{res.send();await business.promise;await j.f.characters.write();};
+ vm.runInContext("registerCharacterRoute('/create',work)",context);
+ const upload=j.f.uploads.middleware(req,res,()=>{route(req,res);});
+ stream.write('partial');
+ await j.h.settle(j.h.run());
+ assert.deepEqual(j.h.draftWrites,[['alice_userInput','hello']]);
+ const pending=j.controller.run();let done=false;pending.then(()=>{done=true;});
+ for(let n=0;n<80&&j.f.pageFence.diagnostic.state!=='closed';n++)await j.h.tick();
+ assert.equal(j.f.pageFence.diagnostic.state,'closed');
+ assert.deepEqual(j.h.draftWrites,[['alice_userInput','hello'],['alice_userInput','']]);
+ assert.equal(done,false);assert.equal(j.b.state,'drained');
+ stream.end('complete');await parsed.promise;await tick();assert.equal(res.headersSent,true);assert.equal(done,false);
+ business.resolve();await upload;const receipt=await j.h.settle(pending);
+ assert.equal(j.controller.accepts(receipt),true);assert.equal(receipt.exportReady,false);
+ assert.equal(fs.readFileSync(path.join(j.f.characters.characters,'a.png'),'utf8'),'card');
+ assert.deepEqual(fs.readdirSync(path.join(j.f.characters.dir,'uploads')),[]);
+});
+
+for(const defect of ['storage-write','synthetic-input','forged-clear','cloned-receipt'])test(`joint draft ${defect} fails closed without server success`,async t=>{
+ const j=await jointSetup(t);await j.h.settle(j.h.run());
+ if(defect==='storage-write')j.h.c.localStorage.setItem=()=>{throw false;};
+ if(defect==='synthetic-input'||defect==='forged-clear') {
+  j.h.draftStorageParticipant.stop();
+  assert.throws(()=>defect==='synthetic-input'?j.h.draftStorageParticipant.input({target:j.h.composer}):j.h.c.clearComposerForAcceptedGeneration({}));
+ }
+ let browser=j.b;
+ if(defect==='cloned-receipt') {
+  const d=j.h.draftStorageParticipant;
+  browser=createScopedBrowserParticipant({inputFence:j.h.inputFence,browserCacheParticipant:j.h.browserCacheParticipant,
+   draftStorageParticipant:{stop:d.stop,abort:d.abort,assertCompleted:d.assertCompleted,async drain(o){return {...await d.drain(o)};}},
+   scheduler:j.e.scheduler,generation:j.h.c.authority.controller,edit:j.e.candidate,editRoot:j.e.root,
+   documentIdentity:j.h.domDouble.doc,currentDocument:()=>j.h.domDouble.doc,
+   assertEventsReady:()=>{},drainEvents:j.h.drainCoreGenerationEvents,abortEvents:j.h.profile.abortCoreGenerationEvents});
+ }
+ const controller=createScopedContinuityController({browser,server:j.f.coordinator});
+ await assert.rejects(j.h.settle(controller.run()));await tick();
+ assert.equal(controller.state,'failed');assert.equal(browser.state,'failed');assert.equal(j.f.pageFence.diagnostic.state,'closed');
+ assert.throws(()=>j.h.draftStorageParticipant.assertCompleted({}));
+});
+
+test('absolute deadline includes synchronous draft storage work before server closure',async t=>{
+ const j=await jointSetup(t);await j.h.settle(j.h.run());
+ const now=Date.now;let offset=0;Date.now=()=>now()+offset;t.after(()=>{Date.now=now;});
+ const write=j.h.c.localStorage.setItem;
+ j.h.c.localStorage.setItem=(...args)=>{write(...args);offset+=5000;};
+ await assert.rejects(j.h.settle(j.controller.run({timeoutMs:4000})),/deadline/);await tick();
+ assert.equal(j.controller.state,'failed');assert.equal(j.b.state,'failed');
+ assert.equal(j.f.pageFence.diagnostic.state,'closed');
+});
+
+test('draft context change while actual generation is awaiting cannot be adopted as final state',async t=>{
+ const gate=deferred(),entered=deferred();
+ const j=await jointSetup(t,{request:async url=>{if(url==='/api/backends/text-completions/generate'){entered.resolve();await gate.promise;}}});
+ const generating=j.h.run();await entered.promise;
+ const closing=j.controller.run();closing.catch(()=>{});
+ j.h.composer.value='unowned late text';gate.resolve();
+ await j.h.settle(generating);
+ await assert.rejects(j.h.settle(closing),/draft-context-changed/);await tick();
+ assert.equal(j.controller.state,'failed');assert.equal(j.f.pageFence.diagnostic.state,'closed');
+ assert.equal(j.h.draftWrites.length,0);
+});

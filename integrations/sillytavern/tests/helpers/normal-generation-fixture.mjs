@@ -12,6 +12,8 @@ const noop=()=>{};const identity=x=>x;
 function setup(overrides={}) {
  const calls=[]; let input='hello', display='none';
  const c={console:{log:noop,debug:noop,trace:noop,error:noop},setTimeout,clearTimeout,structuredClone,AbortController,Date,
+ // Explicit composer-clear double for isolated generation tests; joint fixture replaces it with actual Ross binding.
+ clearComposerForAcceptedGeneration(){c.$('#send_textarea').val('');},
  isOfflineGenerationStartup:()=>true,requireSupportedNormalGeneration:noop,freezeCoreGenerationContext:noop,
  event_types:Object.fromEntries(['GENERATION_STARTED','GENERATION_AFTER_COMMANDS','MESSAGE_SENT','USER_MESSAGE_RENDERED','MESSAGE_RECEIVED','CHARACTER_MESSAGE_RENDERED','GENERATE_BEFORE_COMBINE_PROMPTS','GENERATE_AFTER_COMBINE_PROMPTS','GENERATE_AFTER_DATA','GENERATION_ENDED','ITEMIZED_PROMPTS_SAVED'].map(x=>[x,x])),
  eventSource:{emit:async(event,...args)=>{calls.push(['event',event,...args]);}},requireOwnedReady:noop,emitOwned:(bus,event,args)=>bus.emit(event,...args),

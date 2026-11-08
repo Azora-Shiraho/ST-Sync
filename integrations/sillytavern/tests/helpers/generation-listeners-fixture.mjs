@@ -25,7 +25,7 @@ export async function generationListenersFixture(t,options={}) {
  const state=globalThis[key]={modules:{},app:c};
  t.after(async()=>{delete globalThis[key];await rm(directory,{recursive:true,force:true});});
  await writeFile(join(directory,'package.json'),'{"type":"module"}');
- for(const name of ['public/lib/eventemitter.js','public/lib/st-sync-event-ownership.js','public/scripts/events.js','public/scripts/stsync-core-event-bootstrap.js','public/scripts/stsync-core-event-profile.js','public/scripts/stsync-offline-startup.js','public/scripts/stsync-generation-ownership.js','public/scripts/sync-edit-completion.js','public/scripts/stsync-browser-storage.js','public/scripts/stsync-cache-participant.js','public/scripts/stsync-input-fence.js']) {
+ for(const name of ['public/lib/eventemitter.js','public/lib/st-sync-event-ownership.js','public/scripts/events.js','public/scripts/stsync-core-event-bootstrap.js','public/scripts/stsync-core-event-profile.js','public/scripts/stsync-offline-startup.js','public/scripts/stsync-generation-ownership.js','public/scripts/sync-edit-completion.js','public/scripts/stsync-browser-storage.js','public/scripts/stsync-cache-participant.js','public/scripts/stsync-input-fence.js','public/scripts/stsync-draft-storage.js']) {
   await mkdir(join(directory,name,'..'),{recursive:true});await cp(join(candidate,name),join(directory,name));
  }
  const load=name=>import(pathToFileURL(join(directory,name)).href);
@@ -96,6 +96,30 @@ export async function generationListenersFixture(t,options={}) {
  for(const [file,name] of [['tokenizers.js','tokenCacheLifecycle'],['itemized-prompts.js','itemizedPromptsLifecycle']])
   await writeFile(join(directory,'public/scripts',file),`export const ${name}=globalThis[${JSON.stringify(key)}].app.${name};`);
  const {browserCacheParticipant}=await load('public/scripts/stsync-cache-participant.js');
+ // Actual Ross composer block/listener with explicit DOM/localStorage boundaries.
+ const {createDraftWriter}=await load('public/scripts/stsync-draft-storage.js');
+ const ross=await readFile(join(candidate,'public/scripts/RossAscends-mods.js'),'utf8');
+ const drafts=new Map(),draftWrites=[];
+ const composer={value:'hello',isConnected:true,ownerDocument:doc,style:{},
+  addEventListener(kind,callback){this.listener=callback;},
+  dispatchEvent(event){Object.defineProperty(event,'target',{value:this});if(!dispatchNativeInput(event.type).stopped)this.listener(event);return true;}};
+ doc.getElementById=id=>id==='send_textarea'?composer:null;
+ doc.body.dataset={};
+ const originalDollar=c.$;
+ c.$=selector=>{const result=originalDollar(selector);if(selector==='#send_textarea'){
+  result.val=function(value){if(value===undefined)return composer.value;composer.value=value;return this;};result[0]=composer;
+ }return result;};
+ Object.assign(c,{createDraftWriter,document:doc,sendTextArea:composer,cssAutofit:true,
+  Event:class{constructor(type){this.type=type;}},active_group:null,active_character:'char',
+  getCurrentUserHandle:()=> 'alice',debounce_timeout:{standard:100000},debounce:fn=>fn,
+  localStorage:{setItem(key,value){options.draftWrite?.(key,value);draftWrites.push([key,value]);drafts.set(key,value);},getItem:key=>drafts.get(key)??null}});
+ // createDraftWriter uses the actual module timer; long delay is cancelled by drain.
+ vm.runInContext(ross.slice(ross.indexOf('const getUserInputKey'),ross.indexOf('// Make the DIV')).replace(/^export /gm,'')+
+  '\n'+ross.slice(ross.indexOf('    draftWriter.bind(sendTextArea);'),ross.indexOf('\n    restoreUserInput();',ross.indexOf('    draftWriter.bind(sendTextArea);')))+
+  '\nvar jointDraftParticipant=draftStorageParticipant;',c);
+ const draftStorageParticipant=c.jointDraftParticipant;
+ t.after(()=>draftStorageParticipant.abort(Error('fixture disposed')));
+
  const tick=async()=>{await turn();await manager.tick();await logprobs.tick();await turn();};
  // Real filesystem operations can outlive any fixed number of event-loop turns
  // under the parallel suite. Pump UI timers until the observed promise settles,
@@ -120,5 +144,5 @@ export async function generationListenersFixture(t,options={}) {
    return await Promise.race([watched,deadline]);
   } finally {done=true;clearTimeout(timer);}
  };
- return {...h,...api,inputFence,browserCacheParticipant,dispatchNativeInput,domDouble:{doc,body,root},profile,receipt,macros,stateMacros,reasoning,manager,logprobs,app,tick,settle};
+ return {...h,...api,inputFence,browserCacheParticipant,draftStorageParticipant,composer,drafts,draftWrites,dispatchNativeInput,domDouble:{doc,body,root},profile,receipt,macros,stateMacros,reasoning,manager,logprobs,app,tick,settle};
 }

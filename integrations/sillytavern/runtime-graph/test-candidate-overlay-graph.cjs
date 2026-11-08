@@ -38,9 +38,9 @@ try {
     test('candidate closure and deterministic output ordering', () => {
         report = api.verifyOverlay(upstream, candidate, { ...baseline, files: [...baseline.files].reverse() }, manifest);
         assert.deepEqual(report, first);
-        assert.equal(report.staticReachableCount, 19);
-        assert.equal(report.literalImportReachableCount, 177);
-        assert.equal(report.edges.length, 994);
+        assert.equal(report.staticReachableCount, 20);
+        assert.equal(report.literalImportReachableCount, 179);
+        assert.equal(report.edges.length, 998);
         assert.equal(report.productionEnabled, false);
         assert.equal(report.runtimeExecuted, false);
         assert.equal(report.runtimeClosureComplete, false);
