@@ -8,25 +8,43 @@
       "path": "public/lib/eventemitter.js",
       "input_sha256": "a43e0c8b85efe8defd0c70d5f5ef4464b152d427233022393cfbfce562fcfc1e",
       "input_git_blob": "03dd3bd09bbcad054c2a977631b9ff6c377e78a0",
-      "output_sha256": "f0fcb172949826a96a2d3a64174949d033b20a9659d5599cd0ad5afe66d3b700"
+      "output_sha256": "c5ee0807d7e2be2b023bb26832368c2227f382b32bd33b76094903b3cca27164"
     },
     {
       "path": "public/lib/st-sync-event-ownership.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "b81282982fc2e117368bb3300fe26539c421d587f23cfa5c388150d65bc65e72"
+      "output_sha256": "f6ea546e46af5eca97e5df029f83a595a4086741a3f2e93d8cff0de62d0b547d"
     },
     {
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "925a9cc44c30d8cbd9164fac0330f4e6fe1698d862d89e4bcfa77c667d4f2572"
+      "output_sha256": "8a02ce6e6f9ba4ec231a954618693189d2774cc4da1468e2fa39ed6b0c4affcf"
+    },
+    {
+      "path": "public/scripts/PromptManager.js",
+      "input_sha256": "b0054793b763d92b265f5f487645b68b4eca0867cb5ad6b5deb1034004b2c1cc",
+      "input_git_blob": "20219dc45ffa232ef61ebbfac0836241f168a55a",
+      "output_sha256": "74d71d6eb1787c752ba1581cc00cf00cdf3832333d790b755bf1a079e5cbb3a7"
+    },
+    {
+      "path": "public/scripts/events.js",
+      "input_sha256": "2aa1c20f140fab8967e6f850bd6e253bd0aa6e7c6a2e0540778cb11dd0f3a6ea",
+      "input_git_blob": "852eaa7fc9e725f7646eb00f8d5f41c39307ef02",
+      "output_sha256": "b9bdb8cfb28a1a1d8252f6c2471a69d83bcd73aea3deaab4e313a53a8d650b1e"
     },
     {
       "path": "public/scripts/extensions.js",
       "input_sha256": "f5ee3fee55d52e8b7041ceafb260dba5a2b2dada53081f930045ab8b6447d30d",
       "input_git_blob": "3c1cd876e603a64af9bc74c6e63e93470d46c2a2",
       "output_sha256": "208339a21309f112ff2e3569e34007826fb9e0ec80edad90c292807767929f71"
+    },
+    {
+      "path": "public/scripts/extensions/regex/engine.js",
+      "input_sha256": "091bb3402a12552cf1754d6e4d2b44df38d3553aa374539896c716e78905d350",
+      "input_git_blob": "2b6bdc235816542c6348a558665804388f71e73b",
+      "output_sha256": "091bb3402a12552cf1754d6e4d2b44df38d3553aa374539896c716e78905d350"
     },
     {
       "path": "public/scripts/group-chats.js",
@@ -38,19 +56,55 @@
       "path": "public/scripts/itemized-prompts.js",
       "input_sha256": "945789e8dedfaa154b5973265e6a37b9e50ce9329b7327c1391f56913f46d257",
       "input_git_blob": "8bc9b78e5106ae9447d821265b57053bc0a08319",
-      "output_sha256": "a134f03e9380a49228a4d05a7286c4f58cde18ede1dd95aadda7c53d6f2e61f9"
+      "output_sha256": "4043bc357698c949beb20f4312d00c6b57660f8daaf2ebf94f007251c1d1f782"
+    },
+    {
+      "path": "public/scripts/logprobs.js",
+      "input_sha256": "970780e6384070ae177dfe13bb8e33f17758a21c8d4bff21a49830987da038d1",
+      "input_git_blob": "90a1c6904156ea8577ad7fad1ebf163553b3629d",
+      "output_sha256": "074481aaa77baf9daf3376d282cb1e74cba4b547419c1a6d7c2bed11bddf581c"
+    },
+    {
+      "path": "public/scripts/macros.js",
+      "input_sha256": "1926c394e22a35827f594a4c4bfb044ed4c80dcc911680875991a880f8e53f11",
+      "input_git_blob": "cbe174264179ba2e3432dfb37b5cbd4521718062",
+      "output_sha256": "1eb344ada1377d953cc8554046193b24eace503c6bbb12364cb2d2563b38acb8"
+    },
+    {
+      "path": "public/scripts/macros/definitions/state-macros.js",
+      "input_sha256": "6e21a98c580e4c79e95aafa2ffec048f3296f2a7a5c0ff3a60bcae3a7e5073b8",
+      "input_git_blob": "8a4b430e10d6d7d6db4e07fb4ef66125a672d4f7",
+      "output_sha256": "5098d0b7828bb9d441807c10f1b6b64f8fa668abb356862b27840bcd988175dc"
     },
     {
       "path": "public/scripts/reasoning.js",
       "input_sha256": "c489812f2598d1a4879b1a7287abde092741adafdf67f5b15cf18f2dd71d82d1",
       "input_git_blob": "c82e95fc1abc4d8547254886c758c8b926cf4453",
-      "output_sha256": "f744df788815f502c86238d5ebbe880ba9f7bbcb646f35dd445c6147b8dee8c3"
+      "output_sha256": "5ee9f2dfe68d1bcec3f7f91f9ab4f561e4d572be5ed4de7ca3e04f9e5e2c2caf"
     },
     {
       "path": "public/scripts/stats.js",
       "input_sha256": "92eec99668ba7bff3aafbd058083a9b209b2df4921e77f7ad568b20f1fcb8219",
       "input_git_blob": "abd04e27951bf6059c21f7c67243250781a7bd52",
       "output_sha256": "97412395c7731cbc431825c6a10bf5e2dc6fda5612cecaff2c6ef780de38c639"
+    },
+    {
+      "path": "public/scripts/stsync-core-event-bootstrap.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "87dd795d5995135a063ea21c68bc053cd6c0d1ada2004102ed715b2f009919ae"
+    },
+    {
+      "path": "public/scripts/stsync-core-event-profile.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "44c73a66c3f330fb76dccabda190a23af8d3d975503f5d2eb5f3320b1ceff690"
+    },
+    {
+      "path": "public/scripts/stsync-core-render-timer.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "98af83240556f7a0b7589551f8b498c21b990e724692663cc5568cfdc78908e5"
     },
     {
       "path": "public/scripts/stsync-generation-ownership.js",
@@ -203,6 +257,10 @@
     {
       "path": "patches/browser-ownership.patch",
       "sha256": "9d5bd1d70f3cd32991240292fe82d6467d87b04376fd11d6f8cba80cd0cad68c"
+    },
+    {
+      "path": "patches/core-listeners.patch",
+      "sha256": "10c381ff49334e880c5c35ee1fc99a746d28a8b7237294259ae4fd3b3bfb4b30"
     }
   ]
 }

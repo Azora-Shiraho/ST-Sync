@@ -1,0 +1,825 @@
+--- a/public/lib/eventemitter.js
++++ b/public/lib/eventemitter.js
+@@ -1,3 +1,4 @@
++import { isSelectedCoreEvent, rejectCoreLegacyMutation, emitCoreGenerationEvent, guardCoreEventEmission } from '../scripts/stsync-core-event-profile.js';
+ import { installAuditedEvents, isAudited, registerOwned, freezeOwned, emitOwned, drainOwned } from './st-sync-event-ownership.js';
+ 
+ // SPDX-License-Identifier: AGPL-3.0-or-later
+@@ -45,6 +46,7 @@
+  * @returns
+  */
+ EventEmitter.prototype.on = function (event, listener) {
++    rejectCoreLegacyMutation(this, event);
+     if (isAudited(this)) throw new Error('Use explicit owned registration before freeze; legacy mutation unsupported');
+     // Unknown event used by external libraries?
+     if (event === undefined) {
+@@ -69,6 +71,7 @@
+  * @param {function} listener Event listener
+  */
+ EventEmitter.prototype.makeLast = function (event, listener) {
++    rejectCoreLegacyMutation(this, event);
+     if (isAudited(this)) throw new Error('Use explicit owned registration before freeze; legacy mutation unsupported');
+     if (typeof this.events[event] !== 'object') {
+         this.events[event] = [];
+@@ -94,6 +97,7 @@
+  * @param {function} listener Event listener
+  */
+ EventEmitter.prototype.makeFirst = function (event, listener) {
++    rejectCoreLegacyMutation(this, event);
+     if (isAudited(this)) throw new Error('Use explicit owned registration before freeze; legacy mutation unsupported');
+     if (typeof this.events[event] !== 'object') {
+         this.events[event] = [];
+@@ -119,6 +123,7 @@
+  * @param {function} listener Event listener
+  */
+ EventEmitter.prototype.removeListener = function (event, listener) {
++    rejectCoreLegacyMutation(this, event);
+     if (isAudited(this)) throw new Error('Use explicit owned registration before freeze; legacy mutation unsupported');
+     var idx;
+ 
+@@ -136,6 +141,8 @@
+  * @param {string} event Event name
+  */
+ EventEmitter.prototype.emit = async function (event) {
++    guardCoreEventEmission(this, event);
++    if (isSelectedCoreEvent(this, event)) return emitCoreGenerationEvent(this, event, [].slice.call(arguments, 1));
+     if (isAudited(this)) return emitOwned(this, event, [].slice.call(arguments, 1));
+     let args = [].slice.call(arguments, 1);
+     if (localStorage.getItem('eventTracing') === 'true') {
+@@ -171,6 +178,7 @@
+  * This does not certify listeners or capture work they detach.
+  */
+ EventEmitter.prototype.emitStrict = async function (event, permittedListeners, ...args) {
++    rejectCoreLegacyMutation(this, event);
+     if (isAudited(this)) throw new Error('Caller identity lists are not audited ownership');
+     if (!Array.isArray(permittedListeners)) throw new Error('Listener roster required');
+     const listeners = typeof this.events[event] === 'object' ? this.events[event].slice() : [];
+@@ -186,6 +194,8 @@
+ };
+ 
+ EventEmitter.prototype.emitAndWait = function (event) {
++    guardCoreEventEmission(this, event);
++    if (isSelectedCoreEvent(this, event)) return emitCoreGenerationEvent(this, event, [].slice.call(arguments, 1));
+     if (isAudited(this)) return emitOwned(this, event, [].slice.call(arguments, 1));
+     let args = [].slice.call(arguments, 1);
+     if (localStorage.getItem('eventTracing') === 'true') {
+@@ -217,6 +227,7 @@
+ };
+ 
+ EventEmitter.prototype.once = function (event, listener) {
++    rejectCoreLegacyMutation(this, event);
+     if (isAudited(this)) throw new Error('Use explicit owned registration before freeze; legacy mutation unsupported');
+     this.on(event, function g() {
+         this.removeListener(event, g);
+@@ -224,7 +235,7 @@
+     });
+ };
+ 
+-EventEmitter.prototype.onOwned = function (event, callback, declaration) { return registerOwned(this, event, callback, declaration); };
++EventEmitter.prototype.onOwned = function (event, callback, declaration) { rejectCoreLegacyMutation(this, event); return registerOwned(this, event, callback, declaration); };
+ EventEmitter.prototype.freezeOwnedRegistry = function () { return freezeOwned(this); };
+ EventEmitter.prototype.drainOwnedEvents = function (options) { return drainOwned(this, options); };
+ 
+--- a/public/lib/st-sync-event-ownership.js
++++ b/public/lib/st-sync-event-ownership.js
+@@ -1,3 +1,4 @@
++import { isCoreProfileEmitter, requireCoreProfileReady, emitCoreGenerationEvent } from '../scripts/stsync-core-event-profile.js';
+ // SPDX-License-Identifier: AGPL-3.0-only
+ // Added 2026-11-08: opt-in scoped event ownership for the pinned SillyTavern candidate.
+ // Offline scoped ownership candidate. No callback identity is a completeness proof.
+@@ -45,6 +46,7 @@
+ }
+ // This validates only this instance's explicit owned registry, not callback safety.
+ export function requireOwnedReady(emitter, requiredEventNames = []) {
++    if (isCoreProfileEmitter(emitter)) return requireCoreProfileReady(emitter, requiredEventNames);
+     const s = requireState(emitter);
+     if (s.phase !== 'open') throw new Error('Owned registry must be frozen, open and healthy');
+     if (!Array.isArray(requiredEventNames) || requiredEventNames.some(name => typeof name !== 'string')) {
+@@ -108,6 +110,7 @@
+     });
+ }
+ export function emitOwned(emitter, event, args) {
++    if (isCoreProfileEmitter(emitter)) return emitCoreGenerationEvent(emitter, event, args);
+     const s = requireState(emitter);
+     if (s.phase !== 'open') throw new Error('Audited event admission closed');
+     return dispatch(emitter, s, event, args);
+--- a/public/script.js
++++ b/public/script.js
+@@ -7447,8 +7447,12 @@
+  *
+  * @returns {Promise<void>}
+  */
+-export async function saveChat({ chatName, withMetadata, mesId, force = false, chatData = undefined, strict = false } = {}) {
++export async function saveChat({ chatName, withMetadata, mesId, force = false, chatData = undefined, strict = false, assertContext = undefined } = {}) {
+     try {
++        if (assertContext !== undefined) {
++            if (!strict || typeof assertContext !== 'function' || selected_group) throw new Error('owned-save-options-unsupported');
++            assertContext();
++        }
+         if (selected_group) {
+             if (strict) return syncSaveResult(true, 'failed', 'group-chat-selected');
+             toastr.error(t`Operation was aborted to prevent data corruption.`, t`saveChat called for a group chat`);
+@@ -7501,10 +7505,12 @@
+                     force: force,
+                 }),
+             });
++            if (assertContext) assertContext();
+             const result = await fetch('/api/chats/save', saveChatRequest);
+     
+             if (result.ok) {
+                 if (strict && (await result.json())?.ok !== true) return syncSaveResult(true, 'failed', 'chat-save-unconfirmed');
++                if (assertContext) assertContext();
+                 return syncSaveResult(strict, 'saved');
+             }
+             if (strict) return syncSaveResult(true, 'failed', 'chat-http-failed');
+@@ -8219,6 +8225,7 @@
+ /** Offline partial prerequisite; requires an actually owned event registry and save scheduler. */
+ export function createMessageEditCompletionCandidate() {
+     return editCompletionGate.create(async (owner, div) => {
++        if (selected_group) throw new Error('owned-edit-group-unsupported');
+         const chatId = getCurrentChatId();
+         const messageId = this_edit_mes_id;
+         const message = chat[messageId];
+@@ -8244,7 +8251,7 @@
+             async emit(event, ...args) { check(); await emitOwned(eventSource, event, args); check(); },
+             async save() {
+                 check();
+-                const result = await saveChatConditionalImpl({ strict: true });
++                const result = await saveChatConditionalImpl({ strict: true, assertContext: check });
+                 check();
+                 if (result?.schema !== 1 || result?.status !== 'saved' || result?.scope !== 'server-save-only') throw new Error(result?.reason || 'edit-chat-save-failed');
+                 await saveTokenCache({ strict: true });
+@@ -9578,7 +9585,10 @@
+     coreSaveScheduler.ordinary();
+     return saveChatConditionalImpl(options);
+ }
+-async function saveChatConditionalImpl({ strict = false } = {}) {
++async function saveChatConditionalImpl({ strict = false, assertContext = undefined } = {}) {
++    if (assertContext !== undefined && (!strict || typeof assertContext !== 'function' || selected_group)) {
++        return syncSaveResult(strict, 'failed', 'owned-save-options-unsupported');
++    }
+     try {
+         await waitUntilCondition(() => !isChatSaving, DEFAULT_SAVE_EDIT_TIMEOUT, 100);
+     } catch {
+@@ -9587,6 +9597,10 @@
+     }
+ 
+     try {
++        if (assertContext) {
++            if (selected_group) throw new Error('owned-save-options-unsupported');
++            assertContext();
++        }
+         if (!coreSaveScheduler.active) cancelDebouncedChatSave();
+ 
+         isChatSaving = true;
+@@ -9595,7 +9609,7 @@
+         if (selected_group) {
+             result = await saveGroupChat(selected_group, true, false, { strict });
+         } else {
+-            result = await saveChat({ strict });
++            result = await saveChat({ strict, assertContext });
+         }
+ 
+         // Cache exports require a separate participant; this result covers server saves only.
+--- a/public/scripts/PromptManager.js
++++ b/public/scripts/PromptManager.js
+@@ -1,8 +1,11 @@
++import { createCoreGenerationDebounce, captureCoreRenderContext } from './stsync-core-render-timer.js';
++// Modified 2026-11-08: opt-in ownership of the pinned core generation callback.
++import { registerCoreGenerationListener } from './events.js';
+ 'use strict';
+ 
+ import { DOMPurify } from '../lib.js';
+ 
+-import { event_types, eventSource, is_send_press, main_api, substituteParams } from '../script.js';
++import { event_types, eventSource, is_send_press, main_api, getCurrentChatId, substituteParams } from '../script.js';
+ import { is_group_generating } from './group-chats.js';
+ import { Message, MessageCollection, TokenHandler } from './openai.js';
+ import { power_user } from './power-user.js';
+@@ -30,6 +33,8 @@
+ 
+ const DEFAULT_DEPTH = 4;
+ const DEFAULT_ORDER = 100;
++
++const stsyncCoreGenerationBindings = Object.create(null);
+ 
+ /**
+  * @enum {number}
+@@ -757,7 +762,12 @@
+         // Re-render when chat history changes.
+         eventSource.on(event_types.MESSAGE_DELETED, () => this.renderDebounced());
+         eventSource.on(event_types.MESSAGE_EDITED, () => this.renderDebounced());
+-        eventSource.on(event_types.MESSAGE_RECEIVED, () => this.renderDebounced());
++        const ownedRender = createCoreGenerationDebounce(
++            this.render.bind(this), debounce_timeout.relaxed,
++            () => captureCoreRenderContext(() => main_api, getCurrentChatId),
++        );
++        stsyncCoreGenerationBindings['promptManager.messageReceived'] = ownedRender;
++        registerCoreGenerationListener('promptManager.messageReceived', event_types.MESSAGE_RECEIVED, () => this.renderDebounced(), ownedRender);
+ 
+         // Re-render when chatcompletion settings change
+         eventSource.on(event_types.CHATCOMPLETION_SOURCE_CHANGED, () => this.renderDebounced());
+@@ -2142,3 +2152,8 @@
+     promptManagerDefaultPromptOrders,
+     Prompt,
+ };
++
++// Exact initialized functions used by the offline profile identity check.
++export function getStsyncCoreGenerationBindings() {
++    return Object.freeze({ ...stsyncCoreGenerationBindings });
++}
+--- a/public/scripts/events.js
++++ b/public/scripts/events.js
+@@ -1,3 +1,5 @@
++import { installCoreEventProfile } from './stsync-core-event-profile.js';
++export { registerCoreGenerationListener, isCoreGenerationProfileEnabled, hasCoreGenerationProfile, sealCoreGenerationProfile, drainCoreGenerationEvents } from './stsync-core-event-profile.js';
+ import { EventEmitter } from '../lib/eventemitter.js';
+ 
+ export const event_types = {
+@@ -111,3 +113,5 @@
+ };
+ 
+ export const eventSource = new EventEmitter([event_types.APP_READY, event_types.APP_INITIALIZED]);
++
++installCoreEventProfile(eventSource, event_types);
+--- a/public/scripts/itemized-prompts.js
++++ b/public/scripts/itemized-prompts.js
+@@ -1,3 +1,4 @@
++import { isCoreProfileEmitter, requireCoreProfileReady } from './stsync-core-event-profile.js';
+ import { isAudited, emitOwned } from '../lib/st-sync-event-ownership.js';
+ // SPDX-License-Identifier: AGPL-3.0-or-later
+ import { DiffMatchPatch, DOMPurify, localforage } from '../lib.js';
+@@ -52,9 +53,10 @@
+             return;
+         }
+ 
++        if (strict && isCoreProfileEmitter(eventSource)) requireCoreProfileReady(eventSource, [event_types.ITEMIZED_PROMPTS_SAVED]);
+         await promptStorage.setItem(chatId, itemizedPrompts);
+         if (strict) {
+-            if (isAudited(eventSource)) await emitOwned(eventSource, event_types.ITEMIZED_PROMPTS_SAVED, [{ chatId: chatId }]);
++            if (isAudited(eventSource) || isCoreProfileEmitter(eventSource)) await emitOwned(eventSource, event_types.ITEMIZED_PROMPTS_SAVED, [{ chatId: chatId }]);
+             else await eventSource.emitStrict(event_types.ITEMIZED_PROMPTS_SAVED, permittedListeners, { chatId: chatId });
+         } else {
+             await eventSource.emit(event_types.ITEMIZED_PROMPTS_SAVED, { chatId: chatId });
+--- a/public/scripts/logprobs.js
++++ b/public/scripts/logprobs.js
+@@ -1,3 +1,7 @@
++import { debounce_timeout } from './constants.js';
++import { createCoreGenerationDebounce, captureCoreRenderContext } from './stsync-core-render-timer.js';
++// Modified 2026-11-08: opt-in ownership of the pinned core generation callback.
++import { registerCoreGenerationListener } from './events.js';
+ import {
+     animation_duration,
+     chat,
+@@ -6,6 +10,8 @@
+     eventSource,
+     Generate,
+     getGeneratingApi,
++    getCurrentChatId,
++    main_api,
+     is_send_press,
+     isStreamingEnabled,
+     substituteParamsExtended,
+@@ -19,6 +25,8 @@
+ const TINTS = 4;
+ const MAX_MESSAGE_LOGPROBS = 100;
+ const REROLL_BUTTON = $('#logprobsReroll');
++
++const stsyncCoreGenerationBindings = Object.create(null);
+ 
+ /**
+  * Tuple of a candidate token and its logarithm of probability of being chosen
+@@ -606,9 +614,19 @@
+     $('#logprobsViewerClose').on('click', onToggleLogprobsPanel);
+     $('#option_toggle_logprobs').on('click', onToggleLogprobsPanel);
+     eventSource.on(event_types.CHAT_CHANGED, debouncedRender);
+-    eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, debouncedRender);
++    const ownedRender = createCoreGenerationDebounce(
++        renderAlternativeTokensView, debounce_timeout.standard,
++        () => captureCoreRenderContext(() => main_api, getCurrentChatId),
++    );
++    stsyncCoreGenerationBindings['logprobs.characterMessageRendered'] = ownedRender;
++    registerCoreGenerationListener('logprobs.characterMessageRendered', event_types.CHARACTER_MESSAGE_RENDERED, debouncedRender, ownedRender);
+     eventSource.on(event_types.IMPERSONATE_READY, debouncedRender);
+     eventSource.on(event_types.MESSAGE_DELETED, debouncedRender);
+     eventSource.on(event_types.MESSAGE_EDITED, debouncedRender);
+     eventSource.on(event_types.MESSAGE_SWIPED, debouncedRender);
+ }
++
++// Exact initialized functions used by the offline profile identity check.
++export function getStsyncCoreGenerationBindings() {
++    return Object.freeze({ ...stsyncCoreGenerationBindings });
++}
+--- a/public/scripts/macros.js
++++ b/public/scripts/macros.js
+@@ -1,3 +1,5 @@
++// Modified 2026-11-08: opt-in ownership of the pinned core generation callback.
++import { registerCoreGenerationListener } from './events.js';
+ import { Handlebars, moment, seedrandom, droll } from '../lib.js';
+ import { chat, chat_metadata, main_api, getMaxPromptTokens, getMaxContextTokens, getMaxResponseTokens, getCurrentChatId, substituteParams, eventSource, event_types, extension_prompts } from '../script.js';
+ import { timestampToMoment, isDigitsOnly, getStringHash, escapeRegex, uuidv4 } from './utils.js';
+@@ -8,6 +10,8 @@
+ import { inject_ids } from './constants.js';
+ import { initRegisterMacros, macros as macroSystem } from './macros/macro-system.js';
+ import { power_user } from './power-user.js';
++
++const stsyncCoreGenerationBindings = Object.create(null);
+ 
+ /**
+  * @typedef Macro
+@@ -725,10 +729,13 @@
+                 'Returns the type of the last generation (e.g., "normal", "swipe", "continue", "impersonate", "quiet").',
+             );
+ 
+-            eventSource.on(event_types.GENERATION_STARTED, (type, _params, isDryRun) => {
++            const trackLastGenerationType = (type, _params, isDryRun) => {
+                 if (isDryRun) return;
+                 lastGenerationType = type || 'normal';
+-            });
++            };
++            const ownedTrack = (_scope, ...args) => trackLastGenerationType(...args);
++            stsyncCoreGenerationBindings['macros.lastGenerationType'] = ownedTrack;
++            registerCoreGenerationListener('macros.lastGenerationType', event_types.GENERATION_STARTED, trackLastGenerationType, ownedTrack);
+ 
+             eventSource.on(event_types.CHAT_CHANGED, () => {
+                 lastGenerationType = '';
+@@ -745,3 +752,8 @@
+     // TODO: Needs to be moved once old macros are deprecated and removed
+     initRegisterMacros();
+ }
++
++// Exact initialized functions used by the offline profile identity check.
++export function getStsyncCoreGenerationBindings() {
++    return Object.freeze({ ...stsyncCoreGenerationBindings });
++}
+--- a/public/scripts/macros/definitions/state-macros.js
++++ b/public/scripts/macros/definitions/state-macros.js
+@@ -1,6 +1,10 @@
++// Modified 2026-11-08: opt-in ownership of the pinned core generation callback.
++import { registerCoreGenerationListener, isCoreGenerationProfileEnabled } from '../../events.js';
+ import { MacroRegistry, MacroCategory } from '../engine/MacroRegistry.js';
+ import { eventSource, event_types } from '../../events.js';
+ import { findExtension } from '/scripts/extensions.js';
++
++const stsyncCoreGenerationBindings = Object.create(null);
+ 
+ let lastGenerationTypeValue = '';
+ let lastGenerationTypeTrackingInitialized = false;
+@@ -11,11 +15,21 @@
+     }
+     lastGenerationTypeTrackingInitialized = true;
+ 
++    const trackLastGenerationType = (type, _params, isDryRun) => {
++        if (isDryRun) return;
++        lastGenerationTypeValue = type || 'normal';
++    };
++    if (isCoreGenerationProfileEnabled()) {
++        const ownedTrack = (_scope, ...args) => trackLastGenerationType(...args);
++        stsyncCoreGenerationBindings['stateMacros.lastGenerationType'] = ownedTrack;
++        // Registration failure must not be swallowed by the legacy test fallback.
++        registerCoreGenerationListener('stateMacros.lastGenerationType', event_types.GENERATION_STARTED, trackLastGenerationType, ownedTrack);
++    }
++
+     try {
+-        eventSource?.on?.(event_types.GENERATION_STARTED, (type, _params, isDryRun) => {
+-            if (isDryRun) return;
+-            lastGenerationTypeValue = type || 'normal';
+-        });
++        if (!isCoreGenerationProfileEnabled()) {
++            eventSource?.on?.(event_types.GENERATION_STARTED, trackLastGenerationType);
++        }
+ 
+         eventSource?.on?.(event_types.CHAT_CHANGED, () => {
+             lastGenerationTypeValue = '';
+@@ -55,3 +69,8 @@
+         },
+     });
+ }
++
++// Exact initialized functions used by the offline profile identity check.
++export function getStsyncCoreGenerationBindings() {
++    return Object.freeze({ ...stsyncCoreGenerationBindings });
++}
+--- a/public/scripts/reasoning.js
++++ b/public/scripts/reasoning.js
+@@ -1,3 +1,7 @@
++import { registerCoreGenerationListener } from './events.js';
++import { extension_settings } from './extensions.js';
++import { selected_group } from './group-chats.js';
++import { coreSaveContext } from '../script.js';
+ import { editCompletionGate } from './sync-edit-completion.js';
+ import {
+     moment,
+@@ -1573,8 +1577,37 @@
+     }
+ }
+ 
++// Callback identities are populated only by the actual application registration path.
++let stsyncCoreGenerationBindings;
++export function getStsyncCoreGenerationBindings() {
++    return stsyncCoreGenerationBindings;
++}
++
++// This intentionally narrow callback profile covers server saves, not browser caches.
++function captureReasoningContext(scope, idx) {
++    scope.assert();
++    if (selected_group || main_api !== 'textgenerationwebui'
++        || !Number.isInteger(idx) || idx !== chat.length - 1
++        || !extension_settings.disabledExtensions.includes('regex')
++        || document.querySelector(`.mes[mesid="${idx}"]`) !== null) {
++        throw new Error('reasoning-owned-branch-unsupported');
++    }
++    const context = coreSaveContext();
++    const messages = chat;
++    const message = chat[idx];
++    if (!message) throw new Error('reasoning-owned-message-missing');
++    return () => {
++        scope.assert();
++        if (context !== coreSaveContext() || chat !== messages || chat[idx] !== message
++            || selected_group || main_api !== 'textgenerationwebui') {
++            throw new Error('reasoning-owned-context-changed');
++        }
++    };
++}
++
+ function registerReasoningAppEvents() {
+-    const eventHandler = (/** @type {string} */ type, /** @type {number} */ idx) => {
++    const eventHandler = (/** @type {string} */ type, /** @type {number} */ idx, owned = null) => {
++        owned?.assertContext();
+         if (!power_user.reasoning.auto_parse) {
+             return;
+         }
+@@ -1605,12 +1638,14 @@
+             return;
+         }
+ 
++        const contentUpdated = !!parsedReasoning.reasoning || parsedReasoning.content !== message.mes;
++        // Do not create an unsaved extra object on the owned no-change path.
++        if (owned && !contentUpdated) return;
++
+         // Make sure the message has an extra object
+         if (!message.extra || typeof message.extra !== 'object') {
+             message.extra = {};
+         }
+-
+-        const contentUpdated = !!parsedReasoning.reasoning || parsedReasoning.content !== message.mes;
+ 
+         // If reasoning was found, add it to the message
+         if (parsedReasoning.reasoning) {
+@@ -1625,6 +1660,20 @@
+ 
+         if (contentUpdated) {
+             syncMesToSwipe();
++            if (owned) {
++                // The returned child remains in the same emitter task tree through the
++                // actual strict request. No detached debounce or cache exports occur.
++                return owned.scope.spawn(async (child) => {
++                    const assertContext = () => { child.assert(); owned.assertContext(); };
++                    assertContext();
++                    const result = await saveChatConditional({ strict: true, assertContext });
++                    assertContext();
++                    if (result?.schema !== 1 || result.status !== 'saved' || result.scope !== 'server-save-only') {
++                        throw new Error(result?.reason || 'reasoning-owned-save-unconfirmed');
++                    }
++                    return result;
++                });
++            }
+             saveChatDebounced();
+ 
+             // Find if a message already exists in DOM and must be updated
+@@ -1636,13 +1685,25 @@
+         }
+     };
+ 
+-    for (const event of [event_types.MESSAGE_RECEIVED, event_types.MESSAGE_UPDATED]) {
+-        eventSource.on(event, (/** @type {number} */ idx) => eventHandler(event, idx));
+-    }
+-
+-    for (const event of [event_types.GENERATION_STOPPED, event_types.GENERATION_ENDED, event_types.CHAT_CHANGED]) {
+-        eventSource.on(event, () => PromptReasoning.clearLatest());
+-    }
++    const ownedReceived = (scope, idx) => {
++        const assertContext = captureReasoningContext(scope, idx);
++        return eventHandler(event_types.MESSAGE_RECEIVED, idx, { scope, assertContext });
++    };
++    const ownedEnded = (scope) => { scope.assert(); PromptReasoning.clearLatest(); };
++    const ownedStopped = (scope) => { scope.assert(); PromptReasoning.clearLatest(); };
++    stsyncCoreGenerationBindings = Object.freeze({
++        'reasoning.messageReceived': ownedReceived,
++        'reasoning.generationEnded': ownedEnded,
++        'reasoning.generationStopped': ownedStopped,
++    });
++    registerCoreGenerationListener('reasoning.messageReceived', event_types.MESSAGE_RECEIVED,
++        (idx) => eventHandler(event_types.MESSAGE_RECEIVED, idx), ownedReceived);
++    eventSource.on(event_types.MESSAGE_UPDATED, (idx) => eventHandler(event_types.MESSAGE_UPDATED, idx));
++    registerCoreGenerationListener('reasoning.generationEnded', event_types.GENERATION_ENDED,
++        () => PromptReasoning.clearLatest(), ownedEnded);
++    registerCoreGenerationListener('reasoning.generationStopped', event_types.GENERATION_STOPPED,
++        () => PromptReasoning.clearLatest(), ownedStopped);
++    eventSource.on(event_types.CHAT_CHANGED, () => PromptReasoning.clearLatest());
+ 
+     eventSource.makeFirst(event_types.IMPERSONATE_READY, async () => {
+         if (!power_user.reasoning.auto_parse) {
+--- /dev/null
++++ b/public/scripts/stsync-core-event-bootstrap.js
+@@ -0,0 +1,13 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Offline candidate only. Import and select before importing the application's events module.
++let selected = false;
++let consumed = false;
++export function selectOfflineCoreEventProfile() {
++    if (consumed || selected) throw new Error('core-profile-fresh-page-required');
++    selected = true;
++}
++export function consumeCoreEventProfileSelection() {
++    if (consumed) throw new Error('core-profile-single-shared-emitter-required');
++    consumed = true;
++    return selected;
++}
+--- /dev/null
++++ b/public/scripts/stsync-core-event-profile.js
+@@ -0,0 +1,224 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Offline narrow shared-emitter candidate; neither a trusted loader nor full Generate support.
++import { consumeCoreEventProfileSelection } from './stsync-core-event-bootstrap.js';
++
++const expected = Object.freeze({
++    generation_started: Object.freeze(['macros.lastGenerationType', 'stateMacros.lastGenerationType']),
++    GENERATION_AFTER_COMMANDS: Object.freeze([]),
++    message_sent: Object.freeze([]),
++    user_message_rendered: Object.freeze([]),
++    worldinfo_entries_loaded: Object.freeze([]),
++    worldinfo_scan_done: Object.freeze([]),
++    world_info_activated: Object.freeze([]),
++    generate_before_combine_prompts: Object.freeze([]),
++    generate_after_combine_prompts: Object.freeze([]),
++    text_completion_settings_ready: Object.freeze([]),
++    generate_after_data: Object.freeze([]),
++    message_received: Object.freeze(['reasoning.messageReceived', 'promptManager.messageReceived']),
++    character_message_rendered: Object.freeze(['logprobs.characterMessageRendered']),
++    generation_ended: Object.freeze(['reasoning.generationEnded']),
++    generation_stopped: Object.freeze(['reasoning.generationStopped']),
++    itemized_prompts_saved: Object.freeze([]),
++});
++const states = new WeakMap();
++let shared;
++const own = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
++function poison(s, reason) {
++    if (!s.failed) { s.failed = true; s.failure = reason; }
++    s.phase = 'closed';
++    return reason;
++}
++function reject(s, message) { throw poison(s, new Error(message)); }
++function healthy(s) { if (s.failed) throw s.failure; }
++function state(emitter) {
++    const s = states.get(emitter);
++    if (!s) throw new Error('core-profile-not-selected-at-startup');
++    healthy(s);
++    return s;
++}
++export function installCoreEventProfile(emitter, eventTypes) {
++    if (shared) throw new Error('core-profile-shared-emitter-already-created');
++    shared = emitter;
++    if (!consumeCoreEventProfileSelection()) return;
++    for (const event of Object.keys(expected)) {
++        if (!Object.values(eventTypes).includes(event)) throw new Error('core-profile-event-schema-mismatch:' + event);
++    }
++    Object.freeze(eventTypes);
++    const s = { phase: 'registering', failed: false, roster: new Map(Object.keys(expected).map(e => [e, []])), tasks: new Set(), depth: 0 };
++    states.set(emitter, s);
++    // The legacy emit method is async and therefore wraps the tracked task in another promise.
++    // Observe that wrapper too: actual hideStopButton intentionally ignores its returned promise.
++    const originalEmit = emitter.emit;
++    Object.defineProperty(emitter, 'emit', { value: function (...args) {
++        const result = originalEmit.apply(this, args);
++        result.catch(() => {});
++        return result;
++    }, writable: false, configurable: false });
++    const events = emitter.events;
++    for (const event of Object.keys(expected)) {
++        const empty = new Proxy(Object.freeze([]), {
++            get(target, key, receiver) {
++                if (['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin'].includes(key)) return () => reject(s, 'core-profile-raw-array-mutation');
++                return Reflect.get(target, key, receiver);
++            },
++            set() { reject(s, 'core-profile-raw-array-mutation'); },
++            defineProperty() { reject(s, 'core-profile-raw-array-mutation'); },
++            deleteProperty() { reject(s, 'core-profile-raw-array-mutation'); },
++            setPrototypeOf() { reject(s, 'core-profile-raw-array-mutation'); },
++        });
++        Object.defineProperty(events, event, { value: empty, enumerable: true, writable: false, configurable: false });
++    }
++    // Relevant raw-array writes must fail even before freeze; unrelated legacy events retain their behavior.
++    const proxy = new Proxy(events, {
++        set(target, event, value) { if (own(expected, event)) reject(s, 'core-profile-raw-mutation'); return Reflect.set(target, event, value); },
++        defineProperty(target, event, descriptor) { if (own(expected, event)) reject(s, 'core-profile-raw-mutation'); return Reflect.defineProperty(target, event, descriptor); },
++        deleteProperty(target, event) { if (own(expected, event)) reject(s, 'core-profile-raw-mutation'); return Reflect.deleteProperty(target, event); },
++        setPrototypeOf() { reject(s, 'core-profile-prototype-mutation'); },
++    });
++    Object.defineProperty(emitter, 'events', { get: () => proxy, set() { reject(s, 'core-profile-events-replacement'); }, configurable: false });
++}
++export function isCoreProfileEmitter(emitter) { return states.has(emitter); }
++export function requireCoreProfileReady(emitter, requiredEvents) {
++    const s = state(emitter);
++    if (s.phase !== 'open') reject(s, 'core-profile-not-open');
++    if (!Array.isArray(requiredEvents) || !requiredEvents.length || requiredEvents.some(e => !own(expected, e))) reject(s, 'core-profile-explicit-selected-events-required');
++    assertContext(s);
++    return Object.freeze(requiredEvents.map(event => Object.freeze({ event,
++        listeners: Object.freeze(s.roster.get(event).map(row => Object.freeze({ id: row.slot, once: false }))) })));
++}
++export function isCoreGenerationProfileEnabled() { return Boolean(shared && states.has(shared)); }
++export const hasCoreGenerationProfile = isCoreGenerationProfileEnabled;
++export function isSelectedCoreEvent(emitter, event) { return states.has(emitter) && own(expected, event); }
++export function guardCoreEventEmission(emitter, event) {
++    const s = states.get(emitter);
++    if (!s || !s.context) return;
++    healthy(s);
++    // Transition notifications invalidate even if a caller restores the old values before the timer runs.
++    if (['main_api_changed', 'chat_id_changed', 'chatLoaded'].includes(event)) reject(s, 'core-profile-context-transition');
++    assertContext(s);
++}
++export function rejectCoreLegacyMutation(emitter, event) {
++    if (isSelectedCoreEvent(emitter, event)) reject(states.get(emitter), 'core-profile-unclassified-listener-mutation:' + event);
++}
++export function registerCoreGenerationListener(slot, event, legacyCallback, ownedCallback) {
++    if (!shared) throw new Error('core-profile-events-module-not-created');
++    if (!states.has(shared)) return shared.on(event, legacyCallback);
++    const s = state(shared);
++    if (s.phase !== 'registering') reject(s, 'core-profile-registration-closed');
++    if (!own(expected, event) || !expected[event].includes(slot) || typeof ownedCallback !== 'function') reject(s, 'core-profile-unexpected-slot');
++    const rows = s.roster.get(event);
++    if (rows.some(r => r.slot === slot)) reject(s, 'core-profile-duplicate-slot');
++    rows.push(Object.freeze({ slot, callback: ownedCallback }));
++}
++function contextSnapshot(app, groups) {
++    if (!app.settingsReady || app.main_api !== 'textgenerationwebui' || groups.selected_group || app.streamingProcessor || app.this_chid === undefined) throw new Error('core-profile-unsupported-context');
++    const id = app.getCurrentChatId();
++    if (typeof id !== 'string' || !id) throw new Error('core-profile-chat-identity-required');
++    return [app.main_api, app.this_chid, app.chat, app.chat_metadata, id];
++}
++function assertContext(s) {
++    healthy(s);
++    if (!s.context) reject(s, 'core-profile-not-sealed');
++    try {
++        const now = contextSnapshot(s.app, s.groups);
++        if (now.some((value, i) => value !== s.context[i])) throw new Error('core-profile-context-changed');
++    } catch (error) { throw poison(s, error); }
++}
++export async function sealCoreGenerationProfile() {
++    const s = state(shared);
++    if (s.phase !== 'registering') reject(s, 'core-profile-seal-once-only');
++    s.phase = 'sealing';
++    try {
++        // Fixed module paths, not a caller allowlist. These getters return the module's own captured identities.
++        const [macros, stateMacros, reasoning, promptManager, logprobs, app, groups] = await Promise.all([
++            import('./macros.js'), import('./macros/definitions/state-macros.js'), import('./reasoning.js'),
++            import('./PromptManager.js'), import('./logprobs.js'), import('../script.js'), import('./group-chats.js'),
++        ]);
++        healthy(s);
++        const identities = new Map();
++        for (const module of [macros, stateMacros, reasoning, promptManager, logprobs]) {
++            const bindings = module.getStsyncCoreGenerationBindings();
++            for (const [slot, callback] of Object.entries(bindings)) {
++                if (identities.has(slot) || typeof callback !== 'function') throw new Error('core-profile-invalid-module-binding');
++                identities.set(slot, callback);
++            }
++        }
++        if (identities.size !== Object.values(expected).flat().length) throw new Error('core-profile-module-binding-count');
++        for (const [event, slots] of Object.entries(expected)) {
++            const rows = s.roster.get(event);
++            if (rows.length !== slots.length || rows.some((row, i) => row.slot !== slots[i] || row.callback !== identities.get(slots[i]))) throw new Error('core-profile-roster-mismatch:' + event);
++            Object.freeze(rows);
++        }
++        s.app = app; s.groups = groups; s.context = contextSnapshot(app, groups);
++        s.phase = 'open';
++        return Object.freeze({ schema: 1, scope: 'shared-core-events-only', productionEligible: false,
++            roster: Object.freeze([...s.roster].map(([event, rows]) => Object.freeze({ event, slots: Object.freeze(rows.map(r => r.slot)) }))) });
++    } catch (error) { throw poison(s, error); }
++}
++function task(s, work) {
++    const promise = Promise.resolve().then(work);
++    s.tasks.add(promise);
++    promise.then(() => s.tasks.delete(promise), error => { poison(s, error); s.tasks.delete(promise); });
++    return promise;
++}
++async function invoke(emitter, s, callback, args) {
++    let live = true;
++    const children = [];
++    function assert() {
++        if (!live) reject(s, 'core-profile-expired-scope');
++        assertContext(s);
++    }
++    const scope = Object.freeze({
++        assert, assertContext: assert,
++        spawn(work) {
++            assert();
++            if (typeof work !== 'function') reject(s, 'core-profile-child-factory-required');
++            const child = task(s, () => invoke(emitter, s, work, []));
++            children.push(child); return child;
++        },
++        emit(event, ...values) { assert(); const child = dispatch(emitter, s, event, values); children.push(child); return child; },
++    });
++    let value, failed = false, failure;
++    try {
++        assert(); s.depth++;
++        let result;
++        try { result = callback.call(emitter, scope, ...args); } finally { s.depth--; }
++        value = await result;
++        assert();
++    } catch (error) { failed = true; failure = error; poison(s, error); }
++    finally { live = false; }
++    const outcomes = await Promise.allSettled(children);
++    if (failed) throw failure;
++    const rejected = outcomes.find(x => x.status === 'rejected');
++    if (rejected) throw rejected.reason;
++    healthy(s); return value;
++}
++function dispatch(emitter, s, event, args) {
++    if (!own(expected, event)) reject(s, 'core-profile-unselected-descendant-event');
++    assertContext(s);
++    return task(s, async () => {
++        for (const row of s.roster.get(event)) {
++            assertContext(s);
++            await invoke(emitter, s, row.callback, args);
++        }
++    });
++}
++export function emitCoreGenerationEvent(emitter, event, args) {
++    const s = state(emitter);
++    if (s.phase !== 'open') reject(s, 'core-profile-event-admission-closed');
++    return dispatch(emitter, s, event, args);
++}
++export async function drainCoreGenerationEvents({ timeoutMs = 1000 } = {}) {
++    const s = state(shared);
++    if (s.depth) reject(s, 'core-profile-reentrant-drain');
++    if (s.phase !== 'open' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) reject(s, 'core-profile-drain-phase-or-timeout');
++    s.phase = 'closed';
++    let timer;
++    try {
++        await Promise.race([
++            (async () => { while (s.tasks.size) await Promise.allSettled([...s.tasks]); assertContext(s); })(),
++            new Promise((_, rejectPromise) => { timer = setTimeout(() => rejectPromise(poison(s, new Error('core-profile-drain-timeout'))), timeoutMs); }),
++        ]);
++        return Object.freeze({ schema: 1, scope: 'shared-core-events-only', productionEligible: false, fullStateComplete: false });
++    } finally { clearTimeout(timer); }
++}
+--- /dev/null
++++ b/public/scripts/stsync-core-render-timer.js
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Added 2026-11-08: timers belonging to the offline core event profile.
++// This is not an ordinary Generate capability or a full-state export.
++export function captureCoreRenderContext(readApi, readChatId) {
++    const api = readApi();
++    const chatId = readChatId();
++    if (api !== 'textgenerationwebui' || typeof chatId !== 'string' || !chatId) {
++        throw new Error('Core render profile requires an active textgenerationwebui chat');
++    }
++    return () => {
++        if (readApi() !== api || readChatId() !== chatId) {
++            throw new Error('Core render context changed before timer execution');
++        }
++    };
++}
++
++export function createCoreGenerationDebounce(callback, delay, captureContext) {
++    let pending;
++    return (scope) => {
++        scope.assertContext();
++        const assertContext = captureContext();
++        assertContext();
++        // Superseded work is settled, not left pending in the previous owner.
++        if (pending) {
++            const previous = pending;
++            pending = undefined;
++            previous.live = false;
++            clearTimeout(previous.timer);
++            previous.resolve();
++        }
++        const record = { live: true, timer: undefined, resolve: undefined };
++        let childScope;
++        const completion = new Promise((resolve, reject) => {
++            record.resolve = resolve;
++            record.timer = setTimeout(() => {
++                if (!record.live || pending !== record) return;
++                record.live = false;
++                pending = undefined;
++                try {
++                    childScope.assertContext();
++                    assertContext();
++                    Promise.resolve(callback()).then(resolve, reject);
++                } catch (error) { reject(error); }
++            }, delay);
++        });
++        pending = record;
++        // A child observes rejection even if its parent listener does not await it.
++        try { return scope.spawn(child => { childScope = child; return completion; }); }
++        catch (error) {
++            record.live = false;
++            if (pending === record) pending = undefined;
++            clearTimeout(record.timer);
++            record.resolve();
++            throw error;
++        }
++    };
++}

@@ -19,19 +19,27 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{r
 const turn=()=>new Promise(r=>setImmediate(r));
 function context(extra={}) {const c={ console:{log(){},error(){},trace(){},debug(){}},localStorage:{getItem:()=>null}, ...extra};vm.createContext(c);return c;}
 async function loadEmitter(c, source = emitter) {
- let ownership;
- const module = new vm.SourceTextModule(source, { context: c });
- await module.link(async specifier => {
-  assert.equal(specifier, './st-sync-event-ownership.js');
-  ownership = new vm.SourceTextModule(await read(candidate, 'public/lib/st-sync-event-ownership.js'), { context: c });
-  return ownership;
+ const cache = new Map();
+ const create = (name, contents) => {
+  const module = new vm.SourceTextModule(contents, { context: c, identifier: name });
+  cache.set(name, module);
+  return module;
+ };
+ const root = path.resolve(candidate);
+ const entry = path.join(root, 'public/lib/eventemitter.js');
+ const module = create(entry, source);
+ await module.link(async (specifier, referencing) => {
+  const name = path.resolve(path.dirname(referencing.identifier), specifier);
+  assert.ok(name.startsWith(root + path.sep));
+  if (!cache.has(name)) create(name, await readFile(name, 'utf8'));
+  return cache.get(name);
  });
  await module.evaluate();
  c.EventEmitter = module.namespace.EventEmitter;
- if (ownership) {
-  c.isAudited = ownership.namespace.isAudited;
-  c.emitOwned = ownership.namespace.emitOwned;
- }
+ const ownership = cache.get(path.join(root, 'public/lib/st-sync-event-ownership.js'));
+ if (ownership) { c.isAudited = ownership.namespace.isAudited; c.emitOwned = ownership.namespace.emitOwned; }
+ const profile = cache.get(path.join(root, 'public/scripts/stsync-core-event-profile.js'));
+ if (profile) { c.isCoreProfileEmitter = profile.namespace.isCoreProfileEmitter; c.requireCoreProfileReady = profile.namespace.requireCoreProfileReady; }
 }
 function statsCode(s) {return [extract(s,'async function getStats('),extract(s,'function calculateGenTime('),extract(s,'async function updateStats('),extract(s,'function countWords('),extract(s,'async function statMesProcess(', '\nexport function initStats'),'var charStats = {};'].join('\n');}
 const data={avatar:{total_gen_time:0,user_msg_count:0,user_word_count:0,non_user_msg_count:0,non_user_word_count:0,date_first_chat:1}};

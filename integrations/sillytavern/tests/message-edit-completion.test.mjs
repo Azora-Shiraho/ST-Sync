@@ -8,6 +8,7 @@ if (!candidate) throw new Error('Missing patched fixture');
 const root = pathToFileURL(`${candidate}/`);
 const { EventEmitter } = await import(new URL('public/lib/eventemitter.js', root));
 const { requireOwnedReady, emitOwned, isAudited } = await import(new URL('public/lib/st-sync-event-ownership.js', root));
+const { isCoreProfileEmitter, requireCoreProfileReady } = await import(new URL('public/scripts/stsync-core-event-profile.js', root));
 const read = p => fs.readFileSync(new URL(p, root), 'utf8');
 const script = read('public/script.js');
 const reasoning = read('public/scripts/reasoning.js');
@@ -38,7 +39,7 @@ function setup({ failure, reasoningVisible=true, unknown=false }={}) {
     const c={console,setTimeout,clearTimeout, Promise, Object, WeakSet,
         chat:[message],chat_metadata:{},this_edit_mes_id:0,this_edit_mes_chname:'bot',getCurrentChatId:()=> 'chat-1',
         event_types:{MESSAGE_EDITED:'edited',MESSAGE_UPDATED:'updated',MESSAGE_REASONING_EDITED:'reasoning',ITEMIZED_PROMPTS_SAVED:'prompts'},
-        eventSource:unknown ? new EventEmitter() : events,requireOwnedReady,emitOwned,isAudited,
+        eventSource:unknown ? new EventEmitter() : events,requireOwnedReady,emitOwned,isAudited,isCoreProfileEmitter,requireCoreProfileReady,
         power_user:{trim_spaces:false}, regex_placement:{AI_OUTPUT:'ai',REASONING:'reasoning'},system_message_types:{NARRATOR:'narrator'},
         getRegexedString:x=>x,substituteParams:x=>x,extractMessageBias:()=>'',removeMacros:x=>x,ensureSwipes:()=>{},
         messageFormatting:x=>x,appendMediaToMessage:()=>{},addCopyToCodeBlocks:()=>{},showSwipeButtons:()=>log.push('show'),
