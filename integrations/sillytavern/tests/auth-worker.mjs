@@ -126,7 +126,7 @@ try {
   }
   console.log('PASS',mode);throw done;
  }
- const server={async stopAndDrain(){fence.closeAdmission();if(mode==='during-drain')await new Promise(r=>drainRelease=r);return {schema:1,kind:'scoped-server-drain-result',productionEligible:false,fullApplicationConsistency:false,scopes:['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat'].map(participant=>({participant,scope:'fixture-server-scope'}))}}};
+ const server={async stopAndDrain(){fence.closeAdmission();if(mode==='during-drain')await new Promise(r=>drainRelease=r);return {schema:1,kind:'scoped-server-drain-result',productionEligible:false,fullApplicationConsistency:false,scopes:['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat','accessLog'].map(participant=>({participant,scope:'fixture-server-scope'}))}}};
  const control=createPinnedScopedCommandControl({pageFence:fence,server,origin:'http://localhost',csrfEnabled:true});
  const run=control.begin({document,user:'alice',session:binding.session,job:'auth-test',timeoutMs:mode==='timeout'?15:2000});
  async function call(url,body){const res=response();await control.handle({method:'POST',path:url,headers:{origin:'http://localhost','sec-fetch-site':'same-origin','content-type':'application/json','x-csrf-token':request.session?.csrfToken,'x-stsync-page':document},session:request.session,user:request.user,body},res);return res;}

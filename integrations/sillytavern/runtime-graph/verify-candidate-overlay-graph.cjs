@@ -45,8 +45,8 @@ function transformHtml(bytes) {
 function validateBaseline(baseline) {
     if (baseline?.schema !== 2 || baseline.repository !== 'SillyTavern/SillyTavern'
         || baseline.commit !== COMMIT || baseline.status !== 'offline-candidate-only'
-        || !Array.isArray(baseline.files) || baseline.files.length !== 67) {
-        throw new Error('Expected fixed-commit offline candidate baseline with 67 outputs');
+        || !Array.isArray(baseline.files) || baseline.files.length !== 69) {
+        throw new Error('Expected fixed-commit offline candidate baseline with 69 outputs');
     }
     const seen = new Set();
     let originals = 0;
@@ -65,7 +65,7 @@ function validateBaseline(baseline) {
         }
         originals++;
     }
-    if (originals !== 32 || !seen.has(ENTRY)) throw new Error('Expected 32 original inputs and offline entry');
+    if (originals !== 33 || !seen.has(ENTRY)) throw new Error('Expected 33 original inputs and offline entry');
 }
 
 function validateMarker(bytes) {

@@ -46,7 +46,7 @@ vm.runInNewContext(slice+'}',{app,cookieSession,csrfSync,setUserDataMiddleware:c
 const page=new CandidatePageFence();
 const loginRoute=route('users-public.js','login'),logoutRoute=route('users-private.js','logout');
 let lastBinding,writeCount=0,releaseDrain;
-const serverDrain={async stopAndDrain(){page.closeAdmission();if(['during-drain','polling-budget'].includes(mode))await new Promise(r=>releaseDrain=r);return {schema:1,kind:'scoped-server-drain-result',productionEligible:false,fullApplicationConsistency:false,scopes:['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat'].map(participant=>({participant,scope:'fixture-server-scope'}))};}};
+const serverDrain={async stopAndDrain(){page.closeAdmission();if(['during-drain','polling-budget'].includes(mode))await new Promise(r=>releaseDrain=r);return {schema:1,kind:'scoped-server-drain-result',productionEligible:false,fullApplicationConsistency:false,scopes:['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat','accessLog'].map(participant=>({participant,scope:'fixture-server-scope'}))};}};
 let control;
 app.get('/',(req,res)=>{try{const html=page.renderDocument(req,'<head></head>',{controlTransport:true});lastBinding=page.controlDocument(html.match(/stsync-page-ticket" content="([^"]+)/)[1],req.user.profile.handle,req.session.stsyncDocumentSession);res.end(html);}catch{res.status(503).end();}});
 app.use((req,res,next)=>req.method==='POST'&&req.path==='/api/users/login'?(req.path='/login',loginRoute(req,res)):next());

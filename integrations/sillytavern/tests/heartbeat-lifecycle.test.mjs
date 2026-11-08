@@ -106,16 +106,17 @@ test('actual postSetupTasks starts the managed writer and does not execute the l
     assert.equal(f.callbacks.length, 1);
 });
 
-test('eighth actual heartbeat closes with seven explicit controller doubles and never claims directory exclusion', async t => {
+test('actual heartbeat closes with eight explicit controller doubles and never claims directory exclusion', async t => {
     const f = await fixture(t); f.controller.start();
     const names = ['settings', 'chats', 'stats', 'characters', 'groups', 'worldInfo', 'uploads'];
     const bindings = Object.fromEntries(names.map(name => [name, { scope: name, controller: name === 'settings'
         ? { stopAndDrain: async () => ({ scope: name, productionEligible: false }) }
         : { stop() {}, drain: async () => ({ scope: name, productionEligible: false }) } }]));
     bindings.heartbeat = { scope: f.namespace.HEARTBEAT_SCOPE, controller: f.controller };
+    bindings.accessLog = {scope:'fixture-access-log',controller:{stop(){},drain:async()=>({scope:'fixture-access-log',productionEligible:false})}};
     const coordinator = createScopedServerDrain({ pageFence: { closeAdmission() {} }, bindings });
     const result = await coordinator.stopAndDrain();
-    assert.equal(result.scopes.length, 8); assert.equal(result.fullApplicationConsistency, false);
+    assert.equal(result.scopes.length, 9); assert.equal(result.fullApplicationConsistency, false);
     f.advance(); f.callbacks[0].fn(); assert.equal(f.read().timestamp, 100);
 });
 

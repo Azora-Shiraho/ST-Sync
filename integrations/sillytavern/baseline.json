@@ -218,7 +218,7 @@
       "path": "public/scripts/stsync-scoped-browser-participant.mjs",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "605d781b048cb3048eeeec89ca84cb32c9f1814a661a7086836a2919db716aae"
+      "output_sha256": "38a5db1439f024f9a970919a84dc26963e74368b5abae52a26aa15a62f0a4843"
     },
     {
       "path": "public/scripts/stsync-scoped-command-client.js",
@@ -311,10 +311,22 @@
       "output_sha256": "3aa3b7bc5f3bcc069a17445ae484025038b2650c99aa8530f9afd0ea66f65651"
     },
     {
+      "path": "src/middleware/accessLogWriter.js",
+      "input_sha256": "e4ef15d967f1dc277f781b59dbcdd87ba85b57608d7fc68aac29cd3b0f40c762",
+      "input_git_blob": "2bfef1515cc3f53a73611e6af9772b91b8963384",
+      "output_sha256": "99a6f02d56c6122f4a390e3e42547fa507178da37969341c8b07267bc87afefe"
+    },
+    {
       "path": "src/server-main.js",
       "input_sha256": "567d8a9d52e70816e74f119409933f2b42ad03132d7ef01f8db3ae145c2fe7bf",
       "input_git_blob": "bcf5bed8d6248af1db5ed0d59796e2c284bde95b",
-      "output_sha256": "595e63b7145629b29b01e8efa0b168b15b73a0dd047e7382dd772d584022f0f3"
+      "output_sha256": "e52d44361872661fd224e5f934d4b460c6ae14e5056b1dd3cbf3a452b058654d"
+    },
+    {
+      "path": "src/stsync/access-log-lifecycle.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "17a793baa978d8a841a1dd9759006371bb1a45ad5f5da33deb7f20de7b311e32"
     },
     {
       "path": "src/stsync/authenticated-control.mjs",
@@ -380,13 +392,13 @@
       "path": "src/stsync/scoped-command-control.mjs",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "da7ac7141e48228673c41508be4f2210943c1f9170e7d39d4cc54f8250bd456f"
+      "output_sha256": "5a1264610a5fd5eb0cfd7acd1ea44f2f1bfd184c15dbba4834a6c137f7472391"
     },
     {
       "path": "src/stsync/server-drain-coordinator.mjs",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "e09c17f25be6d7e9e7fd7f4ed53778f3cf8be51fa9bee73509c87f88f754b0bb"
+      "output_sha256": "7356a0d67278c35b88763c89fe94ecefa01864f29c35b772177c7501eb7402c4"
     },
     {
       "path": "src/stsync/settings-backup-lifecycle.mjs",
@@ -463,6 +475,10 @@
     {
       "path": "patches/authorization-budget-heartbeat.patch",
       "sha256": "3d5305b2a6c4e90533e1ab1e0b937a9aedc5e3bab1402d35f175ae9aabf57c28"
+    },
+    {
+      "path": "patches/access-log-closure.patch",
+      "sha256": "7adb7c9927b38b6ea3d022f7c4c0f0e13f2acc8fe1e2c8a6f4ea62025cb64a2a"
     }
   ]
 }

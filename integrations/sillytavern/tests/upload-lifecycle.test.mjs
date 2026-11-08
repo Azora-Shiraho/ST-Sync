@@ -73,13 +73,14 @@ test('late handle after parser callback is rejected before file creation',async 
     await new Promise(resolve=>storage._handleFile(req,{stream:new PassThrough()},error=>{assert.match(error.message,/Unowned/);resolve();}));
     assert.deepEqual(await fs.promises.readdir(f.directory),[]);
 });
-test('eight-participant coordinator deadline stays failed after late successful upload settlement',async t=>{
+test('nine-participant coordinator deadline stays failed after late successful upload settlement',async t=>{
     const gate=defer();const f=await fixture(t,(_s,_r,cb)=>cb());
     const task=f.upload.middleware(f.req,f.res,handoff(f,()=>gate.promise));await tick();
     const names=['settings','chats','stats','characters','groups','worldInfo'];
     const bindings=Object.fromEntries(names.map(name=>[name,{scope:name,controller:name==='settings'?{stopAndDrain:async()=>({scope:name,productionEligible:false})}:{stop(){},drain:async()=>({scope:name,productionEligible:false})}}]));
     bindings.uploads={scope:UPLOAD_SCOPE,controller:f.upload};
     bindings.heartbeat={scope:'fixture-heartbeat',controller:{stop(){},drain:async()=>({scope:'fixture-heartbeat',productionEligible:false})}};
+    bindings.accessLog={scope:'fixture-access-log',controller:{stop(){},drain:async()=>({scope:'fixture-access-log',productionEligible:false})}};
     const coordinator=createScopedServerDrain({pageFence:{closeAdmission(){}},bindings});
     await assert.rejects(coordinator.stopAndDrain({timeoutMs:5}),/failed/);gate.resolve();await task;await tick();assert.equal(coordinator.state,'failed');
 });

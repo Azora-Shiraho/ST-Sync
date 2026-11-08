@@ -4,7 +4,7 @@
 
 ## 来源与许可
 
-SillyTavern 上游固定提交为 06bde939fb1e9c4c8d8641d810f0a916b5bce127；基线为第十四份预算与 heartbeat 顺序补丁生成的候选。baseline-inputs.json 记录执行输入摘要；该文件自身不授予执行资格。统一检查先由固定清单准备并验证完整候选，再传入夹具，单独运行也必须先完成这一外部验证。后续候选需另外复核。
+SillyTavern 上游固定提交为 06bde939fb1e9c4c8d8641d810f0a916b5bce127；基线为第十五份访问日志顺序补丁生成的候选。baseline-inputs.json 记录执行输入摘要；该文件自身不授予执行资格。统一检查先由固定清单准备并验证完整候选，再传入夹具，单独运行也必须先完成这一外部验证。后续候选需另外复核。
 
 按固定 package-lock.json 的实际嵌套依赖解析，cookie-session 与 csrf-sync 共十五个包位置；加上 Express 后为八十五个包位置。lock-inventory.json 保存全部版本、npm resolved、integrity、依赖边及锁文件摘要，不把不同位置的 debug、safe-buffer 或 mime-types 错并为顶层版本。
 
@@ -22,7 +22,7 @@ cookie-session、cookies、keygrip、tsscmp、debug、ms、safe-buffer、depd、
 
 直接执行候选 server-main 的 cookie/CSRF 配置段、退出优先路由段及实际 ping 会话写入函数；执行固定 users 的初始化、密码哈希、版本、setUserData 和 requireLogin，以及原始密码登录与退出处理函数。page fence 与固定授权/control 模块直接导入。实际 ping extend 写入会话 touch，再由真实 cookie-session 签名回写并经客户端解码断言。
 
-Express 没有安装，也没有被复制或模拟为真实实现。最小路由适配器负责路径挂载、响应便捷方法和 JSON 请求体读取；账号函数仍由真实源文本定向提取执行，未启动完整 users 模块或 server-main。限流器、路径配置及八域 server drain 返回值仍为显式夹具。不能把本批当作 Express、完整服务、设置文件写入、八域真实排空或浏览器验收。
+Express 没有安装，也没有被复制或模拟为真实实现。最小路由适配器负责路径挂载、响应便捷方法和 JSON 请求体读取；账号函数仍由真实源文本定向提取执行，未启动完整 users 模块或 server-main。限流器、路径配置及九域 server drain 返回值仍为显式夹具。不能把本批当作 Express、完整服务、设置文件写入、九域真实排空或浏览器验收。
 
 ## 验证结果
 
@@ -32,7 +32,7 @@ Express 没有安装，也没有被复制或模拟为真实实现。最小路由
 
 run-verification.sh 需要显式传入已经验证的候选树 STSYNC_PATCHED_TREE 和既有 node-persist 源码夹具 STSYNC_VENDOR。脚本只在每个子进程的独立临时目录复制已验证依赖、产生 CSRF 类型擦除派生文件并运行测试，无安装或网络步骤。test-results.txt 为基线结果。
 
-完整 Express 八十五包路线、完整模块启动、生产实例、持久浏览器、Windows/Android 闭环及外部写者排除仍未验证。候选 server drain 新增域时，须同步显式夹具并重新执行本组测试，不得以旧八域结果替代新域验证。
+完整 Express 八十五包路线、完整模块启动、生产实例、持久浏览器、Windows/Android 闭环及外部写者排除仍未验证。候选 server drain 新增域时，须同步显式夹具并重新执行本组测试，不得以旧九域结果替代新域验证。
 
 ## 执行前验证及整合
 

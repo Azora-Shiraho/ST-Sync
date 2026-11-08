@@ -17,7 +17,7 @@ function fixture(origin='http://localhost') {
  const identity=pageFence.controlDocument(document,user.profile.handle,session.stsyncDocumentSession);
  let live=true, stops=0, release;
  let blocker=Promise.resolve();
- const server={async stopAndDrain(){stops++;pageFence.closeAdmission();await blocker;return {schema:1,kind:'scoped-server-drain-result',productionEligible:false,fullApplicationConsistency:false,scopes:['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat'].map(participant=>({participant,scope:'explicit-fixture-'+participant}))};}};
+ const server={async stopAndDrain(){stops++;pageFence.closeAdmission();await blocker;return {schema:1,kind:'scoped-server-drain-result',productionEligible:false,fullApplicationConsistency:false,scopes:['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat','accessLog'].map(participant=>({participant,scope:'explicit-fixture-'+participant}))};}};
  const control=createScopedCommandControl({pageFence,server,origin,csrfEnabled:true,liveAuthorization:()=>live});
  const args={document,user:user.profile.handle,session:session.stsyncDocumentSession,job:'fixture-job',timeoutMs:1500};
  async function request(path,body,overrides={}) {

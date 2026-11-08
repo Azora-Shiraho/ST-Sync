@@ -1,15 +1,15 @@
 {
-  "base": "stage14 budget-heartbeat-final prepared candidate",
+  "base": "fifteen-patch access-log prepared candidate",
   "upstreamCommit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
   "files": {
-    "src/server-main.js": "595e63b7145629b29b01e8efa0b168b15b73a0dd047e7382dd772d584022f0f3",
+    "src/server-main.js": "e52d44361872661fd224e5f934d4b460c6ae14e5056b1dd3cbf3a452b058654d",
     "src/users.js": "088abc8e9e8b422288a06671e58aec7c897b9e71384232dc9cc7daba1c02cbba",
     "src/endpoints/users-public.js": "add9bf9df232494c3ca5a470599ea9faa5343baccace944abc778cd654221865",
     "src/endpoints/users-private.js": "01f4037f1443c75639a3e65fd19d2697123f0a1ee6570e802517623a6bf84718",
     "src/stsync/page-fence.mjs": "76df05b307f2459506a70012cd434deae6f36bd12072186353ad2bfb36ce3cfc",
     "src/stsync/pinned-authorization.mjs": "7c996a395c02a18b7ad058b0c2ea9c78f8c3bbabb4634f444fb17a6053da7f75",
     "src/stsync/pinned-scoped-command.mjs": "63af30853bc76837649c206c91f35498e7191d8268e29ea8e6b5fb3f4adac3ca",
-    "src/stsync/scoped-command-control.mjs": "da7ac7141e48228673c41508be4f2210943c1f9170e7d39d4cc54f8250bd456f"
+    "src/stsync/scoped-command-control.mjs": "5a1264610a5fd5eb0cfd7acd1ea44f2f1bfd184c15dbba4834a6c137f7472391"
   },
   "productionEligible": false,
   "fullApplicationConsistency": false,

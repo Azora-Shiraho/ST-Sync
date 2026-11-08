@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 const tree = process.env.STSYNC_PATCHED_TREE;
 if (!tree) throw new Error('Missing actual patched tree');
 const { createScopedServerDrain } = await import(pathToFileURL(path.join(tree, 'src/stsync/server-drain-coordinator.mjs')));
-const names = ['settings', 'chats', 'stats', 'characters', 'groups', 'worldInfo', 'uploads', 'heartbeat'];
+const names = ['settings', 'chats', 'stats', 'characters', 'groups', 'worldInfo', 'uploads', 'heartbeat', 'accessLog'];
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 function fixture(options = {}) {
     const calls = [];
@@ -20,11 +20,11 @@ function fixture(options = {}) {
     return { calls, bindings, pageFence, coordinator: createScopedServerDrain({ pageFence, bindings }) };
 }
 
-test('all eight admissions close synchronously before drains run; result is explicitly partial', async () => {
+test('all nine admissions close synchronously before drains run; result is explicitly partial', async () => {
     const f = fixture(); const pending = f.coordinator.stopAndDrain();
     assert.deepEqual(f.calls, ['pages', ...names.map(name => `stop:${name}`)]);
     const result = await pending;
-    assert.equal(result.scopes.length, 8); assert.equal(result.productionEligible, false);
+    assert.equal(result.scopes.length, 9); assert.equal(result.productionEligible, false);
     assert.equal(result.fullApplicationConsistency, false); assert.equal(f.coordinator.state, 'drained');
     assert.equal(f.coordinator.stopAndDrain(), pending); assert.equal(f.coordinator.resume, undefined);
 });
@@ -39,7 +39,7 @@ test('missing or unknown bindings and invalid controller shapes are rejected bef
 test('async page close is observed but never accepted as closed admission', async () => {
     const gate = deferred(); const f = fixture({ pages: () => gate.promise });
     await assert.rejects(f.coordinator.stopAndDrain(), error => error.errors.some(e => /Asynchronous page/.test(e.message)));
-    assert.equal(f.calls.filter(item => item.startsWith('stop:')).length, 8);
+    assert.equal(f.calls.filter(item => item.startsWith('stop:')).length, 9);
     gate.reject(new Error('late close rejection'));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(f.coordinator.state, 'failed');
@@ -48,7 +48,7 @@ test('async page close is observed but never accepted as closed admission', asyn
 test('one synchronous stop failure cannot prevent other components from closing', async () => {
     const f = fixture({ stop: name => { if (name === 'stats') throw undefined; } });
     await assert.rejects(f.coordinator.stopAndDrain(), error => error.errors.includes(undefined));
-    assert.equal(f.calls.filter(item => item.startsWith('stop:')).length, 8);
+    assert.equal(f.calls.filter(item => item.startsWith('stop:')).length, 9);
     assert.equal(f.coordinator.state, 'failed');
 });
 
@@ -86,7 +86,7 @@ test('timeout remains terminal after late drain success and does not reopen admi
 test('captured controller methods cannot be swapped after construction', async () => {
     const f = fixture(); f.bindings.chats.controller.stop = () => assert.fail('replacement stop');
     f.bindings.chats.controller.drain = () => assert.fail('replacement drain');
-    const result = await f.coordinator.stopAndDrain(); assert.equal(result.scopes.length, 8);
+    const result = await f.coordinator.stopAndDrain(); assert.equal(result.scopes.length, 9);
 });
 
 test('invalid timeout leaves admissions open and synchronous reentry fails closed', async () => {
@@ -94,5 +94,5 @@ test('invalid timeout leaves admissions open and synchronous reentry fails close
     let coordinator;
     const g = fixture({ stop: name => { if (name === 'stats') coordinator.stopAndDrain(); } }); coordinator = g.coordinator;
     await assert.rejects(coordinator.stopAndDrain(), error => error.errors.some(e => /already closing/.test(e.message)));
-    assert.equal(g.calls.filter(item => item.startsWith('stop:')).length, 8);
+    assert.equal(g.calls.filter(item => item.startsWith('stop:')).length, 9);
 });

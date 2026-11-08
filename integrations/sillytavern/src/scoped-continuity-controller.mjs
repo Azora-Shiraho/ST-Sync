@@ -215,7 +215,7 @@ export function createScopedContinuityController({ browser, server }) {
             if (!accepts(browserReceipt)) throw new Error('Revoked browser receipt');
             assertActive();
             if (serverReceipt?.kind !== 'scoped-server-drain-result' || serverReceipt.productionEligible !== false
-                || serverReceipt.fullApplicationConsistency !== false || serverReceipt.scopes?.length !== 8) throw new Error('Invalid scoped server result');
+                || serverReceipt.fullApplicationConsistency !== false || serverReceipt.scopes?.length !== 9) throw new Error('Invalid scoped server result');
             result = Object.freeze({schema: 1, kind: 'local-scoped-continuity-result', productionEligible: false,
                 fullApplicationConsistency: false, exportReady: false, gaps,
                 scopes: Object.freeze(['local-browser-prerequisites', ...serverReceipt.scopes.map(x => x.scope)])});

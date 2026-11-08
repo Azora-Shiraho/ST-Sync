@@ -1,0 +1,233 @@
+--- a/public/scripts/stsync-scoped-browser-participant.mjs
++++ b/public/scripts/stsync-scoped-browser-participant.mjs
+@@ -215,7 +215,7 @@
+             if (!accepts(browserReceipt)) throw new Error('Revoked browser receipt');
+             assertActive();
+             if (serverReceipt?.kind !== 'scoped-server-drain-result' || serverReceipt.productionEligible !== false
+-                || serverReceipt.fullApplicationConsistency !== false || serverReceipt.scopes?.length !== 8) throw new Error('Invalid scoped server result');
++                || serverReceipt.fullApplicationConsistency !== false || serverReceipt.scopes?.length !== 9) throw new Error('Invalid scoped server result');
+             result = Object.freeze({schema: 1, kind: 'local-scoped-continuity-result', productionEligible: false,
+                 fullApplicationConsistency: false, exportReady: false, gaps,
+                 scopes: Object.freeze(['local-browser-prerequisites', ...serverReceipt.scopes.map(x => x.scope)])});
+--- a/src/middleware/accessLogWriter.js
++++ b/src/middleware/accessLogWriter.js
+@@ -1,3 +1,5 @@
++// ST-Sync modification, 2026-11-08: opt-in actual access-log completion tracking.
++import { createAccessLogLifecycle } from '../stsync/access-log-lifecycle.mjs';
+ import path from 'node:path';
+ import fs from 'node:fs';
+ import { getIpAddress } from '../express-common.js';
+@@ -6,11 +8,20 @@
+ const enableAccessLog = getConfigValue('logging.enableAccessLog', true, 'boolean');
+ 
+ const knownIPs = new Set();
++let accessLogLifecycle;
++let accessLogUsed = false;
++
++export function enableAccessLogLifecycle() {
++    if (accessLogLifecycle || accessLogUsed) throw new Error('Access log lifecycle requires one startup activation');
++    accessLogLifecycle = createAccessLogLifecycle();
++    return accessLogLifecycle;
++}
+ 
+ export const getAccessLogPath = () => path.join(globalThis.DATA_ROOT, 'access.log');
+ 
+ export function migrateAccessLog() {
+-    try {
++    accessLogUsed = true;
++    const migrate = () => {
+         if (!fs.existsSync('access.log')) {
+             return;
+         }
+@@ -20,6 +31,10 @@
+         }
+         fs.renameSync('access.log', logPath);
+         console.log(color.yellow('Migrated access.log to new location:'), logPath);
++    };
++    try {
++        if (accessLogLifecycle) accessLogLifecycle.migrate(migrate);
++        else migrate();
+     } catch (e) {
+         console.error('Failed to migrate access log:', e);
+         console.info('Please move access.log to the data directory manually.');
+@@ -32,28 +47,33 @@
+  */
+ export default function accessLoggerMiddleware() {
+     return function (req, res, next) {
+-        const clientIp = getIpAddress(req, true);
+-        const userAgent = req.headers['user-agent'];
++        accessLogUsed = true;
++        const logConnection = (appendFile) => {
++            const clientIp = getIpAddress(req, true);
++            const userAgent = req.headers['user-agent'];
+ 
+-        if (!knownIPs.has(clientIp)) {
+-            // Log new connection
+-            knownIPs.add(clientIp);
++            if (!knownIPs.has(clientIp)) {
++                // Log new connection
++                knownIPs.add(clientIp);
+ 
+-            // Write to access log if enabled
+-            if (enableAccessLog) {
+-                console.info(color.yellow(`New connection from ${clientIp}; User Agent: ${userAgent}\n`));
+-                const logPath = getAccessLogPath();
+-                const timestamp = new Date().toISOString();
+-                const log = `${timestamp} ${clientIp} ${userAgent}\n`;
++                // Write to access log if enabled
++                if (enableAccessLog) {
++                    console.info(color.yellow(`New connection from ${clientIp}; User Agent: ${userAgent}\n`));
++                    const logPath = getAccessLogPath();
++                    const timestamp = new Date().toISOString();
++                    const log = `${timestamp} ${clientIp} ${userAgent}\n`;
+ 
+-                fs.appendFile(logPath, log, (err) => {
+-                    if (err) {
+-                        console.error('Failed to write access log:', err);
+-                    }
+-                });
++                    appendFile(logPath, log, (err) => {
++                        if (err) {
++                            console.error('Failed to write access log:', err);
++                        }
++                    });
++                }
+             }
+-        }
+ 
++        };
++        if (accessLogLifecycle) accessLogLifecycle.run(logConnection);
++        else logConnection(fs.appendFile.bind(fs));
+         next();
+     };
+ }
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -1,3 +1,4 @@
++import { ACCESS_LOG_SCOPE } from './stsync/access-log-lifecycle.mjs';
+ import { createHeartbeatLifecycle, HEARTBEAT_SCOPE } from './stsync/heartbeat-lifecycle.mjs';
+ import { pinnedAuthorization } from './stsync/pinned-authorization.mjs';
+ import { router as stsyncUsersPrivateRouter } from './endpoints/users-private.js';
+@@ -56,7 +57,7 @@
+ import getWebpackServeMiddleware from './middleware/webpack-serve.js';
+ import basicAuthMiddleware from './middleware/basicAuth.js';
+ import getWhitelistMiddleware from './middleware/whitelist.js';
+-import accessLoggerMiddleware, { getAccessLogPath, migrateAccessLog } from './middleware/accessLogWriter.js';
++import accessLoggerMiddleware, { getAccessLogPath, migrateAccessLog, enableAccessLogLifecycle } from './middleware/accessLogWriter.js';
+ import multerMonkeyPatch from './middleware/multerMonkeyPatch.js';
+ import initRequestProxy from './request-proxy.js';
+ import initPrivateRequestFilter from './private-request-filter.js';
+@@ -135,6 +136,7 @@
+ // Private partial server coordinator only; no browser handshake or source proof.
+ const uploadsPath = path.join(cliArgs.dataRoot, UPLOADS_DIRECTORY);
+ const stsyncUploadDrain = stsyncScopedDrainEnabled ? createCharacterUploadLifecycle({ multer: bindPinnedUploadDependency(multer, stsyncCreateRequire(import.meta.url)), destination: path.resolve(uploadsPath), characterController: stsyncCharacterDrain }) : null;
++const stsyncAccessLogDrain = stsyncScopedDrainEnabled ? enableAccessLogLifecycle() : null;
+ const stsyncHeartbeatDrain = stsyncScopedDrainEnabled ? createHeartbeatLifecycle({ dataRoot: cliArgs.dataRoot, intervalSeconds: cliArgs.heartbeatInterval }) : null;
+ const stsyncScopedServerDrain = stsyncScopedDrainEnabled ? createScopedServerDrain({
+     pageFence: stsyncPageFence,
+@@ -147,6 +149,7 @@
+         worldInfo: { controller: stsyncWorldInfoDrain, scope: 'worldinfo-audited-entries' },
+         uploads: { controller: stsyncUploadDrain, scope: UPLOAD_SCOPE },
+         heartbeat: { controller: stsyncHeartbeatDrain, scope: HEARTBEAT_SCOPE },
++        accessLog: { controller: stsyncAccessLogDrain, scope: ACCESS_LOG_SCOPE },
+     },
+ }) : null;
+ void stsyncScopedServerDrain;
+--- /dev/null
++++ b/src/stsync/access-log-lifecycle.mjs
+@@ -0,0 +1,73 @@
++// SPDX-License-Identifier: Apache-2.0
++// Private opt-in tracking of the fixed access logger, not external writers.
++import fs from 'node:fs';
++
++export const ACCESS_LOG_SCOPE = 'access-log-appends-and-startup-migration';
++export function createAccessLogLifecycle() {
++    let state = 'open', startup = false, startupStarted = false, flight;
++    let active = 0, wake;
++    const failures = [];
++    const enter = () => { active++; };
++    const leave = () => { if (--active === 0) wake?.(); };
++
++    function run(operation) {
++        // Requests still continue to ordinary authentication when logging is closed.
++        if (state !== 'open') return false;
++        enter();
++        let invoking = true;
++        const append = (target, text, callback) => {
++            // A captured capability cannot start later asynchronous work.
++            if (!invoking) throw new Error('Access log append escaped its admitted operation');
++            enter();
++            let settled = false;
++            const done = error => {
++                if (settled) return;
++                settled = true;
++                if (error) failures.push(error);
++                try { callback(error); }
++                catch (failure) { failures.push(failure); throw failure; }
++                finally { leave(); }
++            };
++            try { fs.appendFile(target, text, done); }
++            catch (error) {
++                if (!settled) { settled = true; leave(); }
++                failures.push(error);
++                throw error;
++            }
++        };
++        try {
++            const result = operation(append);
++            if (result != null && typeof result.then === 'function') {
++                Promise.resolve(result).catch(() => {});
++                throw new TypeError('Asynchronous access log operation is unsupported');
++            }
++        }
++        catch (error) { failures.push(error); throw error; }
++        finally { invoking = false; leave(); }
++        return true;
++    }
++    function migrate(operation) {
++        if (startupStarted || state !== 'open') throw new Error('Access log startup cannot start or repeat');
++        startupStarted = true;
++        run(operation);
++        startup = true;
++    }
++    function stop() {
++        if (state === 'open') state = 'stopped';
++    }
++    function drain() {
++        if (flight) return flight;
++        if (state !== 'stopped') return Promise.reject(new Error('Access log admission is not stopped'));
++        // Publish the flight before executing any potentially reentrant continuation.
++        flight = Promise.resolve().then(async () => {
++            if (active) await new Promise(resolve => { wake = resolve; });
++            if (!startup) failures.push(new Error('Access log startup migration did not complete'));
++            if (failures.length) { state = 'failed'; throw new AggregateError(failures, 'Access log drain failed'); }
++            state = 'drained';
++            return Object.freeze({ scope: ACCESS_LOG_SCOPE, productionEligible: false,
++                fullApplicationConsistency: false, externalWritersExcluded: false });
++        });
++        return flight;
++    }
++    return Object.freeze({ run, migrate, stop, drain, get state() { return state; } });
++}
+--- a/src/stsync/scoped-command-control.mjs
++++ b/src/stsync/scoped-command-control.mjs
+@@ -71,7 +71,7 @@
+                 // Await owned server work; the ACK does not become a private browser receipt.
+                 closeServer().then(value=>{
+                     if(state!=='server-draining')return;
+-                    try{binding();if(value?.schema!==1||value.kind!=='scoped-server-drain-result'||value.productionEligible!==false||value.fullApplicationConsistency!==false||!Array.isArray(value.scopes)||value.scopes.length!==8||['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat'].some((name,i)=>value.scopes[i]?.participant!==name||typeof value.scopes[i]?.scope!=='string'||!value.scopes[i].scope))throw deny();state='awaiting-recheck';}catch(e){fail(e);}
++                    try{binding();if(value?.schema!==1||value.kind!=='scoped-server-drain-result'||value.productionEligible!==false||value.fullApplicationConsistency!==false||!Array.isArray(value.scopes)||value.scopes.length!==9||['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat','accessLog'].some((name,i)=>value.scopes[i]?.participant!==name||typeof value.scopes[i]?.scope!=='string'||!value.scopes[i].scope))throw deny();state='awaiting-recheck';}catch(e){fail(e);}
+                 },fail);
+                 return res.json({acceptedClaim:true,exportReady:false});
+             }
+--- a/src/stsync/server-drain-coordinator.mjs
++++ b/src/stsync/server-drain-coordinator.mjs
+@@ -2,7 +2,7 @@
+ // ST-Sync offline candidate, 2026-11-08. Trusted in-process wiring only.
+ // This joins named partial server scopes. It is not a browser controller,
+ // request-lifetime tracker, full-directory proof, or production source issuer.
+-const REQUIRED = Object.freeze(['settings', 'chats', 'stats', 'characters', 'groups', 'worldInfo', 'uploads', 'heartbeat']);
++const REQUIRED = Object.freeze(['settings', 'chats', 'stats', 'characters', 'groups', 'worldInfo', 'uploads', 'heartbeat', 'accessLog']);
+ 
+ export function createScopedServerDrain({ pageFence, bindings }) {
+     if (!pageFence || typeof pageFence.closeAdmission !== 'function' || !bindings
