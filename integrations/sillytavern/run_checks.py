@@ -30,7 +30,7 @@ def main():
     env = dict(os.environ, STSYNC_PATCHED_TREE=str(candidate), STSYNC_UPSTREAM_TREE=str(args.source_tree.resolve()))
     checks = [
         ('preparation', [sys.executable, '-m', 'unittest', 'discover', '-s', str(ROOT / 'tests'), '-p', 'test_*.py', '-v']),
-        ('node-tests', ['node', '--test', str(ROOT / 'tests/strict-save.test.mjs'), str(ROOT / 'tests/write-barrier.test.mjs')]),
+        ('node-tests', ['node', '--experimental-vm-modules', '--test', *[str(path) for path in sorted((ROOT / 'tests').glob('*.test.mjs'))]]),
     ]
     checks += [(f'syntax-{i}', ['node', '--check', str(candidate / item['path'])]) for i, item in enumerate(manifest['files'])]
     checks += [('barrier-syntax', ['node', '--check', str(ROOT / 'src/write-barrier.mjs')])]
@@ -50,7 +50,7 @@ def main():
             if actual != item['input_sha256']:
                 raise RuntimeError(f'Input changed during checks: {item["path"]}')
     summary['source_unchanged'] = True
-    summary['scope'] = 'patched-function VM, in-process barrier, isolated HTTP/files; not a running SillyTavern browser/server'
+    summary['scope'] = 'patched-function/module VM, real save functions linked over isolated HTTP/files; not a complete SillyTavern browser/server'
     (evidence / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     print(json.dumps(summary, indent=2))
     return 0

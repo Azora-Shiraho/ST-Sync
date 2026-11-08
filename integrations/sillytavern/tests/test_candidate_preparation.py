@@ -73,12 +73,34 @@ class PreparationTests(unittest.TestCase):
             module.prepare(self.source, self.output)
         self.assertFalse(self.output.exists())
 
+    def test_internal_directory_symlink_rejected(self):
+        public = self.source / 'public'
+        public.rename(self.source / 'public-real')
+        public.symlink_to('public-real', target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'escapes pinned tree'):
+            module.prepare(self.source, self.output)
+        self.assertFalse(self.output.exists())
+
     def test_unexpected_integration_file_rejected(self):
         path = self.source / next(item['path'] for item in MANIFEST['files'] if item['input_sha256'] is None)
         path.write_text('pre-existing integration')
         with self.assertRaisesRegex(ValueError, 'Unexpected existing'):
             module.prepare(self.source, self.output)
         self.assertFalse(self.output.exists())
+
+    def test_modified_patch_rejected_before_output_creation(self):
+        candidate = self.root / 'candidate-tools'
+        shutil.copytree(ROOT, candidate, ignore=shutil.ignore_patterns('__pycache__'))
+        patch = candidate / MANIFEST['patches'][1]['path']
+        patch.write_bytes(patch.read_bytes() + b'\nmodified')
+        old_root = module.ROOT
+        try:
+            module.ROOT = candidate
+            with self.assertRaisesRegex(ValueError, 'Patch hash mismatch'):
+                module.prepare(self.source, self.output)
+            self.assertFalse(self.output.exists())
+        finally:
+            module.ROOT = old_root
 
     def test_existing_destination_symlink_rejected(self):
         self.output.symlink_to(self.source)

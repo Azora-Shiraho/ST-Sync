@@ -23,6 +23,19 @@ def prepare(source, output):
     if source == resolved_output or source in resolved_output.parents or resolved_output in source.parents:
         raise ValueError('Source and output trees must be disjoint')
     manifest = json.loads((ROOT / 'baseline.json').read_text())
+    if manifest.get('schema') != 2 or not manifest.get('patches'):
+        raise ValueError('Unsupported candidate manifest')
+    patches = []
+    for item in manifest['patches']:
+        relative = Path(item['path'])
+        if relative.is_absolute() or '..' in relative.parts:
+            raise ValueError('Unsafe patch path')
+        patch = ROOT / relative
+        if patch.is_symlink() or not patch.resolve().is_relative_to(ROOT.resolve()):
+            raise ValueError('Patch escapes candidate directory')
+        if hashlib.sha256(patch.read_bytes()).hexdigest() != item['sha256']:
+            raise ValueError('Patch hash mismatch')
+        patches.append(patch)
     files = {}
     for item in manifest['files']:
         relative = Path(item['path'])
@@ -33,7 +46,9 @@ def prepare(source, output):
             if target.exists() or target.is_symlink():
                 raise ValueError(f'Unexpected existing candidate file: {relative}')
             continue
-        if target.resolve().is_relative_to(source) is False or target.is_symlink():
+        ancestors = [target, *target.parents]
+        inside = ancestors[:ancestors.index(source)]
+        if target.resolve().is_relative_to(source) is False or any(item.is_symlink() for item in inside):
             raise ValueError(f'Input escapes pinned tree: {relative}')
         raw = target.read_bytes()
         if hashlib.sha256(raw).hexdigest() != item['input_sha256']:
@@ -47,8 +62,9 @@ def prepare(source, output):
         target = output / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(raw)
-    subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '--strip=1',
-                    '--directory', str(output), '--input', str(ROOT / 'patches/strict-save.patch')], check=True)
+    for patch in patches:
+        subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '--strip=1',
+                        '--directory', str(output), '--input', str(patch)], check=True)
     for item in manifest['files']:
         if hashlib.sha256((output / item['path']).read_bytes()).hexdigest() != item['output_sha256']:
             raise ValueError(f'Patched output hash mismatch: {item["path"]}')

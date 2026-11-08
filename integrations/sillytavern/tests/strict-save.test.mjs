@@ -28,6 +28,7 @@ const success = (ok = true) => ({ ok, json: async () => ({ ok: true, result: 'ok
 function fixture(overrides = {}) {
     const calls = [];
     const context = {
+        coreSaveScheduler: { active: false, ordinary() {} },
         console: { warn() {}, error() {}, trace() {} },
         t: parts => parts.join(''), toastr: { error: () => calls.push('toast') },
         Popup: { show: { input: async () => { calls.push('popup'); return 'OVERWRITE'; } } },

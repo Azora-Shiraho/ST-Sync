@@ -1,0 +1,626 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -1,3 +1,5 @@
++import { captureCandidatePageHeaders } from './scripts/stsync-page-identity.js';
++import { coreSaveScheduler } from './scripts/stsync-save-scheduler.js';
+ // ST-Sync modification, 2026-11-08: strict save outcomes.
+ import { syncSaveResult } from './scripts/stsync-save-result.js';
+ import {
+@@ -469,7 +471,15 @@
+ /** @type {debounce_timeout} The debounce timeout used for printing. debounce_timeout.quick: 100 ms */
+ export const DEFAULT_PRINT_TIMEOUT = debounce_timeout.quick;
+ 
+-export const saveSettingsDebounced = debounce((loopCounter = 0) => saveSettings(loopCounter), DEFAULT_SAVE_EDIT_TIMEOUT);
++const ordinarySaveSettingsDebounced = debounce((loopCounter = 0) => saveSettings(loopCounter), DEFAULT_SAVE_EDIT_TIMEOUT);
++export function saveSettingsDebounced(loopCounter = 0) {
++    if (coreSaveScheduler.active) {
++        return coreSaveScheduler.schedule('settings', null, () => null,
++            () => saveSettingsImpl(loopCounter, { strict: true }), DEFAULT_SAVE_EDIT_TIMEOUT);
++    }
++    coreSaveScheduler.ordinary();
++    return ordinarySaveSettingsDebounced(loopCounter);
++}
+ export const saveCharacterDebounced = debounce(() => $('#create_button').trigger('click'), DEFAULT_SAVE_EDIT_TIMEOUT);
+ 
+ /**
+@@ -646,10 +656,14 @@
+ 
+ export const entitiesFilter = new FilterHelper(printCharactersDebounced);
+ 
++// Candidate identity belongs to this document, including delayed callbacks.
++const stsyncPageHeaders = captureCandidatePageHeaders(document);
++
+ export function getRequestHeaders({ omitContentType = false } = {}) {
+     const headers = {
+         'Content-Type': 'application/json',
+         'X-CSRF-Token': token,
++        ...stsyncPageHeaders,
+     };
+ 
+     if (omitContentType) {
+@@ -668,6 +682,7 @@
+ 
+ $.ajaxPrefilter((options, originalOptions, xhr) => {
+     xhr.setRequestHeader('X-CSRF-Token', token);
++    for (const [name, value] of Object.entries(stsyncPageHeaders)) xhr.setRequestHeader(name, value);
+ });
+ 
+ /**
+@@ -1573,6 +1588,7 @@
+  * Cancels the debounced chat save if it is currently pending.
+  */
+ export function cancelDebouncedChatSave() {
++    if (coreSaveScheduler.active) return coreSaveScheduler.cancel('chat');
+     if (chatSaveTimeout) {
+         console.debug('Debounced chat save cancelled');
+         clearTimeout(chatSaveTimeout);
+@@ -7361,6 +7377,11 @@
+ }
+ 
+ export function saveChatDebounced() {
++    if (coreSaveScheduler.active) {
++        return coreSaveScheduler.schedule('chat', coreSaveContext(), coreSaveContext,
++            () => saveChatConditionalImpl({ strict: true }), DEFAULT_SAVE_EDIT_TIMEOUT);
++    }
++    coreSaveScheduler.ordinary();
+     const chid = this_chid;
+     const selectedGroup = selected_group;
+ 
+@@ -8059,7 +8080,15 @@
+ }
+ 
+ //MARK: saveSettings()
+-export async function saveSettings(loopCounter = 0, { strict = false } = {}) {
++export async function saveSettings(loopCounter = 0, options = {}) {
++    if (coreSaveScheduler.active) {
++        return coreSaveScheduler.direct(null, () => null,
++            () => saveSettingsImpl(loopCounter, { ...options, strict: true }));
++    }
++    coreSaveScheduler.ordinary();
++    return saveSettingsImpl(loopCounter, options);
++}
++async function saveSettingsImpl(loopCounter = 0, { strict = false } = {}) {
+     try {
+         if (!settingsReady) {
+             console.warn('Settings not ready, scheduling another save');
+@@ -9425,11 +9454,26 @@
+     return newSwipeId;
+ }
+ 
+-export async function saveMetadata() {
+-    return await saveChatConditional();
+-}
+-
+-export async function saveChatConditional({ strict = false } = {}) {
++export async function saveMetadata(options = {}) {
++    return await saveChatConditional(options);
++}
++
++export function scheduleMetadataForSync(delay) {
++    return coreSaveScheduler.schedule('metadata', coreSaveContext(), coreSaveContext,
++        () => saveChatConditionalImpl({ strict: true }), delay);
++}
++export function coreSaveContext() {
++    return JSON.stringify([this_chid, selected_group, getCurrentChatId()]);
++}
++export async function saveChatConditional(options = {}) {
++    if (coreSaveScheduler.active) {
++        return coreSaveScheduler.direct(coreSaveContext(), coreSaveContext,
++            () => saveChatConditionalImpl({ ...options, strict: true }));
++    }
++    coreSaveScheduler.ordinary();
++    return saveChatConditionalImpl(options);
++}
++async function saveChatConditionalImpl({ strict = false } = {}) {
+     try {
+         await waitUntilCondition(() => !isChatSaving, DEFAULT_SAVE_EDIT_TIMEOUT, 100);
+     } catch {
+@@ -9438,7 +9482,7 @@
+     }
+ 
+     try {
+-        cancelDebouncedChatSave();
++        if (!coreSaveScheduler.active) cancelDebouncedChatSave();
+ 
+         isChatSaving = true;
+ 
+--- a/public/scripts/extensions.js
++++ b/public/scripts/extensions.js
+@@ -1,3 +1,5 @@
++import { coreSaveScheduler } from './stsync-save-scheduler.js';
++import { scheduleMetadataForSync } from '../script.js';
+ import { Popper } from '../lib.js';
+ 
+ import { eventSource, event_types, saveSettings, saveSettingsDebounced, getRequestHeaders, animation_duration, CLIENT_VERSION } from '../script.js';
+@@ -79,6 +81,7 @@
+ let saveMetadataTimeout = null;
+ 
+ export function cancelDebouncedMetadataSave() {
++    if (coreSaveScheduler.active) return coreSaveScheduler.cancel('metadata');
+     if (saveMetadataTimeout) {
+         console.debug('Debounced metadata save cancelled');
+         clearTimeout(saveMetadataTimeout);
+@@ -87,6 +90,10 @@
+ }
+ 
+ export function saveMetadataDebounced() {
++    if (coreSaveScheduler.active) {
++        return scheduleMetadataForSync(debounce_timeout.relaxed);
++    }
++    coreSaveScheduler.ordinary();
+     const context = getContext();
+     const groupId = context.groupId;
+     const characterId = context.characterId;
+--- /dev/null
++++ b/public/scripts/stsync-page-identity.js
+@@ -0,0 +1,10 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// ST-Sync modification, 2026-11-08. Capture once, never renew from a stale page.
++export function captureCandidatePageHeaders(document) {
++    const nodes = document.querySelectorAll('meta[name="stsync-page-ticket"]');
++    if (nodes.length === 0) return Object.freeze({});
++    if (nodes.length !== 1) throw new Error('Duplicate ST-Sync page identity');
++    const token = nodes[0].getAttribute('content');
++    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('Invalid ST-Sync page identity');
++    return Object.freeze({ 'X-STSync-Page': token });
++}
+--- /dev/null
++++ b/public/scripts/stsync-save-scheduler.js
+@@ -0,0 +1,114 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// ST-Sync modification, 2026-11-08. Candidate server-save scheduling only.
++// Enable before application state loads. No restart/disable: recovery requires a new document.
++let active = false;
++let ordinaryUsed = false;
++let epoch;
++let currentEpoch;
++let stopped = false;
++let failure = null;
++let tail = Promise.resolve();
++let executing = false;
++const queued = new Map();
++const unresolved = new Set();
++const failed = reason => Object.freeze({ schema: 1, status: 'failed', reason, scope: 'server-save-only' });
++const latch = reason => (failure ||= failed(reason));
++export const coreSaveScheduler = Object.freeze({
++    get active() { return active; },
++    ordinary() { ordinaryUsed = true; },
++    enable(options) {
++        if (active || ordinaryUsed || !options || typeof options.currentEpoch !== 'function'
++            || options.epoch === undefined || options.currentEpoch() !== options.epoch) {
++            throw new Error('Scheduler requires a fresh document and current epoch');
++        }
++        epoch = options.epoch;
++        currentEpoch = options.currentEpoch;
++        active = true;
++    },
++    schedule(key, context, readContext, save, delay) {
++        if (!active) throw new Error('Scheduler not enabled');
++        if (stopped || failure) return latch('scheduler-closed');
++        if (!validEpoch()) return latch('stale-epoch');
++        const previous = queued.get(key);
++        // Only coalesce within the exact same chat, not just the same character.
++        if (previous && previous.context !== context) return latch('unsaved-context-changed');
++        if (previous) clearTimeout(previous.timer);
++        const ticket = previous || { key, context, readContext, save };
++        ticket.save = save;
++        queued.set(key, ticket);
++        unresolved.add(ticket);
++        const generation = {};
++        ticket.timerGeneration = generation;
++        ticket.timer = setTimeout(() => {
++            // A cleared timer can already be queued in the event loop. Its callback
++            // must not launch a replacement schedule or restart work after stop.
++            if (stopped || ticket.timerGeneration !== generation || queued.get(key) !== ticket) return;
++            launch(ticket);
++        }, delay);
++        return undefined;
++    },
++    direct(context, readContext, save) {
++        if (!active) throw new Error('Scheduler not enabled');
++        if (stopped || failure) return Promise.resolve(latch('scheduler-closed'));
++        // Awaited event handlers may call a direct save from inside a save.
++        // Refuse rather than queue behind ourselves and deadlock the drain.
++        if (executing) return Promise.resolve(latch('direct-save-during-save')); 
++        const ticket = { context, readContext, save };
++        unresolved.add(ticket);
++        return launch(ticket);
++    },
++    cancel(key) {
++        // A caller cancelling a queued save has not saved its dirty content.
++        if (queued.has(key)) return latch('unsaved-save-cancelled');
++        return undefined;
++    },
++    stop() {
++        if (!active) throw new Error('Scheduler not enabled');
++        stopped = true;
++        for (const ticket of queued.values()) {
++            clearTimeout(ticket.timer);
++            ticket.timerGeneration = null;
++        }
++        return Object.freeze({ stopped: true });
++    },
++    async drain() {
++        if (!stopped) return latch('stop-required');
++        for (const ticket of [...queued.values()]) launch(ticket);
++        await tail;
++        if (!validEpoch()) latch('stale-epoch');
++        return Object.freeze({
++            ...(failure || { schema: 1, status: 'saved', reason: null, scope: 'server-save-only' }),
++            candidateOnly: true, unresolved: unresolved.size,
++        });
++    },
++});
++function validEpoch() {
++    try { return currentEpoch() === epoch; } catch { return false; }
++}
++function launch(ticket) {
++    // Timer dispatch and explicit drain converge here exactly once per obligation.
++    // Drain may launch a stopped ticket, but timer callbacks may not.
++    if (ticket.operation) return ticket.operation;
++    ticket.timerGeneration = null;
++    clearTimeout(ticket.timer);
++    if (ticket.key && queued.get(ticket.key) === ticket) queued.delete(ticket.key);
++    const operation = tail.then(async () => {
++        if (failure) return failure;
++        if (!validEpoch()) return latch('stale-epoch');
++        if (ticket.context !== ticket.readContext()) return latch('unsaved-context-changed');
++        let result;
++        executing = true;
++        try { result = await ticket.save(); } finally { executing = false; }
++        if (!validEpoch()) return latch('stale-epoch');
++        if (ticket.context !== ticket.readContext()) return latch('unsaved-context-changed');
++        if (result?.schema !== 1 || result.status !== 'saved' || result.scope !== 'server-save-only') {
++            return latch(result?.reason || 'save-not-confirmed');
++        }
++        unresolved.delete(ticket);
++        return result;
++    }).catch(() => latch('save-threw'));
++    // Both timer and ignored direct calls are observed. Failures remain latched for drain.
++    ticket.operation = operation;
++    tail = operation.then(() => undefined);
++    return operation;
++}
+--- a/src/endpoints/stats.js
++++ b/src/endpoints/stats.js
+@@ -1,6 +1,9 @@
++// Modified 2026-11-08: opt-in stats writer drain and strict final persistence.
++// Derived from SillyTavern; distributed under GNU AGPL v3.
+ import fs from 'node:fs';
+ import path from 'node:path';
+ import crypto from 'node:crypto';
++import { createStatsDrain } from '../stsync/stats-drain.js';
+ 
+ import express from 'express';
+ import writeFileAtomic from 'write-file-atomic';
+@@ -11,6 +14,24 @@
+ import { getAllUserHandles, getUserDirectories } from '../users.js';
+ 
+ const STATS_FILE = 'stats.json';
++let statsDrain;
++let statsStarted = false;
++let statsInitialized = false;
++
++/** Enable only in an isolated candidate before any stats operation. */
++export function enableStatsDrain() {
++    if (statsStarted || statsDrain) throw new Error('Stats drain must be enabled before stats starts');
++    statsDrain = createStatsDrain({
++        flush: strict => saveStatsToFile(strict), setInterval, clearInterval,
++        reportError: error => console.error('Stats background save failed:', error),
++    });
++    return statsDrain;
++}
++
++function runStats(operation) {
++    statsStarted = true;
++    return statsDrain ? statsDrain.run(operation) : operation();
++}
+ 
+ const monthNames = [
+     'January',
+@@ -149,6 +170,10 @@
+  * @param {string} charactersPath Path to the directory containing the character files.
+  */
+ export async function recreateStats(handle, chatsPath, charactersPath) {
++    return runStats(() => recreateStatsImpl(handle, chatsPath, charactersPath));
++}
++
++async function recreateStatsImpl(handle, chatsPath, charactersPath) {
+     console.info('Collecting and creating stats for user:', handle);
+     const stats = await collectAndCreateStats(chatsPath, charactersPath);
+     STATS.set(handle, stats);
+@@ -160,6 +185,11 @@
+  * initializes stats by collecting and creating them for each character.
+  */
+ export async function init() {
++    return runStats(initImpl);
++}
++
++async function initImpl() {
++    statsInitialized = false;
+     try {
+         const userHandles = await getAllUserHandles();
+         for (const handle of userHandles) {
+@@ -171,22 +201,26 @@
+             } catch (err) {
+                 // If the file doesn't exist or is invalid, initialize stats
+                 if (err.code === 'ENOENT' || err instanceof SyntaxError) {
+-                    await recreateStats(handle, directories.chats, directories.characters);
++                    await recreateStatsImpl(handle, directories.chats, directories.characters);
+                 } else {
+                     throw err; // Rethrow the error if it's something we didn't expect
+                 }
+             }
+         }
++        statsInitialized = true;
+     } catch (err) {
+         console.error('Failed to initialize stats:', err);
++        if (statsDrain) statsDrain.fail(err);
+     }
+     // Save stats every 5 minutes
+-    setInterval(saveStatsToFile, 5 * 60 * 1000);
++    if (statsDrain) statsDrain.schedule();
++    else setInterval(saveStatsToFile, 5 * 60 * 1000);
+ }
+ /**
+  * Saves the current state of charStats to a file, only if the data has changed since the last save.
+  */
+-async function saveStatsToFile() {
++async function saveStatsToFile(strict = false) {
++    if (strict && !statsInitialized) throw new Error('Stats initialization has not completed successfully');
+     const userHandles = await getAllUserHandles();
+     for (const handle of userHandles) {
+         if (!STATS.has(handle)) {
+@@ -194,7 +228,7 @@
+         }
+         const charStats = STATS.get(handle);
+         const lastSaveTimestamp = TIMESTAMPS.get(handle) || 0;
+-        if (charStats.timestamp > lastSaveTimestamp) {
++        if (strict || charStats.timestamp > lastSaveTimestamp) {
+             try {
+                 const directories = getUserDirectories(handle);
+                 const statsFilePath = path.join(directories.root, STATS_FILE);
+@@ -202,6 +236,8 @@
+                 TIMESTAMPS.set(handle, Date.now());
+             } catch (error) {
+                 console.error('Failed to save stats to file.', error);
++                if (statsDrain) statsDrain.fail(error);
++                if (strict) throw error;
+             }
+         }
+     }
+@@ -212,10 +248,15 @@
+  * If an error occurs during the file write, it logs the error before exiting.
+  */
+ export async function onExit() {
++    return runStats(onExitImpl);
++}
++
++async function onExitImpl() {
+     try {
+         await saveStatsToFile();
+     } catch (err) {
+         console.error('Failed to write stats to file:', err);
++        if (statsDrain) statsDrain.fail(err);
+     }
+ }
+ 
+@@ -322,6 +363,8 @@
+  * @param {Object} stats - The new charStats object.
+  **/
+ function setCharStats(handle, stats) {
++    statsStarted = true;
++    if (statsDrain) statsDrain.assertOpen();
+     stats.timestamp = Date.now();
+     STATS.set(handle, stats);
+ }
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -1,3 +1,5 @@
++// ST-Sync modification, 2026-11-08: offline candidate page admission.
++import { CandidatePageFence } from './stsync/page-fence.mjs';
+ // native node modules
+ import fs from 'node:fs';
+ import path from 'node:path';
+@@ -67,7 +69,7 @@
+ 
+ // Routers
+ import { router as usersPublicRouter } from './endpoints/users-public.js';
+-import { init as statsInit, onExit as statsOnExit } from './endpoints/stats.js';
++import { init as statsInit, onExit as statsOnExit, enableStatsDrain } from './endpoints/stats.js';
+ import { checkForNewContent } from './endpoints/content-manager.js';
+ import { init as settingsInit } from './endpoints/settings.js';
+ import { redirectDeprecatedEndpoints, ServerStartup, setupPrivateEndpoints } from './server-startup.js';
+@@ -100,6 +102,12 @@
+ http.globalAgent = new http.Agent({ keepAlive: cliArgs.enableKeepAlive });
+ https.globalAgent = new https.Agent({ keepAlive: cliArgs.enableKeepAlive });
+ 
++// This opt-in is confined to the offline integration candidate, not source proof.
++const stsyncPageFence = process.env.STSYNC_OFFLINE_PAGE_FENCE === '1' ? new CandidatePageFence() : null;
++// Explicit candidate startup activation, before preSetupTasks can initialize stats.
++const stsyncStatsDrain = process.env.STSYNC_OFFLINE_STATS_DRAIN === '1' ? enableStatsDrain() : null;
++// Kept private: no unvalidated HTTP controller or source-proof export.
++void stsyncStatsDrain;
+ const app = express();
+ app.use(helmet({
+     contentSecurityPolicy: false,
+@@ -211,13 +219,26 @@
+ 
+ // Static files
+ // Host index page
+-app.get('/', cacheBuster.middleware, (request, response) => {
++app.get(stsyncPageFence ? ['/', '/index.html'] : '/', cacheBuster.middleware, async (request, response) => {
+     if (shouldRedirectToLogin(request)) {
+         const query = request.url.split('?')[1];
+         const redirectUrl = query ? `/login?${query}` : '/login';
+         return response.redirect(redirectUrl);
+     }
+ 
++    if (stsyncPageFence) {
++        try {
++            const template = await fs.promises.readFile(path.join(serverDirectory, 'public', 'index.html'), 'utf8');
++            const html = stsyncPageFence.renderDocument(request, template);
++            response.set('Cache-Control', 'no-store, max-age=0');
++            response.set('Pragma', 'no-cache');
++            response.set('Expires', '0');
++            response.vary('Cookie');
++            return response.type('html').send(html);
++        } catch {
++            return response.status(503).send('ST-Sync candidate document admission unavailable.');
++        }
++    }
+     return response.sendFile('index.html', { root: path.join(serverDirectory, 'public') });
+ });
+ 
+@@ -246,6 +267,11 @@
+ 
+ // Everything below this line requires authentication
+ app.use(requireLoginMiddleware);
++// Deliberately before ping, proxy, uploads, and the private endpoint registry.
++// This checks admission only. Business completion still needs explicit tracking.
++app.use((request, response, next) => stsyncPageFence
++    ? stsyncPageFence.middleware(request, response, next)
++    : next());
+ app.post('/api/ping', (request, response) => {
+     if (request.query.extend && request.session) {
+         request.session.touch = Date.now();
+--- /dev/null
++++ b/src/stsync/page-fence.mjs
+@@ -0,0 +1,66 @@
++// ST-Sync candidate integration, 2026-11-08. Apache-2.0.
++import { randomBytes, randomUUID } from 'node:crypto';
++
++const HEADER = 'x-stsync-page';
++const SESSION_KEY = 'stsyncDocumentSession';
++const META = 'stsync-page-ticket';
++const validToken = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
++
++/**
++ * Admission fencing only. It does not drain accepted requests or issue source
++ * proofs. No public renew, unregister, resume, or token exchange API exists.
++ */
++export class CandidatePageFence {
++    #bootId = randomUUID();
++    #documents = new Map();
++    #closed = false;
++    #limit;
++
++    constructor({ maxDocuments = 64 } = {}) {
++        if (!Number.isSafeInteger(maxDocuments) || maxDocuments < 1 || maxDocuments > 1024) {
++            throw new TypeError('Invalid document limit');
++        }
++        this.#limit = maxDocuments;
++    }
++
++    get diagnostic() {
++        return Object.freeze({ bootId: this.#bootId, state: this.#closed ? 'closed' : 'open',
++            documents: this.#documents.size, productionEligible: false, drainsRequests: false });
++    }
++
++    renderDocument(request, html) {
++        if (this.#closed) throw new Error('page-admission-closed');
++        const user = request.user?.profile?.handle;
++        if (typeof user !== 'string' || !user || !request.session) throw new Error('authenticated-session-required');
++        if (typeof html !== 'string' || html.split('<head>').length !== 2 || html.includes(META)) {
++            throw new Error('unexpected-document-template');
++        }
++        if (this.#documents.size >= this.#limit) throw new Error('document-limit');
++        let session = request.session[SESSION_KEY];
++        if (session === undefined) {
++            session = randomBytes(32).toString('base64url');
++            request.session[SESSION_KEY] = session;
++        }
++        if (!validToken(session)) throw new Error('invalid-document-session');
++        const token = randomBytes(32).toString('base64url');
++        if (this.#documents.has(token)) throw new Error('document-identity-collision');
++        this.#documents.set(token, Object.freeze({ session, user }));
++        // Both inserted values are constants or random base64url, not user input.
++        return html.replace('<head>', `<head>\n<meta name="${META}" content="${token}">`);
++    }
++
++    middleware(request, response, next) {
++        if (this.#closed) return response.status(423).json({ error: 'stsync-page-admission-closed' });
++        const token = request.headers?.[HEADER];
++        const record = validToken(token) ? this.#documents.get(token) : undefined;
++        if (!record || record.user !== request.user?.profile?.handle || record.session !== request.session?.[SESSION_KEY]) {
++            return response.status(409).json({ error: 'stsync-page-reload-required' });
++        }
++        return next();
++    }
++
++    /** Terminal close, not a claim that previously admitted work has completed. */
++    closeAdmission() {
++        this.#closed = true;
++    }
++}
+--- /dev/null
++++ b/src/stsync/stats-drain.js
+@@ -0,0 +1,68 @@
++// Added 2026-11-08: opt-in stats writer lifecycle helper.
++// Distributed under GNU AGPL v3 with the SillyTavern candidate patch.
++// Offline opt-in candidate; not a whole-server quiescence proof.
++export function createStatsDrain({ flush, setInterval, clearInterval, reportError }) {
++    let state = 'open';
++    let generation = 0;
++    let timer;
++    let scheduled = false;
++    let failure;
++    let hasFailure = false;
++    let receipt;
++    const active = new Set();
++    const fail = error => {
++        if (!hasFailure) { failure = error; hasFailure = true; }
++    };
++    function assertOpen() {
++        if (state !== 'open') throw new Error('Stats writer admission is closed');
++    }
++    function run(operation) {
++        assertOpen();
++        // Register before the operation can reach its first await.
++        const task = Promise.resolve().then(operation);
++        active.add(task);
++        task.then(() => active.delete(task), error => { active.delete(task); fail(error); });
++        return task;
++    }
++    function arm() {
++        if (!scheduled || state !== 'open' || timer !== undefined) return;
++        const epoch = generation;
++        timer = setInterval(() => {
++            if (state !== 'open' || epoch !== generation) return;
++            run(() => flush(false)).catch(reportError);
++        }, 5 * 60 * 1000);
++    }
++    function schedule() { scheduled = true; arm(); }
++    function stop() {
++        if (state !== 'open') throw new Error('Stats writer is not open');
++        state = 'stopped';
++        generation++;
++        if (timer !== undefined) clearInterval(timer);
++        timer = undefined;
++    }
++    async function drain() {
++        if (state !== 'stopped') throw new Error('Stop stats scheduling before draining');
++        state = 'draining';
++        try {
++            await Promise.allSettled([...active]);
++            if (hasFailure) throw failure;
++            await flush(true);
++            if (hasFailure) throw failure;
++            state = 'quiescent';
++            receipt = Object.freeze({ scope: 'stats.json', productionEligible: false });
++            return receipt;
++        } catch (error) {
++            fail(error);
++            state = 'failed';
++            throw error;
++        }
++    }
++    function resume(proof) {
++        if (state !== 'quiescent' || proof !== receipt) throw new Error('Invalid stats drain receipt');
++        receipt = undefined;
++        generation++;
++        state = 'open';
++        arm();
++    }
++    return Object.freeze({ run, assertOpen, schedule, stop, drain, resume, fail });
++}
