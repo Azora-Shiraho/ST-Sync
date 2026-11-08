@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "repository": "SillyTavern/SillyTavern",
+  "commit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+  "status": "offline-candidate-only",
+  "files": [
+    {
+      "path": "public/script.js",
+      "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
+      "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
+      "output_sha256": "e383cca62ffe3c8aa8fec45f73314e524474c642a68dc25d2a813b274c180bb3"
+    },
+    {
+      "path": "public/scripts/group-chats.js",
+      "input_sha256": "862eb24dfe1f596a2bd6d039a69397667829e0fc34471d22d2028d7781a5c73c",
+      "input_git_blob": "7b82ca84132f2e04ab41ee8ee26a1bf7c1796a1f",
+      "output_sha256": "e38f936d3006daab699e846f804c3f1873ffc17084b79f8e2871582c42a4a652"
+    },
+    {
+      "path": "public/scripts/stsync-save-result.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "2d4881762d0a07abcccd1c447415417e385e6ce5828a2e5f10bf99cddbe97f20"
+    },
+    {
+      "path": "src/endpoints/settings.js",
+      "input_sha256": "bbc3d36ad758b1fc567f63f1e24eada063172791005c5b3baadc195b78726955",
+      "input_git_blob": "3892ad2d3e908fb594b3ef66ecf36c782f143128",
+      "output_sha256": "29a63507c6070f67c0a458cfe42d4bf0c89a75ab15a7dfc3720894a885546065"
+    }
+  ]
+}
