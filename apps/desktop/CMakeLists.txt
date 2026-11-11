@@ -357,6 +357,22 @@ if(STSYNC_BUILD_TESTS)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_Interpreter_FOUND)
         find_program(STSYNC_TEST_OPENSSL_EXECUTABLE openssl)
         if(STSYNC_TEST_OPENSSL_EXECUTABLE)
+            # Production receive/task recovery over temporary loopback TLS.
+            # Only the authorized-session precondition is seeded by the fixture;
+            # platform credential storage and pairing are not replaced.
+            add_executable(stsync_native_receive_recovery_tests
+                tests/native_receive_recovery_tests.cpp tests/desktop_test_main.cpp)
+            target_include_directories(stsync_native_receive_recovery_tests PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests/unit")
+            target_link_libraries(stsync_native_receive_recovery_tests PRIVATE
+                stsync_desktop_support Qt6::Core Qt6::Network)
+            add_test(NAME desktop_native_receive_recovery_tls
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_receive_recovery.py"
+                    --openssl "${STSYNC_TEST_OPENSSL_EXECUTABLE}"
+                    --test "$<TARGET_FILE:stsync_native_receive_recovery_tests>")
+            set_tests_properties(desktop_native_receive_recovery_tls PROPERTIES
+                TIMEOUT 120 LABELS "desktop;synthetic;tls")
+
             add_executable(stsync_bootstrap_publication_tests
                 tests/source_bridge_tests.cpp tests/desktop_test_main.cpp)
             target_include_directories(stsync_bootstrap_publication_tests PRIVATE

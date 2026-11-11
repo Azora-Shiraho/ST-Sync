@@ -876,6 +876,11 @@ void NativeSession::poll_receive() {
         if (!snapshot.drained) return;
         m_transfer_error = snapshot.error.isEmpty() ? QStringLiteral("接收已取消。") : snapshot.error;
         const bool had_request = m_receive_requested;
+        // Persist the terminal receive fact before releasing the drained worker.
+        // fail() cannot recover its task identity after the worker is reset.
+        if (had_request)
+            upsert_receive_record(snapshot.id, snapshot.phase == Phase::Cancelled
+                ? QStringLiteral("interrupted") : QStringLiteral("failed"), snapshot.bytes, snapshot.path);
         m_receiving = false;
         m_receive_worker.reset(); m_receive_timer.stop();
         if (had_request) fail(m_transfer_error);
