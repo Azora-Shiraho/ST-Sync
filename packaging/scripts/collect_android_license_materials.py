@@ -1,18 +1,91 @@
-"""Collect existing Android code3 source and legal material, offline.
+"""Collect an explicitly identified Android APK's source and historical materials.
 
 Does not modify the APK, install anything, run Gradle or access any device.
+The fixed 0.1.1 dependency materials are not verified against a newer APK.
 """
 import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import zipfile
 
-from create_windows_variants import REPO, ANDROID_SHA, digest, isolated
+from create_windows_variants import REPO, digest, isolated
 
-BASE = 'fd7784bf9ec67282b38ba9ef4503f4602e42c1f3'
+SOURCE_PATHS = (
+    'apps/android', 'jni', 'core', 'protocol', 'material', 'tools/android',
+    'tests/fixtures', 'cmake', 'CMakeLists.txt', 'CMakePresets.json', 'LICENSE', 'NOTICE',
+)
+
+
+def apk_identity(apk, aapt):
+    """Read the packaged identity, never infer it from a filename or Gradle defaults."""
+    result = subprocess.run([str(aapt), 'dump', 'badging', str(apk)], check=True,
+                            capture_output=True, text=True, encoding='utf-8')
+    lines = [line for line in result.stdout.splitlines() if line.startswith('package:')]
+    if len(lines) != 1:
+        raise ValueError('Expected one APK package identity from aapt.')
+    values = {}
+    for key in ('name', 'versionCode', 'versionName'):
+        matches = re.findall(r"(?:^|\s)" + key + r"='([^']*)'", lines[0])
+        if len(matches) != 1:
+            raise ValueError('Missing or ambiguous APK identity: ' + key)
+        values[key] = matches[0]
+    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+', values['name']):
+        raise ValueError('Invalid APK package name.')
+    if not re.fullmatch(r'[1-9][0-9]*', values['versionCode']) or int(values['versionCode']) > 2100000000:
+        raise ValueError('Invalid APK version code.')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,39}', values['versionName']):
+        raise ValueError('APK version name cannot be used in a safe material filename.')
+    return dict(packageName=values['name'], versionName=values['versionName'],
+                versionCode=int(values['versionCode']))
+
+
+def validate_source_commit(repo, source_commit):
+    if not re.fullmatch(r'[0-9a-fA-F]{40}', source_commit):
+        raise ValueError('Provide the full 40-character source commit; refs and short SHAs are rejected.')
+    source_commit = source_commit.lower()
+    resolved = subprocess.run(['git', 'rev-parse', '--verify', source_commit + '^{commit}'],
+                              cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    if resolved != source_commit:
+        raise ValueError('Source identity is not a commit object.')
+    for path in SOURCE_PATHS:
+        subprocess.run(['git', 'cat-file', '-e', source_commit + ':' + path],
+                       cwd=repo, check=True, capture_output=True)
+    return source_commit
+
+
+def archive_project_sources(repo, source_commit, archive):
+    subprocess.run(['git', 'archive', '--format=tar', '--output=' + str(archive),
+                    source_commit, *SOURCE_PATHS], cwd=repo, check=True)
+
+
+def copy_project_licenses(repo, source_commit, output):
+    output.mkdir(parents=True, exist_ok=True)
+    for name in ('LICENSE', 'NOTICE'):
+        content = subprocess.run(['git', 'cat-file', 'blob', source_commit + ':' + name],
+                                 cwd=repo, check=True, capture_output=True).stdout
+        (output / name).write_bytes(content)
+
+
+def candidate_metadata(identity, apk_sha256, source_commit):
+    return dict(
+        **identity, apkSha256=apk_sha256, sourceCommit=source_commit,
+        sourcePaths=list(SOURCE_PATHS),
+        sourceScope='Tracked Android build sources and shared inputs; not the full desktop project or generated runtime/toolchain',
+        apkSourceBinding='Source commit supplied by caller and Git object verified; APK-to-source correspondence not independently verified',
+        dependencyMaterials=dict(
+            origin='Historical 0.1.1 closure and notices from 2026-11-03',
+            verifiedForCandidate=False, completeCorrespondingSourceVerified=False,
+            inventoryScope='Fixed 56 source JARs and 57 inventory rows; not resolved from this APK',
+            ndkScope='Fixed local NDK 27.0.12077973 paths; digest observations are not a new build provenance review'),
+    )
+
+
+def material_filename(identity):
+    return f"ST-Sync-{identity['versionName']}-code{identity['versionCode']}-Android-source-and-notices.zip"
 
 
 def embedded_sources(apk):
@@ -41,8 +114,13 @@ def collect(args):
     apk = isolated(args.apk)
     if output.exists():
         raise ValueError('Choose a fresh output directory.')
+    if not re.fullmatch(r'[0-9a-fA-F]{64}', args.apk_sha256):
+        raise ValueError('Provide the full APK SHA-256 digest.')
+    args.apk_sha256 = args.apk_sha256.lower()
     if digest(apk) != args.apk_sha256:
         raise ValueError('Unexpected Android APK.')
+    identity = apk_identity(apk, args.aapt)
+    source_commit = validate_source_commit(REPO, args.source_commit)
     with zipfile.ZipFile(apk) as archive:
         components, bundled, embedded = embedded_sources(archive)
     closure = REPO / 'build/evidence/license-closure-20261103'
@@ -87,10 +165,9 @@ def collect(args):
         (closure / 'android-source-copyrights.json', 'metadata/android-source-copyrights.json'),
         (closure / 'mobile-binary-binding.json', 'metadata/mobile-binary-binding.json'),
         (closure / 'mobile-recipe-binding.json', 'metadata/mobile-recipe-binding.json'),
-        (REPO / 'LICENSE', 'project/LICENSE'),
-        (REPO / 'NOTICE', 'project/NOTICE'),
     ]:
         copy(source, target)
+    copy_project_licenses(REPO, source_commit, payload / 'project')
     public_inventory = []
     for row in inventory:
         row = dict(row)
@@ -118,12 +195,13 @@ def collect(args):
             source = ndk / triple / 'libc++_shared.so'
             native.append(dict(component=name, apkSha256=expected, ndkVersion='27.0.12077973',
                                sdkSha256=digest(source), byteIdentical=digest(source) == expected))
-    archive = payload / 'sources' / f'stsync-android-{args.source_commit}.tar'
-    subprocess.run(['git', 'archive', '--format=tar', '--output=' + str(archive), args.source_commit,
-                    'apps/android', 'jni', 'core', 'protocol', 'tools/android',
-                    'CMakeLists.txt', 'CMakePresets.json'], cwd=REPO, check=True)
-    manifest = dict(scope='Existing Android source/legal material collection; not complete legal clearance',
-                    apkSha256=args.apk_sha256, sourceCommit=args.source_commit, tavernBundled=bundled, runtimeArtifactRows=len(inventory),
+    archive = payload / 'sources' / f'stsync-android-{source_commit}.tar'
+    archive_project_sources(REPO, source_commit, archive)
+    if digest(apk) != args.apk_sha256:
+        raise ValueError('APK changed during material collection.')
+    manifest = dict(scope='Candidate source plus historical dependency materials; not complete legal clearance or candidate dependency verification',
+                    **candidate_metadata(identity, args.apk_sha256, source_commit),
+                    tavernBundled=bundled, runtimeArtifactRows=len(inventory),
                     distinctRuntimeCoordinates=len({(x['group'], x['name'], x['version']) for x in inventory}),
                     sourceJars=len(sources), javascriptMetadataRows=len(js), nativeRuntimeBinding=native,
                     gaps=['graphics-path 1.0.1 sources.jar contains Kotlin, not complete native C++/embedded third-party source notices',
@@ -134,7 +212,7 @@ def collect(args):
                     files=[dict(path=p.relative_to(payload).as_posix(), bytes=p.stat().st_size, sha256=digest(p))
                            for p in sorted(payload.rglob('*')) if p.is_file()])
     (payload / 'materials-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
-    bundle = output / 'ST-Sync-code3-Android-source-and-notices.zip'
+    bundle = output / material_filename(identity)
     with zipfile.ZipFile(bundle, 'x', compression=zipfile.ZIP_STORED, allowZip64=True) as z:
         for p in sorted(payload.rglob('*')):
             if p.is_file():
@@ -148,10 +226,15 @@ def collect(args):
     print(json.dumps(receipt), flush=True)
 
 
-if __name__ == '__main__':
+def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--apk-sha256', default=ANDROID_SHA, help='Exact SHA-256 of the candidate APK')
-    parser.add_argument('--source-commit', default=BASE, help='Exact application source commit matching the APK')
-    parser.add_argument('--apk', default='build/delivery/0.1.1-windows-variants-20261103/ST-Sync-0.1.1-code3-Android-signed.apk')
-    parser.add_argument('--output', default='build/delivery/0.1.1-android-license-materials-20261104')
-    collect(parser.parse_args())
+    parser.add_argument('--apk-sha256', required=True, help='Exact SHA-256 of the candidate APK; historical defaults are intentionally removed')
+    parser.add_argument('--source-commit', required=True, help='Full 40-character application commit supplied as matching the APK')
+    parser.add_argument('--apk', required=True, help='Candidate APK inside this checkout build directory')
+    parser.add_argument('--output', required=True, help='Fresh output directory inside this checkout build directory')
+    parser.add_argument('--aapt', required=True, help='Existing Android SDK aapt executable used to read the actual APK identity')
+    return parser
+
+
+if __name__ == '__main__':
+    collect(argument_parser().parse_args())
