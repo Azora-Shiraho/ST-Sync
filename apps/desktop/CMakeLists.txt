@@ -373,6 +373,24 @@ if(STSYNC_BUILD_TESTS)
             set_tests_properties(desktop_native_receive_recovery_tls PROPERTIES
                 TIMEOUT 120 LABELS "desktop;synthetic;tls")
 
+            # Keep Linux credential substitution local to this test executable.
+            # All session, share, worker, task and protocol code is production.
+            add_executable(stsync_native_session_receive_tests
+                tests/native_session_receive_tests.cpp tests/desktop_test_main.cpp)
+            target_include_directories(stsync_native_session_receive_tests PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests/unit")
+            target_link_libraries(stsync_native_session_receive_tests PRIVATE
+                stsync_desktop_support Qt6::Core Qt6::Network)
+            target_link_options(stsync_native_session_receive_tests PRIVATE
+                "LINKER:--wrap=_ZN6stsync7desktop20load_native_identityERK7QStringPNS0_14NativeIdentityEPS1_"
+                "LINKER:--wrap=_ZN6stsync7desktop20remember_native_peerERK7QStringRK15QSslCertificatebbPS1_")
+            add_test(NAME desktop_native_session_receive_tls
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_session_receive.py"
+                    --openssl "${STSYNC_TEST_OPENSSL_EXECUTABLE}"
+                    --test "$<TARGET_FILE:stsync_native_session_receive_tests>")
+            set_tests_properties(desktop_native_session_receive_tls PROPERTIES
+                TIMEOUT 150 LABELS "desktop;synthetic;tls")
+
             add_executable(stsync_bootstrap_publication_tests
                 tests/source_bridge_tests.cpp tests/desktop_test_main.cpp)
             target_include_directories(stsync_bootstrap_publication_tests PRIVATE

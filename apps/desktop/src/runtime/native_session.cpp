@@ -490,9 +490,11 @@ void NativeSession::read() {
             m_buffer.remove(0, size);
             // A chunk for a cancelled or finished receive stream is consumed
             // without failing the session: cancel races with one queued chunk.
-            if (!m_receiving || header.stream_id != m_stream ||
-                header.sequence != m_chunk_sequence) {
+            if (!m_receiving || header.stream_id != m_stream) {
                 continue;
+            }
+            if (header.sequence != m_chunk_sequence) {
+                fail(QStringLiteral("原生文件块序号不符，请重新接收。")); return;
             }
             if (m_chunk_sequence != m_receive_acked_chunks) {
                 fail(QStringLiteral("接收方尚未确认上一块，请重新接收。")); return;
