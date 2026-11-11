@@ -411,6 +411,14 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             failManifest("无法保存共享清单")
             return
         }
+        // Only a fresh authenticated manifest can authorize reuse after a
+        // reconnect. This runs on the receive worker, with no active writer.
+        try {
+            inbox.reconcile(peerId, manifestMapping, manifestRoot, manifestEntries)
+        } catch (error: Exception) {
+            failManifest("无法复核已暂存内容或保存恢复记录，请检查存储空间和应用权限后重试")
+            return
+        }
         manifestAttempts = 0
         mode = Mode.IDLE
         publish {
@@ -921,7 +929,9 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             it.peerId == peerId && it.mappingId == manifestMapping && it.rootId == manifestRoot
         }.associateBy { it.path }
         val entryViews = manifestEntries.map { entry ->
-            val record = records[entry.path]
+            val record = records[entry.path]?.takeIf {
+                it.sizeBytes == entry.sizeBytes && it.digest == entry.digest
+            }
             FileView(
                 path = entry.path,
                 sizeBytes = entry.sizeBytes,

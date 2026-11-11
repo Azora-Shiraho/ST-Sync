@@ -233,7 +233,8 @@ class NativeInbox(private val context: Context) {
         val existing = readRecord(directory)?.takeIf {
             it.peerId == peerId && it.mappingId == mappingId && it.rootId == rootId && it.path == entry.path
         }
-        val taskId = existing?.taskId?.takeIf { it.isNotEmpty() && it.length <= 128 } ?: newTaskId()
+        val taskId = existing?.takeIf { it.sizeBytes == entry.sizeBytes && it.digest == entry.digest }
+            ?.taskId?.takeIf { it.isNotEmpty() && it.length <= 128 } ?: newTaskId()
         val pending = Record(
             taskId = taskId,
             peerId = peerId,
@@ -251,11 +252,9 @@ class NativeInbox(private val context: Context) {
         return Writer(directory, pending)
     }
 
-    // Reconciles the current remote manifest with the local staging area.
-    //
-    // A completed record is only reused after its content hash is recomputed.
-    // A missing record is repaired from content that already hashes correctly.
-    // Content that no longer matches the manifest is reset for a fresh receive.
+    // Reconcile only while no writer is active. A receipt never substitutes for
+    // hashing the actual bytes. Refreshing a manifest must not delete staging;
+    // content replacement belongs to an explicitly requested begin().
     @Synchronized
     fun reconcile(peerId: String, mappingId: String, rootId: String, entries: List<Entry>): Map<String, Record> {
         val result = mutableMapOf<String, Record>()
@@ -265,30 +264,41 @@ class NativeInbox(private val context: Context) {
                 it.peerId == peerId && it.mappingId == mappingId && it.rootId == rootId && it.path == entry.path
             }
             val content = File(directory, "content.bin")
-            if (record != null && record.received) {
-                val matches = content.isFile && content.length() == entry.sizeBytes &&
-                    sha256File(content) == entry.digest
-                if (!matches) {
-                    runCatching { content.delete() }
-                    record = record.copy(transferredBytes = 0L, received = false, state = "pending", updatedUtc = nowUtc())
+            if (record != null && (record.sizeBytes != entry.sizeBytes || record.digest != entry.digest)) {
+                // Historical content is not proof of the current manifest.
+                // Preserve a valid older receive until the user requests its
+                // replacement, but do not keep a false historical receipt.
+                if (record.received && (!content.isFile || content.length() != record.sizeBytes ||
+                        sha256File(content) != record.digest)) {
+                    writeRecord(directory, record.copy(transferredBytes = 0L, received = false,
+                        state = "failed", updatedUtc = nowUtc()))
+                }
+                continue
+            }
+            val matches = content.isFile && content.length() == entry.sizeBytes && sha256File(content) == entry.digest
+            if (matches) {
+                val verified = record?.copy(transferredBytes = entry.sizeBytes, received = true, state = "verified")
+                    ?: Record(
+                        taskId = newTaskId(), peerId = peerId, mappingId = mappingId, rootId = rootId,
+                        path = entry.path, sizeBytes = entry.sizeBytes, digest = entry.digest,
+                        transferredBytes = entry.sizeBytes, received = true, state = "verified", updatedUtc = nowUtc(),
+                    )
+                if (record != verified) {
+                    record = verified.copy(updatedUtc = nowUtc())
                     writeRecord(directory, record)
                 }
-            } else if (record == null && content.isFile && content.length() == entry.sizeBytes &&
-                sha256File(content) == entry.digest) {
-                record = Record(
-                    taskId = newTaskId(),
-                    peerId = peerId,
-                    mappingId = mappingId,
-                    rootId = rootId,
-                    path = entry.path,
-                    sizeBytes = content.length(),
-                    digest = entry.digest,
-                    transferredBytes = content.length(),
-                    received = true,
-                    state = "verified",
-                    updatedUtc = nowUtc(),
-                )
-                writeRecord(directory, record)
+            } else if (record != null) {
+                val actualBytes = if (content.isFile) content.length().coerceIn(0L, entry.sizeBytes) else 0L
+                val state = when {
+                    record.received -> "failed"
+                    record.state == "pending" -> "interrupted"
+                    else -> record.state
+                }
+                val incomplete = record.copy(transferredBytes = actualBytes, received = false, state = state)
+                if (record != incomplete) {
+                    record = incomplete.copy(updatedUtc = nowUtc())
+                    writeRecord(directory, record)
+                }
             }
             if (record != null) result[entry.path] = record
         }
