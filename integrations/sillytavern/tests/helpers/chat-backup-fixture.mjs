@@ -10,7 +10,7 @@ export function deferred() { let resolve, reject; const promise = new Promise((a
 export const tick = () => new Promise(resolve => setImmediate(resolve));
 
 /** Actual complete chats module; declared external doubles, real isolated filesystem. */
-export async function chatBackupFixture(t, { enabled = true, backups = true, tree = process.env.STSYNC_PATCHED_TREE } = {}) {
+export async function chatBackupFixture(t, { enabled = true, backups = true, tree = process.env.STSYNC_PATCHED_TREE, fsOverrides = {}, deleteFile = null } = {}) {
     const fixtureArg = process.argv.indexOf('--fixture');
     tree ??= fixtureArg >= 0 ? process.argv[fixtureArg + 1] : undefined;
     if (!tree) throw new Error('Provide STSYNC_PATCHED_TREE or --fixture with actual patched source');
@@ -20,7 +20,7 @@ export async function chatBackupFixture(t, { enabled = true, backups = true, tre
     const filePath = path.join(root,'chat.jsonl');
     const timers = [], writes = [], routes = new Map(), exits = [], logs = [], legacy = [];
     let integrityHook = async () => {}, writeHook = () => {}, retentionHook = () => {}, stamp = 0;
-    const context = vm.createContext({ console:{error(...args){logs.push(args);},warn(){},info(){}},
+    const context = vm.createContext({ console:{error(...args){logs.push(args);},warn(){},info(){},debug(){}},
         setTimeout(callback, delay){const value={callback,delay,cleared:false};timers.push(value);return value;},
         clearTimeout(value){value.cleared=true;},
     });
@@ -30,7 +30,7 @@ export async function chatBackupFixture(t, { enabled = true, backups = true, tre
         removeOldBackups:(...args)=>retentionHook(...args), formatBytes:String,
         tryWriteFileSync:(file,data)=>{writeHook(file,data);fs.mkdirSync(path.dirname(file),{recursive:true}); fs.writeFileSync(file,data); writes.push({file,data});},
         tryReadFileSync:file=>fs.existsSync(file)?fs.readFileSync(file,'utf8'):null,
-        tryDeleteFile:file=>{fs.unlinkSync(file);return true;},
+        tryDeleteFile:file=>{if(deleteFile) return deleteFile(file);fs.unlinkSync(file);return true;},
         readFirstLine:async file=>{await integrityHook(file);return fs.readFileSync(file,'utf8').split('\n')[0];},
         isPathUnderParent:()=>true,
     };
@@ -42,7 +42,7 @@ export async function chatBackupFixture(t, { enabled = true, backups = true, tre
         legacy.push(wrapped);return wrapped;
     };
     const deps = {
-        'node:fs':{default:fs}, 'node:path':{default:path}, 'node:crypto':{default:crypto}, 'node:readline':{default:readline},
+        'node:fs':{default:{...fs,...fsOverrides}}, 'node:path':{default:path}, 'node:crypto':{default:crypto}, 'node:readline':{default:readline},
         'node:process':{default:{on:(event,fn)=>{assert.equal(event,'exit');exits.push(fn);}}},
         express:{default:{Router:()=>({post:(route,...handlers)=>routes.set(route,handlers.at(-1))})}},
         'sanitize-filename':{default:value=>String(value).replace(/[\\/]/g,'')},

@@ -4,7 +4,7 @@
 
 ## 来源与许可
 
-SillyTavern 上游固定提交为 06bde939fb1e9c4c8d8641d810f0a916b5bce127；基线为第十五份访问日志顺序补丁生成的候选。baseline-inputs.json 记录执行输入摘要；该文件自身不授予执行资格。统一检查先由固定清单准备并验证完整候选，再传入夹具，单独运行也必须先完成这一外部验证。后续候选需另外复核。
+SillyTavern 上游固定提交为 06bde939fb1e9c4c8d8641d810f0a916b5bce127；基线为第十六份聊天非上传写入口顺序补丁生成的候选。baseline-inputs.json 记录执行输入摘要；该文件自身不授予执行资格。统一检查先由固定清单准备并验证完整候选，再传入夹具，单独运行也必须先完成这一外部验证。后续候选需另外复核。
 
 按固定 package-lock.json 的实际嵌套依赖解析，cookie-session 与 csrf-sync 共十五个包位置；加上 Express 后为八十五个包位置。lock-inventory.json 保存全部版本、npm resolved、integrity、依赖边及锁文件摘要，不把不同位置的 debug、safe-buffer 或 mime-types 错并为顶层版本。
 

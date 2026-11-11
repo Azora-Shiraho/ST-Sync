@@ -1,6 +1,6 @@
 {
-  "README.md": "fa7f8d07a3b74509d70db05b1990f7f6f82f99e548c3e3f64af793f1378c818b",
-  "baseline-inputs.json": "1fc3a2ded69fe2be4b3bd593cef7a55e9d2ff18ea9453d18b999fe191ac526e2",
+  "README.md": "179d921a4389f7907809f6d9ceb520f34e796233f625e7bd126a8c770c2bbc7c",
+  "baseline-inputs.json": "0d776a3f786f12eb21d861888b4f9ca3cae5c15efc6289b2ed625d50fcf011ba",
   "http-worker.mjs": "6ba4e8d87359f669bddb84b7e74becad43979e670c39e297672382fd7cb97447",
   "integration-wrapper.test.mjs": "974afecf17088cc536ab2c2affa928f35309e590412418c0e4b717d39704f91c",
   "lock-inventory.json": "eff5e987e6f65dcf9ea98234d224bf78269d09bf2c989ba3bf99eeca9fee7d8a",

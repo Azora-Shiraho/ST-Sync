@@ -1,0 +1,213 @@
+--- a/src/endpoints/chats.js
++++ b/src/endpoints/chats.js
+@@ -26,6 +26,28 @@
+     readFirstLine,
+     isPathUnderParent,
+ } from '../util.js';
++
++// ST-Sync modification, 2026-11-11: four non-multipart mutation handlers only.
++function trackChatMutation(handler) {
++    return function (request, response) {
++        chatSaveStarted = true;
++        if (!chatBackupLifecycle) return handler(request, response);
++        return chatBackupLifecycle.runSave(() => handler(request, response)).catch(error => {
++            console.error(error);
++            if (response.headersSent || response.writableEnded) return;
++            try { return response.sendStatus(503); }
++            catch (responseError) { recordChatMutationFailure(responseError); }
++        });
++    };
++}
++
++function checkChatMutationWrite() {
++    chatBackupLifecycle?.assertMutationOpen();
++}
++
++function recordChatMutationFailure(error) {
++    chatBackupLifecycle?.recordFailure(error);
++}
+ 
+ const isBackupEnabled = !!getConfigValue('backups.chat.enabled', true, 'boolean');
+ const maxTotalChatBackups = Number(getConfigValue('backups.chat.maxTotalBackups', -1, 'number'));
+@@ -618,17 +640,19 @@
+     return chatData;
+ }
+ 
+-router.post('/get', validateAvatarUrlMiddleware, function (request, response) {
++router.post('/get', validateAvatarUrlMiddleware, trackChatMutation(function (request, response) {
+     try {
+         const dirName = String(request.body.avatar_url).replace('.png', '');
+         const directoryPath = path.join(request.user.directories.chats, dirName);
+         if (!isPathUnderParent(request.user.directories.chats, directoryPath)) {
++            recordChatMutationFailure(new Error('Chat mutation rejected'));
+             return response.sendStatus(400);
+         }
+         const chatDirExists = fs.existsSync(directoryPath);
+ 
+         //if no chat dir for the character is found, make one with the character name
+         if (!chatDirExists) {
++            checkChatMutationWrite();
+             fs.mkdirSync(directoryPath);
+             return response.send({});
+         }
+@@ -642,14 +666,17 @@
+ 
+         return response.send(getChatData(chatFilePath));
+     } catch (error) {
++        recordChatMutationFailure(error);
++        if (chatBackupLifecycle && (response.headersSent || response.writableEnded)) return;
+         console.error(error);
+         return response.send({});
+     }
+-});
+-
+-router.post('/rename', validateAvatarUrlMiddleware, async function (request, response) {
++}));
++
++router.post('/rename', validateAvatarUrlMiddleware, trackChatMutation(async function (request, response) {
+     try {
+         if (!request.body || !request.body.original_file || !request.body.renamed_file) {
++            recordChatMutationFailure(new Error('Chat mutation rejected'));
+             return response.sendStatus(400);
+         }
+ 
+@@ -657,6 +684,7 @@
+             ? request.user.directories.groupChats
+             : path.join(request.user.directories.chats, String(request.body.avatar_url).replace('.png', ''));
+         if (!request.body.is_group && !isPathUnderParent(request.user.directories.chats, pathToFolder)) {
++            recordChatMutationFailure(new Error('Chat mutation rejected'));
+             return response.sendStatus(400);
+         }
+         const pathToOriginalFile = path.join(pathToFolder, sanitize(request.body.original_file));
+@@ -667,20 +695,25 @@
+ 
+         if (!fs.existsSync(pathToOriginalFile) || fs.existsSync(pathToRenamedFile)) {
+             console.error('Either Source or Destination files are not available');
++            recordChatMutationFailure(new Error('Chat rename source or destination unavailable'));
+             return response.status(400).send({ error: true });
+         }
+ 
++        checkChatMutationWrite();
+         fs.copyFileSync(pathToOriginalFile, pathToRenamedFile);
++        checkChatMutationWrite();
+         fs.unlinkSync(pathToOriginalFile);
+         console.info('Successfully renamed chat file.');
+         return response.send({ ok: true, sanitizedFileName });
+     } catch (error) {
++        recordChatMutationFailure(error);
++        if (chatBackupLifecycle && (response.headersSent || response.writableEnded)) return;
+         console.error('Error renaming chat file:', error);
+         return response.status(500).send({ error: true });
+     }
+-});
+-
+-router.post('/delete', validateAvatarUrlMiddleware, function (request, response) {
++}));
++
++router.post('/delete', validateAvatarUrlMiddleware, trackChatMutation(function (request, response) {
+     try {
+         if (!path.extname(request.body.chatfile)) {
+             request.body.chatfile += '.jsonl';
+@@ -690,20 +723,25 @@
+         const chatFileName = String(request.body.chatfile);
+         const chatFilePath = path.join(request.user.directories.chats, dirName, sanitize(chatFileName));
+         if (!isPathUnderParent(request.user.directories.chats, chatFilePath)) {
++            recordChatMutationFailure(new Error('Chat mutation rejected'));
+             return response.sendStatus(400);
+         }
+         //Return success if the file was deleted.
++        checkChatMutationWrite();
+         if (tryDeleteFile(chatFilePath)) {
+             return response.send({ ok: true });
+         } else {
+             console.error('The chat file was not deleted.');
++            recordChatMutationFailure(new Error('Chat mutation rejected'));
+             return response.sendStatus(400);
+         }
+     } catch (error) {
++        recordChatMutationFailure(error);
++        if (chatBackupLifecycle && (response.headersSent || response.writableEnded)) return;
+         console.error(error);
+         return response.sendStatus(500);
+     }
+-});
++}));
+ 
+ router.post('/export', validateAvatarUrlMiddleware, async function (request, response) {
+     if (!request.body.file || (!request.body.avatar_url && request.body.is_group === false)) {
+@@ -926,9 +964,10 @@
+     }
+ });
+ 
+-router.post('/group/delete', (request, response) => {
++router.post('/group/delete', trackChatMutation((request, response) => {
+     try {
+         if (!request.body || !request.body.id) {
++            recordChatMutationFailure(new Error('Chat mutation rejected'));
+             return response.sendStatus(400);
+         }
+ 
+@@ -936,17 +975,21 @@
+         const chatFilePath = path.join(request.user.directories.groupChats, sanitize(`${id}.jsonl`));
+ 
+         //Return success if the file was deleted.
++        checkChatMutationWrite();
+         if (tryDeleteFile(chatFilePath)) {
+             return response.send({ ok: true });
+         } else {
+             console.error('The group chat file was not deleted.');
++            recordChatMutationFailure(new Error('Chat mutation rejected'));
+             return response.sendStatus(400);
+         }
+     } catch (error) {
++        recordChatMutationFailure(error);
++        if (chatBackupLifecycle && (response.headersSent || response.writableEnded)) return;
+         console.error(error);
+         return response.sendStatus(500);
+     }
+-});
++}));
+ 
+ router.post('/group/save', async function (request, response) {
+     try {
+--- a/src/stsync/chat-backup-drain.js
++++ b/src/stsync/chat-backup-drain.js
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: AGPL-3.0-or-later
+ // ST-Sync modification, 2026-11-08: scoped save and backup lifecycle.
+-/** Tracks only admitted trySaveChat calls and their coalesced backup work. */
++/** Tracks admitted saves, four non-multipart mutation handlers and backups. */
+ export function createChatBackupLifecycle(backup, interval) {
+     let stopped = false, generation = 0, receipt = null, draining = null;
+     const active = new Set(), pending = new Map(), timers = new Map(), errors = [];
+@@ -21,6 +21,10 @@
+         timers.set(key, timer);
+     }
+     return Object.freeze({
++        recordFailure: fail,
++        assertMutationOpen() {
++            if (stopped) throw new Error('Chat mutation admission is closed');
++        },
+         async runSave(operation) {
+             if (stopped) throw new Error('Chat save admission is closed');
+             let finish;
+@@ -56,7 +60,7 @@
+                     try { flush(key); } catch { /* Flush remaining keys before rejecting. */ }
+                 }
+                 if (errors.length) throw new AggregateError([...errors], 'Chat save or backup drain failed');
+-                receipt = Object.freeze({ scope: 'trySaveChat-and-backups', productionEligible: false });
++                receipt = Object.freeze({ scope: 'trySaveChat-backups-and-four-non-multipart-mutations', productionEligible: false });
+                 return receipt;
+             })();
+             return draining;
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -142,7 +142,7 @@
+     pageFence: stsyncPageFence,
+     bindings: {
+         settings: { controller: stsyncBackupDrain.settings, scope: 'settings-and-settings-backups' },
+-        chats: { controller: stsyncBackupDrain.chats, scope: 'trySaveChat-and-backups' },
++        chats: { controller: stsyncBackupDrain.chats, scope: 'trySaveChat-backups-and-four-non-multipart-mutations' },
+         stats: { controller: stsyncStatsDrain, scope: 'stats.json' },
+         characters: { controller: stsyncCharacterDrain, scope: 'audited-character-route-operations-and-cache' },
+         groups: { controller: stsyncGroupDrain, scope: 'groups-audited-entries' },
