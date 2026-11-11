@@ -951,11 +951,15 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
         return fail_with_journal("事务暂存内容校验失败", true);
     }
 
-    // Intent re-check between the staging copy and the replacement: the last
-    // moment at which the target is still untouched.
+    // Re-check intent and cancellation at the last pre-commit boundary. A
+    // cancellation during hashing or staging must not replace the target.
+    // After replacement, keep reporting the actual committed result instead.
     {
         std::string detail;
-        if (!verify_intent(&detail)) {
+        const bool intent_unchanged = verify_intent(&detail);
+        const bool cancel_requested = cancelled && cancelled();
+        if (!intent_unchanged || cancel_requested) {
+            if (intent_unchanged) detail = "任务取消，目标未替换";
             // The last journal entry stays kStaged: the target was not replaced,
             // so the recovery treats the staged content as uncommitted and
             // removes it. The receipt records why the run stopped.

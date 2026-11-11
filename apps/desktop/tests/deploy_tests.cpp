@@ -599,6 +599,146 @@ STSYNC_TEST(deployment_controller_aborts_when_intent_version_changes) {
                     stsync::core::sha256_hex(old_content));
 }
 
+STSYNC_TEST(deployment_controller_cancel_before_staging_leaves_target_untouched) {
+    DeployFixture fixture("cancel-before-staging");
+    write_text(fixture.target("tavern/data/a.json"), "old");
+    auto value = fixture.input("data/a.json", "new");
+    Baseline baseline = make_baseline();
+    baseline.entries.emplace("data/a.json", present_entry("old"));
+    const auto receipt = execute_deployment(value, options_for(fixture, &baseline),
+        {}, {}, [] { return true; });
+    STSYNC_CHECK_EQ(receipt.status, DeploymentStatus::kAborted);
+    STSYNC_CHECK(!receipt.committed);
+    STSYNC_CHECK(!receipt.consensus_advanced);
+    STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), "old"));
+    STSYNC_CHECK_EQ(baseline.entries.at("data/a.json").content.digest.hex,
+                    stsync::core::sha256_hex("old"));
+    STSYNC_CHECK_EQ(recover_deployment(fixture.space(), value.task.task_id).status,
+                    DeploymentStatus::kRecovered);
+}
+
+STSYNC_TEST(deployment_controller_cancels_staged_write_and_recovers_for_retry) {
+    for (const bool existing_target : {false, true}) {
+        DeployFixture fixture(existing_target ? "cancel-existing" : "cancel-new");
+        const std::string path = "data/a.json";
+        const fs::path target = fixture.target("tavern/" + path);
+        Baseline baseline = make_baseline();
+        if (existing_target) {
+            write_text(target, "old");
+            baseline.entries.emplace(path, present_entry("old"));
+        }
+        stsync::desktop::BaselineStore store(fixture.space());
+        std::string error;
+        STSYNC_CHECK(store.save(baseline, &error));
+        const auto revision = baseline.revision;
+        DeployGateInput value = fixture.input(path, "new");
+        bool cancel_requested = false;
+        int snapshots = 0;
+        const DeploymentSnapshotProvider provider = [&] {
+            // The second snapshot runs after staging and before replacement.
+            if (++snapshots == 2) cancel_requested = true;
+            return value.instance;
+        };
+        const auto receipt = execute_deployment(value, options_for(fixture, &baseline),
+            provider, {}, [&] { return cancel_requested; });
+        STSYNC_CHECK_EQ(receipt.status, DeploymentStatus::kAborted);
+        STSYNC_CHECK(receipt.aborted);
+        STSYNC_CHECK(!receipt.committed);
+        STSYNC_CHECK(!receipt.consensus_advanced);
+        STSYNC_CHECK_EQ(baseline.revision, revision);
+        STSYNC_CHECK_EQ(fs::exists(target), existing_target);
+        if (existing_target) STSYNC_CHECK(file_equals(target, "old"));
+        const auto persisted = store.load("mapping-a", "device-a", &error);
+        STSYNC_CHECK(error.empty());
+        STSYNC_CHECK_EQ(persisted.revision, revision);
+        STSYNC_CHECK_EQ(persisted.entries.size(), baseline.entries.size());
+        if (existing_target) {
+            STSYNC_CHECK_EQ(persisted.entries.at(path).content.digest.hex,
+                            stsync::core::sha256_hex("old"));
+        }
+        const auto journal = stsync::desktop::read_tx_journal(
+            deployment_journal_path(fixture.space(), value.task.task_id));
+        STSYNC_CHECK(journal.has_value());
+        if (journal) {
+            STSYNC_CHECK(!journal->finished);
+            STSYNC_CHECK(!journal->entries.empty());
+            if (!journal->entries.empty()) {
+                STSYNC_CHECK_EQ(journal->entries.back().phase, TxPhase::kStaged);
+            }
+        }
+        const auto saved = load_deployment_receipt(fixture.space(), value.task.task_id);
+        STSYNC_CHECK(saved.has_value());
+        if (saved) STSYNC_CHECK_EQ(saved->status, DeploymentStatus::kAborted);
+        STSYNC_CHECK_EQ(execute_deployment(value, options_for(fixture, &baseline)).status,
+                        DeploymentStatus::kNeedsRecovery);
+        STSYNC_CHECK_EQ(recover_deployment(fixture.space(), value.task.task_id).status,
+                        DeploymentStatus::kRecovered);
+        STSYNC_CHECK_EQ(fs::exists(target), existing_target);
+        if (existing_target) STSYNC_CHECK(file_equals(target, "old"));
+        STSYNC_CHECK_EQ(baseline.revision, revision);
+        // Recovery closes the old attempt; the UI retries with a fresh identity.
+        STSYNC_CHECK_EQ(execute_deployment(value, options_for(fixture, &baseline)).status,
+                        DeploymentStatus::kConflict);
+        auto retry = fixture.input(path, "new", "task-deploy-1.deploy-1");
+        retry.task.source_task_id = value.task.task_id;
+        STSYNC_CHECK_EQ(execute_deployment(retry, options_for(fixture, &baseline)).status,
+                        DeploymentStatus::kDeployed);
+        STSYNC_CHECK(file_equals(target, "new"));
+    }
+}
+
+STSYNC_TEST(deployment_controller_late_cancel_keeps_committed_result) {
+    DeployFixture fixture("cancel-after-commit");
+    auto value = fixture.input("data/a.json", "new");
+    Baseline baseline = make_baseline();
+    bool cancel_requested = false;
+    int snapshots = 0;
+    const DeploymentSnapshotProvider provider = [&] {
+        // The third snapshot runs after replacement and digest verification.
+        if (++snapshots == 3) cancel_requested = true;
+        return value.instance;
+    };
+    const auto receipt = execute_deployment(value, options_for(fixture, &baseline),
+        provider, {}, [&] { return cancel_requested; });
+    STSYNC_CHECK(cancel_requested);
+    STSYNC_CHECK_EQ(receipt.status, DeploymentStatus::kDeployed);
+    STSYNC_CHECK(receipt.committed);
+    STSYNC_CHECK(!receipt.aborted);
+    STSYNC_CHECK(receipt.consensus_advanced);
+    STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), "new"));
+    STSYNC_CHECK_EQ(baseline.entries.at("data/a.json").content.digest.hex, value.task.digest);
+}
+
+STSYNC_TEST(deployment_controller_partial_batch_cancel_preserves_completed_item) {
+    DeployFixture fixture("cancel-partial-batch");
+    Baseline baseline = make_baseline();
+    auto first = fixture.input("data/a.json", "first", "batch-first");
+    STSYNC_CHECK_EQ(execute_deployment(first, options_for(fixture, &baseline)).status,
+                    DeploymentStatus::kDeployed);
+    const auto revision = baseline.revision;
+    auto second = fixture.input("data/b.json", "second", "batch-second");
+    bool cancel_requested = false;
+    int snapshots = 0;
+    const DeploymentSnapshotProvider provider = [&] {
+        if (++snapshots == 2) cancel_requested = true;
+        return second.instance;
+    };
+    const auto receipt = execute_deployment(second, options_for(fixture, &baseline),
+        provider, {}, [&] { return cancel_requested; });
+    STSYNC_CHECK_EQ(receipt.status, DeploymentStatus::kAborted);
+    STSYNC_CHECK_EQ(recover_deployment(fixture.space(), second.task.task_id).status,
+                    DeploymentStatus::kRecovered);
+    STSYNC_CHECK(file_equals(fixture.target("tavern/data/a.json"), "first"));
+    STSYNC_CHECK(!fs::exists(fixture.target("tavern/data/b.json")));
+    STSYNC_CHECK_EQ(baseline.revision, revision);
+    STSYNC_CHECK_EQ(baseline.entries.size(), std::size_t{1});
+    const auto completed = load_deployment_receipt(fixture.space(), first.task.task_id);
+    STSYNC_CHECK(completed.has_value());
+    if (completed) STSYNC_CHECK_EQ(completed->status, DeploymentStatus::kDeployed);
+    STSYNC_CHECK_EQ(execute_deployment(first, options_for(fixture, &baseline)).status,
+                    DeploymentStatus::kAlreadyDeployed);
+}
+
 STSYNC_TEST(deployment_controller_is_idempotent_and_reports_conflict) {
     DeployFixture fixture("controller-idempotent");
     DeployGateInput value = fixture.input("data/a.json", "first");
