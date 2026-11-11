@@ -50,6 +50,8 @@ $savedPath = $env:PATH
 $checks = [Collections.Generic.List[string]]::new()
 $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
 $script:snapshot = 0
+# Per-invocation shell-owned files avoid collisions and shared-storage permissions.
+$script:remoteEvidence = "/data/local/tmp/stsync-push-" + [guid]::NewGuid().ToString("N")
 $script:restoreWifi = $false
 $script:ForwardedLocalPort = 0
 $script:RemotePort = 0
@@ -76,9 +78,9 @@ function Start-App {
 }
 function Read-Ui {
     $script:snapshot++
-    Adb-Run @("shell", "uiautomator", "dump", "/sdcard/stsync-push.xml") | Out-Null
+    Adb-Run @("shell", "uiautomator", "dump", ($script:remoteEvidence + ".xml")) | Out-Null
     $path = Join-Path $evidence ("ui-" + $RunLabel + "-{0:d3}.xml" -f $script:snapshot)
-    Adb-Run @("pull", "/sdcard/stsync-push.xml", $path) | Out-Null
+    Adb-Run @("pull", ($script:remoteEvidence + ".xml"), $path) | Out-Null
     return [xml](Get-Content -LiteralPath $path -Raw)
 }
 function Ui-Texts([xml]$Ui) { return @($Ui.SelectNodes("//node[@text!='']") | ForEach-Object { $_.text }) }
@@ -299,16 +301,76 @@ function Approve-IfPending($Run) {
     Tap-Text "允许" 20
     $null = Wait-Text "*已连接*" 45
 }
+function Find-ReceiveText([string]$Pattern, [int]$TimeoutSeconds = 30) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $swipes = 0
+    while ((Get-Date) -lt $deadline) {
+        $ui = Read-Ui
+        $matches = @($ui.SelectNodes("//node") | Where-Object {
+            $_.package -eq $Package -and $_.text -like $Pattern -and $_.enabled -ne "false"
+        })
+        if ($matches.Count -gt 1) { throw ("Ambiguous receive navigation target: " + $Pattern) }
+        if ($matches.Count -eq 1) { return $matches[0] }
+        # Derive gestures from the app's scroll container, not a fixed phone size.
+        $containers = @($ui.SelectNodes("//node") | Where-Object {
+            $_.package -eq $Package -and $_.scrollable -eq "true" -and $_.enabled -ne "false"
+        })
+        if ($containers.Count -gt 1) { throw "Ambiguous receive navigation scroll container." }
+        if ($swipes -lt 12 -and $containers.Count -eq 1) {
+            $bounds = [regex]::Match($containers[0].bounds, "^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$")
+            if (-not $bounds.Success) { throw "Invalid receive navigation scroll bounds." }
+            $left = [int]$bounds.Groups[1].Value
+            $top = [int]$bounds.Groups[2].Value
+            $width = [int]$bounds.Groups[3].Value - $left
+            $height = [int]$bounds.Groups[4].Value - $top
+            if ($width -le 0 -or $height -le 0) { throw "Empty receive navigation scroll bounds." }
+            $x = [string][int]($left + $width / 2)
+            $from = [string][int]($top + $height * 0.8)
+            $to = [string][int]($top + $height * 0.2)
+            Adb-Run @("shell", "input", "swipe", $x, $from, $x, $to, "250") | Out-Null
+            $swipes++
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    throw ("Receive navigation target is missing: " + $Pattern)
+}
+function Tap-ReceiveNode($Node) {
+    # Compose text can be a child of the actual clickable row. Never tap a
+    # status-only label, disabled ancestor, or an unrelated package.
+    $target = $null
+    for ($current = $Node; $null -ne $current -and $current.Name -eq "node"; $current = $current.ParentNode) {
+        if ($current.package -ne $Package -or $current.enabled -eq "false") {
+            throw "Receive navigation target is disabled or outside the app."
+        }
+        if ($null -eq $target -and $current.clickable -eq "true") { $target = $current }
+    }
+    if ($null -eq $target) { throw "Receive navigation target is not actionable." }
+    Tap-Node $target
+}
 function Open-ReceivePage {
     $ui = Read-Ui
-    if (-not (Ui-Has $ui "*查看共享文件*")) {
-        $null = Wait-Text "*已连接*" 45
-        Tap-Text "已连接" 30
-        $null = Wait-Text "*查看共享文件*" 30
+    $onReceive = $null -ne (Find-Node $ui "高级文件接收") -and
+        $null -ne (Find-Node $ui "来源电脑")
+    if (-not $onReceive) {
+        $onDetail = $null -ne (Find-Node $ui "共享给这台电脑的文件夹") -or
+            $null -ne (Find-Node $ui "选择文件并暂存")
+        if (-not $onDetail) {
+            if ($null -eq (Find-Node $ui "设备") -or $null -eq (Find-Node $ui "添加设备")) {
+                throw "Expected the device list or device detail before opening receive."
+            }
+            # Only the connected peer row has this subtitle; the status pill
+            # also says '已连接' but is not a navigation control.
+            Tap-ReceiveNode (Find-ReceiveText "当前已连接" 45)
+            $null = Find-ReceiveText "共享给这台电脑的文件夹" 30
+        }
+        Tap-ReceiveNode (Find-ReceiveText "选择文件并暂存" 45)
+        # The detail page also has an '高级文件接收' section, so require the
+        # receive-only source section before looking for the manifest.
+        $null = Find-ReceiveText "来源电脑" 30
+        $ui = Read-Ui
+        if ($null -eq (Find-Node $ui "高级文件接收")) { throw "Receive page title is missing." }
     }
-    Tap-Text "查看共享文件" 30
-    $null = Wait-Text "*接收文件*" 30
-    $null = Wait-Text "*共享文件（*" 90
+    $null = Find-ReceiveText "共享文件（*" 90
 }
 function Receive-All {
     $ui = Read-Ui
@@ -438,10 +500,6 @@ function Assert-SampleRecords($Records) {
 }
 try {
     $env:PATH = "D:/Qt/6.11.2/msvc2022_64/bin;" + $env:PATH
-    # Normalise the display state left by earlier UI acceptance so the same
-    # controls are at stable positions; the original value is restored at the end.
-    $script:originalFontScale = ((& $Adb -s $Serial shell settings get system font_scale 2>&1) -join "").Trim()
-    & $Adb -s $Serial shell settings put system font_scale 1.0 2>&1 | Out-Null
     Write-LocalSamples
     $expectedPaths = @(Get-ChildItem -LiteralPath $sampleRoot -Recurse -File | Where-Object { $_.FullName -notmatch "[\\/]\.git[\\/]" } | ForEach-Object { $_.FullName.Substring($sampleRoot.Length + 1).Replace("\", "/") })
     $expectedCount = if ($SettingsOnly) { 1 } elseif ($MaterialFixtures) { 11 } else { 3 }
@@ -585,8 +643,8 @@ try {
         $sampleHash = (Get-FileHash -LiteralPath (Join-Path $sampleRoot "大文件.bin") -Algorithm SHA256).Hash.ToLowerInvariant()
         Check ($null -ne $networkRecord -and $networkRecord.Received -and $networkRecord.Sha256 -eq $sampleHash) "网络恢复后大文件校验一致"
     }
-    Adb-Run @("shell", "screencap", "-p", "/sdcard/stsync-push.png") | Out-Null
-    Adb-Run @("pull", "/sdcard/stsync-push.png", (Join-Path $evidence "phone.png")) | Out-Null
+    Adb-Run @("shell", "screencap", "-p", ($script:remoteEvidence + ".png")) | Out-Null
+    Adb-Run @("pull", ($script:remoteEvidence + ".png"), (Join-Path $evidence "phone.png")) | Out-Null
     $summary = [ordered]@{ generated = (Get-Date).ToString("s"); serial = $Serial; package = $Package; run = $RunLabel; checks = $checks.Count; result = "passed" }
     ($summary | ConvertTo-Json -Depth 3) | Set-Content -LiteralPath (Join-Path $evidence ("summary-" + $RunLabel + ".json")) -Encoding utf8
     try { & $probe --forget $identity $windowsId | Out-Null } catch { }
@@ -598,8 +656,7 @@ try {
         try { & $Adb -s $Serial forward --remove ("tcp:" + $script:ForwardedLocalPort) 2>&1 | Out-Null } catch { }
     }
     try { Adb-Run @("shell", "logcat", "-d", "-s", "STSYNC-NATIVE:W") | Set-Content -LiteralPath (Join-Path $evidence "android-push-log.txt") } catch { }
-    if ($script:originalFontScale) {
-        try { & $Adb -s $Serial shell settings put system font_scale $script:originalFontScale 2>&1 | Out-Null } catch { }
-    }
+    # Delete only this invocation's generated temporary evidence files.
+    try { Adb-Run @("shell", "rm", "-f", ($script:remoteEvidence + ".xml"), ($script:remoteEvidence + ".png")) | Out-Null } catch { }
     $env:PATH = $savedPath
 }
