@@ -194,7 +194,8 @@ STSYNC_TEST(summary_rejects_invalid_png_container_even_with_valid_chunk_crcs) {
     STSYNC_CHECK(!summarize_tavern_bytes("characters/a.png", png_from_chunks(duplicate)).recognized);
     // The final byte of width, bit depth, color type, compression, filter, interlace.
     for (const auto& mutation : std::vector<std::pair<std::size_t, char>>{
-            {11, 0}, {16, 3}, {17, 1}, {18, 1}, {19, 1}, {20, 2}}) {
+            {11, char{0}}, {16, char{3}}, {17, char{1}},
+            {18, char{1}}, {19, char{1}}, {20, char{2}}}) {
         auto bad = original;
         bad[0][mutation.first] = mutation.second;
         repair_fixture_crc(bad[0]);

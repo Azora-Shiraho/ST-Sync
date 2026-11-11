@@ -7,7 +7,7 @@ namespace {
 using namespace stsync::desktop::detail;
 namespace code = stsync::desktop::detail::vss_async_status;
 constexpr std::uint32_t access_denied = 0x80070005U;
-constexpr std::uint32_t unexpected = 0x8000ffffU;
+constexpr std::uint32_t unexpected_hresult = 0x8000ffffU;
 void finished(VssAsyncCompletion& state) { state.observe_query(code::ok, code::finished); }
 void check_stopped_after_finish(VssAsyncCompletion& state) {
     finished(state);
@@ -153,7 +153,7 @@ STSYNC_TEST(vss_completion_first_stop_and_first_native_error_are_retained) {
     state.request_stop(VssAsyncStopRequest::OwnerClosing);
     state.request_stop(VssAsyncStopRequest::UserCancelled);
     state.observe_query(access_denied, {});
-    state.observe_wait(unexpected);
+    state.observe_wait(unexpected_hresult);
     STSYNC_CHECK_EQ(state.first_stop(), VssAsyncStop::OwnerClosing);
     STSYNC_CHECK(state.first_error_hresult() == std::optional<std::uint32_t>{access_denied});
     check_stopped_after_finish(state);
@@ -166,7 +166,7 @@ STSYNC_TEST(vss_completion_terminal_observation_is_not_reopened) {
         const auto stop = state.first_stop();
         state.observe_query(code::ok, code::pending);
         state.observe_query(access_denied, code::finished);
-        state.observe_wait(unexpected);
+        state.observe_wait(unexpected_hresult);
         STSYNC_CHECK_EQ(state.phase(), phase);
         STSYNC_CHECK_EQ(state.first_stop(), stop);
         STSYNC_CHECK(state.terminal_hresult() == std::optional<std::uint32_t>{value});
