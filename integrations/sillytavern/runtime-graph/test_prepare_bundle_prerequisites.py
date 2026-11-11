@@ -11,6 +11,11 @@ import unittest
 from unittest.mock import patch
 import prepare_bundle_prerequisites as p
 
+SAFE_EXTRACTION_SUPPORTED = (
+    hasattr(os, 'O_NOFOLLOW') and hasattr(os, 'O_DIRECTORY') and hasattr(os, 'geteuid')
+    and all(fn in os.supports_dir_fd for fn in (os.open, os.mkdir, os.stat))
+)
+
 
 def fixture(entries=(), identity=None, root='package'):
     output = io.BytesIO()
@@ -217,6 +222,7 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check_alias_fixture(spec_changes={'type': tarfile.GNUTYPE_SPARSE})
 
+    @unittest.skipUnless(SAFE_EXTRACTION_SUPPORTED, 'Safe directory-relative extraction is unavailable')
     def test_safe_extract_alias_plan(self):
         data, row, key, spec = self.alias_fixture()
         with tempfile.TemporaryDirectory() as temp, patch.dict(p.FIXED_PATH_ALIASES, {key: spec}, clear=True):
@@ -227,6 +233,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(sorted(str(x.relative_to(target)) for x in target.rglob('*') if x.is_file()),
                              ['dist/index.js', 'package.json'])
 
+    @unittest.skipUnless(SAFE_EXTRACTION_SUPPORTED, 'Safe directory-relative extraction is unavailable')
     def test_extract_rejects_existing_targets(self):
         data, row = fixture()
         with tempfile.TemporaryDirectory() as temp:
@@ -240,6 +247,7 @@ class Tests(unittest.TestCase):
             self.assertEqual((root / 'file').read_bytes(), b'sentinel')
             self.assertFalse(list((root / 'directory').iterdir()))
 
+    @unittest.skipUnless(SAFE_EXTRACTION_SUPPORTED, 'Safe directory-relative extraction is unavailable')
     def test_extract_rejects_parent_symlink_before_creation(self):
         data, row = fixture()
         with tempfile.TemporaryDirectory() as temp:
@@ -259,6 +267,7 @@ class Tests(unittest.TestCase):
                 p.extract_verified_archive(data, row, target)
             self.assertFalse(target.exists())
 
+    @unittest.skipUnless(SAFE_EXTRACTION_SUPPORTED, 'Safe directory-relative extraction is unavailable')
     def test_extract_rejects_directory_symlink_race(self):
         data, row = fixture([('package/dist/file', tarfile.REGTYPE, b'payload')])
         real_mkdir = os.mkdir
@@ -280,6 +289,7 @@ class Tests(unittest.TestCase):
             self.assertEqual([x.name for x in outside.iterdir()], ['sentinel'])
             self.assertEqual((outside / 'sentinel').read_bytes(), b'kept')
 
+    @unittest.skipUnless(SAFE_EXTRACTION_SUPPORTED, 'Safe directory-relative extraction is unavailable')
     def test_extract_rejects_existing_directory_race(self):
         data, row = fixture([('package/dist/file', tarfile.REGTYPE, b'payload')])
         real_mkdir = os.mkdir
@@ -301,6 +311,7 @@ class Tests(unittest.TestCase):
             self.assertEqual((root / 'new/dist/unverified.js').read_bytes(), b'sentinel')
             self.assertFalse((root / 'new/dist/file').exists())
 
+    @unittest.skipUnless(SAFE_EXTRACTION_SUPPORTED, 'Safe directory-relative extraction is unavailable')
     def test_extract_rejects_unplanned_file_after_empty_check(self):
         data, row = fixture([('package/owned', tarfile.REGTYPE, b'payload')])
         real_open = os.open
@@ -318,6 +329,7 @@ class Tests(unittest.TestCase):
                     p.extract_verified_archive(data, row, target)
             self.assertEqual((target / 'unexpected').read_bytes(), b'sentinel')
 
+    @unittest.skipUnless(SAFE_EXTRACTION_SUPPORTED, 'Safe directory-relative extraction is unavailable')
     def test_extract_never_overwrites_racing_file(self):
         data, row = fixture([('package/owned', tarfile.REGTYPE, b'payload')])
         real_open = os.open
@@ -335,6 +347,7 @@ class Tests(unittest.TestCase):
                     p.extract_verified_archive(data, row, target)
             self.assertEqual((target / 'owned').read_bytes(), b'sentinel')
 
+    @unittest.skipUnless(SAFE_EXTRACTION_SUPPORTED, 'Safe directory-relative extraction is unavailable')
     def test_extract_requires_private_parent(self):
         data, row = fixture()
         with tempfile.TemporaryDirectory() as temp:
