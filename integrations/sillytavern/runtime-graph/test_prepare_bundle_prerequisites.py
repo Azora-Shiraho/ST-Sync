@@ -8,14 +8,15 @@ import shutil
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import prepare_bundle_prerequisites as p
 
 
-def fixture(entries=(), identity=None):
+def fixture(entries=(), identity=None, root='package'):
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode='w:gz') as archive:
         data = json.dumps(identity or {'name': 'example', 'version': '1.0.0'}).encode()
-        metadata = tarfile.TarInfo('package/package.json')
+        metadata = tarfile.TarInfo(root + '/package.json')
         metadata.size = len(data)
         archive.addfile(metadata, io.BytesIO(data))
         for name, kind, contents in entries:
@@ -31,6 +32,88 @@ def fixture(entries=(), identity=None):
 
 
 class Tests(unittest.TestCase):
+    def check_fixed_root_fixture(self, entries=(), root='fixed-root', identity=None):
+        data, row = fixture(entries, identity, root)
+        key = (row['name'], row['version'], row['integrity'])
+        with patch.dict(p.FIXED_ARCHIVE_ROOTS, {key: 'fixed-root'}, clear=True):
+            return p.verify_archive(data, row)
+
+    def test_fixed_root_archive(self):
+        self.assertEqual(self.check_fixed_root_fixture()['files'], 1)
+
+    def test_unpinned_root_archive(self):
+        with self.assertRaisesRegex(ValueError, 'prefix'):
+            p.verify_archive(*fixture(root='fixed-root'))
+
+    def test_fixed_root_binding(self):
+        data, row = fixture(root='fixed-root')
+        key = (row['name'], row['version'], row['integrity'])
+        for index, replacement in ((0, 'other'), (1, '2.0.0'), (2, 'sha512-wrong')):
+            wrong = list(key)
+            wrong[index] = replacement
+            with self.subTest(index=index), patch.dict(p.FIXED_ARCHIVE_ROOTS, {tuple(wrong): 'fixed-root'}, clear=True):
+                with self.assertRaisesRegex(ValueError, 'prefix'):
+                    p.verify_archive(data, row)
+
+    def test_fixed_root_rejects_paths(self):
+        for name in ('other/file', 'fixed-root-sibling/file', '../escape', '/absolute',
+                     'fixed-root/../escape', 'fixed-root//double', 'fixed-root/./dot',
+                     'fixed-root\\windows', 'fixed-root/C:drive', 'package/second-root'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.check_fixed_root_fixture([(name, tarfile.REGTYPE, b'bad')])
+
+    def test_fixed_root_rejects_wrong_root(self):
+        with self.assertRaisesRegex(ValueError, 'prefix'):
+            self.check_fixed_root_fixture(root='unapproved-root')
+
+    def test_fixed_root_rejects_special_files(self):
+        for kind in (tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.FIFOTYPE, tarfile.CHRTYPE):
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, 'special'):
+                self.check_fixed_root_fixture([('fixed-root/unsafe', kind, b'')])
+
+    def test_fixed_root_rejects_duplicate(self):
+        with self.assertRaisesRegex(ValueError, 'Duplicate'):
+            self.check_fixed_root_fixture([('fixed-root/package.json', tarfile.REGTYPE, b'{}')])
+
+    def test_fixed_root_rejects_package_identity(self):
+        with self.assertRaisesRegex(ValueError, 'identity'):
+            self.check_fixed_root_fixture(identity={'name': 'wrong', 'version': '1.0.0'})
+
+    @unittest.skipUnless(os.environ.get('STSYNC_NPM_ARCHIVES') and os.environ.get('STSYNC_UPSTREAM_TREE'), 'Pinned source and archive directories required')
+    def test_real_fixed_root_archives(self):
+        source = Path(os.environ['STSYNC_UPSTREAM_TREE'])
+        plan = p.lock_plan(p.source_inputs(source, Path(__file__).with_name('source-manifest.json')))
+        rows = {(row['name'], row['version'], row['integrity']): row for row in plan}
+        self.assertTrue(p.FIXED_ARCHIVE_ROOTS)
+        for key in p.FIXED_ARCHIVE_ROOTS:
+            with self.subTest(name=key[0], version=key[1]):
+                row = rows[key]
+                data = p.read_file(Path(os.environ['STSYNC_NPM_ARCHIVES']) / row['archive'])
+                self.assertGreater(p.verify_archive(data, row)['files'], 0)
+
+    @unittest.skipUnless(os.environ.get('STSYNC_NPM_ARCHIVES') and os.environ.get('STSYNC_UPSTREAM_TREE'), 'Pinned source and archive directories required')
+    def test_real_noncanonical_archives_remain_rejected(self):
+        source = Path(os.environ['STSYNC_UPSTREAM_TREE'])
+        plan = p.lock_plan(p.source_inputs(source, Path(__file__).with_name('source-manifest.json')))
+        blocked = {
+            ('agent-base', '7.1.3'), ('data-uri-to-buffer', '6.0.2'),
+            ('degenerator', '5.0.1'), ('get-uri', '6.0.4'),
+            ('http-proxy-agent', '7.0.2'), ('https-proxy-agent', '7.0.6'),
+            ('pac-proxy-agent', '7.2.0'), ('pac-resolver', '7.0.1'),
+            ('proxy-agent', '6.5.0'), ('socks-proxy-agent', '8.0.5'),
+        }
+        matched = set()
+        for row in plan:
+            identity = (row['name'], row['version'])
+            if identity not in blocked or identity in matched:
+                continue
+            matched.add(identity)
+            with self.subTest(identity=identity):
+                data = p.read_file(Path(os.environ['STSYNC_NPM_ARCHIVES']) / row['archive'])
+                with self.assertRaisesRegex(ValueError, 'Noncanonical path'):
+                    p.verify_archive(data, row)
+        self.assertEqual(matched, blocked)
+
     def test_valid_archive(self):
         self.assertEqual(p.verify_archive(*fixture())['files'], 1)
 
