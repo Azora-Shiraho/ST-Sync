@@ -45,6 +45,16 @@ class PreparationTests(unittest.TestCase):
         self.assertFalse(marker['full_application_consistency'])
         self.assertTrue(marker['partial_tree'])
 
+    def test_chat_import_patch_is_appended_and_missing_tail_cannot_pass_hashes(self):
+        self.assertEqual(MANIFEST['patches'][-1]['path'], 'patches/chat-import-closure.patch')
+        self.assertEqual(MANIFEST['patches'][-2]['path'], 'patches/chat-mutation-closure.patch')
+        candidate, manifest = self.candidate_tools()
+        manifest['patches'].pop()
+        (candidate / 'baseline.json').write_text(json.dumps(manifest))
+        with mock.patch.object(module, 'ROOT', candidate):
+            with self.assertRaisesRegex(ValueError, 'Patched output hash mismatch'):
+                module.prepare(self.source, self.output)
+
     def test_modified_input_rejected_before_output_creation(self):
         target = self.source / MANIFEST['files'][0]['path']
         target.write_bytes(target.read_bytes() + b'\n// unknown patch\n')

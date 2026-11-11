@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-const { createCharacterUploadLifecycle, bindCharacterUploadOperation, UPLOAD_SCOPE } = await import(new URL('src/stsync/character-upload-lifecycle.mjs', candidate));
+const { createCharacterUploadLifecycle, bindCharacterUploadOperation, UPLOAD_SCOPE, CHARACTER_UPLOAD_SCOPE } = await import(new URL('src/stsync/character-upload-lifecycle.mjs', candidate));
 const { createCharacterDiskLifecycle } = await import(new URL('src/stsync/character-disk-lifecycle.mjs', candidate));
 const { createScopedServerDrain } = await import(new URL('src/stsync/server-drain-coordinator.mjs', candidate));
 const defer = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return { promise,resolve,reject }; };
@@ -78,7 +78,7 @@ test('nine-participant coordinator deadline stays failed after late successful u
     const task=f.upload.middleware(f.req,f.res,handoff(f,()=>gate.promise));await tick();
     const names=['settings','chats','stats','characters','groups','worldInfo'];
     const bindings=Object.fromEntries(names.map(name=>[name,{scope:name,controller:name==='settings'?{stopAndDrain:async()=>({scope:name,productionEligible:false})}:{stop(){},drain:async()=>({scope:name,productionEligible:false})}}]));
-    bindings.uploads={scope:UPLOAD_SCOPE,controller:f.upload};
+    bindings.uploads={scope:CHARACTER_UPLOAD_SCOPE,controller:f.upload};
     bindings.heartbeat={scope:'fixture-heartbeat',controller:{stop(){},drain:async()=>({scope:'fixture-heartbeat',productionEligible:false})}};
     bindings.accessLog={scope:'fixture-access-log',controller:{stop(){},drain:async()=>({scope:'fixture-access-log',productionEligible:false})}};
     const coordinator=createScopedServerDrain({pageFence:{closeAdmission(){}},bindings});
@@ -94,7 +94,7 @@ test('actual character route adapter registers returned business Promise before 
     register('/create',async()=>gate.promise);
     const task=f.upload.middleware(f.req,f.res,()=>handler(f.req,f.res,()=>{}));await tick();f.character.stop();f.upload.stop();
     let done=false;const drain=f.character.drain().then(()=>done=true);await tick();assert.equal(done,false);
-    gate.resolve();await task;await drain;assert.equal((await f.upload.drain()).scope,UPLOAD_SCOPE);
+    gate.resolve();await task;await drain;assert.equal((await f.upload.drain()).scope,CHARACTER_UPLOAD_SCOPE);
 });
 test('actual server wiring retains authentication/page guard before scoped upload and ordinary multer fallback',async()=>{
     const source=await fs.promises.readFile(new URL('src/server-main.js', candidate),'utf8');

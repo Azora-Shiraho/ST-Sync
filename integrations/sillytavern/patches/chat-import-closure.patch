@@ -1,0 +1,370 @@
+--- a/src/endpoints/chats.js
++++ b/src/endpoints/chats.js
+@@ -11,6 +11,7 @@
+ import { sync as writeFileAtomicSync } from 'write-file-atomic';
+ import _ from 'lodash';
+ import { createChatBackupLifecycle } from '../stsync/chat-backup-drain.js';
++import { runChatUploadOperation, recordChatUploadFailure } from '../stsync/character-upload-lifecycle.mjs';
+ 
+ import validateAvatarUrlMiddleware from '../middleware/validateFileName.js';
+ import {
+@@ -49,6 +50,36 @@
+     chatBackupLifecycle?.recordFailure(error);
+ }
+ 
++// Upload roots are reserved before parsing and retained through owned cleanup.
++function trackChatImport(handler) {
++    return function (request, response) {
++        chatSaveStarted = true;
++        if (!chatBackupLifecycle) return handler(request, response);
++        try {
++            const operation = runChatUploadOperation(request, () => handler(request, response));
++            // The upload root observes the original rejection, not this response fallback.
++            operation.catch(error => {
++                recordChatMutationFailure(error);
++                if (!response.headersSent && !response.writableEnded) {
++                    try { response.status(503).send({ error: true }); }
++                    catch (responseError) { recordChatImportFailure(request, responseError); }
++                }
++            });
++            return operation;
++        } catch (error) {
++            if (!response.headersSent && !response.writableEnded) {
++                try { return response.status(503).send({ error: true }); }
++                catch (responseError) { recordChatMutationFailure(responseError); }
++            }
++        }
++    };
++}
++
++function recordChatImportFailure(request, error) {
++    recordChatMutationFailure(error);
++    recordChatUploadFailure(request, error);
++}
++
+ const isBackupEnabled = !!getConfigValue('backups.chat.enabled', true, 'boolean');
+ const maxTotalChatBackups = Number(getConfigValue('backups.chat.maxTotalBackups', -1, 'number'));
+ const throttleInterval = Number(getConfigValue('backups.chat.throttleInterval', 10_000, 'number'));
+@@ -63,8 +94,8 @@
+         throw new Error('Enable chat backup lifecycle before chat saves');
+     }
+     chatBackupLifecycle = createChatBackupLifecycle(backupChat, throttleInterval);
+-    const { stop, drain, resume } = chatBackupLifecycle;
+-    return Object.freeze({ stop, drain, resume });
++    const { stop, drain, resume, runSave } = chatBackupLifecycle;
++    return Object.freeze({ stop, drain, resume, runUpload: runSave });
+ }
+ 
+ export const CHAT_BACKUPS_PREFIX = 'chat_';
+@@ -815,11 +846,12 @@
+     }
+ });
+ 
+-router.post('/group/import', function (request, response) {
++router.post('/group/import', trackChatImport(function (request, response) {
+     try {
+         const filedata = request.file;
+ 
+         if (!filedata) {
++            recordChatImportFailure(request, new Error('Chat import rejected'));
+             return response.sendStatus(400);
+         }
+ 
+@@ -827,16 +859,22 @@
+         const pathToUpload = path.join(filedata.destination, filedata.filename);
+         const pathToNewFile = path.join(request.user.directories.groupChats, `${chatname}.jsonl`);
+         fs.copyFileSync(pathToUpload, pathToNewFile);
+-        fs.unlinkSync(pathToUpload);
++        // Owned staging is removed only by the upload root after business settlement.
++        if (!chatBackupLifecycle) fs.unlinkSync(pathToUpload);
+         return response.send({ res: chatname });
+     } catch (error) {
++        recordChatImportFailure(request, error);
++        if (chatBackupLifecycle && (response.headersSent || response.writableEnded)) return;
+         console.error(error);
+         return response.send({ error: true });
+     }
+-});
+-
+-router.post('/import', validateAvatarUrlMiddleware, function (request, response) {
+-    if (!request.body) return response.sendStatus(400);
++}));
++
++router.post('/import', validateAvatarUrlMiddleware, trackChatImport(function (request, response) {
++    if (!request.body) {
++        recordChatImportFailure(request, new Error('Chat import body is missing'));
++        return response.sendStatus(400);
++    }
+ 
+     const format = request.body.file_type;
+     const avatarUrl = (request.body.avatar_url).replace('.png', '');
+@@ -845,11 +883,13 @@
+     const fileNames = [];
+ 
+     if (!request.file) {
++        recordChatImportFailure(request, new Error('Chat import rejected'));
+         return response.sendStatus(400);
+     }
+ 
+     const directoryPath = path.join(request.user.directories.chats, avatarUrl);
+     if (!isPathUnderParent(request.user.directories.chats, directoryPath)) {
++        recordChatImportFailure(request, new Error('Chat import rejected'));
+         return response.sendStatus(400);
+     }
+ 
+@@ -858,7 +898,8 @@
+         const data = fs.readFileSync(pathToUpload, 'utf8');
+ 
+         if (format === 'json') {
+-            fs.unlinkSync(pathToUpload);
++            // Owned staging is removed only by the upload root after business settlement.
++            if (!chatBackupLifecycle) fs.unlinkSync(pathToUpload);
+             const jsonData = JSON.parse(data);
+ 
+             /** @type {function(string, string, object): string|string[]} */
+@@ -876,6 +917,7 @@
+                 importFunc = importRisuChat;
+             } else { // Unknown format
+                 console.error('Incorrect chat format .json');
++                recordChatImportFailure(request, new Error('Chat import rejected'));
+                 return response.send({ error: true });
+             }
+ 
+@@ -905,6 +947,7 @@
+ 
+             if (!(jsonData.user_name !== undefined || jsonData.name !== undefined || jsonData.chat_metadata !== undefined)) {
+                 console.error('Incorrect chat format .jsonl');
++                recordChatImportFailure(request, new Error('Chat import rejected'));
+                 return response.send({ error: true });
+             }
+ 
+@@ -927,14 +970,21 @@
+             } else {
+                 fs.copyFileSync(pathToUpload, filePath);
+             }
+-            fs.unlinkSync(pathToUpload);
++            // Owned staging is removed only by the upload root after business settlement.
++            if (!chatBackupLifecycle) fs.unlinkSync(pathToUpload);
+             response.send({ res: true, fileNames });
+         }
++        if (chatBackupLifecycle && format !== 'jsonl') {
++            recordChatImportFailure(request, new Error('Unsupported chat import format'));
++            return response.status(400).send({ error: true });
++        }
+     } catch (error) {
++        recordChatImportFailure(request, error);
++        if (chatBackupLifecycle && (response.headersSent || response.writableEnded)) return;
+         console.error(error);
+         return response.send({ error: true });
+     }
+-});
++}));
+ 
+ router.post('/group/get', (request, response) => {
+     if (!request.body || !request.body.id) {
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -135,14 +135,14 @@
+ const stsyncWorldInfoDrain = (stsyncScopedDrainEnabled || process.env.STSYNC_OFFLINE_GROUP_WORLD_DRAIN === '1') ? enableWorldInfoWriteLifecycle() : null;
+ // Private partial server coordinator only; no browser handshake or source proof.
+ const uploadsPath = path.join(cliArgs.dataRoot, UPLOADS_DIRECTORY);
+-const stsyncUploadDrain = stsyncScopedDrainEnabled ? createCharacterUploadLifecycle({ multer: bindPinnedUploadDependency(multer, stsyncCreateRequire(import.meta.url)), destination: path.resolve(uploadsPath), characterController: stsyncCharacterDrain }) : null;
++const stsyncUploadDrain = stsyncScopedDrainEnabled ? createCharacterUploadLifecycle({ multer: bindPinnedUploadDependency(multer, stsyncCreateRequire(import.meta.url)), destination: path.resolve(uploadsPath), characterController: stsyncCharacterDrain, chatController: stsyncBackupDrain.chats }) : null;
+ const stsyncAccessLogDrain = stsyncScopedDrainEnabled ? enableAccessLogLifecycle() : null;
+ const stsyncHeartbeatDrain = stsyncScopedDrainEnabled ? createHeartbeatLifecycle({ dataRoot: cliArgs.dataRoot, intervalSeconds: cliArgs.heartbeatInterval }) : null;
+ const stsyncScopedServerDrain = stsyncScopedDrainEnabled ? createScopedServerDrain({
+     pageFence: stsyncPageFence,
+     bindings: {
+         settings: { controller: stsyncBackupDrain.settings, scope: 'settings-and-settings-backups' },
+-        chats: { controller: stsyncBackupDrain.chats, scope: 'trySaveChat-backups-and-four-non-multipart-mutations' },
++        chats: { controller: stsyncBackupDrain.chats, scope: 'trySaveChat-backups-four-non-multipart-mutations-and-two-owned-imports' },
+         stats: { controller: stsyncStatsDrain, scope: 'stats.json' },
+         characters: { controller: stsyncCharacterDrain, scope: 'audited-character-route-operations-and-cache' },
+         groups: { controller: stsyncGroupDrain, scope: 'groups-audited-entries' },
+--- a/src/stsync/character-upload-lifecycle.mjs
++++ b/src/stsync/character-upload-lifecycle.mjs
+@@ -1,5 +1,5 @@
+ // SPDX-License-Identifier: AGPL-3.0-only
+-// Offline candidate: only exact audited character multipart routes.
++// Offline candidate: exact audited character and chat-import multipart routes.
+ import fs from 'node:fs';
+ import path from 'node:path';
+ import { randomBytes, createHash } from 'node:crypto';
+@@ -9,7 +9,19 @@
+ 
+ const HANDOFF = Symbol('stsync-character-upload-handoff');
+ const ROUTES = new Set(['/api/characters/create', '/api/characters/edit', '/api/characters/edit-avatar', '/api/characters/import']);
+-export const UPLOAD_SCOPE = 'audited-character-multipart-temp-and-handoff';
++const CHAT_ROUTES = new Set(['/api/chats/import', '/api/chats/group/import']);
++const chatUploads = new WeakMap();
++export const CHARACTER_UPLOAD_SCOPE = 'audited-character-multipart-temp-and-handoff';
++export const UPLOAD_SCOPE = 'audited-four-character-and-two-chat-import-multipart-temp-and-handoff';
++export function runChatUploadOperation(request, operation) {
++    const upload = chatUploads.get(request);
++    if (!upload || typeof operation !== 'function') throw new Error('Chat import requires an admitted multipart upload');
++    try { return upload.claim(operation); }
++    catch (error) { upload.fail(error); throw error; }
++}
++export function recordChatUploadFailure(request, error) {
++    chatUploads.get(request)?.fail(error);
++}
+ export function bindCharacterUploadOperation(request, operation) {
+     request[HANDOFF]?.(operation);
+ }
+@@ -37,12 +49,13 @@
+     }
+     return multer;
+ }
+-export function createCharacterUploadLifecycle({ multer, destination, characterController }) {
+-    if (typeof multer !== 'function' || typeof characterController?.run !== 'function' || !path.isAbsolute(destination)) {
++export function createCharacterUploadLifecycle({ multer, destination, characterController, chatController = null }) {
++    if (typeof multer !== 'function' || typeof characterController?.run !== 'function' || (chatController !== null && typeof chatController?.runUpload !== 'function') || !path.isAbsolute(destination)) {
+         throw new TypeError('Unsupported upload lifecycle binding');
+     }
+     let open = true, draining;
+     const pending = new Set(), failures = [];
++    const scope = chatController ? UPLOAD_SCOPE : CHARACTER_UPLOAD_SCOPE;
+     const states = new WeakMap();
+     const fail = (state, error) => { state.errors.push(error); };
+     async function removeOwned(record) {
+@@ -111,21 +124,25 @@
+         const type = request.headers?.['content-type'];
+         if (typeof type !== 'string' || !/^multipart\//i.test(type.trim())) return next();
+         // Other multipart encodings, methods, aliases, and routes are not audited.
+-        if (!open || request.method !== 'POST' || !ROUTES.has(request.path)
++        const chatImport = CHAT_ROUTES.has(request.path) && chatController !== null;
++        if (!open || request.method !== 'POST' || (!ROUTES.has(request.path) && !chatImport)
+             || !/^multipart\/form-data\s*;\s*boundary=(?:[A-Za-z0-9'()+_,.\/:=?-]{1,70}|"[A-Za-z0-9'()+_,.\/:=? -]{1,70}")\s*$/i.test(type)) {
+-            return response.status(503).send({ error: 'Unsupported or closed character upload admission' });
++            return response.status(503).send({ error: 'Unsupported or closed upload admission' });
+         }
++        const label = chatImport ? 'Chat' : 'Character';
+         const state = { files: [], storage: new Set(), errors: [], aborted: false, finished: false };
+         states.set(request, state);
+         const onAbort = () => {
+             state.aborted = true;
+-            fail(state, new Error('Character upload request aborted'));
+-            for (const record of state.files) record.input.destroy(new Error('Character upload request aborted'));
++            fail(state, new Error(label + ' upload request aborted'));
++            for (const record of state.files) record.input.destroy(new Error(label + ' upload request aborted'));
+         };
+         const onClose = () => { if (!request.readableEnded) onAbort(); };
+         request.on('aborted', onAbort); request.on('error', onAbort); request.on('close', onClose);
+         // run() reserves a root synchronously, before parser or storage executes.
+-        const operation = characterController.run(async () => {
++        const run = chatImport ? chatController.runUpload : characterController.run;
++        const operation = run(async () => {
++            state.started = true;
+             try {
+                 await new Promise((resolve, reject) => {
+                     let called = false;
+@@ -135,17 +152,46 @@
+                         state.parserTerminal = true;
+                         if (error || state.aborted) return reject(error || new Error('Upload aborted'));
+                         let business;
+-                        request[HANDOFF] = candidate => {
++                        if (chatImport) chatUploads.set(request, {
++                            fail: error => fail(state, error),
++                            claim(work) {
++                                if (business || state.finished) throw new Error('Invalid chat upload business handoff');
++                                business = Promise.resolve().then(() => {
++                                    if (request.file) {
++                                        const record = state.files.find(item => item.path === request.file.path);
++                                        if (!record?.identity || request.file.destination !== destination || request.file.filename !== path.basename(record.path)) {
++                                            throw new Error('Unowned chat import temporary file');
++                                        }
++                                        const stat = fs.lstatSync(record.path);
++                                        if (!stat.isFile() || stat.dev !== record.identity.dev || stat.ino !== record.identity.ino) {
++                                            throw new Error('Chat import temporary file identity changed');
++                                        }
++                                    }
++                                    return work();
++                                });
++                                return business;
++                            },
++                        });
++                        if (!chatImport) request[HANDOFF] = candidate => {
+                             if (business || !candidate || typeof candidate.then !== 'function') throw new Error('Invalid upload business handoff');
+                             business = candidate;
+                         };
+                         try {
+                             next();
+-                            if (!business) throw new Error('Audited character route did not claim upload');
+-                            // Observe handler return Promise, never response finish/close.
+-                            Promise.resolve(business).then(resolve, reject);
+-                        } catch (failure) { reject(failure); }
+-                        finally { delete request[HANDOFF]; }
++                            if (!business) throw new Error('Audited ' + label.toLowerCase() + ' route did not claim upload');
++                        } catch (failure) {
++                            fail(state, failure);
++                            if (!business) reject(failure);
++                        }
++                        finally {
++                            delete request[HANDOFF];
++                            // Claiming is synchronous; later callbacks cannot acquire authority.
++                            const entry = chatUploads.get(request);
++                            if (entry) entry.claim = () => { throw new Error('Chat upload handoff is closed'); };
++                        }
++                        // Dispatch failure cannot release an already claimed operation.
++                        // Observe business settlement, never response finish/close.
++                        if (business) Promise.resolve(business).then(resolve, reject);
+                     });
+                     try { parse(request, response, callback); } catch (error) { callback(error); }
+                 });
+@@ -158,25 +204,33 @@
+                     try { await removeOwned(record); } catch (error) { fail(state, error); }
+                 }
+                 state.finished = true;
++                chatUploads.delete(request);
+                 request.removeListener('aborted', onAbort); request.removeListener('error', onAbort); request.removeListener('close', onClose);
+             }
+-            if (state.errors.length) throw new AggregateError(state.errors, 'Character upload failed');
++            if (state.errors.length) throw new AggregateError(state.errors, label + ' upload failed');
+         });
+         pending.add(operation);
+         operation.then(() => pending.delete(operation), error => {
+             failures.push(error); pending.delete(operation);
+-            if (!response.headersSent) response.status(503).send({ error: 'Character upload failed' });
++            if (!state.started) {
++                state.finished = true;
++                request.removeListener('aborted', onAbort); request.removeListener('error', onAbort); request.removeListener('close', onClose);
++            }
++            if (!response.headersSent && !response.writableEnded) {
++                try { response.status(503).send({ error: label + ' upload failed' }); }
++                catch (responseError) { failures.push(responseError); }
++            }
+         });
+         return operation;
+     }
+-    return Object.freeze({ middleware,
++    return Object.freeze({ middleware, scope,
+         stop() { open = false; },
+         drain() {
+             open = false;
+             if (!draining) draining = (async () => {
+                 while (pending.size) await Promise.allSettled([...pending]);
+                 if (failures.length) throw new AggregateError(failures, 'Character upload drain failed');
+-                return Object.freeze({ scope: UPLOAD_SCOPE, productionEligible: false });
++                return Object.freeze({ scope, productionEligible: false });
+             })();
+             return draining;
+         },
+--- a/src/stsync/chat-backup-drain.js
++++ b/src/stsync/chat-backup-drain.js
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: AGPL-3.0-or-later
+ // ST-Sync modification, 2026-11-08: scoped save and backup lifecycle.
+-/** Tracks admitted saves, four non-multipart mutation handlers and backups. */
++/** Tracks saves, four non-multipart mutations, two owned imports and backups. */
+ export function createChatBackupLifecycle(backup, interval) {
+     let stopped = false, generation = 0, receipt = null, draining = null;
+     const active = new Set(), pending = new Map(), timers = new Map(), errors = [];
+@@ -60,7 +60,7 @@
+                     try { flush(key); } catch { /* Flush remaining keys before rejecting. */ }
+                 }
+                 if (errors.length) throw new AggregateError([...errors], 'Chat save or backup drain failed');
+-                receipt = Object.freeze({ scope: 'trySaveChat-backups-and-four-non-multipart-mutations', productionEligible: false });
++                receipt = Object.freeze({ scope: 'trySaveChat-backups-four-non-multipart-mutations-and-two-owned-imports', productionEligible: false });
+                 return receipt;
+             })();
+             return draining;

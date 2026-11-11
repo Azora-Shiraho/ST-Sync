@@ -266,7 +266,7 @@
       "path": "src/endpoints/chats.js",
       "input_sha256": "40012ebc71a75357e62f7532e5b20def0d8b6c132bb6ab48f662993cc97b9063",
       "input_git_blob": "390abc3cb2aeefd0edeffe4294186f199a14b3ec",
-      "output_sha256": "fabe3089c7c8fb6225c9f4ae98f859845865d1d13170741c14d962c1896b0cca"
+      "output_sha256": "e7c787ae40a8ee2d3b6864cd156c6e62c427d54774f3a3935b64c5aadb2fc679"
     },
     {
       "path": "src/endpoints/groups.js",
@@ -320,7 +320,7 @@
       "path": "src/server-main.js",
       "input_sha256": "567d8a9d52e70816e74f119409933f2b42ad03132d7ef01f8db3ae145c2fe7bf",
       "input_git_blob": "bcf5bed8d6248af1db5ed0d59796e2c284bde95b",
-      "output_sha256": "c60644796f83491d6d6f803dc7c7a50f589a254e17a1914db54e517f7ae3aed9"
+      "output_sha256": "19c4f6fd1d08c298a9fb3e77d27348e358cc4ed2312894315e75958fe76db5aa"
     },
     {
       "path": "src/stsync/access-log-lifecycle.mjs",
@@ -350,13 +350,13 @@
       "path": "src/stsync/character-upload-lifecycle.mjs",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "5fa86fe68a5fb14659f5d66f4a577fccc7d80c0f6747bf60e8591f7ccf7a47b4"
+      "output_sha256": "dbf7499bc1e6c50ce9396a3221712d719af50dc8aca33bb0fa48d450032a4a1b"
     },
     {
       "path": "src/stsync/chat-backup-drain.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "dd55191054cb7cf494ffb41be0fb77c9b7b5f075c7957c33244cddeb2a32edc1"
+      "output_sha256": "acae8af14ff56d8f424b0dac837cd25d555f19912bd47a1a95c20bf1cdde7269"
     },
     {
       "path": "src/stsync/group-world-drain.js",
@@ -483,6 +483,10 @@
     {
       "path": "patches/chat-mutation-closure.patch",
       "sha256": "40671c0ca5b6ebdac8758bdeb78f5668596286318e44c5e7ab179a9ec7bbc448"
+    },
+    {
+      "path": "patches/chat-import-closure.patch",
+      "sha256": "e9ea8a2c646051e61484911756893f1c013f68611f09a55ed139cb56559516e5"
     }
   ]
 }
