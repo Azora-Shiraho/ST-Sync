@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Offline archive/source preflight only. Never install, execute packages or claim a bundle."""
+"""Default CLI: offline source/archive preflight only; no install or execution.
+
+The explicit extract_verified_archive API writes a verified member plan into a
+new isolated directory. It does not resolve dependencies, execute lifecycle
+scripts, start applications, or grant build/runtime/production qualification.
+"""
 import argparse
 import base64
 import hashlib
@@ -16,6 +21,7 @@ COMMIT = '06bde939fb1e9c4c8d8641d810f0a916b5bce127'
 MANIFEST_SHA256 = 'be8b6ffced2a2c3932a2a3dd7ba787e3c2e783c5a26da35cecad7a76b9091bf6'
 MAX_ARCHIVE = 128 * 1024 * 1024
 MAX_UNPACKED = 512 * 1024 * 1024
+MAX_ENTRIES = 50000
 
 # Exact alternate tar roots from SRI-matched archives in the pinned lock.
 # Name, version and the complete integrity must all match; no root inference.
@@ -74,6 +80,21 @@ FIXED_ARCHIVE_ROOTS = {
     ('@types/yauzl', '2.10.3', 'sha512-oJoftv0LSuaDZE3Le4DbKX+KS9G36NzOeSap90UIK0yMA/NhKJhqlSGtNDORNRaIbQfzjXDrQa0ytJ6mNRGz/Q=='): 'yauzl',
     ('busboy', '1.6.0', 'sha512-8SFQbg/0hQ9xy3UNTB0YEnsNBbWfhf7RtnzpL7TkBiTBRfrQ9Fxcnz7VJsleJpyp6rVLvXiuORqjlHi5q+PYuA=='): 'mscdex-busboy-9aadb7a',
     ('streamsearch', '1.1.0', 'sha512-Mcc5wHehp9aXz1ax6bZUyY5afg9u2rv5cqQI3mRrYkGC8rW2hM02jWuwjtL++LS5qinSyhj2QfLyNsuc+VsExg=='): 'mscdex-streamsearch-b9e9b39',
+}
+
+# Pinned identical two-member aliases only. All other dot paths and duplicates fail.
+# raw_names are exact TarInfo member names after tar metadata processing, not header bytes.
+FIXED_PATH_ALIASES = {
+    ('agent-base', '7.1.3', 'sha512-jRR5wdylq8CkOe6hei19GGZnxM6rBGwFl3Bg0YItGDimvjGtAvdZk4Pu6Cl4u4Igsws4a1fd1Vq3ezrhn4KmFw=='): {'raw_names': ('package/./dist/index.js', 'package/dist/index.js'), 'target': 'package/dist/index.js', 'type': b'0', 'mode': 420, 'size': 7419, 'sha256': '5608043c77d87b74665a8097bc19879dc71b71a5c830805a17880b7676312ab8'},
+    ('data-uri-to-buffer', '6.0.2', 'sha512-7hvf7/GW8e86rW0ptuwS3OcBGDjIi6SZva7hCyWC0yYry2cOPmLIjXAUHI6DK2HsnwJd9ifmt57i8eV2n4YNpw=='): {'raw_names': ('package/./dist/index.js', 'package/dist/index.js'), 'target': 'package/dist/index.js', 'type': b'0', 'mode': 420, 'size': 1836, 'sha256': '1cc60790a4179c75300b28251b92558e5e20c0488fc05fcfcb33f49c0aa3f750'},
+    ('degenerator', '5.0.1', 'sha512-TllpMR/t0M5sqCXfj85i4XaAzxmS5tVA16dqvdkMwGmzI+dXLXnw3J+3Vdv7VKw+ThlTMboK6i9rnZ6Nntj5CQ=='): {'raw_names': ('package/./dist/index.js', 'package/dist/index.js'), 'target': 'package/dist/index.js', 'type': b'0', 'mode': 420, 'size': 884, 'sha256': '8fa57923cd354c8d29251cf0e2729525cb18bc9b7fd9d44722ed50d1f4db679f'},
+    ('get-uri', '6.0.4', 'sha512-E1b1lFFLvLgak2whF2xDBcOy6NLVGZBqqjJjsIhvopKfWWEi64pLVTWWehV8KlLerZkfNTA95sTe2OdJKm1OzQ=='): {'raw_names': ('package/./dist/index.js', 'package/dist/index.js'), 'target': 'package/dist/index.js', 'type': b'0', 'mode': 420, 'size': 2144, 'sha256': 'b0c581ba1c341e54b28442add7ec7985114beac2fa665da40540b00d87b85481'},
+    ('http-proxy-agent', '7.0.2', 'sha512-T1gkAiYYDWYx3V5Bmyu7HcfcvL7mUrTWiM6yOfa3PIphViJ/gFPbvidQ+veqSOHci/PxBcDabeUNCzpOODJZig=='): {'raw_names': ('package/./dist/index.js', 'package/dist/index.js'), 'target': 'package/dist/index.js', 'type': b'0', 'mode': 420, 'size': 6088, 'sha256': 'fd33b43da34da60d4914780e13fae5d52a7faaa996d687eea5335128de148627'},
+    ('https-proxy-agent', '7.0.6', 'sha512-vK9P5/iUfdl95AI+JVyUuIcVtd4ofvtrOr3HNtM2yxC9bnMbEdp3x01OhQNnjb8IJYi38VlTE3mBXwcfvywuSw=='): {'raw_names': ('package/./dist/index.js', 'package/dist/index.js'), 'target': 'package/dist/index.js', 'type': b'0', 'mode': 420, 'size': 7451, 'sha256': '30165586fac3becbc9dbf2b7b5bdaa802a77ac34af9926208f6e94a3bd87ef31'},
+    ('pac-proxy-agent', '7.2.0', 'sha512-TEB8ESquiLMc0lV8vcd5Ql/JAKAoyzHFXaStwjkzpOpC5Yv+pIzLfHvjTSdf3vpa2bMiUQrg9i6276yn8666aA=='): {'raw_names': ('package/./dist/index.js', 'package/dist/index.js'), 'target': 'package/dist/index.js', 'type': b'0', 'mode': 420, 'size': 9933, 'sha256': 'c9403a791f12bdabc3dc4657b6c5aec37874ac0c5c85c6571657f58dc8ff69bf'},
+    ('pac-resolver', '7.0.1', 'sha512-5NPgf87AT2STgwa2ntRMr45jTKrYBGkVU36yT0ig/n/GMAa3oPqhZfIQ2kMEimReg0+t9kZViDVZ83qfVUlckg=='): {'raw_names': ('package/./dist/index.js', 'package/dist/index.js'), 'target': 'package/dist/index.js', 'type': b'0', 'mode': 420, 'size': 3519, 'sha256': '723399e475f896685df33592c8ab055fd5e7941f06d8bc7c314988363e204e1d'},
+    ('proxy-agent', '6.5.0', 'sha512-TmatMXdr2KlRiA2CyDu8GqR8EjahTG3aY3nXjdzFyoZbmB8hrBsTyMezhULIXKnC0jpfjlmiZ3+EaCzoInSu/A=='): {'raw_names': ('package/./dist/index.js', 'package/dist/index.js'), 'target': 'package/dist/index.js', 'type': b'0', 'mode': 420, 'size': 5741, 'sha256': '7b322967ff011352cbba8a248db08a92f2fa5a9074329cde81e47d9644dcadad'},
+    ('socks-proxy-agent', '8.0.5', 'sha512-HehCEsotFqbPW9sJ8WVYB6UbmIMv7kUUORIF2Nncq4VQvBfNBLibW9YZR5dlYCSUhwcD628pRllm7n+E+YTzJw=='): {'raw_names': ('package/./dist/index.js', 'package/dist/index.js'), 'target': 'package/dist/index.js', 'type': b'0', 'mode': 420, 'size': 6723, 'sha256': '47958f0349e5310272e1ed3b9a7e80c0369f88426b0df5e53e8049b613e89b4f'},
 }
 
 
@@ -148,40 +169,62 @@ def lock_plan(lock):
     return plan
 
 
-def verify_archive(data, row):
+def inspect_archive(data, row, collect=False):
+    """Validate before exposing a unique, relative, in-memory extraction plan."""
     require(len(data) <= MAX_ARCHIVE, 'Archive exceeds limit')
     actual = 'sha512-' + base64.b64encode(hashlib.sha512(data).digest()).decode()
     require(actual == row['integrity'], 'Archive integrity mismatch: ' + row['path'])
-    root = FIXED_ARCHIVE_ROOTS.get((row['name'], row['version'], row['integrity']), 'package')
+    key = (row['name'], row['version'], row['integrity'])
+    root = FIXED_ARCHIVE_ROOTS.get(key, 'package')
     canonical(root)
     require('/' not in root, 'Unsupported archive root')
     metadata_path = root + '/package.json'
-    total = 0
-    seen = set()
-    files = set()
-    directories = set()
-    package = None
+    alias = FIXED_PATH_ALIASES.get(key)
+    if alias:
+        canonical(alias['target'])
+        require(len(alias['raw_names']) == 2 and len(set(alias['raw_names'])) == 2
+                and alias['target'] in alias['raw_names'], 'Invalid pinned alias contract')
+    alias_seen = set()
+    raw_seen, files, directories = set(), set(), set()
+    targets, plan = {}, {}
+    total, package = 0, None
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
         for member in archive:
-            require(len(seen) < 50000, 'Too many archive entries')
-            name = canonical(member.name.rstrip('/') if member.isdir() else member.name)
+            require(len(raw_seen) < MAX_ENTRIES, 'Too many archive entries')
+            raw_name = member.name.rstrip('/') if member.isdir() else member.name
+            require(raw_name not in raw_seen, 'Duplicate raw archive path')
+            raw_seen.add(raw_name)
+            known_alias = alias is not None and raw_name in alias['raw_names']
+            if known_alias:
+                require(member.type == alias['type'] == tarfile.REGTYPE
+                        and member.mode == alias['mode'] and member.size == alias['size'],
+                        'Pinned alias metadata mismatch')
+                alias_seen.add(raw_name)
+                name = canonical(alias['target'])
+            else:
+                name = canonical(raw_name)
             require(name == root or name.startswith(root + '/'), 'Archive prefix escape')
-            require(name not in seen, 'Duplicate archive path')
-            seen.add(name)
-            require(member.isdir() or member.isfile(), 'Archive special file/link forbidden')
+            require(member.type in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE)
+                    and not member.sparse and not member.linkname, 'Archive special file/link forbidden')
             require(not member.mode & 0o6000, 'Archive set-id bits forbidden')
+            duplicate = name in targets
+            if duplicate:
+                require(known_alias and targets[name] in alias['raw_names']
+                        and targets[name] != raw_name, 'Duplicate archive path')
+            else:
+                targets[name] = raw_name
             ancestors = list(PurePosixPath(name).parents)[:-1]
-            require(not any(str(p) in files for p in ancestors), 'Archive file/directory conflict')
-            directories.update(str(p) for p in ancestors)
+            require(not any(str(parent) in files for parent in ancestors), 'Archive file/directory conflict')
+            directories.update(str(parent) for parent in ancestors)
             if member.isfile():
                 require(name not in directories, 'Archive file/directory conflict')
+                require(name != root, 'Archive root must be a directory')
                 files.add(name)
                 total += member.size
                 require(0 <= member.size and total <= MAX_UNPACKED, 'Expanded archive exceeds limit')
-                # Consume every payload to detect truncation before accepting metadata.
                 stream = archive.extractfile(member)
-                length = 0
-                chunks = []
+                length, chunks = 0, []
+                alias_hash = hashlib.sha256() if known_alias else None
                 if name == metadata_path:
                     require(member.size < 1024 * 1024, 'Package metadata exceeds limit')
                 while True:
@@ -189,17 +232,193 @@ def verify_archive(data, row):
                     if not chunk:
                         break
                     length += len(chunk)
-                    if name == metadata_path:
+                    if collect or name == metadata_path:
                         chunks.append(chunk)
+                    if alias_hash is not None:
+                        alias_hash.update(chunk)
                 require(length == member.size, 'Truncated archive file')
+                if known_alias:
+                    require(alias_hash.hexdigest() == alias['sha256'], 'Pinned alias payload mismatch')
                 if name == metadata_path:
                     package = json.loads(b''.join(chunks))
+                if collect and not duplicate:
+                    relative = canonical(name[len(root) + 1:])
+                    plan[relative] = {'path': relative, 'directory': False, 'mode': member.mode,
+                                      'data': b''.join(chunks)}
             else:
+                require(name not in files, 'Archive file/directory conflict')
                 directories.add(name)
+                if collect and name != root:
+                    relative = canonical(name[len(root) + 1:])
+                    plan[relative] = {'path': relative, 'directory': True, 'mode': member.mode}
+    if alias:
+        require(alias_seen == set(alias['raw_names']), 'Pinned alias pair missing')
     require(package is not None, 'Package metadata missing')
     require(package.get('name') == row['name'] and package.get('version') == row['version'], 'Package identity mismatch')
-    return {'files': len(files), 'unpackedBytes': total}
+    return ({'files': len(files), 'unpackedBytes': total, 'coalescedAliasGroups': int(alias is not None)},
+            tuple(plan.values()))
 
+
+def verify_archive(data, row):
+    return inspect_archive(data, row)[0]
+
+
+def verified_archive_entries(data, row):
+    return inspect_archive(data, row, collect=True)
+
+
+def extract_verified_archive(data, row, target):
+    """Extract only the verified plan into a new descriptor-anchored directory.
+
+    The caller must exclusively control a private 0700 parent directory owned
+    by this UID, with no concurrent same-UID or privileged writers. The direct
+    parent mode and owner are checked; exclusivity is a caller precondition.
+    Refuse platforms without no-follow directory-relative operations. Failures
+    leave the new isolated directory for inspection; never recursively delete it.
+    Identity/content checks apply at verification points, not as an ongoing
+    security boundary against an arbitrary same-UID or privileged writer.
+    """
+    metadata, entries = verified_archive_entries(data, row)
+    require(hasattr(os, 'O_NOFOLLOW') and hasattr(os, 'O_DIRECTORY')
+            and all(fn in os.supports_dir_fd for fn in (os.open, os.mkdir, os.stat)),
+            'Safe directory-relative extraction unavailable')
+    target = Path(os.path.abspath(target))
+    require(target.name and target != Path('/'), 'Invalid extraction destination')
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    identity = lambda st: (st.st_dev, st.st_ino)
+
+    def open_absolute_directory(directory):
+        fd = os.open('/', directory_flags)
+        try:
+            for component in directory.parts[1:]:
+                next_fd = os.open(component, directory_flags, dir_fd=fd)
+                os.close(fd)
+                fd = next_fd
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    expected_children = {'': set()}
+    for entry in entries:
+        parts = canonical(entry['path']).split('/')
+        for index, part in enumerate(parts):
+            parent = '/'.join(parts[:index])
+            expected_children.setdefault(parent, set()).add(part)
+            if entry['directory'] or index < len(parts) - 1:
+                expected_children.setdefault('/'.join(parts[:index + 1]), set())
+
+    parent_fd = open_absolute_directory(target.parent)
+    root_fd = None
+    created = {}
+    written = []
+    try:
+        parent_status = os.fstat(parent_fd)
+        require(stat.S_IMODE(parent_status.st_mode) == 0o700
+                and hasattr(os, 'geteuid') and parent_status.st_uid == os.geteuid(),
+                'Extraction requires an owned private 0700 parent')
+        # mkdir is exclusive. No existing target, including an empty directory,
+        # symlink or file, is reused.
+        os.mkdir(target.name, 0o700, dir_fd=parent_fd)
+        root_fd = os.open(target.name, directory_flags, dir_fd=parent_fd)
+        root_identity = identity(os.fstat(root_fd))
+        require(not os.listdir(root_fd), 'New extraction directory is not empty')
+        require(identity(os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)) == root_identity,
+                'Extraction root changed')
+
+        def directory_fd(parts, create):
+            fd = os.dup(root_fd)
+            relative = []
+            try:
+                for component in parts:
+                    relative.append(component)
+                    key = '/'.join(relative)
+                    if key not in created:
+                        require(create, 'Unknown extraction directory')
+                        os.mkdir(component, 0o700, dir_fd=fd)
+                        child = os.open(component, directory_flags, dir_fd=fd)
+                        try:
+                            require(not os.listdir(child), 'New extraction directory is not empty')
+                            child_identity = identity(os.fstat(child))
+                            require(identity(os.stat(component, dir_fd=fd, follow_symlinks=False)) == child_identity,
+                                    'Extraction directory changed')
+                            created[key] = child_identity
+                        except BaseException:
+                            os.close(child)
+                            raise
+                    else:
+                        child = os.open(component, directory_flags, dir_fd=fd)
+                        if identity(os.fstat(child)) != created[key]:
+                            os.close(child)
+                            raise ValueError('Extraction directory changed')
+                    os.close(fd)
+                    fd = child
+                return fd
+            except BaseException:
+                os.close(fd)
+                raise
+
+        for entry in entries:
+            parts = canonical(entry['path']).split('/')
+            if entry['directory']:
+                fd = directory_fd(parts, True)
+                os.close(fd)
+                continue
+            fd = directory_fd(parts[:-1], True)
+            file_fd = None
+            try:
+                file_fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                  0o755 if entry['mode'] & 0o111 else 0o644, dir_fd=fd)
+                file_identity = identity(os.fstat(file_fd))
+                payload = memoryview(entry['data'])
+                while payload:
+                    count = os.write(file_fd, payload)
+                    require(count > 0, 'Incomplete extraction write')
+                    payload = payload[count:]
+                written.append((parts, file_identity, hashlib.sha256(entry['data']).hexdigest()))
+            finally:
+                if file_fd is not None:
+                    os.close(file_fd)
+                os.close(fd)
+
+        require(set(created) == set(expected_children) - {''}, 'Extraction directory plan mismatch')
+        require(set(os.listdir(root_fd)) == expected_children[''], 'Extraction contains unexpected entries')
+        for key, expected in created.items():
+            fd = directory_fd(key.split('/'), False)
+            try:
+                require(identity(os.fstat(fd)) == expected, 'Extraction directory changed')
+                require(set(os.listdir(fd)) == expected_children[key], 'Extraction contains unexpected entries')
+            finally:
+                os.close(fd)
+        for parts, expected, expected_hash in written:
+            fd = directory_fd(parts[:-1], False)
+            file_fd = None
+            try:
+                file_fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+                status = os.fstat(file_fd)
+                require(stat.S_ISREG(status.st_mode) and identity(status) == expected,
+                        'Extracted file changed')
+                actual_hash = hashlib.sha256()
+                while True:
+                    chunk = os.read(file_fd, 65536)
+                    if not chunk:
+                        break
+                    actual_hash.update(chunk)
+                require(actual_hash.hexdigest() == expected_hash, 'Extracted file digest changed')
+            finally:
+                if file_fd is not None:
+                    os.close(file_fd)
+                os.close(fd)
+        final_fd = open_absolute_directory(target)
+        try:
+            require(identity(os.fstat(final_fd)) == root_identity, 'Extraction root changed')
+        finally:
+            os.close(final_fd)
+        return metadata
+    finally:
+        if root_fd is not None:
+            os.close(root_fd)
+        os.close(parent_fd)
 
 def fresh_report(output, report, protected):
     output = Path(os.path.abspath(output))
