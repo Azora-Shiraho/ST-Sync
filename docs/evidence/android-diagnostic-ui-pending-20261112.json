@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "status": "source prepared, Android compilation and device validation pending",
+  "automaticStart": false,
+  "credentialsPersisted": false,
+  "defaultRuntimeChanged": false,
+  "productionEligible": false,
+  "requires": "Service cancellation fix, full Android build and real browser/device QA"
+}

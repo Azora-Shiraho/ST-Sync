@@ -50,6 +50,8 @@ fun DiagnosticsPage(node: NativeNode, onBack: () -> Unit) {
     }
 
     GlassScaffold(title = "开发诊断", onBack = onBack) {
+        PrivateDiagnosticCard()
+
         GlassSurface(tier = GlassTier.Content, modifier = Modifier.fillMaxWidth()) {
             SectionTitle(text = "原生桥接", subtitle = "共享核心与协议的 JNI 边界。")
             Spacer(Modifier.height(8.dp))
