@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -34,16 +35,38 @@ class PreparationTests(unittest.TestCase):
     def test_fixed_outputs_and_qualification(self):
         result = module.prepare(self.source, self.output)
         self.assertEqual(result['outputCount'], 69)
-        self.assertEqual(result['patchCount'], 18)
+        self.assertEqual(result['patchCount'], 19)
         self.assertFalse(result['productionEnabled'])
         self.assertTrue(result['partialTree'])
         with zipfile.ZipFile(self.output / 'candidate-overlay.zip') as archive:
             self.assertEqual(len(archive.namelist()), 70)
             self.assertEqual(hashlib.sha256(archive.read('OFFLINE_FIXTURE_ONLY.json')).hexdigest(), module.MARKER)
         with zipfile.ZipFile(self.output / 'candidate-sources.zip') as archive:
-            self.assertEqual(sum(n.startswith('patches/') for n in archive.namelist()), 18)
+            self.assertEqual(sum(n.startswith('patches/') for n in archive.namelist()), 19)
             self.assertEqual(sum(n.startswith('upstream/') for n in archive.namelist()), 33)
             self.assertIn('LICENSE-AGPL-3.0.txt', archive.namelist())
+    def test_shutdown_patch_is_included_in_sources_and_output(self):
+        module.prepare(self.source, self.output)
+        with zipfile.ZipFile(self.output / 'candidate-sources.zip') as archive:
+            self.assertIn('patches/shutdown-drain.patch', archive.namelist())
+        with zipfile.ZipFile(self.output / 'candidate-overlay.zip') as archive:
+            main = archive.read('src/server-main.js').decode()
+            self.assertIn('await stsyncScopedServerDrain.stopAndDrain();', main)
+            self.assertIn('process.exit(failedExit ? 1 : 0);', main)
+            marker = json.loads(archive.read('OFFLINE_FIXTURE_ONLY.json'))
+            self.assertFalse(marker['production_enabled'])
+            self.assertFalse(marker['full_application_consistency'])
+            self.assertTrue(marker['partial_tree'])
+    def test_missing_shutdown_patch_refuses_before_output(self):
+        isolated = self.root / 'isolated'
+        integration = isolated / 'integrations/sillytavern'
+        shutil.copytree(module.ROOT / 'integrations/sillytavern', integration,
+                        ignore=shutil.ignore_patterns('tests', 'runtime-graph', '__pycache__'))
+        (integration / 'patches/shutdown-drain.patch').unlink()
+        with mock.patch.object(module, 'ROOT', isolated):
+            with self.assertRaises(FileNotFoundError):
+                module.prepare(self.source, self.output)
+        self.assertFalse(self.output.exists())
     def test_deterministic_archive(self):
         module.prepare(self.source, self.output)
         other = self.root / 'other'

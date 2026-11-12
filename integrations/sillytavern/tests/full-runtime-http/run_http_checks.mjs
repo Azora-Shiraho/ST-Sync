@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import net from 'node:net';
+import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {createRequire} from 'node:module';
 const hash=data=>crypto.createHash('sha256').update(data).digest('hex');
@@ -57,7 +58,7 @@ const capability=fs.readFileSync(0);
 check(capability.length===32 && hash(capability)===manifest.launchTokenSha256,'Missing one-use parent launch capability');
 capability.fill(0);
 check(manifest.sourceCommit==='06bde939fb1e9c4c8d8641d810f0a916b5bce127' && manifest.gitRootTree==='9218207b1e3bfe78224afe10e71ece3b8e79f572','Fixed source mismatch');
-check(manifest.baselineSha256==='705b11647ff7f55a917f7f0aca50a223cb5c9b5b875b60724a31dc27d5242605','Fixed baseline mismatch');
+check(manifest.baselineSha256==='32ad8cb9917131d1e80f8f431dd3f79a76843316395f3b1d68fa5afe270b9a8b','Fixed baseline mismatch');
 check(manifest.nodeSha256==='61ab14cd750fc24d5db53490ec5fc40f756e4b6e136b78cf7004265471d9bd1d' && hash(fs.readFileSync(checked(process.execPath)))===manifest.nodeSha256,'Node binary mismatch');
 for(const key of ['productionEnabled','sourceQualified','exportReady','instanceBootstrap'])check(manifest[key]===false,'Qualification must remain false');
 check(manifest.dependencies.lockedPaths===829 && manifest.dependencies.uniqueArchives===754 && manifest.installedFiles.length===24245,'Fixed dependency counts required');
@@ -103,20 +104,23 @@ async function stop(child,port,report){
  // Never enumerate/kill listeners or arbitrary PIDs. Only this ChildProcess handle.
  if(child.exitCode===null && child.signalCode===null){
   child.kill('SIGTERM');
-  for(let n=0;n<100 && child.exitCode===null && child.signalCode===null;n++)await wait(50);
+  // Allow the coordinator's 5-second deadline to report failure before forced cleanup.
+  for(let n=0;n<200 && child.exitCode===null && child.signalCode===null;n++)await wait(50);
   if(child.exitCode===null && child.signalCode===null){child.kill('SIGKILL');for(let n=0;n<100 && child.exitCode===null && child.signalCode===null;n++)await wait(50);}
  }
  const closed=await portClosed(port);
  const outcome={pid:child.pid,exitCode:child.exitCode,signal:child.signalCode,port,portClosed:closed};
  report.processes.push(outcome);
  check(child.exitCode===0 && child.signalCode===null,'Owned process did not exit cleanly');
+ if(report.variant==='candidate') { report.privateCoordinatorInvoked=true; report.shutdownScope='nine fixed server controllers; no browser or external-writer proof'; }
  check(closed,'Port still open or closure uncertain; no other process was killed');
 }
 async function test(variant){
  check(!cancelled,'Run cancelled before creating fixture');
- const work=path.join(run,variant),dataRoot=path.join(run,variant+'-data'),configPath=path.join(run,variant+'-config.json');
+ const sourceVariant=variant==='stock'?'stock':'candidate';
+ const work=path.join(run,sourceVariant),dataRoot=path.join(run,variant+'-data'),configPath=path.join(run,variant+'-config.json');
  const report={variant,ready:false,cases:[],processes:[],success:false,privateCoordinatorInvoked:false};result.runs.push(report);
- verifyFiles(work,manifest.variants[variant]);verifyFiles(work,manifest.installedFiles);
+ verifyFiles(work,manifest.variants[sourceVariant]);verifyFiles(work,manifest.installedFiles);
  fs.mkdirSync(dataRoot,{mode:0o700});
  const require=createRequire(path.join(work,'package.json')),storage=require('node-persist');
  const handle='runtime-fixture';const password=crypto.randomBytes(24).toString('base64url'),salt=crypto.randomBytes(16).toString('base64');
@@ -170,7 +174,7 @@ async function test(variant){
    page=document.text.match(/<meta name="stsync-page-ticket" content="([A-Za-z0-9_-]{43})">/)?.[1];
    check(page,'Candidate page ticket missing');check(document.text.includes('scripts/stsync-offline-entry.js'),'Offline startup HTML missing');
    check(document.headers.get('cache-control')?.includes('no-store'),'Page cache admission policy missing');report.pageTicketIssued=true;
-  }
+  } else { check(!document.text.includes('<meta name="stsync-page-ticket"'),'Default mode unexpectedly enabled page fencing'); report.defaultModeWithoutScopedDrain=true; }
   record('authenticated ping',await post('/api/ping'),204);
   const lib=await request('/lib.js');record('real Webpack bundle served',lib,200);report.bundle={bytes:Buffer.byteLength(lib.text),sha256:hash(lib.text)};check(report.bundle.sha256===manifest.bundleSha256 && report.bundle.bytes===1947206 && !lib.headers.get('content-type')?.includes('text/html'),'Official compiled bundle mismatch');
   const bundleDirectory=path.join(dataRoot,'_webpack');const compiled=fs.readdirSync(bundleDirectory).map(name=>path.join(bundleDirectory,name,'output/lib.js')).filter(name=>fs.existsSync(name));check(compiled.some(name=>hash(fs.readFileSync(checked(name)))===report.bundle.sha256),'Served bundle has no matching generated file');
@@ -207,19 +211,50 @@ async function test(variant){
    const resumed={...payload,stsync_isolated_fixture:'candidate-resumed-save'};
    const resumedSave=await post('/api/settings/save',resumed);check(resumedSave.status===200 && resumedSave.json?.result==='ok','New boot settings save failed');
    check(JSON.parse(fs.readFileSync(file)).stsync_isolated_fixture===resumed.stsync_isolated_fixture,'New boot save not persisted');report.restartSettingsSaveVerified=true;
-   record('final real logout',await post('/api/users/logout'),204);report.restartOldPageRejected=true;
+   // Keep an actual multipart temporary-file writer admitted across SIGTERM.
+   const boundary='stsync-owned-slow-'+crypto.randomBytes(8).toString('hex');
+   const payloadText=JSON.stringify({chat_metadata:{fixture:true}})+'\n'+JSON.stringify({mes:'shutdown-upload-'+ 'x'.repeat(32768)})+'\n';
+   const uploadNames=()=>fs.existsSync(path.join(dataRoot,'_uploads'))?fs.readdirSync(path.join(dataRoot,'_uploads')):[];
+   const beforeFiles=new Set(uploadNames());
+   let uploadRequest;
+   const uploaded=new Promise((resolve,reject)=>{
+    uploadRequest=http.request(origin+'/api/chats/group/import',{method:'POST',headers:{cookie:[...cookies.values()].join('; '),'x-csrf-token':csrf,'x-stsync-page':page,'content-type':'multipart/form-data; boundary='+boundary}},response=>{
+     const chunks=[];response.on('data',chunk=>chunks.push(chunk));response.on('end',()=>{try{resolve({status:response.statusCode,json:JSON.parse(Buffer.concat(chunks).toString())});}catch{reject(new FixtureFailure('Owned multipart response invalid'));}});response.on('error',reject);
+    });uploadRequest.on('error',reject);
+   });
+   uploaded.catch(()=>{});
+   uploadRequest.write('--'+boundary+'\r\nContent-Disposition: form-data; name="avatar"; filename="shutdown.jsonl"\r\nContent-Type: application/octet-stream\r\n\r\n'+payloadText);
+   try {
+    let staged=false;
+    for(let i=0;i<100;i++) { check(!cancelled,'Run cancelled during staged upload');
+     staged=uploadNames().some(name=>!beforeFiles.has(name)&&fs.statSync(path.join(dataRoot,'_uploads',name)).size>0);
+     if(staged)break;await wait(20);
+    }
+    check(staged,'Real multipart temporary write did not begin');
+    child.kill('SIGTERM'); await wait(100);
+    check(child.exitCode===null&&child.signalCode===null,'Signal exited before owned multipart finished');
+    uploadRequest.end('\r\n--'+boundary+'--\r\n');
+    const completed=await Promise.race([uploaded,wait(8000).then(()=>{throw new FixtureFailure('Owned multipart completion timeout');})]);
+    record('real multipart completes across SIGTERM',completed,200);
+    check(typeof completed.json?.res==='string'&&!/[\\/]/.test(completed.json.res),'Unexpected imported name');
+    check(fs.readFileSync(path.join(dataRoot,handle,'group chats',completed.json.res+'.jsonl'),'utf8')===payloadText,'Signal upload content not committed');
+    for(let i=0;i<200&&child.exitCode===null&&child.signalCode===null;i++)await wait(25);
+    check(child.exitCode===0&&child.signalCode===null,'Signal upload shutdown did not exit cleanly');
+    check(uploadNames().every(name=>beforeFiles.has(name)),'Owned multipart temporary file leaked');
+    report.realMultipartSignalDrainVerified=true;report.restartOldPageRejected=true;
+   } finally { uploadRequest.destroy(); }
 
   }else record('real logout',await post('/api/users/logout'),204);
   report.httpAssertionsPassed=report.cases.length;
-  check(report.cases.length===(variant==='stock'?13:24),'HTTP scenario count drift');
+  check(report.cases.length===(variant==='candidate'?24:13),'HTTP scenario count drift');
  }catch(error){httpError=error;}
  await finishAfterCleanup({cleanup:()=>stop(child,port,report),priorError:httpError,
-  verify:()=>{verifyFiles(work,manifest.variants[variant]);verifyFiles(work,manifest.installedFiles);report.runtimeBytesReverified=true;},
+  verify:()=>{verifyFiles(work,manifest.variants[sourceVariant]);verifyFiles(work,manifest.installedFiles);report.runtimeBytesReverified=true;},
   isCancelled:()=>cancelled,report});
  console.log(variant+' full server: '+report.cases.length+' checks plus cleanup passed');
 }
 try{
- for(const variant of ['stock','candidate'])await test(variant);
+ for(const variant of ['stock','candidate-default','candidate'])await test(variant);
  markSuccess(result,()=>cancelled);
 }catch(error){
  // Persist only a controlled diagnostic label, never HTTP bodies/headers or tokens.
