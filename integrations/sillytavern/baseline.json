@@ -98,7 +98,7 @@
       "path": "public/scripts/macros.js",
       "input_sha256": "1926c394e22a35827f594a4c4bfb044ed4c80dcc911680875991a880f8e53f11",
       "input_git_blob": "cbe174264179ba2e3432dfb37b5cbd4521718062",
-      "output_sha256": "1eb344ada1377d953cc8554046193b24eace503c6bbb12364cb2d2563b38acb8"
+      "output_sha256": "4ef9382cf6329670662f96c762218ed194624fac1b806651c2f3266cf1b11924"
     },
     {
       "path": "public/scripts/macros/definitions/state-macros.js",
@@ -146,7 +146,7 @@
       "path": "public/scripts/stsync-core-event-profile.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "cb23f6645459cc2d8383dcc71006f7a6d9600e20cb2a053d4dcbb98efe019907"
+      "output_sha256": "d922e4bca6bae82c2b6ffb3c24301bb5b4f396d3e553f01f928b18dd89827072"
     },
     {
       "path": "public/scripts/stsync-core-render-timer.js",
@@ -503,6 +503,10 @@
     {
       "path": "patches/private-parent-command.patch",
       "sha256": "7187ada76c97c0c5dcfe0322c1741bd057e71cd1f5832f2a6f53a39b5ba12910"
+    },
+    {
+      "path": "patches/macro-engine-profile.patch",
+      "sha256": "ca6de50d8fd0099c020f925c572cbbde11565face93fa36b0a5aa71d908cc133"
     }
   ]
 }

@@ -1,0 +1,147 @@
+--- a/public/scripts/macros.js
++++ b/public/scripts/macros.js
+@@ -1,5 +1,5 @@
+ // Modified 2026-11-08: opt-in ownership of the pinned core generation callback.
+-import { registerCoreGenerationListener } from './events.js';
++import { registerCoreGenerationListener, isCoreGenerationProfileEnabled } from './events.js';
+ import { Handlebars, moment, seedrandom, droll } from '../lib.js';
+ import { chat, chat_metadata, main_api, getMaxPromptTokens, getMaxContextTokens, getMaxResponseTokens, getCurrentChatId, substituteParams, eventSource, event_types, extension_prompts } from '../script.js';
+ import { timestampToMoment, isDigitsOnly, getStringHash, escapeRegex, uuidv4 } from './utils.js';
+@@ -12,6 +12,8 @@
+ import { power_user } from './power-user.js';
+ 
+ const stsyncCoreGenerationBindings = Object.create(null);
++let stsyncMacroEngineProfile;
++let stsyncMacroInitializationStarted = false;
+ 
+ /**
+  * @typedef Macro
+@@ -719,6 +721,10 @@
+ }
+ 
+ export function initMacros() {
++    // Capture the actual initialized branch, not a requested/test allowlist.
++    if (isCoreGenerationProfileEnabled() && stsyncMacroInitializationStarted) throw new Error('core-profile-macro-initialized-once');
++    stsyncMacroInitializationStarted = true;
++    const experimental = power_user.experimental_macro_engine;
+     // Only manually register those is new macro engine is not on. In the new one, they are already registered automatically
+     if (!power_user.experimental_macro_engine) {
+         function initLastGenerationType() {
+@@ -751,9 +757,16 @@
+ 
+     // TODO: Needs to be moved once old macros are deprecated and removed
+     initRegisterMacros();
++    // Only successful completion proves initialization; a partially failed init is not sealable.
++    stsyncMacroEngineProfile = Object.freeze({ initialized: true, experimental });
+ }
+ 
+ // Exact initialized functions used by the offline profile identity check.
+ export function getStsyncCoreGenerationBindings() {
+     return Object.freeze({ ...stsyncCoreGenerationBindings });
+ }
++
++// Proves which real initialization branch ran. No callbacks are synthesized.
++export function getStsyncMacroEngineProfile() {
++    return stsyncMacroEngineProfile ?? Object.freeze({ initialized: false, experimental: undefined });
++}
+--- a/public/scripts/stsync-core-event-profile.js
++++ b/public/scripts/stsync-core-event-profile.js
+@@ -23,6 +23,30 @@
+     generation_stopped: Object.freeze(['reasoning.generationStopped']),
+     itemized_prompts_saved: Object.freeze([]),
+ });
++// Both branches are pinned. The legacy callback only exists when initMacros
++// actually ran the legacy branch; state macros are initialized in both modes.
++function expectedForMacroMode(experimental) {
++    return Object.freeze({ ...expected, generation_started: Object.freeze(experimental
++        ? ['stateMacros.lastGenerationType']
++        : ['macros.lastGenerationType', 'stateMacros.lastGenerationType']) });
++}
++function assertMacroEngineProfile(s) {
++    if (s.powerUser.experimental_macro_engine !== s.macroProfile.experimental ||
++        s.macros.getStsyncMacroEngineProfile() !== s.macroProfile) reject(s, 'core-profile-macro-engine-identity-changed');
++}
++function pinMacroEngineProfile(s) {
++    const descriptor = Object.getOwnPropertyDescriptor(s.powerUser, 'experimental_macro_engine');
++    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value') || !descriptor.configurable ||
++        !descriptor.writable || descriptor.value !== s.macroProfile.experimental) reject(s, 'core-profile-macro-engine-descriptor');
++    const value = descriptor.value;
++    // Offline selected profile only. Preserve the actual preference; changing
++    // modes requires a fresh page and cannot silently reuse the old roster.
++    Object.defineProperty(s.powerUser, 'experimental_macro_engine', {
++        enumerable: descriptor.enumerable, configurable: false,
++        get() { return value; },
++        set(next) { healthy(s); if (next !== value) reject(s, 'core-profile-macro-engine-transition'); },
++    });
++}
+ const states = new WeakMap();
+ // Only scopes issued by invoke can authorize a draining event descendant save.
+ const liveScopes = new WeakMap();
+@@ -129,6 +153,7 @@
+ function assertContext(s) {
+     healthy(s);
+     if (!s.context) reject(s, 'core-profile-not-sealed');
++    assertMacroEngineProfile(s);
+     try {
+         const now = contextSnapshot(s.app, s.groups);
+         if (now.some((value, i) => value !== s.context[i])) throw new Error('core-profile-context-changed');
+@@ -139,7 +164,7 @@
+ export function freezeCoreGenerationContext() {
+     const s = state(shared);
+     if (s.phase !== 'ready') reject(s, 'core-profile-context-freeze-once-after-startup');
+-    try { s.context = contextSnapshot(s.app, s.groups); s.phase = 'open'; }
++    try { assertMacroEngineProfile(s); s.context = contextSnapshot(s.app, s.groups); s.phase = 'open'; }
+     catch (error) { throw poison(s, error); }
+ }
+ async function sealProfile(startupOnly) {
+@@ -148,27 +173,44 @@
+     s.phase = 'sealing';
+     try {
+         // Fixed module paths, not a caller allowlist. These getters return the module's own captured identities.
+-        const [macros, stateMacros, reasoning, promptManager, logprobs, app, groups] = await Promise.all([
++        const [macros, stateMacros, reasoning, promptManager, logprobs, app, groups, powerUser] = await Promise.all([
+             import('./macros.js'), import('./macros/definitions/state-macros.js'), import('./reasoning.js'),
+-            import('./PromptManager.js'), import('./logprobs.js'), import('../script.js'), import('./group-chats.js'),
++            import('./PromptManager.js'), import('./logprobs.js'), import('../script.js'), import('./group-chats.js'), import('./power-user.js'),
+         ]);
+         healthy(s);
++        const macroProfile = macros.getStsyncMacroEngineProfile();
++        if (!macroProfile || macroProfile.initialized !== true || typeof macroProfile.experimental !== 'boolean' ||
++            !Object.isFrozen(macroProfile) || macroProfile.experimental !== powerUser.power_user.experimental_macro_engine) {
++            throw new Error('core-profile-macro-engine-initialization-mismatch');
++        }
++        const selectedExpected = expectedForMacroMode(macroProfile.experimental);
+         const identities = new Map();
+-        for (const module of [macros, stateMacros, reasoning, promptManager, logprobs]) {
++        const moduleSlots = [
++            [macros, macroProfile.experimental ? [] : ['macros.lastGenerationType']],
++            [stateMacros, ['stateMacros.lastGenerationType']],
++            [reasoning, ['reasoning.messageUpdated', 'reasoning.messageReceived', 'reasoning.generationEnded', 'reasoning.generationStopped']],
++            [promptManager, ['promptManager.messageEdited', 'promptManager.messageReceived']],
++            [logprobs, ['logprobs.messageEdited', 'logprobs.characterMessageRendered']],
++        ];
++        for (const [module, slots] of moduleSlots) {
+             const bindings = module.getStsyncCoreGenerationBindings();
++            if (!Object.isFrozen(bindings) || Object.keys(bindings).sort().join() !== [...slots].sort().join()) {
++                throw new Error('core-profile-module-slot-mismatch');
++            }
+             for (const [slot, callback] of Object.entries(bindings)) {
+                 if (identities.has(slot) || typeof callback !== 'function') throw new Error('core-profile-invalid-module-binding');
+                 identities.set(slot, callback);
+             }
+         }
+-        if (identities.size !== Object.values(expected).flat().length) throw new Error('core-profile-module-binding-count');
+-        for (const [event, slots] of Object.entries(expected)) {
++        if (identities.size !== Object.values(selectedExpected).flat().length) throw new Error('core-profile-module-binding-count');
++        for (const [event, slots] of Object.entries(selectedExpected)) {
+             const rows = s.roster.get(event);
+             if (rows.length !== slots.length || rows.some((row, i) => row.slot !== slots[i] || row.callback !== identities.get(slots[i]))) throw new Error('core-profile-roster-mismatch:' + event);
+             Object.freeze(rows);
+         }
+-        s.app = app; s.groups = groups;
++        s.app = app; s.groups = groups; s.macros = macros; s.powerUser = powerUser.power_user; s.macroProfile = macroProfile;
+         if (!app.settingsReady) throw new Error('core-profile-settings-not-ready');
++        pinMacroEngineProfile(s);
+         if (!startupOnly) s.context = contextSnapshot(app, groups);
+         s.phase = startupOnly ? 'ready' : 'open';
+         return Object.freeze({ schema: 1, scope: 'shared-core-events-only', productionEligible: false,
