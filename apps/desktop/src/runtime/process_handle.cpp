@@ -34,6 +34,7 @@
 #include <windows.h>
 
 #include <tlhelp32.h>
+#include "runtime/windows_private_pipe.hpp"
 #else
 #include <fcntl.h>
 #include <poll.h>
@@ -311,6 +312,7 @@ public:
     WindowsProcessHandle(HANDLE process, HANDLE job) : m_process(process), m_job(job) {}
 
     ~WindowsProcessHandle() override {
+        m_private.reset();
         if (m_job != nullptr) {
             CloseHandle(m_job);
         }
@@ -323,6 +325,19 @@ public:
     WindowsProcessHandle& operator=(const WindowsProcessHandle&) = delete;
 
     void adopt_child(ChildProcess child) { m_child = std::move(child); }
+    bool accept_private_channel(std::unique_ptr<WindowsPrivatePipe> pipe, std::string& error) {
+        if (!pipe->accept_owned_child(m_process, m_child.identity.creation_time_ticks, 5000, error)) return false;
+        m_private = std::move(pipe); return true;
+    }
+    bool has_private_channel() const override { return m_private != nullptr; }
+    bool private_send(const std::string& frame, std::uint32_t timeout, std::string& error) override {
+        return m_private && m_private->send_line(frame, timeout, error);
+    }
+    bool private_receive(std::string& frame, std::uint32_t timeout, std::string& error) override {
+        return m_private && m_private->receive_line(frame, timeout, error);
+    }
+    void close_private_channel() override { m_private.reset(); }
+
 
     bool is_running() override {
         if (m_process == nullptr) {
@@ -389,6 +404,7 @@ public:
     }
 
 private:
+    std::unique_ptr<WindowsPrivatePipe> m_private;
     HANDLE m_process{nullptr};
     HANDLE m_job{nullptr};
     mutable bool m_exited{false};
@@ -591,10 +607,19 @@ ProcessStartResult start_process(const ProcessStartRequest& request) {
     std::wstring working = utf8_to_wide(path_to_utf8(directory));
     working.push_back(L'\0');
 
-    std::vector<wchar_t> environment;
-    if (!request.environment.empty()) {
-        environment = build_environment_block(request.environment);
+    std::unique_ptr<WindowsPrivatePipe> private_pipe;
+    auto variables = request.environment;
+    if (request.private_windows_channel) {
+        private_pipe = WindowsPrivatePipe::create(result.error);
+        if (!private_pipe) return result;
+        variables.erase(std::remove_if(variables.begin(), variables.end(), [](const auto& pair) {
+            const auto key = utf8_to_wide(pair.first);
+            return _wcsicmp(key.c_str(), L"STSYNC_PRIVATE_WINDOWS_PIPE") == 0;
+        }), variables.end());
+        variables.emplace_back("STSYNC_PRIVATE_WINDOWS_PIPE", private_pipe->address());
     }
+    std::vector<wchar_t> environment;
+    if (!variables.empty()) environment = build_environment_block(variables);
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -668,12 +693,18 @@ ProcessStartResult start_process(const ProcessStartRequest& request) {
 
     auto handle = std::make_shared<WindowsProcessHandle>(information.hProcess, job);
     handle->adopt_child(std::move(child));
+    if (private_pipe && !handle->accept_private_channel(std::move(private_pipe), result.error)) {
+        // Only the newly-created, retained process is stopped. No PID reopen.
+        handle->force_stop();
+        return result;
+    }
     result.handle = handle;
     return result;
 }
 
 CommandResult run_process_capture(const ProcessStartRequest& request) {
     CommandResult result;
+    if (request.private_windows_channel) { result.failure = "私有管道仅允许受控宿主启动。"; return result; }
     if (!verification::process_allowed()) {
         result.failure = "离线自检禁止启动外部进程。";
         return result;
@@ -821,6 +852,7 @@ CommandResult run_process_capture(const ProcessStartRequest& request) {
 
 ProcessStartResult start_process(const ProcessStartRequest& request) {
     ProcessStartResult result;
+    if (request.private_windows_channel) { result.error = "Windows私有管道不支持当前平台。"; return result; }
     if (!verification::process_allowed()) {
         result.error = "离线自检禁止启动外部进程。";
         return result;
@@ -964,6 +996,7 @@ ProcessStartResult start_process(const ProcessStartRequest& request) {
 
 CommandResult run_process_capture(const ProcessStartRequest& request) {
     CommandResult result;
+    if (request.private_windows_channel) { result.failure = "私有管道仅允许受控宿主启动。"; return result; }
     const ProcessStartResult started = start_process(request);
     if (!started.ok()) {
         result.failure = started.error;
@@ -1027,3 +1060,4 @@ bool wait_for_exit(const RunRecordIdentity& identity, std::uint32_t timeout_ms) 
 }
 
 }  // namespace stsync::desktop
+

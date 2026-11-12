@@ -58,6 +58,8 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/run_store.cpp
     src/runtime/process_handle.hpp
     src/runtime/process_handle.cpp
+    src/runtime/windows_private_pipe.hpp
+    src/runtime/windows_private_pipe.cpp
     src/runtime/service_probe.hpp
     src/runtime/service_probe.cpp
     src/runtime/tavern_runner.hpp
@@ -136,7 +138,7 @@ function(stsync_configure_desktop_support target)
     # variable, and the project builds with warnings as errors in the strict run.
     target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
     if(WIN32)
-        target_link_libraries(${target} PRIVATE Crypt32 Ncrypt)
+        target_link_libraries(${target} PRIVATE Crypt32 Ncrypt Advapi32 Bcrypt)
     endif()
 
     set_target_properties(${target} PROPERTIES
@@ -329,6 +331,7 @@ if(STSYNC_BUILD_TESTS)
         tests/source_pause_tests.cpp
         tests/source_bridge_tests.cpp
         tests/managed_process_probe_tests.cpp
+        tests/private_live_runner_tests.cpp
         tests/macos_process_lifecycle_tests.cpp
         tests/install_recovery_tests.cpp
         tests/test_harness_helpers_tests.cpp
@@ -643,3 +646,4 @@ if(STSYNC_BUILD_TESTS)
     add_test(NAME desktop_sync_preview_progress COMMAND stsync_sync_preview_progress_tests)
     set_tests_properties(desktop_sync_preview_progress PROPERTIES TIMEOUT 90 LABELS desktop)
 endif()
+

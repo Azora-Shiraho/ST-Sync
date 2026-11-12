@@ -16,6 +16,7 @@
 #include <QString>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <functional>
 #include <optional>
@@ -65,6 +66,7 @@ struct TavernLaunchSpec {
     std::filesystem::path data_directory;
     // Combined output of the instance. Empty means the output is not kept.
     std::filesystem::path log_file;
+    bool private_windows_channel{false}; // isolated host, not a production source
 };
 
 struct TavernStatus {
@@ -129,6 +131,14 @@ public:
     bool set_maintenance(bool active);
     bool maintenance() const { return m_maintenance || !m_maintenanceOwner.isEmpty(); }
 
+    // Isolated live-host diagnostic: closes and drains while retaining the
+    // owned process and maintenance lock. Never returns source qualification.
+    bool request_private_live_drain(const QString& job, const QString& user,
+                                   const QString& grant_epoch, std::uint32_t timeout_ms = 30000);
+    bool request_private_live_observation();
+    bool release_private_live_maintenance();
+    bool private_live_observed() const;
+
     bool start_pending() const { return m_starting; }
     // True when a stop was requested and has not finished yet.
     bool stop_pending() const { return m_stopping; }
@@ -141,6 +151,16 @@ signals:
     void attention_required(const QString& detail);
 
 private:
+    struct PrivateLiveState {
+        QString owner, job, user, grant_epoch, page, stored;
+        std::uint64_t spec_revision = 0, generation = 0, sequence = 0;
+        std::chrono::steady_clock::time_point deadline;
+        bool observed = false;
+    };
+    std::optional<PrivateLiveState> m_privateLive;
+    QString run_private_live_exchange(bool begin);
+    bool private_live_binding_matches() const;
+    friend struct PrivateLiveRunnerTestAccess;
     friend class ManagedSourcePause;
     friend struct ManagedSourcePauseTestAccess;
     QString acquire_maintenance_owner();
@@ -179,3 +199,4 @@ private:
 };
 
 }  // namespace stsync::desktop
+

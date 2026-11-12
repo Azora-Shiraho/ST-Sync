@@ -47,6 +47,16 @@ public:
     // Terminates the process and, on Windows, the process tree it created.
     virtual bool force_stop() = 0;
 
+    // Diagnostic private transport only. Never an application-state receipt.
+    virtual bool has_private_channel() const { return false; }
+    virtual bool private_send(const std::string&, std::uint32_t, std::string& error) {
+        error = "当前进程没有私有命令通道。"; return false;
+    }
+    virtual bool private_receive(std::string&, std::uint32_t, std::string& error) {
+        error = "当前进程没有私有命令通道。"; return false;
+    }
+    virtual void close_private_channel() {}
+
     // Wait for an already-started command. An unconfirmed exit leaves code -1;
     // a stop request alone is not proof of exit or process-tree cleanup.
     CommandResult wait_for_completion(std::uint32_t timeout_ms);
@@ -67,6 +77,7 @@ struct ProcessStartRequest {
     // the default, and the output limit keeps a chatty tool from filling memory.
     std::uint32_t timeout_ms{30000};
     std::size_t max_output_bytes{65536};
+    bool private_windows_channel{false}; // explicit isolated candidate opt-in only
 };
 
 struct ProcessStartResult {
@@ -91,3 +102,4 @@ CommandResult run_process_capture(const ProcessStartRequest& request);
 bool wait_for_exit(const RunRecordIdentity& identity, std::uint32_t timeout_ms);
 
 }  // namespace stsync::desktop
+

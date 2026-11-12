@@ -17,6 +17,9 @@
 #include <utility>
 
 #include <QDateTime>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
 #include <QString>
 #include <QThread>
 #include <QUuid>
@@ -313,6 +316,7 @@ bool TavernRunner::request_start(bool automatic) {
 }
 
 bool TavernRunner::request_stop(bool manual, std::uint32_t timeout_ms) {
+    if (m_privateLive) m_privateLive->observed = false;
     if (m_asyncBusy) {
         m_queuedStop = true;
         m_queuedStopManual = m_queuedStopManual || manual;
@@ -353,10 +357,12 @@ bool TavernRunner::request_operation(const QString& operation, bool flag, std::u
     const auto process = m_process;
     const auto state = m_state;
     const auto detail = m_detail;
+    const auto privateLive = m_privateLive;
+    const auto specRevision = m_specRevision;
     const bool maintenanceHeld = maintenance();
     // GUI reads cached facts until the worker returns ownership of the handle.
     m_worker = QThread::create([this, operation, flag, timeout_ms, cancel, store,
-                               spec, intent, record, process, state, detail, maintenanceHeld, stop_guard]() {
+                               spec, intent, record, process, state, detail, privateLive, specRevision, maintenanceHeld, stop_guard]() {
         TavernRunner worker(store);
         worker.m_spec = spec;
         worker.m_intent = intent;
@@ -367,6 +373,8 @@ bool TavernRunner::request_operation(const QString& operation, bool flag, std::u
         worker.m_cancel = cancel;
         worker.m_maintenance = maintenanceHeld;
         worker.m_stopGuard = stop_guard;
+        worker.m_privateLive = privateLive;
+        worker.m_specRevision = specRevision;
         connect(&worker, &TavernRunner::state_changed, this,
                 [this](const TavernStatus& update) {
                     m_cachedStatus = update;
@@ -378,7 +386,9 @@ bool TavernRunner::request_operation(const QString& operation, bool flag, std::u
                 &TavernRunner::attention_required, Qt::QueuedConnection);
         QString error;
         try {
-            if (operation == QStringLiteral("start")) error = worker.start(flag);
+            if (operation == QStringLiteral("private-drain")) error = worker.run_private_live_exchange(true);
+            else if (operation == QStringLiteral("private-observe")) error = worker.run_private_live_exchange(false);
+            else if (operation == QStringLiteral("start")) error = worker.start(flag);
             else if (operation == QStringLiteral("stop")) error = worker.stop(flag, timeout_ms);
             else if (operation == QStringLiteral("recover")) worker.recover();
             else worker.refresh();
@@ -393,11 +403,14 @@ bool TavernRunner::request_operation(const QString& operation, bool flag, std::u
         const auto finalIntent = worker.m_intent;
         const auto finalRecord = worker.m_record;
         const auto finalProcess = worker.m_process;
+        const auto finalPrivateLive = worker.m_privateLive;
         QMetaObject::invokeMethod(this, [this, operation, error, finalStatus,
-                                        finalIntent, finalRecord, finalProcess]() {
+                                        finalIntent, finalRecord, finalProcess, finalPrivateLive]() {
             m_intent = finalIntent;
             m_record = finalRecord;
             m_process = finalProcess;
+            m_privateLive = finalPrivateLive;
+            if (m_privateLive && !error.isEmpty()) m_privateLive->observed = false;
             m_state = finalStatus.state;
             m_detail = finalStatus.detail;
             m_cachedStatus.reset();
@@ -419,6 +432,132 @@ bool TavernRunner::request_operation(const QString& operation, bool flag, std::u
     emit state_changed(status());
     m_worker->start();
     return true;
+}
+
+namespace {
+QString private_stored_fingerprint(const StoredRunState& state) {
+    protocol::JsonObject object;
+    if (state.intent_present) object.emplace_back("intent", run_intent_to_json(state.intent));
+    if (state.record_present) object.emplace_back("record", run_record_to_json(*state.record));
+    return QString::fromStdString(protocol::write_canonical(protocol::JsonValue::object(std::move(object))));
+}
+bool diagnostic_false(const QJsonObject& object, const char* field) {
+    const auto value = object.value(QLatin1String(field));
+    return value.isBool() && !value.toBool();
+}
+}
+bool TavernRunner::private_live_binding_matches() const {
+    if (!m_privateLive || !m_spec || !m_record || !m_process || !m_process->has_private_channel() ||
+        m_specRevision != m_privateLive->spec_revision || m_record->generation != m_privateLive->generation ||
+        m_process->child().identity != m_record->process || !m_process->is_running() ||
+        (m_cancel && m_cancel->load()) || std::chrono::steady_clock::now() >= m_privateLive->deadline) return false;
+    std::string error;
+    const auto stored = m_store.load(m_spec->instance_id, &error);
+    return error.empty() && stored.record_present && stored.intent_present &&
+        private_stored_fingerprint(stored) == m_privateLive->stored;
+}
+bool TavernRunner::private_live_observed() const {
+    return !m_asyncBusy && m_privateLive && owns_maintenance(m_privateLive->owner) &&
+        m_privateLive->observed && private_live_binding_matches();
+}
+bool TavernRunner::request_private_live_drain(const QString& job, const QString& user,
+                                              const QString& grant_epoch, std::uint32_t timeout_ms) {
+    static const QRegularExpression opaque(QStringLiteral("^[A-Za-z0-9_-]{1,96}$"));
+    if (m_privateLive || !m_spec || !m_spec->private_windows_channel || !m_record || !m_process ||
+        !m_process->has_private_channel() || !opaque.match(job).hasMatch() || user.isEmpty() ||
+        user.size() > 256 || !opaque.match(grant_epoch).hasMatch() || timeout_ms < 1 || timeout_ms > 30000)
+        return false;
+    const QString owner = acquire_maintenance_owner();
+    if (owner.isEmpty()) return false;
+    std::string error;
+    const auto stored = m_store.load(m_spec->instance_id, &error);
+    PrivateLiveState state;
+    state.owner = owner; state.job = job; state.user = user; state.grant_epoch = grant_epoch;
+    state.spec_revision = m_specRevision; state.generation = m_record->generation;
+    state.stored = private_stored_fingerprint(stored);
+    state.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    m_privateLive = state;
+    if (!error.empty() || !private_live_binding_matches() ||
+        !request_operation(QStringLiteral("private-drain"), false, timeout_ms)) {
+        release_private_live_maintenance(); return false;
+    }
+    return true;
+}
+bool TavernRunner::request_private_live_observation() {
+    if (!private_live_observed()) return false;
+    // The result is an at-send observation only, not a renewable source lease.
+    return request_operation(QStringLiteral("private-observe"));
+}
+bool TavernRunner::release_private_live_maintenance() {
+    if (m_asyncBusy || !m_privateLive || !owns_maintenance(m_privateLive->owner)) return false;
+    const auto owner = m_privateLive->owner;
+    m_privateLive.reset();
+    if (m_process) m_process->close_private_channel();
+    return release_maintenance_owner(owner, {});
+}
+QString TavernRunner::run_private_live_exchange(bool begin) {
+    const auto reject = [&](const QString& reason) {
+        if (m_privateLive) m_privateLive->observed = false;
+        if (m_process) m_process->close_private_channel();
+        return reason;
+    };
+    if (!private_live_binding_matches()) return reject(QStringLiteral("活宿主维护绑定已失效。"));
+    auto& state = *m_privateLive;
+    state.observed = false;
+    const auto remaining = [&]() -> std::uint32_t {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(state.deadline - std::chrono::steady_clock::now()).count();
+        return left > 0 ? static_cast<std::uint32_t>(left) : 0;
+    };
+    std::string failure;
+    const auto receive = [&](QJsonObject& object) {
+        std::string frame;
+        if (!private_live_binding_matches() || !remaining() || !m_process->private_receive(frame, remaining(), failure)) return false;
+        QJsonParseError error;
+        const auto doc = QJsonDocument::fromJson(QByteArray::fromStdString(frame), &error);
+        if (error.error != QJsonParseError::NoError || !doc.isObject() || !private_live_binding_matches()) return false;
+        object = doc.object(); return diagnostic_false(object, "productionEligible");
+    };
+    const auto send = [&](const QJsonObject& object) {
+        return private_live_binding_matches() && remaining() && m_process->private_send(
+            QJsonDocument(object).toJson(QJsonDocument::Compact).toStdString(), remaining(), failure);
+    };
+    if (begin) {
+        QJsonObject page;
+        if (!receive(page) || page.value("kind") != QStringLiteral("private-page-ready") ||
+            page.value("user") != state.user || !page.value("page").isString() ||
+            !QRegularExpression(QStringLiteral("^[A-Za-z0-9_-]{43}$")).match(page.value("page").toString()).hasMatch())
+            return reject(QStringLiteral("未收到匹配用户的活页面，未停止实例。"));
+        state.page = page.value("page").toString();
+        if (!send(QJsonObject{{"kind", "begin-scoped"}, {"page", state.page}, {"job", state.job},
+                              {"timeoutMs", static_cast<int>(remaining())}}))
+            return reject(QStringLiteral("活宿主排空请求发送失败。"));
+        QJsonObject started, claimed;
+        if (!receive(started) || started.value("kind") != QStringLiteral("private-command-started") ||
+            started.value("job") != state.job || !receive(claimed) ||
+            claimed.value("kind") != QStringLiteral("private-command-claimed") || claimed.value("job") != state.job ||
+            claimed.value("observation") != QStringLiteral("at-send-only") ||
+            !diagnostic_false(claimed, "fullStateComplete") || !diagnostic_false(claimed, "exportReady"))
+            return reject(QStringLiteral("活宿主未完成本作业的排空观察。"));
+    }
+    const QByteArray random = QUuid::createUuid().toRfc4122() + QUuid::createUuid().toRfc4122();
+    const QString challenge = QString::fromLatin1(random.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    if (state.sequence >= 1000000) return reject(QStringLiteral("活宿主观察序列已耗尽。"));
+    ++state.sequence;
+    if (!send(QJsonObject{{"kind", "observe-scoped-v1"}, {"job", state.job}, {"challenge", challenge},
+                          {"sequence", static_cast<qint64>(state.sequence)}}))
+        return reject(QStringLiteral("活宿主复核发送失败。"));
+    QJsonObject observation;
+    if (!receive(observation) || observation.value("kind") != QStringLiteral("private-command-observation-v1") ||
+        observation.value("job") != state.job || observation.value("challenge") != challenge ||
+        observation.value("sequence").toInteger(-1) != static_cast<qint64>(state.sequence) ||
+        !observation.value("current").isBool() || !observation.value("current").toBool() ||
+        observation.value("observation") != QStringLiteral("at-send-only") ||
+        !diagnostic_false(observation, "fullStateComplete") || !diagnostic_false(observation, "exportReady") ||
+        !private_live_binding_matches()) return reject(QStringLiteral("活宿主最终观察失效或不匹配。"));
+    state.observed = true;
+    // No stop(), VSS, source issuance or publication occurs here. The owned
+    // process and runner maintenance stay held until an explicit terminal release.
+    return {};
 }
 
 void TavernRunner::apply_state(InstanceState state, const std::string& detail) {
@@ -688,6 +827,7 @@ QString TavernRunner::start(bool automatic) {
     request.detached_console = false;
     request.port = m_spec->port;
     request.output_file = m_spec->log_file;
+    request.private_windows_channel = m_spec->private_windows_channel;
 
     m_starting = true;
     apply_state(InstanceState::kPreparing, "正在启动实例。");
@@ -967,3 +1107,4 @@ ReconciledRun TavernRunner::recover() {
 }
 
 }  // namespace stsync::desktop
+
