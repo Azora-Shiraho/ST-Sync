@@ -1,0 +1,173 @@
+{
+  "schema": 1,
+  "source_commit": "7f60c06bff21a346c8fa7462d0a1931e06066fc7",
+  "source_tree": "fbc1436430e43d8171f2ac58210c11eccfc19206",
+  "base_commit": "e815b17170ed56aad1a736c792f6f8b46ba9ab81",
+  "source_changes": [
+    {
+      "path": "apps/android/README.md",
+      "sha256": "195632e8d6c7007a8373cdba56ae329e5a195651d29a88c2a1e038f7a8d248de",
+      "bytes": 8777
+    },
+    {
+      "path": "apps/android/app/build.gradle.kts",
+      "sha256": "f0c5603af2714c0e5e6dedec5ba68b081feebabf549af06cc5f212a19f408c61",
+      "bytes": 7807
+    },
+    {
+      "path": "apps/android/app/src/main/kotlin/stsync/android/CandidateRuntimeAssets.kt",
+      "sha256": "beb84db7cce6ea2d7462ce399ec6e817f16b8c7838bffd7a8595dbf915f02be9",
+      "bytes": 8489
+    },
+    {
+      "path": "apps/android/app/src/main/kotlin/stsync/android/EmbeddedHost.kt",
+      "sha256": "8cc7c23d1d9f05b8ce5017d93290e222935cfa14bcaeb1fa96d76618b43081e5",
+      "bytes": 23607
+    },
+    {
+      "path": "apps/android/app/src/main/kotlin/stsync/android/EmbeddedHostService.kt",
+      "sha256": "38904f40f63147da1654bc65de78e8236f5c2fe2830b6520d5bb07a2ff05bb86",
+      "bytes": 4932
+    },
+    {
+      "path": "apps/android/app/src/main/kotlin/stsync/android/InstanceSetup.kt",
+      "sha256": "3c7afcefe77e7210f46b08b228aaabb3236c68b136e9b47e2bba61169f15f8f2",
+      "bytes": 57382
+    },
+    {
+      "path": "apps/android/app/src/test/kotlin/stsync/android/CandidateRuntimeAssetsTest.kt",
+      "sha256": "eca4b9b737b6bd00c1f9714e10fc236f7fcf9603317f3fb43ef27c316a486e76",
+      "bytes": 9898
+    },
+    {
+      "path": "tools/android/prepare-continuity-assets.py",
+      "sha256": "cc60ceca1ff778564cff9b0de8516982e3a52629ec4b81876fdac03c39e0418f",
+      "bytes": 5216
+    },
+    {
+      "path": "tools/android/prepare-embedded-runtime.ps1",
+      "sha256": "574dc069378d1e2874a96a9a70a4cb1105ab12afbf0ff67871aea58346c4d00b",
+      "bytes": 4886
+    },
+    {
+      "path": "tools/android/test-continuity-assets.py",
+      "sha256": "f07774c7139b0330ec26e0980516069719cbbd82a0558e10a1132277440f4fff",
+      "bytes": 4073
+    }
+  ],
+  "source_inputs_count": 261,
+  "source_inputs_sha256": "3cd38611538e1460cff6b3e1391e17b5310fa18c4a626b6e2cb0a0dc7426da7f",
+  "tests": [
+    {
+      "name": "stsync.android.CandidateRuntimeAssetsTest",
+      "tests": "21",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0"
+    },
+    {
+      "name": "stsync.android.SetupStorageRecoveryTest",
+      "tests": "19",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0"
+    },
+    {
+      "name": "stsync.android.ui.EmbeddedSetupRecoveryPageTest",
+      "tests": "14",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0"
+    }
+  ],
+  "host_preparation_tests_passed": 7,
+  "missing_asset_build_expected_failure": true,
+  "artifacts": [
+    {
+      "variant": "debug",
+      "sha256": "51ee5090d47b3d14f4cb0ab0d3a435b69b5a9f8b45a4ff4ed203a5f743dcf6b4",
+      "bytes": 212325271,
+      "candidate": {
+        "schema": 1,
+        "baselineDigest": "705b11647ff7f55a917f7f0aca50a223cb5c9b5b875b60724a31dc27d5242605",
+        "markerDigest": "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c",
+        "upstreamCommit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+        "patchCount": 17,
+        "outputCount": 69,
+        "productionEnabled": false,
+        "partialTree": true,
+        "overlayDigest": "8ec6b624430bc6d5521314e420109b6ef9f76a7124513ffb4e41d9e6beae1855",
+        "sourcesDigest": "8c5df8b81b53b0b8ca830829a29165853c564b6e7d58ee5d458d865311edc97c"
+      },
+      "verified_output_count": 69,
+      "verified_patch_count": 17,
+      "verified_input_count": 33,
+      "qualification_marker": {
+        "upstream_commit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+        "production_enabled": false,
+        "partial_tree": true,
+        "full_application_consistency": false
+      },
+      "has_full_tavern_bundle": false
+    },
+    {
+      "variant": "release",
+      "sha256": "6f45170caf3df78c0567339988c92bf81e5d011cd27a884bd79a3e69b43401dc",
+      "bytes": 207181727,
+      "candidate": {
+        "schema": 1,
+        "baselineDigest": "705b11647ff7f55a917f7f0aca50a223cb5c9b5b875b60724a31dc27d5242605",
+        "markerDigest": "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c",
+        "upstreamCommit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+        "patchCount": 17,
+        "outputCount": 69,
+        "productionEnabled": false,
+        "partialTree": true,
+        "overlayDigest": "8ec6b624430bc6d5521314e420109b6ef9f76a7124513ffb4e41d9e6beae1855",
+        "sourcesDigest": "8c5df8b81b53b0b8ca830829a29165853c564b6e7d58ee5d458d865311edc97c"
+      },
+      "verified_output_count": 69,
+      "verified_patch_count": 17,
+      "verified_input_count": 33,
+      "qualification_marker": {
+        "upstream_commit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+        "production_enabled": false,
+        "partial_tree": true,
+        "full_application_consistency": false
+      },
+      "has_full_tavern_bundle": false
+    }
+  ],
+  "checks": {
+    "ELF_16KB": "10/10 per APK",
+    "zipalign_16KB": "PASS both",
+    "debug_signature": "Android Debug v2",
+    "release_signature": "unsigned"
+  },
+  "unchanged": [
+    "version0.1.1/code2",
+    "applicationId stsync.android",
+    "BootstrapProtocol.RELEASE_ENABLED=false",
+    "No STSYNC_OFFLINE runtime flags",
+    "OFFLINE_FIXTURE_ONLY original bytes; partial_tree=true production_enabled=false"
+  ],
+  "limitations": [
+    "No Android device/emulator run or install",
+    "No full-state continuity enabling or qualification",
+    "No package publication/signing",
+    "App commit identity still externally bound, no supported VCS embedded",
+    "Corresponding full APK source and final release obligations require root release coordination",
+    "The partialStaging unit test is invalid staging isolation, not a real interrupted upgrade or power-loss recovery test."
+  ],
+  "independent_review": {
+    "result": "limited-pass",
+    "scope": "10 changed files; fixed hashes; source/asset/staging/reuse/startup bindings; API26 compatibility; gates remain closed",
+    "unverified": [
+      "Actual Android Node/browser start",
+      "Full-state continuity",
+      "Real candidate upgrade power-loss/rollback; partialStaging test only proves invalid staging isolation"
+    ]
+  },
+  "actions_runs_for_source_commit": 0,
+  "date": "2026-11-12"
+}
