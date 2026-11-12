@@ -19,9 +19,12 @@ int parentFd = -1;
 std::string pendingLine;
 std::atomic<bool> runtimeStarted{false};
 std::atomic<bool> privateBootstrapReady{false};
+// Stable JNI state values: 0 NOT_STARTED, 1 STARTING, 2 READY, 3 CLOSED.
+std::atomic<int> privateState{0};
 void closePrivateChannel() {
-    privateBootstrapReady.store(false);
     std::lock_guard<std::mutex> lock(channelMutex);
+    privateState.store(3);
+    privateBootstrapReady.store(false);
     if (parentFd >= 0) {
         // shutdown wakes concurrent readers/writers holding duplicated handles.
         shutdown(parentFd, SHUT_RDWR);
@@ -29,13 +32,18 @@ void closePrivateChannel() {
         parentFd = -1;
     }
 }
+bool markPrivateChannelReady() {
+    std::lock_guard<std::mutex> lock(channelMutex);
+    if (privateState.load() != 1 || parentFd < 0) return false;
+    privateBootstrapReady.store(true); privateState.store(2); return true;
+}
 int duplicatePrivateChannel() {
     std::lock_guard<std::mutex> lock(channelMutex);
     return parentFd < 0 ? -1 : fcntl(parentFd, F_DUPFD_CLOEXEC, 3);
 }
 int createPrivateChannel() {
     std::lock_guard<std::mutex> lock(channelMutex);
-    if (parentFd >= 0) return -1;
+    if (parentFd >= 0 || privateState.load() == 3) return -1;
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) != 0) return -1;
     parentFd = pair[0];
@@ -117,6 +125,7 @@ int readPrivateFrame(std::string& output, int timeoutMs) {
 extern "C" JNIEXPORT void JNICALL Java_stsync_android_EmbeddedNode_requestStop(JNIEnv*, jobject) {
     kill(getpid(), SIGTERM);
 }
+extern "C" JNIEXPORT jint JNICALL Java_stsync_android_EmbeddedNode_privateChannelState(JNIEnv*, jobject) { return privateState.load(); }
 extern "C" JNIEXPORT void JNICALL Java_stsync_android_EmbeddedNode_closePrivate(JNIEnv*, jobject) {
     closePrivateChannel();
 }
@@ -145,6 +154,14 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_stsync_android_EmbeddedNode_readPri
 static jint runNode(JNIEnv* env, jstring root, jstring script, bool privateMode) {
     // Node's process initialization and environment mutation are single-use here.
     if (!root || !script || runtimeStarted.exchange(true)) return -1;
+    if (privateMode) {
+        int expected = 0;
+        if (!privateState.compare_exchange_strong(expected, 1)) return -1;
+    }
+    struct PrivateRunCleanup {
+        bool active;
+        ~PrivateRunCleanup() { if (active) closePrivateChannel(); }
+    } cleanup{privateMode};
     // Never inherit caller-controlled IPC in ordinary or private mode.
     const bool polluted = getenv("NODE_CHANNEL_FD") || getenv("NODE_CHANNEL_SERIALIZATION_MODE");
     unsetenv("NODE_CHANNEL_FD"); unsetenv("NODE_CHANNEL_SERIALIZATION_MODE");
@@ -198,7 +215,10 @@ static jint runNode(JNIEnv* env, jstring root, jstring script, bool privateMode)
         // Once LoadEnvironment starts, Node owns its fd. Do not close a possibly
         // reused numeric fd here, including on partial bootstrap failure.
         unsetenv("NODE_CHANNEL_FD"); unsetenv("NODE_CHANNEL_SERIALIZATION_MODE");
-        if (!loaded.IsEmpty()) { privateBootstrapReady.store(privateMode); exitCode = node::SpinEventLoop(setup->env()).FromMaybe(1); node::Stop(setup->env()); }
+        if (!loaded.IsEmpty()) { if (privateMode) {
+                if (!markPrivateChannelReady()) { node::Stop(setup->env()); }
+            }
+            exitCode = node::SpinEventLoop(setup->env()).FromMaybe(1); node::Stop(setup->env()); }
     }
     closePrivateChannel(); setup.reset(); node::TearDownOncePerProcess();
     return exitCode;

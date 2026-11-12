@@ -12,7 +12,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 // One runtime per process. Restarting creates a fresh V8 lifecycle.
 class EmbeddedHostService : Service() {
     private val started = AtomicBoolean(false)
+    private var diagnosticMode = false
+    private val diagnostic by lazy { PrivateDiagnosticController(this) {
+        Handler(Looper.getMainLooper()).post {
+            stopSelf()
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
+    } }
     private val control = Messenger(Handler(Looper.getMainLooper()) {
+        if (!PrivateDiagnosticController.trustedUid(it.sendingUid)) return@Handler true
+        if (diagnosticMode) {
+            if (!diagnostic.handle(it) && it.what in 1..2) diagnostic.cancel()
+            return@Handler true
+        }
+        if (it.what in PrivateDiagnosticController.PREPARE..PrivateDiagnosticController.CANCEL) {
+            runCatching { it.replyTo?.send(android.os.Message.obtain().apply {
+                what = PrivateDiagnosticController.EVENT
+                data = android.os.Bundle().apply { putString("event", org.json.JSONObject()
+                    .put("kind", "diagnostic-failed").put("reason", "service-busy")
+                    .put("productionEligible", false).put("fullStateComplete", false).put("exportReady", false).toString()) }
+            }) }
+            return@Handler true
+        }
         if (it.what == 1) {
             File(filesDir, "embedded/desired-state").writeText("stopped")
             runCatching { EmbeddedNode.requestStop() }
@@ -26,11 +47,24 @@ class EmbeddedHostService : Service() {
         true
     })
     override fun onBind(intent: Intent): IBinder = control.binder
+    override fun onDestroy() {
+        if (diagnosticMode) diagnostic.close()
+        super.onDestroy()
+    }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notifications = getSystemService(android.app.NotificationManager::class.java)
         notifications.createNotificationChannel(android.app.NotificationChannel("tavern", "酒馆运行", android.app.NotificationManager.IMPORTANCE_LOW))
         notifications.createNotificationChannel(android.app.NotificationChannel("setup", "酒馆安装与更新", android.app.NotificationManager.IMPORTANCE_LOW))
         val open = android.app.PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
+        if (intent?.action == PrivateDiagnosticController.ACTION) {
+            if (!started.compareAndSet(false, true)) return START_NOT_STICKY
+            diagnosticMode = true
+            startForeground(18886, android.app.Notification.Builder(this, "tavern")
+                .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("隔离诊断 · 非生产运行")
+                .setContentIntent(open).setOngoing(true).build())
+            return START_NOT_STICKY
+        }
+        if (diagnosticMode) return START_NOT_STICKY
         if (intent?.action == EmbeddedHost.ACTION_CANCEL_TOOL) {
             runCatching { EmbeddedNode.requestStop() }
             stopSelf()

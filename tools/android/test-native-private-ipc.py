@@ -15,6 +15,8 @@ harness=r'''
 #include <thread>
 #include <iostream>
 static pid_t spawn(const char* node, const char* js) {
+ // Reset only to simulate a new service process for each independent test.
+ privateState.store(1);
  int fd=createPrivateChannel(); assert(fd>=0); pid_t pid=fork();assert(pid>=0);
  if(pid==0){close(parentFd);parentFd=-1;fcntl(fd,F_SETFD,0);std::string n=std::to_string(fd);setenv("NODE_CHANNEL_FD",n.c_str(),1);setenv("NODE_CHANNEL_SERIALIZATION_MODE","json",1);execl(node,node,"-e",js,nullptr);_exit(99);}
  close(fd);return pid;
@@ -29,7 +31,7 @@ process.on('disconnect',()=>process.exit(0));
 )JS");
  assert(!sendReadyPrivateFrame("{}",100));
  assert(readPrivateFrame(out,3000)==1&&out.find("中文😀")!=std::string::npos);
- privateBootstrapReady.store(true);
+ assert(privateState.load()==1);assert(markPrivateChannelReady());assert(privateState.load()==2);
  assert(readPrivateFrame(out,20)==0);
  assert(!sendReadyPrivateFrame("x\ny",100));assert(!sendReadyPrivateFrame(std::string(4097,'x'),100));
  assert(sendReadyPrivateFrame("{\"hello\":\"中文😀\"}",1000));assert(readPrivateFrame(out,3000)==1&&out.find("中文😀")!=std::string::npos);
@@ -40,6 +42,7 @@ process.on('disconnect',()=>process.exit(0));
  // Closing does not wait for the bounded reader's read lock.
  int readResult=0;std::thread reader([&]{std::string s;readResult=readPrivateFrame(s,30000);});
  std::this_thread::sleep_for(std::chrono::milliseconds(20));closePrivateChannel();reader.join();assert(readResult==-1);waitChild(pid,0);
+ assert(privateState.load()==3);assert(!markPrivateChannelReady());assert(createPrivateChannel()==-1);
  assert(!sendReadyPrivateFrame("{}",100));
  pid=spawn(argv[1],"process.on('disconnect',()=>process.exit(0));process.send({data:'x'.repeat(5000)});");
  assert(readPrivateFrame(out,3000)==-1);waitChild(pid,0);
