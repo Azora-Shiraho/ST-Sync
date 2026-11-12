@@ -287,6 +287,12 @@ if(STSYNC_BUILD_TESTS)
     endif()
 
     # Handle-bound source I/O prototype: no source, macro or symbols in production.
+    # Isolated full fixed-host/browser diagnostic, never a source issuer.
+    add_executable(stsync_private_live_host_probe EXCLUDE_FROM_ALL tests/private_live_host_probe.cpp)
+    target_link_libraries(stsync_private_live_host_probe PRIVATE stsync_desktop_support Qt6::Core Qt6::Network)
+    target_include_directories(stsync_private_live_host_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    set_target_properties(stsync_private_live_host_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+
     add_executable(stsync_bootstrap_source_reader_tests
         tests/bootstrap_source_reader.hpp tests/bootstrap_source_reader.cpp
         tests/bootstrap_source_reader_tests.cpp
