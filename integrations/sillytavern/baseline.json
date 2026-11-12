@@ -320,7 +320,7 @@
       "path": "src/server-main.js",
       "input_sha256": "567d8a9d52e70816e74f119409933f2b42ad03132d7ef01f8db3ae145c2fe7bf",
       "input_git_blob": "bcf5bed8d6248af1db5ed0d59796e2c284bde95b",
-      "output_sha256": "c655ba7894c6edadc66e3a99d878e56ecb2d367b951b7025519dd8dcf9f6bc58"
+      "output_sha256": "3a69f94c18e7229914d6511e1b89eb6852562a5fddc034f8bb06363be566a187"
     },
     {
       "path": "src/stsync/access-log-lifecycle.mjs",
@@ -386,7 +386,7 @@
       "path": "src/stsync/pinned-scoped-command.mjs",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "63af30853bc76837649c206c91f35498e7191d8268e29ea8e6b5fb3f4adac3ca"
+      "output_sha256": "9a37c570e04d50596e52070282a84bc8c0064dec35c53af38d3f33899741919e"
     },
     {
       "path": "src/stsync/scoped-command-control.mjs",
@@ -499,6 +499,10 @@
     {
       "path": "patches/offline-send-entry.patch",
       "sha256": "0816a70dbf3ca1a70c302e9dd4ad4e696535f15f9754312c2a9e1c809d6fa411"
+    },
+    {
+      "path": "patches/private-parent-command.patch",
+      "sha256": "7187ada76c97c0c5dcfe0322c1741bd057e71cd1f5832f2a6f53a39b5ba12910"
     }
   ]
 }

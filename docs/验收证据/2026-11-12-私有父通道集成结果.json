@@ -1,0 +1,504 @@
+{
+  "schema": 1,
+  "success": true,
+  "sourceCommit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+  "gitRootTree": "9218207b1e3bfe78224afe10e71ece3b8e79f572",
+  "browserExecuted": false,
+  "fullDomainDrainVerified": false,
+  "productionEnabled": false,
+  "sourceQualified": false,
+  "exportReady": false,
+  "instanceBootstrap": false,
+  "inputsReverified": true,
+  "runtimeFilesReverified": true,
+  "dependencies": {
+    "lockedPaths": 829,
+    "uniqueArchives": 754,
+    "rawUnpackedBytes": 336617219,
+    "skippedLifecycleScripts": [
+      {
+        "package": "protobufjs",
+        "version": "6.11.4",
+        "hook": "postinstall",
+        "executed": false
+      }
+    ]
+  },
+  "entryDigests": {
+    "python": "f2c76cb743b9179200b4f8abf27f7f891add6474878b3be860626529147fb791",
+    "nodeHarness": "ad5eea6f74eb60b1b331d359cff5b0912fbf2fde37476cf05eb67ff6ffd0b35f"
+  },
+  "server": {
+    "schema": 1,
+    "scope": "complete-fixed-server-real-loopback-http-no-browser",
+    "success": true,
+    "runs": [
+      {
+        "variant": "stock",
+        "ready": true,
+        "cases": [
+          {
+            "label": "anonymous private request with valid CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "login rejects missing CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "password login",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "authenticated write rejects missing CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "authenticated full HTML document",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "authenticated ping",
+            "status": 204,
+            "expected": 204
+          },
+          {
+            "label": "real Webpack bundle served",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real settings route reads fixture",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real characters route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real groups route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real stats route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "official settings writer saves and persists",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real logout",
+            "status": 204,
+            "expected": 204
+          }
+        ],
+        "processes": [
+          {
+            "exitCode": 0,
+            "signal": null,
+            "portClosed": true
+          }
+        ],
+        "success": true,
+        "privateCoordinatorInvoked": false,
+        "defaultModeWithoutScopedDrain": true,
+        "bundle": {
+          "bytes": 1947206,
+          "sha256": "2d5fb1eedcbefe7062421e8ca54b90a23312f64df8d480c16538714c5157e0bf"
+        },
+        "httpAssertionsPassed": 13,
+        "runtimeBytesReverified": true
+      },
+      {
+        "variant": "candidate-default",
+        "ready": true,
+        "cases": [
+          {
+            "label": "anonymous private request with valid CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "login rejects missing CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "password login",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "authenticated write rejects missing CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "authenticated full HTML document",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "authenticated ping",
+            "status": 204,
+            "expected": 204
+          },
+          {
+            "label": "real Webpack bundle served",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real settings route reads fixture",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real characters route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real groups route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real stats route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "official settings writer saves and persists",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real logout",
+            "status": 204,
+            "expected": 204
+          }
+        ],
+        "processes": [
+          {
+            "exitCode": 0,
+            "signal": null,
+            "portClosed": true
+          }
+        ],
+        "success": true,
+        "privateCoordinatorInvoked": false,
+        "defaultModeWithoutScopedDrain": true,
+        "bundle": {
+          "bytes": 1947206,
+          "sha256": "2d5fb1eedcbefe7062421e8ca54b90a23312f64df8d480c16538714c5157e0bf"
+        },
+        "httpAssertionsPassed": 13,
+        "runtimeBytesReverified": true
+      },
+      {
+        "variant": "candidate",
+        "ready": true,
+        "cases": [
+          {
+            "label": "anonymous private request with valid CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "login rejects missing CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "password login",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "authenticated write rejects missing CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "private route rejects missing page ticket",
+            "status": 409,
+            "expected": 409
+          },
+          {
+            "label": "authenticated full HTML document",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "authenticated ping",
+            "status": 204,
+            "expected": 204
+          },
+          {
+            "label": "real Webpack bundle served",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real settings route reads fixture",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real characters route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real groups route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real stats route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "official settings writer saves and persists",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "invalid page ticket rejects before settings writer",
+            "status": 409,
+            "expected": 409
+          },
+          {
+            "label": "real logout",
+            "status": 204,
+            "expected": 204
+          },
+          {
+            "label": "replayed signed session loses candidate grant after logout",
+            "status": 409,
+            "expected": 409
+          },
+          {
+            "label": "password login before restart",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "fresh page before restart",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "fresh page works before restart",
+            "status": 204,
+            "expected": 204
+          },
+          {
+            "label": "previous boot page cannot write",
+            "status": 409,
+            "expected": 409
+          },
+          {
+            "label": "password login after restart",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "new boot page admission",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "new boot authenticated page works",
+            "status": 204,
+            "expected": 204
+          },
+          {
+            "label": "real multipart completes across SIGTERM",
+            "status": 200,
+            "expected": 200
+          }
+        ],
+        "processes": [
+          {
+            "exitCode": 0,
+            "signal": null,
+            "portClosed": true
+          },
+          {
+            "exitCode": 0,
+            "signal": null,
+            "portClosed": true
+          }
+        ],
+        "success": true,
+        "privateCoordinatorInvoked": true,
+        "pageTicketIssued": true,
+        "bundle": {
+          "bytes": 1947206,
+          "sha256": "2d5fb1eedcbefe7062421e8ca54b90a23312f64df8d480c16538714c5157e0bf"
+        },
+        "revokedPageCannotWrite": true,
+        "shutdownScope": "nine fixed server controllers; no browser or external-writer proof",
+        "restartSettingsSaveVerified": true,
+        "realMultipartSignalDrainVerified": true,
+        "restartOldPageRejected": true,
+        "httpAssertionsPassed": 24,
+        "runtimeBytesReverified": true
+      },
+      {
+        "variant": "private-parent",
+        "ready": true,
+        "cases": [
+          {
+            "label": "anonymous private request with valid CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "login rejects missing CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "password login",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "authenticated write rejects missing CSRF",
+            "status": 403,
+            "expected": 403
+          },
+          {
+            "label": "private route rejects missing page ticket",
+            "status": 409,
+            "expected": 409
+          },
+          {
+            "label": "authenticated full HTML document",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "authenticated ping",
+            "status": 204,
+            "expected": 204
+          },
+          {
+            "label": "real Webpack bundle served",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real settings route reads fixture",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real characters route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real groups route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "real stats route",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "official settings writer saves and persists",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "HTTP cannot initiate a private round",
+            "status": 409,
+            "expected": 409
+          },
+          {
+            "label": "forged page handle cannot queue a round",
+            "status": 409,
+            "expected": 409
+          },
+          {
+            "label": "inherited private parent queues real command",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "first synthetic browser claim starts actual nine-controller drain",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "actual server drain permits second phase",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "second synthetic claim remains non-production",
+            "status": 200,
+            "expected": 200
+          },
+          {
+            "label": "actual logout revokes completed private observation",
+            "status": 204,
+            "expected": 204
+          }
+        ],
+        "processes": [
+          {
+            "exitCode": 0,
+            "signal": null,
+            "portClosed": true
+          }
+        ],
+        "success": true,
+        "privateCoordinatorInvoked": true,
+        "privateIpcRequiredVerified": true,
+        "pageTicketIssued": true,
+        "bundle": {
+          "bytes": 1947206,
+          "sha256": "2d5fb1eedcbefe7062421e8ca54b90a23312f64df8d480c16538714c5157e0bf"
+        },
+        "privateRevocationObserved": true,
+        "privateParentRoundVerified": true,
+        "syntheticBrowserClaims": true,
+        "schedulerEntrySelected": true,
+        "httpAssertionsPassed": 20,
+        "shutdownScope": "nine fixed server controllers; no browser or external-writer proof",
+        "runtimeBytesReverified": true
+      }
+    ],
+    "browserExecuted": false,
+    "fullDomainDrainVerified": false,
+    "productionEnabled": false,
+    "sourceQualified": false,
+    "exportReady": false,
+    "instanceBootstrap": false
+  },
+  "node": {
+    "version": "v24.22.1",
+    "sha256": "61ab14cd750fc24d5db53490ec5fc40f756e4b6e136b78cf7004265471d9bd1d",
+    "provenance": "existing authorized cloud runtime; official archive comparison not performed by this entry"
+  },
+  "candidateBaselineSha256": "91ab40e83993362f18a90651b72cee6f128f2518db2e86c841e088c3ce42a934"
+}

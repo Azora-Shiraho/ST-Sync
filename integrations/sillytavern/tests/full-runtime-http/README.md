@@ -8,7 +8,7 @@
 
 固定上游为 SillyTavern 1.19.0、提交 06bde939fb1e9c4c8d8641d810f0a916b5bce127。根树 9218207b1e3bfe78224afe10e71ece3b8e79f572 来自[官方 Git commit 对象](https://api.github.com/repos/SillyTavern/SillyTavern/git/commits/06bde939fb1e9c4c8d8641d810f0a916b5bce127)的 tree.sha，保存记录内 verification.payload 的第一行亦绑定该树，不是 connector 查询提交时返回的 lookup sha。入口核对这些字段及 URL，并从 1010 个 blob 重新计算所有子树与根树，和[官方根树地址](https://api.github.com/repos/SillyTavern/SillyTavern/git/trees/9218207b1e3bfe78224afe10e71ece3b8e79f572)对应。未独立执行 PGP 签名验证，完整 JSON 由调用者提供，不纳入仓库。
 
-候选通过仓库 baseline.json 的固定 SHA-256 9faffb5403c2b85a3f33dca99d34aec18d875c47a05f50b8e427faacd8b9aa0a 校验 69 个输出与 33 个上游输入；原 OFFLINE_FIXTURE_ONLY.json 另以固定摘要复制，partial_tree 必须保持 true，代表候选资格未升级，不因物理源码副本完整而改写。离线 HTML 从已核验上游 HTML 精确生成并核对固定摘要。只复制列入清单的文件，不复制外来数据、插件、Git 工作目录或额外源码。全部 829 个锁路径、754 个不同归档按原解析位置准备；提取复用已审查的 runtime-graph 安全提取 API，保持完整 SRI、精确别名和预算检查。
+候选通过仓库 baseline.json 的固定 SHA-256 91ab40e83993362f18a90651b72cee6f128f2518db2e86c841e088c3ce42a934 校验 69 个输出与 33 个上游输入；原 OFFLINE_FIXTURE_ONLY.json 另以固定摘要复制，partial_tree 必须保持 true，代表候选资格未升级，不因物理源码副本完整而改写。离线 HTML 从已核验上游 HTML 精确生成并核对固定摘要。只复制列入清单的文件，不复制外来数据、插件、Git 工作目录或额外源码。全部 829 个锁路径、754 个不同归档按原解析位置准备；提取复用已审查的 runtime-graph 安全提取 API，保持完整 SRI、精确别名和预算检查。
 
 当前固定 Node 为现有已授权云端运行库 v24.22.1，ELF SHA-256 为 61ab14cd750fc24d5db53490ec5fc40f756e4b6e136b78cf7004265471d9bd1d。本入口没有将它和官方发行包重新比对，不将输入摘要、版本字符串或准备清单视为执行授权。仅在用户明确允许的云端验证范围内执行。
 
@@ -31,3 +31,9 @@ Node 子入口要求显式执行、准备清单摘要、当前父 PID 和仅通�
 prepared.json 记录此次已核验材料摘要；evidence/http-results.json 记录 HTTP 标签、状态、进程及端口收尾；evidence/final-summary.json 在运行副本与输入再次核验后才记总成功。不复用旧轮的测试、源码图或链接计数。结构化日志不记录密码、cookie、CSRF、页面票据、请求/响应原文；原始服务 stdout/stderr 不持久化，访问日志关闭。运行 dataRoot 内含合成账户散列和服务生成的会话密钥，仅用于重启验证，不得纳入提交或分享。下载缓存、node_modules、运行目录及生成 bundle 均不提交。
 
 本入口没有真实浏览器。候选旗标模式通过实际信号退出路径调用九域私有协调器，默认模式不调用。实际慢上传场景覆盖在途聊天上传和暂存清理，但没有同时制造每个域的在途写入；fullDomainDrainVerified 仍为 false。完整页面执行、编辑与生成、全应用一致性、来源封存、外部写者以及 Windows/Android 接续均未通过本入口验证。productionEnabled、sourceQualified、exportReady、instanceBootstrap 始终为 false。
+
+## 私有父进程专项
+
+另有 private-parent 20 项真实服务场景：仅此变体继承 Node IPC 并设置显式私有父开关。先验证缺少IPC时拒绝监听，再用实际密码登录得到认证页面；HTML返回专用scheduler入口，父管道只得到随机页面句柄。HTTP伪造begin、父管道伪造句柄不能建立round；真实父IPC建立轮次，经过实际认证与九域排空后再检查真实注销使父端复查失效。
+
+此专项发送明示的合成浏览器ACK，不执行浏览器代码。验证的是真实私有IPC、HTTP认证、实际服务器排空与撤销链，不是浏览器最终保存，也不产生生产或导出资格。

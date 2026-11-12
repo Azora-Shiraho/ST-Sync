@@ -51,7 +51,7 @@ class PreparationTests(unittest.TestCase):
         manifest['patches'].pop(index)
         (candidate / 'baseline.json').write_text(json.dumps(manifest))
         with mock.patch.object(module, 'ROOT', candidate):
-            with self.assertRaisesRegex(ValueError, 'Patched output hash mismatch'):
+            with self.assertRaisesRegex(ValueError, 'Patched output (hash|file set) mismatch'):
                 module.prepare(self.source, self.output)
 
     def test_chat_import_patch_is_retained_and_missing_patch_cannot_pass_hashes(self):
@@ -64,8 +64,12 @@ class PreparationTests(unittest.TestCase):
         self.assert_patch_required('patches/shutdown-drain.patch')
 
     def test_offline_send_tail_is_required_for_output_hashes(self):
-        self.assertEqual(MANIFEST['patches'][-1]['path'], 'patches/offline-send-entry.patch')
+        self.assertEqual(MANIFEST['patches'][-2]['path'], 'patches/offline-send-entry.patch')
         self.assert_patch_required('patches/offline-send-entry.patch')
+
+    def test_private_parent_tail_is_required(self):
+        self.assertEqual(MANIFEST['patches'][-1]['path'], 'patches/private-parent-command.patch')
+        self.assert_patch_required('patches/private-parent-command.patch')
 
     def test_modified_input_rejected_before_output_creation(self):
         target = self.source / MANIFEST['files'][0]['path']

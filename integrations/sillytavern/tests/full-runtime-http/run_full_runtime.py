@@ -25,7 +25,7 @@ COMMIT = '06bde939fb1e9c4c8d8641d810f0a916b5bce127'
 TREE = '9218207b1e3bfe78224afe10e71ece3b8e79f572'
 COMMIT_URL = f'https://api.github.com/repos/SillyTavern/SillyTavern/git/commits/{COMMIT}'
 TREE_URL = f'https://api.github.com/repos/SillyTavern/SillyTavern/git/trees/{TREE}'
-BASELINE_SHA256 = '9faffb5403c2b85a3f33dca99d34aec18d875c47a05f50b8e427faacd8b9aa0a'
+BASELINE_SHA256 = '91ab40e83993362f18a90651b72cee6f128f2518db2e86c841e088c3ce42a934'
 EXTRACTOR_SHA256 = '42795ec817dfbef31e0ceaaf4532fe454f8d0e272badc1bab8a451b7521ebc17'
 NODE_VERSION = 'v24.22.1'
 NODE_SHA256 = '61ab14cd750fc24d5db53490ec5fc40f756e4b6e136b78cf7004265471d9bd1d'
@@ -424,7 +424,7 @@ def main(argv=None):
         raise KeyboardInterrupt('Explicit fixture cancelled')
     signal.signal(signal.SIGTERM, cancel)
     run(prepare(args))
-    print('Complete fixed runtime: stock 13 + candidate-default 13 + candidate 24 HTTP checks and cleanup passed.')
+    print('Complete fixed runtime: stock 13 + candidate-default 13 + candidate 24 + private-parent 20 HTTP checks and cleanup passed.')
     return 0
 
 

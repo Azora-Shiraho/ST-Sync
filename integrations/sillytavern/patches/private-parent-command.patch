@@ -1,0 +1,156 @@
+--- a/src/stsync/pinned-scoped-command.mjs
++++ b/src/stsync/pinned-scoped-command.mjs
+@@ -22,3 +22,85 @@
+         get state(){return control.state;},
+     });
+ }
++
++// Explicit diagnostic-only parent/child IPC, never a network initiation API.
++// The inherited Node IPC descriptor is the authority boundary; same-UID hostile
++// processes, plugins and a compromised parent are outside this isolated profile.
++export function createPinnedPrivateCommandHost({ command, pageFence, server, channel, randomToken }) {
++    if (!channel?.connected || !channel.channel || typeof channel.send !== 'function' ||
++        typeof channel.on !== 'function' || typeof command?.begin !== 'function' ||
++        typeof pageFence?.controlDocument !== 'function' || typeof server?.stopAndDrain !== 'function' ||
++        typeof randomToken !== 'function') throw new Error('private-parent-ipc-required');
++    const pages = new Map();
++    let closed = false, run, started = false, claimedReceipt, job, deadline, expiry;
++    const exact = (value, keys) => value && Object.getPrototypeOf(value) === Object.prototype &&
++        Object.keys(value).sort().join() === keys.sort().join();
++    const fail = () => {
++        if (closed) return;
++        closed = true; clearTimeout(expiry); pages.clear(); run?.cancel();
++        pageFence.closeAdmission();
++        Promise.resolve().then(() => server.stopAndDrain()).catch(() => {});
++    };
++    const send = message => {
++        if (closed || !channel.connected) { fail(); return; }
++        try { if (!channel.send(message, error => { if (error) fail(); })) fail(); }
++        catch { fail(); }
++    };
++    channel.on('disconnect', fail);
++    channel.on('message', message => {
++        if (closed) return;
++        if (exact(message, ['kind', 'job']) && message.kind === 'recheck-scoped' && typeof message.job === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(message.job)) {
++            let current = false;
++            try { current = message.job === job && claimedReceipt !== undefined && run.accepts(claimedReceipt); } catch { /* Failed observation stays false. */ }
++            send({ kind: 'private-command-observation', job: message.job, current, observation: 'at-send-only',
++                productionEligible: false, fullStateComplete: false, exportReady: false });
++            if (message.job === job && !current) fail();
++            return;
++        }
++        // Only one parent-selected round, with opaque page handles from this boot.
++        if (!exact(message, ['kind', 'page', 'job', 'timeoutMs']) || message.kind !== 'begin-scoped' ||
++            typeof message.page !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(message.page) || typeof message.job !== 'string' ||
++            !/^[A-Za-z0-9_-]{1,96}$/.test(message.job) || !Number.isSafeInteger(message.timeoutMs) ||
++            message.timeoutMs < 1 || message.timeoutMs > 30000 || started || !pages.has(message.page)) {
++            send({ kind: 'private-command-rejected', productionEligible: false }); return;
++        }
++        try {
++            started = true; job = message.job; deadline = Date.now() + message.timeoutMs;
++            expiry = setTimeout(() => { send({ kind: 'private-command-invalidated', job, reason: 'deadline', productionEligible: false }); fail(); }, message.timeoutMs);
++            expiry.unref?.();
++            run = command.begin({ ...pages.get(message.page), job: message.job, timeoutMs: message.timeoutMs });
++            send({ kind: 'private-command-started', job: message.job, productionEligible: false });
++            run.result.then(receipt => {
++                if (closed) return;
++                try {
++                    claimedReceipt = receipt;
++                    if (!run.accepts(receipt)) throw new Error('private-command-no-longer-current');
++                    send({ kind: 'private-command-claimed', job: message.job, observation: 'at-send-only', deadline,
++                        productionEligible: false, fullStateComplete: false, exportReady: false });
++                } catch { send({ kind: 'private-command-failed', job: message.job, productionEligible: false }); fail(); }
++            }, () => { send({ kind: 'private-command-failed', job: message.job, productionEligible: false }); fail(); });
++        } catch { send({ kind: 'private-command-failed', job: message.job, productionEligible: false }); fail(); }
++    });
++    return Object.freeze({
++        template(html) {
++            if (closed) throw new Error('private-host-closed');
++            const old = '<script type="module" src="scripts/stsync-offline-entry.js"></script>';
++            if (typeof html !== 'string' || html.split(old).length !== 2 ||
++                !html.includes('<script src="scripts/stsync-input-fence-early.js"></script>') ||
++                html.includes('scripts/stsync-scoped-command-entry.js')) throw new Error('private-command-html-required');
++            return html.replace(old, '<script type="module" src="scripts/stsync-scoped-command-entry.js"></script>');
++        },
++        register(request, html) {
++            if (closed || started || pages.size >= 64) throw new Error('private-page-admission-closed');
++            const tokens = [...html.matchAll(/<meta name="stsync-page-ticket" content="([A-Za-z0-9_-]{43})">/g)];
++            if (tokens.length !== 1) throw new Error('private-page-identity-required');
++            const binding = pageFence.controlDocument(tokens[0][1], request.user?.profile?.handle, request.session?.stsyncDocumentSession);
++            const handle = randomToken();
++            if (typeof handle !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(handle) || pages.has(handle)) throw new Error('private-page-handle-invalid');
++            pages.set(handle, binding);
++            // No session ID, document token, nonce or receipt crosses this channel.
++            send({ kind: 'private-page-ready', page: handle, user: binding.user, productionEligible: false });
++            if (closed) throw new Error('private-parent-disconnected');
++        },
++    });
++}
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -2,7 +2,7 @@
+ import { createHeartbeatLifecycle, HEARTBEAT_SCOPE } from './stsync/heartbeat-lifecycle.mjs';
+ import { pinnedAuthorization } from './stsync/pinned-authorization.mjs';
+ import { router as stsyncUsersPrivateRouter } from './endpoints/users-private.js';
+-import { createPinnedScopedCommandControl } from './stsync/pinned-scoped-command.mjs';
++import { createPinnedScopedCommandControl, createPinnedPrivateCommandHost } from './stsync/pinned-scoped-command.mjs';
+ import { installScopedCommandBodyGuard } from './stsync/scoped-command-control.mjs';
+ import { createAuthenticatedControlTransport, installControlBodyGuard } from './stsync/authenticated-control.mjs';
+ import { createRequire as stsyncCreateRequire } from 'node:module';
+@@ -17,6 +17,7 @@
+ import net from 'node:net';
+ import dns from 'node:dns';
+ import process from 'node:process';
++import { randomBytes as stsyncRandomBytes } from 'node:crypto';
+ import http from 'node:http';
+ import https from 'node:https';
+ 
+@@ -116,6 +117,12 @@
+ 
+ // This opt-in is confined to the offline integration candidate, not source proof.
+ const stsyncCommandEnabled = process.env.STSYNC_OFFLINE_SCOPED_COMMAND === '1';
++const stsyncPrivateHostEnabled = process.env.STSYNC_OFFLINE_PRIVATE_PARENT === '1';
++// The stock server.js catches module import errors without setting failure status.
++// Keep private startup failed until the actual listening startup finishes.
++if (stsyncPrivateHostEnabled) process.exitCode = 1;
++if (stsyncPrivateHostEnabled && (process.env.STSYNC_OFFLINE_SCOPED_COMMAND !== '1' || !process.connected || !process.channel || typeof process.send !== 'function')) throw new Error('private-parent-ipc-required');
++
+ if (stsyncCommandEnabled && (process.env.STSYNC_OFFLINE_SCOPED_DRAIN !== '1' || process.env.STSYNC_OFFLINE_CONTROL_TRANSPORT === '1' || cliArgs.listen || cliArgs.basicAuthMode || cliArgs.disableCsrf)) throw new Error('isolated-command-profile-required');
+ const stsyncControlEnabled = process.env.STSYNC_OFFLINE_CONTROL_TRANSPORT === '1';
+ const stsyncScopedDrainEnabled = process.env.STSYNC_OFFLINE_SCOPED_DRAIN === '1';
+@@ -159,7 +166,8 @@
+     csrfEnabled: !cliArgs.disableCsrf,
+ }) : null;
+ const stsyncCommand = stsyncCommandEnabled ? createPinnedScopedCommandControl({ pageFence: stsyncPageFence, server: stsyncScopedServerDrain, origin: process.env.STSYNC_OFFLINE_CONTROL_ORIGIN, csrfEnabled: !cliArgs.disableCsrf }) : null;
+-// begin stays private; no HTTP initiation endpoint.
++// begin is reachable only through an explicitly inherited parent IPC channel.
++const stsyncPrivateHost = stsyncPrivateHostEnabled ? createPinnedPrivateCommandHost({ command: stsyncCommand, pageFence: stsyncPageFence, server: stsyncScopedServerDrain, channel: process, randomToken: () => stsyncRandomBytes(32).toString('base64url') }) : null;
+ const app = express();
+ app.use(helmet({
+     contentSecurityPolicy: false,
+@@ -283,7 +291,8 @@
+     if (stsyncPageFence) {
+         try {
+             const template = await fs.promises.readFile(path.join(serverDirectory, 'public', 'index.html'), 'utf8');
+-            const html = stsyncPageFence.renderDocument(request, template, { controlTransport: stsyncControlEnabled || stsyncCommandEnabled });
++            const html = stsyncPageFence.renderDocument(request, stsyncPrivateHost ? stsyncPrivateHost.template(template) : template, { controlTransport: stsyncControlEnabled || stsyncCommandEnabled });
++            if (stsyncPrivateHost) stsyncPrivateHost.register(request, html);
+             response.set('Cache-Control', 'no-store, max-age=0');
+             response.set('Pragma', 'no-cache');
+             response.set('Expires', '0');
+@@ -373,6 +382,7 @@
+  * @returns {Promise<void>}
+  */
+ async function preSetupTasks() {
++    if (stsyncPrivateHost) stsyncPrivateHost.template(await fs.promises.readFile(path.join(serverDirectory, 'public', 'index.html'), 'utf8'));
+     const version = await getVersion();
+ 
+     // Print formatted header
+@@ -557,6 +567,7 @@
+ 
+     setupLogLevel();
+     serverEvents.emit(EVENT_NAMES.SERVER_STARTED, { url: browserLaunchUrl });
++    if (stsyncPrivateHostEnabled) process.exitCode = 0;
+ }
+ 
+ /**

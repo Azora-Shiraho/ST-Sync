@@ -89,7 +89,7 @@ test('actual postSetupTasks starts the managed writer and does not execute the l
     assert.ok(start > 0 && end > start);
     let started = 0;
     const identity = x => x;
-    const context = vm.createContext({ stsyncHeartbeatDrain: f.controller,
+    const context = vm.createContext({ stsyncHeartbeatDrain: f.controller, stsyncPrivateHostEnabled: false,
         cliArgs: { heartbeatInterval: 2, browserLaunchEnabled: false, listen: false,
             getBrowserLaunchHostname: async () => 'fixture', getBrowserLaunchUrl: () => 'fixture' },
         getConfigValue: (_key, fallback) => fallback, setWindowTitle() {}, setupLogLevel() {},
