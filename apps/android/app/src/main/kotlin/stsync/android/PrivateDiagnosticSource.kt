@@ -135,9 +135,9 @@ internal class PrivateDiagnosticSource(private val context: Context, private val
     }
     companion object {
         val FIXED = PrivateDiagnosticIdentity(
-            "diagnostic-runtime-manifest.bin", "b55c91e420deeef7561c96f2d64f5869cf6c51823f248f4a063aa2871e415889",
+            "diagnostic-runtime-manifest.bin", "8b7a2d69c75c4bad339b95ecc57b51e8fac9e233874e9dbc452f816e04662629",
             "diagnostic-index.html", "d011db7954eb1d6678c637d816c82a1eeac2cfbcff043c7134b730eb904c4a44",
-            "34c244517306c85e2d1adbbe5a6895cce4aa83a17c38163a75183dad96f7f185",
+            "c3be5a3aa35c6bfb5d31961e004bb388d2d92d0dae621d7874a3d76486725ee6",
             "diagnostic-control.js", "bbdeb4e387111dd7ca07064e3f7762eed0a6296c7f7f2a4e32efb402fda05dc2",
             "diagnostic-host.cjs", "5bf78c5e43b11cfcc35acb86b4d5662d7ee30ce66146ec8ef97299f798ed60d2")
     }

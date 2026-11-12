@@ -24,7 +24,7 @@ const sources=[
  region(regex,'export function getRegexedString','/**\n * Runs the provided regex script'),
 ];
 export function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}
-export function setup({owned=true, registerCoreGenerationListener, event_types, sharedAppState={}}={}){
+export function setup({owned=true, registerCoreGenerationListener, event_types, sharedAppState={}, initialize=true}={}){
  const callbacks={}, legacy={}, requests=[];let debounce=0,clears=0,updates=0;
  const c={ console:{debug(){},warn(){},error(){}},structuredClone,Date,Promise,JSON,
   main_api:'textgenerationwebui',selected_group:null,this_chid:0,chatId:'a',
@@ -51,7 +51,7 @@ export function setup({owned=true, registerCoreGenerationListener, event_types, 
  c.saveCoreEventChat ??= (scope,options) => { scope.assert(); return c.saveChatConditional(options); };
  if(registerCoreGenerationListener)c.registerCoreGenerationListener=registerCoreGenerationListener;
  if(event_types)c.event_types=event_types;
- vm.createContext(c);vm.runInContext(sources.join('\n')+'\nregisterReasoningAppEvents();globalThis.PromptReasoning = PromptReasoning;globalThis.getStsyncCoreGenerationBindings = getStsyncCoreGenerationBindings;',c);
+ vm.createContext(c);vm.runInContext(sources.join('\n')+'\n'+(initialize?'registerReasoningAppEvents();':'')+'globalThis.PromptReasoning = PromptReasoning;globalThis.getStsyncCoreGenerationBindings = getStsyncCoreGenerationBindings;',c);
  const scope={active:true,assert(){if(!this.active)throw Error('expired');},spawn(work){this.assert();return Promise.resolve().then(()=>{this.assert();return work(this);});}};
  return {c,scope,callbacks,legacy,requests,getStsyncCoreGenerationBindings:c.getStsyncCoreGenerationBindings,get debounce(){return debounce;},get clears(){return clears;},get updates(){return updates;},run(){return callbacks.MESSAGE_RECEIVED(scope,0);}};
 }

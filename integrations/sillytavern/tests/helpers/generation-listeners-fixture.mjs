@@ -62,12 +62,12 @@ export async function generationListenersFixture(t,options={}) {
   globals:{console:quiet,power_user:c.power_user},appState:shared};
  const macros=harness(renderOptions);macros.load('macros.js');vm.runInContext('initMacros()',macros.c);
  const stateMacros=harness(renderOptions);stateMacros.load('macros/definitions/state-macros.js');vm.runInContext('registerStateMacros()',stateMacros.c);
+ const manager=harness(renderOptions);prompt(manager);
  const reasoning=reasoningSetup({registerCoreGenerationListener:api.registerCoreGenerationListener,event_types:api.event_types,
   sharedAppState:{chat:c.chat,chat_metadata:c.chat_metadata,characters:c.characters,power_user:c.power_user,eventSource:api.eventSource,getCurrentChatId:()=>c.getCurrentChatId()}});
  // Live imported app state and the exact strict persistence function used by Generate.
  for(const name of ['main_api','this_chid','selected_group','chat','chat_metadata','characters','power_user','saveChatConditional','saveCoreEventChat'])
   Object.defineProperty(reasoning.c,name,{configurable:true,get:()=>c[name],set:value=>{c[name]=value;}});
- const manager=harness(renderOptions);prompt(manager);
  const logprobs=harness(renderOptions);logprobs.load('logprobs.js');vm.runInContext('initLogprobs()',logprobs.c);
  Object.assign(state.modules,{macros,stateMacros,reasoning,promptManager:manager,logprobs});
  for(const [path,name]of [['macros.js','macros'],['macros/definitions/state-macros.js','stateMacros'],['reasoning.js','reasoning'],['PromptManager.js','promptManager'],['logprobs.js','logprobs']]){

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID, createHash } from 'node:crypto';
+import { runFirstLoadOrder } from './helpers/first-load-order-fixture.mjs';
 import { harness, prompt } from './helpers/core-render-fixture.mjs';
 import { setup, deferred, script, region } from './helpers/reasoning-event-fixture.mjs';
 const candidate = process.env.STSYNC_PATCHED_TREE;
@@ -16,7 +17,7 @@ if (!candidate) throw new Error('Missing patched tree');
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const quiet = { debug(){}, trace(){}, warn(){}, error(){}, log(){} };
 globalThis.localStorage = { getItem: () => null };
-async function fixture(t, { experimental = false, powerUser: suppliedPowerUser, failMacroSystem = false, beforeSeal } = {}) {
+async function fixture(t, { experimental = false, powerUser: suppliedPowerUser, failMacroSystem = false, actualStartupChain = false, reverseReceived = false, beforeSeal } = {}) {
  const directory = await mkdtemp(join(tmpdir(), 'stsync-core-listener-joint-'));
  const key = 'stsyncJoint_' + randomUUID();
  const state = globalThis[key] = { modules: {} };
@@ -36,17 +37,23 @@ async function fixture(t, { experimental = false, powerUser: suppliedPowerUser, 
   globals:{console:quiet,power_user:powerUser}, appState:shared };
  const macros = harness(renderOptions); macros.load('macros.js');
  if(failMacroSystem){macros.c.initRegisterMacros=()=>{throw Error('injected macro-system initialization failure')};assert.throws(()=>vm.runInContext('initMacros()',macros.c),/injected macro-system initialization failure/);}
- else vm.runInContext('initMacros()',macros.c);
- const stateMacros = harness(renderOptions); stateMacros.load('macros/definitions/state-macros.js');vm.runInContext('registerStateMacros()',stateMacros.c);
- const reasoning = setup({ registerCoreGenerationListener:api.registerCoreGenerationListener,event_types:api.event_types,
+ else if(!actualStartupChain) vm.runInContext('initMacros()',macros.c);
+ const stateMacros = harness(renderOptions); stateMacros.load('macros/definitions/state-macros.js');if(!actualStartupChain)vm.runInContext('registerStateMacros()',stateMacros.c);
+ const manager = harness(renderOptions); if(!actualStartupChain && !reverseReceived)prompt(manager);
+ const reasoning = setup({ initialize:!actualStartupChain, registerCoreGenerationListener:api.registerCoreGenerationListener,event_types:api.event_types,
   sharedAppState:{ ...shared, eventSource:api.eventSource } });
+ if(reverseReceived)prompt(manager);
  // ESM import bridges preserve the same real message/state references and callable getter.
  reasoning.c.assertLiveCoreEventScope = (await load('public/scripts/stsync-core-event-profile.js')).assertLiveCoreEventScope;
  vm.runInContext(region(script,'export async function saveCoreEventChat(', '\n/**'),reasoning.c);
  state.app = reasoning.c;
  Object.assign(shared,{chat:reasoning.c.chat,chat_metadata:reasoning.c.chat_metadata,getCurrentChatId:()=>reasoning.c.getCurrentChatId()});
- const manager = harness(renderOptions); prompt(manager);
- const logprobs = harness(renderOptions); logprobs.load('logprobs.js');vm.runInContext('initLogprobs()',logprobs.c);
+ const logprobs = harness(renderOptions); logprobs.load('logprobs.js');if(!actualStartupChain)vm.runInContext('initLogprobs()',logprobs.c);
+ let startupTrace;
+ if(actualStartupChain){
+  macros.c.initRegisterMacros=()=>vm.runInContext('registerStateMacros()',stateMacros.c);
+  startupTrace=await runFirstLoadOrder({manager,reasoning,candidate,upstream:process.env.STSYNC_UPSTREAM_TREE,initMacros:()=>vm.runInContext('initMacros()',macros.c),initLogprobs:()=>vm.runInContext('initLogprobs()',logprobs.c)});
+ }
  Object.assign(state.modules,{macros,stateMacros,reasoning,promptManager:manager,logprobs});
  for (const [path,name] of [['macros.js','macros'],['macros/definitions/state-macros.js','stateMacros'],['reasoning.js','reasoning'],['PromptManager.js','promptManager'],['logprobs.js','logprobs']]) {
   await mkdir(join(directory,'public/scripts',path,'..'),{recursive:true});
@@ -62,7 +69,7 @@ async function fixture(t, { experimental = false, powerUser: suppliedPowerUser, 
  if (beforeSeal) await beforeSeal({state,macros,stateMacros,reasoning,manager,logprobs,powerUser,api});
  const receipt = await api.sealCoreGenerationProfile();
  const tick = async () => { await turn(); await manager.tick(); await logprobs.tick(); await turn(); };
- return {...api,receipt,powerUser,macros,stateMacros,reasoning,manager,logprobs,shared,app,load,tick};
+ return {...api,receipt,startupTrace,powerUser,macros,stateMacros,reasoning,manager,logprobs,shared,app,load,tick};
 }
 test('all six real normal-path callbacks share exact roster and actual save/render descendants',async t=>{
  const f=await fixture(t), a=f.event_types;
@@ -95,7 +102,7 @@ test('closing shared admission still drains actual accepted reasoning save and l
 });
 test('real reasoning context change during compression cannot send another chat or seal success',async t=>{
  const f=await fixture(t),gate=deferred();f.reasoning.c.compressRequest=async request=>{await gate.promise;return request;};
- const received=f.eventSource.emit(f.event_types.MESSAGE_RECEIVED,0);await turn();f.reasoning.c.chatId='other';gate.resolve();
+ const received=f.eventSource.emit(f.event_types.MESSAGE_RECEIVED,0);await f.tick();await turn();f.reasoning.c.chatId='other';gate.resolve();
  await assert.rejects(received);assert.equal(f.reasoning.requests.length,0);await assert.rejects(f.drainCoreGenerationEvents());
 });
 test('actual logprobs timer failure poisons shared completion even when rejection is falsy',async t=>{
@@ -194,7 +201,7 @@ test('actual pinned upstream default power_user selects new-engine startup witho
  vm.createContext(context);vm.runInContext(expression,context);
  const powerUser=context.power_user;
  assert.equal(powerUser.experimental_macro_engine,true);
- const f=await fixture(t,{powerUser});
+ const f=await fixture(t,{powerUser,actualStartupChain:true});
  assert.equal(powerUser.experimental_macro_engine,true);
  assert.deepEqual([...f.receipt.roster.find(row=>row.event==='generation_started').slots],['stateMacros.lastGenerationType']);
  await f.eventSource.emit(f.event_types.GENERATION_STARTED,'normal',{},false);
@@ -213,4 +220,19 @@ test('replacing the captured mode proof after seal invalidates the live profile'
  f.macros.getStsyncMacroEngineProfile=()=>Object.freeze({...proof});
  await assert.rejects(f.eventSource.emit(f.event_types.GENERATION_STARTED,'normal',{},false),/core-profile-macro-engine-identity-changed/);
  await assert.rejects(f.drainCoreGenerationEvents(),/core-profile-macro-engine-identity-changed/);
+});
+
+for(const experimental of [false,true])test(`actual firstLoadInit/settings/API/PromptManager chain pins all ordered rosters (new macros=${experimental})`,async t=>{
+ const f=await fixture(t,{experimental,actualStartupChain:true});
+ assert.deepEqual(f.startupTrace,['PromptManager.init','initMacros','initLogprobs','initReasoning','completeOfflineGenerationStartup']);
+ const slots=event=>f.receipt.roster.find(row=>row.event===event).slots;
+ assert.deepEqual(slots('message_received'),['promptManager.messageReceived','reasoning.messageReceived']);
+ assert.deepEqual(slots('message_edited'),['promptManager.messageEdited','logprobs.messageEdited']);
+ assert.deepEqual(slots('generation_started'),experimental?['stateMacros.lastGenerationType']:['macros.lastGenerationType','stateMacros.lastGenerationType']);
+ assert.equal(f.receipt.roster.reduce((n,row)=>n+row.slots.length,0),experimental?9:10);
+ assert.equal(f.receipt.productionEligible,false);
+});
+
+for(const experimental of [false,true])test(`real callback identities with reversed received registration reject (new macros=${experimental})`,async t=>{
+ await assert.rejects(fixture(t,{experimental,reverseReceived:true}),/core-profile-roster-mismatch:message_received/);
 });

@@ -62,7 +62,7 @@ android {
         }
         create("privateDiagQa") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".privateqa20261112"
+            applicationIdSuffix = ".privateqa20261113"
             versionNameSuffix = "-private-diag-qa"
             resValue("string", "app_name", "ST-Sync Private Diagnostic QA")
             matchingFallbacks += listOf("debug")
@@ -186,7 +186,7 @@ val verifyCandidateAssets by tasks.registering {
         names.forEach { require(assets.file(it).asFile.isFile) { "Missing $it; run prepare-embedded-runtime.ps1" } }
         val manifest = groovy.json.JsonSlurper().parseText(assets.file("embedded-components.json").asFile.readText().removePrefix("\uFEFF")) as Map<*, *>
         val candidate = manifest["candidate"] as? Map<*, *> ?: error("Missing candidate identity")
-        val baseline = "34c244517306c85e2d1adbbe5a6895cce4aa83a17c38163a75183dad96f7f185"
+        val baseline = "c3be5a3aa35c6bfb5d31961e004bb388d2d92d0dae621d7874a3d76486725ee6"
         require(candidate["baselineDigest"] == baseline && digest(assets.file("candidate-baseline.json").asFile) == baseline)
         require(candidate["productionEnabled"] == false && candidate["partialTree"] == true)
         require(digest(assets.file("candidate-overlay.zip").asFile) == candidate["overlayDigest"])

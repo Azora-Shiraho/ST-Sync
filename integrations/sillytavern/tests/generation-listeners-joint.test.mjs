@@ -45,12 +45,12 @@ async function fixture(t,options={}) {
   globals:{console:quiet,power_user:c.power_user},appState:shared};
  const macros=harness(renderOptions);macros.load('macros.js');vm.runInContext('initMacros()',macros.c);
  const stateMacros=harness(renderOptions);stateMacros.load('macros/definitions/state-macros.js');vm.runInContext('registerStateMacros()',stateMacros.c);
+ const manager=harness(renderOptions);prompt(manager);
  const reasoning=reasoningSetup({registerCoreGenerationListener:api.registerCoreGenerationListener,event_types:api.event_types,
   sharedAppState:{chat:c.chat,chat_metadata:c.chat_metadata,characters:c.characters,power_user:c.power_user,eventSource:api.eventSource,getCurrentChatId:()=>c.getCurrentChatId()}});
  // Live imported app state and the exact strict persistence function used by Generate.
  for(const name of ['main_api','this_chid','selected_group','chat','chat_metadata','characters','power_user','saveChatConditional','saveCoreEventChat'])
   Object.defineProperty(reasoning.c,name,{configurable:true,get:()=>c[name],set:value=>{c[name]=value;}});
- const manager=harness(renderOptions);prompt(manager);
  const logprobs=harness(renderOptions);logprobs.load('logprobs.js');vm.runInContext('initLogprobs()',logprobs.c);
  Object.assign(state.modules,{macros,stateMacros,reasoning,promptManager:manager,logprobs});
  for(const [path,name]of [['macros.js','macros'],['macros/definitions/state-macros.js','stateMacros'],['reasoning.js','reasoning'],['PromptManager.js','promptManager'],['logprobs.js','logprobs']]){
@@ -110,11 +110,13 @@ test('real reasoning compression child and real render timer children hold norma
  const f=await fixture(t),gate=deferred();let reached=false,complete=false;
  f.c.compressRequest=async request=>{const body=JSON.parse(request.body);if(body.chat?.at(-1)?.extra?.reasoning==='idea'&&!reached){reached=true;await gate.promise;}return request;};
  const run=f.run().then(value=>{complete=true;return value;});
- for(let n=0;n<30&&!reached;n++)await turn();assert(reached);
- assert.equal(complete,false);assert.equal(f.requests.filter(([url])=>url==='/api/chats/save').length,1);
- assert.equal(f.manager.counters.fired,0);gate.resolve();
+ // Pinned startup registers PromptManager first: its owned timer must finish
+ // before the actual reasoning callback can reach its asynchronous save child.
  for(let n=0;n<30&&!f.manager.counters.scheduled;n++)await turn();
- assert.equal(complete,false);assert.equal(f.manager.counters.scheduled,1);assert.equal(f.manager.counters.fired,0);
+ assert.equal(complete,false);assert.equal(reached,false);assert.equal(f.manager.counters.scheduled,1);assert.equal(f.manager.counters.fired,0);
+ for(let n=0;n<30&&!reached;n++)await f.tick();assert(reached);
+ assert.equal(complete,false);assert.equal(f.requests.filter(([url])=>url==='/api/chats/save').length,1);
+ assert.equal(f.manager.counters.fired,1);gate.resolve();
  await f.settle(run);assert.equal(f.manager.counters.fired,1);assert.equal(f.logprobs.counters.uiVisibilityChecks,1);
 });
 for(const drift of ['composer','context'])test(`real joint normal chain refuses ${drift} drift during ping before persistence`,async t=>{
@@ -126,7 +128,7 @@ for(const drift of ['composer','context'])test(`real joint normal chain refuses 
 test('real reasoning descendant rejects changed context before strict HTTP save',async t=>{
  const f=await fixture(t),gate=deferred();let reached=false;
  f.c.compressRequest=async request=>{if(JSON.parse(request.body).chat?.at(-1)?.extra?.reasoning==='idea'){reached=true;await gate.promise;}return request;};
- const run=f.run();run.catch(()=>{});for(let n=0;n<30&&!reached;n++)await turn();assert(reached);
+ const run=f.run();run.catch(()=>{});for(let n=0;n<30&&!reached;n++)await f.tick();assert(reached);
  f.c.getCurrentChatId=()=> 'other';f.app.refreshState();gate.resolve();
  await assert.rejects(f.settle(run),/changed/);
  assert.equal(f.requests.filter(([url])=>url==='/api/chats/save').length,1);
