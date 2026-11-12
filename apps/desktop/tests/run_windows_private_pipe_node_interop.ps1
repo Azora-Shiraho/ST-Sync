@@ -14,5 +14,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Native Node interop failed: $LASTEXITCODE" }
 } finally {
     Pop-Location
-    Remove-Item -LiteralPath $build -Recurse -Force
+    $resolved = (Resolve-Path -LiteralPath $build).Path
+    $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+    $item = Get-Item -LiteralPath $resolved -Force
+    if ($resolved -ne [IO.Path]::GetFullPath($build) -or
+        (Split-Path $resolved -Parent) -ne $tempParent -or
+        (Split-Path $resolved -Leaf) -notmatch '^stsync-pipe-node-[0-9a-f]{32}$' -or
+        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'cleanup path mismatch'
+    }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
 }
