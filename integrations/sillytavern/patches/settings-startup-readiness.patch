@@ -53,7 +53,7 @@
          unresolved.add(ticket);
          return launch(ticket);
      },
-@@ -85,10 +98,28 @@
+@@ -85,17 +98,34 @@
  function validEpoch() {
      try { return currentEpoch() === epoch; } catch { return false; }
  }
@@ -82,6 +82,15 @@
      ticket.timerGeneration = null;
      clearTimeout(ticket.timer);
      if (ticket.key && queued.get(ticket.key) === ticket) queued.delete(ticket.key);
+     const operation = tail.then(async () => {
+-        if (failure) return failure;
+-        if (!validEpoch()) return latch('stale-epoch');
+-        if (ticket.context !== ticket.readContext()) return latch('unsaved-context-changed');
++        const currentReadiness = ready(ticket);
++        if (currentReadiness !== true) return currentReadiness === false ? latch('save-not-ready') : currentReadiness;
+         let result;
+         executing = true;
+         try { result = await ticket.save(); } finally { executing = false; }
 --- a/public/script.js
 +++ b/public/script.js
 @@ -486,10 +486,12 @@

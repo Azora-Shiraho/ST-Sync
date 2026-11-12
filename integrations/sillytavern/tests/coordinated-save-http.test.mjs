@@ -97,6 +97,8 @@ async function fixture(t, failWrite = false, failBackup = false) {
         extract(main, 'const ordinarySaveSettingsDebounced', '\nexport const saveCharacterDebounced'),
         extract(main, 'export async function saveSettings(', '\n/**\n * Sets the generation'),
     ].join('\n').replace(/^export /gm, ''), context);
+    // Explicit already-initialized settings boundary; not a startup test.
+    vm.runInContext('stsyncSettingsSaveInitialized=true;',context);
     context.coreSaveScheduler.enable({ epoch: token, currentEpoch: () => token });
     order.length = 0;
     return { context, pageFence, order, backend, backups, disk: () => JSON.parse(fs.readFileSync(target, 'utf8')) };

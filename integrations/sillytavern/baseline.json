@@ -212,7 +212,7 @@
       "path": "public/scripts/stsync-save-scheduler.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "2d42edff242d88ca1983d4e50c42d8768887985049302c72adf8b9a87df9f2fb"
+      "output_sha256": "2270c82c4dc29d2231026bf2ea0f85f9661d28864c3005fdfecf528c6a26bad7"
     },
     {
       "path": "public/scripts/stsync-scoped-browser-participant.mjs",
@@ -518,7 +518,7 @@
     },
     {
       "path": "patches/settings-startup-readiness.patch",
-      "sha256": "2e6ec81e1464b727b1f9b3aa6e5fa554fa154ad0de4c5ad8cafb7387c7615688"
+      "sha256": "4412f70aeb5fb991cc530e24477d7a07aebfe51481ee6031268f09f537e038a0"
     }
   ]
 }

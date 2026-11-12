@@ -19,10 +19,13 @@ export async function runFirstLoadOrder({manager, reasoning, candidate, upstream
  const setup=cut(openai,'function setupChatCompletionPromptManager(', '\n/**\n * Parses the example messages');
  const initReasoning=cut(reason,'export function initReasoning() {','\n}').concat('\n}');
  const c=manager.c, trace=[];
+ // Real startup executes the readiness assignment; no scheduler is owned by this UI-only adapter.
+ c.coreSaveScheduler={active:false};
+ vm.runInContext('let stsyncSettingsSaveInitialized=false;',c);
  // The source execution, rather than a hand-maintained call list, decides when
  // these genuine initializer boundaries run. Unrelated function calls are inert.
  for(const name of new Set([...`${first}\n${settings}\n${change}\n${setup}`.matchAll(/(?<![.\w])([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]))) {
-  if(!['if','for','while','switch','catch','function','return','new','Boolean','JSON','Object','Number','String','parseInt','Promise'].includes(name) && !(name in c)) c[name]=()=>{};
+  if(!['if','for','while','switch','catch','function','return','new','Boolean','JSON','Object','Number','String','parseInt','Promise','Error','TypeError','RangeError','SyntaxError','Array','Map','Set','Date','RegExp'].includes(name) && !(name in c)) c[name]=()=>{};
  }
  const noop=()=>{};
  const element={classList:{add:noop},dataset:{},prepend:noop,appendChild:noop,addEventListener:noop};

@@ -9,10 +9,10 @@ const account = (await fs.readFile(tree+'/public/scripts/util/AccountStorage.js'
 const scheduler = (await fs.readFile(tree+'/public/scripts/stsync-save-scheduler.js','utf8')).replace(/^export /gm,'');
 const result = (await fs.readFile(tree+'/public/scripts/stsync-save-result.js','utf8')).replace(/^export /gm,'');
 const extract=(start,end)=>{const i=main.indexOf(start);assert.notEqual(i,-1);const j=main.indexOf(end,i);assert.notEqual(j,-1);return main.slice(i,j).replace(/^export /gm,'');};
-function fixture(active=true) {
+function fixture(active=true, {realTimers=false}={}) {
  const map=new Map([['Characters_PerPage','25'],['unrelated','keep']]), removed=[], timers=[];
  const c={console,structuredClone,document:{},getCurrentUserHandle:()=> 'default-user',isOfflineGenerationStartup:()=>active,
-  setTimeout(fn){timers.push(fn);return timers.length;},clearTimeout(){},debounce:fn=>()=>fn(),DEFAULT_SAVE_EDIT_TIMEOUT:1000,
+  setTimeout:realTimers?setTimeout:function(fn){timers.push(fn);return timers.length;},clearTimeout:realTimers?clearTimeout:function(){},debounce:fn=>()=>fn(),DEFAULT_SAVE_EDIT_TIMEOUT:1000,
   settingsReady:true,TempResponseLength:{isCustomized:()=>false},getWorldInfoSettings:()=>({}),getRequestHeaders:()=>({}),compressRequest:async x=>x,
   eventSource:{emit:async()=>{}},event_types:{SETTINGS_UPDATED:'updated'},fetch:async()=>({ok:true,json:async()=>({result:'ok'})}),
   localStorage:{get length(){return map.size;},key:i=>[...map.keys()][i],getItem:k=>map.get(k)??null,removeItem:k=>{removed.push(k);map.delete(k);}},
@@ -24,8 +24,10 @@ function fixture(active=true) {
   extract('const ordinarySaveSettingsDebounced','\nexport const saveCharacterDebounced'),
   extract('export async function saveSettings(','\n/**\n * Sets the generation'),
   'var store=accountStorage, participant=accountStorageParticipant, schedule=coreSaveScheduler;'].join('\n'),c);
+ // Save-only fixtures start after the explicitly modeled initialization boundary.
+ vm.runInContext('stsyncSettingsSaveInitialized=true;',c);
  if(active)c.schedule.enable({epoch:1,currentEpoch:()=>1});
- return {c,map,removed,init:(json='{}')=>vm.runInContext('store.init('+json+')',c),async drain(){c.participant.stop();c.schedule.stop();const s=await c.schedule.drain();assert.equal(s.status,'saved');return c.participant.drain();}};
+ return {c,map,removed,timers,init:(json='{}')=>vm.runInContext('store.init('+json+')',c),async drain(){c.participant.stop();c.schedule.stop();const s=await c.schedule.drain();assert.equal(s.status,'saved');return c.participant.drain();}};
 }
 test('actual startup migrates allowlist and actual settings save confirms private receipt',async()=>{
  const h=fixture();h.init();assert.deepEqual(h.removed,[]);assert.equal(h.map.get('unrelated'),'keep');
@@ -77,3 +79,60 @@ test('same-value write after freeze cannot escape admission',async()=>{const h=f
 test('repeated init before freeze fails without second migration',async()=>{const h=fixture();h.init();assert.throws(()=>h.init(),/init-once/);assert.equal(h.removed.length,0);await assert.rejects(h.c.participant.drain(),/init-once/);});
 
 test('startup user discovery before first save is accepted; user switch after freeze revokes',async()=>{const h=fixture();h.init();h.c.getCurrentUserHandle=()=> 'alice';const r=await h.drain();h.c.getCurrentUserHandle=()=> 'bob';assert.throws(()=>h.c.participant.assertCompleted(r),/user-changed/);});
+
+// Complete real getSettings body + actual AccountStorage/scheduler/settings save.
+// HTTP, other settings loaders and DOM are explicit boundaries, not device proof.
+async function actualSettingsStartup(h,{holdUserControls=async()=>{},holdSettingsLoaded=async()=>{},saveResponse=()=>({ok:true,json:async()=>({result:'ok'})})}={}) {
+ const source=extract('export async function getSettings(', '\n//MARK: saveSettings()');
+ const c=h.c,calls=[];
+ vm.runInContext('stsyncSettingsSaveInitialized=false;',c);
+ for(const name of new Set([...source.matchAll(/(?<![.\w])([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]))) {
+  if(!['if','for','while','switch','catch','function','return','new','Boolean','JSON','Object','Number','String','parseInt','Promise','Error','TypeError','RangeError','SyntaxError','Array','Map','Set','Date','RegExp'].includes(name)&&!(name in c))c[name]=()=>{};
+ }
+ const node=new Proxy({},{get:()=>()=>node});
+ Object.assign(c,{$:()=>node,settingsReady:false,
+  event_types:{SETTINGS_LOADED:"loaded",SETTINGS_UPDATED:"updated"},eventSource:{emit:async event=>{if(event==="loaded")await holdSettingsLoaded(calls);}},
+  fetch:async(url,options)=>{
+   calls.push(url);
+   if(url==='/api/settings/get')return {ok:true,json:async()=>({enable_accounts:true,enable_extensions:false,settings:JSON.stringify({main_api:'textgenerationwebui',firstRun:false})})};
+   assert.equal(url,'/api/settings/save');return saveResponse(options);
+  },setUserControls:async()=>{await holdUserControls(calls);}});
+ vm.runInContext(source,c);
+ await c.getSettings();
+ return calls;
+}
+test('real getSettings lasting over debounce interval retains dirty account state until ready then saves',async()=>{
+ const h=fixture(true,{realTimers:true});let observed;
+ const calls=await actualSettingsStartup(h,{holdUserControls:async calls=>{
+  await new Promise(resolve=>setTimeout(resolve,1150));
+  assert.equal(h.c.settingsReady,false);assert.deepEqual(calls,['/api/settings/get']);
+  assert.equal(h.map.get('Characters_PerPage'),'25','durable migration source not prematurely removed');
+  observed=h.c.saveSettingsDebounced();assert.equal(observed,undefined,'readiness wait must not poison scheduler');
+ }});
+ assert.equal(h.c.settingsReady,true);
+ await h.drain();assert.equal(calls.filter(x=>x==='/api/settings/save').length,1);
+ assert.equal(h.map.has('Characters_PerPage'),false);
+});
+test('real initialized account stopped before settings readiness fails drain without sending or confirming',async()=>{
+ const h=fixture();h.c.settingsReady=false;let writes=0;h.c.fetch=async()=>{writes++;return {ok:true,json:async()=>({result:'ok'})};};h.init();
+ h.c.participant.stop();h.c.schedule.stop();const result=await h.c.schedule.drain();
+ assert.equal(result.status,'failed');assert.equal(result.reason,'save-not-ready');assert.equal(result.unresolved,1);assert.equal(writes,0);
+ assert.equal(h.map.get('Characters_PerPage'),'25');await assert.rejects(h.c.participant.drain(),/not-persisted/);
+});
+test('real ready release still permanently latches HTTP settings failure and rejects later account changes',async()=>{
+ const h=fixture();const calls=await actualSettingsStartup(h,{saveResponse:()=>({ok:false,statusText:'injected failure'})});
+ await new Promise(resolve=>setImmediate(resolve));
+ const next=h.c.saveSettingsDebounced();assert.equal(next.status,'failed');assert.equal(next.reason,'settings-save-failed');
+ assert.throws(()=>h.c.store.setItem('SelectedNavTab','characters'),/account-settings-schedule-unconfirmed/);
+ h.c.schedule.stop();const result=await h.c.schedule.drain();assert.equal(result.reason,'settings-save-failed');assert.ok(result.unresolved>0);
+ assert.equal(calls.filter(x=>x==='/api/settings/save').length,1);assert.equal(h.map.get('Characters_PerPage'),'25');
+});
+
+test('real settingsReady flag alone does not release saves before awaited SETTINGS_LOADED handlers complete',async()=>{
+ const h=fixture(true,{realTimers:true});
+ const calls=await actualSettingsStartup(h,{holdSettingsLoaded:async calls=>{
+  assert.equal(h.c.settingsReady,true);await new Promise(resolve=>setTimeout(resolve,1150));
+  assert.deepEqual(calls,['/api/settings/get']);assert.equal(h.map.get('Characters_PerPage'),'25');
+ }});
+ await h.drain();assert.equal(calls.filter(x=>x==='/api/settings/save').length,1);
+});

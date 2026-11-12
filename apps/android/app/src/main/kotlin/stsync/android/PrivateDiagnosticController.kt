@@ -30,7 +30,7 @@ internal class PrivateDiagnosticController(private val context: Context, private
                 reply.send(Message.obtain().apply { what = EVENT; data = Bundle().apply { putString("event", value.toString()) } })
             }
             session = current
-            try { reply.binder.linkToDeath(death, 0) } catch (_: Exception) { current.cancel("caller-disconnected"); return true }
+            try { reply.binder.linkToDeath(death, 0) } catch (_: Exception) { current.cancel("caller-disconnected"); finished(); return true }
             Thread({
                 try {
                     val directory = PrivateDiagnosticSource(context).prepare(current::checkActive)
@@ -44,7 +44,16 @@ internal class PrivateDiagnosticController(private val context: Context, private
                     val exit = lifetime.run { EmbeddedNode.runPrivate(directory.root.absolutePath, File(directory.root, "host.cjs").absolutePath) }
                     current.runtimeExited(exit)
                 } catch (_: Exception) { current.cancel("isolated-startup-failed") }
-                finally { finished() }
+                finally {
+                    // Actual run returned (or preparation failed before entry).
+                    // UI still waits for linked service process death before allowing restart.
+                    runCatching { reply.send(Message.obtain().apply {
+                        what = EVENT
+                        data = Bundle().apply { putString("event", JSONObject().put("kind", "diagnostic-runtime-ended")
+                            .put("productionEligible", false).put("fullStateComplete", false).put("exportReady", false).toString()) }
+                    }) }
+                    finished()
+                }
             }, "diagnostic-private-node").start()
         } else if (reply.binder == owner) {
             val current = session ?: return true

@@ -15,7 +15,8 @@ export function installJointAccount(h) {
   'const accountStorageSettingsOwner=bindAccountStorageSettingsOwner();\n'+
   extract('const ordinarySaveSettingsDebounced','\nexport const saveCharacterDebounced')+'\n'+
   extract('export async function saveSettings(','\n/**\n * Sets the generation')+'\n'+
-  'accountStorage.init({__migrated:"1"});globalThis.jointAccount=accountStorageParticipant;',c);
+  // The joint scenario starts after settings initialization.
+  'stsyncSettingsSaveInitialized=true;accountStorage.init({__migrated:"1"});globalThis.jointAccount=accountStorageParticipant;',c);
  h.accountStorageParticipant=c.jointAccount;
  // Explicit session Storage double; actual core participant and lifecycle code.
  c.sessionStorage ??= {getItem:()=>null,setItem(){},removeItem(){}};

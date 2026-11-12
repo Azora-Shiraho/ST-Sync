@@ -69,6 +69,8 @@ function fixture(overrides = {}) {
         'background_settings', 'proxies', 'selected_proxy', 'settings']) context[name] = {};
     Object.assign(context, overrides);
     vm.createContext(context); vm.runInContext(code, context, { filename: 'actual-patched-functions.js' });
+    // This unit fixture represents completed settings loading; startup is covered separately.
+    vm.runInContext('stsyncSettingsSaveInitialized=true;',context);
     let epoch = 1;
     return { context, calls, timers, enable: () => context.coreSaveScheduler.enable({ epoch, currentEpoch: () => epoch }),
         advance: () => ++epoch, tick: () => { const tasks = [...timers.values()]; timers.clear(); tasks.forEach(fn => fn()); } };
@@ -214,4 +216,32 @@ test('retained callbacks cannot erase failed dirty obligation after stop and dra
     oldCallback(); currentCallback(); await turn();
     const second = await drain(f); assert.equal(second.reason, 'unsaved-save-cancelled'); assert.equal(second.unresolved, 1);
     assert.equal(f.calls.filter(x => x.url).length, 0);
+});
+
+for(const [mode,reason] of [['throw','save-readiness-threw'],['nonboolean','invalid-save-readiness'],['epoch','stale-epoch'],['context','unsaved-context-changed']])test(`held readiness cannot conceal ${mode}`,async()=>{
+ const f=fixture();f.enable();let writes=0,context='a';
+ const ready=()=>{if(mode==='throw')throw Error('readiness fixture');return mode==='nonboolean'?undefined:false;};
+ f.context.coreSaveScheduler.schedule('held','a',()=>context,async()=>{writes++;return {schema:1,status:'saved',scope:'server-save-only'};},1000,ready);
+ if(mode==='epoch')f.advance();if(mode==='context')context='b';f.tick();await turn();
+ const outcome=await drain(f);assert.equal(outcome.status,'failed');assert.equal(outcome.reason,reason);assert.equal(outcome.unresolved,1);assert.equal(writes,0);
+});
+test('coalescing requires the same readiness identity and preserves the held obligation on mismatch',async()=>{
+ const f=fixture();f.enable();const ready=()=>false;let writes=0;const save=async()=>{writes++;return {schema:1,status:'saved',scope:'server-save-only'};};
+ assert.equal(f.context.coreSaveScheduler.schedule('held',null,()=>null,save,1000,ready),undefined);
+ assert.equal(f.context.coreSaveScheduler.schedule('held',null,()=>null,save,1000,ready),undefined);
+ assert.equal(f.context.coreSaveScheduler.schedule('held',null,()=>null,save,1000,()=>false).reason,'save-readiness-changed');
+ const outcome=await drain(f);assert.equal(outcome.reason,'save-readiness-changed');assert.equal(outcome.unresolved,1);assert.equal(writes,0);
+});
+test('release does not reopen stopped held work even after readiness becomes true',async()=>{
+ const f=fixture();f.enable();let ready=false,writes=0;
+ f.context.coreSaveScheduler.schedule('held',null,()=>null,async()=>{writes++;return {schema:1,status:'saved',scope:'server-save-only'};},1000,()=>ready);
+ f.tick();await turn();f.context.coreSaveScheduler.stop();ready=true;
+ assert.equal(f.context.coreSaveScheduler.release('held').status,'failed');const outcome=await f.context.coreSaveScheduler.drain();assert.equal(outcome.status,'failed');assert.equal(writes,0);assert.equal(outcome.unresolved,1);
+});
+test('released readiness is revalidated after an awaited predecessor before save starts',async()=>{
+ const f=fixture();f.enable();let unblock;const gate=new Promise(resolve=>{unblock=resolve;});let ready=true,writes=0;
+ const first=f.context.coreSaveScheduler.direct(null,()=>null,async()=>{await gate;return {schema:1,status:'saved',scope:'server-save-only'};});
+ f.context.coreSaveScheduler.schedule('held',null,()=>null,async()=>{writes++;return {schema:1,status:'saved',scope:'server-save-only'};},1000,()=>ready);
+ assert.equal(f.context.coreSaveScheduler.release('held'),undefined);await turn();ready=false;unblock();await first;
+ const outcome=await drain(f);assert.equal(outcome.status,'failed');assert.equal(outcome.reason,'save-not-ready');assert.equal(outcome.unresolved,1);assert.equal(writes,0);
 });
