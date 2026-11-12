@@ -28,3 +28,32 @@ test('actual startup refusal sets failure status despite stock server.js catch',
  assert.throws(()=>vm.runInNewContext(source.slice(start,end),{process:fakeProcess}),/private-parent-ipc-required/);
  assert.equal(fakeProcess.exitCode,1);
 });
+
+test('correlated observations bind challenge and monotonically increasing sequence', async () => {
+ const f=fixture();f.register();f.channel.emit('message',begin);f.resolve();await tick();
+ f.channel.emit('message',{kind:'observe-scoped-v1',job:'test',challenge:'C'.repeat(43),sequence:1});
+ assert.deepEqual(f.sent.at(-1),{kind:'private-command-observation-v1',job:'test',challenge:'C'.repeat(43),sequence:1,current:true,observation:'at-send-only',productionEligible:false,fullStateComplete:false,exportReady:false});
+ f.channel.emit('message',{kind:'observe-scoped-v1',job:'test',challenge:'D'.repeat(43),sequence:2});
+ assert.equal(f.sent.at(-1).sequence,2);f.channel.emit('disconnect');
+});
+test('replayed or foreign observation is terminal and cannot be repaired by another request', async () => {
+ for(const bad of [{job:'other',sequence:1},{job:'test',sequence:2},{job:'test',sequence:0},{job:'test',sequence:1,challenge:'bad'}]){
+  const f=fixture();f.register();f.channel.emit('message',begin);f.resolve();await tick();
+  f.channel.emit('message',{kind:'observe-scoped-v1',job:'test',challenge:'C'.repeat(43),sequence:1,...bad});
+  assert.equal(f.closed,1);const count=f.sent.length;
+  f.channel.emit('message',{kind:'observe-scoped-v1',job:'test',challenge:'C'.repeat(43),sequence:1});
+  assert.equal(f.sent.length,count);
+ }
+});
+test('delayed timeout callback cannot publish a late resolved claim', async () => {
+ const f=fixture();f.register();f.channel.emit('message',{...begin,timeoutMs:1});
+ const end=performance.now()+20;while(performance.now()<end){}
+ f.resolve();await tick();assert.equal(f.sent.some(m=>m.kind==='private-command-claimed'),false);
+ assert.equal(f.closed,1);
+});
+test('late synchronous recheck fails even before timeout callback executes', async () => {
+ const f=fixture();f.register();f.channel.emit('message',{...begin,timeoutMs:30});f.resolve();await tick();
+ const end=performance.now()+40;while(performance.now()<end){}
+ f.channel.emit('message',{kind:'recheck-scoped',job:'test'});
+ assert.equal(f.sent.at(-1).current,false);assert.equal(f.closed,1);
+});

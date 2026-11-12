@@ -1,0 +1,71 @@
+--- a/src/stsync/pinned-scoped-command.mjs
++++ b/src/stsync/pinned-scoped-command.mjs
+@@ -32,7 +32,7 @@
+         typeof pageFence?.controlDocument !== 'function' || typeof server?.stopAndDrain !== 'function' ||
+         typeof randomToken !== 'function') throw new Error('private-parent-ipc-required');
+     const pages = new Map();
+-    let closed = false, run, started = false, claimedReceipt, job, deadline, expiry;
++    let closed = false, run, started = false, claimedReceipt, job, deadline, expiry, monotonicDeadline, lastSequence = 0;
+     const exact = (value, keys) => value && Object.getPrototypeOf(value) === Object.prototype &&
+         Object.keys(value).sort().join() === keys.sort().join();
+     const fail = () => {
+@@ -46,15 +46,38 @@
+         try { if (!channel.send(message, error => { if (error) fail(); })) fail(); }
+         catch { fail(); }
+     };
++    // The wall-clock deadline is display-only. Timer delivery can be delayed by
++    // a busy loop; every observation also checks the monotonic lease directly.
++    const current = () => {
++        if (closed || !started || performance.now() >= monotonicDeadline) return false;
++        try { return claimedReceipt !== undefined && run.accepts(claimedReceipt); }
++        catch { return false; }
++    };
+     channel.on('disconnect', fail);
+     channel.on('message', message => {
+         if (closed) return;
++        // Correlation is over this inherited channel, not transferable authority.
++        // Keep the older diagnostic recheck for current Android clients.
++        if (message?.kind === 'observe-scoped-v1') {
++            if (!exact(message, ['kind', 'job', 'challenge', 'sequence']) ||
++                message.job !== job || !Number.isSafeInteger(message.sequence) ||
++                message.sequence !== lastSequence + 1 ||
++                typeof message.challenge !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(message.challenge)) {
++                send({ kind: 'private-command-rejected', productionEligible: false }); fail(); return;
++            }
++            lastSequence = message.sequence;
++            const live = current();
++            send({ kind: 'private-command-observation-v1', job, challenge: message.challenge,
++                sequence: message.sequence, current: live, observation: 'at-send-only',
++                productionEligible: false, fullStateComplete: false, exportReady: false });
++            if (!live) fail();
++            return;
++        }
+         if (exact(message, ['kind', 'job']) && message.kind === 'recheck-scoped' && typeof message.job === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(message.job)) {
+-            let current = false;
+-            try { current = message.job === job && claimedReceipt !== undefined && run.accepts(claimedReceipt); } catch { /* Failed observation stays false. */ }
+-            send({ kind: 'private-command-observation', job: message.job, current, observation: 'at-send-only',
++            const live = message.job === job && current();
++            send({ kind: 'private-command-observation', job: message.job, current: live, observation: 'at-send-only',
+                 productionEligible: false, fullStateComplete: false, exportReady: false });
+-            if (message.job === job && !current) fail();
++            if (message.job === job && !live) fail();
+             return;
+         }
+         // Only one parent-selected round, with opaque page handles from this boot.
+@@ -66,6 +89,7 @@
+         }
+         try {
+             started = true; job = message.job; deadline = Date.now() + message.timeoutMs;
++            monotonicDeadline = performance.now() + message.timeoutMs;
+             expiry = setTimeout(() => { send({ kind: 'private-command-invalidated', job, reason: 'deadline', productionEligible: false }); fail(); }, message.timeoutMs);
+             expiry.unref?.();
+             run = command.begin({ ...pages.get(message.page), job: message.job, timeoutMs: message.timeoutMs });
+@@ -74,7 +98,7 @@
+                 if (closed) return;
+                 try {
+                     claimedReceipt = receipt;
+-                    if (!run.accepts(receipt)) throw new Error('private-command-no-longer-current');
++                    if (!current()) throw new Error('private-command-no-longer-current');
+                     send({ kind: 'private-command-claimed', job: message.job, observation: 'at-send-only', deadline,
+                         productionEligible: false, fullStateComplete: false, exportReady: false });
+                 } catch { send({ kind: 'private-command-failed', job: message.job, productionEligible: false }); fail(); }

@@ -386,7 +386,7 @@
       "path": "src/stsync/pinned-scoped-command.mjs",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "9a37c570e04d50596e52070282a84bc8c0064dec35c53af38d3f33899741919e"
+      "output_sha256": "311f8d6a076bacda1a928b8a208e3829a50ab1b2b1a4c37b9f9c225e78910ea9"
     },
     {
       "path": "src/stsync/scoped-command-control.mjs",
@@ -519,6 +519,10 @@
     {
       "path": "patches/settings-startup-readiness.patch",
       "sha256": "4412f70aeb5fb991cc530e24477d7a07aebfe51481ee6031268f09f537e038a0"
+    },
+    {
+      "path": "patches/private-observation-correlation.patch",
+      "sha256": "cf158d22d572cd8cb19556485af27b9b834fbc70c311a68ae28fe990595e8a4a"
     }
   ]
 }
