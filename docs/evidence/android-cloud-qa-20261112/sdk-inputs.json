@@ -14,9 +14,19 @@
     "sha1": "2cfaa0bbb2336e9ec18ed3ecea84fa2e2af607bc",
     "size": 61958799
   },
+  "build-tools;34.0.0": {
+    "url": "https://dl.google.com/android/repository/build-tools_r34-linux.zip",
+    "sha1": "d6d58e0c6925a9e4d9a541e84cd1f405c2f9d2a9",
+    "size": 61224257
+  },
   "cmake;3.22.1": {
     "url": "https://dl.google.com/android/repository/cmake-3.22.1-linux.zip",
     "sha1": "fd0a48b4a758310df8c7aa51f59840ed48fe7ed8",
     "size": 22308647
+  },
+  "platform-tools": {
+    "url": "https://dl.google.com/android/repository/platform-tools_r37.0.1-linux.zip",
+    "sha1": "477254aa5f903c15cf51001717bdf347fb6b53e0",
+    "size": 9054187
   }
 }

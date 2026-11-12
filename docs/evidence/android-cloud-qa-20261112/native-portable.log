@@ -1,0 +1,1 @@
+PASS real Node IPC bootstrap, UTF-8, echo, timeout, frame limits, concurrent send, close-unblocks-read, genuine disconnect, oversized receive

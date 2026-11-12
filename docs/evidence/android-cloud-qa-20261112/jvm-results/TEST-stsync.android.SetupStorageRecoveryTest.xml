@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="stsync.android.SetupStorageRecoveryTest" tests="19" skipped="0" failures="0" errors="0" timestamp="2026-11-12T08:35:20" hostname="869566908ca0" time="3.194">
+  <properties/>
+  <testcase name="boundary128PinsCompletedOwnerDuringRecoveryTaskCreationAndRecovery" classname="stsync.android.SetupStorageRecoveryTest" time="0.735"/>
+  <testcase name="boundary128KeepsReimportTaskAfterRollbackRemovesItsPendingPin" classname="stsync.android.SetupStorageRecoveryTest" time="0.378"/>
+  <testcase name="uncommittedOnlyJournalRefusesRecoveryAndPreservesFiles" classname="stsync.android.SetupStorageRecoveryTest" time="0.085"/>
+  <testcase name="rollbackBeforeRenames" classname="stsync.android.SetupStorageRecoveryTest" time="0.065"/>
+  <testcase name="concurrentStoreObjectsSerializeDurableWrites" classname="stsync.android.SetupStorageRecoveryTest" time="0.109"/>
+  <testcase name="rollbackReadsCommittedBackupRatherThanTornJournal" classname="stsync.android.SetupStorageRecoveryTest" time="0.118"/>
+  <testcase name="missingOwnerRefusesHistoryMutationAndRecoveryWithoutGuessing" classname="stsync.android.SetupStorageRecoveryTest" time="0.045"/>
+  <testcase name="rollbackAfterOldMoved" classname="stsync.android.SetupStorageRecoveryTest" time="0.129"/>
+  <testcase name="committedTasksSurviveStoreReconstructionAndInterruptedStateTransition" classname="stsync.android.SetupStorageRecoveryTest" time="0.124"/>
+  <testcase name="rollbackAfterOldAlreadyRestored" classname="stsync.android.SetupStorageRecoveryTest" time="0.081"/>
+  <testcase name="rollbackFirstInstallPreservesNewStaging" classname="stsync.android.SetupStorageRecoveryTest" time="0.087"/>
+  <testcase name="unknownOwnerStateRefusesRecoveryBeforeSourceMoves" classname="stsync.android.SetupStorageRecoveryTest" time="0.088"/>
+  <testcase name="rollbackAfterNewActivated" classname="stsync.android.SetupStorageRecoveryTest" time="0.099"/>
+  <testcase name="unfinishedAtomicWriteIsNotAdoptedAndNextStoreCommitRetainsKnownTask" classname="stsync.android.SetupStorageRecoveryTest" time="0.07"/>
+  <testcase name="rollbackAfterNewRetained" classname="stsync.android.SetupStorageRecoveryTest" time="0.045"/>
+  <testcase name="legacyBackupIsAuthoritativeAndFreshCommitSurvivesReconstruction" classname="stsync.android.SetupStorageRecoveryTest" time="0.067"/>
+  <testcase name="completedJournalWithBackupAndInterruptedWriteKeepsActiveVersion" classname="stsync.android.SetupStorageRecoveryTest" time="0.036"/>
+  <testcase name="softLimitKeeps128PendingOwnersAndNewRecoveryTask" classname="stsync.android.SetupStorageRecoveryTest" time="0.803"/>
+  <testcase name="newOnlyHistoryAndCorruptCommittedHistoryRefuseWritesWithoutLoss" classname="stsync.android.SetupStorageRecoveryTest" time="0.026"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
