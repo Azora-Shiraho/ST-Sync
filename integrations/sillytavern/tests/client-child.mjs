@@ -22,6 +22,7 @@ const browser=createScopedBrowserParticipant({
 });
 const fetcher=(url,options={})=>fetch(origin+url,{...options,headers:{...options.headers,Origin:origin,'Sec-Fetch-Site':'same-origin','X-Fixture-Session':session}});
 const client=createScopedCommandClient({browser,fetcher});
-try {const result=await client.run();client.assertCurrent();process.send({ok:true,result,frozen});
- process.on('message',m=>{if(m==='revoke'){revoked=true;try{client.assertCurrent();process.send({revoked:false});}catch{process.send({revoked:true});}process.exit(0);}});
+const cancellation=new AbortController();
+try {const result=await client.run({signal:cancellation.signal});client.assertCurrent();process.send({ok:true,result,frozen});
+ process.on('message',m=>{if(['revoke','cancel','expire'].includes(m)){if(m==='revoke')revoked=true;if(m==='cancel')cancellation.abort();if(m==='expire'){const end=performance.now()+5100;while(performance.now()<end){}}try{client.assertCurrent();process.send({revoked:false});}catch{process.send({revoked:true});}process.exit(0);}});
 }catch(e){process.send({ok:false,error:e.message});process.exit(1);}

@@ -11,7 +11,7 @@ function fixture({readyAt=Infinity}={}) {
  const timers=new Map(), sleeps=[];
  const page={querySelectorAll(selector){return [{getAttribute(){return selector.includes('boot')?'boot':'document';}}];}};
  const command={bootId:'boot',document:'document',job:'test-job',round:'r'.repeat(43),nonce:'n'.repeat(43),deadline:30000,sequence:1,command:'freeze-drain-scoped'};
- const receipt={};const browser={freeze(){},async drain(){return receipt;},accepts(r){return r===receipt;},abort(){aborted++;}};
+ const receipt={};const browser={freeze(){},async drain(){return receipt;},accepts(r){return r===receipt;},abort(){aborted++;},acquireHold(r){assert.equal(r,receipt);return {assertCurrent(){return true;},release(){}};}};
  const ctx={document:page,AbortController,Promise,Error,Date:{now:()=>now},setTimeout(fn,ms){timers.set(++id,{fn,at:now+ms});if(ms===250)sleeps.push(ms);return id;},clearTimeout(id){timers.delete(id);}};
  vm.createContext(ctx);vm.runInContext(source.replace('export function createScopedCommandClient','function createScopedCommandClient')+'\nglobalThis.factory=createScopedCommandClient;',ctx);
  const fetcher=async(url,options)=>{

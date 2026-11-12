@@ -62,6 +62,24 @@ test('real HTTP loopback and separate Node client process; browser and auth expl
  // Server cannot see a private browser revocation after final ACK: result remains only a claim.
  assert.equal(run.accepts(result),true);run.cancel();assert.equal(run.accepts(result),false);
 });
+for (const mode of ['cancel','expire']) {
+test(`real HTTP client held browser custody revokes on ${mode}`,async t=>{
+ let f;
+ const server=http.createServer(async(req,res)=>{
+  if(req.url==='/csrf-token'){res.setHeader('content-type','application/json');res.end(JSON.stringify({token:'fixture-csrf'}));return;}
+  let raw='';for await(const chunk of req)raw+=chunk;
+  const response={set(k,v){res.setHeader(k,v);return this;},status(s){res.statusCode=s;return this;},json(x){res.setHeader('content-type','application/json');res.end(JSON.stringify(x));return this;},end(){res.end();return this;}};
+  await f.control.handle({method:req.method,path:req.url.replace('/api/stsync-scoped-command',''),headers:req.headers,body:JSON.parse(raw),
+   session:req.headers['x-fixture-session']===f.session.stsyncDocumentSession?f.session:{},user:f.user},response);
+ });server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(r=>server.close(r)));
+ const origin=`http://127.0.0.1:${server.address().port}`;f=fixture(origin);const run=f.control.begin({...f.args,timeoutMs:5000});
+ const child=fork(new URL('./client-child.mjs',import.meta.url),[JSON.stringify({origin,identity:f.identity,session:f.session.stsyncDocumentSession})],{stdio:['ignore','inherit','inherit','ipc']});t.after(()=>child.kill());
+ const [message]=await once(child,'message');assert.equal(message.ok,true,JSON.stringify(message));assert.equal(message.frozen,true);const result=await run.result;assert.equal(run.accepts(result),true);
+ const reply=once(child,'message');child.send(mode);assert.equal((await reply)[0].revoked,true);
+ // Server cannot see a private browser revocation after final ACK: result remains only a claim.
+ assert.equal(run.accepts(result),mode!=='expire');run.cancel();assert.equal(run.accepts(result),false);
+});
+}
 test('unauthenticated, cross-origin, changed session and forged identity cannot drive server',async()=>{
  const f=fixture();const run=f.control.begin(f.args);
  for(const overrides of [{headers:{}},{session:{}},{user:{profile:{handle:'other'}}}])assert.equal((await f.request('/poll',pollBody(f),overrides)).status,409);
