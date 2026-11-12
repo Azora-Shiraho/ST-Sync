@@ -1,0 +1,61 @@
+Picked up JAVA_TOOL_OPTIONS: -Duser.home=/workspace/scratch/780c4e5ed964/android-cloud-restored-20261112/home -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=33237 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=33237 -Dhttp.nonProxyHosts=localhost|127.*
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.11.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :app
+WARNING: The option setting 'android.overridePathCheck=true' is experimental.
+The current default is 'false'.
+
+> Task :app:verifyCandidateAssets
+> Task :app:preBuild
+> Task :app:prePrivateDiagQaBuild
+> Task :app:mergePrivateDiagQaNativeDebugMetadata NO-SOURCE
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:generatePrivateDiagQaBuildConfig
+> Task :app:checkPrivateDiagQaAarMetadata
+> Task :app:generatePrivateDiagQaResValues
+> Task :app:mapPrivateDiagQaSourceSetPaths
+> Task :app:generatePrivateDiagQaResources
+> Task :app:packagePrivateDiagQaResources
+> Task :app:parsePrivateDiagQaLocalResources
+> Task :app:createPrivateDiagQaCompatibleScreenManifests
+> Task :app:extractDeepLinksPrivateDiagQa FROM-CACHE
+> Task :app:mergePrivateDiagQaResources
+> Task :app:processPrivateDiagQaMainManifest
+> Task :app:processPrivateDiagQaManifest
+> Task :app:javaPreCompilePrivateDiagQa FROM-CACHE
+> Task :app:processPrivateDiagQaManifestForPackage
+> Task :app:mergePrivateDiagQaShaders
+> Task :app:compilePrivateDiagQaShaders NO-SOURCE
+> Task :app:generatePrivateDiagQaAssets UP-TO-DATE
+> Task :app:mergePrivateDiagQaAssets
+> Task :app:processPrivateDiagQaResources
+> Task :app:compressPrivateDiagQaAssets
+> Task :app:checkPrivateDiagQaDuplicateClasses
+> Task :app:desugarPrivateDiagQaFileDependencies
+> Task :app:compilePrivateDiagQaKotlin
+> Task :app:mergeExtDexPrivateDiagQa
+> Task :app:compilePrivateDiagQaJavaWithJavac
+> Task :app:mergeLibDexPrivateDiagQa
+> Task :app:dexBuilderPrivateDiagQa
+> Task :app:mergePrivateDiagQaGlobalSynthetics
+> Task :app:processPrivateDiagQaJavaRes
+> Task :app:mergeProjectDexPrivateDiagQa
+> Task :app:preReceiveUiVerifyBuild
+> Task :app:mergePrivateDiagQaJavaResource
+> Task :app:configureCMakeDebug[arm64-v8a]
+> Task :app:buildCMakeDebug[arm64-v8a]
+> Task :app:configureCMakeDebug[x86_64]
+> Task :app:buildCMakeDebug[x86_64]
+> Task :app:mergePrivateDiagQaJniLibFolders
+> Task :app:validateSigningPrivateDiagQa
+> Task :app:writePrivateDiagQaAppMetadata
+> Task :app:writePrivateDiagQaSigningConfigVersions
+> Task :app:mergePrivateDiagQaNativeLibs
+> Task :app:stripPrivateDiagQaDebugSymbols
+> Task :app:packagePrivateDiagQa
+> Task :app:createPrivateDiagQaApkListingFileRedirect
+> Task :app:assemblePrivateDiagQa
+
+BUILD SUCCESSFUL in 1m 57s
+42 actionable tasks: 40 executed, 2 from cache
