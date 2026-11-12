@@ -325,8 +325,8 @@ public:
     WindowsProcessHandle& operator=(const WindowsProcessHandle&) = delete;
 
     void adopt_child(ChildProcess child) { m_child = std::move(child); }
-    bool accept_private_channel(std::unique_ptr<WindowsPrivatePipe> pipe, std::string& error) {
-        if (!pipe->accept_owned_child(m_process, m_child.identity.creation_time_ticks, 5000, error)) return false;
+    bool accept_private_channel(std::unique_ptr<WindowsPrivatePipe> pipe, std::uint32_t timeout, std::string& error) {
+        if (!pipe->accept_owned_child(m_process, m_child.identity.creation_time_ticks, timeout, error)) return false;
         m_private = std::move(pipe); return true;
     }
     bool has_private_channel() const override { return m_private != nullptr; }
@@ -693,7 +693,8 @@ ProcessStartResult start_process(const ProcessStartRequest& request) {
 
     auto handle = std::make_shared<WindowsProcessHandle>(information.hProcess, job);
     handle->adopt_child(std::move(child));
-    if (private_pipe && !handle->accept_private_channel(std::move(private_pipe), result.error)) {
+    if (private_pipe && !handle->accept_private_channel(std::move(private_pipe),
+            std::min<std::uint32_t>(request.timeout_ms == 0 ? 30000 : request.timeout_ms, 30000), result.error)) {
         // Only the newly-created, retained process is stopped. No PID reopen.
         handle->force_stop();
         return result;
