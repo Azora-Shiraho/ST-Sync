@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Update one fresh, hash-verified diagnostic runtime25 copy; never a live installation."""
-import argparse, hashlib, json, pathlib, re, subprocess, tempfile
+import argparse, hashlib, importlib.util, json, os, pathlib, re, subprocess, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 UPSTREAM = '06bde939fb1e9c4c8d8641d810f0a916b5bce127'
@@ -20,6 +20,26 @@ def verify(runtime, baseline):
     for row in baseline['files']:
         target = checked(runtime, row['path'])
         assert target.is_file() and digest(target) == row['output_sha256'], 'output mismatch: ' + row['path']
+def prepare_html(runtime):
+    # Only this disposable copy is changed; preserve the exact upstream bytes.
+    source = checked(runtime, 'public/index.html')
+    original = source.read_bytes()
+    module_path = HERE.parents[2]/'integrations/sillytavern/prepare_offline_html.py'
+    spec = importlib.util.spec_from_file_location('stsync_pinned_html', module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    output = module.transform(original)
+    assert hashlib.sha256(output).hexdigest() == '4ce87fc52e35f364e8dc0ee5cdb786fb8cb93d74497b177f718e8f9bf9ba611a'
+    backup = runtime.parent/'pinned-index.html'
+    pending = runtime.parent/'offline-index.html'
+    with backup.open('xb') as stream:
+        stream.write(original)
+    with pending.open('xb') as stream:
+        stream.write(output)
+    assert source.read_bytes() == original, 'input changed during preparation'
+    os.replace(pending, source)
+    assert source.read_bytes() == output and backup.read_bytes() == original
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--runtime', required=True)
@@ -48,6 +68,7 @@ def main():
         subprocess.run([str(git),'-c','core.autocrlf=false','apply','--check',str(patch)],cwd=runtime,check=True)
         subprocess.run([str(git),'-c','core.autocrlf=false','apply',str(patch)],cwd=runtime,check=True)
     verify(runtime, new)
-    print('Verified ready25 outputs, applied patches26/27, verified all71 outputs; production remains false.')
+    prepare_html(runtime)
+    print('Verified ready25 outputs, applied patches26/27, verified all71 outputs and formally generated pinned offline HTML; production remains false.')
 if __name__ == '__main__':
     main()
