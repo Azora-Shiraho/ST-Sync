@@ -453,7 +453,11 @@ bool TavernRunner::private_live_binding_matches() const {
         (m_cancel && m_cancel->load()) || std::chrono::steady_clock::now() >= m_privateLive->deadline) return false;
     std::string error;
     const auto stored = m_store.load(m_spec->instance_id, &error);
-    return error.empty() && stored.record_present && stored.intent_present &&
+    return error.empty() && stored.record_present && stored.intent_present && stored.record &&
+        stored.intent.wants_running() && stored.intent.last_generation == m_privateLive->generation &&
+        stored.record->instance_id == m_spec->instance_id && stored.record->generation == m_privateLive->generation &&
+        stored.record->process == m_process->child().identity && stored.record->stopped_utc.empty() &&
+        protocol::write_canonical(run_record_to_json(*stored.record)) == protocol::write_canonical(run_record_to_json(*m_record)) &&
         private_stored_fingerprint(stored) == m_privateLive->stored;
 }
 bool TavernRunner::private_live_observed() const {
