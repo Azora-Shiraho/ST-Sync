@@ -32,22 +32,44 @@ class PreparationTests(unittest.TestCase):
                     target.write_bytes(archive.read(name))
         self.output = self.root / 'output'
     def tearDown(self): self.temp.cleanup()
+    def test_android_and_packager_share_fixed_identity(self):
+        kotlin = (module.ROOT / 'apps/android/app/src/main/kotlin/stsync/android/CandidateRuntimeAssets.kt').read_text()
+        for key, value in [('BASELINE_HASH', module.BASELINE), ('MARKER_HASH', module.MARKER), ('UPSTREAM', module.COMMIT)]:
+            self.assertIn(f'const val {key} = "{value}"', kotlin)
+        self.assertIn(f'const val PATCH_COUNT = {module.PATCH_COUNT}', kotlin)
+        self.assertIn(f'const val OUTPUT_COUNT = {module.OUTPUT_COUNT}', kotlin)
+        self.assertIn('getInt("patchCount") == PATCH_COUNT', kotlin)
+        self.assertIn('getInt("outputCount") == OUTPUT_COUNT', kotlin)
+
+    def test_previous27_identity_refuses_before_output(self):
+        with mock.patch.object(module, 'BASELINE', '2dab538bfa29cb456ad0e629286996523d2eea822e4e82b87c2ff9cae9d6ae46'):
+            with self.assertRaisesRegex(ValueError, 'requalification'):
+                module.prepare(self.source, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_wrong_count_refuses_before_output(self):
+        with mock.patch.object(module, 'PATCH_COUNT', 27):
+            with self.assertRaisesRegex(ValueError, 'scope'):
+                module.prepare(self.source, self.output)
+        self.assertFalse(self.output.exists())
+
     def test_fixed_outputs_and_qualification(self):
         result = module.prepare(self.source, self.output)
         self.assertEqual(result['outputCount'], 71)
-        self.assertEqual(result['patchCount'], 27)
+        self.assertEqual(result['patchCount'], 28)
         self.assertFalse(result['productionEnabled'])
         self.assertTrue(result['partialTree'])
         with zipfile.ZipFile(self.output / 'candidate-overlay.zip') as archive:
             self.assertEqual(len(archive.namelist()), 72)
             self.assertEqual(hashlib.sha256(archive.read('OFFLINE_FIXTURE_ONLY.json')).hexdigest(), module.MARKER)
         with zipfile.ZipFile(self.output / 'candidate-sources.zip') as archive:
-            self.assertEqual(sum(n.startswith('patches/') for n in archive.namelist()), 27)
+            self.assertEqual(sum(n.startswith('patches/') for n in archive.namelist()), 28)
             self.assertEqual(sum(n.startswith('upstream/') for n in archive.namelist()), 33)
             self.assertIn('LICENSE-AGPL-3.0.txt', archive.namelist())
     def test_shutdown_patch_is_included_in_sources_and_output(self):
         module.prepare(self.source, self.output)
         with zipfile.ZipFile(self.output / 'candidate-sources.zip') as archive:
+            self.assertIn('patches/held-browser-custody.patch', archive.namelist())
             self.assertIn('patches/shutdown-drain.patch', archive.namelist())
             self.assertIn('patches/offline-send-entry.patch', archive.namelist())
             self.assertIn('patches/private-parent-command.patch', archive.namelist())
