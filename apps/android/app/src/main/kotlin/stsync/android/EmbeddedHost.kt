@@ -68,6 +68,7 @@ object EmbeddedHost {
             }
         }
         require(File(source, "server.js").isFile && File(source, "package-lock.json").isFile) { "incomplete runtime components" }
+        CandidateRuntimeAssets.load(context).applyToStaging(source)
         val active = File(root, "tavern")
         val previous = File(root, "previous-${java.util.UUID.randomUUID()}")
         if (active.exists()) require(active.renameTo(previous)) { "cannot preserve existing components" }
@@ -232,12 +233,13 @@ object EmbeddedHost {
                     digest.digest().joinToString("") { "%02x".format(it) })
             }
         val directory = File(context.filesDir, "setup").apply { mkdirs() }
-        val file = File(directory, "baseline-$commit.json")
-        val temporary = File(directory, "baseline-$commit.tmp")
+        val file = File(directory, CandidateRuntimeAssets.baselineName(source, commit))
+        val temporary = File(directory, file.name + ".tmp")
         temporary.writeText(values.toString())
         require(temporary.renameTo(file) || file.exists()) { "无法保存版本基准" }
     }
     fun start(context: Context) {
+        CandidateRuntimeAssets.verifyRuntime(context)
         requireNoPendingSourceSwitch(File(context.filesDir, "embedded"))
         if (snapshot(context).httpReady) return
         RuntimeLease.exclusive(context) {

@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 // Application module of the ST-Sync Android app.
 //
 // The native side is built from the shared jni/, core/ and protocol/ sources
@@ -164,3 +165,24 @@ tasks.withType<Test>().configureEach {
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     testLogging { events("passed", "failed", "skipped"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
+
+// A production APK must never silently fall back to stock when candidate inputs
+// were not generated. Qualification remains offline-only inside those assets.
+val verifyCandidateAssets by tasks.registering {
+    val assets = layout.projectDirectory.dir("src/main/assets")
+    val names = listOf("embedded-components.json", "candidate-baseline.json", "candidate-overlay.zip", "candidate-sources.zip")
+    inputs.files(names.map { assets.file(it) })
+    doLast {
+        fun digest(file: java.io.File) = MessageDigest.getInstance("SHA-256")
+            .digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+        names.forEach { require(assets.file(it).asFile.isFile) { "Missing $it; run prepare-embedded-runtime.ps1" } }
+        val manifest = groovy.json.JsonSlurper().parseText(assets.file("embedded-components.json").asFile.readText().removePrefix("\uFEFF")) as Map<*, *>
+        val candidate = manifest["candidate"] as? Map<*, *> ?: error("Missing candidate identity")
+        val baseline = "705b11647ff7f55a917f7f0aca50a223cb5c9b5b875b60724a31dc27d5242605"
+        require(candidate["baselineDigest"] == baseline && digest(assets.file("candidate-baseline.json").asFile) == baseline)
+        require(candidate["productionEnabled"] == false && candidate["partialTree"] == true)
+        require(digest(assets.file("candidate-overlay.zip").asFile) == candidate["overlayDigest"])
+        require(digest(assets.file("candidate-sources.zip").asFile) == candidate["sourcesDigest"])
+    }
+}
+tasks.named("preBuild").configure { dependsOn(verifyCandidateAssets) }

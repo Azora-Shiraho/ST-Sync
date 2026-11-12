@@ -309,7 +309,7 @@ class AndroidSetupManager(private val context: Context) {
                 require(currentInstance.source in UPDATEABLE_SOURCES) {
                     "当前实例来源暂不支持官方版本更新"
                 }
-                if (!File(setupRoot, "baseline-${currentInstance.commit}.json").isFile) {
+                if (!File(setupRoot, CandidateRuntimeAssets.baselineName(activeSource, currentInstance.commit)).isFile) {
                     update(id, "running", "baseline", "正在保存当前源码版本基准")
                     writeBaseline(activeSource, currentInstance.commit)
                 }
@@ -341,6 +341,7 @@ class AndroidSetupManager(private val context: Context) {
             }
             checkCancelled(id)
             require(dependenciesPrepared(incoming)) { "依赖准备未生成有效目录" }
+            if (task.source == "github") CandidateRuntimeAssets.load(context).verifyInstalled(incoming)
             update(id, "switching", "verify", "正在核对入口并保存恢复点")
             val dataRoot = if (task.source == BOOTSTRAP_SOURCE) {
                 val current = requireNotNull(store.get(id))
@@ -456,7 +457,7 @@ class AndroidSetupManager(private val context: Context) {
         val manifest = JSONObject(context.assets.open("embedded-components.json").bufferedReader().use {
             it.readText().removePrefix("\uFEFF")
         })
-        val commit = if (task.operation == "install") manifest.getString("sourceCommit") else task.commit.ifBlank { requestCommit(id) }
+        val commit = task.commit.ifBlank { manifest.getString("sourceCommit") }
         requireVerifiedSourceCommit(commit, manifest.getString("sourceCommit"))
         store.update(id) { it.copy(commit = commit.lowercase()) }
         checkCancelled(id)
@@ -484,6 +485,7 @@ class AndroidSetupManager(private val context: Context) {
         require(sha256(File(selected, "package-lock.json")).equals(manifest.getString("lockDigest"), true)) {
             "源码依赖锁文件校验失败，未修改现有实例"
         }
+        CandidateRuntimeAssets.load(context).applyToStaging(selected)
         if (selected != stage) {
             val normalized = File(root, "source-$id")
             if (normalized.exists()) normalized.deleteRecursively()
@@ -503,7 +505,8 @@ class AndroidSetupManager(private val context: Context) {
         })
         requireVerifiedSourceCommit(task.commit, manifest.getString("sourceCommit"))
         return task.verifiedSourceDigest.isNotBlank() &&
-            task.verifiedSourceDigest.equals(manifest.getString("sourceDigest"), true)
+            task.verifiedSourceDigest.equals(manifest.getString("sourceDigest"), true) &&
+            runCatching { CandidateRuntimeAssets.load(context).verifyInstalled(File(task.stagingPath)) }.isSuccess
     }
 
     private suspend fun requestCommit(id: String): String {
@@ -956,7 +959,7 @@ class AndroidSetupManager(private val context: Context) {
     }
 
     private fun localChanges(source: File): Int {
-        val baseline = File(setupRoot, "baseline-${runtime.instance().commit}.json")
+        val baseline = File(setupRoot, CandidateRuntimeAssets.baselineName(source, runtime.instance().commit))
         if (!baseline.isFile) return 1
         val expected = runCatching {
             val json = JSONObject(baseline.readText())
@@ -1021,7 +1024,7 @@ class AndroidSetupManager(private val context: Context) {
     }
 
     private fun writeBaseline(source: File, commit: String) {
-        val atomic = android.util.AtomicFile(File(setupRoot, "baseline-$commit.json"))
+        val atomic = android.util.AtomicFile(File(setupRoot, CandidateRuntimeAssets.baselineName(source, commit)))
         var output: FileOutputStream? = null
         try {
             output = atomic.startWrite()

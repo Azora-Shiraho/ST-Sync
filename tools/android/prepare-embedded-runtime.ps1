@@ -1,5 +1,7 @@
 # Default APK keeps Node/npm and downloads the pinned Tavern source on first use.
 # Pass -IncludeTavern for the optional offline bundle.
+# Requires Python 3 and GNU patch on PATH for the pinned candidate asset generator.
+# Missing tools fail preparation; do not substitute a stock bundle.
 param([switch]$IncludeTavern)
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -52,7 +54,16 @@ if (Test-Path -LiteralPath $npmBundle) { Remove-Item -LiteralPath $npmBundle -Fo
 Compress-Archive -Path (Join-Path $npmSource '*') -DestinationPath $npmBundle -CompressionLevel Optimal
 $npmDigest = (Get-FileHash -LiteralPath $npmBundle -Algorithm SHA256).Hash
 Copy-Item -LiteralPath $npmBundle -Destination (Join-Path $repo 'apps/android/app/src/main/assets/npm.zip')
+# Preserve the candidate's offline qualification while shipping verified patch bytes.
+$candidateOutput = Join-Path $components ("candidate-assets-" + [guid]::NewGuid().ToString('N'))
+& python (Join-Path $PSScriptRoot 'prepare-continuity-assets.py') --source-tree $source --output-dir $candidateOutput
+if ($LASTEXITCODE) { throw 'Candidate asset preparation failed.' }
+foreach ($name in @('candidate-baseline.json', 'candidate-overlay.zip', 'candidate-sources.zip')) {
+    Copy-Item -LiteralPath (Join-Path $candidateOutput $name) -Destination (Join-Path $assets $name)
+}
+$candidateManifest = Get-Content -Raw -LiteralPath (Join-Path $candidateOutput 'candidate-manifest.json') | ConvertFrom-Json
 [ordered]@{
+    candidate = $candidateManifest
     node = '24.22.1'; mobile = '24.22.1-0'; sourceCommit = $commit
     npm = $npmPackage.version; npmDigest = $npmDigest
     runtimeDigest = (Get-FileHash -LiteralPath $archive).Hash
@@ -60,5 +71,5 @@ Copy-Item -LiteralPath $npmBundle -Destination (Join-Path $repo 'apps/android/ap
     lockDigest = (Get-FileHash -LiteralPath (Join-Path $source 'package-lock.json')).Hash
     distribution = $(if ($IncludeTavern) { 'bundled' } else { 'download' })
     bundleDigest = $(if ($IncludeTavern) { (Get-FileHash -LiteralPath $bundle).Hash } else { '' })
-} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $tavern 'component-manifest.json') -Encoding UTF8
+} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $tavern 'component-manifest.json') -Encoding UTF8
 Copy-Item -LiteralPath (Join-Path $tavern 'component-manifest.json') -Destination (Join-Path $repo 'apps/android/app/src/main/assets/embedded-components.json')

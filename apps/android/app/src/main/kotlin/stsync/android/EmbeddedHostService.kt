@@ -77,6 +77,8 @@ class EmbeddedHostService : Service() {
         Thread({
             val result = runCatching { RuntimeLease.exclusive(this) {
                 requireNoPendingSourceSwitch(root)
+                CandidateRuntimeAssets.verifyRuntime(this)
+                EmbeddedHost.configure(this)
                 EmbeddedNode.run(root.absolutePath, entry.absolutePath)
             } }
             File(root, "exit-state").writeText(result.fold({ "exit:$it" }, { "failed:${it.javaClass.simpleName}" }))
