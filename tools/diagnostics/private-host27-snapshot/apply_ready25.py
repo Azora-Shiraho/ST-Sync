@@ -45,8 +45,8 @@ def main():
     for i, filename in enumerate(('patch26.patch','patch27.patch'), 25):
         patch = HERE/filename
         assert digest(patch) == new['patches'][i]['sha256']
-        subprocess.run([str(git),'apply','--check',str(patch)],cwd=runtime,check=True)
-        subprocess.run([str(git),'apply',str(patch)],cwd=runtime,check=True)
+        subprocess.run([str(git),'-c','core.autocrlf=false','apply','--check',str(patch)],cwd=runtime,check=True)
+        subprocess.run([str(git),'-c','core.autocrlf=false','apply',str(patch)],cwd=runtime,check=True)
     verify(runtime, new)
     print('Verified ready25 outputs, applied patches26/27, verified all71 outputs; production remains false.')
 if __name__ == '__main__':
