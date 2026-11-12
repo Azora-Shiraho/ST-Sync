@@ -1,0 +1,37 @@
+{
+  "suites": [
+    {
+      "name": "stsync.android.CandidateRuntimeAssetsTest",
+      "tests": "23",
+      "failures": "0",
+      "errors": "0"
+    },
+    {
+      "name": "stsync.android.SetupStorageRecoveryTest",
+      "tests": "19",
+      "failures": "0",
+      "errors": "0"
+    },
+    {
+      "name": "stsync.android.PrivateDiagnosticSessionTest",
+      "tests": "10",
+      "failures": "0",
+      "errors": "0"
+    },
+    {
+      "name": "stsync.android.ui.EmbeddedSetupRecoveryPageTest",
+      "tests": "14",
+      "failures": "0",
+      "errors": "0"
+    },
+    {
+      "name": "stsync.android.PrivateDiagnosticSourceTest",
+      "tests": "6",
+      "failures": "0",
+      "errors": "0"
+    }
+  ],
+  "tests": 72,
+  "failures": 0,
+  "errors": 0
+}
