@@ -60,6 +60,14 @@ android {
                 keyPassword = requireNotNull(System.getenv("STSYNC_ANDROID_KEY_PASSWORD"))
             } else null
         }
+        create("privateDiagQa") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".privateqa20261112"
+            versionNameSuffix = "-private-diag-qa"
+            resValue("string", "app_name", "ST-Sync Private Diagnostic QA")
+            matchingFallbacks += listOf("debug")
+            isDebuggable = true
+        }
         create("layoutQa") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".layoutqa"
