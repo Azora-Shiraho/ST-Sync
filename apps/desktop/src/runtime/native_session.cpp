@@ -1,6 +1,8 @@
 #include "runtime/native_session.hpp"
 #include "runtime/native_store_lock.hpp"
 #include "runtime/managed_source_pause.hpp"
+#include "runtime/managed_live_source_hold.hpp"
+#include <QThread>
 #include "runtime/verification_policy.hpp"
 
 #include <QDateTime>
@@ -1011,13 +1013,34 @@ void NativeSession::upsert_receive_record(const QString& task_id, const QString&
     if (!m_tasks->upsert(record, &error)) m_transfer_error = error;
 }
 
+bool NativeSession::begin_bootstrap_live_hold(TavernRunner& runner, TaskController& tasks,
+    std::shared_ptr<const NativeShareStore> grants, const QString& job, const QString& user,
+    std::uint32_t timeout_ms) {
+    if (QThread::currentThread() != thread() || m_state != State::Ready || !m_local_confirmed || peer_id().isEmpty() || file_busy() ||
+        m_bootstrap_live_hold || m_bootstrap_pause) return false;
+    auto hold = std::make_unique<ManagedLiveSourceHold>(runner, tasks);
+    if (!hold->begin(job, user, std::move(grants), peer_id(), timeout_ms)) return false;
+    m_bootstrap_live_hold = std::move(hold);
+    return true;
+}
+bool NativeSession::recheck_bootstrap_live_hold() {
+    return m_bootstrap_live_hold && m_bootstrap_live_hold->recheck();
+}
+void NativeSession::cancel_bootstrap_live_hold() {
+    // Invalidated owner remains attached until the connection closes: there is
+    // no fallback from failed live qualification to the legacy stopped path.
+    if (m_bootstrap_live_hold) m_bootstrap_live_hold->cancel();
+}
+
 void NativeSession::attach_bootstrap_pause(ManagedSourcePause* pause) {
     if (m_bootstrap_pause == pause) return;
+    if (m_bootstrap_live_hold) { cancel_bootstrap_live_hold(); return; }
     m_bootstrap_pause = pause;
     cancel_bootstrap(QStringLiteral("初始化停止租约已换绑"));
 }
 
 void NativeSession::reset_bootstrap_state() {
+    cancel_bootstrap_live_hold();
     // No event callbacks: revoke the old context before any error/terminal event
     // can delete this session or synchronously establish a replacement job.
     if (m_bootstrap) m_bootstrap->cancel();
@@ -1046,6 +1069,7 @@ void NativeSession::handle_disconnected() {
 }
 
 bool NativeSession::bootstrap_context_matches(QString* error) const {
+    if (m_bootstrap_live_hold && !m_bootstrap_live_hold->authorize_publication(error)) return false;
     const auto& prepare = m_bootstrap_prepare;
     const auto& ready = m_bootstrap_ready;
     if (m_state != State::Ready || m_bootstrap_pending || !m_bootstrap || !m_bootstrap_pause ||
@@ -1167,6 +1191,7 @@ bool NativeSession::bootstrap_control_publication_allowed(p::MessageType type,
 
 bool NativeSession::bootstrap_publication_allowed(const NativeShareMapping& mapping,
     const p::BootstrapMessage& request, QString* error) const {
+    if (m_bootstrap_live_hold && !m_bootstrap_live_hold->authorize_publication(error)) return false;
     if (!m_bootstrap || !m_bootstrap_pause) {
         if (error) *error = QStringLiteral("没有绑定受控停止租约，未发布初始化快照。");
         return false;
@@ -1179,6 +1204,7 @@ bool NativeSession::bootstrap_publication_allowed(const NativeShareMapping& mapp
 
 bool NativeSession::prepare_bootstrap(const NativeShareMapping& mapping,
     const p::BootstrapMessage& request, QString* error) {
+    if (m_bootstrap_live_hold && !m_bootstrap_live_hold->authorize_publication(error)) return false;
     reset_bootstrap_state();
     if (!m_bootstrap_pause) {
         if (error) *error = QStringLiteral("没有绑定受控停止租约，未开始初始化。");
@@ -1805,3 +1831,4 @@ bool NativeSession::query_tasks(const QString& query_id, const QStringList& task
 }
 
 }  // namespace stsync::desktop
+

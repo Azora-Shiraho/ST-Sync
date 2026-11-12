@@ -1,0 +1,111 @@
+#include "runtime/managed_live_source_hold.hpp"
+#include <QThread>
+#include <QUuid>
+
+namespace stsync::desktop {
+ManagedLiveSourceHold::ManagedLiveSourceHold(TavernRunner& runner, TaskController& tasks, QObject* parent)
+    : QObject(parent), m_runner(&runner), m_tasks(&tasks), m_monitor(this) {
+    connect(&runner, &TavernRunner::operation_finished, this,
+        [this](const QString& operation, const QString& error) { completed(operation, error); });
+    connect(&runner, &QObject::destroyed, this, [this] { m_runner = nullptr; cancel(); });
+    connect(&tasks, &QObject::destroyed, this, [this] { m_tasks = nullptr; cancel(); });
+    connect(&tasks, &TaskController::finished, this, [this](const QString& id, const TaskController::Outcome&) {
+        if (id == m_reservation) cancel();
+    });
+    m_monitor.setInterval(100);
+    connect(&m_monitor, &QTimer::timeout, this, [this] {
+        if (!owns() || (m_cancel && m_cancel->load()) ||
+            (m_phase == Phase::Observed && !m_runner->private_live_observed())) cancel();
+    });
+}
+ManagedLiveSourceHold::~ManagedLiveSourceHold() { cancel(); }
+bool ManagedLiveSourceHold::owns() const {
+    return QThread::currentThread() == thread() && m_runner && m_tasks &&
+        !m_reservation.isEmpty() && m_tasks->owns(m_reservation) &&
+        m_runner->m_privateLive && m_runner->m_privateLive->owner == m_owner &&
+        m_runner->owns_maintenance(m_owner);
+}
+bool ManagedLiveSourceHold::begin(const QString& job, const QString& user,
+        std::shared_ptr<const NativeShareStore> grants, const QString& peer, std::uint32_t timeout_ms) {
+    if (QThread::currentThread() != thread() || m_phase != Phase::Idle || !m_runner || !m_tasks ||
+        m_runner->thread() != thread() || m_tasks->thread() != thread()) return false;
+    const QString reservation = "live-source-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (!m_tasks->reserve_external(reservation)) return false;
+    m_reservation = reservation;
+    m_cancel = m_tasks->cancellation_token();
+    if (!m_runner->request_granted_private_live_drain(job, user, std::move(grants), peer, timeout_ms)) {
+        m_phase = Phase::Invalidated; release(); return false;
+    }
+    m_owner = m_runner->m_privateLive->owner;
+    m_phase = Phase::Draining;
+    m_monitor.start();
+    return true;
+}
+bool ManagedLiveSourceHold::observed() const {
+    return m_phase == Phase::Observed && owns() && !(m_cancel && m_cancel->load()) &&
+        m_runner->private_live_observed();
+}
+bool ManagedLiveSourceHold::recheck() {
+    if (!observed()) { cancel(); return false; }
+    m_phase = Phase::Rechecking;
+    if (!m_runner->request_private_live_observation()) { cancel(); return false; }
+    return true;
+}
+void ManagedLiveSourceHold::completed(const QString& operation, const QString& error) {
+    if (operation != "private-drain" && operation != "private-observe") return;
+    if (m_phase != Phase::Draining && m_phase != Phase::Rechecking) return;
+    if (!error.isEmpty() || !owns() || (m_cancel && m_cancel->load()) || !m_runner->private_live_observed()) {
+        cancel(); return;
+    }
+    m_phase = Phase::Observed;
+}
+bool ManagedLiveSourceHold::authorize_publication(QString* error) const {
+    // Do not turn lifecycle custody or an HTTP/browser ACK into source proof.
+    // This function performs no grant lock acquisition: NativeSession may call
+    // it while retaining its existing per-enqueue identity/share permits.
+    if (error) *error = QStringLiteral("活宿主会话未取得浏览器本地权威持有及全部写者停写证明，禁止发布。");
+    return false;
+}
+void ManagedLiveSourceHold::cancel() {
+    Q_ASSERT(QThread::currentThread() == thread());
+    m_monitor.stop();
+    if (m_phase != Phase::Idle && m_phase != Phase::Released) m_phase = Phase::Invalidated;
+    release();
+}
+void ManagedLiveSourceHold::release() {
+    const auto runner = m_runner;
+    const auto tasks = m_tasks;
+    const auto owner = m_owner;
+    const auto reservation = m_reservation;
+    m_owner.clear(); m_reservation.clear();
+    if (reservation.isEmpty()) return;
+    // Self-owned cleanup survives this RAII object's destruction. It retains
+    // the task reservation until the worker has returned handle ownership.
+    auto* cleanup = new QObject;
+    auto done = std::make_shared<bool>(false);
+    const auto finish = [tasks, reservation, cleanup, done] {
+        if (*done) return;
+        *done = true;
+        if (tasks && tasks->owns(reservation))
+            tasks->finish_external(reservation, {false, true, QStringLiteral("活宿主持有会话已终止，未发布。"), {}});
+        cleanup->deleteLater();
+    };
+    if (!runner || owner.isEmpty() || !runner->m_privateLive || runner->m_privateLive->owner != owner) {
+        finish(); return;
+    }
+    runner->m_privateLive->observed = false;
+    if (runner->m_cancel) runner->m_cancel->store(true);
+    const auto drain = [runner, owner, finish] {
+        if (!runner) { finish(); return; }
+        if (runner->busy()) return;
+        if (runner->m_privateLive && runner->m_privateLive->owner == owner) {
+            if (!runner->release_private_live_maintenance()) return;
+        }
+        finish();
+    };
+    QObject::connect(runner, &TavernRunner::operation_finished, cleanup,
+        [drain](const QString&, const QString&) { drain(); });
+    QObject::connect(runner, &QObject::destroyed, cleanup, [finish] { finish(); });
+    drain();
+}
+}

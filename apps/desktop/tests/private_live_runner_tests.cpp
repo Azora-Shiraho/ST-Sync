@@ -1,5 +1,6 @@
 #include <test_support.hpp>
 #include "runtime/tavern_runner.hpp"
+#include "runtime/managed_live_source_hold.hpp"
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -89,6 +90,18 @@ struct PrivateLiveRunnerTestAccess {
         runner.m_spec->data_directory = path_from_utf8(grant.root_path.toStdString());
     }
     static void wrong_root(TavernRunner& runner) { runner.m_spec->data_directory /= "missing"; }
+    static void adopt(ManagedLiveSourceHold& hold, TavernRunner& runner, TaskController& tasks) {
+        STSYNC_CHECK(tasks.reserve_external("owned-live-test"));
+        hold.m_reservation = "owned-live-test";
+        hold.m_owner = runner.m_privateLive->owner;
+        hold.m_cancel = tasks.cancellation_token();
+        hold.m_phase = ManagedLiveSourceHold::Phase::Observed;
+    }
+    static void busy(TavernRunner& runner, bool value) { runner.m_asyncBusy = value; }
+    static void drained(TavernRunner& runner) {
+        runner.m_asyncBusy = false;
+        emit runner.operation_finished("private-drain", {});
+    }
     static QString exchange(TavernRunner& runner, bool begin) { return runner.run_private_live_exchange(begin); }
     static void expire(TavernRunner& runner) { runner.m_privateLive->deadline = std::chrono::steady_clock::now(); }
     static void revoke_store(TavernRunner& runner) {
@@ -179,4 +192,50 @@ STSYNC_TEST(private_live_runner_grant_root_must_match_explicit_host_data_root) {
     PrivateLiveRunnerTestAccess::wrong_root(runner);
     STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
     STSYNC_CHECK(process->sent.empty() && runner.maintenance());
+}
+
+STSYNC_TEST(live_source_hold_destruction_releases_runner_and_task_without_publication) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    TavernRunner runner(RunStore(path_from_utf8(temp.path().toStdString())));
+    TaskController tasks;
+    auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
+    STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
+    {
+        ManagedLiveSourceHold hold(runner, tasks);
+        PrivateLiveRunnerTestAccess::adopt(hold, runner, tasks);
+        STSYNC_CHECK(hold.observed());
+        QString error;
+        STSYNC_CHECK(!hold.authorize_publication(&error) && !error.isEmpty());
+        STSYNC_CHECK(!tasks.reserve_external("competing-task"));
+    }
+    STSYNC_CHECK(!tasks.busy() && !runner.maintenance() && !process->open);
+    STSYNC_CHECK(process->stopped == 0);
+}
+STSYNC_TEST(live_source_hold_destructor_retains_reservation_until_worker_drains) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    TavernRunner runner(RunStore(path_from_utf8(temp.path().toStdString())));
+    TaskController tasks;
+    auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
+    {
+        ManagedLiveSourceHold hold(runner, tasks);
+        PrivateLiveRunnerTestAccess::adopt(hold, runner, tasks);
+        PrivateLiveRunnerTestAccess::busy(runner, true);
+    }
+    STSYNC_CHECK(tasks.busy() && runner.maintenance() && process->open);
+    PrivateLiveRunnerTestAccess::drained(runner);
+    STSYNC_CHECK(!tasks.busy() && !runner.maintenance() && !process->open);
+}
+STSYNC_TEST(live_source_hold_task_cancellation_invalidates_and_never_grants_publication) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    TavernRunner runner(RunStore(path_from_utf8(temp.path().toStdString())));
+    TaskController tasks;
+    auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
+    STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
+    ManagedLiveSourceHold hold(runner, tasks);
+    PrivateLiveRunnerTestAccess::adopt(hold, runner, tasks);
+    tasks.request_cancel(tasks.active_task_id());
+    STSYNC_CHECK(!hold.observed());
+    STSYNC_CHECK(!hold.recheck());
+    STSYNC_CHECK(!tasks.busy() && !runner.maintenance());
+    QString error; STSYNC_CHECK(!hold.authorize_publication(&error));
 }

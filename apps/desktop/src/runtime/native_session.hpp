@@ -22,6 +22,9 @@
 #include "stsync/core/sha256.hpp"
 
 namespace stsync::desktop {
+class ManagedLiveSourceHold;
+class TavernRunner;
+class TaskController;
 
 // Authenticated control and read-to-staging session. Deployment stays unavailable.
 // The caller owns the socket and starts TLS after constructing this object.
@@ -83,6 +86,13 @@ public:
     // Binding a managed lease grants no publication authority and never enables
     // bootstrap. Ownership stays with the local caller, not the remote peer.
     void attach_bootstrap_pause(ManagedSourcePause* pause);
+    // A local, session-owned job reservation; never callable through wire input.
+    // Complete-state publication remains denied while browser/writer proof is absent.
+    bool begin_bootstrap_live_hold(TavernRunner&, TaskController&,
+        std::shared_ptr<const NativeShareStore> grants, const QString& job,
+        const QString& user, std::uint32_t timeout_ms = 30000);
+    bool recheck_bootstrap_live_hold();
+    void cancel_bootstrap_live_hold();
     bool peer_can(std::string_view capability) const;
     bool serving() const;
     QString serving_task_id() const;
@@ -136,6 +146,7 @@ private:
     bool prepare_bootstrap(const NativeShareMapping& mapping,
         const stsync::protocol::BootstrapMessage& request, QString* error);
     QPointer<ManagedSourcePause> m_bootstrap_pause;
+    std::unique_ptr<ManagedLiveSourceHold> m_bootstrap_live_hold;
     std::unique_ptr<NativeBootstrapSource> m_bootstrap;
     stsync::protocol::BootstrapMessage m_bootstrap_prepare, m_bootstrap_ready;
     NativeShareMapping m_bootstrap_mapping;
@@ -237,3 +248,4 @@ private:
     QVector<NativeTaskRecord> m_query_result;
 };
 }  // namespace stsync::desktop
+

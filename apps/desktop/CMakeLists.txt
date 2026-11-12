@@ -66,6 +66,8 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/tavern_runner.cpp
     src/runtime/task_controller.hpp
     src/runtime/task_controller.cpp
+    src/runtime/managed_live_source_hold.hpp
+    src/runtime/managed_live_source_hold.cpp
     src/runtime/managed_source_pause.hpp
     src/runtime/managed_source_pause.cpp
     src/runtime/managed_process_probe.hpp
@@ -652,4 +654,5 @@ if(STSYNC_BUILD_TESTS)
     add_test(NAME desktop_sync_preview_progress COMMAND stsync_sync_preview_progress_tests)
     set_tests_properties(desktop_sync_preview_progress PROPERTIES TIMEOUT 90 LABELS desktop)
 endif()
+
 

@@ -1,0 +1,36 @@
+#pragma once
+#include "runtime/tavern_runner.hpp"
+#include "runtime/task_controller.hpp"
+#include <QPointer>
+#include <QTimer>
+
+namespace stsync::desktop {
+// Session-owned lifecycle custody, NOT complete-state qualification. The actual
+// runner holds the live process; this owner holds the directory task until all
+// outstanding runner work drains, including when this object is destroyed.
+class ManagedLiveSourceHold final : public QObject {
+public:
+    enum class Phase { Idle, Draining, Observed, Rechecking, Invalidated, Released };
+    ManagedLiveSourceHold(TavernRunner&, TaskController&, QObject* parent = nullptr);
+    ~ManagedLiveSourceHold() override;
+    bool begin(const QString& job, const QString& user,
+        std::shared_ptr<const NativeShareStore> grants, const QString& peer,
+        std::uint32_t timeout_ms = 30000);
+    bool recheck();
+    void cancel();
+    bool observed() const;
+    bool authorize_publication(QString* error) const;
+    Phase phase() const { return m_phase; }
+private:
+    friend struct PrivateLiveRunnerTestAccess;
+    bool owns() const;
+    void completed(const QString& operation, const QString& error);
+    void release();
+    QPointer<TavernRunner> m_runner;
+    QPointer<TaskController> m_tasks;
+    TaskController::CancelToken m_cancel;
+    QString m_reservation, m_owner;
+    Phase m_phase{Phase::Idle};
+    QTimer m_monitor;
+};
+}

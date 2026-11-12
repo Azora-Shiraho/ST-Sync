@@ -176,6 +176,7 @@ private:
         std::optional<NativeShareMapping> grant);
     friend struct PrivateLiveRunnerTestAccess;
     friend class ManagedSourcePause;
+    friend class ManagedLiveSourceHold;
     friend struct ManagedSourcePauseTestAccess;
     QString acquire_maintenance_owner();
     bool release_maintenance_owner(const QString& owner, std::function<void()> on_drained);

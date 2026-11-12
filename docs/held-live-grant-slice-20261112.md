@@ -45,3 +45,28 @@ Android/Windows probes; it is not a production authorization entry.
   source capture path must independently enforce pinned-handle checks.
 - A production-owned job capability/RAII session and a verified finalization
   path remain necessary. This change must not be presented as that completion.
+
+## Session-owned RAII continuation
+
+The preceding grant slice was subsequently strictly compiled on Windows and its
+seven runner tests passed (parent's verified report). The continuation adds
+`ManagedLiveSourceHold` in the actual desktop runtime, not the test namespace.
+It reserves the real `TaskController`, owns the runner maintenance token, monitors
+cancellation and observed-state invalidation, and retains the reservation through
+an in-flight worker even if its C++ owner is destroyed. Cleanup closes the private
+channel only after worker handle ownership returns; it does not stop an unrelated
+process or reopen frozen services.
+
+`NativeSession::begin_bootstrap_live_hold` now owns this RAII object and binds it
+to the connected authenticated peer. Cancellation/disconnect/session destruction
+terminates the hold. An attached live hold cannot silently fall back to the old
+stopped-source path. Preparation, context validation and publication gates invoke
+the explicit deny-until-qualified check. Existing per-enqueue authorization locks
+remain untouched; the new deny gate never reacquires those locks.
+
+Three additional lifecycle-double tests cover exclusive task ownership, owner
+destruction while a worker is outstanding, and task cancellation. They do not
+replace Windows compilation, actual IPC, browser proof or production handoff.
+This continuation still requires compilation/testing. UI invocation and eventual
+qualified snapshot capture remain unwired: the new runtime entry deliberately
+cannot publish without the missing browser and all-writer authority.
