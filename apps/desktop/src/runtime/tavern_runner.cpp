@@ -457,13 +457,13 @@ bool TavernRunner::private_live_binding_matches() const {
         private_stored_fingerprint(stored) == m_privateLive->stored;
 }
 bool TavernRunner::private_live_observed() const {
-    return !m_asyncBusy && m_privateLive && owns_maintenance(m_privateLive->owner) &&
+    return QThread::currentThread() == thread() && !m_asyncBusy && m_privateLive && owns_maintenance(m_privateLive->owner) &&
         m_privateLive->observed && private_live_binding_matches();
 }
 bool TavernRunner::request_private_live_drain(const QString& job, const QString& user,
                                               const QString& grant_epoch, std::uint32_t timeout_ms) {
     static const QRegularExpression opaque(QStringLiteral("^[A-Za-z0-9_-]{1,96}$"));
-    if (m_privateLive || !m_spec || !m_spec->private_windows_channel || !m_record || !m_process ||
+    if (QThread::currentThread() != thread() || m_asyncBusy || m_privateLive || !m_spec || !m_spec->private_windows_channel || !m_record || !m_process ||
         !m_process->has_private_channel() || !opaque.match(job).hasMatch() || user.isEmpty() ||
         user.size() > 256 || !opaque.match(grant_epoch).hasMatch() || timeout_ms < 1 || timeout_ms > 30000)
         return false;
@@ -489,7 +489,7 @@ bool TavernRunner::request_private_live_observation() {
     return request_operation(QStringLiteral("private-observe"));
 }
 bool TavernRunner::release_private_live_maintenance() {
-    if (m_asyncBusy || !m_privateLive || !owns_maintenance(m_privateLive->owner)) return false;
+    if (QThread::currentThread() != thread() || m_asyncBusy || !m_privateLive || !owns_maintenance(m_privateLive->owner)) return false;
     const auto owner = m_privateLive->owner;
     m_privateLive.reset();
     if (m_process) m_process->close_private_channel();
@@ -523,7 +523,7 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
     };
     if (begin) {
         QJsonObject page;
-        if (!receive(page) || page.value("kind") != QStringLiteral("private-page-ready") ||
+        if (!receive(page) || page.size() != 4 || page.value("kind") != QStringLiteral("private-page-ready") ||
             page.value("user") != state.user || !page.value("page").isString() ||
             !QRegularExpression(QStringLiteral("^[A-Za-z0-9_-]{43}$")).match(page.value("page").toString()).hasMatch())
             return reject(QStringLiteral("未收到匹配用户的活页面，未停止实例。"));
@@ -532,8 +532,8 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
                               {"timeoutMs", static_cast<int>(remaining())}}))
             return reject(QStringLiteral("活宿主排空请求发送失败。"));
         QJsonObject started, claimed;
-        if (!receive(started) || started.value("kind") != QStringLiteral("private-command-started") ||
-            started.value("job") != state.job || !receive(claimed) ||
+        if (!receive(started) || started.size() != 3 || started.value("kind") != QStringLiteral("private-command-started") ||
+            started.value("job") != state.job || !receive(claimed) || claimed.size() != 7 ||
             claimed.value("kind") != QStringLiteral("private-command-claimed") || claimed.value("job") != state.job ||
             claimed.value("observation") != QStringLiteral("at-send-only") ||
             !diagnostic_false(claimed, "fullStateComplete") || !diagnostic_false(claimed, "exportReady"))
@@ -547,9 +547,9 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
                           {"sequence", static_cast<qint64>(state.sequence)}}))
         return reject(QStringLiteral("活宿主复核发送失败。"));
     QJsonObject observation;
-    if (!receive(observation) || observation.value("kind") != QStringLiteral("private-command-observation-v1") ||
+    if (!receive(observation) || observation.size() != 9 || observation.value("kind") != QStringLiteral("private-command-observation-v1") ||
         observation.value("job") != state.job || observation.value("challenge") != challenge ||
-        observation.value("sequence").toInteger(-1) != static_cast<qint64>(state.sequence) ||
+        !observation.value("sequence").isDouble() || observation.value("sequence").toDouble() != static_cast<double>(state.sequence) ||
         !observation.value("current").isBool() || !observation.value("current").toBool() ||
         observation.value("observation") != QStringLiteral("at-send-only") ||
         !diagnostic_false(observation, "fullStateComplete") || !diagnostic_false(observation, "exportReady") ||

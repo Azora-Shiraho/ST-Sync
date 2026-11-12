@@ -29,7 +29,7 @@ struct FakePrivateProcess final : ProcessHandle {
         const auto kind = q.value("kind").toString(); sent.push_back(kind);
         if (kind == "begin-scoped") {
             incoming.push_back(QJsonObject{{"kind","private-command-started"},{"job",q.value("job")},{"productionEligible",false}});
-            incoming.push_back(QJsonObject{{"kind","private-command-claimed"},{"job",q.value("job")},{"observation","at-send-only"},
+            incoming.push_back(QJsonObject{{"kind","private-command-claimed"},{"job",q.value("job")},{"observation","at-send-only"},{"deadline",12345},
                 {"productionEligible",false},{"fullStateComplete",false},{"exportReady",false}});
         } else if (kind == "observe-scoped-v1") {
             auto reply = q;
