@@ -1,0 +1,27 @@
+[
+  {
+    "file": "candidate-baseline.json",
+    "bytes": 21385,
+    "sha256": "34c244517306c85e2d1adbbe5a6895cce4aa83a17c38163a75183dad96f7f185"
+  },
+  {
+    "file": "candidate-overlay.zip",
+    "bytes": 439315,
+    "sha256": "07f5a03fff8cb5c96b143a4c518969d2670de69e8172535549a07508f393197e"
+  },
+  {
+    "file": "candidate-sources.zip",
+    "bytes": 519053,
+    "sha256": "32d0bce999b1b916f525fe47e4550cabeb61d07f2e38b22c80ae0363721ac742"
+  },
+  {
+    "file": "embedded-components.json",
+    "bytes": 1084,
+    "sha256": "2eb55a3ceddda8cff44cbdfe1e8090cf37ab233e8cc9d6b18182fea02f9ca75f"
+  },
+  {
+    "file": "npm.zip",
+    "bytes": 4006974,
+    "sha256": "bdb8f6bb479e9cd2cde45c80c2507fda79871e097739391128aad3352720e615"
+  }
+]

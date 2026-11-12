@@ -1,0 +1,10 @@
+{
+  "jdk.tar.gz": {
+    "sha1": "0d8dd801df923774714397ed7c785cf7c071a194",
+    "sha256": "0fce26c223d01f06f879cc6674337dbeae06b263189e503d73098b5a342c20f3"
+  },
+  "gradle.zip": {
+    "sha1": "c26b6a81460f9ac40d4cb2911e8fa87f462e6ad8",
+    "sha256": "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6"
+  }
+}
