@@ -11,6 +11,11 @@ object EmbeddedNode {
     /** Dedicated service process only; run once, on its runtime thread. */
     external fun runPrivate(root: String, script: String): Int
     external fun requestStop()
+    const val PRIVATE_NOT_STARTED = 0
+    const val PRIVATE_STARTING = 1
+    const val PRIVATE_READY = 2
+    const val PRIVATE_CLOSED = 3
+    external fun privateChannelState(): Int
     external fun closePrivate()
     private external fun sendPrivateBytes(value: ByteArray, timeoutMs: Int): Boolean
     private external fun readPrivateBytes(timeoutMs: Int): ByteArray?
