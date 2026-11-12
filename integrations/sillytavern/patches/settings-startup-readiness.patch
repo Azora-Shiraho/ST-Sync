@@ -1,0 +1,112 @@
+--- a/public/scripts/stsync-save-scheduler.js
++++ b/public/scripts/stsync-save-scheduler.js
+@@ -11,6 +11,7 @@
+ let executing = false;
+ const queued = new Map();
+ const unresolved = new Set();
++const alwaysReady = () => true;
+ const failed = reason => Object.freeze({ schema: 1, status: 'failed', reason, scope: 'server-save-only' });
+ const latch = reason => (failure ||= failed(reason));
+ export const coreSaveScheduler = Object.freeze({
+@@ -25,15 +26,17 @@
+         currentEpoch = options.currentEpoch;
+         active = true;
+     },
+-    schedule(key, context, readContext, save, delay) {
++    schedule(key, context, readContext, save, delay, readiness = alwaysReady) {
+         if (!active) throw new Error('Scheduler not enabled');
+         if (stopped || failure) return latch('scheduler-closed');
+         if (!validEpoch()) return latch('stale-epoch');
++        if (typeof readiness !== 'function') return latch('invalid-save-readiness');
+         const previous = queued.get(key);
+         // Only coalesce within the exact same chat, not just the same character.
+         if (previous && previous.context !== context) return latch('unsaved-context-changed');
++        if (previous && previous.readiness !== readiness) return latch('save-readiness-changed');
+         if (previous) clearTimeout(previous.timer);
+-        const ticket = previous || { key, context, readContext, save };
++        const ticket = previous || { key, context, readContext, save, readiness };
+         ticket.save = save;
+         queued.set(key, ticket);
+         unresolved.add(ticket);
+@@ -47,13 +50,23 @@
+         }, delay);
+         return undefined;
+     },
++    release(key) {
++        if (!active) throw new Error('Scheduler not enabled');
++        if (stopped || failure) return latch('scheduler-closed');
++        const ticket = queued.get(key);
++        if (!ticket) return undefined;
++        const readiness = ready(ticket);
++        if (readiness !== true) return readiness === false ? latch('save-not-ready') : readiness;
++        launch(ticket);
++        return undefined;
++    },
+     direct(context, readContext, save) {
+         if (!active) throw new Error('Scheduler not enabled');
+         if (stopped || failure) return Promise.resolve(latch('scheduler-closed'));
+         // Awaited event handlers may call a direct save from inside a save.
+         // Refuse rather than queue behind ourselves and deadlock the drain.
+         if (executing) return Promise.resolve(latch('direct-save-during-save')); 
+-        const ticket = { context, readContext, save };
++        const ticket = { context, readContext, save, readiness: alwaysReady };
+         unresolved.add(ticket);
+         return launch(ticket);
+     },
+@@ -85,10 +98,28 @@
+ function validEpoch() {
+     try { return currentEpoch() === epoch; } catch { return false; }
+ }
++// A held write remains an obligation. Readiness never erases context/epoch errors.
++function ready(ticket) {
++    if (failure) return failure;
++    if (!validEpoch()) return latch('stale-epoch');
++    try {
++        if (ticket.context !== ticket.readContext()) return latch('unsaved-context-changed');
++        const value = ticket.readiness();
++        if (typeof value !== 'boolean') return latch('invalid-save-readiness');
++        return value;
++    } catch { return latch('save-readiness-threw'); }
++}
+ function launch(ticket) {
+     // Timer dispatch and explicit drain converge here exactly once per obligation.
+     // Drain may launch a stopped ticket, but timer callbacks may not.
+     if (ticket.operation) return ticket.operation;
++    const readiness = ready(ticket);
++    if (readiness !== true) {
++        ticket.timerGeneration = null;
++        clearTimeout(ticket.timer);
++        if (readiness !== false) return Promise.resolve(readiness);
++        return stopped ? Promise.resolve(latch('save-not-ready')) : undefined;
++    }
+     ticket.timerGeneration = null;
+     clearTimeout(ticket.timer);
+     if (ticket.key && queued.get(ticket.key) === ticket) queued.delete(ticket.key);
+--- a/public/script.js
++++ b/public/script.js
+@@ -486,10 +486,12 @@
+ export const DEFAULT_PRINT_TIMEOUT = debounce_timeout.quick;
+ 
+ const ordinarySaveSettingsDebounced = debounce((loopCounter = 0) => saveSettings(loopCounter), DEFAULT_SAVE_EDIT_TIMEOUT);
++let stsyncSettingsSaveInitialized = false;
++const stsyncSettingsSaveReady = () => settingsReady && stsyncSettingsSaveInitialized;
+ export function saveSettingsDebounced(loopCounter = 0) {
+     if (coreSaveScheduler.active) {
+         return coreSaveScheduler.schedule('settings', null, () => null,
+-            () => saveSettingsImpl(loopCounter, { strict: true }), DEFAULT_SAVE_EDIT_TIMEOUT);
++            () => saveSettingsImpl(loopCounter, { strict: true }), DEFAULT_SAVE_EDIT_TIMEOUT, stsyncSettingsSaveReady);
+     }
+     coreSaveScheduler.ordinary();
+     return ordinarySaveSettingsDebounced(loopCounter);
+@@ -8275,6 +8277,11 @@
+     await validateDisabledSamplers();
+     settingsReady = true;
+     await eventSource.emit(event_types.SETTINGS_LOADED);
++    // Release only after the real initialization and its completion listeners.
++    stsyncSettingsSaveInitialized = true;
++    if (coreSaveScheduler.active && coreSaveScheduler.release('settings') !== undefined) {
++        throw new Error('settings-initialization-save-release-failed');
++    }
+ }
+ 
+ //MARK: saveSettings()

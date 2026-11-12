@@ -20,7 +20,7 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "8d6ebb4304568014d0f467a463de58497552090303a0791cbd08efa25a50efd9"
+      "output_sha256": "41d079b107c479e4c2dd13222ad6abf7571336460d45a4df11271cc0522cc33f"
     },
     {
       "path": "public/scripts/PromptManager.js",
@@ -212,7 +212,7 @@
       "path": "public/scripts/stsync-save-scheduler.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "cfed3abf6984ab84fd7d37ba1d2ccb470293f64b9a0cf424712be906d4f42392"
+      "output_sha256": "2d42edff242d88ca1983d4e50c42d8768887985049302c72adf8b9a87df9f2fb"
     },
     {
       "path": "public/scripts/stsync-scoped-browser-participant.mjs",
@@ -515,6 +515,10 @@
     {
       "path": "patches/version-page-ticket.patch",
       "sha256": "190834be3960305fc2240f7065dc4fc5b0eb11018e2ba5f8a11a3ed76eeb3a0c"
+    },
+    {
+      "path": "patches/settings-startup-readiness.patch",
+      "sha256": "2e6ec81e1464b727b1f9b3aa6e5fa554fa154ad0de4c5ad8cafb7387c7615688"
     }
   ]
 }
