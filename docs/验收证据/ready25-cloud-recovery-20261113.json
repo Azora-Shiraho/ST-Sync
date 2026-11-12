@@ -23,14 +23,14 @@
     "signatureMatchesV4": true
   },
   "notes": [
-    "Initial aggregate had 2 failures: missing explicit fixed card parser fixture and 600 HTTP polling requests exceeding unchanged 5s test deadline under concurrent compile. Full final aggregate rerun with explicit hash-verified parser fixture and serial Node test files passed. Production timeout unchanged.",
-    "Runtime25 archive from previous run was incomplete; rebuilt from verified runtime22 + current overlays and reread/hash-checked all 25191 files.",
-    "JVM home and compiler in-process execution are cloud environment settings, not source behavior changes."
+    "首次聚合有两项失败：缺少显式指定且已校验的角色卡解析器依赖目录，以及并行编译负载下600次HTTP轮询超过原有5秒测试期限。补齐固定夹具并串行运行Node测试文件后，完整聚合通过；未改变生产超时。",
+    "上次runtime25归档未写完，本次从已验证runtime22与当前覆盖文件重新生成并重读校验全部25191文件。",
+    "JVM用户目录与进程内Kotlin编译仅为云环境设置，未改变产品行为。"
   ],
   "notVerified": [
-    "Android real-device ready25 first startup/settings/generation/edit/save",
-    "Android real-device Activity recreation and Binder service exit",
-    "Production source lease issuer and end-to-end full state transfer/deployment"
+    "Android实机ready25首次启动、设置、生成、编辑与保存",
+    "Android实机Activity重建与Binder服务退出",
+    "生产来源租约签发器及端到端完整状态传输、部署"
   ],
   "productionEligible": false,
   "fullStateComplete": false,
