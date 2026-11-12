@@ -320,7 +320,7 @@
       "path": "src/server-main.js",
       "input_sha256": "567d8a9d52e70816e74f119409933f2b42ad03132d7ef01f8db3ae145c2fe7bf",
       "input_git_blob": "bcf5bed8d6248af1db5ed0d59796e2c284bde95b",
-      "output_sha256": "19c4f6fd1d08c298a9fb3e77d27348e358cc4ed2312894315e75958fe76db5aa"
+      "output_sha256": "c655ba7894c6edadc66e3a99d878e56ecb2d367b951b7025519dd8dcf9f6bc58"
     },
     {
       "path": "src/stsync/access-log-lifecycle.mjs",
@@ -491,6 +491,10 @@
     {
       "path": "patches/browser-import-order.patch",
       "sha256": "a866ba8730f6eca367fd53064e198ad389634aecb621f1e29a2eedeac713a5a8"
+    },
+    {
+      "path": "patches/shutdown-drain.patch",
+      "sha256": "d96fe81e21b40f118830023edb2d4ed9b466cb7cdc6106fcab218f80cb3e5c65"
     }
   ]
 }

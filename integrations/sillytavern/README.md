@@ -175,3 +175,7 @@ Windows 来源发行者、外部写者排除、目录封存、跨端协议绑定
 第十八份 browser-import-order.patch 保留 script.js 与 i18n.js 中既有上游静态导入顺序，将新增候选导入放在各自原有导入之后。此前新增 helper 回引 user、tokenizers 与 itemized-prompts，改变官方 HTML 入口的循环模块求值次序，真机触发 power-user 对未初始化 tokenizers 的读取。修复没有改成 var、提供伪默认值、吞异常或关闭候选门。
 
 新增 tests/browser-import-order.mjs 按固定 HTML 的五个模块入口使用真实静态依赖图和 V8 ESM 求值，保留两处早期绑定表达式，其余业务体用明确替身；旧候选复现同一 ReferenceError，修复候选通过。该回归不是完整浏览器启动或完整状态接续验收。原资格标记和生产门继续保持关闭。
+
+## 候选信号退出排空
+
+第十九份 shutdown-drain.patch 将已有离线九域排空接入实际 SIGINT/SIGTERM 退出路径，失败非零退出，不将退出视为完整状态已保存。生产与 Android 资产资格门不变，旧固定资产检查有意拒绝新基线。范围与后续集成要求见[候选信号退出排空](../../docs/验收证据/2026-11-12-候选信号退出排空.md)。

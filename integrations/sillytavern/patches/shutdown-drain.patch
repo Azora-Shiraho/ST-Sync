@@ -1,0 +1,53 @@
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -405,24 +405,41 @@
+     const consoleTitle = process.title;
+ 
+     let isExiting = false;
+-    const exitProcess = async () => {
++    let failedExit = false;
++    const exitProcess = async (fatal = false) => {
++        // A later fatal exception must not be hidden by an in-flight signal exit.
++        if (fatal) failedExit = true;
+         if (isExiting) return;
+         isExiting = true;
+-        await statsOnExit();
+-        if (typeof cleanupPlugins === 'function') {
+-            await cleanupPlugins();
++        try {
++            if (stsyncScopedServerDrain) {
++                // Close all audited admissions before awaiting existing writers.
++                // This flushes stats itself; onExit would reopen a closed writer.
++                // Browser state and external writers remain outside this receipt.
++                await stsyncScopedServerDrain.stopAndDrain();
++            } else {
++                await statsOnExit();
++            }
++            if (typeof cleanupPlugins === 'function') {
++                await cleanupPlugins();
++            }
++            diskCache.dispose();
++        } catch {
++            // Timeout/failure is not a successful save or consistency receipt.
++            // Pending work may be interrupted by the explicitly failed exit.
++            failedExit = true;
++            console.error('Server shutdown failed; complete persistence is not confirmed.');
+         }
+-        diskCache.dispose();
+         setWindowTitle(consoleTitle);
+-        process.exit();
++        process.exit(failedExit ? 1 : 0);
+     };
+ 
+     // Set up event listeners for a graceful shutdown
+-    process.on('SIGINT', exitProcess);
+-    process.on('SIGTERM', exitProcess);
++    process.on('SIGINT', () => exitProcess());
++    process.on('SIGTERM', () => exitProcess());
+     process.on('uncaughtException', (err) => {
+         console.error('Uncaught exception:', err);
+-        exitProcess();
++        void exitProcess(true);
+     });
+ 
+     // Add private request filter.
