@@ -1,0 +1,9 @@
+{
+  "status": "blocked-before-browser-start",
+  "reason": "Chromium process_singleton socket() EPERM; same after cloud attach and reviewed escalation",
+  "applicationStarted": false,
+  "realPagePassed": false,
+  "deviceRun": false,
+  "productionEligible": false,
+  "sourceCopyChecksAreNotPageAcceptance": true
+}
