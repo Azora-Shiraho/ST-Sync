@@ -1,0 +1,160 @@
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -2,6 +2,7 @@
+ import { createHeartbeatLifecycle, HEARTBEAT_SCOPE } from './stsync/heartbeat-lifecycle.mjs';
+ import { pinnedAuthorization } from './stsync/pinned-authorization.mjs';
+ import { router as stsyncUsersPrivateRouter } from './endpoints/users-private.js';
++import { selectPrivateParentChannel } from './stsync/private-parent-channel.mjs';
+ import { createPinnedScopedCommandControl, createPinnedPrivateCommandHost } from './stsync/pinned-scoped-command.mjs';
+ import { installScopedCommandBodyGuard } from './stsync/scoped-command-control.mjs';
+ import { createAuthenticatedControlTransport, installControlBodyGuard } from './stsync/authenticated-control.mjs';
+@@ -121,7 +122,7 @@
+ // The stock server.js catches module import errors without setting failure status.
+ // Keep private startup failed until the actual listening startup finishes.
+ if (stsyncPrivateHostEnabled) process.exitCode = 1;
+-if (stsyncPrivateHostEnabled && (process.env.STSYNC_OFFLINE_SCOPED_COMMAND !== '1' || !process.connected || !process.channel || typeof process.send !== 'function')) throw new Error('private-parent-ipc-required');
++if (stsyncPrivateHostEnabled && (!stsyncCommandEnabled || (process.env.STSYNC_PRIVATE_WINDOWS_PIPE === undefined && (!process.connected || !process.channel || typeof process.send !== 'function')))) throw new Error('private-parent-ipc-required');
+ 
+ if (stsyncCommandEnabled && (process.env.STSYNC_OFFLINE_SCOPED_DRAIN !== '1' || process.env.STSYNC_OFFLINE_CONTROL_TRANSPORT === '1' || cliArgs.listen || cliArgs.basicAuthMode || cliArgs.disableCsrf)) throw new Error('isolated-command-profile-required');
+ const stsyncControlEnabled = process.env.STSYNC_OFFLINE_CONTROL_TRANSPORT === '1';
+@@ -166,8 +167,12 @@
+     csrfEnabled: !cliArgs.disableCsrf,
+ }) : null;
+ const stsyncCommand = stsyncCommandEnabled ? createPinnedScopedCommandControl({ pageFence: stsyncPageFence, server: stsyncScopedServerDrain, origin: process.env.STSYNC_OFFLINE_CONTROL_ORIGIN, csrfEnabled: !cliArgs.disableCsrf }) : null;
+-// begin is reachable only through an explicitly inherited parent IPC channel.
+-const stsyncPrivateHost = stsyncPrivateHostEnabled ? createPinnedPrivateCommandHost({ command: stsyncCommand, pageFence: stsyncPageFence, server: stsyncScopedServerDrain, channel: process, randomToken: () => stsyncRandomBytes(32).toString('base64url') }) : null;
++// Select only after the isolated command profile and authority have validated.
++// The native-owned Windows pipe is explicit; Android inherited IPC is unchanged.
++const stsyncPrivateChannel = await selectPrivateParentChannel();
++const stsyncPrivateHost = stsyncPrivateHostEnabled ? createPinnedPrivateCommandHost({ command: stsyncCommand, pageFence: stsyncPageFence, server: stsyncScopedServerDrain, channel: stsyncPrivateChannel, randomToken: () => stsyncRandomBytes(32).toString('base64url') }) : null;
++// Start only after host message/disconnect listeners are installed.
++if (stsyncPrivateChannel?.transport === 'owned-windows-pipe-v1') stsyncPrivateChannel.start();
+ const app = express();
+ app.use(helmet({
+     contentSecurityPolicy: false,
+--- /dev/null
++++ b/src/stsync/windows-private-channel.mjs
+@@ -0,0 +1,81 @@
++import { EventEmitter } from 'node:events';
++import net from 'node:net';
++import { TextDecoder } from 'node:util';
++
++const LIMIT = 64 * 1024;
++const ownedChannels = new WeakSet();
++export const isOwnedWindowsPrivateChannel = channel => ownedChannels.has(channel);
++// This adapter is a transport, never source authority. It does not modify
++// process.channel/process.send or emulate Node's undocumented IPC framing.
++export function createPrivateLineChannel(socket) {
++    const events = new EventEmitter();
++    const decoder = new TextDecoder('utf-8', { fatal: true });
++    let connected = true, started = false, pending = Buffer.alloc(0);
++    socket.pause();
++    const close = () => {
++        if (!connected) return;
++        connected = false; pending = Buffer.alloc(0); socket.destroy();
++        events.emit('disconnect');
++    };
++    socket.on('error', close);
++    socket.on('end', close);
++    socket.on('close', close);
++    socket.on('data', bytes => {
++        if (!connected || !started || !Buffer.isBuffer(bytes)) { close(); return; }
++        // Bound each retained frame, allowing several complete frames per read.
++        let offset = 0;
++        while (offset < bytes.length && connected) {
++            const end = bytes.indexOf(10, offset);
++            const fragment = bytes.subarray(offset, end === -1 ? bytes.length : end);
++            if (pending.length + fragment.length > LIMIT) { close(); return; }
++            pending = Buffer.concat([pending, fragment]);
++            if (end === -1) return;
++            try {
++                if (!pending.length || pending.includes(0) || pending.includes(13)) throw Error('invalid-private-frame');
++                const message = JSON.parse(decoder.decode(pending));
++                if (message === null || Array.isArray(message) || typeof message !== 'object') throw Error('private-object-required');
++                pending = Buffer.alloc(0);
++                events.emit('message', message);
++            } catch { close(); return; }
++            offset = end + 1;
++        }
++    });
++    const channel = Object.freeze({
++        transport: 'owned-windows-pipe-v1',
++        get connected() { return connected; },
++        on(event, callback) { events.on(event, callback); return this; },
++        // Install the command host's message/disconnect handlers before start.
++        start() { if (!connected || started || !events.listenerCount('message') || !events.listenerCount('disconnect')) throw Error('private-channel-handlers-required'); started = true; socket.resume(); },
++        send(message, callback) {
++            if (!connected || !started) { callback?.(Error('private-channel-closed')); return false; }
++            try {
++                if (message === null || Array.isArray(message) || typeof message !== 'object') throw Error('private-object-required');
++                const text = JSON.stringify(message);
++                const frame = Buffer.from(text + '\n', 'utf8');
++                if (!text || frame.length > LIMIT + 1 || socket.writableLength + frame.length > LIMIT + 1) throw Error('private-send-limit');
++                return socket.write(frame, error => { if (error) close(); callback?.(error); });
++            } catch (error) { close(); callback?.(error); return false; }
++        },
++        close,
++    });
++    ownedChannels.add(channel);
++    return channel;
++}
++
++export async function connectWindowsPrivateParent(address, timeoutMs = 5000) {
++    if (process.platform !== 'win32' || typeof address !== 'string' ||
++        !/^\\\\\.\\pipe\\STSync-private-[0-9a-f]{64}$/.test(address) ||
++        !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) {
++        throw Error('private-windows-pipe-required');
++    }
++    // There is exactly one connection attempt. The native server verifies this
++    // process against its retained CreateProcess handle before consuming frames.
++    const socket = net.createConnection(address);
++    await new Promise((resolve, reject) => {
++        const timer = setTimeout(() => { socket.destroy(); reject(Error('private-pipe-connect-timeout')); }, timeoutMs);
++        const failed = error => { clearTimeout(timer); socket.destroy(); reject(error); };
++        socket.once('error', failed);
++        socket.once('connect', () => { clearTimeout(timer); socket.removeListener('error', failed); resolve(); });
++    });
++    return createPrivateLineChannel(socket);
++}
+--- /dev/null
++++ b/src/stsync/private-parent-channel.mjs
+@@ -0,0 +1,17 @@
++// Explicit offline-only transport selection. Never mutate process IPC fields.
++import { connectWindowsPrivateParent } from './windows-private-channel.mjs';
++export async function selectPrivateParentChannel(runtime = process) {
++    const env = runtime.env;
++    if (env.STSYNC_OFFLINE_PRIVATE_PARENT !== '1') return null;
++    if (env.STSYNC_OFFLINE_SCOPED_COMMAND !== '1' || env.STSYNC_OFFLINE_SCOPED_DRAIN !== '1' ||
++        env.STSYNC_OFFLINE_CONTROL_TRANSPORT === '1') throw Error('isolated-command-profile-required');
++    if (env.STSYNC_PRIVATE_WINDOWS_PIPE !== undefined) {
++        // Ambiguous inherited IPC plus explicit pipe must never silently downgrade.
++        if (runtime !== process || runtime.connected || runtime.channel || typeof runtime.send === 'function')
++            throw Error('ambiguous-private-parent-channel');
++        return await connectWindowsPrivateParent(env.STSYNC_PRIVATE_WINDOWS_PIPE);
++    }
++    if (!runtime.connected || !runtime.channel || typeof runtime.send !== 'function')
++        throw Error('private-parent-ipc-required');
++    return runtime;
++}
+--- a/src/stsync/pinned-scoped-command.mjs
++++ b/src/stsync/pinned-scoped-command.mjs
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: Apache-2.0
+ // This fixed host is separate from report-only control, and never starts via HTTP.
++import { isOwnedWindowsPrivateChannel } from './windows-private-channel.mjs';
+ import { pinnedAuthorization } from './pinned-authorization.mjs';
+ import { createScopedCommandControl } from './scoped-command-control.mjs';
+ export function createPinnedScopedCommandControl({pageFence,server,origin,csrfEnabled}) {
+@@ -24,10 +25,10 @@
+ }
+ 
+ // Explicit diagnostic-only parent/child IPC, never a network initiation API.
+-// The inherited Node IPC descriptor is the authority boundary; same-UID hostile
++// The inherited descriptor or native-owned pipe is the boundary; same-UID hostile
+ // processes, plugins and a compromised parent are outside this isolated profile.
+ export function createPinnedPrivateCommandHost({ command, pageFence, server, channel, randomToken }) {
+-    if (!channel?.connected || !channel.channel || typeof channel.send !== 'function' ||
++    if (!channel?.connected || (!channel.channel && !isOwnedWindowsPrivateChannel(channel)) || typeof channel.send !== 'function' ||
+         typeof channel.on !== 'function' || typeof command?.begin !== 'function' ||
+         typeof pageFence?.controlDocument !== 'function' || typeof server?.stopAndDrain !== 'function' ||
+         typeof randomToken !== 'function') throw new Error('private-parent-ipc-required');
