@@ -75,7 +75,7 @@ class CandidateRuntimeAssetsTest {
     @Test fun twentyFirstPatchPreservesQualificationAndInstallsPrivateParent() {
         install()
         val baseline = JSONObject(assets.getValue("candidate-baseline.json").toString(Charsets.UTF_8))
-        assertEquals(21, baseline.getJSONArray("patches").length())
+        assertEquals(22, baseline.getJSONArray("patches").length())
         val main = File(source, "src/server-main.js").readText()
         assertTrue(main.contains("await stsyncScopedServerDrain.stopAndDrain();"))
         assertTrue(main.contains("process.exit(failedExit ? 1 : 0);"))

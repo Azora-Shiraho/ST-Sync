@@ -13,7 +13,7 @@ from pathlib import Path
 import tempfile
 import zipfile
 
-BASELINE = '91ab40e83993362f18a90651b72cee6f128f2518db2e86c841e088c3ce42a934'
+BASELINE = '34c244517306c85e2d1adbbe5a6895cce4aa83a17c38163a75183dad96f7f185'
 MARKER = '4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c'
 COMMIT = '06bde939fb1e9c4c8d8641d810f0a916b5bce127'
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,7 +35,7 @@ def prepare(source, output):
     if digest(raw) != BASELINE:
         raise ValueError('Candidate baseline changed; explicit requalification required')
     baseline = json.loads(raw)
-    if (baseline['commit'] != COMMIT or len(baseline['patches']) != 21 or
+    if (baseline['commit'] != COMMIT or len(baseline['patches']) != 22 or
             len(baseline['files']) != 69 or baseline['status'] != 'offline-candidate-only'):
         raise ValueError('Unexpected candidate scope')
     output = Path(output).absolute()
@@ -71,7 +71,7 @@ def prepare(source, output):
                 sources['upstream/' + item['path']] = data
         sources['ANDROID-CANDIDATE-NOTICE.txt'] = (
             'SillyTavern modified-source candidate, upstream ' + COMMIT + '\n'
-            '21 patches; 69 output files. Modification date: 2026-11-12.\n'
+            '22 patches; 69 output files. Modification date: 2026-11-12.\n'
             'Upstream and derived modifications retain AGPL-3.0; see included license.\n'
             'Original fixed inputs and all patches are included. Output is in candidate-overlay.zip.\n'
             'Source: https://github.com/SillyTavern/SillyTavern/tree/' + COMMIT + '\n'
@@ -83,7 +83,7 @@ def prepare(source, output):
         pack(output / 'candidate-overlay.zip', entries)
         pack(output / 'candidate-sources.zip', sources)
         metadata = {'schema': 1, 'baselineDigest': BASELINE, 'markerDigest': MARKER,
-                    'upstreamCommit': COMMIT, 'patchCount': 21, 'outputCount': 69,
+                    'upstreamCommit': COMMIT, 'patchCount': 22, 'outputCount': 69,
                     'productionEnabled': False, 'partialTree': True,
                     'overlayDigest': digest((output / 'candidate-overlay.zip').read_bytes()),
                     'sourcesDigest': digest((output / 'candidate-sources.zip').read_bytes())}

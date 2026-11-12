@@ -24,6 +24,7 @@ async function fixture(t, { selected = true, omit, mismatch, reverse = false } =
     const load = p => import(pathToFileURL(join(dir, p)).href);
     await writeFile(join(dir, 'public/script.js'), `export let main_api='textgenerationwebui',settingsReady=true,this_chid=0,streamingProcessor=null; export const chat=[], chat_metadata={}; let id='chat-a'; export const getCurrentChatId=()=>id; export function changeApi(){main_api='openai'} export function changeChat(){id='chat-b'}`);
     await writeFile(join(dir, 'public/scripts/group-chats.js'), `export let selected_group=null;`);
+    await writeFile(join(dir, 'public/scripts/power-user.js'), `export const power_user={experimental_macro_engine:false};`);
     for (const [path, entries] of modules) {
         await mkdir(join(dir, 'public/scripts', path, '..'), { recursive: true });
         const relative = path.includes('/') ? '../../events.js' : './events.js';
@@ -34,7 +35,8 @@ async function fixture(t, { selected = true, omit, mismatch, reverse = false } =
                 bindings['${slot}']=callback;
                 ${omit === slot ? '' : `registerCoreGenerationListener('${slot}','${event}',(...args)=>calls.push('legacy:${slot}'),${mismatch === slot ? '()=>{}' : 'callback'});`}
             }`).join('\n')}
-            export const getStsyncCoreGenerationBindings=()=>Object.freeze({...bindings});`);
+            export const getStsyncCoreGenerationBindings=()=>Object.freeze({...bindings});
+            ${path === 'macros.js' ? 'const macroProfile=Object.freeze({initialized:true,experimental:false}); export const getStsyncMacroEngineProfile=()=>macroProfile;' : ''}`);
     }
     const bootstrap = await load('public/scripts/stsync-core-event-bootstrap.js');
     if (selected) bootstrap.selectOfflineCoreEventProfile();

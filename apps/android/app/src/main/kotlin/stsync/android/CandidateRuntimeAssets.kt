@@ -48,7 +48,7 @@ internal class CandidateRuntimeAssets private constructor(
     }
 
     companion object {
-        const val BASELINE_HASH = "91ab40e83993362f18a90651b72cee6f128f2518db2e86c841e088c3ce42a934"
+        const val BASELINE_HASH = "34c244517306c85e2d1adbbe5a6895cce4aa83a17c38163a75183dad96f7f185"
         const val MARKER_HASH = "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c"
         const val UPSTREAM = "06bde939fb1e9c4c8d8641d810f0a916b5bce127"
         const val MARKER_NAME = "OFFLINE_FIXTURE_ONLY.json"
@@ -67,7 +67,7 @@ internal class CandidateRuntimeAssets private constructor(
             val metadata = manifest.getJSONObject("candidate")
             require(metadata.getInt("schema") == 1 && metadata.getString("baselineDigest") == BASELINE_HASH &&
                 metadata.getString("markerDigest") == MARKER_HASH && metadata.getString("upstreamCommit") == UPSTREAM &&
-                manifest.getString("sourceCommit") == UPSTREAM && metadata.getInt("patchCount") == 21 &&
+                manifest.getString("sourceCommit") == UPSTREAM && metadata.getInt("patchCount") == 22 &&
                 metadata.getInt("outputCount") == 69 && metadata.getBoolean("partialTree") &&
                 !metadata.getBoolean("productionEnabled")) { "候选资产资格或来源不匹配" }
             val raw = read("candidate-baseline.json")

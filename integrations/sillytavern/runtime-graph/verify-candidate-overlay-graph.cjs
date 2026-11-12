@@ -173,10 +173,13 @@ function verifyOverlay(upstreamArg, patchedArg, baseline, manifest) {
             }
         }
     }
-    if (staticSet.size !== 20 || seen.size !== 181 || edges.length !== 1016
+    if (staticSet.size !== 20 || seen.size !== 181 || edges.length !== 1017
         || dynamic.length !== 2 || edges.filter(edge => !edge.resolved).length !== 27) {
         throw new Error(`Candidate fixed graph count guard failed: ${staticSet.size}/${seen.size}/${edges.length}/${dynamic.length}/${edges.filter(edge => !edge.resolved).length}`);
     }
+    const macroModeEdges = edges.filter(edge => edge.from === 'public/scripts/stsync-core-event-profile.js' &&
+        edge.resolved === 'public/scripts/power-user.js' && edge.kind === 'dynamic-literal');
+    if (macroModeEdges.length !== 1) throw new Error('Candidate macro-mode fixed import edge mismatch');
     const outputs = [...baseline.files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
     return {
         schemaVersion: 1,

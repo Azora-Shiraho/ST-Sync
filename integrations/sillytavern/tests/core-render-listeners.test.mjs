@@ -26,3 +26,14 @@ test('actual initialized binding getters return frozen exact callback identities
 test('legacy optional state event source still permits non-runtime initialization',()=>{const h=harness(false);h.c.eventSource=undefined;h.load('macros/definitions/state-macros.js');vm.runInContext('registerStateMacros()',h.c);assert.equal(h.macros.get('lastGenerationType')(),'');});
 test('new macro engine does not create legacy slot',()=>{const h=harness();h.c.power_user.experimental_macro_engine=true;h.load('macros.js');vm.runInContext('initMacros()',h.c);assert.equal(h.rows.length,0);assert.equal(Object.keys(vm.runInContext('getStsyncCoreGenerationBindings()',h.c)).length,0);});
 test('default PromptManager init retains debounce and real non-openai no-op',async()=>{const h=harness(false);prompt(h);const f=h.legacy.find(x=>x.e==='MESSAGE_RECEIVED').f;f();assert.equal(h.timers.length,1);await h.tick();assert.equal(h.rows.length,0);});
+
+for (const experimental of [true,false]) {
+ test(`actual ${experimental?'new':'legacy'} initializer does not certify a partial macro-system failure`,()=>{
+  const h=harness();h.c.power_user.experimental_macro_engine=experimental;
+  h.c.initRegisterMacros=()=>{throw Error('actual registration boundary failed')};
+  h.load('macros.js');
+  assert.throws(()=>vm.runInContext('initMacros()',h.c),/actual registration boundary failed/);
+  const proof=h.getStsyncMacroEngineProfile();assert.equal(proof.initialized,false);assert.ok(Object.isFrozen(proof));
+  assert.throws(()=>vm.runInContext('initMacros()',h.c),/core-profile-macro-initialized-once/);
+ });
+}

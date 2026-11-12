@@ -41,7 +41,8 @@ try {
         assert.equal(report.originalInputsVerified, baseline.files.filter(row => row.input_sha256 !== null).length);
         assert.equal(report.staticReachableCount, 20);
         assert.equal(report.literalImportReachableCount, 181);
-        assert.equal(report.edges.length, 1016);
+        assert.equal(report.edges.length, 1017);
+        assert.equal(report.edges.filter(edge => edge.from === 'public/scripts/stsync-core-event-profile.js' && edge.resolved === 'public/scripts/power-user.js' && edge.kind === 'dynamic-literal').length, 1);
         assert.equal(report.productionEnabled, false);
         assert.equal(report.runtimeExecuted, false);
         assert.equal(report.runtimeClosureComplete, false);

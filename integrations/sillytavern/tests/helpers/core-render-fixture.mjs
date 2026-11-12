@@ -31,7 +31,7 @@ export function harness(enabledOrOptions = true, options = {}) {
  }
  vm.runInContext(source('stsync-core-render-timer.js', root),c);
  const scope={assertContext(){if(c.main_api!=='textgenerationwebui'||currentChat!=='chat-a')throw Error('profile context changed');},spawn:f=>Promise.resolve().then(()=>f(scope))};
- return {c,scope,rows,legacy,timers,macros,counters,sourceRoot:root,getStsyncCoreGenerationBindings:()=>vm.runInContext('getStsyncCoreGenerationBindings()',c),setChat:x=>currentChat=x,load:(file)=>vm.runInContext(source(file,root),c),tick:async()=>{await Promise.resolve();for(const t of timers.splice(0))if(!t.cancelled){counters.fired++;t.f();}await Promise.resolve();}};
+ return {c,scope,rows,legacy,timers,macros,counters,sourceRoot:root,getStsyncCoreGenerationBindings:()=>vm.runInContext('getStsyncCoreGenerationBindings()',c),getStsyncMacroEngineProfile:()=>vm.runInContext('getStsyncMacroEngineProfile()',c),setChat:x=>currentChat=x,load:(file)=>vm.runInContext(source(file,root),c),tick:async()=>{await Promise.resolve();for(const t of timers.splice(0))if(!t.cancelled){counters.fired++;t.f();}await Promise.resolve();}};
 }
 
 export function prompt(h){h.load('PromptManager.js');vm.runInContext("globalThis.manager=new PromptManager();manager.sanitizeServiceSettings=()=>{};manager.hidePopup=()=>{};manager.clearEditForm=()=>{};manager.clearInspectForm=()=>{};manager.log=()=>{};manager.init({promptOrder:{strategy:'character'}},{});",h.c);return h.rows.find(x=>x.slot==='promptManager.messageReceived')?.owned;}

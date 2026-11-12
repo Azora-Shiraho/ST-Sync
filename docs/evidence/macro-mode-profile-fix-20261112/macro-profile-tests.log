@@ -1,0 +1,235 @@
+✔ all six real normal-path callbacks share exact roster and actual save/render descendants (137.981417ms)
+✔ closing shared admission still drains actual accepted reasoning save and later render child (36.446147ms)
+✔ real reasoning context change during compression cannot send another chat or seal success (52.30161ms)
+✔ actual logprobs timer failure poisons shared completion even when rejection is falsy (67.185637ms)
+✔ actual strict generation ended chain delegates to real shared profile and reasoning cleanup (76.808792ms)
+✔ unknown dynamic once cannot reuse a successfully sealed real core roster (62.660607ms)
+✔ actual new macro mode seals only its exact initialized roster (61.017855ms)
+✔ sealed new macro mode rejects and latches switching (53.512303ms)
+✔ mode changed after actual new initialization is rejected at seal (175.412365ms)
+✔ actual legacy macro mode seals only its exact initialized roster (41.251681ms)
+✔ sealed legacy macro mode rejects and latches switching (60.437391ms)
+✔ mode changed after actual legacy initialization is rejected at seal (56.546295ms)
+✔ new mode refuses an additional legacy macro identity instead of accepting a generic count (32.101003ms)
+✔ new mode still requires the actual state macro identity (49.610974ms)
+✔ legacy mode cannot pass by presenting a new-mode empty legacy binding map (44.838397ms)
+✔ same-slot wrong actual callback identity rejects seal (34.040706ms)
+✔ actual pinned upstream default power_user selects new-engine startup without preference rewrite (53.340486ms)
+✔ partial new macro initialization cannot seal a profile (40.387355ms)
+✔ partial legacy macro initialization cannot seal a profile (69.146457ms)
+✔ non-boolean macro preference true cannot certify initialization (44.690139ms)
+✔ non-boolean macro preference 1 cannot certify initialization (35.954781ms)
+✔ non-boolean macro preference undefined cannot certify initialization (38.518087ms)
+✔ replacing the captured mode proof after seal invalidates the live profile (32.033947ms)
+[DEPRECATED] MacrosParser.registerMacro is deprecated and will be removed in a future version. Use macros.registry.registerMacro (from scripts/macros/macro-system.js) or substituteParams({ dynamicMacros }) instead. Arguments: [Arguments] {
+  '0': 'isMobile',
+  '1': [Function (anonymous)],
+  '2': 'Returns "true" if the user is on a mobile device, "false" otherwise.'
+}
+[DEPRECATED] MacrosParser.registerMacro is deprecated and will be removed in a future version. Use macros.registry.registerMacro (from scripts/macros/macro-system.js) or substituteParams({ dynamicMacros }) instead. Arguments: [Arguments] {
+  '0': 'lastGenerationType',
+  '1': [Function (anonymous)],
+  '2': 'Returns the type of the last generation (e.g., "normal", "swipe", "continue", "impersonate", "quiet").'
+}
+[DEPRECATED] MacrosParser.get is deprecated and will be removed in a future version. Use macros.registry.getMacro (from scripts/macros/macro-system.js) instead. Arguments: [Arguments] { '0': 'lastGenerationType' }
+[DEPRECATED] MacrosParser.registerMacro is deprecated and will be removed in a future version. Use macros.registry.registerMacro (from scripts/macros/macro-system.js) or substituteParams({ dynamicMacros }) instead. Arguments: [Arguments] {
+  '0': 'isMobile',
+  '1': [Function (anonymous)],
+  '2': 'Returns "true" if the user is on a mobile device, "false" otherwise.'
+}
+[DEPRECATED] MacrosParser.registerMacro is deprecated and will be removed in a future version. Use macros.registry.registerMacro (from scripts/macros/macro-system.js) or substituteParams({ dynamicMacros }) instead. Arguments: [Arguments] {
+  '0': 'lastGenerationType',
+  '1': [Function (anonymous)],
+  '2': 'Returns the type of the last generation (e.g., "normal", "swipe", "continue", "impersonate", "quiet").'
+}
+[DEPRECATED] MacrosParser.registerMacro is deprecated and will be removed in a future version. Use macros.registry.registerMacro (from scripts/macros/macro-system.js) or substituteParams({ dynamicMacros }) instead. Arguments: [Arguments] {
+  '0': 'isMobile',
+  '1': [Function (anonymous)],
+  '2': 'Returns "true" if the user is on a mobile device, "false" otherwise.'
+}
+[DEPRECATED] MacrosParser.registerMacro is deprecated and will be removed in a future version. Use macros.registry.registerMacro (from scripts/macros/macro-system.js) or substituteParams({ dynamicMacros }) instead. Arguments: [Arguments] {
+  '0': 'lastGenerationType',
+  '1': [Function (anonymous)],
+  '2': 'Returns the type of the last generation (e.g., "normal", "swipe", "continue", "impersonate", "quiet").'
+}
+[DEPRECATED] MacrosParser.registerMacro is deprecated and will be removed in a future version. Use macros.registry.registerMacro (from scripts/macros/macro-system.js) or substituteParams({ dynamicMacros }) instead. Arguments: [Arguments] {
+  '0': 'isMobile',
+  '1': [Function (anonymous)],
+  '2': 'Returns "true" if the user is on a mobile device, "false" otherwise.'
+}
+[DEPRECATED] MacrosParser.registerMacro is deprecated and will be removed in a future version. Use macros.registry.registerMacro (from scripts/macros/macro-system.js) or substituteParams({ dynamicMacros }) instead. Arguments: [Arguments] {
+  '0': 'lastGenerationType',
+  '1': [Function (anonymous)],
+  '2': 'Returns the type of the last generation (e.g., "normal", "swipe", "continue", "impersonate", "quiet").'
+}
+✔ actual legacy and current macro functions both update state; dry run and chat reset retained (16.449295ms)
+✔ state macro owned registration failures are not swallowed by legacy optional catch (3.899362ms)
+✔ actual PromptManager init installs owned callback and waits actual render no-op timer (12.246946ms)
+✔ actual PromptManager callback rejects API switch before real detached render chain (9.95814ms)
+✔ actual logprobs init and real UI render timer remain owned (4.700628ms)
+✔ logprobs refuses changed chat and unsupported entry (3.57726ms)
+✔ owned debounce settles superseded owner and ignores retained stale timer (3.029035ms)
+✔ owned render throw and async reject propagate; expired spawn cancels timer (7.473791ms)
+✔ default real macro and logprobs registration stays legacy (14.691043ms)
+✔ actual initialized binding getters return frozen exact callback identities (8.869364ms)
+✔ legacy optional state event source still permits non-runtime initialization (2.357085ms)
+✔ new macro engine does not create legacy slot (2.805533ms)
+✔ default PromptManager init retains debounce and real non-openai no-op (7.466313ms)
+✔ actual new initializer does not certify a partial macro-system failure (3.558523ms)
+✔ actual legacy initializer does not certify a partial macro-system failure (3.198222ms)
+✔ real Generate uses startup seal, six core callbacks and strict persistence on one shared chat (138.951821ms)
+✔ real tokens persistence stays owned after real ended callback (79.691863ms)
+✔ real prompts persistence stays owned after real ended callback (56.270378ms)
+✔ real reasoning compression child and real render timer children hold normal generation (51.352483ms)
+✔ real joint normal chain refuses composer drift during ping before persistence (53.751495ms)
+✔ real joint normal chain refuses context drift during ping before persistence (45.331813ms)
+✔ real reasoning descendant rejects changed context before strict HTTP save (46.490968ms)
+✔ real ended callback descendant failure is sticky and prevents cache success (69.627911ms)
+✔ actual strict reasoning save rejection poisons generation and shared core completion (47.330995ms)
+✔ actual editor roster owns PromptManager/logprobs timers and safe updated reasoning (52.881448ms)
+✔ unknown edit listener and raw reasoning listener are rejected (115.958086ms)
+✔ actual editor timer context drift and render error poison completion (71.697945ms)
+✔ actual updated callback permits only no-mutation parser branches and preserves legacy autosave (11.718027ms)
+✔ actual event-save entry rejects forged scopes and completed authentic scope (41.34184ms)
+✔ accepted actual generation reasoning save drains after ordinary scheduler admission closes (43.671022ms)
+✔ authentic event scope validates context after save awaits and becomes invalid after failure (49.025175ms)
+✔ synchronous abort revokes pending real render timers and preserves first falsy failure (230.692521ms)
+✔ synchronous abort prevents a real reasoning save after compression has awaited (57.459849ms)
+✔ startup topology seals before API/chat context exists; operation freeze validates later context (225.290603ms)
+Event emitted: chat_id_changed
+✔ startup seal permits pre-operation chat transition then freezes actual current context (139.720371ms)
+✔ startup topology ready is not generation admission (108.925908ms)
+✔ startup seal still rejects callback identity mismatch (188.613519ms)
+✔ operation context freezes only once (76.235015ms)
+(node:17) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+Chat Completions: saving token cache
+✔ real scheduler, edit gate and generation ownership precede actual nine-domain shutdown (180.927552ms)
+✔ stale identity rejects final export and shuts server despite browser failure (64.614268ms)
+✔ timeout and cancellation stay terminal after accepted late generation finishes (105.30773ms)
+✔ falsy final-save failure cannot produce a scoped success or reopen writers (85.384334ms)
+Chat Completions: saving token cache
+✔ invalid budgets are rejected before touching actual admissions (106.873765ms)
+Chat Completions: saving token cache
+✔ server page fence refuses both old-document requests after close and tickets from another process (102.554522ms)
+✔ cancellation while final work is running cannot accept its late receipt (87.142773ms)
+Chat Completions: saving token cache
+✔ participant methods are captured and all browser admissions close synchronously (113.756925ms)
+Chat Completions: saving token cache
+✔ elapsed deadlines are checked even before the timer gets an event-loop turn (209.849192ms)
+✔ first falsy browser failure survives a later abort and late completion (340.988857ms)
+Event emitted: settings_updated
+✔ actual normal Generate, staged message edit and shared real callbacks precede nine server drains (164.440252ms)
+✔ failure closing one root still synchronously attempts every browser admission (0.972405ms)
+✔ actual joint cancellation during generation cannot accept late completion (86.941104ms)
+Event emitted: settings_updated
+✔ actual joint cancellation during final-cache cannot accept late completion (141.094788ms)
+Event emitted: settings_updated
+✔ actual shared edit descendant failure prevents final save and closes nine server domains (77.066712ms)
+✔ accepted actual Generate reasoning save survives closed ordinary scheduler without a forged bypass (97.578519ms)
+Event emitted: settings_updated
+✔ controller cancellation synchronously revokes pending actual edit DOM timer scope (101.39258ms)
+Event emitted: settings_updated
+✔ real native input capture closes synchronously before any other admission, including inert reentry (101.931229ms)
+Event emitted: settings_updated
+✔ actual ordinary cache write remains tracked until storage drain last, with server still open (110.19054ms)
+Event emitted: settings_updated
+✔ actual stale-input fails closed across all browser authorities (127.593511ms)
+Event emitted: settings_updated
+✔ actual cache-driver-failure fails closed across all browser authorities (80.248681ms)
+Event emitted: settings_updated
+✔ actual cache participant receipt clone cannot substitute for its private completion (94.524111ms)
+Event emitted: settings_updated
+✔ server failure revokes already-drained real browser receipts and never reopens input (79.936491ms)
+Event emitted: settings_updated
+✔ remaining absolute deadline includes real storage drain and rejects expired receipt before server success (71.365305ms)
+Event emitted: settings_updated
+✔ delayed server rejects browser-abort after browser drain (110.310756ms)
+Event emitted: settings_updated
+✔ returned local result loses acceptance after browser-abort (158.53484ms)
+Event emitted: settings_updated
+✔ delayed server rejects document-replacement after browser drain (90.982958ms)
+Event emitted: settings_updated
+✔ returned local result loses acceptance after document-replacement (102.841023ms)
+Event emitted: settings_updated
+✔ delayed server rejects root-replacement after browser drain (92.718162ms)
+Event emitted: settings_updated
+✔ returned local result loses acceptance after root-replacement (110.870692ms)
+Event emitted: settings_updated
+✔ delayed server rejects input-revocation after browser drain (84.937348ms)
+Event emitted: settings_updated
+✔ returned local result loses acceptance after input-revocation (153.549464ms)
+Event emitted: settings_updated
+✔ delayed server rejects cache-revocation after browser drain (126.915983ms)
+Event emitted: settings_updated
+✔ returned local result loses acceptance after cache-revocation (143.775982ms)
+Event emitted: settings_updated
+✔ delayed server rejects draft-revocation after browser drain (121.980861ms)
+Event emitted: settings_updated
+✔ returned local result loses acceptance after draft-revocation (205.305201ms)
+Event emitted: settings_updated
+✔ delayed server rejects draft-storage-tamper after browser drain (98.843639ms)
+Event emitted: settings_updated
+✔ returned local result loses acceptance after draft-storage-tamper (77.979699ms)
+Event emitted: settings_updated
+✔ actual Generate clear, Ross listener and draft flush precede upload business completion and nine drains (79.538114ms)
+Event emitted: settings_updated
+✔ joint draft storage-write fails closed without server success (92.867616ms)
+✔ joint draft synthetic-input fails closed without server success (77.310945ms)
+✔ joint draft forged-clear fails closed without server success (75.590647ms)
+Event emitted: settings_updated
+✔ joint draft cloned-receipt fails closed without server success (100.546647ms)
+Event emitted: settings_updated
+✔ absolute deadline includes synchronous draft storage work before server closure (97.466086ms)
+Event emitted: settings_updated
+✔ draft context change while actual generation is awaiting cannot be adopted as final state (91.039556ms)
+Event emitted: settings_updated
+✔ real source multipart and actual create route join account storage and nine drains: none (105.190638ms)
+Event emitted: settings_updated
+✔ real source multipart and actual create route join account storage and nine drains: truncated (141.476641ms)
+Event emitted: other
+Event emitted: generation_started
+✔ default shared source keeps legacy listeners and does not allow late upgrade (196.985757ms)
+✔ fixed exact module roster seals with explicit zero-listener events (99.486777ms)
+✔ on on selected event poisons even when caught (116.803888ms)
+✔ once on selected event poisons even when caught (123.506828ms)
+✔ makeFirst on selected event poisons even when caught (72.970844ms)
+✔ makeLast on selected event poisons even when caught (81.285227ms)
+✔ removeListener on selected event poisons even when caught (70.521849ms)
+✔ onOwned on selected event poisons even when caught (53.784208ms)
+✔ direct selected registry mutation is sticky (72.624704ms)
+✔ direct selected registry mutation is sticky (61.402637ms)
+✔ direct selected registry mutation is sticky (59.175243ms)
+✔ direct selected registry mutation is sticky (47.013933ms)
+✔ direct selected registry mutation is sticky (66.277419ms)
+✔ direct selected registry mutation is sticky (81.284878ms)
+Event emitted: unrelated
+Event emitted: unrelated
+✔ unrelated registration remains legacy but cannot bypass selected profile (58.033295ms)
+✔ missing, impersonated or reordered module identity rejects seal (50.082734ms)
+✔ missing, impersonated or reordered module identity rejects seal (53.072861ms)
+✔ missing, impersonated or reordered module identity rejects seal (39.07203ms)
+✔ fire-and-forget ended descendants are drained (68.727133ms)
+✔ descendant rejection including undefined remains latched (87.108862ms)
+✔ API change during delayed child rejects before mutation (88.846481ms)
+✔ stale retained scope cannot create later work or reset profile (66.416093ms)
+✔ selected emission before seal permanently rejects (48.258571ms)
+✔ seal is single use (67.825496ms)
+✔ timeout stays failed after late task completion (89.695014ms)
+✔ context transition notification poisons even if current identity appears unchanged (57.242631ms)
+✔ unselected descendant event rejects and poisons (53.174448ms)
+✔ duplicate registration is sticky (65.443707ms)
+✔ legacy selected registration before seal is sticky (44.11974ms)
+✔ reentrant drain from listener poisons profile (58.81647ms)
+✔ stage5 readiness and owned emission explicitly delegate selected events only (45.599357ms)
+✔ stage5 interop cannot declare the whole shared emitter audited (48.626962ms)
+✔ stage5 interop cannot emit unsupported event through owned helper (42.121881ms)
+✔ actual ignored async emit failure is observed and prevents successful drain (63.367182ms)
+ℹ tests 142
+ℹ suites 0
+ℹ pass 142
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5697.212548

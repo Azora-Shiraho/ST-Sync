@@ -54,11 +54,12 @@ export async function generationListenersFixture(t,options={}) {
   requireOwnedReady:ownership.requireOwnedReady,emitOwned:ownership.emitOwned,
   requireCoreProfileReady:profile.requireCoreProfileReady,isCoreProfileEmitter:profile.isCoreProfileEmitter,
   freezeCoreGenerationContext:profile.freezeCoreGenerationContext,assertLiveCoreEventScope:profile.assertLiveCoreEventScope});
+ c.power_user.experimental_macro_engine = options.experimentalMacroEngine ?? false;
  c.power_user.reasoning={auto_parse:true,prefix:'<think>',suffix:'</think>'};
  const shared={};for(const name of ['settingsReady','main_api','streamingProcessor','this_chid','selected_group','chat','chat_metadata','getCurrentChatId'])Object.defineProperty(shared,name,{enumerable:true,get:()=>c[name],set:value=>{c[name]=value;}});
  const renderOptions={sourceRoot:candidate,event_types:api.event_types,eventSource:api.eventSource,
   registerCoreGenerationListener:api.registerCoreGenerationListener,isCoreGenerationProfileEnabled:api.isCoreGenerationProfileEnabled,
-  globals:{console:quiet},appState:shared};
+  globals:{console:quiet,power_user:c.power_user},appState:shared};
  const macros=harness(renderOptions);macros.load('macros.js');vm.runInContext('initMacros()',macros.c);
  const stateMacros=harness(renderOptions);stateMacros.load('macros/definitions/state-macros.js');vm.runInContext('registerStateMacros()',stateMacros.c);
  const reasoning=reasoningSetup({registerCoreGenerationListener:api.registerCoreGenerationListener,event_types:api.event_types,
@@ -71,8 +72,9 @@ export async function generationListenersFixture(t,options={}) {
  Object.assign(state.modules,{macros,stateMacros,reasoning,promptManager:manager,logprobs});
  for(const [path,name]of [['macros.js','macros'],['macros/definitions/state-macros.js','stateMacros'],['reasoning.js','reasoning'],['PromptManager.js','promptManager'],['logprobs.js','logprobs']]){
   await mkdir(join(directory,'public/scripts',path,'..'),{recursive:true});
-  await writeFile(join(directory,'public/scripts',path),`export function getStsyncCoreGenerationBindings(){return globalThis[${JSON.stringify(key)}].modules[${JSON.stringify(name)}].getStsyncCoreGenerationBindings();}`);
+  await writeFile(join(directory,'public/scripts',path),`export function getStsyncCoreGenerationBindings(){return globalThis[${JSON.stringify(key)}].modules[${JSON.stringify(name)}].getStsyncCoreGenerationBindings();}${name === 'macros' ? `export function getStsyncMacroEngineProfile(){return globalThis[${JSON.stringify(key)}].modules.macros.getStsyncMacroEngineProfile();}` : ''}`);
  }
+ await writeFile(join(directory,'public/scripts/power-user.js'),`export const power_user=globalThis[${JSON.stringify(key)}].modules.macros.c.power_user;`);
  await writeFile(join(directory,'public/script.js'),`const state=globalThis[${JSON.stringify(key)}].app;
  export let main_api=state.main_api,settingsReady=state.settingsReady,this_chid=state.this_chid,streamingProcessor=state.streamingProcessor,chat=state.chat,chat_metadata=state.chat_metadata;
  export const getCurrentChatId=()=>state.getCurrentChatId();
