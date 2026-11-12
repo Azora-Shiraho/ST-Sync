@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="stsync.android.PrivateDiagnosticSessionTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-11-12T09:34:31" hostname="869566908ca0" time="0.217">
+  <properties/>
+  <testcase name="uidBoundary" classname="stsync.android.PrivateDiagnosticSessionTest" time="0.022"/>
+  <testcase name="rejectsProductionClaim" classname="stsync.android.PrivateDiagnosticSessionTest" time="0.02"/>
+  <testcase name="rejectsRemoteLogin" classname="stsync.android.PrivateDiagnosticSessionTest" time="0.028"/>
+  <testcase name="beginUsesOnlyAdvertisedPage" classname="stsync.android.PrivateDiagnosticSessionTest" time="0.022"/>
+  <testcase name="closedBeforeReadyFails" classname="stsync.android.PrivateDiagnosticSessionTest" time="0.023"/>
+  <testcase name="failureClosesAndNeverClaims" classname="stsync.android.PrivateDiagnosticSessionTest" time="0.026"/>
+  <testcase name="currentFalseRevokes" classname="stsync.android.PrivateDiagnosticSessionTest" time="0.022"/>
+  <testcase name="rejectsUnadvertisedPage" classname="stsync.android.PrivateDiagnosticSessionTest" time="0.017"/>
+  <testcase name="cancellationIsIdempotent" classname="stsync.android.PrivateDiagnosticSessionTest" time="0.019"/>
+  <testcase name="rejectsUnknownFields" classname="stsync.android.PrivateDiagnosticSessionTest" time="0.018"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
