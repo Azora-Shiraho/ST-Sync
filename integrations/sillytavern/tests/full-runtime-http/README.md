@@ -8,7 +8,7 @@
 
 固定上游为 SillyTavern 1.19.0、提交 06bde939fb1e9c4c8d8641d810f0a916b5bce127。根树 9218207b1e3bfe78224afe10e71ece3b8e79f572 来自[官方 Git commit 对象](https://api.github.com/repos/SillyTavern/SillyTavern/git/commits/06bde939fb1e9c4c8d8641d810f0a916b5bce127)的 tree.sha，保存记录内 verification.payload 的第一行亦绑定该树，不是 connector 查询提交时返回的 lookup sha。入口核对这些字段及 URL，并从 1010 个 blob 重新计算所有子树与根树，和[官方根树地址](https://api.github.com/repos/SillyTavern/SillyTavern/git/trees/9218207b1e3bfe78224afe10e71ece3b8e79f572)对应。未独立执行 PGP 签名验证，完整 JSON 由调用者提供，不纳入仓库。
 
-候选通过仓库 baseline.json 的固定 SHA-256 32ad8cb9917131d1e80f8f431dd3f79a76843316395f3b1d68fa5afe270b9a8b 校验 69 个输出与 33 个上游输入；原 OFFLINE_FIXTURE_ONLY.json 另以固定摘要复制，partial_tree 必须保持 true，代表候选资格未升级，不因物理源码副本完整而改写。离线 HTML 从已核验上游 HTML 精确生成并核对固定摘要。只复制列入清单的文件，不复制外来数据、插件、Git 工作目录或额外源码。全部 829 个锁路径、754 个不同归档按原解析位置准备；提取复用已审查的 runtime-graph 安全提取 API，保持完整 SRI、精确别名和预算检查。
+候选通过仓库 baseline.json 的固定 SHA-256 9faffb5403c2b85a3f33dca99d34aec18d875c47a05f50b8e427faacd8b9aa0a 校验 69 个输出与 33 个上游输入；原 OFFLINE_FIXTURE_ONLY.json 另以固定摘要复制，partial_tree 必须保持 true，代表候选资格未升级，不因物理源码副本完整而改写。离线 HTML 从已核验上游 HTML 精确生成并核对固定摘要。只复制列入清单的文件，不复制外来数据、插件、Git 工作目录或额外源码。全部 829 个锁路径、754 个不同归档按原解析位置准备；提取复用已审查的 runtime-graph 安全提取 API，保持完整 SRI、精确别名和预算检查。
 
 当前固定 Node 为现有已授权云端运行库 v24.22.1，ELF SHA-256 为 61ab14cd750fc24d5db53490ec5fc40f756e4b6e136b78cf7004265471d9bd1d。本入口没有将它和官方发行包重新比对，不将输入摘要、版本字符串或准备清单视为执行授权。仅在用户明确允许的云端验证范围内执行。
 

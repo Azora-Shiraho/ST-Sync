@@ -58,7 +58,7 @@ const capability=fs.readFileSync(0);
 check(capability.length===32 && hash(capability)===manifest.launchTokenSha256,'Missing one-use parent launch capability');
 capability.fill(0);
 check(manifest.sourceCommit==='06bde939fb1e9c4c8d8641d810f0a916b5bce127' && manifest.gitRootTree==='9218207b1e3bfe78224afe10e71ece3b8e79f572','Fixed source mismatch');
-check(manifest.baselineSha256==='32ad8cb9917131d1e80f8f431dd3f79a76843316395f3b1d68fa5afe270b9a8b','Fixed baseline mismatch');
+check(manifest.baselineSha256==='9faffb5403c2b85a3f33dca99d34aec18d875c47a05f50b8e427faacd8b9aa0a','Fixed baseline mismatch');
 check(manifest.nodeSha256==='61ab14cd750fc24d5db53490ec5fc40f756e4b6e136b78cf7004265471d9bd1d' && hash(fs.readFileSync(checked(process.execPath)))===manifest.nodeSha256,'Node binary mismatch');
 for(const key of ['productionEnabled','sourceQualified','exportReady','instanceBootstrap'])check(manifest[key]===false,'Qualification must remain false');
 check(manifest.dependencies.lockedPaths===829 && manifest.dependencies.uniqueArchives===754 && manifest.installedFiles.length===24245,'Fixed dependency counts required');

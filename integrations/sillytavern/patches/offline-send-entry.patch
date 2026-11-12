@@ -1,0 +1,17 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -1772,6 +1772,14 @@
+     if (is_send_press) return;
+     if (isExecutingCommandsFromChatInput) return;
+ 
++    // The offline profile rejects ownerless Generate calls. Route the real send
++    // action through its admitted normal-generation owner, never widen scope.
++    if (isOfflineGenerationStartup()) {
++        hideSwipeButtons();
++        try { return await generateNormalForSync(); }
++        finally { showSwipeButtons(); }
++    }
++
+     hideSwipeButtons(); //Swipe buttons must be hidden now, otherwise concurrent generations are possible.
+ 
+     let generateType = 'normal';

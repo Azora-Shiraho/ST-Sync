@@ -72,20 +72,22 @@ class CandidateRuntimeAssetsTest {
         assertTrue(JSONObject(File(source, CandidateRuntimeAssets.MARKER_NAME).readText()).getBoolean("partial_tree"))
         assertFalse(BootstrapProtocol.RELEASE_ENABLED)
     }
-    @Test fun nineteenthPatchPreservesQualificationAndInstallsShutdownDrain() {
+    @Test fun twentiethPatchPreservesQualificationAndInstallsSendAndShutdown() {
         install()
         val baseline = JSONObject(assets.getValue("candidate-baseline.json").toString(Charsets.UTF_8))
-        assertEquals(19, baseline.getJSONArray("patches").length())
+        assertEquals(20, baseline.getJSONArray("patches").length())
         val main = File(source, "src/server-main.js").readText()
         assertTrue(main.contains("await stsyncScopedServerDrain.stopAndDrain();"))
         assertTrue(main.contains("process.exit(failedExit ? 1 : 0);"))
+        val script = File(source, "public/script.js").readText()
+        assertTrue(script.contains("try { return await generateNormalForSync(); }"))
         val marker = JSONObject(File(source, CandidateRuntimeAssets.MARKER_NAME).readText())
         assertFalse(marker.getBoolean("full_application_consistency"))
         assertFalse(marker.getBoolean("production_enabled"))
         assertTrue(marker.getBoolean("partial_tree"))
     }
-    @Test fun priorEighteenPatchMetadataCannotPassNewIdentity() {
-        mutateMetadata { it.put("patchCount", 18) }
+    @Test fun priorNineteenPatchMetadataCannotPassNewIdentity() {
+        mutateMetadata { it.put("patchCount", 19) }
         rejected { load() }
     }
     @Test fun stockCannotBeMistakenForInstalledCandidate() { rejected { load().verifyInstalled(source) } }

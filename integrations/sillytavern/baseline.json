@@ -20,7 +20,7 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "62436f578f7a7d1cf77b70ca1e07bbfda03d21a847cba2bc256c11090e45fdd3"
+      "output_sha256": "796b89644a171741b0d3cec4055dc6849aa198b53d6431e233fdd40473cf8442"
     },
     {
       "path": "public/scripts/PromptManager.js",
@@ -495,6 +495,10 @@
     {
       "path": "patches/shutdown-drain.patch",
       "sha256": "d96fe81e21b40f118830023edb2d4ed9b466cb7cdc6106fcab218f80cb3e5c65"
+    },
+    {
+      "path": "patches/offline-send-entry.patch",
+      "sha256": "0816a70dbf3ca1a70c302e9dd4ad4e696535f15f9754312c2a9e1c809d6fa411"
     }
   ]
 }

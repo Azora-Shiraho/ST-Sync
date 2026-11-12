@@ -45,33 +45,27 @@ class PreparationTests(unittest.TestCase):
         self.assertFalse(marker['full_application_consistency'])
         self.assertTrue(marker['partial_tree'])
 
+    def assert_patch_required(self, name):
+        candidate, manifest = self.candidate_tools()
+        index = next(i for i, item in enumerate(manifest['patches']) if item['path'] == name)
+        manifest['patches'].pop(index)
+        (candidate / 'baseline.json').write_text(json.dumps(manifest))
+        with mock.patch.object(module, 'ROOT', candidate):
+            with self.assertRaisesRegex(ValueError, 'Patched output hash mismatch'):
+                module.prepare(self.source, self.output)
+
     def test_chat_import_patch_is_retained_and_missing_patch_cannot_pass_hashes(self):
-        self.assertEqual(MANIFEST['patches'][-3]['path'], 'patches/chat-import-closure.patch')
-        self.assertEqual(MANIFEST['patches'][-4]['path'], 'patches/chat-mutation-closure.patch')
-        candidate, manifest = self.candidate_tools()
-        manifest['patches'].pop(-3)
-        (candidate / 'baseline.json').write_text(json.dumps(manifest))
-        with mock.patch.object(module, 'ROOT', candidate):
-            with self.assertRaisesRegex(ValueError, 'Patched output hash mismatch'):
-                module.prepare(self.source, self.output)
+        self.assert_patch_required('patches/chat-import-closure.patch')
 
-    def test_browser_import_order_tail_is_required_for_output_hashes(self):
-        self.assertEqual(MANIFEST['patches'][-2]['path'], 'patches/browser-import-order.patch')
-        candidate, manifest = self.candidate_tools()
-        manifest['patches'].pop(-2)
-        (candidate / 'baseline.json').write_text(json.dumps(manifest))
-        with mock.patch.object(module, 'ROOT', candidate):
-            with self.assertRaisesRegex(ValueError, 'Patched output hash mismatch'):
-                module.prepare(self.source, self.output)
+    def test_browser_import_order_is_required_for_output_hashes(self):
+        self.assert_patch_required('patches/browser-import-order.patch')
 
-    def test_shutdown_tail_is_required_for_output_hashes(self):
-        self.assertEqual(MANIFEST['patches'][-1]['path'], 'patches/shutdown-drain.patch')
-        candidate, manifest = self.candidate_tools()
-        manifest['patches'].pop()
-        (candidate / 'baseline.json').write_text(json.dumps(manifest))
-        with mock.patch.object(module, 'ROOT', candidate):
-            with self.assertRaisesRegex(ValueError, 'Patched output hash mismatch'):
-                module.prepare(self.source, self.output)
+    def test_shutdown_is_required_for_output_hashes(self):
+        self.assert_patch_required('patches/shutdown-drain.patch')
+
+    def test_offline_send_tail_is_required_for_output_hashes(self):
+        self.assertEqual(MANIFEST['patches'][-1]['path'], 'patches/offline-send-entry.patch')
+        self.assert_patch_required('patches/offline-send-entry.patch')
 
     def test_modified_input_rejected_before_output_creation(self):
         target = self.source / MANIFEST['files'][0]['path']
