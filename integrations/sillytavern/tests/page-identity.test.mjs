@@ -194,3 +194,30 @@ test('actual candidate startup enables stats only under its explicit flag and be
     }
     assert.ok(serverMain.indexOf('enableStatsDrain() : null') < serverMain.indexOf('await statsInit()'));
 });
+
+// Execute actual client entry and actual immutable document-header capture.
+// HTTP/authentication are boundary doubles here, not a full runtime claim.
+test('actual getClientVersion sends captured page headers and never bypasses missing/fake page fence', async () => {
+    const fence=new CandidatePageFence(), req=requestFor();
+    const page=browser(fence.renderDocument(req,template));
+    let called=false;
+    Object.assign(page.context, { console:{error(error){throw error;}}, $:()=>({text(){}}),
+        fetch:async(url,options)=>{
+            called=true;assert.equal(url,'/version');
+            assert.equal(options.headers['Content-Type'],undefined);
+            assert.equal(options.headers['X-CSRF-Token'],'existing-csrf');
+            assert.equal(options.headers['X-STSync-Page'],page.context.getRequestHeaders()['X-STSync-Page']);
+            let admitted=false;
+            const request={...req,path:'/version',headers:{'x-stsync-page':options.headers['X-STSync-Page']}};
+            fence.middleware(request,response(),()=>{admitted=true;});assert.equal(admitted,true);
+            for(const headers of [{},{'x-stsync-page':'Z'.repeat(43)}]) {
+                const denied=response();fence.middleware({...request,headers},denied,()=>assert.fail('unbound version request accepted'));
+                assert.equal(denied.statusCode,409);assert.equal(denied.body.error,'stsync-page-reload-required');
+            }
+            return {json:async()=>({agent:'fixture-agent',pkgVersion:'fixture-version'})};
+        }});
+    vm.runInContext(extract(main,'async function getClientVersion() {','\nexport function reloadMarkdownProcessor()'),page.context);
+    await vm.runInContext('getClientVersion()',page.context);
+    assert.equal(called,true);assert.equal(page.context.currentVersion,'fixture-version');
+    assert.equal(fence.diagnostic.state,'open');
+});
