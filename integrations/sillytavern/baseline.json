@@ -146,7 +146,7 @@
       "path": "public/scripts/stsync-core-event-profile.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "d922e4bca6bae82c2b6ffb3c24301bb5b4f396d3e553f01f928b18dd89827072"
+      "output_sha256": "cac0554ed3c4894375c9777fed4386d783d50db1fe7312fc62507a4b21736ce7"
     },
     {
       "path": "public/scripts/stsync-core-render-timer.js",
@@ -507,6 +507,10 @@
     {
       "path": "patches/macro-engine-profile.patch",
       "sha256": "ca6de50d8fd0099c020f925c572cbbde11565face93fa36b0a5aa71d908cc133"
+    },
+    {
+      "path": "patches/startup-listener-order.patch",
+      "sha256": "425f56e61d679453f17e89ebe4862c377bf3231f4d944e1c9aa34c7c586fa0bb"
     }
   ]
 }

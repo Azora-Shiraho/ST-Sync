@@ -1,0 +1,11 @@
+--- a/public/scripts/stsync-core-event-profile.js
++++ b/public/scripts/stsync-core-event-profile.js
+@@ -17,7 +17,7 @@
+     generate_after_combine_prompts: Object.freeze([]),
+     text_completion_settings_ready: Object.freeze([]),
+     generate_after_data: Object.freeze([]),
+-    message_received: Object.freeze(['reasoning.messageReceived', 'promptManager.messageReceived']),
++    message_received: Object.freeze(['promptManager.messageReceived', 'reasoning.messageReceived']),
+     character_message_rendered: Object.freeze(['logprobs.characterMessageRendered']),
+     generation_ended: Object.freeze(['reasoning.generationEnded']),
+     generation_stopped: Object.freeze(['reasoning.generationStopped']),
