@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Protocol owner for a single isolated runtime. No HTTP command initiation. */
 internal class PrivateDiagnosticSession(
     private val runtime: Runtime = NativeRuntime,
+    private val onTerminated: () -> Unit = {},
     private val deliver: (JSONObject) -> Unit,
 ) {
     internal interface Runtime {
@@ -42,6 +43,8 @@ internal class PrivateDiagnosticSession(
         if (!cancelled.compareAndSet(false, true)) return
         phase.set("failed")
         runCatching { runtime.close() }
+        // Every failure route owns the same bounded runtime shutdown.
+        runCatching { onTerminated() }
         // Never forward exception messages, raw IPC or credentials to diagnostics.
         runCatching { deliver(JSONObject().put("kind", "diagnostic-failed").put("reason", reason)
             .put("productionEligible", false).put("fullStateComplete", false).put("exportReady", false)) }

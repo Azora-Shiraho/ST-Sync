@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class PrivateDiagnosticController(private val context: Context, private val finished: () -> Unit) {
     private val used = AtomicBoolean(false)
     private val commands = Executors.newSingleThreadExecutor()
+    private val lifetime = PrivateDiagnosticLifetime(signal = { force -> EmbeddedNode.terminatePrivate(force) })
     @Volatile private var session: PrivateDiagnosticSession? = null
     @Volatile private var owner: IBinder? = null
     private val death = IBinder.DeathRecipient { cancel() }
@@ -25,7 +26,7 @@ internal class PrivateDiagnosticController(private val context: Context, private
         if (message.what == PREPARE) {
             if (!message.data.isEmpty || !used.compareAndSet(false, true)) return true
             owner = reply.binder
-            val current = PrivateDiagnosticSession { value ->
+            val current = PrivateDiagnosticSession(onTerminated = lifetime::cancel) { value ->
                 reply.send(Message.obtain().apply { what = EVENT; data = Bundle().apply { putString("event", value.toString()) } })
             }
             session = current
@@ -40,7 +41,7 @@ internal class PrivateDiagnosticController(private val context: Context, private
                     }
                     current.checkActive()
                     Thread({ current.readLoop() }, "diagnostic-private-reader").start()
-                    val exit = EmbeddedNode.runPrivate(directory.root.absolutePath, File(directory.root, "host.cjs").absolutePath)
+                    val exit = lifetime.run { EmbeddedNode.runPrivate(directory.root.absolutePath, File(directory.root, "host.cjs").absolutePath) }
                     current.runtimeExited(exit)
                 } catch (_: Exception) { current.cancel("isolated-startup-failed") }
                 finally { finished() }
@@ -62,7 +63,7 @@ internal class PrivateDiagnosticController(private val context: Context, private
         }
         return true
     }
-    fun cancel() { session?.cancel(); runCatching { EmbeddedNode.requestStop() } }
+    fun cancel() { session?.cancel(); lifetime.cancel() }
     fun close() { cancel(); owner?.let { runCatching { it.unlinkToDeath(death, 0) } }; commands.shutdownNow() }
     companion object {
         const val ACTION = "stsync.android.PRIVATE_DIAGNOSTIC"

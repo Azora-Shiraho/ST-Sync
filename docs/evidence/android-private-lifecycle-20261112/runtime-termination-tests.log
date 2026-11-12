@@ -1,0 +1,2 @@
+PASS actual IPC disconnect leaves HTTP live; bounded SIGTERM ends process/listener
+PASS actual IPC disconnect leaves HTTP live; bounded SIGTERM -> SIGKILL ends process/listener

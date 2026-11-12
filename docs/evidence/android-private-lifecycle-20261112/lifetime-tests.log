@@ -1,0 +1,8 @@
+PASS cancellation before private entry: no run and no signals
+PASS explicit-cancel: reader and runner joined; forced=0
+PASS reader-failure: reader and runner joined; forced=0
+PASS invalid-command: reader and runner joined; forced=0
+PASS caller-disconnected: reader and runner joined; forced=0
+PASS force-after-grace: reader and runner joined; forced=1
+PASS returned invocation: no late signal
+PASS 100 start/cancel races: no retained runner

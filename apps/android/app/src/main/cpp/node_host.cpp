@@ -21,6 +21,7 @@ std::atomic<bool> runtimeStarted{false};
 std::atomic<bool> privateBootstrapReady{false};
 // Stable JNI state values: 0 NOT_STARTED, 1 STARTING, 2 READY, 3 CLOSED.
 std::atomic<int> privateState{0};
+std::atomic<bool> privateRunActive{false};
 void closePrivateChannel() {
     std::lock_guard<std::mutex> lock(channelMutex);
     privateState.store(3);
@@ -125,6 +126,11 @@ int readPrivateFrame(std::string& output, int timeoutMs) {
 extern "C" JNIEXPORT void JNICALL Java_stsync_android_EmbeddedNode_requestStop(JNIEnv*, jobject) {
     kill(getpid(), SIGTERM);
 }
+extern "C" JNIEXPORT jboolean JNICALL Java_stsync_android_EmbeddedNode_terminatePrivate(JNIEnv*, jobject, jboolean force) {
+    // Never signal during preparation, after return, or in normal/tool mode.
+    if (!privateRunActive.load()) return JNI_FALSE;
+    return kill(getpid(), force ? SIGKILL : SIGTERM) == 0 ? JNI_TRUE : JNI_FALSE;
+}
 extern "C" JNIEXPORT jint JNICALL Java_stsync_android_EmbeddedNode_privateChannelState(JNIEnv*, jobject) { return privateState.load(); }
 extern "C" JNIEXPORT void JNICALL Java_stsync_android_EmbeddedNode_closePrivate(JNIEnv*, jobject) {
     closePrivateChannel();
@@ -157,10 +163,11 @@ static jint runNode(JNIEnv* env, jstring root, jstring script, bool privateMode)
     if (privateMode) {
         int expected = 0;
         if (!privateState.compare_exchange_strong(expected, 1)) return -1;
+        privateRunActive.store(true);
     }
     struct PrivateRunCleanup {
         bool active;
-        ~PrivateRunCleanup() { if (active) closePrivateChannel(); }
+        ~PrivateRunCleanup() { if (active) { privateRunActive.store(false); closePrivateChannel(); } }
     } cleanup{privateMode};
     // Never inherit caller-controlled IPC in ordinary or private mode.
     const bool polluted = getenv("NODE_CHANNEL_FD") || getenv("NODE_CHANNEL_SERIALIZATION_MODE");
