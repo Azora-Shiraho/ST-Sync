@@ -1,0 +1,190 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.11.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :app
+WARNING: The option setting 'android.overridePathCheck=true' is experimental.
+The current default is 'false'.
+
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:verifyCandidateAssets
+> Task :app:preBuild
+> Task :app:preDebugBuild
+> Task :app:generateDebugBuildConfig
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:preDebugUnitTestBuild
+> Task :app:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :app:mergeDebugShaders UP-TO-DATE
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:processDebugManifestForPackage
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets UP-TO-DATE
+> Task :app:processDebugResources
+> Task :app:packageDebugUnitTestForUnitTest
+> Task :app:generateDebugUnitTestConfig
+> Task :app:compileDebugKotlin
+> Task :app:compileDebugJavaWithJavac
+> Task :app:processDebugJavaRes UP-TO-DATE
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:compileDebugUnitTestKotlin
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:processDebugUnitTestJavaRes UP-TO-DATE
+> Task :app:testDebugUnitTest
+
+CandidateRuntimeAssetsTest > stockCannotBeMistakenForInstalledCandidate PASSED
+
+CandidateRuntimeAssetsTest > exactCandidateAppliesAll69OutputsAndReloadVerifiesThem PASSED
+
+CandidateRuntimeAssetsTest > missingMarkerRefusesCandidateVerification PASSED
+
+CandidateRuntimeAssetsTest > realSetupReuseRejectsStockAndTamperedCandidateEvenWithMatchingUpstreamReceipt PASSED
+
+CandidateRuntimeAssetsTest > modifiedStockInputIsRejectedBeforeAnyOverlayWrite PASSED
+
+CandidateRuntimeAssetsTest > reapplyingDoesNotOverwriteAnExistingCandidate PASSED
+
+CandidateRuntimeAssetsTest > runtimePreflightRejectsOldManagedStockWithoutChangingItsData PASSED
+
+CandidateRuntimeAssetsTest > missingOutputRefusesReuseOrStartup PASSED
+
+CandidateRuntimeAssetsTest > unexpectedNewCandidatePathIsRejectedBeforeAnyWrite PASSED
+
+CandidateRuntimeAssetsTest > baselineNamesSeparateStockFromSameUpstreamCandidate PASSED
+
+CandidateRuntimeAssetsTest > metadataCannotEnableProductionOrRemovePartialQualification PASSED
+
+CandidateRuntimeAssetsTest > changedBaselineCannotBeAcceptedByUpdatingManifestDigest PASSED
+
+CandidateRuntimeAssetsTest > partialStagingNeverMutatesActiveInstallationOrData PASSED
+
+CandidateRuntimeAssetsTest > assetTamperingFailsBeforeSourceChanges PASSED
+
+CandidateRuntimeAssetsTest > missingSourcesOrLicenseAssetFailsClosed PASSED
+
+CandidateRuntimeAssetsTest > extraOverlayEntryFailsEvenWithUpdatedArchiveDigest PASSED
+
+CandidateRuntimeAssetsTest > unrelatedImportedStockGetsNoCandidateQualification PASSED
+
+CandidateRuntimeAssetsTest > priorTwentyPatchMetadataCannotPassNewIdentity PASSED
+
+CandidateRuntimeAssetsTest > twentyFirstPatchPreservesQualificationAndInstallsPrivateParent PASSED
+
+CandidateRuntimeAssetsTest > actualStartRejectsLegacyStockEvenWhenOldRuntimeReportsReady PASSED
+
+CandidateRuntimeAssetsTest > upgradedMarkerCannotGrantQualification PASSED
+
+CandidateRuntimeAssetsTest > tamperedOutputRefusesReuseOrStartup PASSED
+
+CandidateRuntimeAssetsTest > outputSymlinkIsRejectedEvenWhenTargetBytesMatch PASSED
+
+PrivateDiagnosticSessionTest > uidBoundary PASSED
+
+PrivateDiagnosticSessionTest > rejectsProductionClaim PASSED
+
+PrivateDiagnosticSessionTest > rejectsRemoteLogin PASSED
+
+PrivateDiagnosticSessionTest > beginUsesOnlyAdvertisedPage PASSED
+
+PrivateDiagnosticSessionTest > closedBeforeReadyFails PASSED
+
+PrivateDiagnosticSessionTest > failureClosesAndNeverClaims PASSED
+
+PrivateDiagnosticSessionTest > currentFalseRevokes PASSED
+
+PrivateDiagnosticSessionTest > rejectsUnadvertisedPage PASSED
+
+PrivateDiagnosticSessionTest > cancellationIsIdempotent PASSED
+
+PrivateDiagnosticSessionTest > rejectsUnknownFields PASSED
+
+PrivateDiagnosticSourceTest > invalidManifestHashRejected PASSED
+
+PrivateDiagnosticSourceTest > linkedInstallationIsRejectedWithoutTouchingTarget PASSED
+
+PrivateDiagnosticSourceTest > missingInstallationCannotCreateRuntime PASSED
+
+PrivateDiagnosticSourceTest > trustedContextRootAliasIsResolvedButMissingSourceStillFails PASSED
+
+PrivateDiagnosticSourceTest > fixedAssetsIdentityAndBudget PASSED
+
+PrivateDiagnosticSourceTest > cancellationBeforeCopyCreatesNothing PASSED
+
+SetupStorageRecoveryTest > boundary128PinsCompletedOwnerDuringRecoveryTaskCreationAndRecovery PASSED
+
+SetupStorageRecoveryTest > boundary128KeepsReimportTaskAfterRollbackRemovesItsPendingPin PASSED
+
+SetupStorageRecoveryTest > uncommittedOnlyJournalRefusesRecoveryAndPreservesFiles PASSED
+
+SetupStorageRecoveryTest > rollbackBeforeRenames PASSED
+
+SetupStorageRecoveryTest > concurrentStoreObjectsSerializeDurableWrites PASSED
+
+SetupStorageRecoveryTest > rollbackReadsCommittedBackupRatherThanTornJournal PASSED
+
+SetupStorageRecoveryTest > missingOwnerRefusesHistoryMutationAndRecoveryWithoutGuessing PASSED
+
+SetupStorageRecoveryTest > rollbackAfterOldMoved PASSED
+
+SetupStorageRecoveryTest > committedTasksSurviveStoreReconstructionAndInterruptedStateTransition PASSED
+
+SetupStorageRecoveryTest > rollbackAfterOldAlreadyRestored PASSED
+
+SetupStorageRecoveryTest > rollbackFirstInstallPreservesNewStaging PASSED
+
+SetupStorageRecoveryTest > unknownOwnerStateRefusesRecoveryBeforeSourceMoves PASSED
+
+SetupStorageRecoveryTest > rollbackAfterNewActivated PASSED
+
+SetupStorageRecoveryTest > unfinishedAtomicWriteIsNotAdoptedAndNextStoreCommitRetainsKnownTask PASSED
+
+SetupStorageRecoveryTest > rollbackAfterNewRetained PASSED
+
+SetupStorageRecoveryTest > legacyBackupIsAuthoritativeAndFreshCommitSurvivesReconstruction PASSED
+
+SetupStorageRecoveryTest > completedJournalWithBackupAndInterruptedWriteKeepsActiveVersion PASSED
+
+SetupStorageRecoveryTest > softLimitKeeps128PendingOwnersAndNewRecoveryTask PASSED
+
+SetupStorageRecoveryTest > newOnlyHistoryAndCorruptCommittedHistoryRefuseWritesWithoutLoss PASSED
+
+EmbeddedSetupRecoveryPageTest > revokingPermissionAfterScanRefusesRealOuterSubmitWithoutCreatingTask PASSED
+
+EmbeddedSetupRecoveryPageTest > successfulPermissionCallWithoutPersistedGrantStillStopsBeforeScan PASSED
+
+EmbeddedSetupRecoveryPageTest > failedStartupRecoveryAlsoBlocksHistoryResumeConfirmationAndRestore PASSED
+
+EmbeddedSetupRecoveryPageTest > realTaskCompletionWithFailedInstanceReadKeepsPageAndOriginalData PASSED
+
+EmbeddedSetupRecoveryPageTest > restoredRealConfirmationRemainsDisabledAfterFailureUntilRetryFinishes PASSED
+
+EmbeddedSetupRecoveryPageTest > persistedGrantReadFailureStopsBeforeScanAndPreservesOriginalFiles PASSED
+
+EmbeddedSetupRecoveryPageTest > savedSourceUriDoesNotClaimPersistedPermissionWhenGrantIsMissing PASSED
+
+EmbeddedSetupRecoveryPageTest > explicitRetryIsDisabledDuringLiveWorkAndDoesNotRelabelItsRecord PASSED
+
+EmbeddedSetupRecoveryPageTest > existingInstanceCanReviewReplacementWithoutStartingOrLosingOldData PASSED
+
+EmbeddedSetupRecoveryPageTest > recoveryFailureSurvivesSuccessfulPollingAndExplicitRetryReopensRealFlow PASSED
+
+EmbeddedSetupRecoveryPageTest > observationReadFailureDoesNotCrashPollingOrClearStartupFailure PASSED
+
+EmbeddedSetupRecoveryPageTest > blankRecoveryFailureStillRequiresExplicitRetryAndDoubleTapDoesNotRepeat PASSED
+
+EmbeddedSetupRecoveryPageTest > wizardNavigationHidesGlobalTabsUntilReturningHome PASSED
+
+EmbeddedSetupRecoveryPageTest > persistPermissionExceptionStopsBeforeScanAndTaskCreation PASSED
+
+BUILD SUCCESSFUL in 4m 4s
+29 actionable tasks: 15 executed, 14 up-to-date

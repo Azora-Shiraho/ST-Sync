@@ -4,9 +4,11 @@
   "nodeSkipped": 0,
   "pythonPreparationTests": 28,
   "packagingTests": 12,
-  "checks": 98,
-  "allChecksExitZero": true,
+  "androidJvmTests": 72,
+  "androidJvmFailures": 0,
+  "androidJvmErrors": 0,
+  "apkBuildStatus": "assembled-and-validated",
+  "previousJvmEnvironmentFailure": "All 72 failed before test entry on read-only /home/agent lock; explicit daemon user.home corrected, final r4 passed.",
   "productionEnabled": false,
-  "newAndroidDeviceTest": false,
-  "apkBuildStatus": "pending"
+  "newAndroidDeviceTest": false
 }
