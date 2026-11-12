@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Update one fresh, hash-verified diagnostic runtime25 copy; never a live installation."""
-import argparse, hashlib, importlib.util, json, os, pathlib, re, subprocess, tempfile
+import argparse, hashlib, importlib.util, json, os, pathlib, re, subprocess, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 UPSTREAM = '06bde939fb1e9c4c8d8641d810f0a916b5bce127'
@@ -41,6 +41,8 @@ def prepare_html(runtime):
     assert source.read_bytes() == output and backup.read_bytes() == original
 
 def main():
+    if sys.flags.optimize:
+        raise RuntimeError('optimized-python-disables-safety-checks')
     parser = argparse.ArgumentParser()
     parser.add_argument('--runtime', required=True)
     parser.add_argument('--git', required=True)
