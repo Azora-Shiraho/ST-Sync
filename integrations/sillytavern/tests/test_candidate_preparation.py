@@ -1,3 +1,4 @@
+import subprocess
 import hashlib
 import importlib.util
 import json
@@ -64,28 +65,37 @@ class PreparationTests(unittest.TestCase):
         self.assert_patch_required('patches/shutdown-drain.patch')
 
     def test_offline_send_tail_is_required_for_output_hashes(self):
-        self.assertEqual(MANIFEST['patches'][-6]['path'], 'patches/offline-send-entry.patch')
+        self.assertEqual(MANIFEST['patches'][-7]['path'], 'patches/offline-send-entry.patch')
         self.assert_patch_required('patches/offline-send-entry.patch')
 
     def test_private_parent_tail_is_required(self):
-        self.assertEqual(MANIFEST['patches'][-5]['path'], 'patches/private-parent-command.patch')
-        self.assert_patch_required('patches/private-parent-command.patch')
+        self.assertEqual(MANIFEST['patches'][-6]['path'], 'patches/private-parent-command.patch')
+        candidate, manifest = self.candidate_tools()
+        manifest['patches'] = [p for p in manifest['patches'] if p['path'] != 'patches/private-parent-command.patch']
+        (candidate / 'baseline.json').write_text(json.dumps(manifest))
+        with mock.patch.object(module, 'ROOT', candidate):
+            with self.assertRaises(subprocess.CalledProcessError):
+                module.prepare(self.source, self.output)
 
     def test_macro_engine_mode_tail_is_required(self):
-        self.assertEqual(MANIFEST['patches'][-4]['path'], 'patches/macro-engine-profile.patch')
+        self.assertEqual(MANIFEST['patches'][-5]['path'], 'patches/macro-engine-profile.patch')
         self.assert_patch_required('patches/macro-engine-profile.patch')
 
     def test_startup_listener_order_tail_required(self):
-        self.assertEqual(MANIFEST['patches'][-3]['path'], 'patches/startup-listener-order.patch')
+        self.assertEqual(MANIFEST['patches'][-4]['path'], 'patches/startup-listener-order.patch')
         self.assert_patch_required('patches/startup-listener-order.patch')
 
     def test_version_page_ticket_tail_required(self):
-        self.assertEqual(MANIFEST['patches'][-2]['path'], 'patches/version-page-ticket.patch')
+        self.assertEqual(MANIFEST['patches'][-3]['path'], 'patches/version-page-ticket.patch')
         self.assert_patch_required('patches/version-page-ticket.patch')
 
     def test_settings_startup_readiness_tail_required(self):
-        self.assertEqual(MANIFEST['patches'][-1]['path'], 'patches/settings-startup-readiness.patch')
+        self.assertEqual(MANIFEST['patches'][-2]['path'], 'patches/settings-startup-readiness.patch')
         self.assert_patch_required('patches/settings-startup-readiness.patch')
+
+    def test_private_observation_tail_required(self):
+        self.assertEqual(MANIFEST['patches'][-1]['path'], 'patches/private-observation-correlation.patch')
+        self.assert_patch_required('patches/private-observation-correlation.patch')
 
     def test_modified_input_rejected_before_output_creation(self):
         target = self.source / MANIFEST['files'][0]['path']
