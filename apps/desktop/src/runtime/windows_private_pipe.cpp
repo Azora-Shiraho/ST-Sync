@@ -1,0 +1,217 @@
+#include "runtime/windows_private_pipe.hpp"
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <aclapi.h>
+#include <bcrypt.h>
+#include <array>
+#include <utility>
+#include <vector>
+
+namespace stsync::desktop {
+namespace {
+constexpr DWORD kMaxLine = 64 * 1024;
+constexpr DWORD kMaxWait = 30000;
+struct Handle {
+    HANDLE value = INVALID_HANDLE_VALUE;
+    Handle() = default;
+    explicit Handle(HANDLE h) : value(h) {}
+    ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
+    Handle(const Handle&) = delete;
+    Handle& operator=(const Handle&) = delete;
+};
+std::uint64_t creation(HANDLE process) {
+    FILETIME c{}, e{}, k{}, u{};
+    if (!GetProcessTimes(process, &c, &e, &k, &u)) return 0;
+    return (static_cast<std::uint64_t>(c.dwHighDateTime) << 32) | c.dwLowDateTime;
+}
+bool fail(std::string& error, const char* operation, DWORD code = GetLastError()) {
+    error = std::string(operation) + ": " + std::to_string(code);
+    return false;
+}
+// Never release OVERLAPPED/event/storage until the kernel has completed it,
+// including on timeout. An abandoned request must not write into freed memory.
+bool finish(HANDLE pipe, OVERLAPPED& ov, DWORD timeout, DWORD& count, std::string& error) {
+    const DWORD wait = WaitForSingleObject(ov.hEvent, timeout);
+    if (wait == WAIT_OBJECT_0) {
+        if (GetOverlappedResult(pipe, &ov, &count, FALSE)) return true;
+        return fail(error, "pipe-completion");
+    }
+    const DWORD reason = wait == WAIT_TIMEOUT ? ERROR_TIMEOUT : GetLastError();
+    CancelIoEx(pipe, &ov);
+    DWORD discarded = 0;
+    GetOverlappedResult(pipe, &ov, &discarded, TRUE);
+    return fail(error, "pipe-wait", reason);
+}
+}
+struct WindowsPrivatePipe::Impl {
+    Handle pipe;
+    Handle child;
+    std::string name;
+    bool connected = false;
+    bool attempted = false;
+    std::string input;
+    std::uint64_t born = 0;
+    bool live() const {
+        return connected && child.value != INVALID_HANDLE_VALUE &&
+            WaitForSingleObject(child.value, 0) == WAIT_TIMEOUT &&
+            born != 0 && creation(child.value) == born;
+    }
+};
+WindowsPrivatePipe::WindowsPrivatePipe(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+WindowsPrivatePipe::~WindowsPrivatePipe() = default;
+std::unique_ptr<WindowsPrivatePipe> WindowsPrivatePipe::create(std::string& error) {
+    error.clear();
+    Handle token;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value)) {
+        fail(error, "pipe-token"); return {};
+    }
+    DWORD size = 0;
+    GetTokenInformation(token.value, TokenUser, nullptr, 0, &size);
+    if (!size || size > 65536) { fail(error, "pipe-token-size"); return {}; }
+    std::vector<unsigned char> storage(size);
+    if (!GetTokenInformation(token.value, TokenUser, storage.data(), size, &size)) {
+        fail(error, "pipe-token-user"); return {};
+    }
+    auto* user = reinterpret_cast<TOKEN_USER*>(storage.data());
+    EXPLICIT_ACCESSW access{};
+    // libuv opens clients with GENERIC_READ | GENERIC_WRITE. The single
+    // server instance remains held until terminal close; no reconnect is allowed.
+    access.grfAccessPermissions = FILE_GENERIC_READ | FILE_GENERIC_WRITE;
+    access.grfAccessMode = SET_ACCESS;
+    access.grfInheritance = NO_INHERITANCE;
+    access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    access.Trustee.TrusteeType = TRUSTEE_IS_USER;
+    access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(user->User.Sid);
+    PACL acl = nullptr;
+    DWORD status = SetEntriesInAclW(1, &access, nullptr, &acl);
+    if (status != ERROR_SUCCESS) { fail(error, "pipe-acl", status); return {}; }
+    SECURITY_DESCRIPTOR descriptor{};
+    const BOOL security_ok = InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION) &&
+        SetSecurityDescriptorDacl(&descriptor, TRUE, acl, FALSE) &&
+        SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED);
+    if (!security_ok) { const DWORD code = GetLastError(); LocalFree(acl); fail(error, "pipe-security", code); return {}; }
+    std::array<unsigned char, 32> random{};
+    if (BCryptGenRandom(nullptr, random.data(), static_cast<ULONG>(random.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+        LocalFree(acl); fail(error, "pipe-random", ERROR_GEN_FAILURE); return {};
+    }
+    std::string name = "\\\\.\\pipe\\STSync-private-";
+    constexpr char hex[] = "0123456789abcdef";
+    for (const auto byte : random) { name += hex[byte >> 4]; name += hex[byte & 15]; }
+    const std::wstring wide(name.begin(), name.end());
+    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), &descriptor, FALSE};
+    auto impl = std::make_unique<Impl>();
+    impl->pipe.value = CreateNamedPipeW(wide.c_str(),
+        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        1, kMaxLine + 1, kMaxLine + 1, 0, &attributes);
+    const DWORD code = GetLastError();
+    LocalFree(acl);
+    if (impl->pipe.value == INVALID_HANDLE_VALUE) { fail(error, "pipe-create", code); return {}; }
+    impl->name = std::move(name);
+    return std::unique_ptr<WindowsPrivatePipe>(new WindowsPrivatePipe(std::move(impl)));
+}
+const std::string& WindowsPrivatePipe::address() const { return impl_->name; }
+void WindowsPrivatePipe::close() {
+    impl_->connected = false;
+    impl_->attempted = true;
+    impl_->input.clear();
+    if (impl_->pipe.value != INVALID_HANDLE_VALUE) { CloseHandle(impl_->pipe.value); impl_->pipe.value = INVALID_HANDLE_VALUE; }
+    if (impl_->child.value != INVALID_HANDLE_VALUE) { CloseHandle(impl_->child.value); impl_->child.value = INVALID_HANDLE_VALUE; }
+}
+bool WindowsPrivatePipe::accept_owned_child(void* owned_process, std::uint64_t ticks,
+                                           std::uint32_t timeout, std::string& error) {
+    error.clear();
+    if (impl_->attempted || !owned_process || !ticks || timeout == 0 || timeout > kMaxWait) {
+        close(); return fail(error, "pipe-accept-state", ERROR_INVALID_PARAMETER);
+    }
+    impl_->attempted = true;
+    if (!DuplicateHandle(GetCurrentProcess(), owned_process, GetCurrentProcess(), &impl_->child.value,
+                         0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        const DWORD code = GetLastError(); close(); return fail(error, "pipe-child-handle", code);
+    }
+    impl_->born = ticks;
+    const DWORD expected_pid = GetProcessId(impl_->child.value);
+    if (!expected_pid || creation(impl_->child.value) != ticks || WaitForSingleObject(impl_->child.value, 0) != WAIT_TIMEOUT) {
+        close(); return fail(error, "pipe-child-identity", ERROR_ACCESS_DENIED);
+    }
+    Handle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    if (!event.value) { const DWORD code = GetLastError(); close(); return fail(error, "pipe-event", code); }
+    OVERLAPPED ov{}; ov.hEvent = event.value;
+    if (!ConnectNamedPipe(impl_->pipe.value, &ov)) {
+        const DWORD code = GetLastError();
+        DWORD count = 0;
+        if (code != ERROR_PIPE_CONNECTED && (code != ERROR_IO_PENDING || !finish(impl_->pipe.value, ov, timeout, count, error))) {
+            if (error.empty()) fail(error, "pipe-connect", code);
+            close(); return false;
+        }
+    }
+    ULONG peer = 0;
+    if (!GetNamedPipeClientProcessId(impl_->pipe.value, &peer) || peer != expected_pid ||
+        creation(impl_->child.value) != ticks || WaitForSingleObject(impl_->child.value, 0) != WAIT_TIMEOUT) {
+        close(); return fail(error, "pipe-peer-identity", ERROR_ACCESS_DENIED);
+    }
+    impl_->connected = true;
+    return true;
+}
+bool WindowsPrivatePipe::send_line(std::string_view json, std::uint32_t timeout, std::string& error) {
+    error.clear();
+    if (!impl_->live() || json.empty() || json.size() > kMaxLine || json.find_first_of("\r\n\0", 0, 3) != std::string_view::npos ||
+        timeout == 0 || timeout > kMaxWait) {
+        close(); return fail(error, "pipe-send-state", ERROR_INVALID_PARAMETER);
+    }
+    const std::string frame = std::string(json) + '\n';
+    Handle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    if (!event.value) { const DWORD code = GetLastError(); close(); return fail(error, "pipe-event", code); }
+    OVERLAPPED ov{}; ov.hEvent = event.value;
+    DWORD count = 0;
+    if (!WriteFile(impl_->pipe.value, frame.data(), static_cast<DWORD>(frame.size()), &count, &ov)) {
+        const DWORD code = GetLastError();
+        if (code != ERROR_IO_PENDING || !finish(impl_->pipe.value, ov, timeout, count, error)) {
+            if (error.empty()) fail(error, "pipe-write", code);
+            close(); return false;
+        }
+    }
+    if (count != frame.size() || !impl_->live()) { close(); return fail(error, "pipe-write-short-or-child-gone", ERROR_BROKEN_PIPE); }
+    return true;
+}
+bool WindowsPrivatePipe::receive_line(std::string& json, std::uint32_t timeout, std::string& error) {
+    error.clear(); json.clear();
+    if (!impl_->live() || timeout == 0 || timeout > kMaxWait) { close(); return fail(error, "pipe-read-state", ERROR_INVALID_PARAMETER); }
+    const ULONGLONG deadline = GetTickCount64() + timeout;
+    for (;;) {
+        const auto newline = impl_->input.find('\n');
+        if (newline != std::string::npos) {
+            if (!newline || newline > kMaxLine || !impl_->live() || GetTickCount64() >= deadline) {
+                close(); return fail(error, "pipe-read-frame", ERROR_INVALID_DATA);
+            }
+            json = impl_->input.substr(0, newline);
+            impl_->input.erase(0, newline + 1);
+            if (json.find_first_of("\r\0", 0, 2) != std::string::npos) { json.clear(); close(); return fail(error, "pipe-read-frame", ERROR_INVALID_DATA); }
+            return true;
+        }
+        const auto now = GetTickCount64();
+        if (impl_->input.size() > kMaxLine || now >= deadline) { close(); return fail(error, "pipe-read-limit", ERROR_TIMEOUT); }
+        std::array<char, 4096> bytes{};
+        Handle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        if (!event.value) { const DWORD code = GetLastError(); close(); return fail(error, "pipe-event", code); }
+        OVERLAPPED ov{}; ov.hEvent = event.value;
+        DWORD count = 0;
+        if (!ReadFile(impl_->pipe.value, bytes.data(), static_cast<DWORD>(bytes.size()), &count, &ov)) {
+            const DWORD code = GetLastError();
+            if (code != ERROR_IO_PENDING || !finish(impl_->pipe.value, ov, static_cast<DWORD>(deadline - now), count, error)) {
+                if (error.empty()) fail(error, "pipe-read", code);
+                close(); return false;
+            }
+        }
+        if (!count || !impl_->live()) { close(); return fail(error, "pipe-read-closed", ERROR_BROKEN_PIPE); }
+        impl_->input.append(bytes.data(), count);
+    }
+}
+}
+#endif

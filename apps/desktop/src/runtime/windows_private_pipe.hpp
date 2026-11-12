@@ -1,0 +1,29 @@
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace stsync::desktop {
+// A single-use, owned-child transport. Not a source receipt or publication grant.
+// One owner thread only; no operations may overlap. No peer replacement/reconnect.
+class WindowsPrivatePipe final {
+public:
+    static std::unique_ptr<WindowsPrivatePipe> create(std::string& error);
+    ~WindowsPrivatePipe();
+    WindowsPrivatePipe(const WindowsPrivatePipe&) = delete;
+    WindowsPrivatePipe& operator=(const WindowsPrivatePipe&) = delete;
+    const std::string& address() const;
+    // owned_process must be the retained handle returned by CreateProcess, not
+    // a handle reopened using an untrusted PID. This method duplicates it.
+    bool accept_owned_child(void* owned_process, std::uint64_t creation_ticks,
+                            std::uint32_t timeout_ms, std::string& error);
+    bool send_line(std::string_view json, std::uint32_t timeout_ms, std::string& error);
+    bool receive_line(std::string& json, std::uint32_t timeout_ms, std::string& error);
+    void close();
+private:
+    struct Impl;
+    explicit WindowsPrivatePipe(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
+}
