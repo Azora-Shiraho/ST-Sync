@@ -83,9 +83,12 @@ internal class PrivateDiagnosticSource(private val context: Context, private val
         val control = asset(identity.controlAsset, identity.controlSha256, 65536)
         val host = asset(identity.hostAsset, identity.hostSha256, 65536)
         require("public/scripts/stsync-diagnostic-control.js" !in seen)
-        val original = File(context.filesDir, "embedded/tavern").absoluteFile
+        // Context supplies the trusted root. Resolve Android platform aliases
+        // (for example /data/user/0) once, never caller-selected paths.
+        val appRoot = context.filesDir.canonicalFile
+        val original = File(appRoot, "embedded/tavern").absoluteFile
         noLinks(original); require(original.isDirectory)
-        val parent = File(context.filesDir, "diagnostics/private-command").absoluteFile
+        val parent = File(appRoot, "diagnostics/private-command").absoluteFile
         noLinks(parent); Files.createDirectories(parent.toPath()); noLinks(parent)
         require(parent.usableSpace >= total + 32L * 1024 * 1024) { "Diagnostic copy requires additional free space" }
         val root = File(parent, UUID.randomUUID().toString()); Files.createDirectory(root.toPath())

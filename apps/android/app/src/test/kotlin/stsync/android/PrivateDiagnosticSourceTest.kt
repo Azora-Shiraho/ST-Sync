@@ -29,4 +29,15 @@ class PrivateDiagnosticSourceTest {
             assertFalse(File(dir,"diagnostics").exists());assertEquals("untouched",File(target,"data/keep").readText())
         } finally { dir.deleteRecursively();target.deleteRecursively() }
     }
+    @Test fun trustedContextRootAliasIsResolvedButMissingSourceStillFails(){
+        val parent=Files.createTempDirectory("diag-platform-alias").toFile();val root=File(parent,"actual").apply{mkdir()}
+        val alias=File(parent,"platform-alias");Files.createSymbolicLink(alias.toPath(),root.toPath())
+        try { File(root,"embedded/tavern").mkdirs()
+            assertThrows(Exception::class.java){PrivateDiagnosticSource(context(alias)).prepare{}}
+            // Passed the trusted-root alias check and reached fixed source copying;
+            // absent allowlisted bytes still prevent launch.
+            assertTrue(File(root,"diagnostics/private-command").isDirectory)
+            assertFalse(File(root,"data").exists())
+        } finally { Files.deleteIfExists(alias.toPath());parent.deleteRecursively() }
+    }
 }

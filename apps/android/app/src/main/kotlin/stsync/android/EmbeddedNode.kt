@@ -16,6 +16,8 @@ object EmbeddedNode {
     const val PRIVATE_READY = 2
     const val PRIVATE_CLOSED = 3
     external fun privateChannelState(): Int
+    /** Signals only an entered private invocation, never normal/tool/preparation. */
+    external fun terminatePrivate(force: Boolean): Boolean
     external fun closePrivate()
     private external fun sendPrivateBytes(value: ByteArray, timeoutMs: Int): Boolean
     private external fun readPrivateBytes(timeoutMs: Int): ByteArray?
