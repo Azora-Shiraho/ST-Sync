@@ -39,7 +39,8 @@ int main(int argc, char** argv) {
     }
     const auto save = [&](const QString& name, const QJsonObject& value) {
         QSaveFile out(root + "/" + name);
-        return out.open(QIODevice::WriteOnly) && out.write(QJsonDocument(value).toJson()) >= 0 && out.commit();
+        const auto bytes = QJsonDocument(value).toJson();
+        return out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.commit();
     };
     TavernRunner runner(RunStore(path_from_utf8((root + "/run-store").toStdString())));
     TavernLaunchSpec spec;
@@ -55,39 +56,57 @@ int main(int argc, char** argv) {
         {"STSYNC_OFFLINE_PRIVATE_PARENT","1"}, {"STSYNC_OFFLINE_CONTROL_TRANSPORT",""},
         {"STSYNC_OFFLINE_CONTROL_ORIGIN", "http://127.0.0.1:" + std::to_string(port)}};
     runner.set_spec(spec, true);
-    bool finished = false, requested = false;
-    const auto finish = [&](bool observed, const QString& error) {
-        if (finished) return;
+    bool finished = false, requested = false, shuttingDown = false;
+    bool observedResult = false, remainedLive = false;
+    QString failure;
+    const auto finalize = [&](const QString& stopError) {
+        if (finished || runner.busy()) return;
         finished = true;
-        const bool remainedLive = runner.status().process_live;
         runner.release_private_live_maintenance();
-        const auto stopped = runner.stop(false, 1000);
+        const bool liveAfterStop = runner.status().process_live;
         const bool saved = save("result.json", QJsonObject{{"schema",1},{"diagnosticOnly",true},
             {"productionEligible",false},{"fullStateComplete",false},{"exportReady",false},
-            {"observedAtSend",observed},{"processRemainedLive",remainedLive},{"error",error},
-            {"stopError",stopped},{"processLiveAfterStop",runner.status().process_live}});
-        app.exit(observed && remainedLive && stopped.isEmpty() && saved ? 0 : 1);
+            {"observedAtSend",observedResult},{"processRemainedLive",remainedLive},{"error",failure},
+            {"stopError",stopError},{"processLiveAfterStop",liveAfterStop}});
+        app.exit(observedResult && remainedLive && failure.isEmpty() && stopError.isEmpty() && !liveAfterStop && saved ? 0 : 1);
+    };
+    const auto finish = [&](bool observed, const QString& error) {
+        if (finished) return;
+        // A deadline/cancellation is sticky; a late observation cannot turn it
+        // back into success while the queued stop is completing.
+        if (!error.isEmpty()) { failure = error; observedResult = false; }
+        if (shuttingDown) return;
+        shuttingDown = true;
+        observedResult = observed && failure.isEmpty();
+        remainedLive = runner.status().process_live;
+        if (!runner.busy()) runner.release_private_live_maintenance();
+        // A busy runner queues cancellation and stop. Do not finalize until
+        // that actual stop operation has returned its final process status.
+        if (!runner.request_stop(false, 1000)) finalize("stop-not-admitted");
     };
     QObject::connect(&runner, &TavernRunner::operation_finished, &app,
         [&](const QString& operation, const QString& error) {
+            if (shuttingDown) {
+                if (operation == "stop") finalize(error);
+                return;
+            }
             if (operation == "private-drain") {
-                if (!error.isEmpty() || !runner.private_live_observed()) { finish(false, error); return; }
-                // Recheck over the real channel after the first drain round.
+                if (!error.isEmpty() || !runner.private_live_observed()) { finish(false, error.isEmpty() ? "observation-expired" : error); return; }
                 if (!runner.request_private_live_observation()) finish(false, "recheck-not-admitted");
             } else if (operation == "private-observe") {
-                finish(error.isEmpty() && runner.private_live_observed(), error);
+                const bool observed = error.isEmpty() && runner.private_live_observed();
+                finish(observed, observed ? QString{} : error.isEmpty() ? QString("observation-expired") : error);
             }
         });
     const auto startError = runner.start(false);
-    if (!startError.isEmpty()) { finish(false, startError); return 1; }
-    if (!save("started.json", QJsonObject{{"diagnosticOnly",true},{"productionEligible",false},
-        {"url",QString("http://127.0.0.1:%1/").arg(port)},{"pid",static_cast<qint64>(runner.status().pid)}})) {
-        finish(false, "evidence-write-failed"); return 1;
-    }
+    if (!startError.isEmpty()) finish(false, startError);
+    else if (!save("started.json", QJsonObject{{"diagnosticOnly",true},{"productionEligible",false},
+        {"url",QString("http://127.0.0.1:%1/").arg(port)},{"pid",static_cast<qint64>(runner.status().pid)}}))
+        finish(false, "evidence-write-failed");
     QTimer commands;
     commands.setInterval(100);
     QObject::connect(&commands, &QTimer::timeout, &app, [&] {
-        if (finished || requested) return;
+        if (finished || shuttingDown || requested) return;
         const auto requestPath = root + "/drain.request";
         if (!QFileInfo::exists(requestPath)) return;
         if (!plain("drain.request", false)) { finish(false, "invalid-test-command"); return; }
@@ -101,9 +120,8 @@ int main(int argc, char** argv) {
     });
     commands.start();
     QTimer::singleShot(240000, &app, [&] {
-        // Preserve bounded shutdown even if the operator did not open a page.
-        if (runner.busy()) runner.request_stop(false, 1000);
-        else finish(false, "diagnostic-deadline");
+        // Preserve a sticky failure even if this fires during a drain read.
+        finish(false, "diagnostic-deadline");
     });
     return app.exec();
 }
