@@ -1,0 +1,12 @@
+{
+  "nodeTests": 938,
+  "nodePassed": 938,
+  "nodeSkipped": 0,
+  "pythonPreparationTests": 28,
+  "packagingTests": 12,
+  "checks": 98,
+  "allChecksExitZero": true,
+  "productionEnabled": false,
+  "newAndroidDeviceTest": false,
+  "apkBuildStatus": "pending"
+}
