@@ -1,0 +1,408 @@
+{
+  "upstream_commit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+  "production_enabled": false,
+  "checks": [
+    {
+      "name": "offline-html",
+      "exit_code": 0
+    },
+    {
+      "name": "candidate-esm-before",
+      "exit_code": 0
+    },
+    {
+      "name": "candidate-esm-regressions",
+      "exit_code": 0
+    },
+    {
+      "name": "browser-import-order",
+      "exit_code": 0
+    },
+    {
+      "name": "candidate-graph-before",
+      "exit_code": 0
+    },
+    {
+      "name": "candidate-graph-regressions",
+      "exit_code": 0
+    },
+    {
+      "name": "source-graph-before",
+      "exit_code": 0
+    },
+    {
+      "name": "source-graph-regressions",
+      "exit_code": 0
+    },
+    {
+      "name": "preparation",
+      "exit_code": 0
+    },
+    {
+      "name": "bundle-prerequisite-regressions",
+      "exit_code": 0
+    },
+    {
+      "name": "node-tests",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-0",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-1",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-2",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-3",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-4",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-5",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-6",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-7",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-8",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-9",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-10",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-11",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-12",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-13",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-14",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-15",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-16",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-17",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-18",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-19",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-20",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-21",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-22",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-23",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-24",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-25",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-26",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-27",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-28",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-29",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-30",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-31",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-32",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-33",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-34",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-35",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-36",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-37",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-38",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-39",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-40",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-41",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-42",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-43",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-44",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-45",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-46",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-47",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-48",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-49",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-50",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-51",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-52",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-53",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-54",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-55",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-56",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-57",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-58",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-59",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-60",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-61",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-62",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-63",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-64",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-65",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-66",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-67",
+      "exit_code": 0
+    },
+    {
+      "name": "syntax-68",
+      "exit_code": 0
+    },
+    {
+      "name": "auth-http-syntax-http-worker.mjs",
+      "exit_code": 0
+    },
+    {
+      "name": "auth-http-syntax-verify-fixture.mjs",
+      "exit_code": 0
+    },
+    {
+      "name": "auth-http-syntax-prepare-csrf.mjs",
+      "exit_code": 0
+    },
+    {
+      "name": "auth-http-syntax-real-auth-http.test.mjs",
+      "exit_code": 0
+    },
+    {
+      "name": "auth-http-wrapper-syntax",
+      "exit_code": 0
+    },
+    {
+      "name": "barrier-syntax",
+      "exit_code": 0
+    },
+    {
+      "name": "controller-syntax",
+      "exit_code": 0
+    },
+    {
+      "name": "graph-verifier-syntax",
+      "exit_code": 0
+    },
+    {
+      "name": "graph-regressions-syntax",
+      "exit_code": 0
+    },
+    {
+      "name": "source-graph-after",
+      "exit_code": 0
+    },
+    {
+      "name": "source-graph-compare",
+      "exit_code": 0
+    },
+    {
+      "name": "overlay-verifier-syntax",
+      "exit_code": 0
+    },
+    {
+      "name": "overlay-regressions-syntax",
+      "exit_code": 0
+    },
+    {
+      "name": "candidate-graph-after",
+      "exit_code": 0
+    },
+    {
+      "name": "esm-syntax-verify-candidate-esm-linkage.cjs",
+      "exit_code": 0
+    },
+    {
+      "name": "esm-syntax-check-fixed-binding-scope.cjs",
+      "exit_code": 0
+    },
+    {
+      "name": "esm-syntax-test-candidate-esm-linkage.cjs",
+      "exit_code": 0
+    },
+    {
+      "name": "candidate-esm-after",
+      "exit_code": 0
+    }
+  ],
+  "candidate_esm_linkage_unchanged": true,
+  "candidate_esm_linkage_scope": "V8 link-only; fixed binding free-reference check; no module evaluation or initialization-order proof",
+  "candidate_graph_unchanged": true,
+  "html_fixture_input": {
+    "path": "public/index.html",
+    "sha256": "647c22a47feff92148c07a0f821bbd84feea7400e543085841a95a418679419f",
+    "production_html_modified": false
+  },
+  "source_unchanged": true,
+  "scope": "fixed core browser storage and private save participants; actual per-boot password/session authorization host with scoped account revocation; real-source multipart, bounded authorization polling and nine server scopes including heartbeat and access-log callback/migration; four non-multipart chat mutation handlers with retained failures and write-time closure checks; two owned multipart chat imports with admission before real parser staging, actual handler outcome retention and identity-checked cleanup; Express dispatch and write-file-atomic remain fixture boundaries; actual signed-cookie and CSRF source HTTP fixtures with explicit routing/drain doubles; V8 source linkage only; no production/source/export authority and no whole-browser/writer closure"
+}
