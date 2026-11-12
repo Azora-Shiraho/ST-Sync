@@ -1,0 +1,107 @@
+{
+  "path": "/workspace/scratch/780c4e5ed964/android-cloud-recovery2-20261112/artifacts/ST-Sync-Private-Diagnostic-QA-roster23-v4-20261113.apk",
+  "bytes": 212500993,
+  "sha256": "51a3b0a0441ed84fcd3e18b75f3012312e24a8ecabbe52613a8a2d98017350d8",
+  "package": "stsync.android.privateqa20261113",
+  "versionCode": 4,
+  "versionName": "0.1.1-roster23-private-diag-qa",
+  "assetsExact": true,
+  "nativeLibraries": [
+    {
+      "path": "lib/arm64-v8a/libandroidx.graphics.path.so",
+      "sha256": "41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6",
+      "loadAlignments": [
+        16384,
+        16384,
+        16384
+      ]
+    },
+    {
+      "path": "lib/arm64-v8a/libc++_shared.so",
+      "sha256": "92ee8da641b969254cc8723f64aa115d36c8ffa87115e38bc9cb89e3eefee839",
+      "loadAlignments": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    },
+    {
+      "path": "lib/arm64-v8a/libnode.so",
+      "sha256": "821406f3a709f18e631604ca99a2d0cc2fd7b8e208d179b0e201f03b2037d867",
+      "loadAlignments": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    },
+    {
+      "path": "lib/arm64-v8a/libstsync_jni.so",
+      "sha256": "c6ccbdfb5437c693d9da1331e96726c247c17088475fbb7a858270e1f5452070",
+      "loadAlignments": [
+        16384,
+        16384,
+        16384
+      ]
+    },
+    {
+      "path": "lib/arm64-v8a/libstsync_node_host.so",
+      "sha256": "428c787a6e1548f2496a0d7a06c0b79f96ef5008982a54a34095dd64989591de",
+      "loadAlignments": [
+        16384,
+        16384,
+        16384
+      ]
+    },
+    {
+      "path": "lib/x86_64/libandroidx.graphics.path.so",
+      "sha256": "4e56c996f13670e70082658de7880c4020eabf4f25e43387f88ed78a713fc9f0",
+      "loadAlignments": [
+        16384,
+        16384,
+        16384
+      ]
+    },
+    {
+      "path": "lib/x86_64/libc++_shared.so",
+      "sha256": "128bb6e63a08bbd21fba7128223fb6e1016afd76dab9cbc09d9aaf4b0400f4e2",
+      "loadAlignments": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    },
+    {
+      "path": "lib/x86_64/libnode.so",
+      "sha256": "b76114891908c08ff47b1cc755775bcac02c11c11be318713cebe19d67fde99f",
+      "loadAlignments": [
+        16384,
+        16384,
+        16384,
+        16384
+      ]
+    },
+    {
+      "path": "lib/x86_64/libstsync_jni.so",
+      "sha256": "bd37330937086647df4dbec4877af902d04c93025eb55bd668bc6fe8a2db3868",
+      "loadAlignments": [
+        16384,
+        16384,
+        16384
+      ]
+    },
+    {
+      "path": "lib/x86_64/libstsync_node_host.so",
+      "sha256": "1d7269301eb22d227611c8106f42c90096a75e1eb72fe2466fb86a82b955a63a",
+      "loadAlignments": [
+        16384,
+        16384,
+        16384
+      ]
+    }
+  ],
+  "productionEligible": false,
+  "deviceTest": false
+}
