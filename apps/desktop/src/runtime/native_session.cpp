@@ -104,6 +104,9 @@ std::unique_ptr<QLockFile> NativeSession::authorize_pairing() const {
 std::unique_ptr<NativeSession::SharePublication> NativeSession::authorize_share_publication(
     const NativeShareMapping& expected) const {
     if (m_state != State::Ready || !m_shares) return {};
+    // While a live source job owns this connection, ordinary file publication
+    // must not provide a fallback around the missing full-state qualification.
+    if (m_bootstrap_live_hold && !m_bootstrap_live_hold->authorize_publication(nullptr)) return {};
     auto authorization = std::make_unique<SharePublication>();
     authorization->share = m_shares->authorize(peer_id(), nullptr);
     if (!authorization->share || !same_native_share_grant(authorization->share->mapping(), expected))
@@ -1017,7 +1020,7 @@ bool NativeSession::begin_bootstrap_live_hold(TavernRunner& runner, TaskControll
     std::shared_ptr<const NativeShareStore> grants, const QString& job, const QString& user,
     std::uint32_t timeout_ms) {
     if (QThread::currentThread() != thread() || m_state != State::Ready || !m_local_confirmed || peer_id().isEmpty() || file_busy() ||
-        m_bootstrap_live_hold || m_bootstrap_pause) return false;
+        m_bootstrap_live_hold || m_bootstrap_pause || !grants || grants.get() != m_shares) return false;
     auto hold = std::make_unique<ManagedLiveSourceHold>(runner, tasks);
     if (!hold->begin(job, user, std::move(grants), peer_id(), timeout_ms)) return false;
     m_bootstrap_live_hold = std::move(hold);
