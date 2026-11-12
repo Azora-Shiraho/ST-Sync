@@ -53,7 +53,8 @@ function actualServerHooks(fence, shouldRedirectToLogin = () => false) {
     vm.createContext(context);
     // Evaluate the actual flag/preconditions and disabled command initializer.
     vm.runInContext(extract(serverMain, 'const stsyncCommandEnabled =', 'const stsyncControlEnabled =') + '\n'
-        + extract(serverMain, 'const stsyncCommand =', 'const app = express();'), context);
+        + extract(serverMain, 'const stsyncCommand =', '// Select only after the isolated command profile') + '\n'
+        + extract(serverMain, 'const stsyncPrivateHost =', '// Start only after host'), context);
     assert.equal(vm.runInContext('stsyncCommandEnabled', context), false);
     assert.equal(vm.runInContext('stsyncCommand', context), null);
     vm.runInContext(extract(serverMain, 'app.get(stsyncPageFence ?', '\n// Callback endpoint') + '\n'
@@ -180,7 +181,7 @@ test('isolated HTTP root and real file endpoint refuse missing/stale headers bef
 });
 
 test('actual candidate startup enables stats only under its explicit flag and before stats init', () => {
-    const snippet = extract(serverMain, "const stsyncCommandEnabled =", 'const app = express();');
+    const snippet = extract(serverMain, "const stsyncCommandEnabled =", '// Select only after the isolated command profile');
     for (const enabled of [false, true]) {
         let calls = 0;
         const context = vm.createContext({ path:{join:(...parts)=>parts.join('/')},cliArgs:{dataRoot:'/fixture'},UPLOADS_DIRECTORY:'uploads', process: { env: enabled ? { STSYNC_OFFLINE_STATS_DRAIN: '1' } : {} },

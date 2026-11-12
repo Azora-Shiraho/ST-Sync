@@ -13,7 +13,7 @@ from pathlib import Path
 import tempfile
 import zipfile
 
-BASELINE = '77b7bd1ea59f8cd05f825e4ed58a056f8d6b1dc8c82bee308b2f7c45789c30bb'
+BASELINE = '2dab538bfa29cb456ad0e629286996523d2eea822e4e82b87c2ff9cae9d6ae46'
 MARKER = '4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c'
 COMMIT = '06bde939fb1e9c4c8d8641d810f0a916b5bce127'
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,8 +35,8 @@ def prepare(source, output):
     if digest(raw) != BASELINE:
         raise ValueError('Candidate baseline changed; explicit requalification required')
     baseline = json.loads(raw)
-    if (baseline['commit'] != COMMIT or len(baseline['patches']) != 24 or
-            len(baseline['files']) != 69 or baseline['status'] != 'offline-candidate-only'):
+    if (baseline['commit'] != COMMIT or len(baseline['patches']) != 27 or
+            len(baseline['files']) != 71 or baseline['status'] != 'offline-candidate-only'):
         raise ValueError('Unexpected candidate scope')
     output = Path(output).absolute()
     if output.exists() or output.is_symlink():
@@ -71,7 +71,7 @@ def prepare(source, output):
                 sources['upstream/' + item['path']] = data
         sources['ANDROID-CANDIDATE-NOTICE.txt'] = (
             'SillyTavern modified-source candidate, upstream ' + COMMIT + '\n'
-            '24 patches; 69 output files. Modification date: 2026-11-12.\n'
+            '27 patches; 71 output files. Modification date: 2026-11-12.\n'
             'Upstream and derived modifications retain AGPL-3.0; see included license.\n'
             'Original fixed inputs and all patches are included. Output is in candidate-overlay.zip.\n'
             'Source: https://github.com/SillyTavern/SillyTavern/tree/' + COMMIT + '\n'
@@ -83,7 +83,7 @@ def prepare(source, output):
         pack(output / 'candidate-overlay.zip', entries)
         pack(output / 'candidate-sources.zip', sources)
         metadata = {'schema': 1, 'baselineDigest': BASELINE, 'markerDigest': MARKER,
-                    'upstreamCommit': COMMIT, 'patchCount': 24, 'outputCount': 69,
+                    'upstreamCommit': COMMIT, 'patchCount': 27, 'outputCount': 71,
                     'productionEnabled': False, 'partialTree': True,
                     'overlayDigest': digest((output / 'candidate-overlay.zip').read_bytes()),
                     'sourcesDigest': digest((output / 'candidate-sources.zip').read_bytes())}

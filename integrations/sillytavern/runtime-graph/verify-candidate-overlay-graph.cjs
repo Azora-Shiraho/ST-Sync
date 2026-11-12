@@ -45,8 +45,8 @@ function transformHtml(bytes) {
 function validateBaseline(baseline) {
     if (baseline?.schema !== 2 || baseline.repository !== 'SillyTavern/SillyTavern'
         || baseline.commit !== COMMIT || baseline.status !== 'offline-candidate-only'
-        || !Array.isArray(baseline.files) || baseline.files.length !== 69) {
-        throw new Error('Expected fixed-commit offline candidate baseline with 69 outputs');
+        || !Array.isArray(baseline.files) || baseline.files.length !== 71) {
+        throw new Error('Expected fixed-commit offline candidate baseline with 71 outputs');
     }
     const seen = new Set();
     let originals = 0;

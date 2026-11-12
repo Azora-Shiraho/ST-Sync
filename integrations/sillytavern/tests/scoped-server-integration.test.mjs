@@ -30,7 +30,7 @@ async function fixture(t) {
     const groups = await groupWorldFixture(t, { enabled: false });
     const worlds = await groupWorldFixture(t, { name: 'worldinfo', enabled: false });
     const start = source.indexOf('const stsyncCommandEnabled =');
-    const end = source.indexOf('const app = express();', start);
+    const end = source.indexOf('// Select only after the isolated command profile', start);
     assert.ok(start >= 0 && end > start);
     // Evaluate the actual control flag with no transport opt-in in this private-drain fixture.
     const context = vm.createContext({

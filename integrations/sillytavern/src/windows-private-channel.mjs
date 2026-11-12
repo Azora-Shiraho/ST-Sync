@@ -3,6 +3,8 @@ import net from 'node:net';
 import { TextDecoder } from 'node:util';
 
 const LIMIT = 64 * 1024;
+const ownedChannels = new WeakSet();
+export const isOwnedWindowsPrivateChannel = channel => ownedChannels.has(channel);
 // This adapter is a transport, never source authority. It does not modify
 // process.channel/process.send or emulate Node's undocumented IPC framing.
 export function createPrivateLineChannel(socket) {
@@ -38,7 +40,7 @@ export function createPrivateLineChannel(socket) {
             offset = end + 1;
         }
     });
-    return Object.freeze({
+    const channel = Object.freeze({
         transport: 'owned-windows-pipe-v1',
         get connected() { return connected; },
         on(event, callback) { events.on(event, callback); return this; },
@@ -56,6 +58,8 @@ export function createPrivateLineChannel(socket) {
         },
         close,
     });
+    ownedChannels.add(channel);
+    return channel;
 }
 
 export async function connectWindowsPrivateParent(address, timeoutMs = 5000) {

@@ -46,7 +46,8 @@ async function fixture(t, failWrite = false, failBackup = false) {
     vm.createContext(serverContext);
     // Evaluate the actual flag/preconditions and disabled command initializer.
     vm.runInContext(extract(serverMain, 'const stsyncCommandEnabled =', 'const stsyncControlEnabled =') + '\n'
-        + extract(serverMain, 'const stsyncCommand =', 'const app = express();'), serverContext);
+        + extract(serverMain, 'const stsyncCommand =', '// Select only after the isolated command profile') + '\n'
+        + extract(serverMain, 'const stsyncPrivateHost =', '// Start only after host'), serverContext);
     assert.equal(vm.runInContext('stsyncCommandEnabled', serverContext), false);
     assert.equal(vm.runInContext('stsyncCommand', serverContext), null);
     vm.runInContext(extract(serverMain, 'app.get(stsyncPageFence ?', '\n// Callback endpoint') + '\n'
