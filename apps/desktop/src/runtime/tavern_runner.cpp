@@ -17,6 +17,7 @@
 #include <utility>
 
 #include <QDateTime>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -451,6 +452,18 @@ bool TavernRunner::private_live_binding_matches() const {
         m_specRevision != m_privateLive->spec_revision || m_record->generation != m_privateLive->generation ||
         m_process->child().identity != m_record->process || !m_process->is_running() ||
         (m_cancel && m_cancel->load()) || std::chrono::steady_clock::now() >= m_privateLive->deadline) return false;
+    // No disk lock is held across an async drain: revoke remains possible.
+    // A fresh locked read denies changed, revoked, unreadable or contended grants.
+    if (m_privateLive->grants || m_privateLive->grant) {
+        if (!m_privateLive->grants || !m_privateLive->grant || m_spec->data_directory.empty()) return false;
+        const auto& expected = *m_privateLive->grant;
+        const auto permit = m_privateLive->grants->authorize(expected.peer, nullptr);
+        const QString source = QFileInfo(QString::fromStdString(path_to_utf8(m_spec->data_directory))).canonicalFilePath();
+        const QString granted = QFileInfo(expected.root_path).canonicalFilePath();
+        if (!permit || expected.grant_token.isEmpty() || !same_native_share_grant(permit->mapping(), expected) ||
+            expected.grant_token != m_privateLive->grant_epoch || source.isEmpty() || granted.isEmpty() || source != granted)
+            return false;
+    }
     std::string error;
     const auto stored = m_store.load(m_spec->instance_id, &error);
     return error.empty() && stored.record_present && stored.intent_present && stored.record &&
@@ -466,6 +479,23 @@ bool TavernRunner::private_live_observed() const {
 }
 bool TavernRunner::request_private_live_drain(const QString& job, const QString& user,
                                               const QString& grant_epoch, std::uint32_t timeout_ms) {
+    return begin_private_live_drain(job, user, grant_epoch, timeout_ms, {}, {});
+}
+bool TavernRunner::request_granted_private_live_drain(const QString& job, const QString& user,
+        std::shared_ptr<const NativeShareStore> grants, const QString& peer, std::uint32_t timeout_ms) {
+    if (QThread::currentThread() != thread() || !grants) return false;
+    NativeShareMapping expected;
+    {
+        const auto permit = grants->authorize(peer, nullptr);
+        if (!permit || permit->mapping().grant_token.isEmpty()) return false;
+        expected = permit->mapping();
+    } // release before worker admission; begin rechecks the exact epoch again
+    return begin_private_live_drain(job, user, expected.grant_token, timeout_ms,
+                                   std::move(grants), expected);
+}
+bool TavernRunner::begin_private_live_drain(const QString& job, const QString& user,
+        const QString& grant_epoch, std::uint32_t timeout_ms,
+        std::shared_ptr<const NativeShareStore> grants, std::optional<NativeShareMapping> grant) {
     static const QRegularExpression opaque(QStringLiteral("^[A-Za-z0-9_-]{1,96}$"));
     if (QThread::currentThread() != thread() || m_asyncBusy || m_privateLive || !m_spec || !m_spec->private_windows_channel || !m_record || !m_process ||
         !m_process->has_private_channel() || !opaque.match(job).hasMatch() || user.isEmpty() ||
@@ -477,6 +507,7 @@ bool TavernRunner::request_private_live_drain(const QString& job, const QString&
     const auto stored = m_store.load(m_spec->instance_id, &error);
     PrivateLiveState state;
     state.owner = owner; state.job = job; state.user = user; state.grant_epoch = grant_epoch;
+    state.grants = std::move(grants); state.grant = std::move(grant);
     state.spec_revision = m_specRevision; state.generation = m_record->generation;
     state.stored = private_stored_fingerprint(stored);
     state.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
@@ -523,7 +554,8 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
     };
     const auto send = [&](const QJsonObject& object) {
         return private_live_binding_matches() && remaining() && m_process->private_send(
-            QJsonDocument(object).toJson(QJsonDocument::Compact).toStdString(), remaining(), failure);
+            QJsonDocument(object).toJson(QJsonDocument::Compact).toStdString(), remaining(), failure) &&
+            private_live_binding_matches();
     };
     if (begin) {
         QJsonObject page;
@@ -1111,4 +1143,5 @@ ReconciledRun TavernRunner::recover() {
 }
 
 }  // namespace stsync::desktop
+
 

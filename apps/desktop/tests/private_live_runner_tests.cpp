@@ -80,6 +80,15 @@ struct PrivateLiveRunnerTestAccess {
         state.stored = QString::fromStdString(protocol::write_canonical(protocol::JsonValue::object(std::move(object))));
         runner.m_privateLive = state;
     }
+    static void bind_grant(TavernRunner& runner, std::shared_ptr<NativeShareStore> store,
+                           const NativeShareMapping& grant) {
+        // Model the authoritative entry after it has captured the persisted grant.
+        runner.m_privateLive->grants = store;
+        runner.m_privateLive->grant = grant;
+        runner.m_privateLive->grant_epoch = grant.grant_token;
+        runner.m_spec->data_directory = path_from_utf8(grant.root_path.toStdString());
+    }
+    static void wrong_root(TavernRunner& runner) { runner.m_spec->data_directory /= "missing"; }
     static QString exchange(TavernRunner& runner, bool begin) { return runner.run_private_live_exchange(begin); }
     static void expire(TavernRunner& runner) { runner.m_privateLive->deadline = std::chrono::steady_clock::now(); }
     static void revoke_store(TavernRunner& runner) {
@@ -124,4 +133,50 @@ STSYNC_TEST(private_live_runner_store_revoke_during_read_prevents_begin) {
     process->on_read = [&] { PrivateLiveRunnerTestAccess::revoke_store(runner); };
     STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
     STSYNC_CHECK(process->sent.empty() && !process->open && !runner.private_live_observed());
+}
+
+
+STSYNC_TEST(private_live_runner_real_grant_revoke_during_ipc_denies_hold) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    TavernRunner runner(RunStore(path_from_utf8((temp.path() + "/runs").toStdString())));
+    auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
+    auto grants = std::make_shared<NativeShareStore>(temp.path() + "/shares");
+    NativeShareMapping grant; QString error;
+    STSYNC_CHECK(grants->grant("peer", temp.path(), &grant, &error));
+    STSYNC_CHECK(!grant.grant_token.isEmpty());
+    PrivateLiveRunnerTestAccess::bind_grant(runner, grants, grant);
+    process->on_read = [&] { STSYNC_CHECK(grants->revoke("peer", &error)); };
+    STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
+    STSYNC_CHECK(!runner.private_live_observed() && !process->open && process->sent.empty());
+    STSYNC_CHECK(runner.maintenance()); // invalidation never silently opens admission
+    STSYNC_CHECK(runner.release_private_live_maintenance());
+}
+STSYNC_TEST(private_live_runner_real_grant_rotation_invalidates_final_observation) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    TavernRunner runner(RunStore(path_from_utf8((temp.path() + "/runs").toStdString())));
+    auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
+    auto grants = std::make_shared<NativeShareStore>(temp.path() + "/shares");
+    NativeShareMapping grant, replacement; QString error;
+    STSYNC_CHECK(grants->grant("peer", temp.path(), &grant, &error));
+    PrivateLiveRunnerTestAccess::bind_grant(runner, grants, grant);
+    STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
+    STSYNC_CHECK(runner.private_live_observed());
+    STSYNC_CHECK(grants->revoke("peer", &error));
+    STSYNC_CHECK(grants->grant("peer", temp.path(), &replacement, &error));
+    STSYNC_CHECK(replacement.grant_token != grant.grant_token);
+    STSYNC_CHECK(!runner.private_live_observed());
+    STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner, false).isEmpty());
+    STSYNC_CHECK(process->stopped == 0 && runner.maintenance());
+}
+STSYNC_TEST(private_live_runner_grant_root_must_match_explicit_host_data_root) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    TavernRunner runner(RunStore(path_from_utf8((temp.path() + "/runs").toStdString())));
+    auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
+    auto grants = std::make_shared<NativeShareStore>(temp.path() + "/shares");
+    NativeShareMapping grant; QString error;
+    STSYNC_CHECK(grants->grant("peer", temp.path(), &grant, &error));
+    PrivateLiveRunnerTestAccess::bind_grant(runner, grants, grant);
+    PrivateLiveRunnerTestAccess::wrong_root(runner);
+    STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
+    STSYNC_CHECK(process->sent.empty() && runner.maintenance());
 }

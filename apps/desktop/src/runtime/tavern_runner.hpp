@@ -25,6 +25,7 @@
 
 #include "engine/run_state.hpp"
 #include "runtime/process_handle.hpp"
+#include "runtime/native_share.hpp"
 #include "runtime/run_store.hpp"
 #include "runtime/service_probe.hpp"
 
@@ -135,6 +136,12 @@ public:
     // owned process and maintenance lock. Never returns source qualification.
     bool request_private_live_drain(const QString& job, const QString& user,
                                    const QString& grant_epoch, std::uint32_t timeout_ms = 30000);
+    // Grant-bound entry for a job-owned live hold. Reads the persisted grant,
+    // rejects implicit data roots, and revalidates on every IPC boundary. This
+    // binds authorization only: it does NOT qualify the browser or all writers.
+    bool request_granted_private_live_drain(const QString& job, const QString& user,
+        std::shared_ptr<const NativeShareStore> grants, const QString& peer,
+        std::uint32_t timeout_ms = 30000);
     bool request_private_live_observation();
     bool release_private_live_maintenance();
     bool private_live_observed() const;
@@ -156,10 +163,17 @@ private:
         std::uint64_t spec_revision = 0, generation = 0, sequence = 0;
         std::chrono::steady_clock::time_point deadline;
         bool observed = false;
+        std::shared_ptr<const NativeShareStore> grants;
+        std::optional<NativeShareMapping> grant;
+
     };
     std::optional<PrivateLiveState> m_privateLive;
     QString run_private_live_exchange(bool begin);
     bool private_live_binding_matches() const;
+    bool begin_private_live_drain(const QString& job, const QString& user,
+        const QString& grant_epoch, std::uint32_t timeout_ms,
+        std::shared_ptr<const NativeShareStore> grants,
+        std::optional<NativeShareMapping> grant);
     friend struct PrivateLiveRunnerTestAccess;
     friend class ManagedSourcePause;
     friend struct ManagedSourcePauseTestAccess;
@@ -199,4 +213,5 @@ private:
 };
 
 }  // namespace stsync::desktop
+
 
