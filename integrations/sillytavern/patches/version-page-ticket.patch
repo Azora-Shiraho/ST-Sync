@@ -1,0 +1,11 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -527,7 +527,7 @@
+ 
+ async function getClientVersion() {
+     try {
+-        const response = await fetch('/version');
++        const response = await fetch('/version', { headers: getRequestHeaders({ omitContentType: true }) });
+         const data = await response.json();
+         CLIENT_VERSION = data.agent;
+         displayVersion = `SillyTavern ${data.pkgVersion}`;

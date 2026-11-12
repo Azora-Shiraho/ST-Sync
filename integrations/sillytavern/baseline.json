@@ -20,7 +20,7 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "796b89644a171741b0d3cec4055dc6849aa198b53d6431e233fdd40473cf8442"
+      "output_sha256": "8d6ebb4304568014d0f467a463de58497552090303a0791cbd08efa25a50efd9"
     },
     {
       "path": "public/scripts/PromptManager.js",
@@ -511,6 +511,10 @@
     {
       "path": "patches/startup-listener-order.patch",
       "sha256": "425f56e61d679453f17e89ebe4862c377bf3231f4d944e1c9aa34c7c586fa0bb"
+    },
+    {
+      "path": "patches/version-page-ticket.patch",
+      "sha256": "190834be3960305fc2240f7065dc4fc5b0eb11018e2ba5f8a11a3ed76eeb3a0c"
     }
   ]
 }

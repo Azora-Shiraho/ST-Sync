@@ -22,6 +22,17 @@ function notify(message) {
         !Number.isSafeInteger(launch.port) || launch.port < 1024 || launch.port > 65535) throw Error('invalid-launch');
     // Fresh account/data only. No import of previous profiles, credentials or chats.
     fs.mkdirSync(dataRoot, { mode: 0o700 });
+    // skipContentCheck is deliberate: seed only this pinned default CSS into
+    // the fresh diagnostic root, never import an existing user's stylesheet.
+    const cssSource = path.join(tavern, 'default/content/user.css');
+    for (const entry of [path.join(tavern, 'default'), path.join(tavern, 'default/content'), cssSource]) {
+        if (fs.lstatSync(entry).isSymbolicLink()) throw Error('css-source-symlink-rejected');
+    }
+    const cssBytes = fs.readFileSync(cssSource);
+    if (cssBytes.length !== 30 || crypto.createHash('sha256').update(cssBytes).digest('hex') !==
+        '27c9cd8a9a93e8d8fa487116153c03b36ee383ff77068664529a545d556169cf') throw Error('css-source-identity-mismatch');
+    fs.mkdirSync(path.join(dataRoot, '_css'), { mode: 0o700 });
+    fs.writeFileSync(path.join(dataRoot, '_css/user.css'), cssBytes, { flag: 'wx', mode: 0o600 });
     const load = require('node:module').createRequire(path.join(tavern, 'package.json'));
     const storage = load('node-persist');
     const user = 'runtime-fixture', password = crypto.randomBytes(24).toString('base64url');
