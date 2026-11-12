@@ -40,6 +40,7 @@ def main():
         ('offline-html', [sys.executable, str(ROOT / 'prepare_offline_html.py'), str(html_source), str(evidence / 'offline-index.html')]),
         ('candidate-esm-before', linkage_command + [str(evidence / 'candidate-esm-before.json')]),
         ('candidate-esm-regressions', ['node', '--experimental-vm-modules', '--test', str(graph / 'test-candidate-esm-linkage.cjs')]),
+        ('browser-import-order', ['node', '--experimental-vm-modules', str(ROOT / 'tests/browser-import-order.mjs'), str(args.source_tree.resolve()), str(candidate)]),
         ('candidate-graph-before', overlay_command + [str(evidence / 'candidate-graph-before.json')]),
         ('candidate-graph-regressions', ['node', str(graph / 'test-candidate-overlay-graph.cjs')]),
         ('source-graph-before', graph_command + [str(evidence / 'source-graph-before.json')]),

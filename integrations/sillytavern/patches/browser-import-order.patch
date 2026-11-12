@@ -1,0 +1,54 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -1,19 +1,4 @@
+-import { coreStorage, coreStorageParticipant } from './scripts/stsync-core-storage.js';
+-import { normalGenerationLifecycle } from './scripts/stsync-generation-ownership.js';
+-import { browserCacheParticipant } from './scripts/stsync-cache-participant.js';
+-import { draftStorageParticipant } from './scripts/RossAscends-mods.js';
+-import { requireCoreProfileReady, drainCoreGenerationEvents, abortCoreGenerationEvents } from './scripts/stsync-core-event-profile.js';
+-import { assertOfflineGenerationStartupScope } from './scripts/stsync-offline-startup.js';
+-import { failOfflineGenerationStartup, isOfflineGenerationStartup } from './scripts/stsync-core-event-bootstrap.js';
+-import { completeOfflineGenerationStartup } from './scripts/stsync-offline-startup.js';
+-import { assertLiveCoreEventScope, freezeCoreGenerationContext } from './scripts/stsync-core-event-profile.js';
+-import { requireOwnedReady, emitOwned } from './lib/st-sync-event-ownership.js';
+-import { generationOwnership, requireSupportedNormalGeneration, runSupportedNormalGeneration } from './scripts/stsync-generation-ownership.js';
+-import { editCompletionGate } from './scripts/sync-edit-completion.js';
+-import { captureCandidatePageHeaders } from './scripts/stsync-page-identity.js';
+-import { coreSaveScheduler } from './scripts/stsync-save-scheduler.js';
+ // ST-Sync modification, 2026-11-08: strict save outcomes.
+-import { syncSaveResult } from './scripts/stsync-save-result.js';
+ import {
+     showdown,
+     moment,
+@@ -306,6 +291,21 @@
+ import { onboardingExperimentalMacroEngine } from './scripts/macros/engine/MacroDiagnostics.js';
+ import { compressRequest, setRequestCompressionConfig } from './scripts/request-compression.js';
+ import { canJumpToSwipeForMessage, canOpenSwipePickerForMessage, initSwipePicker } from './scripts/swipe-picker.js';
++import { draftStorageParticipant } from './scripts/RossAscends-mods.js';
++import { coreStorage, coreStorageParticipant } from './scripts/stsync-core-storage.js';
++import { normalGenerationLifecycle } from './scripts/stsync-generation-ownership.js';
++import { browserCacheParticipant } from './scripts/stsync-cache-participant.js';
++import { requireCoreProfileReady, drainCoreGenerationEvents, abortCoreGenerationEvents } from './scripts/stsync-core-event-profile.js';
++import { assertOfflineGenerationStartupScope } from './scripts/stsync-offline-startup.js';
++import { failOfflineGenerationStartup, isOfflineGenerationStartup } from './scripts/stsync-core-event-bootstrap.js';
++import { completeOfflineGenerationStartup } from './scripts/stsync-offline-startup.js';
++import { assertLiveCoreEventScope, freezeCoreGenerationContext } from './scripts/stsync-core-event-profile.js';
++import { requireOwnedReady, emitOwned } from './lib/st-sync-event-ownership.js';
++import { generationOwnership, requireSupportedNormalGeneration, runSupportedNormalGeneration } from './scripts/stsync-generation-ownership.js';
++import { editCompletionGate } from './scripts/sync-edit-completion.js';
++import { captureCandidatePageHeaders } from './scripts/stsync-page-identity.js';
++import { coreSaveScheduler } from './scripts/stsync-save-scheduler.js';
++import { syncSaveResult } from './scripts/stsync-save-result.js';
+ 
+ // API OBJECT FOR EXTERNAL WIRING
+ globalThis.SillyTavern = {
+--- a/public/scripts/i18n.js
++++ b/public/scripts/i18n.js
+@@ -1,6 +1,6 @@
+-import { coreStorage } from './stsync-core-storage.js';
+ import { registerDebugFunction } from './power-user.js';
+ import { updateSecretDisplay } from './secrets.js';
++import { coreStorage } from './stsync-core-storage.js';
+ 
+ const storageKey = 'language';
+ const overrideLanguage = localStorage.getItem(storageKey);

@@ -178,7 +178,7 @@ val verifyCandidateAssets by tasks.registering {
         names.forEach { require(assets.file(it).asFile.isFile) { "Missing $it; run prepare-embedded-runtime.ps1" } }
         val manifest = groovy.json.JsonSlurper().parseText(assets.file("embedded-components.json").asFile.readText().removePrefix("\uFEFF")) as Map<*, *>
         val candidate = manifest["candidate"] as? Map<*, *> ?: error("Missing candidate identity")
-        val baseline = "705b11647ff7f55a917f7f0aca50a223cb5c9b5b875b60724a31dc27d5242605"
+        val baseline = "43e75b4fc10f05280a2b9333e2012ee24f8f100a862d97497f7a5789a8fb6820"
         require(candidate["baselineDigest"] == baseline && digest(assets.file("candidate-baseline.json").asFile) == baseline)
         require(candidate["productionEnabled"] == false && candidate["partialTree"] == true)
         require(digest(assets.file("candidate-overlay.zip").asFile) == candidate["overlayDigest"])

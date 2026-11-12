@@ -20,7 +20,7 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "a55e8080031411cdcbecf6bf973bea6740ebb02ab6cf655fe07cad6959e9c38e"
+      "output_sha256": "62436f578f7a7d1cf77b70ca1e07bbfda03d21a847cba2bc256c11090e45fdd3"
     },
     {
       "path": "public/scripts/PromptManager.js",
@@ -80,7 +80,7 @@
       "path": "public/scripts/i18n.js",
       "input_sha256": "ba05c8722f1a67e611f3864398f42ad7791deddf95af41756f6341238023762b",
       "input_git_blob": "7469ab64fb8bab2869069b84ded21dc659fbc473",
-      "output_sha256": "2cdfa1de074b70a778a7c67988e6d63ac21107aab53ce9b3f9421255ec06c08b"
+      "output_sha256": "b27c2090fa52f06281d15b101611ef86563ba08380b1c44243f9ff66b6263fcd"
     },
     {
       "path": "public/scripts/itemized-prompts.js",
@@ -487,6 +487,10 @@
     {
       "path": "patches/chat-import-closure.patch",
       "sha256": "e9ea8a2c646051e61484911756893f1c013f68611f09a55ed139cb56559516e5"
+    },
+    {
+      "path": "patches/browser-import-order.patch",
+      "sha256": "a866ba8730f6eca367fd53064e198ad389634aecb621f1e29a2eedeac713a5a8"
     }
   ]
 }

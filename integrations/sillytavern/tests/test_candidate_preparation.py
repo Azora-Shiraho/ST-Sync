@@ -45,9 +45,18 @@ class PreparationTests(unittest.TestCase):
         self.assertFalse(marker['full_application_consistency'])
         self.assertTrue(marker['partial_tree'])
 
-    def test_chat_import_patch_is_appended_and_missing_tail_cannot_pass_hashes(self):
-        self.assertEqual(MANIFEST['patches'][-1]['path'], 'patches/chat-import-closure.patch')
-        self.assertEqual(MANIFEST['patches'][-2]['path'], 'patches/chat-mutation-closure.patch')
+    def test_chat_import_patch_is_retained_and_missing_patch_cannot_pass_hashes(self):
+        self.assertEqual(MANIFEST['patches'][-2]['path'], 'patches/chat-import-closure.patch')
+        self.assertEqual(MANIFEST['patches'][-3]['path'], 'patches/chat-mutation-closure.patch')
+        candidate, manifest = self.candidate_tools()
+        manifest['patches'].pop(-2)
+        (candidate / 'baseline.json').write_text(json.dumps(manifest))
+        with mock.patch.object(module, 'ROOT', candidate):
+            with self.assertRaisesRegex(ValueError, 'Patched output hash mismatch'):
+                module.prepare(self.source, self.output)
+
+    def test_browser_import_order_tail_is_required_for_output_hashes(self):
+        self.assertEqual(MANIFEST['patches'][-1]['path'], 'patches/browser-import-order.patch')
         candidate, manifest = self.candidate_tools()
         manifest['patches'].pop()
         (candidate / 'baseline.json').write_text(json.dumps(manifest))
