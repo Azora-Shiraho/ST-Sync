@@ -1,0 +1,14 @@
+{
+  "files": 25191,
+  "bytes": 397929502,
+  "manifestSha256": "b55c91e420deeef7561c96f2d64f5869cf6c51823f248f4a063aa2871e415889",
+  "archiveSha256": "05a6e68e033fc0f267d956def0af9c974d05568e7c02f99b345d41e86c00c6dc",
+  "archiveBytes": 133801488,
+  "archiveReReadVerified": true,
+  "allFixedManifestHashesMatched": true,
+  "productionEligible": false,
+  "lifecycleScriptsExecuted": false,
+  "noUserData": true,
+  "patchCount": 22,
+  "outputCount": 69
+}
