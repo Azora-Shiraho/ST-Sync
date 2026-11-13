@@ -3,7 +3,7 @@
 #define NOMINMAX
 #define STSYNC_JOURNAL_RESTORE_NOMINMAX
 #endif
-#include "vss_snapshot_identity.hpp"
+#include "vss_intent_record.hpp"
 #include <filesystem>
 #include <string_view>
 #ifdef _WIN32
@@ -38,16 +38,10 @@ public:
     }
     bool begin(const std::filesystem::path& path, const VssSnapshotExpectation& ids) {
         if (attempted_ || !path.is_absolute() ||
-            !valid_expectation(ids))
+            !valid_vss_intent_expectation(ids))
             return false;
         attempted_ = true;
-        std::string record = "STSYNC-VSS-INTENT-1\n";
-        for (const auto& id : {ids.snapshot, ids.snapshot_set, ids.provider}) {
-            for (const auto b : id) { record += hex[b >> 4]; record += hex[b & 15]; }
-            record += '\n';
-        }
-        for (const auto c : ids.original_volume) record += static_cast<char>(c);
-        record += "\nPENDING\n";
+        const auto record = pending_vss_intent_record(ids);
 #ifdef _WIN32
         file_ = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -79,43 +73,9 @@ public:
         return append("CONFIRMED-ABSENT\n");
     }
     static bool has_complete_terminal_record(std::string_view bytes) {
-        // Strict parsing is only for display; NOT sufficient to recover access.
-        constexpr std::string_view prefix = "STSYNC-VSS-INTENT-1\n";
-        constexpr std::string_view suffix = "\nPENDING\nCONFIRMED-ABSENT\n";
-        constexpr std::size_t volume_length = 49;
-        if (bytes.size() != prefix.size() + 3 * 33 + volume_length + suffix.size() ||
-            !bytes.starts_with(prefix) || !bytes.ends_with(suffix)) return false;
-        VssSnapshotExpectation ids;
-        std::size_t p = prefix.size();
-        for (auto* id : {&ids.snapshot, &ids.snapshot_set, &ids.provider}) {
-            for (auto& b : *id) {
-                const auto hi = std::string_view(hex).find(bytes[p++]);
-                const auto lo = std::string_view(hex).find(bytes[p++]);
-                if (hi == std::string_view::npos || lo == std::string_view::npos) return false;
-                b = static_cast<std::uint8_t>((hi << 4) | lo);
-            }
-            if (bytes[p++] != '\n') return false;
-        }
-        for (std::size_t i = 0; i < volume_length; ++i) ids.original_volume += static_cast<wchar_t>(bytes[p++]);
-        return valid_expectation(ids);
+        return has_complete_vss_intent_record(bytes);
     }
 private:
-    static bool valid_expectation(const VssSnapshotExpectation& ids) {
-        for (const auto& id : {ids.snapshot, ids.snapshot_set, ids.provider}) {
-            bool nonzero = false;
-            for (const auto b : id) nonzero = nonzero || b != 0;
-            if (!nonzero) return false;
-        }
-        const auto& v = ids.original_volume;
-        if (v.size() != 49 || v.substr(0, 11) != L"\\\\?\\Volume{" || v.substr(47) != L"}\\") return false;
-        for (std::size_t i = 11; i < 47; ++i) {
-            const auto p = i - 11;
-            const auto c = v[i];
-            if (p == 8 || p == 13 || p == 18 || p == 23) { if (c != L'-') return false; }
-            else if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F'))) return false;
-        }
-        return true;
-    }
     bool append(std::string_view bytes) {
 #ifdef _WIN32
         DWORD written = 0;
@@ -127,7 +87,6 @@ private:
         return written >= 0 && static_cast<std::size_t>(written) == bytes.size() && ::fsync(file_) == 0;
 #endif
     }
-    static constexpr char hex[] = "0123456789abcdef";
     bool attempted_{}, ready_{}, finished_{};
 #ifdef _WIN32
     HANDLE file_{INVALID_HANDLE_VALUE};

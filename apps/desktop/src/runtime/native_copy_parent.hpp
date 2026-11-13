@@ -30,5 +30,6 @@ private:
     bool make_leaf_name(std::u16string&, PrivateLeafStatus&) const;
     friend class NativePrivateLeaf;
     friend class PinnedSourceOrigin;
+    friend class NativeOwnedJournal;
 };
 }

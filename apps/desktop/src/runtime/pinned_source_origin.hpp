@@ -46,6 +46,8 @@ public:
     bool current(SnapshotFileStatus&) noexcept;
     // Explicit owner-thread close so a composition can observe cleanup failure.
     bool close(SnapshotFileStatus&) noexcept;
+    // Denial-only actual-handle source exclusion, not an authorization token.
+    bool allows_private_parent(const NativeCopyParent&,SnapshotFileStatus&) noexcept;
     // Only inside this actual borrowed VSS callback: no source reader, handle,
     // or view escapes. Path components are relative to the pinned source root.
     // Maps actual owned shadow root, reads synchronously into a new private leaf,

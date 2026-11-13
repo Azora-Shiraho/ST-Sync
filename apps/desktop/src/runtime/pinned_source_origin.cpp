@@ -381,6 +381,24 @@ bool PinnedSourceOrigin::close(SnapshotFileStatus& status) noexcept {
     return fail(status,SnapshotFileError::Unsupported);
 #endif
 }
+bool PinnedSourceOrigin::allows_private_parent(const NativeCopyParent& parent,SnapshotFileStatus& status) noexcept {
+    status={};
+#ifdef _WIN32
+    try {
+        if(!impl_||!impl_->identity_bound||!impl_->state||!impl_->state->current(status))return fail(status,SnapshotFileError::Revoked);
+        const auto target=reinterpret_cast<HANDLE>(parent.native_handle());
+        Sample value;std::wstring path;
+        if(!target||!sample(target,true,value,status)||!final_path(target,VOLUME_NAME_GUID,path,status))return false;
+        const auto& source=impl_->state->nodes.back().path;
+        const bool prefix=path.size()>=source.size()&&CompareStringOrdinal(source.data(),static_cast<int>(source.size()),
+            path.data(),static_cast<int>(source.size()),TRUE)==CSTR_EQUAL;
+        if(prefix&&(path.size()==source.size()||path[source.size()]==L'\\'))return fail(status,SnapshotFileError::Target);
+        return impl_->state->current(status);
+    }catch(...){return fail(status,SnapshotFileError::Exception);}
+#else
+    (void)parent;return fail(status,SnapshotFileError::Unsupported);
+#endif
+}
 SnapshotFileCopyResult PinnedSourceOrigin::copy_file(const BorrowedOwnedSnapshot& view,
     const std::vector<std::u16string>& path,const NativeCopyParent& parent) {
     SnapshotFileCopyResult result;

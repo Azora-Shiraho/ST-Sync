@@ -9,6 +9,7 @@
 
 namespace stsync::desktop::snapshot {
 class OwnedVssCaptureNative;
+class NativeOwnedJournal;
 // Borrowed only during capture on the COM owner thread. This identifies an
 // owned disk snapshot, NOT a browser/source/writer/publication qualification.
 // Never retain this view/reference or start asynchronous I/O from its callback.
@@ -29,6 +30,7 @@ private:
     const std::wstring device_;
     const std::function<bool()> current_;
     friend class OwnedVssCaptureNative;
+class NativeOwnedJournal;
 };
 using OwnedSnapshotCapture = std::function<SnapshotCaptureOutcome(const BorrowedOwnedSnapshot&)>;
 using CaptureStillCurrent = std::function<bool()>;
@@ -51,4 +53,10 @@ SnapshotTransactionResult run_owned_vss_capture(
     const std::wstring& volume_guid_root, const std::atomic_bool& cancelled,
     std::chrono::steady_clock::time_point deadline, CaptureStillCurrent still_current,
     OwnedSnapshotCapture capture, const std::filesystem::path& intent_journal);
+// Preferred resource overload: protected parent-relative native journal,
+// prepared against the same actual bound origin; no journal pathname input.
+SnapshotTransactionResult run_owned_vss_capture(
+    const std::wstring& volume_guid_root, const std::atomic_bool& cancelled,
+    std::chrono::steady_clock::time_point deadline, CaptureStillCurrent still_current,
+    OwnedSnapshotCapture capture, NativeOwnedJournal& journal);
 }

@@ -2,6 +2,7 @@
 #error "Selected capture is restricted to the dedicated snapshot helper."
 #endif
 #include "owned_selected_capture.hpp"
+#include "native_owned_journal.hpp"
 #include "copy_detail/snapshot_path.hpp"
 #include "copy_detail/selected_capture_batch.hpp"
 #include <utility>
@@ -9,7 +10,7 @@ namespace stsync::desktop::snapshot {
 SelectedCaptureResult capture_owned_selected_files(
     const std::filesystem::path& source,const SourceDirectoryIdentity& expected,
     const std::vector<std::vector<std::u16string>>& selected,
-    const NativeCopyParent& parent,const std::filesystem::path& journal,
+    const NativeCopyParent& parent,
     std::shared_ptr<const std::atomic_bool> cancelled,
     std::chrono::steady_clock::time_point deadline,CaptureStillCurrent still_current) {
     SelectedCaptureResult result;copy_detail::StickyDrain drain;
@@ -28,7 +29,7 @@ SelectedCaptureResult capture_owned_selected_files(
     };
     try {
         if(!cancelled||!still_current||!valid_source_directory_identity(expected)||
-            selected.empty()||selected.size()>256||!journal.is_absolute()) {
+            selected.empty()||selected.size()>256) {
             result.status.error=SnapshotFileError::InvalidArgument;return result;
         }
         for(std::size_t i=0;i<selected.size();++i) {
@@ -48,6 +49,14 @@ SelectedCaptureResult capture_owned_selected_files(
             if(result.status.error!=SnapshotFileError::Unsupported && result.status.error!=SnapshotFileError::InvalidArgument)drain.observe(false);
             result.resources_drained=drain.drained();return result;
         }
+        OwnedJournalStatus journal_status;
+        auto journal=NativeOwnedJournal::prepare(*origin,parent,journal_status);
+        if(!journal){
+            drain.observe(journal_status.resources_drained);
+            SnapshotFileStatus closed;drain.observe(origin->close(closed));
+            result.status.error=SnapshotFileError::Target;result.resources_drained=drain.drained();return result;
+        }
+        result.journal_leaf=journal->leaf_name();
         // Origin owns the original callback/cancel/deadline; every VSS and copy
         // boundary checks that same irrevocable validity state.
         const auto current=[&](){SnapshotFileStatus status;return origin->current(status);};
@@ -61,10 +70,13 @@ SelectedCaptureResult capture_owned_selected_files(
                 },[&](){return current()&&view.current();},drain);
                 if(outcome.hresult!=0){discard();outcome.resources_drained=drain.drained();}
                 result.resources_drained=drain.drained();return outcome;
-            },journal);
+            },*journal);
         if(result.transaction.retained_for_reconciliation)drain.observe(false);
         result.completed=result.transaction.capture_succeeded&&result.transaction.cleanup_confirmed&&
             !result.transaction.retained_for_reconciliation&&drain.drained()&&current();
+        drain.observe(journal->resources_drained());
+        drain.observe(journal->close(journal_status));
+        if(!drain.drained())result.completed=false;
         SnapshotFileStatus closed;
         if(!origin->close(closed)){drain.observe(false);result.completed=false;result.status=closed;}
         if(!result.completed){if(result.status.error==SnapshotFileError::None)result.status.error=SnapshotFileError::Revoked;discard();}

@@ -176,7 +176,7 @@ add_library(stsync_owned_vss_helper_runtime STATIC EXCLUDE_FROM_ALL
     src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp
     src/runtime/native_copy_parent.cpp src/runtime/native_private_leaf.cpp
     src/runtime/native_private_leaf_native.cpp src/runtime/pinned_source_origin.cpp
-    src/runtime/owned_selected_capture.cpp)
+    src/runtime/owned_selected_capture.cpp src/runtime/native_owned_journal.cpp)
 target_link_libraries(stsync_owned_vss_helper_runtime PUBLIC stsync::core)
 target_include_directories(stsync_owned_vss_helper_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(stsync_owned_vss_helper_runtime PRIVATE
@@ -329,9 +329,9 @@ if(STSYNC_BUILD_TESTS)
     add_executable(stsync_source_mapper_policy_tests EXCLUDE_FROM_ALL
         src/runtime/pinned_source_origin.cpp src/runtime/native_copy_parent.cpp
         src/runtime/native_private_leaf.cpp src/runtime/native_private_leaf_native.cpp
-        src/runtime/owned_selected_capture.cpp src/runtime/owned_snapshot_driver.cpp
+        src/runtime/owned_selected_capture.cpp src/runtime/native_owned_journal.cpp src/runtime/owned_snapshot_driver.cpp
         src/runtime/owned_vss_capture.cpp src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp
-        tests/pinned_source_copy_tests.cpp tests/selected_capture_tests.cpp "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
+        tests/pinned_source_copy_tests.cpp tests/selected_capture_tests.cpp tests/native_owned_journal_tests.cpp "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
     target_include_directories(stsync_source_mapper_policy_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime" "${CMAKE_SOURCE_DIR}/tests/unit")
     target_compile_definitions(stsync_source_mapper_policy_tests PRIVATE

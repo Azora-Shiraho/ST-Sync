@@ -10,6 +10,7 @@
 #endif
 #endif
 #include "owned_vss_capture.hpp"
+#include "native_owned_journal.hpp"
 #include "capture_revocation.hpp"
 #include "engine/vss_snapshot_inspection.hpp"
 #include "engine/vss_intent_journal.hpp"
@@ -46,15 +47,15 @@ QuarantinedResources quarantine;
 class OwnedVssCaptureNative final : public SnapshotTransactionBackend {
 public:
     OwnedVssCaptureNative(const std::wstring& volume, const std::atomic_bool& cancelled,
-                     std::chrono::steady_clock::time_point deadline, CaptureStillCurrent still_current, OwnedSnapshotCapture capture, const std::filesystem::path& journal)
-        : volume_(volume), capture_(std::move(capture)), journal_path_(journal), revocation_(cancelled, deadline, std::move(still_current)) {}
+                     std::chrono::steady_clock::time_point deadline, CaptureStillCurrent still_current, OwnedSnapshotCapture capture, const std::filesystem::path& journal, NativeOwnedJournal* owned_journal)
+        : volume_(volume), capture_(std::move(capture)), journal_path_(journal), owned_journal_(owned_journal), revocation_(cancelled, deadline, std::move(still_current)) {}
     ~OwnedVssCaptureNative() override {
         // Intentional bounded quarantine in the isolated one-shot helper only.
         // Never claim that abandoning an unknown operation cleaned its resources.
         if (!retained_) release_components();
     }
     std::uint32_t initialize() override {
-        if (!journal_path_.is_absolute() || !capture_ || stop_reason()) return raw(E_INVALIDARG);
+        if ((owned_journal_ ? !owned_journal_->ready_for_owner() : !journal_path_.is_absolute()) || !capture_ || stop_reason()) return raw(E_INVALIDARG);
         VssSnapshotExpectation e;
         e.snapshot[0] = 1; e.snapshot_set[0] = 1; e.provider = bytes(system_provider);
         e.original_volume = volume_;
@@ -106,7 +107,8 @@ public:
         if (stop_reason()) return raw(E_ABORT);
         // Durable intent precedes the only snapshot-creation call. Unknown
         // creation or copy I/O leaves this record unresolved across process exit.
-        if (!journal_.begin(journal_path_, {bytes(snapshot_), bytes(set_), bytes(system_provider), volume_}))
+        const VssSnapshotExpectation ids{bytes(snapshot_), bytes(set_), bytes(system_provider), volume_};
+        if (!(owned_journal_ ? owned_journal_->begin(ids) : journal_.begin(journal_path_, ids)))
             return raw(E_FAIL);
         journal_started_ = true;
         IVssAsync* value = nullptr;
@@ -185,7 +187,7 @@ public:
         return revocation_.stop_reason();
     }
     void wait_before_poll() override { Sleep(25); }
-    bool finish_journal() { return !journal_started_ || journal_.record_confirmed_absent(); }
+    bool finish_journal() { return !journal_started_ || (owned_journal_ ? owned_journal_->record_confirmed_absent() : journal_.record_confirmed_absent()); }
 private:
     const std::wstring volume_;
     IVssBackupComponents* components_{};
@@ -194,15 +196,16 @@ private:
     bool retained_{};
     OwnedSnapshotCapture capture_;
     const std::filesystem::path journal_path_;
+    NativeOwnedJournal* owned_journal_{};
     VssIntentJournal journal_;
     bool journal_started_{};
     CaptureRevocation revocation_;
     bool snapshot_invalid_{};
 };
 #endif
-SnapshotTransactionResult run_owned_vss_capture(
+static SnapshotTransactionResult run_owned_vss_capture_impl(
     const std::wstring& volume_guid_root, const std::atomic_bool& cancelled,
-    std::chrono::steady_clock::time_point deadline, CaptureStillCurrent still_current, OwnedSnapshotCapture capture, const std::filesystem::path& intent_journal) {
+    std::chrono::steady_clock::time_point deadline, CaptureStillCurrent still_current, OwnedSnapshotCapture capture, const std::filesystem::path& intent_journal, NativeOwnedJournal* owned_journal) {
 #ifdef _WIN32
     static std::atomic_bool used{};
     if (used.exchange(true)) {
@@ -212,7 +215,7 @@ SnapshotTransactionResult run_owned_vss_capture(
         result.hresult = raw(E_UNEXPECTED);
         return result;
     }
-    OwnedVssCaptureNative backend(volume_guid_root, cancelled, deadline, std::move(still_current), std::move(capture), intent_journal);
+    OwnedVssCaptureNative backend(volume_guid_root, cancelled, deadline, std::move(still_current), std::move(capture), intent_journal, owned_journal);
     try {
         auto result = run_snapshot_transaction(backend);
         if (result.cleanup_confirmed && !backend.finish_journal()) {
@@ -237,12 +240,22 @@ SnapshotTransactionResult run_owned_vss_capture(
         return result;
     }
 #else
-    (void)still_current; (void)volume_guid_root; (void)cancelled; (void)deadline; (void)capture; (void)intent_journal;
+    (void)still_current; (void)volume_guid_root; (void)cancelled; (void)deadline; (void)capture; (void)intent_journal; (void)owned_journal;
     SnapshotTransactionResult result;
     result.stage = VssRequesterStage::Done;
     result.failed_stage = VssRequesterStage::Initialize;
     result.hresult = 0x80004001U; // E_NOTIMPL; no filesystem or native side effect.
     return result;
 #endif
+}
+SnapshotTransactionResult run_owned_vss_capture(
+    const std::wstring& volume,const std::atomic_bool& cancelled,std::chrono::steady_clock::time_point deadline,
+    CaptureStillCurrent current,OwnedSnapshotCapture capture,const std::filesystem::path& journal) {
+    return run_owned_vss_capture_impl(volume,cancelled,deadline,std::move(current),std::move(capture),journal,nullptr);
+}
+SnapshotTransactionResult run_owned_vss_capture(
+    const std::wstring& volume,const std::atomic_bool& cancelled,std::chrono::steady_clock::time_point deadline,
+    CaptureStillCurrent current,OwnedSnapshotCapture capture,NativeOwnedJournal& journal) {
+    return run_owned_vss_capture_impl(volume,cancelled,deadline,std::move(current),std::move(capture),{},&journal);
 }
 } // namespace stsync::desktop::snapshot
