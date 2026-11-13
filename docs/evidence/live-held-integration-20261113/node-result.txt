@@ -1,0 +1,32 @@
+✔ child rejection 0 cannot be treated as success (0.419794ms)
+✔ root rejection false cannot be treated as success (0.151092ms)
+✔ child rejection false cannot be treated as success (0.121758ms)
+✔ root rejection  cannot be treated as success (0.133259ms)
+✔ child rejection  cannot be treated as success (0.1227ms)
+✔ rejecting asynchronous suspension is observed without an unhandled rejection (52.353698ms)
+ℹ tests 983
+ℹ suites 0
+ℹ pass 982
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 53617.199749
+
+✖ failing tests:
+
+test at stsync-production-held-20261113/integrations/sillytavern/tests/windows-private-channel-stream.test.mjs:4:1
+✖ real local stream roundtrip without forging Node process IPC (27.7143ms)
+  Error: listen EPERM: operation not permitted /tmp/stsync-line-ApFIBv/pipe
+      at Server.setupListenHandle [as _listen2] (node:net:2368:21)
+      at listenInCluster (node:net:2499:12)
+      at Server.listen (node:net:2641:5)
+      at TestContext.<anonymous> (file:///workspace/scratch/780c4e5ed964/stsync-production-held-20261113/integrations/sillytavern/tests/windows-private-channel-stream.test.mjs:14:18)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    code: 'EPERM',
+    errno: -1,
+    syscall: 'listen',
+    address: '/tmp/stsync-line-ApFIBv/pipe',
+    port: -1
+  }

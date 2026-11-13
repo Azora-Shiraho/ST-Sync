@@ -1,0 +1,50 @@
+{
+  "upstream_commit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+  "production_enabled": false,
+  "checks": [
+    {
+      "name": "offline-html",
+      "exit_code": 0
+    },
+    {
+      "name": "candidate-esm-before",
+      "exit_code": 0
+    },
+    {
+      "name": "candidate-esm-regressions",
+      "exit_code": 0
+    },
+    {
+      "name": "browser-import-order",
+      "exit_code": 0
+    },
+    {
+      "name": "candidate-graph-before",
+      "exit_code": 0
+    },
+    {
+      "name": "candidate-graph-regressions",
+      "exit_code": 0
+    },
+    {
+      "name": "source-graph-before",
+      "exit_code": 0
+    },
+    {
+      "name": "source-graph-regressions",
+      "exit_code": 0
+    },
+    {
+      "name": "preparation",
+      "exit_code": 0
+    },
+    {
+      "name": "bundle-prerequisite-regressions",
+      "exit_code": 0
+    },
+    {
+      "name": "node-tests",
+      "exit_code": 1
+    }
+  ]
+}

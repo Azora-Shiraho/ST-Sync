@@ -1,0 +1,5 @@
+[pass] live_source_hold_destruction_releases_runner_and_task_without_publication
+[pass] live_source_hold_destructor_retains_reservation_until_worker_drains
+[pass] live_source_hold_task_cancellation_invalidates_and_never_grants_publication
+[pass] live_source_hold_retains_recovery_admission_until_worker_drains
+4 case(s) executed

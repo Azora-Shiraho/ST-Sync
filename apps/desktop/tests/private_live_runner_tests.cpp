@@ -125,7 +125,7 @@ STSYNC_TEST(private_live_runner_orders_drain_observation_without_stopping_proces
     STSYNC_CHECK(!process->open && !runner.maintenance() && !runner.private_live_observed());
 }
 STSYNC_TEST(private_live_runner_rejects_wrong_correlation_and_missing_or_enabled_gates) {
-    for (const QString fault : {QString("challenge"), QString("sequence"), QString("missing-gate"), QString("production")}) {
+    for (const QString& fault : {QString("challenge"), QString("sequence"), QString("missing-gate"), QString("production")}) {
         QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
         TavernRunner runner(RunStore(path_from_utf8(temp.path().toStdString())));
         auto process = std::make_shared<FakePrivateProcess>(); process->fault = fault;

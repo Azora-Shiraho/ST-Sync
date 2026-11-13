@@ -1,0 +1,38 @@
+Checking test dependency graph...
+Checking test dependency graph end
+test 24
+    Start 24: desktop_native_session_receive_tls
+
+24: Test command: /opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3.12 "/workspace/scratch/780c4e5ed964/stsync-production-held-20261113/apps/desktop/tests/check_native_session_receive.py" "--openssl" "/usr/bin/openssl" "--test" "/tmp/held-production-build/apps/desktop/stsync_native_session_receive_tests"
+24: Working Directory: /tmp/held-production-build/apps/desktop
+24: Test timeout computed to be: 150
+24: [pass] native_session_tls_fragmented_hello_manifest_chunks_and_write_ack
+24: [pass] native_session_tls_lost_chunk_ack_disconnect_and_explicit_zero_retry
+24: [pass] native_session_tls_lost_terminal_receipt_query_and_local_verified_reuse
+24: [pass] native_session_tls_bad_nonce_rejects_before_manifest_or_tasks
+24: [pass] native_session_tls_bad_chunk_crc_interrupts_without_ack_or_verified
+24:   sequence_mode=1 rejected=1 reader_ready=0 provider_ready=1 received_bytes=0 acknowledged_chunks=0
+24: [pass] native_session_tls_active_stream_sequence_gap_is_rejected
+24:   sequence_mode=2 rejected=1 reader_ready=0 provider_ready=1 received_bytes=65536 acknowledged_chunks=1
+24: [pass] native_session_tls_active_stream_sequence_duplicate_is_rejected
+24: [pass] native_session_tls_cancelled_stream_late_chunk_or_end_is_harmless
+24:   real_reply_timeout_ms=14775 receive=interrupted serve=interrupted
+24: [pass] native_session_tls_missing_ack_uses_real_reply_timeout_without_false_success
+24: [pass] native_session_tls_file_end_control_sequence_or_stream_binding_is_rejected
+24: [pass] native_session_live_custody_rejects_local_receive_without_blocking_drain
+24: [pass] native_session_live_custody_rejects_inbound_manifest_before_scan
+24: [pass] native_session_cancelled_live_custody_rejects_inbound_file_before_open
+24: 13 case(s) executed
+1/1 Test #24: desktop_native_session_receive_tls ...   Passed   20.33 sec
+
+The following tests passed:
+	desktop_native_session_receive_tls
+
+100% tests passed out of 1
+
+Label Time Summary:
+desktop      =  20.33 sec*proc (1 test)
+synthetic    =  20.33 sec*proc (1 test)
+tls          =  20.33 sec*proc (1 test)
+
+Total Test time (real) =  20.33 sec
