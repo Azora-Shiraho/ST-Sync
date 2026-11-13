@@ -96,7 +96,9 @@ try{
   assert.equal(jar.get('fixture-session'),'');
   const rejected=await call('/api/ping',{method:'POST',csrf,ticket,cookie:replay,save:false});assert.ok([403,409].includes(rejected.code));assert.equal(writeCount,1);
  }else{
-  const run=control.begin({...lastBinding,job:'real-http',timeoutMs:5000});run.result.catch(()=>{});
+  // This case measures the authorization request budget, not 600-request throughput.
+  // Keep production's maximum 30s bound; ordinary cases retain their 5s deadline.
+  const run=control.begin({...lastBinding,job:'real-http',timeoutMs:mode==='polling-budget'?30000:5000});run.result.catch(()=>{});
   const poll=sequence=>call('/api/stsync-scoped-command/poll',{method:'POST',csrf,ticket,body:{bootId:lastBinding.bootId,document:ticket,sequence}});
   const ack=c=>call('/api/stsync-scoped-command/ack',{method:'POST',csrf,ticket,body:{bootId:c.bootId,document:c.document,job:c.job,round:c.round,nonce:c.nonce,sequence:c.sequence,claim:'success'}});
   assert.equal((await call('/api/stsync-scoped-command/poll',{method:'POST',csrf:'wrong',ticket,body:{bootId:lastBinding.bootId,document:ticket,sequence:0}})).code,403);

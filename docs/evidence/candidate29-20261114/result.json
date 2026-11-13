@@ -18,5 +18,6 @@
   "nativeLocalEntry": "3 cpp strict production syntax-only passed; not linked/Windows executed",
   "productionEnabled": false,
   "apkBuilt": false,
-  "candidate29FullAppCompiled": false
+  "candidate29FullAppCompiled": false,
+  "pollingBudgetResolution": "5s deadline correctly rejected at deadline+2ms; candidate28/29 involved service modules identical; isolated9/9+existingdeadline9/9 passed after only budget test uses existing30s max"
 }

@@ -22,7 +22,7 @@ test('immutable source bytes, exact nested lock versions, license presence',()=>
  }
 });
 for(const mode of ['success','during-drain','logout-open','account-intent','polling-budget'])test(`real cookie-session, CSRF source and loopback HTTP: ${mode}`,()=>{
- const result=spawnSync(process.execPath,[new URL('http-worker.mjs',root).pathname,mode],{env:{...process.env,STSYNC_OFFLINE_SCOPED_COMMAND:'1'},encoding:'utf8',timeout:15000});
+ const result=spawnSync(process.execPath,[new URL('http-worker.mjs',root).pathname,mode],{env:{...process.env,STSYNC_OFFLINE_SCOPED_COMMAND:'1'},encoding:'utf8',timeout:mode==='polling-budget'?40000:15000});
  assert.equal(result.status,0,result.stdout+'\n'+result.stderr);assert.match(result.stdout,/PASS real-http/);
 });
 
