@@ -4,20 +4,26 @@
 #include <functional>
 #include <memory>
 #include <string>
+namespace stsync::desktop::detail { class VssIntentAdmission; }
 namespace stsync::desktop {
-// Diagnostic transport only. No source paths, VSS request, or publication API.
+// Diagnostic transport and duplicated recovery-lock custody only. No source paths, VSS request, or publication API.
 // Owner-thread-only, one-shot; no restart, force-kill, PID reopen or GUI scheduler.
 class OwnedHelperProcess final {
 public:
     enum class State { Disabled, NotStarted, Running, RevokedUnknown, ExitedUnqualified };
     struct Options {
         bool diagnostic_transport_enabled = false;
+        bool diagnostic_recovery_enabled = false;
         std::filesystem::path executable;
         std::string binding;
         std::chrono::steady_clock::time_point deadline;
     };
     static std::unique_ptr<OwnedHelperProcess> start(const Options&,
         std::function<bool()> current, std::string& error);
+    static std::unique_ptr<OwnedHelperProcess> start_recovery_diagnostic(const Options&,
+        std::shared_ptr<detail::VssIntentAdmission>, std::function<bool()> current, std::string& error);
+    // Duplicate to the actual owned child and transmit once. Not a source grant.
+    bool serve_recovery_custody();
     ~OwnedHelperProcess();
     OwnedHelperProcess(const OwnedHelperProcess&) = delete;
     OwnedHelperProcess& operator=(const OwnedHelperProcess&) = delete;
@@ -29,6 +35,8 @@ public:
     // Exit means OS process death only, NEVER snapshot cleanup/source drain.
     bool cleanup_confirmed() const noexcept { return false; }
 private:
+    static std::unique_ptr<OwnedHelperProcess> start_impl(const Options&,
+        std::shared_ptr<detail::VssIntentAdmission>, std::function<bool()>, std::string&);
     struct Impl;
     explicit OwnedHelperProcess(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;

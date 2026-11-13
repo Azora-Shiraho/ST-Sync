@@ -27,5 +27,9 @@ int main() {
 #ifndef _WIN32
     assert(!OwnedHelperProcess::start(o, [] { return true; }, error) && error == "Windows helper unavailable"); ++count;
 #endif
+    o.diagnostic_recovery_enabled=false;
+    assert(!OwnedHelperProcess::start_recovery_diagnostic(o,{},[]{return true;},error));++count;
+    o.diagnostic_recovery_enabled=true;
+    assert(!OwnedHelperProcess::start_recovery_diagnostic(o,{},[]{return true;},error));++count;
     std::cout << count << " helper lifecycle admission checks passed\n";
 }

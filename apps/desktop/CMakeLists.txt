@@ -61,7 +61,7 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/run_store.cpp
     src/runtime/process_handle.hpp
     src/runtime/process_handle.cpp
-    src/runtime/helper_capture_channel.cpp
+    src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp
     src/runtime/windows_private_pipe.hpp
     src/runtime/windows_private_pipe.cpp
     src/runtime/service_probe.hpp
@@ -171,7 +171,7 @@ set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_
 set_property(TARGET stsync_desktop_support PROPERTY INTERFACE_STSYNC_VSS_HELPER_PROCESS FALSE)
 set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_VSS_HELPER_PROCESS)
 add_library(stsync_owned_vss_helper_runtime STATIC EXCLUDE_FROM_ALL
-    src/runtime/helper_capture_channel.cpp src/runtime/windows_private_pipe.cpp
+    src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp src/runtime/windows_private_pipe.cpp
     src/runtime/owned_snapshot_driver.cpp src/runtime/owned_vss_capture.cpp
     src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp
     src/runtime/native_copy_parent.cpp src/runtime/native_private_leaf.cpp
@@ -194,11 +194,19 @@ option(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC "Build isolated helper transport dia
 if(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC AND WIN32)
     add_executable(stsync_owned_helper_diagnostic EXCLUDE_FROM_ALL
         src/runtime/owned_helper_main.cpp src/runtime/owned_helper_process.cpp
-        src/runtime/helper_capture_channel.cpp src/runtime/windows_private_pipe.cpp)
+        src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp src/runtime/windows_private_pipe.cpp)
     target_include_directories(stsync_owned_helper_diagnostic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(stsync_owned_helper_diagnostic PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(stsync_owned_helper_diagnostic PRIVATE Advapi32 Bcrypt)
     set_target_properties(stsync_owned_helper_diagnostic PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    add_executable(stsync_recovery_custody_native_probe EXCLUDE_FROM_ALL
+        tests/recovery_custody_native_probe.cpp src/runtime/owned_helper_process.cpp
+        src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp src/runtime/windows_private_pipe.cpp)
+    target_include_directories(stsync_recovery_custody_native_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(stsync_recovery_custody_native_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(stsync_recovery_custody_native_probe PRIVATE Advapi32 Bcrypt)
+    set_target_properties(stsync_recovery_custody_native_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    add_dependencies(stsync_recovery_custody_native_probe stsync_owned_helper_diagnostic)
 endif()
 
 qt_add_resources(STSYNC_APPLICATION_ICON_RESOURCES resources/application_icon.qrc)
@@ -357,11 +365,14 @@ if(STSYNC_BUILD_TESTS)
     set_target_properties(stsync_private_copy_native_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     # Synthetic pipe implementation is linked only into this isolated policy target.
     add_executable(stsync_helper_capture_channel_tests EXCLUDE_FROM_ALL
-        src/runtime/helper_capture_channel.cpp tests/helper_capture_channel_policy_tests.cpp
+        src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp tests/helper_capture_channel_policy_tests.cpp tests/recovery_custody_policy_tests.cpp
         "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
     target_include_directories(stsync_helper_capture_channel_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests/unit")
     set_target_properties(stsync_helper_capture_channel_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    if(WIN32)
+        target_link_libraries(stsync_helper_capture_channel_tests PRIVATE Advapi32)
+    endif()
     add_test(NAME desktop_helper_capture_channel_policy COMMAND stsync_helper_capture_channel_tests)
     set_tests_properties(desktop_helper_capture_channel_policy PROPERTIES TIMEOUT 30 LABELS "desktop;helper;synthetic")
     add_executable(stsync_owned_vss_helper_tests EXCLUDE_FROM_ALL

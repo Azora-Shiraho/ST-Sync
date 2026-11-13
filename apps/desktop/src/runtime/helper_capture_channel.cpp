@@ -154,3 +154,48 @@ bool HelperCaptureChannel::serve_source_identity(const snapshot::SourceDirectory
     } catch (...) { revoke(); return false; }
 }
 }
+
+namespace stsync::desktop {
+std::string HelperCaptureChannel::recovery_frame() const {
+    return "{\"binding\":\""+binding_+"\",\"kind\":\"recovery-custody\",\"sequence\":\""+
+        std::to_string(sequence_)+"\",\"version\":1}";
+}
+std::unique_ptr<ReceivedRecoveryCustody> HelperCaptureChannel::request_recovery_custody() {
+    if(recovery_attempted_||side_!=Side::Helper||!current()){revoke();return {};}
+    recovery_attempted_=true;
+    try{
+        std::string response,error;auto wait=remaining();
+        if(!wait||!pipe_->send_line(recovery_frame(),wait,error)||!current()){revoke();return {};}
+        wait=remaining();
+        if(!wait||!pipe_->receive_line(response,wait,error)||!current()){revoke();return {};}
+        const auto prefix=recovery_frame().substr(0,recovery_frame().size()-1)+",\"custody\":\"";
+        if(!response.starts_with(prefix)||!response.ends_with("\"}")||response.size()!=prefix.size()+118){revoke();return {};}
+        const auto wire=snapshot::copy_detail::parse_recovery_custody(response.substr(prefix.size(),116));
+        if(!wire){revoke();return {};}
+        auto result=ReceivedRecoveryCustody::accept(*wire);
+        if(!result||!current()||!result->current()){revoke();return {};}
+        ++sequence_;return result;
+    }catch(...){revoke();return {};}
+}
+bool HelperCaptureChannel::serve_recovery_custody(
+        const std::function<std::optional<snapshot::copy_detail::RecoveryCustodyWire>()>& issue,
+        const std::function<bool()>& still_current) {
+    if(recovery_attempted_||side_!=Side::Controller||!current()){revoke();return false;}
+    recovery_attempted_=true;
+    try{
+        if(!issue||!still_current||!still_current()){revoke();return false;}
+        std::string request,error;auto wait=remaining();
+        if(!wait||!pipe_->receive_line(request,wait,error)||!current()||request!=recovery_frame()||!still_current()){
+            revoke();return false;
+        }
+        const auto issued=issue(); // Actual owned child only; never repeated.
+        if(!issued||!current()||!still_current()){revoke();return false;}
+        const auto token=snapshot::copy_detail::recovery_custody_token(*issued);
+        if(token.empty()){revoke();return false;}
+        const auto response=request.substr(0,request.size()-1)+",\"custody\":\""+token+"\"}";
+        wait=remaining();
+        if(!wait||!pipe_->send_line(response,wait,error)||!current()||!still_current()){revoke();return false;}
+        ++sequence_;return true; // Transmission only, not helper validation/drain.
+    }catch(...){revoke();return false;}
+}
+}

@@ -7,6 +7,7 @@
 #include <string>
 #include <optional>
 #include "runtime/source_directory_identity.hpp"
+#include "runtime/helper_recovery_custody.hpp"
 
 namespace stsync::desktop {
 // Denial-only freshness checks over an already mutually authenticated pipe.
@@ -30,8 +31,14 @@ public:
     std::optional<snapshot::SourceDirectoryIdentity> request_source_identity();
     bool serve_source_identity(const snapshot::SourceDirectoryIdentity&,
         const std::function<bool()>& still_current);
+    std::unique_ptr<ReceivedRecoveryCustody> request_recovery_custody();
     void revoke() noexcept;
 private:
+    bool serve_recovery_custody(const std::function<std::optional<snapshot::copy_detail::RecoveryCustodyWire>()>&,
+        const std::function<bool()>&);
+    std::string recovery_frame() const;
+    friend class OwnedHelperProcess;
+    bool recovery_attempted_ = false;
     bool current() const noexcept;
     std::uint32_t remaining() const noexcept;
     std::string frame(bool response) const;

@@ -11,6 +11,7 @@
 #include <sys/file.h>
 #endif
 
+namespace stsync::desktop { class OwnedHelperProcess; }
 namespace stsync::desktop::detail {
 // Cooperative task admission only. No source authority or automatic cleanup.
 // The guard is retained until the worker drains, not merely until UI cancel.
@@ -37,6 +38,7 @@ public:
     }
 private:
     VssIntentAdmission() = default;
+    friend class ::stsync::desktop::OwnedHelperProcess;
 #ifdef _WIN32
     bool open_protected(const std::filesystem::path& path) {
         // Reject network/device paths before any filesystem side effect.
@@ -70,7 +72,7 @@ private:
         const DWORD result = GetLastError();
         LocalFree(acl);
         if (!prepared || (!created && result != ERROR_ALREADY_EXISTS)) return false;
-        directory_ = CreateFileW(path.c_str(), FILE_LIST_DIRECTORY | READ_CONTROL,
+        directory_ = CreateFileW(path.c_str(), FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (directory_ == INVALID_HANDLE_VALUE) return false;

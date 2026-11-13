@@ -142,3 +142,27 @@ STSYNC_TEST(helper_channel_source_identity_invalid_owner_never_sends) {
     STSYNC_CHECK(!controller.serve_source_identity(id, [] { return true; }));
     STSYNC_CHECK(sends == 0 && receives == 0);
 }
+STSYNC_TEST(helper_recovery_wrong_side_or_expired_never_sends) {
+    HelperCaptureChannel c(pipe(),HelperCaptureChannel::Side::Controller,std::string(64,'a'),deadline());
+    STSYNC_CHECK(!c.request_recovery_custody());STSYNC_CHECK(sends==0&&receives==0);
+    HelperCaptureChannel d(pipe(),HelperCaptureChannel::Side::Helper,std::string(64,'a'),std::chrono::steady_clock::now());
+    STSYNC_CHECK(!d.request_recovery_custody());STSYNC_CHECK(sends==0&&receives==0);
+}
+STSYNC_TEST(helper_recovery_bad_frame_revocation_is_sticky) {
+    for(auto bad:{frame("capture-current"),frame("recovery-custody","01"),std::string("{}")}){
+        HelperCaptureChannel c(pipe(),HelperCaptureChannel::Side::Helper,std::string(64,'a'),deadline());input=bad;
+        STSYNC_CHECK(!c.request_recovery_custody());STSYNC_CHECK(output==frame("recovery-custody"));
+        const auto count=receives;STSYNC_CHECK(!c.request_recovery_custody());STSYNC_CHECK(receives==count);
+    }
+}
+#ifndef _WIN32
+STSYNC_TEST(helper_recovery_valid_wire_is_not_synthetic_custody) {
+    // Invalid native handles may be parsed but cannot create an actual receipt.
+    HelperCaptureChannel c(pipe(),HelperCaptureChannel::Side::Helper,std::string(64,'a'),deadline());
+    snapshot::copy_detail::RecoveryCustodyWire w;w.directory=0x40;w.lock=0x44;w.volume=1;w.directory_id[0]=1;w.lock_id[0]=2;
+    auto prefix=frame("recovery-custody");prefix.pop_back();
+    input=prefix+",\"custody\":\""+snapshot::copy_detail::recovery_custody_token(w)+"\"}";
+    STSYNC_CHECK(!c.request_recovery_custody());STSYNC_CHECK(!c.request_recovery_custody());
+}
+
+#endif

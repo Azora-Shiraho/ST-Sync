@@ -1,5 +1,9 @@
 #include "runtime/owned_helper_process.hpp"
 #include "runtime/helper_capture_channel.hpp"
+#include "engine/vss_intent_admission.hpp"
+#include <atomic>
+#include "runtime/copy_detail/recovery_transfer_state.hpp"
+#include <array>
 #include <algorithm>
 #include <limits>
 #include <thread>
@@ -32,8 +36,11 @@ bool helper_parse_unsigned(const std::wstring& value, unsigned long long& result
 }
 struct OwnedHelperProcess::Impl {
     State state = State::NotStarted;
+    bool child_started=false;
     std::unique_ptr<HelperCaptureChannel> channel;
     std::function<bool()> current;
+    std::shared_ptr<detail::VssIntentAdmission> recovery;
+    snapshot::copy_detail::RecoveryTransferState transfer;
     std::chrono::steady_clock::time_point deadline;
     const std::thread::id owner = std::this_thread::get_id();
 #ifdef _WIN32
@@ -49,6 +56,13 @@ struct OwnedHelperProcess::Impl {
 OwnedHelperProcess::OwnedHelperProcess(std::unique_ptr<Impl> p) : impl_(std::move(p)) {}
 OwnedHelperProcess::~OwnedHelperProcess() {
     cancel();
+    if(impl_&&impl_->recovery&&impl_->child_started&&poll()!=State::ExitedUnqualified){
+        // Bounded one resource-mode launch per controller process. Preserve the
+        // original lock and real process handle if exit cannot be confirmed.
+        // No force-kill, PID reopen, remote-handle close, or false drain receipt.
+        (void)impl_.release();
+        return;
+    }
     // Do not kill an unknown worker. This diagnostic never owns VSS/resources.
     // A future resource mode must retain the actual held-job custodian as well;
     // it cannot reuse this diagnostic destructor as drain evidence.
@@ -63,7 +77,16 @@ std::uint64_t born(HANDLE h) {
 }
 #endif
 std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start(const Options& o,
-        std::function<bool()> current, std::string& error) {
+        std::function<bool()> current,std::string& error) {
+    return start_impl(o,{},std::move(current),error);
+}
+std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_recovery_diagnostic(const Options& o,
+        std::shared_ptr<detail::VssIntentAdmission> recovery,std::function<bool()> current,std::string& error) {
+    if(!o.diagnostic_recovery_enabled||!recovery){error="recovery diagnostic disabled or missing real guard";return {};}
+    return start_impl(o,std::move(recovery),std::move(current),error);
+}
+std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_impl(const Options& o,
+        std::shared_ptr<detail::VssIntentAdmission> recovery,std::function<bool()> current,std::string& error) {
     error.clear();
     if (!o.diagnostic_transport_enabled) { error = "helper disabled"; return {}; }
     const auto now = std::chrono::steady_clock::now();
@@ -73,11 +96,23 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start(const Options& o,
     try { if (!current()) { error = "holder revoked"; return {}; } }
     catch (...) { error = "holder check failed"; return {}; }
 #ifndef _WIN32
-    error = "Windows helper unavailable"; return {};
+    (void)recovery;error = "Windows helper unavailable"; return {};
 #else
+    if(recovery){
+        // Never grant directory/lock custody to an arbitrary Options executable.
+        // Resource diagnostics are restricted to the fixed sibling helper image.
+        std::array<wchar_t,32768> image{};
+        const auto length=GetModuleFileNameW(nullptr,image.data(),static_cast<DWORD>(image.size()));
+        if(!length||length>=image.size()||o.executable.lexically_normal()!=
+            (std::filesystem::path(std::wstring(image.data(),length)).parent_path()/L"stsync_owned_helper_diagnostic.exe").lexically_normal()){
+            error="recovery helper must be the fixed controller sibling";return {};
+        }
+        static std::atomic_bool launched{};
+        if(launched.exchange(true)){error="recovery diagnostic is one-shot";return {};}
+    }
     const auto boot_expiry = GetTickCount64() + static_cast<ULONGLONG>(ms);
     auto p = std::make_unique<Impl>();
-    p->current = std::move(current); p->deadline = o.deadline;
+    p->current = std::move(current); p->deadline = o.deadline;p->recovery=std::move(recovery);
     auto pipe = WindowsPrivatePipe::create(error);
     if (!pipe) return {};
     const auto exe = o.executable.wstring();
@@ -86,18 +121,18 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start(const Options& o,
     const auto ticks = born(GetCurrentProcess());
     if (!ticks) { error = "parent identity unavailable"; return {}; }
     const auto address = pipe->address();
-    std::wstring cmd = L"\"" + exe + L"\" --transport-diagnostic " +
+    std::wstring cmd = L"\"" + exe + L"\" " + (p->recovery?L"--recovery-diagnostic ":L"--transport-diagnostic ") +
         std::wstring(address.begin(), address.end()) + L" " + std::to_wstring(GetCurrentProcessId()) +
         L" " + std::to_wstring(ticks) + L" " + std::to_wstring(boot_expiry) +
         L" " + std::wstring(o.binding.begin(), o.binding.end());
+    auto result = std::unique_ptr<OwnedHelperProcess>(new OwnedHelperProcess(std::move(p)));
     STARTUPINFOW si{}; si.cb = sizeof(si); PROCESS_INFORMATION pi{};
     if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
             nullptr, o.executable.parent_path().c_str(), &si, &pi)) {
         error = "helper CreateProcess failed: " + std::to_string(GetLastError()); return {};
     }
-    p->process = pi.hProcess; CloseHandle(pi.hThread);
-    p->state = State::Running;
-    auto result = std::unique_ptr<OwnedHelperProcess>(new OwnedHelperProcess(std::move(p)));
+    result->impl_->process = pi.hProcess;result->impl_->child_started=true;CloseHandle(pi.hThread);
+    result->impl_->state = State::Running;
     const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(o.deadline - std::chrono::steady_clock::now()).count();
     const auto child_born = born(pi.hProcess);
     if (!child_born || remaining <= 0 || !result->impl_->live_policy() ||
@@ -125,11 +160,41 @@ OwnedHelperProcess::State OwnedHelperProcess::poll() noexcept {
 #ifdef _WIN32
     if (impl_->process) {
         const auto wait = WaitForSingleObject(impl_->process, 0);
-        if (wait == WAIT_OBJECT_0) { cancel(); impl_->state = State::ExitedUnqualified; }
+        if (wait == WAIT_OBJECT_0) { cancel(); impl_->state = State::ExitedUnqualified;impl_->transfer.child_exited(); }
         else if (wait != WAIT_TIMEOUT) cancel();
     }
 #endif
     if (impl_->state == State::Running && !impl_->live_policy()) cancel();
     return impl_->state;
+}
+}
+
+namespace stsync::desktop {
+bool OwnedHelperProcess::serve_recovery_custody() {
+    if(!impl_->recovery||!impl_->live_policy()||!impl_->channel||impl_->transfer.phase()!=snapshot::copy_detail::RecoveryTransferState::Phase::NotAttempted){cancel();return false;}
+    const auto issue=[this]()->std::optional<snapshot::copy_detail::RecoveryCustodyWire>{
+#ifdef _WIN32
+        auto& p=*impl_;
+        if(!p.live_policy()||!p.process||WaitForSingleObject(p.process,0)!=WAIT_TIMEOUT||!p.transfer.begin())return {}; // Before either native duplicate; irreversible.
+        snapshot::copy_detail::RecoveryCustodyWire observed;
+        if(!detail::observe_recovery_handles(p.recovery->directory_,p.recovery->lock_,observed))return {};
+        HANDLE directory{},lock{};
+        if(!DuplicateHandle(GetCurrentProcess(),p.recovery->directory_,p.process,&directory,0,FALSE,DUPLICATE_SAME_ACCESS))return {};
+        if(!DuplicateHandle(GetCurrentProcess(),p.recovery->lock_,p.process,&lock,0,FALSE,DUPLICATE_SAME_ACCESS))return {};
+        // These values exist in the child's handle table. Never CloseHandle them
+        // locally or retry/guess remote closure after partial transmission.
+        snapshot::copy_detail::RecoveryCustodyWire after;
+        if(!p.live_policy()||!detail::observe_recovery_handles(p.recovery->directory_,p.recovery->lock_,after)||
+            snapshot::copy_detail::recovery_custody_token(observed)!=snapshot::copy_detail::recovery_custody_token(after))return {};
+        observed.directory=reinterpret_cast<std::uintptr_t>(directory);observed.lock=reinterpret_cast<std::uintptr_t>(lock);
+        if(!snapshot::copy_detail::valid_recovery_custody(observed))return {};
+        return observed;
+#else
+        return {};
+#endif
+    };
+    if(!impl_->channel->serve_recovery_custody(issue,[this]{return impl_->live_policy();})){impl_->transfer.failed();cancel();return false;}
+    if(!impl_->transfer.transmitted()){impl_->transfer.failed();cancel();return false;}
+    return true;
 }
 }

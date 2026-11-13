@@ -1,4 +1,4 @@
-// Transport-only executable. Deliberately has NO VSS command, source path,
+// Transport/custody diagnostic executable. Deliberately has NO VSS command, source path,
 // output directory, snapshot ID, journal or publication mode.
 #include "runtime/owned_helper_process.hpp"
 #include "runtime/helper_capture_channel.hpp"
@@ -13,7 +13,9 @@
 #include <windows.h>
 int wmain(int argc, wchar_t** argv) {
     using namespace stsync::desktop;
-    if (argc != 7 || std::wstring(argv[1]) != L"--transport-diagnostic") return 64;
+    if(argc!=7)return 64;
+    const bool recovery=std::wstring(argv[1])==L"--recovery-diagnostic";
+    if(!recovery&&std::wstring(argv[1])!=L"--transport-diagnostic")return 64;
     unsigned long long pid{}, born{}, expiry{};
     if (!helper_parse_unsigned(argv[3], pid) || pid == 0 || pid > std::numeric_limits<std::uint32_t>::max() ||
         !helper_parse_unsigned(argv[4], born) || born == 0 || !helper_parse_unsigned(argv[5], expiry)) return 64;
@@ -29,8 +31,10 @@ int wmain(int argc, wchar_t** argv) {
     auto pipe = WindowsPrivatePipe::connect_parent(address, static_cast<std::uint32_t>(pid), born, error);
     if (!pipe) return 66;
     HelperCaptureChannel channel(std::move(pipe), HelperCaptureChannel::Side::Helper, binding, deadline);
+    std::unique_ptr<ReceivedRecoveryCustody> custody;
+    if(recovery){custody=channel.request_recovery_custody();if(!custody||!custody->current())return 70;}
     // One request, then await revocation/deadline. No completion receipt exists.
-    if (!channel.check()) return 67;
+    if (!channel.check()||(custody&&!custody->current())) return 67;
     return channel.check() ? 68 : 0;
 }
 #else
