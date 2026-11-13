@@ -99,8 +99,13 @@ p::BootstrapMessage prepare_request(const QString& path) {
             "Synthetic roundtrip requires all four categories");
     return request;
 }
-void make_source(const QString& root, int fillers) {
+void make_source(const QString& root, int fillers, bool v2) {
     const auto put = [&](const QString& relative, const QByteArray& bytes) { write_new(QDir(root).filePath(relative), bytes); };
+    if(v2) {
+        put(".git/config", "[core]\n");
+        put("node_modules/synthetic/index.js", "// preserved dependency\n");
+        require(QDir().mkpath(QDir(root).filePath("empty-dir/nested-empty")), "Cannot create empty directory");
+    }
     put("server.js", "// Synthetic fixture, never executed.\n");
     put("package.json", "{\"name\":\"stsync-synthetic-fixture\",\"version\":\"0.0.0\",\"private\":true}\n");
     put("package-lock.json", "{\"name\":\"stsync-synthetic-fixture\",\"lockfileVersion\":3,\"packages\":{}}\n");
@@ -119,6 +124,7 @@ void make_source(const QString& root, int fillers) {
 }
 p::BootstrapEntry entry(const QJsonObject& item) {
     p::BootstrapEntry result;
+    result.kind = item["kind"].toString("file").toStdString();
     result.entry_id = item["entry_id"].toString().toULongLong();
     result.path = item["path"].toString().toStdString();
     result.category = item["category"].toString().toStdString();
@@ -134,14 +140,14 @@ int main(int argc, char** argv) {
     try {
         QString request_path, output, resource_fault; int fillers = 48;
         const auto args = application.arguments();
-        require(args.size() == 5 || args.size() == 7,
+        require(args.size() == 5 || args.size() == 7 || args.size() == 9,
                 "Usage: stsync_bootstrap_fixture --request FILE --output NEW_DIRECTORY [--files 32..6000]");
         std::set<QString> seen;
         for (int i = 1; i < args.size(); i += 2) {
             require(seen.insert(args[i]).second, "Duplicate fixture option");
             if (args[i] == "--request") request_path = args[i + 1];
             else if (args[i] == "--output") output = args[i + 1];
-            else if (args[i] == "--resource-fault") { resource_fault=args[i+1]; require(QStringList{"drop-final","bad-chunk","duplicate-final","empty-directory","bad-digest","excluded-path"}.contains(resource_fault),"Unknown resource fault"); }
+            else if (args[i] == "--resource-fault") { resource_fault=args[i+1]; require(QStringList{"drop-final","bad-chunk","duplicate-final","empty-directory","bad-digest","excluded-path","reserved-path","case-collision","file-directory-collision"}.contains(resource_fault),"Unknown resource fault"); }
             else if (args[i] == "--files") {
                 bool ok = false; fillers = args[i + 1].toInt(&ok);
                 require(ok && fillers >= 32 && fillers <= 6000, "Fixture filler count is out of range");
@@ -159,7 +165,7 @@ int main(int argc, char** argv) {
         const auto source_root = QDir(output).filePath("source");
         const auto source = request.source_relative.empty() ? source_root :
             QDir(source_root).filePath(QString::fromStdString(request.source_relative));
-        make_source(source, fillers);
+        make_source(source, fillers, request.version == 2);
         const auto before = guard(source_root);
         QString index_input_root=source_root;
         QString input_kind=QStringLiteral("generated_fixture_direct_copy");
@@ -200,6 +206,9 @@ int main(int argc, char** argv) {
                 }
                 return deliver(record);
             });
+            if(resource_fault=="reserved-path"&&!writer.directory(".stsync"))return false;
+            if(resource_fault=="case-collision"&&(!writer.directory("Conflict")||!writer.directory("conflict")))return false;
+            if(resource_fault=="file-directory-collision"&&(!writer.file("collision",0)||!writer.end_file()||!writer.directory("collision")))return false;
             if(resource_fault=="excluded-path"&&!writer.directory("node_modules"))return false;
             if(resource_fault=="empty-directory"&&!writer.directory("unused-empty"))return false;
             for(const auto& dir:saved_tree->directories())if(!writer.directory(dir))return false;
@@ -225,6 +234,8 @@ int main(int argc, char** argv) {
         ready.scope_digest = first["scope_digest"].toString().toStdString();
         ready.index_digest = first["index_digest"].toString().toStdString();
         ready.total_files = first["total_files"].toString().toULongLong();
+        ready.total_entries = first["total_entries"].toString().toULongLong();
+        ready.total_directories = first["total_directories"].toString().toULongLong();
         ready.total_bytes = first["total_bytes"].toString().toULongLong();
         require(ready.scope_digest == p::bootstrap_scope_digest(request), "Source scope differs from receiver prepare");
         quint64 cursor = 0, sequence = 0;
@@ -237,6 +248,11 @@ int main(int argc, char** argv) {
                 const auto indexed = entry(value.toObject());
                 require(indexed.entry_id == cursor++, "Source entry order is invalid");
                 reply.entries.push_back(indexed);
+                if(indexed.kind == "directory") {
+                    QFile forbidden;
+                    require(!snapshot.open_snapshot(mapping, snapshot.snapshot(), indexed.entry_id, &forbidden, &error), "Directory must not expose a file payload");
+                    continue;
+                }
                 QFile blob;
                 require(snapshot.open_snapshot(mapping, snapshot.snapshot(), indexed.entry_id, &blob, &error), error);
                 require(static_cast<quint64>(blob.size()) == indexed.size_bytes &&
@@ -249,8 +265,8 @@ int main(int argc, char** argv) {
             }
             write_json(QDir(output).filePath("pages/" + QString::number(sequence++) + ".json"), control(reply));
             if (!reply.more) break;
-        } while (cursor < ready.total_files);
-        require(cursor == ready.total_files, "Source did not produce the complete index");
+        } while (cursor < (ready.version == 2 ? ready.total_entries : ready.total_files));
+        require(cursor == (ready.version == 2 ? ready.total_entries : ready.total_files), "Source did not produce the complete index");
         QJsonObject summary;
         require(snapshot.summary(mapping, snapshot.snapshot(), &summary, &error), error);
         require(summary["publishable"] == false && summary["live_transaction_consistency_proven"] == false,

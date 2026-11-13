@@ -1,0 +1,14 @@
+{
+  "qt_strict_fixture_build": true,
+  "v1_bridge_passed": true,
+  "v2_bridge_passed": true,
+  "v2_empty_directories_preserved": true,
+  "v2_dependencies_preserved": true,
+  "v1_faults_real_import_rejection": 6,
+  "v2_faults_real_import_rejection": 7,
+  "native_session_compiled": true,
+  "production_gate_opened": false,
+  "real_network": false,
+  "real_windows_vss": false,
+  "tested_fixture_files_v2": 45
+}

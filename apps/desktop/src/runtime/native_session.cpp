@@ -46,7 +46,10 @@ std::string field_string(const p::JsonValue& body, const char* name) {
 }
 
 p::JsonValue bootstrap_error_binding(const p::JsonValue& original) {
-    p::JsonObject binding{{"version", p::JsonValue::integer(1)}, {"op", p::JsonValue::string("error")}};
+    const auto* version=original.find("version");
+    const bool v2=version&&version->is_int()&&version->as_int()==2;
+    p::JsonObject binding{{"version", p::JsonValue::integer(v2?2:1)}, {"op", p::JsonValue::string("error")}};
+    if(v2)binding.emplace_back("tree_policy",p::JsonValue::string(field_string(original,"tree_policy")));
     for (const auto* key : {"job_id", "mapping_id", "root_id", "snapshot_id"}) {
         binding.emplace_back(key, p::JsonValue::string(field_string(original, key)));
     }
@@ -59,7 +62,8 @@ bool reject_bootstrap_publication(QString* error, const QString& detail) {
 }
 
 bool same_bootstrap_binding(const p::BootstrapMessage& left, const p::BootstrapMessage& right) {
-    return left.envelope.version == right.envelope.version &&
+    return left.version==right.version && left.tree_policy==right.tree_policy &&
+        left.envelope.version == right.envelope.version &&
         left.envelope.session_id == right.envelope.session_id &&
         left.envelope.request_id == right.envelope.request_id &&
         left.envelope.task_id == right.envelope.task_id &&
@@ -1301,6 +1305,11 @@ void NativeSession::poll_bootstrap() {
     m_bootstrap_ready.snapshot_id = snapshot.toStdString();
     m_bootstrap_ready.scope_digest = page["scope_digest"].toString().toStdString();
     m_bootstrap_ready.index_digest = page["index_digest"].toString().toStdString();
+    if(m_bootstrap_prepare.version==2) {
+        if(page["version"].toInt()!=2||page["tree_policy"].toString().toStdString()!=m_bootstrap_prepare.tree_policy) { reject(p::ErrorCategory::kStaleGeneration,QStringLiteral("初始化完整树版本或策略不符。"));return; }
+        m_bootstrap_ready.total_entries=page["total_entries"].toString().toULongLong();
+        m_bootstrap_ready.total_directories=page["total_directories"].toString().toULongLong();
+    }
     m_bootstrap_ready.total_files = page["total_files"].toString().toULongLong();
     m_bootstrap_ready.total_bytes = page["total_bytes"].toString().toULongLong();
     send_share_control(p::MessageType::kTaskResult, p::bootstrap_to_json(m_bootstrap_ready), mapping);
@@ -1314,8 +1323,8 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
         auto object = p::to_json(error).as_object(); object.emplace_back("bootstrap", bootstrap_error_binding(*body.find("bootstrap")));
         send(p::MessageType::kError, p::JsonValue::object(std::move(object)));
     };
-    if (!p::bootstrap_negotiated(advertised_capabilities(), m_remote_capabilities)) { reject(p::ErrorCategory::kUnsupportedCapability, QStringLiteral("初始化传输尚未通过联合验收。")); return; }
     if (!p::bootstrap_from_json(body, type, request, &detail)) { reject(p::ErrorCategory::kInvalidFrame, from_std(detail)); return; }
+    if (!p::bootstrap_negotiated(advertised_capabilities(), m_remote_capabilities,request.version)) { reject(p::ErrorCategory::kUnsupportedCapability, QStringLiteral("初始化传输尚未通过联合验收。")); return; }
     NativeShareMapping mapping; NativeIdentity current_identity; QString identity_error;
     if (!load_native_identity(m_path, &current_identity, &identity_error) || !current_identity.peers.contains(peer_id()) ||
         current_identity.peers.value(peer_id()).certificate_sha256 != native_fingerprint(m_socket.peerCertificate()) ||
@@ -1341,14 +1350,16 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
         cancel_bootstrap(QStringLiteral("初始化已取消"));
         return;
     }
-    if (request.op == "page_request" && (m_bootstrap_ready.total_files == 0 || request.sequence > (m_bootstrap_ready.total_files - 1) / 32)) { reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化页序号无效。")); return; }
+    const auto total_entries=m_bootstrap_ready.version==2?m_bootstrap_ready.total_entries:m_bootstrap_ready.total_files;
+    if (request.op == "page_request" && (total_entries == 0 || request.sequence > (total_entries - 1) / 32)) { reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化页序号无效。")); return; }
     QJsonObject page; QString error;
     if (!m_bootstrap->page(mapping, from_std(request.snapshot_id), request.op == "page_request" ? request.sequence * 32 : 0, &page, &error)) { reject(p::ErrorCategory::kStaleGeneration, error); return; }
     if (request.op == "page_request") {
-        if (request.sequence > (m_bootstrap_ready.total_files - 1) / 32) { reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化页序号无效。")); return; }
+        if (request.sequence > (total_entries - 1) / 32) { reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化页序号无效。")); return; }
         auto reply = request; reply.op = "page"; reply.more = page["more"].toBool();
         for (const auto& value : page["entries"].toArray()) {
             const auto item = value.toObject(); p::BootstrapEntry entry;
+            if(request.version==2)entry.kind=item["kind"].toString().toStdString();
             entry.entry_id = item["entry_id"].toString().toULongLong(); entry.path = item["path"].toString().toStdString();
             entry.category = item["category"].toString().toStdString(); entry.object_id = item["object_id"].toString().toStdString();
             entry.size_bytes = item["size_bytes"].toString().toULongLong(); entry.digest = item["digest"].toString().toStdString(); reply.entries.push_back(entry);
@@ -1359,7 +1370,7 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
         if (serving() || m_receiving) { reject(p::ErrorCategory::kServiceBusy, QStringLiteral("已有活动文件流。")); return; }
         if (!m_bootstrap->page(mapping, from_std(request.snapshot_id), (request.entry.entry_id / 32) * 32, &page, &error)) { reject(p::ErrorCategory::kStaleGeneration, error); return; }
         const auto entries = page["entries"].toArray(); const auto slot = request.entry.entry_id % 32;
-        const auto expected = QJsonDocument::fromJson(QByteArray::fromStdString(p::write_canonical(p::bootstrap_entry_json(request.entry)))).object();
+        const auto expected = QJsonDocument::fromJson(QByteArray::fromStdString(p::write_canonical(p::bootstrap_entry_json(request.entry,request.version)))).object();
         if (slot >= static_cast<quint64>(entries.size()) || entries[static_cast<int>(slot)].toObject() != expected || request.entry.size_bytes > m_bootstrap_prepare.max_file_bytes) { reject(p::ErrorCategory::kContentMismatch, QStringLiteral("初始化文件与持久索引不符。")); return; }
         ManifestEntry entry; if (!m_bootstrap->entry(mapping, from_std(request.snapshot_id), request.entry.entry_id, &entry, &error)) { reject(p::ErrorCategory::kStaleGeneration, error); return; }
         auto serve = std::make_unique<ServeFile>(); serve->bootstrap = true; serve->bootstrap_request = request; serve->source_mapping = mapping;
@@ -1375,7 +1386,8 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
         if (request.op == "file_verified" && m_serve->awaiting_result && request.transferred_bytes == m_serve->size) { finish_serve(QStringLiteral("verified"), QStringLiteral("初始化文件已校验")); return; }
         reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化流确认顺序不符。")); return;
     }
-    if (request.op == "finish" && !serving() && request.scope_digest == m_bootstrap_ready.scope_digest && request.index_digest == m_bootstrap_ready.index_digest && request.total_files == m_bootstrap_ready.total_files && request.total_bytes == m_bootstrap_ready.total_bytes) {
+    if (request.op == "finish" && !serving() && request.scope_digest == m_bootstrap_ready.scope_digest && request.index_digest == m_bootstrap_ready.index_digest && request.total_files == m_bootstrap_ready.total_files && request.total_bytes == m_bootstrap_ready.total_bytes &&
+        (request.version!=2||(request.total_entries==m_bootstrap_ready.total_entries&&request.total_directories==m_bootstrap_ready.total_directories))) {
         auto reply = m_bootstrap_ready; reply.op = "complete"; send_share_control(p::MessageType::kTaskResult, p::bootstrap_to_json(reply), mapping); return;
     }
     reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化操作状态不符。"));
