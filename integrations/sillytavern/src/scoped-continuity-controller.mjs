@@ -35,7 +35,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
     const abortAccount = method(accountStorageParticipant, 'abort'), assertAccount = method(accountStorageParticipant, 'assertCompleted');
     const stopCore = method(coreStorageParticipant, 'stop'), drainCore = method(coreStorageParticipant, 'drain');
     const abortCore = method(coreStorageParticipant, 'abort'), assertCore = method(coreStorageParticipant, 'assertCompleted');
-    let coreReceipt;
+    let coreReceipt, editReceipt;
     let inputReceipt;
     const inputIdentity = () => {
         const current = sync(assertInput, 'input-state');
@@ -137,6 +137,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
             sync(() => assertCore(cored), 'core-storage-receipt');
             if (cored?.schema !== 1 || cored.scope !== 'fixed-core-storage-only' || cored.productionEligible !== false
                 || cored.fullStateComplete !== false || cored.exportReady !== false) throw new Error('Invalid core storage scope');
+            editReceipt = edited;
             coreReceipt = cored;
             accountReceipt = accounted;
             cacheReceipt = cached;
@@ -151,6 +152,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
         try {
             identity();
             inputIdentity();
+            sync(() => assertCompleted(editReceipt), 'edit-receipt');
             sync(() => assertCache(cacheReceipt), 'cache-receipt');
             sync(() => assertDraft(draftReceipt), 'draft-receipt');
             sync(() => assertAccount(accountReceipt), 'account-receipt');
@@ -158,7 +160,15 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
             return !failed && state === 'drained';
         } catch (error) { abort(error); return false; }
     }
-    return Object.freeze({freeze, drain, abort, accepts,
+    let held;
+    function acquireHold(value, {timeoutMs = 5000, signal} = {}) {
+        if (held || !accepts(value)) throw new Error('Browser hold unavailable');
+        if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) throw new TypeError('Invalid browser hold timeout');
+        if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError('Invalid cancellation signal');
+        held = createLocalCustody({check: () => accepts(value), abort, timeoutMs, signal});
+        return held;
+    }
+    return Object.freeze({freeze, drain, abort, accepts, acquireHold,
         get state() { return state; }});
 }
 
@@ -167,7 +177,7 @@ export function createScopedContinuityController({ browser, server }) {
     const freeze = method(browser, 'freeze'), drain = method(browser, 'drain');
     const accepts = method(browser, 'accepts'), abort = method(browser, 'abort');
     const closeServer = method(server, 'stopAndDrain');
-    let state = 'open', flight, result, completedBrowserReceipt;
+    let state = 'open', flight, result, completedBrowserReceipt, held;
     function run({timeoutMs = 5000, signal} = {}) {
         if (flight) return flight;
         if (state !== 'open') throw new Error('Continuity run already closing');
@@ -225,7 +235,7 @@ export function createScopedContinuityController({ browser, server }) {
             return result;
         });
         flight = Promise.race([work, deadline]).catch(fail).finally(() => {
-            clearTimeout(timer); if (listener) signal.removeEventListener('abort', listener);
+            clearTimeout(timer); if (listener) signal?.removeEventListener('abort', listener);
         });
         try { sync(freeze, 'browser'); assertActive(); start.resolve({ok: true}); }
         catch (error) { start.resolve({ok: false, error}); }
@@ -242,6 +252,55 @@ export function createScopedContinuityController({ browser, server }) {
             return false;
         }
     }
-    return Object.freeze({run, accepts: acceptsResult,
+    // In-process custody only. Never serialize this object or treat its existence
+    // as a browser/network/native source proof. One nonrenewable hold per run.
+    function acquireHold(value, {timeoutMs = 5000, signal} = {}) {
+        if (held || !acceptsResult(value)) throw new Error('Continuity hold unavailable');
+        if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000)
+            throw new TypeError('Invalid continuity hold timeout');
+        if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError('Invalid cancellation signal');
+        held = createLocalCustody({check: () => acceptsResult(value),
+            abort(error) { state = 'failed'; abort(error); }, timeoutMs, signal});
+        return held;
+    }
+    function acceptsHold(value) {
+        if (!held || value !== held) return false;
+        try { value.assertCurrent(); return true; } catch { return false; }
+    }
+    return Object.freeze({run, accepts: acceptsResult, acquireHold, acceptsHold,
         get state() { return state; }});
+}
+
+// Local only: never turn this closure into a serializable authority.
+function createLocalCustody({check, abort, timeoutMs, signal}) {
+    const clock = () => performance.now();
+        const started = clock(), expires = started + timeoutMs;
+        let last = started, active = true, timer, listener;
+        const revoke = error => {
+            if (!active) return;
+            active = false;
+            clearTimeout(timer);
+            if (listener) signal?.removeEventListener('abort', listener);
+            try { abort(error); } catch { /* Custody is already revoked. */ }
+        };
+        function assertCurrent() {
+            const now = clock();
+            if (!active || !Number.isFinite(now) || now < last || now >= expires || signal?.aborted || !check()) {
+                revoke(new Error('Continuity hold revoked'));
+                throw new Error('Continuity hold revoked');
+            }
+            last = now;
+            return true;
+        }
+        const held = Object.freeze({
+            productionEligible: false, exportReady: false,
+            scope: 'local-scoped-continuity-custody-only',
+            assertCurrent,
+            release() { revoke(new Error('Continuity hold released')); },
+        });
+        listener = () => revoke(new Error('Continuity hold cancelled'));
+        signal?.addEventListener('abort', listener, {once: true});
+        timer = setTimeout(() => revoke(new Error('Continuity hold expired')), timeoutMs);
+        assertCurrent();
+        return held;
 }

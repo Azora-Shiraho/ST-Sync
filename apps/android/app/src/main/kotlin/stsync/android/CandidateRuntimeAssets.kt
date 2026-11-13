@@ -48,7 +48,9 @@ internal class CandidateRuntimeAssets private constructor(
     }
 
     companion object {
-        const val BASELINE_HASH = "77b7bd1ea59f8cd05f825e4ed58a056f8d6b1dc8c82bee308b2f7c45789c30bb"
+        const val PATCH_COUNT = 28
+        const val OUTPUT_COUNT = 71
+        const val BASELINE_HASH = "c1aab426c64c4e2fcbba2f02c2acd0c175d7a223570eeccf922124c54ac8fc08"
         const val MARKER_HASH = "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c"
         const val UPSTREAM = "06bde939fb1e9c4c8d8641d810f0a916b5bce127"
         const val MARKER_NAME = "OFFLINE_FIXTURE_ONLY.json"
@@ -67,8 +69,8 @@ internal class CandidateRuntimeAssets private constructor(
             val metadata = manifest.getJSONObject("candidate")
             require(metadata.getInt("schema") == 1 && metadata.getString("baselineDigest") == BASELINE_HASH &&
                 metadata.getString("markerDigest") == MARKER_HASH && metadata.getString("upstreamCommit") == UPSTREAM &&
-                manifest.getString("sourceCommit") == UPSTREAM && metadata.getInt("patchCount") == 24 &&
-                metadata.getInt("outputCount") == 69 && metadata.getBoolean("partialTree") &&
+                manifest.getString("sourceCommit") == UPSTREAM && metadata.getInt("patchCount") == PATCH_COUNT &&
+                metadata.getInt("outputCount") == OUTPUT_COUNT && metadata.getBoolean("partialTree") &&
                 !metadata.getBoolean("productionEnabled")) { "候选资产资格或来源不匹配" }
             val raw = read("candidate-baseline.json")
             require(hash(raw) == BASELINE_HASH) { "候选清单摘要不匹配" }
@@ -84,7 +86,7 @@ internal class CandidateRuntimeAssets private constructor(
                 inputs[path] = if (item.isNull("input_sha256")) null else item.getString("input_sha256")
                 outputs[path] = item.getString("output_sha256")
             }
-            require(outputs.size == 69)
+            require(outputs.size == OUTPUT_COUNT)
             val archive = read("candidate-overlay.zip")
             require(archive.size <= MAX_BYTES && hash(archive) == metadata.getString("overlayDigest")) { "候选内容包摘要不匹配" }
             val sources = read("candidate-sources.zip")
