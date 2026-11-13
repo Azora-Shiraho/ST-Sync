@@ -14,7 +14,7 @@ class NativeBootstrapSource;
 // The directory task remains owned through transfer or cleanup.
 class ManagedLiveSourceHold final : public QObject {
 public:
-    enum class Phase { Idle, Draining, Observed, Rechecking, Invalidated, Released, Sealed };
+    enum class Phase { Idle, Draining, Observed, Rechecking, Invalidated, Released, SnapshotCopy, Sealed };
     ManagedLiveSourceHold(TavernRunner&, TaskController&, QObject* parent = nullptr,
         std::shared_ptr<detail::VssIntentAdmission> recovery_guard = {});
     ~ManagedLiveSourceHold() override;
@@ -47,6 +47,9 @@ public:
 private:
     friend struct PrivateLiveRunnerTestAccess;
     friend class NativeBootstrapSource;
+    bool qualify_snapshot_point(const NativeShareMapping&,const QJsonObject& prepare,
+        const std::string& binding,const snapshot::SourceDirectoryIdentity&,
+        const QString& browser_digest,std::string_view receipt,QString* error);
     bool request_seal_recheck(const std::string& binding, QString* error);
     bool seal_recheck_pending(const std::string& binding) const;
     std::shared_ptr<const CaptureSeal> seal_capture(const QString& snapshot,

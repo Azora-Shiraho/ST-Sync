@@ -18,7 +18,9 @@
 #include "runtime/managed_live_source_hold.hpp"
 #include "runtime/owned_helper_process.hpp"
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QThread>
+#include <thread>
 #if defined(STSYNC_WINDOWS_STAMP_COPY_CANDIDATE)
 #include "windows_stamp_reader.hpp"
 #endif
@@ -749,10 +751,38 @@ bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const Na
     const auto current=[custody,capture_cancel,capture_sealed] {
         return !capture_cancel->load() && (capture_sealed->load() || !custody->cancelled());
     };
-    const ResourceFeed feed=[options,custody,job,identity=*identity,current,helper_exited_ok](const auto& accept) {
+    const QPointer<ManagedLiveSourceHold> point_hold(&hold);
+    const auto browser_digest=QStringLiteral("sha256:")+QString::fromLatin1(
+        QCryptographicHash::hash(*browser_state,QCryptographicHash::Sha256).toHex());
+    const auto qualify_point=[point_hold,mapping,prepare,binding,identity=*identity,browser_digest,
+                              deadline=*deadline,current,capture_cancel](std::string_view receipt) {
+        if(!snapshot_point_matches_source(receipt,identity))return false;
+        const std::string wire(receipt);auto active=std::make_shared<std::atomic_bool>(true);
+        while(current()&&std::chrono::steady_clock::now()<deadline) {
+            auto result=std::make_shared<std::atomic_int>(-1);
+            if(!point_hold||!QMetaObject::invokeMethod(point_hold,[=] {
+                if(!active->load()||capture_cancel->load()||!point_hold||
+                   std::chrono::steady_clock::now()>=deadline){result->store(2);return;}
+                QString why;
+                if(point_hold->seal_recheck_pending(binding)){result->store(0);return;}
+                if(!point_hold->request_seal_recheck(binding,&why)){result->store(2);return;}
+                if(point_hold->seal_recheck_pending(binding)){result->store(0);return;}
+                result->store(point_hold->qualify_snapshot_point(mapping,prepare,binding,identity,
+                    browser_digest,wire,&why)?1:2);
+            },Qt::QueuedConnection)){active->store(false);return false;}
+            while(result->load()==-1&&current()&&std::chrono::steady_clock::now()<deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            const auto outcome=result->load();
+            if(outcome==1){active->store(false);return true;}
+            if(outcome!=0){active->store(false);capture_cancel->store(true);return false;}
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        active->store(false);capture_cancel->store(true);return false;
+    };
+    const ResourceFeed feed=[options,custody,job,identity=*identity,current,helper_exited_ok,qualify_point](const auto& accept) {
         std::string helper_error;
         auto helper=OwnedHelperProcess::start_held_capture(options,custody,job,identity,current,helper_error);
-        const bool success=helper && current() && helper->pump_captured_tree(accept) && current();
+        const bool success=helper && current() && helper->pump_captured_tree(accept,qualify_point) && current();
         helper_exited_ok->store(success);return success;
     };
     // Private bytes and a completed index are not a publication permit. The
@@ -797,12 +827,8 @@ NativeBootstrapSource::SealStatus NativeBootstrapSource::poll_captured_seal(Mana
     if(!m_work->done)return SealStatus::Pending;
     if(m_work->completion.load()!=Work::Completion::Committed||!m_work->helper_exited_ok||
        !m_work->helper_exited_ok->load()||!m_work->capture_identity||!m_work->capture_sealed||
-       !m_work->resource_current||!m_work->resource_current()||m_work->browser_state_metadata.isEmpty()||
-       m_work->committed_at>=m_work->capture_deadline)
-        return rejected(QStringLiteral("实际捕获尚未在原窗口内完整封存并确认辅助进程成功退出。"));
-    if(hold.seal_recheck_pending(m_work->capture_binding))return SealStatus::Pending;
-    if(!hold.request_seal_recheck(m_work->capture_binding,error))return SealStatus::Rejected;
-    if(hold.seal_recheck_pending(m_work->capture_binding))return SealStatus::Pending;
+       !m_work->resource_current||!m_work->resource_current()||m_work->browser_state_metadata.isEmpty())
+        return rejected(QStringLiteral("实际快照复制尚未完整封存并确认辅助进程成功退出。"));
     const auto seal=hold.seal_capture(m_work->snapshot,mapping,prepare,m_work->capture_binding,
         *m_work->capture_identity,m_work->browser_state_metadata["sha256"].toString(),
         m_work->committed_at,m_work->capture_deadline,error);

@@ -14,7 +14,7 @@
 #include <windows.h>
 #include <objbase.h>
 namespace {
-int run_capture(stsync::desktop::HelperCaptureChannel& channel,std::chrono::steady_clock::time_point deadline) {
+int run_capture(stsync::desktop::HelperCaptureChannel& channel) {
     using namespace stsync::desktop;
     using namespace stsync::desktop::snapshot;
     auto job=channel.request_capture_job();if(!job)return 71;
@@ -23,16 +23,20 @@ int run_capture(stsync::desktop::HelperCaptureChannel& channel,std::chrono::stea
     CopyParentStatus parent_status;
     auto parent=NativeCopyParent::open(job->private_parent,parent_status);if(!parent)return 74;
     auto cancelled=std::make_shared<std::atomic_bool>(false);
+    // Resources may outlive the source freeze only after the actual native point
+    // receives its authenticated ACK; channel and receipt enforce both phases.
+    const auto copy_deadline=channel.copy_deadline();
     RecoveryAdmissionStatus admission_status;
-    auto admission=NativeRecoveryAdmission::consume(std::move(custody),*parent,cancelled,deadline,admission_status);
+    auto admission=NativeRecoveryAdmission::consume(std::move(custody),*parent,cancelled,copy_deadline,admission_status);
     if(!admission){
         if(!admission_status.resources_drained){(void)parent.release();return 79;}
         const bool closed=parent->close(parent_status);return closed?75:79;
     }
     bool exported=false,drained=false;
     try {
-        auto result=capture_owned_tree_stream(job->source,*identity,*parent,*admission,cancelled,deadline,
-            [&]{return channel.check();},[&](std::string_view block){return channel.send_resource_block(block);},job->budget);
+        auto result=capture_owned_tree_stream(job->source,*identity,*parent,*admission,cancelled,copy_deadline,
+            [&]{return channel.check();},[&](std::string_view block){return channel.send_resource_block(block);},job->budget,
+            [&](const detail::VssSnapshotExpectation& point){return channel.announce_snapshot_point(point,*identity);});
         exported=result.completed&&result.complete_tree;
         drained=result.resources_drained;
         for(auto& file:result.files){
@@ -75,7 +79,7 @@ int wmain(int argc, wchar_t** argv) {
     if(capture){
         const auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         if(FAILED(hr))return 76;
-        int code=79;try{code=run_capture(channel,deadline);}catch(...){channel.revoke();}
+        int code=79;try{code=run_capture(channel);}catch(...){channel.revoke();}
         CoUninitialize();return code;
     }
     std::unique_ptr<ReceivedRecoveryCustody> custody;

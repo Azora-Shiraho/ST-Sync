@@ -13,10 +13,10 @@ class ManagedLiveSourceHold::CaptureSeal final {
     friend class NativeBootstrapSource;
     NativeShareMapping mapping;
     QJsonObject prepare;
-    QString snapshot, browser_digest;
+    QString snapshot, browser_digest, snapshot_point_digest;
     std::string source_binding;
     snapshot::SourceDirectoryIdentity source_identity;
-    std::chrono::steady_clock::time_point completed_at, original_deadline;
+    std::chrono::steady_clock::time_point completed_at, original_deadline, copy_deadline;
     std::shared_ptr<const NativeShareStore> grants;
     std::atomic_bool revoked{false};
 };
@@ -32,9 +32,10 @@ ManagedLiveSourceHold::ManagedLiveSourceHold(TavernRunner& runner, TaskControlle
     });
     m_monitor.setInterval(100);
     connect(&m_monitor, &QTimer::timeout, this, [this] {
-        if(m_phase==Phase::Sealed) {
+        if(m_phase==Phase::Sealed||m_phase==Phase::SnapshotCopy) {
             const auto permit=m_seal&&m_seal->grants ? m_seal->grants->authorize(m_seal->mapping.peer,nullptr) : nullptr;
-            if(!m_seal || m_seal->revoked || (m_cancel&&m_cancel->load()) || !permit ||
+            if(!m_seal || m_seal->revoked || (m_cancel&&m_cancel->load()) ||
+               (m_phase==Phase::SnapshotCopy && std::chrono::steady_clock::now()>=m_seal->copy_deadline) || !permit ||
                !same_native_share_grant(permit->mapping(),m_seal->mapping))cancel();
             return;
         }
@@ -158,39 +159,52 @@ bool ManagedLiveSourceHold::seal_recheck_pending(const std::string& binding) con
     return QThread::currentThread()==thread()&&m_phase==Phase::Rechecking&&m_seal_recheck_binding==binding&&
         owns()&&!(m_cancel&&m_cancel->load());
 }
+bool ManagedLiveSourceHold::qualify_snapshot_point(const NativeShareMapping& mapping,
+        const QJsonObject& prepare,const std::string& binding,
+        const snapshot::SourceDirectoryIdentity& identity,const QString& browser_digest,
+        std::string_view receipt,QString* error) {
+    const auto fail=[&](const QString& why){if(error)*error=why;return false;};
+    if(m_seal||!m_seal_recheck_complete||m_seal_recheck_binding!=binding||
+       !helper_capture_current(binding)||!helper_capture_matches(mapping,prepare)||
+       !m_helper_lifecycle||m_helper_lifecycle->phase()!=HelperLifecycleCustody::Phase::Running||
+       !snapshot_point_matches_source(receipt,identity))
+        return fail(QStringLiteral("快照点未在原持有窗口内通过来源和最终写者复核。"));
+    const auto actual=helper_source_identity(binding);const auto bytes=helper_browser_state(binding);
+    if(!actual||!snapshot::same_source_directory_identity(*actual,identity)||!bytes||
+       browser_digest!=QStringLiteral("sha256:")+QString::fromLatin1(QCryptographicHash::hash(*bytes,QCryptographicHash::Sha256).toHex())||
+       !m_runner->private_live_capture_qualified(error))return false;
+    auto seal=std::make_shared<CaptureSeal>();seal->mapping=mapping;seal->prepare=prepare;
+    seal->browser_digest=browser_digest;seal->source_binding=binding;seal->source_identity=identity;
+    seal->snapshot_point_digest=QString::fromLatin1(QCryptographicHash::hash(
+        QByteArray(receipt.data(),static_cast<qsizetype>(receipt.size())),QCryptographicHash::Sha256).toHex());
+    seal->original_deadline=m_runner->m_privateLive->deadline;
+    seal->copy_deadline=seal->original_deadline+std::chrono::minutes(30)-std::chrono::seconds(30);
+    seal->grants=m_runner->m_privateLive->grants;
+    if(!m_helper_lifecycle->enter_snapshot_copy()||!m_runner->release_private_live_maintenance()){
+        cancel();return fail(QStringLiteral("无法将实际快照点交给独立复制生命周期。"));
+    }
+    m_owner.clear();m_seal=std::move(seal);m_phase=Phase::SnapshotCopy;
+    return true;
+}
 std::shared_ptr<const ManagedLiveSourceHold::CaptureSeal> ManagedLiveSourceHold::seal_capture(
         const QString& snapshot, const NativeShareMapping& mapping, const QJsonObject& prepare,
         const std::string& binding, const snapshot::SourceDirectoryIdentity& identity,
         const QString& browser_digest, std::chrono::steady_clock::time_point completed_at,
         std::chrono::steady_clock::time_point deadline, QString* error) {
     const auto reject=[&](const QString& detail)->std::shared_ptr<const CaptureSeal>{if(error)*error=detail;return {};};
-    if(m_seal||snapshot.isEmpty()||!m_seal_recheck_complete||m_seal_recheck_binding!=binding||
-       !helper_capture_current(binding)||!helper_capture_matches(mapping,prepare)||
+    if(!m_seal||m_phase!=Phase::SnapshotCopy||snapshot.isEmpty()||m_seal->revoked||
+       m_seal->source_binding!=binding||m_seal->prepare!=prepare||
+       !same_native_share_grant(m_seal->mapping,mapping)||m_seal->browser_digest!=browser_digest||
+       !snapshot::same_source_directory_identity(m_seal->source_identity,identity)||
+       deadline!=m_seal->original_deadline||completed_at==std::chrono::steady_clock::time_point{}||
+       completed_at>=m_seal->copy_deadline||std::chrono::steady_clock::now()>=m_seal->copy_deadline||
        !m_helper_lifecycle||m_helper_lifecycle->phase()!=HelperLifecycleCustody::Phase::Exited||
-       !m_helper_lifecycle->process_ended()||completed_at==std::chrono::steady_clock::time_point{}||
-       completed_at>=deadline||std::chrono::steady_clock::now()>=deadline||
-       deadline!=m_runner->m_privateLive->deadline)
-        return reject(QStringLiteral("完整捕获、实际辅助进程退出或最终复核未在原持有窗口内完成。"));
-    const auto actual=helper_source_identity(binding);
-    const auto bytes=helper_browser_state(binding);
-    if(!actual||!snapshot::same_source_directory_identity(*actual,identity)||!bytes||
-       browser_digest!=QStringLiteral("sha256:")+QString::fromLatin1(QCryptographicHash::hash(*bytes,QCryptographicHash::Sha256).toHex()))
-        return reject(QStringLiteral("封存来源或已保存浏览器内容与最终复核不一致。"));
-    // Implemented only by the actual managed host receipt verifier. A remote
-    // scoped observation or caller-provided boolean is not a writer barrier.
-    if(!m_runner->private_live_capture_qualified(error))return {};
-    auto seal=std::make_shared<CaptureSeal>();seal->mapping=mapping;seal->prepare=prepare;
-    seal->snapshot=snapshot;seal->browser_digest=browser_digest;seal->source_binding=binding;
-    seal->source_identity=identity;seal->completed_at=completed_at;seal->original_deadline=deadline;
-    seal->grants=m_runner->m_privateLive->grants;
-    // End only the original runner hold. Keep the same task reservation and
-    // cancellation token through transfer; finish_external would revoke it.
-    // No restart or old-page unfreeze is implied.
-    if(!m_runner->release_private_live_maintenance())
-        return reject(QStringLiteral("原保存会话尚不能安全退出，未颁发封存资格。"));
-    m_owner.clear();m_helper_lifecycle.reset();
-    m_seal=std::move(seal);m_phase=Phase::Sealed;
-    m_monitor.start();
+       !m_helper_lifecycle->process_ended()||(m_cancel&&m_cancel->load()))
+        return reject(QStringLiteral("快照复制未完成、快照点资格失效或辅助进程未成功退出。"));
+    const auto permit=m_seal->grants?m_seal->grants->authorize(mapping.peer,nullptr):nullptr;
+    if(!permit||!same_native_share_grant(permit->mapping(),mapping))return reject(QStringLiteral("复制授权已撤销。"));
+    m_seal->snapshot=snapshot;m_seal->completed_at=completed_at;
+    m_helper_lifecycle.reset();m_phase=Phase::Sealed;
     return m_seal;
 }
 bool ManagedLiveSourceHold::seal_current(const std::shared_ptr<const CaptureSeal>& seal,
@@ -253,9 +267,9 @@ void ManagedLiveSourceHold::release() {
     }
     const auto drain = [runner, owner, finish, helper] {
         if (helper && !helper->process_ended()) return;
-        if (!runner) { if(!helper)finish(); return; }
+        if (!runner) { if(!helper||helper->process_ended())finish(); return; }
         if (runner->busy()) return;
-        if(helper&&(!runner->m_privateLive||runner->m_privateLive->owner!=owner))return;
+        if(helper&&!owner.isEmpty()&&(!runner->m_privateLive||runner->m_privateLive->owner!=owner))return;
         if (runner->m_privateLive && runner->m_privateLive->owner == owner) {
             if (!runner->release_private_live_maintenance()) return;
         }

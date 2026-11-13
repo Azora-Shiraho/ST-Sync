@@ -27,7 +27,7 @@ static SelectedCaptureResult capture_owned_files(
     const std::vector<std::vector<std::u16string>>& selected,
     const NativeCopyParent& parent,NativeRecoveryAdmission& admission,
     std::shared_ptr<const std::atomic_bool> cancelled,
-    std::chrono::steady_clock::time_point deadline,CaptureStillCurrent still_current,bool whole_tree,const copy_detail::ResourceEmit& emit={},SnapshotCaptureBudget budget={}) {
+    std::chrono::steady_clock::time_point deadline,CaptureStillCurrent still_current,bool whole_tree,const copy_detail::ResourceEmit& emit={},SnapshotCaptureBudget budget={},OwnedSnapshotPoint snapshot_point={}) {
     SelectedCaptureResult result;copy_detail::StickyDrain drain;
     std::unique_ptr<copy_detail::TreeResourceWriter> stream;
     const auto final_current=still_current;
@@ -134,7 +134,12 @@ static SelectedCaptureResult capture_owned_files(
                 }
                 if(outcome.hresult!=0){discard();outcome.resources_drained=drain.drained();}
                 result.resources_drained=drain.drained();return outcome;
-            },*journal);
+            },*journal,[&](const detail::VssSnapshotExpectation& point){
+                // Recheck pinned live-source identity and source-phase gate on
+                // both sides of the native point handoff. After ACK the same
+                // callback switches to the independent copy cancellation scope.
+                return current()&&(!snapshot_point||snapshot_point(point))&&current();
+            });
         if(result.transaction.retained_for_reconciliation)drain.observe(false);
         result.completed=result.transaction.capture_succeeded&&result.transaction.cleanup_confirmed&&
             !result.transaction.retained_for_reconciliation&&drain.drained()&&current();
@@ -172,9 +177,9 @@ SelectedCaptureResult capture_owned_tree(const std::filesystem::path& source,con
 }
 SelectedCaptureResult capture_owned_tree_stream(const std::filesystem::path& source,const SourceDirectoryIdentity& expected,
     const NativeCopyParent& parent,NativeRecoveryAdmission& admission,std::shared_ptr<const std::atomic_bool> cancelled,
-    std::chrono::steady_clock::time_point deadline,CaptureStillCurrent current,const copy_detail::ResourceEmit& emit,SnapshotCaptureBudget budget) {
+    std::chrono::steady_clock::time_point deadline,CaptureStillCurrent current,const copy_detail::ResourceEmit& emit,SnapshotCaptureBudget budget,OwnedSnapshotPoint point) {
     if(!emit){SelectedCaptureResult r;r.status.error=SnapshotFileError::InvalidArgument;return r;}
-    return capture_owned_files(source,expected,{},parent,admission,std::move(cancelled),deadline,std::move(current),true,emit,budget);
+    return capture_owned_files(source,expected,{},parent,admission,std::move(cancelled),deadline,std::move(current),true,emit,budget,std::move(point));
 }
 
 }

@@ -73,7 +73,8 @@ struct ReceivedRecoveryCustody::Impl {
     const std::thread::id owner=std::this_thread::get_id();
     bool revoked{},uncertain{},consumed{};
     std::shared_ptr<const std::atomic_bool> cancelled;
-    std::chrono::steady_clock::time_point deadline;
+    std::chrono::steady_clock::time_point deadline,copy_deadline;
+    std::shared_ptr<const std::atomic_bool> copy_phase;
 #ifdef _WIN32
     HANDLE directory{},lock{};
     bool close()noexcept{
@@ -90,10 +91,11 @@ ReceivedRecoveryCustody::~ReceivedRecoveryCustody(){
 #endif
 }
 std::unique_ptr<ReceivedRecoveryCustody> ReceivedRecoveryCustody::accept(const snapshot::copy_detail::RecoveryCustodyWire& wire,
-        std::shared_ptr<const std::atomic_bool> cancelled,std::chrono::steady_clock::time_point deadline) {
+        std::shared_ptr<const std::atomic_bool> cancelled,std::chrono::steady_clock::time_point deadline,
+        std::shared_ptr<const std::atomic_bool> copy_phase,std::chrono::steady_clock::time_point copy_deadline) {
 #ifdef _WIN32
     static std::atomic_bool attempted{};
-    if(attempted.exchange(true)||!cancelled||cancelled->load()||std::chrono::steady_clock::now()>=deadline||!snapshot::copy_detail::valid_recovery_custody(wire))return {};
+    if(attempted.exchange(true)||!cancelled||!copy_phase||copy_phase->load()||copy_deadline<deadline||cancelled->load()||std::chrono::steady_clock::now()>=deadline||!snapshot::copy_detail::valid_recovery_custody(wire))return {};
     try{
         const auto directory=reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(wire.directory));
         const auto lock=reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(wire.lock));
@@ -101,11 +103,11 @@ std::unique_ptr<ReceivedRecoveryCustody> ReceivedRecoveryCustody::accept(const s
         if(!detail::observe_recovery_handles(directory,lock,actual)||snapshot::copy_detail::recovery_custody_token(actual)!=snapshot::copy_detail::recovery_custody_token(wire))return {};
         // Do not close unvalidated numeric handles on any reject path. This
         // one-shot diagnostic exits instead; OS cleanup owns ambiguous delivery.
-        auto p=std::make_unique<Impl>();p->cancelled=std::move(cancelled);p->deadline=deadline;p->wire=wire;p->directory=directory;p->lock=lock;
+        auto p=std::make_unique<Impl>();p->cancelled=std::move(cancelled);p->deadline=deadline;p->copy_phase=std::move(copy_phase);p->copy_deadline=copy_deadline;p->wire=wire;p->directory=directory;p->lock=lock;
         return std::unique_ptr<ReceivedRecoveryCustody>(new ReceivedRecoveryCustody(std::move(p)));
     }catch(...){return {};}
 #else
-    (void)wire;(void)cancelled;(void)deadline;return {};
+    (void)wire;(void)cancelled;(void)deadline;(void)copy_phase;(void)copy_deadline;return {};
 #endif
 }
 bool ReceivedRecoveryCustody::current()noexcept {
@@ -126,7 +128,7 @@ namespace stsync::desktop {
 bool ReceivedRecoveryCustody::session_current() noexcept {
     if(!impl_)return false;
     const bool ok=!impl_->revoked&&!impl_->uncertain&&impl_->owner==std::this_thread::get_id()&&
-        impl_->cancelled&&!impl_->cancelled->load()&&std::chrono::steady_clock::now()<impl_->deadline;
+        impl_->cancelled&&!impl_->cancelled->load()&&impl_->copy_phase&&std::chrono::steady_clock::now()<(impl_->copy_phase->load()?impl_->copy_deadline:impl_->deadline);
     if(!ok)impl_->revoked=true;
     return ok;
 }

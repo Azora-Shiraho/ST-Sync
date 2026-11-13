@@ -3,6 +3,7 @@
 #include <limits>
 #include <utility>
 namespace stsync::desktop {
+namespace { bool valid_snapshot_point(std::string_view); }
 HelperCaptureChannel::HelperCaptureChannel(std::unique_ptr<WindowsPrivatePipe> pipe,
         Side side, std::string binding, std::chrono::steady_clock::time_point deadline)
     : pipe_(std::move(pipe)), side_(side), binding_(std::move(binding)), deadline_(deadline) {
@@ -18,13 +19,13 @@ void HelperCaptureChannel::revoke() noexcept {
     if (pipe_) pipe_->close();
 }
 bool HelperCaptureChannel::current() const noexcept {
-    return !revoked_ && pipe_ && std::chrono::steady_clock::now() < deadline_ &&
+    return !revoked_ && pipe_ && std::chrono::steady_clock::now() < (copy_phase_->load()?copy_deadline():deadline_) &&
         sequence_ != std::numeric_limits<std::uint64_t>::max();
 }
 std::uint32_t HelperCaptureChannel::remaining() const noexcept {
     if (!current()) return 0;
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        deadline_ - std::chrono::steady_clock::now()).count();
+        (copy_phase_->load()?copy_deadline():deadline_) - std::chrono::steady_clock::now()).count();
     if (ms <= 0) return 0;
     return static_cast<std::uint32_t>(std::min<std::int64_t>(ms, 30000));
 }
@@ -173,7 +174,7 @@ std::unique_ptr<ReceivedRecoveryCustody> HelperCaptureChannel::request_recovery_
         if(!response.starts_with(prefix)||!response.ends_with("\"}")||response.size()!=prefix.size()+118){revoke();return {};}
         const auto wire=snapshot::copy_detail::parse_recovery_custody(response.substr(prefix.size(),116));
         if(!wire){revoke();return {};}
-        auto result=ReceivedRecoveryCustody::accept(*wire,recovery_revoked_,deadline_);
+        auto result=ReceivedRecoveryCustody::accept(*wire,recovery_revoked_,deadline_,copy_phase_,copy_deadline());
         if(!result||!current()||!result->current()){revoke();return {};}
         ++sequence_;return result;
     }catch(...){revoke();return {};}
@@ -209,7 +210,7 @@ std::string HelperCaptureChannel::resource_frame_prefix(bool acknowledgement) co
         "\",\"sequence\":\""+std::to_string(sequence_)+"\",\"version\":1";
 }
 bool HelperCaptureChannel::send_resource_block(std::string_view payload) {
-    if(side_!=Side::Helper||!current()){revoke();return false;}
+    if(side_!=Side::Helper||(job_attempted_&&!copy_phase_->load())||!current()){revoke();return false;}
     try {
         const auto encoded=snapshot::copy_detail::encode_resource_block(payload);
         if(!encoded){revoke();return false;}
@@ -277,7 +278,8 @@ bool HelperCaptureChannel::serve_capture_job(const CaptureJob& job,const std::fu
         ++sequence_;return true;
     }catch(...){revoke();return false;}
 }
-bool HelperCaptureChannel::serve_capture_step(const std::function<bool(std::string_view)>& accept,const std::function<bool()>& held) {
+bool HelperCaptureChannel::serve_capture_step(const std::function<bool(std::string_view)>& accept,const std::function<bool()>& held,
+        const std::function<bool(std::string_view)>& snapshot_point) {
     if(side_!=Side::Controller||!current()){revoke();return false;}
     try {
         const auto seq=sequence_;
@@ -286,7 +288,24 @@ bool HelperCaptureChannel::serve_capture_step(const std::function<bool(std::stri
         if(!wait||!pipe_->receive_line(request,wait,error)||!current()||!held()||!current()||sequence_!=seq){revoke();return false;}
         std::string response;
         if(request==frame(false))response=frame(true);
-        else {
+        else if(request.starts_with(snapshot_point_frame(false)+",\"receipt\":\"")) {
+            const auto prefix=snapshot_point_frame(false)+",\"receipt\":\"";
+            if(point_attempted_||copy_phase_->load()||!snapshot_point||request.size()!=prefix.size()+187||!request.ends_with("\"}")){
+                revoke();return false;
+            }
+            point_attempted_=true;
+            const auto receipt=std::string_view(request).substr(prefix.size(),185);
+            if(!valid_snapshot_point(receipt)||!snapshot_point(receipt)||!current()||!held()||!current()||sequence_!=seq){revoke();return false;}
+            response=snapshot_point_frame(true)+"}";
+            // Keep the original deadline through the entire ACK write. Only a
+            // successful write permits this channel's resource phase to change.
+            wait=remaining();
+            if(!wait||!pipe_->send_line(response,wait,error)||!current()||sequence_!=seq){revoke();return false;}
+            copy_phase_->store(true);++sequence_;
+            if(!current()||!held()||!current()){revoke();return false;}
+            return true;
+        } else {
+            if(job_attempted_&&!copy_phase_->load()){revoke();return false;}
             const auto prefix=resource_frame_prefix(false)+",\"hex\":\"";
             if(!request.starts_with(prefix)||!request.ends_with("\"}")||request.size()<prefix.size()+2){revoke();return false;}
             auto bytes=snapshot::copy_detail::decode_resource_block(std::string_view(request).substr(prefix.size(),request.size()-prefix.size()-2));
@@ -296,6 +315,49 @@ bool HelperCaptureChannel::serve_capture_step(const std::function<bool(std::stri
         wait=remaining();
         if(!wait||!pipe_->send_line(response,wait,error)||!current()||!held()||!current()||sequence_!=seq){revoke();return false;}
         ++sequence_;return true;
+    }catch(...){revoke();return false;}
+}
+}
+
+namespace stsync::desktop {
+namespace {
+std::string point_hex(const detail::VssIdentifier& id){
+    constexpr char hex[]="0123456789abcdef";std::string value;
+    for(auto b:id){value+=hex[b>>4];value+=hex[b&15];}return value;
+}
+bool valid_snapshot_point(std::string_view token){
+    if(token.size()!=185||token[86]!=':'||token[119]!=':'||token[152]!=':'||!parse_identity(std::string(token.substr(0,86))))return false;
+    for(const auto offset:{87U,120U,153U}){
+        bool nonzero=false;
+        for(char c:token.substr(offset,32)){if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;nonzero|=c!='0';}
+        if(!nonzero)return false;
+    }
+    return true;
+}
+}
+bool snapshot_point_matches_source(std::string_view token,const snapshot::SourceDirectoryIdentity& source){
+    return valid_snapshot_point(token)&&snapshot::valid_source_directory_identity(source)&&
+        token.substr(0,86)==identity_token(source);
+}
+std::string HelperCaptureChannel::snapshot_point_frame(bool acknowledgement) const {
+    return "{\"binding\":\""+binding_+"\",\"kind\":\""+(acknowledgement?"snapshot-point-ack":"snapshot-point")+
+        "\",\"sequence\":\""+std::to_string(sequence_)+"\",\"version\":1";
+}
+bool HelperCaptureChannel::announce_snapshot_point(const detail::VssSnapshotExpectation& point,const snapshot::SourceDirectoryIdentity& source){
+    if(point_attempted_||copy_phase_->load()||side_!=Side::Helper||!current()){revoke();return false;}
+    point_attempted_=true;
+    try {
+        auto normalized=source;normalized.volume_guid_root=point.original_volume;
+        if(!snapshot::same_source_directory_identity(normalized,source)){revoke();return false;}
+        const auto receipt=identity_token(source)+":"+point_hex(point.snapshot)+":"+point_hex(point.snapshot_set)+":"+point_hex(point.provider);
+        if(!snapshot_point_matches_source(receipt,source)){revoke();return false;}
+        const auto request=snapshot_point_frame(false)+",\"receipt\":\""+receipt+"\"}";
+        const auto response_expected=snapshot_point_frame(true)+"}";
+        std::string response,error;auto wait=remaining();
+        if(!wait||!pipe_->send_line(request,wait,error)||!current()){revoke();return false;}
+        wait=remaining();
+        if(!wait||!pipe_->receive_line(response,wait,error)||!current()||response!=response_expected){revoke();return false;}
+        copy_phase_->store(true);++sequence_;return current();
     }catch(...){revoke();return false;}
 }
 }

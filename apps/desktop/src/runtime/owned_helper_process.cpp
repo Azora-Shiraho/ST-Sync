@@ -236,7 +236,8 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_held_capture(const
         return result;
     }catch(...){lifecycle->no_child();throw;}
 }
-bool OwnedHelperProcess::pump_captured_tree(const std::function<bool(std::string_view)>& accept) {
+bool OwnedHelperProcess::pump_captured_tree(const std::function<bool(std::string_view)>& accept,
+        const std::function<bool(std::string_view)>& snapshot_point) {
     auto& p=*impl_;
     if(!p.capture_mode||p.capture_started||!accept||!p.live_policy()||!p.channel){cancel();return false;}
     p.capture_started=true;
@@ -249,7 +250,11 @@ bool OwnedHelperProcess::pump_captured_tree(const std::function<bool(std::string
             if(!p.channel->serve_capture_step([&](std::string_view block){
                 if(!accept(block))return false;
                 complete=!block.empty()&&block.front()=='T';return true;
-            },current)) {cancel();return false;}
+            },current,[&](std::string_view receipt){
+                if(!snapshot_point||!snapshot_point_matches_source(receipt,p.source_identity)||
+                   !snapshot_point(receipt))return false;
+                p.deadline=p.channel->copy_deadline();return true;
+            })) {cancel();return false;}
         }
 #ifdef _WIN32
         // T/ACK confirms only staged bytes. The helper must then close its

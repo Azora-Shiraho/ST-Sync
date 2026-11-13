@@ -18,7 +18,8 @@ private:
     struct Impl;
     explicit ReceivedRecoveryCustody(std::unique_ptr<Impl>);
     static std::unique_ptr<ReceivedRecoveryCustody> accept(const snapshot::copy_detail::RecoveryCustodyWire&,
-        std::shared_ptr<const std::atomic_bool>, std::chrono::steady_clock::time_point);
+        std::shared_ptr<const std::atomic_bool>, std::chrono::steady_clock::time_point,
+        std::shared_ptr<const std::atomic_bool>,std::chrono::steady_clock::time_point);
     bool take_for_admission(void*&, void*&) noexcept;
     bool session_current() noexcept;
     friend class snapshot::NativeRecoveryAdmission;

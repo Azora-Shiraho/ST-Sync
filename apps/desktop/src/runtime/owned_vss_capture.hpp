@@ -34,6 +34,10 @@ class NativeOwnedJournal;
 };
 using OwnedSnapshotCapture = std::function<SnapshotCaptureOutcome(const BorrowedOwnedSnapshot&)>;
 using CaptureStillCurrent = std::function<bool()>;
+// Invoked only after native create completion and exact owned metadata inspection,
+// before any snapshot copy. Acknowledges an authenticated lifecycle transition;
+// it does not grant deletion or publication authority.
+using OwnedSnapshotPoint = std::function<bool(const detail::VssSnapshotExpectation&)>;
 // Resource helper only: compile implementation with STSYNC_OWNED_VSS_HELPER_BUILD.
 // Exactly one invocation per Windows process, including invalid attempts.
 // Requires an already initialized dedicated MTA helper; never alters privileges,
@@ -58,5 +62,5 @@ SnapshotTransactionResult run_owned_vss_capture(
 SnapshotTransactionResult run_owned_vss_capture(
     const std::wstring& volume_guid_root, const std::atomic_bool& cancelled,
     std::chrono::steady_clock::time_point deadline, CaptureStillCurrent still_current,
-    OwnedSnapshotCapture capture, NativeOwnedJournal& journal);
+    OwnedSnapshotCapture capture, NativeOwnedJournal& journal, OwnedSnapshotPoint snapshot_point = {});
 }

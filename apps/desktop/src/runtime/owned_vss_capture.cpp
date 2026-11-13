@@ -47,8 +47,8 @@ QuarantinedResources quarantine;
 class OwnedVssCaptureNative final : public SnapshotTransactionBackend {
 public:
     OwnedVssCaptureNative(const std::wstring& volume, const std::atomic_bool& cancelled,
-                     std::chrono::steady_clock::time_point deadline, CaptureStillCurrent still_current, OwnedSnapshotCapture capture, const std::filesystem::path& journal, NativeOwnedJournal* owned_journal)
-        : volume_(volume), capture_(std::move(capture)), journal_path_(journal), owned_journal_(owned_journal), revocation_(cancelled, deadline, std::move(still_current)) {}
+                     std::chrono::steady_clock::time_point deadline, CaptureStillCurrent still_current, OwnedSnapshotCapture capture, const std::filesystem::path& journal, NativeOwnedJournal* owned_journal, OwnedSnapshotPoint point)
+        : volume_(volume), capture_(std::move(capture)), journal_path_(journal), owned_journal_(owned_journal), revocation_(cancelled, deadline, std::move(still_current)), point_(std::move(point)) {}
     ~OwnedVssCaptureNative() override {
         // Intentional bounded quarantine in the isolated one-shot helper only.
         // Never claim that abandoning an unknown operation cleaned its resources.
@@ -144,6 +144,10 @@ public:
         const auto checked = inspect_native_vss_snapshot(*components_, expected);
         if (checked.error != VssSnapshotInspectionError::None || !checked.metadata)
             return {raw(E_UNEXPECTED), true};
+        // DoSnapshotSet has drained and this exact snapshot owner was inspected.
+        // The original source-phase gate must still be live until authenticated ACK.
+        if(point_ && (stop_reason() || !point_(expected) || stop_reason()))
+            return {raw(E_ABORT), true};
         BorrowedOwnedSnapshot lease(expected, checked.metadata->device_object, [this] {
             if (stop_reason()) return false;
             if (inspect() != VssPropertyObservation::Matches) snapshot_invalid_ = true;
@@ -201,11 +205,12 @@ private:
     bool journal_started_{};
     CaptureRevocation revocation_;
     bool snapshot_invalid_{};
+    OwnedSnapshotPoint point_;
 };
 #endif
 static SnapshotTransactionResult run_owned_vss_capture_impl(
     const std::wstring& volume_guid_root, const std::atomic_bool& cancelled,
-    std::chrono::steady_clock::time_point deadline, CaptureStillCurrent still_current, OwnedSnapshotCapture capture, const std::filesystem::path& intent_journal, NativeOwnedJournal* owned_journal) {
+    std::chrono::steady_clock::time_point deadline, CaptureStillCurrent still_current, OwnedSnapshotCapture capture, const std::filesystem::path& intent_journal, NativeOwnedJournal* owned_journal,OwnedSnapshotPoint point) {
 #ifdef _WIN32
     static std::atomic_bool used{};
     if (used.exchange(true)) {
@@ -215,7 +220,7 @@ static SnapshotTransactionResult run_owned_vss_capture_impl(
         result.hresult = raw(E_UNEXPECTED);
         return result;
     }
-    OwnedVssCaptureNative backend(volume_guid_root, cancelled, deadline, std::move(still_current), std::move(capture), intent_journal, owned_journal);
+    OwnedVssCaptureNative backend(volume_guid_root, cancelled, deadline, std::move(still_current), std::move(capture), intent_journal, owned_journal,std::move(point));
     try {
         auto result = run_snapshot_transaction(backend);
         if (result.cleanup_confirmed && !backend.finish_journal()) {
@@ -240,7 +245,7 @@ static SnapshotTransactionResult run_owned_vss_capture_impl(
         return result;
     }
 #else
-    (void)still_current; (void)volume_guid_root; (void)cancelled; (void)deadline; (void)capture; (void)intent_journal; (void)owned_journal;
+    (void)still_current; (void)volume_guid_root; (void)cancelled; (void)deadline; (void)capture; (void)intent_journal; (void)owned_journal;(void)point;
     SnapshotTransactionResult result;
     result.stage = VssRequesterStage::Done;
     result.failed_stage = VssRequesterStage::Initialize;
@@ -251,11 +256,11 @@ static SnapshotTransactionResult run_owned_vss_capture_impl(
 SnapshotTransactionResult run_owned_vss_capture(
     const std::wstring& volume,const std::atomic_bool& cancelled,std::chrono::steady_clock::time_point deadline,
     CaptureStillCurrent current,OwnedSnapshotCapture capture,const std::filesystem::path& journal) {
-    return run_owned_vss_capture_impl(volume,cancelled,deadline,std::move(current),std::move(capture),journal,nullptr);
+    return run_owned_vss_capture_impl(volume,cancelled,deadline,std::move(current),std::move(capture),journal,nullptr,{});
 }
 SnapshotTransactionResult run_owned_vss_capture(
     const std::wstring& volume,const std::atomic_bool& cancelled,std::chrono::steady_clock::time_point deadline,
-    CaptureStillCurrent current,OwnedSnapshotCapture capture,NativeOwnedJournal& journal) {
-    return run_owned_vss_capture_impl(volume,cancelled,deadline,std::move(current),std::move(capture),{},&journal);
+    CaptureStillCurrent current,OwnedSnapshotCapture capture,NativeOwnedJournal& journal,OwnedSnapshotPoint point) {
+    return run_owned_vss_capture_impl(volume,cancelled,deadline,std::move(current),std::move(capture),{},&journal,std::move(point));
 }
 } // namespace stsync::desktop::snapshot

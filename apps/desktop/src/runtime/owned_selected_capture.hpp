@@ -44,6 +44,6 @@ SelectedCaptureResult capture_owned_tree(
 SelectedCaptureResult capture_owned_tree_stream(
     const std::filesystem::path&,const SourceDirectoryIdentity&,
     const NativeCopyParent&,NativeRecoveryAdmission&,std::shared_ptr<const std::atomic_bool>,
-    std::chrono::steady_clock::time_point,CaptureStillCurrent,const copy_detail::ResourceEmit&,SnapshotCaptureBudget budget={});
+    std::chrono::steady_clock::time_point,CaptureStillCurrent,const copy_detail::ResourceEmit&,SnapshotCaptureBudget budget={},OwnedSnapshotPoint snapshot_point={});
 
 }
