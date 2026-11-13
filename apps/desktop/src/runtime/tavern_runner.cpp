@@ -456,10 +456,23 @@ bool TavernRunner::private_live_binding_matches() const {
     // A fresh locked read denies changed, revoked, unreadable or contended grants.
     if (m_privateLive->grants || m_privateLive->grant) {
         if (!m_privateLive->grants || !m_privateLive->grant || !m_privateLive->source_directory ||
-            m_spec->data_directory.empty()) return false;
+            m_spec->instance_directory.empty() || m_spec->data_directory.empty()) return false;
         const auto& expected = *m_privateLive->grant;
         const auto permit = m_privateLive->grants->authorize(expected.peer, nullptr);
-        const QString source = QFileInfo(QString::fromStdString(path_to_utf8(m_spec->data_directory))).canonicalFilePath();
+        const QString source = QFileInfo(QString::fromStdString(path_to_utf8(m_spec->instance_directory))).canonicalFilePath();
+        // A complete-state grant is the explicit instance root, not just its
+        // user-data folder. External data needs a separate multi-root contract;
+        // never silently omit it or broaden access to a common parent.
+        const QString data = m_spec->data_directory.empty() ? QString{} :
+            QFileInfo(QString::fromStdString(path_to_utf8(m_spec->data_directory))).canonicalFilePath();
+#ifdef _WIN32
+        constexpr auto sourceCase = Qt::CaseInsensitive;
+#else
+        constexpr auto sourceCase = Qt::CaseSensitive;
+#endif
+        const auto sourcePrefix = source.endsWith(QLatin1Char('/')) ? source : source + QLatin1Char('/');
+        if (!m_spec->data_directory.empty() && (data.isEmpty() ||
+            (data.compare(source, sourceCase) != 0 && !data.startsWith(sourcePrefix, sourceCase)))) return false;
         const QString granted = QFileInfo(expected.root_path).canonicalFilePath();
         if (!permit || expected.grant_token.isEmpty() || !same_native_share_grant(permit->mapping(), expected) ||
             expected.grant_token != m_privateLive->grant_epoch || source.isEmpty() || granted.isEmpty() || source != granted ||
@@ -511,7 +524,7 @@ bool TavernRunner::begin_private_live_drain(const QString& job, const QString& u
     state.owner = owner; state.job = job; state.user = user; state.grant_epoch = grant_epoch;
     state.grants = std::move(grants); state.grant = std::move(grant);
     if (state.grants && state.grant) {
-        const auto source = QFileInfo(QString::fromStdString(path_to_utf8(m_spec->data_directory))).canonicalFilePath();
+        const auto source = QFileInfo(QString::fromStdString(path_to_utf8(m_spec->instance_directory))).canonicalFilePath();
         if (!source.isEmpty()) state.source_directory = LiveSourceDirectory::capture(path_from_utf8(source.toStdString()));
     }
     state.spec_revision = m_specRevision; state.generation = m_record->generation;
