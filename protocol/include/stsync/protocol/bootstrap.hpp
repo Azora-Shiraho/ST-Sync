@@ -34,6 +34,8 @@ struct BootstrapMessage {
     std::vector<std::string> categories;
     std::uint64_t max_bytes{0}, max_file_bytes{0};
     std::string scope_digest, index_digest;
+    // Authenticated summary metadata, never inferred from a received sidecar.
+    JsonValue browser_state;
     std::uint64_t total_files{0}, total_bytes{0}, sequence{0};
     bool more{false};
     std::vector<BootstrapEntry> entries;
@@ -50,6 +52,7 @@ bool bootstrap_from_json(const JsonValue& value, MessageType frame,
 JsonValue bootstrap_error_to_json(const ErrorMessage& error, const BootstrapMessage& binding);
 bool bootstrap_error_from_json(const JsonValue& value, ErrorMessage& error,
                                BootstrapMessage& binding, std::string* reason = nullptr);
+bool validate_bootstrap_browser_state(const JsonValue& value, std::string_view job);
 bool validate_bootstrap(const BootstrapMessage& message, std::string* error = nullptr);
 JsonValue bootstrap_entry_json(const BootstrapEntry& entry, std::uint32_t version = 1);
 std::string bootstrap_index_line(const BootstrapEntry& entry, std::uint32_t version = 1);
@@ -75,7 +78,7 @@ public:
 private:
     bool reject(const std::string& error);
     BootstrapMessage prepare_, ready_;
-    bool valid_{false}, ended_{false}, completed_{false};
+    bool valid_{false}, ended_{false}, completed_{false}, browser_state_seen_{false};
     std::string error_, last_key_;
     std::uint64_t sequence_{0}, files_{0}, bytes_{0}, verified_files_{0}, verified_bytes_{0};
     std::uint64_t entries_{0}, directories_{0}, verified_entries_{0}, verified_directories_{0};

@@ -1,0 +1,333 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -8166,6 +8166,7 @@
+ 
+         accountStorage.init(settings?.accountStorage);
+         await setUserControls(data.enable_accounts);
++        await (await import('./scripts/stsync-browser-state.mjs')).restoreBrowserStateAtStartup();
+         setRequestCompressionConfig(data.request_compression);
+ 
+         // Allow subscribers to mutate settings
+--- a/public/scripts/RossAscends-mods.js
++++ b/public/scripts/RossAscends-mods.js
+@@ -1,3 +1,4 @@
++import {applyRestoredComposer} from './stsync-browser-state.mjs';
+ import { createDraftWriter } from './stsync-draft-storage.js';
+ import { DOMPurify, Bowser } from '../lib.js';
+ 
+@@ -917,6 +918,7 @@
+     });
+ 
+     restoreUserInput();
++    applyRestoredComposer(getCurrentUserHandle(),getCurrentChatId());
+ 
+     // Swipe gestures (see: https://www.npmjs.com/package/swiped-events)
+     document.addEventListener('swiped-left', function (e) {
+--- /dev/null
++++ b/public/scripts/stsync-browser-state-wire.mjs
+@@ -0,0 +1,36 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Explicit browser data only. No cookies, page tickets, auth tokens, or arbitrary stores.
++export const MAX_STATE_BYTES = 8 * 1024 * 1024;
++export const STATE_KIND = 'stsync-browser-state-v1';
++export const TEXT_FIELDS = Object.freeze(('rawPrompt allAnchors chatInjects summarizeString authorsNoteString smartContextString chatVectorsString dataBankVectorsString worldInfoString storyString beforeScenarioAnchor afterScenarioAnchor examplesString mesSendString generatedPromptCache promptBias finalPrompt charDescription charPersonality scenarioText main_api instruction userPersona tokenizer presetName').split(' '));
++export const NUMBER_FIELDS = Object.freeze(('mesId this_max_context padding messagesCount examplesCount oaiStartTokens oaiPromptTokens oaiBiasTokens oaiNudgeTokens oaiJailbreakTokens oaiImpersonateTokens oaiExamplesTokens oaiConversationTokens oaiNsfwTokens oaiMainTokens oaiTotalTokens').split(' '));
++const plain = x => x !== null && typeof x === 'object' && Object.getPrototypeOf(x) === Object.prototype;
++export function exactKeys(x, keys) { return plain(x) && Object.keys(x).sort().join() === [...keys].sort().join(); }
++export const utf8 = text => new TextEncoder().encode(text);
++export function validatePayloadJson(text) {
++    if (typeof text !== 'string' || utf8(text).length > MAX_STATE_BYTES) throw Error('browser-state-size');
++    const x = JSON.parse(text);
++    if (!exactKeys(x, ['composerDraft','tokenCounts','itemizedPrompts']) || typeof x.composerDraft !== 'string' || utf8(x.composerDraft).length > 1024*1024 || !plain(x.tokenCounts) || !Array.isArray(x.itemizedPrompts)) throw Error('browser-state-shape');
++    if (Object.keys(x.tokenCounts).length > 100000 || x.itemizedPrompts.length > 10000) throw Error('browser-state-count');
++    for (const [key, value] of Object.entries(x.tokenCounts)) {
++        if (!/^[0-9]{1,3}-[0-9]{1,40}\+[0-9]+(?:\.[0-9]+)?$/.test(key) || typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) throw Error('browser-token-count-invalid');
++    }
++    for (const row of x.itemizedPrompts) {
++        if (!plain(row) || !Object.hasOwn(row,'mesId') || !Number.isSafeInteger(row.mesId) || row.mesId < 0) throw Error('browser-prompt-row');
++        for (const [key,value] of Object.entries(row)) {
++            if (TEXT_FIELDS.includes(key)) { if (typeof value !== 'string') throw Error('browser-prompt-text'); }
++            else if (NUMBER_FIELDS.includes(key)) { if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value)>Number.MAX_SAFE_INTEGER) throw Error('browser-prompt-number'); }
++            else throw Error('browser-prompt-unknown-field');
++        }
++    }
++    return x;
++}
++export function validateEnvelopeShape(x) {
++    if (!exactKeys(x,['schema','kind','binding','payloadJson','payloadBytes','sha256']) || x.schema !== 1 || x.kind !== STATE_KIND || !exactKeys(x.binding,['instance','bootId','job','user','document','chatId','nonce'])) throw Error('browser-state-envelope');
++    for (const value of Object.values(x.binding)) if (typeof value!=='string' || !value || utf8(value).length>256 || /[\x00-\x1f\x7f]/.test(value)) throw Error('browser-state-binding');
++    if (!/^[A-Za-z0-9_-]{43}$/.test(x.binding.document) || !/^[A-Za-z0-9_-]{43}$/.test(x.binding.nonce)) throw Error('browser-state-identity');
++    if (!Number.isSafeInteger(x.payloadBytes) || x.payloadBytes < 1 || typeof x.payloadJson !== 'string' || utf8(x.payloadJson).length !== x.payloadBytes || !/^[0-9a-f]{64}$/.test(x.sha256)) throw Error('browser-state-digest-shape');
++    if (utf8(JSON.stringify(x)).length>MAX_STATE_BYTES) throw Error('browser-state-envelope-size');
++    if(['__proto__','constructor','prototype'].includes(x.binding.chatId))throw Error('browser-state-chat');
++    return validatePayloadJson(x.payloadJson);
++}
+--- /dev/null
++++ b/public/scripts/stsync-browser-state.mjs
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++import { localforage } from '../lib.js';
++import { validatePayloadJson, validateEnvelopeShape, utf8, MAX_STATE_BYTES } from './stsync-browser-state-wire.mjs';
++const tokens = localforage.createInstance({name:'SillyTavern_ChatCompletions'});
++const prompts = localforage.createInstance({name:'SillyTavern_Prompts'});
++const digest = async text => [...new Uint8Array(await crypto.subtle.digest('SHA-256',utf8(text)))].map(v=>v.toString(16).padStart(2,'0')).join('');
++export async function collectBrowserStateForSync(assertCurrent) {
++    assertCurrent();
++    const {getCurrentChatId}=await import('../script.js');
++    const {getCurrentUserHandle}=await import('./user.js');
++    const user=getCurrentUserHandle(),chatId=getCurrentChatId(), input=document.getElementById('send_textarea');
++    if (!user || !chatId || !input || !input.isConnected) throw Error('browser-state-context');
++    const composerDraft=String(input.value);
++    const check=()=>{assertCurrent();if(user!==getCurrentUserHandle()||chatId!==getCurrentChatId()||input!==document.getElementById('send_textarea')||composerDraft!==String(input.value))throw Error('browser-state-context-changed');};
++    check();
++    const cache=await tokens.getItem('tokenCache'); check();
++    const itemizedPrompts=await prompts.getItem(chatId); check();
++    const payloadJson=JSON.stringify({composerDraft,tokenCounts:cache?.[chatId]??{},itemizedPrompts:itemizedPrompts??[]});
++    validatePayloadJson(payloadJson);
++    const sha256=await digest(payloadJson);check();
++    return {user,chatId,payloadJson,payloadBytes:utf8(payloadJson).length,sha256};
++}
++let restored,restoreStarted=false,restoreDone=false;
++export async function restoreBrowserStateAtStartup() {
++    if(restoreDone)return;if(restoreStarted)throw Error('browser-state-previous-restore-incomplete');restoreStarted=true;
++    // Server returns 204 unless a verified, isolated import was explicitly supplied.
++    const meta=document.querySelector('meta[name="stsync-page-ticket"]');
++    if(!meta){restoreDone=true;return;}
++    const csrfResponse=await fetch('/csrf-token',{credentials:'same-origin',cache:'no-store'});
++    if(!csrfResponse.ok)throw Error('browser-state-csrf');
++    const {token}=await csrfResponse.json();
++    if(typeof token!=='string'||!token||token==='disabled')throw Error('browser-state-csrf');
++    const post=(path,body)=>fetch('/api/stsync-browser-state/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-Token':token,'X-STSync-Page':meta.content},body:JSON.stringify(body)});
++    const response=await post('restore',{});if(response.status===204){restoreDone=true;return;}
++    if(!response.ok)throw Error('browser-state-restore-denied');
++    const raw=await response.text();if(utf8(raw).length>MAX_STATE_BYTES)throw Error('browser-state-size');
++    const envelope=JSON.parse(raw),payload=validateEnvelopeShape(envelope);
++    if(await digest(envelope.payloadJson)!==envelope.sha256)throw Error('browser-state-hash');
++    const {getCurrentUserHandle}=await import('./user.js');
++    if(getCurrentUserHandle()!==envelope.binding.user)throw Error('browser-state-user');
++    const {chatId,user}=envelope.binding,key=user+'_userInput';
++    const cache=(await tokens.getItem('tokenCache'))??{};
++    const priorPrompts=await prompts.getItem(chatId),priorDraft=localStorage.getItem(key);
++    // Retry is idempotent, but never replace unrelated browser state.
++    if((cache[chatId]!==undefined&&JSON.stringify(cache[chatId])!==JSON.stringify(payload.tokenCounts))||(priorPrompts!==null&&JSON.stringify(priorPrompts)!==JSON.stringify(payload.itemizedPrompts))||(priorDraft!==null&&priorDraft!==payload.composerDraft))throw Error('browser-state-target-conflict');
++    cache[chatId]=payload.tokenCounts;
++    await tokens.setItem('tokenCache',cache);await prompts.setItem(chatId,payload.itemizedPrompts);localStorage.setItem(key,payload.composerDraft);
++    if(JSON.stringify((await tokens.getItem('tokenCache'))?.[chatId])!==JSON.stringify(payload.tokenCounts)||JSON.stringify(await prompts.getItem(chatId))!==JSON.stringify(payload.itemizedPrompts)||localStorage.getItem(key)!==payload.composerDraft)throw Error('browser-state-restore-readback');
++    const acknowledged=await post('ack',{sha256:await digest(raw)});if(!acknowledged.ok)throw Error('browser-state-restore-unconfirmed');
++    restored={user,chatId,draft:payload.composerDraft};restoreDone=true;
++}
++export function applyRestoredComposer(user,chatId) {
++    if(!restored)return false;
++    if(restored.user!==user||restored.chatId!==chatId)return false;
++    const input=document.getElementById('send_textarea');if(!input)throw Error('browser-state-composer-missing');
++    // The private restore was verified before startup; do not toggle user preferences.
++    input.value=restored.draft;input.dispatchEvent(new Event('input',{bubbles:true}));restored=undefined;return true;
++}
+--- a/public/scripts/stsync-scoped-command-client.js
++++ b/public/scripts/stsync-scoped-command-client.js
+@@ -53,6 +53,11 @@
+             if(localReceipt===undefined||sync(()=>browser.accepts(localReceipt))!==true)throw Error('invalid-local-browser-receipt');assertLocal();
+             localHold=sync(()=>browser.acquireHold(localReceipt,{timeoutMs:Math.max(1,end-Date.now()),signal:controller.signal}));
+             sync(()=>localHold.assertCurrent());
++            if(command.browserStateRequired===true){
++                const {collectBrowserStateForSync}=await import('./stsync-browser-state.mjs');
++                const state=await collectBrowserStateForSync(assertLocal),bytes=new TextEncoder().encode(state.payloadJson);
++                for(let offset=0;offset<bytes.length;offset+=16384){assertLocal();const dataBase64=btoa(String.fromCharCode(...bytes.subarray(offset,offset+16384)));const response=await post('state',{...identity,job:command.job,round:command.round,nonce:command.nonce,chatId:state.chatId,offset,totalBytes:bytes.length,sha256:state.sha256,dataBase64});if(!response.ok)throw Error('browser-state-upload-denied');assertLocal();}
++            }
+             const ack=async sequence=>{assertLocal();const r=await post('ack',{...identity,job:command.job,round:command.round,nonce:command.nonce,sequence,claim:'success'});if(!r.ok)throw Error('scoped-ack-denied');assertLocal();};
+             await ack(1);state='awaiting-server';
+             for(;;){
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -1,3 +1,4 @@
++import {createBrowserStateRestore} from './stsync/browser-state-restore.mjs';
+ import { ACCESS_LOG_SCOPE } from './stsync/access-log-lifecycle.mjs';
+ import { createHeartbeatLifecycle, HEARTBEAT_SCOPE } from './stsync/heartbeat-lifecycle.mjs';
+ import { pinnedAuthorization } from './stsync/pinned-authorization.mjs';
+@@ -182,6 +183,7 @@
+ 
+ if (stsyncControl) installControlBodyGuard(app, bodyParser);
+ if (stsyncCommand) installScopedCommandBodyGuard(app, bodyParser);
++app.use('/api/stsync-browser-state', bodyParser.json({limit:1024,strict:true,inflate:false}));
+ app.use(bodyParser.json({ limit: '500mb' }));
+ app.use(bodyParser.urlencoded({ extended: true, limit: '500mb' }));
+ 
+@@ -338,6 +340,7 @@
+ // Already behind cookie-session, setUserData and csrf-sync; before writer fencing.
+ if (stsyncControl) app.use('/api/stsync-control', stsyncControl.handle);
+ if (stsyncCommand) app.use('/api/stsync-scoped-command', stsyncCommand.handle);
++if (stsyncCommand) app.use('/api/stsync-browser-state', createBrowserStateRestore({pageFence:stsyncPageFence,origin:process.env.STSYNC_OFFLINE_CONTROL_ORIGIN}));
+ // Revocation is not a data writer: logout must remain reachable after drain.
+ // Other account changes still pass through the existing writer fence.
+ if (stsyncCommand) app.use('/api/users', (request, response, next) => {
+--- /dev/null
++++ b/src/stsync/browser-state-restore.mjs
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: Apache-2.0
++import fs from 'node:fs';
++import {createHash} from 'node:crypto';
++import {validateEnvelopeShape,MAX_STATE_BYTES} from '../../public/scripts/stsync-browser-state-wire.mjs';
++export function createBrowserStateRestore({pageFence,origin,env=process.env}) {
++    const path=env.STSYNC_BROWSER_STATE_RESTORE,expected=env.STSYNC_BROWSER_STATE_SHA256,user=env.STSYNC_BROWSER_STATE_USER;
++    let bytes,sha,claimed,done=false;
++    if(path){
++        if(!expected||!(/^[a-f0-9]{64}$/).test(expected)||!user)throw Error('restore-context-required');
++        const fd=fs.openSync(path,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
++        try{const stat=fs.fstatSync(fd);if(!stat.isFile()||stat.size<1||stat.size>MAX_STATE_BYTES)throw Error('restore-size');bytes=fs.readFileSync(fd);}finally{fs.closeSync(fd);}
++        sha=createHash('sha256').update(bytes).digest('hex');if(sha!==expected)throw Error('restore-hash');
++        const text=bytes.toString('utf8');if(!Buffer.from(text).equals(bytes))throw Error('restore-utf8');const e=JSON.parse(text);validateEnvelopeShape(e);if(createHash('sha256').update(e.payloadJson).digest('hex')!==e.sha256||e.binding.user!==user)throw Error('restore-binding');
++    }
++    return async(req,res)=>{
++        res.set('Cache-Control','no-store');
++        try{
++            if(req.method!=='POST'||!['/restore','/ack'].includes(req.path)||req.headers.origin!==origin||req.headers['sec-fetch-site']!=='same-origin'||req.headers['content-type']!=='application/json'||!req.session?.csrfToken||req.headers['x-csrf-token']!==req.session.csrfToken)throw Error('restore-auth');
++            const handle=req.user?.profile?.handle,session=req.session?.stsyncDocumentSession,document=req.headers['x-stsync-page'];
++            pageFence.controlDocument(document,handle,session);
++            if(!bytes)return res.status(204).end();
++            if(handle!==user||done||(claimed&&(claimed.document!==document||claimed.session!==session)))throw Error('restore-owner');
++            if(req.path==='/restore'){if(!req.body||Object.keys(req.body).length)throw Error('restore-body');claimed={document,session};return res.type('application/json').send(bytes);}
++            if(!claimed||Object.keys(req.body??{}).join()!=='sha256'||req.body.sha256!==sha)throw Error('restore-ack');done=true;bytes=undefined;return res.status(204).end();
++        }catch{return res.status(409).json({error:'browser-state-restore-denied'});}
++    };
++}
+--- a/src/stsync/pinned-scoped-command.mjs
++++ b/src/stsync/pinned-scoped-command.mjs
+@@ -1,3 +1,5 @@
++import {createHash} from 'node:crypto';
++import {validateEnvelopeShape,MAX_STATE_BYTES} from '../../public/scripts/stsync-browser-state-wire.mjs';
+ // SPDX-License-Identifier: Apache-2.0
+ // This fixed host is separate from report-only control, and never starts via HTTP.
+ import { isOwnedWindowsPrivateChannel } from './windows-private-channel.mjs';
+@@ -17,7 +19,7 @@
+             // A completed ACK remains revocable until the claim deadline.
+             const cleanup=setTimeout(unsubscribe,args?.timeoutMs??5000);cleanup.unref?.();
+             run.result.catch(()=>{clearTimeout(cleanup);unsubscribe();});
+-            return Object.freeze({result:run.result,accepts:run.accepts,cancel(){run.cancel();clearTimeout(cleanup);unsubscribe();}});
++            return Object.freeze({result:run.result,accepts:run.accepts,browserState:run.browserState,cancel(){run.cancel();clearTimeout(cleanup);unsubscribe();}});
+         },
+         handle:control.handle,
+         get state(){return control.state;},
+@@ -32,6 +34,7 @@
+         typeof channel.on !== 'function' || typeof command?.begin !== 'function' ||
+         typeof pageFence?.controlDocument !== 'function' || typeof server?.stopAndDrain !== 'function' ||
+         typeof randomToken !== 'function') throw new Error('private-parent-ipc-required');
++    let exportBytes,exportHash,exportOffset=0;
+     const pages = new Map();
+     let closed = false, run, started = false, claimedReceipt, job, deadline, expiry, monotonicDeadline, lastSequence = 0;
+     const exact = (value, keys) => value && Object.getPrototypeOf(value) === Object.prototype &&
+@@ -57,6 +60,11 @@
+     channel.on('disconnect', fail);
+     channel.on('message', message => {
+         if (closed) return;
++        if(message?.kind==='read-browser-state-v1'){
++            if(!exact(message,['kind','job','offset','length'])||message.job!==job||!current()||!exportBytes||!Number.isSafeInteger(message.offset)||message.offset!==exportOffset||!Number.isSafeInteger(message.length)||message.length<1||message.length>16384||exportOffset>=exportBytes.length){send({kind:'private-command-rejected',productionEligible:false});fail();return;}
++            const data=exportBytes.subarray(exportOffset,exportOffset+message.length);
++            send({kind:'private-browser-state-chunk-v1',job,offset:exportOffset,totalBytes:exportBytes.length,sha256:exportHash,dataBase64:data.toString('base64'),productionEligible:false});exportOffset+=data.length;return;
++        }
+         // Correlation is over this inherited channel, not transferable authority.
+         // Keep the older diagnostic recheck for current Android clients.
+         if (message?.kind === 'observe-scoped-v1') {
+@@ -82,8 +90,8 @@
+             return;
+         }
+         // Only one parent-selected round, with opaque page handles from this boot.
+-        if (!exact(message, ['kind', 'page', 'job', 'timeoutMs']) || message.kind !== 'begin-scoped' ||
+-            typeof message.page !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(message.page) || typeof message.job !== 'string' ||
++        if (!(exact(message, ['kind', 'page', 'job', 'timeoutMs'])||exact(message,['kind','page','job','timeoutMs','instance'])) || message.kind !== 'begin-scoped' ||
++            (message.instance!==undefined&&(typeof message.instance!=='string'||!message.instance||Buffer.byteLength(message.instance)>256)) || typeof message.page !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(message.page) || typeof message.job !== 'string' ||
+             !/^[A-Za-z0-9_-]{1,96}$/.test(message.job) || !Number.isSafeInteger(message.timeoutMs) ||
+             message.timeoutMs < 1 || message.timeoutMs > 30000 || started || !pages.has(message.page)) {
+             send({ kind: 'private-command-rejected', productionEligible: false }); return;
+@@ -93,13 +101,14 @@
+             monotonicDeadline = performance.now() + message.timeoutMs;
+             expiry = setTimeout(() => { send({ kind: 'private-command-invalidated', job, reason: 'deadline', productionEligible: false }); fail(); }, message.timeoutMs);
+             expiry.unref?.();
+-            run = command.begin({ ...pages.get(message.page), job: message.job, timeoutMs: message.timeoutMs });
++            run = command.begin({ ...pages.get(message.page), job: message.job, instance:message.instance, timeoutMs: message.timeoutMs });
+             send({ kind: 'private-command-started', job: message.job, productionEligible: false });
+             run.result.then(receipt => {
+                 if (closed) return;
+                 try {
+                     claimedReceipt = receipt;
+                     if (!current()) throw new Error('private-command-no-longer-current');
++                    if(message.instance){const state=run.browserState(),b=pages.get(message.page);const envelope={schema:1,kind:'stsync-browser-state-v1',binding:{instance:message.instance,bootId:b.bootId,job,user:b.user,document:message.page,chatId:state.chatId,nonce:randomToken()},payloadJson:state.payloadJson,payloadBytes:state.payloadBytes,sha256:state.sha256};validateEnvelopeShape(envelope);exportBytes=Buffer.from(JSON.stringify(envelope));if(exportBytes.length>MAX_STATE_BYTES)throw Error('browser-state-size');exportHash=createHash('sha256').update(exportBytes).digest('hex');}
+                     send({ kind: 'private-command-claimed', job: message.job, observation: 'at-send-only', deadline,
+                         productionEligible: false, fullStateComplete: false, exportReady: false });
+                 } catch { send({ kind: 'private-command-failed', job: message.job, productionEligible: false }); fail(); }
+--- a/src/stsync/scoped-command-control.mjs
++++ b/src/stsync/scoped-command-control.mjs
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ // Separate offline protocol; only the fixed isolated command host installs it.
+-import { randomBytes, timingSafeEqual } from 'node:crypto';
++import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
++import {validatePayloadJson,MAX_STATE_BYTES} from '../../public/scripts/stsync-browser-state-wire.mjs';
+ const token = () => randomBytes(32).toString('base64url');
+ const same = (a,b) => typeof a === 'string' && typeof b === 'string' && a.length < 257 && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a),Buffer.from(b));
+ const deny = () => new Error('scoped-command-denied');
+@@ -30,32 +31,42 @@
+         state='failed'; clearTimeout(timer); signal?.removeEventListener('abort',onAbort);
+         if(round) closeServer(); reject?.(error);
+     }
+-    function begin({document,user,session,job,timeoutMs=5000,signal:cancel}={}) {
++    let stateBytes, stateUpload;
++    function begin({document,user,session,job,instance,timeoutMs=5000,signal:cancel}={}) {
+         if(state!=='open') throw deny();
+         if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000||typeof job!=='string'||!(/^[A-Za-z0-9_-]{1,96}$/).test(job)||
+            (cancel!==undefined && !(cancel instanceof AbortSignal))) throw deny();
+         const b=pageFence.controlDocument(document,user,session);
+-        round={...b,job,round:token(),nonce:token(),deadline:Date.now()+timeoutMs}; signal=cancel;
++        round={...b,job,instance,round:token(),nonce:token(),deadline:Date.now()+timeoutMs}; signal=cancel;
+         state='queued';
+         const result=new Promise((yes,no)=>{resolve=yes;reject=no;}); result.catch(()=>{});
+         onAbort=()=>fail(); signal?.addEventListener('abort',onAbort,{once:true});
+         timer=setTimeout(()=>fail(),timeoutMs);
+         try{binding();}catch(e){fail(e);}
+-        return Object.freeze({result,cancel:()=>fail(), accepts(value){
++        return Object.freeze({result,browserState(){binding();if(state!=='claimed'||!stateBytes)throw deny();return stateBytes;},cancel:()=>fail(), accepts(value){
+             if(state!=='claimed'||value!==receipt)return false;
+             try{binding();return true;}catch(e){fail(e);return false;}
+         }});
+     }
+-    function command(sequence,command) {return {bootId:round.bootId,document:round.document,job:round.job,round:round.round,nonce:round.nonce,deadline:round.deadline,sequence,command};}
++    function command(sequence,command) {return {bootId:round.bootId,document:round.document,job:round.job,round:round.round,nonce:round.nonce,deadline:round.deadline,sequence,command,...(round.instance?{browserStateRequired:true}:{})};}
+     async function handle(req,res) {
+         res.set('Cache-Control','no-store');
+         try {
+-            if(!round || state==='failed' || req.method!=='POST'||!['/poll','/ack'].includes(req.path)||req.headers.origin!==origin||
++            if(!round || state==='failed' || req.method!=='POST'||!['/poll','/ack','/state'].includes(req.path)||req.headers.origin!==origin||
+                 req.headers['sec-fetch-site']!=='same-origin'||req.headers['content-type']!=='application/json'||
+                 !same(req.headers['x-csrf-token'],req.session?.csrfToken)||!req.session?.csrfToken)throw deny();
+             let b;try{b=binding();}catch(e){fail(e);throw e;}const x=req.body;
+             if(req.headers['x-stsync-page']!==b.document||req.user?.profile?.handle!==b.user||req.session?.stsyncDocumentSession!==b.session||
+-               !x||Buffer.byteLength(JSON.stringify(x))>1024||x.bootId!==b.bootId||x.document!==b.document)throw deny();
++               !x||Buffer.byteLength(JSON.stringify(x))>(req.path==='/state'?32768:1024)||x.bootId!==b.bootId||x.document!==b.document)throw deny();
++            if(req.path==='/state') {
++                if(!round.instance||state!=='delivered'||!keys(x,['bootId','document','job','round','nonce','chatId','offset','totalBytes','sha256','dataBase64'])||x.job!==round.job||x.round!==round.round||!same(x.nonce,round.nonce)||typeof x.chatId!=='string'||!x.chatId||x.chatId.length>256||['__proto__','constructor','prototype'].includes(x.chatId)||!Number.isSafeInteger(x.offset)||!Number.isSafeInteger(x.totalBytes)||x.totalBytes<1||x.totalBytes>MAX_STATE_BYTES||!(/^[a-f0-9]{64}$/).test(x.sha256)||typeof x.dataBase64!=='string')throw deny();
++                const chunk=Buffer.from(x.dataBase64,'base64');if(!chunk.length||chunk.length>16384||chunk.toString('base64')!==x.dataBase64)throw deny();
++                if(!stateUpload)stateUpload={chatId:x.chatId,total:x.totalBytes,sha:x.sha256,offset:0,chunks:[]};
++                const u=stateUpload;if(stateBytes||u.chatId!==x.chatId||u.total!==x.totalBytes||u.sha!==x.sha256||u.offset!==x.offset||u.offset+chunk.length>u.total)throw deny();
++                u.chunks.push(chunk);u.offset+=chunk.length;
++                if(u.offset===u.total){const bytes=Buffer.concat(u.chunks),text=bytes.toString('utf8');if(!Buffer.from(text).equals(bytes)||createHash('sha256').update(bytes).digest('hex')!==u.sha)throw deny();validatePayloadJson(text);stateBytes=Object.freeze({chatId:u.chatId,payloadJson:text,payloadBytes:bytes.length,sha256:u.sha});u.chunks=[];}
++                return res.json({accepted:true});
++            }
+             if(req.path==='/poll') {
+                 if(!keys(x,['bootId','document','sequence']))throw deny();
+                 if(state==='queued'&&x.sequence===0){state='delivered';return res.json(command(1,'freeze-drain-scoped'));}
+@@ -67,6 +78,7 @@
+                !['success','failure'].includes(x.claim)||!((state==='delivered'&&x.sequence===1)||(state==='recheck-delivered'&&x.sequence===3)))throw deny();
+             if(x.claim==='failure'){fail();return res.json({acceptedClaim:true,exportReady:false});}
+             if(x.sequence===1){
++                if(round.instance&&!stateBytes)throw deny();
+                 state='server-draining';
+                 // Await owned server work; the ACK does not become a private browser receipt.
+                 closeServer().then(value=>{
+@@ -90,7 +102,7 @@
+         if(req.method!=='POST')return res.status(405).json({error:'post-required'});
+         if(req.headers['content-type']!=='application/json'||req.headers['content-encoding'])return res.status(415).json({error:'plain-json-required'});
+         return next();
+-    }, bodyParser.json({limit:1024,strict:true,inflate:false}), (err,req,res,next) => {
++    }, bodyParser.json({limit:32768,strict:true,inflate:false}), (err,req,res,next) => {
+         if(!err)return next();return res.status(err.status===413?413:400).json({error:'invalid-control-body'});
+     });
+ }

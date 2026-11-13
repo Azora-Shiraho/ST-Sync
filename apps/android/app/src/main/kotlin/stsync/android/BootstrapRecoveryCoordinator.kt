@@ -65,6 +65,7 @@ internal class BootstrapRecoveryCoordinator(
         require(type == 13 && BootstrapProtocol.string(b, "op") == if (stage == Stage.READY) "ready" else "complete")
         require(BootstrapProtocol.string(b, "scope_digest") == job.scope.digest() && BootstrapProtocol.string(b, "index_digest") == job.indexDigest &&
             BootstrapProtocol.totals(b, job.scope.version) == BootstrapProtocol.Totals(job.entries, job.files, job.directories, job.bytes))
+        require(BootstrapProtocol.browserState(b, job.scope.version, job.scope.job) == job.browserState) { "恢复浏览器来源绑定发生变化" }
         val record = requireNotNull(candidate)
         // Rehash both before finish and after its receipt. This is observation-
         // time integrity, not filesystem immutability; import must still rehash.
@@ -94,6 +95,7 @@ internal class BootstrapRecoveryCoordinator(
     private fun summary() = JSONObject().put("scope_digest", job.scope.digest()).put("index_digest", job.indexDigest)
         .put("total_files", job.files.toString()).put("total_bytes", job.bytes.toString())
         .also { if (job.scope.version == 2) it.put("total_entries", job.entries.toString()).put("total_directories", job.directories.toString()) }
+        .also { summary -> job.browserState?.let { summary.put("browser_state", it.json()) } }
     private fun send(type: Int, op: String, extra: JSONObject) {
         check()
         val binding = JSONObject().put("version", job.scope.version).put("op", op).put("job_id", job.scope.job)

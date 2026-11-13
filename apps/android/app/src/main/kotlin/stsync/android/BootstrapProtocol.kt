@@ -27,6 +27,25 @@ internal object BootstrapProtocol {
         require(version != 1 || !value.has("tree_policy"))
         return version
     }
+    // This metadata comes from the authenticated ready frame, not sidecar contents.
+    data class BrowserState(val binding: Map<String, String>, val sha256: String) {
+        fun json(): JSONObject = JSONObject().put("binding", JSONObject(binding)).put("sha256", sha256)
+    }
+    fun browserState(value: JSONObject, version: Int, job: String): BrowserState? {
+        if (!value.has("browser_state")) return null
+        require(version == 2)
+        val state = value.getJSONObject("browser_state")
+        require(state.keys().asSequence().toSet() == setOf("binding", "sha256"))
+        val binding = state.getJSONObject("binding")
+        val names = setOf("bootId", "job", "user", "chatId", "instance", "document", "nonce")
+        require(binding.keys().asSequence().toSet() == names)
+        val fields = names.associateWith { key -> string(binding, key).also { text ->
+            require(Charsets.UTF_8.newEncoder().canEncode(text))
+            require(text.toByteArray(Charsets.UTF_8).size in 1..4096 && text.none { it.code < 32 || it.code == 127 })
+        } }
+        require(fields.getValue("job") == job)
+        return BrowserState(fields, digest(string(state, "sha256")))
+    }
     data class Totals(val entries: Long, val files: Long, val directories: Long, val bytes: Long)
     fun totals(value: JSONObject, version: Int = 1): Totals {
         require(version == 1 || version == 2)

@@ -98,14 +98,16 @@ class PreparationTests(unittest.TestCase):
         self.assert_patch_required('patches/private-observation-correlation.patch')
 
     def test_explicit_private_channel_tail_required(self):
-        self.assertEqual(MANIFEST['patches'][-3]['path'], 'patches/explicit-private-channel.patch')
+        self.assertEqual(MANIFEST['patches'][-4]['path'], 'patches/explicit-private-channel.patch')
         self.assert_patch_required('patches/explicit-private-channel.patch')
 
     def test_idle_chat_final_save_tail_required(self):
-        self.assertEqual(MANIFEST['patches'][-1]['path'], 'patches/idle-chat-final-save.patch')
+        self.assertEqual(MANIFEST['patches'][-2]['path'], 'patches/idle-chat-final-save.patch'
+        )
+        self.assertEqual(MANIFEST['patches'][-1]['path'], 'patches/browser-state-sidecar.patch')
 
     def test_held_browser_custody_tail_required(self):
-        self.assertEqual(MANIFEST['patches'][-2]['path'], 'patches/held-browser-custody.patch')
+        self.assertEqual(MANIFEST['patches'][-3]['path'], 'patches/held-browser-custody.patch')
         self.assert_patch_required('patches/held-browser-custody.patch')
 
     def test_modified_input_rejected_before_output_creation(self):

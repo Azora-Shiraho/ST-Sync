@@ -198,3 +198,19 @@ STSYNC_TEST(bootstrap_v2_rejects_mixed_fields_directory_blobs_and_wrong_totals) 
  auto one=prepare();wire=bootstrap_to_json(one);body=wire.find("bootstrap")->as_object();body.emplace_back("tree_policy",JsonValue::string(std::string(kBootstrapTreePolicyV2)));
  STSYNC_CHECK(!bootstrap_from_json(replace(wire,"bootstrap",JsonValue::object(body)),MessageType::kTaskSubmit,decoded));
 }
+
+STSYNC_TEST(bootstrap_browser_state_is_authenticated_summary_not_file_authority) {
+ auto p=prepare();p.version=2;p.tree_policy=std::string(kBootstrapTreePolicyV2);
+ auto r=p;r.op="ready";r.snapshot_id="snapshot";r.total_entries=1;r.total_files=1;r.total_bytes=1;
+ auto e=entry(0);e.path="stsync-browser-state.sidecar.json";r.scope_digest=bootstrap_scope_digest(p);
+ r.index_digest="sha256:"+stsync::core::sha256_hex(bootstrap_index_line(e,2));
+ r.browser_state=*parse_json(R"({"binding":{"bootId":"boot","job":"job","user":"u","chatId":"chat","instance":"i","document":"doc","nonce":"n"},"sha256":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"})");
+ BootstrapMessage decoded;STSYNC_CHECK(bootstrap_from_json(bootstrap_to_json(r),MessageType::kTaskResult,decoded));STSYNC_CHECK(decoded.browser_state==r.browser_state);
+ auto bad=r;bad.version=1;bad.tree_policy.clear();STSYNC_CHECK(!validate_bootstrap(bad));
+ bad=r;bad.browser_state=replace(r.browser_state,"binding",replace(*r.browser_state.find("binding"),"job",JsonValue::string("other")));STSYNC_CHECK(!validate_bootstrap(bad));
+ BootstrapVerifier guard(p,r);STSYNC_CHECK(guard.accept_page(page(r,{e})));STSYNC_CHECK(guard.accept_verified(receipt(r,e),1,e.digest));
+ bad=completion(r);bad.browser_state=JsonValue::null();STSYNC_CHECK(!guard.complete(bad));
+ BootstrapVerifier missing(p,r);auto other=e;other.path="other.txt";STSYNC_CHECK(!missing.accept_page(page(r,{other})));
+ auto hashless=replace(bootstrap_to_json(r),"bootstrap",replace(*bootstrap_to_json(r).find("bootstrap"),"browser_state",JsonValue::null()));
+ STSYNC_CHECK(!bootstrap_from_json(hashless,MessageType::kTaskResult,decoded));
+}

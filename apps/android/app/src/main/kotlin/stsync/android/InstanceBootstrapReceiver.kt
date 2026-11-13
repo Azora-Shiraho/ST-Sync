@@ -315,8 +315,8 @@ class InstanceBootstrapReceiver internal constructor(
                 val totals = BootstrapProtocol.totals(b, job.scope.version)
                 val files = totals.files; val bytes = totals.bytes
                 val index = BootstrapProtocol.digest(b.getString("index_digest"))
-                if (job.scope.version == 2) store.readyV2(jobId, snapshot, files, bytes, index, totals.entries, totals.directories)
-                else store.ready(jobId, snapshot, files, bytes, index)
+                if (job.scope.version == 2) store.readyV2State(jobId, snapshot, files, bytes, index, totals.entries, totals.directories, BootstrapProtocol.browserState(b, job.scope.version, jobId))
+                else { require(BootstrapProtocol.browserState(b, job.scope.version, jobId) == null); store.ready(jobId, snapshot, files, bytes, index) }
                 state.value = state.value.copy(totalFiles = files, totalBytes = bytes, phase = "indexing", detail = "正在接收完整初始化索引")
                 if (requireNotNull(store.job(jobId)).sealed) { nextEntry = 0; requestNextFile() } else requestPage()
             }
@@ -332,6 +332,7 @@ class InstanceBootstrapReceiver internal constructor(
             }
             "file_end" -> finishFile(type, b)
             "complete" -> {
+                require(BootstrapProtocol.browserState(b, job.scope.version, jobId) == job.browserState)
                 require(type == 13 && current == null && nextEntry == job.entries)
                 require(b.getString("scope_digest") == job.scope.digest() && b.getString("index_digest") == job.indexDigest &&
                     BootstrapProtocol.totals(b, job.scope.version) == BootstrapProtocol.Totals(job.entries, job.files, job.directories, job.bytes))
@@ -401,6 +402,7 @@ class InstanceBootstrapReceiver internal constructor(
             val summary = JSONObject().put("scope_digest", job.scope.digest()).put("index_digest", job.indexDigest)
                 .put("total_files", job.files.toString()).put("total_bytes", job.bytes.toString())
             if (job.scope.version == 2) summary.put("total_entries", job.entries.toString()).put("total_directories", job.directories.toString())
+            job.browserState?.let { summary.put("browser_state", it.json()) }
             send(12, "finish", extra = summary)
             return
         }

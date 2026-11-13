@@ -79,7 +79,20 @@ MessageType bootstrap_frame_type(std::string_view op) {
     if (op == "error") return MessageType::kError;
     return MessageType::kInvalid;
 }
+bool validate_bootstrap_browser_state(const JsonValue& value, std::string_view job) {
+    if(value.is_null())return true;
+    if(!value.is_object()||value.size()!=2)return false;
+    const auto* binding=value.find("binding");const auto* hash=value.find("sha256");
+    if(!binding||!binding->is_object()||binding->size()!=7||!hash||!hash->is_string()||!digest(hash->as_string()))return false;
+    for(const auto* key:{"bootId","job","user","chatId","instance","document","nonce"}) {
+        const auto* item=binding->find(key);
+        if(!item||!item->is_string()||item->as_string().empty()||item->as_string().size()>4096||
+           std::any_of(item->as_string().begin(),item->as_string().end(),[](unsigned char c){return c<32||c==127;}))return false;
+    }
+    return binding->find("job")->as_string()==job;
+}
 bool validate_bootstrap(const BootstrapMessage& m, std::string* error) {
+    if((m.version!=2&&!m.browser_state.is_null())||!validate_bootstrap_browser_state(m.browser_state,m.job_id))return fail(error,"invalid browser state source binding");
     if ((m.version!=1&&m.version!=2)||(m.version==1?!m.tree_policy.empty():m.tree_policy!=kBootstrapTreePolicyV2))return fail(error,"unsupported bootstrap version or tree policy");
     if (bootstrap_frame_type(m.op) == MessageType::kInvalid || !is_compatible(m.envelope.version) ||
         !token(m.envelope.request_id) || !token(m.envelope.session_id) || m.envelope.task_id != m.job_id ||
@@ -131,7 +144,7 @@ JsonValue bootstrap_to_json(const BootstrapMessage& m) {
         b.emplace_back("categories", JsonValue::array(std::move(cats))); num(b, "max_bytes", m.max_bytes); num(b, "max_file_bytes", m.max_file_bytes);
     } else if (m.op == "ready" || m.op == "complete" || m.op == "finish") {
         str(b, "scope_digest", m.scope_digest); str(b, "index_digest", m.index_digest); num(b, "total_files", m.total_files); num(b, "total_bytes", m.total_bytes);
-        if(m.version==2){num(b,"total_entries",m.total_entries);num(b,"total_directories",m.total_directories);}
+        if(m.version==2){num(b,"total_entries",m.total_entries);num(b,"total_directories",m.total_directories);if(!m.browser_state.is_null())b.emplace_back("browser_state",m.browser_state);}
     } else if (m.op == "page" || m.op == "page_request") {
         num(b, "sequence", m.sequence);
         if (m.op == "page") { b.emplace_back("more", JsonValue::boolean(m.more)); JsonArray entries;
@@ -153,6 +166,10 @@ bool bootstrap_from_json(const JsonValue& value, MessageType frame, BootstrapMes
         !string_field(*b, "root_id", m.root_id) || !string_field(*b, "snapshot_id", m.snapshot_id)) return fail(error, "invalid bootstrap envelope");
     m.version=static_cast<std::uint32_t>(version->as_int());
     if((m.version==2&&!string_field(*b,"tree_policy",m.tree_policy))||(m.version==1&&b->find("tree_policy")))return fail(error,"bootstrap tree policy missing or mixed version");
+    if(const auto* browser=b->find("browser_state")) {
+        if(m.version!=2||(m.op!="ready"&&m.op!="finish"&&m.op!="complete")||browser->is_null())return fail(error,"unexpected browser state binding");
+        m.browser_state=*browser;
+    }
     bool ok = true;
     if (m.op == "prepare" || m.op == "resume") {
         const auto* c = b->find("categories"); ok = c && c->is_array() && c->size() <= 4;
@@ -215,12 +232,17 @@ bool BootstrapVerifier::accept_page(const BootstrapMessage& p) {
             std::find(prepare_.categories.begin(), prepare_.categories.end(), e.category) == prepare_.categories.end() ||
             e.size_bytes > prepare_.max_file_bytes || e.size_bytes > ready_.total_bytes - bytes_)
             return reject("bootstrap entry order, selection or budget mismatch");
+        if(!ready_.browser_state.is_null()&&e.path=="stsync-browser-state.sidecar.json") {
+            if(browser_state_seen_||e.kind!="file"||e.digest!=ready_.browser_state.find("sha256")->as_string()||e.size_bytes>8U*1024U*1024U)
+                return reject("browser sidecar does not match authenticated ready binding");
+            browser_state_seen_=true;
+        }
         index_hash_.update(bootstrap_index_line(e,ready_.version)); last_key_ = key; ++entries_; if(e.kind=="directory")++directories_;else ++files_; bytes_ += e.size_bytes;
     }
     ++sequence_;
     if (p.more == (entries_ == (ready_.version==2?ready_.total_entries:ready_.total_files))) return reject("bootstrap premature or missing terminal page");
     if (!p.more) {
-        if (files_!=ready_.total_files || (ready_.version==2&&directories_!=ready_.total_directories) || bytes_ != ready_.total_bytes || finished(index_hash_) != ready_.index_digest) return reject("bootstrap index digest or totals mismatch");
+        if ((!ready_.browser_state.is_null()&&!browser_state_seen_) || files_!=ready_.total_files || (ready_.version==2&&directories_!=ready_.total_directories) || bytes_ != ready_.total_bytes || finished(index_hash_) != ready_.index_digest) return reject("bootstrap index digest or totals mismatch");
         ended_ = true;
     }
     return true;
@@ -238,7 +260,7 @@ bool BootstrapVerifier::accept_verified_directory(const BootstrapEntry& e){
 }
 bool BootstrapVerifier::complete(const BootstrapMessage& c) {
     if (!valid_ || completed_ || !ended_ || !validate_bootstrap(c) || c.op != "complete" || !same_snapshot(c, ready_) ||
-        c.scope_digest != ready_.scope_digest || c.index_digest != ready_.index_digest || c.total_files != ready_.total_files ||
+        c.browser_state != ready_.browser_state || c.scope_digest != ready_.scope_digest || c.index_digest != ready_.index_digest || c.total_files != ready_.total_files ||
         (ready_.version==2&&(c.total_entries!=ready_.total_entries||c.total_directories!=ready_.total_directories||verified_entries_!=ready_.total_entries||verified_directories_!=ready_.total_directories)) ||
         c.total_bytes != ready_.total_bytes || verified_files_ != ready_.total_files || verified_bytes_ != ready_.total_bytes ||
         finished(verified_hash_) != ready_.index_digest) return reject("bootstrap incomplete or mismatched completion");

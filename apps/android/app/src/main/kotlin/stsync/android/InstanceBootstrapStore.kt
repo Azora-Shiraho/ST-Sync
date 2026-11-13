@@ -159,7 +159,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
     internal data class Job(val scope: BootstrapProtocol.Scope, val snapshot: String, val state: String,
         val files: Long, val bytes: Long, val indexDigest: String, val nextPage: Long,
         val receivedFiles: Long, val receivedBytes: Long, val sealed: Boolean, val completionAttempt: String = "",
-        val entries: Long = files, val directories: Long = 0)
+        val entries: Long = files, val directories: Long = 0, val browserState: BootstrapProtocol.BrowserState? = null)
 
     data class Summary(val jobId: String, val peerId: String, val mappingId: String, val rootId: String,
         val sourceRelative: String, val categories: Set<String>, val state: String, val totalFiles: Long, val totalBytes: Long)
@@ -261,7 +261,8 @@ class InstanceBootstrapStore internal constructor(context: Context,
             val protocolVersion = scopeVersion(encoded)
             val treePolicy = encoded.optString("tree_policy", "")
             BootstrapProtocol.validateVersion(protocolVersion, treePolicy)
-            require(encoded.length() == if (protocolVersion == 1) 9 else 11)
+            require(encoded.length() == (if (protocolVersion == 1) 9 else 11) + (if (encoded.has("browser_state")) 1 else 0))
+            val browserState = BootstrapProtocol.browserState(encoded, protocolVersion, id)
             val categories = encoded.getJSONArray("categories")
             require(categories.length() in 1..BootstrapProtocol.categories.size)
             val values = (0 until categories.length()).map { index ->
@@ -283,7 +284,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
                 BootstrapProtocol.digest(text("index_digest")), number("next_page"), number("received_files"),
                 number("received_bytes"), true, text("completion_attempt"),
                 if (database.version >= 3) number("total_entries") else number("files"),
-                if (database.version >= 3) number("total_directories") else 0)
+                if (database.version >= 3) number("total_directories") else 0, browserState)
             require(result.entries > 0 && result.files >= 0 && result.bytes in 0..scope.maxBytes && result.nextPage in 1..result.entries &&
                 result.receivedFiles == result.entries && result.receivedBytes == result.bytes)
             require(result.entries >= result.files && result.entries - result.files == result.directories &&
@@ -442,7 +443,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
             BootstrapProtocol.decimal(j, "max_bytes"), BootstrapProtocol.decimal(j, "max_file_bytes"), BootstrapProtocol.decimal(j, "reserve_bytes"), scopeVersion(j), j.optString("tree_policy", "")),
             s("snapshot"), s("state"), n("files"), n("bytes"), s("index_digest"), n("next_page"), n("received_files"), n("received_bytes"), n("sealed") == 1L, s("completion_attempt"),
             if (database.version >= 3) n("total_entries") else n("files"),
-            if (database.version >= 3) n("total_directories") else 0)
+            if (database.version >= 3) n("total_directories") else 0, BootstrapProtocol.browserState(j, scopeVersion(j), id))
     }
     private fun receiving(job: Job) {
         require(job.completionAttempt.isEmpty() && job.state !in setOf("completion_pending", "ready_for_import")) {
@@ -455,15 +456,19 @@ class InstanceBootstrapStore internal constructor(context: Context,
             "id=? AND completion_attempt='' AND state NOT IN ('completion_pending','ready_for_import')", arrayOf(id)) == 1)
     }
     @Synchronized internal fun ready(id: String, snapshot: String, files: Long, bytes: Long, index: String,
-        entries: Long = files, directories: Long = 0) {
+        entries: Long = files, directories: Long = 0, browserState: BootstrapProtocol.BrowserState? = null) {
         val job = requireNotNull(job(id)); receiving(job)
         require(entries > 0 && files >= 0 && directories >= 0 && entries >= files && entries - files == directories &&
             bytes in 0..job.scope.maxBytes && (job.scope.version == 2 || (entries == files && directories == 0L)))
         if (job.snapshot.isNotEmpty()) {
-            require(job.snapshot == snapshot && job.files == files && job.bytes == bytes && job.indexDigest == index && job.entries == entries && job.directories == directories) { "初始化快照发生变化" }
+            require(job.snapshot == snapshot && job.files == files && job.bytes == bytes && job.indexDigest == index && job.entries == entries && job.directories == directories && job.browserState == browserState) { "初始化快照发生变化" }
             return
         }
+        val scopeJson = db.rawQuery("SELECT scope FROM jobs WHERE id=?", arrayOf(id)).use { c -> require(c.moveToFirst()); JSONObject(c.getString(0)) }
+        if (browserState != null) scopeJson.put("browser_state", browserState.json())
+        require(BootstrapProtocol.browserState(scopeJson, job.scope.version, id) == browserState)
         check(db.update("jobs", ContentValues().apply {
+            put("scope", scopeJson.toString())
             put("snapshot", snapshot); put("files", files); put("total_entries", entries); put("total_directories", directories); put("bytes", bytes); put("index_digest", index); put("state", "indexing")
         }, "id=? AND snapshot='' AND completion_attempt='' AND state NOT IN ('completion_pending','ready_for_import')", arrayOf(id)) == 1)
     }
@@ -581,7 +586,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
         .put("max_bytes", job.scope.maxBytes.toString()).put("max_file_bytes", job.scope.maxFileBytes.toString())
         .put("reserve_bytes", job.scope.reserveBytes.toString()).put("next_page", job.nextPage.toString())
         .put("received_files", job.receivedFiles.toString()).put("received_bytes", job.receivedBytes.toString())
-        .put("sealed", job.sealed).also { if (job.scope.version == 2) it.put("entries", job.entries.toString()).put("directories", job.directories.toString()) }).toByteArray(Charsets.UTF_8))
+        .put("sealed", job.sealed).also { job.browserState?.let { state -> it.put("browser_state", state.json()) } }.also { if (job.scope.version == 2) it.put("entries", job.entries.toString()).put("directories", job.directories.toString()) }).toByteArray(Charsets.UTF_8))
     private fun validateSchema(database: SQLiteDatabase, version: Int) {
         require(version in 1..3) { "不支持的初始化数据库版本" }
         val completionColumn = if (version >= 2) ",completion_attempt" else ""
@@ -805,7 +810,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
         return BootstrapVerifiedJob(jobId, job.scope.peer, job.scope.mapping, job.scope.root, job.snapshot,
             job.scope.digest(), job.indexDigest, job.files, bytes,
             categories.toSortedMap().map { BootstrapCategorySummary(it.key, it.value[0], it.value[1]) },
-            job.scope.version, job.scope.treePolicy, job.entries, job.directories)
+            job.scope.version, job.scope.treePolicy, job.entries, job.directories, job.browserState?.json()?.toString().orEmpty())
     }
 
     @Synchronized fun verifyMaterialized(jobId: String, directory: File, generatedDependencies: Boolean = false, check: () -> Unit = {}) {

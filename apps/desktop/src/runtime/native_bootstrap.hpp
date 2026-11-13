@@ -32,6 +32,10 @@ public:
     // It does not authorize publication of a captured private index.
     bool start_captured(ManagedLiveSourceHold& hold, const NativeShareMapping& mapping,
                         const QJsonObject& prepare, const QString& recovery_parent_path, QString* error);
+    // Live in-memory provenance from the authenticated held export only.
+    // This getter does not confer publication authority and never trusts disk.
+    bool captured_browser_state(const NativeShareMapping& mapping, const QString& snapshot,
+                                QJsonObject* output, QString* error) const;
     bool authorize_captured_publication(ManagedLiveSourceHold& hold, const NativeShareMapping& mapping,
                                         const QJsonObject& prepare, QString* error) const;
     bool authorize_publication(ManagedSourcePause& pause, const NativeShareMapping& mapping,

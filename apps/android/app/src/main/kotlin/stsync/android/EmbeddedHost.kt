@@ -78,15 +78,28 @@ object EmbeddedHost {
         }
     }
 
-    fun configure(context: Context) {
+    fun configure(context: Context, browserStateStage: File? = null) {
         val root = File(context.filesDir, "embedded").apply { mkdirs() }
         val instance = RuntimeStore(context, "embedded").instance()
         val tavern = instance.installPath.takeIf { it.isNotBlank() }?.let(::File) ?: File(root, "tavern")
         val data = instance.dataRoot.takeIf { it.isNotBlank() }?.let(::File) ?: File(root, "data")
         val config = File(root, "config.yaml")
+        val browserRestore = browserStateStage?.let { stage ->
+            val imports = File(context.filesDir, "embedded/bootstrap-imports").canonicalFile
+            require(stage.canonicalPath.startsWith(imports.path + File.separator) && stage.name == "browser-state-stage")
+            val file = BootstrapFiles.child(stage, "sidecar.json")
+            val receiptFile = BootstrapFiles.child(stage, "receipt.json")
+            require(receiptFile.length() in 1..65536)
+            val receipt = org.json.JSONObject(receiptFile.readText(Charsets.UTF_8))
+            require(file.length() in 1..BootstrapBrowserState.MAX_ENVELOPE.toLong() &&
+                BootstrapFiles.hash(file) == "sha256:" + receipt.getString("sidecar_sha256"))
+            org.json.JSONObject().put("path", file.absolutePath).put("sha256", receipt.getString("sidecar_sha256"))
+                .put("user", receipt.getJSONObject("binding").getString("user"))
+        }
         File(root, "instance-config.json").writeText(org.json.JSONObject()
             .put("installPath", tavern.absolutePath).put("dataRoot", data.absolutePath)
             .put("configPath", config.absolutePath).put("port", instance.port.takeIf { it > 0 } ?: 18884)
+            .put("browserStateRestore", browserRestore ?: org.json.JSONObject.NULL)
             .toString())
         File(root, "host.js").writeText("""
             const fs=require('node:fs'),path=require('node:path');
@@ -94,6 +107,14 @@ object EmbeddedHost {
             const instance=JSON.parse(fs.readFileSync(path.join(root,'instance-config.json'),'utf8'));
             for(const name of ['log','warn','error']){const original=console[name];console[name]=(...args)=>{fs.writeSync(log,args.map(String).join(' ')+'\n');original(...args)}}
             process.env.NODE_ENV='production';
+            delete process.env.STSYNC_BROWSER_STATE_RESTORE;
+            delete process.env.STSYNC_BROWSER_STATE_SHA256;
+            delete process.env.STSYNC_BROWSER_STATE_USER;
+            if(instance.browserStateRestore){
+                process.env.STSYNC_BROWSER_STATE_RESTORE=instance.browserStateRestore.path;
+                process.env.STSYNC_BROWSER_STATE_SHA256=instance.browserStateRestore.sha256;
+                process.env.STSYNC_BROWSER_STATE_USER=instance.browserStateRestore.user;
+            }
             const originalFetch=globalThis.fetch;
             globalThis.fetch=async function(resource,options){
                 const address=typeof resource==='string'?resource:resource instanceof URL?resource.href:resource.url;

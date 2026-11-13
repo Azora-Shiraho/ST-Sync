@@ -24,7 +24,7 @@ class BootstrapV2StoreTest {
     private lateinit var root: File
     private lateinit var context: Context
     private lateinit var store: InstanceBootstrapStore
-    private val payloads = mapOf(".git/HEAD" to "ref: refs/heads/test", "data/card.json" to "card", "node_modules/pkg/index.js" to "module", "package-lock.json" to "{}", "package.json" to "{}", "server.js" to "server")
+    private val payloads = mutableMapOf(".git/HEAD" to "ref: refs/heads/test", "data/card.json" to "card", "node_modules/pkg/index.js" to "module", "package-lock.json" to "{}", "package.json" to "{}", "server.js" to "server")
     private val dirs = setOf(".git", "data", "data/empty", "empty", "node_modules", "node_modules/pkg")
     private val entries get() = (payloads.keys + dirs).sortedWith { a, b -> BootstrapProtocol.compare(BootstrapProtocol.key(a), BootstrapProtocol.key(b)) }.mapIndexed { id, path ->
         if (path in dirs) BootstrapProtocol.Entry(id.toLong(), path, if (path.startsWith("data")) "user_data" else "source", "", 0, "", "directory")
@@ -45,13 +45,42 @@ class BootstrapV2StoreTest {
     private fun prepare(items: List<BootstrapProtocol.Entry> = entries) {
         store.create(BootstrapProtocol.Scope("peer", "v2-job", "mapping", "root", "", setOf("source", "user_data"), 1_000_000, 1_000_000, 1, 2, BootstrapProtocol.TREE_POLICY_V2))
         val index = BootstrapFiles.digest(items.joinToString("") { it.canonical(2) + "\n" }.toByteArray())
-        store.ready("v2-job", "snapshot", items.count { it.kind == "file" }.toLong(), items.sumOf { it.size }, index, items.size.toLong(), items.count { it.kind == "directory" }.toLong())
+        val metadata = payloads[BootstrapBrowserState.PATH]?.let { raw ->
+            val envelope = org.json.JSONObject(raw)
+            BootstrapProtocol.browserState(org.json.JSONObject().put("browser_state", org.json.JSONObject()
+                .put("binding", envelope.getJSONObject("binding")).put("sha256", BootstrapFiles.digest(raw.toByteArray()))), 2, "v2-job")
+        }
+        store.ready("v2-job", "snapshot", items.count { it.kind == "file" }.toLong(), items.sumOf { it.size }, index, items.size.toLong(), items.count { it.kind == "directory" }.toLong(), metadata)
     }
     private fun complete() {
         prepare(); store.page("v2-job", 0, entries, false)
         entries.filter { it.kind == "file" }.forEach { store.content("v2-job", it.id).writeText(payloads.getValue(it.path)); store.markVerified("v2-job", it.id) }
         val job = store.job("v2-job")!!; val attempt = UUID.randomUUID().toString()
         store.finish("v2-job", attempt); store.authorize("v2-job", job, attempt)
+    }
+    @Test fun browserSidecarIsIndexVerifiedBoundAndStagedWithoutOverwritingOrReplay() {
+        val binding = BootstrapBrowserState.Binding("boot", "v2-job", "alice", "chat", "instance", "document", "nonce")
+        val raw = org.json.JSONObject().put("composerDraft", "draft").put("tokenCounts", org.json.JSONObject())
+            .put("itemizedPrompts", org.json.JSONArray()).toString()
+        val envelope = org.json.JSONObject().put("schema", 1).put("kind", "stsync-browser-state-v1")
+            .put("binding", org.json.JSONObject(binding.fields())).put("payloadJson", raw)
+            .put("payloadBytes", raw.toByteArray().size).put("sha256", BootstrapFiles.digest(raw.toByteArray()).removePrefix("sha256:")).toString()
+        payloads[BootstrapBrowserState.PATH] = envelope
+        complete()
+        store.close(); store = InstanceBootstrapStore(context)
+        val recovered = store.inspectRecovery("v2-job")
+        assertEquals(binding.fields(), recovered.job.browserState!!.binding)
+        assertEquals(BootstrapFiles.digest(envelope.toByteArray()), recovered.job.browserState!!.sha256)
+        store.verifyRecoveryFiles(recovered)
+        val adapter = BootstrapImportAdapter(context); val prepared = adapter.prepare("v2-job")
+        rejects { adapter.stageBrowserState("v2-job", prepared.attemptId, binding.copy(user = "bob")) }
+        val staged = adapter.stageBrowserState("v2-job", prepared.attemptId, binding)
+        assertEquals(envelope, File(staged, "sidecar.json").readText())
+        assertEquals(envelope, File(prepared.sourceDirectory, BootstrapBrowserState.PATH).readText())
+        assertEquals("snapshot", org.json.JSONObject(File(staged, "receipt.json").readText()).getString("snapshot_id"))
+        rejects { adapter.stageBrowserState("v2-job", prepared.attemptId, binding) }
+        File(prepared.sourceDirectory, BootstrapBrowserState.PATH).appendText(" ")
+        rejects { adapter.stageBrowserState("v2-job", prepared.attemptId, binding) }
     }
     @Test fun preservesDependenciesEmptyDirectoriesAndReopensWithExactVerification() {
         complete(); store.close(); store = InstanceBootstrapStore(context)

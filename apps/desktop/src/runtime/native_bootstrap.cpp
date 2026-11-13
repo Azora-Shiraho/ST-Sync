@@ -546,6 +546,7 @@ struct NativeBootstrapSource::Work {
     std::function<bool()> resource_current;
     bool native_capture = false;
     QByteArray browser_state;
+    QJsonObject browser_state_metadata;
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
     std::function<void(const QString&)> before_source_verification;
     std::function<bool(const QString&, const QString&, quint64)> storage_checkpoint;
@@ -732,6 +733,21 @@ bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const Na
         return reject(error, QStringLiteral("捕获作业准备失败，未保留来源持有。"));
     }
 }
+bool NativeBootstrapSource::captured_browser_state(const NativeShareMapping& mapping,
+        const QString& snapshot, QJsonObject* output, QString* error) const {
+    if(output)*output={};
+    if(!output || !m_work || !m_work->native_capture || !m_work->done ||
+       m_work->completion.load()!=Work::Completion::Committed || m_work->cancelled ||
+       !m_work->error.isEmpty() || !m_work->resource_current || !m_work->resource_current() ||
+       m_work->snapshot!=snapshot || !mapping.active ||
+       m_work->mapping.peer!=mapping.peer || m_work->mapping.mapping_id!=mapping.mapping_id ||
+       m_work->mapping.root_id!=mapping.root_id || m_work->mapping.root_path!=mapping.root_path ||
+       m_work->mapping.authorized_ns!=mapping.authorized_ns || m_work->mapping.grant_token!=mapping.grant_token ||
+       m_work->browser_state_metadata.isEmpty())
+        return reject(error,QStringLiteral("浏览器状态必须来自当前已完成的实际捕获与同一授权。"));
+    *output=m_work->browser_state_metadata;
+    return true;
+}
 bool NativeBootstrapSource::authorize_captured_publication(ManagedLiveSourceHold& hold,
         const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error) const {
     // This remains the independent whole-writer/browser authority gate. A
@@ -780,6 +796,20 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
     work->resource_feed = std::move(feed);
     work->native_capture = native_capture;
     work->browser_state = std::move(browser_state);
+    if(native_capture) {
+        const auto envelope=QJsonDocument::fromJson(work->browser_state);
+        const auto binding=envelope.object()["binding"].toObject();
+        if(!envelope.isObject() || binding.size()!=7 ||
+           binding["job"].toString()!=prepare["job_id"].toString())
+            return reject(error,QStringLiteral("已认证浏览器导出的作业绑定无效。"));
+        for(const auto* key:{"bootId","job","user","chatId","instance","document","nonce"}) {
+            if(!binding[QLatin1String(key)].isString() || binding[QLatin1String(key)].toString().isEmpty())
+                return reject(error,QStringLiteral("已认证浏览器导出的绑定字段缺失。"));
+        }
+        work->browser_state_metadata=QJsonObject{{"binding",binding},
+            {"sha256",QStringLiteral("sha256:")+QString::fromStdString(core::sha256_hex(
+                work->browser_state.constData(),static_cast<std::size_t>(work->browser_state.size())))}};
+    }
     work->capture_cancel = std::move(capture_cancel);
     work->resource_current = std::move(resource_current);
     work->mapping = mapping;
@@ -1202,6 +1232,11 @@ bool NativeBootstrapSource::page(const NativeShareMapping& mapping, const QStrin
                             "mapping_id", "snapshot_id", "total_files", "total_bytes", "excluded_entries"})
         output->insert(key, object[key]);
     if(v2) for(const auto* key:{"version","tree_policy","total_entries","total_directories"}) output->insert(key,object[key]);
+    if(m_work && m_work->native_capture && m_work->snapshot==snapshot) {
+        QJsonObject browser;
+        if(!captured_browser_state(mapping,snapshot,&browser,error)){*output={};return false;}
+        output->insert("browser_state",browser);
+    }
     output->insert("state", "private_copy"); output->insert("publishable", false); output->insert("cursor", QString::number(cursor)); output->insert("next_cursor", QString::number(next)); output->insert("more", next < count); output->insert("entries", entries);
     return true;
 }

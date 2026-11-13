@@ -343,10 +343,14 @@ class AndroidSetupManager(private val context: Context) {
             require(dependenciesPrepared(incoming)) { "依赖准备未生成有效目录" }
             if (task.source == "github") CandidateRuntimeAssets.load(context).verifyInstalled(incoming)
             update(id, "switching", "verify", "正在核对入口并保存恢复点")
+            var browserStateStage: File? = null
             val dataRoot = if (task.source == BOOTSTRAP_SOURCE) {
                 val current = requireNotNull(store.get(id))
                 val prepared = BootstrapImportAdapter(context).reopen(current.bootstrapJobId, current.bootstrapAttemptId, true, bootstrapCancellation(id))
                 require(prepared.sourceDirectory.canonicalFile == incoming.canonicalFile)
+                if (prepared.job.browserStateJson.isNotEmpty()) {
+                    browserStateStage = BootstrapImportAdapter(context).stageBrowserState(current.bootstrapJobId, current.bootstrapAttemptId, bootstrapCancellation(id))
+                } else require(!File(incoming, BootstrapBrowserState.PATH).exists()) { "Browser sidecar lacks authenticated metadata" }
                 checkBootstrapTarget(task)
                 stopRuntime(id)
                 prepared.dataDirectory
@@ -368,7 +372,7 @@ class AndroidSetupManager(private val context: Context) {
                     detail = "源码与本机依赖已准备，可以启动酒馆",
                 )
             }
-            EmbeddedHost.configure(context)
+            EmbeddedHost.configure(context, browserStateStage)
             update(id, "succeeded", "complete", if (task.source == "folder")
                 "酒馆运行副本已准备；来源未提供内容快照证明，未知长度无法排除截断"
                 else "酒馆源码、依赖和运行位置已核验")

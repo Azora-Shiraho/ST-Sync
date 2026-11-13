@@ -108,3 +108,38 @@ test('malformed or incomplete server scope results cannot reach second command',
   await assert.rejects(run.result);assert.equal(f.control.state,'failed');assert.equal((await f.request('/poll',{...pollBody(f),sequence:2})).status,409);
  }
 });
+test('instance round requires bounded authenticated state before ack and retains exact payload',async()=>{
+ const {createHash}=await import('node:crypto');const f=fixture();const run=f.control.begin({...f.args,instance:'instance-1'});
+ const c=(await f.request('/poll',pollBody(f))).value;assert.equal(c.browserStateRequired,true);
+ assert.equal((await f.request('/ack',ack(c))).status,409);
+ const payloadJson=JSON.stringify({composerDraft:'草稿',tokenCounts:{'1-123+0':2},itemizedPrompts:[{mesId:0,rawPrompt:'prompt'}]});const bytes=Buffer.from(payloadJson);
+ const body={bootId:c.bootId,document:c.document,job:c.job,round:c.round,nonce:c.nonce,chatId:'chat',offset:0,totalBytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),dataBase64:bytes.toString('base64')};
+ assert.equal((await f.request('/state',{...body,offset:1})).status,409);
+ assert.equal((await f.request('/state',body)).status,200);
+ assert.equal((await f.request('/state',body)).status,409);
+ assert.equal((await f.request('/ack',ack(c))).status,200);await tick();
+ const recheck=(await f.request('/poll',{...pollBody(f),sequence:2})).value;
+ assert.equal((await f.request('/ack',ack(recheck,3))).status,200);await run.result;
+ assert.equal(run.browserState().payloadJson,payloadJson);run.cancel();assert.throws(()=>run.browserState());
+});
+test('private restore binds actual authenticated page, verified file digest and one-use ack',async()=>{
+ const fs=await import('node:fs/promises'),os=await import('node:os'),{createHash}=await import('node:crypto');
+ const {createBrowserStateRestore}=await import(new URL('src/stsync/browser-state-restore.mjs',runtime));
+ const f=fixture(),dir=await fs.mkdtemp(path.join(os.tmpdir(),'state-route-'));
+ const hash=x=>createHash('sha256').update(x).digest('hex');
+ const payloadJson=JSON.stringify({composerDraft:'hello',tokenCounts:{},itemizedPrompts:[]});
+ const envelope={schema:1,kind:'stsync-browser-state-v1',binding:{instance:'source',bootId:'boot',job:'job',user:'fixture',document:'A'.repeat(43),chatId:'chat',nonce:'B'.repeat(43)},payloadJson,payloadBytes:Buffer.byteLength(payloadJson),sha256:hash(payloadJson)};
+ const raw=Buffer.from(JSON.stringify(envelope)),file=path.join(dir,'sidecar.json');await fs.writeFile(file,raw);
+ const env={STSYNC_BROWSER_STATE_RESTORE:file,STSYNC_BROWSER_STATE_SHA256:hash(raw),STSYNC_BROWSER_STATE_USER:'fixture'};
+ try{
+  assert.throws(()=>createBrowserStateRestore({pageFence:f.pageFence,origin:'http://localhost',env:{...env,STSYNC_BROWSER_STATE_SHA256:'0'.repeat(64)}}));
+  const route=createBrowserStateRestore({pageFence:f.pageFence,origin:'http://localhost',env});
+  async function req(url,body,overrides={}){let status=200,value;const res={set(){return this;},type(){return this;},status(s){status=s;return this;},send(v){value=v;return this;},json(v){value=v;return this;},end(){return this;}};await route({method:'POST',path:url,body,headers:{origin:'http://localhost','sec-fetch-site':'same-origin','content-type':'application/json','x-csrf-token':f.session.csrfToken,'x-stsync-page':f.identity.document},session:f.session,user:f.user,...overrides},res);return{status,value};}
+  assert.equal((await req('/restore',{}, {user:{profile:{handle:'other'}}})).status,409);
+  assert.equal((await req('/ack',{sha256:hash(raw)})).status,409);
+  assert.deepEqual((await req('/restore',{})).value,raw);
+  assert.equal((await req('/ack',{sha256:'0'.repeat(64)})).status,409);
+  assert.equal((await req('/ack',{sha256:hash(raw)})).status,204);
+  assert.equal((await req('/restore',{})).status,204);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});

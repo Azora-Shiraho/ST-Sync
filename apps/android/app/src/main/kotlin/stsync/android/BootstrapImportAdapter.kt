@@ -12,7 +12,7 @@ data class BootstrapCategorySummary(val category: String, val files: Long, val b
 data class BootstrapVerifiedJob(val jobId: String, val peerId: String, val mappingId: String, val rootId: String,
     val snapshotId: String, val scopeDigest: String, val indexDigest: String, val files: Long, val bytes: Long,
     val categories: List<BootstrapCategorySummary>, val version: Int = 1, val treePolicy: String = "",
-    val entries: Long = files, val directories: Long = 0)
+    val entries: Long = files, val directories: Long = 0, val browserStateJson: String = "")
 
 internal interface BootstrapImportSource {
     fun describe(jobId: String, check: () -> Unit): BootstrapVerifiedJob
@@ -63,6 +63,59 @@ class BootstrapImportAdapter internal constructor(private val root: File, privat
         java.io.FileOutputStream(marker, true).use { it.fd.sync() }
         checkCancelled()
         return Prepared(id, job, tree, data)
+    }
+
+    internal fun stageBrowserState(jobId: String, attemptId: String, checkCancelled: () -> Unit = {}): File {
+        val descriptor = source.describe(jobId, checkCancelled)
+        val metadata = requireNotNull(BootstrapProtocol.browserState(JSONObject().put("browser_state", JSONObject(descriptor.browserStateJson)), descriptor.version, jobId))
+        val b = metadata.binding
+        return stageBrowserState(jobId, attemptId, BootstrapBrowserState.Binding(b.getValue("bootId"), b.getValue("job"),
+            b.getValue("user"), b.getValue("chatId"), b.getValue("instance"), b.getValue("document"), b.getValue("nonce")), checkCancelled)
+    }
+
+    /** Admit only a trusted source binding into a new, app-private deployment attempt.
+     * This is not permission to write the browser: that requires the matching live user/origin bridge.
+     */
+    internal fun stageBrowserState(jobId: String, attemptId: String, expected: BootstrapBrowserState.Binding,
+        checkCancelled: () -> Unit = {}): File {
+        require(expected.job == jobId) { "Browser state job differs from import" }
+        val prepared = reopen(jobId, attemptId, false, checkCancelled)
+        require(prepared.job.version == 2) { "Browser sidecar requires the complete-tree protocol" }
+        val input = BootstrapFiles.child(prepared.sourceDirectory, BootstrapBrowserState.PATH)
+        require(input.isFile && input.length() in 1..BootstrapBrowserState.MAX_ENVELOPE.toLong())
+        val bytes = Files.newInputStream(input.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS).use { stream ->
+            val output = java.io.ByteArrayOutputStream(); val buffer = ByteArray(65536)
+            while (true) {
+                checkCancelled()
+                val count = stream.read(buffer); if (count < 0) break
+                require(output.size().toLong() + count <= BootstrapBrowserState.MAX_ENVELOPE) { "Browser sidecar exceeds limit" }
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+        require(prepared.job.browserStateJson.isNotEmpty()) { "Browser state has no authenticated ready metadata" }
+        val metadata = requireNotNull(BootstrapProtocol.browserState(JSONObject().put("browser_state", JSONObject(prepared.job.browserStateJson)), 2, jobId))
+        require(metadata.binding == expected.fields() && metadata.sha256 == BootstrapFiles.digest(bytes)) { "Browser state differs from authenticated metadata" }
+        val validated = BootstrapBrowserState.validate(bytes, expected)
+        // Revalidate the immutable index after reading so a raced sidecar cannot be admitted.
+        source.verify(jobId, prepared.sourceDirectory, false, checkCancelled)
+        require(BootstrapFiles.hash(input) == BootstrapFiles.digest(bytes)) { "Browser sidecar changed" }
+        checkCancelled()
+        val attempt = BootstrapFiles.child(root, attemptId)
+        val destination = BootstrapFiles.child(attempt, "browser-state-stage")
+        require(destination.mkdir()) { "Browser state was already staged; do not replay" }
+        val receipt = JSONObject().put("job_id", prepared.job.jobId).put("snapshot_id", prepared.job.snapshotId)
+            .put("scope_digest", prepared.job.scopeDigest).put("index_digest", prepared.job.indexDigest)
+            .put("payload_sha256", validated.sha256).put("sidecar_sha256", BootstrapFiles.digest(bytes).removePrefix("sha256:"))
+            .put("binding", JSONObject(expected.fields()))
+        for ((name, content) in listOf("sidecar.json" to validated.bytes,
+            "receipt.json" to receipt.toString().toByteArray(Charsets.UTF_8))) {
+            val file = BootstrapFiles.child(destination, name)
+            Files.newOutputStream(file.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { it.write(content) }
+            java.io.FileOutputStream(file, true).use { it.fd.sync() }
+        }
+        checkCancelled()
+        return destination
     }
 
     // A directory's existence is never a resume proof. The receipt and all indexed

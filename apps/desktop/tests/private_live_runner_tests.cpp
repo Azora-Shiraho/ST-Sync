@@ -3,6 +3,7 @@
 #include "runtime/managed_live_source_hold.hpp"
 #include "engine/vss_intent_admission.hpp"
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -18,6 +19,7 @@ struct FakePrivateProcess final : ProcessHandle {
     int stopped = 0;
     QString fault;
     std::function<void()> on_read;
+    QByteArray browser_state;
     FakePrivateProcess() {
         m_child.identity = current_process_identity();
         incoming.push_back(QJsonObject{{"kind","private-page-ready"},{"page",QString(43, QChar('P'))},{"user","alice"},{"productionEligible",false}});
@@ -33,9 +35,33 @@ struct FakePrivateProcess final : ProcessHandle {
         const auto q = QJsonDocument::fromJson(QByteArray::fromStdString(frame)).object();
         const auto kind = q.value("kind").toString(); sent.push_back(kind);
         if (kind == "begin-scoped") {
+            STSYNC_CHECK(q.size() == 5 && q.value("instance").toString() == "private-fixture");
+            const QByteArray payload = R"({"drafts":[],"storage":{}})";
+            QJsonObject binding{{"instance",q.value("instance")},{"bootId","fixture-boot"},
+                {"job",q.value("job")},{"user","alice"},{"document",q.value("page")},
+                {"chatId","fixture-chat"},{"nonce","fixture-nonce"}};
+            if(fault == "browser-binding") binding.insert("instance","other-instance");
+            const QJsonObject envelope{{"schema",1},{"kind","stsync-browser-state-v1"},
+                {"binding",binding},{"payloadJson",QString::fromUtf8(payload)},
+                {"payloadBytes",payload.size()},
+                {"sha256",QString::fromLatin1(QCryptographicHash::hash(payload,QCryptographicHash::Sha256).toHex())}};
+            browser_state=QJsonDocument(envelope).toJson(QJsonDocument::Compact);
             incoming.push_back(QJsonObject{{"kind","private-command-started"},{"job",q.value("job")},{"productionEligible",false}});
             incoming.push_back(QJsonObject{{"kind","private-command-claimed"},{"job",q.value("job")},{"observation","at-send-only"},{"deadline",12345},
                 {"productionEligible",false},{"fullStateComplete",false},{"exportReady",false}});
+        } else if (kind == "read-browser-state-v1") {
+            STSYNC_CHECK(q.size()==4 && q.value("length").toInt()==16384);
+            const auto offset=q.value("offset").toInteger();
+            STSYNC_CHECK(offset>=0 && offset<browser_state.size());
+            QJsonObject reply{{"kind","private-browser-state-chunk-v1"},{"job",q.value("job")},
+                {"offset",offset},{"totalBytes",browser_state.size()},
+                {"sha256",QString::fromLatin1(QCryptographicHash::hash(browser_state,QCryptographicHash::Sha256).toHex())},
+                {"dataBase64",QString::fromLatin1(browser_state.mid(offset,16384).toBase64())},
+                {"productionEligible",false}};
+            if(fault == "browser-hash") reply.insert("sha256",QString(64,QChar('0')));
+            if(fault == "browser-limit") reply.insert("totalBytes",8*1024*1024+1);
+            if(fault == "browser-gate") reply.insert("productionEligible",true);
+            incoming.push_back(reply);
         } else if (kind == "observe-scoped-v1") {
             auto reply = q;
             reply.insert("kind", "private-command-observation-v1"); reply.insert("current", true);
@@ -62,13 +88,15 @@ struct PrivateLiveRunnerTestAccess {
     static void prepare(TavernRunner& runner, const std::shared_ptr<FakePrivateProcess>& process) {
         TavernLaunchSpec spec; spec.instance_id = "private-fixture";
         spec.instance_directory = runner.m_store.directory(); spec.private_windows_channel = true;
+        spec.data_directory = spec.instance_directory / "data";
+        std::filesystem::create_directories(spec.data_directory);
         runner.m_spec = spec; runner.m_process = process;
         RunIntentState intent; intent.intent = RunIntent::kRunning; intent.intent_version = 1; intent.last_generation = 1;
         intent.updated_utc = "2026-11-12T00:00:00Z";
         RunRecord record; record.instance_id = spec.instance_id; record.generation = 1; record.intent_version = 1;
         record.process = process->child().identity; record.started_utc = intent.updated_utc;
         record.entry_relative_path = "server.js"; record.working_directory = path_to_utf8(spec.instance_directory);
-        record.data_directory = ""; record.port = 8000;
+        record.data_directory = path_to_utf8(spec.data_directory); record.port = 8000;
         runner.m_record = record; runner.m_intent = intent;
         std::string error;
         STSYNC_CHECK(runner.m_store.save_intent(spec.instance_id, intent, &error));
@@ -91,8 +119,10 @@ struct PrivateLiveRunnerTestAccess {
         runner.m_privateLive->grants = store;
         runner.m_privateLive->grant = grant;
         runner.m_privateLive->grant_epoch = grant.grant_token;
-        runner.m_spec->data_directory = path_from_utf8(grant.root_path.toStdString());
-        runner.m_privateLive->source_directory = LiveSourceDirectory::capture(runner.m_spec->data_directory);
+        runner.m_spec->instance_directory = path_from_utf8(grant.root_path.toStdString());
+        runner.m_spec->data_directory = runner.m_spec->instance_directory / "data";
+        std::filesystem::create_directories(runner.m_spec->data_directory);
+        runner.m_privateLive->source_directory = LiveSourceDirectory::capture(runner.m_spec->instance_directory);
         STSYNC_CHECK(runner.m_privateLive->source_directory != nullptr);
     }
     static std::weak_ptr<const LiveSourceDirectory> anchor(TavernRunner& runner) { return runner.m_privateLive->source_directory; }
@@ -123,13 +153,13 @@ STSYNC_TEST(private_live_runner_orders_drain_observation_without_stopping_proces
     auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
     STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
     STSYNC_CHECK(runner.private_live_observed()); STSYNC_CHECK(runner.maintenance());
-    STSYNC_CHECK(process->sent == std::vector<QString>({"begin-scoped", "observe-scoped-v1"}));
+    STSYNC_CHECK(process->sent == std::vector<QString>({"begin-scoped", "read-browser-state-v1", "observe-scoped-v1"}));
     STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner, false).isEmpty());
     STSYNC_CHECK(process->stopped == 0); STSYNC_CHECK(runner.release_private_live_maintenance());
     STSYNC_CHECK(!process->open && !runner.maintenance() && !runner.private_live_observed());
 }
 STSYNC_TEST(private_live_runner_rejects_wrong_correlation_and_missing_or_enabled_gates) {
-    for (const QString& fault : {QString("challenge"), QString("sequence"), QString("missing-gate"), QString("production")}) {
+    for (const QString& fault : {QString("challenge"), QString("sequence"), QString("missing-gate"), QString("production"), QString("browser-binding"), QString("browser-hash"), QString("browser-limit"), QString("browser-gate")}) {
         QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
         TavernRunner runner(RunStore(path_from_utf8(temp.path().toStdString())));
         auto process = std::make_shared<FakePrivateProcess>(); process->fault = fault;
@@ -188,7 +218,7 @@ STSYNC_TEST(private_live_runner_real_grant_rotation_invalidates_final_observatio
     STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner, false).isEmpty());
     STSYNC_CHECK(process->stopped == 0 && runner.maintenance());
 }
-STSYNC_TEST(private_live_runner_grant_root_must_match_explicit_host_data_root) {
+STSYNC_TEST(private_live_runner_instance_grant_requires_explicit_contained_data_root) {
     QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
     TavernRunner runner(RunStore(path_from_utf8((temp.path() + "/runs").toStdString())));
     auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);

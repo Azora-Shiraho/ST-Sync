@@ -11,6 +11,10 @@ internal interface BootstrapReceiveStore : AutoCloseable {
     fun job(id: String): InstanceBootstrapStore.Job?
     fun state(id: String, state: String)
     fun ready(id: String, snapshot: String, files: Long, bytes: Long, index: String)
+    fun readyV2State(id: String, snapshot: String, files: Long, bytes: Long, index: String, entries: Long, directories: Long, state: BootstrapProtocol.BrowserState?) {
+        require(state == null) { "Browser state persistence is not supported" }
+        readyV2(id, snapshot, files, bytes, index, entries, directories)
+    }
     fun readyV2(id: String, snapshot: String, files: Long, bytes: Long, index: String, entries: Long, directories: Long) {
         error("完整树接收存储不支持 v2")
     }
@@ -32,6 +36,8 @@ internal class BootstrapReceiveDatabase(private val store: InstanceBootstrapStor
     override fun state(id: String, state: String) = store.state(id, state)
     override fun ready(id: String, snapshot: String, files: Long, bytes: Long, index: String) =
         store.ready(id, snapshot, files, bytes, index)
+    override fun readyV2State(id: String, snapshot: String, files: Long, bytes: Long, index: String, entries: Long, directories: Long, state: BootstrapProtocol.BrowserState?) =
+        store.ready(id, snapshot, files, bytes, index, entries, directories, state)
     override fun readyV2(id: String, snapshot: String, files: Long, bytes: Long, index: String, entries: Long, directories: Long) =
         store.ready(id, snapshot, files, bytes, index, entries, directories)
     override fun page(id: String, sequence: Long, entries: List<BootstrapProtocol.Entry>, more: Boolean) =

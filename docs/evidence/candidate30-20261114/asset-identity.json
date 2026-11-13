@@ -1,0 +1,31 @@
+{
+  "candidate": {
+    "schema": 1,
+    "baselineDigest": "8dacf670a4bc0b722873dd04d0ac299d7df9eecff61c2a3d86dc0ba44f133d6e",
+    "markerDigest": "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c",
+    "upstreamCommit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+    "patchCount": 30,
+    "outputCount": 74,
+    "productionEnabled": false,
+    "partialTree": true,
+    "overlayDigest": "21933e4af6974a019967098c3114a479afade17e4720d7452fa677d92677615a",
+    "sourcesDigest": "710aa1f49d0042c0787c10ec427eee94fe5e0ceafd63992a33a93ae82e276b1b"
+  },
+  "files": {
+    "candidate-sources.zip": "710aa1f49d0042c0787c10ec427eee94fe5e0ceafd63992a33a93ae82e276b1b",
+    "candidate-overlay.zip": "21933e4af6974a019967098c3114a479afade17e4720d7452fa677d92677615a",
+    "candidate-manifest.json": "6b0d7cd44b94cb1a3ce7c60b7315eaf2ced54743cbddde0fcb2f0070334bc661",
+    "candidate-baseline.json": "8dacf670a4bc0b722873dd04d0ac299d7df9eecff61c2a3d86dc0ba44f133d6e"
+  },
+  "verifiedPatchCount": 30,
+  "verifiedOutputCount": 74,
+  "verifiedOriginalInputCount": 33,
+  "packagerTests": {
+    "passed": 16,
+    "failed": 0
+  },
+  "apkBuilt": false,
+  "runtimeVerified": false,
+  "diagnosticAssetClosureVerified": false,
+  "productionEligible": false
+}

@@ -1420,6 +1420,17 @@ void NativeSession::poll_bootstrap() {
         m_bootstrap_ready.total_entries=page["total_entries"].toString().toULongLong();
         m_bootstrap_ready.total_directories=page["total_directories"].toString().toULongLong();
     }
+    if(m_bootstrap_live_hold && !page.contains("browser_state")) {
+        reject(p::ErrorCategory::kStaleGeneration,QStringLiteral("完整捕获缺少已认证浏览器状态绑定。"));return;
+    }
+    if(page.contains("browser_state")) {
+        const auto bytes=QJsonDocument(page["browser_state"].toObject()).toJson(QJsonDocument::Compact);
+        const auto parsed=p::parse_json(std::string_view(bytes.constData(),static_cast<std::size_t>(bytes.size())));
+        if(!parsed||parsed->is_null()||!p::validate_bootstrap_browser_state(*parsed,m_bootstrap_ready.job_id)) {
+            reject(p::ErrorCategory::kStaleGeneration,QStringLiteral("浏览器状态来源绑定无效。"));return;
+        }
+        m_bootstrap_ready.browser_state=*parsed;
+    }
     m_bootstrap_ready.total_files = page["total_files"].toString().toULongLong();
     m_bootstrap_ready.total_bytes = page["total_bytes"].toString().toULongLong();
     if(m_local_capture) {
@@ -1501,7 +1512,7 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
         reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化流确认顺序不符。")); return;
     }
     if (request.op == "finish" && !serving() && request.scope_digest == m_bootstrap_ready.scope_digest && request.index_digest == m_bootstrap_ready.index_digest && request.total_files == m_bootstrap_ready.total_files && request.total_bytes == m_bootstrap_ready.total_bytes &&
-        (request.version!=2||(request.total_entries==m_bootstrap_ready.total_entries&&request.total_directories==m_bootstrap_ready.total_directories))) {
+        (request.version!=2||(request.total_entries==m_bootstrap_ready.total_entries&&request.total_directories==m_bootstrap_ready.total_directories&&request.browser_state==m_bootstrap_ready.browser_state))) {
         auto reply = m_bootstrap_ready; reply.op = "complete"; send_share_control(p::MessageType::kTaskResult, p::bootstrap_to_json(reply), mapping); return;
     }
     reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化操作状态不符。"));

@@ -19,7 +19,7 @@ kotlin {
     sourceSets.main.kotlin {
         srcDir '../../../apps/android/app/src/main/kotlin'
         include 'stsync/android/BootstrapFiles.kt', 'stsync/android/BootstrapProtocol.kt',
-            'stsync/android/BootstrapImportAdapter.kt', 'stsync/android/InstanceBootstrapStore.kt',
+            'stsync/android/BootstrapImportAdapter.kt', 'stsync/android/BootstrapBrowserState.kt', 'stsync/android/InstanceBootstrapStore.kt',
             'stsync/android/BootstrapAuthority.kt', 'stsync/android/BootstrapJobOwnership.kt',
             'stsync/android/BootstrapRecoveryCoordinator.kt', 'stsync/android/BootstrapReceiveStore.kt',
             'stsync/android/InstanceBootstrapReceiver.kt', 'stsync/android/NativeNode.kt',
