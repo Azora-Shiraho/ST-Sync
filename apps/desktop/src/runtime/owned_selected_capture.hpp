@@ -1,5 +1,6 @@
 #pragma once
 #include "pinned_source_origin.hpp"
+#include "native_recovery_admission.hpp"
 namespace stsync::desktop::snapshot {
 struct SelectedCaptureResult {
     SnapshotTransactionResult transaction;
@@ -17,12 +18,12 @@ struct SelectedCaptureResult {
 //
 // Journal is created relative to this same actual protected parent, with a
 // random name and actual origin source-exclusion checks. No journal path input.
-// Parent must outlive call. No native view/source reader escapes. No fake backend
+// Parent and its live admission must outlive the call and any retained resources. No native view/source reader escapes. No fake backend
 // injection. At most 256 explicit files and origin's aggregate 64MiB limit.
 SelectedCaptureResult capture_owned_selected_files(
     const std::filesystem::path& source,const SourceDirectoryIdentity& expected,
     const std::vector<std::vector<std::u16string>>& selected_files,
-    const NativeCopyParent& private_parent,
+    const NativeCopyParent& private_parent, NativeRecoveryAdmission& admission,
     std::shared_ptr<const std::atomic_bool> cancelled,
     std::chrono::steady_clock::time_point fixed_deadline,CaptureStillCurrent still_current);
 }

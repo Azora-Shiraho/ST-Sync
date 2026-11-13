@@ -3,6 +3,7 @@
 #endif
 #include "native_owned_journal.hpp"
 #include "native_copy_parent.hpp"
+#include "native_recovery_admission.hpp"
 #include "pinned_source_origin.hpp"
 #include "engine/vss_intent_record.hpp"
 #include "copy_detail/snapshot_path.hpp"
@@ -35,7 +36,7 @@ bool fail(OwnedJournalStatus& status,OwnedJournalError code,std::uint32_t native
 using CreateFn=NTSTATUS(NTAPI*)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,PLARGE_INTEGER,ULONG,ULONG,ULONG,ULONG,PVOID,ULONG);
 std::atomic_bool journal_used{};
 struct JournalState {
-    PinnedSourceOrigin& origin;const NativeCopyParent& parent;
+    PinnedSourceOrigin& origin;const NativeCopyParent& parent;NativeRecoveryAdmission& admission;
     const std::thread::id thread=std::this_thread::get_id();
     HANDLE pinned{},file{},output{};FILE_ID_INFO parent_id{},file_id{};std::wstring parent_path;
     bool attempted{},ready{},terminal{},unknown{},closed{};
@@ -43,7 +44,7 @@ struct JournalState {
     std::vector<unsigned char> token_user;SECURITY_DESCRIPTOR security{};PACL acl{};
     std::string bytes;DWORD count{};std::uint64_t written{};
     OwnedJournalStatus last;
-    JournalState(PinnedSourceOrigin& o,const NativeCopyParent& p):origin(o),parent(p){}
+    JournalState(PinnedSourceOrigin& o,const NativeCopyParent& p,NativeRecoveryAdmission& a):origin(o),parent(p),admission(a){}
     ~JournalState(){if(acl)LocalFree(acl);}
 };
 bool private_security(JournalState& request, OwnedJournalStatus& status) {
@@ -117,10 +118,10 @@ bool file_observation(JournalState& s) {
 bool gate(JournalState& s) {
     if(s.thread!=std::this_thread::get_id()||s.unknown||s.closed||!s.pinned)return fail(s.last,OwnedJournalError::Revoked);
     SnapshotFileStatus source;FILE_ID_INFO id{};std::wstring path;
-    if(!s.origin.allows_private_parent(s.parent,source)||!parent_observation(s,id,path)||path!=s.parent_path||
+    if(!s.admission.current(s.parent)||!s.origin.allows_private_parent(s.parent,source)||!parent_observation(s,id,path)||path!=s.parent_path||
         id.VolumeSerialNumber!=s.parent_id.VolumeSerialNumber||std::memcmp(id.FileId.Identifier,s.parent_id.FileId.Identifier,16)!=0)
         return fail(s.last,OwnedJournalError::Revoked,s.last.native_error);
-    return file_observation(s);
+    return file_observation(s)&&s.admission.current(s.parent);
 }
 bool close_state(JournalState& s) noexcept {
     if(s.thread!=std::this_thread::get_id()){s.last.resources_drained=false;return fail(s.last,OwnedJournalError::Uncertain);}
@@ -174,15 +175,15 @@ bool NativeOwnedJournal::ready_for_owner()noexcept{
     return false;
 #endif
 }
-std::unique_ptr<NativeOwnedJournal> NativeOwnedJournal::prepare(PinnedSourceOrigin& origin,const NativeCopyParent& parent,OwnedJournalStatus& status){
+std::unique_ptr<NativeOwnedJournal> NativeOwnedJournal::prepare(PinnedSourceOrigin& origin,const NativeCopyParent& parent,NativeRecoveryAdmission& admission,OwnedJournalStatus& status){
     status={};
 #ifdef _WIN32
     status.resources_drained=false; // Failed preparation has no returned close receipt.
     if(journal_used.exchange(true)){fail(status,OwnedJournalError::Invalid);return {};}
     try{
-        auto owner=std::make_unique<Impl>();owner->state=std::make_unique<JournalState>(origin,parent);auto& s=*owner->state;
+        auto owner=std::make_unique<Impl>();owner->state=std::make_unique<JournalState>(origin,parent,admission);auto& s=*owner->state;
         SnapshotFileStatus source;PrivateLeafStatus naming;
-        if(!origin.allows_private_parent(parent,source)){fail(status,OwnedJournalError::Revoked);return {};}
+        if(!admission.current(parent)||!origin.allows_private_parent(parent,source)){fail(status,OwnedJournalError::Revoked);return {};}
         if(!parent.make_leaf_name(s.leaf,naming)){fail(status,OwnedJournalError::Create,naming.native_error);return {};}
         // The generated name remains unpredictable; recovery parses content,
         // not extension. Never accept a caller-selected file or overwrite one.
@@ -197,7 +198,7 @@ std::unique_ptr<NativeOwnedJournal> NativeOwnedJournal::prepare(PinnedSourceOrig
         status={};return result;
     }catch(...){status.resources_drained=false;fail(status,OwnedJournalError::Exception);return {};}
 #else
-    (void)origin;(void)parent;fail(status,OwnedJournalError::Unsupported);return {};
+    (void)origin;(void)parent;(void)admission;fail(status,OwnedJournalError::Unsupported);return {};
 #endif
 }
 bool NativeOwnedJournal::begin(const detail::VssSnapshotExpectation& ids){

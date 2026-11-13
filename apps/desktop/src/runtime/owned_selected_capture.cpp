@@ -7,13 +7,34 @@
 #include "copy_detail/selected_capture_batch.hpp"
 #include <utility>
 namespace stsync::desktop::snapshot {
+// Defined only in the composition implementation. No public caller may assert
+// that a capture drained or unlock an in-flight native capture.
+class SelectedCaptureAdmission final {
+    NativeRecoveryAdmission& admission_;
+    const copy_detail::StickyDrain& drain_;
+    bool active_;
+public:
+    SelectedCaptureAdmission(NativeRecoveryAdmission& admission,const NativeCopyParent& parent,const copy_detail::StickyDrain& drain)
+        :admission_(admission),drain_(drain),active_(admission.begin_capture(parent)){}
+    ~SelectedCaptureAdmission(){if(active_)admission_.finish_capture(drain_.drained());}
+    bool active()const noexcept{return active_;}
+    SelectedCaptureAdmission(const SelectedCaptureAdmission&)=delete;
+    SelectedCaptureAdmission& operator=(const SelectedCaptureAdmission&)=delete;
+};
 SelectedCaptureResult capture_owned_selected_files(
     const std::filesystem::path& source,const SourceDirectoryIdentity& expected,
     const std::vector<std::vector<std::u16string>>& selected,
-    const NativeCopyParent& parent,
+    const NativeCopyParent& parent,NativeRecoveryAdmission& admission,
     std::shared_ptr<const std::atomic_bool> cancelled,
     std::chrono::steady_clock::time_point deadline,CaptureStillCurrent still_current) {
     SelectedCaptureResult result;copy_detail::StickyDrain drain;
+    SelectedCaptureAdmission admitted(admission,parent,drain);
+    if(!admitted.active()) {
+        drain.observe(admission.resources_drained());
+        result.resources_drained=drain.drained();
+        result.status.error=SnapshotFileError::Revoked;
+        return result;
+    }
     const auto discard=[&]() noexcept {
         for(auto& file:result.files) {
             drain.observe(file.resources_drained);
@@ -28,7 +49,7 @@ SelectedCaptureResult capture_owned_selected_files(
         result.resources_drained=drain.drained();
     };
     try {
-        if(!cancelled||!still_current||!valid_source_directory_identity(expected)||
+        if(!admission.current(parent)||!cancelled||!still_current||!valid_source_directory_identity(expected)||
             selected.empty()||selected.size()>256) {
             result.status.error=SnapshotFileError::InvalidArgument;return result;
         }
@@ -50,7 +71,7 @@ SelectedCaptureResult capture_owned_selected_files(
             result.resources_drained=drain.drained();return result;
         }
         OwnedJournalStatus journal_status;
-        auto journal=NativeOwnedJournal::prepare(*origin,parent,journal_status);
+        auto journal=NativeOwnedJournal::prepare(*origin,parent,admission,journal_status);
         if(!journal){
             drain.observe(journal_status.resources_drained);
             SnapshotFileStatus closed;drain.observe(origin->close(closed));
@@ -59,7 +80,7 @@ SelectedCaptureResult capture_owned_selected_files(
         result.journal_leaf=journal->leaf_name();
         // Origin owns the original callback/cancel/deadline; every VSS and copy
         // boundary checks that same irrevocable validity state.
-        const auto current=[&](){SnapshotFileStatus status;return origin->current(status);};
+        const auto current=[&](){SnapshotFileStatus status;return admission.current(parent)&&origin->current(status)&&admission.current(parent);};
         result.transaction_invoked=true;
         result.transaction=run_owned_vss_capture(origin->identity().volume_guid_root,*cancelled,deadline,current,
             [&](const BorrowedOwnedSnapshot& view) {

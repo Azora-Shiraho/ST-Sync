@@ -3,16 +3,16 @@
 #include <memory>
 #include <string>
 namespace stsync::desktop::snapshot {
-class NativeCopyParent;class PinnedSourceOrigin;class OwnedVssCaptureNative;
+class NativeRecoveryAdmission;class NativeCopyParent;class PinnedSourceOrigin;class OwnedVssCaptureNative;
 enum class OwnedJournalError {None,Unsupported,Invalid,Revoked,Create,Metadata,Write,Flush,Close,Uncertain,Exception};
 struct OwnedJournalStatus {OwnedJournalError error{OwnedJournalError::None};std::uint32_t native_error{};bool resources_drained{true};};
 // Durable evidence only, NEVER recovered deletion/source authority. One-shot
 // helper, same owner thread. No caller filename/path/IDs/backend accepted.
 class NativeOwnedJournal final {
 public:
-    // Origin and parent must outlive this object; pins an independent parent
+    // Origin, parent and admission must outlive this object; pins an independent parent
     // handle and verifies actual outside-source identity before native creation.
-    static std::unique_ptr<NativeOwnedJournal> prepare(PinnedSourceOrigin&,const NativeCopyParent&,OwnedJournalStatus&);
+    static std::unique_ptr<NativeOwnedJournal> prepare(PinnedSourceOrigin&,const NativeCopyParent&,NativeRecoveryAdmission&,OwnedJournalStatus&);
     ~NativeOwnedJournal();
     NativeOwnedJournal(const NativeOwnedJournal&)=delete;
     NativeOwnedJournal& operator=(const NativeOwnedJournal&)=delete;

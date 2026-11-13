@@ -31,5 +31,6 @@ private:
     friend class NativePrivateLeaf;
     friend class PinnedSourceOrigin;
     friend class NativeOwnedJournal;
+    friend class NativeRecoveryAdmission;
 };
 }
