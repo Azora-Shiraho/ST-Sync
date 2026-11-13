@@ -188,6 +188,18 @@ if(WIN32)
     target_link_libraries(stsync_owned_vss_helper_runtime PRIVATE VssApi Ole32 Advapi32 Bcrypt)
 endif()
 
+# Explicit opt-in transport diagnostic only, not a resource/VSS worker.
+option(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC "Build isolated helper transport diagnostic" OFF)
+if(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC AND WIN32)
+    add_executable(stsync_owned_helper_diagnostic EXCLUDE_FROM_ALL
+        src/runtime/owned_helper_main.cpp src/runtime/owned_helper_process.cpp
+        src/runtime/helper_capture_channel.cpp src/runtime/windows_private_pipe.cpp)
+    target_include_directories(stsync_owned_helper_diagnostic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(stsync_owned_helper_diagnostic PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(stsync_owned_helper_diagnostic PRIVATE Advapi32 Bcrypt)
+    set_target_properties(stsync_owned_helper_diagnostic PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+endif()
+
 qt_add_resources(STSYNC_APPLICATION_ICON_RESOURCES resources/application_icon.qrc)
 
 set(STSYNC_DESKTOP_SOURCES

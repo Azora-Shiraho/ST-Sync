@@ -1,0 +1,3 @@
+Strict Linux C++20 helper/controller compile passed; non-Windows helper exits69.
+21 helper lifecycle admission checks passed
+Windows native branch not compiled or executed yet. No VSS/user data accessed.
