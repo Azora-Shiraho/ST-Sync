@@ -9,7 +9,7 @@ def run(name,args,fail=False):
  (o/(name+'.log')).write_text(shlex.join(args)+'\n'+s.stdout+s.stderr,encoding='utf-8')
  if (s.returncode!=0)!=fail:raise RuntimeError(name+' unexpected result')
  return s.stdout
-common=['src/runtime/native_owned_journal.cpp','src/runtime/native_recovery_admission.cpp','src/runtime/owned_selected_capture.cpp','src/runtime/owned_snapshot_driver.cpp','src/runtime/owned_vss_capture.cpp','src/engine/vss_async_completion.cpp','src/engine/vss_snapshot_inspection.cpp','src/runtime/pinned_source_origin.cpp','src/runtime/native_private_leaf.cpp','src/runtime/native_private_leaf_native.cpp','src/runtime/native_copy_parent.cpp','../../core/src/sha256.cpp']
+common=['src/runtime/helper_recovery_custody.cpp','src/runtime/native_owned_journal.cpp','src/runtime/native_recovery_admission.cpp','src/runtime/owned_selected_capture.cpp','src/runtime/owned_snapshot_driver.cpp','src/runtime/owned_vss_capture.cpp','src/engine/vss_async_completion.cpp','src/engine/vss_snapshot_inspection.cpp','src/runtime/pinned_source_origin.cpp','src/runtime/native_private_leaf.cpp','src/runtime/native_private_leaf_native.cpp','src/runtime/native_copy_parent.cpp','../../core/src/sha256.cpp']
 flags=base+(['/DSTSYNC_OWNED_COPY_TEST_BUILD=1'] if msvc else ['-DSTSYNC_OWNED_COPY_TEST_BUILD=1'])
 exe=o/('private-copy-tests.exe' if msvc else 'private-copy-tests')
 link=(['/Fe:'+str(exe),'/link','VssApi.lib','Ole32.lib','Advapi32.lib'] if msvc else ['-o',str(exe)])

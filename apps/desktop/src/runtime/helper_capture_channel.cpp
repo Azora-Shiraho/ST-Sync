@@ -14,6 +14,7 @@ HelperCaptureChannel::HelperCaptureChannel(std::unique_ptr<WindowsPrivatePipe> p
 HelperCaptureChannel::~HelperCaptureChannel() { revoke(); }
 void HelperCaptureChannel::revoke() noexcept {
     revoked_ = true;
+    recovery_revoked_->store(true);
     if (pipe_) pipe_->close();
 }
 bool HelperCaptureChannel::current() const noexcept {
@@ -172,7 +173,7 @@ std::unique_ptr<ReceivedRecoveryCustody> HelperCaptureChannel::request_recovery_
         if(!response.starts_with(prefix)||!response.ends_with("\"}")||response.size()!=prefix.size()+118){revoke();return {};}
         const auto wire=snapshot::copy_detail::parse_recovery_custody(response.substr(prefix.size(),116));
         if(!wire){revoke();return {};}
-        auto result=ReceivedRecoveryCustody::accept(*wire);
+        auto result=ReceivedRecoveryCustody::accept(*wire,recovery_revoked_,deadline_);
         if(!result||!current()||!result->current()){revoke();return {};}
         ++sequence_;return result;
     }catch(...){revoke();return {};}

@@ -71,7 +71,9 @@ bool detail::observe_recovery_handles(void* directory,void* lock,snapshot::copy_
 struct ReceivedRecoveryCustody::Impl {
     snapshot::copy_detail::RecoveryCustodyWire wire;
     const std::thread::id owner=std::this_thread::get_id();
-    bool revoked{},uncertain{};
+    bool revoked{},uncertain{},consumed{};
+    std::shared_ptr<const std::atomic_bool> cancelled;
+    std::chrono::steady_clock::time_point deadline;
 #ifdef _WIN32
     HANDLE directory{},lock{};
     bool close()noexcept{
@@ -87,10 +89,11 @@ ReceivedRecoveryCustody::~ReceivedRecoveryCustody(){
     if(impl_&&!impl_->close())(void)impl_.release();
 #endif
 }
-std::unique_ptr<ReceivedRecoveryCustody> ReceivedRecoveryCustody::accept(const snapshot::copy_detail::RecoveryCustodyWire& wire) {
+std::unique_ptr<ReceivedRecoveryCustody> ReceivedRecoveryCustody::accept(const snapshot::copy_detail::RecoveryCustodyWire& wire,
+        std::shared_ptr<const std::atomic_bool> cancelled,std::chrono::steady_clock::time_point deadline) {
 #ifdef _WIN32
     static std::atomic_bool attempted{};
-    if(attempted.exchange(true)||!snapshot::copy_detail::valid_recovery_custody(wire))return {};
+    if(attempted.exchange(true)||!cancelled||cancelled->load()||std::chrono::steady_clock::now()>=deadline||!snapshot::copy_detail::valid_recovery_custody(wire))return {};
     try{
         const auto directory=reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(wire.directory));
         const auto lock=reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(wire.lock));
@@ -98,21 +101,43 @@ std::unique_ptr<ReceivedRecoveryCustody> ReceivedRecoveryCustody::accept(const s
         if(!detail::observe_recovery_handles(directory,lock,actual)||snapshot::copy_detail::recovery_custody_token(actual)!=snapshot::copy_detail::recovery_custody_token(wire))return {};
         // Do not close unvalidated numeric handles on any reject path. This
         // one-shot diagnostic exits instead; OS cleanup owns ambiguous delivery.
-        auto p=std::make_unique<Impl>();p->wire=wire;p->directory=directory;p->lock=lock;
+        auto p=std::make_unique<Impl>();p->cancelled=std::move(cancelled);p->deadline=deadline;p->wire=wire;p->directory=directory;p->lock=lock;
         return std::unique_ptr<ReceivedRecoveryCustody>(new ReceivedRecoveryCustody(std::move(p)));
     }catch(...){return {};}
 #else
-    (void)wire;return {};
+    (void)wire;(void)cancelled;(void)deadline;return {};
 #endif
 }
 bool ReceivedRecoveryCustody::current()noexcept {
 #ifdef _WIN32
-    if(!impl_||impl_->revoked||impl_->uncertain||impl_->owner!=std::this_thread::get_id())return false;
+    if(!session_current()||impl_->consumed)return false;
     try{snapshot::copy_detail::RecoveryCustodyWire actual;
         const bool ok=detail::observe_recovery_handles(impl_->directory,impl_->lock,actual)&&
             snapshot::copy_detail::recovery_custody_token(actual)==snapshot::copy_detail::recovery_custody_token(impl_->wire);
         if(!ok)impl_->revoked=true;return ok;
     }catch(...){impl_->revoked=true;return false;}
+#else
+    return false;
+#endif
+}
+}
+
+namespace stsync::desktop {
+bool ReceivedRecoveryCustody::session_current() noexcept {
+    if(!impl_)return false;
+    const bool ok=!impl_->revoked&&!impl_->uncertain&&impl_->owner==std::this_thread::get_id()&&
+        impl_->cancelled&&!impl_->cancelled->load()&&std::chrono::steady_clock::now()<impl_->deadline;
+    if(!ok)impl_->revoked=true;
+    return ok;
+}
+bool ReceivedRecoveryCustody::take_for_admission(void*& directory,void*& lock) noexcept {
+    directory=nullptr;lock=nullptr;
+#ifdef _WIN32
+    if(!current())return false;
+    impl_->consumed=true;
+    directory=impl_->directory;lock=impl_->lock;
+    impl_->directory=nullptr;impl_->lock=nullptr;
+    return true;
 #else
     return false;
 #endif

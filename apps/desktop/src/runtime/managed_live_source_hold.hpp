@@ -3,6 +3,7 @@
 #include "runtime/task_controller.hpp"
 #include <QPointer>
 #include <QTimer>
+#include "runtime/helper_lifecycle_custody.hpp"
 
 namespace stsync::desktop::detail { class VssIntentAdmission; }
 namespace stsync::desktop {
@@ -33,6 +34,10 @@ public:
         const std::string& expected_binding) const;
     bool serve_helper_capture_check(HelperCaptureChannel&, const std::string& expected_binding) const;
     bool serve_helper_source_identity(HelperCaptureChannel&, const std::string& expected_binding) const;
+    // Prepare on this owner thread before the worker starts a diagnostic child.
+    // The worker must use a separate safe current callback, never a raw QObject.
+    std::shared_ptr<HelperLifecycleCustody> prepare_helper_lifecycle(
+        const std::string& binding, std::chrono::steady_clock::time_point deadline);
     Phase phase() const { return m_phase; }
 private:
     friend struct PrivateLiveRunnerTestAccess;
@@ -46,6 +51,7 @@ private:
     Phase m_phase{Phase::Idle};
     QTimer m_monitor;
     std::shared_ptr<detail::VssIntentAdmission> m_recovery_guard;
+    std::shared_ptr<HelperLifecycleCustody> m_helper_lifecycle;
 };
 }
 

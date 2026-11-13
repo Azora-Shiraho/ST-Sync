@@ -72,7 +72,7 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/task_controller.hpp
     src/runtime/task_controller.cpp
     src/runtime/managed_live_source_hold.hpp
-    src/runtime/managed_live_source_hold.cpp
+    src/runtime/managed_live_source_hold.cpp src/runtime/helper_lifecycle_custody.cpp
     src/runtime/managed_source_pause.hpp
     src/runtime/managed_source_pause.cpp
     src/runtime/managed_process_probe.hpp
@@ -193,14 +193,14 @@ endif()
 option(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC "Build isolated helper transport diagnostic" OFF)
 if(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC AND WIN32)
     add_executable(stsync_owned_helper_diagnostic EXCLUDE_FROM_ALL
-        src/runtime/owned_helper_main.cpp src/runtime/owned_helper_process.cpp
+        src/runtime/owned_helper_main.cpp src/runtime/owned_helper_process.cpp src/runtime/helper_lifecycle_custody.cpp
         src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp src/runtime/windows_private_pipe.cpp)
     target_include_directories(stsync_owned_helper_diagnostic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(stsync_owned_helper_diagnostic PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(stsync_owned_helper_diagnostic PRIVATE Advapi32 Bcrypt)
     set_target_properties(stsync_owned_helper_diagnostic PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     add_executable(stsync_recovery_custody_native_probe EXCLUDE_FROM_ALL
-        tests/recovery_custody_native_probe.cpp src/runtime/owned_helper_process.cpp
+        tests/recovery_custody_native_probe.cpp src/runtime/owned_helper_process.cpp src/runtime/helper_lifecycle_custody.cpp
         src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp src/runtime/windows_private_pipe.cpp)
     target_include_directories(stsync_recovery_custody_native_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(stsync_recovery_custody_native_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -337,7 +337,7 @@ if(STSYNC_BUILD_TESTS)
     add_executable(stsync_source_mapper_policy_tests EXCLUDE_FROM_ALL
         src/runtime/pinned_source_origin.cpp src/runtime/native_copy_parent.cpp
         src/runtime/native_private_leaf.cpp src/runtime/native_private_leaf_native.cpp
-        src/runtime/owned_selected_capture.cpp src/runtime/native_owned_journal.cpp src/runtime/native_recovery_admission.cpp src/runtime/owned_snapshot_driver.cpp
+        src/runtime/owned_selected_capture.cpp src/runtime/native_owned_journal.cpp src/runtime/native_recovery_admission.cpp src/runtime/helper_recovery_custody.cpp src/runtime/owned_snapshot_driver.cpp
         src/runtime/owned_vss_capture.cpp src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp
         tests/pinned_source_copy_tests.cpp tests/selected_capture_tests.cpp tests/native_owned_journal_tests.cpp tests/native_recovery_admission_tests.cpp "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
     target_include_directories(stsync_source_mapper_policy_tests PRIVATE

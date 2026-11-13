@@ -112,6 +112,14 @@ bool ManagedLiveSourceHold::authorize_publication(QString* error) const {
     if (error) *error = QStringLiteral("活宿主会话未取得浏览器本地权威持有及全部写者停写证明，禁止发布。");
     return false;
 }
+std::shared_ptr<HelperLifecycleCustody> ManagedLiveSourceHold::prepare_helper_lifecycle(
+        const std::string& binding,std::chrono::steady_clock::time_point deadline) {
+    const auto now=std::chrono::steady_clock::now();
+    if(QThread::currentThread()!=thread()||m_helper_lifecycle||!m_recovery_guard||
+        !helper_capture_current(binding)||deadline<=now||deadline-now>std::chrono::seconds(30))return {};
+    m_helper_lifecycle=std::shared_ptr<HelperLifecycleCustody>(new HelperLifecycleCustody(binding,deadline,m_recovery_guard));
+    return m_helper_lifecycle;
+}
 void ManagedLiveSourceHold::cancel() {
     Q_ASSERT(QThread::currentThread() == thread());
     m_monitor.stop();
@@ -123,13 +131,16 @@ void ManagedLiveSourceHold::release() {
     const auto tasks = m_tasks;
     const auto owner = m_owner;
     const auto reservation = m_reservation;
-    auto recovery_guard = std::move(m_recovery_guard);
-    m_owner.clear(); m_reservation.clear();
-    if (reservation.isEmpty()) return;
-    // Self-owned cleanup survives this RAII object's destruction. It retains
-    // the task reservation until the worker has returned handle ownership.
+    // Allocate before moving custody out of the live holder.
     auto* cleanup = new QObject;
     auto done = std::make_shared<bool>(false);
+    auto helper = std::move(m_helper_lifecycle);
+    if(helper)helper->cancel();
+    auto recovery_guard = std::move(m_recovery_guard);
+    m_owner.clear(); m_reservation.clear();
+    if (reservation.isEmpty()) { delete cleanup; return; }
+    // Self-owned cleanup survives this RAII object's destruction. It retains
+    // the task reservation until the worker has returned handle ownership.
     const auto finish = [tasks, reservation, cleanup, done, recovery_guard = std::move(recovery_guard)] {
         (void)recovery_guard; // Retained until this cleanup closure is destroyed after worker drain.
         if (*done) return;
@@ -139,21 +150,31 @@ void ManagedLiveSourceHold::release() {
         cleanup->deleteLater();
     };
     if (!runner || owner.isEmpty() || !runner->m_privateLive || runner->m_privateLive->owner != owner) {
-        finish(); return;
+        // Missing original runner is not proof that a held child drained.
+        if(!helper){finish();return;}
+    } else {
+        runner->m_privateLive->observed = false;
+        if (runner->m_cancel) runner->m_cancel->store(true);
     }
-    runner->m_privateLive->observed = false;
-    if (runner->m_cancel) runner->m_cancel->store(true);
-    const auto drain = [runner, owner, finish] {
-        if (!runner) { finish(); return; }
+    const auto drain = [runner, owner, finish, helper] {
+        if (helper && !helper->process_ended()) return;
+        if (!runner) { if(!helper)finish(); return; }
         if (runner->busy()) return;
+        if(helper&&(!runner->m_privateLive||runner->m_privateLive->owner!=owner))return;
         if (runner->m_privateLive && runner->m_privateLive->owner == owner) {
             if (!runner->release_private_live_maintenance()) return;
         }
         finish();
     };
-    QObject::connect(runner, &TavernRunner::operation_finished, cleanup,
-        [drain](const QString&, const QString&) { drain(); });
-    QObject::connect(runner, &QObject::destroyed, cleanup, [finish] { finish(); });
+    if(runner) {
+        QObject::connect(runner, &TavernRunner::operation_finished, cleanup,
+            [drain](const QString&, const QString&) { drain(); });
+        QObject::connect(runner, &QObject::destroyed, cleanup, [drain] { drain(); });
+    }
+    if(helper) {
+        auto* timer=new QTimer(cleanup);timer->setInterval(100);
+        QObject::connect(timer,&QTimer::timeout,cleanup,drain);timer->start();
+    }
     drain();
 }
 }

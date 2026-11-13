@@ -14,8 +14,11 @@ policy=build('custody-policy',common+['tests/helper_capture_channel_policy_tests
 result=run('custody-policy',[str(policy)])
 expected=26 if msvc else 27
 if f'{expected} case(s) executed' not in result:raise RuntimeError('unexpected policy count')
-life=build('owned-lifecycle',common+['src/runtime/owned_helper_process.cpp','src/runtime/windows_private_pipe.cpp','tests/owned_helper_process_tests.cpp']);run('owned-lifecycle',[str(life)])
+life=build('owned-lifecycle',common+['src/runtime/owned_helper_process.cpp','src/runtime/helper_lifecycle_custody.cpp','src/runtime/windows_private_pipe.cpp','tests/owned_helper_process_tests.cpp']);run('owned-lifecycle',[str(life)])
 probe=o/'forbidden.cpp';probe.write_text('#include "runtime/helper_recovery_custody.hpp"\nauto forbidden=&stsync::desktop::ReceivedRecoveryCustody::accept;\n');run('no-public-handle-adoption',base+(['/Zs'] if msvc else ['-fsyntax-only'])+[str(probe)],True)
 probe.write_text('#include "runtime/helper_capture_channel.hpp"\nauto forbidden=&stsync::desktop::HelperCaptureChannel::serve_recovery_custody;\n');run('no-public-raw-handle-sender',base+(['/Zs'] if msvc else ['-fsyntax-only'])+[str(probe)],True)
-report={'policy_cases':expected,'windows_sdk_compiled':msvc,'actual_handle_duplication':False,'actual_child_process':False,'actual_vss':False,'source_authority':False,'public_raw_handle_adoption':False}
+for header,member in [('helper_recovery_custody','ReceivedRecoveryCustody::take_for_admission'),('helper_lifecycle_custody','HelperLifecycleCustody::exited'),('helper_lifecycle_custody','HelperLifecycleCustody::observe_process')]:
+ probe.write_text('#include "runtime/'+header+'.hpp"\nauto forbidden=&stsync::desktop::'+member+';\n')
+ run('private-'+member.split('::')[-1],base+(['/Zs'] if msvc else ['-fsyntax-only'])+[str(probe)],True)
+report={'policy_cases' :expected,'windows_sdk_compiled':msvc,'actual_handle_duplication':False,'actual_child_process':False,'actual_vss':False,'source_authority':False,'public_raw_handle_adoption':False}
 (o/'result.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))

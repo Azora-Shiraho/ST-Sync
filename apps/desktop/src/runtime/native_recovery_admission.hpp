@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+namespace stsync::desktop { class ReceivedRecoveryCustody; }
 namespace stsync::desktop::snapshot {
 class NativeCopyParent;
 enum class RecoveryAdmissionError { None, Unsupported, Busy, Parent, Lock, Enumeration, Record, Revoked, Close, Uncertain, Exception };
@@ -17,6 +18,10 @@ struct RecoveryAdmissionStatus {
 class NativeRecoveryAdmission final {
 public:
     static std::unique_ptr<NativeRecoveryAdmission> acquire(const NativeCopyParent&,std::shared_ptr<const std::atomic_bool>,std::chrono::steady_clock::time_point,RecoveryAdmissionStatus&);
+    // Consumes only an authenticated receipt, retaining its original revocation/deadline.
+    // The independently pinned parent must name the identical native directory.
+    static std::unique_ptr<NativeRecoveryAdmission> consume(std::unique_ptr<ReceivedRecoveryCustody>,
+        const NativeCopyParent&, std::shared_ptr<const std::atomic_bool>, std::chrono::steady_clock::time_point, RecoveryAdmissionStatus&);
     ~NativeRecoveryAdmission();
     NativeRecoveryAdmission(const NativeRecoveryAdmission&)=delete;
     NativeRecoveryAdmission& operator=(const NativeRecoveryAdmission&)=delete;

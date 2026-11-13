@@ -8,6 +8,7 @@ namespace stsync::desktop::detail { class VssIntentAdmission; }
 namespace stsync::desktop {
 // Diagnostic transport and duplicated recovery-lock custody only. No source paths, VSS request, or publication API.
 // Owner-thread-only, one-shot; no restart, force-kill, PID reopen or GUI scheduler.
+class HelperLifecycleCustody;
 class OwnedHelperProcess final {
 public:
     enum class State { Disabled, NotStarted, Running, RevokedUnknown, ExitedUnqualified };
@@ -22,6 +23,9 @@ public:
         std::function<bool()> current, std::string& error);
     static std::unique_ptr<OwnedHelperProcess> start_recovery_diagnostic(const Options&,
         std::shared_ptr<detail::VssIntentAdmission>, std::function<bool()> current, std::string& error);
+    // Uses the exact held-task custody prepared before launch, not a caller guard.
+    static std::unique_ptr<OwnedHelperProcess> start_held_recovery_diagnostic(const Options&,
+        std::shared_ptr<HelperLifecycleCustody>, std::function<bool()> current, std::string& error);
     // Duplicate to the actual owned child and transmit once. Not a source grant.
     bool serve_recovery_custody();
     ~OwnedHelperProcess();
@@ -36,7 +40,8 @@ public:
     bool cleanup_confirmed() const noexcept { return false; }
 private:
     static std::unique_ptr<OwnedHelperProcess> start_impl(const Options&,
-        std::shared_ptr<detail::VssIntentAdmission>, std::function<bool()>, std::string&);
+        std::shared_ptr<detail::VssIntentAdmission>, std::function<bool()>, std::string&,
+        std::shared_ptr<HelperLifecycleCustody> = {});
     struct Impl;
     explicit OwnedHelperProcess(std::unique_ptr<Impl>);
     std::unique_ptr<Impl> impl_;

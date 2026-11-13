@@ -49,5 +49,6 @@ private:
     const std::chrono::steady_clock::time_point deadline_;
     std::uint64_t sequence_ = 1;
     bool revoked_ = false;
+    const std::shared_ptr<std::atomic_bool> recovery_revoked_ = std::make_shared<std::atomic_bool>(false);
 };
 }

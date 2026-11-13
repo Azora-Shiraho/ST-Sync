@@ -3,6 +3,8 @@
 #endif
 #include "native_recovery_admission.hpp"
 #include "native_copy_parent.hpp"
+#include "helper_recovery_custody.hpp"
+#include <functional>
 #include "copy_detail/recovery_directory_entries.hpp"
 #include "copy_detail/recovery_admission_lifetime.hpp"
 #include "engine/vss_intent_record.hpp"
@@ -36,6 +38,7 @@ std::atomic_bool admission_used{};
 struct State {
     const NativeCopyParent& parent;const std::thread::id thread=std::this_thread::get_id();
     HANDLE pinned{},lock{},file{},output{};FILE_ID_INFO parent_id{},lock_id{};std::wstring parent_path;
+    std::function<bool()> session;
     bool ready{},closed{},unknown{};copy_detail::RecoveryAdmissionLifetime lifetime;RecoveryAdmissionStatus status;
     std::shared_ptr<const std::atomic_bool> cancelled;std::chrono::steady_clock::time_point deadline;
     std::vector<unsigned char> token_user;SECURITY_DESCRIPTOR security{};PACL acl{};
@@ -87,7 +90,7 @@ bool identity(HANDLE h,FILE_ID_INFO& id,std::wstring& path,bool directory) {
 bool equal_id(const FILE_ID_INFO& a,const FILE_ID_INFO& b){return a.VolumeSerialNumber==b.VolumeSerialNumber&&std::memcmp(a.FileId.Identifier,b.FileId.Identifier,16)==0;}
 std::wstring child_path(const State& s,std::wstring_view leaf){auto p=s.parent_path;if(!p.ends_with(L"\\"))p+=L'\\';p+=leaf;return p;}
 bool gate(State& s) {
-    if(s.thread!=std::this_thread::get_id()||s.closed||s.unknown||!s.lifetime.current()||!s.pinned||!s.cancelled||s.cancelled->load()||std::chrono::steady_clock::now()>=s.deadline)return fail(s.status,RecoveryAdmissionError::Revoked);
+    if((s.session&&!s.session())||s.thread!=std::this_thread::get_id()||s.closed||s.unknown||!s.lifetime.current()||!s.pinned||!s.cancelled||s.cancelled->load()||std::chrono::steady_clock::now()>=s.deadline)return fail(s.status,RecoveryAdmissionError::Revoked);
     FILE_ID_INFO id{};std::wstring path;
     if(!identity(s.pinned,id,path,true)||!equal_id(id,s.parent_id)||path!=s.parent_path||!private_acl(s,s.pinned,true))
         return fail(s.status,RecoveryAdmissionError::Revoked,GetLastError());
@@ -196,12 +199,55 @@ std::unique_ptr<NativeRecoveryAdmission> NativeRecoveryAdmission::acquire(const 
     (void)parent;(void)cancelled;(void)deadline;fail(status,RecoveryAdmissionError::Unsupported);return {};
 #endif
 }
+
+std::unique_ptr<NativeRecoveryAdmission> NativeRecoveryAdmission::consume(std::unique_ptr<ReceivedRecoveryCustody> receipt,
+        const NativeCopyParent& parent,std::shared_ptr<const std::atomic_bool> cancelled,
+        std::chrono::steady_clock::time_point deadline,RecoveryAdmissionStatus& status) {
+    status={};
+#ifdef _WIN32
+    status.resources_drained=false;
+    if(admission_used.exchange(true)){fail(status,RecoveryAdmissionError::Busy);return {};}
+    try {
+        // Allocate all native ownership containers and the session callback before
+        // taking either handle. The original controller lock stays held throughout.
+        auto result=std::unique_ptr<NativeRecoveryAdmission>(new NativeRecoveryAdmission(std::make_unique<Impl>()));
+        result->impl_->state=std::make_unique<State>(parent,std::move(cancelled),deadline);
+        auto& s=*result->impl_->state;
+        auto retained=std::shared_ptr<ReceivedRecoveryCustody>(std::move(receipt));
+        if(!retained||!retained->current()){fail(status,RecoveryAdmissionError::Revoked);return {};}
+        s.session=[retained]{return retained->session_current();};
+        void* directory{};void* lock{};
+        if(!retained->take_for_admission(directory,lock)){fail(status,RecoveryAdmissionError::Revoked);return {};}
+        s.pinned=directory;s.lock=lock;
+        // Do not open a second lock. Identity is checked against the still-open
+        // independently qualified parent, not accepted from wire integers.
+        FILE_ID_INFO expected{};std::wstring expected_path,lock_path;
+        const auto raw=reinterpret_cast<HANDLE>(parent.native_handle());
+        if(!raw||!create_security(s)||!identity(raw,expected,expected_path,true)||!private_acl(s,raw,true)||
+            !identity(s.pinned,s.parent_id,s.parent_path,true)||!equal_id(expected,s.parent_id)||expected_path!=s.parent_path||
+            !private_acl(s,s.pinned,true)||!identity(s.lock,s.lock_id,lock_path,false)||
+            lock_path!=child_path(s,L".admission-lock")||!private_acl(s,s.lock,false)||!gate(s)||!scan(s)) {
+            status=s.status;if(status.error==RecoveryAdmissionError::None)status.error=RecoveryAdmissionError::Parent;
+            status.resources_drained=false;return {};
+        }
+        s.ready=true;
+        if(!result->current(parent)){status=s.status;status.resources_drained=false;return {};}
+        status={};return result;
+    }catch(...){status.resources_drained=false;fail(status,RecoveryAdmissionError::Exception);return {};}
+#else
+    (void)receipt;(void)parent;(void)cancelled;(void)deadline;fail(status,RecoveryAdmissionError::Unsupported);return {};
+#endif
+}
+
 bool NativeRecoveryAdmission::current(const NativeCopyParent& parent) noexcept {
 #ifdef _WIN32
     try{
         if(!impl_||!impl_->state)return false;
         auto& s=*impl_->state;
-        const bool valid=&s.parent==&parent&&parent.native_handle()&&s.ready&&gate(s);
+        FILE_ID_INFO actual{};std::wstring path;
+        const bool valid=&s.parent==&parent&&parent.native_handle()&&s.ready&&
+            identity(reinterpret_cast<HANDLE>(parent.native_handle()),actual,path,true)&&equal_id(actual,s.parent_id)&&
+            path==s.parent_path&&private_acl(s,reinterpret_cast<HANDLE>(parent.native_handle()),true)&&gate(s);
         if(!valid){s.ready=false;s.lifetime.revoke();}
         return valid;
     }catch(...){if(impl_&&impl_->state){impl_->state->ready=false;impl_->state->lifetime.revoke();}return false;}

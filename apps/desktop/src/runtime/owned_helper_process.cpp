@@ -1,5 +1,6 @@
 #include "runtime/owned_helper_process.hpp"
 #include "runtime/helper_capture_channel.hpp"
+#include "runtime/helper_lifecycle_custody.hpp"
 #include "engine/vss_intent_admission.hpp"
 #include <atomic>
 #include "runtime/copy_detail/recovery_transfer_state.hpp"
@@ -37,6 +38,7 @@ bool helper_parse_unsigned(const std::wstring& value, unsigned long long& result
 struct OwnedHelperProcess::Impl {
     State state = State::NotStarted;
     bool child_started=false;
+    std::shared_ptr<HelperLifecycleCustody> lifecycle;
     std::unique_ptr<HelperCaptureChannel> channel;
     std::function<bool()> current;
     std::shared_ptr<detail::VssIntentAdmission> recovery;
@@ -48,7 +50,7 @@ struct OwnedHelperProcess::Impl {
     ~Impl() { if (process) CloseHandle(process); }
 #endif
     bool live_policy() noexcept {
-        if (std::this_thread::get_id() != owner || state != State::Running ||
+        if ((lifecycle&&lifecycle->cancelled()) || std::this_thread::get_id() != owner || state != State::Running ||
             std::chrono::steady_clock::now() >= deadline) return false;
         try { return current && current(); } catch (...) { return false; }
     }
@@ -60,6 +62,7 @@ OwnedHelperProcess::~OwnedHelperProcess() {
         // Bounded one resource-mode launch per controller process. Preserve the
         // original lock and real process handle if exit cannot be confirmed.
         // No force-kill, PID reopen, remote-handle close, or false drain receipt.
+        if(impl_->lifecycle&&!impl_->lifecycle->process_ended())impl_->lifecycle->unknown();
         (void)impl_.release();
         return;
     }
@@ -85,8 +88,21 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_recovery_diagnosti
     if(!o.diagnostic_recovery_enabled||!recovery){error="recovery diagnostic disabled or missing real guard";return {};}
     return start_impl(o,std::move(recovery),std::move(current),error);
 }
+std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_held_recovery_diagnostic(const Options& o,
+        std::shared_ptr<HelperLifecycleCustody> lifecycle,std::function<bool()> current,std::string& error) {
+    if(!lifecycle||!o.diagnostic_recovery_enabled||!lifecycle->recovery_||!lifecycle->claim(o.binding,o.deadline)) {
+        error="held helper custody unavailable";return {};
+    }
+    try {
+        auto result=start_impl(o,lifecycle->recovery_,std::move(current),error,lifecycle);
+        // A partially launched child is returned or retained by start_impl RAII.
+        // Only a still-Launching token can become NoChild.
+        lifecycle->no_child();return result;
+    }catch(...) { lifecycle->no_child();throw; }
+}
 std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_impl(const Options& o,
-        std::shared_ptr<detail::VssIntentAdmission> recovery,std::function<bool()> current,std::string& error) {
+        std::shared_ptr<detail::VssIntentAdmission> recovery,std::function<bool()> current,std::string& error,
+        std::shared_ptr<HelperLifecycleCustody> lifecycle) {
     error.clear();
     if (!o.diagnostic_transport_enabled) { error = "helper disabled"; return {}; }
     const auto now = std::chrono::steady_clock::now();
@@ -96,7 +112,7 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_impl(const Options
     try { if (!current()) { error = "holder revoked"; return {}; } }
     catch (...) { error = "holder check failed"; return {}; }
 #ifndef _WIN32
-    (void)recovery;error = "Windows helper unavailable"; return {};
+    (void)recovery;(void)lifecycle;error = "Windows helper unavailable"; return {};
 #else
     if(recovery){
         // Never grant directory/lock custody to an arbitrary Options executable.
@@ -112,7 +128,7 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_impl(const Options
     }
     const auto boot_expiry = GetTickCount64() + static_cast<ULONGLONG>(ms);
     auto p = std::make_unique<Impl>();
-    p->current = std::move(current); p->deadline = o.deadline;p->recovery=std::move(recovery);
+    p->lifecycle=std::move(lifecycle);p->current = std::move(current); p->deadline = o.deadline;p->recovery=std::move(recovery);
     auto pipe = WindowsPrivatePipe::create(error);
     if (!pipe) return {};
     const auto exe = o.executable.wstring();
@@ -131,7 +147,9 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_impl(const Options
             nullptr, o.executable.parent_path().c_str(), &si, &pi)) {
         error = "helper CreateProcess failed: " + std::to_string(GetLastError()); return {};
     }
-    result->impl_->process = pi.hProcess;result->impl_->child_started=true;CloseHandle(pi.hThread);
+    result->impl_->process = pi.hProcess;result->impl_->child_started=true;
+    if(result->impl_->lifecycle){result->impl_->lifecycle->started();result->impl_->lifecycle->observe_process(pi.hProcess);}
+    CloseHandle(pi.hThread);
     result->impl_->state = State::Running;
     const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(o.deadline - std::chrono::steady_clock::now()).count();
     const auto child_born = born(pi.hProcess);
@@ -160,7 +178,7 @@ OwnedHelperProcess::State OwnedHelperProcess::poll() noexcept {
 #ifdef _WIN32
     if (impl_->process) {
         const auto wait = WaitForSingleObject(impl_->process, 0);
-        if (wait == WAIT_OBJECT_0) { cancel(); impl_->state = State::ExitedUnqualified;impl_->transfer.child_exited(); }
+        if (wait == WAIT_OBJECT_0) { cancel(); impl_->state = State::ExitedUnqualified;impl_->transfer.child_exited();if(impl_->lifecycle)impl_->lifecycle->exited(); }
         else if (wait != WAIT_TIMEOUT) cancel();
     }
 #endif
