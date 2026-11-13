@@ -75,6 +75,12 @@ class BootstrapV2StoreTest {
         val adapter = BootstrapImportAdapter(context); val prepared = adapter.prepare("v2-job")
         rejects { adapter.stageBrowserState("v2-job", prepared.attemptId, binding.copy(user = "bob")) }
         val staged = adapter.stageBrowserState("v2-job", prepared.attemptId, binding)
+        val firstHost = BootstrapBrowserStateHost.resolve(context, "computer_bootstrap", prepared.dataDirectory, staged)
+        val restartedHost = BootstrapBrowserStateHost.resolve(context, "computer_bootstrap", prepared.dataDirectory)
+        assertEquals(firstHost.toString(), restartedHost.toString())
+        assertEquals("alice", restartedHost!!.getString("user"))
+        assertNull(BootstrapBrowserStateHost.resolve(context, "github", prepared.dataDirectory))
+        rejects { BootstrapBrowserStateHost.resolve(context, "github", prepared.dataDirectory, staged) }
         assertEquals(envelope, File(staged, "sidecar.json").readText())
         assertEquals(envelope, File(prepared.sourceDirectory, BootstrapBrowserState.PATH).readText())
         assertEquals("snapshot", org.json.JSONObject(File(staged, "receipt.json").readText()).getString("snapshot_id"))

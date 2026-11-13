@@ -321,8 +321,21 @@ class AndroidSetupManager(private val context: Context) {
                 }
             }
             if (task.source == BOOTSTRAP_SOURCE) checkBootstrapTarget(task) else stopRuntime(id)
+            var runtimeProjection: BootstrapRuntimeProjection.Attempt? = null
             val incoming = when {
-                task.source == BOOTSTRAP_SOURCE -> importBootstrap(id, task)
+                task.source == BOOTSTRAP_SOURCE -> {
+                    val original = importBootstrap(id, task)
+                    val current = requireNotNull(store.get(id))
+                    val adapter = BootstrapImportAdapter(context)
+                    val check = bootstrapCancellation(id)
+                    val prepared = adapter.reopen(current.bootstrapJobId, current.bootstrapAttemptId, false, check)
+                    if (prepared.job.version == 2) {
+                        val projection = BootstrapRuntimeProjection(context).create(adapter, current.bootstrapJobId, current.bootstrapAttemptId, check)
+                        runtimeProjection = projection
+                        store.update(id) { it.copy(stagingPath = projection.directory.absolutePath) }
+                        projection.directory
+                    } else original
+                }
                 task.stagingPath.isNotBlank() && File(task.stagingPath).isDirectory &&
                     (task.source != "github" || canReuseVerifiedSource(task)) -> File(task.stagingPath)
                 task.source == "github" -> downloadGithub(id, task)
@@ -335,9 +348,9 @@ class AndroidSetupManager(private val context: Context) {
                 "选定内容不是完整的酒馆源码目录"
             }
             val version = readVersion(incoming)
-            if (!dependenciesPrepared(incoming)) {
+            if (runtimeProjection != null || !dependenciesPrepared(incoming)) {
                 update(id, "dependencies", "dependencies", "正在为本机架构准备酒馆依赖")
-                prepareNpm(id, incoming, task.npmRegistry)
+                prepareNpm(id, incoming, task.npmRegistry, noBinLinks = runtimeProjection != null)
             }
             checkCancelled(id)
             require(dependenciesPrepared(incoming)) { "依赖准备未生成有效目录" }
@@ -346,8 +359,14 @@ class AndroidSetupManager(private val context: Context) {
             var browserStateStage: File? = null
             val dataRoot = if (task.source == BOOTSTRAP_SOURCE) {
                 val current = requireNotNull(store.get(id))
-                val prepared = BootstrapImportAdapter(context).reopen(current.bootstrapJobId, current.bootstrapAttemptId, true, bootstrapCancellation(id))
-                require(prepared.sourceDirectory.canonicalFile == incoming.canonicalFile)
+                val adapter = BootstrapImportAdapter(context)
+                val projection = runtimeProjection
+                val prepared = if (projection != null) {
+                    val verified = projection.admit(adapter, ::dependenciesPrepared, bootstrapCancellation(id))
+                    projection.requireReady(current.bootstrapJobId, current.bootstrapAttemptId, incoming)
+                    verified
+                } else adapter.reopen(current.bootstrapJobId, current.bootstrapAttemptId, true, bootstrapCancellation(id))
+                if (projection == null) require(prepared.sourceDirectory.canonicalFile == incoming.canonicalFile)
                 if (prepared.job.browserStateJson.isNotEmpty()) {
                     browserStateStage = BootstrapImportAdapter(context).stageBrowserState(current.bootstrapJobId, current.bootstrapAttemptId, bootstrapCancellation(id))
                 } else require(!File(incoming, BootstrapBrowserState.PATH).exists()) { "Browser sidecar lacks authenticated metadata" }
@@ -359,6 +378,12 @@ class AndroidSetupManager(private val context: Context) {
             coroutineContext.ensureActive()
             checkCancelled(id)
             if (task.source == BOOTSTRAP_SOURCE) checkBootstrapTarget(task)
+            runtimeProjection?.let { projection ->
+                val current = requireNotNull(store.get(id))
+                projection.admit(BootstrapImportAdapter(context), ::dependenciesPrepared, bootstrapCancellation(id))
+                projection.requireReady(current.bootstrapJobId, current.bootstrapAttemptId, incoming)
+                checkBootstrapTarget(current)
+            }
             switchSource(id, incoming, version, task)
             val port = EmbeddedHost.reserveFreshPort(context, runtime.instance().port)
             runtime.update {
@@ -753,7 +778,7 @@ class AndroidSetupManager(private val context: Context) {
         return candidates.single()
     }
 
-    private suspend fun prepareNpm(id: String, source: File, registry: String) {
+    private suspend fun prepareNpm(id: String, source: File, registry: String, noBinLinks: Boolean = false) {
         val archive = File(context.filesDir, "npm/npm.zip")
         val manifest = JSONObject(context.assets.open("embedded-components.json").bufferedReader().use { it.readText().removePrefix("\uFEFF") })
         if (!archive.isFile || !sha256(archive).equals(manifest.getString("npmDigest"), true)) {
@@ -809,7 +834,7 @@ class AndroidSetupManager(private val context: Context) {
             "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund",
             "--os=android", "--cpu=$cpu", "--registry=${registry.ifBlank { "https://registry.npmjs.org" }}",
             "--replace-registry-host=always",
-        )).toString())
+        ) + if (noBinLinks) listOf("--no-bin-links") else emptyList<String>()).toString())
         val outcome = EmbeddedHost.runTool(context, id, source, wrapper)
         coroutineContext.ensureActive()
         if (store.get(id)?.cancelRequested == true) throw CancellationException("依赖准备已取消")

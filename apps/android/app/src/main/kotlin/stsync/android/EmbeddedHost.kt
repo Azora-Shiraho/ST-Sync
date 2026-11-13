@@ -84,18 +84,7 @@ object EmbeddedHost {
         val tavern = instance.installPath.takeIf { it.isNotBlank() }?.let(::File) ?: File(root, "tavern")
         val data = instance.dataRoot.takeIf { it.isNotBlank() }?.let(::File) ?: File(root, "data")
         val config = File(root, "config.yaml")
-        val browserRestore = browserStateStage?.let { stage ->
-            val imports = File(context.filesDir, "embedded/bootstrap-imports").canonicalFile
-            require(stage.canonicalPath.startsWith(imports.path + File.separator) && stage.name == "browser-state-stage")
-            val file = BootstrapFiles.child(stage, "sidecar.json")
-            val receiptFile = BootstrapFiles.child(stage, "receipt.json")
-            require(receiptFile.length() in 1..65536)
-            val receipt = org.json.JSONObject(receiptFile.readText(Charsets.UTF_8))
-            require(file.length() in 1..BootstrapBrowserState.MAX_ENVELOPE.toLong() &&
-                BootstrapFiles.hash(file) == "sha256:" + receipt.getString("sidecar_sha256"))
-            org.json.JSONObject().put("path", file.absolutePath).put("sha256", receipt.getString("sidecar_sha256"))
-                .put("user", receipt.getJSONObject("binding").getString("user"))
-        }
+        val browserRestore = BootstrapBrowserStateHost.resolve(context, instance.source, data, browserStateStage)
         File(root, "instance-config.json").writeText(org.json.JSONObject()
             .put("installPath", tavern.absolutePath).put("dataRoot", data.absolutePath)
             .put("configPath", config.absolutePath).put("port", instance.port.takeIf { it > 0 } ?: 18884)
