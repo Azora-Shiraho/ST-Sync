@@ -44,8 +44,9 @@ public:
 public:
     explicit Impl(const std::filesystem::path& path) : path_(path) {
 #ifdef _WIN32
-        // Reject network/device namespaces before opening; no delete sharing
-        // keeps the captured directory from being renamed until work drains.
+        // Reject network/device namespaces before opening. Denying delete
+        // sharing is defense-in-depth, NOT a portable rename exclusion: modern
+        // Windows may rename anyway. matches() must reject any replacement.
         const auto& name = path.native();
         if (name.size() < 3 || name[1] != L':' || (name[2] != L'\\' && name[2] != L'/')) return;
         handle_ = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,

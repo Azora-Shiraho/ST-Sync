@@ -269,7 +269,6 @@ STSYNC_TEST(live_source_hold_retains_recovery_admission_until_worker_drains) {
     STSYNC_CHECK(detail::VssIntentAdmission::acquire(journal, error) != nullptr);
 }
 
-#ifndef _WIN32
 STSYNC_TEST(private_live_runner_same_path_directory_replacement_invalidates_observation) {
     QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
     const auto root = path_from_utf8(temp.path().toStdString());
@@ -282,14 +281,26 @@ STSYNC_TEST(private_live_runner_same_path_directory_replacement_invalidates_obse
     PrivateLiveRunnerTestAccess::bind_grant(runner, grants, grant);
     STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
     STSYNC_CHECK(runner.private_live_observed());
-    std::filesystem::rename(root / "source", root / "old");
-    std::filesystem::create_directory(root / "source");
+    std::error_code rename_error;
+    std::filesystem::rename(root / "source", root / "old", rename_error);
+    if (rename_error) {
+        // Some platforms deny rename while the handle is held; this is not a
+        // portable guarantee. A failed attempt must leave the original bound.
+        STSYNC_CHECK(std::filesystem::exists(root / "source"));
+        STSYNC_CHECK(!std::filesystem::exists(root / "old"));
+        STSYNC_CHECK(runner.private_live_observed());
+        std::cout << "[probe] runner rename denied by OS; original identity retained\n";
+        return;
+    }
+    STSYNC_CHECK(!std::filesystem::exists(root / "source"));
     STSYNC_CHECK(!runner.private_live_observed());
+    STSYNC_CHECK(std::filesystem::create_directory(root / "source"));
+    STSYNC_CHECK(!runner.private_live_observed());
+    std::cout << "[probe] runner rename succeeded; replacement identity rejected\n";
     const auto sent = process->sent.size();
     STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner, false).isEmpty());
     STSYNC_CHECK(process->sent.size() == sent && runner.maintenance() && process->stopped == 0);
 }
-#endif
 
 STSYNC_TEST(live_source_directory_rejects_missing_relative_and_regular_file) {
     QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
@@ -311,7 +322,7 @@ STSYNC_TEST(live_source_directory_does_not_claim_content_freeze) {
     STSYNC_CHECK(anchor->matches(root)); // Identity only, never writer exclusion.
 }
 #ifdef _WIN32
-STSYNC_TEST(live_source_directory_blocks_rename_until_final_owner_released) {
+STSYNC_TEST(live_source_directory_retained_identity_never_accepts_renamed_replacement) {
     QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
     const auto root = path_from_utf8(temp.path().toStdString());
     std::filesystem::create_directory(root / "source");
@@ -320,10 +331,25 @@ STSYNC_TEST(live_source_directory_blocks_rename_until_final_owner_released) {
     auto worker = anchor; anchor.reset();
     std::error_code error;
     std::filesystem::rename(root / "source", root / "old", error);
-    STSYNC_CHECK(error && worker->matches(root / "source"));
-    worker.reset(); error.clear();
-    std::filesystem::rename(root / "source", root / "old", error);
-    STSYNC_CHECK(!error);
+    if (error) {
+        STSYNC_CHECK(std::filesystem::exists(root / "source"));
+        STSYNC_CHECK(!std::filesystem::exists(root / "old"));
+        STSYNC_CHECK(worker->matches(root / "source"));
+        worker.reset(); error.clear();
+        std::filesystem::rename(root / "source", root / "old", error);
+        STSYNC_CHECK(!error);
+        std::cout << "[probe] directory rename denied until handle release\n";
+    } else {
+        STSYNC_CHECK(!std::filesystem::exists(root / "source"));
+        STSYNC_CHECK(!worker->matches(root / "source"));
+        STSYNC_CHECK(std::filesystem::create_directory(root / "source"));
+        STSYNC_CHECK(!worker->matches(root / "source"));
+        // A new capture sees the replacement; the retained old object does not.
+        const auto replacement = LiveSourceDirectory::capture(root / "source");
+        STSYNC_CHECK(replacement && replacement->matches(root / "source"));
+        STSYNC_CHECK(!worker->matches(root / "source"));
+        std::cout << "[probe] directory rename succeeded; old handle rejects replacement\n";
+    }
 }
 #else
 STSYNC_TEST(live_source_directory_rejects_replacement_and_symlink) {
