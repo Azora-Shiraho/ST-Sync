@@ -1,0 +1,25 @@
+{
+  "scope": "当前候选28资产校验与整应用Kotlin编译，不是APK或完整运行时验收",
+  "task": ":app:compileDebugKotlin",
+  "exitCode": 0,
+  "candidateAssetsGuard": "PASSED; official preBuild dependency, not skipped",
+  "baselineSha256": "c1aab426c64c4e2fcbba2f02c2acd0c175d7a223570eeccf922124c54ac8fc08",
+  "embeddedComponents": "仅候选28身份及sourceCommit诊断编译声明；缺完整runtime组件闭包",
+  "sourceRecovery": {
+    "path": "apps/android/app/src/main/kotlin/stsync/android/PrivateDiagnosticSource.kt",
+    "ref": "f72ff24",
+    "gitBlob": "2147a34c07ac2ff85b5e9c4ff318880b42806b6c"
+  },
+  "repairedBuildScript": "Android java DSL遮蔽全限定ZipFile；改为唯一import java.util.zip.ZipFile及ZipFile(file)",
+  "apkBuilt": false,
+  "installed": false,
+  "runtimeClosureVerified": false,
+  "deviceTested": false,
+  "productionEnabled": false,
+  "limitations": [
+    "PrivateDiagnosticSource仍保留已有candidate24诊断pin；未编造candidate28完整诊断manifest/control。",
+    "此结果验证Kotlin/Compose和Android资源编译任务，不覆盖JNI链接、打包、真实设备、Node/npm或生产启用。"
+  ],
+  "temporaryBuildRemoved": true,
+  "sharedSdkAndCachesRetained": true
+}

@@ -138,7 +138,7 @@ private class DesktopRoundTripSession : AutoCloseable {
         assertEquals("nested-tavern", fixture.getString("source_relative"))
         val summary = fixture.getJSONObject("summary")
         assertFalse(summary.getBoolean("live_transaction_consistency_proven")); assertFalse(summary.getBoolean("publishable"))
-        assertEquals("private_copy_with_rescan_not_live_transaction_snapshot", summary.getString("consistency"))
+        assertEquals("resource_stream_not_source_authority", summary.getString("consistency"))
         assertEquals("never", summary.getString("plugin_activation"))
         assertEquals(id, ready.getString("task_id")); assertEquals(id, readyB.getString("job_id"))
         assertEquals("ready", readyB.getString("op")); assertEquals("complete", fixture.getJSONObject("complete").getJSONObject("bootstrap").getString("op"))

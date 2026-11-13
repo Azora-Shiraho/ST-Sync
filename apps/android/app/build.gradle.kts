@@ -1,3 +1,4 @@
+import java.util.zip.ZipFile
 import java.security.MessageDigest
 // Application module of the ST-Sync Android app.
 //
@@ -209,7 +210,7 @@ val verifyCandidateAssets by tasks.registering {
             require(file.length() <= 16L * 1024 * 1024) { "Candidate archive too large" }
             val result = linkedMapOf<String, ByteArray>()
             var total = 0L
-            java.util.zip.ZipFile(file).use { zip ->
+            ZipFile(file).use { zip ->
                 val rows = zip.entries()
                 while (rows.hasMoreElements()) {
                     val entry = rows.nextElement()

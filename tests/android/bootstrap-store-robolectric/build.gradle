@@ -45,7 +45,7 @@ tasks.withType(Test).configureEach {
 def desktopRoundTrip = providers.gradleProperty('stsync.bootstrap.desktopRoundTrip').map { it == 'true' }.getOrElse(false)
 tasks.withType(Test).configureEach {
     if (desktopRoundTrip) {
-        include '**/DesktopBootstrapRoundTripTest.class'
+        include '**/DesktopBootstrapRoundTripTest.class', '**/DesktopBootstrapV2RoundTripTest.class'
         def fixtureExecutable = providers.gradleProperty('stsync.bootstrap.fixtureExecutable').orNull
         systemProperty 'stsync.bootstrap.fixtureExecutable', fixtureExecutable ?: ''
         systemProperty 'stsync.bootstrap.fixtureWorkRoot', layout.buildDirectory.dir('desktop-roundtrip-fixtures').get().asFile.absolutePath
@@ -56,6 +56,6 @@ tasks.withType(Test).configureEach {
             }
         }
     } else {
-        exclude '**/DesktopBootstrapRoundTripTest.class'
+        exclude '**/DesktopBootstrapRoundTripTest.class', '**/DesktopBootstrapV2RoundTripTest.class'
     }
 }
