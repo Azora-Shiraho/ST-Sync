@@ -56,14 +56,14 @@ class PreparationTests(unittest.TestCase):
     def test_fixed_outputs_and_qualification(self):
         result = module.prepare(self.source, self.output)
         self.assertEqual(result['outputCount'], 71)
-        self.assertEqual(result['patchCount'], 28)
+        self.assertEqual(result['patchCount'], 29)
         self.assertFalse(result['productionEnabled'])
         self.assertTrue(result['partialTree'])
         with zipfile.ZipFile(self.output / 'candidate-overlay.zip') as archive:
             self.assertEqual(len(archive.namelist()), 72)
             self.assertEqual(hashlib.sha256(archive.read('OFFLINE_FIXTURE_ONLY.json')).hexdigest(), module.MARKER)
         with zipfile.ZipFile(self.output / 'candidate-sources.zip') as archive:
-            self.assertEqual(sum(n.startswith('patches/') for n in archive.namelist()), 28)
+            self.assertEqual(sum(n.startswith('patches/') for n in archive.namelist()), 29)
             self.assertEqual(sum(n.startswith('upstream/') for n in archive.namelist()), 33)
             self.assertIn('LICENSE-AGPL-3.0.txt', archive.namelist())
     def test_shutdown_patch_is_included_in_sources_and_output(self):
@@ -76,6 +76,7 @@ class PreparationTests(unittest.TestCase):
             self.assertIn('patches/macro-engine-profile.patch', archive.namelist())
             self.assertIn('patches/startup-listener-order.patch', archive.namelist())
             self.assertIn('patches/version-page-ticket.patch', archive.namelist())
+            self.assertIn('patches/idle-chat-final-save.patch', archive.namelist())
         with zipfile.ZipFile(self.output / 'candidate-overlay.zip') as archive:
             main = archive.read('src/server-main.js').decode()
             script = archive.read('public/script.js').decode()

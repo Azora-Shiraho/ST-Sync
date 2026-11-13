@@ -20,7 +20,7 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "41d079b107c479e4c2dd13222ad6abf7571336460d45a4df11271cc0522cc33f"
+      "output_sha256": "9302933a452af342de592819294b6b750313eb9e0ced3e6302428913ec721bf7"
     },
     {
       "path": "public/scripts/PromptManager.js",
@@ -543,6 +543,10 @@
     {
       "path": "patches/held-browser-custody.patch",
       "sha256": "12131d74e4f98df4d46ec23e75e8c58ae42307d517798feaf14b02b89ecfd774"
+    },
+    {
+      "path": "patches/idle-chat-final-save.patch",
+      "sha256": "630e164b1eb3e20388f953a9666ea29bdeae9bccd12272e3ab76df0e374f4e61"
     }
   ]
 }

@@ -67,3 +67,26 @@ for (const mode of ['auto-parse','regex','macro','settings']) test('unsupported 
  else {c.candidate.freeze(c.div);if(mode==='auto-parse')c.power_user.reasoning={auto_parse:true};if(mode==='regex')c.extension_settings.regex=[{}];if(mode==='settings')c.power_user.trim_spaces=true;await assert.rejects(c.candidate.complete(),/unsupported|settings-changed/);}
  assert.equal(message.mes,'old');
 });
+
+test('normal chat without an editor performs a real strict save through the edit gate', async () => {
+    const {c,log,message}=setup(); c.this_edit_mes_id=-1; c.$=()=>({length:0});
+    c.candidate.freeze(null); const result=await c.candidate.complete();
+    c.candidate.assertCompleted(result); assert.equal(result.mode,'no-active-editor');
+    assert.equal(result.productionEligible,false); assert.equal(message.mes,'old');
+    assert.equal(log.filter(x=>x==='server').length,1);
+    assert.ok(log.includes('token')); assert.ok(log.includes('prompt'));
+});
+for(const failure of ['server','throw-server','token','prompt']) test('idle final save propagates '+failure,async()=>{
+    const {c}=setup({failure}); c.this_edit_mes_id=-1;c.$=()=>({length:0});c.candidate.freeze(null);
+    await assert.rejects(c.candidate.complete());
+});
+for(const kind of ['new-editor','chat-replaced','dom-editor']) test('idle final save rejects '+kind,async()=>{
+    const {c,log}=setup();c.this_edit_mes_id=-1;c.$=()=>({length:0});c.candidate.freeze(null);
+    if(kind==='new-editor') c.this_edit_mes_id=0;
+    if(kind==='chat-replaced') c.chat=[...c.chat];
+    if(kind==='dom-editor') c.$=()=>({length:1});
+    await assert.rejects(c.candidate.complete(),/context-changed/);assert.equal(log.includes('server'),false);
+});
+test('idle final save cannot be fabricated for missing chat or an active editor',()=>{
+    const {c}=setup(); c.$=()=>({length:0});assert.throws(()=>c.candidate.freeze(null),/context-missing/);
+});

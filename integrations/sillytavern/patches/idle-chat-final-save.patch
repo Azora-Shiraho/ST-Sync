@@ -1,0 +1,57 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -8407,6 +8407,39 @@
+ export function createMessageEditCompletionCandidate() {
+     return editCompletionGate.create((owner, finish) => finish(owner), div => {
+         if (selected_group) throw new Error('owned-edit-group-unsupported');
++        // A normal saved chat has no open editor. Use the same terminal edit
++        // gate and real strict save, rather than asking users to open an editor.
++        if (div === null) {
++            const chatId = getCurrentChatId();
++            const chatAtFreeze = chat;
++            const idle = () => this_edit_mes_id === -1 &&
++                $('.mes .edit_textarea, .mes .reasoning_edit_textarea').length === 0;
++            if (!chatId || !Array.isArray(chatAtFreeze) || !idle()) throw new Error('idle-chat-context-missing');
++            return async owner => {
++                const check = () => {
++                    editCompletionGate.assert(owner);
++                    if (selected_group || !idle() || chatAtFreeze !== chat || chatId !== getCurrentChatId())
++                        throw new Error('idle-chat-context-changed');
++                };
++                check();
++                if (!coreSaveScheduler.active) throw new Error('edit-save-scheduler-unsupported');
++                coreSaveScheduler.stop();
++                const drained = await coreSaveScheduler.drain();
++                if (drained?.schema !== 1 || drained.status !== 'saved' || drained.scope !== 'server-save-only' || drained.unresolved !== 0)
++                    throw new Error('idle-chat-scheduler-not-drained');
++                check();
++                const result = await saveChatConditionalImpl({ strict: true, assertContext: check });
++                check();
++                if (result?.schema !== 1 || result.status !== 'saved' || result.scope !== 'server-save-only')
++                    throw new Error(result?.reason || 'idle-chat-save-failed');
++                await saveTokenCache({ strict: true, editOwner: owner });
++                check();
++                await saveItemizedPrompts(chatId, { strict: true, editOwner: owner });
++                check();
++                return Object.freeze({ schema: 1, status: 'saved', scope: 'message-edit-prerequisite',
++                    mode: 'no-active-editor', productionEligible: false, fullApplicationConsistency: false, fullApplication: false });
++            };
++        }
+         if (power_user.reasoning?.auto_parse === true) throw new Error('owned-edit-reasoning-auto-parse-unsupported');
+         const chatId = getCurrentChatId();
+         const messageId = this_edit_mes_id;
+@@ -13020,11 +13053,12 @@
+     if (stsyncBrowserBindingsClaimed || !coreSaveScheduler.active) throw new Error('offline-browser-binding-unavailable');
+     requireCoreProfileReady(eventSource, [event_types.MESSAGE_EDITED, event_types.MESSAGE_UPDATED]);
+     const root = $('.mes').filter((_, node) => Number(node.getAttribute('mesid')) === Number(this_edit_mes_id)).find('.mes_edit_done');
+-    if (root.length !== 1 || !(this_edit_mes_id >= 0)) throw new Error('offline-single-active-message-editor-required');
++    const idle = this_edit_mes_id === -1 && $('.mes .edit_textarea, .mes .reasoning_edit_textarea').length === 0;
++    if (!idle && (root.length !== 1 || !(this_edit_mes_id >= 0))) throw new Error('offline-single-active-message-editor-required');
+     stsyncBrowserBindingsClaimed = true;
+     const capturedDocument = document;
+     return Object.freeze({ inputFence, scheduler: coreSaveScheduler, generation: normalGenerationLifecycle,
+-        edit: createMessageEditCompletionCandidate(), editRoot: root,
++        edit: createMessageEditCompletionCandidate(), editRoot: idle ? null : root,
+         browserCacheParticipant, draftStorageParticipant, accountStorageParticipant, coreStorageParticipant,
+         assertEventsReady: () => requireCoreProfileReady(eventSource, [event_types.MESSAGE_EDITED, event_types.MESSAGE_UPDATED]),
+         drainEvents: drainCoreGenerationEvents, abortEvents: abortCoreGenerationEvents,

@@ -1,0 +1,22 @@
+{
+  "candidate": 29,
+  "patches": 29,
+  "outputs": 71,
+  "baselineSha256": "1ebae57a2d52bdaf7840c3b0f6c16a44746c4a401748d7d9a11c347811b68da8",
+  "directEditTests": "26/26",
+  "preparationTests": "27/27",
+  "packagerTests": "16/16",
+  "broaderSuite": {
+    "passed": 983,
+    "total": 986,
+    "unresolved": [
+      "startup-css missing unchanged default/content/user.css",
+      "real-auth polling-budget actual409 expected204, cause unresolved",
+      "unix-stream listen EPERM"
+    ]
+  },
+  "nativeLocalEntry": "3 cpp strict production syntax-only passed; not linked/Windows executed",
+  "productionEnabled": false,
+  "apkBuilt": false,
+  "candidate29FullAppCompiled": false
+}
