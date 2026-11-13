@@ -1,4 +1,5 @@
 #pragma once
+#include "vss_snapshot_identity.hpp"
 
 #include <array>
 #include <cstdint>
@@ -6,14 +7,6 @@
 #include <string>
 
 namespace stsync::desktop::detail {
-using VssIdentifier = std::array<std::uint8_t, 16>;
-
-// Expected identities come from the requester's existing ownership record, not
-// network input or persisted diagnostic output. This record is not a capability.
-struct VssSnapshotExpectation {
-    VssIdentifier snapshot{}, snapshot_set{}, provider{};
-    std::wstring original_volume;
-};
 struct VssSnapshotMetadata {
     VssIdentifier snapshot{}, snapshot_set{}, provider{};
     std::wstring original_volume, device_object;

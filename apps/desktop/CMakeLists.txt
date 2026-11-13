@@ -32,7 +32,7 @@ set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/toolchain.cpp
     src/engine/vss_intent_journal.hpp
     src/engine/vss_intent_admission.hpp
-    src/engine/vss_snapshot_inspection.hpp
+    src/engine/vss_snapshot_identity.hpp
     src/engine/vss_async_completion.hpp
     src/engine/vss_async_completion.cpp
     src/engine/run_state.hpp

@@ -3,7 +3,7 @@
 #define NOMINMAX
 #define STSYNC_JOURNAL_RESTORE_NOMINMAX
 #endif
-#include "vss_snapshot_inspection.hpp"
+#include "vss_snapshot_identity.hpp"
 #include <filesystem>
 #include <string_view>
 #ifdef _WIN32
