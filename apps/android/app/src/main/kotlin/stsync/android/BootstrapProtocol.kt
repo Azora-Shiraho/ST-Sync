@@ -6,20 +6,78 @@ import java.security.MessageDigest
 
 internal object BootstrapProtocol {
     const val CAPABILITY = "instance.bootstrap.v1"
+    const val CAPABILITY_V2 = "instance.bootstrap.v2"
+    const val TREE_POLICY_V2 = "preserve-dependencies-v1"
+    fun validateVersion(version: Int, treePolicy: String = "") {
+        require((version == 1 && treePolicy.isEmpty()) || (version == 2 && treePolicy == TREE_POLICY_V2)) {
+            "Unsupported bootstrap version or tree policy"
+        }
+    }
+    // Codec support is not negotiation: callers must check BOTH capability sets
+    // and retain the selected version/policy in the job/recovery binding.
+    fun negotiated(local: Set<String>, peer: Set<String>, version: Int = 1): Boolean {
+        val capability = when (version) { 1 -> CAPABILITY; 2 -> CAPABILITY_V2; else -> return false }
+        return capability in local && capability in peer
+    }
+    fun wireVersion(value: JSONObject): Int {
+        val version = value.get("version")
+        require(version is Int)
+        val policy = if (value.has("tree_policy")) string(value, "tree_policy") else ""
+        validateVersion(version, policy)
+        require(version != 1 || !value.has("tree_policy"))
+        return version
+    }
+    data class Totals(val entries: Long, val files: Long, val directories: Long, val bytes: Long)
+    fun totals(value: JSONObject, version: Int = 1): Totals {
+        require(version == 1 || version == 2)
+        val files = decimal(value, "total_files"); val bytes = decimal(value, "total_bytes")
+        if (version == 1) {
+            require(!value.has("total_entries") && !value.has("total_directories"))
+            return Totals(files, files, 0, bytes)
+        }
+        val entries = decimal(value, "total_entries"); val directories = decimal(value, "total_directories")
+        require(entries >= files && entries - files == directories)
+        return Totals(entries, files, directories, bytes)
+    }
     // Enable only after the documented cross-device acceptance gate.
     const val RELEASE_ENABLED = false
     val categories = setOf("source", "user_data", "plugins", "other")
     private val excluded = setOf(".stsync", "_sync-report", ".git", "__pycache__", ".cache", "node_modules")
     private val reserved = Regex("(?i)^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$")
-    data class Entry(val id: Long, val path: String, val category: String, val objectId: String, val size: Long, val digest: String) {
-        fun json(): JSONObject = JSONObject().put("entry_id", id.toString()).put("path", path)
-            .put("category", category).put("object_id", objectId).put("size_bytes", size.toString()).put("digest", digest)
-        fun canonical(): String = canonical(json())
+    data class Entry(val id: Long, val path: String, val category: String, val objectId: String,
+        val size: Long, val digest: String, val kind: String = "file") {
+        fun json(version: Int = 1): JSONObject {
+            require(version == 1 || version == 2)
+            if (version == 1) {
+                require(kind == "file")
+                // Preserve the v1 serializer; its existing decoder validates.
+                return JSONObject().put("entry_id", id.toString()).put("path", path).put("category", category)
+                    .put("object_id", objectId).put("size_bytes", size.toString()).put("digest", digest)
+            }
+            require(id >= 0 && size >= 0 && category in BootstrapProtocol.categories)
+            pathV2(path)
+            val value = JSONObject().put("entry_id", id.toString()).put("path", path).put("category", category)
+            if (version == 2) value.put("kind", kind)
+            if (kind == "directory") {
+                require(version == 2 && objectId.isEmpty() && size == 0L && digest.isEmpty())
+                return value
+            }
+            require(kind == "file")
+            BootstrapProtocol.id(objectId); BootstrapProtocol.digest(digest)
+            return value.put("object_id", objectId).put("size_bytes", size.toString()).put("digest", digest)
+        }
+        fun canonical(version: Int = 1): String = canonical(json(version))
     }
     data class Scope(val peer: String, val job: String, val mapping: String, val root: String,
-        val sourceRelative: String, val categories: Set<String>, val maxBytes: Long, val maxFileBytes: Long, val reserveBytes: Long = 0) {
-        fun digest(): String = BootstrapFiles.digest(canonical(JSONObject().put("source_relative", sourceRelative)
-            .put("categories", JSONArray(categories.sorted())).put("mapping_id", mapping).put("root_id", root)).toByteArray(Charsets.UTF_8))
+        val sourceRelative: String, val categories: Set<String>, val maxBytes: Long, val maxFileBytes: Long,
+        val reserveBytes: Long = 0, val version: Int = 1, val treePolicy: String = "") {
+        fun digest(): String {
+            validateVersion(version, treePolicy)
+            val value = JSONObject().put("source_relative", sourceRelative)
+                .put("categories", JSONArray(categories.sorted())).put("mapping_id", mapping).put("root_id", root)
+            if (version == 2) value.put("version", 2).put("tree_policy", treePolicy)
+            return BootstrapFiles.digest(canonical(value).toByteArray(Charsets.UTF_8))
+        }
     }
     fun string(value: JSONObject, key: String): String = (value.get(key) as? String) ?: error("初始化字符串字段无效: $key")
     fun decimal(value: JSONObject, key: String): Long {
@@ -41,11 +99,26 @@ internal object BootstrapProtocol {
         }
         return value
     }
-    fun entry(value: JSONObject): Entry {
-        require(value.length() == 6)
-        return Entry(decimal(value, "entry_id"), path(string(value, "path")), string(value, "category").also {
-            require(it in categories)
-        }, id(string(value, "object_id")), decimal(value, "size_bytes"), digest(string(value, "digest")))
+    fun pathV2(value: String): String {
+        BootstrapFiles.path(value)
+        require(value.none { it in "<>\"|?*" }) { "初始化路径与 Windows 不兼容" }
+        require(value.split('/').none { reserved.matches(it.substringBefore('.')) ||
+            it.lowercase(java.util.Locale.ROOT) in setOf(".stsync", "_sync-report") }) {
+            "初始化路径包含保留内容"
+        }
+        return value
+    }
+    fun entry(value: JSONObject, version: Int = 1): Entry {
+        require(version == 1 || version == 2)
+        val kind = if (version == 1) "file" else string(value, "kind")
+        require(kind == "file" || (version == 2 && kind == "directory"))
+        require(value.length() == if (kind == "directory") 4 else if (version == 2) 7 else 6)
+        val entryId = decimal(value, "entry_id")
+        val path = if (version == 1) path(string(value, "path")) else pathV2(string(value, "path"))
+        val category = string(value, "category").also { require(it in categories) }
+        return if (kind == "directory") Entry(entryId, path, category, "", 0, "", kind)
+        else Entry(entryId, path, category, id(string(value, "object_id")),
+            decimal(value, "size_bytes"), digest(string(value, "digest")), kind)
     }
     fun key(path: String): String = path.map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
     fun compare(a: String, b: String): Int {

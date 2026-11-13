@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "tree_policy": "preserve-dependencies-v1",
+  "scope": {
+    "categories": [
+      "other",
+      "source"
+    ],
+    "mapping_id": "mapping",
+    "root_id": "root",
+    "source_relative": "",
+    "tree_policy": "preserve-dependencies-v1",
+    "version": 2
+  },
+  "scope_canonical": "{\"categories\":[\"other\",\"source\"],\"mapping_id\":\"mapping\",\"root_id\":\"root\",\"source_relative\":\"\",\"tree_policy\":\"preserve-dependencies-v1\",\"version\":2}",
+  "scope_digest": "sha256:c8aa6e765181a7663c0d8824bb7f462230761c3c020cb21b211bee27c9ed532a",
+  "entries": [
+    {
+      "kind": "directory",
+      "entry_id": "0",
+      "path": ".git",
+      "category": "other"
+    },
+    {
+      "kind": "directory",
+      "entry_id": "1",
+      "path": "node_modules",
+      "category": "other"
+    },
+    {
+      "kind": "file",
+      "entry_id": "2",
+      "path": "node_modules/a.js",
+      "category": "other",
+      "object_id": "payload",
+      "size_bytes": "3",
+      "digest": "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    }
+  ],
+  "entry_canonical": [
+    "{\"category\":\"other\",\"entry_id\":\"0\",\"kind\":\"directory\",\"path\":\".git\"}",
+    "{\"category\":\"other\",\"entry_id\":\"1\",\"kind\":\"directory\",\"path\":\"node_modules\"}",
+    "{\"category\":\"other\",\"digest\":\"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\",\"entry_id\":\"2\",\"kind\":\"file\",\"object_id\":\"payload\",\"path\":\"node_modules/a.js\",\"size_bytes\":\"3\"}"
+  ],
+  "index_digest": "sha256:fecab9892109ce6c1da2af48c21db6f71abedfbd857ed862e14105ad65aa2f94",
+  "totals": {
+    "total_entries": "3",
+    "total_files": "1",
+    "total_directories": "2",
+    "total_bytes": "3"
+  }
+}

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -157,4 +158,43 @@ STSYNC_TEST(bootstrap_errors_retain_standard_category_and_job_binding) {
     STSYNC_CHECK(parsed.category == e.category && parsed.detail == e.detail);
     STSYNC_CHECK(binding.op == "error" && binding.job_id == p.job_id && binding.snapshot_id.empty());
     STSYNC_CHECK(!bootstrap_error_from_json(to_json(e),parsed,binding));
+}
+
+STSYNC_TEST(bootstrap_v2_negotiation_and_policy_do_not_weaken_v1) {
+ auto p=prepare();p.version=2;p.tree_policy=std::string(kBootstrapTreePolicyV2);
+ CapabilitySet a,b;a.add(std::string(kBootstrapCapability));b.add(std::string(kBootstrapCapability));
+ STSYNC_CHECK(!bootstrap_negotiated(a,b,2));a.add(std::string(kBootstrapCapabilityV2));STSYNC_CHECK(!bootstrap_negotiated(a,b,2));
+ b.add(std::string(kBootstrapCapabilityV2));STSYNC_CHECK(bootstrap_negotiated(a,b,2));STSYNC_CHECK(!bootstrap_negotiated(a,b,3));
+ BootstrapMessage parsed;STSYNC_CHECK(bootstrap_from_json(bootstrap_to_json(p),MessageType::kTaskSubmit,parsed));STSYNC_CHECK_EQ(parsed.version,2U);
+ p.tree_policy="unknown";STSYNC_CHECK(!validate_bootstrap(p));p.tree_policy=std::string(kBootstrapTreePolicyV2);p.version=3;STSYNC_CHECK(!validate_bootstrap(p));
+ p.version=1;STSYNC_CHECK(!validate_bootstrap(p));
+ auto f=receipt(ready(prepare(),{entry(0)}),entry(0));f.entry.path="node_modules/a.js";STSYNC_CHECK(!validate_bootstrap(f));
+ f.version=2;f.tree_policy=std::string(kBootstrapTreePolicyV2);STSYNC_CHECK(validate_bootstrap(f));f.entry.path=".stsync/a";STSYNC_CHECK(!validate_bootstrap(f));
+}
+STSYNC_TEST(bootstrap_v2_shared_golden_and_directory_completion) {
+ std::ifstream input(std::string(STSYNC_FIXTURE_DIR)+"/bootstrap/v2-codec.json");std::ostringstream text;text<<input.rdbuf();auto fixture=parse_json(text.str());STSYNC_CHECK(fixture.has_value());
+ auto p=prepare();p.version=2;p.tree_policy=std::string(kBootstrapTreePolicyV2);p.categories={"source","other"};
+ STSYNC_CHECK_EQ(bootstrap_scope_digest(p),fixture->find("scope_digest")->as_string());
+ BootstrapEntry d0{0,".git","other","","",0,"directory"},d1{1,"node_modules","other","","",0,"directory"};
+ BootstrapEntry f{2,"node_modules/a.js","other","payload","sha256:"+stsync::core::sha256_hex("abc"),3,"file"};
+ std::vector<BootstrapEntry> entries{d0,d1,f};stsync::core::Sha256 hash;
+ for(std::size_t i=0;i<entries.size();++i){auto line=bootstrap_index_line(entries[i],2);STSYNC_CHECK_EQ(line,std::string(fixture->find("entry_canonical")->as_array()[i].as_string())+"\n");hash.update(line);}
+ auto r=p;r.op="ready";r.snapshot_id="snapshot";r.total_entries=3;r.total_files=1;r.total_directories=2;r.total_bytes=3;r.scope_digest=bootstrap_scope_digest(p);r.index_digest="sha256:"+stsync::core::to_lower_hex(hash.finish());
+ STSYNC_CHECK_EQ(r.index_digest,fixture->find("index_digest")->as_string());BootstrapVerifier v(p,r);STSYNC_CHECK(v.valid());
+ auto pg=page(r,entries);BootstrapMessage decoded;STSYNC_CHECK(bootstrap_from_json(bootstrap_to_json(pg),MessageType::kManifestResponse,decoded));STSYNC_CHECK(decoded.entries==entries);
+ STSYNC_CHECK(v.accept_page(decoded));STSYNC_CHECK(v.accept_verified_directory(d0));STSYNC_CHECK(v.accept_verified_directory(d1));STSYNC_CHECK(v.accept_verified(receipt(r,f),3,f.digest));STSYNC_CHECK(v.complete(completion(r)));
+ BootstrapVerifier missing(p,r);STSYNC_CHECK(missing.accept_page(pg));STSYNC_CHECK(!missing.accept_verified(receipt(r,f),3,f.digest));
+ auto fake=receipt(r,d0);STSYNC_CHECK(!validate_bootstrap(fake));auto downgraded=pg;downgraded.version=1;downgraded.tree_policy.clear();STSYNC_CHECK(!validate_bootstrap(downgraded));
+ BootstrapVerifier mixed(p,r);pg.tree_policy="unknown";STSYNC_CHECK(!mixed.accept_page(pg));
+}
+STSYNC_TEST(bootstrap_v2_rejects_mixed_fields_directory_blobs_and_wrong_totals) {
+ auto p=prepare();p.version=2;p.tree_policy=std::string(kBootstrapTreePolicyV2);p.categories={"source","other"};
+ BootstrapEntry dir{0,"empty","other","","",0,"directory"};auto r=p;r.op="ready";r.snapshot_id="snapshot";r.total_entries=1;r.total_directories=1;r.total_files=0;r.total_bytes=0;r.scope_digest=bootstrap_scope_digest(p);r.index_digest="sha256:"+stsync::core::sha256_hex(bootstrap_index_line(dir,2));
+ STSYNC_CHECK(validate_bootstrap(r));BootstrapVerifier verifier(p,r);STSYNC_CHECK(verifier.accept_page(page(r,{dir})));STSYNC_CHECK(verifier.accept_verified_directory(dir));STSYNC_CHECK(verifier.complete(completion(r)));
+ auto bad=r;bad.total_files=1;STSYNC_CHECK(!validate_bootstrap(bad));bad=r;bad.total_directories=2;STSYNC_CHECK(!validate_bootstrap(bad));
+ dir.object_id="fake";STSYNC_CHECK(!validate_bootstrap(page(r,{dir})));dir.object_id.clear();dir.size_bytes=1;STSYNC_CHECK(!validate_bootstrap(page(r,{dir})));
+ auto wire=bootstrap_to_json(p);auto body=wire.find("bootstrap")->as_object();body.erase(std::remove_if(body.begin(),body.end(),[](const auto& x){return x.first=="tree_policy";}),body.end());BootstrapMessage decoded;
+ STSYNC_CHECK(!bootstrap_from_json(replace(wire,"bootstrap",JsonValue::object(body)),MessageType::kTaskSubmit,decoded));
+ auto one=prepare();wire=bootstrap_to_json(one);body=wire.find("bootstrap")->as_object();body.emplace_back("tree_policy",JsonValue::string(std::string(kBootstrapTreePolicyV2)));
+ STSYNC_CHECK(!bootstrap_from_json(replace(wire,"bootstrap",JsonValue::object(body)),MessageType::kTaskSubmit,decoded));
 }
