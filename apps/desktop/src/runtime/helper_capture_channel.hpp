@@ -1,0 +1,38 @@
+#pragma once
+#include "runtime/windows_private_pipe.hpp"
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace stsync::desktop {
+// Denial-only freshness checks over an already mutually authenticated pipe.
+// A positive reply is NOT source/writer authority, a lease, or a cleanup receipt.
+// One owner thread; no overlapping calls. The fixed deadline cannot be renewed.
+class HelperCaptureChannel final {
+public:
+    enum class Side { Controller, Helper };
+    HelperCaptureChannel(std::unique_ptr<WindowsPrivatePipe>, Side,
+        std::string binding_sha256, std::chrono::steady_clock::time_point deadline);
+    ~HelperCaptureChannel();
+    HelperCaptureChannel(const HelperCaptureChannel&) = delete;
+    HelperCaptureChannel& operator=(const HelperCaptureChannel&) = delete;
+    // Helper side: invoke at each native operation boundary, including finish.
+    bool check();
+    // Controller side: the callback must check the actual held job on its owner
+    // thread. It is called before receive, after receive and after send.
+    bool serve_check(const std::function<bool()>& still_current);
+    void revoke() noexcept;
+private:
+    bool current() const noexcept;
+    std::uint32_t remaining() const noexcept;
+    std::string frame(bool response) const;
+    std::unique_ptr<WindowsPrivatePipe> pipe_;
+    const Side side_;
+    const std::string binding_;
+    const std::chrono::steady_clock::time_point deadline_;
+    std::uint64_t sequence_ = 1;
+    bool revoked_ = false;
+};
+}

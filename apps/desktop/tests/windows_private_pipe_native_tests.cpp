@@ -2,11 +2,14 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "runtime/windows_private_pipe.hpp"
+#include "runtime/helper_capture_channel.hpp"
+#include <chrono>
 #include <iostream>
 #include <string>
 #include <thread>
 #include <vector>
 using stsync::desktop::WindowsPrivatePipe;
+using stsync::desktop::HelperCaptureChannel;
 namespace {
 int checks = 0;
 void check(bool value, const char* what) {
@@ -44,6 +47,17 @@ int wmain(int argc, wchar_t** argv) {
         const auto ticks = std::stoull(argv[4]);
         auto pipe = WindowsPrivatePipe::connect_parent(address, pid, ticks, error);
         if (std::wstring(argv[5]) == L"reject") return !pipe && !error.empty() ? 0 : 3;
+        const std::wstring mode(argv[5]);
+        if (mode == L"capture" || mode == L"capture-wrong-binding") {
+            if (!pipe) return 10;
+            HelperCaptureChannel channel(std::move(pipe), HelperCaptureChannel::Side::Helper,
+                std::string(64, mode == L"capture" ? 'a' : 'b'),
+                std::chrono::steady_clock::now() + std::chrono::seconds(5));
+            if (mode == L"capture-wrong-binding")
+                return !channel.check() && !channel.check() ? 0 : 11;
+            if (!channel.check() || !channel.check()) return 12;
+            return !channel.check() && !channel.check() ? 0 : 13;
+        }
         if (!pipe || !pipe->receive_line(frame, 5000, error) ||
             !pipe->send_line(frame, 5000, error)) return 4;
         // Keep the actual client alive until the server has consumed its reply.
@@ -132,6 +146,33 @@ int wmain(int argc, wchar_t** argv) {
         Child child(executable, target->address(), args);
         check(WaitForSingleObject(child.pi.hProcess, 5000) == WAIT_OBJECT_0, "wrong-server-exited");
         DWORD exit = 99; check(GetExitCodeProcess(child.pi.hProcess, &exit) && exit == 0, "wrong-server-pid-rejected");
+    }
+    for (const bool wrong_binding : {false, true}) {
+        auto pipe = WindowsPrivatePipe::create(error); check(pipe != nullptr, "capture-channel-create");
+        const auto args = L" " + std::to_wstring(GetCurrentProcessId()) + L" " +
+            std::to_wstring(born(GetCurrentProcess())) +
+            (wrong_binding ? L" capture-wrong-binding" : L" capture");
+        Child child(executable, pipe->address(), args);
+        check(pipe->accept_owned_child(child.pi.hProcess, born(child.pi.hProcess), 5000, error), "capture-owned-peer");
+        HelperCaptureChannel channel(std::move(pipe), HelperCaptureChannel::Side::Controller,
+            std::string(64, 'a'), std::chrono::steady_clock::now() + std::chrono::seconds(5));
+        int checks_current = 0;
+        const auto current = [&] { ++checks_current; return true; };
+        if (wrong_binding) {
+            check(!channel.serve_check(current), "capture-binding-mismatch");
+            check(checks_current == 1, "capture-no-check-after-wrong-frame");
+        } else {
+            check(channel.serve_check(current), "capture-first-bound-check");
+            check(channel.serve_check(current), "capture-second-bound-check");
+            check(checks_current == 6, "capture-three-real-checks-per-boundary");
+            // Read the third request before revoking: this proves the client
+            // consumed reply two, rather than racing DisconnectNamedPipe.
+            int deny_calls = 0;
+            check(!channel.serve_check([&] { return ++deny_calls < 2; }), "capture-revoked-holder");
+        }
+        check(!channel.serve_check(current), "capture-never-revive");
+        check(WaitForSingleObject(child.pi.hProcess, 5000) == WAIT_OBJECT_0, "capture-child-exited");
+        DWORD exit = 99; check(GetExitCodeProcess(child.pi.hProcess, &exit) && exit == 0, "capture-child-result");
     }
     check(!WindowsPrivatePipe::connect_parent("\\\\remote\\pipe\\x", GetCurrentProcessId(), born(GetCurrentProcess()), error), "client-remote-path-rejected");
     std::cout << checks << " Windows native pipe checks passed\n";

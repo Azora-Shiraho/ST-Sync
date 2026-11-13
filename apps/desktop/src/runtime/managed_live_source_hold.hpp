@@ -6,6 +6,7 @@
 
 namespace stsync::desktop::detail { class VssIntentAdmission; }
 namespace stsync::desktop {
+class HelperCaptureChannel;
 // Session-owned lifecycle custody, NOT complete-state qualification. The actual
 // runner holds the live process; this owner holds the directory task until all
 // outstanding runner work drains, including when this object is destroyed.
@@ -22,6 +23,11 @@ public:
     void cancel();
     bool observed() const;
     bool authorize_publication(QString* error) const;
+    // Owner-thread-only identity for denial checks over an authenticated helper
+    // pipe. Never source authority, and does not extend this holder's lifetime.
+    std::string helper_capture_binding() const;
+    bool helper_capture_current(const std::string& expected_binding) const;
+    bool serve_helper_capture_check(HelperCaptureChannel&, const std::string& expected_binding) const;
     Phase phase() const { return m_phase; }
 private:
     friend struct PrivateLiveRunnerTestAccess;

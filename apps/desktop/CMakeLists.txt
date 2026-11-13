@@ -61,6 +61,7 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/run_store.cpp
     src/runtime/process_handle.hpp
     src/runtime/process_handle.cpp
+    src/runtime/helper_capture_channel.cpp
     src/runtime/windows_private_pipe.hpp
     src/runtime/windows_private_pipe.cpp
     src/runtime/service_probe.hpp
@@ -170,6 +171,7 @@ set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_
 set_property(TARGET stsync_desktop_support PROPERTY INTERFACE_STSYNC_VSS_HELPER_PROCESS FALSE)
 set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_VSS_HELPER_PROCESS)
 add_library(stsync_owned_vss_helper_runtime STATIC EXCLUDE_FROM_ALL
+    src/runtime/helper_capture_channel.cpp src/runtime/windows_private_pipe.cpp
     src/runtime/owned_snapshot_driver.cpp src/runtime/owned_vss_capture.cpp
     src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp
     src/runtime/native_copy_parent.cpp src/runtime/native_private_leaf.cpp
@@ -183,7 +185,7 @@ set_property(TARGET stsync_owned_vss_helper_runtime PROPERTY INTERFACE_STSYNC_VS
 set_property(TARGET stsync_owned_vss_helper_runtime APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_VSS_HELPER_PROCESS)
 if(WIN32)
     target_compile_definitions(stsync_owned_vss_helper_runtime PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(stsync_owned_vss_helper_runtime PRIVATE VssApi Ole32 Advapi32)
+    target_link_libraries(stsync_owned_vss_helper_runtime PRIVATE VssApi Ole32 Advapi32 Bcrypt)
 endif()
 
 qt_add_resources(STSYNC_APPLICATION_ICON_RESOURCES resources/application_icon.qrc)
@@ -315,6 +317,15 @@ if(STSYNC_BUILD_TESTS)
     target_include_directories(stsync_private_copy_native_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime")
     target_link_libraries(stsync_private_copy_native_probe PRIVATE stsync_owned_vss_helper_runtime)
     set_target_properties(stsync_private_copy_native_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    # Synthetic pipe implementation is linked only into this isolated policy target.
+    add_executable(stsync_helper_capture_channel_tests EXCLUDE_FROM_ALL
+        src/runtime/helper_capture_channel.cpp tests/helper_capture_channel_policy_tests.cpp
+        "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
+    target_include_directories(stsync_helper_capture_channel_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests/unit")
+    set_target_properties(stsync_helper_capture_channel_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME desktop_helper_capture_channel_policy COMMAND stsync_helper_capture_channel_tests)
+    set_tests_properties(desktop_helper_capture_channel_policy PROPERTIES TIMEOUT 30 LABELS "desktop;helper;synthetic")
     add_executable(stsync_owned_vss_helper_tests EXCLUDE_FROM_ALL
         tests/owned_snapshot_driver_tests.cpp tests/capture_revocation_tests.cpp
         "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")

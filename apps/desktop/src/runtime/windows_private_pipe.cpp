@@ -247,3 +247,34 @@ bool WindowsPrivatePipe::receive_line(std::string& json, std::uint32_t timeout, 
 }
 }
 #endif
+#if !defined(_WIN32)
+namespace stsync::desktop {
+struct WindowsPrivatePipe::Impl {};
+WindowsPrivatePipe::WindowsPrivatePipe(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+WindowsPrivatePipe::~WindowsPrivatePipe() = default;
+namespace {
+bool unsupported_private_pipe(std::string& error) {
+    error = "Windows private pipe is unavailable on this platform";
+    return false;
+}
+}
+std::unique_ptr<WindowsPrivatePipe> WindowsPrivatePipe::create(std::string& error) {
+    unsupported_private_pipe(error); return {};
+}
+std::unique_ptr<WindowsPrivatePipe> WindowsPrivatePipe::connect_parent(const std::string&,
+        std::uint32_t, std::uint64_t, std::string& error) {
+    unsupported_private_pipe(error); return {};
+}
+const std::string& WindowsPrivatePipe::address() const { static const std::string empty; return empty; }
+bool WindowsPrivatePipe::accept_owned_child(void*, std::uint64_t, std::uint32_t, std::string& error) {
+    return unsupported_private_pipe(error);
+}
+bool WindowsPrivatePipe::send_line(std::string_view, std::uint32_t, std::string& error) {
+    return unsupported_private_pipe(error);
+}
+bool WindowsPrivatePipe::receive_line(std::string& output, std::uint32_t, std::string& error) {
+    output.clear(); return unsupported_private_pipe(error);
+}
+void WindowsPrivatePipe::close() {}
+}
+#endif

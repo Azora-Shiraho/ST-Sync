@@ -1,6 +1,10 @@
 #include "runtime/managed_live_source_hold.hpp"
+#include "runtime/helper_capture_channel.hpp"
 #include <QThread>
 #include <QUuid>
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
 
 namespace stsync::desktop {
 ManagedLiveSourceHold::ManagedLiveSourceHold(TavernRunner& runner, TaskController& tasks, QObject* parent,
@@ -59,6 +63,31 @@ void ManagedLiveSourceHold::completed(const QString& operation, const QString& e
         cancel(); return;
     }
     m_phase = Phase::Observed;
+}
+std::string ManagedLiveSourceHold::helper_capture_binding() const {
+    // No cross-thread reads of the held job. The controller must dispatch to
+    // this QObject's owner thread, never invoke this from the native helper.
+    if (QThread::currentThread() != thread() || !observed()) return {};
+    const auto& live = *m_runner->m_privateLive;
+    if (!live.grants || !live.grant || !live.source_directory) return {};
+    const QJsonArray fields{QStringLiteral("stsync-held-capture-v1"), live.owner,
+        live.job, live.user, live.grant_epoch, live.page, live.stored,
+        QString::number(live.spec_revision), QString::number(live.generation),
+        m_reservation, live.grant->peer};
+    return QCryptographicHash::hash(QJsonDocument(fields).toJson(QJsonDocument::Compact),
+        QCryptographicHash::Sha256).toHex().toStdString();
+}
+bool ManagedLiveSourceHold::helper_capture_current(const std::string& expected_binding) const {
+    if (expected_binding.size() != 64) return false;
+    const auto actual = helper_capture_binding();
+    return !actual.empty() && actual == expected_binding;
+}
+bool ManagedLiveSourceHold::serve_helper_capture_check(HelperCaptureChannel& channel,
+        const std::string& expected_binding) const {
+    if (!helper_capture_current(expected_binding)) { channel.revoke(); return false; }
+    return channel.serve_check([this, &expected_binding] {
+        return helper_capture_current(expected_binding);
+    });
 }
 bool ManagedLiveSourceHold::authorize_publication(QString* error) const {
     // Do not turn lifecycle custody or an HTTP/browser ACK into source proof.

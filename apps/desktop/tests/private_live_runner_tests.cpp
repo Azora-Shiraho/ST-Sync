@@ -386,3 +386,40 @@ STSYNC_TEST(live_source_directory_custody_survives_cancel_until_worker_drains) {
     PrivateLiveRunnerTestAccess::drained(runner);
     STSYNC_CHECK(anchor.expired());
 }
+
+STSYNC_TEST(live_source_hold_helper_binding_requires_real_grant_and_retains_publication_denial) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    TavernRunner runner(RunStore(path_from_utf8((temp.path() + "/runs").toStdString())));
+    TaskController tasks;
+    auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
+    STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
+    ManagedLiveSourceHold hold(runner, tasks);
+    PrivateLiveRunnerTestAccess::adopt(hold, runner, tasks);
+    STSYNC_CHECK(hold.observed());
+    STSYNC_CHECK(hold.helper_capture_binding().empty());
+    STSYNC_CHECK(!hold.helper_capture_current(std::string(64, 'a')));
+    QString error;
+    STSYNC_CHECK(!hold.authorize_publication(&error));
+}
+STSYNC_TEST(live_source_hold_helper_binding_rechecks_actual_grant_and_fixed_deadline) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    TavernRunner runner(RunStore(path_from_utf8((temp.path() + "/runs").toStdString())));
+    TaskController tasks;
+    auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
+    auto grants = std::make_shared<NativeShareStore>(temp.path() + "/shares");
+    NativeShareMapping grant; QString error;
+    STSYNC_CHECK(grants->grant("peer", temp.path(), &grant, &error));
+    PrivateLiveRunnerTestAccess::bind_grant(runner, grants, grant);
+    STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
+    ManagedLiveSourceHold hold(runner, tasks);
+    PrivateLiveRunnerTestAccess::adopt(hold, runner, tasks);
+    const auto binding = hold.helper_capture_binding();
+    STSYNC_CHECK(binding.size() == 64 && hold.helper_capture_current(binding));
+    STSYNC_CHECK(!hold.helper_capture_current(binding + "0"));
+    auto changed = binding; changed.front() = changed.front() == '0' ? '1' : '0';
+    STSYNC_CHECK(!hold.helper_capture_current(changed));
+    PrivateLiveRunnerTestAccess::expire(runner);
+    STSYNC_CHECK(!hold.helper_capture_current(binding));
+    STSYNC_CHECK(hold.helper_capture_binding().empty());
+    STSYNC_CHECK(!hold.authorize_publication(&error));
+}
