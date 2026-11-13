@@ -14,3 +14,9 @@
 ## 仍然不成立的能力
 
 目录 anchor 不是不可变副本，不锁定子文件，不排除应用或外部写者。浏览器本地屏障、跨进程可信发行、VSS 与真实传输绑定仍待完成。ManagedLiveSourceHold 与 NativeBootstrapSource 的发布拒绝没有改动，不能据此发布完整 Beta。
+
+## Windows 首轮构建问题与头隔离修复
+
+49114e4 的 Windows 严格构建在 runtime_tests.cpp 失败：公开目录头导入 windows.h，提前加载 winsock.h，随后 ws2def.h 报 sockaddr C2011，winsock2.h 的 fd_set/timeval 重复。现将所有平台头、句柄与实现移动到单独 cpp 的 PImpl，公共头只保留标准库声明；Windows cpp 内单独设置 WIN32_LEAN_AND_MEAN/NOMINMAX。目录捕获、身份比对及关闭语义不变。CMake 运行时源表包含新 cpp。
+
+修复后 Linux C++20 Wall/Wextra/Werror/pedantic 独立编译链接及真实目录替换、符号链接拒绝通过；Windows 严格重构建及定向测试交本机验证，结果另记。此前 Windows 待验证声明不能读成通过。

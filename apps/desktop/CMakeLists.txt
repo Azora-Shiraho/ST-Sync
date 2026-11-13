@@ -67,6 +67,7 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/service_probe.cpp
     src/runtime/tavern_runner.hpp
     src/runtime/tavern_runner.cpp
+    src/runtime/live_source_directory.cpp
     src/runtime/task_controller.hpp
     src/runtime/task_controller.cpp
     src/runtime/managed_live_source_hold.hpp
