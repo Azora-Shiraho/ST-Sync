@@ -1,0 +1,17 @@
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR) 
+-- DG3 引擎已登记：dg3_acceptance 参与链接
+-- ST-Sync 0.1.1
+--   generator        : Ninja
+--   build type       : Debug
+--   compiler         : GNU 14.2.0
+--   desktop app      : ON
+--   tests            : ON
+--   jni bridge       : OFF
+--   qt6              : not found
+-- Configuring done (1.7s)
+CMake Error: The INTERFACE_STSYNC_VSS_HELPER_PROCESS property of "stsync_owned_vss_helper_runtime" does
+not agree with the value of STSYNC_VSS_HELPER_PROCESS already determined
+for "stsync_desktop".
+
+-- Generating done (0.4s)
+CMake Generate step failed.  Build files cannot be regenerated correctly.

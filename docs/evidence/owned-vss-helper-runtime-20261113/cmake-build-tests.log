@@ -1,0 +1,76 @@
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR) 
+-- DG3 引擎已登记：dg3_acceptance 参与链接
+-- ST-Sync 0.1.1
+--   generator        : Ninja
+--   build type       : Debug
+--   compiler         : GNU 14.2.0
+--   desktop app      : ON
+--   tests            : ON
+--   jni bridge       : OFF
+--   qt6              : not found
+-- Configuring done (1.4s)
+-- Generating done (0.5s)
+-- Build files have been written to: /tmp/owned-vss-component-build
+[1/9] Building CXX object apps/desktop/CMakeFiles/stsync_owned_vss_helper_runtime.dir/src/runtime/owned_snapshot_driver.cpp.o
+[2/9] Building CXX object apps/desktop/CMakeFiles/stsync_owned_vss_helper_runtime.dir/src/engine/vss_async_completion.cpp.o
+[3/9] Building CXX object apps/desktop/CMakeFiles/stsync_owned_vss_helper_runtime.dir/src/engine/vss_snapshot_inspection.cpp.o
+[4/9] Building CXX object apps/desktop/CMakeFiles/stsync_owned_vss_helper_tests.dir/__/__/tests/unit/test_main.cpp.o
+[5/9] Building CXX object apps/desktop/CMakeFiles/stsync_owned_vss_helper_runtime.dir/src/runtime/owned_vss_capture.cpp.o
+[6/9] Linking CXX static library apps/desktop/libstsync_owned_vss_helper_runtime.a
+[7/9] Building CXX object apps/desktop/CMakeFiles/stsync_owned_vss_helper_tests.dir/tests/capture_revocation_tests.cpp.o
+[8/9] Building CXX object apps/desktop/CMakeFiles/stsync_owned_vss_helper_tests.dir/tests/owned_snapshot_driver_tests.cpp.o
+[9/9] Linking CXX executable apps/desktop/stsync_owned_vss_helper_tests
+UpdateCTestConfiguration  from :/tmp/owned-vss-component-build/DartConfiguration.tcl
+Test project /tmp/owned-vss-component-build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 20
+    Start 20: desktop_owned_vss_helper_policy
+
+20: Test command: /tmp/owned-vss-component-build/apps/desktop/stsync_owned_vss_helper_tests
+20: Working Directory: /tmp/owned-vss-component-build/apps/desktop
+20: Test timeout computed to be: 30
+20: [pass] vss_requester_success_is_drained_inspected_aborted_and_precisely_cleaned
+20: [pass] vss_requester_initialization_failure_never_starts_snapshot
+20: [pass] vss_requester_sync_failure_after_start_is_retained_not_retried
+20: [pass] vss_requester_pre_cancel_never_starts_snapshot
+20: [pass] vss_requester_cancel_drains_late_finish_before_release_or_cleanup
+20: [pass] vss_requester_query_error_does_not_release_until_terminal
+20: [pass] vss_requester_missing_query_output_is_not_terminal
+20: [pass] vss_requester_wrong_snapshot_or_query_unknown_never_deletes
+20: [pass] vss_requester_abort_failure_retains_without_delete
+20: [pass] vss_requester_failed_delete_reply_is_reconciled_without_retry
+20: [pass] vss_requester_still_present_or_unknown_after_delete_is_retained
+20: [pass] vss_requester_absence_after_success_is_not_valid_source
+20: [pass] vss_requester_native_is_unsupported_on_linux_without_filesystem_access
+20: [pass] vss_requester_cancel_after_set_aborts_without_beginning_creation
+20: [pass] vss_requester_abort_failure_before_creation_is_retained
+20: [pass] vss_requester_capture_occurs_only_between_verified_snapshot_and_cleanup
+20: [pass] vss_requester_capture_failure_still_precisely_cleans_snapshot
+20: [pass] vss_requester_no_capture_after_stop_or_unqualified_snapshot
+20: [pass] vss_requester_late_cancel_after_capture_survives_cleanup
+20: [pass] vss_requester_unknown_source_drain_forbids_abort_delete_release
+20: [pass] capture_revocation_uses_real_cancel_and_cannot_be_reset
+20: [pass] capture_revocation_missing_checker_is_never_current
+20: [pass] capture_revocation_throw_cannot_escape_or_later_recover
+20: [pass] capture_revocation_changed_binding_never_regrants
+20: [pass] capture_revocation_expired_fixed_deadline_never_calls_checker
+20: [pass] capture_default_outcome_is_not_confirmed_drained
+20: 26 case(s) executed
+1/1 Test #20: desktop_owned_vss_helper_policy ...   Passed    0.00 sec
+
+The following tests passed:
+	desktop_owned_vss_helper_policy
+
+100% tests passed out of 1
+
+Label Time Summary:
+desktop      =   0.00 sec*proc (1 test)
+helper       =   0.00 sec*proc (1 test)
+synthetic    =   0.00 sec*proc (1 test)
+
+Total Test time (real) =   0.01 sec

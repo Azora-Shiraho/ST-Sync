@@ -165,6 +165,24 @@ set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_
 set_property(TARGET stsync_desktop_support PROPERTY INTERFACE_STSYNC_RECEIVE_HASH_GATE_BUILD FALSE)
 set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_RECEIVE_HASH_GATE_BUILD)
 
+# This component belongs only in a dedicated one-shot helper process. It is
+# excluded from the GUI source list and from the default build.
+set_property(TARGET stsync_desktop_support PROPERTY INTERFACE_STSYNC_VSS_HELPER_PROCESS FALSE)
+set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_VSS_HELPER_PROCESS)
+add_library(stsync_owned_vss_helper_runtime STATIC EXCLUDE_FROM_ALL
+    src/runtime/owned_snapshot_driver.cpp src/runtime/owned_vss_capture.cpp
+    src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp)
+target_include_directories(stsync_owned_vss_helper_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_definitions(stsync_owned_vss_helper_runtime PRIVATE
+    STSYNC_OWNED_VSS_HELPER_BUILD=1 STSYNC_BOOTSTRAP_PRODUCTION_BUILD=1)
+set_target_properties(stsync_owned_vss_helper_runtime PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+set_property(TARGET stsync_owned_vss_helper_runtime PROPERTY INTERFACE_STSYNC_VSS_HELPER_PROCESS TRUE)
+set_property(TARGET stsync_owned_vss_helper_runtime APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_VSS_HELPER_PROCESS)
+if(WIN32)
+    target_compile_definitions(stsync_owned_vss_helper_runtime PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(stsync_owned_vss_helper_runtime PRIVATE VssApi Ole32)
+endif()
+
 qt_add_resources(STSYNC_APPLICATION_ICON_RESOURCES resources/application_icon.qrc)
 
 set(STSYNC_DESKTOP_SOURCES
@@ -270,6 +288,15 @@ set_target_properties(stsync_desktop PROPERTIES
 qt_finalize_executable(stsync_desktop)
 
 if(STSYNC_BUILD_TESTS)
+    add_executable(stsync_owned_vss_helper_tests EXCLUDE_FROM_ALL
+        tests/owned_snapshot_driver_tests.cpp tests/capture_revocation_tests.cpp
+        "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
+    target_include_directories(stsync_owned_vss_helper_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime" "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_link_libraries(stsync_owned_vss_helper_tests PRIVATE stsync_owned_vss_helper_runtime)
+    set_target_properties(stsync_owned_vss_helper_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME desktop_owned_vss_helper_policy COMMAND stsync_owned_vss_helper_tests)
+    set_tests_properties(desktop_owned_vss_helper_policy PROPERTIES TIMEOUT 30 LABELS "desktop;helper;synthetic")
     add_library(stsync_desktop_test_support STATIC
         ${STSYNC_DESKTOP_ENGINE_SOURCES}
         ${STSYNC_DESKTOP_RUNTIME_SOURCES})
