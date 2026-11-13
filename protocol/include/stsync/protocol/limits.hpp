@@ -139,6 +139,7 @@ const char* to_string(ErrorCategory category);
 // Capability names fixed at S0. Unknown required capability keeps the matching
 // operation unavailable instead of silently degrading.
 namespace capability {
+inline constexpr std::string_view kInstanceBootstrapScope = "instance.bootstrap.scope.v1";
 inline constexpr std::string_view kInstanceBootstrapV2 = "instance.bootstrap.v2";
 inline constexpr std::string_view kInstanceBootstrap = "instance.bootstrap.v1";
 inline constexpr std::string_view kIdentityCompare = "identity.compare.v1";
