@@ -614,9 +614,19 @@ ProcessStartResult start_process(const ProcessStartRequest& request) {
         if (!private_pipe) return result;
         variables.erase(std::remove_if(variables.begin(), variables.end(), [](const auto& pair) {
             const auto key = utf8_to_wide(pair.first);
-            return _wcsicmp(key.c_str(), L"STSYNC_PRIVATE_WINDOWS_PIPE") == 0;
+            return _wcsicmp(key.c_str(), L"STSYNC_PRIVATE_WINDOWS_PIPE") == 0 ||
+                _wcsicmp(key.c_str(), L"STSYNC_PRIVATE_WINDOWS_PARENT_PID") == 0 ||
+                _wcsicmp(key.c_str(), L"STSYNC_PRIVATE_WINDOWS_PARENT_CREATION") == 0;
         }), variables.end());
+        FILETIME parent_created{}, parent_exit{}, parent_kernel{}, parent_user{};
+        if (!GetProcessTimes(GetCurrentProcess(), &parent_created, &parent_exit, &parent_kernel, &parent_user) ||
+            filetime_ticks(parent_created) == 0) {
+            result.error = "无法验证私有通道父进程身份，未启动子进程。";
+            return result;
+        }
         variables.emplace_back("STSYNC_PRIVATE_WINDOWS_PIPE", private_pipe->address());
+        variables.emplace_back("STSYNC_PRIVATE_WINDOWS_PARENT_PID", std::to_string(GetCurrentProcessId()));
+        variables.emplace_back("STSYNC_PRIVATE_WINDOWS_PARENT_CREATION", std::to_string(filetime_ticks(parent_created)));
     }
     std::vector<wchar_t> environment;
     if (!variables.empty()) environment = build_environment_block(variables);

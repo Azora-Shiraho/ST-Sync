@@ -20,8 +20,8 @@ std::uint64_t born(HANDLE handle) {
 }
 struct Child {
     PROCESS_INFORMATION pi{};
-    Child(const std::wstring& exe, const std::string& address) {
-        std::wstring cmd = L"\"" + exe + L"\" --client \"" + std::wstring(address.begin(), address.end()) + L"\"";
+    Child(const std::wstring& exe, const std::string& address, const std::wstring& extra = L"") {
+        std::wstring cmd = L"\"" + exe + L"\" --client \"" + std::wstring(address.begin(), address.end()) + L"\"" + extra;
         STARTUPINFOW startup{}; startup.cb = sizeof(startup);
         check(CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
             nullptr, nullptr, &startup, &pi) != 0, "child-start");
@@ -31,6 +31,20 @@ struct Child {
 };
 }
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 6 && std::wstring(argv[1]) == L"--client") {
+        const std::wstring wide(argv[2]);
+        const std::string address(wide.begin(), wide.end());
+        std::string error, frame;
+        const auto pid = static_cast<std::uint32_t>(std::stoul(argv[3]));
+        const auto ticks = std::stoull(argv[4]);
+        auto pipe = WindowsPrivatePipe::connect_parent(address, pid, ticks, error);
+        if (std::wstring(argv[5]) == L"reject") return !pipe && !error.empty() ? 0 : 3;
+        if (!pipe || !pipe->receive_line(frame, 5000, error) ||
+            !pipe->send_line(frame, 5000, error)) return 4;
+        // Keep the actual client alive until the server has consumed its reply.
+        if (!pipe->receive_line(frame, 5000, error) || frame != "done") return 5;
+        return !pipe->receive_line(frame, 5000, error) ? 0 : 6;
+    }
     if (argc == 3 && std::wstring(argv[1]) == L"--client") {
         HANDLE pipe = CreateFileW(argv[2], GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (pipe == INVALID_HANDLE_VALUE) return 2;
@@ -80,5 +94,40 @@ int wmain(int argc, wchar_t** argv) {
         check(pipe->accept_owned_child(child.pi.hProcess, born(child.pi.hProcess), 5000, error), "accept-read-timeout");
         check(!pipe->receive_line(response, 10, error) && response.empty(), "read-timeout-drained");
     }
+    {
+        auto pipe = WindowsPrivatePipe::create(error); check(pipe != nullptr, "create-native-helper");
+        const auto args = L" " + std::to_wstring(GetCurrentProcessId()) + L" " +
+            std::to_wstring(born(GetCurrentProcess())) + L" echo";
+        Child child(executable, pipe->address(), args);
+        check(pipe->accept_owned_child(child.pi.hProcess, born(child.pi.hProcess), 5000, error), "mutual-owned-identities");
+        check(pipe->send_line("native-helper-frame", 5000, error), "helper-native-send");
+        check(pipe->receive_line(response, 5000, error) && response == "native-helper-frame", "helper-native-roundtrip");
+        check(pipe->send_line("done", 5000, error), "helper-native-terminal");
+        pipe->close();
+        check(WaitForSingleObject(child.pi.hProcess, 5000) == WAIT_OBJECT_0, "helper-native-exited");
+        DWORD exit = 99; check(GetExitCodeProcess(child.pi.hProcess, &exit) && exit == 0, "helper-native-success");
+    }
+    {
+        auto pipe = WindowsPrivatePipe::create(error); check(pipe != nullptr, "create-wrong-parent-birth");
+        const auto args = L" " + std::to_wstring(GetCurrentProcessId()) + L" " +
+            std::to_wstring(born(GetCurrentProcess()) + 1) + L" reject";
+        Child child(executable, pipe->address(), args);
+        check(WaitForSingleObject(child.pi.hProcess, 5000) == WAIT_OBJECT_0, "wrong-parent-birth-exited");
+        DWORD exit = 99; check(GetExitCodeProcess(child.pi.hProcess, &exit) && exit == 0, "wrong-parent-birth-rejected");
+    }
+    {
+        auto pipe = WindowsPrivatePipe::create(error); check(pipe != nullptr, "create-wrong-parent-pid");
+        // The expected process is alive with a correct birth, but did not create
+        // this pipe. The client must verify the kernel's actual server PID too.
+        Child other(executable, pipe->address());
+        const auto args = L" " + std::to_wstring(other.pi.dwProcessId) + L" " +
+            std::to_wstring(born(other.pi.hProcess)) + L" reject";
+        // Use a different unconnected pipe: the first child already took its pipe.
+        auto target = WindowsPrivatePipe::create(error); check(target != nullptr, "create-wrong-server");
+        Child child(executable, target->address(), args);
+        check(WaitForSingleObject(child.pi.hProcess, 5000) == WAIT_OBJECT_0, "wrong-server-exited");
+        DWORD exit = 99; check(GetExitCodeProcess(child.pi.hProcess, &exit) && exit == 0, "wrong-server-pid-rejected");
+    }
+    check(!WindowsPrivatePipe::connect_parent("\\\\remote\\pipe\\x", GetCurrentProcessId(), born(GetCurrentProcess()), error), "client-remote-path-rejected");
     std::cout << checks << " Windows native pipe checks passed\n";
 }

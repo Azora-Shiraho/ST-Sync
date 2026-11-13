@@ -10,6 +10,11 @@ namespace stsync::desktop {
 class WindowsPrivatePipe final {
 public:
     static std::unique_ptr<WindowsPrivatePipe> create(std::string& error);
+    // Native helper endpoint. Verifies the actual named-pipe server PID and
+    // the retained server process creation time; this is transport identity,
+    // never a source/publication grant. No network paths or reconnects.
+    static std::unique_ptr<WindowsPrivatePipe> connect_parent(const std::string& address,
+        std::uint32_t parent_pid, std::uint64_t parent_creation_ticks, std::string& error);
     ~WindowsPrivatePipe();
     WindowsPrivatePipe(const WindowsPrivatePipe&) = delete;
     WindowsPrivatePipe& operator=(const WindowsPrivatePipe&) = delete;

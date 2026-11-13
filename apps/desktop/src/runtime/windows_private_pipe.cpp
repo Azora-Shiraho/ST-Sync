@@ -116,6 +116,38 @@ std::unique_ptr<WindowsPrivatePipe> WindowsPrivatePipe::create(std::string& erro
     impl->name = std::move(name);
     return std::unique_ptr<WindowsPrivatePipe>(new WindowsPrivatePipe(std::move(impl)));
 }
+std::unique_ptr<WindowsPrivatePipe> WindowsPrivatePipe::connect_parent(
+    const std::string& address, std::uint32_t parent_pid, std::uint64_t ticks, std::string& error) {
+    error.clear();
+    constexpr std::string_view prefix = "\\\\.\\pipe\\STSync-private-";
+    if (!parent_pid || parent_pid == GetCurrentProcessId() || !ticks ||
+        address.size() != prefix.size() + 64 || !address.starts_with(prefix) ||
+        address.find_first_not_of("0123456789abcdef", prefix.size()) != std::string::npos) {
+        fail(error, "pipe-parent-input", ERROR_INVALID_PARAMETER); return {};
+    }
+    auto impl = std::make_unique<Impl>();
+    // Reopen only to verify an expected parent identity, never for process
+    // termination. Retention plus creation time prevents PID-reuse acceptance.
+    impl->child.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, parent_pid);
+    impl->born = ticks;
+    impl->attempted = true;
+    if (!impl->child.value || creation(impl->child.value) != ticks ||
+        WaitForSingleObject(impl->child.value, 0) != WAIT_TIMEOUT) {
+        fail(error, "pipe-parent-identity", ERROR_ACCESS_DENIED); return {};
+    }
+    const std::wstring wide(address.begin(), address.end());
+    impl->pipe.value = CreateFileW(wide.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+        OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+    if (impl->pipe.value == INVALID_HANDLE_VALUE) { fail(error, "pipe-parent-connect"); return {}; }
+    ULONG actual_pid = 0;
+    if (!GetNamedPipeServerProcessId(impl->pipe.value, &actual_pid) || actual_pid != parent_pid ||
+        creation(impl->child.value) != ticks || WaitForSingleObject(impl->child.value, 0) != WAIT_TIMEOUT) {
+        fail(error, "pipe-server-identity", ERROR_ACCESS_DENIED); return {};
+    }
+    impl->name = address;
+    impl->connected = true;
+    return std::unique_ptr<WindowsPrivatePipe>(new WindowsPrivatePipe(std::move(impl)));
+}
 const std::string& WindowsPrivatePipe::address() const { return impl_->name; }
 void WindowsPrivatePipe::close() {
     impl_->connected = false;
