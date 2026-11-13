@@ -1,0 +1,99 @@
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -1,4 +1,4 @@
+-import {createBrowserStateRestore} from './stsync/browser-state-restore.mjs';
++import {createBrowserStateRestore,BrowserRestorePageSession} from './stsync/browser-state-restore.mjs';
+ import { ACCESS_LOG_SCOPE } from './stsync/access-log-lifecycle.mjs';
+ import { createHeartbeatLifecycle, HEARTBEAT_SCOPE } from './stsync/heartbeat-lifecycle.mjs';
+ import { pinnedAuthorization } from './stsync/pinned-authorization.mjs';
+@@ -128,6 +128,9 @@
+ if (stsyncCommandEnabled && (process.env.STSYNC_OFFLINE_SCOPED_DRAIN !== '1' || process.env.STSYNC_OFFLINE_CONTROL_TRANSPORT === '1' || cliArgs.listen || cliArgs.basicAuthMode || cliArgs.disableCsrf)) throw new Error('isolated-command-profile-required');
+ const stsyncControlEnabled = process.env.STSYNC_OFFLINE_CONTROL_TRANSPORT === '1';
+ const stsyncScopedDrainEnabled = process.env.STSYNC_OFFLINE_SCOPED_DRAIN === '1';
++const stsyncRestoreEnabled = Boolean(process.env.STSYNC_BROWSER_STATE_RESTORE);
++if(stsyncRestoreEnabled && cliArgs.disableCsrf)throw new Error('restore-csrf-required');
++const stsyncRestorePageSession=stsyncRestoreEnabled?new BrowserRestorePageSession():null;
+ const stsyncPageFence = (stsyncControlEnabled || stsyncScopedDrainEnabled || process.env.STSYNC_OFFLINE_PAGE_FENCE === '1') ? new CandidatePageFence() : null;
+ // Explicit candidate startup activation, before preSetupTasks can initialize stats.
+ const stsyncStatsDrain = (stsyncScopedDrainEnabled || process.env.STSYNC_OFFLINE_STATS_DRAIN === '1') ? enableStatsDrain() : null;
+@@ -288,17 +291,17 @@
+ 
+ // Static files
+ // Host index page
+-app.get(stsyncPageFence ? ['/', '/index.html'] : '/', cacheBuster.middleware, async (request, response) => {
++app.get((stsyncPageFence || stsyncRestorePageSession) ? ['/', '/index.html'] : '/', cacheBuster.middleware, async (request, response) => {
+     if (shouldRedirectToLogin(request)) {
+         const query = request.url.split('?')[1];
+         const redirectUrl = query ? `/login?${query}` : '/login';
+         return response.redirect(redirectUrl);
+     }
+ 
+-    if (stsyncPageFence) {
++    if (stsyncPageFence || stsyncRestorePageSession) {
+         try {
+             const template = await fs.promises.readFile(path.join(serverDirectory, 'public', 'index.html'), 'utf8');
+-            const html = stsyncPageFence.renderDocument(request, stsyncPrivateHost ? stsyncPrivateHost.template(template) : template, { controlTransport: stsyncControlEnabled || stsyncCommandEnabled });
++            const html = (stsyncPageFence || stsyncRestorePageSession).renderDocument(request, stsyncPrivateHost ? stsyncPrivateHost.template(template) : template, { controlTransport: stsyncControlEnabled || stsyncCommandEnabled });
+             if (stsyncPrivateHost) stsyncPrivateHost.register(request, html);
+             response.set('Cache-Control', 'no-store, max-age=0');
+             response.set('Pragma', 'no-cache');
+@@ -340,7 +343,7 @@
+ // Already behind cookie-session, setUserData and csrf-sync; before writer fencing.
+ if (stsyncControl) app.use('/api/stsync-control', stsyncControl.handle);
+ if (stsyncCommand) app.use('/api/stsync-scoped-command', stsyncCommand.handle);
+-if (stsyncCommand) app.use('/api/stsync-browser-state', createBrowserStateRestore({pageFence:stsyncPageFence,origin:process.env.STSYNC_OFFLINE_CONTROL_ORIGIN}));
++if (stsyncCommand || stsyncRestoreEnabled) app.use('/api/stsync-browser-state', createBrowserStateRestore({pageFence:stsyncPageFence || stsyncRestorePageSession,origin:stsyncRestoreEnabled?process.env.STSYNC_BROWSER_STATE_ORIGIN:process.env.STSYNC_OFFLINE_CONTROL_ORIGIN}));
+ // Revocation is not a data writer: logout must remain reachable after drain.
+ // Other account changes still pass through the existing writer fence.
+ if (stsyncCommand) app.use('/api/users', (request, response, next) => {
+--- a/src/stsync/browser-state-restore.mjs
++++ b/src/stsync/browser-state-restore.mjs
+@@ -1,27 +1,43 @@
+ // SPDX-License-Identifier: Apache-2.0
+ import fs from 'node:fs';
+-import {createHash} from 'node:crypto';
++import {createHash,randomBytes} from 'node:crypto';
++import pathModule from 'node:path';
+ import {validateEnvelopeShape,MAX_STATE_BYTES} from '../../public/scripts/stsync-browser-state-wire.mjs';
++// Restore-only page identity does not enable the offline writer fence.
++export class BrowserRestorePageSession {
++    renderDocument(req,html){
++        if(!req.session||!req.user?.profile?.handle||html.split('<head>').length!==2||html.includes('name="stsync-page-ticket"'))throw Error('restore-page');
++        const ticket=randomBytes(32).toString('base64url');
++        req.session.stsyncRestorePage={ticket,user:req.user.profile.handle};
++        return html.replace('<head>',`<head>\n<meta name="stsync-page-ticket" content="${ticket}">`);
++    }
++    controlDocument(ticket,user,session){
++        if(!session?.stsyncRestorePage||session.stsyncRestorePage.ticket!==ticket||session.stsyncRestorePage.user!==user)throw Error('restore-page');
++    }
++}
+ export function createBrowserStateRestore({pageFence,origin,env=process.env}) {
+     const path=env.STSYNC_BROWSER_STATE_RESTORE,expected=env.STSYNC_BROWSER_STATE_SHA256,user=env.STSYNC_BROWSER_STATE_USER;
+-    let bytes,sha,claimed,done=false;
++    let bytes,sha,claimed,done=false,consumedPath;
++    const receipt=()=>JSON.stringify({schema:1,sidecarSha256:sha,targetUser:user});
+     if(path){
+-        if(!expected||!(/^[a-f0-9]{64}$/).test(expected)||!user)throw Error('restore-context-required');
++        if(!origin||new URL(origin).origin!==origin||!['127.0.0.1','localhost','[::1]'].includes(new URL(origin).hostname)||!expected||!(/^[a-f0-9]{64}$/).test(expected)||!user)throw Error('restore-context-required');
+         const fd=fs.openSync(path,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+         try{const stat=fs.fstatSync(fd);if(!stat.isFile()||stat.size<1||stat.size>MAX_STATE_BYTES)throw Error('restore-size');bytes=fs.readFileSync(fd);}finally{fs.closeSync(fd);}
+         sha=createHash('sha256').update(bytes).digest('hex');if(sha!==expected)throw Error('restore-hash');
+         const text=bytes.toString('utf8');if(!Buffer.from(text).equals(bytes))throw Error('restore-utf8');const e=JSON.parse(text);validateEnvelopeShape(e);if(createHash('sha256').update(e.payloadJson).digest('hex')!==e.sha256||e.binding.user!==user)throw Error('restore-binding');
++        consumedPath=pathModule.join(pathModule.dirname(path),'consumed.json');
++        try{const fd=fs.openSync(consumedPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let prior;try{if(!fs.fstatSync(fd).isFile()||fs.fstatSync(fd).size>1024)throw Error('restore-receipt');prior=fs.readFileSync(fd,'utf8');}finally{fs.closeSync(fd);}if(prior!==receipt())throw Error('restore-consumed-binding');done=true;bytes=undefined;}catch(error){if(error.code!=='ENOENT')throw error;}
+     }
+     return async(req,res)=>{
+         res.set('Cache-Control','no-store');
+         try{
+             if(req.method!=='POST'||!['/restore','/ack'].includes(req.path)||req.headers.origin!==origin||req.headers['sec-fetch-site']!=='same-origin'||req.headers['content-type']!=='application/json'||!req.session?.csrfToken||req.headers['x-csrf-token']!==req.session.csrfToken)throw Error('restore-auth');
+             const handle=req.user?.profile?.handle,session=req.session?.stsyncDocumentSession,document=req.headers['x-stsync-page'];
+-            pageFence.controlDocument(document,handle,session);
++            pageFence.controlDocument(document,handle,pageFence instanceof BrowserRestorePageSession?req.session:session);
+             if(!bytes)return res.status(204).end();
+             if(handle!==user||done||(claimed&&(claimed.document!==document||claimed.session!==session)))throw Error('restore-owner');
+             if(req.path==='/restore'){if(!req.body||Object.keys(req.body).length)throw Error('restore-body');claimed={document,session};return res.type('application/json').send(bytes);}
+-            if(!claimed||Object.keys(req.body??{}).join()!=='sha256'||req.body.sha256!==sha)throw Error('restore-ack');done=true;bytes=undefined;return res.status(204).end();
++            if(!claimed||Object.keys(req.body??{}).join()!=='sha256'||req.body.sha256!==sha)throw Error('restore-ack');const fd=fs.openSync(consumedPath,'wx',0o600);try{fs.writeFileSync(fd,receipt());fs.fsyncSync(fd);}finally{fs.closeSync(fd);}const directory=fs.openSync(pathModule.dirname(consumedPath),'r');try{fs.fsyncSync(directory);}finally{fs.closeSync(directory);}done=true;bytes=undefined;return res.status(204).end();
+         }catch{return res.status(409).json({error:'browser-state-restore-denied'});}
+     };
+ }

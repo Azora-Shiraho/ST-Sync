@@ -85,9 +85,11 @@ object EmbeddedHost {
         val data = instance.dataRoot.takeIf { it.isNotBlank() }?.let(::File) ?: File(root, "data")
         val config = File(root, "config.yaml")
         val browserRestore = BootstrapBrowserStateHost.resolve(context, instance.source, data, browserStateStage)
+        val runtimePort = instance.port.takeIf { it > 0 } ?: 18884
+        require(runtimePort in 1..65535) { "Invalid embedded runtime port" }
         File(root, "instance-config.json").writeText(org.json.JSONObject()
             .put("installPath", tavern.absolutePath).put("dataRoot", data.absolutePath)
-            .put("configPath", config.absolutePath).put("port", instance.port.takeIf { it > 0 } ?: 18884)
+            .put("configPath", config.absolutePath).put("port", runtimePort)
             .put("browserStateRestore", browserRestore ?: org.json.JSONObject.NULL)
             .toString())
         File(root, "host.js").writeText("""
@@ -99,10 +101,13 @@ object EmbeddedHost {
             delete process.env.STSYNC_BROWSER_STATE_RESTORE;
             delete process.env.STSYNC_BROWSER_STATE_SHA256;
             delete process.env.STSYNC_BROWSER_STATE_USER;
+            delete process.env.STSYNC_BROWSER_STATE_ORIGIN;
+            if(!Number.isInteger(instance.port)||instance.port<1||instance.port>65535)throw Error('invalid-runtime-port');
             if(instance.browserStateRestore){
                 process.env.STSYNC_BROWSER_STATE_RESTORE=instance.browserStateRestore.path;
                 process.env.STSYNC_BROWSER_STATE_SHA256=instance.browserStateRestore.sha256;
                 process.env.STSYNC_BROWSER_STATE_USER=instance.browserStateRestore.user;
+                process.env.STSYNC_BROWSER_STATE_ORIGIN='http://127.0.0.1:'+String(instance.port);
             }
             const originalFetch=globalThis.fetch;
             globalThis.fetch=async function(resource,options){

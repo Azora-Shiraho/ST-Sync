@@ -141,5 +141,16 @@ test('private restore binds actual authenticated page, verified file digest and 
   assert.equal((await req('/ack',{sha256:'0'.repeat(64)})).status,409);
   assert.equal((await req('/ack',{sha256:hash(raw)})).status,204);
   assert.equal((await req('/restore',{})).status,204);
+  assert.equal(await fs.readFile(path.join(dir,'consumed.json'),'utf8'),JSON.stringify({schema:1,sidecarSha256:hash(raw),targetUser:'fixture'}));
+  assert.doesNotThrow(()=>createBrowserStateRestore({pageFence:f.pageFence,origin:'http://localhost',env}));
+  await fs.writeFile(path.join(dir,'consumed.json'),'tampered');
+  assert.throws(()=>createBrowserStateRestore({pageFence:f.pageFence,origin:'http://localhost',env}));
  }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
+
+test('restore-only page registration requires no offline command and refresh invalidates old ticket',async()=>{
+ const {BrowserRestorePageSession}=await import(new URL('src/stsync/browser-state-restore.mjs',runtime));
+ const fence=new BrowserRestorePageSession(),req={session:{},user:{profile:{handle:'user'}}};
+ const read=()=>fence.renderDocument(req,'<head></head>').match(/content="([^"]+)"/)[1];
+ const first=read();fence.controlDocument(first,'user',req.session);const next=read();assert.notEqual(first,next);assert.throws(()=>fence.controlDocument(first,'user',req.session));fence.controlDocument(next,'user',req.session);assert.throws(()=>fence.controlDocument(next,'other',req.session));
 });

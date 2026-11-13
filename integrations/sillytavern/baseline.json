@@ -320,7 +320,7 @@
       "path": "src/server-main.js",
       "input_sha256": "567d8a9d52e70816e74f119409933f2b42ad03132d7ef01f8db3ae145c2fe7bf",
       "input_git_blob": "bcf5bed8d6248af1db5ed0d59796e2c284bde95b",
-      "output_sha256": "277106f49f93f8fe8a5844ad4ceecd243d2d6959f51af2148083ccb6b116fbb8"
+      "output_sha256": "0553f3633095ad8b2d1ebdf70f211f2654ae768fb299ba4f52b643cecebb86b1"
     },
     {
       "path": "src/stsync/access-log-lifecycle.mjs",
@@ -446,7 +446,7 @@
       "path": "src/stsync/browser-state-restore.mjs",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "1ac514ab97f0e0ee7cfa7c77c7bc860f63de9e0411644eea0883e8e389676318"
+      "output_sha256": "5fe3bb0040c814cba6fd6c1b08ad72426a3b74e2a4e3ec2987360816e3641e1e"
     }
   ],
   "patches": [
@@ -569,6 +569,10 @@
     {
       "path": "patches/browser-state-sidecar.patch",
       "sha256": "ca4db4edb1d2d7389a651473df6e6271eeb8a68aa7662aca854d266283141544"
+    },
+    {
+      "path": "patches/restore-only-startup.patch",
+      "sha256": "c83833e91e5b4928e9b55cc5bbf1ea6748403afaf08d7d39d5df589235a5fe85"
     }
   ]
 }

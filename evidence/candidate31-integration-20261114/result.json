@@ -1,0 +1,22 @@
+{
+  "candidate": 31,
+  "baseline": "1f495bbf0f238259c44fec2e69b3fa6e84c387252f955d800eca2db5dcecc136",
+  "assets": {
+    "schema": 1,
+    "baselineDigest": "1f495bbf0f238259c44fec2e69b3fa6e84c387252f955d800eca2db5dcecc136",
+    "markerDigest": "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c",
+    "upstreamCommit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+    "patchCount": 31,
+    "outputCount": 74,
+    "productionEnabled": false,
+    "partialTree": true,
+    "overlayDigest": "267af87b8512cf0eb39306561a328a9329a0a54ffbd117f7a4073447ba1f88cb",
+    "sourcesDigest": "df1bce1211fb29b61ae0c489ec4705006af0e15aefe8c16a612dc3ffea6b4109"
+  },
+  "limits": [
+    "No whole Android app compile of candidate31",
+    "No APK, browser or physical device run",
+    "Production gate closed"
+  ],
+  "scope": "Restore-only route startup, durable ACK, Android exact loopback origin, paired official asset pins"
+}
