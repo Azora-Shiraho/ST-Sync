@@ -23,6 +23,7 @@ class Button;
 class StatusPill;
 class Card;
 class TavernRunner;
+class TaskController;
 class NativeConnectionDialog : public QDialog {
     Q_OBJECT
     friend struct NativeReceiveWindowTestAccess;
@@ -53,6 +54,11 @@ public:
     QString device_name() const { return m_service.isEmpty() ? QStringLiteral("手机") : m_service.section("._stsync", 0, 0); }
 
     // §14 serve side and cross-device task query, exposed for the check run.
+    // Explicit local job only; never called by a peer message or auto-connect.
+    bool startLocalCompleteCapture(TaskController& tasks, const QString& user,
+        const stsync::protocol::BootstrapMessage& prepare,
+        std::function<void(bool, const QString&)> completion, QString* error);
+    void cancelLocalCompleteCapture(const QString& job);
     bool grant_share(const QString& path);
     bool stop_sharing();
     void query_remote_tasks();
@@ -138,7 +144,7 @@ private:
 
     // §14 serve side: share records, the shared source and task records are
     // owned by the dialog and attached to the live session only.
-    std::unique_ptr<NativeShareStore> m_shares;
+    std::shared_ptr<NativeShareStore> m_shares;
     std::unique_ptr<NativeTaskStore> m_tasks;
     NativeShareSource m_share_source;
     QLabel* m_share_status = nullptr;

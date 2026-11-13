@@ -108,6 +108,31 @@ quint64 NativeConnectionCoordinator::requestSetupReceive(QObject* owner, const Q
     showConnection();
     return generation;
 }
+bool NativeConnectionCoordinator::startCompleteCapture(QObject* owner, TaskController& tasks,
+    const QString& user, const stsync::protocol::BootstrapMessage& prepare,
+    std::function<void(bool, const QString&)> completion, QString* error) {
+    if (!owner || !completion || m_shuttingDown || m_generation || !m_dialog || m_contextPending) {
+        if (error) *error = QStringLiteral("当前连接或实例上下文尚未准备好，未开始完整捕获。");
+        return false;
+    }
+    // The selected account and request are explicit local inputs. Never infer
+    // an account from a remote peer or start capture merely because it connected.
+    const QPointer<QObject> receiver(owner);
+    const QPointer<NativeConnectionDialog> view(m_dialog);
+    const auto job = QString::fromStdString(prepare.job_id);
+    auto ownerGone = std::make_shared<QMetaObject::Connection>();
+    *ownerGone = connect(owner, &QObject::destroyed, m_dialog, [view, job] {
+        if (view) view->cancelLocalCompleteCapture(job);
+    });
+    const bool started = m_dialog->startLocalCompleteCapture(tasks, user, prepare,
+        [receiver, ownerGone, completion = std::move(completion)](bool captured, const QString& detail) {
+            QObject::disconnect(*ownerGone);
+            if (receiver) completion(captured, detail);
+        }, error);
+    if (!started) QObject::disconnect(*ownerGone);
+    return started;
+}
+
 void NativeConnectionCoordinator::cancelSetupReceive(QObject* owner, quint64 generation) {
     if (m_receiveOwner != owner || m_generation != generation || !generation) return;
     m_completion = {};

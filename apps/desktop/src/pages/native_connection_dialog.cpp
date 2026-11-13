@@ -45,7 +45,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     const int margin = theme.scaled(t.spaceLg);
     // §14 stores live next to the identity file: share grants and both
     // directions of task records survive a dialog closure and a reconnect.
-    m_shares = std::make_unique<NativeShareStore>(m_path + QStringLiteral(".shares"));
+    m_shares = std::make_shared<NativeShareStore>(m_path + QStringLiteral(".shares"));
     m_tasks = std::make_unique<NativeTaskStore>(m_path + QStringLiteral(".tasks"));
     QString store_error;
     if (!m_shares->load(&store_error) || !store_error.isEmpty()) {
@@ -1070,6 +1070,23 @@ void NativeConnectionDialog::applyRemoteTasks() {
                                   record.digest));
     }
     m_share_event = QStringLiteral("手机上共 %1 项接收任务。").arg(records.size());
+}
+
+bool NativeConnectionDialog::startLocalCompleteCapture(TaskController& tasks, const QString& user,
+    const stsync::protocol::BootstrapMessage& prepare,
+    std::function<void(bool, const QString&)> completion, QString* error) {
+    if (!completion || !authenticated() || !m_session || !m_runner || !m_shares || operationBusy()) {
+        if (error) *error = QStringLiteral("本地完整捕获需要已确认的连接、当前实例及空闲作业。");
+        return false;
+    }
+    m_session->set_local_bootstrap_result_handler(std::move(completion));
+    if (m_session->start_local_bootstrap_capture(*m_runner, tasks, m_shares, user, prepare, error)) return true;
+    m_session->set_local_bootstrap_result_handler({});
+    return false;
+}
+
+void NativeConnectionDialog::cancelLocalCompleteCapture(const QString& job) {
+    if (m_session) m_session->cancel_local_bootstrap_capture(job);
 }
 
 void NativeConnectionDialog::setDeploymentContext(const Profile& profile, TavernRunner* runner) {

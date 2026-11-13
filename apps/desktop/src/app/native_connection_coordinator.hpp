@@ -6,11 +6,13 @@
 #include <functional>
 #include "engine/profile.hpp"
 #include "runtime/native_task_store.hpp"
+#include "stsync/protocol/bootstrap.hpp"
 
 class QWidget;
 namespace stsync::desktop {
 class NativeConnectionDialog;
 class TavernRunner;
+class TaskController;
 
 // One application-level owner for connection/session/authorization state.
 // The persistent view still contains the existing protocol implementation;
@@ -30,6 +32,10 @@ public:
     void setDeploymentContext(const Profile& profile, TavernRunner* runner);
     quint64 requestSetupReceive(QObject* owner, const QString& stagingParent,
         ReceiveCompletion completion, QString* error = nullptr);
+    // Local application task entry; does not advertise or enable production bootstrap.
+    bool startCompleteCapture(QObject* owner, TaskController& tasks, const QString& user,
+        const stsync::protocol::BootstrapMessage& prepare,
+        std::function<void(bool, const QString&)> completion, QString* error = nullptr);
     void cancelSetupReceive(QObject* owner, quint64 generation);
     quint64 activeReceiveGeneration() const { return m_generation; }
     bool shuttingDown() const { return m_shuttingDown; }

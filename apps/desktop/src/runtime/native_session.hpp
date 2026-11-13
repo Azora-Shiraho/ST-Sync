@@ -60,7 +60,7 @@ public:
     bool receive_file(std::size_t index, const QString& data_space);
     // Actual transfer drain state, not admission. A terminal live-source owner
     // blocks new transfers without making shutdown wait for a nonexistent worker.
-    bool file_busy() const { return m_manifest_busy || m_receiving || m_receive_worker != nullptr || serving() || m_bootstrap_pending || m_share_scan != nullptr; }
+    bool file_busy() const { return m_manifest_busy || m_receiving || m_receive_worker != nullptr || serving() || m_bootstrap_pending || m_local_capture || m_local_capture_waiting || m_share_scan != nullptr; }
     bool manifest_ready() const { return m_manifest_ready; }
     const Manifest& manifest() const { return m_manifest; }
     QString transfer_error() const { return m_transfer_error; }
@@ -93,6 +93,15 @@ public:
     bool begin_bootstrap_live_hold(TavernRunner&, TaskController&,
         std::shared_ptr<const NativeShareStore> grants, const QString& job,
         const QString& user, std::uint32_t timeout_ms = 30000);
+    // Local job entry only. A true result callback means private capture completed,
+    // never that publication or peer transfer was authorized.
+    bool start_local_bootstrap_capture(TavernRunner&, TaskController&,
+        std::shared_ptr<const NativeShareStore> grants, const QString& user,
+        const stsync::protocol::BootstrapMessage& prepare, QString* error);
+    void cancel_local_bootstrap_capture(const QString& job_id);
+    void set_local_bootstrap_result_handler(std::function<void(bool,const QString&)> handler) {
+        m_local_capture_handler = std::move(handler);
+    }
     bool recheck_bootstrap_live_hold();
     void cancel_bootstrap_live_hold();
     bool peer_can(std::string_view capability) const;
@@ -134,6 +143,11 @@ private:
     QTimer m_authorization_timer;
     void serve_bootstrap(stsync::protocol::MessageType type, const stsync::protocol::JsonValue& body);
     void poll_bootstrap();
+    void poll_local_bootstrap_capture();
+    QTimer m_local_capture_timer;
+    bool m_local_capture{false}, m_local_capture_waiting{false}, m_local_capture_completed{false};
+    QString m_local_capture_detail;
+    std::function<void(bool,const QString&)> m_local_capture_handler;
     bool bootstrap_publication_allowed(const NativeShareMapping& mapping,
         const stsync::protocol::BootstrapMessage& request, QString* error) const;
     // Called while the caller may hold share/identity permits. These checks

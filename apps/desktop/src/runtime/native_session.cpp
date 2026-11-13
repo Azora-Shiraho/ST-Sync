@@ -210,6 +210,8 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     });
     m_scan_timer.setInterval(100);
     QObject::connect(&m_scan_timer, &QTimer::timeout, this, [this] { poll_shared_manifest(); });
+    m_local_capture_timer.setInterval(100);
+    QObject::connect(&m_local_capture_timer, &QTimer::timeout, this, [this] { poll_local_bootstrap_capture(); });
     m_bootstrap_timer.setInterval(100);
     QObject::connect(&m_bootstrap_timer, &QTimer::timeout, this, [this] { poll_bootstrap(); });
     m_timer.setSingleShot(true);
@@ -1064,6 +1066,60 @@ bool NativeSession::begin_bootstrap_live_hold(TavernRunner& runner, TaskControll
     m_bootstrap_live_hold = std::move(hold);
     return true;
 }
+bool NativeSession::start_local_bootstrap_capture(TavernRunner& runner, TaskController& tasks,
+    std::shared_ptr<const NativeShareStore> grants, const QString& user,
+    const p::BootstrapMessage& prepare, QString* error) {
+    std::string reason;
+    NativeShareMapping mapping; NativeIdentity identity; QString detail;
+    const std::set<std::string> categories(prepare.categories.begin(),prepare.categories.end());
+    if (QThread::currentThread()!=thread() || m_local_capture || m_state!=State::Ready ||
+        !m_local_confirmed || !p::validate_bootstrap(prepare,&reason) ||
+        prepare.op!="prepare" || prepare.version!=2 || prepare.tree_policy!=p::kBootstrapTreePolicyV2 ||
+        !prepare.source_relative.empty() || prepare.categories.size()!=4 ||
+        categories!=std::set<std::string>{"source","user_data","plugins","other"} ||
+        !grants || grants.get()!=m_shares || !share_mapping(&mapping) ||
+        mapping.mapping_id.toStdString()!=prepare.mapping_id || mapping.root_id.toStdString()!=prepare.root_id ||
+        !load_native_identity(m_path,&identity,&detail) || !identity.peers.contains(peer_id()) ||
+        identity.peers.value(peer_id()).certificate_sha256!=native_fingerprint(m_socket.peerCertificate())) {
+        if(error)*error=QStringLiteral("本地完整树作业参数、配对或当前授权无效。");
+        return false;
+    }
+    if(!begin_bootstrap_live_hold(runner,tasks,std::move(grants),from_std(prepare.job_id),user)) {
+        if(error)*error=QStringLiteral("无法取得本地活宿主持有，未开始捕获。");
+        return false;
+    }
+    m_local_capture=true;m_local_capture_waiting=true;m_local_capture_completed=false;
+    m_local_capture_detail.clear();m_bootstrap_prepare=prepare;m_bootstrap_mapping=mapping;
+    m_local_capture_timer.start();
+    return true;
+}
+void NativeSession::cancel_local_bootstrap_capture(const QString& job_id) {
+    if(QThread::currentThread()!=thread() || !m_local_capture ||
+       job_id!=from_std(m_bootstrap_prepare.job_id))return;
+    m_local_capture_detail=QStringLiteral("本地作业所有者已取消捕获，未发布。");
+    reset_bootstrap_state();
+}
+void NativeSession::poll_local_bootstrap_capture() {
+    if(!m_local_capture_waiting){m_local_capture_timer.stop();return;}
+    NativeShareMapping mapping; NativeIdentity identity; QString error;
+    if(m_state!=State::Ready || !m_bootstrap_live_hold || !share_mapping(&mapping) ||
+       !same_native_share_grant(mapping,m_bootstrap_mapping) ||
+       !load_native_identity(m_path,&identity,&error) || !identity.peers.contains(peer_id()) ||
+       identity.peers.value(peer_id()).certificate_sha256!=native_fingerprint(m_socket.peerCertificate()) ||
+       m_bootstrap_live_hold->phase()==ManagedLiveSourceHold::Phase::Invalidated ||
+       m_bootstrap_live_hold->phase()==ManagedLiveSourceHold::Phase::Released) {
+        m_local_capture_detail=QStringLiteral("本地捕获持有已取消、超时或授权失效。");
+        reset_bootstrap_state();return;
+    }
+    // The holder owns and monitors the original deadline. Never reacquire or
+    // renew it while waiting for the managed writer observation.
+    if(!m_bootstrap_live_hold->observed())return;
+    m_local_capture_timer.stop();m_local_capture_waiting=false;
+    const auto request=m_bootstrap_prepare;
+    if(!prepare_bootstrap(mapping,request,&error)) {
+        m_local_capture_detail=error;reset_bootstrap_state();return;
+    }
+}
 bool NativeSession::recheck_bootstrap_live_hold() {
     return m_bootstrap_live_hold && m_bootstrap_live_hold->recheck();
 }
@@ -1081,6 +1137,17 @@ void NativeSession::attach_bootstrap_pause(ManagedSourcePause* pause) {
 }
 
 void NativeSession::reset_bootstrap_state() {
+    m_local_capture_timer.stop();
+    if(m_local_capture) {
+        // Queue after state invalidation; a handler may delete this session.
+        const auto handler=m_local_capture_handler;
+        const auto completed=m_local_capture_completed;
+        const auto detail=m_local_capture_detail.isEmpty()
+            ? QStringLiteral("本地捕获已取消，未发布。") : m_local_capture_detail;
+        m_local_capture=false;m_local_capture_waiting=false;m_local_capture_completed=false;
+        m_local_capture_detail.clear();
+        if(handler)QTimer::singleShot(0,this,[handler,completed,detail]{handler(completed,detail);});
+    }
     cancel_bootstrap_live_hold();
     // No event callbacks: revoke the old context before any error/terminal event
     // can delete this session or synchronously establish a replacement job.
@@ -1302,6 +1369,10 @@ void NativeSession::poll_bootstrap() {
     if (!m_bootstrap_pending) { m_bootstrap_timer.stop(); return; }
     if (!m_bootstrap) { reset_bootstrap_state(); return; }
     const auto reject = [this](p::ErrorCategory category, const QString& detail) {
+        if(m_local_capture) {
+            m_local_capture_detail=detail;
+            reset_bootstrap_state();return;
+        }
         const auto binding = m_bootstrap_prepare;
         p::ErrorMessage message;
         message.envelope = binding.envelope;
@@ -1322,18 +1393,23 @@ void NativeSession::poll_bootstrap() {
         return;
     }
     if (page["state"] == "scanning") return;
-    if (!bootstrap_publication_allowed(mapping, m_bootstrap_prepare, &error)) {
-        reject(p::ErrorCategory::kAuthorizationDenied,
-               error.isEmpty() ? QStringLiteral("来源稳定性与应用资料保存一致性尚未验证，未发布初始化快照。") : error);
-        return;
-    }
-    m_bootstrap_timer.stop();
     if (page["job_id"].toString().toStdString() != m_bootstrap_prepare.job_id ||
         page["scope_digest"].toString().toStdString() != p::bootstrap_scope_digest(m_bootstrap_prepare) ||
         page["total_bytes"].toString().toULongLong() > m_bootstrap_prepare.max_bytes) {
         reject(p::ErrorCategory::kStaleGeneration, QStringLiteral("初始化恢复范围或预算不符。"));
         return;
     }
+    if(m_bootstrap_prepare.version==2 &&
+       (page["version"].toInt()!=2 || page["tree_policy"].toString().toStdString()!=m_bootstrap_prepare.tree_policy)) {
+        reject(p::ErrorCategory::kStaleGeneration,QStringLiteral("初始化完整树版本或策略不符。"));return;
+    }
+    if(m_local_capture)m_local_capture_completed=true;
+    if (!bootstrap_publication_allowed(mapping, m_bootstrap_prepare, &error)) {
+        reject(p::ErrorCategory::kAuthorizationDenied,
+               error.isEmpty() ? QStringLiteral("来源稳定性与应用资料保存一致性尚未验证，未发布初始化快照。") : error);
+        return;
+    }
+    m_bootstrap_timer.stop();
     m_bootstrap_pending = false;
     m_bootstrap_ready = m_bootstrap_prepare; m_bootstrap_ready.op = "ready";
     m_bootstrap_ready.snapshot_id = snapshot.toStdString();
@@ -1346,6 +1422,10 @@ void NativeSession::poll_bootstrap() {
     }
     m_bootstrap_ready.total_files = page["total_files"].toString().toULongLong();
     m_bootstrap_ready.total_bytes = page["total_bytes"].toString().toULongLong();
+    if(m_local_capture) {
+        m_local_capture_detail=QStringLiteral("私有捕获完成；本地作业未发布，也未向对端发送快照。");
+        reset_bootstrap_state();return;
+    }
     send_share_control(p::MessageType::kTaskResult, p::bootstrap_to_json(m_bootstrap_ready), mapping);
 }
 
