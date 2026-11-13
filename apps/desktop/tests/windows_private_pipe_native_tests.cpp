@@ -33,7 +33,12 @@ struct Child {
 int wmain(int argc, wchar_t** argv) {
     if (argc == 6 && std::wstring(argv[1]) == L"--client") {
         const std::wstring wide(argv[2]);
-        const std::string address(wide.begin(), wide.end());
+        std::string address;
+        address.reserve(wide.size());
+        for (const wchar_t value : wide) {
+            if (static_cast<std::uint32_t>(value) > 0x7fU) return 2;
+            address.push_back(static_cast<char>(value));
+        }
         std::string error, frame;
         const auto pid = static_cast<std::uint32_t>(std::stoul(argv[3]));
         const auto ticks = std::stoull(argv[4]);
