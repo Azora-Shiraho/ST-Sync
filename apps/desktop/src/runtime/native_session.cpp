@@ -1025,8 +1025,25 @@ bool NativeSession::begin_bootstrap_live_hold(TavernRunner& runner, TaskControll
     // Locally selected task-store sibling, never a peer-supplied path. This is
     // only a conservative admission check; records never authorize deletion.
     if (!m_tasks) return false;
-    const auto directory = QDir(QFileInfo(m_tasks->record_path()).absolutePath())
-        .filePath(QStringLiteral("snapshot-intents"));
+    const auto parent = QFileInfo(QFileInfo(m_tasks->record_path()).absolutePath()).canonicalFilePath();
+    if (parent.isEmpty()) return false;
+    const auto directory = QDir(parent).filePath(QStringLiteral("snapshot-intents"));
+    {
+        const auto permit = grants->authorize(peer_id(), nullptr);
+        if (!permit) return false;
+        const auto source = QFileInfo(permit->mapping().root_path).canonicalFilePath();
+        if (source.isEmpty()) return false;
+#ifdef _WIN32
+        constexpr auto sensitivity = Qt::CaseInsensitive;
+#else
+        constexpr auto sensitivity = Qt::CaseSensitive;
+#endif
+        const auto prefix = source.endsWith(QLatin1Char('/')) ? source : source + QLatin1Char('/');
+        if (directory.compare(source, sensitivity) == 0 || directory.startsWith(prefix, sensitivity)) {
+            m_transfer_error = QStringLiteral("快照恢复记录位置不能位于共享源目录内。");
+            return false;
+        }
+    } // The runner independently rechecks the same current grant before live IPC.
     std::string recovery_error;
 #ifdef _WIN32
     const std::filesystem::path recovery_path(directory.toStdWString());
