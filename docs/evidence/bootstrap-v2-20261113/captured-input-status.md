@@ -5,3 +5,13 @@
 Linux 严格 Qt 生产对象和 fixture 链接通过，v1/v2 资源桥接回归通过。此结果不验证 Windows 分支的实际编译、VSS、管道、设备或网络。生产 publication gate 保持关闭，真实完整写者保存协调和 Windows 实机验收仍是发布阻塞。
 
 当前源捕获仍有 64 MiB / 8192 条目的上限、原始不续期 held 窗口，不宣称支持任意真实完整目录。Android 完整树保留依赖不等于跨平台 node_modules 可以运行。11 项跨语言联跑和 candidate28 官方 guard + 整应用 Kotlin 编译分别见 evidence；尚无 APK、安装或可用 Beta 发布。
+
+## 保存协调与时间窗口的实际剩余缺口
+
+- `begin_bootstrap_live_hold` 当前只有定义，没有正式 UI/协调器调用者；已完成的是持有后捕获链，不是从用户点击开始的完整作业入口。
+- 原生 `begin-scoped` / `observe-scoped-v1` 仅接收 `at-send-only`，并明确 `fullStateComplete=false`。不能把该观察当全部写者或浏览器本地状态已保存的凭证。
+- 原始 30 秒窗口包含页面保存排空、VSS 捕获、完整树私有拷贝和索引封存；不随 IPC、重试或辅助进程启动续期。目前也没有独立的、可供窗口结束后长传输使用的捕获完成资格。
+- `release_private_live_maintenance` 关闭 IPC，但现有 host 的断开处理关闭页面/服务 admission，且浏览器 participant 为终态；这不是恢复正常编辑。安全恢复需要验证全部保存完成后受控重启原实例并加载新页面，不能解冻旧 participant 或在保存未证明时自动重启。
+- 无活动消息编辑器的普通页面保存入口正在独立修复，将产生新的候选身份；candidate28 编译证据不覆盖新候选。不能复用旧资产身份冒充新代码。
+
+下一实际步骤是统一新候选与正常页面保存结果、建立本地作业开始/结束恢复流程，并把完整捕获资格与当前授权复核分开。前述证明缺失时继续失败关闭，不以扩大超时冒充闭环。
