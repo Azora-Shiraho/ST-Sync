@@ -61,7 +61,7 @@ set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/run_store.cpp
     src/runtime/process_handle.hpp
     src/runtime/process_handle.cpp
-    src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp
+    src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp src/runtime/owned_helper_process.cpp
     src/runtime/windows_private_pipe.hpp
     src/runtime/windows_private_pipe.cpp
     src/runtime/service_probe.hpp
@@ -189,15 +189,15 @@ if(WIN32)
     target_link_libraries(stsync_owned_vss_helper_runtime PRIVATE VssApi Ole32 Advapi32 Bcrypt)
 endif()
 
-# Explicit opt-in transport diagnostic only, not a resource/VSS worker.
-option(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC "Build isolated helper transport diagnostic" OFF)
+# Fixed-image one-shot helper. Capture still requires actual held custody and
+# does not authorize source publication. Existing executable name is retained.
+option(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC "Build isolated owned capture helper" ON)
 if(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC AND WIN32)
     add_executable(stsync_owned_helper_diagnostic EXCLUDE_FROM_ALL
-        src/runtime/owned_helper_main.cpp src/runtime/owned_helper_process.cpp src/runtime/helper_lifecycle_custody.cpp
-        src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp src/runtime/windows_private_pipe.cpp)
+        src/runtime/owned_helper_main.cpp src/runtime/owned_helper_process.cpp src/runtime/helper_lifecycle_custody.cpp)
     target_include_directories(stsync_owned_helper_diagnostic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(stsync_owned_helper_diagnostic PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(stsync_owned_helper_diagnostic PRIVATE Advapi32 Bcrypt)
+    target_link_libraries(stsync_owned_helper_diagnostic PRIVATE stsync_owned_vss_helper_runtime Advapi32 Bcrypt Ole32)
     set_target_properties(stsync_owned_helper_diagnostic PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     add_executable(stsync_recovery_custody_native_probe EXCLUDE_FROM_ALL
         tests/recovery_custody_native_probe.cpp src/runtime/owned_helper_process.cpp src/runtime/helper_lifecycle_custody.cpp
@@ -795,3 +795,7 @@ endif()
 
 
 
+
+if(TARGET stsync_owned_helper_diagnostic AND TARGET stsync_desktop)
+    add_dependencies(stsync_desktop stsync_owned_helper_diagnostic)
+endif()

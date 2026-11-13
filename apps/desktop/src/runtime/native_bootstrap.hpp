@@ -11,9 +11,11 @@
 #include <functional>
 #include <memory>
 #include <thread>
+#include <string_view>
 
 namespace stsync::desktop {
 class ManagedSourcePause;
+class ManagedLiveSourceHold;
 // Independent bootstrap index. Only a completed index is readable. The index
 // contains no live credentials and never becomes a daily-sync manifest.
 class NativeBootstrapSource {
@@ -25,9 +27,18 @@ public:
     // before creating staging or starting a copy. There is no freeze issuer yet.
     bool start(ManagedSourcePause& pause, const NativeShareMapping& mapping,
                const QJsonObject& prepare, QString* error);
+    // Capture resource input is created internally from the owned helper only.
+    // It does not authorize publication of a captured private index.
+    bool start_captured(ManagedLiveSourceHold& hold, const NativeShareMapping& mapping,
+                        const QJsonObject& prepare, const QString& recovery_parent_path, QString* error);
+    bool authorize_captured_publication(ManagedLiveSourceHold& hold, const NativeShareMapping& mapping,
+                                        const QJsonObject& prepare, QString* error) const;
     bool authorize_publication(ManagedSourcePause& pause, const NativeShareMapping& mapping,
                                const QJsonObject& prepare, QString* error) const;
     void cancel();
+    // Requests cancellation; deletes only this instance's finished owned index.
+    // An active worker or unknown ownership is never deleted.
+    bool discard_current_private_index(QString* error);
     // Removes only owned, incomplete snapshots whose process lease is free.
     bool cleanup_incomplete(QString* error);
     bool busy() const;
@@ -46,6 +57,11 @@ public:
     static bool valid_relative_path(const QString& path);
     static bool unchanged(const NativeShareMapping& mapping, const ManifestEntry& entry);
 private:
+    using ResourceFeed = std::function<bool(const std::function<bool(std::string_view)>&)>;
+    bool build_private_index(const NativeShareMapping&, const QJsonObject&, ResourceFeed, QString* error,
+                             bool windows_flat_source = false,
+                             std::shared_ptr<std::atomic_bool> capture_cancel = {},
+                             std::function<bool()> resource_current = {}, bool native_capture = false);
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
     friend struct NativeBootstrapSourceTestAccess;
     // Only fixture tests may exercise the unfrozen copy engine. A completed
@@ -56,7 +72,6 @@ private:
     bool build_validation_copy_impl(const NativeShareMapping& mapping, const QJsonObject& prepare,
                                     QString* error, bool windows_flat_source);
 #endif
-    using ResourceFeed = std::function<bool(const std::function<bool(std::string_view)>&)>;
     ResourceFeed m_resource_feed;
     // Per-instance fault injection; ordinary callers cannot alter the scan.
     std::function<void(const QString&)> m_before_source_verification;
@@ -66,6 +81,7 @@ private:
 #endif
     struct Work;
     QString m_directory;
+    bool m_discard_requested = false;
     std::shared_ptr<Work> m_work;
     std::thread m_thread;
 };

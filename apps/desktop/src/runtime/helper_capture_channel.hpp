@@ -8,6 +8,7 @@
 #include <string_view>
 #include <optional>
 #include "runtime/source_directory_identity.hpp"
+#include "runtime/copy_detail/capture_job_codec.hpp"
 #include "runtime/helper_recovery_custody.hpp"
 
 namespace stsync::desktop {
@@ -41,6 +42,10 @@ public:
     bool send_resource_block(std::string_view payload);
     bool receive_resource_block(const std::function<bool(std::string_view)>& accept,
         const std::function<bool()>& still_current);
+    std::optional<CaptureJob> request_capture_job();
+    bool serve_capture_job(const CaptureJob&,const std::function<bool()>& still_current);
+    bool serve_capture_step(const std::function<bool(std::string_view)>& accept,
+        const std::function<bool()>& still_current);
     void revoke() noexcept;
 private:
     bool serve_recovery_custody(const std::function<std::optional<snapshot::copy_detail::RecoveryCustodyWire>()>&,
@@ -48,6 +53,8 @@ private:
     std::string recovery_frame() const;
     std::string resource_frame_prefix(bool acknowledgement) const;
     friend class OwnedHelperProcess;
+    std::string job_frame() const;
+    bool job_attempted_ = false;
     bool recovery_attempted_ = false;
     bool current() const noexcept;
     std::uint32_t remaining() const noexcept;

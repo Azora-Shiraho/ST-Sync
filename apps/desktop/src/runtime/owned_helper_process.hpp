@@ -4,10 +4,12 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include "helper_capture_channel.hpp"
 namespace stsync::desktop::detail { class VssIntentAdmission; }
 namespace stsync::desktop {
-// Diagnostic transport and duplicated recovery-lock custody only. No source paths, VSS request, or publication API.
-// Owner-thread-only, one-shot; no restart, force-kill, PID reopen or GUI scheduler.
+// Authenticated owned-child transport and duplicated recovery-lock custody.
+// Capture accepts only a held lifecycle and never grants publication authority.
+// Owning worker thread only, one-shot; no restart, force-kill or PID reopen.
 class HelperLifecycleCustody;
 class OwnedHelperProcess final {
 public:
@@ -15,6 +17,7 @@ public:
     struct Options {
         bool diagnostic_transport_enabled = false;
         bool diagnostic_recovery_enabled = false;
+        bool capture_tree_enabled = false;
         std::filesystem::path executable;
         std::string binding;
         std::chrono::steady_clock::time_point deadline;
@@ -26,6 +29,12 @@ public:
     // Uses the exact held-task custody prepared before launch, not a caller guard.
     static std::unique_ptr<OwnedHelperProcess> start_held_recovery_diagnostic(const Options&,
         std::shared_ptr<HelperLifecycleCustody>, std::function<bool()> current, std::string& error);
+    static std::unique_ptr<OwnedHelperProcess> start_held_capture(const Options&,
+        std::shared_ptr<HelperLifecycleCustody>, const CaptureJob&,
+        const snapshot::SourceDirectoryIdentity&, std::function<bool()> current, std::string& error);
+    // Actual authenticated capture job and one-block-at-a-time resource import.
+    // Success also requires observed exit code zero from this owned child.
+    bool pump_captured_tree(const std::function<bool(std::string_view)>& accept);
     // Duplicate to the actual owned child and transmit once. Not a source grant.
     bool serve_recovery_custody();
     ~OwnedHelperProcess();

@@ -11,10 +11,14 @@
 #include "runtime/bootstrap_storage_probe.hpp"
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 #include "runtime/bootstrap_relative_path.hpp"
+#endif
 #include "runtime/copy_detail/tree_resource_stream.hpp"
 #include <set>
 #include "runtime/bootstrap_sort_record.hpp"
-#endif
+#include "runtime/managed_live_source_hold.hpp"
+#include "runtime/owned_helper_process.hpp"
+#include <QCoreApplication>
+#include <QThread>
 #if defined(STSYNC_WINDOWS_STAMP_COPY_CANDIDATE)
 #include "windows_stamp_reader.hpp"
 #endif
@@ -44,7 +48,6 @@ namespace stsync::desktop {
 namespace {
 constexpr quint64 kPage = 32;
 bool reject(QString* error, const QString& text) { if (error) *error = text; return false; }
-#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 QString category(const QString& path) {
     const auto p = path.toLower();
     if (p.startsWith("data/")) return QStringLiteral("user_data");
@@ -53,7 +56,6 @@ QString category(const QString& path) {
     if (p == "server.js" || p == "package.json" || p == "package-lock.json" || p.startsWith("src/") || p.startsWith("public/") || p.startsWith("default/")) return QStringLiteral("source");
     return QStringLiteral("other");
 }
-#endif
 bool safe_path(const QString& root, const QString& relative) {
     if (!NativeBootstrapSource::valid_relative_path(relative)) return false;
     QString current = root;
@@ -64,14 +66,12 @@ bool safe_path(const QString& root, const QString& relative) {
     }
     return true;
 }
-#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 bool save_object(const QString& path, const QJsonObject& object) {
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
 }
-#endif
 QString prospective_canonical_path(const QString& path) {
     QString current = QDir(path).absolutePath(); QStringList missing;
     while (!QFileInfo::exists(current)) {
@@ -89,7 +89,6 @@ QString mapping_root(QString source, const QString& relative) {
     if (!relative.isEmpty()) source.chop(relative.size() + 1);
     return source;
 }
-#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 QByteArray canonical_json(const QJsonObject& object) {
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     const auto parsed = protocol::parse_json(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
@@ -199,7 +198,6 @@ bool enough_snapshot_space(SnapshotStorageProbe& probe, const QString& directory
         [](QStorageInfo& storage) { storage.refresh(); },
         [&] { return cancelled.load(); });
 }
-#endif
 QString path_key(const std::string& path) {
     return QString::fromStdString(core::sha256_hex(core::fold_for_comparison(path, core::PathRules::windows())));
 }
@@ -259,7 +257,6 @@ bool remove_owned_snapshot(const QString& directory, QJsonObject* failure = null
     }
     return QDir(directory).removeRecursively() || failed("remove_tree");
 }
-#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 struct IncompleteSnapshotCleanup {
     QString directory;
     QLockFile* lease;
@@ -274,6 +271,7 @@ struct IncompleteSnapshotCleanup {
         *done = true;
     }
 };
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 #if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
 constexpr quint64 kWindowsFlatCopyMaximumEntries = 1000000;
 // Fixed-size handle observations persisted per file, never a successful-check
@@ -542,8 +540,11 @@ struct NativeBootstrapSource::Work {
     NativeShareMapping mapping;
     QString snapshot, directory, error;
     QJsonObject prepare;
-#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
     NativeBootstrapSource::ResourceFeed resource_feed;
+    std::shared_ptr<std::atomic_bool> capture_cancel;
+    std::function<bool()> resource_current;
+    bool native_capture = false;
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
     std::function<void(const QString&)> before_source_verification;
     std::function<bool(const QString&, const QString&, quint64)> storage_checkpoint;
     std::function<void(const QString&)> before_completion_claim, after_completion_claim;
@@ -565,12 +566,39 @@ NativeBootstrapSource::NativeBootstrapSource(QString directory) : m_directory(st
     const auto canonical = QFileInfo(m_directory).canonicalFilePath();
     m_directory = canonical.isEmpty() ? QDir(m_directory).absolutePath() : canonical;
 }
-NativeBootstrapSource::~NativeBootstrapSource() { cancel(); if (m_thread.joinable()) m_thread.join(); }
+NativeBootstrapSource::~NativeBootstrapSource() {
+    cancel(); if (m_thread.joinable()) m_thread.join();
+    if(m_discard_requested) { QString ignored; discard_current_private_index(&ignored); }
+}
 void NativeBootstrapSource::cancel() {
     if (!m_work) return;
     auto expected = Work::Completion::Open;
-    if (m_work->completion.compare_exchange_strong(expected, Work::Completion::Cancelled))
+    if (m_work->completion.compare_exchange_strong(expected, Work::Completion::Cancelled)) {
         m_work->cancelled = true;
+        if(m_work->capture_cancel) m_work->capture_cancel->store(true);
+    }
+}
+bool NativeBootstrapSource::discard_current_private_index(QString* error) {
+    m_discard_requested=true;
+    if(!m_work) {m_discard_requested=false;return true;}
+    cancel();
+    if(!m_work->done) return reject(error, QStringLiteral("初始化工作线程尚未结束，保留活动目录。"));
+    if(m_thread.joinable()) m_thread.join();
+    const auto directory=m_work->directory;
+    if(m_work->snapshot.isEmpty() || directory!=QDir(m_directory).filePath(m_work->snapshot) ||
+       QFileInfo(m_directory).canonicalFilePath()!=m_directory)
+        return reject(error, QStringLiteral("私有索引归属无法核对，未删除。"));
+    QLockFile lease(QDir(m_directory).filePath("lease-"+m_work->snapshot+".lock"));
+    lease.setStaleLockTime(0);
+    if(!lease.tryLock(0)) return reject(error, QStringLiteral("私有索引仍有活动持有者，未删除。"));
+    const QFileInfo existing(directory);
+    if(existing.exists() || existing.isSymLink()) {
+        QJsonObject failure;
+        if(!remove_owned_snapshot(directory,&failure))
+            return reject(error, QStringLiteral("私有索引归属或清理失败，已保留现场。"));
+    }
+    m_work.reset();m_discard_requested=false;
+    return true;
 }
 bool NativeBootstrapSource::busy() const { return m_work && !m_work->done; }
 QString NativeBootstrapSource::snapshot() const { return m_work ? m_work->snapshot : QString{}; }
@@ -634,14 +662,94 @@ bool NativeBootstrapSource::start(ManagedSourcePause& pause, const NativeShareMa
     return authorize_publication(pause, mapping, prepare, error);
 }
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
-#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
 bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error) {
-    return build_validation_copy_impl(mapping, prepare, error, false);
+    return build_private_index(mapping, prepare, std::move(m_resource_feed), error);
 }
+#if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
 bool NativeBootstrapSource::build_validation_copy_impl(const NativeShareMapping& mapping, const QJsonObject& prepare,
                                                       QString* error, bool windows_flat_source) {
-#else
-bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error) {
+    return build_private_index(mapping, prepare, std::move(m_resource_feed), error, windows_flat_source);
+}
+#endif
+#endif
+bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const NativeShareMapping& mapping,
+        const QJsonObject& prepare, const QString& recovery_parent_path, QString* error) {
+    if(QThread::currentThread()!=hold.thread() || busy())
+        return reject(error, QStringLiteral("捕获必须从持有会话所属线程发起且不能重复。"));
+    if(prepare["version"].toInt()!=2 || prepare["tree_policy"]!="preserve-dependencies-v1" ||
+       !prepare["source_relative"].isString() || !prepare["source_relative"].toString().isEmpty() ||
+       !hold.helper_capture_matches(mapping,prepare))
+        return reject(error, QStringLiteral("捕获版本、完整根范围或实际持有授权不匹配。"));
+    const auto categories=prepare["categories"].toArray();
+    if(categories.size()!=4 || !categories.contains("source") || !categories.contains("user_data") ||
+       !categories.contains("plugins") || !categories.contains("other"))
+        return reject(error, QStringLiteral("完整树捕获必须包含全部资料类别。"));
+    const auto source=QFileInfo(mapping.root_path).canonicalFilePath();
+    const auto recovery=QFileInfo(recovery_parent_path).canonicalFilePath();
+    const auto staging=prospective_canonical_path(m_directory);
+    const auto overlaps=[](const QString& a,const QString& b) {
+        return a.compare(b,Qt::CaseInsensitive)==0 || a.startsWith(b+'/',Qt::CaseInsensitive) ||
+            b.startsWith(a+'/',Qt::CaseInsensitive);
+    };
+    if(source.isEmpty() || source!=mapping.root_path || recovery.isEmpty() || recovery!=recovery_parent_path ||
+       !QFileInfo(recovery).isDir() || staging.isEmpty() || overlaps(source,recovery) || overlaps(source,staging) || overlaps(recovery,staging))
+        return reject(error, QStringLiteral("捕获来源、恢复目录和暂存范围无法安全核对。"));
+    const auto binding=hold.helper_capture_binding();
+    const auto identity=hold.helper_source_identity(binding);
+    if(binding.empty() || !identity) return reject(error, QStringLiteral("实际持有来源身份不可用。"));
+    OwnedHelperProcess::Options options;
+    options.diagnostic_transport_enabled=true; options.capture_tree_enabled=true;
+    options.binding=binding;
+    const auto deadline=hold.helper_capture_deadline(binding);
+    if(!deadline) return reject(error, QStringLiteral("原始持有窗口已失效，不能续期捕获。"));
+    options.deadline=*deadline;
+    options.executable=path_from_utf8(QDir(QCoreApplication::applicationDirPath()).filePath(
+        QStringLiteral("stsync_owned_helper_diagnostic.exe")).toUtf8().toStdString());
+    const CaptureJob job{path_from_utf8(source.toUtf8().toStdString()),path_from_utf8(recovery.toUtf8().toStdString())};
+    auto capture_cancel=std::make_shared<std::atomic_bool>(false);
+    const auto custody=hold.prepare_helper_lifecycle(binding,options.deadline);
+    if(!custody) return reject(error, QStringLiteral("无法保留实际持有任务的辅助进程生命周期。"));
+    try {
+    const auto current=[custody,capture_cancel] {return !capture_cancel->load() && !custody->cancelled();};
+    const ResourceFeed feed=[options,custody,job,identity=*identity,current](const auto& accept) {
+        std::string helper_error;
+        auto helper=OwnedHelperProcess::start_held_capture(options,custody,job,identity,current,helper_error);
+        return helper && current() && helper->pump_captured_tree(accept) && current();
+    };
+    // Private bytes and a completed index are not a publication permit. The
+    // session must retain the real holder and check its separate gate per send.
+    if(!build_private_index(mapping,prepare,feed,error,false,capture_cancel,current,true)) {
+        capture_cancel->store(true); hold.cancel(); return false;
+    }
+    return true;
+    } catch(const std::exception&) {
+        capture_cancel->store(true); hold.cancel();
+        return reject(error, QStringLiteral("捕获作业准备失败，未保留来源持有。"));
+    }
+}
+bool NativeBootstrapSource::authorize_captured_publication(ManagedLiveSourceHold& hold,
+        const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error) const {
+    // This remains the independent whole-writer/browser authority gate. A
+    // successful helper and private index never substitute for this proof.
+    if(!hold.authorize_publication(error)) return false;
+    if(!hold.helper_capture_matches(mapping,prepare) || !m_work || !m_work->native_capture ||
+       !m_work->done || m_work->completion.load()!=Work::Completion::Committed ||
+       m_work->cancelled || !m_work->error.isEmpty() || !m_work->resource_current || !m_work->resource_current() ||
+       m_work->prepare!=prepare || m_work->mapping.peer!=mapping.peer ||
+       m_work->mapping.mapping_id!=mapping.mapping_id || m_work->mapping.root_id!=mapping.root_id ||
+       m_work->mapping.root_path!=mapping.root_path || m_work->mapping.authorized_ns!=mapping.authorized_ns ||
+       m_work->mapping.grant_token!=mapping.grant_token)
+        return reject(error, QStringLiteral("实际捕获索引、持有会话或授权绑定未完成或已失效。"));
+    return true;
+}
+bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mapping, const QJsonObject& prepare,
+        ResourceFeed feed, QString* error, bool windows_flat_source,
+        std::shared_ptr<std::atomic_bool> capture_cancel, std::function<bool()> resource_current, bool native_capture) {
+#ifndef STSYNC_BOOTSTRAP_TEST_BUILD
+    if (!feed) return reject(error, QStringLiteral("生产初始化只接受内部辅助进程资源。"));
+#endif
+#if !defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
+    if (windows_flat_source) return reject(error, QStringLiteral("平铺测试来源不可用。"));
 #endif
     if (busy()) return reject(error, QStringLiteral("初始化扫描进行中。"));
     if (!mapping.active || mapping.peer.isEmpty() || mapping.root_id.isEmpty() ||
@@ -658,21 +766,27 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
     if (index_root.compare(mapping.root_path, Qt::CaseInsensitive) == 0 || index_root.startsWith(mapping.root_path + '/', Qt::CaseInsensitive))
         return reject(error, QStringLiteral("初始化索引必须位于共享范围之外。"));
     if (m_thread.joinable()) m_thread.join();
+    if (m_discard_requested && !discard_current_private_index(error)) return false;
     if (!cleanup_incomplete(error)) return false;
     auto work = std::make_shared<Work>();
 #if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
     work->windows_flat_source = windows_flat_source;
 #endif
-    work->resource_feed = std::move(m_resource_feed);
+    work->resource_feed = std::move(feed);
+    work->native_capture = native_capture;
+    work->capture_cancel = std::move(capture_cancel);
+    work->resource_current = std::move(resource_current);
     work->mapping = mapping;
     work->prepare = prepare;
     const auto version = prepare["version"].toInt(1);
     if ((version != 1 && version != 2) || (version == 2 && (prepare["tree_policy"] != "preserve-dependencies-v1" || !work->resource_feed)))
         return reject(error, QStringLiteral("初始化版本、目录策略或资源来源不支持。"));
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
     work->before_source_verification = m_before_source_verification;
     work->storage_checkpoint = m_storage_checkpoint;
     work->before_completion_claim = m_before_completion_claim;
     work->after_completion_claim = m_after_completion_claim;
+#endif
     bool bytes_ok = false, file_ok = false;
     work->max_bytes = prepare["max_bytes"].toString().toULongLong(&bytes_ok);
     work->max_file_bytes = prepare["max_file_bytes"].toString().toULongLong(&file_ok);
@@ -706,8 +820,10 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
         try {
         SnapshotStorageProbe storage_probe;
         const StorageCheckpoint storage = [&](const QString& stage, quint64 bytes) {
-            if (work->cancelled || (work->storage_checkpoint &&
-                !work->storage_checkpoint(stage, work->directory, bytes))) return false;
+            if (work->cancelled || (work->resource_current && !work->resource_current())) return false;
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
+            if (work->storage_checkpoint && !work->storage_checkpoint(stage, work->directory, bytes)) return false;
+#endif
             // Every checkpoint refreshes and validates actual free space. Only
             // volume resolution is reused, within count/time/byte bounds.
             return enough_snapshot_space(storage_probe, work->directory, bytes,
@@ -740,8 +856,10 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
         } else {
 #endif
         if (work->resource_feed) {
-            // Isolated resource import: no original path is opened, no exclusions
-            // are silently applied. The feed is test-only, never authority.
+            // Resource import never opens the original path or silently drops
+            // entries. Production supplies only its internally owned helper;
+            // arbitrary feed injection exists only in the isolated test build.
+            // Resource bytes still do not constitute publication authority.
             std::unique_ptr<QSaveFile> blob;
             std::unique_ptr<QFile> keyfile;
             QString path, blob_path;
@@ -751,7 +869,7 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
             std::set<std::string> directories, nonempty;
             auto receive=[&](std::string_view record)->bool {
                 auto bad=[&](){failed=true;return false;};
-                if(failed||ended||work->cancelled||record.empty()||record.size()>16384)return bad();
+                if(failed||ended||work->cancelled||(work->resource_current&&!work->resource_current())||record.empty()||record.size()>16384)return bad();
                 if(record.front()=='T') {
                     if(blob||record.size()!=81||snapshot::copy_detail::resource_number(record.substr(1,8))!=work->entries.load()||
                        snapshot::copy_detail::resource_number(record.substr(9,8))!=work->bytes.load()||
@@ -829,6 +947,7 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
                 finish(QStringLiteral("完整树资源交接不完整、超限、摘要不符或包含无法保留的空目录。"));return;
             }
         } else {
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
         namespace fs = std::filesystem;
         std::error_code ec;
         const auto root = path_from_utf8(work->mapping.root_path.toUtf8().toStdString());
@@ -915,6 +1034,9 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
             it.increment(ec);
         }
         if (ec || !records.flush() || !exclusions.flush()) { finish(QStringLiteral("初始化扫描或索引保存失败。")); return; }
+#else
+        finish(QStringLiteral("生产初始化资源来源缺失。")); return;
+#endif
         } // resource feed versus original fixture-only scan
 #if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
         }
@@ -926,6 +1048,7 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
         records.close(); offsets.close();
         QString index_digest;
         if (!sort_index(work->directory, work->cancelled, work->entries.load() + (v2 ? directory_count : 0), storage, &index_digest, v2)) { finish(QStringLiteral("初始化排序失败、空间不足、路径冲突或已取消。")); return; }
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
         if (work->before_source_verification && !work->cancelled) work->before_source_verification(work->directory);
 #if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
         if (flat_source) {
@@ -935,6 +1058,7 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
         } else
 #endif
         if (!work->resource_feed && !verify_source_tree(work->mapping, work->directory, work->entries.load(), directory_count, work->cancelled)) { finish(QStringLiteral("检测到初始化源树变化，未发布快照。")); return; }
+#endif
         QJsonArray default_exclusions;
         if (!work->resource_feed) for (const auto& rule : rules) default_exclusions.append(QJsonObject{{"pattern", QString::fromStdString(rule.pattern)}, {"reason", QString::fromLatin1(core::to_string(rule.reason))}});
         if (!storage(QStringLiteral("summary"), 32768)) { finish(QStringLiteral("初始化摘要保存失败、已取消或空间不足。")); return; }
@@ -962,15 +1086,23 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
             {"excluded_entries", QString::number(work->excluded.load())}};
         if(v2) {metadata["version"]=2;metadata["tree_policy"]=work->prepare["tree_policy"];metadata["total_entries"]=QString::number(work->entries.load()+directory_count);metadata["total_directories"]=QString::number(directory_count);}
         if (!storage(QStringLiteral("completion"), 32768)) { finish(QStringLiteral("初始化已取消或完成标记空间不足。")); return; }
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
         if (work->before_completion_claim) work->before_completion_claim(work->directory);
+#endif
         auto expected = Work::Completion::Open;
         if (!work->completion.compare_exchange_strong(expected, Work::Completion::Claiming)) {
             finish(QStringLiteral("初始化已取消，未提交完成标记。")); return;
         }
+#ifdef STSYNC_BOOTSTRAP_TEST_BUILD
         if (work->after_completion_claim) work->after_completion_claim(work->directory);
+#endif
         if (!save_object(QDir(work->directory).filePath("complete.json"), metadata)) {
             work->completion = Work::Completion::Failed;
             finish(QStringLiteral("初始化索引保存失败。")); return;
+        }
+        if(work->cancelled || (work->resource_current && !work->resource_current())) {
+            work->completion = Work::Completion::Failed;
+            finish(QStringLiteral("捕获会话在完成写入期间撤销，未保留已完成索引。")); return;
         }
         cleanup.committed = true;
         work->completion = Work::Completion::Committed;
@@ -987,7 +1119,6 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
     }
     return true;
 }
-#endif
 bool NativeBootstrapSource::page(const NativeShareMapping& mapping, const QString& snapshot,
                                 quint64 cursor, QJsonObject* output, QString* error) const {
     if (!mapping.active || snapshot.isEmpty() || QUuid(snapshot).isNull() || QUuid(snapshot).toString(QUuid::WithoutBraces) != snapshot)

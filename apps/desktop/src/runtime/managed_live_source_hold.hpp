@@ -27,6 +27,8 @@ public:
     // Owner-thread-only identity for denial checks over an authenticated helper
     // pipe. Never source authority, and does not extend this holder's lifetime.
     std::string helper_capture_binding() const;
+    std::optional<std::chrono::steady_clock::time_point> helper_capture_deadline(const std::string& binding) const;
+    bool helper_capture_matches(const NativeShareMapping&,const QJsonObject& prepare) const;
     bool helper_capture_current(const std::string& expected_binding) const;
     // Only for the already-bound private controller; compare with the helper's
     // actual open before VSS mutation. Identity is not writer qualification.

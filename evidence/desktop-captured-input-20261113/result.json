@@ -1,0 +1,14 @@
+{
+  "production_bootstrap_object_strict_compile": true,
+  "test_support_and_fixture_strict_link": true,
+  "v1_v2_bridge_regression": true,
+  "public_arbitrary_resource_input_rejected": true,
+  "captures_use_original_hold_deadline": true,
+  "production_publication_gate_unchanged": true,
+  "native_windows_capture_tested": false,
+  "real_network_tested": false,
+  "arbitrary_resource_feed_production_public": false,
+  "discard_cleanup_incremental_compile": true,
+  "existing_bridge_regression_after_discard": true,
+  "windows_discard_native_tested": false
+}

@@ -38,6 +38,9 @@ bool helper_parse_unsigned(const std::wstring& value, unsigned long long& result
 struct OwnedHelperProcess::Impl {
     State state = State::NotStarted;
     bool child_started=false;
+    bool capture_mode=false, capture_started=false;
+    CaptureJob capture_job;
+    snapshot::SourceDirectoryIdentity source_identity;
     std::shared_ptr<HelperLifecycleCustody> lifecycle;
     std::unique_ptr<HelperCaptureChannel> channel;
     std::function<bool()> current;
@@ -104,6 +107,7 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_impl(const Options
         std::shared_ptr<detail::VssIntentAdmission> recovery,std::function<bool()> current,std::string& error,
         std::shared_ptr<HelperLifecycleCustody> lifecycle) {
     error.clear();
+    if (o.capture_tree_enabled&&!lifecycle) { error="capture requires actual held lifecycle custody"; return {}; }
     if (!o.diagnostic_transport_enabled) { error = "helper disabled"; return {}; }
     const auto now = std::chrono::steady_clock::now();
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(o.deadline - now).count();
@@ -128,6 +132,7 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_impl(const Options
     }
     const auto boot_expiry = GetTickCount64() + static_cast<ULONGLONG>(ms);
     auto p = std::make_unique<Impl>();
+    p->capture_mode=o.capture_tree_enabled;
     p->lifecycle=std::move(lifecycle);p->current = std::move(current); p->deadline = o.deadline;p->recovery=std::move(recovery);
     auto pipe = WindowsPrivatePipe::create(error);
     if (!pipe) return {};
@@ -137,7 +142,7 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_impl(const Options
     const auto ticks = born(GetCurrentProcess());
     if (!ticks) { error = "parent identity unavailable"; return {}; }
     const auto address = pipe->address();
-    std::wstring cmd = L"\"" + exe + L"\" " + (p->recovery?L"--recovery-diagnostic ":L"--transport-diagnostic ") +
+    std::wstring cmd = L"\"" + exe + L"\" " + (o.capture_tree_enabled?L"--capture-tree ":(p->recovery?L"--recovery-diagnostic ":L"--transport-diagnostic ")) +
         std::wstring(address.begin(), address.end()) + L" " + std::to_wstring(GetCurrentProcessId()) +
         L" " + std::to_wstring(ticks) + L" " + std::to_wstring(boot_expiry) +
         L" " + std::wstring(o.binding.begin(), o.binding.end());
@@ -214,5 +219,58 @@ bool OwnedHelperProcess::serve_recovery_custody() {
     if(!impl_->channel->serve_recovery_custody(issue,[this]{return impl_->live_policy();})){impl_->transfer.failed();cancel();return false;}
     if(!impl_->transfer.transmitted()){impl_->transfer.failed();cancel();return false;}
     return true;
+}
+}
+
+namespace stsync::desktop {
+std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_held_capture(const Options& options,
+        std::shared_ptr<HelperLifecycleCustody> lifecycle,const CaptureJob& job,
+        const snapshot::SourceDirectoryIdentity& identity,std::function<bool()> current,std::string& error) {
+    if(!options.capture_tree_enabled||!lifecycle||!lifecycle->recovery_||
+       !job.source.is_absolute()||!job.private_parent.is_absolute()||!snapshot::valid_source_directory_identity(identity)||
+       !lifecycle->claim(options.binding,options.deadline)) {error="invalid bound capture job";return {};}
+    try {
+        auto result=start_impl(options,lifecycle->recovery_,std::move(current),error,lifecycle);
+        lifecycle->no_child();
+        if(result){result->impl_->capture_job=job;result->impl_->source_identity=identity;}
+        return result;
+    }catch(...){lifecycle->no_child();throw;}
+}
+bool OwnedHelperProcess::pump_captured_tree(const std::function<bool(std::string_view)>& accept) {
+    auto& p=*impl_;
+    if(!p.capture_mode||p.capture_started||!accept||!p.live_policy()||!p.channel){cancel();return false;}
+    p.capture_started=true;
+    try {
+        const auto current=[this]{return impl_->live_policy();};
+        if(!p.channel->serve_capture_job(p.capture_job,current)||
+           !p.channel->serve_source_identity(p.source_identity,current)||!serve_recovery_custody()) {cancel();return false;}
+        bool complete=false;
+        while(!complete) {
+            if(!p.channel->serve_capture_step([&](std::string_view block){
+                if(!accept(block))return false;
+                complete=!block.empty()&&block.front()=='T';return true;
+            },current)) {cancel();return false;}
+        }
+#ifdef _WIN32
+        // T/ACK confirms only staged bytes. The helper must then close its
+        // owned leaves/admission/parent and exit zero before staging can seal.
+        for(;;) {
+            if(!p.live_policy()){cancel();return false;}
+            const auto wait=WaitForSingleObject(p.process,10);
+            if(wait==WAIT_TIMEOUT)continue;
+            if(wait!=WAIT_OBJECT_0){cancel();return false;}
+            DWORD code=1;
+            const bool exited=GetExitCodeProcess(p.process,&code)!=FALSE;
+            const bool still_current=p.current&&p.current()&&(!p.lifecycle||!p.lifecycle->cancelled())&&
+                std::chrono::steady_clock::now()<p.deadline;
+            p.state=State::ExitedUnqualified;p.transfer.child_exited();
+            if(p.lifecycle)p.lifecycle->exited();
+            if(p.channel)p.channel->revoke();
+            return exited&&code==0&&still_current;
+        }
+#else
+        cancel();return false;
+#endif
+    }catch(...){cancel();return false;}
 }
 }

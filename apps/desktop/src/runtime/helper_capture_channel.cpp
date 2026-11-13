@@ -243,3 +243,59 @@ bool HelperCaptureChannel::receive_resource_block(const std::function<bool(std::
     }catch(...){revoke();return false;}
 }
 }
+
+namespace stsync::desktop {
+std::string HelperCaptureChannel::job_frame() const {
+    return "{\"binding\":\""+binding_+"\",\"kind\":\"capture-job\",\"sequence\":\""+std::to_string(sequence_)+"\",\"version\":1}";
+}
+std::optional<CaptureJob> HelperCaptureChannel::request_capture_job() {
+    if(job_attempted_||side_!=Side::Helper||!current()){revoke();return {};}
+    job_attempted_=true;
+    try {
+        std::string response,error;auto wait=remaining();
+        if(!wait||!pipe_->send_line(job_frame(),wait,error)||!current()){revoke();return {};}
+        wait=remaining();
+        if(!wait||!pipe_->receive_line(response,wait,error)||!current()){revoke();return {};}
+        const auto prefix=job_frame().substr(0,job_frame().size()-1)+",\"hex\":\"";
+        if(!response.starts_with(prefix)||!response.ends_with("\"}")||response.size()<prefix.size()+2){revoke();return {};}
+        auto job=snapshot::copy_detail::decode_capture_job(std::string_view(response).substr(prefix.size(),response.size()-prefix.size()-2));
+        if(!job||!current()){revoke();return {};}
+        ++sequence_;return job;
+    }catch(...){revoke();return {};}
+}
+bool HelperCaptureChannel::serve_capture_job(const CaptureJob& job,const std::function<bool()>& held) {
+    if(job_attempted_||side_!=Side::Controller||!current()){revoke();return false;}
+    job_attempted_=true;
+    try {
+        const auto seq=sequence_;auto payload=snapshot::copy_detail::encode_capture_job(job);
+        if(!payload||!held||!held()||!current()||sequence_!=seq){revoke();return false;}
+        std::string request,error;auto wait=remaining();
+        if(!wait||!pipe_->receive_line(request,wait,error)||!current()||request!=job_frame()||!held()||!current()||sequence_!=seq){revoke();return false;}
+        auto response=request.substr(0,request.size()-1)+",\"hex\":\""+*payload+"\"}";
+        wait=remaining();
+        if(!wait||!pipe_->send_line(response,wait,error)||!current()||!held()||!current()||sequence_!=seq){revoke();return false;}
+        ++sequence_;return true;
+    }catch(...){revoke();return false;}
+}
+bool HelperCaptureChannel::serve_capture_step(const std::function<bool(std::string_view)>& accept,const std::function<bool()>& held) {
+    if(side_!=Side::Controller||!current()){revoke();return false;}
+    try {
+        const auto seq=sequence_;
+        if(!accept||!held||!held()||!current()||sequence_!=seq){revoke();return false;}
+        std::string request,error;auto wait=remaining();
+        if(!wait||!pipe_->receive_line(request,wait,error)||!current()||!held()||!current()||sequence_!=seq){revoke();return false;}
+        std::string response;
+        if(request==frame(false))response=frame(true);
+        else {
+            const auto prefix=resource_frame_prefix(false)+",\"hex\":\"";
+            if(!request.starts_with(prefix)||!request.ends_with("\"}")||request.size()<prefix.size()+2){revoke();return false;}
+            auto bytes=snapshot::copy_detail::decode_resource_block(std::string_view(request).substr(prefix.size(),request.size()-prefix.size()-2));
+            if(!bytes||!accept(*bytes)||!current()||!held()||!current()||sequence_!=seq){revoke();return false;}
+            response=resource_frame_prefix(true)+"}";
+        }
+        wait=remaining();
+        if(!wait||!pipe_->send_line(response,wait,error)||!current()||!held()||!current()||sequence_!=seq){revoke();return false;}
+        ++sequence_;return true;
+    }catch(...){revoke();return false;}
+}
+}

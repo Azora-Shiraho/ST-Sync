@@ -74,6 +74,19 @@ def main():
     result = run(compile_arguments(production) + ["-fsyntax-only", str(normal)], build, output / "production-header.log")
     require(result.returncode == 0, "Control compilation with production headers failed")
 
+    resource_client = output / "untrusted-resource-client.cpp"
+    resource_client.write_text('''#include "runtime/native_bootstrap.hpp"
+using namespace stsync::desktop;
+void attempt(NativeBootstrapSource& source, const NativeShareMapping& mapping,
+             const QJsonObject& prepare, QString* error) {
+    source.build_private_index(mapping, prepare, {}, error);
+}
+''')
+    result = run(compile_arguments(production) + ["-fsyntax-only", str(resource_client)], build,
+                 output / "production-arbitrary-resource-rejected.log")
+    require(result.returncode != 0 and "private" in result.stderr and "build_private_index" in result.stderr,
+            "Production caller could inject arbitrary resource input")
+
     client = output / "test-copy-client.cpp"
     client.write_text('''#include "bootstrap_test_access.hpp"
 using namespace stsync::desktop;
@@ -183,7 +196,7 @@ int main() { return fixture_copy == nullptr; }
     require(result.returncode != 0 and undefined and
             all("NativeBootstrapSource::build_validation_copy(" in line for line in undefined),
             "Production link did not fail solely for the missing fixture builder")
-    report = {"fixture_macro_absent_from_production": True, "test_macro_consistent": True,
+    report = {"arbitrary_production_resource_input_rejected": True, "fixture_macro_absent_from_production": True, "test_macro_consistent": True,
               "production_and_test_macros_cannot_be_combined": True,
               "production_header_compiles": True, "production_test_header_rejected": True,
               "production_library_and_app_builder_absent": True, "test_library_builder_present": True,

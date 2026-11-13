@@ -1,8 +1,9 @@
-// Transport/custody diagnostic executable. Deliberately has NO VSS command, source path,
-// output directory, snapshot ID, journal or publication mode.
+// Authenticated owned-resource helper. Resource capture is not publication authority.
 #include "runtime/owned_helper_process.hpp"
 #include "runtime/helper_capture_channel.hpp"
 #include <limits>
+#include "runtime/captured_tree_export.hpp"
+#include "runtime/native_copy_parent.hpp"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -11,11 +12,52 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <objbase.h>
+namespace {
+int run_capture(stsync::desktop::HelperCaptureChannel& channel,std::chrono::steady_clock::time_point deadline) {
+    using namespace stsync::desktop;
+    using namespace stsync::desktop::snapshot;
+    auto job=channel.request_capture_job();if(!job)return 71;
+    auto identity=channel.request_source_identity();if(!identity)return 72;
+    auto custody=channel.request_recovery_custody();if(!custody)return 73;
+    CopyParentStatus parent_status;
+    auto parent=NativeCopyParent::open(job->private_parent,parent_status);if(!parent)return 74;
+    auto cancelled=std::make_shared<std::atomic_bool>(false);
+    RecoveryAdmissionStatus admission_status;
+    auto admission=NativeRecoveryAdmission::consume(std::move(custody),*parent,cancelled,deadline,admission_status);
+    if(!admission){
+        if(!admission_status.resources_drained){(void)parent.release();return 79;}
+        const bool closed=parent->close(parent_status);return closed?75:79;
+    }
+    bool exported=false,drained=false;
+    try {
+        auto result=capture_owned_tree(job->source,*identity,*parent,*admission,cancelled,deadline,[&]{return channel.check();});
+        // Export ACKs each block; no trailing check after the final T record.
+        // The controller waits for real process exit before considering cleanup.
+        exported=export_captured_tree_to_channel(result,channel,[&]{return !cancelled->load()&&std::chrono::steady_clock::now()<deadline&&admission->current(*parent);});
+        drained=result.resources_drained;
+        for(auto& file:result.files){
+            PrivateLeafStatus status;
+            if(file.content&&!file.content->discard(status))drained=false;
+            if(file.cleanup_pending&&!file.cleanup_pending->discard(status))drained=false;
+            if(!file.resources_drained)drained=false;
+        }
+    }catch(...){cancelled->store(true);drained=false;}
+    const bool admission_closed=admission->close(admission_status);
+    // Unknown I/O retains parent/admission until process end; never call that drained.
+    bool parent_closed=false;
+    if(drained&&admission_closed)parent_closed=parent->close(parent_status);
+    if(!drained||!admission_closed){(void)admission.release();(void)parent.release();}
+    return exported&&drained&&admission_closed&&parent_closed?0:79;
+}
+}
+
 int wmain(int argc, wchar_t** argv) {
     using namespace stsync::desktop;
     if(argc!=7)return 64;
     const bool recovery=std::wstring(argv[1])==L"--recovery-diagnostic";
-    if(!recovery&&std::wstring(argv[1])!=L"--transport-diagnostic")return 64;
+    const bool capture=std::wstring(argv[1])==L"--capture-tree";
+    if(!capture&&!recovery&&std::wstring(argv[1])!=L"--transport-diagnostic")return 64;
     unsigned long long pid{}, born{}, expiry{};
     if (!helper_parse_unsigned(argv[3], pid) || pid == 0 || pid > std::numeric_limits<std::uint32_t>::max() ||
         !helper_parse_unsigned(argv[4], born) || born == 0 || !helper_parse_unsigned(argv[5], expiry)) return 64;
@@ -31,6 +73,12 @@ int wmain(int argc, wchar_t** argv) {
     auto pipe = WindowsPrivatePipe::connect_parent(address, static_cast<std::uint32_t>(pid), born, error);
     if (!pipe) return 66;
     HelperCaptureChannel channel(std::move(pipe), HelperCaptureChannel::Side::Helper, binding, deadline);
+    if(capture){
+        const auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+        if(FAILED(hr))return 76;
+        int code=79;try{code=run_capture(channel,deadline);}catch(...){channel.revoke();}
+        CoUninitialize();return code;
+    }
     std::unique_ptr<ReceivedRecoveryCustody> custody;
     if(recovery){custody=channel.request_recovery_custody();if(!custody||!custody->current())return 70;}
     // One request, then await revocation/deadline. No completion receipt exists.

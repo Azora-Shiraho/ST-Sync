@@ -1084,7 +1084,23 @@ void NativeSession::reset_bootstrap_state() {
     cancel_bootstrap_live_hold();
     // No event callbacks: revoke the old context before any error/terminal event
     // can delete this session or synchronously establish a replacement job.
-    if (m_bootstrap) m_bootstrap->cancel();
+    if (m_bootstrap) {
+        m_bootstrap->cancel();
+        QString ignored;
+        if(!m_bootstrap->discard_current_private_index(&ignored) && m_bootstrap->busy()) {
+            // Do not block the owner event loop while its worker drains. Bind
+            // the deferred cleanup to this exact instance and snapshot only.
+            const auto source=m_bootstrap.get(); const auto snapshot=source->snapshot();
+            auto* cleanup=new QTimer(this);cleanup->setInterval(100);
+            QObject::connect(cleanup,&QTimer::timeout,this,[this,source,snapshot,cleanup] {
+                if(!m_bootstrap || m_bootstrap.get()!=source || source->snapshot()!=snapshot) {cleanup->deleteLater();return;}
+                if(source->busy()) return;
+                QString detail;source->discard_current_private_index(&detail);
+                cleanup->deleteLater();
+            });
+            cleanup->start();
+        }
+    }
     m_bootstrap_timer.stop();
     m_bootstrap_pending = false;
     m_bootstrap_prepare = {};
@@ -1113,7 +1129,7 @@ bool NativeSession::bootstrap_context_matches(QString* error) const {
     if (m_bootstrap_live_hold && !m_bootstrap_live_hold->authorize_publication(error)) return false;
     const auto& prepare = m_bootstrap_prepare;
     const auto& ready = m_bootstrap_ready;
-    if (m_state != State::Ready || m_bootstrap_pending || !m_bootstrap || !m_bootstrap_pause ||
+    if (m_state != State::Ready || m_bootstrap_pending || !m_bootstrap || (!m_bootstrap_pause&&!m_bootstrap_live_hold) ||
         !m_bootstrap_mapping.active || m_bootstrap_mapping.peer.isEmpty() ||
         m_bootstrap_mapping.peer != peer_id() || m_bootstrap_mapping.root_path.isEmpty() ||
         m_bootstrap_mapping.grant_token.isEmpty() || m_bootstrap_mapping.authorized_ns <= 0 ||
@@ -1232,7 +1248,12 @@ bool NativeSession::bootstrap_control_publication_allowed(p::MessageType type,
 
 bool NativeSession::bootstrap_publication_allowed(const NativeShareMapping& mapping,
     const p::BootstrapMessage& request, QString* error) const {
-    if (m_bootstrap_live_hold && !m_bootstrap_live_hold->authorize_publication(error)) return false;
+    if (m_bootstrap_live_hold) {
+        if(!m_bootstrap)return reject_bootstrap_publication(error,QStringLiteral("尚无完整捕获副本。"));
+        const auto encoded=p::bootstrap_to_json(request);
+        const auto prepare=QJsonDocument::fromJson(QByteArray::fromStdString(p::write_canonical(*encoded.find("bootstrap")))).object();
+        return m_bootstrap->authorize_captured_publication(*m_bootstrap_live_hold,mapping,prepare,error);
+    }
     if (!m_bootstrap || !m_bootstrap_pause) {
         if (error) *error = QStringLiteral("没有绑定受控停止租约，未发布初始化快照。");
         return false;
@@ -1245,7 +1266,20 @@ bool NativeSession::bootstrap_publication_allowed(const NativeShareMapping& mapp
 
 bool NativeSession::prepare_bootstrap(const NativeShareMapping& mapping,
     const p::BootstrapMessage& request, QString* error) {
-    if (m_bootstrap_live_hold && !m_bootstrap_live_hold->authorize_publication(error)) return false;
+    if (m_bootstrap_live_hold) {
+        if(request.op!="prepare"||request.version!=2||m_bootstrap_pending||!m_tasks||
+           (m_bootstrap&&m_bootstrap->busy()))return reject_bootstrap_publication(error,QStringLiteral("完整树捕获尚未就绪或仍在执行。"));
+        const auto encoded=p::bootstrap_to_json(request);
+        const auto prepare=QJsonDocument::fromJson(QByteArray::fromStdString(p::write_canonical(*encoded.find("bootstrap")))).object();
+        const auto parent=QFileInfo(QFileInfo(m_tasks->record_path()).absolutePath()).canonicalFilePath();
+        if(parent.isEmpty())return reject_bootstrap_publication(error,QStringLiteral("快照恢复位置无效。"));
+        if(!m_bootstrap)m_bootstrap=std::make_unique<NativeBootstrapSource>(QDir(QFileInfo(m_path).absolutePath()).filePath("bootstrap-index"));
+        // Do not reset/cancel the very holder whose custody is being handed to
+        // this owned child. Staging is private; every publication stays gated.
+        if(!m_bootstrap->start_captured(*m_bootstrap_live_hold,mapping,prepare,QDir(parent).filePath("snapshot-intents"),error))return false;
+        m_bootstrap_prepare=request;m_bootstrap_ready={};m_bootstrap_mapping=mapping;
+        m_bootstrap_pending=true;m_bootstrap_timer.start();poll_bootstrap();return true;
+    }
     reset_bootstrap_state();
     if (!m_bootstrap_pause) {
         if (error) *error = QStringLiteral("没有绑定受控停止租约，未开始初始化。");
@@ -1287,12 +1321,12 @@ void NativeSession::poll_bootstrap() {
                error.isEmpty() ? QStringLiteral("初始化授权已失效。") : error);
         return;
     }
+    if (page["state"] == "scanning") return;
     if (!bootstrap_publication_allowed(mapping, m_bootstrap_prepare, &error)) {
         reject(p::ErrorCategory::kAuthorizationDenied,
                error.isEmpty() ? QStringLiteral("来源稳定性与应用资料保存一致性尚未验证，未发布初始化快照。") : error);
         return;
     }
-    if (page["state"] == "scanning") return;
     m_bootstrap_timer.stop();
     if (page["job_id"].toString().toStdString() != m_bootstrap_prepare.job_id ||
         page["scope_digest"].toString().toStdString() != p::bootstrap_scope_digest(m_bootstrap_prepare) ||

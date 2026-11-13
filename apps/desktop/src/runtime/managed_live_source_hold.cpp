@@ -4,6 +4,7 @@
 #include <QUuid>
 #include <QCryptographicHash>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QJsonDocument>
 
 namespace stsync::desktop {
@@ -77,6 +78,19 @@ std::string ManagedLiveSourceHold::helper_capture_binding() const {
     return QCryptographicHash::hash(QJsonDocument(fields).toJson(QJsonDocument::Compact),
         QCryptographicHash::Sha256).toHex().toStdString();
 }
+std::optional<std::chrono::steady_clock::time_point> ManagedLiveSourceHold::helper_capture_deadline(const std::string& binding) const {
+    if(!helper_capture_current(binding))return {};
+    return m_runner->m_privateLive->deadline;
+}
+bool ManagedLiveSourceHold::helper_capture_matches(const NativeShareMapping& mapping,const QJsonObject& prepare) const {
+    if(QThread::currentThread()!=thread()||!observed()||!m_runner->m_privateLive->grant)return false;
+    const auto& live=*m_runner->m_privateLive;const auto& held=*live.grant;
+    return prepare["job_id"].toString()==live.job&&prepare["mapping_id"].toString()==held.mapping_id&&
+        prepare["root_id"].toString()==held.root_id&&prepare["source_relative"].toString().isEmpty()&&
+        mapping.active&&held.active&&mapping.peer==held.peer&&mapping.mapping_id==held.mapping_id&&
+        mapping.root_id==held.root_id&&mapping.root_path==held.root_path&&mapping.authorized_ns==held.authorized_ns&&
+        mapping.grant_token==held.grant_token;
+}
 bool ManagedLiveSourceHold::helper_capture_current(const std::string& expected_binding) const {
     if (expected_binding.size() != 64) return false;
     const auto actual = helper_capture_binding();
@@ -116,7 +130,7 @@ std::shared_ptr<HelperLifecycleCustody> ManagedLiveSourceHold::prepare_helper_li
         const std::string& binding,std::chrono::steady_clock::time_point deadline) {
     const auto now=std::chrono::steady_clock::now();
     if(QThread::currentThread()!=thread()||m_helper_lifecycle||!m_recovery_guard||
-        !helper_capture_current(binding)||deadline<=now||deadline-now>std::chrono::seconds(30))return {};
+        !helper_capture_current(binding)||deadline<=now||deadline-now>std::chrono::seconds(30)||deadline>m_runner->m_privateLive->deadline)return {};
     m_helper_lifecycle=std::shared_ptr<HelperLifecycleCustody>(new HelperLifecycleCustody(binding,deadline,m_recovery_guard));
     return m_helper_lifecycle;
 }
