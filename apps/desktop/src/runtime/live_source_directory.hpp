@@ -1,0 +1,81 @@
+#pragma once
+#include <filesystem>
+#include <memory>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+namespace stsync::desktop {
+// Object-identity custody only: this does not freeze directory contents or
+// exclude application/external writers, and must never authorize publication.
+class LiveSourceDirectory final {
+public:
+    LiveSourceDirectory(const LiveSourceDirectory&) = delete;
+    LiveSourceDirectory& operator=(const LiveSourceDirectory&) = delete;
+    ~LiveSourceDirectory() {
+#ifdef _WIN32
+        if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
+#else
+        if (handle_ >= 0) ::close(handle_);
+#endif
+    }
+    static std::shared_ptr<const LiveSourceDirectory> capture(const std::filesystem::path& path) {
+        if (!path.is_absolute()) return {};
+        auto result = std::shared_ptr<LiveSourceDirectory>(new LiveSourceDirectory(path));
+        if (!result->valid()) return {};
+        return result;
+    }
+    bool matches(const std::filesystem::path& path) const {
+        if (path != path_ || !valid()) return false;
+        const LiveSourceDirectory current(path);
+        if (!current.valid()) return false;
+#ifdef _WIN32
+        BY_HANDLE_FILE_INFORMATION a{}, b{};
+        return GetFileInformationByHandle(handle_, &a) && GetFileInformationByHandle(current.handle_, &b) &&
+            a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+            a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
+#else
+        struct stat a{}, b{};
+        return ::fstat(handle_, &a) == 0 && ::fstat(current.handle_, &b) == 0 &&
+            a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_nlink > 0;
+#endif
+    }
+private:
+    explicit LiveSourceDirectory(const std::filesystem::path& path) : path_(path) {
+#ifdef _WIN32
+        // Reject network/device namespaces before opening; no delete sharing
+        // keeps the captured directory from being renamed until work drains.
+        const auto& name = path.native();
+        if (name.size() < 3 || name[1] != L':' || (name[2] != L'\\' && name[2] != L'/')) return;
+        handle_ = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+#else
+        handle_ = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+#endif
+    }
+    bool valid() const {
+#ifdef _WIN32
+        BY_HANDLE_FILE_INFORMATION info{};
+        return handle_ != INVALID_HANDLE_VALUE && GetFileType(handle_) == FILE_TYPE_DISK &&
+            GetFileInformationByHandle(handle_, &info) && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+            !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+#else
+        struct stat info{};
+        return handle_ >= 0 && ::fstat(handle_, &info) == 0 && S_ISDIR(info.st_mode) && info.st_nlink > 0;
+#endif
+    }
+    const std::filesystem::path path_;
+#ifdef _WIN32
+    HANDLE handle_{INVALID_HANDLE_VALUE};
+#else
+    int handle_{-1};
+#endif
+};
+}

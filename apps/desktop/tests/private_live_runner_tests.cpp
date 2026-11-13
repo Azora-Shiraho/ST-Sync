@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <deque>
+#include <fstream>
 using namespace stsync::desktop;
 namespace {
 struct FakePrivateProcess final : ProcessHandle {
@@ -91,7 +92,10 @@ struct PrivateLiveRunnerTestAccess {
         runner.m_privateLive->grant = grant;
         runner.m_privateLive->grant_epoch = grant.grant_token;
         runner.m_spec->data_directory = path_from_utf8(grant.root_path.toStdString());
+        runner.m_privateLive->source_directory = LiveSourceDirectory::capture(runner.m_spec->data_directory);
+        STSYNC_CHECK(runner.m_privateLive->source_directory != nullptr);
     }
+    static std::weak_ptr<const LiveSourceDirectory> anchor(TavernRunner& runner) { return runner.m_privateLive->source_directory; }
     static void wrong_root(TavernRunner& runner) { runner.m_spec->data_directory /= "missing"; }
     static void adopt(ManagedLiveSourceHold& hold, TavernRunner& runner, TaskController& tasks) {
         STSYNC_CHECK(tasks.reserve_external("owned-live-test"));
@@ -263,4 +267,96 @@ STSYNC_TEST(live_source_hold_retains_recovery_admission_until_worker_drains) {
     PrivateLiveRunnerTestAccess::drained(runner);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     STSYNC_CHECK(detail::VssIntentAdmission::acquire(journal, error) != nullptr);
+}
+
+#ifndef _WIN32
+STSYNC_TEST(private_live_runner_same_path_directory_replacement_invalidates_observation) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    const auto root = path_from_utf8(temp.path().toStdString());
+    std::filesystem::create_directory(root / "source");
+    TavernRunner runner{RunStore(root / "runs")};
+    auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
+    auto grants = std::make_shared<NativeShareStore>(temp.path() + "/shares");
+    NativeShareMapping grant; QString error;
+    STSYNC_CHECK(grants->grant("peer", temp.path() + "/source", &grant, &error));
+    PrivateLiveRunnerTestAccess::bind_grant(runner, grants, grant);
+    STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
+    STSYNC_CHECK(runner.private_live_observed());
+    std::filesystem::rename(root / "source", root / "old");
+    std::filesystem::create_directory(root / "source");
+    STSYNC_CHECK(!runner.private_live_observed());
+    const auto sent = process->sent.size();
+    STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner, false).isEmpty());
+    STSYNC_CHECK(process->sent.size() == sent && runner.maintenance() && process->stopped == 0);
+}
+#endif
+
+STSYNC_TEST(live_source_directory_rejects_missing_relative_and_regular_file) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    const auto root = path_from_utf8(temp.path().toStdString());
+    STSYNC_CHECK(!LiveSourceDirectory::capture("relative"));
+    STSYNC_CHECK(!LiveSourceDirectory::capture(root / "missing"));
+    { std::ofstream file(root / "file"); file << "fixture"; }
+    STSYNC_CHECK(!LiveSourceDirectory::capture(root / "file"));
+    const auto anchor = LiveSourceDirectory::capture(root);
+    STSYNC_CHECK(anchor && anchor->matches(root));
+    STSYNC_CHECK(!anchor->matches(root / "missing"));
+}
+STSYNC_TEST(live_source_directory_does_not_claim_content_freeze) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    const auto root = path_from_utf8(temp.path().toStdString());
+    const auto anchor = LiveSourceDirectory::capture(root);
+    STSYNC_CHECK(anchor != nullptr);
+    { std::ofstream file(root / "writer"); file << "still writable"; }
+    STSYNC_CHECK(anchor->matches(root)); // Identity only, never writer exclusion.
+}
+#ifdef _WIN32
+STSYNC_TEST(live_source_directory_blocks_rename_until_final_owner_released) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    const auto root = path_from_utf8(temp.path().toStdString());
+    std::filesystem::create_directory(root / "source");
+    auto anchor = LiveSourceDirectory::capture(root / "source");
+    STSYNC_CHECK(anchor != nullptr);
+    auto worker = anchor; anchor.reset();
+    std::error_code error;
+    std::filesystem::rename(root / "source", root / "old", error);
+    STSYNC_CHECK(error && worker->matches(root / "source"));
+    worker.reset(); error.clear();
+    std::filesystem::rename(root / "source", root / "old", error);
+    STSYNC_CHECK(!error);
+}
+#else
+STSYNC_TEST(live_source_directory_rejects_replacement_and_symlink) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    const auto root = path_from_utf8(temp.path().toStdString());
+    std::filesystem::create_directory(root / "source");
+    const auto anchor = LiveSourceDirectory::capture(root / "source");
+    STSYNC_CHECK(anchor != nullptr);
+    std::filesystem::rename(root / "source", root / "old");
+    STSYNC_CHECK(!anchor->matches(root / "source"));
+    std::filesystem::create_directory(root / "source");
+    STSYNC_CHECK(!anchor->matches(root / "source"));
+    std::filesystem::create_directory_symlink(root / "old", root / "link");
+    STSYNC_CHECK(!LiveSourceDirectory::capture(root / "link"));
+}
+#endif
+
+STSYNC_TEST(live_source_directory_custody_survives_cancel_until_worker_drains) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    TavernRunner runner{RunStore(path_from_utf8((temp.path() + "/runs").toStdString()))};
+    TaskController tasks;
+    auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
+    auto grants = std::make_shared<NativeShareStore>(temp.path() + "/shares");
+    NativeShareMapping grant; QString error;
+    STSYNC_CHECK(grants->grant("peer", temp.path(), &grant, &error));
+    PrivateLiveRunnerTestAccess::bind_grant(runner, grants, grant);
+    const auto anchor = PrivateLiveRunnerTestAccess::anchor(runner);
+    {
+        ManagedLiveSourceHold hold(runner, tasks);
+        PrivateLiveRunnerTestAccess::adopt(hold, runner, tasks);
+        PrivateLiveRunnerTestAccess::busy(runner, true);
+    }
+    STSYNC_CHECK(!anchor.expired());
+    PrivateLiveRunnerTestAccess::drained(runner);
+    STSYNC_CHECK(anchor.expired());
 }

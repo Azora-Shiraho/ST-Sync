@@ -1,4 +1,5 @@
 #pragma once
+#include "runtime/live_source_directory.hpp"
 
 // Tavern runner: start, stop and recover one managed instance.
 //
@@ -165,6 +166,7 @@ private:
         bool observed = false;
         std::shared_ptr<const NativeShareStore> grants;
         std::optional<NativeShareMapping> grant;
+        std::shared_ptr<const LiveSourceDirectory> source_directory;
 
     };
     std::optional<PrivateLiveState> m_privateLive;

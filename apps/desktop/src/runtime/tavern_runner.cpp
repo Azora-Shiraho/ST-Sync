@@ -455,13 +455,15 @@ bool TavernRunner::private_live_binding_matches() const {
     // No disk lock is held across an async drain: revoke remains possible.
     // A fresh locked read denies changed, revoked, unreadable or contended grants.
     if (m_privateLive->grants || m_privateLive->grant) {
-        if (!m_privateLive->grants || !m_privateLive->grant || m_spec->data_directory.empty()) return false;
+        if (!m_privateLive->grants || !m_privateLive->grant || !m_privateLive->source_directory ||
+            m_spec->data_directory.empty()) return false;
         const auto& expected = *m_privateLive->grant;
         const auto permit = m_privateLive->grants->authorize(expected.peer, nullptr);
         const QString source = QFileInfo(QString::fromStdString(path_to_utf8(m_spec->data_directory))).canonicalFilePath();
         const QString granted = QFileInfo(expected.root_path).canonicalFilePath();
         if (!permit || expected.grant_token.isEmpty() || !same_native_share_grant(permit->mapping(), expected) ||
-            expected.grant_token != m_privateLive->grant_epoch || source.isEmpty() || granted.isEmpty() || source != granted)
+            expected.grant_token != m_privateLive->grant_epoch || source.isEmpty() || granted.isEmpty() || source != granted ||
+            !m_privateLive->source_directory->matches(path_from_utf8(source.toStdString())))
             return false;
     }
     std::string error;
@@ -508,6 +510,10 @@ bool TavernRunner::begin_private_live_drain(const QString& job, const QString& u
     PrivateLiveState state;
     state.owner = owner; state.job = job; state.user = user; state.grant_epoch = grant_epoch;
     state.grants = std::move(grants); state.grant = std::move(grant);
+    if (state.grants && state.grant) {
+        const auto source = QFileInfo(QString::fromStdString(path_to_utf8(m_spec->data_directory))).canonicalFilePath();
+        if (!source.isEmpty()) state.source_directory = LiveSourceDirectory::capture(path_from_utf8(source.toStdString()));
+    }
     state.spec_revision = m_specRevision; state.generation = m_record->generation;
     state.stored = private_stored_fingerprint(stored);
     state.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
