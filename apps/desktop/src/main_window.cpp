@@ -1,4 +1,5 @@
 #include "main_window.hpp"
+#include "runtime/verified_managed_candidate.hpp"
 
 #include <QCloseEvent>
 #include <QApplication>
@@ -522,11 +523,38 @@ void MainWindow::applyProfileToPages() {
     m_sync->setProfile(m_profile);
 }
 
-QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executable, quint16 port) {
+QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executable, quint16 port, bool managed) {
     if (m_runner->busy() || m_runner->maintenance())
         return QStringLiteral("实例操作或维护进行中，请完成后再更换配置。");
-    const auto prepared = prepare_runner_spec(m_profile, node_executable, port);
+    if(m_runner->status().process_live)
+        return managed ? QStringLiteral("请先自行保存并停止当前实例；不会为切换模式自动停止服务。") : QString();
+    auto prepared = prepare_runner_spec(m_profile, node_executable, port);
     if (!prepared.failure.isEmpty()) return prepared.failure;
+    if(managed) {
+#ifndef _WIN32
+        return QStringLiteral("受管候选私有 IPC 当前仅支持 Windows。");
+#else
+        if(m_runner->status().process_live)
+            return QStringLiteral("请先自行保存并停止当前实例；不会为切换模式自动停止服务。");
+        const auto* instance=m_profile.active_instance();
+        const auto root=QFileInfo(QString::fromStdString(resolve_relative(m_profile.data_space_root,instance->relative_path))).canonicalFilePath();
+        const auto data=QFileInfo(QString::fromStdString(resolve_relative(m_profile.data_space_root,instance->data_relative_path))).canonicalFilePath();
+        if(instance->data_relative_path.empty()||data.isEmpty()||data.compare(root+"/data",Qt::CaseInsensitive)!=0)
+            return QStringLiteral("受管完整捕获要求明确的实例内资料目录，外置资料未迁移。");
+        QString failure;
+        auto verified=VerifiedManagedCandidate::verify(root,QString::fromStdString(instance->instance_id),
+            QString::fromStdString(m_profile.profile_id),QString::fromStdString(instance->entry_relative_path),&failure);
+        if(!verified)return failure;
+        prepared.spec.verified_candidate=std::move(verified);
+        prepared.spec.private_windows_channel=true;
+        prepared.spec.arguments={"server.js","--port",std::to_string(prepared.spec.port),"--listen","false",
+            "--enableIPv6","false","--browserLaunchEnabled","false","--disableCsrf","false"};
+        prepared.spec.environment={{"STSYNC_OFFLINE_SCOPED_DRAIN","1"},{"STSYNC_OFFLINE_SCOPED_COMMAND","1"},
+            {"STSYNC_OFFLINE_PRIVATE_PARENT","1"},{"STSYNC_OFFLINE_CONTROL_TRANSPORT",""},
+            {"STSYNC_OFFLINE_CONTROL_ORIGIN","http://127.0.0.1:"+std::to_string(prepared.spec.port)},
+            {"NODE_OPTIONS",""},{"NODE_PATH",""}};
+#endif
+    }
     m_runner->set_spec(prepared.spec, true);
     return prepared.warning;
 }
@@ -685,6 +713,9 @@ void MainWindow::registerPage(Page* page) {
         // The page reads the runner state; the task entry is reported by the task
         // controller, so the old preview hook is kept only for the demo path.
         tavern->setRunner(m_runner);
+        tavern->setLaunchPreparer([this](bool managed) {
+            return prepareRunnerForActiveInstance(QString(),instance_port(m_profile),managed);
+        });
         connect(tavern, &TavernPage::openServiceRequested, this, [](const QString& url) {
             if (!verification::network_allowed()) return;
             QDesktopServices::openUrl(QUrl(url));

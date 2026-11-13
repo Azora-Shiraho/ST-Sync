@@ -7,6 +7,7 @@
 
 #include "runtime/tavern_runner.hpp"
 #include "runtime/managed_process_probe.hpp"
+#include "runtime/verified_managed_candidate.hpp"
 
 #include <QCryptographicHash>
 #include <chrono>
@@ -494,13 +495,32 @@ bool TavernRunner::private_live_observed() const {
         m_privateLive->observed && private_live_binding_matches();
 }
 bool TavernRunner::private_live_capture_qualified(QString* error) const {
-    // An at-send observation is not a durable all-writer receipt. Until the
-    // verified candidate's supported-writer contract is authenticated here,
-    // no caller, fixture, or completed byte copy can mint a publication seal.
-    if(error)*error=private_live_observed()
-        ? QStringLiteral("已保存并观察受管来源，但尚无经过认证的持续写者封存资格。")
-        : QStringLiteral("受管来源观察已失效，不能签发捕获封存资格。");
-    return false;
+    const auto fail=[&](const QString& detail){if(error)*error=detail;return false;};
+    if(!private_live_observed()||!m_spec||!m_spec->verified_candidate||!m_privateLive->candidate||
+       m_spec->verified_candidate!=m_privateLive->candidate)
+        return fail(QStringLiteral("捕获来源没有当前受信程序身份与实际持有会话。"));
+    const auto& state=*m_privateLive;
+    if(state.writer_qualification_revoked||state.writer_qualification.isEmpty()||
+       state.writer_initial_sequence==0||state.writer_verified_sequence!=state.sequence||
+       state.writer_verified_sequence<=state.writer_initial_sequence)
+        return fail(QStringLiteral("尚无同一不可重建写者持有期的捕获前后认证复核。"));
+    if(state.candidate->supportedProfile()!=QStringLiteral("pinned-tracked-source-only-v1")||
+       state.candidate->instanceId()!=QString::fromStdString(m_spec->instance_id)||
+       state.candidate->sourceRoot()!=QString::fromStdString(path_to_utf8(m_spec->instance_directory)))
+        return fail(QStringLiteral("受支持捕获候选与实际启动来源不一致。"));
+    // This opaque receipt verifies tracked source only. In particular it does
+    // not authenticate executable node_modules, which could forge host replies.
+    // Keep the actual challenge protocol, but never promote this receipt to
+    // capture authority until a dependency-qualified factory exists.
+    if(state.candidate->supportedProfile()==QStringLiteral("pinned-tracked-source-only-v1"))
+        return fail(QStringLiteral("候选源码身份已验证，但运行依赖闭包尚未验证，不能签发捕获封存资格。"));
+    const auto envelope=QJsonDocument::fromJson(state.browser_state).object();
+    const auto binding=envelope["binding"].toObject();
+    for(const auto* key:{"bootId","instance","job","document","user","nonce"})
+        if(state.writer_qualification[QLatin1String(key)]!=binding[QLatin1String(key)])
+            return fail(QStringLiteral("封存浏览器内容与写者资格来源不同。"));
+    return state.writer_qualification["browserSha256"].toString()==QString::fromLatin1(
+        QCryptographicHash::hash(state.browser_state,QCryptographicHash::Sha256).toHex());
 }
 bool TavernRunner::request_private_live_drain(const QString& job, const QString& user,
                                               const QString& grant_epoch, std::uint32_t timeout_ms) {
@@ -531,6 +551,7 @@ bool TavernRunner::begin_private_live_drain(const QString& job, const QString& u
     std::string error;
     const auto stored = m_store.load(m_spec->instance_id, &error);
     PrivateLiveState state;
+    state.candidate=m_spec->verified_candidate;
     state.owner = owner; state.job = job; state.user = user; state.grant_epoch = grant_epoch;
     state.grants = std::move(grants); state.grant = std::move(grant);
     if (state.grants && state.grant) {
@@ -561,7 +582,10 @@ bool TavernRunner::release_private_live_maintenance() {
 }
 QString TavernRunner::run_private_live_exchange(bool begin) {
     const auto reject = [&](const QString& reason) {
-        if (m_privateLive) m_privateLive->observed = false;
+        if (m_privateLive) {
+            m_privateLive->observed = false;
+            m_privateLive->writer_qualification_revoked = true;
+        }
         if (m_process) m_process->close_private_channel();
         return reason;
     };
@@ -673,6 +697,58 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
         observation.value("observation") != QStringLiteral("at-send-only") ||
         !diagnostic_false(observation, "fullStateComplete") || !diagnostic_false(observation, "exportReady") ||
         !private_live_binding_matches()) return reject(QStringLiteral("活宿主最终观察失效或不匹配。"));
+    if(state.candidate) {
+        // Only a factory-verified program can speak this stronger supported
+        // protocol. The old scoped ACK remains diagnostic and cannot upgrade.
+        QString sourceError;
+        const auto verifySource=[&] {
+            return m_spec->verified_candidate==state.candidate &&
+                state.candidate->supportedProfile()==QStringLiteral("pinned-tracked-source-only-v1") &&
+                state.candidate->matches_current(QString::fromStdString(path_to_utf8(m_spec->instance_directory)),
+                    QString::fromStdString(m_spec->instance_id),state.candidate->profileId(),
+                    QString::fromStdString(m_spec->entry_relative_path),&sourceError) && private_live_binding_matches();
+        };
+        if(state.writer_qualification_revoked||!verifySource())
+            return reject(sourceError.isEmpty()?QStringLiteral("受信候选程序在捕获资格复核时变化。"):sourceError);
+        if(state.sequence>=1000000)return reject(QStringLiteral("写者挑战序列已耗尽。"));
+        ++state.sequence; // Host shares one strict sequence across both commands.
+        const auto qualificationRandom=QUuid::createUuid().toRfc4122()+QUuid::createUuid().toRfc4122();
+        const auto qualificationChallenge=QString::fromLatin1(qualificationRandom.toBase64(
+            QByteArray::Base64UrlEncoding|QByteArray::OmitTrailingEquals));
+        if(!send(QJsonObject{{"kind","qualify-capture-v1"},{"job",state.job},
+                 {"challenge",qualificationChallenge},{"sequence",static_cast<qint64>(state.sequence)}}))
+            return reject(QStringLiteral("无法发起受支持写者的实际浏览器挑战。"));
+        QJsonObject reply;
+        if(!receive(reply)||reply.size()!=3||reply["kind"]!="private-capture-qualification-v1"||
+           !reply["captureQualification"].isObject())
+            return reject(QStringLiteral("受支持候选没有返回持续写者资格。"));
+        const auto proof=reply["captureQualification"].toObject();
+        const auto envelope=QJsonDocument::fromJson(state.browser_state).object();
+        const auto binding=envelope["binding"].toObject();
+        if(proof.size()!=13||proof["kind"]!="supported-writer-hold-v1"||
+           proof["writerPolicy"]!="pinned-textgen-single-chat-v1"||
+           !proof["stickyCurrent"].isBool()||!proof["stickyCurrent"].toBool()||
+           proof["challenge"]!=qualificationChallenge||!proof["sequence"].isDouble()||
+           proof["sequence"].toDouble()!=static_cast<double>(state.sequence)||
+           !proof["holdEpoch"].isString()||!QRegularExpression(QStringLiteral("^[A-Za-z0-9_-]{43}$")).match(proof["holdEpoch"].toString()).hasMatch()||
+           proof["browserSha256"].toString()!=QString::fromLatin1(QCryptographicHash::hash(state.browser_state,QCryptographicHash::Sha256).toHex()))
+            return reject(QStringLiteral("受支持写者资格的挑战、序列、状态或浏览器摘要无效。"));
+        for(const auto* key:{"bootId","instance","job","document","user","nonce"})
+            if(proof[QLatin1String(key)]!=binding[QLatin1String(key)])
+                return reject(QStringLiteral("受支持写者资格与导出浏览器来源不一致。"));
+        if(begin) {
+            if(state.writer_initial_sequence||!state.writer_qualification.isEmpty())
+                return reject(QStringLiteral("写者持有期不能重新建立。"));
+            state.writer_initial_sequence=state.sequence;
+        } else {
+            auto stable=proof;stable.remove("sequence");stable.remove("challenge");
+            auto previous=state.writer_qualification;previous.remove("sequence");previous.remove("challenge");
+            if(!state.writer_initial_sequence||state.writer_initial_sequence>=state.sequence||stable!=previous)
+                return reject(QStringLiteral("捕获期间写者持有期已变化或被重建。"));
+        }
+        if(!verifySource())return reject(QStringLiteral("写者挑战期间来源程序或授权发生变化。"));
+        state.writer_qualification=proof;state.writer_verified_sequence=state.sequence;
+    }
     state.observed = true;
     // No stop(), VSS, source issuance or publication occurs here. The owned
     // process and runner maintenance stay held until an explicit terminal release.

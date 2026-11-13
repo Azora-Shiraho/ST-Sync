@@ -1,0 +1,12 @@
+{
+  "productionSyntax": "passed",
+  "files": [
+    "apps/desktop/src/runtime/tavern_runner.hpp",
+    "apps/desktop/src/runtime/tavern_runner.cpp"
+  ],
+  "protocol": "host32 qualify-capture-v1; shared strict sequence; independent challenges; immutable epoch; bound outer sidecar hash",
+  "sealEligible": false,
+  "blocker": "VerifiedManagedCandidate is pinned-tracked-source-only-v1; executable dependency closure is not verified. This receipt is explicitly rejected for sealing.",
+  "realWindowsValidation": false,
+  "productionGateOpened": false
+}

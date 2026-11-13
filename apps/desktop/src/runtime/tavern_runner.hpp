@@ -15,6 +15,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QJsonObject>
 
 #include <atomic>
 #include <chrono>
@@ -35,6 +36,7 @@ class QThread;
 namespace stsync::desktop {
 
 class ManagedSourcePause;
+class VerifiedManagedCandidate;
 
 // Instance states shown by the interface; the values mirror the shared
 // vocabulary of the two ends (see docs/shared/双端协同实施约定.md).
@@ -69,6 +71,8 @@ struct TavernLaunchSpec {
     // Combined output of the instance. Empty means the output is not kept.
     std::filesystem::path log_file;
     bool private_windows_channel{false}; // isolated host, not a production source
+    // Factory-issued source identity only; host runtime policy is checked separately.
+    std::shared_ptr<const VerifiedManagedCandidate> verified_candidate;
 };
 
 struct TavernStatus {
@@ -162,6 +166,10 @@ private:
     struct PrivateLiveState {
         QString owner, job, user, grant_epoch, page, stored;
         QByteArray browser_state;
+        std::shared_ptr<const VerifiedManagedCandidate> candidate;
+        QJsonObject writer_qualification;
+        std::uint64_t writer_initial_sequence = 0, writer_verified_sequence = 0;
+        bool writer_qualification_revoked = false;
         std::uint64_t spec_revision = 0, generation = 0, sequence = 0;
         std::chrono::steady_clock::time_point deadline;
         bool observed = false;

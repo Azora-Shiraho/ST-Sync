@@ -115,7 +115,11 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_startButton->setVariant(Button::Variant::kPrimary);
     m_startButton->setIcon(Icon::kPlay);
     m_startButton->setTooltipAndName(QStringLiteral("启动本机酒馆进程"));
-    connect(m_startButton, &QAbstractButton::clicked, this, &TavernPage::startProcess);
+    connect(m_startButton, &QAbstractButton::clicked, this, [this]{startProcess(false);});
+    m_managedStart=new Button(QStringLiteral("受管候选启动"),this);
+    m_managedStart->setVariant(Button::Variant::kSecondary);
+    m_managedStart->setTooltipAndName(QStringLiteral("仅对已停止、完整源码核验通过的候选启用本次私有控制；不代表完整接续已开放"));
+    connect(m_managedStart,&QAbstractButton::clicked,this,[this]{startProcess(true);});
 
     m_stopButton = new Button(QStringLiteral("停止"), this);
     m_stopButton->setVariant(Button::Variant::kSecondary);
@@ -312,7 +316,7 @@ QString TavernPage::pageSubtitle() const {
 }
 
 QVector<QWidget*> TavernPage::secondaryActions() {
-    return {};
+    return {m_managedStart};
 }
 
 void TavernPage::showError(const QString& message) {
@@ -325,7 +329,7 @@ void TavernPage::showError(const QString& message) {
     }
 }
 
-void TavernPage::startProcess() {
+void TavernPage::startProcess(bool managed) {
     m_lastError.clear();
     if (m_errorLabel != nullptr) {
         m_errorLabel->setText(QString());
@@ -334,6 +338,11 @@ void TavernPage::startProcess() {
     if (m_runner == nullptr) {
         showError(QStringLiteral("运行层尚未接入，无法启动；请重新打开应用后再试。"));
         return;
+    }
+    if(managed && !m_prepareLaunch) {showError(QStringLiteral("受管候选验证入口未接入。"));return;}
+    if(m_prepareLaunch) {
+        const auto problem=m_prepareLaunch(managed);
+        if(!problem.isEmpty()){showError(problem);return;}
     }
     const QString error = m_runner->request_start(false) ? QString() : QStringLiteral("实例操作进行中，请稍候。");
     if (!error.isEmpty()) {
@@ -379,6 +388,8 @@ void TavernPage::refresh() {
     m_empty->setVisible(!configured);
     m_details->setVisible(configured);
     m_startButton->setEnabled(configured && !(m_runner && (m_runner->busy() || m_runner->maintenance())));
+    m_managedStart->setEnabled(configured && m_prepareLaunch && m_runner &&
+        !m_runner->busy() && !m_runner->maintenance() && !m_runner->status().process_live);
     m_startButton->setToolTip(configured ? QStringLiteral("启动本机酒馆进程")
                                          : QStringLiteral("请先在首次设置中接管酒馆目录"));
     m_stopButton->setEnabled(configured);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <functional>
 #include <QVector>
 
 #include "engine/profile.hpp"
@@ -39,6 +40,7 @@ public:
     // the platform work.
     void setProfile(const stsync::desktop::Profile& profile);
     void setRunner(TavernRunner* runner);
+    void setLaunchPreparer(std::function<QString(bool)> prepare) { m_prepareLaunch=std::move(prepare); }
 
     // Read-only hooks for the interactive check run.
     InstanceState instanceState() const { return m_state; }
@@ -62,7 +64,7 @@ signals:
 
 private:
     void refresh();
-    void startProcess();
+    void startProcess(bool managed = false);
     void stopProcess();
     void applyStatus(const TavernStatus& status);
     void showError(const QString& message);
@@ -81,6 +83,8 @@ private:
     StatusPill* m_processPill = nullptr;
     StatusPill* m_servicePill = nullptr;
     Button* m_startButton = nullptr;
+    Button* m_managedStart = nullptr;
+    std::function<QString(bool)> m_prepareLaunch;
     Button* m_stopButton = nullptr;
     Button* m_openButton = nullptr;
 

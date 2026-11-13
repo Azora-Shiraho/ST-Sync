@@ -57,6 +57,8 @@ set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/baseline_store.cpp)
 
 set(STSYNC_DESKTOP_RUNTIME_SOURCES
+    src/runtime/verified_managed_candidate.hpp
+    src/runtime/verified_managed_candidate.cpp
     src/runtime/run_store.hpp
     src/runtime/run_store.cpp
     src/runtime/process_handle.hpp
@@ -209,7 +211,7 @@ if(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC AND WIN32)
     add_dependencies(stsync_recovery_custody_native_probe stsync_owned_helper_diagnostic)
 endif()
 
-qt_add_resources(STSYNC_APPLICATION_ICON_RESOURCES resources/application_icon.qrc)
+qt_add_resources(STSYNC_APPLICATION_ICON_RESOURCES resources/application_icon.qrc resources/managed_candidate.qrc)
 
 set(STSYNC_DESKTOP_SOURCES
     ${STSYNC_APPLICATION_ICON_RESOURCES}

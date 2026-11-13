@@ -17,7 +17,7 @@ function fixture(origin='http://localhost') {
  const identity=pageFence.controlDocument(document,user.profile.handle,session.stsyncDocumentSession);
  let live=true, stops=0, release;
  let blocker=Promise.resolve();
- const server={async stopAndDrain(){stops++;pageFence.closeAdmission();await blocker;return {schema:1,kind:'scoped-server-drain-result',productionEligible:false,fullApplicationConsistency:false,scopes:['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat','accessLog'].map(participant=>({participant,scope:'explicit-fixture-'+participant}))};}};
+ const server={get state(){return 'drained';},async stopAndDrain(){stops++;pageFence.closeAdmission();await blocker;return {schema:1,kind:'scoped-server-drain-result',productionEligible:false,fullApplicationConsistency:false,scopes:['settings','chats','stats','characters','groups','worldInfo','uploads','heartbeat','accessLog'].map(participant=>({participant,scope:'explicit-fixture-'+participant}))};}};
  const control=createScopedCommandControl({pageFence,server,origin,csrfEnabled:true,liveAuthorization:()=>live});
  const args={document,user:user.profile.handle,session:session.stsyncDocumentSession,job:'fixture-job',timeoutMs:1500};
  async function request(path,body,overrides={}) {
@@ -120,7 +120,14 @@ test('instance round requires bounded authenticated state before ack and retains
  assert.equal((await f.request('/ack',ack(c))).status,200);await tick();
  const recheck=(await f.request('/poll',{...pollBody(f),sequence:2})).value;
  assert.equal((await f.request('/ack',ack(recheck,3))).status,200);await run.result;
- assert.equal(run.browserState().payloadJson,payloadJson);run.cancel();assert.throws(()=>run.browserState());
+ assert.equal(run.browserState().payloadJson,payloadJson);
+ const challenge='Q'.repeat(43),pending=run.qualify(challenge,1);
+ const held={bootId:c.bootId,document:c.document,job:c.job,round:c.round,nonce:c.nonce};
+ assert.deepEqual((await f.request('/held-poll',held)).value,{challenge,sequence:1});
+ assert.equal((await f.request('/held-ack',{...held,challenge:'R'.repeat(43),sequence:1})).status,409);
+ assert.equal((await f.request('/held-ack',{...held,challenge,sequence:1})).status,204);await pending;
+ const revoked=run.qualify('S'.repeat(43),2);run.cancel();await assert.rejects(revoked);
+assert.throws(()=>run.browserState());
 });
 test('private restore binds actual authenticated page, verified file digest and one-use ack',async()=>{
  const fs=await import('node:fs/promises'),os=await import('node:os'),{createHash}=await import('node:crypto');
@@ -153,4 +160,11 @@ test('restore-only page registration requires no offline command and refresh inv
  const fence=new BrowserRestorePageSession(),req={session:{},user:{profile:{handle:'user'}}};
  const read=()=>fence.renderDocument(req,'<head></head>').match(/content="([^"]+)"/)[1];
  const first=read();fence.controlDocument(first,'user',req.session);const next=read();assert.notEqual(first,next);assert.throws(()=>fence.controlDocument(first,'user',req.session));fence.controlDocument(next,'user',req.session);assert.throws(()=>fence.controlDocument(next,'other',req.session));
+});
+
+test('request lifetime hold closes all noncontrol admission and poisons premature response closure',async()=>{
+ const {EventEmitter}=await import('node:events');const {createRequestLifetimeHold}=await import(new URL('src/stsync/request-lifetime-hold.mjs',runtime));
+ const gate=createRequestLifetimeHold(),res=new EventEmitter();let entered=false;gate.middleware({path:'/api/save'},res,()=>entered=true);assert.equal(entered,true);
+ const drain=gate.stopAndDrain({timeoutMs:1000});assert.notEqual(gate.state,'drained');let status;gate.middleware({path:'/api/other'},{status(n){status=n;return this;},json(){}},()=>assert.fail());assert.equal(status,423);
+ res.emit('finish');await drain;assert.equal(gate.state,'drained');const denied=createRequestLifetimeHold(),aborted=new EventEmitter();denied.middleware({path:'/api/save'},aborted,()=>{});aborted.emit('close');await assert.rejects(denied.stopAndDrain({timeoutMs:100}));
 });

@@ -95,7 +95,7 @@ public:
 
     // Preparation of the runner from the active instance: the caller decides which
     // executable and port to use. `status` describes what was prepared.
-    QString prepareRunnerForActiveInstance(const QString& node_executable, quint16 port);
+    QString prepareRunnerForActiveInstance(const QString& node_executable, quint16 port, bool managed = false);
     // Runs the stored run intent against what is actually running.
     ReconciledRun recoverRunIntent();
 
