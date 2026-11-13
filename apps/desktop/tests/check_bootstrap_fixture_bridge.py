@@ -39,6 +39,7 @@ def main():
         run(output, ("--files", "32"))
         fixture = json.loads((output / "fixture.json").read_text(encoding="utf-8"))
         assert fixture["test_only"] is True and fixture["publishable"] is False
+        assert fixture["input_kind"] == "captured_complete_fixture_tree" and fixture["atomic_snapshot"] is False
         assert fixture["source_kind"] == "synthetic_owned_fixture" and fixture["source_unchanged"] is True
         assert fixture["summary"]["live_transaction_consistency_proven"] is False
         assert fixture["summary"]["publishable"] is False
@@ -62,6 +63,7 @@ def main():
             data = (output / "payloads" / f"{ordinal}.bin").read_bytes()
             assert len(data) == int(item["size_bytes"]) and digest(data) == item["digest"]
             assert (output / "source" / "nested-tavern" / item["path"]).read_bytes() == data
+            assert (output / "input-tree" / "nested-tavern" / item["path"]).read_bytes() == data
             canonical += (json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
             total += len(data)
         assert ready["total_bytes"] == str(total) and ready["index_digest"] == digest(canonical)

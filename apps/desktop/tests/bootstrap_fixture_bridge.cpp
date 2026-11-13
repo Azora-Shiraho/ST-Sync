@@ -1,6 +1,7 @@
 // Test-only, synthetic-source bridge. Never accepts an existing source tree,
 // starts a tavern process, opens a network listener, or grants publication.
 #include "bootstrap_test_access.hpp"
+#include "bootstrap_tree_input.hpp"
 #include "stsync/core/sha256.hpp"
 #include "stsync/protocol/bootstrap.hpp"
 #include "stsync/protocol/json.hpp"
@@ -160,11 +161,36 @@ int main(int argc, char** argv) {
             QDir(source_root).filePath(QString::fromStdString(request.source_relative));
         make_source(source, fillers);
         const auto before = guard(source_root);
+        QString index_input_root=source_root;
+        QString input_kind=QStringLiteral("generated_fixture_direct_copy");
+#ifdef __linux__
+        // Capture the generated complete source once, then feed historical bytes
+        // into the unchanged downstream index. Never reopen the original as the
+        // indexing input. This is test data, not a source consistency authority.
+        d::test::SourceFixtureBinding input_binding;
+        input_binding.device_id="synthetic-fixture-device";
+        input_binding.grant_generation=1;input_binding.granted_at_ms=1;
+        input_binding.prepare=request;
+        input_binding.prepare.source_relative.clear();
+        d::test::SourceReadStatus input_status;
+        auto tree=d::test::BootstrapTreeInputForTest::capture(
+            std::filesystem::path(source.toStdString()),input_binding,input_status);
+        require(tree&&tree->verify_scope(input_binding,input_status),
+            "Complete tree input capture failed: "+QString::fromStdString(input_status.detail));
+        index_input_root=QDir(output).filePath("input-tree");
+        const auto input_source=request.source_relative.empty()?index_input_root:
+            QDir(index_input_root).filePath(QString::fromStdString(request.source_relative));
+        require(QDir().mkpath(QFileInfo(input_source).absolutePath()),"Cannot create input projection parent");
+        require(tree->materialize_new(std::filesystem::path(input_source.toStdString()),input_status),
+            "Complete tree input projection failed: "+QString::fromStdString(input_status.detail));
+        require(guard(source)==guard(input_source),"Historical tree projection differs from generated complete source");
+        input_kind=QStringLiteral("captured_complete_fixture_tree");
+#endif
         d::NativeShareMapping mapping;
         mapping.peer = "synthetic-fixture-peer";
         mapping.mapping_id = QString::fromStdString(request.mapping_id);
         mapping.root_id = QString::fromStdString(request.root_id);
-        mapping.root_path = QFileInfo(source_root).canonicalFilePath();
+        mapping.root_path = QFileInfo(index_input_root).canonicalFilePath();
         mapping.authorized_ns = 1; mapping.active = true;
         mapping.grant_token = QUuid::createUuid().toString(QUuid::WithoutBraces);
         d::NativeBootstrapSource snapshot(QDir(output).filePath("private-index"));
@@ -219,6 +245,7 @@ int main(int argc, char** argv) {
         // production publication permit or a NativeSession/TLS integration.
         write_json(QDir(output).filePath("fixture.json"), QJsonObject{{"format", 1}, {"test_only", true},
             {"publishable", false}, {"source_kind", "synthetic_owned_fixture"}, {"source_unchanged", true},
+            {"input_kind",input_kind}, {"atomic_snapshot",false},
             {"source_relative", QString::fromStdString(request.source_relative)}, {"page_count", QString::number(sequence)},
             {"ready", control(ready)}, {"complete", control(complete)}, {"summary", summary}});
         std::cout << "Synthetic non-publishable fixture: " << ready.total_files << " files, " << sequence << " pages\n";

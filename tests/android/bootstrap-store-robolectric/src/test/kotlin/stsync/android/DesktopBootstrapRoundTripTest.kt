@@ -131,6 +131,8 @@ private class DesktopRoundTripSession : AutoCloseable {
         assertEquals("C++ fixture emitter failed: ${log.readText()}", 0, process.exitValue())
         fixture = JSONObject(File(fixtureRoot, "fixture.json").readText(Charsets.UTF_8))
         assertEquals(1, fixture.getInt("format")); assertTrue(fixture.getBoolean("test_only"))
+        assertEquals("captured_complete_fixture_tree", fixture.getString("input_kind"))
+        assertFalse("Synthetic capture must not claim an atomic snapshot", fixture.getBoolean("atomic_snapshot"))
         assertFalse(fixture.getBoolean("publishable")); assertTrue(fixture.getBoolean("source_unchanged"))
         assertEquals("synthetic_owned_fixture", fixture.getString("source_kind"))
         assertEquals("nested-tavern", fixture.getString("source_relative"))
