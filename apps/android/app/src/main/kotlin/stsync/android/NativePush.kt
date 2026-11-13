@@ -249,7 +249,9 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         }
         refreshViews()
         loadLocal()
-        if (hasManifest()) beginManifest()
+        // Complete-instance selection uses a bounded scope query, not the
+        // daily file list (which intentionally has a 4096-entry limit).
+        if (hasManifest() && BootstrapProtocol.SCOPE_CAPABILITY !in capabilities) beginManifest()
     }
 
     private fun detachSession() {
@@ -278,7 +280,8 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         val manifestAvailable = hasManifest()
         val queryAvailable = hasQuery()
         publish { it.copy(manifestAvailable = manifestAvailable, queryAvailable = queryAvailable) }
-        if (manifestAvailable && state.value.entries.isEmpty() && mode == Mode.IDLE) beginManifest()
+        if (manifestAvailable && state.value.entries.isEmpty() && mode == Mode.IDLE &&
+            BootstrapProtocol.SCOPE_CAPABILITY !in capabilities) beginManifest()
     }
 
     private fun hasManifest(): Boolean =

@@ -60,6 +60,18 @@ class NativeNode(private val context: Context) : AutoCloseable {
     private val inbox = NativeInbox(context)
     val push = NativePush(inbox) { id -> peerName(id) }
     val bootstrap = InstanceBootstrapReceiver(context)
+    private val sourceSelection = MutableStateFlow<BootstrapSourceSelection?>(null)
+    val bootstrapSource = sourceSelection.asStateFlow()
+
+    fun refreshBootstrapSource() {
+        val current = synchronized(this) {
+            sourceSelection.value = null
+            session?.takeIf { state.value.connectedPeer == it.peerId }
+        } ?: return
+        Thread({ runCatching { current.queryBootstrapSource() }.onFailure {
+            synchronized(this) { if (session === current) sourceSelection.value = null }
+        } }, "stsync-bootstrap-scope").apply { isDaemon = true; start() }
+    }
     private val names = context.getSharedPreferences("native-peer-names", Context.MODE_PRIVATE)
 
     fun sharedName(peer: String): String = shares.grant(peer)?.name ?: "尚未选择"
@@ -542,6 +554,37 @@ class NativeNode(private val context: Context) : AutoCloseable {
             private set
 
         @Volatile private var bootstrapConnection: BootstrapAuthority.Connection? = null
+        private var scopeNonce: String? = null
+
+        fun queryBootstrapSource() {
+            synchronized(this@NativeNode) {
+                if (stopped || closed || session !== this ||
+                    BootstrapProtocol.SCOPE_CAPABILITY !in peerCapabilities) return
+                sourceSelection.value = null
+                scopeNonce = java.util.UUID.randomUUID().toString()
+                sendControl(6, "", JSONObject().put("bootstrap_scope", JSONObject()
+                    .put("version", 1).put("op", "query").put("nonce", scopeNonce)))
+            }
+        }
+
+        private fun acceptBootstrapSource(body: JSONObject) {
+            synchronized(this@NativeNode) {
+                require(!stopped && !closed && session === this)
+                require(BootstrapProtocol.SCOPE_CAPABILITY in peerCapabilities)
+                require(body.getString("request_id") == requestId)
+                val scope = body.getJSONObject("bootstrap_scope")
+                require(scope.keys().asSequence().toSet() == setOf("version", "op", "nonce", "mapping_id", "root_id", "label"))
+                require(scope.get("version") == 1 && scope.getString("op") == "scope")
+                val nonce = scope.getString("nonce")
+                if (nonce != scopeNonce) return
+                val mapping = BootstrapProtocol.id(scope.getString("mapping_id"))
+                val root = BootstrapProtocol.id(scope.getString("root_id"))
+                val label = scope.getString("label")
+                require(label.length in 1..256 && label.none { it.code < 32 })
+                sourceSelection.value = BootstrapSourceSelection(peerId, mapping, root, label, nonce)
+                scopeNonce = null
+            }
+        }
 
         private var receivedSequence = 0
         private var sentSequence = 0
@@ -776,6 +819,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                 require(!stopped && !closed && session === this@Session && prefs.getString(peerId, null) == peerPin)
                 bootstrapConnection = bootstrap.attach(this, peerCapabilities)
             }
+            queryBootstrapSource()
             try {
                 while (!closed && !socket.isClosed) {
                     val frame = readFrame()
@@ -790,6 +834,11 @@ class NativeNode(private val context: Context) : AutoCloseable {
                         continue
                     }
                     val body = frame.control!!
+                    if (body.has("bootstrap_scope")) {
+                        require(frame.type == 7 && body.getString("kind") == "manifest_response")
+                        acceptBootstrapSource(body)
+                        continue
+                    }
                     if (frame.type == 15 && body.optString("task_id").isNotEmpty()) {
                         receiveOwners.replaceAll { _, owner ->
                             if (owner.task == body.getString("task_id")) owner.copy(active = false) else owner
@@ -822,6 +871,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                                 updatePeerCapabilities(peerId, peerCapabilities)
                                 push.updateCapabilities(peerCapabilities)
                             }
+                            queryBootstrapSource()
                         }
                         "manifest_request" -> {
                             if (!startManifestWorker(state.value)) {
@@ -856,6 +906,8 @@ class NativeNode(private val context: Context) : AutoCloseable {
             synchronized(this@NativeNode) {
                 detachBootstrap()
                 closed = true
+                scopeNonce = null
+                if (session === this) sourceSelection.value = null
             }
             manifestWorker?.interrupt()
             runCatching { output.flush() }
@@ -972,7 +1024,8 @@ class NativeNode(private val context: Context) : AutoCloseable {
             NativePush.CAPABILITY_READ_CONTENT,
             NativePush.CAPABILITY_RECEIVE_STAGE,
             NativePush.CAPABILITY_TASK_QUERY,
-        ) + if (BootstrapProtocol.RELEASE_ENABLED) listOf(BootstrapProtocol.CAPABILITY) else emptyList(),
+            BootstrapProtocol.SCOPE_CAPABILITY,
+        ) + if (BootstrapProtocol.RELEASE_ENABLED) BootstrapProtocol.SUPPORTED_CAPABILITIES else emptySet(),
     )
 
     companion object {

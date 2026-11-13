@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -454,6 +455,9 @@ fun EmbeddedSettingsPage(
                         onClick = { page = "manage" }, trailing = { TrailingChevron() })
                     RowDivider()
                 }
+                ListRow(title = "从电脑完整接续", subtitle = "接收完整实例与受支持浏览器状态；先隔离核验，再准备运行副本",
+                    onClick = { operations.notice = ""; page = "computer" }, trailing = { TrailingChevron() })
+                RowDivider()
                 ListRow(title = "设备与文件共享", subtitle = "管理连接与共享授权；高级文件接收只保存到暂存区",
                     onClick = onOpenDevices, trailing = { TrailingChevron() })
                 RowDivider()
@@ -463,7 +467,36 @@ fun EmbeddedSettingsPage(
         }
 
         if (visiblePage == "computer") {
-            ComputerInitializationContent(node = node, onOpenDevices = onOpenDevices)
+            val computerSource by node.bootstrapSource.collectAsState()
+            ComputerInitializationContent(
+                node = node, source = computerSource, onRefreshSource = { node.refreshBootstrapSource() },
+                onOpenDevices = onOpenDevices,
+                canImport = !operations.busy && operations.recoveryChecked && !sourceSwitchRecoveryNeeded,
+                currentInstancePresent = instance?.managed == true,
+                onImport = { jobId, replaceConfirmed ->
+                    if (!operations.busy && operations.recoveryChecked && !sourceSwitchRecoveryNeeded) {
+                        operations.busy = true
+                        operations.notice = "正在核对完整接收作业"
+                        scope.launch {
+                            try {
+                                val task = manager.createBootstrapImport(jobId, replaceConfirmed)
+                                operations.busy = false
+                                setupFlow = FirstSetupState(step = FirstSetupStep.Progress, taskId = task.id)
+                                page = "setup"
+                                launchTask(task)
+                            } catch (error: CancellationException) {
+                                operations.busy = false
+                                operations.notice = "导入准备已取消，接收数据保留。"
+                                throw error
+                            } catch (error: Exception) {
+                                operations.busy = false
+                                operations.notice = error.message ?: "无法准备手机运行副本，原实例保留。"
+                            }
+                        }
+                    }
+                },
+            )
+            if (operations.notice.isNotBlank()) SetupNotice("准备情况", operations.notice)
         }
         if (visiblePage == "home" && instance?.managed != true) {
             if (hasBundledTavern) {

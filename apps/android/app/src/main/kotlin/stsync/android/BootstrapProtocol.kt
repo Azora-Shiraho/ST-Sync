@@ -7,6 +7,9 @@ import java.security.MessageDigest
 internal object BootstrapProtocol {
     const val CAPABILITY = "instance.bootstrap.v1"
     const val CAPABILITY_V2 = "instance.bootstrap.v2"
+    const val SCOPE_CAPABILITY = "instance.bootstrap.scope.v1"
+    // One declaration is shared by handshake and the production receiver.
+    val SUPPORTED_CAPABILITIES = setOf(CAPABILITY, CAPABILITY_V2)
     const val TREE_POLICY_V2 = "preserve-dependencies-v1"
     fun validateVersion(version: Int, treePolicy: String = "") {
         require((version == 1 && treePolicy.isEmpty()) || (version == 2 && treePolicy == TREE_POLICY_V2)) {

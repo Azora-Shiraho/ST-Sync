@@ -286,6 +286,7 @@ p::CapabilitySet NativeSession::advertised_capabilities() const {
     if (m_shares != nullptr && m_shares->any_active()) {
         capabilities.add("file.read.manifest");
         capabilities.add("file.read.content");
+        capabilities.add(p::capability::kInstanceBootstrapScope);
         // No production source-freeze issuer exists. A managed stop receipt or
         // private copy must not enable this capability.
     }
@@ -1577,6 +1578,37 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
 }
 
 void NativeSession::serve_manifest(const p::ControlEnvelope& envelope, const p::JsonValue& body) {
+    if (const auto* scope = body.find("bootstrap_scope")) {
+        const auto* version = scope->find("version");
+        const auto nonce = field_string(*scope, "nonce");
+        if (!scope->is_object() || scope->as_object().size() != 3 || !version ||
+            p::write_canonical(*version) != "1" || field_string(*scope, "op") != "query" ||
+            nonce.empty() || nonce.size() > 128 ||
+            !std::all_of(nonce.begin(), nonce.end(), [](unsigned char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                       (c >= '0' && c <= '9') || c == '-';
+            }) || !peer_can(p::capability::kInstanceBootstrapScope)) {
+            send_error(envelope, p::ErrorCategory::kInvalidFrame, QStringLiteral("完整实例范围查询无效。"));
+            return;
+        }
+        NativeShareMapping mapping;
+        if (!share_mapping(&mapping) || !mapping.active) {
+            send_error(envelope, p::ErrorCategory::kAuthorizationDenied, QStringLiteral("当前电脑尚未授权实例目录。"));
+            return;
+        }
+        auto response = p::to_json(envelope, p::MessageType::kManifestResponse).as_object();
+        response.emplace_back("bootstrap_scope", p::JsonValue::object({
+            {"version", p::JsonValue::integer(1)},
+            {"op", p::JsonValue::string("scope")},
+            {"nonce", p::JsonValue::string(nonce)},
+            {"mapping_id", p::JsonValue::string(mapping.mapping_id.toStdString())},
+            {"root_id", p::JsonValue::string(mapping.root_id.toStdString())},
+            {"label", p::JsonValue::string("电脑已授权目录（捕获前仍须确认完整实例）")}
+        }));
+        // No scan and no empty-list claim. This does not authorize capture.
+        send_share_control(p::MessageType::kManifestResponse, p::JsonValue::object(std::move(response)), mapping);
+        return;
+    }
     if (m_bootstrap_live_hold || serving() || m_bootstrap_pending || m_share_scan) {
         send_error(envelope, p::ErrorCategory::kServiceBusy,
                    QStringLiteral("文件传输进行中，请稍后重新读取清单。"));

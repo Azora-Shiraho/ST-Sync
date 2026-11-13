@@ -28,7 +28,8 @@ class InstanceBootstrapReceiver internal constructor(
     // Only the module-internal test seam can inject a gate. All app callers keep
     // the release gate, SQLite store, and application-private files directory.
     constructor(context: Context, store: InstanceBootstrapStore = InstanceBootstrapStore(context)) :
-        this(context.filesDir, BootstrapReceiveDatabase(store), { BootstrapProtocol.RELEASE_ENABLED }) {
+        this(context.filesDir, BootstrapReceiveDatabase(store), BootstrapProtocol.SUPPORTED_CAPABILITIES,
+            { BootstrapProtocol.RELEASE_ENABLED }) {
         recoveryStores = { BootstrapRecoveryDatabase(InstanceBootstrapStore(context)) }
     }
     internal constructor(context: Context, store: BootstrapReceiveStore,
