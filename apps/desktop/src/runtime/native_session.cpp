@@ -2,6 +2,7 @@
 #include "runtime/native_store_lock.hpp"
 #include "runtime/managed_source_pause.hpp"
 #include "runtime/managed_live_source_hold.hpp"
+#include "engine/vss_intent_admission.hpp"
 #include <QThread>
 #include "runtime/verification_policy.hpp"
 
@@ -1021,7 +1022,23 @@ bool NativeSession::begin_bootstrap_live_hold(TavernRunner& runner, TaskControll
     std::uint32_t timeout_ms) {
     if (QThread::currentThread() != thread() || m_state != State::Ready || !m_local_confirmed || peer_id().isEmpty() || file_busy() ||
         m_bootstrap_live_hold || m_bootstrap_pause || !grants || grants.get() != m_shares) return false;
-    auto hold = std::make_unique<ManagedLiveSourceHold>(runner, tasks);
+    // Locally selected task-store sibling, never a peer-supplied path. This is
+    // only a conservative admission check; records never authorize deletion.
+    if (!m_tasks) return false;
+    const auto directory = QDir(QFileInfo(m_tasks->record_path()).absolutePath())
+        .filePath(QStringLiteral("snapshot-intents"));
+    std::string recovery_error;
+#ifdef _WIN32
+    const std::filesystem::path recovery_path(directory.toStdWString());
+#else
+    const std::filesystem::path recovery_path(directory.toUtf8().constData());
+#endif
+    auto recovery = detail::VssIntentAdmission::acquire(recovery_path, recovery_error);
+    if (!recovery) {
+        m_transfer_error = QStringLiteral("快照恢复记录未完成、被占用或不安全，未开始新的活宿主任务。");
+        return false;
+    }
+    auto hold = std::make_unique<ManagedLiveSourceHold>(runner, tasks, nullptr, std::move(recovery));
     if (!hold->begin(job, user, std::move(grants), peer_id(), timeout_ms)) return false;
     m_bootstrap_live_hold = std::move(hold);
     return true;
@@ -1834,4 +1851,5 @@ bool NativeSession::query_tasks(const QString& query_id, const QStringList& task
 }
 
 }  // namespace stsync::desktop
+
 

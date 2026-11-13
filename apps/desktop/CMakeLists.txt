@@ -30,6 +30,9 @@ set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/directory_scan.cpp
     src/engine/toolchain.hpp
     src/engine/toolchain.cpp
+    src/engine/vss_intent_journal.hpp
+    src/engine/vss_intent_admission.hpp
+    src/engine/vss_snapshot_inspection.hpp
     src/engine/vss_async_completion.hpp
     src/engine/vss_async_completion.cpp
     src/engine/run_state.hpp
@@ -654,5 +657,6 @@ if(STSYNC_BUILD_TESTS)
     add_test(NAME desktop_sync_preview_progress COMMAND stsync_sync_preview_progress_tests)
     set_tests_properties(desktop_sync_preview_progress PROPERTIES TIMEOUT 90 LABELS desktop)
 endif()
+
 
 

@@ -1,6 +1,9 @@
 #include <test_support.hpp>
 #include "runtime/tavern_runner.hpp"
 #include "runtime/managed_live_source_hold.hpp"
+#include "engine/vss_intent_admission.hpp"
+#include <QCoreApplication>
+#include <QEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -238,4 +241,26 @@ STSYNC_TEST(live_source_hold_task_cancellation_invalidates_and_never_grants_publ
     STSYNC_CHECK(!hold.recheck());
     STSYNC_CHECK(!tasks.busy() && !runner.maintenance());
     QString error; STSYNC_CHECK(!hold.authorize_publication(&error));
+}
+
+STSYNC_TEST(live_source_hold_retains_recovery_admission_until_worker_drains) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    const auto root = path_from_utf8(temp.path().toStdString());
+    const auto journal = root / "snapshot-intents";
+    std::string error;
+    auto guard = detail::VssIntentAdmission::acquire(journal, error);
+    STSYNC_CHECK(guard != nullptr);
+    TavernRunner runner{RunStore(root)};
+    TaskController tasks;
+    auto process = std::make_shared<FakePrivateProcess>();
+    PrivateLiveRunnerTestAccess::prepare(runner, process);
+    {
+        ManagedLiveSourceHold hold(runner, tasks, nullptr, std::move(guard));
+        PrivateLiveRunnerTestAccess::adopt(hold, runner, tasks);
+        PrivateLiveRunnerTestAccess::busy(runner, true);
+    }
+    STSYNC_CHECK(!detail::VssIntentAdmission::acquire(journal, error));
+    PrivateLiveRunnerTestAccess::drained(runner);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    STSYNC_CHECK(detail::VssIntentAdmission::acquire(journal, error) != nullptr);
 }

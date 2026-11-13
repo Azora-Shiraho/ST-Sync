@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QTimer>
 
+namespace stsync::desktop::detail { class VssIntentAdmission; }
 namespace stsync::desktop {
 // Session-owned lifecycle custody, NOT complete-state qualification. The actual
 // runner holds the live process; this owner holds the directory task until all
@@ -11,7 +12,8 @@ namespace stsync::desktop {
 class ManagedLiveSourceHold final : public QObject {
 public:
     enum class Phase { Idle, Draining, Observed, Rechecking, Invalidated, Released };
-    ManagedLiveSourceHold(TavernRunner&, TaskController&, QObject* parent = nullptr);
+    ManagedLiveSourceHold(TavernRunner&, TaskController&, QObject* parent = nullptr,
+        std::shared_ptr<detail::VssIntentAdmission> recovery_guard = {});
     ~ManagedLiveSourceHold() override;
     bool begin(const QString& job, const QString& user,
         std::shared_ptr<const NativeShareStore> grants, const QString& peer,
@@ -32,5 +34,7 @@ private:
     QString m_reservation, m_owner;
     Phase m_phase{Phase::Idle};
     QTimer m_monitor;
+    std::shared_ptr<detail::VssIntentAdmission> m_recovery_guard;
 };
 }
+
