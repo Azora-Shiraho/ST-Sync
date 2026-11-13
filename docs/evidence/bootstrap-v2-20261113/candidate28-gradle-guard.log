@@ -1,0 +1,18 @@
+Workspace paths normalized for shared evidence.
+[0.006s][warning][perf,memops] Cannot use file $TMP/hsperfdata_agent/6 because it is locked by another process (errno = 11)
+
+Welcome to Gradle 8.11.1!
+
+Here are the highlights of this release:
+ - Parallel load and store for Configuration Cache
+ - Java compilation errors at the end of the build output
+ - Consolidated report for warnings and deprecations
+
+For more details see https://docs.gradle.org/8.11.1/release-notes.html
+
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.11.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :verifyCandidateAssets
+
+BUILD SUCCESSFUL in 1m 24s
+1 actionable task: 1 executed

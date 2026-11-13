@@ -186,11 +186,68 @@ val verifyCandidateAssets by tasks.registering {
         names.forEach { require(assets.file(it).asFile.isFile) { "Missing $it; run prepare-embedded-runtime.ps1" } }
         val manifest = groovy.json.JsonSlurper().parseText(assets.file("embedded-components.json").asFile.readText().removePrefix("\uFEFF")) as Map<*, *>
         val candidate = manifest["candidate"] as? Map<*, *> ?: error("Missing candidate identity")
-        val baseline = "77b7bd1ea59f8cd05f825e4ed58a056f8d6b1dc8c82bee308b2f7c45789c30bb"
+        // Fixed candidate28 identity, independently shared with the packager and
+        // runtime loader. Never learn an approved baseline from asset metadata.
+        val baseline = "c1aab426c64c4e2fcbba2f02c2acd0c175d7a223570eeccf922124c54ac8fc08"
+        val marker = "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c"
+        val upstream = "06bde939fb1e9c4c8d8641d810f0a916b5bce127"
+        val sourceBaseline = rootProject.file("../../integrations/sillytavern/baseline.json")
+        require(sourceBaseline.isFile && digest(sourceBaseline) == baseline) { "Repository candidate baseline differs from fixed candidate28" }
+        require(candidate["schema"] == 1 && candidate["markerDigest"] == marker &&
+            candidate["upstreamCommit"] == upstream && manifest["sourceCommit"] == upstream &&
+            candidate["patchCount"] == 28 && candidate["outputCount"] == 71) { "Candidate28 metadata identity mismatch" }
         require(candidate["baselineDigest"] == baseline && digest(assets.file("candidate-baseline.json").asFile) == baseline)
         require(candidate["productionEnabled"] == false && candidate["partialTree"] == true)
         require(digest(assets.file("candidate-overlay.zip").asFile) == candidate["overlayDigest"])
         require(digest(assets.file("candidate-sources.zip").asFile) == candidate["sourcesDigest"])
+        // Archive digests in the manifest only detect accidental mismatch.
+        // Authenticate extracted payloads independently against the pinned baseline.
+        fun bytesDigest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256")
+            .digest(bytes).joinToString("") { "%02x".format(it) }
+        fun unpack(name: String): Map<String, ByteArray> {
+            val file = assets.file(name).asFile
+            require(file.length() <= 16L * 1024 * 1024) { "Candidate archive too large" }
+            val result = linkedMapOf<String, ByteArray>()
+            var total = 0L
+            java.util.zip.ZipFile(file).use { zip ->
+                val rows = zip.entries()
+                while (rows.hasMoreElements()) {
+                    val entry = rows.nextElement()
+                    require(!entry.isDirectory && result.size < 30000 && !result.containsKey(entry.name)) { "Invalid candidate archive entry" }
+                    val bytes = zip.getInputStream(entry).use { it.readNBytes(16 * 1024 * 1024 + 1) }
+                    total += bytes.size
+                    require(bytes.size <= 16 * 1024 * 1024 && total <= 16L * 1024 * 1024) { "Expanded candidate archive too large" }
+                    result[entry.name] = bytes
+                }
+            }
+            return result
+        }
+        val pinned = groovy.json.JsonSlurper().parse(sourceBaseline) as Map<*, *>
+        require(pinned["commit"] == upstream && pinned["status"] == "offline-candidate-only")
+        val files = pinned["files"] as List<*>
+        val patches = pinned["patches"] as List<*>
+        require(files.size == 71 && patches.size == 28)
+        val overlay = unpack("candidate-overlay.zip")
+        val expectedOverlay = linkedMapOf("OFFLINE_FIXTURE_ONLY.json" to marker)
+        files.forEach { row ->
+            val item = row as Map<*, *>
+            val path = item["path"] as String
+            require(expectedOverlay.put(path, item["output_sha256"] as String) == null)
+        }
+        require(overlay.keys == expectedOverlay.keys) { "Candidate overlay roster mismatch" }
+        expectedOverlay.forEach { (path, expected) -> require(bytesDigest(overlay.getValue(path)) == expected) { "Candidate overlay output mismatch: $path" } }
+        val sources = unpack("candidate-sources.zip")
+        require(sources["baseline.json"]?.contentEquals(sourceBaseline.readBytes()) == true &&
+            sources["OFFLINE_FIXTURE_ONLY.json"]?.contentEquals(overlay.getValue("OFFLINE_FIXTURE_ONLY.json")) == true)
+        patches.forEach { row ->
+            val item = row as Map<*, *>
+            require(bytesDigest(sources.getValue(item["path"] as String)) == item["sha256"]) { "Candidate source patch mismatch" }
+        }
+        files.forEach { row ->
+            val item = row as Map<*, *>
+            if (item["input_sha256"] != null) require(bytesDigest(sources.getValue("upstream/" + item["path"])) == item["input_sha256"]) { "Candidate upstream input mismatch" }
+        }
     }
 }
 tasks.named("preBuild").configure { dependsOn(verifyCandidateAssets) }
+
