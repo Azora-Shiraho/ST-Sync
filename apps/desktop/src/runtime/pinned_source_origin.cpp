@@ -6,6 +6,7 @@
 #include "capture_revocation.hpp"
 #include "copy_detail/copy_parent_path.hpp"
 #include "copy_detail/snapshot_path.hpp"
+#include "copy_detail/snapshot_directory_entries.hpp"
 #include "copy_detail/snapshot_file_copy_driver.hpp"
 #include <algorithm>
 #include <cstring>
@@ -45,11 +46,13 @@ std::u16string utf16(std::wstring_view text) {
 struct OpenRequest {
     std::wstring name;UNICODE_STRING unicode{};OBJECT_ATTRIBUTES attributes{};IO_STATUS_BLOCK io{};HANDLE output{};
 };
+struct DirectoryRequest {alignas(8) std::array<std::byte,65536> bytes{};};
 struct ReadRequest {std::array<std::byte,65536> bytes{};DWORD count{};};
 struct Handles {
     std::vector<HANDLE> values;
     std::unique_ptr<OpenRequest> opening;
     std::unique_ptr<ReadRequest> reading;
+    std::unique_ptr<DirectoryRequest> enumerating;
     bool uncertain{};
     Handles(){values.reserve(256);}
     bool close(SnapshotFileStatus& status) noexcept {
@@ -57,7 +60,7 @@ struct Handles {
         bool ok=true;
         for(auto i=values.rbegin();i!=values.rend();++i)if(*i) {
             if(CloseHandle(*i))*i=nullptr;
-            else {ok=false;fail(status,SnapshotFileError::Cleanup,GetLastError());}
+            else {uncertain=true;return fail(status,SnapshotFileError::Cleanup,GetLastError());}
         }
         return ok;
     }
@@ -76,7 +79,7 @@ struct Handles {
         const auto code=create(&q.output,access,&q.attributes,&q.io,nullptr,0,share,nt_open,
             nt_sync|nt_open_reparse|(directory?nt_directory:nt_file),nullptr,0);
         if(code!=0) {
-            if((static_cast<std::uint32_t>(code)&0xc0000000U)!=0xc0000000U)uncertain=true;
+            if(q.output||(static_cast<std::uint32_t>(code)&0xc0000000U)!=0xc0000000U)uncertain=true;
             fail(status,uncertain?SnapshotFileError::Uncertain:SnapshotFileError::Open,static_cast<std::uint32_t>(code));return nullptr;
         }
         if(q.io.Status!=0 || q.io.Information!=1 || !q.output || q.output==INVALID_HANDLE_VALUE) {
@@ -182,7 +185,7 @@ class MappedFile final {
     OriginState& origin_;
     const BorrowedOwnedSnapshot& view_;
     std::unique_ptr<FileState> state_=std::make_unique<FileState>();
-    bool invalid_{};
+    bool invalid_{},directory_mode_{};
     const HANDLE target_parent_;
     const FILE_ID_INFO target_identity_;
     const std::wstring target_path_;
@@ -212,7 +215,8 @@ public:
         SnapshotFileStatus ignored;
         if(!close(ignored)){origin_.retained=true;(void)state_.release();}
     }
-    bool open(const std::vector<std::u16string>& relative,SnapshotFileStatus& status) {
+    bool open(const std::vector<std::u16string>& relative,SnapshotFileStatus& status,bool final_directory=false) {
+        directory_mode_=final_directory;
         if(!gate(status))return false;
         if(!copy_detail::ascii_equal(origin_.identity.volume_guid_root,view_.identity().original_volume))
             return fail(status,SnapshotFileError::VolumeMismatch);
@@ -225,7 +229,7 @@ public:
         auto parts=origin_.canonical_parts;parts.insert(parts.end(),relative.begin(),relative.end());
         for(std::size_t i=0;i<parts.size();++i) {
             if(!current(status))return false;
-            const bool directory=i+1<parts.size();
+            const bool directory=final_directory||i+1<parts.size();
             const auto child=state_->handles.open(state_->handles.values.back(),wide(parts[i]),directory,dont_reparse,status);
             if(!child)return false;
             if(mapped.back()!=L'\\'){mapped+=L'\\';}
@@ -240,6 +244,46 @@ public:
         }
         return current(status);
     }
+    bool matches_inventory(const SnapshotTreeEntry& expected,SnapshotFileStatus& status) {
+        if(!current(status)||expected.directory!=directory_mode_)return fail(status,SnapshotFileError::Changed);
+        Sample actual;
+        if(!sample(directory_mode_?state_->handles.values.back():state_->file,directory_mode_,actual,status)||
+            actual.id.VolumeSerialNumber!=expected.volume||
+            std::memcmp(actual.id.FileId.Identifier,expected.identity.data(),16)!=0||
+            static_cast<std::uint64_t>(actual.standard.EndOfFile.QuadPart)!=expected.size)
+            return fail(status,SnapshotFileError::Changed);
+        return current(status);
+    }
+    bool list(std::vector<copy_detail::SnapshotDirectoryEntry>& output,SnapshotFileStatus& status) {
+        static_assert(offsetof(FILE_ID_EXTD_DIR_INFO,FileName)==88);
+        static_assert(offsetof(FILE_ID_EXTD_DIR_INFO,FileId)==72);
+        if(!directory_mode_||state_->file||!current(status))return fail(status,SnapshotFileError::InvalidArgument);
+        std::vector<copy_detail::SnapshotDirectoryEntry> result;
+        bool restart=true;std::size_t batches=0;
+        while(true) {
+            if(!current(status)||++batches>8193)return fail(status,SnapshotFileError::Limit);
+            state_->handles.enumerating=std::make_unique<DirectoryRequest>();auto& q=*state_->handles.enumerating;
+            const auto kind=restart?FileIdExtdDirectoryRestartInfo:FileIdExtdDirectoryInfo;restart=false;
+            if(!GetFileInformationByHandleEx(state_->handles.values.back(),kind,q.bytes.data(),static_cast<DWORD>(q.bytes.size()))) {
+                const auto error=GetLastError();
+                if(error==ERROR_IO_PENDING){state_->handles.uncertain=true;return fail(status,SnapshotFileError::Uncertain,error);}
+                state_->handles.enumerating.reset();
+                if(error==ERROR_NO_MORE_FILES&&current(status)){output=std::move(result);return true;}
+                return fail(status,SnapshotFileError::Read,error);
+            }
+            std::vector<copy_detail::SnapshotDirectoryEntry> batch;
+            if(!copy_detail::snapshot_directory_entries(q.bytes,batch))return fail(status,SnapshotFileError::Metadata);
+            state_->handles.enumerating.reset();
+            if(batch.size()>8192-result.size())return fail(status,SnapshotFileError::Limit);
+            for(auto& entry:batch) {
+                for(const auto& old:result)if(CompareStringOrdinal(reinterpret_cast<const wchar_t*>(old.name.data()),static_cast<int>(old.name.size()),
+                    reinterpret_cast<const wchar_t*>(entry.name.data()),static_cast<int>(entry.name.size()),TRUE)==CSTR_EQUAL)
+                    return fail(status,SnapshotFileError::Changed);
+                result.push_back(std::move(entry));
+            }
+        }
+    }
+    std::uint64_t volume()const{return state_->nodes.back().id.VolumeSerialNumber;}
     std::uint64_t size() const {return static_cast<std::uint64_t>(state_->file_sample.standard.EndOfFile.QuadPart);}
     bool current(SnapshotFileStatus& status) noexcept {
         try {
@@ -399,8 +443,54 @@ bool PinnedSourceOrigin::allows_private_parent(const NativeCopyParent& parent,Sn
     (void)parent;return fail(status,SnapshotFileError::Unsupported);
 #endif
 }
+SnapshotTreeInventory PinnedSourceOrigin::enumerate_tree(const BorrowedOwnedSnapshot& view,const NativeCopyParent& parent) {
+    SnapshotTreeInventory result;
+#ifdef _WIN32
+    if(!impl_||!impl_->identity_bound||!impl_->state){fail(result.status,SnapshotFileError::InvalidArgument);return result;}
+    auto& state=*impl_->state;
+    if(std::this_thread::get_id()!=state.owner){result.resources_drained=false;fail(result.status,SnapshotFileError::Busy);return result;}
+    result.resources_drained=!(state.retained||state.handles.uncertain);
+    try {
+        if(!allows_private_parent(parent,result.status)||!state.current(result.status)||!view.current())return result;
+        const auto target=reinterpret_cast<HANDLE>(parent.native_handle());Sample target_sample;std::wstring target_path;
+        if(!target||!sample(target,true,target_sample,result.status)||!final_path(target,VOLUME_NAME_GUID,target_path,result.status))return result;
+        std::vector<SnapshotTreeEntry> directories(1);
+        std::vector<SnapshotTreeEntry> entries;std::uint64_t bytes=0;
+        for(std::size_t n=0;n<directories.size();++n) {
+            MappedFile directory(state,view,target,target_sample.id,target_path);
+            std::vector<copy_detail::SnapshotDirectoryEntry> batch;
+            const bool listed=directory.open(directories[n].components,result.status,true)&&
+                (n==0||directory.matches_inventory(directories[n],result.status))&&directory.list(batch,result.status);
+            const auto volume=listed?directory.volume():0;
+            SnapshotFileStatus cleanup;
+            if(!directory.close(cleanup)){state.retained=true;result.resources_drained=false;state.invalid=true;result.status=cleanup;return result;}
+            if(!listed){state.invalid=true;return result;}
+            for(const auto& item:batch) {
+                if(entries.size()>=8192){state.invalid=true;fail(result.status,SnapshotFileError::Limit);return result;}
+                auto path=directories[n].components;path.push_back(item.name);
+                if(!copy_detail::valid_relative_file(path)){state.invalid=true;fail(result.status,SnapshotFileError::InvalidArgument);return result;}
+                if(!item.directory){
+                    if(item.size>64ULL*1024*1024-bytes){state.invalid=true;fail(result.status,SnapshotFileError::Limit);return result;}
+                    bytes+=item.size;
+                }
+                SnapshotTreeEntry entry{std::move(path),item.id,volume,item.size,item.directory};
+                if(entry.directory)directories.push_back(entry);
+                entries.push_back(std::move(entry));
+            }
+        }
+        if(!state.current(result.status)||!view.current()){state.invalid=true;return result;}
+        std::sort(entries.begin(),entries.end(),[](const auto& a,const auto& b){return a.components<b.components;});
+        result.entries=std::move(entries);result.completed=true;return result;
+    }catch(...) {
+        state.invalid=true;state.retained=true;result.resources_drained=false;
+        fail(result.status,SnapshotFileError::Exception);return result;
+    }
+#else
+    (void)view;(void)parent;fail(result.status,SnapshotFileError::Unsupported);return result;
+#endif
+}
 SnapshotFileCopyResult PinnedSourceOrigin::copy_file(const BorrowedOwnedSnapshot& view,
-    const std::vector<std::u16string>& path,const NativeCopyParent& parent) {
+    const std::vector<std::u16string>& path,const NativeCopyParent& parent,const SnapshotTreeEntry* expected_inventory) {
     SnapshotFileCopyResult result;
 #ifdef _WIN32
     if(!impl_ || !impl_->state) {
@@ -410,10 +500,10 @@ SnapshotFileCopyResult PinnedSourceOrigin::copy_file(const BorrowedOwnedSnapshot
     if(std::this_thread::get_id()!=state.owner){result.resources_drained=false;fail(result.status,SnapshotFileError::Busy);return result;}
     result.resources_drained=!(state.retained || state.handles.uncertain);
     if(!impl_->identity_bound){fail(result.status,SnapshotFileError::InvalidArgument);return result;}
-    if(!copy_detail::valid_relative_file(path)){fail(result.status,SnapshotFileError::InvalidArgument);return result;}
+    if(!copy_detail::valid_relative_file(path)||(expected_inventory&&(expected_inventory->directory||expected_inventory->components!=path))){fail(result.status,SnapshotFileError::InvalidArgument);return result;}
     try {
         if(!state.current(result.status)){state.invalid=true;result.resources_drained=!(state.retained || state.handles.uncertain);return result;}
-        if(++state.copies>1024){state.invalid=true;fail(result.status,SnapshotFileError::Limit);return result;}
+        if(++state.copies>8192){state.invalid=true;fail(result.status,SnapshotFileError::Limit);return result;}
         const auto target=reinterpret_cast<HANDLE>(parent.native_handle());
         Sample target_sample;std::wstring target_path;
         if(!target || !sample(target,true,target_sample,result.status) ||
@@ -428,7 +518,7 @@ SnapshotFileCopyResult PinnedSourceOrigin::copy_file(const BorrowedOwnedSnapshot
             fail(result.status,SnapshotFileError::Target);state.invalid=true;return result;
         }
         MappedFile file(state,view,target,target_sample.id,std::move(target_path));
-        if(!file.open(path,result.status)) {
+        if(!file.open(path,result.status)||(expected_inventory&&!file.matches_inventory(*expected_inventory,result.status))) {
             SnapshotFileStatus cleanup;result.resources_drained=file.close(cleanup);
             if(!result.resources_drained)state.retained=true;
             state.invalid=true;return result;
@@ -449,7 +539,7 @@ SnapshotFileCopyResult PinnedSourceOrigin::copy_file(const BorrowedOwnedSnapshot
         state.retained=true;result.resources_drained=false;fail(result.status,SnapshotFileError::Exception);return result;
     }
 #else
-    (void)view;(void)path;(void)parent;fail(result.status,SnapshotFileError::Unsupported);return result;
+    (void)view;(void)path;(void)parent;(void)expected_inventory;fail(result.status,SnapshotFileError::Unsupported);return result;
 #endif
 }
 }

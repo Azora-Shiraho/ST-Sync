@@ -14,10 +14,10 @@ public:
 struct CopyStep {bool succeeded{},resources_drained{};};
 // Internal sequencing only; it never fabricates native views or source authority.
 template<class Copy,class Current>
-SnapshotCaptureOutcome capture_selected_batch(std::size_t count,Copy copy,Current current,StickyDrain& drain) noexcept {
+SnapshotCaptureOutcome capture_selected_batch(std::size_t count,Copy copy,Current current,StickyDrain& drain,bool complete_tree=false) noexcept {
     constexpr std::uint32_t failed=0x80004005U;
     try {
-        if(count==0||count>256||!drain.drained()||!current())return {failed,drain.drained()};
+        if((count==0&&!complete_tree)||count>(complete_tree?8192U:256U)||!drain.drained()||!current())return {failed,drain.drained()};
         for(std::size_t i=0;i<count;++i) {
             if(!current())return {failed,drain.drained()};
             const auto step=copy(i);drain.observe(step.resources_drained);

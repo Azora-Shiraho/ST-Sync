@@ -10,6 +10,9 @@ struct SelectedCaptureResult {
     // publication qualification is implied by these private resource payloads.
     std::vector<SnapshotFileCopyResult> files;
     bool transaction_invoked{},completed{},resources_drained{true};
+    // Present only after complete-tree mode finishes native capture and cleanup.
+    std::vector<SnapshotTreeEntry> tree;
+    bool complete_tree{};
 };
 // Dedicated initialized MTA helper only. Expected identity MUST originate from
 // the actual held directory through authenticated private IPC, not parsed from
@@ -23,6 +26,14 @@ struct SelectedCaptureResult {
 SelectedCaptureResult capture_owned_selected_files(
     const std::filesystem::path& source,const SourceDirectoryIdentity& expected,
     const std::vector<std::vector<std::u16string>>& selected_files,
+    const NativeCopyParent& private_parent, NativeRecoveryAdmission& admission,
+    std::shared_ptr<const std::atomic_bool> cancelled,
+    std::chrono::steady_clock::time_point fixed_deadline,CaptureStillCurrent still_current);
+// Enumerates and recopies the whole bounded source within one borrowed VSS view,
+// then re-enumerates before native cleanup. No exclusion or truncated success.
+// This is resource completeness only, not application consistency/publication.
+SelectedCaptureResult capture_owned_tree(
+    const std::filesystem::path& source,const SourceDirectoryIdentity& expected,
     const NativeCopyParent& private_parent, NativeRecoveryAdmission& admission,
     std::shared_ptr<const std::atomic_bool> cancelled,
     std::chrono::steady_clock::time_point fixed_deadline,CaptureStillCurrent still_current);

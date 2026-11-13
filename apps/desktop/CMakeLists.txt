@@ -339,7 +339,7 @@ if(STSYNC_BUILD_TESTS)
         src/runtime/native_private_leaf.cpp src/runtime/native_private_leaf_native.cpp
         src/runtime/owned_selected_capture.cpp src/runtime/native_owned_journal.cpp src/runtime/native_recovery_admission.cpp src/runtime/helper_recovery_custody.cpp src/runtime/owned_snapshot_driver.cpp
         src/runtime/owned_vss_capture.cpp src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp
-        tests/pinned_source_copy_tests.cpp tests/selected_capture_tests.cpp tests/native_owned_journal_tests.cpp tests/native_recovery_admission_tests.cpp "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
+        tests/pinned_source_copy_tests.cpp tests/selected_capture_tests.cpp tests/snapshot_directory_entries_tests.cpp tests/native_owned_journal_tests.cpp tests/native_recovery_admission_tests.cpp "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
     target_include_directories(stsync_source_mapper_policy_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime" "${CMAKE_SOURCE_DIR}/tests/unit")
     target_compile_definitions(stsync_source_mapper_policy_tests PRIVATE

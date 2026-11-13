@@ -56,3 +56,13 @@ STSYNC_TEST(selected_batch_bounds_do_not_copy) {
     STSYNC_CHECK(copy_detail::capture_selected_batch(0,copy,[]{return true;},d).hresult!=0);
     STSYNC_CHECK(copy_detail::capture_selected_batch(257,copy,[]{return true;},d).hresult!=0);STSYNC_CHECK(copies==0);
 }
+
+STSYNC_TEST(complete_tree_batch_keeps_empty_and_large_inventory_distinct_from_selection) {
+    copy_detail::StickyDrain d;std::size_t copies=0;
+    auto copy=[&](std::size_t){++copies;return copy_detail::CopyStep{true,true};};
+    STSYNC_CHECK(copy_detail::capture_selected_batch(0,copy,[]{return true;},d,true).hresult==0);
+    STSYNC_CHECK(copy_detail::capture_selected_batch(8192,copy,[]{return true;},d,true).hresult==0);
+    STSYNC_CHECK(copies==8192);
+    STSYNC_CHECK(copy_detail::capture_selected_batch(8193,copy,[]{return true;},d,true).hresult!=0);
+    STSYNC_CHECK(copies==8192);
+}

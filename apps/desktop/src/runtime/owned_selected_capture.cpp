@@ -21,12 +21,12 @@ public:
     SelectedCaptureAdmission(const SelectedCaptureAdmission&)=delete;
     SelectedCaptureAdmission& operator=(const SelectedCaptureAdmission&)=delete;
 };
-SelectedCaptureResult capture_owned_selected_files(
+static SelectedCaptureResult capture_owned_files(
     const std::filesystem::path& source,const SourceDirectoryIdentity& expected,
     const std::vector<std::vector<std::u16string>>& selected,
     const NativeCopyParent& parent,NativeRecoveryAdmission& admission,
     std::shared_ptr<const std::atomic_bool> cancelled,
-    std::chrono::steady_clock::time_point deadline,CaptureStillCurrent still_current) {
+    std::chrono::steady_clock::time_point deadline,CaptureStillCurrent still_current,bool whole_tree) {
     SelectedCaptureResult result;copy_detail::StickyDrain drain;
     SelectedCaptureAdmission admitted(admission,parent,drain);
     if(!admitted.active()) {
@@ -50,7 +50,7 @@ SelectedCaptureResult capture_owned_selected_files(
     };
     try {
         if(!admission.current(parent)||!cancelled||!still_current||!valid_source_directory_identity(expected)||
-            selected.empty()||selected.size()>256) {
+            (!whole_tree&&(selected.empty()||selected.size()>256))) {
             result.status.error=SnapshotFileError::InvalidArgument;return result;
         }
         for(std::size_t i=0;i<selected.size();++i) {
@@ -61,7 +61,9 @@ SelectedCaptureResult capture_owned_selected_files(
                 result.status.error=SnapshotFileError::InvalidArgument;return result;
             }
         }
-        const auto frozen_selection=selected;
+        auto frozen_selection=selected;
+        std::vector<SnapshotTreeEntry> captured_tree;
+        std::vector<const SnapshotTreeEntry*> captured_entries;
         result.files.resize(frozen_selection.size());
         auto origin=PinnedSourceOrigin::open_bound(source,expected,cancelled,deadline,std::move(still_current),result.status);
         if(!origin) {
@@ -84,11 +86,26 @@ SelectedCaptureResult capture_owned_selected_files(
         result.transaction_invoked=true;
         result.transaction=run_owned_vss_capture(origin->identity().volume_guid_root,*cancelled,deadline,current,
             [&](const BorrowedOwnedSnapshot& view) {
+                if(whole_tree) {
+                    auto inventory=origin->enumerate_tree(view,parent);drain.observe(inventory.resources_drained);
+                    if(!inventory.completed){result.status=inventory.status;return SnapshotCaptureOutcome{0x80004005U,drain.drained()};}
+                    captured_tree=std::move(inventory.entries);frozen_selection.clear();
+                    for(const auto& entry:captured_tree)if(!entry.directory){frozen_selection.push_back(entry.components);captured_entries.push_back(&entry);}
+                    result.files.resize(frozen_selection.size());
+                }
                 auto outcome=copy_detail::capture_selected_batch(frozen_selection.size(),[&](std::size_t i){
-                    result.files[i]=origin->copy_file(view,frozen_selection[i],parent);
+                    result.files[i]=origin->copy_file(view,frozen_selection[i],parent,whole_tree?captured_entries[i]:nullptr);
                     const auto& file=result.files[i];
-                    return copy_detail::CopyStep{static_cast<bool>(file.content)&&file.status.error==SnapshotFileError::None,file.resources_drained};
-                },[&](){return current()&&view.current();},drain);
+                    return copy_detail::CopyStep{static_cast<bool>(file.content)&&file.status.error==SnapshotFileError::None&&
+                        (!whole_tree||file.content->size()==captured_entries[i]->size),file.resources_drained};
+                },[&](){return current()&&view.current();},drain,whole_tree);
+                if(whole_tree&&outcome.hresult==0) {
+                    auto after=origin->enumerate_tree(view,parent);drain.observe(after.resources_drained);
+                    if(!after.completed||after.entries!=captured_tree) {
+                        result.status=after.status;if(result.status.error==SnapshotFileError::None)result.status.error=SnapshotFileError::Changed;
+                        outcome.hresult=0x80004005U;
+                    }
+                }
                 if(outcome.hresult!=0){discard();outcome.resources_drained=drain.drained();}
                 result.resources_drained=drain.drained();return outcome;
             },*journal);
@@ -102,9 +119,21 @@ SelectedCaptureResult capture_owned_selected_files(
         if(!origin->close(closed)){drain.observe(false);result.completed=false;result.status=closed;}
         if(!result.completed){if(result.status.error==SnapshotFileError::None)result.status.error=SnapshotFileError::Revoked;discard();}
         result.resources_drained=drain.drained();
+        if(whole_tree&&result.completed){result.tree=std::move(captured_tree);result.complete_tree=true;}
         return result;
     }catch(...) {
         drain.observe(false);result.completed=false;result.status.error=SnapshotFileError::Exception;discard();return result;
     }
+}
+
+SelectedCaptureResult capture_owned_selected_files(const std::filesystem::path& source,const SourceDirectoryIdentity& expected,
+    const std::vector<std::vector<std::u16string>>& selected,const NativeCopyParent& parent,NativeRecoveryAdmission& admission,
+    std::shared_ptr<const std::atomic_bool> cancelled,std::chrono::steady_clock::time_point deadline,CaptureStillCurrent current) {
+    return capture_owned_files(source,expected,selected,parent,admission,std::move(cancelled),deadline,std::move(current),false);
+}
+SelectedCaptureResult capture_owned_tree(const std::filesystem::path& source,const SourceDirectoryIdentity& expected,
+    const NativeCopyParent& parent,NativeRecoveryAdmission& admission,std::shared_ptr<const std::atomic_bool> cancelled,
+    std::chrono::steady_clock::time_point deadline,CaptureStillCurrent current) {
+    return capture_owned_files(source,expected,{},parent,admission,std::move(cancelled),deadline,std::move(current),true);
 }
 }

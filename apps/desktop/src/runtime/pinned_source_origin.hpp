@@ -22,6 +22,19 @@ struct SnapshotFileCopyResult {
     SnapshotFileStatus status;
     bool resources_drained{true};
 };
+// Resource inventory from one borrowed snapshot, not a source authority.
+struct SnapshotTreeEntry {
+    std::vector<std::u16string> components;
+    std::array<std::uint8_t,16> identity{};
+    std::uint64_t volume{}, size{};
+    bool directory{};
+    bool operator==(const SnapshotTreeEntry&) const = default;
+};
+struct SnapshotTreeInventory {
+    std::vector<SnapshotTreeEntry> entries;
+    SnapshotFileStatus status;
+    bool completed{},resources_drained{true};
+};
 // Native resource binding, not browser/writer/held-job/source authority. Inputs
 // must come from the authenticated controller; the reported identity is only an
 // observation for that controller to compare with its actual captured object.
@@ -53,9 +66,13 @@ public:
     // Maps actual owned shadow root, reads synchronously into a new private leaf,
     // verifies leaf bytes, samples source again, and rechecks both revocations.
     // A returned leaf is resource content only, NEVER publication qualification.
-    // Bounds across this origin: 1024 attempts and 64MiB admitted source bytes.
+    // Bounds across this origin: 8192 attempts and 64MiB admitted source bytes.
+    // Exhaustive bounded inventory in the same owned snapshot. No live-path
+    // traversal or caller-provided list. More than 8192 entries / 64MiB fails.
+    SnapshotTreeInventory enumerate_tree(const BorrowedOwnedSnapshot&,const NativeCopyParent&);
     SnapshotFileCopyResult copy_file(const BorrowedOwnedSnapshot&,
-        const std::vector<std::u16string>& relative_components, const NativeCopyParent&);
+        const std::vector<std::u16string>& relative_components, const NativeCopyParent&,
+        const SnapshotTreeEntry* expected_inventory = nullptr);
 private:
     struct Impl;
     explicit PinnedSourceOrigin(std::unique_ptr<Impl>);
