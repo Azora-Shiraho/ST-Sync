@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "compileDebugKotlin": true,
+  "officialCandidateAssetGuard": true,
+  "candidate": 32,
+  "apkBuilt": false,
+  "deviceTested": false,
+  "v2EndToEndVerified": false,
+  "releaseEnabled": false,
+  "files": {
+    "apps/android/app/src/main/kotlin/stsync/android/ui/ComputerInitializationContent.kt": "bd9728b4c4b37d08d1347a8c74102057046941f53c06e5a7afe75cbd91874094",
+    "apps/android/app/src/main/kotlin/stsync/android/ui/BootstrapJobsSection.kt": "d64b60b556b42785a1d7ca43457472d7d03cddf9eaa098a66f6dcdbbec92c4b5"
+  },
+  "scope": "Product history selection performs asynchronous read-only inspectRecovery; explicit original scope confirmation calls receiver recovery coordinator. No summary-based permit. Existing ready_for_import path unchanged. No device or release claim."
+}

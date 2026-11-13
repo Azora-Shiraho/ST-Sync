@@ -17,6 +17,11 @@ import stsync.android.BootstrapProtocol
 import stsync.android.BootstrapSourceSelection
 import stsync.android.NativeInbox
 import stsync.android.NativeNode
+import stsync.android.InstanceBootstrapStore
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 
 /** UI confirmation selects an authenticated scope; the desktop still approves its instance. */
 @Composable
@@ -29,6 +34,7 @@ fun ComputerInitializationContent(
     currentInstancePresent: Boolean,
     onImport: (String, Boolean) -> Unit,
 ) {
+    val context = LocalContext.current.applicationContext
     val status by node.status.collectAsState()
     val live by node.bootstrap.stateFlow.collectAsState()
     val connected = status.connectedPeer.isNotEmpty()
@@ -38,11 +44,38 @@ fun ComputerInitializationContent(
     // Never restore a confirmation across process/configuration recreation.
     var confirmSource by remember { mutableStateOf<BootstrapSourceSelection?>(null) }
     var confirmImport by remember { mutableStateOf<String?>(null) }
+    var recoveryJobId by remember { mutableStateOf<String?>(null) }
+    var confirmRecovery by remember { mutableStateOf<InstanceBootstrapStore.RecoveryRecord?>(null) }
     var submitted by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     val selected = source?.takeIf { connected && it.peerId == status.connectedPeer }
     val available = BootstrapProtocol.RELEASE_ENABLED && peerSupportsBootstrap && peerSupportsScope && live.available
     val busy = live.phase in setOf("preparing", "indexing", "receiving", "verifying", "recovery_checking", "recovery_waiting")
+    fun canRecoverNow(record: InstanceBootstrapStore.RecoveryRecord? = null): Boolean {
+        val now = node.status.value
+        val current = node.bootstrap.stateFlow.value
+        return BootstrapProtocol.RELEASE_ENABLED && now.connectedPeer.isNotEmpty() &&
+            BootstrapProtocol.CAPABILITY_V2 in now.peerCapabilities &&
+            BootstrapProtocol.SCOPE_CAPABILITY in now.peerCapabilities && current.available &&
+            current.phase !in setOf("preparing", "indexing", "receiving", "verifying", "recovery_checking", "recovery_waiting") &&
+            submitted.isEmpty() && (record == null || (record.job.scope.version == 2 && record.job.scope.peer == now.connectedPeer))
+    }
+    LaunchedEffect(recoveryJobId, status.connectedPeer, status.peerCapabilities, live.available, busy) {
+        confirmRecovery = null
+        val id = recoveryJobId ?: return@LaunchedEffect
+        if (!canRecoverNow()) { recoveryJobId = null; return@LaunchedEffect }
+        try {
+            val record = withContext(Dispatchers.IO) {
+                InstanceBootstrapStore(context).use { it.inspectRecovery(id) }
+            }
+            if (canRecoverNow(record)) confirmRecovery = record
+            else { error = "原作业来源与当前连接或能力不一致，未开始恢复。"; recoveryJobId = null }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            error = "无法读取原完成候选，未开始恢复：${failure.message ?: "记录不可用"}"
+            recoveryJobId = null
+        }
+    }
     LaunchedEffect(status.connectedPeer, selected, available) {
         confirmSource = null
     }
@@ -113,5 +146,20 @@ fun ComputerInitializationContent(
             }) { Text("确认准备") } },
             dismissButton = { TextButton(onClick = { confirmImport = null }) { Text("取消") } })
     }
-    if (showJobs) BootstrapJobsSection(node)
+    confirmRecovery?.let { expected ->
+        val job = expected.job
+        AlertDialog(onDismissRequest = { confirmRecovery = null; recoveryJobId = null },
+            title = { Text("恢复原完成候选？") },
+            text = { Text("原作业：${job.scope.job}\n来源电脑：${node.peerName(job.scope.peer)}\n映射：${job.scope.mapping}\n根目录：${job.scope.root}\n范围：${job.scope.sourceRelative.ifEmpty { "授权实例根目录" }}\n类别：${bootstrapCategoriesText(job.scope.categories)}\n${job.entries} 项 · ${NativeInbox.formatBytes(job.bytes)}\n仅重新核对原快照、文件和许可，不重新选择范围，不直接覆盖或导入当前实例。") },
+            confirmButton = { TextButton(onClick = {
+                confirmRecovery = null; recoveryJobId = null
+                if (!canRecoverNow(expected)) error = "连接、能力或作业状态已变化，请重新选择候选。"
+                else { error = ""; submitted = job.scope.job; node.bootstrap.recoverCandidate(expected, scopeConfirmed = true) }
+            }) { Text("确认原范围并核对") } },
+            dismissButton = { TextButton(onClick = { confirmRecovery = null; recoveryJobId = null }) { Text("取消") } })
+    }
+    if (recoveryJobId != null && confirmRecovery == null) SetupFact("候选核对", "正在只读读取原作业记录")
+    if (showJobs) BootstrapJobsSection(node, onSelectRecovery = { id ->
+        if (canRecoverNow()) { error = ""; recoveryJobId = id }
+    }, recoveryEnabled = available && !busy && submitted.isEmpty() && recoveryJobId == null)
 }

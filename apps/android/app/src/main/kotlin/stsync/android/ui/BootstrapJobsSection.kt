@@ -20,11 +20,11 @@ import stsync.android.NativeInbox
 import stsync.android.NativeNode
 import java.util.UUID
 
-/** Observation-only UI: no start/resume/finish/authorize/import calls.
+/** Observation-only by default; an optional product callback selects an ID, never grants permission.
  * The preserving Store entry uses an independent read-only connection, not its helper.
  */
 @Composable
-fun BootstrapJobsSection(node: NativeNode) {
+fun BootstrapJobsSection(node: NativeNode, onSelectRecovery: ((String) -> Unit)? = null, recoveryEnabled: Boolean = false) {
     val context = LocalContext.current.applicationContext
     val live by node.bootstrap.stateFlow.collectAsState()
     var jobs by remember { mutableStateOf(emptyList<InstanceBootstrapStore.Summary>()) }
@@ -90,7 +90,11 @@ fun BootstrapJobsSection(node: NativeNode) {
                 ListRow(title = "已校验 ${live.verifiedFiles} 项", subtitle = NativeInbox.formatBytes(live.verifiedBytes))
             }
             RowDivider()
-            ListRow(title = "下一步", subtitle = presentation.nextStep)
+            ListRow(title = "下一步", subtitle = if (onSelectRecovery != null && job.state in setOf("completion_pending", "ready_for_import")) "选择下方候选，确认原作业来源和范围；核对通过后，在当前作业准备手机运行副本。" else presentation.nextStep)
+        }
+        if (onSelectRecovery != null && job.state in setOf("completion_pending", "ready_for_import")) {
+            GlassSecondaryButton("核对并恢复此完成候选", onClick = { onSelectRecovery(job.jobId) },
+                enabled = recoveryEnabled && !loading && !readFailed, modifier = Modifier.fillMaxWidth())
         }
     }
     if (!readFailed && live.jobId.isNotEmpty() && jobs.none { it.jobId == live.jobId }) {
@@ -103,5 +107,5 @@ fun BootstrapJobsSection(node: NativeNode) {
     }
     GlassSecondaryButton(text = if (loading) "正在读取" else "重新读取作业", enabled = !loading,
         onClick = { refresh++ }, modifier = Modifier.fillMaxWidth())
-    ListGroup { ListRow(title = "恢复与导入仍受保护", subtitle = "显示最近最多16个作业。只读入口不创建、迁移或删除数据库，也不补发许可、重传文件或改写作业状态；较早作业与正式恢复、导入入口尚未展开。") }
+    ListGroup { ListRow(title = "恢复与导入仍受保护", subtitle = "显示最近最多16个作业。只读入口不创建、迁移或删除数据库，也不补发许可、重传文件或改写作业状态；候选选择不等于许可，必须另行确认原范围并通过恢复核对才能导入。") }
 }
