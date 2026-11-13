@@ -161,6 +161,7 @@ signals:
 private:
     struct PrivateLiveState {
         QString owner, job, user, grant_epoch, page, stored;
+        QByteArray browser_state;
         std::uint64_t spec_revision = 0, generation = 0, sequence = 0;
         std::chrono::steady_clock::time_point deadline;
         bool observed = false;

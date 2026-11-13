@@ -82,6 +82,12 @@ std::optional<std::chrono::steady_clock::time_point> ManagedLiveSourceHold::help
     if(!helper_capture_current(binding))return {};
     return m_runner->m_privateLive->deadline;
 }
+std::optional<QByteArray> ManagedLiveSourceHold::helper_browser_state(const std::string& binding) const {
+    if(!helper_capture_current(binding)) return {};
+    const auto& bytes=m_runner->m_privateLive->browser_state;
+    if(bytes.isEmpty() || bytes.size()>8*1024*1024) return {};
+    return bytes;
+}
 bool ManagedLiveSourceHold::helper_capture_matches(const NativeShareMapping& mapping,const QJsonObject& prepare) const {
     if(QThread::currentThread()!=thread()||!observed()||!m_runner->m_privateLive->grant)return false;
     const auto& live=*m_runner->m_privateLive;const auto& held=*live.grant;

@@ -30,6 +30,7 @@ public:
     std::optional<std::chrono::steady_clock::time_point> helper_capture_deadline(const std::string& binding) const;
     bool helper_capture_matches(const NativeShareMapping&,const QJsonObject& prepare) const;
     bool helper_capture_current(const std::string& expected_binding) const;
+    std::optional<QByteArray> helper_browser_state(const std::string& binding) const;
     // Only for the already-bound private controller; compare with the helper's
     // actual open before VSS mutation. Identity is not writer qualification.
     std::optional<snapshot::SourceDirectoryIdentity> helper_source_identity(

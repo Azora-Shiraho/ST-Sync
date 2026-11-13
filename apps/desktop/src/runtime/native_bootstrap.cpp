@@ -47,6 +47,7 @@
 namespace stsync::desktop {
 namespace {
 constexpr quint64 kPage = 32;
+constexpr auto kBrowserStatePath = "stsync-browser-state.sidecar.json";
 bool reject(QString* error, const QString& text) { if (error) *error = text; return false; }
 QString category(const QString& path) {
     const auto p = path.toLower();
@@ -544,6 +545,7 @@ struct NativeBootstrapSource::Work {
     std::shared_ptr<std::atomic_bool> capture_cancel;
     std::function<bool()> resource_current;
     bool native_capture = false;
+    QByteArray browser_state;
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
     std::function<void(const QString&)> before_source_verification;
     std::function<bool(const QString&, const QString&, quint64)> storage_checkpoint;
@@ -697,6 +699,9 @@ bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const Na
     const auto binding=hold.helper_capture_binding();
     const auto identity=hold.helper_source_identity(binding);
     if(binding.empty() || !identity) return reject(error, QStringLiteral("实际持有来源身份不可用。"));
+    const auto browser_state=hold.helper_browser_state(binding);
+    if(!browser_state || browser_state->isEmpty() || browser_state->size()>8*1024*1024)
+        return reject(error,QStringLiteral("实际持有的浏览器状态不存在或超限。"));
     OwnedHelperProcess::Options options;
     options.diagnostic_transport_enabled=true; options.capture_tree_enabled=true;
     options.binding=binding;
@@ -718,7 +723,7 @@ bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const Na
     };
     // Private bytes and a completed index are not a publication permit. The
     // session must retain the real holder and check its separate gate per send.
-    if(!build_private_index(mapping,prepare,feed,error,false,capture_cancel,current,true)) {
+    if(!build_private_index(mapping,prepare,feed,error,false,capture_cancel,current,true,*browser_state)) {
         capture_cancel->store(true); hold.cancel(); return false;
     }
     return true;
@@ -744,7 +749,7 @@ bool NativeBootstrapSource::authorize_captured_publication(ManagedLiveSourceHold
 }
 bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mapping, const QJsonObject& prepare,
         ResourceFeed feed, QString* error, bool windows_flat_source,
-        std::shared_ptr<std::atomic_bool> capture_cancel, std::function<bool()> resource_current, bool native_capture) {
+        std::shared_ptr<std::atomic_bool> capture_cancel, std::function<bool()> resource_current, bool native_capture, QByteArray browser_state) {
 #ifndef STSYNC_BOOTSTRAP_TEST_BUILD
     if (!feed) return reject(error, QStringLiteral("生产初始化只接受内部辅助进程资源。"));
 #endif
@@ -774,6 +779,7 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
 #endif
     work->resource_feed = std::move(feed);
     work->native_capture = native_capture;
+    work->browser_state = std::move(browser_state);
     work->capture_cancel = std::move(capture_cancel);
     work->resource_current = std::move(resource_current);
     work->mapping = mapping;
@@ -889,7 +895,8 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
                        (!v2&&core::is_excluded(name,core::default_exclusion_rules())))return bad();
                     if(v2) {
                         const auto parts=path.toCaseFolded().split('/');
-                        if(parts.contains(".stsync")||parts.contains("_sync-report"))return bad();
+                        if(parts.contains(".stsync")||parts.contains("_sync-report")||
+                           parts.front()==QLatin1String(kBrowserStatePath))return bad();
                     }
                     const std::string relative(name);auto slash=relative.rfind('/');
                     if(slash!=relative.npos) {auto parent=relative.substr(0,slash);if(!directories.contains(parent))return bad();nonempty.insert(parent);}
@@ -945,6 +952,51 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
             };
             if(!work->resource_feed(receive)||!ended||failed||blob||!records.flush()||!exclusions.flush()) {
                 finish(QStringLiteral("完整树资源交接不完整、超限、摘要不符或包含无法保留的空目录。"));return;
+            }
+            // The authenticated browser payload is NOT part of the helper's
+            // transcript. Only append after the original T/count/hash and child
+            // exit have verified, so neither helper counts nor transcript change.
+            if(work->native_capture) {
+                auto append_browser=[&]() -> bool {
+                    const auto size=static_cast<quint64>(work->browser_state.size());
+                    if(!v2 || !size || size>8ULL*1024*1024 || work->cancelled ||
+                       !work->resource_current || !work->resource_current() ||
+                       work->entries.load()+directory_count>=8192 ||
+                       !work->prepare["categories"].toArray().contains("user_data") ||
+                       size>work->max_file_bytes || size>work->max_bytes-work->bytes.load() ||
+                       size>64ULL*1024*1024-work->bytes.load() ||
+                       !storage(QStringLiteral("browser_payload"),size+32768))return false;
+                    const std::string relative(kBrowserStatePath);
+                    const auto key=QString::fromStdString(core::sha256_hex(
+                        core::fold_for_comparison(relative,core::PathRules::windows())));
+                    const auto keys=QDir(work->directory).filePath("keys/"+key.left(2));
+                    if(!QDir().mkpath(keys))return false;
+                    QFile browser_key(QDir(keys).filePath(key));
+                    if(!browser_key.open(QIODevice::WriteOnly|QIODevice::NewOnly))return false;
+                    const auto destination=object_path(work->directory,relative);
+                    if(!QDir().mkpath(QFileInfo(destination).absolutePath()))return false;
+                    QSaveFile browser_blob(destination);browser_blob.setDirectWriteFallback(false);
+                    if(!browser_blob.open(QIODevice::WriteOnly) ||
+                       browser_blob.write(work->browser_state)!=work->browser_state.size())return false;
+                    QJsonObject item{{"kind","file"},{"entry_id","0"},{"path",QLatin1String(kBrowserStatePath)},
+                        {"category","user_data"},{"size_bytes",QString::number(size)},
+                        {"object_id",QString::fromStdString(core::sha256_hex(relative))},
+                        {"digest",QStringLiteral("sha256:")+QString::fromStdString(core::sha256_hex(work->browser_state.constData(),static_cast<std::size_t>(work->browser_state.size())))}};
+                    auto stamp=item;stamp["mtime_ns"]="0";
+                    const auto metadata=QJsonDocument(stamp).toJson(QJsonDocument::Compact);
+                    if(!work->resource_current() || browser_key.write(metadata)!=metadata.size() ||
+                       !browser_key.flush() || !browser_blob.commit() ||
+                       !QFile::setPermissions(destination,QFile::ReadOwner))return false;
+                    const auto line=QJsonDocument(item).toJson(QJsonDocument::Compact)+'\n';
+                    if(records.write(line)!=line.size() || !records.flush())return false;
+                    category_files["user_data"]=QString::number(category_files["user_data"].toString().toULongLong()+1);
+                    category_bytes["user_data"]=QString::number(category_bytes["user_data"].toString().toULongLong()+size);
+                    ++work->entries;work->bytes+=size;work->browser_state.clear();
+                    return work->resource_current() && !work->cancelled;
+                };
+                if(!append_browser()) {
+                    finish(QStringLiteral("浏览器状态暂存失败、授权已失效或超出完整树预算。"));return;
+                }
             }
         } else {
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD

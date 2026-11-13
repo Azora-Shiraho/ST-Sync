@@ -8,6 +8,7 @@
 #include "runtime/tavern_runner.hpp"
 #include "runtime/managed_process_probe.hpp"
 
+#include <QCryptographicHash>
 #include <chrono>
 #include <exception>
 #include <fstream>
@@ -584,7 +585,7 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
             return reject(QStringLiteral("未收到匹配用户的活页面，未停止实例。"));
         state.page = page.value("page").toString();
         if (!send(QJsonObject{{"kind", "begin-scoped"}, {"page", state.page}, {"job", state.job},
-                              {"timeoutMs", static_cast<int>(remaining())}}))
+                              {"instance", QString::fromStdString(m_spec->instance_id)}, {"timeoutMs", static_cast<int>(remaining())}}))
             return reject(QStringLiteral("活宿主排空请求发送失败。"));
         QJsonObject started, claimed;
         if (!receive(started) || started.size() != 3 || started.value("kind") != QStringLiteral("private-command-started") ||
@@ -593,6 +594,60 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
             claimed.value("observation") != QStringLiteral("at-send-only") ||
             !diagnostic_false(claimed, "fullStateComplete") || !diagnostic_false(claimed, "exportReady"))
             return reject(QStringLiteral("活宿主未完成本作业的排空观察。"));
+    }
+    if(begin) {
+        QByteArray payload; QString expectedDigest; qint64 expectedSize=-1;
+        constexpr qint64 maxStateBytes=8*1024*1024;
+        do {
+            const qint64 offset=payload.size();
+            if(!send(QJsonObject{{"kind","read-browser-state-v1"},{"job",state.job},
+                    {"offset",offset},{"length",16384}}))
+                return reject(QStringLiteral("浏览器状态读取请求失败。"));
+            QJsonObject chunk;
+            if(!receive(chunk) || chunk.size()!=7 || chunk["kind"]!="private-browser-state-chunk-v1" ||
+               chunk["job"]!=state.job || !chunk["offset"].isDouble() ||
+               chunk["offset"].toDouble()!=static_cast<double>(offset) || !chunk["totalBytes"].isDouble() ||
+               !chunk["sha256"].isString() || !chunk["dataBase64"].isString())
+                return reject(QStringLiteral("浏览器状态块绑定不匹配。"));
+            const double total=chunk["totalBytes"].toDouble();
+            if(total<1 || total>maxStateBytes || total!=static_cast<double>(static_cast<qint64>(total)))
+                return reject(QStringLiteral("浏览器状态大小无效。"));
+            const auto digest=chunk["sha256"].toString();
+            if(!QRegularExpression(QStringLiteral("^[a-f0-9]{64}$")).match(digest).hasMatch())
+                return reject(QStringLiteral("浏览器状态摘要无效。"));
+            if(expectedSize<0){expectedSize=static_cast<qint64>(total);expectedDigest=digest;}
+            if(total!=expectedSize || digest!=expectedDigest)
+                return reject(QStringLiteral("浏览器状态传输期间发生变化。"));
+            const auto encoded=chunk["dataBase64"].toString().toLatin1();
+            const auto bytes=QByteArray::fromBase64(encoded,QByteArray::AbortOnBase64DecodingErrors);
+            if(bytes.isEmpty() || bytes.size()>16384 || bytes.toBase64()!=encoded ||
+               offset+bytes.size()>expectedSize)
+                return reject(QStringLiteral("浏览器状态块格式或预算无效。"));
+            payload+=bytes;
+        } while(payload.size()<expectedSize);
+        if(QString::fromLatin1(QCryptographicHash::hash(payload,QCryptographicHash::Sha256).toHex())!=expectedDigest)
+            return reject(QStringLiteral("浏览器状态完整摘要不匹配。"));
+        QJsonParseError parseError;
+        const auto envelopeDoc=QJsonDocument::fromJson(payload,&parseError);
+        const auto envelope=envelopeDoc.object();const auto binding=envelope["binding"].toObject();
+        if(parseError.error!=QJsonParseError::NoError || !envelopeDoc.isObject() || envelope.size()!=6 ||
+           envelope["schema"]!=1 || envelope["kind"]!="stsync-browser-state-v1" || binding.size()!=7 ||
+           binding["instance"].toString()!=QString::fromStdString(m_spec->instance_id) ||
+           binding["job"].toString()!=state.job || binding["user"].toString()!=state.user ||
+           binding["document"].toString()!=state.page)
+            return reject(QStringLiteral("浏览器状态来源或作业不匹配。"));
+        for(const auto* key:{"instance","bootId","job","user","document","chatId","nonce"}) {
+            const auto value=binding[QLatin1String(key)];
+            if(!value.isString() || value.toString().isEmpty() || value.toString().size()>1024 || value.toString().contains(QChar(0)))
+                return reject(QStringLiteral("浏览器状态绑定字段无效。"));
+        }
+        if(!envelope["payloadJson"].isString() || !envelope["payloadBytes"].isDouble() || !envelope["sha256"].isString())
+            return reject(QStringLiteral("浏览器状态正文格式无效。"));
+        const auto stateBytes=envelope["payloadJson"].toString().toUtf8();
+        if(stateBytes.isEmpty() || envelope["payloadBytes"].toDouble()!=static_cast<double>(stateBytes.size()) ||
+           envelope["sha256"].toString()!=QString::fromLatin1(QCryptographicHash::hash(stateBytes,QCryptographicHash::Sha256).toHex()))
+            return reject(QStringLiteral("浏览器状态正文摘要不匹配。"));
+        state.browser_state=std::move(payload);
     }
     const QByteArray random = QUuid::createUuid().toRfc4122() + QUuid::createUuid().toRfc4122();
     const QString challenge = QString::fromLatin1(random.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
