@@ -14,6 +14,9 @@ $version = $versionMatch.Groups[1].Value
 $output = Join-Path $repo $OutputDirectory
 $build = Join-Path $repo $BuildDirectory
 $app = Join-Path $build 'apps/desktop/stsync_desktop.exe'
+# The controller only launches this exact sibling image, never a PATH lookup.
+$helperName = 'stsync_owned_helper_diagnostic.exe'
+$helper = Join-Path $build ('apps/desktop/' + $helperName)
 $qtDeploy = 'D:\Qt\6.11.2\msvc2022_64\bin\windeployqt.exe'
 $vcRoot = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC'
 $nodeRoot = Join-Path $repo 'build/components/windows-node24/node-v24.22.1-win-x64'
@@ -37,7 +40,7 @@ if ($LASTEXITCODE -ne 0 -or $nodeVersion.Trim() -ne 'v24.22.1') {
 $gitExe = (Get-Command git.exe -ErrorAction Stop).Source
 $gitRoot = Split-Path -Parent (Split-Path -Parent $gitExe)
 
-foreach ($required in @($app, $qtDeploy, (Join-Path $nodeRoot 'npm.cmd'),
+foreach ($required in @($app, $helper, $qtDeploy, (Join-Path $nodeRoot 'npm.cmd'),
         (Join-Path $gitRoot 'cmd/git.exe'), (Join-Path $crtDirectory 'vcruntime140.dll'),
         (Join-Path $crtDirectory 'msvcp140.dll'))) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
@@ -54,6 +57,15 @@ if (-not $stageFull.StartsWith($outputFull, [StringComparison]::OrdinalIgnoreCas
 $appDirectory = Join-Path $stage 'ST-Sync'
 New-Item -ItemType Directory -Path $appDirectory -Force | Out-Null
 Copy-Item -LiteralPath $app -Destination $appDirectory
+Copy-Item -LiteralPath $helper -Destination $appDirectory
+# Fail closed rather than producing a desktop-only package that cannot capture.
+foreach ($source in @($app, $helper)) {
+    $destination = Join-Path $appDirectory ([IO.Path]::GetFileName($source))
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash -ne
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $destination).Hash) {
+        throw "Packaged executable differs from its build output: $destination"
+    }
+}
 
 & $qtDeploy --release --compiler-runtime --no-translations (Join-Path $appDirectory 'stsync_desktop.exe')
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }
@@ -76,7 +88,7 @@ $readme = @'
 
 交付类型：Windows x64 便携 ZIP。解压后运行 `stsync_desktop.exe`，首次启动按界面选择酒馆资料目录。
 
-包内包含 Qt 运行组件、MSVC 运行库、Node.js 24.22.1/npm 与 Git。程序从包内运行目录调用 Node.js 与 Git。
+包内包含同目录的独立快照捕获 helper、Qt 运行组件、MSVC 运行库、Node.js 24.22.1/npm 与 Git。程序从包内运行目录调用 Node.js 与 Git。
 
 角色卡、聊天、世界书、预设 JSON、`user/files` 独立文件、设置和已识别的群组资料使用接收暂存与逐文件事务。预设与用户文件保留原始字节；设置字段和群组关联按应用界面核对。插件目录、外部数据库和浏览器状态需要专项适配。
 
@@ -85,6 +97,18 @@ $readme = @'
 Set-Content -LiteralPath (Join-Path $appDirectory '使用说明.md') -Value $readme -Encoding utf8
 Copy-Item -LiteralPath (Join-Path $nodeRoot 'LICENSE') -Destination (Join-Path $appDirectory 'NODE-LICENSE.txt') -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $gitRoot 'LICENSE.txt') -Destination (Join-Path $appDirectory 'GIT-LICENSE.txt') -ErrorAction SilentlyContinue
+
+# This inventory identifies the actual staged bytes, not a runtime qualification.
+# The historical offline verifier only authenticates the main executable; new
+# capture acceptance must also compare the helper identity from this inventory.
+$componentInventory = @('stsync_desktop.exe', $helperName) | ForEach-Object {
+    $component = Get-Item -LiteralPath (Join-Path $appDirectory $_)
+    [ordered]@{ name = $_; bytes = $component.Length;
+        sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $component.FullName).Hash.ToLowerInvariant() }
+}
+[ordered]@{ schema = 1; version = $version; components = @($componentInventory);
+    runtimeValidated = $false } | ConvertTo-Json -Depth 5 |
+    Set-Content -LiteralPath (Join-Path $appDirectory 'capture-components.json') -Encoding utf8
 
 $archive = Join-Path $output "ST-Sync-$version-Windows-x64-portable.zip"
 if (Test-Path -LiteralPath $archive) {
