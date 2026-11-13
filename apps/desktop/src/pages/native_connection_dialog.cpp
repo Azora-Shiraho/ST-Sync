@@ -2,6 +2,10 @@
 #include "runtime/verification_policy.hpp"
 
 #include <QFile>
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QPushButton>
+#include "runtime/task_controller.hpp"
 #include <QPromise>
 #include <QPointer>
 #include <QThreadPool>
@@ -568,7 +572,7 @@ NativeConnectionDialog::~NativeConnectionDialog() {
 }
 
 bool NativeConnectionDialog::operationBusy() const {
-    return m_deploymentActive || m_worker != nullptr || m_disconnect_pending ||
+    return m_captureAuthorizing || m_deploymentActive || m_worker != nullptr || m_disconnect_pending ||
         m_batch_receiving || m_receiveLeaseFinishing || (m_session && m_session->file_busy());
 }
 
@@ -812,6 +816,7 @@ void NativeConnectionDialog::begin_connection() {
     // report.
     m_session->attach_share(m_shares.get(), &m_share_source);
     m_session->attach_task_store(m_tasks.get());
+    m_session->set_remote_bootstrap_request_handler([this](const stsync::protocol::BootstrapMessage& request, QString* error){ return authorizeRemoteBootstrap(request,error); });
     m_session->set_event_handler([this](const QString& text) {
         m_share_event = text;
         if (text.contains(QStringLiteral("文件完成"))) {
@@ -861,6 +866,7 @@ QString NativeConnectionDialog::connection_diagnostic() const {
 }
 
 void NativeConnectionDialog::disconnect_node() {
+    invalidateCaptureAuthorization();
     invalidateDisplaySnapshot();
     m_reconnect = false; m_retry_at = 0;
     if (m_batch_receiving) m_batch_incomplete = true;
@@ -882,6 +888,7 @@ void NativeConnectionDialog::disconnect_node() {
 }
 
 void NativeConnectionDialog::beginApplicationExit() {
+    invalidateCaptureAuthorization();
     if (m_applicationClosing) return;
     m_applicationClosing = true;
     m_discoveryBeforeExit = m_discovery.running();
@@ -1072,6 +1079,69 @@ void NativeConnectionDialog::applyRemoteTasks() {
     m_share_event = QStringLiteral("手机上共 %1 项接收任务。").arg(records.size());
 }
 
+void NativeConnectionDialog::setTaskController(TaskController* tasks) {
+    if(m_captureTasks!=tasks)invalidateCaptureAuthorization();
+    m_captureTasks=tasks;
+}
+void NativeConnectionDialog::invalidateCaptureAuthorization() {
+    ++m_captureContextRevision;
+    if(m_capturePrompt)m_capturePrompt->reject();
+}
+bool NativeConnectionDialog::authorizeRemoteBootstrap(const stsync::protocol::BootstrapMessage& prepare,QString* error) {
+    const auto deny=[error](const QString& text){if(error)*error=text;return false;};
+    if(m_applicationClosing||m_captureAuthorizing||m_receiveLeaseGeneration||operationBusy()||!authenticated()||!m_session||!m_runner||!m_captureTasks||!m_shares||m_captureTasks->busy())
+        return deny(QStringLiteral("当前连接或任务状态不允许完整初始化授权。"));
+    const auto* instance=m_profile.active_instance();
+    if(!instance||!m_runner->spec()||!m_runner->spec()->verified_candidate||!m_runner->status().process_managed||m_runner->spec()->instance_id!=instance->instance_id)
+        return deny(QStringLiteral("当前受管实例尚未确定，未开始捕获。"));
+    NativeShareMapping grant;
+    QString detail;
+    if(!m_shares->load(&detail)||!m_shares->mapping(m_session->peer_id(),&grant)||!grant.active)
+        return deny(QStringLiteral("该手机没有有效共享目录授权。"));
+    const QPointer<NativeSession> session=m_session;
+    const QPointer<TavernRunner> runner=m_runner;
+    const QPointer<TaskController> tasks=m_captureTasks;
+    const auto revision=m_captureContextRevision;
+    const auto instanceId=instance->instance_id;
+    const auto statusAtPrompt=runner->status();
+    const auto peer=session->peer_id();
+    const QPointer<NativeConnectionDialog> self(this);
+    m_captureAuthorizing=true;
+    QPointer<QDialog> prompt=new QDialog(this);prompt->setWindowTitle(QStringLiteral("允许手机完整初始化"));prompt->setModal(true);
+    m_capturePrompt=prompt;
+    auto* layout=new QVBoxLayout(prompt.data());
+    auto* summary=new QLabel(QStringLiteral("手机：%1\n已配对身份：%2\n当前实例：%3\n实例标识：%4\n共享目录：%5\n\n范围：全部类别，包括程序、设置、角色、聊天记录、世界书、扩展及当前账号浏览器草稿和提示词状态。\n这些内容可能含私密聊天、个人资料和已保存的服务凭据。允许后将先保存并暂停受管实例写入，再向此手机发送完整快照。")
+        .arg(device_name(),peer,QString::fromStdString(instance->display_name),QString::fromStdString(instanceId),grant.root_path),prompt.data());
+    summary->setTextFormat(Qt::PlainText);summary->setWordWrap(true);layout->addWidget(summary);
+    QPointer<QLineEdit> user=new QLineEdit(prompt.data());user->setObjectName(QStringLiteral("bootstrapCurrentUser"));user->setPlaceholderText(QStringLiteral("填写该实例当前实际登录的账号标识，不是显示昵称"));
+    layout->addWidget(new QLabel(QStringLiteral("当前登录账号（必填，后续与实际页面核验）："),prompt.data()));layout->addWidget(user);
+    auto* acknowledge=new QCheckBox(QStringLiteral("我确认此账号与手机，并允许传输上述全部类别和敏感状态。"),prompt.data());layout->addWidget(acknowledge);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,prompt.data());layout->addWidget(buttons);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("允许此次初始化"));buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("拒绝"));buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
+    const auto update=[=]{if(!prompt||!user)return;buttons->button(QDialogButtonBox::Ok)->setEnabled(acknowledge->isChecked()&&!user->text().trimmed().isEmpty());};
+    connect(user.data(),&QLineEdit::textChanged,prompt.data(),update);connect(acknowledge,&QCheckBox::toggled,prompt.data(),update);
+    connect(buttons,&QDialogButtonBox::accepted,prompt.data(),&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,prompt.data(),&QDialog::reject);
+    QTimer validity;
+    validity.setInterval(100);
+    connect(&validity,&QTimer::timeout,prompt.data(),[self,prompt,session,runner,tasks,revision]{
+        if(!prompt)return;
+        if(!self||self->m_applicationClosing||revision!=self->m_captureContextRevision||!session||session!=self->m_session||!self->authenticated()||!runner||runner!=self->m_runner||!tasks||tasks!=self->m_captureTasks)prompt->reject();
+    });
+    validity.start();
+    const int result=prompt->exec();validity.stop();
+    // Both owner and modal children may have been destroyed by the nested loop.
+    if(!self||!prompt||!user){if(self){self->m_captureAuthorizing=false;self->m_capturePrompt=nullptr;}if(prompt)prompt->deleteLater();return deny(QStringLiteral("授权窗口已关闭，未开始捕获。"));}
+    const auto account=user->text().trimmed();
+    self->m_capturePrompt=nullptr;self->m_captureAuthorizing=false;
+    prompt->deleteLater();
+    if(result!=QDialog::Accepted)return deny(QStringLiteral("本机已拒绝或取消此次完整初始化，未暂停实例。"));
+    NativeShareMapping current;
+    const bool invalidAccount=std::any_of(account.cbegin(),account.cend(),[](QChar c){return c.unicode()<32||c.unicode()==127;});
+    if(revision!=m_captureContextRevision||m_applicationClosing||!session||session!=m_session||!authenticated()||session->peer_id()!=peer||!runner||runner!=m_runner||!tasks||tasks!=m_captureTasks||tasks->busy()||m_profile.active_instance_id()!=instanceId||!runner->spec()||runner->spec()->instance_id!=instanceId||!runner->status().process_managed||runner->status().generation!=statusAtPrompt.generation||runner->status().intent_version!=statusAtPrompt.intent_version||!m_shares->load(&detail)||!m_shares->mapping(peer,&current)||!same_native_share_grant(grant,current)||account.isEmpty()||account.toUtf8().size()>256||invalidAccount)
+        return deny(QStringLiteral("授权期间连接、共享目录、账号或实例上下文已变化，请重新发起。"));
+    return session->start_authorized_bootstrap_capture(*runner,*tasks,m_shares,account,prepare,error);
+}
+
 bool NativeConnectionDialog::startLocalCompleteCapture(TaskController& tasks, const QString& user,
     const stsync::protocol::BootstrapMessage& prepare,
     std::function<void(bool, const QString&)> completion, QString* error) {
@@ -1090,6 +1160,7 @@ void NativeConnectionDialog::cancelLocalCompleteCapture(const QString& job) {
 }
 
 void NativeConnectionDialog::setDeploymentContext(const Profile& profile, TavernRunner* runner) {
+    invalidateCaptureAuthorization();
     if (m_receiveLeaseGeneration || m_deploymentActive) return;
     if (m_session && m_session->receive_worker_active() &&
         (m_profile.profile_id != profile.profile_id || m_profile.data_space_root != profile.data_space_root ||

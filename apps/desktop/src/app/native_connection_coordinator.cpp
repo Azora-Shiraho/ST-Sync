@@ -37,6 +37,7 @@ NativeConnectionDialog* NativeConnectionCoordinator::dialog() {
         m_dialog = new NativeConnectionDialog(m_identityPath, &m_window);
         m_dialog->setObjectName(QStringLiteral("applicationNativeConnection"));
         m_dialog->setDeploymentContext(m_profile, m_runner);
+        m_dialog->setTaskController(m_captureTasks);
         connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
                 this, &NativeConnectionCoordinator::connectionStateChanged);
         connect(m_dialog, &NativeConnectionDialog::receiveLeaseFinished, this,
@@ -61,7 +62,12 @@ void NativeConnectionCoordinator::showConnection() {
     if (view->isMinimized()) view->showNormal(); else view->show();
     view->raise(); view->activateWindow();
 }
+void NativeConnectionCoordinator::setTaskController(TaskController* tasks) {
+    m_captureTasks = tasks;
+    if(m_dialog)m_dialog->setTaskController(tasks);
+}
 void NativeConnectionCoordinator::setDeploymentContext(const Profile& profile, TavernRunner* runner) {
+    if(m_dialog)m_dialog->invalidateCaptureAuthorization();
     m_profile = profile; m_runner = runner; m_contextPending = true;
     applyPendingContext();
 }

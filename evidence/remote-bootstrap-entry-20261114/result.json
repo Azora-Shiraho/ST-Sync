@@ -1,0 +1,14 @@
+{
+  "scope": "Authenticated negotiated phone prepare -> exact pending request -> local instance/account/sensitive-scope consent -> actual source hold/capture -> existing ready and transport",
+  "syntax": "NativeSession, coordinator, dialog and MainWindow production strict syntax passed",
+  "fixes": [
+    "V2 binary entry bounds count all entries",
+    "Modal application lifetime guarded",
+    "Disconnect/cancel/context change cannot grant pending request"
+  ],
+  "limitations": [
+    "Production capability remains disabled",
+    "No Windows/UI/phone end-to-end run",
+    "Source automatic safe restart is separate pending work"
+  ]
+}

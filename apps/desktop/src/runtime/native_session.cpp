@@ -1093,6 +1093,17 @@ bool NativeSession::start_local_bootstrap_capture(TavernRunner& runner, TaskCont
     m_local_capture_timer.start();
     return true;
 }
+bool NativeSession::start_authorized_bootstrap_capture(TavernRunner& runner,TaskController& tasks,
+    std::shared_ptr<const NativeShareStore> grants,const QString& user,
+    const p::BootstrapMessage& prepare,QString* error) {
+    if(!m_remote_bootstrap_request ||
+       p::bootstrap_to_json(*m_remote_bootstrap_request)!=p::bootstrap_to_json(prepare) ||
+       !p::bootstrap_negotiated(advertised_capabilities(),m_remote_capabilities,prepare.version))
+        return reject_bootstrap_publication(error,QStringLiteral("手机请求已取消、改变或尚未通过正式验收。"));
+    if(!start_local_bootstrap_capture(runner,tasks,std::move(grants),user,prepare,error))return false;
+    m_remote_capture=true;m_remote_bootstrap_request.reset();
+    return true;
+}
 void NativeSession::cancel_local_bootstrap_capture(const QString& job_id) {
     if(QThread::currentThread()!=thread() || !m_local_capture ||
        job_id!=from_std(m_bootstrap_prepare.job_id))return;
@@ -1100,6 +1111,13 @@ void NativeSession::cancel_local_bootstrap_capture(const QString& job_id) {
     reset_bootstrap_state();
 }
 void NativeSession::poll_local_bootstrap_capture() {
+    const auto failCapture=[this](const QString& detail) {
+        const bool remote=m_remote_capture;const auto binding=m_bootstrap_prepare;
+        m_local_capture_detail=detail;reset_bootstrap_state();
+        if(remote) {p::ErrorMessage error;error.envelope=binding.envelope;
+            error.category=p::ErrorCategory::kAuthorizationDenied;error.detail=detail.toStdString();
+            send(p::MessageType::kError,p::bootstrap_error_to_json(error,binding));}
+    };
     if(!m_local_capture_waiting){m_local_capture_timer.stop();return;}
     NativeShareMapping mapping; NativeIdentity identity; QString error;
     if(m_state!=State::Ready || !m_bootstrap_live_hold || !share_mapping(&mapping) ||
@@ -1108,8 +1126,7 @@ void NativeSession::poll_local_bootstrap_capture() {
        identity.peers.value(peer_id()).certificate_sha256!=native_fingerprint(m_socket.peerCertificate()) ||
        m_bootstrap_live_hold->phase()==ManagedLiveSourceHold::Phase::Invalidated ||
        m_bootstrap_live_hold->phase()==ManagedLiveSourceHold::Phase::Released) {
-        m_local_capture_detail=QStringLiteral("本地捕获持有已取消、超时或授权失效。");
-        reset_bootstrap_state();return;
+        failCapture(QStringLiteral("本地捕获持有已取消、超时或授权失效。"));return;
     }
     // The holder owns and monitors the original deadline. Never reacquire or
     // renew it while waiting for the managed writer observation.
@@ -1117,7 +1134,7 @@ void NativeSession::poll_local_bootstrap_capture() {
     m_local_capture_timer.stop();m_local_capture_waiting=false;
     const auto request=m_bootstrap_prepare;
     if(!prepare_bootstrap(mapping,request,&error)) {
-        m_local_capture_detail=error;reset_bootstrap_state();return;
+        failCapture(error);return;
     }
 }
 bool NativeSession::recheck_bootstrap_live_hold() {
@@ -1138,6 +1155,7 @@ void NativeSession::attach_bootstrap_pause(ManagedSourcePause* pause) {
 
 void NativeSession::reset_bootstrap_state() {
     m_local_capture_timer.stop();
+    m_remote_bootstrap_request.reset();
     if(m_local_capture) {
         // Queue after state invalidation; a handler may delete this session.
         const auto handler=m_local_capture_handler;
@@ -1146,8 +1164,9 @@ void NativeSession::reset_bootstrap_state() {
             ? QStringLiteral("本地捕获已取消，未发布。") : m_local_capture_detail;
         m_local_capture=false;m_local_capture_waiting=false;m_local_capture_completed=false;
         m_local_capture_detail.clear();
-        if(handler)QTimer::singleShot(0,this,[handler,completed,detail]{handler(completed,detail);});
+        if(handler&&!m_remote_capture)QTimer::singleShot(0,this,[handler,completed,detail]{handler(completed,detail);});
     }
+    m_remote_capture=false;
     cancel_bootstrap_live_hold();
     // No event callbacks: revoke the old context before any error/terminal event
     // can delete this session or synchronously establish a replacement job.
@@ -1230,7 +1249,7 @@ bool NativeSession::bootstrap_binary_publication_allowed(quint32 stream, QString
         request.job_id != m_serve->task_id.toStdString() ||
         request.mapping_id != m_serve->mapping_id.toStdString() ||
         request.root_id != m_serve->root_id.toStdString() ||
-        request.entry.entry_id >= m_bootstrap_ready.total_files ||
+        request.entry.entry_id >= (m_bootstrap_ready.version==2?m_bootstrap_ready.total_entries:m_bootstrap_ready.total_files) ||
         request.entry.path != m_serve->path.toStdString() || request.entry.size_bytes != m_serve->size ||
         request.entry.digest != "sha256:" + m_serve->digest_hex.toStdString() ||
         m_serve->sent > m_serve->size || m_serve->size > m_bootstrap_prepare.max_file_bytes ||
@@ -1375,7 +1394,7 @@ void NativeSession::poll_bootstrap() {
     if (!m_bootstrap_pending) { m_bootstrap_timer.stop(); return; }
     if (!m_bootstrap) { reset_bootstrap_state(); return; }
     const auto reject = [this](p::ErrorCategory category, const QString& detail) {
-        if(m_local_capture) {
+        if(m_local_capture&&!m_remote_capture) {
             m_local_capture_detail=detail;
             reset_bootstrap_state();return;
         }
@@ -1448,7 +1467,7 @@ void NativeSession::poll_bootstrap() {
     }
     m_bootstrap_ready.total_files = page["total_files"].toString().toULongLong();
     m_bootstrap_ready.total_bytes = page["total_bytes"].toString().toULongLong();
-    if(m_local_capture) {
+    if(m_local_capture&&!m_remote_capture) {
         m_local_capture_detail=QStringLiteral("私有捕获完成；本地作业未发布，也未向对端发送快照。");
         reset_bootstrap_state();return;
     }
@@ -1469,6 +1488,30 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
     if (!load_native_identity(m_path, &current_identity, &identity_error) || !current_identity.peers.contains(peer_id()) ||
         current_identity.peers.value(peer_id()).certificate_sha256 != native_fingerprint(m_socket.peerCertificate()) ||
         !share_mapping(&mapping) || mapping.mapping_id.toStdString() != request.mapping_id || mapping.root_id.toStdString() != request.root_id) { reject(p::ErrorCategory::kAuthorizationDenied, QStringLiteral("初始化授权范围不符。")); return; }
+    if(m_remote_bootstrap_request) {
+        if(request.op=="cancel" && same_bootstrap_binding(request,*m_remote_bootstrap_request)) {
+            reset_bootstrap_state();return;
+        }
+        reject(p::ErrorCategory::kServiceBusy,QStringLiteral("等待本机确认当前完整接续请求。"));return;
+    }
+    if(request.op=="prepare" && request.version==2 && !m_bootstrap_live_hold && m_remote_bootstrap_handler) {
+        if(file_busy()||m_bootstrap_pause) {reject(p::ErrorCategory::kServiceBusy,QStringLiteral("当前实例或传输仍在使用中。"));return;}
+        m_remote_bootstrap_request=request;
+        // Never enter a modal application prompt from the socket decoder stack.
+        QTimer::singleShot(0,this,[this,request] {
+            if(!m_remote_bootstrap_request || p::bootstrap_to_json(*m_remote_bootstrap_request)!=p::bootstrap_to_json(request))return;
+            const auto handler=m_remote_bootstrap_handler;
+            QPointer<NativeSession> alive(this);QString reason;
+            const bool started=handler&&handler(request,&reason);
+            if(!alive)return;
+            if(started&&m_remote_capture&&!m_remote_bootstrap_request)return;
+            if(!m_remote_bootstrap_request)return; // disconnected/cancelled during prompt
+            m_remote_bootstrap_request.reset();
+            p::ErrorMessage error;error.envelope=request.envelope;error.category=p::ErrorCategory::kAuthorizationDenied;
+            error.detail=(reason.isEmpty()?QStringLiteral("本机未授权此完整接续请求。"):reason).toStdString();
+            send(p::MessageType::kError,p::bootstrap_error_to_json(error,request));
+        });return;
+    }
     if (request.op == "prepare" || request.op == "resume") {
         if (serving() || m_receiving || m_manifest_busy || m_bootstrap_pending || m_share_scan) { reject(p::ErrorCategory::kServiceBusy, QStringLiteral("初始化任务仍在进行。")); return; }
         QString error;

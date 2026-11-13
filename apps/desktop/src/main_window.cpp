@@ -216,6 +216,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
     // what it reports.
     m_syncController = new SyncController(this);
     m_connections = new NativeConnectionCoordinator(*this, this);
+    m_connections->setTaskController(m_taskController);
     buildUi();
     m_sync->setConnectionCoordinator(m_connections);
     wireTaskController();

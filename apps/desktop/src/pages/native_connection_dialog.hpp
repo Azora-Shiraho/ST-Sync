@@ -49,6 +49,8 @@ public:
     bool applicationExitReady() const;
     void resumeAfterCancelledExit();
     void done(int result) override;
+    void setTaskController(TaskController* tasks);
+    void invalidateCaptureAuthorization();
     void setDeploymentContext(const Profile& profile, TavernRunner* runner);
     QString connection_summary() const { return m_summary; }
     QString device_name() const { return m_service.isEmpty() ? QStringLiteral("手机") : m_service.section("._stsync", 0, 0); }
@@ -80,6 +82,7 @@ private:
         QString share_peer;
         NativeTaskDisplaySnapshot tasks;
     };
+    bool authorizeRemoteBootstrap(const stsync::protocol::BootstrapMessage& prepare, QString* error);
     void refresh();
     void maintainConnection();
     void refreshDisplay();
@@ -164,6 +167,10 @@ private:
     QString m_staged_fingerprint;
     Profile m_profile;
     TavernRunner* m_runner{nullptr};
+    QPointer<TaskController> m_captureTasks;
+    quint64 m_captureContextRevision{0};
+    QPointer<QDialog> m_capturePrompt;
+    bool m_captureAuthorizing{false};
     QString m_share_event;
     QString m_share_error;
     bool m_share_completed{false};

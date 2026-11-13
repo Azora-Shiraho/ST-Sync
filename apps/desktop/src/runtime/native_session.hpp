@@ -98,6 +98,14 @@ public:
     bool start_local_bootstrap_capture(TavernRunner&, TaskController&,
         std::shared_ptr<const NativeShareStore> grants, const QString& user,
         const stsync::protocol::BootstrapMessage& prepare, QString* error);
+    // A paired phone request is inert until the local application explicitly
+    // authorizes this exact pending request, instance and account.
+    void set_remote_bootstrap_request_handler(std::function<bool(const stsync::protocol::BootstrapMessage&,QString*)> handler) {
+        m_remote_bootstrap_handler=std::move(handler);
+    }
+    bool start_authorized_bootstrap_capture(TavernRunner&,TaskController&,
+        std::shared_ptr<const NativeShareStore> grants,const QString& user,
+        const stsync::protocol::BootstrapMessage& prepare,QString* error);
     void cancel_local_bootstrap_capture(const QString& job_id);
     void set_local_bootstrap_result_handler(std::function<void(bool,const QString&)> handler) {
         m_local_capture_handler = std::move(handler);
@@ -146,6 +154,9 @@ private:
     void poll_local_bootstrap_capture();
     QTimer m_local_capture_timer;
     bool m_local_capture{false}, m_local_capture_waiting{false}, m_local_capture_completed{false};
+    bool m_remote_capture{false};
+    std::optional<stsync::protocol::BootstrapMessage> m_remote_bootstrap_request;
+    std::function<bool(const stsync::protocol::BootstrapMessage&,QString*)> m_remote_bootstrap_handler;
     QString m_local_capture_detail;
     std::function<void(bool,const QString&)> m_local_capture_handler;
     bool bootstrap_publication_allowed(const NativeShareMapping& mapping,

@@ -29,6 +29,7 @@ public:
     NativeConnectionDialog* dialog();
     NativeConnectionDialog* existingDialog() const;
     void showConnection();
+    void setTaskController(TaskController* tasks);
     void setDeploymentContext(const Profile& profile, TavernRunner* runner);
     quint64 requestSetupReceive(QObject* owner, const QString& stagingParent,
         ReceiveCompletion completion, QString* error = nullptr);
@@ -52,6 +53,7 @@ private:
     QPointer<NativeConnectionDialog> m_dialog;
     Profile m_profile;
     TavernRunner* m_runner = nullptr;
+    TaskController* m_captureTasks = nullptr;
     bool m_contextPending = false;
     bool m_shuttingDown = false;
     quint64 m_nextGeneration = 0;
