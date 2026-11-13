@@ -171,7 +171,10 @@ set_property(TARGET stsync_desktop_support PROPERTY INTERFACE_STSYNC_VSS_HELPER_
 set_property(TARGET stsync_desktop_support APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_VSS_HELPER_PROCESS)
 add_library(stsync_owned_vss_helper_runtime STATIC EXCLUDE_FROM_ALL
     src/runtime/owned_snapshot_driver.cpp src/runtime/owned_vss_capture.cpp
-    src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp)
+    src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp
+    src/runtime/native_copy_parent.cpp src/runtime/native_private_leaf.cpp
+    src/runtime/native_private_leaf_native.cpp)
+target_link_libraries(stsync_owned_vss_helper_runtime PUBLIC stsync::core)
 target_include_directories(stsync_owned_vss_helper_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(stsync_owned_vss_helper_runtime PRIVATE
     STSYNC_OWNED_VSS_HELPER_BUILD=1 STSYNC_BOOTSTRAP_PRODUCTION_BUILD=1)
@@ -180,7 +183,7 @@ set_property(TARGET stsync_owned_vss_helper_runtime PROPERTY INTERFACE_STSYNC_VS
 set_property(TARGET stsync_owned_vss_helper_runtime APPEND PROPERTY COMPATIBLE_INTERFACE_BOOL STSYNC_VSS_HELPER_PROCESS)
 if(WIN32)
     target_compile_definitions(stsync_owned_vss_helper_runtime PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(stsync_owned_vss_helper_runtime PRIVATE VssApi Ole32)
+    target_link_libraries(stsync_owned_vss_helper_runtime PRIVATE VssApi Ole32 Advapi32)
 endif()
 
 qt_add_resources(STSYNC_APPLICATION_ICON_RESOURCES resources/application_icon.qrc)
@@ -288,6 +291,30 @@ set_target_properties(stsync_desktop PROPERTIES
 qt_finalize_executable(stsync_desktop)
 
 if(STSYNC_BUILD_TESTS)
+    # Independent injected-policy binary: never link its variant into the
+    # production helper library or desktop support.
+    add_executable(stsync_private_copy_policy_tests EXCLUDE_FROM_ALL
+        src/runtime/native_copy_parent.cpp src/runtime/native_private_leaf.cpp
+        src/runtime/native_private_leaf_native.cpp
+        tests/native_private_leaf_tests.cpp tests/native_copy_parent_tests.cpp
+        "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
+    target_include_directories(stsync_private_copy_policy_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime"
+        "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_compile_definitions(stsync_private_copy_policy_tests PRIVATE
+        STSYNC_OWNED_VSS_HELPER_BUILD=1 STSYNC_OWNED_COPY_TEST_BUILD=1)
+    target_link_libraries(stsync_private_copy_policy_tests PRIVATE stsync::core)
+    set_target_properties(stsync_private_copy_policy_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    if(WIN32)
+        target_link_libraries(stsync_private_copy_policy_tests PRIVATE Ole32 Advapi32)
+    endif()
+    add_test(NAME desktop_private_copy_policy COMMAND stsync_private_copy_policy_tests)
+    set_tests_properties(desktop_private_copy_policy PROPERTIES TIMEOUT 30 LABELS "desktop;helper;synthetic")
+    # Optional real transient-file probe, explicitly built/run; never CTest.
+    add_executable(stsync_private_copy_native_probe EXCLUDE_FROM_ALL tests/native_private_copy_probe.cpp)
+    target_include_directories(stsync_private_copy_native_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime")
+    target_link_libraries(stsync_private_copy_native_probe PRIVATE stsync_owned_vss_helper_runtime)
+    set_target_properties(stsync_private_copy_native_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     add_executable(stsync_owned_vss_helper_tests EXCLUDE_FROM_ALL
         tests/owned_snapshot_driver_tests.cpp tests/capture_revocation_tests.cpp
         "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")

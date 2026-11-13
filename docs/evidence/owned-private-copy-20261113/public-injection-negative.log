@@ -1,0 +1,3 @@
+/tmp/private-copy-public-negative.cpp:2:60: error: ‘create_for_test’ is not a member of ‘stsync::desktop::snapshot::NativePrivateLeaf’
+    2 | auto hook = &stsync::desktop::snapshot::NativePrivateLeaf::create_for_test;
+      |                                                            ^~~~~~~~~~~~~~~
