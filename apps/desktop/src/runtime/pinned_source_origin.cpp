@@ -1,3 +1,4 @@
+#include <set>
 #if !defined(STSYNC_OWNED_VSS_HELPER_BUILD)
 #error "Source mapper is restricted to the dedicated snapshot helper."
 #endif
@@ -141,6 +142,7 @@ bool local_ntfs(HANDLE h,SnapshotFileStatus& status) {
 }
 struct Node {HANDLE handle{};FILE_ID_INFO id{};std::wstring path;};
 struct OriginState {
+    SnapshotCaptureBudget budget;
     Handles handles;
     std::vector<Node> nodes;
     std::vector<std::u16string> canonical_parts;
@@ -259,9 +261,14 @@ public:
         static_assert(offsetof(FILE_ID_EXTD_DIR_INFO,FileId)==72);
         if(!directory_mode_||state_->file||!current(status))return fail(status,SnapshotFileError::InvalidArgument);
         std::vector<copy_detail::SnapshotDirectoryEntry> result;
-        bool restart=true;std::size_t batches=0;
+        const auto ordinal_less=[](const std::u16string& a,const std::u16string& b){
+            return CompareStringOrdinal(reinterpret_cast<const wchar_t*>(a.data()),static_cast<int>(a.size()),
+                reinterpret_cast<const wchar_t*>(b.data()),static_cast<int>(b.size()),TRUE)==CSTR_LESS_THAN;
+        };
+        std::set<std::u16string,decltype(ordinal_less)> names(ordinal_less);
+        bool restart=true;std::size_t batches=0;std::uint64_t metadata=0;
         while(true) {
-            if(!current(status)||++batches>8193)return fail(status,SnapshotFileError::Limit);
+            if(!current(status)||++batches>static_cast<std::size_t>(origin_.budget.max_entries)+1)return fail(status,SnapshotFileError::Limit);
             state_->handles.enumerating=std::make_unique<DirectoryRequest>();auto& q=*state_->handles.enumerating;
             const auto kind=restart?FileIdExtdDirectoryRestartInfo:FileIdExtdDirectoryInfo;restart=false;
             if(!GetFileInformationByHandleEx(state_->handles.values.back(),kind,q.bytes.data(),static_cast<DWORD>(q.bytes.size()))) {
@@ -274,11 +281,12 @@ public:
             std::vector<copy_detail::SnapshotDirectoryEntry> batch;
             if(!copy_detail::snapshot_directory_entries(q.bytes,batch))return fail(status,SnapshotFileError::Metadata);
             state_->handles.enumerating.reset();
-            if(batch.size()>8192-result.size())return fail(status,SnapshotFileError::Limit);
+            if(batch.size()>origin_.budget.max_entries-result.size())return fail(status,SnapshotFileError::Limit);
             for(auto& entry:batch) {
-                for(const auto& old:result)if(CompareStringOrdinal(reinterpret_cast<const wchar_t*>(old.name.data()),static_cast<int>(old.name.size()),
-                    reinterpret_cast<const wchar_t*>(entry.name.data()),static_cast<int>(entry.name.size()),TRUE)==CSTR_EQUAL)
-                    return fail(status,SnapshotFileError::Changed);
+                const auto charge=static_cast<std::uint64_t>(entry.name.size())*4+128;
+                if(charge>origin_.budget.max_metadata_bytes-metadata)return fail(status,SnapshotFileError::Limit);
+                metadata+=charge;
+                if(!names.insert(entry.name).second)return fail(status,SnapshotFileError::Changed);
                 result.push_back(std::move(entry));
             }
         }
@@ -391,15 +399,18 @@ std::unique_ptr<PinnedSourceOrigin> PinnedSourceOrigin::open(const std::filesyst
 }
 std::unique_ptr<PinnedSourceOrigin> PinnedSourceOrigin::open_bound(const std::filesystem::path& path,
     const SourceDirectoryIdentity& expected,std::shared_ptr<const std::atomic_bool> cancelled,
-    std::chrono::steady_clock::time_point deadline,CaptureStillCurrent check,SnapshotFileStatus& status) {
+    std::chrono::steady_clock::time_point deadline,CaptureStillCurrent check,SnapshotFileStatus& status,SnapshotCaptureBudget budget) {
     status={};
-    if(!valid_source_directory_identity(expected)){fail(status,SnapshotFileError::InvalidArgument);return {};}
+    if(!budget.valid()||!valid_source_directory_identity(expected)){fail(status,SnapshotFileError::InvalidArgument);return {};}
     auto origin=open(path,std::move(cancelled),deadline,std::move(check),status);
     if(!origin)return {};
     if(!same_source_directory_identity(origin->identity(),expected)){
         fail(status,SnapshotFileError::Changed);return {};
     }
     origin->impl_->identity_bound=true;
+#ifdef _WIN32
+    origin->impl_->state->budget=budget;
+#endif
     if(!origin->current(status))return {};
     return origin;
 }
@@ -455,7 +466,7 @@ SnapshotTreeInventory PinnedSourceOrigin::enumerate_tree(const BorrowedOwnedSnap
         const auto target=reinterpret_cast<HANDLE>(parent.native_handle());Sample target_sample;std::wstring target_path;
         if(!target||!sample(target,true,target_sample,result.status)||!final_path(target,VOLUME_NAME_GUID,target_path,result.status))return result;
         std::vector<SnapshotTreeEntry> directories(1);
-        std::vector<SnapshotTreeEntry> entries;std::uint64_t bytes=0;
+        std::vector<SnapshotTreeEntry> entries;std::uint64_t bytes=0,metadata=0;
         for(std::size_t n=0;n<directories.size();++n) {
             MappedFile directory(state,view,target,target_sample.id,target_path);
             std::vector<copy_detail::SnapshotDirectoryEntry> batch;
@@ -466,11 +477,15 @@ SnapshotTreeInventory PinnedSourceOrigin::enumerate_tree(const BorrowedOwnedSnap
             if(!directory.close(cleanup)){state.retained=true;result.resources_drained=false;state.invalid=true;result.status=cleanup;return result;}
             if(!listed){state.invalid=true;return result;}
             for(const auto& item:batch) {
-                if(entries.size()>=8192){state.invalid=true;fail(result.status,SnapshotFileError::Limit);return result;}
+                if(entries.size()>=state.budget.max_entries){state.invalid=true;fail(result.status,SnapshotFileError::Limit);return result;}
                 auto path=directories[n].components;path.push_back(item.name);
                 if(!copy_detail::valid_relative_file(path)){state.invalid=true;fail(result.status,SnapshotFileError::InvalidArgument);return result;}
+                std::uint64_t charge=256;
+                for(const auto& component:path)charge+=static_cast<std::uint64_t>(component.size())*4+64;
+                if(charge>state.budget.max_metadata_bytes-metadata){state.invalid=true;fail(result.status,SnapshotFileError::Limit);return result;}
+                metadata+=charge;
                 if(!item.directory){
-                    if(item.size>64ULL*1024*1024-bytes){state.invalid=true;fail(result.status,SnapshotFileError::Limit);return result;}
+                    if(item.size>state.budget.max_file_bytes||item.size>state.budget.max_bytes-bytes){state.invalid=true;fail(result.status,SnapshotFileError::Limit);return result;}
                     bytes+=item.size;
                 }
                 SnapshotTreeEntry entry{std::move(path),item.id,volume,item.size,item.directory};
@@ -503,7 +518,7 @@ SnapshotFileCopyResult PinnedSourceOrigin::copy_file(const BorrowedOwnedSnapshot
     if(!copy_detail::valid_relative_file(path)||(expected_inventory&&(expected_inventory->directory||expected_inventory->components!=path))){fail(result.status,SnapshotFileError::InvalidArgument);return result;}
     try {
         if(!state.current(result.status)){state.invalid=true;result.resources_drained=!(state.retained || state.handles.uncertain);return result;}
-        if(++state.copies>8192){state.invalid=true;fail(result.status,SnapshotFileError::Limit);return result;}
+        if(++state.copies>state.budget.max_entries){state.invalid=true;fail(result.status,SnapshotFileError::Limit);return result;}
         const auto target=reinterpret_cast<HANDLE>(parent.native_handle());
         Sample target_sample;std::wstring target_path;
         if(!target || !sample(target,true,target_sample,result.status) ||
@@ -523,7 +538,7 @@ SnapshotFileCopyResult PinnedSourceOrigin::copy_file(const BorrowedOwnedSnapshot
             if(!result.resources_drained)state.retained=true;
             state.invalid=true;return result;
         }
-        if(file.size()>64ULL*1024*1024-state.admitted_bytes) {
+        if(file.size()>state.budget.max_file_bytes||file.size()>state.budget.max_bytes-state.admitted_bytes) {
             fail(result.status,SnapshotFileError::Limit);state.invalid=true;
             SnapshotFileStatus cleanup;result.resources_drained=file.close(cleanup);return result;
         }

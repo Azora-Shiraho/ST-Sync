@@ -547,6 +547,12 @@ struct NativeBootstrapSource::Work {
     bool native_capture = false;
     QByteArray browser_state;
     QJsonObject browser_state_metadata;
+    QPointer<ManagedLiveSourceHold> capture_hold;
+    std::string capture_binding;
+    std::optional<snapshot::SourceDirectoryIdentity> capture_identity;
+    std::chrono::steady_clock::time_point capture_deadline, committed_at;
+    std::shared_ptr<std::atomic_bool> helper_exited_ok, capture_sealed;
+    std::shared_ptr<const ManagedLiveSourceHold::CaptureSeal> seal;
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
     std::function<void(const QString&)> before_source_verification;
     std::function<bool(const QString&, const QString&, quint64)> storage_checkpoint;
@@ -575,6 +581,9 @@ NativeBootstrapSource::~NativeBootstrapSource() {
 }
 void NativeBootstrapSource::cancel() {
     if (!m_work) return;
+    // Explicit cancellation revokes even a previously committed private copy.
+    m_work->cancelled=true;
+    if(m_work->capture_cancel)m_work->capture_cancel->store(true);
     auto expected = Work::Completion::Open;
     if (m_work->completion.compare_exchange_strong(expected, Work::Completion::Cancelled)) {
         m_work->cancelled = true;
@@ -711,22 +720,48 @@ bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const Na
     options.deadline=*deadline;
     options.executable=path_from_utf8(QDir(QCoreApplication::applicationDirPath()).filePath(
         QStringLiteral("stsync_owned_helper_diagnostic.exe")).toUtf8().toStdString());
-    const CaptureJob job{path_from_utf8(source.toUtf8().toStdString()),path_from_utf8(recovery.toUtf8().toStdString())};
+    const auto requested_total=prepare["max_bytes"].toDouble(-1);
+    const auto requested_file=prepare["max_file_bytes"].toDouble(-1);
+    if(!prepare["max_bytes"].isDouble() || !prepare["max_file_bytes"].isDouble() ||
+       !(requested_total>=1 && requested_total<=9007199254740991.0) ||
+       !(requested_file>=1 && requested_file<=requested_total) ||
+       requested_total!=static_cast<double>(static_cast<quint64>(requested_total)) ||
+       requested_file!=static_cast<double>(static_cast<quint64>(requested_file)))
+        return reject(error,QStringLiteral("完整捕获必须使用明确的整数接收预算。"));
+    const auto total_budget=std::min<quint64>(static_cast<quint64>(requested_total),8ULL*1024*1024*1024);
+    const auto file_budget=std::min<quint64>(static_cast<quint64>(requested_file),64ULL*1024*1024);
+    const auto sidecar_bytes=static_cast<quint64>(browser_state->size());
+    if(total_budget<=sidecar_bytes || file_budget<sidecar_bytes)
+        return reject(error,QStringLiteral("协商预算无法容纳浏览器状态和完整来源。"));
+    snapshot::SnapshotCaptureBudget budget;
+    budget.max_bytes=total_budget-sidecar_bytes;
+    budget.max_file_bytes=std::min<quint64>(file_budget,budget.max_bytes);
+    budget.max_entries=99999; // Reserve the separately authenticated sidecar.
+    budget.max_metadata_bytes=32ULL*1024*1024-1024;
+    if(!budget.valid())return reject(error,QStringLiteral("完整捕获预算无效。"));
+    const CaptureJob job{path_from_utf8(source.toUtf8().toStdString()),path_from_utf8(recovery.toUtf8().toStdString()),budget};
     auto capture_cancel=std::make_shared<std::atomic_bool>(false);
     const auto custody=hold.prepare_helper_lifecycle(binding,options.deadline);
     if(!custody) return reject(error, QStringLiteral("无法保留实际持有任务的辅助进程生命周期。"));
     try {
-    const auto current=[custody,capture_cancel] {return !capture_cancel->load() && !custody->cancelled();};
-    const ResourceFeed feed=[options,custody,job,identity=*identity,current](const auto& accept) {
+    const auto helper_exited_ok=std::make_shared<std::atomic_bool>(false);
+    const auto capture_sealed=std::make_shared<std::atomic_bool>(false);
+    const auto current=[custody,capture_cancel,capture_sealed] {
+        return !capture_cancel->load() && (capture_sealed->load() || !custody->cancelled());
+    };
+    const ResourceFeed feed=[options,custody,job,identity=*identity,current,helper_exited_ok](const auto& accept) {
         std::string helper_error;
         auto helper=OwnedHelperProcess::start_held_capture(options,custody,job,identity,current,helper_error);
-        return helper && current() && helper->pump_captured_tree(accept) && current();
+        const bool success=helper && current() && helper->pump_captured_tree(accept) && current();
+        helper_exited_ok->store(success);return success;
     };
     // Private bytes and a completed index are not a publication permit. The
     // session must retain the real holder and check its separate gate per send.
     if(!build_private_index(mapping,prepare,feed,error,false,capture_cancel,current,true,*browser_state)) {
         capture_cancel->store(true); hold.cancel(); return false;
     }
+    m_work->capture_hold=&hold;m_work->capture_binding=binding;m_work->capture_identity=identity;
+    m_work->capture_deadline=*deadline;m_work->helper_exited_ok=helper_exited_ok;m_work->capture_sealed=capture_sealed;
     return true;
     } catch(const std::exception&) {
         capture_cancel->store(true); hold.cancel();
@@ -743,25 +778,45 @@ bool NativeBootstrapSource::captured_browser_state(const NativeShareMapping& map
        m_work->mapping.peer!=mapping.peer || m_work->mapping.mapping_id!=mapping.mapping_id ||
        m_work->mapping.root_id!=mapping.root_id || m_work->mapping.root_path!=mapping.root_path ||
        m_work->mapping.authorized_ns!=mapping.authorized_ns || m_work->mapping.grant_token!=mapping.grant_token ||
-       m_work->browser_state_metadata.isEmpty())
+       m_work->browser_state_metadata.isEmpty() ||
+       (m_work->seal && (!m_work->capture_hold || !m_work->capture_hold->seal_current(
+            m_work->seal,mapping,m_work->prepare,snapshot))))
         return reject(error,QStringLiteral("浏览器状态必须来自当前已完成的实际捕获与同一授权。"));
     *output=m_work->browser_state_metadata;
     return true;
 }
+NativeBootstrapSource::SealStatus NativeBootstrapSource::poll_captured_seal(ManagedLiveSourceHold& hold,
+        const NativeShareMapping& mapping,const QJsonObject& prepare,QString* error) {
+    const auto rejected=[&](const QString& reason){reject(error,reason);return SealStatus::Rejected;};
+    if(QThread::currentThread()!=hold.thread()||!m_work||!m_work->native_capture||
+       m_work->capture_hold!=&hold||m_work->cancelled||!m_work->error.isEmpty()||
+       m_work->prepare!=prepare||!same_native_share_grant(m_work->mapping,mapping))
+        return rejected(QStringLiteral("封存作业或授权身份不匹配。"));
+    if(m_work->seal)return hold.seal_current(m_work->seal,mapping,prepare,m_work->snapshot)?SealStatus::Ready:
+        rejected(QStringLiteral("已封存副本的独立资格已撤销。"));
+    if(!m_work->done)return SealStatus::Pending;
+    if(m_work->completion.load()!=Work::Completion::Committed||!m_work->helper_exited_ok||
+       !m_work->helper_exited_ok->load()||!m_work->capture_identity||!m_work->capture_sealed||
+       !m_work->resource_current||!m_work->resource_current()||m_work->browser_state_metadata.isEmpty()||
+       m_work->committed_at>=m_work->capture_deadline)
+        return rejected(QStringLiteral("实际捕获尚未在原窗口内完整封存并确认辅助进程成功退出。"));
+    if(hold.seal_recheck_pending(m_work->capture_binding))return SealStatus::Pending;
+    if(!hold.request_seal_recheck(m_work->capture_binding,error))return SealStatus::Rejected;
+    if(hold.seal_recheck_pending(m_work->capture_binding))return SealStatus::Pending;
+    const auto seal=hold.seal_capture(m_work->snapshot,mapping,prepare,m_work->capture_binding,
+        *m_work->capture_identity,m_work->browser_state_metadata["sha256"].toString(),
+        m_work->committed_at,m_work->capture_deadline,error);
+    if(!seal)return SealStatus::Rejected;
+    m_work->seal=seal;m_work->capture_sealed->store(true);
+    return SealStatus::Ready;
+}
 bool NativeBootstrapSource::authorize_captured_publication(ManagedLiveSourceHold& hold,
         const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error) const {
-    // This remains the independent whole-writer/browser authority gate. A
-    // successful helper and private index never substitute for this proof.
-    if(!hold.authorize_publication(error)) return false;
-    if(!hold.helper_capture_matches(mapping,prepare) || !m_work || !m_work->native_capture ||
-       !m_work->done || m_work->completion.load()!=Work::Completion::Committed ||
-       m_work->cancelled || !m_work->error.isEmpty() || !m_work->resource_current || !m_work->resource_current() ||
-       m_work->prepare!=prepare || m_work->mapping.peer!=mapping.peer ||
-       m_work->mapping.mapping_id!=mapping.mapping_id || m_work->mapping.root_id!=mapping.root_id ||
-       m_work->mapping.root_path!=mapping.root_path || m_work->mapping.authorized_ns!=mapping.authorized_ns ||
-       m_work->mapping.grant_token!=mapping.grant_token)
-        return reject(error, QStringLiteral("实际捕获索引、持有会话或授权绑定未完成或已失效。"));
-    return true;
+    if(!m_work||m_work->capture_hold!=&hold||!m_work->native_capture||!m_work->done||
+       m_work->completion.load()!=Work::Completion::Committed||m_work->cancelled||
+       !m_work->error.isEmpty()||!m_work->seal||!hold.seal_current(m_work->seal,mapping,prepare,m_work->snapshot))
+        return reject(error,QStringLiteral("尚无同作业、同授权且未撤销的完整封存资格。"));
+    return hold.authorize_publication(error);
 }
 bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mapping, const QJsonObject& prepare,
         ResourceFeed feed, QString* error, bool windows_flat_source,
@@ -900,6 +955,9 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
             std::unique_ptr<QFile> keyfile;
             QString path, blob_path;
             quint64 expected_size=0, written=0, metadata_bytes=0;
+            const quint64 resource_byte_limit=std::min<quint64>(work->max_bytes,8ULL*1024*1024*1024);
+            const quint64 resource_file_limit=std::min<quint64>(work->max_file_bytes,64ULL*1024*1024);
+            constexpr quint64 resource_entry_limit=100000, resource_metadata_limit=32ULL*1024*1024;
             core::Sha256 file_hash, transcript;
             bool ended=false, failed=false;
             std::set<std::string> directories, nonempty;
@@ -916,9 +974,9 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
                 transcript.update(length.data(),length.size());transcript.update(record.data(),record.size());
                 if(record.front()=='D'||record.front()=='F') {
                     if(blob||record.size()<2||(record.front()=='F'&&record.size()<10)||
-                        work->entries.load()+directory_count>=8192)return bad();
+                        work->entries.load()+directory_count>=resource_entry_limit)return bad();
                     auto name=record.substr(record.front()=='F'?9:1);
-                    if(name.size()>8192||metadata_bytes+name.size()>8*1024*1024)return bad();
+                    if(name.size()>8192||metadata_bytes+name.size()>resource_metadata_limit)return bad();
                     metadata_bytes+=name.size();
                     path=QString::fromUtf8(name.data(),static_cast<qsizetype>(name.size()));
                     if(path.toUtf8().toStdString()!=name||!NativeBootstrapSource::valid_relative_path(path)||
@@ -948,8 +1006,8 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
                         keyfile.reset();++directory_count;return true;
                     }
                     expected_size=snapshot::copy_detail::resource_number(record.substr(1,8));
-                    if(expected_size>work->max_file_bytes||expected_size>work->max_bytes-work->bytes.load()||
-                       expected_size>64ULL*1024*1024-work->bytes.load()||!storage(QStringLiteral("payload"),expected_size))return bad();
+                    if(expected_size>resource_file_limit||work->bytes.load()>resource_byte_limit||
+                       expected_size>resource_byte_limit-work->bytes.load()||!storage(QStringLiteral("payload"),expected_size))return bad();
                     blob_path=object_path(work->directory,relative);
                     if(!QDir().mkpath(QFileInfo(blob_path).absolutePath()))return bad();
                     blob=std::make_unique<QSaveFile>(blob_path);blob->setDirectWriteFallback(false);
@@ -991,10 +1049,11 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
                     const auto size=static_cast<quint64>(work->browser_state.size());
                     if(!v2 || !size || size>8ULL*1024*1024 || work->cancelled ||
                        !work->resource_current || !work->resource_current() ||
-                       work->entries.load()+directory_count>=8192 ||
+                       work->entries.load()+directory_count>=resource_entry_limit ||
                        !work->prepare["categories"].toArray().contains("user_data") ||
-                       size>work->max_file_bytes || size>work->max_bytes-work->bytes.load() ||
-                       size>64ULL*1024*1024-work->bytes.load() ||
+                       size>resource_file_limit || work->bytes.load()>resource_byte_limit ||
+                       size>resource_byte_limit-work->bytes.load() ||
+                       metadata_bytes+std::string_view(kBrowserStatePath).size()>resource_metadata_limit ||
                        !storage(QStringLiteral("browser_payload"),size+32768))return false;
                     const std::string relative(kBrowserStatePath);
                     const auto key=QString::fromStdString(core::sha256_hex(
@@ -1187,6 +1246,7 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
             finish(QStringLiteral("捕获会话在完成写入期间撤销，未保留已完成索引。")); return;
         }
         cleanup.committed = true;
+        work->committed_at=std::chrono::steady_clock::now();
         work->completion = Work::Completion::Committed;
         finish({});
         } catch (const std::exception&) {

@@ -8,6 +8,18 @@
 #include <QJsonDocument>
 
 namespace stsync::desktop {
+class ManagedLiveSourceHold::CaptureSeal final {
+    friend class ManagedLiveSourceHold;
+    friend class NativeBootstrapSource;
+    NativeShareMapping mapping;
+    QJsonObject prepare;
+    QString snapshot, browser_digest;
+    std::string source_binding;
+    snapshot::SourceDirectoryIdentity source_identity;
+    std::chrono::steady_clock::time_point completed_at, original_deadline;
+    std::shared_ptr<const NativeShareStore> grants;
+    std::atomic_bool revoked{false};
+};
 ManagedLiveSourceHold::ManagedLiveSourceHold(TavernRunner& runner, TaskController& tasks, QObject* parent,
         std::shared_ptr<detail::VssIntentAdmission> recovery_guard)
     : QObject(parent), m_runner(&runner), m_tasks(&tasks), m_monitor(this), m_recovery_guard(std::move(recovery_guard)) {
@@ -20,6 +32,12 @@ ManagedLiveSourceHold::ManagedLiveSourceHold(TavernRunner& runner, TaskControlle
     });
     m_monitor.setInterval(100);
     connect(&m_monitor, &QTimer::timeout, this, [this] {
+        if(m_phase==Phase::Sealed) {
+            const auto permit=m_seal&&m_seal->grants ? m_seal->grants->authorize(m_seal->mapping.peer,nullptr) : nullptr;
+            if(!m_seal || m_seal->revoked || (m_cancel&&m_cancel->load()) || !permit ||
+               !same_native_share_grant(permit->mapping(),m_seal->mapping))cancel();
+            return;
+        }
         if (!owns() || (m_cancel && m_cancel->load()) ||
             (m_phase == Phase::Observed && !m_runner->private_live_observed())) cancel();
     });
@@ -64,6 +82,9 @@ void ManagedLiveSourceHold::completed(const QString& operation, const QString& e
         cancel(); return;
     }
     m_phase = Phase::Observed;
+    if(operation=="private-observe"&&!m_seal_recheck_binding.empty()&&
+       m_runner->m_privateLive->sequence>m_seal_recheck_sequence&&
+       helper_capture_current(m_seal_recheck_binding))m_seal_recheck_complete=true;
 }
 std::string ManagedLiveSourceHold::helper_capture_binding() const {
     // No cross-thread reads of the held job. The controller must dispatch to
@@ -125,11 +146,64 @@ bool ManagedLiveSourceHold::serve_helper_capture_check(HelperCaptureChannel& cha
         return helper_capture_current(expected_binding);
     });
 }
+bool ManagedLiveSourceHold::request_seal_recheck(const std::string& binding, QString* error) {
+    if(!m_seal_recheck_binding.empty())return m_seal_recheck_binding==binding;
+    if(!helper_capture_current(binding)) {if(error)*error=QStringLiteral("封存前实际持有窗口已失效。");return false;}
+    m_seal_recheck_binding=binding;m_seal_recheck_sequence=m_runner->m_privateLive->sequence;
+    m_seal_recheck_complete=false;
+    if(!recheck()){if(error)*error=QStringLiteral("封存后最终保存复核无法发起。");return false;}
+    return true;
+}
+bool ManagedLiveSourceHold::seal_recheck_pending(const std::string& binding) const {
+    return QThread::currentThread()==thread()&&m_phase==Phase::Rechecking&&m_seal_recheck_binding==binding&&
+        owns()&&!(m_cancel&&m_cancel->load());
+}
+std::shared_ptr<const ManagedLiveSourceHold::CaptureSeal> ManagedLiveSourceHold::seal_capture(
+        const QString& snapshot, const NativeShareMapping& mapping, const QJsonObject& prepare,
+        const std::string& binding, const snapshot::SourceDirectoryIdentity& identity,
+        const QString& browser_digest, std::chrono::steady_clock::time_point completed_at,
+        std::chrono::steady_clock::time_point deadline, QString* error) {
+    const auto reject=[&](const QString& detail)->std::shared_ptr<const CaptureSeal>{if(error)*error=detail;return {};};
+    if(m_seal||snapshot.isEmpty()||!m_seal_recheck_complete||m_seal_recheck_binding!=binding||
+       !helper_capture_current(binding)||!helper_capture_matches(mapping,prepare)||
+       !m_helper_lifecycle||m_helper_lifecycle->phase()!=HelperLifecycleCustody::Phase::Exited||
+       !m_helper_lifecycle->process_ended()||completed_at==std::chrono::steady_clock::time_point{}||
+       completed_at>=deadline||std::chrono::steady_clock::now()>=deadline||
+       deadline!=m_runner->m_privateLive->deadline)
+        return reject(QStringLiteral("完整捕获、实际辅助进程退出或最终复核未在原持有窗口内完成。"));
+    const auto actual=helper_source_identity(binding);
+    const auto bytes=helper_browser_state(binding);
+    if(!actual||!snapshot::same_source_directory_identity(*actual,identity)||!bytes||
+       browser_digest!=QStringLiteral("sha256:")+QString::fromLatin1(QCryptographicHash::hash(*bytes,QCryptographicHash::Sha256).toHex()))
+        return reject(QStringLiteral("封存来源或已保存浏览器内容与最终复核不一致。"));
+    // Implemented only by the actual managed host receipt verifier. A remote
+    // scoped observation or caller-provided boolean is not a writer barrier.
+    if(!m_runner->private_live_capture_qualified(error))return {};
+    auto seal=std::make_shared<CaptureSeal>();seal->mapping=mapping;seal->prepare=prepare;
+    seal->snapshot=snapshot;seal->browser_digest=browser_digest;seal->source_binding=binding;
+    seal->source_identity=identity;seal->completed_at=completed_at;seal->original_deadline=deadline;
+    seal->grants=m_runner->m_privateLive->grants;
+    // End only the original runner hold. Keep the same task reservation and
+    // cancellation token through transfer; finish_external would revoke it.
+    // No restart or old-page unfreeze is implied.
+    if(!m_runner->release_private_live_maintenance())
+        return reject(QStringLiteral("原保存会话尚不能安全退出，未颁发封存资格。"));
+    m_owner.clear();m_helper_lifecycle.reset();
+    m_seal=std::move(seal);m_phase=Phase::Sealed;
+    m_monitor.start();
+    return m_seal;
+}
+bool ManagedLiveSourceHold::seal_current(const std::shared_ptr<const CaptureSeal>& seal,
+        const NativeShareMapping& mapping,const QJsonObject& prepare,const QString& snapshot) const {
+    return QThread::currentThread()==thread()&&seal&&seal==m_seal&&m_phase==Phase::Sealed&&
+        !seal->revoked&&!(m_cancel&&m_cancel->load())&&seal->snapshot==snapshot&&seal->prepare==prepare&&
+        mapping.active&&same_native_share_grant(seal->mapping,mapping);
+}
 bool ManagedLiveSourceHold::authorize_publication(QString* error) const {
-    // Do not turn lifecycle custody or an HTTP/browser ACK into source proof.
-    // This function performs no grant lock acquisition: NativeSession may call
-    // it while retaining its existing per-enqueue identity/share permits.
-    if (error) *error = QStringLiteral("活宿主会话未取得浏览器本地权威持有及全部写者停写证明，禁止发布。");
+    // No lock acquisition here: the session already holds its per-send share
+    // and identity permits. Timeout is not revocation of a sealed private copy.
+    if(m_seal&&seal_current(m_seal,m_seal->mapping,m_seal->prepare,m_seal->snapshot))return true;
+    if(error)*error=QStringLiteral("尚无同作业完整写者保存及实际快照封存资格，禁止发布。");
     return false;
 }
 std::shared_ptr<HelperLifecycleCustody> ManagedLiveSourceHold::prepare_helper_lifecycle(
@@ -143,6 +217,7 @@ std::shared_ptr<HelperLifecycleCustody> ManagedLiveSourceHold::prepare_helper_li
 void ManagedLiveSourceHold::cancel() {
     Q_ASSERT(QThread::currentThread() == thread());
     m_monitor.stop();
+    if(m_seal)m_seal->revoked.store(true);
     if (m_phase != Phase::Idle && m_phase != Phase::Released) m_phase = Phase::Invalidated;
     release();
 }

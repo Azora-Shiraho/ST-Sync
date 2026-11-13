@@ -2,8 +2,9 @@
 #include "resource_block_codec.hpp"
 #include <filesystem>
 #include <cstdint>
+#include "runtime/snapshot_capture_budget.hpp"
 namespace stsync::desktop {
-struct CaptureJob { std::filesystem::path source, private_parent; };
+struct CaptureJob { std::filesystem::path source, private_parent; snapshot::SnapshotCaptureBudget budget{}; };
 namespace snapshot::copy_detail {
 inline bool job_utf8(std::string_view s) {
     if(s.empty())return false;
@@ -26,19 +27,28 @@ inline std::optional<std::string> encode_capture_job(const CaptureJob& job) {
     try {
         auto a=job.source.u8string(),b=job.private_parent.u8string();
         std::string x(a.begin(),a.end()),y(b.begin(),b.end());
-        if(!job_utf8(x)||!job_utf8(y)||x.size()+y.size()+2>resource_block_limit)return {};
-        std::string out;out+=static_cast<char>(x.size()>>8);out+=static_cast<char>(x.size()&255);out+=x;out+=y;
+        if(!job.budget.valid()||!job_utf8(x)||!job_utf8(y)||x.size()+y.size()+39>resource_block_limit)return {};
+        std::string out="STCJ2";
+        const auto append=[&](std::uint64_t value){for(int shift=56;shift>=0;shift-=8)out+=static_cast<char>((value>>shift)&255);};
+        append(job.budget.max_bytes);append(job.budget.max_file_bytes);
+        append(job.budget.max_entries);append(job.budget.max_metadata_bytes);
+        out+=static_cast<char>(x.size()>>8);out+=static_cast<char>(x.size()&255);out+=x;out+=y;
         return encode_resource_block(out);
     }catch(...){return {};}
 }
 inline std::optional<CaptureJob> decode_capture_job(std::string_view hex) {
     try {
-        auto bytes=decode_resource_block(hex);if(!bytes||bytes->size()<4)return {};
-        auto n=(static_cast<unsigned char>((*bytes)[0])<<8)|static_cast<unsigned char>((*bytes)[1]);
-        if(static_cast<std::size_t>(n)>bytes->size()-2)return {};
-        auto a=bytes->substr(2,n),b=bytes->substr(2+n);
+        auto bytes=decode_resource_block(hex);if(!bytes||bytes->size()<41||bytes->substr(0,5)!="STCJ2")return {};
+        std::size_t at=5;
+        const auto read=[&](){std::uint64_t value=0;for(unsigned i=0;i<8;++i)value=(value<<8)|static_cast<unsigned char>((*bytes)[at++]);return value;};
+        SnapshotCaptureBudget budget;budget.max_bytes=read();budget.max_file_bytes=read();
+        const auto entries=read();if(entries>100000)return {};budget.max_entries=static_cast<std::uint32_t>(entries);budget.max_metadata_bytes=read();
+        if(!budget.valid())return {};
+        auto n=(static_cast<unsigned char>((*bytes)[at])<<8)|static_cast<unsigned char>((*bytes)[at+1]);at+=2;
+        if(static_cast<std::size_t>(n)>bytes->size()-at)return {};
+        auto a=bytes->substr(at,n),b=bytes->substr(at+n);
         if(!job_utf8(a)||!job_utf8(b))return {};
-        return CaptureJob{std::filesystem::path(std::u8string(a.begin(),a.end())),std::filesystem::path(std::u8string(b.begin(),b.end()))};
+        return CaptureJob{std::filesystem::path(std::u8string(a.begin(),a.end())),std::filesystem::path(std::u8string(b.begin(),b.end())),budget};
     }catch(...){return {};}
 }
 }

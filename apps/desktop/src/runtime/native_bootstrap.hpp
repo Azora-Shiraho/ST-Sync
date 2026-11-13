@@ -36,6 +36,9 @@ public:
     // This getter does not confer publication authority and never trusts disk.
     bool captured_browser_state(const NativeShareMapping& mapping, const QString& snapshot,
                                 QJsonObject* output, QString* error) const;
+    enum class SealStatus { Pending, Ready, Rejected };
+    SealStatus poll_captured_seal(ManagedLiveSourceHold& hold, const NativeShareMapping& mapping,
+                                 const QJsonObject& prepare, QString* error);
     bool authorize_captured_publication(ManagedLiveSourceHold& hold, const NativeShareMapping& mapping,
                                         const QJsonObject& prepare, QString* error) const;
     bool authorize_publication(ManagedSourcePause& pause, const NativeShareMapping& mapping,

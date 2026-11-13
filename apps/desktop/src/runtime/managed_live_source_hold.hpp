@@ -8,12 +8,13 @@
 namespace stsync::desktop::detail { class VssIntentAdmission; }
 namespace stsync::desktop {
 class HelperCaptureChannel;
-// Session-owned lifecycle custody, NOT complete-state qualification. The actual
-// runner holds the live process; this owner holds the directory task until all
-// outstanding runner work drains, including when this object is destroyed.
+class NativeBootstrapSource;
+// Session-owned lifecycle custody. Only the private post-capture final-check
+// issuer can create a sealed-copy qualification; ordinary observations cannot.
+// The directory task remains owned through transfer or cleanup.
 class ManagedLiveSourceHold final : public QObject {
 public:
-    enum class Phase { Idle, Draining, Observed, Rechecking, Invalidated, Released };
+    enum class Phase { Idle, Draining, Observed, Rechecking, Invalidated, Released, Sealed };
     ManagedLiveSourceHold(TavernRunner&, TaskController&, QObject* parent = nullptr,
         std::shared_ptr<detail::VssIntentAdmission> recovery_guard = {});
     ~ManagedLiveSourceHold() override;
@@ -41,9 +42,24 @@ public:
     // The worker must use a separate safe current callback, never a raw QObject.
     std::shared_ptr<HelperLifecycleCustody> prepare_helper_lifecycle(
         const std::string& binding, std::chrono::steady_clock::time_point deadline);
+    class CaptureSeal; // opaque; only a completed native source can request issuance
     Phase phase() const { return m_phase; }
 private:
     friend struct PrivateLiveRunnerTestAccess;
+    friend class NativeBootstrapSource;
+    bool request_seal_recheck(const std::string& binding, QString* error);
+    bool seal_recheck_pending(const std::string& binding) const;
+    std::shared_ptr<const CaptureSeal> seal_capture(const QString& snapshot,
+        const NativeShareMapping&, const QJsonObject& prepare, const std::string& binding,
+        const snapshot::SourceDirectoryIdentity&, const QString& browser_digest,
+        std::chrono::steady_clock::time_point completed_at,
+        std::chrono::steady_clock::time_point deadline, QString* error);
+    bool seal_current(const std::shared_ptr<const CaptureSeal>&, const NativeShareMapping&,
+        const QJsonObject& prepare, const QString& snapshot) const;
+    std::shared_ptr<CaptureSeal> m_seal;
+    std::string m_seal_recheck_binding;
+    std::uint64_t m_seal_recheck_sequence = 0;
+    bool m_seal_recheck_complete = false;
     bool owns() const;
     void completed(const QString& operation, const QString& error);
     void release();

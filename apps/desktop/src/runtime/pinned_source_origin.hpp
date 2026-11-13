@@ -1,5 +1,6 @@
 #pragma once
 #include "native_private_leaf.hpp"
+#include "snapshot_capture_budget.hpp"
 #include "owned_vss_capture.hpp"
 #include "source_directory_identity.hpp"
 #include <array>
@@ -51,7 +52,7 @@ public:
     static std::unique_ptr<PinnedSourceOrigin> open_bound(const std::filesystem::path& source,
         const SourceDirectoryIdentity& expected, std::shared_ptr<const std::atomic_bool> cancelled,
         std::chrono::steady_clock::time_point fixed_deadline,
-        CaptureStillCurrent still_current, SnapshotFileStatus&);
+        CaptureStillCurrent still_current, SnapshotFileStatus&,SnapshotCaptureBudget budget={});
     ~PinnedSourceOrigin();
     PinnedSourceOrigin(const PinnedSourceOrigin&)=delete;
     PinnedSourceOrigin& operator=(const PinnedSourceOrigin&)=delete;
@@ -66,9 +67,9 @@ public:
     // Maps actual owned shadow root, reads synchronously into a new private leaf,
     // verifies leaf bytes, samples source again, and rechecks both revocations.
     // A returned leaf is resource content only, NEVER publication qualification.
-    // Bounds across this origin: 8192 attempts and 64MiB admitted source bytes.
+    // Bounds across this origin are explicit; defaults 8192 attempts / 64MiB.
     // Exhaustive bounded inventory in the same owned snapshot. No live-path
-    // traversal or caller-provided list. More than 8192 entries / 64MiB fails.
+    // traversal or caller-provided list. Exceeding any budget fails the whole capture.
     SnapshotTreeInventory enumerate_tree(const BorrowedOwnedSnapshot&,const NativeCopyParent&);
     SnapshotFileCopyResult copy_file(const BorrowedOwnedSnapshot&,
         const std::vector<std::u16string>& relative_components, const NativeCopyParent&,

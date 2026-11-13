@@ -173,6 +173,7 @@ private:
     std::optional<PrivateLiveState> m_privateLive;
     QString run_private_live_exchange(bool begin);
     bool private_live_binding_matches() const;
+    bool private_live_capture_qualified(QString* error) const;
     bool begin_private_live_drain(const QString& job, const QString& user,
         const QString& grant_epoch, std::uint32_t timeout_ms,
         std::shared_ptr<const NativeShareStore> grants,

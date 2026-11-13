@@ -493,6 +493,15 @@ bool TavernRunner::private_live_observed() const {
     return QThread::currentThread() == thread() && !m_asyncBusy && m_privateLive && owns_maintenance(m_privateLive->owner) &&
         m_privateLive->observed && private_live_binding_matches();
 }
+bool TavernRunner::private_live_capture_qualified(QString* error) const {
+    // An at-send observation is not a durable all-writer receipt. Until the
+    // verified candidate's supported-writer contract is authenticated here,
+    // no caller, fixture, or completed byte copy can mint a publication seal.
+    if(error)*error=private_live_observed()
+        ? QStringLiteral("已保存并观察受管来源，但尚无经过认证的持续写者封存资格。")
+        : QStringLiteral("受管来源观察已失效，不能签发捕获封存资格。");
+    return false;
+}
 bool TavernRunner::request_private_live_drain(const QString& job, const QString& user,
                                               const QString& grant_epoch, std::uint32_t timeout_ms) {
     return begin_private_live_drain(job, user, grant_epoch, timeout_ms, {}, {});

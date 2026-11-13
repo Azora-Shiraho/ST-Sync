@@ -31,10 +31,9 @@ int run_capture(stsync::desktop::HelperCaptureChannel& channel,std::chrono::stea
     }
     bool exported=false,drained=false;
     try {
-        auto result=capture_owned_tree(job->source,*identity,*parent,*admission,cancelled,deadline,[&]{return channel.check();});
-        // Export ACKs each block; no trailing check after the final T record.
-        // The controller waits for real process exit before considering cleanup.
-        exported=export_captured_tree_to_channel(result,channel,[&]{return !cancelled->load()&&std::chrono::steady_clock::now()<deadline&&admission->current(*parent);});
+        auto result=capture_owned_tree_stream(job->source,*identity,*parent,*admission,cancelled,deadline,
+            [&]{return channel.check();},[&](std::string_view block){return channel.send_resource_block(block);},job->budget);
+        exported=result.completed&&result.complete_tree;
         drained=result.resources_drained;
         for(auto& file:result.files){
             PrivateLeafStatus status;

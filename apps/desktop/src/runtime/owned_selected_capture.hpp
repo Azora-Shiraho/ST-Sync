@@ -1,6 +1,7 @@
 #pragma once
 #include "pinned_source_origin.hpp"
 #include "native_recovery_admission.hpp"
+#include "copy_detail/tree_resource_stream.hpp"
 namespace stsync::desktop::snapshot {
 struct SelectedCaptureResult {
     SnapshotTransactionResult transaction;
@@ -37,4 +38,12 @@ SelectedCaptureResult capture_owned_tree(
     const NativeCopyParent& private_parent, NativeRecoveryAdmission& admission,
     std::shared_ptr<const std::atomic_bool> cancelled,
     std::chrono::steady_clock::time_point fixed_deadline,CaptureStillCurrent still_current);
+// Sends historical resource records serially while the owned snapshot remains
+// live. At most one leaf is retained. No T is sent until native cleanup succeeds.
+// Existing explicit origin budgets and fixed deadline still apply; not unlimited.
+SelectedCaptureResult capture_owned_tree_stream(
+    const std::filesystem::path&,const SourceDirectoryIdentity&,
+    const NativeCopyParent&,NativeRecoveryAdmission&,std::shared_ptr<const std::atomic_bool>,
+    std::chrono::steady_clock::time_point,CaptureStillCurrent,const copy_detail::ResourceEmit&,SnapshotCaptureBudget budget={});
+
 }

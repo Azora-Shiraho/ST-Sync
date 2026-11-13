@@ -1287,11 +1287,12 @@ bool NativeSession::bootstrap_control_publication_allowed(p::MessageType type,
         return bootstrap_binary_publication_allowed(message.stream_id, error);
     }
     if (message.op == "page") {
-        if (message.sequence > (m_bootstrap_ready.total_files - 1) / p::kBootstrapPageEntries)
+        const auto indexed_entries=m_bootstrap_ready.version==2 ? m_bootstrap_ready.total_entries : m_bootstrap_ready.total_files;
+        if (!indexed_entries || message.sequence > (indexed_entries - 1) / p::kBootstrapPageEntries)
             return reject_bootstrap_publication(error, QStringLiteral("初始化发布页超出当前索引范围。"));
         const auto offset = message.sequence * p::kBootstrapPageEntries;
-        const auto count = std::min<std::uint64_t>(p::kBootstrapPageEntries, m_bootstrap_ready.total_files - offset);
-        if (message.entries.size() != count || message.more != (offset + count < m_bootstrap_ready.total_files))
+        const auto count = std::min<std::uint64_t>(p::kBootstrapPageEntries, indexed_entries - offset);
+        if (message.entries.size() != count || message.more != (offset + count < indexed_entries))
             return reject_bootstrap_publication(error, QStringLiteral("初始化发布页与当前索引范围不匹配。"));
         std::uint64_t bytes = 0;
         for (std::size_t i = 0; i < message.entries.size(); ++i) {
@@ -1305,7 +1306,9 @@ bool NativeSession::bootstrap_control_publication_allowed(p::MessageType type,
         }
     } else if (serving() || message.scope_digest != m_bootstrap_ready.scope_digest ||
         message.index_digest != m_bootstrap_ready.index_digest ||
-        message.total_files != m_bootstrap_ready.total_files || message.total_bytes != m_bootstrap_ready.total_bytes) {
+        message.total_files != m_bootstrap_ready.total_files || message.total_bytes != m_bootstrap_ready.total_bytes ||
+        message.total_entries != m_bootstrap_ready.total_entries || message.total_directories != m_bootstrap_ready.total_directories ||
+        message.browser_state != m_bootstrap_ready.browser_state) {
         return reject_bootstrap_publication(error, QStringLiteral("初始化发布汇总与当前快照不匹配。"));
     }
     // Serialization of ready/page/file_end/complete omits the original scope
@@ -1315,6 +1318,9 @@ bool NativeSession::bootstrap_control_publication_allowed(p::MessageType type,
 
 bool NativeSession::bootstrap_publication_allowed(const NativeShareMapping& mapping,
     const p::BootstrapMessage& request, QString* error) const {
+    // Source sealing does not waive the final joint release/negotiation gate.
+    if(!p::bootstrap_negotiated(advertised_capabilities(),m_remote_capabilities,request.version))
+        return reject_bootstrap_publication(error,QStringLiteral("完整接续尚未通过双端正式验收，未开放发布。"));
     if (m_bootstrap_live_hold) {
         if(!m_bootstrap)return reject_bootstrap_publication(error,QStringLiteral("尚无完整捕获副本。"));
         const auto encoded=p::bootstrap_to_json(request);
@@ -1404,6 +1410,15 @@ void NativeSession::poll_bootstrap() {
         reject(p::ErrorCategory::kStaleGeneration,QStringLiteral("初始化完整树版本或策略不符。"));return;
     }
     if(m_local_capture)m_local_capture_completed=true;
+    if (m_bootstrap_live_hold) {
+        const auto encoded=p::bootstrap_to_json(m_bootstrap_prepare);
+        const auto prepare=QJsonDocument::fromJson(QByteArray::fromStdString(p::write_canonical(*encoded.find("bootstrap")))).object();
+        const auto seal=m_bootstrap->poll_captured_seal(*m_bootstrap_live_hold,mapping,prepare,&error);
+        if(seal==NativeBootstrapSource::SealStatus::Pending)return;
+        if(seal==NativeBootstrapSource::SealStatus::Rejected) {
+            reject(p::ErrorCategory::kAuthorizationDenied,error);return;
+        }
+    }
     if (!bootstrap_publication_allowed(mapping, m_bootstrap_prepare, &error)) {
         reject(p::ErrorCategory::kAuthorizationDenied,
                error.isEmpty() ? QStringLiteral("来源稳定性与应用资料保存一致性尚未验证，未发布初始化快照。") : error);
