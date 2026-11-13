@@ -54,10 +54,12 @@ public:
     QString confirmation_code() const;
     bool trusted_peer() const { return m_local_confirmed; }
     bool request_manifest();
-    bool can_read_files() const { return m_state == State::Ready && m_remote_capabilities.has("file.read.manifest") && m_remote_capabilities.has("file.read.content"); }
+    bool can_read_files() const { return !m_bootstrap_live_hold && m_state == State::Ready && m_remote_capabilities.has("file.read.manifest") && m_remote_capabilities.has("file.read.content"); }
     // True means preparation was queued; file_busy remains true until the
     // worker drains. Observe received_path/transfer_error for the final result.
     bool receive_file(std::size_t index, const QString& data_space);
+    // Actual transfer drain state, not admission. A terminal live-source owner
+    // blocks new transfers without making shutdown wait for a nonexistent worker.
     bool file_busy() const { return m_manifest_busy || m_receiving || m_receive_worker != nullptr || serving() || m_bootstrap_pending || m_share_scan != nullptr; }
     bool manifest_ready() const { return m_manifest_ready; }
     const Manifest& manifest() const { return m_manifest; }
@@ -248,4 +250,5 @@ private:
     QVector<NativeTaskRecord> m_query_result;
 };
 }  // namespace stsync::desktop
+
 

@@ -805,7 +805,7 @@ QString NativeSession::confirmation_code() const {
 }
 
 bool NativeSession::request_manifest() {
-    if (m_state != State::Ready || file_busy() || !m_remote_capabilities.has("file.read.manifest")) return false;
+    if (m_state != State::Ready || m_bootstrap_live_hold || file_busy() || !m_remote_capabilities.has("file.read.manifest")) return false;
     m_manifest = {}; m_manifest_seen.clear(); m_root_id.clear(); m_manifest_sequence = 0; m_manifest_bytes = 0;
     m_manifest_ready = false; m_manifest_busy = true; m_transfer_error.clear(); m_received_path.clear();
     m_receive_snapshot = {};
@@ -815,7 +815,7 @@ bool NativeSession::request_manifest() {
 }
 
 bool NativeSession::receive_file(std::size_t index, const QString& data_space) {
-    if (m_state != State::Ready || file_busy() || !m_manifest_ready || index >= m_manifest.entries.size() ||
+    if (m_state != State::Ready || m_bootstrap_live_hold || file_busy() || !m_manifest_ready || index >= m_manifest.entries.size() ||
         !can_read_files() || m_stream >= 4096) return false;
     m_transfer_error.clear(); m_received_path.clear(); m_receive_snapshot = {};
     m_receiving_entry = m_manifest.entries[index];
@@ -1382,7 +1382,7 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
 }
 
 void NativeSession::serve_manifest(const p::ControlEnvelope& envelope, const p::JsonValue& body) {
-    if (serving() || m_bootstrap_pending || m_share_scan) {
+    if (m_bootstrap_live_hold || serving() || m_bootstrap_pending || m_share_scan) {
         send_error(envelope, p::ErrorCategory::kServiceBusy,
                    QStringLiteral("文件传输进行中，请稍后重新读取清单。"));
         return;
@@ -1525,6 +1525,13 @@ void NativeSession::poll_shared_manifest() {
 }
 
 void NativeSession::serve_file(const p::ControlEnvelope& envelope, const p::JsonValue& body) {
+    // Reject before parsing/opening a source or creating a task. Publication
+    // denial alone is too late to exclude competing source/receive work.
+    if (m_bootstrap_live_hold) {
+        send_error(envelope, p::ErrorCategory::kServiceBusy,
+                   QStringLiteral("当前连接已绑定活宿主任务，普通文件传输不可进入。"));
+        return;
+    }
     if (m_share_scan) {
         send_error(envelope, p::ErrorCategory::kServiceBusy, QStringLiteral("共享清单仍在核对或发送，请稍候。"));
         return;
@@ -1868,5 +1875,6 @@ bool NativeSession::query_tasks(const QString& query_id, const QStringList& task
 }
 
 }  // namespace stsync::desktop
+
 
 

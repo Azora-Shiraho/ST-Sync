@@ -2,6 +2,7 @@
 // stores. Only the unsupported Linux credential-storage boundary is wrapped.
 #include <test_support.hpp>
 #include "runtime/native_session.hpp"
+#include "runtime/managed_live_source_hold.hpp"
 #include "stsync/protocol/frame.hpp"
 #include <QCoreApplication>
 #include <QDir>
@@ -205,6 +206,13 @@ extern "C" bool fixture_remember_peer(const QString&, const QSslCertificate&, bo
 
 namespace stsync::desktop {
 struct NativeSessionTestAccess {
+    // Installs the actual production custody object, not a qualification token.
+    // No runtime process is launched; these tests cover transfer admission only.
+    static void hold(NativeSession& session, TavernRunner& runner, TaskController& tasks) {
+        session.m_bootstrap_live_hold = std::make_unique<ManagedLiveSourceHold>(runner, tasks);
+    }
+    static bool scanning(const NativeSession& session) { return session.m_share_scan != nullptr; }
+
     static qsizetype buffered(const NativeSession& session) { return session.m_buffer.size(); }
     static NativeReceiveWorker::Snapshot worker(const NativeSession& session) {
         return session.m_receive_worker ? session.m_receive_worker->snapshot() : session.m_receive_snapshot;
@@ -551,4 +559,59 @@ STSYNC_TEST(native_session_tls_file_end_control_sequence_or_stream_binding_is_re
         REQUIRE_SESSION(fixture.serve_record(id).state == "interrupted");
         REQUIRE_SESSION(pair->reader->received_path().isEmpty());
     }
+}
+
+
+STSYNC_TEST(native_session_live_custody_rejects_local_receive_without_blocking_drain) {
+    Fixture fixture;
+    TavernRunner runner(RunStore(path_from_utf8((fixture.temporary.path() + "/runs").toStdString())));
+    TaskController tasks;
+    auto pair = fixture.pair(); pair->connect_pair(); pair->manifest();
+    NativeSessionTestAccess::hold(*pair->reader, runner, tasks);
+    for (int attempt = 0; attempt != 2; ++attempt) {
+        REQUIRE_SESSION(!pair->reader->can_read_files());
+        REQUIRE_SESSION(!pair->reader->request_manifest());
+        REQUIRE_SESSION(!pair->reader->receive_file(0, fixture.temporary.path() + "/receive-space"));
+        REQUIRE_SESSION(!pair->reader->receive_worker_active());
+        REQUIRE_SESSION(!pair->reader->file_busy());
+        REQUIRE_SESSION(pair->reader_socket.count(p::MessageType::kFileRequest) == 0);
+        REQUIRE_SESSION(pair->reader_socket.count(p::MessageType::kManifestRequest) == 1);
+        pair->reader->cancel_bootstrap_live_hold();
+    }
+    pair->disconnect_pair();
+}
+
+STSYNC_TEST(native_session_live_custody_rejects_inbound_manifest_before_scan) {
+    Fixture fixture;
+    TavernRunner runner(RunStore(path_from_utf8((fixture.temporary.path() + "/runs").toStdString())));
+    TaskController tasks;
+    auto pair = fixture.pair(); pair->connect_pair();
+    NativeSessionTestAccess::hold(*pair->provider, runner, tasks);
+    REQUIRE_SESSION(pair->reader->request_manifest());
+    REQUIRE_SESSION(await([&] { return !pair->reader->file_busy(); }));
+    REQUIRE_SESSION(!pair->reader->manifest_ready());
+    REQUIRE_SESSION(!NativeSessionTestAccess::scanning(*pair->provider));
+    REQUIRE_SESSION(pair->source_socket->count(p::MessageType::kManifestResponse) == 0);
+    REQUIRE_SESSION(pair->source_socket->count(p::MessageType::kError) == 1);
+    REQUIRE_SESSION(pair->provider->state() == NativeSession::State::Ready);
+    pair->disconnect_pair();
+}
+
+STSYNC_TEST(native_session_cancelled_live_custody_rejects_inbound_file_before_open) {
+    Fixture fixture;
+    TavernRunner runner(RunStore(path_from_utf8((fixture.temporary.path() + "/runs").toStdString())));
+    TaskController tasks;
+    auto pair = fixture.pair(); pair->connect_pair(); pair->manifest();
+    NativeSessionTestAccess::hold(*pair->provider, runner, tasks);
+    pair->provider->cancel_bootstrap_live_hold();
+    const auto id = fixture.request(*pair);
+    REQUIRE_SESSION(await([&] { return !pair->reader->file_busy(); }));
+    REQUIRE_SESSION(!pair->provider->serving());
+    REQUIRE_SESSION(pair->source_socket->count(p::MessageType::kFileChunk) == 0);
+    REQUIRE_SESSION(pair->source_socket->count(p::MessageType::kFileEnd) == 0);
+    NativeTaskRecord record;
+    REQUIRE_SESSION(!fixture.serves.find(id, &record));
+    REQUIRE_SESSION(pair->reader->received_path().isEmpty());
+    REQUIRE_SESSION(pair->provider->state() == NativeSession::State::Ready);
+    pair->disconnect_pair();
 }
