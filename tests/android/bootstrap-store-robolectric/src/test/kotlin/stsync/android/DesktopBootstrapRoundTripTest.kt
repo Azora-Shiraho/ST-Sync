@@ -131,7 +131,7 @@ private class DesktopRoundTripSession : AutoCloseable {
         assertEquals("C++ fixture emitter failed: ${log.readText()}", 0, process.exitValue())
         fixture = JSONObject(File(fixtureRoot, "fixture.json").readText(Charsets.UTF_8))
         assertEquals(1, fixture.getInt("format")); assertTrue(fixture.getBoolean("test_only"))
-        assertEquals("captured_complete_fixture_tree", fixture.getString("input_kind"))
+        assertEquals("captured_tree_resource_stream", fixture.getString("input_kind"))
         assertFalse("Synthetic capture must not claim an atomic snapshot", fixture.getBoolean("atomic_snapshot"))
         assertFalse(fixture.getBoolean("publishable")); assertTrue(fixture.getBoolean("source_unchanged"))
         assertEquals("synthetic_owned_fixture", fixture.getString("source_kind"))
@@ -158,7 +158,9 @@ private class DesktopRoundTripSession : AutoCloseable {
         assertTrue(entries.none { it.path.split('/').any { segment -> segment in setOf(".git", "node_modules") } })
         assertEquals(BootstrapFiles.digest(entries.joinToString("") { it.canonical() + "\n" }.toByteArray(Charsets.UTF_8)), readyB.getString("index_digest"))
         sourceBefore = desktopTree(File(fixtureRoot, "source"))
-        assertTrue(sourceBefore.keys.any { "/.git/" in it }); assertTrue(sourceBefore.keys.any { "/node_modules/" in it })
+        // This compatible test tree omits protocol-forbidden paths at creation;
+        // a separate desktop fault case proves whole-tree rejection, not exclusion.
+        assertTrue(sourceBefore.keys.none { "/.git/" in it || "/node_modules/" in it })
         sourceUnchanged()
     }
     fun page(sequence: Long): JSONObject = JSONObject(File(fixtureRoot, "pages/$sequence.json").readText(Charsets.UTF_8))

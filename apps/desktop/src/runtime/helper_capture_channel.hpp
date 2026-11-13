@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <optional>
 #include "runtime/source_directory_identity.hpp"
 #include "runtime/helper_recovery_custody.hpp"
@@ -32,11 +33,20 @@ public:
     bool serve_source_identity(const snapshot::SourceDirectoryIdentity&,
         const std::function<bool()>& still_current);
     std::unique_ptr<ReceivedRecoveryCustody> request_recovery_custody();
+    // One bounded historical-resource block, NOT completion or publication proof.
+    // Helper waits for ACK; controller ACKs only after accept has staged bytes.
+    // accept receives a borrowed view valid only during that callback.
+    // Failure after accept can leave staged bytes: caller must discard its entire
+    // incomplete transaction. No overlapping/reentrant channel calls permitted.
+    bool send_resource_block(std::string_view payload);
+    bool receive_resource_block(const std::function<bool(std::string_view)>& accept,
+        const std::function<bool()>& still_current);
     void revoke() noexcept;
 private:
     bool serve_recovery_custody(const std::function<std::optional<snapshot::copy_detail::RecoveryCustodyWire>()>&,
         const std::function<bool()>&);
     std::string recovery_frame() const;
+    std::string resource_frame_prefix(bool acknowledgement) const;
     friend class OwnedHelperProcess;
     bool recovery_attempted_ = false;
     bool current() const noexcept;

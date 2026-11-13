@@ -176,7 +176,7 @@ add_library(stsync_owned_vss_helper_runtime STATIC EXCLUDE_FROM_ALL
     src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp
     src/runtime/native_copy_parent.cpp src/runtime/native_private_leaf.cpp
     src/runtime/native_private_leaf_native.cpp src/runtime/pinned_source_origin.cpp
-    src/runtime/owned_selected_capture.cpp src/runtime/native_owned_journal.cpp src/runtime/native_recovery_admission.cpp)
+    src/runtime/owned_selected_capture.cpp src/runtime/captured_tree_export.cpp src/runtime/native_owned_journal.cpp src/runtime/native_recovery_admission.cpp)
 target_link_libraries(stsync_owned_vss_helper_runtime PUBLIC stsync::core)
 target_include_directories(stsync_owned_vss_helper_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(stsync_owned_vss_helper_runtime PRIVATE
@@ -427,6 +427,11 @@ if(STSYNC_BUILD_TESTS)
     set_tests_properties(desktop_bootstrap_source_reader PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;synthetic")
 
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(stsync_tree_resource_stream_tests tests/tree_resource_stream_tests.cpp tests/resource_block_codec_tests.cpp ../../tests/unit/test_main.cpp)
+        target_include_directories(stsync_tree_resource_stream_tests PRIVATE src ../../tests/unit)
+        target_link_libraries(stsync_tree_resource_stream_tests PRIVATE stsync::core)
+        set_target_properties(stsync_tree_resource_stream_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+        add_test(NAME desktop_tree_resource_stream COMMAND stsync_tree_resource_stream_tests)
         add_executable(stsync_bootstrap_tree_input_tests
             tests/bootstrap_tree_input.cpp tests/bootstrap_tree_input_tests.cpp
             tests/bootstrap_source_reader.cpp tests/bootstrap_source_session.cpp tests/desktop_test_main.cpp)

@@ -200,3 +200,46 @@ bool HelperCaptureChannel::serve_recovery_custody(
     }catch(...){revoke();return false;}
 }
 }
+
+#include "runtime/copy_detail/resource_block_codec.hpp"
+namespace stsync::desktop {
+std::string HelperCaptureChannel::resource_frame_prefix(bool acknowledgement) const {
+    return "{\"binding\":\""+binding_+"\",\"kind\":\""+
+        (acknowledgement?"resource-block-ack":"resource-block")+
+        "\",\"sequence\":\""+std::to_string(sequence_)+"\",\"version\":1";
+}
+bool HelperCaptureChannel::send_resource_block(std::string_view payload) {
+    if(side_!=Side::Helper||!current()){revoke();return false;}
+    try {
+        const auto encoded=snapshot::copy_detail::encode_resource_block(payload);
+        if(!encoded){revoke();return false;}
+        const auto request=resource_frame_prefix(false)+",\"hex\":\""+*encoded+"\"}";
+        const auto acknowledgement=resource_frame_prefix(true)+"}";
+        std::string error,response;auto wait=remaining();
+        if(!wait||!pipe_->send_line(request,wait,error)||!current()){revoke();return false;}
+        wait=remaining();
+        if(!wait||!pipe_->receive_line(response,wait,error)||!current()||response!=acknowledgement){revoke();return false;}
+        ++sequence_;return true;
+    }catch(...){revoke();return false;}
+}
+bool HelperCaptureChannel::receive_resource_block(const std::function<bool(std::string_view)>& accept,
+        const std::function<bool()>& still_current) {
+    if(side_!=Side::Controller||!current()){revoke();return false;}
+    try {
+        const auto sequence=sequence_;
+        if(!accept||!still_current||!still_current()||!current()||sequence_!=sequence){revoke();return false;}
+        const auto prefix=resource_frame_prefix(false)+",\"hex\":\"";
+        const auto acknowledgement=resource_frame_prefix(true)+"}";
+        std::string error,request;auto wait=remaining();
+        if(!wait||!pipe_->receive_line(request,wait,error)||!current()||!still_current()||!current()||sequence_!=sequence){revoke();return false;}
+        if(!request.starts_with(prefix)||!request.ends_with("\"}")||request.size()<prefix.size()+2||
+            request.size()>prefix.size()+2+snapshot::copy_detail::resource_block_limit*2){revoke();return false;}
+        const auto decoded=snapshot::copy_detail::decode_resource_block(std::string_view(request).substr(prefix.size(),request.size()-prefix.size()-2));
+        if(!decoded||!current()||!still_current()||!current()||sequence_!=sequence||!accept(*decoded)||
+            !current()||!still_current()||!current()||sequence_!=sequence){revoke();return false;}
+        wait=remaining();
+        if(!wait||!pipe_->send_line(acknowledgement,wait,error)||!current()||!still_current()||!current()||sequence_!=sequence){revoke();return false;}
+        ++sequence_;return true;
+    }catch(...){revoke();return false;}
+}
+}

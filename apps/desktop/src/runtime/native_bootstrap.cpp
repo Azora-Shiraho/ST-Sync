@@ -11,6 +11,8 @@
 #include "runtime/bootstrap_storage_probe.hpp"
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
 #include "runtime/bootstrap_relative_path.hpp"
+#include "runtime/copy_detail/tree_resource_stream.hpp"
+#include <set>
 #include "runtime/bootstrap_sort_record.hpp"
 #endif
 #if defined(STSYNC_WINDOWS_STAMP_COPY_CANDIDATE)
@@ -535,6 +537,7 @@ struct NativeBootstrapSource::Work {
     QString snapshot, directory, error;
     QJsonObject prepare;
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
+    NativeBootstrapSource::ResourceFeed resource_feed;
     std::function<void(const QString&)> before_source_verification;
     std::function<bool(const QString&, const QString&, quint64)> storage_checkpoint;
     std::function<void(const QString&)> before_completion_claim, after_completion_claim;
@@ -654,6 +657,7 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
 #if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
     work->windows_flat_source = windows_flat_source;
 #endif
+    work->resource_feed = std::move(m_resource_feed);
     work->mapping = mapping;
     work->prepare = prepare;
     work->before_source_verification = m_before_source_verification;
@@ -725,6 +729,86 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
             }
         } else {
 #endif
+        if (work->resource_feed) {
+            // Isolated resource import: no original path is opened, no exclusions
+            // are silently applied. The feed is test-only, never authority.
+            std::unique_ptr<QSaveFile> blob;
+            std::unique_ptr<QFile> keyfile;
+            QString path, blob_path;
+            quint64 expected_size=0, written=0, metadata_bytes=0;
+            core::Sha256 file_hash, transcript;
+            bool ended=false, failed=false;
+            std::set<std::string> directories, nonempty;
+            auto receive=[&](std::string_view record)->bool {
+                auto bad=[&](){failed=true;return false;};
+                if(failed||ended||work->cancelled||record.empty()||record.size()>16384)return bad();
+                if(record.front()=='T') {
+                    if(blob||record.size()!=81||snapshot::copy_detail::resource_number(record.substr(1,8))!=work->entries.load()||
+                       snapshot::copy_detail::resource_number(record.substr(9,8))!=work->bytes.load()||
+                       record.substr(17)!=core::to_lower_hex(transcript.finish())||directories!=nonempty)return bad();
+                    ended=true;return true;
+                }
+                auto length=snapshot::copy_detail::resource_number(record.size());
+                transcript.update(length.data(),length.size());transcript.update(record.data(),record.size());
+                if(record.front()=='D'||record.front()=='F') {
+                    if(blob||record.size()<2||(record.front()=='F'&&record.size()<10)||
+                        work->entries.load()+directory_count>=8192)return bad();
+                    auto name=record.substr(record.front()=='F'?9:1);
+                    if(name.size()>8192||metadata_bytes+name.size()>8*1024*1024)return bad();
+                    metadata_bytes+=name.size();
+                    path=QString::fromUtf8(name.data(),static_cast<qsizetype>(name.size()));
+                    if(path.toUtf8().toStdString()!=name||!NativeBootstrapSource::valid_relative_path(path)||
+                       core::is_excluded(name,core::default_exclusion_rules()))return bad();
+                    const std::string relative(name);auto slash=relative.rfind('/');
+                    if(slash!=relative.npos) {auto parent=relative.substr(0,slash);if(!directories.contains(parent))return bad();nonempty.insert(parent);}
+                    if(!work->prepare["categories"].toArray().contains(category(path)))return bad();
+                    const auto key=QString::fromStdString(core::sha256_hex(core::fold_for_comparison(relative,core::PathRules::windows())));
+                    const auto keys=QDir(work->directory).filePath("keys/"+key.left(2));
+                    if(!QDir().mkpath(keys))return bad();
+                    keyfile=std::make_unique<QFile>(QDir(keys).filePath(key));
+                    if(!keyfile->open(QIODevice::WriteOnly|QIODevice::NewOnly))return bad();
+                    if(record.front()=='D') {
+                        if(!directories.insert(relative).second)return bad();
+                        const auto stamp=QJsonDocument(QJsonObject{{"kind","directory"},{"path",path}}).toJson(QJsonDocument::Compact);
+                        if(!storage(QStringLiteral("directory_metadata"),static_cast<quint64>(stamp.size()))||keyfile->write(stamp)!=stamp.size()||!keyfile->flush())return bad();
+                        keyfile.reset();++directory_count;return true;
+                    }
+                    expected_size=snapshot::copy_detail::resource_number(record.substr(1,8));
+                    if(expected_size>work->max_file_bytes||expected_size>work->max_bytes-work->bytes.load()||
+                       expected_size>64ULL*1024*1024-work->bytes.load()||!storage(QStringLiteral("payload"),expected_size))return bad();
+                    blob_path=object_path(work->directory,relative);
+                    if(!QDir().mkpath(QFileInfo(blob_path).absolutePath()))return bad();
+                    blob=std::make_unique<QSaveFile>(blob_path);blob->setDirectWriteFallback(false);
+                    if(!blob->open(QIODevice::WriteOnly))return bad();
+                    written=0;file_hash=core::Sha256{};return true;
+                }
+                if(record.front()=='B') {
+                    auto data=record.substr(1);
+                    if(!blob||data.empty()||data.size()>expected_size-written||!storage(QStringLiteral("payload"),data.size())||
+                       blob->write(data.data(),static_cast<qint64>(data.size()))!=static_cast<qint64>(data.size()))return bad();
+                    file_hash.update(data.data(),data.size());written+=data.size();return true;
+                }
+                if(record.front()=='E') {
+                    if(!blob||written!=expected_size||record.size()!=65||record.substr(1)!=core::to_lower_hex(file_hash.finish()))return bad();
+                    const auto relative=path.toUtf8().toStdString();
+                    QJsonObject item{{"path",path},{"size_bytes",QString::number(written)},
+                        {"digest",QStringLiteral("sha256:")+QString::fromLatin1(record.data()+1,64)},
+                        {"category",category(path)},{"object_id",QString::fromStdString(core::sha256_hex(relative))},{"entry_id","0"}};
+                    auto stamp_item=item;stamp_item["kind"]="file";stamp_item["mtime_ns"]="0";
+                    const auto stamp=QJsonDocument(stamp_item).toJson(QJsonDocument::Compact);
+                    if(!storage(QStringLiteral("file_metadata"),static_cast<quint64>(stamp.size())+32768)||
+                       keyfile->write(stamp)!=stamp.size()||!keyfile->flush()||!blob->commit()||!QFile::setPermissions(blob_path,QFile::ReadOwner))return bad();
+                    const auto line=QJsonDocument(item).toJson(QJsonDocument::Compact)+'\n';if(line.size()>=32768||records.write(line)!=line.size())return bad();
+                    auto cat=category(path);category_files[cat]=QString::number(category_files[cat].toString().toULongLong()+1);
+                    category_bytes[cat]=QString::number(category_bytes[cat].toString().toULongLong()+written);
+                    ++work->entries;work->bytes+=written;blob.reset();keyfile.reset();return true;
+                }
+                return bad();
+            };
+            if(!work->resource_feed(receive)||!ended||failed||blob||!records.flush()||!exclusions.flush()) {
+                finish(QStringLiteral("完整树资源交接不完整、超限、摘要不符或包含无法保留的空目录。"));return;
+            }
+        } else {
         namespace fs = std::filesystem;
         std::error_code ec;
         const auto root = path_from_utf8(work->mapping.root_path.toUtf8().toStdString());
@@ -811,13 +895,14 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
             it.increment(ec);
         }
         if (ec || !records.flush() || !exclusions.flush()) { finish(QStringLiteral("初始化扫描或索引保存失败。")); return; }
+        } // resource feed versus original fixture-only scan
 #if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
         }
-        const auto rules = core::default_exclusion_rules();
         if (flat_source && (!records.flush() || !exclusions.flush())) {
             finish(QStringLiteral("初始化扫描或索引保存失败。")); return;
         }
 #endif
+        const auto rules = core::default_exclusion_rules();
         records.close(); offsets.close();
         QString index_digest;
         if (!sort_index(work->directory, work->cancelled, work->entries.load(), storage, &index_digest)) { finish(QStringLiteral("初始化排序失败、空间不足、路径冲突或已取消。")); return; }
@@ -829,9 +914,9 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
             }
         } else
 #endif
-        if (!verify_source_tree(work->mapping, work->directory, work->entries.load(), directory_count, work->cancelled)) { finish(QStringLiteral("检测到初始化源树变化，未发布快照。")); return; }
+        if (!work->resource_feed && !verify_source_tree(work->mapping, work->directory, work->entries.load(), directory_count, work->cancelled)) { finish(QStringLiteral("检测到初始化源树变化，未发布快照。")); return; }
         QJsonArray default_exclusions;
-        for (const auto& rule : rules) default_exclusions.append(QJsonObject{{"pattern", QString::fromStdString(rule.pattern)}, {"reason", QString::fromLatin1(core::to_string(rule.reason))}});
+        if (!work->resource_feed) for (const auto& rule : rules) default_exclusions.append(QJsonObject{{"pattern", QString::fromStdString(rule.pattern)}, {"reason", QString::fromLatin1(core::to_string(rule.reason))}});
         if (!storage(QStringLiteral("summary"), 32768)) { finish(QStringLiteral("初始化摘要保存失败、已取消或空间不足。")); return; }
         QJsonObject summary{{"default_exclusion_rules", default_exclusions}, {"category_files", category_files}, {"category_bytes", category_bytes},
             {"excluded_roots", QString::number(work->excluded.load())}, {"excluded_details", "exclusions.jsonl"},
@@ -843,7 +928,7 @@ bool NativeBootstrapSource::build_validation_copy(const NativeShareMapping& mapp
             {"receiver_file_budget_bytes", QString::number(work->max_file_bytes)},
             {"live_transaction_consistency_proven", false},
             {"source_space_policy", "payload_plus_index_and_filesystem_overhead_checked_incrementally"},
-            {"consistency", "private_copy_with_rescan_not_live_transaction_snapshot"},
+            {"consistency", work->resource_feed ? "resource_stream_not_source_authority" : "private_copy_with_rescan_not_live_transaction_snapshot"},
             {"plugin_activation", "never"}, {"association_policy", "all_nondefault_content_required"}};
         if (!save_object(QDir(work->directory).filePath("summary.json"), summary)) { finish(QStringLiteral("初始化摘要保存失败、已取消或空间不足。")); return; }
         QJsonObject scope{{"source_relative", work->prepare["source_relative"]}, {"categories", work->prepare["categories"]}, {"mapping_id", work->mapping.mapping_id}, {"root_id", work->mapping.root_id}};
@@ -957,7 +1042,7 @@ bool NativeBootstrapSource::summary(const NativeShareMapping& mapping, const QSt
         output->insert(key, object[key]);
     output->insert("live_transaction_consistency_proven", false);
     output->insert("publishable", false);
-    output->insert("consistency", "private_copy_with_rescan_not_live_transaction_snapshot");
+    output->insert("consistency", object["consistency"] == "resource_stream_not_source_authority" ? "resource_stream_not_source_authority" : "private_copy_with_rescan_not_live_transaction_snapshot");
     return true;
 }
 bool NativeBootstrapSource::snapshot_space_sufficient(qint64 available, quint64 next_file_bytes) {

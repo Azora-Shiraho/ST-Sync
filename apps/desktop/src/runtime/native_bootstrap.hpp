@@ -56,6 +56,8 @@ private:
     bool build_validation_copy_impl(const NativeShareMapping& mapping, const QJsonObject& prepare,
                                     QString* error, bool windows_flat_source);
 #endif
+    using ResourceFeed = std::function<bool(const std::function<bool(std::string_view)>&)>;
+    ResourceFeed m_resource_feed;
     // Per-instance fault injection; ordinary callers cannot alter the scan.
     std::function<void(const QString&)> m_before_source_verification;
     std::function<bool(const QString&, const QString&, quint64)> m_storage_checkpoint;

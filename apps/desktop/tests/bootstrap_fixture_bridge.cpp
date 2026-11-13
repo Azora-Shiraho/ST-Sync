@@ -2,6 +2,7 @@
 // starts a tavern process, opens a network listener, or grants publication.
 #include "bootstrap_test_access.hpp"
 #include "bootstrap_tree_input.hpp"
+#include "runtime/copy_detail/tree_resource_stream.hpp"
 #include "stsync/core/sha256.hpp"
 #include "stsync/protocol/bootstrap.hpp"
 #include "stsync/protocol/json.hpp"
@@ -113,8 +114,6 @@ void make_source(const QString& root, int fillers) {
     QByteArray chat;
     for (int i = 0; i < 4096; ++i) chat += "{\"name\":\"synthetic\",\"mes\":\"generated test message only\"}\n";
     put("data/default-user/chats/对话 空格.jsonl", chat);
-    put(".git/config", "[core]\n\trepositoryformatversion = 0\n");
-    put("node_modules/synthetic/index.js", "// Excluded, but source preservation is checked.\n");
     for (int i = 0; i < fillers; ++i)
         put(QString("src/fixture-%1.js").arg(i, 5, 10, QLatin1Char('0')), "// fixture " + QByteArray::number(i) + "\n");
 }
@@ -133,7 +132,7 @@ p::BootstrapEntry entry(const QJsonObject& item) {
 int main(int argc, char** argv) {
     QCoreApplication application(argc, argv);
     try {
-        QString request_path, output; int fillers = 48;
+        QString request_path, output, resource_fault; int fillers = 48;
         const auto args = application.arguments();
         require(args.size() == 5 || args.size() == 7,
                 "Usage: stsync_bootstrap_fixture --request FILE --output NEW_DIRECTORY [--files 32..6000]");
@@ -142,6 +141,7 @@ int main(int argc, char** argv) {
             require(seen.insert(args[i]).second, "Duplicate fixture option");
             if (args[i] == "--request") request_path = args[i + 1];
             else if (args[i] == "--output") output = args[i + 1];
+            else if (args[i] == "--resource-fault") { resource_fault=args[i+1]; require(QStringList{"drop-final","bad-chunk","duplicate-final","empty-directory","bad-digest","excluded-path"}.contains(resource_fault),"Unknown resource fault"); }
             else if (args[i] == "--files") {
                 bool ok = false; fillers = args[i + 1].toInt(&ok);
                 require(ok && fillers >= 32 && fillers <= 6000, "Fixture filler count is out of range");
@@ -177,14 +177,7 @@ int main(int argc, char** argv) {
             std::filesystem::path(source.toStdString()),input_binding,input_status);
         require(tree&&tree->verify_scope(input_binding,input_status),
             "Complete tree input capture failed: "+QString::fromStdString(input_status.detail));
-        index_input_root=QDir(output).filePath("input-tree");
-        const auto input_source=request.source_relative.empty()?index_input_root:
-            QDir(index_input_root).filePath(QString::fromStdString(request.source_relative));
-        require(QDir().mkpath(QFileInfo(input_source).absolutePath()),"Cannot create input projection parent");
-        require(tree->materialize_new(std::filesystem::path(input_source.toStdString()),input_status),
-            "Complete tree input projection failed: "+QString::fromStdString(input_status.detail));
-        require(guard(source)==guard(input_source),"Historical tree projection differs from generated complete source");
-        input_kind=QStringLiteral("captured_complete_fixture_tree");
+        input_kind=QStringLiteral("captured_tree_resource_stream");
 #endif
         d::NativeShareMapping mapping;
         mapping.peer = "synthetic-fixture-peer";
@@ -195,6 +188,30 @@ int main(int argc, char** argv) {
         mapping.grant_token = QUuid::createUuid().toString(QUuid::WithoutBraces);
         d::NativeBootstrapSource snapshot(QDir(output).filePath("private-index"));
         QString error;
+#ifdef __linux__
+        auto saved_tree=std::shared_ptr<d::test::BootstrapTreeInputForTest>(std::move(tree));
+        d::NativeBootstrapSourceTestAccess::resource_feed(snapshot,[saved_tree,resource_fault](const std::function<bool(std::string_view)>& deliver) {
+            bool changed=false;
+            d::snapshot::copy_detail::TreeResourceWriter writer([&](std::string_view record) {
+                if(resource_fault=="drop-final"&&record.front()=='T')return true;
+                if(resource_fault=="duplicate-final"&&record.front()=='T')return deliver(record)&&deliver(record);
+                if(!changed&&((resource_fault=="bad-chunk"&&record.front()=='B')||(resource_fault=="bad-digest"&&record.front()=='E'))) {
+                    changed=true;std::string altered(record);altered.back()^=1;return deliver(altered);
+                }
+                return deliver(record);
+            });
+            if(resource_fault=="excluded-path"&&!writer.directory("node_modules"))return false;
+            if(resource_fault=="empty-directory"&&!writer.directory("unused-empty"))return false;
+            for(const auto& dir:saved_tree->directories())if(!writer.directory(dir))return false;
+            for(const auto& file:saved_tree->files()) {
+                if(!writer.file(file.relative_path,file.bytes.size()))return false;
+                for(std::size_t offset=0;offset<file.bytes.size();offset+=16383)
+                    if(!writer.bytes(std::string_view(file.bytes).substr(offset,16383)))return false;
+                if(!writer.end_file())return false;
+            }
+            return writer.finish();
+        });
+#endif
         require(d::NativeBootstrapSourceTestAccess::build_validation_copy(snapshot, mapping,
                 control(request)["bootstrap"].toObject(), &error), error);
         QElapsedTimer timer; timer.start();

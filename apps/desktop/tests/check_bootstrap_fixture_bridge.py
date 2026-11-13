@@ -35,11 +35,15 @@ def main():
                 raise AssertionError(f"Unexpected fixture result: {result.returncode}\n{result.stdout}\n{result.stderr}")
             return result
 
+        for fault in ("drop-final", "bad-chunk", "duplicate-final", "empty-directory", "bad-digest", "excluded-path"):
+            failed = root / ("fault-" + fault)
+            run(failed, ("--files", "32", "--resource-fault", fault), success=False)
+            assert not list(failed.glob("private-index/*/complete.json")), fault
         output = root / "generated"
         run(output, ("--files", "32"))
         fixture = json.loads((output / "fixture.json").read_text(encoding="utf-8"))
         assert fixture["test_only"] is True and fixture["publishable"] is False
-        assert fixture["input_kind"] == "captured_complete_fixture_tree" and fixture["atomic_snapshot"] is False
+        assert fixture["input_kind"] == "captured_tree_resource_stream" and fixture["atomic_snapshot"] is False
         assert fixture["source_kind"] == "synthetic_owned_fixture" and fixture["source_unchanged"] is True
         assert fixture["summary"]["live_transaction_consistency_proven"] is False
         assert fixture["summary"]["publishable"] is False
@@ -63,14 +67,14 @@ def main():
             data = (output / "payloads" / f"{ordinal}.bin").read_bytes()
             assert len(data) == int(item["size_bytes"]) and digest(data) == item["digest"]
             assert (output / "source" / "nested-tavern" / item["path"]).read_bytes() == data
-            assert (output / "input-tree" / "nested-tavern" / item["path"]).read_bytes() == data
+            assert not (output / "input-tree").exists()  # Direct resource-to-index, no projection/rescan.
             canonical += (json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
             total += len(data)
         assert ready["total_bytes"] == str(total) and ready["index_digest"] == digest(canonical)
         complete = fixture["complete"]["bootstrap"]
         assert complete == dict(ready, op="complete")
         guard = json.loads((output / "source-guard.json").read_text(encoding="utf-8"))
-        assert len(guard) == len(entries) + 2
+        assert len(guard) == len(entries)
         for item in guard:
             data = (output / "source" / item["path"]).read_bytes()
             assert digest(data) == item["digest"] and len(data) == int(item["size_bytes"])
