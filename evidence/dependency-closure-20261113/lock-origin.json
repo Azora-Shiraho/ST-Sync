@@ -1,0 +1,9 @@
+{
+  "upstream": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+  "path": "package-lock.json",
+  "githubBlob": "ce010de8619da05fedb4e09048c7c0935dcc7b34",
+  "actualGitBlob": "ce010de8619da05fedb4e09048c7c0935dcc7b34",
+  "sha256": "5ee4095a82d2b326e30290480b33529553cba60d2f418bc086ed3c08d874d888",
+  "bytes": 424669,
+  "source": "https://github.com/SillyTavern/SillyTavern/blob/06bde939fb1e9c4c8d8641d810f0a916b5bce127/package-lock.json"
+}

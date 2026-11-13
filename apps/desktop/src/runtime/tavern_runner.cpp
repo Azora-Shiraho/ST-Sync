@@ -508,11 +508,13 @@ bool TavernRunner::private_live_capture_qualified(QString* error) const {
        state.candidate->instanceId()!=QString::fromStdString(m_spec->instance_id)||
        state.candidate->sourceRoot()!=QString::fromStdString(path_to_utf8(m_spec->instance_directory)))
         return fail(QStringLiteral("受支持捕获候选与实际启动来源不一致。"));
-    // This opaque receipt verifies tracked source only. In particular it does
-    // not authenticate executable node_modules, which could forge host replies.
-    // Keep the actual challenge protocol, but never promote this receipt to
-    // capture authority until a dependency-qualified factory exists.
-    if(state.candidate->supportedProfile()==QStringLiteral("pinned-tracked-source-only-v1"))
+    // Source identity alone cannot authenticate executable dependencies. Only
+    // the factory's immutable closure receipt can add that qualification; each
+    // before/after host challenge also revalidates it through matches_current.
+    if(!state.candidate->dependenciesQualified()||
+       state.candidate->dependencyPolicy()!=QStringLiteral("all-lock-packages-no-lifecycle-v1")||
+       !QRegularExpression(QStringLiteral("^sha256:[0-9a-f]{64}$")).match(
+           state.candidate->dependencyClosureSha256()).hasMatch())
         return fail(QStringLiteral("候选源码身份已验证，但运行依赖闭包尚未验证，不能签发捕获封存资格。"));
     const auto envelope=QJsonDocument::fromJson(state.browser_state).object();
     const auto binding=envelope["binding"].toObject();

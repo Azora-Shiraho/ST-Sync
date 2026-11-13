@@ -1,1 +1,1 @@
-<RCC><qresource prefix="/stsync/managed-candidate"><file alias="baseline.json">../../../integrations/sillytavern/baseline.json</file></qresource></RCC>
+<RCC><qresource prefix="/stsync/managed-candidate"><file alias="baseline.json">../../../integrations/sillytavern/baseline.json</file><file alias="npm-closure.json">../../../integrations/sillytavern/npm-closure.json</file></qresource></RCC>

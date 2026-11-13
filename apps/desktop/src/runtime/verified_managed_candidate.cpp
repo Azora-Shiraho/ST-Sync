@@ -22,6 +22,57 @@ bool safe(const QString& path) {
     for(const auto& p:path.split('/'))if(p.isEmpty()||p=="."||p=="..")return false;
     return true;
 }
+// Only a build-embedded archive-derived closure can qualify dependencies.
+// Failure leaves the receipt source-only; no runtime marker can upgrade it.
+QString verifiedDependencies(const QString& root) {
+    QFile resource(":/stsync/managed-candidate/npm-closure.json");
+    if(!resource.open(QIODevice::ReadOnly)||resource.size()>64*1024*1024)return {};
+    const auto raw=resource.readAll();const auto manifest=QJsonDocument::fromJson(raw).object();
+    if(manifest["schema"]!=1||manifest["policy"]!="all-lock-packages-no-lifecycle-v1")return {};
+    QFile lock(root+"/package-lock.json");
+    if(!lock.open(QIODevice::ReadOnly))return {};
+    QCryptographicHash lockHash(QCryptographicHash::Sha256);
+    if(!lockHash.addData(&lock)||QString::fromLatin1(lockHash.result().toHex())!=manifest["lockSha256"].toString())return {};
+    QMap<QString,QJsonObject> expected;QSet<QString> directories,folded;
+    const auto files=manifest["files"].toArray();
+    if(files.isEmpty()||files.size()>400000)return {};
+    for(const auto& value:files) {
+        const auto item=value.toObject();const auto path=item["path"].toString();
+        if(!safe(path)||!path.startsWith("node_modules/")||expected.contains(path)||
+           folded.contains(path.toCaseFolded())||item["sha256"].toString().size()!=64)return {};
+        expected.insert(path,item);folded.insert(path.toCaseFolded());
+        auto parent=path.left(path.lastIndexOf('/'));
+        while(!parent.isEmpty()) {
+            directories.insert(parent);const auto slash=parent.lastIndexOf('/');
+            parent=slash<0?QString():parent.left(slash);
+        }
+    }
+    const auto modules=root+"/node_modules";
+    if(!QFileInfo(modules).isDir()||QFileInfo(modules).isSymLink()||QFileInfo(modules).canonicalFilePath()!=modules)return {};
+    QStringList pending{modules};QSet<QString> seen;
+    while(!pending.isEmpty()) {
+        QDirIterator walk(pending.takeLast(),QDir::AllEntries|QDir::Hidden|QDir::NoDotAndDotDot);
+        while(walk.hasNext()) {
+            const auto full=walk.next();const auto info=walk.fileInfo();
+            const auto relative=QDir(root).relativeFilePath(full);
+            if(info.isSymLink()||info.canonicalFilePath()!=full)return {};
+            if(info.isDir()) {
+                if(!directories.contains(relative))return {};
+                pending.append(full);continue;
+            }
+            if(!info.isFile()||!expected.contains(relative)||seen.contains(relative))return {};
+            const auto item=expected.value(relative);
+            if(info.size()!=item["bytes"].toInteger(-1))return {};
+            QFile file(full);QCryptographicHash hash(QCryptographicHash::Sha256);
+            if(!file.open(QIODevice::ReadOnly)||!hash.addData(&file)||
+               QString::fromLatin1(hash.result().toHex())!=item["sha256"].toString())return {};
+            seen.insert(relative);
+        }
+    }
+    if(seen.size()!=expected.size())return {};
+    return QStringLiteral("sha256:")+QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
+}
+
 }
 std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify(
     const QString& root,const QString& instance,const QString& profile,const QString& entry,QString* error) {
@@ -134,6 +185,7 @@ std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify
     receipt->m_root=root;receipt->m_instance=instance;receipt->m_profile=profile;
     receipt->m_upstream=QString::fromLatin1(commit);
     receipt->m_baseline="sha256:"+QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
+    receipt->m_dependencyClosure=verifiedDependencies(root);
     return receipt;
 }
 bool VerifiedManagedCandidate::matches_current(const QString& root,const QString& instance,
@@ -143,7 +195,7 @@ bool VerifiedManagedCandidate::matches_current(const QString& root,const QString
         return false;
     }
     const auto current=verify(root,instance,profile,entry,error);
-    return current && current->baselineSha256()==m_baseline && current->upstream()==m_upstream;
+    return current && current->baselineSha256()==m_baseline && current->upstream()==m_upstream && current->dependencyClosureSha256()==m_dependencyClosure;
 }
 
 }
