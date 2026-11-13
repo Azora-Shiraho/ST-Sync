@@ -1,0 +1,59 @@
+PASS bootstrap history remains reachable for existing instances
+PASS bootstrap status reads are bounded and not per-chunk
+PASS bootstrap refresh cannot mutate receiver or grant authority
+PASS bootstrap permit display binds to current observed phase
+PASS bootstrap read failure clears old summaries
+PASS business work belongs to the activity ViewModel
+PASS page disposal cannot cancel installation scope
+PASS both runtime entry points share operation state
+PASS returning to a page cannot recover live work
+PASS UI imports contain no duplicates
+PASS home is the first navigation destination
+PASS home has an independent saveable state key
+PASS system back returns to home
+PASS home separates setup, runtime and history
+PASS page transitions honor reduced motion
+PASS motion follows navigation depth rather than status updates
+PASS top-level and detail pages share navigation motion
+PASS rapid switches cancel prior animation
+PASS only active page has content and semantics
+PASS local page scroll state remains independent
+PASS computer guide precedes optional diagnostics
+PASS current pane has an accessible title and heading
+PASS device guidance does not point to first-run-only controls
+PASS ordinary receive is labeled advanced
+PASS computer setup returns to source selection
+PASS bundled entry checks actual asset availability
+PASS source picker cannot immediately import
+PASS all source candidates require confirmation
+PASS source scan state survives page recreation
+PASS source scans invalidate earlier results
+PASS source confirmation checks the current scan generation
+PASS pending recovery is visible regardless of managed state
+PASS legacy SAF reimport remains reachable beyond recent tasks
+PASS reimport confirmation explains existing-instance preservation
+PASS source permission is read-only
+PASS network download has explicit confirmation
+PASS computer initialization uses categories instead of files
+PASS bootstrap workflow retains release gate and explicit v2 scope
+PASS setup cannot fall back to legacy manifest import
+PASS runtime destination is honest
+PASS receive is clearly separated from deployment
+PASS manifest and receiver quotas stay distinct
+PASS scaffold content stays inside the scrolling column
+PASS page actions stay inside the same scrolling column
+PASS legacy bottom action slots are absent
+PASS bottom navigation contains no business buttons
+PASS bottom navigation only calls navigation and decoration
+PASS activity footer contains only navigation or wizard spacing
+PASS navigation and wizard spacing are terminal layout children
+PASS top app bar stays above scrolling semantics
+PASS receive selection action precedes the long file list
+PASS receive action has a working guarded handler
+PASS wizard confirmation and result actions use the scrollable slot
+PASS wizard navigation is hidden and visibility is reset on disposal
+PASS setup progress is bound to the durable selected task
+PASS setup confirmation waits for context and recovery
+PASS presentation helpers do not submit computer initialization
+PASS bootstrap release capability remains closed
+58/58 structure checks passed

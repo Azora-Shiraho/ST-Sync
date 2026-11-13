@@ -33,6 +33,7 @@ fun ComputerInitializationContent(
     val live by node.bootstrap.stateFlow.collectAsState()
     val connected = status.connectedPeer.isNotEmpty()
     val peerSupportsBootstrap = BootstrapProtocol.CAPABILITY_V2 in status.peerCapabilities
+    val peerSupportsScope = BootstrapProtocol.SCOPE_CAPABILITY in status.peerCapabilities
     var showJobs by rememberSaveable { mutableStateOf(false) }
     // Never restore a confirmation across process/configuration recreation.
     var confirmSource by remember { mutableStateOf<BootstrapSourceSelection?>(null) }
@@ -40,7 +41,7 @@ fun ComputerInitializationContent(
     var submitted by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     val selected = source?.takeIf { connected && it.peerId == status.connectedPeer }
-    val available = BootstrapProtocol.RELEASE_ENABLED && peerSupportsBootstrap && live.available
+    val available = BootstrapProtocol.RELEASE_ENABLED && peerSupportsBootstrap && peerSupportsScope && live.available
     val busy = live.phase in setOf("preparing", "indexing", "receiving", "verifying", "recovery_checking", "recovery_waiting")
     LaunchedEffect(status.connectedPeer, selected, available) {
         confirmSource = null
@@ -62,6 +63,8 @@ fun ComputerInitializationContent(
         SetupFact("共享来源", selected?.label?.takeIf { it.isNotBlank() } ?: "尚未读取电脑授权范围")
         SetupNotice("完整目录与浏览器状态", "传输程序、依赖、资料、插件、空目录及受支持的浏览器状态，包含可能敏感的聊天与设置。电脑还会要求选择受管实例和当前账号。手机先存入隔离副本，不会在接收时覆盖当前酒馆。")
         if (!peerSupportsBootstrap) SetupNotice("电脑未开放完整接续", "请使用支持完整目录 v2 的电脑端并授权完整实例根目录；不会自动降级。", warning = true)
+        if (peerSupportsBootstrap && !peerSupportsScope) SetupNotice("电脑未提供来源选择", "电脑端缺少授权范围查询能力，请使用配套版本；不会猜测目录或自动扫描整个实例。", warning = true)
+        if (live.jobId.isEmpty() && live.phase == "failed") SetupNotice("请求未开始", live.detail, warning = true)
         GlassTextButton("管理电脑连接", onOpenDevices)
         GlassSecondaryButton("读取电脑授权范围", onRefreshSource,
             enabled = available && !busy && submitted.isEmpty(), modifier = Modifier.fillMaxWidth())
