@@ -1,6 +1,11 @@
 #include "runtime/managed_live_source_hold.hpp"
 #include "runtime/helper_capture_channel.hpp"
 #include <QThread>
+#include <QDir>
+#include <QFile>
+#include <QStandardPaths>
+#include <limits>
+#include <algorithm>
 #include <QUuid>
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -62,6 +67,11 @@ bool ManagedLiveSourceHold::begin(const QString& job, const QString& user,
         m_phase = Phase::Invalidated; release(); return false;
     }
     m_owner = m_runner->m_privateLive->owner;
+    if(m_runner->m_spec&&m_runner->m_record&&m_runner->m_intent.wants_running()){
+        m_restartInstance=QString::fromStdString(m_runner->m_spec->instance_id);
+        m_restartUser=user;m_restartSpecRevision=m_runner->m_specRevision;
+        m_restartGeneration=m_runner->m_record->generation;m_restartIntentVersion=m_runner->m_intent.intent_version;
+    }
     m_phase = Phase::Draining;
     m_monitor.start();
     return true;
@@ -77,6 +87,7 @@ bool ManagedLiveSourceHold::recheck() {
     return true;
 }
 void ManagedLiveSourceHold::completed(const QString& operation, const QString& error) {
+    if(m_restartStopping||m_restartStarting){finish_source_restart(operation,error);return;}
     if (operation != "private-drain" && operation != "private-observe") return;
     if (m_phase != Phase::Draining && m_phase != Phase::Rechecking) return;
     if (!error.isEmpty() || !owns() || (m_cancel && m_cancel->load()) || !m_runner->private_live_observed()) {
@@ -180,6 +191,7 @@ bool ManagedLiveSourceHold::qualify_snapshot_point(const NativeShareMapping& map
     seal->original_deadline=m_runner->m_privateLive->deadline;
     seal->copy_deadline=seal->original_deadline+std::chrono::minutes(30)-std::chrono::seconds(30);
     seal->grants=m_runner->m_privateLive->grants;
+    m_restartBrowserState=*bytes;
     if(!m_helper_lifecycle->enter_snapshot_copy()||!m_runner->release_private_live_maintenance()){
         cancel();return fail(QStringLiteral("无法将实际快照点交给独立复制生命周期。"));
     }
@@ -205,7 +217,86 @@ std::shared_ptr<const ManagedLiveSourceHold::CaptureSeal> ManagedLiveSourceHold:
     if(!permit||!same_native_share_grant(permit->mapping(),mapping))return reject(QStringLiteral("复制授权已撤销。"));
     m_seal->snapshot=snapshot;m_seal->completed_at=completed_at;
     m_helper_lifecycle.reset();m_phase=Phase::Sealed;
+    QTimer::singleShot(0,this,[this]{restart_sealed_source();});
     return m_seal;
+}
+bool ManagedLiveSourceHold::restart_binding_current(bool stopped) const {
+    if(QThread::currentThread()!=thread()||m_phase!=Phase::Sealed||!m_seal||m_seal->revoked||
+       (m_cancel&&m_cancel->load())||!m_runner||!m_tasks||!m_tasks->owns(m_reservation)||
+       m_restartInstance.isEmpty()||!m_runner->m_spec||!m_runner->m_record||
+       m_runner->m_specRevision!=m_restartSpecRevision||m_runner->m_spec->instance_id!=m_restartInstance.toStdString()||
+       m_runner->m_record->generation!=m_restartGeneration||m_runner->m_queuedStop||m_runner->maintenance()||
+       m_restartIntentVersion==std::numeric_limits<std::uint64_t>::max())return false;
+    const auto permit=m_seal->grants?m_seal->grants->authorize(m_seal->mapping.peer,nullptr):nullptr;
+    if(!permit||!same_native_share_grant(permit->mapping(),m_seal->mapping))return false;
+    std::string error;const auto stored=m_runner->m_store.load(m_restartInstance.toStdString(),&error);
+    if(!error.empty()||!stored.intent_present||!stored.record||
+       stored.record->generation!=m_restartGeneration||
+       stored.intent.intent_version!=m_restartIntentVersion+(stopped?1:0)||
+       stored.intent.wants_running()==stopped||
+       run_intent_to_json(stored.intent)!=run_intent_to_json(m_runner->m_intent)||
+       run_record_to_json(*stored.record)!=run_record_to_json(*m_runner->m_record))return false;
+    return stopped?!m_runner->status().process_live:m_runner->status().process_managed;
+}
+void ManagedLiveSourceHold::restart_sealed_source(){
+    if(m_restartAttempted)return;
+    m_restartAttempted=true;
+    const auto report=[this](const QString& text){if(m_runner)emit m_runner->attention_required(text);};
+    if(!restart_binding_current(false)||m_runner->busy()){
+        report(QStringLiteral("快照已封口，但原实例或运行意图已变化，未自动重启；请确认后手动重新打开。"));return;
+    }
+    const auto digest=QString::fromLatin1(QCryptographicHash::hash(m_restartBrowserState,QCryptographicHash::Sha256).toHex());
+    QJsonParseError parse;const auto envelope=QJsonDocument::fromJson(m_restartBrowserState,&parse).object();
+    const auto binding=envelope.value(QStringLiteral("binding")).toObject();
+    if(m_restartBrowserState.isEmpty()||parse.error!=QJsonParseError::NoError||
+       m_seal->browser_digest!=QStringLiteral("sha256:")+digest||
+       binding.value(QStringLiteral("instance")).toString()!=m_restartInstance||
+       binding.value(QStringLiteral("user")).toString()!=m_restartUser||
+       binding.value(QStringLiteral("job")).toString()!=m_seal->prepare.value(QStringLiteral("job_id")).toString()){
+        report(QStringLiteral("快照已封口，但源页面恢复数据绑定未确认，未重启。"));return;
+    }
+    const auto recoveryRoot=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if(recoveryRoot.isEmpty()){report(QStringLiteral("缺少私有恢复目录，原实例未重启。"));return;}
+    const QString directory=QDir(recoveryRoot).filePath(
+        QStringLiteral("native/source-recovery/")+QUuid::createUuid().toString(QUuid::WithoutBraces));
+    if(!QDir().mkpath(directory)){report(QStringLiteral("无法保存独立页面恢复数据，原实例未重启。"));return;}
+    const auto filePath=QDir(directory).filePath(QStringLiteral("sidecar.json"));QFile file(filePath);
+    if(!file.open(QIODevice::WriteOnly|QIODevice::NewOnly)||file.write(m_restartBrowserState)!=m_restartBrowserState.size()||!file.flush()){
+        report(QStringLiteral("无法完整保存页面恢复数据，原实例未重启。"));return;
+    }
+    file.close();
+    QFile::setPermissions(filePath,QFileDevice::ReadOwner|QFileDevice::WriteOwner);
+    m_restartSidecar=filePath;
+    if(!restart_binding_current(false)){report(QStringLiteral("恢复准备期间运行意图已变化，未重启。"));return;}
+    m_restartStopping=true;
+    if(!m_runner->request_stop(false)){m_restartStopping=false;report(QStringLiteral("快照已保存，但原实例无法进入受控重启，请手动确认。"));}
+}
+void ManagedLiveSourceHold::finish_source_restart(const QString& operation,const QString& error){
+    if(!m_runner)return;
+    if(m_restartStopping&&operation==QStringLiteral("stop")){
+        m_restartStopping=false;
+        if(!error.isEmpty()||!restart_binding_current(true)||m_runner->busy()){
+            emit m_runner->attention_required(QStringLiteral("快照已保存，但源实例恢复已停止：")+(error.isEmpty()?QStringLiteral("实例、取消状态或运行意图已变化，未重新启动。"):error));return;
+        }
+        // Only this exact sealed job may install its own private recovery file.
+        auto& environment=m_runner->m_spec->environment;
+        environment.erase(std::remove_if(environment.begin(),environment.end(),[](const auto& entry){return entry.first.rfind("STSYNC_BROWSER_STATE_",0)==0;}),environment.end());
+        environment.emplace_back("STSYNC_BROWSER_STATE_RESTORE",m_restartSidecar.toStdString());
+        environment.emplace_back("STSYNC_BROWSER_STATE_SHA256",m_seal->browser_digest.mid(7).toStdString());
+        environment.emplace_back("STSYNC_BROWSER_STATE_USER",m_restartUser.toStdString());
+        environment.emplace_back("STSYNC_BROWSER_STATE_ORIGIN","http://127.0.0.1:"+std::to_string(m_runner->m_spec->port));
+        ++m_runner->m_specRevision;m_restartSpecRevision=m_runner->m_specRevision;
+        if(!restart_binding_current(true)){emit m_runner->attention_required(QStringLiteral("恢复上下文已失效，实例保持停止。"));return;}
+        m_restartStarting=true;
+        if(!m_runner->request_start(false)){m_restartStarting=false;emit m_runner->attention_required(QStringLiteral("实例保持停止，未能提交已授权的恢复启动。"));}
+        return;
+    }
+    if(m_restartStarting&&operation==QStringLiteral("start")){
+        m_restartStarting=false;
+        if(!error.isEmpty()){emit m_runner->attention_required(QStringLiteral("快照已保存，但源实例新进程启动失败：")+error);return;}
+        if(m_phase!=Phase::Sealed||(m_cancel&&m_cancel->load())||!m_runner->m_spec||m_runner->m_specRevision!=m_restartSpecRevision||!m_runner->m_record||m_runner->m_record->generation!=m_restartGeneration+1||!m_runner->status().process_managed){emit m_runner->attention_required(QStringLiteral("源实例恢复上下文已变化或取消，未确认新页面恢复，请检查实例状态。"));return;}
+        emit m_runner->attention_required(QStringLiteral("快照已保存，源实例已以新进程启动。请关闭旧冻结页，重新打开 http://127.0.0.1:%1 并登录原账号 %2；新页面确认恢复后才算浏览器状态恢复完成。").arg(m_runner->m_spec?m_runner->m_spec->port:0).arg(m_restartUser));
+    }
 }
 bool ManagedLiveSourceHold::seal_current(const std::shared_ptr<const CaptureSeal>& seal,
         const NativeShareMapping& mapping,const QJsonObject& prepare,const QString& snapshot) const {
@@ -231,6 +322,8 @@ std::shared_ptr<HelperLifecycleCustody> ManagedLiveSourceHold::prepare_helper_li
 void ManagedLiveSourceHold::cancel() {
     Q_ASSERT(QThread::currentThread() == thread());
     m_monitor.stop();
+    if((m_restartStopping||m_restartStarting)&&m_runner&&m_runner->m_specRevision==m_restartSpecRevision&&m_runner->m_cancel)
+        m_runner->m_cancel->store(true);
     if(m_seal)m_seal->revoked.store(true);
     if (m_phase != Phase::Idle && m_phase != Phase::Released) m_phase = Phase::Invalidated;
     release();
@@ -260,7 +353,7 @@ void ManagedLiveSourceHold::release() {
     };
     if (!runner || owner.isEmpty() || !runner->m_privateLive || runner->m_privateLive->owner != owner) {
         // Missing original runner is not proof that a held child drained.
-        if(!helper){finish();return;}
+        if(!helper&&!(runner&&runner->busy()&&(m_restartStopping||m_restartStarting))){finish();return;}
     } else {
         runner->m_privateLive->observed = false;
         if (runner->m_cancel) runner->m_cancel->store(true);

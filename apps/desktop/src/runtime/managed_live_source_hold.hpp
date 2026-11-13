@@ -65,6 +65,13 @@ private:
     bool m_seal_recheck_complete = false;
     bool owns() const;
     void completed(const QString& operation, const QString& error);
+    void restart_sealed_source();
+    void finish_source_restart(const QString& operation,const QString& error);
+    bool restart_binding_current(bool stopped) const;
+    QString m_restartInstance,m_restartUser,m_restartSidecar;
+    QByteArray m_restartBrowserState;
+    std::uint64_t m_restartSpecRevision{0},m_restartGeneration{0},m_restartIntentVersion{0};
+    bool m_restartStopping{false},m_restartStarting{false},m_restartAttempted{false};
     void release();
     QPointer<TavernRunner> m_runner;
     QPointer<TaskController> m_tasks;

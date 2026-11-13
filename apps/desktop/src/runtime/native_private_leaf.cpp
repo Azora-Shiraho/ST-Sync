@@ -8,7 +8,7 @@
 namespace stsync::desktop::snapshot {
 namespace {
 constexpr std::size_t chunk_limit = 64 * 1024;
-constexpr std::uint64_t object_limit = 64 * 1024 * 1024;
+constexpr std::uint64_t object_limit = kSnapshotFileHardLimit;
 bool valid_name(std::u16string_view name) {
     constexpr std::u16string_view prefix = u"stsync-private-";
     if (!name.starts_with(prefix) || name.size() != prefix.size() + 32 + 4 || !name.ends_with(u".tmp")) return false;

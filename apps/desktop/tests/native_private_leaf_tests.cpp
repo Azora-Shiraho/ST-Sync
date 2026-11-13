@@ -3,11 +3,13 @@
 #include <test_support.hpp>
 #include <algorithm>
 #include <vector>
+#include <array>
 using namespace stsync::desktop::snapshot;
 namespace {
 constexpr auto name = u"stsync-private-0123456789abcdef0123456789abcdef.tmp";
 struct State {
     std::vector<std::byte> data;
+    bool constant_space{};std::uint64_t stream_size{};
     unsigned creates{}, closes{}, writes{}, reads{};
     bool fail_create{}, fail_write{}, fail_flush{}, fail_reduce{}, fail_read{}, corrupt{}, grow{}, zero_write{},
          bad_count{}, cleanup_failure{}, pending_write{}, pending_read{}, live{}, readonly{};
@@ -29,7 +31,10 @@ public:
         }
         if (s->fail_write) return false;
         count = s->zero_write ? 0 : std::min(b.size(), s->max_write);
-        s->data.insert(s->data.end(), b.begin(), b.begin()+static_cast<std::ptrdiff_t>(count));
+        if(s->constant_space){
+            if(!std::all_of(b.begin(),b.begin()+static_cast<std::ptrdiff_t>(count),[](std::byte v){return v==std::byte{};}))return false;
+            s->stream_size+=count;
+        }else s->data.insert(s->data.end(), b.begin(), b.begin()+static_cast<std::ptrdiff_t>(count));
         return true;
     }
     bool flush(PrivateLeafStatus&) override { return !s->fail_flush; }
@@ -46,6 +51,11 @@ public:
             s->cleanup_failure = true;
             status = {PrivateLeafError::IoQuarantined,997,true,997};
             return false;
+        }
+        if(s->constant_space){
+            if(s->fail_read||!s->readonly||offset>s->stream_size||out.size()>65536)return false;
+            count=static_cast<std::size_t>(std::min<std::uint64_t>(out.size(),s->stream_size-offset));
+            std::fill_n(out.begin(),count,std::byte{});return true;
         }
         if (s->fail_read || !s->readonly || offset > s->data.size()) return false;
         count = std::min({out.size(), s->data.size()-static_cast<std::size_t>(offset), s->max_read});
@@ -203,3 +213,21 @@ STSYNC_TEST(private_leaf_pending_read_preserves_output_and_cleanup_uncertainty) 
     STSYNC_CHECK(!p->discard(status)); STSYNC_CHECK(s->live); STSYNC_CHECK(status.cleanup_failed);
 }
 
+
+STSYNC_TEST(private_leaf_observed_205mib_file_is_chunked_without_whole_file_memory) {
+    constexpr std::uint64_t actual_size=215638191;
+    auto state=std::make_shared<State>();state->constant_space=true;
+    PrivateLeafStatus status;auto value=leaf(state,status,actual_size);STSYNC_CHECK(value!=nullptr);
+    if(!value)return;
+    std::array<std::byte,65536> chunk{};
+    for(std::uint64_t offset=0;offset<actual_size;){
+        const auto n=static_cast<std::size_t>(std::min<std::uint64_t>(chunk.size(),actual_size-offset));
+        STSYNC_CHECK(value->append(std::span(chunk).first(n),status));offset+=n;
+    }
+    STSYNC_CHECK(value->finish(status));STSYNC_CHECK_EQ(value->size(),actual_size);
+    std::size_t count{};STSYNC_CHECK(value->read_at(actual_size-1,chunk,count,status));STSYNC_CHECK_EQ(count,1U);
+    STSYNC_CHECK(state->data.empty());STSYNC_CHECK(state->writes>3000&&state->reads>3000);
+    STSYNC_CHECK(value->discard(status));
+    auto rejected=std::make_shared<State>();
+    STSYNC_CHECK(!leaf(rejected,status,kSnapshotFileHardLimit+1));STSYNC_CHECK_EQ(rejected->creates,0U);
+}

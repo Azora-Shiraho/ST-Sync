@@ -100,7 +100,7 @@ STSYNC_TEST(snapshot_copy_resource_unknown_target_create_keeps_snapshot_undraine
     STSYNC_CHECK(!result.content && !result.resources_drained && source.closed);
 }
 STSYNC_TEST(snapshot_copy_resource_size_limit_precedes_target_creation) {
-    Source source;source.reported_size=64ULL*1024*1024+1;auto state=std::make_shared<TargetState>();auto result=copy(source,state);
+    Source source;source.reported_size=kSnapshotFileHardLimit+1;auto state=std::make_shared<TargetState>();auto result=copy(source,state);
     STSYNC_CHECK(!result.content && state->creates==0 && source.reads==0);
 }
 STSYNC_TEST(snapshot_copy_paths_reject_device_aliases_and_relative_escapes) {

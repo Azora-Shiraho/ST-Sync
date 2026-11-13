@@ -23,7 +23,7 @@ SnapshotFileCopyResult copy_file_resource(Source& source,TargetFactory make_targ
     };
     try {
         if(!source.current(result.status))fail(SnapshotFileError::Revoked);
-        else if(source.size()>64ULL*1024*1024)fail(SnapshotFileError::Limit);
+        else if(source.size()>kSnapshotFileHardLimit)fail(SnapshotFileError::Limit);
         else {
             target=make_target(source.size(),result.status.target);
             if(!target)fail(SnapshotFileError::Target);

@@ -1,0 +1,37 @@
+{
+  "actualAssets": "stsync-tree-v2-20261113/build/runtime-assets32-r2/assets",
+  "packages": 829,
+  "upstreamFiles": 1010,
+  "dependencyFiles": 24245,
+  "bundleFiles": 25255,
+  "bundleBytes": 398558525,
+  "candidate": {
+    "schema": 1,
+    "baselineDigest": "471a160e48860e7912ac4363c5537273a185aa7d62ab0adc3e71fd489d258f97",
+    "markerDigest": "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c",
+    "upstreamCommit": "06bde939fb1e9c4c8d8641d810f0a916b5bce127",
+    "patchCount": 32,
+    "outputCount": 75,
+    "productionEnabled": false,
+    "partialTree": true,
+    "overlayDigest": "6133e6f55b50d75c8ac6d4530386202266aa7842b9f8897f5175efbed86ec27b",
+    "sourcesDigest": "2e091da487871f9bc0662d6beabcfa22672e8ea31eb58b9a67010788303b785a"
+  },
+  "npmZipSha256": "1474e92012dc1bb502af9cfaeb0000f9625fd8942795fa1ffcc1ea70a4a57659",
+  "bundleSha256": "370856550337e9eb92e9b8c7a78d321349b72aa76992f7e3d7410b2fbbc479f0",
+  "allBundleEntriesReReadAndHashed": true,
+  "independentDependencyManifestMatch": true,
+  "nodeAbiInputs": {
+    "include/node/node.h": "c35691764bac5a82c4139348ca57f5676163afe563a40ad78457cef8bfb57012",
+    "bin/arm64-v8a/libnode.so": "fd0212ffe75fe0e4843642644deffc2658174a5a2bf3803fecab4e8fafec651b",
+    "bin/x86_64/libnode.so": "dd937abf1e501eefe0f0c39ffe8b89710a2762ca69509ea385b1e7c6135881bb"
+  },
+  "apkBuilt": false,
+  "runtimeVerified": false,
+  "productionEligible": false,
+  "limitations": [
+    "All optional/dev package bytes preserved, not Android ABI-qualified",
+    "No npm lifecycle scripts or bin links executed",
+    "Private diagnostic manifest/control not assembled"
+  ]
+}

@@ -722,16 +722,17 @@ bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const Na
     options.deadline=*deadline;
     options.executable=path_from_utf8(QDir(QCoreApplication::applicationDirPath()).filePath(
         QStringLiteral("stsync_owned_helper_diagnostic.exe")).toUtf8().toStdString());
-    const auto requested_total=prepare["max_bytes"].toDouble(-1);
-    const auto requested_file=prepare["max_file_bytes"].toDouble(-1);
-    if(!prepare["max_bytes"].isDouble() || !prepare["max_file_bytes"].isDouble() ||
-       !(requested_total>=1 && requested_total<=9007199254740991.0) ||
-       !(requested_file>=1 && requested_file<=requested_total) ||
-       requested_total!=static_cast<double>(static_cast<quint64>(requested_total)) ||
-       requested_file!=static_cast<double>(static_cast<quint64>(requested_file)))
+    // Wire budgets are canonical decimal strings, shared with the index builder
+    // and Android's Scope encoder. Numeric JSON here would reject real prepares.
+    bool total_ok=false,file_ok=false;
+    const auto requested_total=prepare["max_bytes"].toString().toULongLong(&total_ok);
+    const auto requested_file=prepare["max_file_bytes"].toString().toULongLong(&file_ok);
+    if(!total_ok||!file_ok||!requested_total||!requested_file||requested_file>requested_total||
+       QString::number(requested_total)!=prepare["max_bytes"].toString()||
+       QString::number(requested_file)!=prepare["max_file_bytes"].toString())
         return reject(error,QStringLiteral("完整捕获必须使用明确的整数接收预算。"));
-    const auto total_budget=std::min<quint64>(static_cast<quint64>(requested_total),8ULL*1024*1024*1024);
-    const auto file_budget=std::min<quint64>(static_cast<quint64>(requested_file),64ULL*1024*1024);
+    const auto total_budget=std::min<quint64>(requested_total,8ULL*1024*1024*1024);
+    const auto file_budget=std::min<quint64>(requested_file,1024ULL*1024*1024);
     const auto sidecar_bytes=static_cast<quint64>(browser_state->size());
     if(total_budget<=sidecar_bytes || file_budget<sidecar_bytes)
         return reject(error,QStringLiteral("协商预算无法容纳浏览器状态和完整来源。"));
@@ -982,7 +983,7 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
             QString path, blob_path;
             quint64 expected_size=0, written=0, metadata_bytes=0;
             const quint64 resource_byte_limit=std::min<quint64>(work->max_bytes,8ULL*1024*1024*1024);
-            const quint64 resource_file_limit=std::min<quint64>(work->max_file_bytes,64ULL*1024*1024);
+            const quint64 resource_file_limit=std::min<quint64>(work->max_file_bytes,1024ULL*1024*1024);
             constexpr quint64 resource_entry_limit=100000, resource_metadata_limit=32ULL*1024*1024;
             core::Sha256 file_hash, transcript;
             bool ended=false, failed=false;

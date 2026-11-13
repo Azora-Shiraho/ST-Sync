@@ -337,6 +337,7 @@ if(STSYNC_BUILD_TESTS)
     set_tests_properties(desktop_private_copy_policy PROPERTIES TIMEOUT 30 LABELS "desktop;helper;synthetic")
     # Optional real transient-file probe, explicitly built/run; never CTest.
     add_executable(stsync_source_mapper_policy_tests EXCLUDE_FROM_ALL
+        src/runtime/captured_tree_export.cpp src/runtime/helper_capture_channel.cpp src/runtime/windows_private_pipe.cpp
         src/runtime/pinned_source_origin.cpp src/runtime/native_copy_parent.cpp
         src/runtime/native_private_leaf.cpp src/runtime/native_private_leaf_native.cpp
         src/runtime/owned_selected_capture.cpp src/runtime/native_owned_journal.cpp src/runtime/native_recovery_admission.cpp src/runtime/helper_recovery_custody.cpp src/runtime/owned_snapshot_driver.cpp

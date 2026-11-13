@@ -1110,7 +1110,7 @@ bool NativeConnectionDialog::authorizeRemoteBootstrap(const stsync::protocol::Bo
     QPointer<QDialog> prompt=new QDialog(this);prompt->setWindowTitle(QStringLiteral("允许手机完整初始化"));prompt->setModal(true);
     m_capturePrompt=prompt;
     auto* layout=new QVBoxLayout(prompt.data());
-    auto* summary=new QLabel(QStringLiteral("手机：%1\n已配对身份：%2\n当前实例：%3\n实例标识：%4\n共享目录：%5\n\n范围：全部类别，包括程序、设置、角色、聊天记录、世界书、扩展及当前账号浏览器草稿和提示词状态。\n这些内容可能含私密聊天、个人资料和已保存的服务凭据。允许后将先保存并暂停受管实例写入，再向此手机发送完整快照。")
+    auto* summary=new QLabel(QStringLiteral("手机：%1\n已配对身份：%2\n当前实例：%3\n实例标识：%4\n共享目录：%5\n\n范围：全部类别，包括程序、设置、角色、聊天记录、世界书、扩展及当前账号浏览器草稿和提示词状态。\n这些内容可能含私密聊天、个人资料和已保存的服务凭据。允许后将先保存并暂停受管实例写入，再向此手机发送完整快照。快照封口成功且运行意图未变时，将安全重启原实例；需要重新打开页面并登录原账号恢复浏览器状态。")
         .arg(device_name(),peer,QString::fromStdString(instance->display_name),QString::fromStdString(instanceId),grant.root_path),prompt.data());
     summary->setTextFormat(Qt::PlainText);summary->setWordWrap(true);layout->addWidget(summary);
     QPointer<QLineEdit> user=new QLineEdit(prompt.data());user->setObjectName(QStringLiteral("bootstrapCurrentUser"));user->setPlaceholderText(QStringLiteral("填写该实例当前实际登录的账号标识，不是显示昵称"));

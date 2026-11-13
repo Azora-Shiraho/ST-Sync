@@ -1,0 +1,30 @@
+[pass] private_leaf_partial_writes_verify_and_read
+[pass] private_leaf_invalid_names_do_not_create
+[pass] private_leaf_limits_reject_before_write
+[pass] private_leaf_empty_content_is_verified
+[pass] private_leaf_create_failure_has_no_live_object
+[pass] private_leaf_zero_and_failed_write_invalidate
+[pass] private_leaf_flush_and_reduction_fail_closed
+[pass] private_leaf_corruption_growth_and_read_failure_fail_closed
+[pass] private_leaf_read_failure_preserves_output_and_count
+[pass] private_leaf_no_write_after_verified
+[pass] private_leaf_explicit_cleanup_failure_is_observable
+[pass] private_leaf_failed_io_retains_cleanup_failure
+[pass] private_leaf_destructor_closes_only_owned_backend
+[pass] private_leaf_nonwindows_has_no_path_fallback
+[pass] private_leaf_create_errors_never_grant_handle_ownership
+[pass] private_leaf_create_pending_information_and_warning_are_quarantined
+[pass] private_leaf_create_only_exact_completed_created_handle_is_owned
+[pass] private_leaf_pending_io_never_interprets_count_as_completion
+[pass] private_leaf_failed_io_ignores_undefined_count
+[pass] private_leaf_successful_io_requires_bounded_count
+[pass] private_leaf_pending_write_discard_never_claims_drained
+[pass] private_leaf_pending_read_preserves_output_and_cleanup_uncertainty
+[pass] private_leaf_observed_205mib_file_is_chunked_without_whole_file_memory
+[pass] copy_parent_path_preserves_local_utf16_components
+[pass] copy_parent_path_rejects_ambiguous_roots_and_components
+[pass] copy_parent_path_rejects_nul_length_and_depth_before_native_open
+[pass] copy_parent_nonwindows_does_not_create_or_open_path
+27 case(s) executed
+
+{"exitCode": 0, "elapsedSeconds": 2.7133415690041147, "maxRssKiB": 9344, "scope": "synthetic constant-space backend; not native Windows disk validation"}

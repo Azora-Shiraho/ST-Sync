@@ -532,6 +532,10 @@ SnapshotFileCopyResult PinnedSourceOrigin::copy_file(const BorrowedOwnedSnapshot
         if(prefix && (target_path.size()==source_path.size() || target_path[source_path.size()]==L'\\')) {
             fail(result.status,SnapshotFileError::Target);state.invalid=true;return result;
         }
+        // The protected target is a verified local NTFS directory. Reserve a
+        // bounded temporary-file margin before admitting this one disk leaf.
+        // This is only preflight; actual write/flush failures remain authoritative.
+        const auto target_disk_path=target_path;
         MappedFile file(state,view,target,target_sample.id,std::move(target_path));
         if(!file.open(path,result.status)||(expected_inventory&&!file.matches_inventory(*expected_inventory,result.status))) {
             SnapshotFileStatus cleanup;result.resources_drained=file.close(cleanup);
@@ -540,6 +544,13 @@ SnapshotFileCopyResult PinnedSourceOrigin::copy_file(const BorrowedOwnedSnapshot
         }
         if(file.size()>state.budget.max_file_bytes||file.size()>state.budget.max_bytes-state.admitted_bytes) {
             fail(result.status,SnapshotFileError::Limit);state.invalid=true;
+            SnapshotFileStatus cleanup;result.resources_drained=file.close(cleanup);return result;
+        }
+        ULARGE_INTEGER available{};
+        constexpr std::uint64_t disk_margin=64ULL*1024*1024;
+        if(!GetDiskFreeSpaceExW(target_disk_path.c_str(),&available,nullptr,nullptr)||
+            available.QuadPart<file.size()+disk_margin) {
+            fail(result.status,SnapshotFileError::Target);state.invalid=true;
             SnapshotFileStatus cleanup;result.resources_drained=file.close(cleanup);return result;
         }
         state.admitted_bytes+=file.size();

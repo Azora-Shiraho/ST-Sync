@@ -1,4 +1,5 @@
 #pragma once
+#include "snapshot_capture_budget.hpp"
 #if defined(STSYNC_OWNED_COPY_TEST_BUILD) && defined(STSYNC_BOOTSTRAP_PRODUCTION_BUILD)
 #error "Private copy injection must not enter a production build."
 #endif
@@ -41,7 +42,7 @@ class PrivateLeafBackend;
 // proof, authenticated grant, full-tree seal, or restartable stage. All methods
 // are serialized by the owner. The borrowed parent must remain alive throughout
 // create. NativeCopyParent establishes local directory/object and private ACL
-// checks. Placement outside the source and real held-job binding remain caller obligations. Maximum 64 MiB per object (not per
+// checks. Placement outside the source and real held-job binding remain caller obligations. Maximum 1 GiB per object (not per
 // job), 64 KiB per append/read. No path/handle escapes. No source/publication qualification.
 // Windows uses FILE_CREATE + share=0 + DELETE_ON_CLOSE and closes only its own
 // created handles. Reduced rights are not Linux kernel seals and do not protect
