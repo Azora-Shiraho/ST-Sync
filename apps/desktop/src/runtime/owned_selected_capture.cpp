@@ -1,0 +1,77 @@
+#if !defined(STSYNC_OWNED_VSS_HELPER_BUILD)
+#error "Selected capture is restricted to the dedicated snapshot helper."
+#endif
+#include "owned_selected_capture.hpp"
+#include "copy_detail/snapshot_path.hpp"
+#include "copy_detail/selected_capture_batch.hpp"
+#include <utility>
+namespace stsync::desktop::snapshot {
+SelectedCaptureResult capture_owned_selected_files(
+    const std::filesystem::path& source,const SourceDirectoryIdentity& expected,
+    const std::vector<std::vector<std::u16string>>& selected,
+    const NativeCopyParent& parent,const std::filesystem::path& journal,
+    std::shared_ptr<const std::atomic_bool> cancelled,
+    std::chrono::steady_clock::time_point deadline,CaptureStillCurrent still_current) {
+    SelectedCaptureResult result;copy_detail::StickyDrain drain;
+    const auto discard=[&]() noexcept {
+        for(auto& file:result.files) {
+            drain.observe(file.resources_drained);
+            if(file.content) {
+                PrivateLeafStatus cleanup;
+                if(!file.content->discard(cleanup)) {
+                    file.resources_drained=false;drain.observe(false);file.status.target=cleanup;
+                    file.cleanup_pending=std::move(file.content);
+                }else file.content.reset();
+            }
+        }
+        result.resources_drained=drain.drained();
+    };
+    try {
+        if(!cancelled||!still_current||!valid_source_directory_identity(expected)||
+            selected.empty()||selected.size()>256||!journal.is_absolute()) {
+            result.status.error=SnapshotFileError::InvalidArgument;return result;
+        }
+        for(std::size_t i=0;i<selected.size();++i) {
+            if(!copy_detail::valid_relative_file(selected[i])) {
+                result.status.error=SnapshotFileError::InvalidArgument;return result;
+            }
+            for(std::size_t j=0;j<i;++j)if(selected[i]==selected[j]) {
+                result.status.error=SnapshotFileError::InvalidArgument;return result;
+            }
+        }
+        const auto frozen_selection=selected;
+        result.files.resize(frozen_selection.size());
+        auto origin=PinnedSourceOrigin::open_bound(source,expected,cancelled,deadline,std::move(still_current),result.status);
+        if(!origin) {
+            // A failed native open can retain ancestry/request resources. Without
+            // a returned owner there is no explicit close receipt; stay conservative.
+            if(result.status.error!=SnapshotFileError::Unsupported && result.status.error!=SnapshotFileError::InvalidArgument)drain.observe(false);
+            result.resources_drained=drain.drained();return result;
+        }
+        // Origin owns the original callback/cancel/deadline; every VSS and copy
+        // boundary checks that same irrevocable validity state.
+        const auto current=[&](){SnapshotFileStatus status;return origin->current(status);};
+        result.transaction_invoked=true;
+        result.transaction=run_owned_vss_capture(origin->identity().volume_guid_root,*cancelled,deadline,current,
+            [&](const BorrowedOwnedSnapshot& view) {
+                auto outcome=copy_detail::capture_selected_batch(frozen_selection.size(),[&](std::size_t i){
+                    result.files[i]=origin->copy_file(view,frozen_selection[i],parent);
+                    const auto& file=result.files[i];
+                    return copy_detail::CopyStep{static_cast<bool>(file.content)&&file.status.error==SnapshotFileError::None,file.resources_drained};
+                },[&](){return current()&&view.current();},drain);
+                if(outcome.hresult!=0){discard();outcome.resources_drained=drain.drained();}
+                result.resources_drained=drain.drained();return outcome;
+            },journal);
+        if(result.transaction.retained_for_reconciliation)drain.observe(false);
+        result.completed=result.transaction.capture_succeeded&&result.transaction.cleanup_confirmed&&
+            !result.transaction.retained_for_reconciliation&&drain.drained()&&current();
+        SnapshotFileStatus closed;
+        if(!origin->close(closed)){drain.observe(false);result.completed=false;result.status=closed;}
+        if(!result.completed){if(result.status.error==SnapshotFileError::None)result.status.error=SnapshotFileError::Revoked;discard();}
+        result.resources_drained=drain.drained();
+        return result;
+    }catch(...) {
+        drain.observe(false);result.completed=false;result.status.error=SnapshotFileError::Exception;discard();return result;
+    }
+}
+}

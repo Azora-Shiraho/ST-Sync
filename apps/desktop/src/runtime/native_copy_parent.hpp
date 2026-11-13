@@ -29,5 +29,6 @@ private:
     std::uintptr_t native_handle() const noexcept;
     bool make_leaf_name(std::u16string&, PrivateLeafStatus&) const;
     friend class NativePrivateLeaf;
+    friend class PinnedSourceOrigin;
 };
 }

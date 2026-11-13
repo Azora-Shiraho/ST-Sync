@@ -1,4 +1,6 @@
 #include "runtime/live_source_directory.hpp"
+#include <algorithm>
+#include <vector>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -81,6 +83,35 @@ std::shared_ptr<const LiveSourceDirectory> LiveSourceDirectory::capture(const st
     auto result = std::shared_ptr<LiveSourceDirectory>(new LiveSourceDirectory(path));
     if (!result->impl_->valid()) return {};
     return result;
+}
+std::optional<snapshot::SourceDirectoryIdentity> LiveSourceDirectory::native_identity() const {
+#ifdef _WIN32
+    if (!impl_ || !impl_->valid()) return {};
+    FILE_ID_INFO info{};
+    if (!GetFileInformationByHandleEx(impl_->handle_, FileIdInfo, &info, sizeof(info))) return {};
+    // Query the GUID form from the held object, not a drive letter mapping.
+    const DWORD needed = GetFinalPathNameByHandleW(impl_->handle_, nullptr, 0, VOLUME_NAME_GUID);
+    if (!needed || needed > 32768) return {};
+    std::vector<wchar_t> path(static_cast<std::size_t>(needed) + 1);
+    const DWORD count = GetFinalPathNameByHandleW(impl_->handle_, path.data(),
+        static_cast<DWORD>(path.size()), VOLUME_NAME_GUID);
+    if (!count || count >= path.size()) return {};
+    const std::wstring actual(path.data(), count);
+    const auto boundary = actual.find(L"}\\");
+    if (boundary == std::wstring::npos) return {};
+    snapshot::SourceDirectoryIdentity identity;
+    identity.volume_guid_root = actual.substr(0, boundary + 2);
+    identity.volume_serial = info.VolumeSerialNumber;
+    std::copy_n(info.FileId.Identifier, identity.file_id.size(), identity.file_id.begin());
+    if (!snapshot::same_source_directory_identity(identity, identity)) return {};
+    FILE_ID_INFO again{};
+    if (!impl_->valid() || !GetFileInformationByHandleEx(impl_->handle_, FileIdInfo, &again, sizeof(again)) ||
+        again.VolumeSerialNumber != info.VolumeSerialNumber ||
+        !std::equal(identity.file_id.begin(), identity.file_id.end(), again.FileId.Identifier)) return {};
+    return identity;
+#else
+    return {};
+#endif
 }
 bool LiveSourceDirectory::matches(const std::filesystem::path& path) const {
     return impl_->matches(path);

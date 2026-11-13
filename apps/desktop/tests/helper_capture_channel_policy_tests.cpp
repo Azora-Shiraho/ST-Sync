@@ -102,3 +102,43 @@ STSYNC_TEST(helper_channel_transport_failure_never_reconnects) {
     receive_ok = false; STSYNC_CHECK(!c.check()); receive_ok = true;
     input = frame("capture-current"); STSYNC_CHECK(!c.check()); STSYNC_CHECK(receives == 1);
 }
+namespace {
+snapshot::SourceDirectoryIdentity source_identity() {
+    snapshot::SourceDirectoryIdentity id;
+    id.volume_guid_root = L"\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\";
+    id.volume_serial = 0x123456789abcdef0ULL; id.file_id[0] = 0x12; id.file_id[15] = 0xab;
+    return id;
+}
+std::string identity_request() { return frame("capture-source-identity"); }
+std::string identity_response() {
+    auto s = identity_request(); s.pop_back();
+    return s + ",\"identity\":\"01234567-89ab-cdef-0123-456789abcdef:123456789abcdef0:120000000000000000000000000000ab\"}";
+}
+}
+STSYNC_TEST(helper_channel_source_identity_exact_roundtrip_and_sequence) {
+    HelperCaptureChannel helper(pipe(), HelperCaptureChannel::Side::Helper, std::string(64, 'a'), deadline());
+    input = identity_response();
+    const auto id = helper.request_source_identity();
+    STSYNC_CHECK(id && snapshot::same_source_directory_identity(*id, source_identity()));
+    STSYNC_CHECK(output == identity_request());
+    input = frame("capture-current", "2"); STSYNC_CHECK(helper.check());
+}
+STSYNC_TEST(helper_channel_source_identity_controller_checks_real_owner) {
+    HelperCaptureChannel controller(pipe(), HelperCaptureChannel::Side::Controller, std::string(64, 'a'), deadline());
+    input = identity_request(); int calls = 0;
+    STSYNC_CHECK(controller.serve_source_identity(source_identity(), [&] { ++calls; return true; }));
+    STSYNC_CHECK(calls == 3 && output == identity_response());
+}
+STSYNC_TEST(helper_channel_source_identity_replay_and_malformed_never_recover) {
+    for (const auto& wrong : {frame("capture-current"), identity_response()+" ", std::string("{}")}) {
+        HelperCaptureChannel helper(pipe(), HelperCaptureChannel::Side::Helper, std::string(64, 'a'), deadline());
+        input = wrong; STSYNC_CHECK(!helper.request_source_identity());
+        input = identity_response(); STSYNC_CHECK(!helper.request_source_identity());
+    }
+}
+STSYNC_TEST(helper_channel_source_identity_invalid_owner_never_sends) {
+    HelperCaptureChannel controller(pipe(), HelperCaptureChannel::Side::Controller, std::string(64, 'a'), deadline());
+    input = identity_request(); auto id = source_identity(); id.file_id.fill(0);
+    STSYNC_CHECK(!controller.serve_source_identity(id, [] { return true; }));
+    STSYNC_CHECK(sends == 0 && receives == 0);
+}

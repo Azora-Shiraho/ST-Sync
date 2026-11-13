@@ -175,7 +175,8 @@ add_library(stsync_owned_vss_helper_runtime STATIC EXCLUDE_FROM_ALL
     src/runtime/owned_snapshot_driver.cpp src/runtime/owned_vss_capture.cpp
     src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp
     src/runtime/native_copy_parent.cpp src/runtime/native_private_leaf.cpp
-    src/runtime/native_private_leaf_native.cpp)
+    src/runtime/native_private_leaf_native.cpp src/runtime/pinned_source_origin.cpp
+    src/runtime/owned_selected_capture.cpp)
 target_link_libraries(stsync_owned_vss_helper_runtime PUBLIC stsync::core)
 target_include_directories(stsync_owned_vss_helper_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(stsync_owned_vss_helper_runtime PRIVATE
@@ -325,6 +326,31 @@ if(STSYNC_BUILD_TESTS)
     add_test(NAME desktop_private_copy_policy COMMAND stsync_private_copy_policy_tests)
     set_tests_properties(desktop_private_copy_policy PROPERTIES TIMEOUT 30 LABELS "desktop;helper;synthetic")
     # Optional real transient-file probe, explicitly built/run; never CTest.
+    add_executable(stsync_source_mapper_policy_tests EXCLUDE_FROM_ALL
+        src/runtime/pinned_source_origin.cpp src/runtime/native_copy_parent.cpp
+        src/runtime/native_private_leaf.cpp src/runtime/native_private_leaf_native.cpp
+        src/runtime/owned_selected_capture.cpp src/runtime/owned_snapshot_driver.cpp
+        src/runtime/owned_vss_capture.cpp src/engine/vss_async_completion.cpp src/engine/vss_snapshot_inspection.cpp
+        tests/pinned_source_copy_tests.cpp tests/selected_capture_tests.cpp "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
+    target_include_directories(stsync_source_mapper_policy_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime" "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_compile_definitions(stsync_source_mapper_policy_tests PRIVATE
+        STSYNC_OWNED_VSS_HELPER_BUILD=1 STSYNC_OWNED_COPY_TEST_BUILD=1)
+    target_link_libraries(stsync_source_mapper_policy_tests PRIVATE stsync::core)
+    set_target_properties(stsync_source_mapper_policy_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    if(WIN32)
+        target_link_libraries(stsync_source_mapper_policy_tests PRIVATE VssApi Ole32 Advapi32)
+    endif()
+    add_test(NAME desktop_source_mapper_policy COMMAND stsync_source_mapper_policy_tests)
+    set_tests_properties(desktop_source_mapper_policy PROPERTIES TIMEOUT 30 LABELS "desktop;helper;synthetic")
+
+    # Explicit fresh-temp source identity probe; no VSS execution or automatic CTest.
+    add_executable(stsync_native_source_identity_probe EXCLUDE_FROM_ALL
+        tests/native_source_identity_probe.cpp src/runtime/live_source_directory.cpp)
+    target_include_directories(stsync_native_source_identity_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(stsync_native_source_identity_probe PRIVATE stsync_owned_vss_helper_runtime)
+    set_target_properties(stsync_native_source_identity_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+
     add_executable(stsync_private_copy_native_probe EXCLUDE_FROM_ALL tests/native_private_copy_probe.cpp)
     target_include_directories(stsync_private_copy_native_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime")
     target_link_libraries(stsync_private_copy_native_probe PRIVATE stsync_owned_vss_helper_runtime)

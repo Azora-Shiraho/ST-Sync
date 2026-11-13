@@ -82,6 +82,22 @@ bool ManagedLiveSourceHold::helper_capture_current(const std::string& expected_b
     const auto actual = helper_capture_binding();
     return !actual.empty() && actual == expected_binding;
 }
+std::optional<snapshot::SourceDirectoryIdentity> ManagedLiveSourceHold::helper_source_identity(
+        const std::string& expected_binding) const {
+    if (!helper_capture_current(expected_binding)) return {};
+    const auto identity = m_runner->m_privateLive->source_directory->native_identity();
+    if (!identity || !helper_capture_current(expected_binding)) return {};
+    return identity;
+}
+bool ManagedLiveSourceHold::serve_helper_source_identity(HelperCaptureChannel& channel,
+        const std::string& expected_binding) const {
+    const auto expected = helper_source_identity(expected_binding);
+    if (!expected) { channel.revoke(); return false; }
+    return channel.serve_source_identity(*expected, [this, &expected_binding, expected] {
+        const auto actual = helper_source_identity(expected_binding);
+        return actual && snapshot::same_source_directory_identity(*actual, *expected);
+    });
+}
 bool ManagedLiveSourceHold::serve_helper_capture_check(HelperCaptureChannel& channel,
         const std::string& expected_binding) const {
     if (!helper_capture_current(expected_binding)) { channel.revoke(); return false; }

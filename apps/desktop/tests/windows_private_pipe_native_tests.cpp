@@ -55,6 +55,8 @@ int wmain(int argc, wchar_t** argv) {
                 std::chrono::steady_clock::now() + std::chrono::seconds(5));
             if (mode == L"capture-wrong-binding")
                 return !channel.check() && !channel.check() ? 0 : 11;
+            const auto identity = channel.request_source_identity();
+            if (!identity || identity->volume_serial != 123 || identity->file_id[0] != 42) return 14;
             if (!channel.check() || !channel.check()) return 12;
             return !channel.check() && !channel.check() ? 0 : 13;
         }
@@ -162,9 +164,13 @@ int wmain(int argc, wchar_t** argv) {
             check(!channel.serve_check(current), "capture-binding-mismatch");
             check(checks_current == 1, "capture-no-check-after-wrong-frame");
         } else {
+            stsync::desktop::snapshot::SourceDirectoryIdentity identity;
+            identity.volume_guid_root = L"\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\";
+            identity.volume_serial = 123; identity.file_id[0] = 42;
+            check(channel.serve_source_identity(identity, current), "capture-bound-source-identity");
             check(channel.serve_check(current), "capture-first-bound-check");
             check(channel.serve_check(current), "capture-second-bound-check");
-            check(checks_current == 6, "capture-three-real-checks-per-boundary");
+            check(checks_current == 9, "capture-three-real-checks-per-boundary");
             // Read the third request before revoking: this proves the client
             // consumed reply two, rather than racing DisconnectNamedPipe.
             int deny_calls = 0;

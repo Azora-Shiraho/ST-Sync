@@ -67,3 +67,90 @@ bool HelperCaptureChannel::serve_check(const std::function<bool()>& still_curren
     } catch (...) { revoke(); return false; }
 }
 }
+
+namespace stsync::desktop {
+namespace {
+std::string identity_token(const snapshot::SourceDirectoryIdentity& id) {
+    if (!snapshot::valid_source_directory_identity(id)) return {};
+    constexpr char hex[] = "0123456789abcdef";
+    std::string token;
+    // Only the validated GUID body; no slashes, quotes or JSON escaping.
+    for (const wchar_t wc : id.volume_guid_root.substr(11, 36)) {
+        const auto c = static_cast<char>(wc);
+        token += c >= 'A' && c <= 'F' ? static_cast<char>(c + 32) : c;
+    }
+    token += ':';
+    for (int shift = 60; shift >= 0; shift -= 4)
+        token += hex[(id.volume_serial >> shift) & 15];
+    token += ':';
+    for (const auto byte : id.file_id) { token += hex[byte >> 4]; token += hex[byte & 15]; }
+    return token;
+}
+std::optional<snapshot::SourceDirectoryIdentity> parse_identity(const std::string& token) {
+    if (token.size() != 86 || token[36] != ':' || token[53] != ':') return {};
+    const auto digit = [](char c)->int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        return -1;
+    };
+    snapshot::SourceDirectoryIdentity id;
+    id.volume_guid_root = L"\\\\?\\Volume{";
+    for (std::size_t i = 0; i < 36; ++i) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) { if (token[i] != '-') return {}; }
+        else if (digit(token[i]) < 0) return {};
+        id.volume_guid_root += static_cast<wchar_t>(token[i]);
+    }
+    id.volume_guid_root += L"}\\";
+    for (std::size_t i = 37; i < 53; ++i) {
+        const auto n = digit(token[i]); if (n < 0) return {};
+        id.volume_serial = (id.volume_serial << 4) | static_cast<std::uint64_t>(n);
+    }
+    for (std::size_t i = 0; i < 16; ++i) {
+        const auto a = digit(token[54 + i * 2]), b = digit(token[55 + i * 2]);
+        if (a < 0 || b < 0) return {};
+        id.file_id[i] = static_cast<std::uint8_t>((a << 4) | b);
+    }
+    if (!snapshot::valid_source_directory_identity(id)) return {};
+    return id;
+}
+}
+std::string HelperCaptureChannel::identity_frame() const {
+    return "{\"binding\":\"" + binding_ + "\",\"kind\":\"capture-source-identity\",\"sequence\":\"" +
+        std::to_string(sequence_) + "\",\"version\":1}";
+}
+std::optional<snapshot::SourceDirectoryIdentity> HelperCaptureChannel::request_source_identity() {
+    if (side_ != Side::Helper || !current()) { revoke(); return {}; }
+    try {
+        std::string error, response;
+        auto wait = remaining();
+        if (!wait || !pipe_->send_line(identity_frame(), wait, error) || !current()) { revoke(); return {}; }
+        wait = remaining();
+        if (!wait || !pipe_->receive_line(response, wait, error) || !current()) { revoke(); return {}; }
+        const auto prefix = identity_frame().substr(0, identity_frame().size() - 1) + ",\"identity\":\"";
+        if (!response.starts_with(prefix) || !response.ends_with("\"}") || response.size() != prefix.size() + 88) {
+            revoke(); return {};
+        }
+        const auto identity = parse_identity(response.substr(prefix.size(), 86));
+        if (!identity || !current()) { revoke(); return {}; }
+        ++sequence_; return identity;
+    } catch (...) { revoke(); return {}; }
+}
+bool HelperCaptureChannel::serve_source_identity(const snapshot::SourceDirectoryIdentity& identity,
+        const std::function<bool()>& still_current) {
+    if (side_ != Side::Controller || !current()) { revoke(); return false; }
+    try {
+        const auto token = identity_token(identity);
+        if (token.empty() || !still_current || !still_current()) { revoke(); return false; }
+        std::string request, error;
+        auto wait = remaining();
+        if (!wait || !pipe_->receive_line(request, wait, error) || !current() ||
+            request != identity_frame() || !still_current()) { revoke(); return false; }
+        const auto response = request.substr(0, request.size() - 1) + ",\"identity\":\"" + token + "\"}";
+        wait = remaining();
+        if (!wait || !pipe_->send_line(response, wait, error) || !current() || !still_current()) {
+            revoke(); return false;
+        }
+        ++sequence_; return true;
+    } catch (...) { revoke(); return false; }
+}
+}

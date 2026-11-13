@@ -415,11 +415,34 @@ STSYNC_TEST(live_source_hold_helper_binding_rechecks_actual_grant_and_fixed_dead
     PrivateLiveRunnerTestAccess::adopt(hold, runner, tasks);
     const auto binding = hold.helper_capture_binding();
     STSYNC_CHECK(binding.size() == 64 && hold.helper_capture_current(binding));
+#ifdef _WIN32
+    const auto held_identity = hold.helper_source_identity(binding);
+    STSYNC_CHECK(held_identity && snapshot::valid_source_directory_identity(*held_identity));
+#else
+    STSYNC_CHECK(!hold.helper_source_identity(binding));
+#endif
     STSYNC_CHECK(!hold.helper_capture_current(binding + "0"));
     auto changed = binding; changed.front() = changed.front() == '0' ? '1' : '0';
     STSYNC_CHECK(!hold.helper_capture_current(changed));
+    STSYNC_CHECK(!hold.helper_source_identity(changed));
     PrivateLiveRunnerTestAccess::expire(runner);
     STSYNC_CHECK(!hold.helper_capture_current(binding));
     STSYNC_CHECK(hold.helper_capture_binding().empty());
+    STSYNC_CHECK(!hold.helper_source_identity(binding));
     STSYNC_CHECK(!hold.authorize_publication(&error));
+}
+STSYNC_TEST(live_source_directory_native_identity_is_from_retained_object) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    STSYNC_CHECK(QDir().mkdir(temp.path() + "/other"));
+    const auto a = LiveSourceDirectory::capture(path_from_utf8(temp.path().toStdString()));
+    const auto b = LiveSourceDirectory::capture(path_from_utf8((temp.path() + "/other").toStdString()));
+    STSYNC_CHECK(a && b);
+#ifdef _WIN32
+    const auto ai = a->native_identity(), again = a->native_identity(), bi = b->native_identity();
+    STSYNC_CHECK(ai && again && bi);
+    STSYNC_CHECK(ai && again && snapshot::same_source_directory_identity(*ai, *again));
+    STSYNC_CHECK(ai && bi && !snapshot::same_source_directory_identity(*ai, *bi));
+#else
+    STSYNC_CHECK(!a->native_identity() && !b->native_identity());
+#endif
 }

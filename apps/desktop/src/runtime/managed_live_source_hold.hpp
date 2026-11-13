@@ -27,7 +27,12 @@ public:
     // pipe. Never source authority, and does not extend this holder's lifetime.
     std::string helper_capture_binding() const;
     bool helper_capture_current(const std::string& expected_binding) const;
+    // Only for the already-bound private controller; compare with the helper's
+    // actual open before VSS mutation. Identity is not writer qualification.
+    std::optional<snapshot::SourceDirectoryIdentity> helper_source_identity(
+        const std::string& expected_binding) const;
     bool serve_helper_capture_check(HelperCaptureChannel&, const std::string& expected_binding) const;
+    bool serve_helper_source_identity(HelperCaptureChannel&, const std::string& expected_binding) const;
     Phase phase() const { return m_phase; }
 private:
     friend struct PrivateLiveRunnerTestAccess;

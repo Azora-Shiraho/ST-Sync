@@ -5,6 +5,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <optional>
+#include "runtime/source_directory_identity.hpp"
 
 namespace stsync::desktop {
 // Denial-only freshness checks over an already mutually authenticated pipe.
@@ -23,11 +25,17 @@ public:
     // Controller side: the callback must check the actual held job on its owner
     // thread. It is called before receive, after receive and after send.
     bool serve_check(const std::function<bool()>& still_current);
+    // Identity travels only over this same authenticated, sequenced job pipe.
+    // It identifies the controller-held object, not browser/writer qualification.
+    std::optional<snapshot::SourceDirectoryIdentity> request_source_identity();
+    bool serve_source_identity(const snapshot::SourceDirectoryIdentity&,
+        const std::function<bool()>& still_current);
     void revoke() noexcept;
 private:
     bool current() const noexcept;
     std::uint32_t remaining() const noexcept;
     std::string frame(bool response) const;
+    std::string identity_frame() const;
     std::unique_ptr<WindowsPrivatePipe> pipe_;
     const Side side_;
     const std::string binding_;

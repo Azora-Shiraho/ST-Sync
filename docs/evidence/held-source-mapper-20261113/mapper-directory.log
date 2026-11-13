@@ -1,0 +1,6 @@
+[pass] live_source_directory_rejects_missing_relative_and_regular_file
+[pass] live_source_directory_does_not_claim_content_freeze
+[pass] live_source_directory_rejects_replacement_and_symlink
+[pass] live_source_directory_custody_survives_cancel_until_worker_drains
+[pass] live_source_directory_native_identity_is_from_retained_object
+5 case(s) executed
