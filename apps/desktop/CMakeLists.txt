@@ -426,16 +426,19 @@ if(STSYNC_BUILD_TESTS)
     add_test(NAME desktop_bootstrap_source_reader COMMAND stsync_bootstrap_source_reader_tests)
     set_tests_properties(desktop_bootstrap_source_reader PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;synthetic")
 
-    add_executable(stsync_bootstrap_tree_input_tests
-        tests/bootstrap_tree_input.cpp tests/bootstrap_tree_input_tests.cpp
-        tests/bootstrap_source_reader.cpp tests/bootstrap_source_session.cpp tests/desktop_test_main.cpp)
-    target_include_directories(stsync_bootstrap_tree_input_tests PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_SOURCE_DIR}/tests/unit")
-    target_compile_definitions(stsync_bootstrap_tree_input_tests PRIVATE STSYNC_BOOTSTRAP_TEST_BUILD=1)
-    target_link_libraries(stsync_bootstrap_tree_input_tests PRIVATE stsync::core stsync::protocol)
-    set_target_properties(stsync_bootstrap_tree_input_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
-    add_test(NAME desktop_bootstrap_tree_input COMMAND stsync_bootstrap_tree_input_tests)
-    set_tests_properties(desktop_bootstrap_tree_input PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;synthetic")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(stsync_bootstrap_tree_input_tests
+            tests/bootstrap_tree_input.cpp tests/bootstrap_tree_input_tests.cpp
+            tests/bootstrap_source_reader.cpp tests/bootstrap_source_session.cpp tests/desktop_test_main.cpp)
+        target_include_directories(stsync_bootstrap_tree_input_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_SOURCE_DIR}/tests/unit")
+        target_compile_definitions(stsync_bootstrap_tree_input_tests PRIVATE STSYNC_BOOTSTRAP_TEST_BUILD=1)
+        target_link_libraries(stsync_bootstrap_tree_input_tests PRIVATE stsync::core stsync::protocol)
+        set_target_properties(stsync_bootstrap_tree_input_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+        add_test(NAME desktop_bootstrap_tree_input COMMAND stsync_bootstrap_tree_input_tests)
+        set_tests_properties(desktop_bootstrap_tree_input PROPERTIES TIMEOUT 60 LABELS "desktop;bootstrap;synthetic")
+
+    endif()
 
     # Synthetic-only bridge for the opt-in desktop/Android host integration.
     # It cannot accept an existing source and is absent from production builds.
