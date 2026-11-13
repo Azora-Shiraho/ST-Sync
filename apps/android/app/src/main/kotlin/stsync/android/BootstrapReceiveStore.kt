@@ -11,6 +11,9 @@ internal interface BootstrapReceiveStore : AutoCloseable {
     fun job(id: String): InstanceBootstrapStore.Job?
     fun state(id: String, state: String)
     fun ready(id: String, snapshot: String, files: Long, bytes: Long, index: String)
+    fun readyV2(id: String, snapshot: String, files: Long, bytes: Long, index: String, entries: Long, directories: Long) {
+        error("完整树接收存储不支持 v2")
+    }
     fun page(id: String, sequence: Long, entries: List<BootstrapProtocol.Entry>, more: Boolean)
     fun entry(id: String, ordinal: Long): BootstrapProtocol.Entry?
     fun verified(id: String, ordinal: Long): Boolean
@@ -29,6 +32,8 @@ internal class BootstrapReceiveDatabase(private val store: InstanceBootstrapStor
     override fun state(id: String, state: String) = store.state(id, state)
     override fun ready(id: String, snapshot: String, files: Long, bytes: Long, index: String) =
         store.ready(id, snapshot, files, bytes, index)
+    override fun readyV2(id: String, snapshot: String, files: Long, bytes: Long, index: String, entries: Long, directories: Long) =
+        store.ready(id, snapshot, files, bytes, index, entries, directories)
     override fun page(id: String, sequence: Long, entries: List<BootstrapProtocol.Entry>, more: Boolean) =
         store.page(id, sequence, entries, more)
     override fun entry(id: String, ordinal: Long) = store.entry(id, ordinal)

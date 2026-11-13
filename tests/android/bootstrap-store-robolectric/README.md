@@ -74,3 +74,11 @@ DesktopBootstrapRoundTripTest 只由显式的 stsync.bootstrap.desktopRoundTrip=
 每例断言生产 RELEASE_ENABLED 为 false，并持续核对原活动标记、运行记录、旧源码与旧资料未变。桌面自有源树通过 C++ 提供的完整 guard 和测试侧摘要、大小、修改时间核对，包括被排除文件；不接收任意源目录，也不访问用户真实数据。测试临时目录在本独立工程 build 目录内，先等待真实 Store.close 和 Receiver.awaitStopped，再清理自有文件，不使用延时猜测处理完成。
 
 本范围仅证明云端 C++ 私有文件快照与 Android 主机接收、持久化、独立导入的兼容性。摘要仍明确 live_transaction_consistency_proven=false、publishable=false；不能推论活动酒馆事务一致性、真实跨设备撤销传播、Android 进程死亡或掉电恢复、设备文件系统及 Provider、运行依赖安装、插件启用或完整首次运行验收。正式能力与安装开关继续关闭。
+
+## 完整树 v2 接收与独立投影
+
+`BootstrapV2StoreTest` 使用真实 SQLite 验证显式目录、空目录、`.git` 与 `node_modules` 普通内容的保留，文件与目录分别计数；导入复核不对 v2 依赖目录或生成标记提供豁免。接收器仅在本地与对端均明确支持所选版本时接受 v2，正式默认能力及发布门禁未开启。
+
+初始化存储结构升级为版本 3，新增总条目与总目录计数；原 `received_files` 列在 v2 中保存收到的索引条目数，文件进度另按文件累计。版本 1、2 存储的迁移保留原记录与许可，不从旧 ready 状态补造授权。测试保留旧 v1 协议与许可绑定，并覆盖真实版本 2 数据库迁移后原许可仍可核对。未知结构版本的故障注入使用版本 4。
+
+这些验证是云端 Robolectric 与应用私有临时目录验证，不证明真实网络、手机运行、Windows VSS 或跨平台依赖的可执行兼容性；不会执行导入的脚本、Git hook 或 npm。

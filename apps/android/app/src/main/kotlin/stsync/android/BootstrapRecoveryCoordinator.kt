@@ -58,13 +58,13 @@ internal class BootstrapRecoveryCoordinator(
         check()
         require(stage == Stage.READY || stage == Stage.COMPLETE)
         val b = body.getJSONObject("bootstrap")
-        require(BootstrapProtocol.string(body, "task_id") == job.scope.job && b.get("version") is Int && b.getInt("version") == 1 &&
+        require(BootstrapProtocol.string(body, "task_id") == job.scope.job && BootstrapProtocol.wireVersion(b) == job.scope.version &&
             BootstrapProtocol.string(b, "job_id") == job.scope.job && BootstrapProtocol.string(b, "mapping_id") == job.scope.mapping &&
             BootstrapProtocol.string(b, "root_id") == job.scope.root && BootstrapProtocol.string(b, "snapshot_id") == job.snapshot)
         require(type != 15) { "对端拒绝原快照恢复" }
         require(type == 13 && BootstrapProtocol.string(b, "op") == if (stage == Stage.READY) "ready" else "complete")
         require(BootstrapProtocol.string(b, "scope_digest") == job.scope.digest() && BootstrapProtocol.string(b, "index_digest") == job.indexDigest &&
-            BootstrapProtocol.decimal(b, "total_files") == job.files && BootstrapProtocol.decimal(b, "total_bytes") == job.bytes)
+            BootstrapProtocol.totals(b, job.scope.version) == BootstrapProtocol.Totals(job.entries, job.files, job.directories, job.bytes))
         val record = requireNotNull(candidate)
         // Rehash both before finish and after its receipt. This is observation-
         // time integrity, not filesystem immutability; import must still rehash.
@@ -93,10 +93,12 @@ internal class BootstrapRecoveryCoordinator(
     }
     private fun summary() = JSONObject().put("scope_digest", job.scope.digest()).put("index_digest", job.indexDigest)
         .put("total_files", job.files.toString()).put("total_bytes", job.bytes.toString())
+        .also { if (job.scope.version == 2) it.put("total_entries", job.entries.toString()).put("total_directories", job.directories.toString()) }
     private fun send(type: Int, op: String, extra: JSONObject) {
         check()
-        val binding = JSONObject().put("version", 1).put("op", op).put("job_id", job.scope.job)
+        val binding = JSONObject().put("version", job.scope.version).put("op", op).put("job_id", job.scope.job)
             .put("mapping_id", job.scope.mapping).put("root_id", job.scope.root).put("snapshot_id", job.snapshot)
+        if (job.scope.version == 2) binding.put("tree_policy", job.scope.treePolicy)
         extra.keys().forEach { binding.put(it, extra.get(it)) }
         transport.sendControl(type, job.scope.job, JSONObject().put("bootstrap", binding))
     }

@@ -421,7 +421,7 @@ class BootstrapPermitTest {
         store = InstanceBootstrapStore(context)
         assertEquals("ready_for_import", store.job(jobId)!!.state)
         assertEquals("", store.job(jobId)!!.completionAttempt)
-        database { assertEquals(2, it.version) }
+        database { assertEquals(3, it.version) }
         assertEquals(0L, permitCount()); assertFalse(store.authorized(jobId, attempt)); assertAllExportsReject()
         reopen(); assertEquals(0L, permitCount()); assertAllExportsReject()
     }

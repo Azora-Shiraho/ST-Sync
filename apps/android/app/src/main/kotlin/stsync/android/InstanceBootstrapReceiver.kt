@@ -20,8 +20,11 @@ import java.util.concurrent.ArrayBlockingQueue
 class InstanceBootstrapReceiver internal constructor(
     private val root: File,
     private val store: BootstrapReceiveStore,
+    private val localCapabilities: Set<String>,
     private val enabled: () -> Boolean,
 ) {
+    internal constructor(root: File, store: BootstrapReceiveStore, enabled: () -> Boolean) :
+        this(root, store, setOf(BootstrapProtocol.CAPABILITY), enabled)
     // Only the module-internal test seam can inject a gate. All app callers keep
     // the release gate, SQLite store, and application-private files directory.
     constructor(context: Context, store: InstanceBootstrapStore = InstanceBootstrapStore(context)) :
@@ -48,6 +51,10 @@ class InstanceBootstrapReceiver internal constructor(
     @Volatile private var active = false
     @Volatile private var stopped = false
     private var link: Transport? = null
+    @Volatile private var peerCapabilities: Set<String> = emptySet()
+    @Volatile private var selectedVersion = 1
+    private fun supports(version: Int) = BootstrapProtocol.negotiated(localCapabilities, peerCapabilities, version)
+    private fun anySupported() = supports(1) || supports(2)
     private val authority = BootstrapAuthority()
     private val ownedJobs = linkedMapOf<String, BootstrapJobOwnership.Lease>()
     private var normalRetired = false
@@ -111,7 +118,8 @@ class InstanceBootstrapReceiver internal constructor(
     fun ownsStream(stream: Int): Boolean = stream != 0 && streamOwner == stream
     fun isActive(): Boolean = active
     internal fun attach(transport: Transport, caps: Set<String>): BootstrapAuthority.Connection = authority.change {
-        val token = authority.attach(transport.peerId, BootstrapProtocol.CAPABILITY in caps)
+        peerCapabilities = caps.toSet()
+        val token = authority.attach(transport.peerId, anySupported())
         postLifecycle("connection") {
             if (!authority.current(token)) return@postLifecycle
             interrupt("interrupted", "连接已变更，请核对原作业后继续")
@@ -120,7 +128,9 @@ class InstanceBootstrapReceiver internal constructor(
         token
     }
     internal fun updateCapabilities(token: BootstrapAuthority.Connection, caps: Set<String>) = authority.change {
-        if (!authority.updateCapabilities(token, BootstrapProtocol.CAPABILITY in caps)) return@change
+        if (!authority.current(token)) return@change
+        peerCapabilities = caps.toSet()
+        if (!authority.updateCapabilities(token, if (active) supports(selectedVersion) else anySupported())) return@change
         postLifecycle("capabilities") {
             if (connection !== token || !authority.current(token)) return@postLifecycle
             if (active && attempt?.reason != null) interrupt("interrupted", "对端初始化授权或能力已失效")
@@ -138,12 +148,12 @@ class InstanceBootstrapReceiver internal constructor(
     }
     private fun publishAvailability() { state.value = state.value.copy(available = enabled() &&
         link != null && authority.available(connection)) }
-    private fun checkRunning() = authority.check(attempt)
+    private fun checkRunning() { authority.check(attempt); require(supports(selectedVersion)) { "初始化所选版本能力已失效" } }
 
     // Categories/exclusions must have been explained and explicitly accepted by UI.
     // Budgets include the eventual independent import copy and leave caller's reserve.
     fun start(mappingId: String, rootId: String, sourceRelative: String, categories: Set<String>,
-        reservedBytes: Long, scopeConfirmed: Boolean): String {
+        reservedBytes: Long, scopeConfirmed: Boolean, version: Int = 1): String {
         val id = UUID.randomUUID().toString()
         val request = authority.request()
         postCommand {
@@ -153,14 +163,16 @@ class InstanceBootstrapReceiver internal constructor(
             require(scopeConfirmed) { "请先确认初始化范围及排除说明" }
             val transport = requireNotNull(link) { "请先连接电脑" }
             require(authority.available(connection))
+            require(supports(version)) { "双方未协商所选初始化版本" }
+            selectedVersion = version
             BootstrapProtocol.id(mappingId); BootstrapProtocol.id(rootId)
-            if (sourceRelative.isNotEmpty()) BootstrapProtocol.path(sourceRelative)
+            if (sourceRelative.isNotEmpty()) { if (version == 2) BootstrapProtocol.pathV2(sourceRelative) else BootstrapProtocol.path(sourceRelative) }
             require("source" in categories && categories.all { it in BootstrapProtocol.categories })
             require(reservedBytes > 0 && reservedBytes < root.usableSpace)
             val budget = (root.usableSpace - reservedBytes) / 3
             require(budget > 0) { "没有足够空间准备独立实例" }
             val scope = BootstrapProtocol.Scope(transport.peerId, id, mappingId, rootId, sourceRelative,
-                categories.toSet(), budget, budget, reservedBytes)
+                categories.toSet(), budget, budget, reservedBytes, version, if (version == 2) BootstrapProtocol.TREE_POLICY_V2 else "")
             require(request?.connection === connection) { "连接已变更，请重新连接电脑" }
             attempt = authority.begin(request)
             own(id)
@@ -177,6 +189,8 @@ class InstanceBootstrapReceiver internal constructor(
             require(!normalRetired && !closeUncertain) { "原接收存储已退出或关闭结果未知，请重建接收器" }
             if (active) { state.value = state.value.copy(detail = "已有初始化正在进行"); return@postCommand }
             val job = requireNotNull(store.job(id))
+            require(supports(job.scope.version))
+            selectedVersion = job.scope.version
             require(link?.peerId == job.scope.peer && authority.available(connection))
             require(job.completionAttempt.isEmpty() && job.state !in setOf("ready_for_import", "completion_pending")) { "完成结果待核对，不能直接恢复接收" }
             require(request?.connection === connection) { "连接已变更，请重新连接电脑" }
@@ -216,6 +230,8 @@ class InstanceBootstrapReceiver internal constructor(
                 require(!closeUncertain) { "旧文件或存储关闭结果未知，请先独立核对" }
                 val factory = requireNotNull(recoveryStores) { "当前接收器没有独立恢复存储" }
                 require(request?.connection === connection && link?.peerId == expected.job.scope.peer)
+                require(supports(expected.job.scope.version))
+                selectedVersion = expected.job.scope.version
                 attempt = authority.begin(request)
                 recoveryMode = true; active = true; jobId = expected.job.scope.job
                 state.value = State(available = true, jobId = jobId, phase = "recovery_checking", detail = "正在核对原完成候选")
@@ -285,7 +301,7 @@ class InstanceBootstrapReceiver internal constructor(
         val b = body.getJSONObject("bootstrap")
         val job = requireNotNull(store.job(jobId))
         require(body.getString("task_id") == jobId && b.getString("job_id") == jobId &&
-            b.get("version") is Int && b.getInt("version") == 1 && b.getString("mapping_id") == job.scope.mapping &&
+            BootstrapProtocol.wireVersion(b) == job.scope.version && b.getString("mapping_id") == job.scope.mapping &&
             b.getString("root_id") == job.scope.root && link?.peerId == job.scope.peer) { "初始化消息绑定不一致" }
         val op = b.getString("op")
         if (job.snapshot.isNotEmpty()) require(b.getString("snapshot_id") == job.snapshot) { "初始化快照身份变化" }
@@ -296,8 +312,11 @@ class InstanceBootstrapReceiver internal constructor(
             "ready" -> {
                 require(type == 13 && state.value.phase == "preparing")
                 require(b.getString("scope_digest") == job.scope.digest()) { "初始化范围不匹配" }
-                val files = BootstrapProtocol.decimal(b, "total_files"); val bytes = BootstrapProtocol.decimal(b, "total_bytes")
-                store.ready(jobId, snapshot, files, bytes, BootstrapProtocol.digest(b.getString("index_digest")))
+                val totals = BootstrapProtocol.totals(b, job.scope.version)
+                val files = totals.files; val bytes = totals.bytes
+                val index = BootstrapProtocol.digest(b.getString("index_digest"))
+                if (job.scope.version == 2) store.readyV2(jobId, snapshot, files, bytes, index, totals.entries, totals.directories)
+                else store.ready(jobId, snapshot, files, bytes, index)
                 state.value = state.value.copy(totalFiles = files, totalBytes = bytes, phase = "indexing", detail = "正在接收完整初始化索引")
                 if (requireNotNull(store.job(jobId)).sealed) { nextEntry = 0; requestNextFile() } else requestPage()
             }
@@ -306,16 +325,16 @@ class InstanceBootstrapReceiver internal constructor(
                 val entries = b.getJSONArray("entries"); require(entries.length() in 1..32)
                 val more = b.get("more"); require(more is Boolean)
                 store.page(jobId, BootstrapProtocol.decimal(b, "sequence"), (0 until entries.length()).map {
-                    BootstrapProtocol.entry(entries.getJSONObject(it))
+                    BootstrapProtocol.entry(entries.getJSONObject(it), job.scope.version)
                 }, more)
                 pagePending = false
                 if (requireNotNull(store.job(jobId)).sealed) { nextEntry = 0; requestNextFile() } else requestPage()
             }
             "file_end" -> finishFile(type, b)
             "complete" -> {
-                require(type == 13 && current == null && nextEntry == job.files)
+                require(type == 13 && current == null && nextEntry == job.entries)
                 require(b.getString("scope_digest") == job.scope.digest() && b.getString("index_digest") == job.indexDigest &&
-                    BootstrapProtocol.decimal(b, "total_files") == job.files && BootstrapProtocol.decimal(b, "total_bytes") == job.bytes)
+                    BootstrapProtocol.totals(b, job.scope.version) == BootstrapProtocol.Totals(job.entries, job.files, job.directories, job.bytes))
                 checkRunning()
                 val completionAttempt = UUID.randomUUID().toString()
                 try {
@@ -365,20 +384,24 @@ class InstanceBootstrapReceiver internal constructor(
     }
     private fun requestNextFile() {
         val job = requireNotNull(store.job(jobId))
-        while (nextEntry < job.files && store.verified(jobId, nextEntry)) {
+        while (nextEntry < job.entries) {
             val entry = requireNotNull(store.entry(jobId, nextEntry))
+            if (entry.kind == "directory") { require(store.verified(jobId, nextEntry)); nextEntry++; continue }
+            if (!store.verified(jobId, nextEntry)) break
             val file = store.content(jobId, entry.id)
             require(file.length() == entry.size && BootstrapFiles.hash(file) { checkRunning() } == entry.digest) {
                 "已校验暂存内容发生变化，原文件已保留"
             }
             nextEntry++
-            state.value = state.value.copy(verifiedFiles = nextEntry, verifiedBytes = state.value.verifiedBytes + entry.size)
+            state.value = state.value.copy(verifiedFiles = state.value.verifiedFiles + 1, verifiedBytes = state.value.verifiedBytes + entry.size)
         }
         checkRunning()
-        if (nextEntry == job.files) {
+        if (nextEntry == job.entries) {
             state.value = state.value.copy(phase = "verifying", currentPath = "", detail = "正在等待完整作业终结校验")
-            send(12, "finish", extra = JSONObject().put("scope_digest", job.scope.digest()).put("index_digest", job.indexDigest)
-                .put("total_files", job.files.toString()).put("total_bytes", job.bytes.toString()))
+            val summary = JSONObject().put("scope_digest", job.scope.digest()).put("index_digest", job.indexDigest)
+                .put("total_files", job.files.toString()).put("total_bytes", job.bytes.toString())
+            if (job.scope.version == 2) summary.put("total_entries", job.entries.toString()).put("total_directories", job.directories.toString())
+            send(12, "finish", extra = summary)
             return
         }
         val entry = requireNotNull(store.entry(jobId, nextEntry))
@@ -388,7 +411,7 @@ class InstanceBootstrapReceiver internal constructor(
         output = FileOutputStream(partial, false); hasher = MessageDigest.getInstance("SHA-256")
         streamCounter = streamCounter % 4096 + 1; streamOwner = streamCounter
         state.value = state.value.copy(phase = "receiving", currentPath = entry.path)
-        send(8, "file_request", extra = JSONObject().put("entry", entry.json()).put("stream_id", streamOwner))
+        send(8, "file_request", extra = JSONObject().put("entry", entry.json(requireNotNull(store.job(jobId)).scope.version)).put("stream_id", streamOwner))
     }
     internal fun onChunk(token: BootstrapAuthority.Connection, stream: Int, frameSequence: Int, bytes: ByteArray) = post {
         if (connection !== token || !authority.current(token) || !active) return@post
@@ -401,14 +424,14 @@ class InstanceBootstrapReceiver internal constructor(
         }
         require(authority.available(connection))
         output!!.write(bytes); hasher!!.update(bytes); written += bytes.size; sequence++
-        send(12, "file_ack", extra = JSONObject().put("entry", entry.json()).put("stream_id", stream)
+        send(12, "file_ack", extra = JSONObject().put("entry", entry.json(requireNotNull(store.job(jobId)).scope.version)).put("stream_id", stream)
             .put("transferred_bytes", written.toString()))
     }
     private fun finishFile(type: Int, b: JSONObject) {
         checkRunning()
         require(type == 10)
         val entry = requireNotNull(current)
-        require(BootstrapProtocol.entry(b.getJSONObject("entry")) == entry && b.get("stream_id") is Int && b.getInt("stream_id") == streamOwner)
+        require(BootstrapProtocol.entry(b.getJSONObject("entry"), requireNotNull(store.job(jobId)).scope.version) == entry && b.get("stream_id") is Int && b.getInt("stream_id") == streamOwner)
         output!!.flush(); output!!.fd.sync(); closeOutput()
         require(written == entry.size && BootstrapProtocol.hex(requireNotNull(hasher)) == entry.digest) { "初始化文件摘要或长度不匹配" }
         val complete = store.content(jobId, entry.id)
@@ -419,18 +442,19 @@ class InstanceBootstrapReceiver internal constructor(
         } else Files.move(store.content(jobId, entry.id, true).toPath(), complete.toPath())
         checkRunning()
         store.markVerified(jobId, entry.id)
-        send(13, "file_verified", extra = JSONObject().put("entry", entry.json()).put("stream_id", streamOwner)
+        send(13, "file_verified", extra = JSONObject().put("entry", entry.json(requireNotNull(store.job(jobId)).scope.version)).put("stream_id", streamOwner)
             .put("transferred_bytes", written.toString()))
         current = null; streamOwner = 0; nextEntry++
-        state.value = state.value.copy(verifiedFiles = nextEntry, verifiedBytes = state.value.verifiedBytes + entry.size)
+        state.value = state.value.copy(verifiedFiles = state.value.verifiedFiles + 1, verifiedBytes = state.value.verifiedBytes + entry.size)
         requestNextFile()
     }
     private fun send(type: Int, op: String, snapshot: String? = null, extra: JSONObject = JSONObject()) {
         check(!normalRetired && !recoveryMode)
         if (type == 14) require(authority.current(connection)) else checkRunning()
         val job = requireNotNull(store.job(jobId))
-        val b = JSONObject().put("version", 1).put("op", op).put("job_id", jobId).put("mapping_id", job.scope.mapping)
+        val b = JSONObject().put("version", job.scope.version).put("op", op).put("job_id", jobId).put("mapping_id", job.scope.mapping)
             .put("root_id", job.scope.root).put("snapshot_id", snapshot ?: job.snapshot)
+        if (job.scope.version == 2) b.put("tree_policy", job.scope.treePolicy)
         val keys = extra.keys(); while (keys.hasNext()) { val key = keys.next(); b.put(key, extra.get(key)) }
         requireNotNull(link).sendControl(type, jobId, JSONObject().put("bootstrap", b))
     }

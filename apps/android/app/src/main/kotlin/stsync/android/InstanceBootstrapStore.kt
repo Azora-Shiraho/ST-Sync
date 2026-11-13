@@ -86,30 +86,34 @@ class InstanceBootstrapStore internal constructor(context: Context,
         throw SQLiteDatabaseCorruptException("初始化数据库损坏，已停止操作并禁止自动重建")
     }
     private var newDatabaseExpected = false
-    private val helper = object : SQLiteOpenHelper(context, "instance-bootstrap.db", null, 2, preservingErrorHandler) {
+    private val helper = object : SQLiteOpenHelper(context, "instance-bootstrap.db", null, 3, preservingErrorHandler) {
         override fun onCreate(db: SQLiteDatabase) {
-            if (db.version == 2) { validateSchema(db, 2); return }
+            if (db.version == 3) { validateSchema(db, 3); return }
             require(newDatabaseExpected && db.version == 0) { "初始化数据库缺失或版本发生变化" }
             db.rawQuery("SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name!='android_metadata'", null).use {
                 check(it.moveToFirst() && it.getLong(0) == 0L) { "初始化数据库不是空白新库" }
             }
-            db.execSQL("CREATE TABLE jobs (id TEXT PRIMARY KEY, scope TEXT NOT NULL, snapshot TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, files INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, index_digest TEXT NOT NULL DEFAULT '', next_page INTEGER NOT NULL DEFAULT 0, received_files INTEGER NOT NULL DEFAULT 0, received_bytes INTEGER NOT NULL DEFAULT 0, sealed INTEGER NOT NULL DEFAULT 0, completion_attempt TEXT NOT NULL DEFAULT '')")
+            db.execSQL("CREATE TABLE jobs (id TEXT PRIMARY KEY, scope TEXT NOT NULL, snapshot TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, files INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, index_digest TEXT NOT NULL DEFAULT '', next_page INTEGER NOT NULL DEFAULT 0, received_files INTEGER NOT NULL DEFAULT 0, received_bytes INTEGER NOT NULL DEFAULT 0, sealed INTEGER NOT NULL DEFAULT 0, completion_attempt TEXT NOT NULL DEFAULT '', total_entries INTEGER NOT NULL DEFAULT 0, total_directories INTEGER NOT NULL DEFAULT 0)")
             db.execSQL("CREATE TABLE entries (job TEXT NOT NULL, ordinal INTEGER NOT NULL, path TEXT NOT NULL, canonical TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(job,ordinal), UNIQUE(job,path))")
             db.execSQL("CREATE TABLE paths (job TEXT NOT NULL, folded TEXT NOT NULL, original TEXT NOT NULL, file INTEGER NOT NULL, PRIMARY KEY(job,folded))")
             db.execSQL("CREATE TABLE pages (job TEXT NOT NULL, sequence INTEGER NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(job,sequence))")
             createPermits(db)
         }
         override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
-            require(old == 1 && new == 2) { "unsupported bootstrap schema migration" }
-            if (db.version == 2) { validateSchema(db, 2); return }
-            require(db.version == 1) { "初始化数据库版本发生变化" }
-            validateSchema(db, 1)
-            db.execSQL("ALTER TABLE jobs ADD COLUMN completion_attempt TEXT NOT NULL DEFAULT ''")
-            // Legacy ready rows have no permit. Never infer a successful outcome
-            // from a state written by an older implementation.
-            createPermits(db)
+            require(old in 1..2 && new == 3) { "unsupported bootstrap schema migration" }
+            if (db.version == 3) { validateSchema(db, 3); return }
+            require(db.version == old) { "初始化数据库版本发生变化" }
+            validateSchema(db, old)
+            if (old == 1) {
+                db.execSQL("ALTER TABLE jobs ADD COLUMN completion_attempt TEXT NOT NULL DEFAULT ''")
+                createPermits(db)
+            }
+            db.execSQL("ALTER TABLE jobs ADD COLUMN total_entries INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE jobs ADD COLUMN total_directories INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE jobs SET total_entries=files")
         }
     }
+
     private fun createPermits(database: SQLiteDatabase) {
         database.execSQL("CREATE TABLE completion_permits (job TEXT PRIMARY KEY, attempt TEXT NOT NULL, version INTEGER NOT NULL, binding TEXT NOT NULL)")
     }
@@ -151,9 +155,11 @@ class InstanceBootstrapStore internal constructor(context: Context,
             throw error
         }
     }
+    // receivedFiles is the legacy column name; in v2 it counts all indexed entries.
     internal data class Job(val scope: BootstrapProtocol.Scope, val snapshot: String, val state: String,
         val files: Long, val bytes: Long, val indexDigest: String, val nextPage: Long,
-        val receivedFiles: Long, val receivedBytes: Long, val sealed: Boolean, val completionAttempt: String = "")
+        val receivedFiles: Long, val receivedBytes: Long, val sealed: Boolean, val completionAttempt: String = "",
+        val entries: Long = files, val directories: Long = 0)
 
     data class Summary(val jobId: String, val peerId: String, val mappingId: String, val rootId: String,
         val sourceRelative: String, val categories: Set<String>, val state: String, val totalFiles: Long, val totalBytes: Long)
@@ -174,12 +180,12 @@ class InstanceBootstrapStore internal constructor(context: Context,
             return reader().useOwned { database ->
                 when (database.version) {
                     1 -> throw SummaryReadException(SummaryReadFailure.LEGACY)
-                    2 -> Unit
+                    2, 3 -> Unit
                     else -> throw SummaryReadException(SummaryReadFailure.CORRUPT_OR_UNREADABLE)
                 }
                 // Validate the expected schema even when there are no jobs. An
                 // empty or partially recreated database is not proof of no work.
-                validateSchema(database, 2)
+                validateSchema(database, database.version)
                 val result = ArrayList<Summary>()
                 database.rawQuery("SELECT id FROM jobs ORDER BY rowid DESC LIMIT ?", arrayOf(limit.toString())).use { cursor ->
                     while (cursor.moveToNext()) {
@@ -236,7 +242,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
     }
 
     private fun readRecoveryBinding(database: SQLiteDatabase, id: String): RecoveryRecord {
-        require(database.version == 2) { "旧版或未知初始化记录不能恢复授权" }
+        require(database.version in 2..3) { "旧版或未知初始化记录不能恢复授权" }
         BootstrapProtocol.id(id)
         val job = database.rawQuery("SELECT * FROM jobs WHERE id=?", arrayOf(id)).use { cursor ->
             require(cursor.moveToFirst()) { "初始化记录不存在" }
@@ -252,7 +258,10 @@ class InstanceBootstrapStore internal constructor(context: Context,
             }
             require(text("id") == id)
             val encoded = JSONObject(text("scope"))
-            require(encoded.length() == 9)
+            val protocolVersion = scopeVersion(encoded)
+            val treePolicy = encoded.optString("tree_policy", "")
+            BootstrapProtocol.validateVersion(protocolVersion, treePolicy)
+            require(encoded.length() == if (protocolVersion == 1) 9 else 11)
             val categories = encoded.getJSONArray("categories")
             require(categories.length() in 1..BootstrapProtocol.categories.size)
             val values = (0 until categories.length()).map { index ->
@@ -265,16 +274,20 @@ class InstanceBootstrapStore internal constructor(context: Context,
                 BootstrapProtocol.id(BootstrapProtocol.string(encoded, "job")),
                 BootstrapProtocol.id(BootstrapProtocol.string(encoded, "mapping")),
                 BootstrapProtocol.id(BootstrapProtocol.string(encoded, "root")),
-                BootstrapProtocol.string(encoded, "source").also { if (it.isNotEmpty()) BootstrapProtocol.path(it) },
+                BootstrapProtocol.string(encoded, "source").also { if (it.isNotEmpty()) { if (protocolVersion == 2) BootstrapProtocol.pathV2(it) else BootstrapProtocol.path(it) } },
                 Collections.unmodifiableSet(values.toSet()), BootstrapProtocol.decimal(encoded, "max_bytes"),
-                BootstrapProtocol.decimal(encoded, "max_file_bytes"), BootstrapProtocol.decimal(encoded, "reserve_bytes"))
+                BootstrapProtocol.decimal(encoded, "max_file_bytes"), BootstrapProtocol.decimal(encoded, "reserve_bytes"), protocolVersion, treePolicy)
             require(scope.job == id && scope.maxBytes > 0 && scope.maxFileBytes in 1..scope.maxBytes && scope.reserveBytes > 0)
             require(number("sealed") == 1L)
             val result = Job(scope, BootstrapProtocol.id(text("snapshot")), text("state"), number("files"), number("bytes"),
                 BootstrapProtocol.digest(text("index_digest")), number("next_page"), number("received_files"),
-                number("received_bytes"), true, text("completion_attempt"))
-            require(result.files > 0 && result.bytes in 0..scope.maxBytes && result.nextPage in 1..result.files &&
-                result.receivedFiles == result.files && result.receivedBytes == result.bytes)
+                number("received_bytes"), true, text("completion_attempt"),
+                if (database.version >= 3) number("total_entries") else number("files"),
+                if (database.version >= 3) number("total_directories") else 0)
+            require(result.entries > 0 && result.files >= 0 && result.bytes in 0..scope.maxBytes && result.nextPage in 1..result.entries &&
+                result.receivedFiles == result.entries && result.receivedBytes == result.bytes)
+            require(result.entries >= result.files && result.entries - result.files == result.directories &&
+                (scope.version == 2 || result.directories == 0L))
             attempt(result.completionAttempt)
             require(!cursor.moveToNext())
             result
@@ -301,16 +314,16 @@ class InstanceBootstrapStore internal constructor(context: Context,
     private fun validateRecoveryIndex(database: SQLiteDatabase, id: String, job: Job,
         check: () -> Unit = {}, audit: (BootstrapProtocol.Entry) -> Unit = {}) {
         val digest = MessageDigest.getInstance("SHA-256")
-        var count = 0L; var bytes = 0L; var previous = ""
+        var count = 0L; var bytes = 0L; var previous = ""; var directories = 0L
         database.rawQuery("SELECT ordinal,path,canonical,verified FROM entries WHERE job=? ORDER BY ordinal", arrayOf(id)).use { cursor ->
             while (cursor.moveToNext()) {
                 check()
-                require(count < job.files && cursor.getType(0) == Cursor.FIELD_TYPE_INTEGER && cursor.getLong(0) == count &&
+                require(count < job.entries && cursor.getType(0) == Cursor.FIELD_TYPE_INTEGER && cursor.getLong(0) == count &&
                     cursor.getType(1) == Cursor.FIELD_TYPE_STRING && cursor.getType(2) == Cursor.FIELD_TYPE_STRING &&
                     cursor.getType(3) == Cursor.FIELD_TYPE_INTEGER && cursor.getLong(3) == 1L)
                 val canonical = cursor.getString(2)
-                val entry = BootstrapProtocol.entry(JSONObject(canonical))
-                require(entry.id == count && entry.path == cursor.getString(1) && entry.canonical() == canonical &&
+                val entry = BootstrapProtocol.entry(JSONObject(canonical), job.scope.version)
+                require(entry.id == count && entry.path == cursor.getString(1) && entry.canonical(job.scope.version) == canonical &&
                     entry.category in job.scope.categories && entry.size <= job.scope.maxFileBytes && entry.size <= job.bytes - bytes)
                 val key = BootstrapProtocol.key(entry.path)
                 require(previous.isEmpty() || BootstrapProtocol.compare(previous, key) < 0)
@@ -321,16 +334,17 @@ class InstanceBootstrapStore internal constructor(context: Context,
                     database.rawQuery("SELECT original,file FROM paths WHERE job=? AND folded=?",
                         arrayOf(id, BootstrapFiles.collisionKey(original))).use { path ->
                         require(path.moveToFirst() && path.getType(0) == Cursor.FIELD_TYPE_STRING && path.getString(0) == original &&
-                            path.getType(1) == Cursor.FIELD_TYPE_INTEGER && path.getLong(1) == (if (index == components.lastIndex) 1L else 0L))
+                            path.getType(1) == Cursor.FIELD_TYPE_INTEGER && path.getLong(1) == (if (entry.kind == "file" && index == components.lastIndex) 1L else 0L))
                         require(!path.moveToNext())
                     }
                 }
-                audit(entry)
+                if (entry.kind == "file") audit(entry)
                 digest.update((canonical + "\n").toByteArray(Charsets.UTF_8))
-                count++; bytes += entry.size; previous = key
+                count++; if (entry.kind == "directory") directories++; bytes += entry.size; previous = key
             }
         }
-        require(count == job.files && bytes == job.bytes && BootstrapProtocol.hex(digest) == job.indexDigest)
+        require(count == job.entries && bytes == job.bytes && BootstrapProtocol.hex(digest) == job.indexDigest)
+        require(directories == job.directories && count - directories == job.files)
         var pages = 0L
         database.rawQuery("SELECT sequence,digest FROM pages WHERE job=? ORDER BY sequence", arrayOf(id)).use { cursor ->
             while (cursor.moveToNext()) {
@@ -402,11 +416,17 @@ class InstanceBootstrapStore internal constructor(context: Context,
         return result
     }
 
+    private fun scopeVersion(value: JSONObject): Int {
+        if (!value.has("version")) { require(!value.has("tree_policy")); return 1 }
+        return BootstrapProtocol.wireVersion(value).also { require(it == 2) }
+    }
     @Synchronized internal fun create(scope: BootstrapProtocol.Scope) {
+        BootstrapProtocol.validateVersion(scope.version, scope.treePolicy)
         require(job(scope.job) == null) { "初始化任务标识已存在" }
         val json = JSONObject().put("peer", scope.peer).put("job", scope.job).put("mapping", scope.mapping)
             .put("root", scope.root).put("source", scope.sourceRelative).put("categories", JSONArray(scope.categories.sorted()))
             .put("reserve_bytes", scope.reserveBytes.toString()).put("max_bytes", scope.maxBytes.toString()).put("max_file_bytes", scope.maxFileBytes.toString())
+        if (scope.version == 2) json.put("version", 2).put("tree_policy", scope.treePolicy)
         db.insertOrThrow("jobs", null, ContentValues().apply {
             put("id", scope.job); put("scope", json.toString()); put("state", "preparing")
         })
@@ -419,8 +439,10 @@ class InstanceBootstrapStore internal constructor(context: Context,
         val j = JSONObject(s("scope")); val cats = j.getJSONArray("categories")
         Job(BootstrapProtocol.Scope(j.getString("peer"), j.getString("job"), j.getString("mapping"), j.getString("root"),
             j.getString("source"), (0 until cats.length()).map { cats.getString(it) }.toSet(),
-            BootstrapProtocol.decimal(j, "max_bytes"), BootstrapProtocol.decimal(j, "max_file_bytes"), BootstrapProtocol.decimal(j, "reserve_bytes")),
-            s("snapshot"), s("state"), n("files"), n("bytes"), s("index_digest"), n("next_page"), n("received_files"), n("received_bytes"), n("sealed") == 1L, s("completion_attempt"))
+            BootstrapProtocol.decimal(j, "max_bytes"), BootstrapProtocol.decimal(j, "max_file_bytes"), BootstrapProtocol.decimal(j, "reserve_bytes"), scopeVersion(j), j.optString("tree_policy", "")),
+            s("snapshot"), s("state"), n("files"), n("bytes"), s("index_digest"), n("next_page"), n("received_files"), n("received_bytes"), n("sealed") == 1L, s("completion_attempt"),
+            if (database.version >= 3) n("total_entries") else n("files"),
+            if (database.version >= 3) n("total_directories") else 0)
     }
     private fun receiving(job: Job) {
         require(job.completionAttempt.isEmpty() && job.state !in setOf("completion_pending", "ready_for_import")) {
@@ -432,20 +454,22 @@ class InstanceBootstrapStore internal constructor(context: Context,
         check(db.update("jobs", ContentValues().apply { put("state", state) },
             "id=? AND completion_attempt='' AND state NOT IN ('completion_pending','ready_for_import')", arrayOf(id)) == 1)
     }
-    @Synchronized internal fun ready(id: String, snapshot: String, files: Long, bytes: Long, index: String) {
+    @Synchronized internal fun ready(id: String, snapshot: String, files: Long, bytes: Long, index: String,
+        entries: Long = files, directories: Long = 0) {
         val job = requireNotNull(job(id)); receiving(job)
-        require(files > 0 && bytes <= job.scope.maxBytes)
+        require(entries > 0 && files >= 0 && directories >= 0 && entries >= files && entries - files == directories &&
+            bytes in 0..job.scope.maxBytes && (job.scope.version == 2 || (entries == files && directories == 0L)))
         if (job.snapshot.isNotEmpty()) {
-            require(job.snapshot == snapshot && job.files == files && job.bytes == bytes && job.indexDigest == index) { "初始化快照发生变化" }
+            require(job.snapshot == snapshot && job.files == files && job.bytes == bytes && job.indexDigest == index && job.entries == entries && job.directories == directories) { "初始化快照发生变化" }
             return
         }
         check(db.update("jobs", ContentValues().apply {
-            put("snapshot", snapshot); put("files", files); put("bytes", bytes); put("index_digest", index); put("state", "indexing")
+            put("snapshot", snapshot); put("files", files); put("total_entries", entries); put("total_directories", directories); put("bytes", bytes); put("index_digest", index); put("state", "indexing")
         }, "id=? AND snapshot='' AND completion_attempt='' AND state NOT IN ('completion_pending','ready_for_import')", arrayOf(id)) == 1)
     }
     @Synchronized internal fun page(id: String, sequence: Long, entries: List<BootstrapProtocol.Entry>, more: Boolean) {
         val job = requireNotNull(job(id)); receiving(job)
-        val pageDigest = BootstrapFiles.digest((entries.joinToString("\n") { it.canonical() } + "\n$more").toByteArray())
+        val pageDigest = BootstrapFiles.digest((entries.joinToString("\n") { it.canonical(job.scope.version) } + "\n$more").toByteArray())
         if (sequence < job.nextPage) {
             db.rawQuery("SELECT digest FROM pages WHERE job=? AND sequence=?", arrayOf(id, sequence.toString())).use {
                 require(it.moveToFirst() && it.getString(0) == pageDigest) { "初始化页重放不一致" }
@@ -453,7 +477,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
             return
         }
         require(!job.sealed && sequence == job.nextPage && entries.size in 1..32)
-        val pageStorage = entries.sumOf { it.canonical().toByteArray(Charsets.UTF_8).size.toLong() * 8 + 16384 }
+        val pageStorage = entries.sumOf { it.canonical(job.scope.version).toByteArray(Charsets.UTF_8).size.toLong() * 8 + 16384 }
         require(privateRoot.usableSpace - job.scope.reserveBytes - job.bytes * 2 > pageStorage) { "初始化索引与独立导入空间不足" }
         var count = job.receivedFiles; var bytes = job.receivedBytes
         var previous = if (count == 0L) "" else BootstrapProtocol.key(requireNotNull(entry(id, count - 1)).path)
@@ -467,15 +491,16 @@ class InstanceBootstrapStore internal constructor(context: Context,
                 require(e.id == count && e.category in job.scope.categories && e.size <= job.scope.maxFileBytes)
                 val key = BootstrapProtocol.key(e.path)
                 require(previous.isEmpty() || BootstrapProtocol.compare(previous, key) < 0) { "初始化条目重复或乱序" }
-                require(e.size <= job.bytes - bytes && count < job.files) { "初始化内容超过声明或预算" }
-                reservePath(id, e.path)
+                require(e.size <= job.bytes - bytes && count < job.entries) { "初始化内容超过声明或预算" }
+                require(BootstrapProtocol.entry(e.json(job.scope.version), job.scope.version) == e)
+                reservePath(id, e.path, e.kind == "file", job.scope.version)
                 db.insertOrThrow("entries", null, ContentValues().apply {
-                    put("job", id); put("ordinal", e.id); put("path", e.path); put("canonical", e.canonical())
+                    put("job", id); put("ordinal", e.id); put("path", e.path); put("canonical", e.canonical(job.scope.version)); put("verified", if (e.kind == "directory") 1 else 0)
                 })
                 bytes += e.size; count++; previous = key
             }
-            if (!more) require(count == job.files && bytes == job.bytes) { "初始化清单不完整" }
-            else require(count < job.files) { "初始化清单尾页标记无效" }
+            if (!more) require(count == job.entries && bytes == job.bytes) { "初始化清单不完整" }
+            else require(count < job.entries) { "初始化清单尾页标记无效" }
             db.insertOrThrow("pages", null, ContentValues().apply { put("job", id); put("sequence", sequence); put("digest", pageDigest) })
             db.update("jobs", ContentValues().apply {
                 put("next_page", sequence + 1); put("received_files", count); put("received_bytes", bytes); put("sealed", if (more) 0 else 1)
@@ -484,16 +509,17 @@ class InstanceBootstrapStore internal constructor(context: Context,
             db.setTransactionSuccessful()
         } finally { endTransaction(database) }
     }
-    private fun reservePath(job: String, path: String) {
+    private fun reservePath(job: String, path: String, leafIsFile: Boolean, version: Int) {
         val components = path.split('/')
         for (i in components.indices) {
             val original = components.take(i + 1).joinToString("/")
-            val key = BootstrapFiles.collisionKey(original); val isFile = i == components.lastIndex
+            val key = BootstrapFiles.collisionKey(original); val isFile = leafIsFile && i == components.lastIndex
             val exists = db.rawQuery("SELECT original,file FROM paths WHERE job=? AND folded=?", arrayOf(job, key)).use {
                 if (!it.moveToFirst()) false else {
                     require(!isFile && it.getInt(1) == 0 && it.getString(0) == original) { "初始化文件或目录路径冲突" }; true
                 }
             }
+            require(version == 1 || i == components.lastIndex || exists) { "完整树缺少显式父目录" }
             if (!exists) db.insertOrThrow("paths", null, ContentValues().apply {
                 put("job", job); put("folded", key); put("original", original); put("file", if (isFile) 1 else 0)
             })
@@ -508,7 +534,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
     }
     @Synchronized internal fun entry(id: String, ordinal: Long): BootstrapProtocol.Entry? =
         db.rawQuery("SELECT canonical FROM entries WHERE job=? AND ordinal=?", arrayOf(id, ordinal.toString())).use {
-            if (it.moveToFirst()) BootstrapProtocol.entry(JSONObject(it.getString(0))) else null
+            if (it.moveToFirst()) BootstrapProtocol.entry(JSONObject(it.getString(0)), requireNotNull(job(id)).scope.version) else null
         }
     @Synchronized internal fun verified(id: String, ordinal: Long): Boolean =
         db.rawQuery("SELECT verified FROM entries WHERE job=? AND ordinal=?", arrayOf(id, ordinal.toString())).use { it.moveToFirst() && it.getInt(0) == 1 }
@@ -528,20 +554,23 @@ class InstanceBootstrapStore internal constructor(context: Context,
         require(UUID.fromString(value).toString() == value) { "初始化完成尝试标识无效" }
     }
     private fun validateComplete(database: SQLiteDatabase, id: String, job: Job) {
-        require(job.scope.job == id && job.sealed && job.snapshot.isNotEmpty() && job.files > 0 &&
-            job.receivedFiles == job.files && job.receivedBytes == job.bytes)
+        BootstrapProtocol.validateVersion(job.scope.version, job.scope.treePolicy)
+        require(job.entries >= job.files && job.entries - job.files == job.directories &&
+            (job.scope.version == 2 || job.directories == 0L))
+        require(job.scope.job == id && job.sealed && job.snapshot.isNotEmpty() && job.entries > 0 &&
+            job.receivedFiles == job.entries && job.receivedBytes == job.bytes)
         val digest = MessageDigest.getInstance("SHA-256")
-        var files = 0L; var bytes = 0L
+        var files = 0L; var bytes = 0L; var directories = 0L
         database.rawQuery("SELECT canonical,verified FROM entries WHERE job=? ORDER BY ordinal", arrayOf(id)).use { cursor ->
             while (cursor.moveToNext()) {
                 require(cursor.getInt(1) == 1) { "初始化文件尚未全部校验" }
                 val canonical = cursor.getString(0)
-                val entry = BootstrapProtocol.entry(JSONObject(canonical))
+                val entry = BootstrapProtocol.entry(JSONObject(canonical), job.scope.version)
                 require(entry.id == files && entry.category in job.scope.categories && entry.size <= job.bytes - bytes)
-                digest.update((canonical + "\n").toByteArray(Charsets.UTF_8)); files++; bytes += entry.size
+                digest.update((canonical + "\n").toByteArray(Charsets.UTF_8)); files++; if (entry.kind == "directory") directories++; bytes += entry.size
             }
         }
-        require(files == job.files && bytes == job.bytes && BootstrapProtocol.hex(digest) == job.indexDigest)
+        require(files == job.entries && files - directories == job.files && directories == job.directories && bytes == job.bytes && BootstrapProtocol.hex(digest) == job.indexDigest)
     }
     private fun sameContent(observed: Job, expected: Job) =
         observed.copy(state = expected.state, completionAttempt = expected.completionAttempt) == expected
@@ -552,17 +581,18 @@ class InstanceBootstrapStore internal constructor(context: Context,
         .put("max_bytes", job.scope.maxBytes.toString()).put("max_file_bytes", job.scope.maxFileBytes.toString())
         .put("reserve_bytes", job.scope.reserveBytes.toString()).put("next_page", job.nextPage.toString())
         .put("received_files", job.receivedFiles.toString()).put("received_bytes", job.receivedBytes.toString())
-        .put("sealed", job.sealed)).toByteArray(Charsets.UTF_8))
+        .put("sealed", job.sealed).also { if (job.scope.version == 2) it.put("entries", job.entries.toString()).put("directories", job.directories.toString()) }).toByteArray(Charsets.UTF_8))
     private fun validateSchema(database: SQLiteDatabase, version: Int) {
-        require(version in 1..2) { "不支持的初始化数据库版本" }
-        val completionColumn = if (version == 2) ",completion_attempt" else ""
+        require(version in 1..3) { "不支持的初始化数据库版本" }
+        val completionColumn = if (version >= 2) ",completion_attempt" else ""
         listOf(
             "SELECT id,scope,snapshot,state,files,bytes,index_digest,next_page,received_files,received_bytes,sealed$completionColumn FROM jobs LIMIT 0",
             "SELECT job,ordinal,path,canonical,verified FROM entries LIMIT 0",
             "SELECT job,folded,original,file FROM paths LIMIT 0",
             "SELECT job,sequence,digest FROM pages LIMIT 0",
         ).forEach { sql -> database.rawQuery(sql, null).use { it.moveToFirst() } }
-        if (version == 2) {
+        if (version == 3) database.rawQuery("SELECT total_entries,total_directories FROM jobs LIMIT 0", null).use { it.moveToFirst() }
+        if (version >= 2) {
             database.rawQuery("SELECT job,attempt,version,binding FROM completion_permits LIMIT 0", null).use { it.moveToFirst() }
         } else {
             database.rawQuery("PRAGMA table_info(jobs)", null).use {
@@ -610,8 +640,8 @@ class InstanceBootstrapStore internal constructor(context: Context,
             database.beginTransaction()
             try {
                 when (database.version) {
-                    1 -> { helper.onUpgrade(database, 1, 2); database.version = 2 }
-                    2 -> validateSchema(database, 2)
+                    1, 2 -> { helper.onUpgrade(database, database.version, 3); database.version = 3 }
+                    3 -> validateSchema(database, 3)
                     else -> error("不支持的初始化数据库版本")
                 }
                 database.setTransactionSuccessful()
@@ -655,7 +685,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
     // Import authority is always read from a separate committed view, never from
     // a writer whose COMMIT may have failed with a transaction still active.
     private fun authorizedJob(id: String): Job = reader().useOwned { database ->
-        require(database.version == 2) { "不支持的初始化数据库版本" }
+        require(database.version in 2..3) { "不支持的初始化数据库版本" }
         val job = requireNotNull(readJob(database, id))
         permitted(database, id, job)
         validateComplete(database, id, job)
@@ -688,7 +718,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
     @Synchronized internal fun completion(id: String, expected: Job, attempt: String): BootstrapCompletionState = try {
         attempt(attempt)
         reader().useOwned { database ->
-            require(database.version == 2) { "不支持的初始化数据库版本" }
+            require(database.version in 2..3) { "不支持的初始化数据库版本" }
             val observed = readJob(database, id) ?: return@useOwned BootstrapCompletionState.UNKNOWN
             if (!sameContent(observed, expected)) return@useOwned BootstrapCompletionState.UNKNOWN
             if (observed.completionAttempt.isEmpty() && observed.state !in setOf("ready_for_import", "completion_pending"))
@@ -707,7 +737,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
         openPreserving(SQLiteDatabase.OPEN_READWRITE).useOwned { database ->
             database.beginTransaction()
             try {
-                require(database.version == 2) { "不支持的初始化数据库版本" }
+                require(database.version in 2..3) { "不支持的初始化数据库版本" }
                 val job = requireNotNull(readJob(database, id))
                 require(job.completionAttempt == attempt && sameContent(job, expected))
                 validateComplete(database, id, job)
@@ -737,7 +767,12 @@ class InstanceBootstrapStore internal constructor(context: Context,
             while (c.moveToNext()) {
                 checkCancelled()
                 require(c.getInt(1) == 1)
-                val e = BootstrapProtocol.entry(JSONObject(c.getString(0)))
+                val e = BootstrapProtocol.entry(JSONObject(c.getString(0)), job.scope.version)
+                if (e.kind == "directory") {
+                    val target = BootstrapFiles.child(destination, e.path)
+                    require(!target.exists() && target.mkdir()) { "完整树目录重复或父目录缺失" }
+                    count++; continue
+                }
                 val source = content(jobId, e.id)
                 require(source.length() == e.size && BootstrapFiles.hash(source, checkCancelled) == e.digest) { "已收文件发生变化" }
                 BootstrapFiles.copyNew(source, destination, e.path, checkCancelled)
@@ -746,7 +781,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
                 count++
             }
         }
-        require(count == job.files)
+        require(count == job.entries)
         return destination
     }
     @Synchronized fun verifiedDescriptor(jobId: String, check: () -> Unit = {}): BootstrapVerifiedJob {
@@ -759,17 +794,18 @@ class InstanceBootstrapStore internal constructor(context: Context,
             while (cursor.moveToNext()) {
                 check(); require(cursor.getInt(1) == 1)
                 val canonical = cursor.getString(0)
-                val entry = BootstrapProtocol.entry(JSONObject(canonical))
+                val entry = BootstrapProtocol.entry(JSONObject(canonical), job.scope.version)
                 require(entry.id == count && entry.size <= job.bytes - bytes)
                 val category = requireNotNull(categories[entry.category])
-                category[0]++; category[1] += entry.size
+                if (entry.kind == "file") category[0]++; category[1] += entry.size
                 digest.update((canonical + "\n").toByteArray(Charsets.UTF_8)); count++; bytes += entry.size
             }
         }
-        require(count == job.files && bytes == job.bytes && BootstrapProtocol.hex(digest) == job.indexDigest)
+        require(count == job.entries && bytes == job.bytes && BootstrapProtocol.hex(digest) == job.indexDigest)
         return BootstrapVerifiedJob(jobId, job.scope.peer, job.scope.mapping, job.scope.root, job.snapshot,
-            job.scope.digest(), job.indexDigest, count, bytes,
-            categories.toSortedMap().map { BootstrapCategorySummary(it.key, it.value[0], it.value[1]) })
+            job.scope.digest(), job.indexDigest, job.files, bytes,
+            categories.toSortedMap().map { BootstrapCategorySummary(it.key, it.value[0], it.value[1]) },
+            job.scope.version, job.scope.treePolicy, job.entries, job.directories)
     }
 
     @Synchronized fun verifyMaterialized(jobId: String, directory: File, generatedDependencies: Boolean = false, check: () -> Unit = {}) {
@@ -783,35 +819,47 @@ class InstanceBootstrapStore internal constructor(context: Context,
     }
 
     private fun verifyProjection(jobId: String, directory: File, prefix: String, generatedDependencies: Boolean, check: () -> Unit) {
+        val job = requireNotNull(job(jobId))
+        val v2 = job.scope.version == 2
         require(directory.isDirectory && !Files.isSymbolicLink(directory.toPath()))
-        var expectedCount = 0L
+        var expectedCount = 0L; var expectedDirectories = 0L
         db.rawQuery("SELECT canonical FROM entries WHERE job=? ORDER BY ordinal", arrayOf(jobId)).use { cursor ->
             while (cursor.moveToNext()) {
                 check()
-                val entry = BootstrapProtocol.entry(JSONObject(cursor.getString(0)))
+                val entry = BootstrapProtocol.entry(JSONObject(cursor.getString(0)), job.scope.version)
                 val relative = if (prefix.isEmpty()) entry.path else bootstrapDataRelative(entry.path) ?: continue
                 val target = BootstrapFiles.child(directory, relative)
-                require(target.length() == entry.size && BootstrapFiles.hash(target, check) == entry.digest) { "独立导入副本与已核验快照不符" }
-                expectedCount++
+                if (entry.kind == "directory") {
+                    require(target.isDirectory && !Files.isSymbolicLink(target.toPath())) { "完整树目录缺失或已替换" }
+                    expectedDirectories++
+                } else {
+                    require(target.isFile && !Files.isSymbolicLink(target.toPath()) && target.length() == entry.size &&
+                        BootstrapFiles.hash(target, check) == entry.digest) { "独立导入副本与已核验快照不符" }
+                    expectedCount++
+                }
             }
         }
-        var actualCount = 0L
+        var actualCount = 0L; var actualDirectories = 0L
         Files.walkFileTree(directory.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
             override fun preVisitDirectory(path: java.nio.file.Path, attributes: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
-                check()
-                if (generatedDependencies && path != directory.toPath() && directory.toPath().relativize(path).toString() == "node_modules")
+                check(); require(attributes.isDirectory && !attributes.isSymbolicLink)
+                if (!v2 && generatedDependencies && path != directory.toPath() && directory.toPath().relativize(path).toString() == "node_modules")
                     return java.nio.file.FileVisitResult.SKIP_SUBTREE
+                if (path != directory.toPath()) {
+                    actualDirectories++
+                    if (v2) require(actualDirectories <= expectedDirectories) { "完整树包含未经核验的附加目录" }
+                }
                 return java.nio.file.FileVisitResult.CONTINUE
             }
             override fun visitFile(path: java.nio.file.Path, attributes: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
                 check(); require(attributes.isRegularFile && !attributes.isSymbolicLink) { "独立导入包含非普通文件" }
                 val relative = directory.toPath().relativize(path).toString().replace(File.separatorChar, '/')
-                if (generatedDependencies && relative == ".stsync-dependencies-ready") return java.nio.file.FileVisitResult.CONTINUE
+                if (!v2 && generatedDependencies && relative == ".stsync-dependencies-ready") return java.nio.file.FileVisitResult.CONTINUE
                 actualCount++; require(actualCount <= expectedCount) { "独立导入包含未经核验的附加文件" }
                 return java.nio.file.FileVisitResult.CONTINUE
             }
         })
-        require(actualCount == expectedCount)
+        require(actualCount == expectedCount && (!v2 || actualDirectories == expectedDirectories))
     }
 
     @Synchronized fun materializeData(jobId: String, destination: File, check: () -> Unit = {}): File {
@@ -822,8 +870,13 @@ class InstanceBootstrapStore internal constructor(context: Context,
         db.rawQuery("SELECT canonical FROM entries WHERE job=? ORDER BY ordinal", arrayOf(jobId)).use { cursor ->
             while (cursor.moveToNext()) {
                 check()
-                val entry = BootstrapProtocol.entry(JSONObject(cursor.getString(0)))
+                val entry = BootstrapProtocol.entry(JSONObject(cursor.getString(0)), requireNotNull(job(jobId)).scope.version)
                 val relative = bootstrapDataRelative(entry.path) ?: continue
+                if (entry.kind == "directory") {
+                    val target = BootstrapFiles.child(destination, relative)
+                    require(!target.exists() && target.mkdir()) { "完整资料树目录重复或父目录缺失" }
+                    continue
+                }
                 require(privateRoot.usableSpace - job.scope.reserveBytes > entry.size) { "独立资料副本空间不足" }
                 val blob = content(jobId, entry.id)
                 require(blob.length() == entry.size && BootstrapFiles.hash(blob, check) == entry.digest)

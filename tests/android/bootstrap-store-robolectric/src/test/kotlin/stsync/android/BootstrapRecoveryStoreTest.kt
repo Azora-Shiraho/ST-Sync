@@ -465,7 +465,7 @@ class BootstrapRecoveryStoreTest {
 
     @Test fun readerFailureCleanupCloseFailureIsRememberedEvenWhenReadErrorWins() {
         fixture()
-        mutate { it.version = 3 }
+        mutate { it.version = 4 }
         val before = hashes()
         val marker = IllegalStateException("injected cleanup close")
         var calls = 0
@@ -519,7 +519,7 @@ class BootstrapRecoveryStoreTest {
             database.close()
             // Advance the disposable fixture after preflight, before the actual
             // writer opens, so its own version check fails under its write lock.
-            if (calls == 1) mutate { it.version = 3 }
+            if (calls == 1) mutate { it.version = 4 }
         }
         val failure = rejects { fault.job(id) }
         assertNotSame(marker, failure)
@@ -530,7 +530,7 @@ class BootstrapRecoveryStoreTest {
             assertEquals(2, calls); assertTrue(handle.isOpen)
         } finally { handle.close() }
         assertClosePermanentlyUncertain(fault)
-        inspect { assertEquals(3, it.version) }
+        inspect { assertEquals(4, it.version) }
     }
 
     @Test fun normalCloseReturnWithRealOutstandingReferenceIsPermanentlyUncertain() {
@@ -624,7 +624,7 @@ class BootstrapRecoveryStoreTest {
 
     @Test fun preflightRefusalBeforeHelperEntryDoesNotInventCloseUncertainty() {
         fixture()
-        mutate { it.version = 3 }
+        mutate { it.version = 4 }
         val before = hashes()
         val fault = InstanceBootstrapStore(context)
         rejects { fault.job(id) }

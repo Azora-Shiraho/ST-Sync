@@ -11,7 +11,8 @@ import java.util.UUID
 data class BootstrapCategorySummary(val category: String, val files: Long, val bytes: Long)
 data class BootstrapVerifiedJob(val jobId: String, val peerId: String, val mappingId: String, val rootId: String,
     val snapshotId: String, val scopeDigest: String, val indexDigest: String, val files: Long, val bytes: Long,
-    val categories: List<BootstrapCategorySummary>)
+    val categories: List<BootstrapCategorySummary>, val version: Int = 1, val treePolicy: String = "",
+    val entries: Long = files, val directories: Long = 0)
 
 internal interface BootstrapImportSource {
     fun describe(jobId: String, check: () -> Unit): BootstrapVerifiedJob
@@ -35,6 +36,9 @@ class BootstrapImportAdapter internal constructor(private val root: File, privat
 
     fun prepare(jobId: String, checkCancelled: () -> Unit = {}): Prepared {
         val job = source.describe(jobId, checkCancelled)
+        BootstrapProtocol.validateVersion(job.version, job.treePolicy)
+        require(job.entries >= job.files && job.entries - job.files == job.directories &&
+            (job.version == 2 || job.directories == 0L))
         checkCancelled()
         require(root.mkdirs() || root.isDirectory)
         val id = UUID.randomUUID().toString()
@@ -50,6 +54,8 @@ class BootstrapImportAdapter internal constructor(private val root: File, privat
             .put("scope_digest", job.scopeDigest).put("index_digest", job.indexDigest)
             .put("peer_id", job.peerId).put("mapping_id", job.mappingId).put("root_id", job.rootId)
             .put("total_files", job.files.toString()).put("total_bytes", job.bytes.toString())
+        if (job.version == 2) proof.put("version", 2).put("tree_policy", job.treePolicy)
+            .put("total_entries", job.entries.toString()).put("total_directories", job.directories.toString())
         val marker = File(attempt, "prepared.json")
         Files.newOutputStream(marker.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use {
             it.write(proof.toString().toByteArray(Charsets.UTF_8))
@@ -72,6 +78,10 @@ class BootstrapImportAdapter internal constructor(private val root: File, privat
             proof.getString("scope_digest") == job.scopeDigest && proof.getString("index_digest") == job.indexDigest &&
             proof.getString("peer_id") == job.peerId && proof.getString("mapping_id") == job.mappingId && proof.getString("root_id") == job.rootId &&
             BootstrapProtocol.decimal(proof, "total_files") == job.files && BootstrapProtocol.decimal(proof, "total_bytes") == job.bytes) { "独立导入凭据与原作业不符" }
+        BootstrapProtocol.validateVersion(job.version, job.treePolicy)
+        if (job.version == 2) require(BootstrapProtocol.wireVersion(proof) == 2 && proof.getString("tree_policy") == job.treePolicy &&
+            BootstrapProtocol.decimal(proof, "total_entries") == job.entries && BootstrapProtocol.decimal(proof, "total_directories") == job.directories)
+        else require(!proof.has("version") && !proof.has("tree_policy") && !proof.has("total_entries") && !proof.has("total_directories"))
         val tree = BootstrapFiles.child(attempt, "source")
         source.verify(jobId, tree, generatedDependencies, checkCancelled)
         // The data copy is independently verified by a source-relative projection.
