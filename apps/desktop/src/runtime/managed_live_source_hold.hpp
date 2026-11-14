@@ -75,6 +75,12 @@ private:
     QByteArray m_restartBrowserState;
     std::uint64_t m_restartSpecRevision{0},m_restartGeneration{0},m_restartIntentVersion{0};
     bool m_restartStopping{false},m_restartStarting{false},m_restartAttempted{false};
+    void restart_attention(const QString& text);
+    bool m_failureRecovery{false};
+    QString m_recoveryJob,m_recoveryDigest;
+    std::optional<NativeShareMapping> m_recoveryMapping;
+    std::shared_ptr<const NativeShareStore> m_recoveryGrants;
+    std::function<void()> m_recoveryDone;
     void release();
     QPointer<TavernRunner> m_runner;
     QPointer<TaskController> m_tasks;
