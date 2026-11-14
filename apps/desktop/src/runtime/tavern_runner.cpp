@@ -707,8 +707,15 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
             if(!receive(chunk) || chunk.size()!=7 || chunk["kind"]!="private-browser-state-chunk-v1" ||
                chunk["job"]!=state.job || !chunk["offset"].isDouble() ||
                chunk["offset"].toDouble()!=static_cast<double>(offset) || !chunk["totalBytes"].isDouble() ||
-               !chunk["sha256"].isString() || !chunk["dataBase64"].isString())
-                return reject(QStringLiteral("浏览器状态块绑定不匹配。"));
+               !chunk["sha256"].isString() || !chunk["dataBase64"].isString()) {
+                QString tag=QString::fromStdString(failure);
+                if(tag.isEmpty()) {
+                    const auto kind=chunk.value("kind").toString();
+                    tag=(kind=="private-command-rejected"||kind=="private-command-failed"||kind=="private-command-invalidated")
+                        ? kind : QStringLiteral("chunk-fields-or-binding");
+                }
+                return reject(QStringLiteral("浏览器状态块绑定不匹配（%1）。").arg(tag));
+            }
             const double total=chunk["totalBytes"].toDouble();
             if(total<1 || total>maxStateBytes || total!=static_cast<double>(static_cast<qint64>(total)))
                 return reject(QStringLiteral("浏览器状态大小无效。"));
