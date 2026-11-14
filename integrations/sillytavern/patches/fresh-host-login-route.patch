@@ -1,0 +1,55 @@
+--- a/src/stsync/pinned-authorization.mjs
++++ b/src/stsync/pinned-authorization.mjs
+@@ -105,11 +105,18 @@
+         delete request.session.stsyncDocumentSession;
+     } catch(e){terminate('password-login-unconfirmed');throw e;}
+ }
++function needsPasswordLogin(request) {
++    if(!enabled || state!=='ready' || !request.user?.profile || !request.session)return false;
++    const existing=sessions.get(request.session.stsyncAuthorization);
++    return !existing || existing.expires<=Date.now();
++}
+ function observeRequest(request) {
+     if(!enabled)return;
+     // Missing/previous-boot grants are a reauthentication case, not host corruption.
+     // Ordinary auth/CSRF/static bootstrap can proceed without candidate authority.
+     if(state!=='ready' || !sessions.has(request.session?.stsyncAuthorization))return false;
++    const existing=sessions.get(request.session.stsyncAuthorization);
++    if(existing.expires<=Date.now()){revoke(existing);return false;}
+     try{
+         const r=record(request);
+         if(!request.user?.profile || fingerprint(request.user.profile)!==r.fingerprint)throw deny();
+@@ -149,5 +156,5 @@
+     if(!listeners.has(listener) && listeners.size>=listenerLimit){terminate('listener-budget-exhausted');throw deny();}
+     listeners.add(listener);return ()=>listeners.delete(listener);
+ }
+-export const pinnedAuthorization=Object.freeze({initialize,acceptPasswordLogin,observeRequest,bindDocument,current,retireDocument,logout,terminate,subscribe,beforeWriterFence,
++export const pinnedAuthorization=Object.freeze({initialize,acceptPasswordLogin,observeRequest,needsPasswordLogin,bindDocument,current,retireDocument,logout,terminate,subscribe,beforeWriterFence,
+     get enabled(){return enabled;},get state(){return state;}});
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -306,6 +306,12 @@
+         return response.redirect(redirectUrl);
+     }
+ 
++    // A normal login cookie cannot authorize a document in a new managed boot.
++    // Only the fresh, unused host may ask for password reauthentication here.
++    if (stsyncPrivateHost?.replacementAllowed() && stsyncPageFence?.diagnostic.documents === 0 && pinnedAuthorization.needsPasswordLogin(request)) {
++        response.set('Cache-Control', 'no-store');
++        return response.redirect('/login');
++    }
+     if (stsyncPageReplacement?.gate(request,response)) return;
+     if (stsyncPageFence || stsyncRestorePageSession) {
+         try {
+--- a/public/scripts/stsync-page-replacement.js
++++ b/public/scripts/stsync-page-replacement.js
+@@ -14,7 +14,8 @@
+  const arm=await fetch('/api/stsync-page-replacement/arm',{method:'POST',credentials:'same-origin',cache:'no-store',headers,body:JSON.stringify(saved)});
+  if(!arm.ok)throw Error('replacement-arm-denied');
+  let hidden=false;
+- addEventListener('beforeunload',event=>{try{assertOfflinePageReplacementIdle();}catch{event.preventDefault();event.returnValue='';}});
++ const guardCodes=new Set(['replacement-browser-busy','replacement-save-busy','replacement-generation-busy','replacement-edit-busy','replacement-cache-busy','replacement-storage-busy','replacement-account-busy','replacement-draft-busy','replacement-events-busy']);
++ addEventListener('beforeunload',event=>{try{assertOfflinePageReplacementIdle();}catch(error){console.warn('ST-Sync: '+(guardCodes.has(error?.message)?error.message:'replacement-scope-blocked'));event.preventDefault();event.returnValue='';}});
+  addEventListener('pagehide',()=>{
+   if(hidden)return;hidden=true;
+   try {
