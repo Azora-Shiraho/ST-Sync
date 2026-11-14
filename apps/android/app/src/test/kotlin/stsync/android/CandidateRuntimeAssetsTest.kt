@@ -66,12 +66,12 @@ class CandidateRuntimeAssetsTest {
         rejected { install() }
     }
 
-    @Test fun exactCandidateAppliesAll77OutputsAndReloadVerifiesThem() {
+    @Test fun exactCandidateAppliesAll79OutputsAndReloadVerifiesThem() {
         install()
         CandidateRuntimeAssets.load(context).verifyInstalled(source)
         val baseline = JSONObject(assets.getValue("candidate-baseline.json").toString(Charsets.UTF_8))
         val files = baseline.getJSONArray("files")
-        assertEquals(77, files.length())
+        assertEquals(79, files.length())
         for (i in 0 until files.length()) assertTrue(File(source, files.getJSONObject(i).getString("path")).isFile)
         assertFalse(JSONObject(File(source, CandidateRuntimeAssets.MARKER_NAME).readText()).getBoolean("production_enabled"))
         assertTrue(JSONObject(File(source, CandidateRuntimeAssets.MARKER_NAME).readText()).getBoolean("partial_tree"))
@@ -80,7 +80,7 @@ class CandidateRuntimeAssetsTest {
     @Test fun twentyFirstPatchPreservesQualificationAndInstallsPrivateParent() {
         install()
         val baseline = JSONObject(assets.getValue("candidate-baseline.json").toString(Charsets.UTF_8))
-        assertEquals(37, baseline.getJSONArray("patches").length())
+        assertEquals(38, baseline.getJSONArray("patches").length())
         val main = File(source, "src/server-main.js").readText()
         assertTrue(main.contains("await stsyncScopedServerDrain.stopAndDrain();"))
         assertTrue(main.contains("process.exit(failedExit ? 1 : 0);"))

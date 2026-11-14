@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter} from 'node:events';import path from 'node:path';import {pathToFileURL} from 'node:url';
 const {createPinnedPrivateCommandHost}=await import(pathToFileURL(path.join(process.env.STSYNC_PATCHED_TREE,'src/stsync/pinned-scoped-command.mjs')));
 function fixture({accepts=()=>true}={}){const channel=new EventEmitter();Object.assign(channel,{connected:true,channel:{},send(v,done){sent.push(v);done?.();return true;}});const sent=[],begins=[];let cancelled=0,stops=0,closed=0;let resolve,reject;const result=new Promise((a,b)=>{resolve=a;reject=b;});result.catch(()=>{});const receipt={};
- const pageFence={controlDocument(document,user,session){assert.equal(document,'D'.repeat(43));assert.equal(user,'alice');assert.equal(session,'session');return {document,user,session,bootId:'boot'};},closeAdmission(){closed++;}};
- const command={begin(args){begins.push(args);return {result,accepts,cancel(){cancelled++;reject(Error('cancel'));}};}};
+ const pageFence={isCurrent(){return true;},controlDocument(document,user,session){assert.equal(document,'D'.repeat(43));assert.equal(user,'alice');assert.equal(session,'session');return {document,user,session,bootId:'boot'};},closeAdmission(){closed++;}};
+ const command={state:'open',begin(args){begins.push(args);return {result,accepts,cancel(){cancelled++;reject(Error('cancel'));}};}};
  const server={async stopAndDrain(){stops++;}};const host=createPinnedPrivateCommandHost({command,pageFence,server,channel,randomToken:()=> 'H'.repeat(43)});
  const register=()=>host.register({user:{profile:{handle:'alice'}},session:{stsyncDocumentSession:'session'}},'<head><meta name="stsync-page-ticket" content="'+ 'D'.repeat(43)+'">');
  return {host,channel,sent,begins,register,resolve:()=>resolve(receipt),get stops(){return stops;},get closed(){return closed;},get cancelled(){return cancelled;}};
@@ -66,3 +66,5 @@ test('late synchronous recheck fails even before timeout callback executes', asy
  f.channel.emit('message',{kind:'recheck-scoped',job:'test'});
  assert.equal(f.sent.at(-1).current,false);assert.equal(f.closed,1);
 });
+
+test('current page lookup binds challenge and user before capture',()=>{const f=fixture();f.register();const challenge='C'.repeat(43);f.channel.emit('message',{kind:'request-current-page-v1',user:'alice',challenge});assert.deepEqual(f.sent.at(-1),{kind:'private-current-page-v1',user:'alice',page:'H'.repeat(43),challenge,productionEligible:false});f.channel.emit('message',{kind:'request-current-page-v1',user:'other',challenge});assert.equal(f.sent.at(-1).page,null);});

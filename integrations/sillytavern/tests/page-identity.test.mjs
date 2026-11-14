@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {EventEmitter} from 'node:events';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
@@ -21,7 +22,7 @@ const extract = (text, start, end) => {
     return text.slice(a, b).replace(/export /g, '');
 };
 const getToken = html => html.match(/name="stsync-page-ticket" content="([A-Za-z0-9_-]{43})"/)[1];
-const response = () => ({ statusCode: 200, body: undefined, headers: {},
+const response = () => Object.assign(new EventEmitter(), { statusCode: 200, body: undefined, headers: {},
     status(value) { this.statusCode = value; return this; }, json(value) { this.body = value; return this; },
     set(name, value) { this.headers[name.toLowerCase()] = value; return this; },
     vary(value) { this.headers.vary = value; return this; }, type(value) { this.headers.type = value; return this; },
@@ -45,7 +46,7 @@ function actualServerHooks(fence, shouldRedirectToLogin = () => false) {
     // Explicit report/control-disabled boundary: these tests cover the page/write gate only.
     const context = { process: { env: {} }, cliArgs: {},
         createPinnedScopedCommandControl() { assert.fail('Disabled command boundary must not construct a transport'); },
-        stsyncControl: null, stsyncControlEnabled: false, stsyncPageFence: fence, cacheBuster: { middleware() {} }, shouldRedirectToLogin,
+        stsyncPageReplacement:null, stsyncRestorePageSession:null, stsyncRestoreEnabled:false, stsyncControl: null, stsyncControlEnabled: false, stsyncPageFence: fence, cacheBuster: { middleware() {} }, shouldRedirectToLogin,
         fs: { promises: { readFile: async () => template } }, path: { join: (...parts) => parts.join('/') }, serverDirectory: '/offline',
         requireLoginMiddleware: login,
         app: { get: (registeredPaths, _, handler) => { paths = registeredPaths; route = handler; }, use: handler => { if (handler !== login) gate = handler; } },
@@ -57,7 +58,7 @@ function actualServerHooks(fence, shouldRedirectToLogin = () => false) {
         + extract(serverMain, 'const stsyncPrivateHost =', '// Start only after host'), context);
     assert.equal(vm.runInContext('stsyncCommandEnabled', context), false);
     assert.equal(vm.runInContext('stsyncCommand', context), null);
-    vm.runInContext(extract(serverMain, 'app.get(stsyncPageFence ?', '\n// Callback endpoint') + '\n'
+    vm.runInContext(extract(serverMain, 'app.get((stsyncPageFence || stsyncRestorePageSession) ?', '\n// Callback endpoint') + '\n'
         + extract(serverMain, 'app.use(requireLoginMiddleware);', "app.post('/api/ping'"), context);
     return { route, gate, paths };
 }
@@ -158,7 +159,7 @@ test('isolated HTTP root and real file endpoint refuse missing/stale headers bef
     const fence = new CandidatePageFence(); const hooks = actualServerHooks(fence); const session = {}; let writes = 0;
     const server = createServer(async (req, res) => {
         req.user = { profile: { handle: 'fixture-user' } }; req.session = session;
-        const reply = { status(code) { res.statusCode = code; return this; }, set(name, value) { res.setHeader(name, value); return this; },
+        const reply = { once:(name,callback)=>res.once(name,callback), status(code) { res.statusCode = code; return this; }, set(name, value) { res.setHeader(name, value); return this; },
             vary(value) { res.setHeader('Vary', value); return this; }, type() { return this; },
             send(value) { res.end(value); return this; }, json(value) { res.end(JSON.stringify(value)); return this; } };
         if (req.url === '/') return hooks.route(req, reply);

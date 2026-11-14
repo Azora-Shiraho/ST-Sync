@@ -1,0 +1,389 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -1,3 +1,4 @@
++import { assertCoreReplacementIdle } from './scripts/stsync-core-event-profile.js';
+ // ST-Sync modification, 2026-11-08: strict save outcomes.
+ import {
+     showdown,
+@@ -13101,3 +13102,16 @@
+         drainEvents: drainCoreGenerationEvents, abortEvents: abortCoreGenerationEvents,
+         documentIdentity: capturedDocument, currentDocument: () => document });
+ }
++
++export function assertOfflinePageReplacementIdle() {
++ assertOfflineGenerationStartupScope();
++ if (!settingsReady || stsyncBrowserBindingsClaimed || activeNormalGeneration || is_send_press || streamingProcessor || this_edit_mes_id !== -1 || $('.mes .edit_textarea, .mes .reasoning_edit_textarea').length) throw Error('replacement-browser-busy');
++ assertCoreReplacementIdle();
++ for (const participant of [coreSaveScheduler,normalGenerationLifecycle,editCompletionGate,browserCacheParticipant,draftStorageParticipant,accountStorageParticipant,coreStorageParticipant]) participant.assertReplacementIdle();
++}
++export function sealOfflinePageReplacement() {
++ assertOfflinePageReplacementIdle();
++ const draft=draftStorageParticipant.sealReplacementDraft();
++ coreSaveScheduler.stop();normalGenerationLifecycle.stop();browserCacheParticipant.stop();accountStorageParticipant.stop();coreStorageParticipant.stop();abortCoreGenerationEvents(Error('page-replaced'));
++ return draft;
++}
+--- a/public/scripts/stsync-browser-storage.js
++++ b/public/scripts/stsync-browser-storage.js
+@@ -73,6 +73,7 @@
+         try { return await task; } finally { pending.delete(task); }
+     }
+     const lifecycle = Object.freeze({
++        assertReplacementIdle() { requireEnabled(); if (closed || failed || sealed || invoking || pending.size) throw Error("replacement-cache-busy"); },
+         get active() { return enabledAtImport; },
+         get closed() { return closed; },
+         stop() { requireEnabled(); closed = true; },
+--- a/public/scripts/stsync-cache-participant.js
++++ b/public/scripts/stsync-cache-participant.js
+@@ -6,6 +6,7 @@
+ let receipt;
+ let proofs;
+ export const browserCacheParticipant = Object.freeze({
++    assertReplacementIdle() { for (const writer of writers) writer.assertReplacementIdle(); },
+     stop() { for (const writer of writers) writer.stop(); },
+     abort(error) { receipt = undefined; for (const writer of writers) writer.abort(error); },
+     async drain(options) {
+--- a/public/scripts/stsync-core-event-profile.js
++++ b/public/scripts/stsync-core-event-profile.js
+@@ -304,3 +304,9 @@
+     if (s.phase !== 'open') reject(s, 'core-profile-capture-admission-closed');
+     assertContext(s);
+ }
++
++export function assertCoreReplacementIdle() {
++ const s=state(shared); healthy(s);
++ if (!['ready','open'].includes(s.phase) || s.depth || s.tasks.size) throw Error('replacement-events-busy');
++ if (s.phase==='open') assertContext(s);
++}
+--- a/public/scripts/stsync-core-storage.js
++++ b/public/scripts/stsync-core-storage.js
+@@ -67,6 +67,7 @@
+ }
+ export const coreStorageParticipant = Object.freeze({
+     active,
++    assertReplacementIdle() { if (!active || closed || failed || invoking) throw Error("replacement-storage-busy"); identity(); verify(); },
+     stop() { if (!active) throw new Error('core-storage-profile-unavailable'); return guarded(() => { closed = true; }); },
+     abort(error) { fail(error); },
+     drain() { if (!active) throw new Error('core-storage-profile-unavailable'); return guarded(() => {
+--- a/public/scripts/stsync-draft-storage.js
++++ b/public/scripts/stsync-draft-storage.js
+@@ -55,6 +55,18 @@
+     }
+     return Object.freeze({
+         active: enabled,
++        assertReplacementIdle() { check(); if (!enabled || closed || invoking || !binding) throw Error('replacement-draft-busy'); current(snapshot()); },
++        restoreReplacementDraft(value) { return guarded(() => {
++            if (!enabled || closed || !binding || !value) throw Error('replacement-draft-restore-unavailable');
++            const now=snapshot();current(now);
++            if (value.user!==now.user || value.chat!==now.chat || value.key!==now.key || typeof value.value!=='string') throw Error('replacement-draft-context-mismatch');
++            now.input.value=value.value;accept();flush();
++        }); },
++        sealReplacementDraft() { return guarded(() => {
++            if (!enabled || closed || !binding) throw Error('replacement-draft-unavailable');
++            accept(); flush(); closed = true; sealed = true;
++            return Object.freeze({user:finalSnapshot.user,chat:finalSnapshot.chat,key:finalSnapshot.key,value:finalSnapshot.value});
++        }); },
+         bind(input) {
+             if (!enabled) return;
+             return guarded(() => {
+--- a/public/scripts/stsync-generation-ownership.js
++++ b/public/scripts/stsync-generation-ownership.js
+@@ -55,6 +55,7 @@
+             if (closed) return Promise.reject(new Error('generation-admission-closed'));
+             return launch(operation);
+         },
++        assertReplacementIdle() { if (closed || failed || roots.size || synchronousDepth) throw Error("replacement-generation-busy"); },
+         stop() { closed = true; },
+         async drain({ timeoutMs = 1000 } = {}) {
+             if (synchronousDepth) { const error = new Error('generation-reentrant-drain'); latch(error); throw error; }
+@@ -76,6 +77,7 @@
+ const normalGeneration = createGenerationOwnership();
+ export const generationOwnership = normalGeneration.access;
+ export const normalGenerationLifecycle = Object.freeze({
++    assertReplacementIdle: normalGeneration.controller.assertReplacementIdle,
+     stop: normalGeneration.controller.stop,
+     drain: normalGeneration.controller.drain,
+ });
+--- /dev/null
++++ b/public/scripts/stsync-page-replacement.js
+@@ -0,0 +1,28 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Same-tab one-time handoff only; never included in the continuity sidecar.
++import { getRequestHeaders, assertOfflinePageReplacementIdle, sealOfflinePageReplacement } from '../script.js';
++import { draftStorageParticipant } from './RossAscends-mods.js';
++const key='stsync-page-replacement-v1';
++export async function installPageReplacement() {
++ const page=document.querySelector('meta[name="stsync-page-ticket"]')?.content;
++ if(!/^[A-Za-z0-9_-]{43}$/.test(page))throw Error('replacement-page-required');
++ const previous=JSON.parse(sessionStorage.getItem(key)||'null');
++ if(previous?.draft&&previous.page!==page)draftStorageParticipant.restoreReplacementDraft(previous.draft);
++ const bytes=crypto.getRandomValues(new Uint8Array(32));const secret=btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
++ const saved={page,secret};sessionStorage.setItem(key,JSON.stringify(saved));
++ const headers=getRequestHeaders();
++ const arm=await fetch('/api/stsync-page-replacement/arm',{method:'POST',credentials:'same-origin',cache:'no-store',headers,body:JSON.stringify(saved)});
++ if(!arm.ok)throw Error('replacement-arm-denied');
++ let hidden=false;
++ addEventListener('beforeunload',event=>{try{assertOfflinePageReplacementIdle();}catch{event.preventDefault();event.returnValue='';}});
++ addEventListener('pagehide',()=>{
++  if(hidden)return;hidden=true;
++  try {
++   const draft=sealOfflinePageReplacement();
++   sessionStorage.setItem(key,JSON.stringify({...saved,draft}));
++   if(sessionStorage.getItem(key)!==JSON.stringify({...saved,draft}))throw Error('replacement-storage-unconfirmed');
++   void fetch('/api/stsync-page-replacement/release',{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,headers,body:JSON.stringify(saved)}).catch(()=>{});
++  }catch{ /* No safe handoff: the old server identity remains the only writer. */ }
++ });
++ addEventListener('pageshow',event=>{if(event.persisted&&hidden)location.reload();});
++}
+--- a/public/scripts/stsync-save-scheduler.js
++++ b/public/scripts/stsync-save-scheduler.js
+@@ -16,6 +16,7 @@
+ const latch = reason => (failure ||= failed(reason));
+ export const coreSaveScheduler = Object.freeze({
+     get active() { return active; },
++    assertReplacementIdle() { if (!active || stopped || failure || executing || queued.size || unresolved.size || !validEpoch()) throw Error("replacement-save-busy"); },
+     ordinary() { ordinaryUsed = true; },
+     enable(options) {
+         if (active || ordinaryUsed || !options || typeof options.currentEpoch !== 'function'
+--- a/public/scripts/stsync-scoped-command-entry.js
++++ b/public/scripts/stsync-scoped-command-entry.js
+@@ -14,6 +14,8 @@
+     inputFence.activate();
+     await startOfflineGenerationStartup();
+     inputFence.assertOpen();
++    const {installPageReplacement}=await import('./stsync-page-replacement.js');
++    await installPageReplacement();
+ } catch (error) { inputFence.abort(error); throw error; }
+ let claimed = false;
+ // Trusted private loader calls this only after actual APP_READY and a supported
+--- a/public/scripts/sync-edit-completion.js
++++ b/public/scripts/sync-edit-completion.js
+@@ -14,6 +14,7 @@
+     }
+     return Object.freeze({
+         assert,
++        assertReplacementIdle() { if (frozen || active || created) throw Error("replacement-edit-busy"); },
+         enter() {
+             assert();
+             active++;
+--- a/public/scripts/util/AccountStorage.js
++++ b/public/scripts/util/AccountStorage.js
+@@ -124,6 +124,7 @@
+     });
+ }
+ export const accountStorageParticipant = Object.freeze({
++    assertReplacementIdle() { if (closed || failed || invoking || !initialized || persisted !== revision) throw Error("replacement-account-busy"); bindUser(); },
+     stop() { return guarded(() => { if (!initialized) throw new Error('account-not-initialized'); bindUser(); closed = true; }); },
+     abort(error) { fail(error); },
+     async drain() {
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -4,6 +4,7 @@
+ import { createHeartbeatLifecycle, HEARTBEAT_SCOPE } from './stsync/heartbeat-lifecycle.mjs';
+ import { pinnedAuthorization } from './stsync/pinned-authorization.mjs';
+ import { router as stsyncUsersPrivateRouter } from './endpoints/users-private.js';
++import { createPageReplacement } from './stsync/page-replacement.mjs';
+ import { selectPrivateParentChannel } from './stsync/private-parent-channel.mjs';
+ import { createPinnedScopedCommandControl, createPinnedPrivateCommandHost } from './stsync/pinned-scoped-command.mjs';
+ import { installScopedCommandBodyGuard } from './stsync/scoped-command-control.mjs';
+@@ -182,6 +183,7 @@
+ const stsyncPrivateHost = stsyncPrivateHostEnabled ? createPinnedPrivateCommandHost({ command: stsyncCommand, pageFence: stsyncPageFence, server: stsyncScopedServerDrain, channel: stsyncPrivateChannel, randomToken: () => stsyncRandomBytes(32).toString('base64url') }) : null;
+ // Start only after host message/disconnect listeners are installed.
+ if (stsyncPrivateChannel?.transport === 'owned-windows-pipe-v1') stsyncPrivateChannel.start();
++const stsyncPageReplacement=stsyncPrivateHost?createPageReplacement({pageFence:stsyncPageFence,host:stsyncPrivateHost,origin:process.env.STSYNC_OFFLINE_CONTROL_ORIGIN}):null;
+ const app = express();
+ if(stsyncRequests)app.use(stsyncRequests.middleware);
+ app.use(helmet({
+@@ -304,6 +306,7 @@
+         return response.redirect(redirectUrl);
+     }
+ 
++    if (stsyncPageReplacement?.gate(request,response)) return;
+     if (stsyncPageFence || stsyncRestorePageSession) {
+         try {
+             const template = await fs.promises.readFile(path.join(serverDirectory, 'public', 'index.html'), 'utf8');
+@@ -349,6 +352,7 @@
+ // Already behind cookie-session, setUserData and csrf-sync; before writer fencing.
+ if (stsyncControl) app.use('/api/stsync-control', stsyncControl.handle);
+ if (stsyncCommand) app.use('/api/stsync-scoped-command', stsyncCommand.handle);
++if(stsyncPageReplacement)app.use('/api/stsync-page-replacement',bodyParser.json({limit:1024,strict:true}),stsyncPageReplacement.handle);
+ if (stsyncCommand || stsyncRestoreEnabled) app.use('/api/stsync-browser-state', createBrowserStateRestore({pageFence:stsyncPageFence || stsyncRestorePageSession,origin:stsyncRestoreEnabled?process.env.STSYNC_BROWSER_STATE_ORIGIN:process.env.STSYNC_OFFLINE_CONTROL_ORIGIN}));
+ // Revocation is not a data writer: logout must remain reachable after drain.
+ // Other account changes still pass through the existing writer fence.
+--- a/src/stsync/page-fence.mjs
++++ b/src/stsync/page-fence.mjs
+@@ -36,7 +36,7 @@
+         if (typeof html !== 'string' || html.split('<head>').length !== 2 || html.includes(META)) {
+             throw new Error('unexpected-document-template');
+         }
+-        if (this.#documents.size >= this.#limit) throw new Error('document-limit');
++        if ([...this.#documents.values()].filter(r=>!r.retired).length >= this.#limit) throw new Error('document-limit');
+         let session = request.session[SESSION_KEY];
+         if (session === undefined) {
+             session = randomBytes(32).toString('base64url');
+@@ -47,7 +47,7 @@
+         if (this.#documents.has(token)) throw new Error('document-identity-collision');
+         // Denied bootstrap attempts must not leave an admitted document behind.
+         if (pinnedAuthorization.enabled) pinnedAuthorization.bindDocument(request, { bootId: this.#bootId, document: token, user, session });
+-        this.#documents.set(token, Object.freeze({ session, user }));
++        this.#documents.set(token, { session, user, retired:false, active:0, uncertain:false });
+         // Both inserted values are constants or random base64url, not user input.
+         return html.replace('<head>', `<head>\n<meta name="${META}" content="${token}">${controlTransport ? `\n<meta name="stsync-control-boot" content="${this.#bootId}">` : ''}`);
+     }
+@@ -61,8 +61,8 @@
+     // Private control-only lookup after terminal write closure; never admits writes.
+     controlTerminalDocument(token, user, session) {
+         const record = validToken(token) ? this.#documents.get(token) : undefined;
+-        if (!record || record.user !== user || record.session !== session) throw new Error('document-binding-mismatch');
+-        if ([...this.#documents.values()].filter(value => value.user === user).length !== 1) {
++        if (!record || record.retired || record.user !== user || record.session !== session) throw new Error('document-binding-mismatch');
++        if ([...this.#documents.values()].filter(value => value.user === user && !value.retired).length !== 1) {
+             throw new Error('multiple-user-documents-unsupported');
+         }
+         return Object.freeze({ bootId: this.#bootId, document: token, user, session });
+@@ -72,15 +72,27 @@
+         if (this.#closed) return response.status(423).json({ error: 'stsync-page-admission-closed' });
+         const token = request.headers?.[HEADER];
+         const record = validToken(token) ? this.#documents.get(token) : undefined;
+-        if (!record || record.user !== request.user?.profile?.handle || record.session !== request.session?.[SESSION_KEY]) {
++        if (!record || record.retired || record.user !== request.user?.profile?.handle || record.session !== request.session?.[SESSION_KEY]) {
+             return response.status(409).json({ error: 'stsync-page-reload-required' });
+         }
+         if (pinnedAuthorization.enabled && !pinnedAuthorization.current({ bootId: this.#bootId, document: token, user: record.user, session: record.session })) {
+             return response.status(409).json({ error: 'stsync-reauthentication-required' });
+         }
++        record.active++; let finished=false;
++        response.once('finish',()=>{if(!finished){finished=true;record.active--;}});
++        response.once('close',()=>{if(!finished)record.uncertain=true;});
+         return next();
+     }
+ 
++    hasCurrentUser(user) { return [...this.#documents.values()].some(r=>r.user===user&&!r.retired); }
++    isCurrent(binding) { try { return !this.#closed && this.controlDocument(binding.document,binding.user,binding.session).bootId===binding.bootId && (!pinnedAuthorization.enabled||pinnedAuthorization.current(binding)); } catch { return false; } }
++    retireForReplacement(request, token) {
++        const binding=this.controlDocument(token,request.user?.profile?.handle,request.session?.[SESSION_KEY]);
++        const record=this.#documents.get(token);
++        if(record.active || record.uncertain)throw Error('replacement-server-writer-busy');
++        if(pinnedAuthorization.enabled)pinnedAuthorization.retireDocument(binding);
++        record.retired=true;
++    }
+     /** Terminal close, not a claim that previously admitted work has completed. */
+     closeAdmission() {
+         this.#closed = true;
+--- /dev/null
++++ b/src/stsync/page-replacement.mjs
+@@ -0,0 +1,56 @@
++// SPDX-License-Identifier: Apache-2.0
++import { randomBytes } from 'node:crypto';
++const valid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
++const key='stsync-page-replacement-v1';
++export function createPageReplacement({pageFence,host,origin}) {
++ const records=new Map();
++ const user=req=>req.user?.profile?.handle;
++ const session=req=>req.session?.stsyncDocumentSession;
++ const exact=(x,keys)=>x&&Object.keys(x).sort().join()===keys.sort().join();
++ const waiting=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>恢复页面</title><body><p id="status">正在恢复当前页面…</p><script type="module">
++ const status=document.getElementById('status');
++ try {
++  const saved=JSON.parse(sessionStorage.getItem('${key}'));
++  if(!saved||!saved.page||!saved.secret)throw Error('请返回已打开的页面。新窗口不能接管正在使用的会话。');
++  const csrf=await fetch('/csrf-token',{credentials:'same-origin',cache:'no-store'});if(!csrf.ok)throw Error('请重新登录。');const {token}=await csrf.json();
++  let complete=false;
++  for(let i=0;i<30;i++) {
++   const response=await fetch('/api/stsync-page-replacement/claim',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-Token':token},body:JSON.stringify({page:saved.page,secret:saved.secret})});
++   if(response.status===204){await new Promise(r=>setTimeout(r,100));continue;}
++   if(!response.ok)throw Error('页面仍有未完成操作。请返回原页面等待保存后重试。');
++   const result=await response.json();if(!/^[A-Za-z0-9_-]{43}$/.test(result.ticket))throw Error('页面交接校验失败。');
++   complete=true;location.replace('/?stsyncReplacement='+encodeURIComponent(result.ticket));break;
++  }
++  if(!complete)throw Error('尚未收到原页面的安全交接。请返回原页面等待保存后重试。');
++ } catch(error) {status.textContent=error.message||'页面恢复失败，请重新登录。';}
++ </script></body></html>`;
++ function gate(req,res) {
++  const who=user(req),record=records.get(who),ticket=req.query?.stsyncReplacement;
++  if(record&&record.released&&valid(ticket)&&ticket===record.ticket&&session(req)===record.session&&Date.now()<record.expires&&host.replacementAllowed()) {records.delete(who);return false;}
++  if(record||pageFence.hasCurrentUser(who)) {res.set('Cache-Control','no-store');res.status(409).type('html').send(waiting);return true;}
++  if(ticket) {res.status(409).send('页面交接已失效。');return true;}
++  return false;
++ }
++ function handle(req,res) {
++  res.set('Cache-Control','no-store');
++  try {
++   if(req.method!=='POST'||req.headers.origin!==origin||req.headers['sec-fetch-site']!=='same-origin'||!req.session?.csrfToken||req.headers['x-csrf-token']!==req.session.csrfToken||!exact(req.body,['page','secret'])||!valid(req.body.page)||!valid(req.body.secret)||!user(req)||!host.replacementAllowed())throw Error('replacement-denied');
++   const {page,secret}=req.body,who=user(req);let record=records.get(who);
++   if(req.path==='/arm') {
++    const binding=pageFence.controlDocument(page,who,session(req));if(!pageFence.isCurrent(binding)||record)throw Error('replacement-already-armed');
++    records.set(who,{page,secret,session:session(req),released:false});return res.status(204).end();
++   }
++   if(!record||record.page!==page||record.secret!==secret||record.session!==session(req))throw Error('replacement-binding-mismatch');
++   if(req.path==='/release') {
++    if(record.released)throw Error('replacement-already-released');
++    pageFence.retireForReplacement(req,page);record.released=true;record.expires=Date.now()+30000;record.ticket=randomBytes(32).toString('base64url');return res.status(204).end();
++   }
++   if(req.path==='/claim') {
++    if(!record.released)return res.status(204).end();
++    if(Date.now()>=record.expires)throw Error('replacement-expired');return res.json({ticket:record.ticket});
++   }
++   throw Error('replacement-route');
++  }catch{return res.status(409).json({error:'page-replacement-unavailable'});}
++ }
++ return Object.freeze({gate,handle});
++}
+--- a/src/stsync/pinned-authorization.mjs
++++ b/src/stsync/pinned-authorization.mjs
+@@ -132,6 +132,10 @@
+         return !!r && sessions.get(r.id)===r && r.expires>Date.now() && ['bootId','document','user','session'].every(k=>d[k]===binding[k]);
+     }catch{return false;}
+ }
++function retireDocument(binding) {
++ if(!current(binding))throw deny();
++ documents.delete(binding.document);
++}
+ function logout(request) {
+     if(!enabled)return;
+     const r=sessions.get(request.session?.stsyncAuthorization);if(r)revoke(r);
+@@ -145,5 +149,5 @@
+     if(!listeners.has(listener) && listeners.size>=listenerLimit){terminate('listener-budget-exhausted');throw deny();}
+     listeners.add(listener);return ()=>listeners.delete(listener);
+ }
+-export const pinnedAuthorization=Object.freeze({initialize,acceptPasswordLogin,observeRequest,bindDocument,current,logout,terminate,subscribe,beforeWriterFence,
++export const pinnedAuthorization=Object.freeze({initialize,acceptPasswordLogin,observeRequest,bindDocument,current,retireDocument,logout,terminate,subscribe,beforeWriterFence,
+     get enabled(){return enabled;},get state(){return state;}});
+--- a/src/stsync/pinned-scoped-command.mjs
++++ b/src/stsync/pinned-scoped-command.mjs
+@@ -60,6 +60,11 @@
+     channel.on('disconnect', fail);
+     channel.on('message', message => {
+         if (closed) return;
++        if(message?.kind==='request-current-page-v1') {
++            if(!exact(message,['kind','user','challenge']) || typeof message.user!=='string' || !message.user || !/^[A-Za-z0-9_-]{43}$/.test(message.challenge)) { fail(); return; }
++            const currentPages=[...pages].filter(([,b])=>b.user===message.user && pageFence.isCurrent(b));
++            send({kind:'private-current-page-v1',user:message.user,page:!started&&command.state==='open'&&currentPages.length===1?currentPages[0][0]:null,challenge:message.challenge,productionEligible:false});return;
++        }
+         if(message?.kind==='qualify-capture-v1'){
+             if(!exact(message,['kind','job','challenge','sequence'])||message.job!==job||!current()||!exportBinding||qualificationPending||!Number.isSafeInteger(message.sequence)||message.sequence!==lastSequence+1||!(/^[A-Za-z0-9_-]{43}$/).test(message.challenge)){send({kind:'private-capture-qualification-v1',captureQualification:null,productionEligible:false});fail();return;}
+             lastSequence=message.sequence;qualificationPending=true;
+@@ -101,7 +106,7 @@
+         if (!(exact(message, ['kind', 'page', 'job', 'timeoutMs'])||exact(message,['kind','page','job','timeoutMs','instance'])) || message.kind !== 'begin-scoped' ||
+             (message.instance!==undefined&&(typeof message.instance!=='string'||!message.instance||Buffer.byteLength(message.instance)>256)) || typeof message.page !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(message.page) || typeof message.job !== 'string' ||
+             !/^[A-Za-z0-9_-]{1,96}$/.test(message.job) || !Number.isSafeInteger(message.timeoutMs) ||
+-            message.timeoutMs < 1 || message.timeoutMs > 30000 || started || !pages.has(message.page)) {
++            message.timeoutMs < 1 || message.timeoutMs > 30000 || started || !pages.has(message.page) || !pageFence.isCurrent(pages.get(message.page))) {
+             send({ kind: 'private-command-rejected', productionEligible: false }); return;
+         }
+         try {
+@@ -124,6 +129,7 @@
+         } catch { send({ kind: 'private-command-failed', job: message.job, productionEligible: false }); fail(); }
+     });
+     return Object.freeze({
++        replacementAllowed() { return !closed && !started && command.state==='open'; },
+         template(html) {
+             if (closed) throw new Error('private-host-closed');
+             const old = '<script type="module" src="scripts/stsync-offline-entry.js"></script>';
+@@ -139,6 +145,7 @@
+             const binding = pageFence.controlDocument(tokens[0][1], request.user?.profile?.handle, request.session?.stsyncDocumentSession);
+             const handle = randomToken();
+             if (typeof handle !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(handle) || pages.has(handle)) throw new Error('private-page-handle-invalid');
++            for(const [key,old] of pages)if(!pageFence.isCurrent(old))pages.delete(key);
+             pages.set(handle, binding);
+             // No session ID, document token, nonce or receipt crosses this channel.
+             send({ kind: 'private-page-ready', page: handle, user: binding.user, productionEligible: false });

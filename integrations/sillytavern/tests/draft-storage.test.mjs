@@ -71,3 +71,9 @@ test('no-pending returned receipt cannot adopt programmatic mutation during serv
 test('repeated stop does not replace the frozen baseline',async()=>{const h=fixture();h.writer.stop();h.input.value='untracked';h.writer.stop();await assert.rejects(h.writer.drain(),/changed/);});
 
 test('authentic generation clear cannot adopt untracked post-stop mutation',async()=>{const h=fixture();await assert.rejects(h.c.authority.controller.run(owner=>{h.writer.stop();h.input.value='foreign';h.c.clearComposerForAcceptedGeneration(owner);}),/changed/);assert.equal(h.input.value,'foreign');assert.equal(h.writes.length,0);});
+
+test('same-tab replacement synchronously seals and restores composer only for exact context',()=>{
+ const h=fixture();h.event();h.writer.assertReplacementIdle();const saved=h.writer.sealReplacementDraft();assert.equal(saved.value,'hello');assert.equal(h.map.get('alice_userInput'),'hello');assert.throws(()=>h.writer.assertReplacementIdle());
+ const restored=fixture();restored.writer.restoreReplacementDraft(saved);assert.equal(restored.input.value,'hello');assert.equal(restored.map.get('alice_userInput'),'hello');
+ const other=fixture();other.user('bob');assert.throws(()=>other.writer.restoreReplacementDraft(saved),/context-mismatch/);assert.equal(other.writes.length,0);
+});
