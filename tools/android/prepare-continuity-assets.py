@@ -13,10 +13,10 @@ from pathlib import Path
 import tempfile
 import zipfile
 
-BASELINE = '7f224e74b4005f449d37cae3530becbea402b98ac6b61a1fdc6f76dca59d4b41'
+BASELINE = '4870292a8d138f5dbc4ee0710c5381c6a806c230e953f752fff92bc5305160ea'
 MARKER = '4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c'
 COMMIT = '06bde939fb1e9c4c8d8641d810f0a916b5bce127'
-PATCH_COUNT = 39
+PATCH_COUNT = 40
 OUTPUT_COUNT = 79
 ROOT = Path(__file__).resolve().parents[2]
 

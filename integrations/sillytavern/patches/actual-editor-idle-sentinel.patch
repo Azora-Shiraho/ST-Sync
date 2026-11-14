@@ -1,0 +1,49 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -8448,7 +8448,7 @@
+         if (div === null) {
+             const chatId = getCurrentChatId();
+             const chatAtFreeze = chat;
+-            const idle = () => this_edit_mes_id === -1 &&
++            const idle = () => this_edit_mes_id === undefined &&
+                 $('.mes .edit_textarea, .mes .reasoning_edit_textarea').length === 0;
+             if (!chatId || !Array.isArray(chatAtFreeze) || !idle()) throw new Error('idle-chat-context-missing');
+             return async owner => {
+@@ -8835,7 +8835,7 @@
+ 
+ async function messageEditDoneImpl(div, completion) {
+     editCompletionGate.assert(completion?.owner);
+-    if (!(this_edit_mes_id >= 0)) {
++    if (!(Number.isInteger(this_edit_mes_id) && this_edit_mes_id >= 0 && this_edit_mes_id < chat.length)) {
+         console.trace('this_edit_mes_id cannot be blank when calling messageEditDone.');
+         return;
+     }
+@@ -9963,7 +9963,7 @@
+ }
+ 
+ export function updateEditArrowClasses() {
+-    if (!(this_edit_mes_id >= 0)) {
++    if (!(Number.isInteger(this_edit_mes_id) && this_edit_mes_id >= 0 && this_edit_mes_id < chat.length)) {
+         return;
+     }
+ 
+@@ -13090,8 +13090,8 @@
+     freezeCoreCaptureContext();
+     requireCoreProfileReady(eventSource, [event_types.MESSAGE_EDITED, event_types.MESSAGE_UPDATED]);
+     const root = $('.mes').filter((_, node) => Number(node.getAttribute('mesid')) === Number(this_edit_mes_id)).find('.mes_edit_done');
+-    const idle = this_edit_mes_id === -1 && $('.mes .edit_textarea, .mes .reasoning_edit_textarea').length === 0;
+-    if (!idle && (root.length !== 1 || !(this_edit_mes_id >= 0))) throw new Error('offline-single-active-message-editor-required');
++    const idle = this_edit_mes_id === undefined && $('.mes .edit_textarea, .mes .reasoning_edit_textarea').length === 0;
++    if (!idle && (root.length !== 1 || !(Number.isInteger(this_edit_mes_id) && this_edit_mes_id >= 0 && this_edit_mes_id < chat.length))) throw new Error('offline-single-active-message-editor-required');
+     stsyncBrowserBindingsClaimed = true;
+     const capturedDocument = document;
+     return Object.freeze({ inputFence, scheduler: coreSaveScheduler, generation: normalGenerationLifecycle,
+@@ -13105,7 +13105,7 @@
+ 
+ export function assertOfflinePageReplacementIdle() {
+  assertOfflineGenerationStartupScope();
+- if (!settingsReady || stsyncBrowserBindingsClaimed || activeNormalGeneration || is_send_press || streamingProcessor || this_edit_mes_id !== -1 || $('.mes .edit_textarea, .mes .reasoning_edit_textarea').length) throw Error('replacement-browser-busy');
++ if (!settingsReady || stsyncBrowserBindingsClaimed || activeNormalGeneration || is_send_press || streamingProcessor || this_edit_mes_id !== undefined || $('.mes .edit_textarea, .mes .reasoning_edit_textarea').length) throw Error('replacement-browser-busy');
+  assertCoreReplacementIdle();
+  for (const participant of [coreSaveScheduler,normalGenerationLifecycle,editCompletionGate,browserCacheParticipant,draftStorageParticipant,accountStorageParticipant,coreStorageParticipant]) participant.assertReplacementIdle();
+ }

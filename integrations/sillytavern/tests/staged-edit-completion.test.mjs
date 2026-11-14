@@ -69,7 +69,7 @@ for (const mode of ['auto-parse','regex','macro','settings']) test('unsupported 
 });
 
 test('normal chat without an editor performs a real strict save through the edit gate', async () => {
-    const {c,log,message}=setup(); c.this_edit_mes_id=-1; c.$=()=>({length:0});
+    const {c,log,message}=setup(); c.this_edit_mes_id=undefined; c.$=()=>({length:0});
     c.candidate.freeze(null); const result=await c.candidate.complete();
     c.candidate.assertCompleted(result); assert.equal(result.mode,'no-active-editor');
     assert.equal(result.productionEligible,false); assert.equal(message.mes,'old');
@@ -77,11 +77,11 @@ test('normal chat without an editor performs a real strict save through the edit
     assert.ok(log.includes('token')); assert.ok(log.includes('prompt'));
 });
 for(const failure of ['server','throw-server','token','prompt']) test('idle final save propagates '+failure,async()=>{
-    const {c}=setup({failure}); c.this_edit_mes_id=-1;c.$=()=>({length:0});c.candidate.freeze(null);
+    const {c}=setup({failure}); c.this_edit_mes_id=undefined;c.$=()=>({length:0});c.candidate.freeze(null);
     await assert.rejects(c.candidate.complete());
 });
 for(const kind of ['new-editor','chat-replaced','dom-editor']) test('idle final save rejects '+kind,async()=>{
-    const {c,log}=setup();c.this_edit_mes_id=-1;c.$=()=>({length:0});c.candidate.freeze(null);
+    const {c,log}=setup();c.this_edit_mes_id=undefined;c.$=()=>({length:0});c.candidate.freeze(null);
     if(kind==='new-editor') c.this_edit_mes_id=0;
     if(kind==='chat-replaced') c.chat=[...c.chat];
     if(kind==='dom-editor') c.$=()=>({length:1});
@@ -90,3 +90,5 @@ for(const kind of ['new-editor','chat-replaced','dom-editor']) test('idle final 
 test('idle final save cannot be fabricated for missing chat or an active editor',()=>{
     const {c}=setup(); c.$=()=>({length:0});assert.throws(()=>c.candidate.freeze(null),/context-missing/);
 });
+
+for(const value of [-1,null,'0',NaN])test('idle capture refuses a non-upstream editor sentinel '+String(value),()=>{const {c}=setup();c.this_edit_mes_id=value;c.$=()=>({length:0});assert.throws(()=>c.candidate.freeze(null),/context-missing/);});

@@ -20,7 +20,7 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "f9cbe83c314b4fca7e25fadb62cc7bbc77b0ac43436f7d4fbb3f1dea7df4b9b8"
+      "output_sha256": "f7d6086a731054913c750974378f657d867f4786a7289341624962eb21508ce6"
     },
     {
       "path": "public/scripts/PromptManager.js",
@@ -635,6 +635,10 @@
     {
       "path": "patches/fresh-host-login-route.patch",
       "sha256": "74f31cd3708846a3e5aab2e059661aeb235fbbb62dfc6fc13f594b857b0baaf8"
+    },
+    {
+      "path": "patches/actual-editor-idle-sentinel.patch",
+      "sha256": "5afae9f766019bcb7d23fa80bfca9759a5ad0db34597d3680e1100de583e313d"
     }
   ]
 }
