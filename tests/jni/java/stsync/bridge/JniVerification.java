@@ -129,7 +129,7 @@ public final class JniVerification {
         checkEquals(StsyncBridge.maxPayloadFor(0), 0L, "invalid type payload bound");
 
         final String[] capabilities = StsyncBridge.knownCapabilities();
-        checkEquals(capabilities.length, 14, "known capability count");
+        checkEquals(capabilities.length, 15, "known capability count");
         boolean sorted = true;
         boolean unique = true;
         for (int index = 1; index < capabilities.length; ++index) {
@@ -144,6 +144,7 @@ public final class JniVerification {
         check(unique, "known capabilities are unique");
         final Set<String> capabilitySet = new HashSet<>(Arrays.asList(capabilities));
         check(capabilitySet.contains("instance.bootstrap.v1"), "instance.bootstrap.v1 is known");
+        check(capabilitySet.contains("instance.bootstrap.v2"), "instance.bootstrap.v2 is known");
         check(capabilitySet.contains("protocol.native"), "protocol.native is known");
         check(capabilitySet.contains("content.deploy"), "content.deploy is known");
         check(capabilitySet.contains("privilege.helper"), "privilege.helper is known");
@@ -341,6 +342,32 @@ public final class JniVerification {
         final String legacyError = Files.readString(directory.resolve("error_content_mismatch.json"), StandardCharsets.UTF_8).stripTrailing();
         check(StsyncBridge.normalizeControlMessage((legacyError.substring(0, legacyError.length() - 1) + ",\"bootstrap\":null}")
                 .getBytes(StandardCharsets.UTF_8)) == null, "invalid extension cannot fall back to legacy error");
+
+        // The product scope response has no legacy manifest entries or sequence.
+        final String scopeResponse = "{\"bootstrap_scope\":{\"label\":\"电脑已授权目录（捕获前仍须确认完整实例）\",\"mapping_id\":\"mapping-1\",\"nonce\":\"12345678-abcd\",\"op\":\"scope\",\"root_id\":\"root-1\",\"version\":1},\"kind\":\"manifest_response\",\"protocol\":\"1.0\",\"request_id\":\"request-1\",\"session_id\":\"session-1\"}";
+        final String scopeQuery = "{\"bootstrap_scope\":{\"nonce\":\"12345678-abcd\",\"op\":\"query\",\"version\":1},\"kind\":\"manifest_request\",\"protocol\":\"1.0\",\"request_id\":\"request-1\",\"session_id\":\"session-1\"}";
+        for (String valid : List.of(scopeResponse, scopeQuery)) {
+            checkEquals(StsyncBridge.normalizeControlMessage(valid.getBytes(StandardCharsets.UTF_8)), valid,
+                    "bootstrap scope exact JNI round trip");
+        }
+        for (String invalid : List.of(
+                scopeResponse.replace("manifest_response", "task_status"),
+                scopeResponse.replace("\"version\":1", "\"version\":2"),
+                scopeResponse.replace("\"version\":1", "\"version\":\"1\""),
+                scopeResponse.replace("\"op\":\"scope\"", "\"op\":\"query\""),
+                scopeResponse.replace("12345678-abcd", "bad nonce"),
+                scopeResponse.replace("12345678-abcd", "n".repeat(129)),
+                scopeResponse.replace("\"root_id\":\"root-1\",", ""),
+                scopeResponse.replace("\"root_id\":\"root-1\"", "\"root_id\":7"),
+                scopeResponse.replace("mapping-1", "m".repeat(129)),
+                scopeResponse.replace("电脑已授权目录（捕获前仍须确认完整实例）", "x".repeat(257)),
+                scopeResponse.replace("\"version\":1", "\"version\":1,\"extra\":true"),
+                scopeResponse.replace("\"kind\":", "\"bootstrap\":null,\"kind\":"),
+                scopeResponse.replace("\"kind\":", "\"entries\":[],\"kind\":"),
+                scopeQuery.replace("manifest_request", "manifest_response"))) {
+            check(StsyncBridge.normalizeControlMessage(invalid.getBytes(StandardCharsets.UTF_8)) == null,
+                    "bootstrap scope malformed field/frame rejected");
+        }
 
         // 64-bit values: decimal strings inside a message must survive exactly.
         final Path manifestFile = directory.resolve("manifest_batch.json");

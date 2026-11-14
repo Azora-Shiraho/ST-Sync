@@ -405,6 +405,47 @@ bool normalise_digest(std::string text, core::ContentDigest& out) {
 // Mirrors the decoder contract: a message whose typed model exists must accept
 // the payload and re-encode to the same canonical bytes.
 bool recode_control(proto::MessageType type, const proto::JsonValue& value, std::string& out) {
+    if (const auto* scope = value.find("bootstrap_scope")) {
+        const bool query = type == proto::MessageType::kManifestRequest;
+        if ((!query && type != proto::MessageType::kManifestResponse) || !scope->is_object() ||
+            scope->size() != (query ? 3u : 6u)) return false;
+        const auto* version = scope->find("version");
+        const auto* op = scope->find("op");
+        const auto* nonce = scope->find("nonce");
+        if (!version || !version->is_int() || version->as_int() != 1 ||
+            !op || !op->is_string() || op->as_string() != (query ? "query" : "scope") ||
+            !nonce || !nonce->is_string() || nonce->as_string().empty() || nonce->as_string().size() > 128 ||
+            !std::all_of(nonce->as_string().begin(), nonce->as_string().end(), [](unsigned char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '-';
+            })) return false;
+        if (!query) {
+            for (const auto key : {"mapping_id", "root_id", "label"}) {
+                const auto* field = scope->find(key);
+                if (!field || !field->is_string() || field->as_string().empty()) return false;
+                const auto text = field->as_string();
+                if (std::string_view(key) != "label" && text.size() > 128) return false;
+                std::size_t units = 0;
+                for (const auto point : core::utf8::to_code_points(text)) {
+                    if (point < 32 || (std::string_view(key) != "label" && point == 127)) return false;
+                    units += point > 0xffff ? 2u : 1u;
+                }
+                if (std::string_view(key) == "label" && units > 256) return false;
+            }
+        }
+        for (const auto& [key, field] : value.as_object()) {
+            if (key == "bootstrap_scope") continue;
+            if (key != "protocol" && key != "kind" && key != "request_id" &&
+                key != "session_id" && key != "task_id" && key != "instance_id") return false;
+            if (!field.is_string()) return false;
+        }
+        proto::ControlEnvelope envelope;
+        if (!proto::from_json(value, envelope)) return false;
+        auto result = proto::to_json(envelope, type).as_object();
+        result.emplace_back("bootstrap_scope", *scope);
+        out = proto::canonical_payload(proto::JsonValue::object(std::move(result)));
+        return true;
+    }
     // Extension routing must precede legacy typed models: those models would
     // discard bootstrap identities or reject the independent workflow fields.
     // Presence of an invalid extension never permits fallback to a legacy job.
