@@ -546,6 +546,16 @@ QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executabl
         if(prepared.spec.candidate_profile_id.empty())
             return QStringLiteral("受管候选缺少当前档案身份。");
         prepared.spec.private_windows_channel=true;
+#if defined(STSYNC_ISOLATED_CONTINUITY_CANDIDATE)
+        // Local startup output is limited to explicitly isolated candidate runs.
+        if(qEnvironmentVariableIsSet("STSYNC_APP_STATE_DIR")) {
+            const auto stateRoot=app_state_directory(QStandardPaths::AppLocalDataLocation);
+            if(!QDir().mkpath(stateRoot))
+                return QStringLiteral("无法准备隔离启动记录目录，未启动。");
+            prepared.spec.log_file=path_from_utf8(QDir(stateRoot).filePath(
+                QStringLiteral("tavern-startup.log")).toStdString());
+        }
+#endif
         prepared.spec.arguments={"server.js","--port",std::to_string(prepared.spec.port),"--listen","false",
             "--enableIPv6","false","--browserLaunchEnabled","false","--disableCsrf","false"};
         prepared.spec.environment={{"STSYNC_OFFLINE_SCOPED_DRAIN","1"},{"STSYNC_OFFLINE_SCOPED_COMMAND","1"},

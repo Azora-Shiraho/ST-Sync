@@ -310,6 +310,9 @@ target_link_libraries(stsync_desktop
         stsync::core)
 
 # The shared core is Qt independent, so the desktop target only consumes it.
+if(STSYNC_ISOLATED_CONTINUITY_CANDIDATE)
+    target_compile_definitions(stsync_desktop PRIVATE STSYNC_ISOLATED_CONTINUITY_CANDIDATE=1)
+endif()
 target_compile_definitions(stsync_desktop PRIVATE
     STSYNC_DESKTOP_VERSION="${PROJECT_VERSION}")
 
