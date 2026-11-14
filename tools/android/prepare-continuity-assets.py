@@ -13,11 +13,11 @@ from pathlib import Path
 import tempfile
 import zipfile
 
-BASELINE = '41b5d759f73dba1f332ebf485b008eb5fc13a6320ba9cb31096c88bdca11b3c5'
+BASELINE = '907194e35c57fc2f32ae354bca6cc26fa410071c1ff9918608a7a2be1252af43'
 MARKER = '4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c'
 COMMIT = '06bde939fb1e9c4c8d8641d810f0a916b5bce127'
-PATCH_COUNT = 34
-OUTPUT_COUNT = 76
+PATCH_COUNT = 35
+OUTPUT_COUNT = 77
 ROOT = Path(__file__).resolve().parents[2]
 
 def digest(raw):

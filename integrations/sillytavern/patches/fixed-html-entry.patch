@@ -1,0 +1,27 @@
+--- a/public/index.html
++++ b/public/index.html
+@@ -4,6 +4,7 @@
+ <head>
+     <title>SillyTavern</title>
+     <base href="/">
++    <script src="scripts/stsync-input-fence-early.js"></script>
+     <meta charset="utf-8">
+     <meta name="viewport" content="width=device-width, viewport-fit=cover, initial-scale=1, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
+     <meta name="apple-mobile-web-app-capable" content="yes">
+@@ -8211,11 +8212,11 @@
+     <script src="lib/pagination.js"></script>
+     <script src="lib/toolcool-color-picker.js"></script>
+     <script src="lib/jquery.izoomify.js"></script>
+-    <script type="module" src="lib/structured-clone/monkey-patch.js"></script>
+-    <script type="module" src="lib/swiped-events.js"></script>
+-    <script type="module" src="lib/eventemitter.js"></script>
+-    <script type="module" src="scripts/i18n.js"></script>
+-    <script type="module" src="script.js"></script>
++    <script type="module" src="scripts/stsync-offline-entry.js"></script>
++    
++    
++    
++    
+     <script>
+         window.addEventListener('load', (event) => {
+             const documentHeight = () => {

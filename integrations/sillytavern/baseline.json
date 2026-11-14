@@ -459,6 +459,12 @@
       "input_sha256": "111c7f47945839e75b021e09bdbb112a54f0a9b7857d2b95435f573efc7cd9a5",
       "input_git_blob": "1941041a7d3d520bc2239117e3853cd0058feac8",
       "output_sha256": "bb711f4d5df011c39bd291266fbe19b9205d6a4ee3b7ce98f7c40f5ba8c5b406"
+    },
+    {
+      "path": "public/index.html",
+      "input_sha256": "647c22a47feff92148c07a0f821bbd84feea7400e543085841a95a418679419f",
+      "input_git_blob": "7b028e4098dd67ffde59f6b1968eec5c7a96a7a0",
+      "output_sha256": "4ce87fc52e35f364e8dc0ee5cdb786fb8cb93d74497b177f718e8f9bf9ba611a"
     }
   ],
   "patches": [
@@ -597,6 +603,10 @@
     {
       "path": "patches/capture-current-context.patch",
       "sha256": "abb820a9aabdfd00cb91cadcece9344153ed04bbcb7c21215a4786ea83cbf508"
+    },
+    {
+      "path": "patches/fixed-html-entry.patch",
+      "sha256": "9398c15bd07826d6445a454516a68d80e71824b2170336fbc5f8d593aa3aa84f"
     }
   ]
 }

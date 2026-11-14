@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter} from 'node:events';import path from 'node:path';import {pathToFileURL} from 'node:url';
 const {createPinnedPrivateCommandHost}=await import(pathToFileURL(path.join(process.env.STSYNC_PATCHED_TREE,'src/stsync/pinned-scoped-command.mjs')));
 function fixture({accepts=()=>true}={}){const channel=new EventEmitter();Object.assign(channel,{connected:true,channel:{},send(v,done){sent.push(v);done?.();return true;}});const sent=[],begins=[];let cancelled=0,stops=0,closed=0;let resolve,reject;const result=new Promise((a,b)=>{resolve=a;reject=b;});result.catch(()=>{});const receipt={};
@@ -10,6 +11,14 @@ function fixture({accepts=()=>true}={}){const channel=new EventEmitter();Object.
 const tick=()=>new Promise(r=>setImmediate(r));const begin={kind:'begin-scoped',page:'H'.repeat(43),job:'test',timeoutMs:1000};
 test('inherited live IPC is mandatory',()=>{assert.throws(()=>createPinnedPrivateCommandHost({channel:{connected:false}}),/ipc-required/);});
 test('only fixed offline HTML selects scheduler-capable command entry',()=>{const f=fixture();const html='<script src="scripts/stsync-input-fence-early.js"></script><script type="module" src="scripts/stsync-offline-entry.js"></script>';assert.match(f.host.template(html),/stsync-scoped-command-entry/);for(const bad of ['',html+html,html.replace('stsync-input-fence-early','unknown')])assert.throws(()=>f.host.template(bad));});
+test('prepared fixed candidate HTML passes the same startup template gate',()=>{
+ const html=fs.readFileSync(path.join(process.env.STSYNC_PATCHED_TREE,'public/index.html'),'utf8');
+ const f=fixture();const result=f.host.template(html);
+ assert.equal((result.match(/<script type="module"/g)||[]).length,1);
+ assert.equal((result.match(/scripts\/stsync-scoped-command-entry.js/g)||[]).length,1);
+ assert.ok(result.indexOf('scripts/stsync-input-fence-early.js')<result.indexOf('<script type="module"'));
+ for(const bad of [html.replace('scripts/stsync-input-fence-early.js','scripts/unknown.js'),html+html,html.replace('scripts/stsync-offline-entry.js','script.js')])assert.throws(()=>f.host.template(bad),/private-command-html-required/);
+});
 test('private page handles omit session, document, nonce and receipts',()=>{const f=fixture();f.register();assert.deepEqual(Object.keys(f.sent[0]).sort(),['kind','page','productionEligible','user']);assert.equal(JSON.stringify(f.sent).includes('session'),false);});
 test('unknown handles and extra fields cannot create a command; actual channel can begin only once',async()=>{const f=fixture();f.register();f.channel.emit('message',{...begin,page:'X'.repeat(43)});f.channel.emit('message',{...begin,document:'forged'});assert.equal(f.begins.length,0);f.channel.emit('message',begin);f.channel.emit('message',begin);assert.equal(f.begins.length,1);f.resolve();await tick();assert.equal(f.sent.at(-1).kind,'private-command-claimed');assert.equal(f.sent.at(-1).exportReady,false);});
 test('disconnect cancels the actual round and closes admissions',async()=>{const f=fixture();f.register();f.channel.emit('message',begin);f.channel.connected=false;f.channel.emit('disconnect');await tick();assert.equal(f.cancelled,1);assert.equal(f.closed,1);assert.equal(f.stops,1);assert.throws(f.register);});

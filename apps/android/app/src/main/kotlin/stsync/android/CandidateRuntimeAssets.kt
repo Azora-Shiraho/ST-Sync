@@ -48,9 +48,9 @@ internal class CandidateRuntimeAssets private constructor(
     }
 
     companion object {
-        const val PATCH_COUNT = 34
-        const val OUTPUT_COUNT = 76
-        const val BASELINE_HASH = "41b5d759f73dba1f332ebf485b008eb5fc13a6320ba9cb31096c88bdca11b3c5"
+        const val PATCH_COUNT = 35
+        const val OUTPUT_COUNT = 77
+        const val BASELINE_HASH = "907194e35c57fc2f32ae354bca6cc26fa410071c1ff9918608a7a2be1252af43"
         const val MARKER_HASH = "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c"
         const val UPSTREAM = "06bde939fb1e9c4c8d8641d810f0a916b5bce127"
         const val MARKER_NAME = "OFFLINE_FIXTURE_ONLY.json"
