@@ -19,3 +19,11 @@ Windows 最小实测复现目录监视生命周期失效：核验线程创建并
 失败后源进程仍运行，浏览器页面保持冻结，输入区无法取得焦点。自动恢复尚未通过。隔离源随后通过产品界面手动停止，端口关闭；这项手动操作不计入自动恢复验收。
 
 手机失败截图保存在 build/evidence/android-betaqa-20261115/candidate44-hold-invalidated.png。与本次修改直接相关的 25 项检查通过；旧初始化回归另有 1 项取消语义不一致、2 项等待超时，未计为通过。
+
+## 源端失败恢复实测
+
+Windows a42b776 主程序 SHA256 为 c0d6406e23d198dd3b443924dfeccd9beff047fd83f5f74a7de8c26b6a80f3c7。实体手机请求进入 helper 资源交接，返回完整树资源交接失败，手机仍为零文件、零字节。当前聚合错误无法区分系统拒绝与资源校验失败，真实 VSS 结果待核实。
+
+失败后原实例自动停止并以新进程启动，运行代次从 18 增至 19。重新打开页面并登录原测试账号后，草稿可见，精确聊天没有自动选回，浏览器状态恢复尚未通过。手动进入原聊天、连接固定验收后端后，新的用户消息和回复显示正常，两个 JSONL 记录均实际落盘，源端可继续使用。
+
+手机失败截图位于 build/evidence/android-betaqa-20261115/candidate44-helper-resource-failure.png；源端继续聊天截图位于 build/evidence/candidate44-browser/source-restarted-continued.jpg。该结果覆盖本轮捕获失败后的自动新进程恢复，不代表完整接续或全部失败路径通过。
