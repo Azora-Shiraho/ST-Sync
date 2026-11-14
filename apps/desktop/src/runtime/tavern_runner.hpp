@@ -175,6 +175,7 @@ private:
         std::uint64_t spec_revision = 0, generation = 0, sequence = 0;
         std::chrono::steady_clock::time_point deadline;
         bool observed = false;
+        bool retryable_before_begin = false;
         std::shared_ptr<const NativeShareStore> grants;
         std::optional<NativeShareMapping> grant;
         std::shared_ptr<const LiveSourceDirectory> source_directory;

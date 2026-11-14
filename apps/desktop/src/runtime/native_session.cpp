@@ -1130,7 +1130,8 @@ void NativeSession::poll_local_bootstrap_capture() {
        identity.peers.value(peer_id()).certificate_sha256!=native_fingerprint(m_socket.peerCertificate()) ||
        m_bootstrap_live_hold->phase()==ManagedLiveSourceHold::Phase::Invalidated ||
        m_bootstrap_live_hold->phase()==ManagedLiveSourceHold::Phase::Released) {
-        failCapture(QStringLiteral("本地捕获持有已取消、超时或授权失效。"));return;
+        const auto detail=m_bootstrap_live_hold ? m_bootstrap_live_hold->failure_detail() : QString{};
+        failCapture(detail.isEmpty() ? QStringLiteral("本地捕获持有已取消、超时或授权失效。") : detail);return;
     }
     // The holder owns and monitors the original deadline. Never reacquire or
     // renew it while waiting for the managed writer observation.

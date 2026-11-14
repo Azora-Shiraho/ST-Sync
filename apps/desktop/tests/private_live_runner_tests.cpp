@@ -190,7 +190,7 @@ STSYNC_TEST(private_live_runner_expiry_rejects_before_any_command) {
     STSYNC_CHECK(process->sent.empty() && !process->open && !runner.private_live_observed());
 }
 STSYNC_TEST(private_live_runner_requires_current_correlated_page) {
-    for(const QString& fault:{QString("current-challenge"),QString("current-user"),QString("current-missing"),
+    for(const QString& fault:{QString("current-challenge"),QString("current-user"),
         QString("current-production"),QString("current-missing-gate"),QString("old-production"),QString("old-missing-gate")}) {
         QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
         TavernRunner runner(RunStore(path_from_utf8(temp.path().toStdString())));
@@ -205,6 +205,23 @@ STSYNC_TEST(private_live_runner_requires_current_correlated_page) {
         STSYNC_CHECK(process->sent==std::vector<QString>({"request-current-page-v1"}));
         STSYNC_CHECK(!process->open&&!runner.private_live_observed());
     }
+}
+STSYNC_TEST(private_live_runner_current_page_unavailable_can_retry_without_restarting) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    TavernRunner runner(RunStore(path_from_utf8(temp.path().toStdString())));
+    auto process=std::make_shared<FakePrivateProcess>();process->fault="current-missing";
+    PrivateLiveRunnerTestAccess::prepare(runner,process);
+    STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner,true).contains(QStringLiteral("重新登录")));
+    STSYNC_CHECK(process->sent==std::vector<QString>({"request-current-page-v1"}));
+    STSYNC_CHECK(process->open && !runner.private_live_observed());
+    STSYNC_CHECK(runner.release_private_live_maintenance());
+    STSYNC_CHECK(process->open && process->stopped==0);
+    process->fault.clear();process->sent.clear();
+    PrivateLiveRunnerTestAccess::prepare(runner,process);
+    STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner,true).isEmpty());
+    STSYNC_CHECK(runner.private_live_observed());
+    STSYNC_CHECK(runner.release_private_live_maintenance());
+    STSYNC_CHECK(!process->open && process->stopped==0);
 }
 STSYNC_TEST(private_live_runner_bounds_stale_page_announcements) {
     for(const int count:{64,65}) {

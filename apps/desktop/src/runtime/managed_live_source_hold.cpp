@@ -91,6 +91,7 @@ void ManagedLiveSourceHold::completed(const QString& operation, const QString& e
     if (operation != "private-drain" && operation != "private-observe") return;
     if (m_phase != Phase::Draining && m_phase != Phase::Rechecking) return;
     if (!error.isEmpty() || !owns() || (m_cancel && m_cancel->load()) || !m_runner->private_live_observed()) {
+        m_failure_detail = error;
         cancel(); return;
     }
     m_phase = Phase::Observed;

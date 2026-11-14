@@ -44,6 +44,7 @@ public:
         const std::string& binding, std::chrono::steady_clock::time_point deadline);
     class CaptureSeal; // opaque; only a completed native source can request issuance
     Phase phase() const { return m_phase; }
+    QString failure_detail() const { return m_failure_detail; }
 private:
     friend struct PrivateLiveRunnerTestAccess;
     friend class NativeBootstrapSource;
@@ -77,6 +78,7 @@ private:
     QPointer<TaskController> m_tasks;
     TaskController::CancelToken m_cancel;
     QString m_reservation, m_owner;
+    QString m_failure_detail;
     Phase m_phase{Phase::Idle};
     QTimer m_monitor;
     std::shared_ptr<detail::VssIntentAdmission> m_recovery_guard;

@@ -582,8 +582,9 @@ bool TavernRunner::request_private_live_observation() {
 bool TavernRunner::release_private_live_maintenance() {
     if (QThread::currentThread() != thread() || m_asyncBusy || !m_privateLive || !owns_maintenance(m_privateLive->owner)) return false;
     const auto owner = m_privateLive->owner;
+    const bool keepChannel = m_privateLive->retryable_before_begin;
     m_privateLive.reset();
-    if (m_process) m_process->close_private_channel();
+    if (m_process && !keepChannel) m_process->close_private_channel();
     return release_maintenance_owner(owner, {});
 }
 QString TavernRunner::run_private_live_exchange(bool begin) {
@@ -598,6 +599,7 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
     if (!private_live_binding_matches()) return reject(QStringLiteral("活宿主维护绑定已失效。"));
     auto& state = *m_privateLive;
     state.observed = false;
+    state.retryable_before_begin = false;
     const auto remaining = [&]() -> std::uint32_t {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(state.deadline - std::chrono::steady_clock::now()).count();
         return left > 0 ? static_cast<std::uint32_t>(left) : 0;
@@ -639,7 +641,16 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
         if (page.size() != 5 || page.value("kind") != QStringLiteral("private-current-page-v1") ||
             !diagnostic_false(page,"productionEligible") ||
             page.value("challenge") != pageChallenge ||
-            page.value("user") != state.user || !page.value("page").isString() ||
+            page.value("user") != state.user)
+            return reject(QStringLiteral("当前页面确认与请求不匹配。"));
+        if (page.value("page").isNull()) {
+            // A correlated refusal before begin has acquired no writer hold.
+            // Keep the authenticated control channel for a fresh user request.
+            state.retryable_before_begin = true;
+            state.writer_qualification_revoked = true;
+            return QStringLiteral("当前页面授权不可用。请在电脑酒馆重新登录，保持一个页面打开，再请求完整接续。");
+        }
+        if (!page.value("page").isString() ||
             !QRegularExpression(QStringLiteral("^[A-Za-z0-9_-]{43}$")).match(page.value("page").toString()).hasMatch())
             return reject(QStringLiteral("未收到匹配用户的活页面，未停止实例。"));
         state.page = page.value("page").toString();
