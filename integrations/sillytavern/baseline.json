@@ -20,7 +20,7 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "f7d6086a731054913c750974378f657d867f4786a7289341624962eb21508ce6"
+      "output_sha256": "6c37bb45ef9e419906965c37ef32e264a9a743a5589ace4d0163d437e88bd165"
     },
     {
       "path": "public/scripts/PromptManager.js",
@@ -32,7 +32,7 @@
       "path": "public/scripts/RossAscends-mods.js",
       "input_sha256": "ae4968fa137438f2dd0116f5464239cd9dfd8c976313c093eb2cbdbb54110636",
       "input_git_blob": "8ad8072ddc3a2756223a4aba756e2f97adab84cc",
-      "output_sha256": "789a848e966bf8798e8a04a8fa71445f8db115d439d23d9ada7bf2c1393c7a10"
+      "output_sha256": "27c104f5e5483671566aed801907a31f350e4e1973e835d510f08f757d4664ac"
     },
     {
       "path": "public/scripts/chats.js",
@@ -140,7 +140,7 @@
       "path": "public/scripts/stsync-core-event-bootstrap.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "14e12f4d64d1cf52d8272b27fc94def81b70f146fe239d9bc605fc42d22e9fd7"
+      "output_sha256": "b539dcf1fd59c8cc362600cc11817865577c6521f6e3d27bfc477421cffec0ad"
     },
     {
       "path": "public/scripts/stsync-core-event-profile.js",
@@ -230,7 +230,7 @@
       "path": "public/scripts/stsync-scoped-command-entry.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "26481d52a21738f07a070c6de473ef3aa157bc32e0b5edf3b91ba42ff6654c95"
+      "output_sha256": "d8a13d6903776ad3660f48308606015fa43d4074e3a412c790e4008c30c16391"
     },
     {
       "path": "public/scripts/sync-edit-completion.js",
@@ -470,7 +470,7 @@
       "path": "public/scripts/stsync-page-replacement.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "ac338ea404ab179803771232d8bb20059798c9ca7ab54abf29f8622853c226b1"
+      "output_sha256": "6df8355f361a9574357cf2fc8d82b759230ff2e4f0e07371d0734f309b587260"
     },
     {
       "path": "src/stsync/page-replacement.mjs",
@@ -639,6 +639,10 @@
     {
       "path": "patches/actual-editor-idle-sentinel.patch",
       "sha256": "5afae9f766019bcb7d23fa80bfca9759a5ad0db34597d3680e1100de583e313d"
+    },
+    {
+      "path": "patches/replacement-startup-readiness.patch",
+      "sha256": "4f84240a130d4b3a8e46d7b4f62df7cc8e57646bead3ffe640092bdac8635c19"
     }
   ]
 }
