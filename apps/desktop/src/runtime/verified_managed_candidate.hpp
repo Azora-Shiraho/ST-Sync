@@ -3,6 +3,7 @@
 #include <memory>
 #include <functional>
 namespace stsync::desktop {
+QString canonical_managed_source_root(const QString& path);
 // Source identity only, not dependency, writer, or publication authority.
 class VerifiedManagedCandidate final {
 public:

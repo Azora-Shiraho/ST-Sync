@@ -76,6 +76,10 @@ QString verifiedDependencies(const QString& root,const std::function<bool()>& ca
 }
 
 }
+QString canonical_managed_source_root(const QString& path) {
+    const QFileInfo info(path);
+    return info.isDir() && !info.isSymLink() ? info.canonicalFilePath() : QString{};
+}
 std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify(
     const QString& root,const QString& instance,const QString& profile,const QString& entry,QString* error,
     const std::function<bool()>& cancelled) {

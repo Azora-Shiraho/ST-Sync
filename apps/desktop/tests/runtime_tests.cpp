@@ -70,6 +70,18 @@ STSYNC_TEST(managed_candidate_cancelled_before_source_access) {
     STSYNC_CHECK(error == QStringLiteral("候选核验已取消。"));
 }
 
+STSYNC_TEST(managed_candidate_source_root_uses_canonical_native_path) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    const auto expected=QFileInfo(temp.path()).canonicalFilePath();
+    const auto native=QDir::toNativeSeparators(temp.path());
+    STSYNC_CHECK(stsync::desktop::canonical_managed_source_root(native)==expected);
+    STSYNC_CHECK(stsync::desktop::canonical_managed_source_root(temp.path())==expected);
+    STSYNC_CHECK(stsync::desktop::canonical_managed_source_root(temp.path()+"/missing").isEmpty());
+    const auto filePath=temp.path()+"/file";
+    QFile file(filePath); STSYNC_CHECK(file.open(QIODevice::WriteOnly));file.close();
+    STSYNC_CHECK(stsync::desktop::canonical_managed_source_root(filePath).isEmpty());
+}
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN

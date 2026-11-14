@@ -508,9 +508,11 @@ bool TavernRunner::private_live_capture_qualified(QString* error) const {
        state.writer_initial_sequence==0||state.writer_verified_sequence!=state.sequence||
        state.writer_verified_sequence<=state.writer_initial_sequence)
         return fail(QStringLiteral("尚无同一不可重建写者持有期的捕获前后认证复核。"));
-    if(state.candidate->supportedProfile()!=QStringLiteral("pinned-tracked-source-only-v1")||
+    const auto sourceRoot=canonical_managed_source_root(QString::fromStdString(path_to_utf8(m_spec->instance_directory)));
+    if(sourceRoot.isEmpty()||
+       state.candidate->supportedProfile()!=QStringLiteral("pinned-tracked-source-only-v1")||
        state.candidate->instanceId()!=QString::fromStdString(m_spec->instance_id)||
-       state.candidate->sourceRoot()!=QString::fromStdString(path_to_utf8(m_spec->instance_directory)))
+       state.candidate->sourceRoot()!=sourceRoot)
         return fail(QStringLiteral("受支持捕获候选与实际启动来源不一致。"));
     // Source identity alone cannot authenticate executable dependencies. Only
     // the factory's immutable closure receipt can add that qualification; each
@@ -776,9 +778,11 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
         // protocol. The old scoped ACK remains diagnostic and cannot upgrade.
         QString sourceError;
         const auto verifySource=[&] {
-            return m_spec->verified_candidate==state.candidate &&
+            const auto sourceRoot=canonical_managed_source_root(QString::fromStdString(path_to_utf8(m_spec->instance_directory)));
+            return !sourceRoot.isEmpty() &&
+                m_spec->verified_candidate==state.candidate &&
                 state.candidate->supportedProfile()==QStringLiteral("pinned-tracked-source-only-v1") &&
-                state.candidate->matches_current(QString::fromStdString(path_to_utf8(m_spec->instance_directory)),
+                state.candidate->matches_current(sourceRoot,
                     QString::fromStdString(m_spec->instance_id),state.candidate->profileId(),
                     QString::fromStdString(m_spec->entry_relative_path),&sourceError) && private_live_binding_matches();
         };
@@ -1055,7 +1059,7 @@ QString TavernRunner::start(bool automatic) {
             return QStringLiteral("候选核验与启动模式不一致，未启动。");
         apply_state(InstanceState::kPreparing,"正在核验酒馆程序与运行组件。");
         const auto cancelled=[this]{return m_cancel&&m_cancel->load();};
-        const auto root=QFileInfo(QString::fromStdString(path_to_utf8(m_spec->instance_directory))).canonicalFilePath();
+        const auto root=canonical_managed_source_root(QString::fromStdString(path_to_utf8(m_spec->instance_directory)));
         const auto data=QFileInfo(QString::fromStdString(path_to_utf8(m_spec->data_directory))).canonicalFilePath();
         if(root.isEmpty()||data.isEmpty()||data.compare(root+"/data",Qt::CaseInsensitive)!=0)
             return QStringLiteral("受管候选的实例与资料目录绑定已变化，未启动。");
