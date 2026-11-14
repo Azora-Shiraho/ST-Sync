@@ -95,8 +95,12 @@ fun ComputerInitializationContent(
         SetupFact("电脑", if (connected) node.peerName(status.connectedPeer) else "尚未连接")
         SetupFact("共享来源", selected?.label?.takeIf { it.isNotBlank() } ?: "尚未读取电脑授权范围")
         SetupNotice("完整目录与浏览器状态", "传输程序、依赖、资料、插件、空目录及受支持的浏览器状态，包含可能敏感的聊天与设置。电脑还会要求选择受管实例和当前账号。手机先存入隔离副本，不会在接收时覆盖当前酒馆。")
-        if (!peerSupportsBootstrap) SetupNotice("电脑未开放完整接续", "请使用支持完整目录 v2 的电脑端并授权完整实例根目录；不会自动降级。", warning = true)
-        if (peerSupportsBootstrap && !peerSupportsScope) SetupNotice("电脑未提供来源选择", "电脑端缺少授权范围查询能力，请使用配套版本；不会猜测目录或自动扫描整个实例。", warning = true)
+        when {
+            !connected -> SetupNotice("尚未连接电脑", "请先通过下方“管理电脑连接”连接电脑。")
+            status.peerCapabilities.isEmpty() -> SetupNotice("正在确认电脑能力", "连接确认完成后，可读取电脑授权范围。")
+            !peerSupportsBootstrap -> SetupNotice("电脑未开放完整接续", "请使用支持完整目录 v2 的电脑端并授权完整实例根目录；不会自动降级。", warning = true)
+            !peerSupportsScope -> SetupNotice("电脑未提供来源选择", "电脑端缺少授权范围查询能力，请使用配套版本；不会猜测目录或自动扫描整个实例。", warning = true)
+        }
         if (live.jobId.isEmpty() && live.phase == "failed") SetupNotice("请求未开始", live.detail, warning = true)
         GlassTextButton("管理电脑连接", onOpenDevices)
         GlassSecondaryButton("读取电脑授权范围", onRefreshSource,
