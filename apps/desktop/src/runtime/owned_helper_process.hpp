@@ -35,7 +35,7 @@ public:
     // Actual authenticated capture job and one-block-at-a-time resource import.
     // Success also requires observed exit code zero from this owned child.
     bool pump_captured_tree(const std::function<bool(std::string_view)>& accept,
-        const std::function<bool(std::string_view)>& snapshot_point = {});
+        const std::function<bool(std::string_view)>& snapshot_point = {}, std::string* error = nullptr);
     // Duplicate to the actual owned child and transmit once. Not a source grant.
     bool serve_recovery_custody();
     ~OwnedHelperProcess();

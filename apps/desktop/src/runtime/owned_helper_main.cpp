@@ -33,11 +33,13 @@ int run_capture(stsync::desktop::HelperCaptureChannel& channel) {
         const bool closed=parent->close(parent_status);return closed?75:79;
     }
     bool exported=false,drained=false;
+    std::uint32_t capture_error=0;
     try {
         auto result=capture_owned_tree_stream(job->source,*identity,*parent,*admission,cancelled,copy_deadline,
             [&]{return channel.check();},[&](std::string_view block){return channel.send_resource_block(block);},job->budget,
             [&](const detail::VssSnapshotExpectation& point){return channel.announce_snapshot_point(point,*identity);});
         exported=result.completed&&result.complete_tree;
+        capture_error=result.transaction.hresult;
         drained=result.resources_drained;
         for(auto& file:result.files){
             PrivateLeafStatus status;
@@ -51,7 +53,9 @@ int run_capture(stsync::desktop::HelperCaptureChannel& channel) {
     bool parent_closed=false;
     if(drained&&admission_closed)parent_closed=parent->close(parent_status);
     if(!drained||!admission_closed){(void)admission.release();(void)parent.release();}
-    return exported&&drained&&admission_closed&&parent_closed?0:79;
+    if(exported&&drained&&admission_closed&&parent_closed)return 0;
+    // Preserve the native failure, without exposing paths or capture content.
+    return capture_error?static_cast<int>(capture_error):79;
 }
 }
 

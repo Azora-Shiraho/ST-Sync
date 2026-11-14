@@ -71,7 +71,7 @@ private:
                              bool windows_flat_source = false,
                              std::shared_ptr<std::atomic_bool> capture_cancel = {},
                              std::function<bool()> resource_current = {}, bool native_capture = false, QByteArray browser_state = {},
-                             std::shared_ptr<ManagedSnapshotVerifier> program_verifier = {});
+                             std::shared_ptr<ManagedSnapshotVerifier> program_verifier = {}, std::shared_ptr<QString> resource_error = {});
 #ifdef STSYNC_BOOTSTRAP_TEST_BUILD
     friend struct NativeBootstrapSourceTestAccess;
     // Only fixture tests may exercise the unfrozen copy engine. A completed

@@ -545,6 +545,7 @@ struct NativeBootstrapSource::Work {
     QString snapshot, directory, error;
     QJsonObject prepare;
     NativeBootstrapSource::ResourceFeed resource_feed;
+    std::shared_ptr<QString> resource_error;
     std::shared_ptr<std::atomic_bool> capture_cancel;
     std::function<bool()> resource_current;
     bool native_capture = false;
@@ -785,15 +786,17 @@ bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const Na
         }
         active->store(false);capture_cancel->store(true);return false;
     };
-    const ResourceFeed feed=[options,custody,job,identity=*identity,current,helper_exited_ok,qualify_point](const auto& accept) {
+    const auto resource_error=std::make_shared<QString>();
+    const ResourceFeed feed=[options,custody,job,identity=*identity,current,helper_exited_ok,qualify_point,resource_error](const auto& accept) {
         std::string helper_error;
         auto helper=OwnedHelperProcess::start_held_capture(options,custody,job,identity,current,helper_error);
-        const bool success=helper && current() && helper->pump_captured_tree(accept,qualify_point) && current();
+        const bool success=helper && current() && helper->pump_captured_tree(accept,qualify_point,&helper_error) && current();
+        if(!success)*resource_error=QString::fromStdString(helper_error.empty()?"capture-authority-invalidated":helper_error).left(256);
         helper_exited_ok->store(success);return success;
     };
     // Private bytes and a completed index are not a publication permit. The
     // session must retain the real holder and check its separate gate per send.
-    if(!build_private_index(mapping,prepare,feed,error,false,capture_cancel,current,true,*browser_state,program_verifier)) {
+    if(!build_private_index(mapping,prepare,feed,error,false,capture_cancel,current,true,*browser_state,program_verifier,resource_error)) {
         capture_cancel->store(true); hold.cancel(); return false;
     }
     m_work->capture_hold=&hold;m_work->capture_binding=binding;m_work->capture_identity=identity;
@@ -853,7 +856,7 @@ bool NativeBootstrapSource::authorize_captured_publication(ManagedLiveSourceHold
 bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mapping, const QJsonObject& prepare,
         ResourceFeed feed, QString* error, bool windows_flat_source,
         std::shared_ptr<std::atomic_bool> capture_cancel, std::function<bool()> resource_current, bool native_capture, QByteArray browser_state,
-        std::shared_ptr<ManagedSnapshotVerifier> program_verifier) {
+        std::shared_ptr<ManagedSnapshotVerifier> program_verifier, std::shared_ptr<QString> resource_error) {
 #ifndef STSYNC_BOOTSTRAP_TEST_BUILD
     if (!feed) return reject(error, QStringLiteral("生产初始化只接受内部辅助进程资源。"));
 #endif
@@ -882,6 +885,7 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
     work->windows_flat_source = windows_flat_source;
 #endif
     work->resource_feed = std::move(feed);
+    work->resource_error=std::move(resource_error);
     work->native_capture = native_capture;
     if(native_capture&&!program_verifier)return reject(error,QStringLiteral("快照程序完整核验清单缺失。"));
     work->program_verifier=std::move(program_verifier);
@@ -1080,7 +1084,9 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
                 return bad();
             };
             if(!work->resource_feed(receive)||!ended||failed||blob||!records.flush()||!exclusions.flush()) {
-                finish(QStringLiteral("完整树资源交接不完整、超限、摘要不符或包含无法保留的空目录。"));return;
+                finish(work->resource_error&&!work->resource_error->isEmpty()
+                    ? QStringLiteral("完整快照捕获失败：")+*work->resource_error
+                    : QStringLiteral("完整树资源校验失败（resource-validation）。"));return;
             }
             // The authenticated browser payload is NOT part of the helper's
             // transcript. Only append after the original T/count/hash and child

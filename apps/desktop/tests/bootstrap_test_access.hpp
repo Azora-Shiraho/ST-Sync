@@ -8,6 +8,12 @@ namespace stsync::desktop {
 // Fixture-only access. Production cannot call the unfrozen copy builder.
 struct NativeBootstrapSourceTestAccess {
     static void resource_feed(NativeBootstrapSource& source, std::function<bool(const std::function<bool(std::string_view)>&)> feed) { source.m_resource_feed=std::move(feed); }
+    static bool failed_resource_feed(NativeBootstrapSource& source, const NativeShareMapping& mapping,
+                                     const QJsonObject& prepare, const QString& detail, QString* error) {
+        auto failure=std::make_shared<QString>(detail);
+        return source.build_private_index(mapping,prepare,[](const auto&){return false;},error,
+            false,{}, {},false,{}, {},failure);
+    }
     static bool build_validation_copy(NativeBootstrapSource& source, const NativeShareMapping& mapping,
                                       const QJsonObject& prepare, QString* error) {
         return source.build_validation_copy(mapping, prepare, error);

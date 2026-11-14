@@ -9,6 +9,7 @@
 #include <limits>
 #include <thread>
 #include <utility>
+#include <cstdio>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -237,33 +238,51 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_held_capture(const
     }catch(...){lifecycle->no_child();throw;}
 }
 bool OwnedHelperProcess::pump_captured_tree(const std::function<bool(std::string_view)>& accept,
-        const std::function<bool(std::string_view)>& snapshot_point) {
+        const std::function<bool(std::string_view)>& snapshot_point, std::string* error) {
     auto& p=*impl_;
-    if(!p.capture_mode||p.capture_started||!accept||!p.live_policy()||!p.channel){cancel();return false;}
+    if(error)error->clear();
+    const auto failed=[&](const char* stage) {
+        cancel();
+        std::string detail=stage;
+#ifdef _WIN32
+        // Failure-only bounded drain observation; never renew capture authority.
+        if(p.process&&WaitForSingleObject(p.process,1000)==WAIT_OBJECT_0){
+            DWORD code=0;
+            if(GetExitCodeProcess(p.process,&code)){
+                char value[16]{};std::snprintf(value,sizeof(value),"0x%08lx",static_cast<unsigned long>(code));
+                detail+="; helper-exit=";detail+=value;
+            }
+            (void)poll();
+        } else detail+="; helper-exit-unconfirmed";
+#endif
+        if(error)*error=std::move(detail);
+        return false;
+    };
+    if(!p.capture_mode||p.capture_started||!accept||!p.live_policy()||!p.channel){return failed("capture-admission");}
     p.capture_started=true;
     try {
         const auto current=[this]{return impl_->live_policy();};
         if(!p.channel->serve_capture_job(p.capture_job,current)||
-           !p.channel->serve_source_identity(p.source_identity,current)||!serve_recovery_custody()) {cancel();return false;}
-        bool complete=false;
+           !p.channel->serve_source_identity(p.source_identity,current)||!serve_recovery_custody()) {return failed("capture-handshake");}
+        bool complete=false, validation_rejected=false, point_rejected=false;
         while(!complete) {
             if(!p.channel->serve_capture_step([&](std::string_view block){
-                if(!accept(block))return false;
+                if(!accept(block)){validation_rejected=true;return false;}
                 complete=!block.empty()&&block.front()=='T';return true;
             },current,[&](std::string_view receipt){
                 if(!snapshot_point||!snapshot_point_matches_source(receipt,p.source_identity)||
-                   !snapshot_point(receipt))return false;
+                   !snapshot_point(receipt)){point_rejected=true;return false;}
                 p.deadline=p.channel->copy_deadline();return true;
-            })) {cancel();return false;}
+            })) {return failed(validation_rejected?"resource-validation":point_rejected?"snapshot-point-validation":"capture-resource-channel");}
         }
 #ifdef _WIN32
         // T/ACK confirms only staged bytes. The helper must then close its
         // owned leaves/admission/parent and exit zero before staging can seal.
         for(;;) {
-            if(!p.live_policy()){cancel();return false;}
+            if(!p.live_policy()){return failed("capture-exit-wait");}
             const auto wait=WaitForSingleObject(p.process,10);
             if(wait==WAIT_TIMEOUT)continue;
-            if(wait!=WAIT_OBJECT_0){cancel();return false;}
+            if(wait!=WAIT_OBJECT_0){return failed("capture-exit-wait");}
             DWORD code=1;
             const bool exited=GetExitCodeProcess(p.process,&code)!=FALSE;
             const bool still_current=p.current&&p.current()&&(!p.lifecycle||!p.lifecycle->cancelled())&&
@@ -271,11 +290,12 @@ bool OwnedHelperProcess::pump_captured_tree(const std::function<bool(std::string
             p.state=State::ExitedUnqualified;p.transfer.child_exited();
             if(p.lifecycle)p.lifecycle->exited();
             if(p.channel)p.channel->revoke();
-            return exited&&code==0&&still_current;
+            if(exited&&code==0&&still_current)return true;
+            return failed("capture-final-exit");
         }
 #else
         cancel();return false;
 #endif
-    }catch(...){cancel();return false;}
+    }catch(...){return failed("capture-exception");}
 }
 }

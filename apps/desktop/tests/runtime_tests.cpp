@@ -2199,6 +2199,22 @@ STSYNC_TEST(native_bootstrap_nested_utf8_paths_round_trip_as_generic_index_paths
     STSYNC_CHECK_EQ(copied.readAll().toStdString(), std::string("profile"));
 }
 
+STSYNC_TEST(native_bootstrap_resource_failure_preserves_safe_detail) {
+    test_application();const auto root=make_temp_directory("native-resource-failure-detail");
+    STSYNC_CHECK(QDir().mkpath(path_text(root / "source")));
+    NativeShareStore shares(path_text(root / "shares"));NativeShareMapping mapping;QString error;
+    STSYNC_CHECK(shares.grant("peer-one",path_text(root / "source"),&mapping,&error));
+    const QJsonObject prepare{{"job_id","job"},{"source_relative",""},
+        {"categories",QJsonArray{"source","user_data","plugins","other"}},{"max_bytes","100"},{"max_file_bytes","100"}};
+    NativeBootstrapSource source(path_text(root / "index"));
+    const QString detail="capture-resource-channel; helper-exit=0x80070005";
+    STSYNC_CHECK(NativeBootstrapSourceTestAccess::failed_resource_feed(source,mapping,prepare,detail,&error));
+    QElapsedTimer timer;timer.start();while(source.busy()&&timer.elapsed()<10000)QThread::msleep(5);
+    STSYNC_CHECK(!source.busy());QJsonObject page;
+    STSYNC_CHECK(!source.page(mapping,source.snapshot(),0,&page,&error));
+    STSYNC_CHECK(error.contains(detail));
+}
+
 STSYNC_TEST(native_bootstrap_budget_cancel_and_unselected_categories_fail_closed) {
     test_application(); const fs::path root = make_temp_directory("native-bootstrap-budget");
     STSYNC_CHECK(QDir().mkpath(path_text(root / "source/data")));
