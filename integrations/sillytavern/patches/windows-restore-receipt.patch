@@ -1,0 +1,53 @@
+--- a/src/stsync/browser-state-restore.mjs
++++ b/src/stsync/browser-state-restore.mjs
+@@ -17,8 +17,19 @@
+ }
+ export function createBrowserStateRestore({pageFence,origin,env=process.env}) {
+     const path=env.STSYNC_BROWSER_STATE_RESTORE,expected=env.STSYNC_BROWSER_STATE_SHA256,user=env.STSYNC_BROWSER_STATE_USER;
+-    let bytes,sha,claimed,done=false,consumedPath;
++    let bytes,sha,claimed,done=false,consumedPath,persistenceFailed=false;
+     const receipt=()=>JSON.stringify({schema:1,sidecarSha256:sha,targetUser:user});
++    function flushReceipt(fd) {
++        // On Windows libuv fsync calls FlushFileBuffers, including file metadata.
++        // POSIX additionally needs the directory entry flushed. A Windows
++        // directory handle is not a supported FlushFileBuffers target.
++        fs.fsyncSync(fd);
++        if(process.platform !== 'win32') {
++            const directory=fs.openSync(pathModule.dirname(consumedPath),'r');
++            try{fs.fsyncSync(directory);}finally{fs.closeSync(directory);}
++        }
++    }
++
+     if(path){
+         if(!origin||new URL(origin).origin!==origin||!['127.0.0.1','localhost','[::1]'].includes(new URL(origin).hostname)||!expected||!(/^[a-f0-9]{64}$/).test(expected)||!user)throw Error('restore-context-required');
+         const fd=fs.openSync(path,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+@@ -26,7 +37,7 @@
+         sha=createHash('sha256').update(bytes).digest('hex');if(sha!==expected)throw Error('restore-hash');
+         const text=bytes.toString('utf8');if(!Buffer.from(text).equals(bytes))throw Error('restore-utf8');const e=JSON.parse(text);validateEnvelopeShape(e);if(createHash('sha256').update(e.payloadJson).digest('hex')!==e.sha256||e.binding.user!==user)throw Error('restore-binding');
+         consumedPath=pathModule.join(pathModule.dirname(path),'consumed.json');
+-        try{const fd=fs.openSync(consumedPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let prior;try{if(!fs.fstatSync(fd).isFile()||fs.fstatSync(fd).size>1024)throw Error('restore-receipt');prior=fs.readFileSync(fd,'utf8');}finally{fs.closeSync(fd);}if(prior!==receipt())throw Error('restore-consumed-binding');done=true;bytes=undefined;}catch(error){if(error.code!=='ENOENT')throw error;}
++        try{const fd=fs.openSync(consumedPath,fs.constants.O_RDWR|fs.constants.O_NOFOLLOW);let prior;try{if(!fs.fstatSync(fd).isFile()||fs.fstatSync(fd).size>1024)throw Error('restore-receipt');prior=fs.readFileSync(fd,'utf8');if(prior!==receipt())throw Error('restore-consumed-binding');flushReceipt(fd);}finally{fs.closeSync(fd);}done=true;bytes=undefined;}catch(error){if(error.code!=='ENOENT')throw error;}
+     }
+     return async(req,res)=>{
+         res.set('Cache-Control','no-store');
+@@ -34,10 +45,19 @@
+             if(req.method!=='POST'||!['/restore','/ack'].includes(req.path)||req.headers.origin!==origin||req.headers['sec-fetch-site']!=='same-origin'||req.headers['content-type']!=='application/json'||!req.session?.csrfToken||req.headers['x-csrf-token']!==req.session.csrfToken)throw Error('restore-auth');
+             const handle=req.user?.profile?.handle,session=req.session?.stsyncDocumentSession,document=req.headers['x-stsync-page'];
+             pageFence.controlDocument(document,handle,pageFence instanceof BrowserRestorePageSession?req.session:session);
++            if(persistenceFailed)throw Error('restore-persistence-failed');
+             if(!bytes)return res.status(204).end();
+             if(handle!==user||done||(claimed&&(claimed.document!==document||claimed.session!==session)))throw Error('restore-owner');
+             if(req.path==='/restore'){if(!req.body||Object.keys(req.body).length)throw Error('restore-body');claimed={document,session};return res.type('application/json').send(bytes);}
+-            if(!claimed||Object.keys(req.body??{}).join()!=='sha256'||req.body.sha256!==sha)throw Error('restore-ack');const fd=fs.openSync(consumedPath,'wx',0o600);try{fs.writeFileSync(fd,receipt());fs.fsyncSync(fd);}finally{fs.closeSync(fd);}const directory=fs.openSync(pathModule.dirname(consumedPath),'r');try{fs.fsyncSync(directory);}finally{fs.closeSync(directory);}done=true;bytes=undefined;return res.status(204).end();
++            if(!claimed||Object.keys(req.body??{}).join()!=='sha256'||req.body.sha256!==sha)throw Error('restore-ack');try {
++                const fd=fs.openSync(consumedPath,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
++                try{fs.writeFileSync(fd,receipt());flushReceipt(fd);}finally{fs.closeSync(fd);}
++            } catch(error) {
++                // Never reissue state after an uncertain acknowledgement write.
++                // A restart must validate and flush the exact existing receipt.
++                persistenceFailed=true;throw error;
++            }
++            done=true;bytes=undefined;return res.status(204).end();
+         }catch{return res.status(409).json({error:'browser-state-restore-denied'});}
+     };
+ }

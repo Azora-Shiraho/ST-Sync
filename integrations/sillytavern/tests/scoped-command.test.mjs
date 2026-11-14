@@ -162,6 +162,37 @@ test('restore-only page registration requires no offline command and refresh inv
  const first=read();fence.controlDocument(first,'user',req.session);const next=read();assert.notEqual(first,next);assert.throws(()=>fence.controlDocument(first,'user',req.session));fence.controlDocument(next,'user',req.session);assert.throws(()=>fence.controlDocument(next,'other',req.session));
 });
 
+for(const failure of ['flush','partial-write']) test(`restore receipt ${failure} failure never reissues state or acknowledges success`,async()=>{
+ const fs=(await import('node:fs')).default,os=await import('node:os'),{createHash}=await import('node:crypto');
+ const {createBrowserStateRestore}=await import(new URL('src/stsync/browser-state-restore.mjs',runtime));
+ const f=fixture(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'state-receipt-failure-'));
+ const hash=x=>createHash('sha256').update(x).digest('hex'),payloadJson=JSON.stringify({composerDraft:'isolated',tokenCounts:{},itemizedPrompts:[]});
+ const raw=Buffer.from(JSON.stringify({schema:1,kind:'stsync-browser-state-v1',binding:{instance:'source',bootId:'boot',job:'job',user:'fixture',document:'A'.repeat(43),chatId:'chat',nonce:'B'.repeat(43)},payloadJson,payloadBytes:Buffer.byteLength(payloadJson),sha256:hash(payloadJson)}));
+ const file=path.join(dir,'sidecar.json');fs.writeFileSync(file,raw);
+ const env={STSYNC_BROWSER_STATE_RESTORE:file,STSYNC_BROWSER_STATE_SHA256:hash(raw),STSYNC_BROWSER_STATE_USER:'fixture'};
+ const options={pageFence:f.pageFence,origin:'http://localhost',env};
+ let route=createBrowserStateRestore(options);
+ async function request(url,body){let status=200,value;const res={set(){return this;},type(){return this;},status(s){status=s;return this;},send(v){value=v;return this;},json(v){value=v;return this;},end(){return this;}};await route({method:'POST',path:url,body,headers:{origin:'http://localhost','sec-fetch-site':'same-origin','content-type':'application/json','x-csrf-token':f.session.csrfToken,'x-stsync-page':f.identity.document},session:f.session,user:f.user},res);return{status,value};}
+ const originalFlush=fs.fsyncSync,originalWrite=fs.writeFileSync;
+ try{
+  assert.deepEqual((await request('/restore',{})).value,raw);
+  if(failure==='flush')fs.fsyncSync=()=>{throw Object.assign(Error('injected flush failure'),{code:'EIO'});};
+  else fs.writeFileSync=(fd)=>{originalWrite(fd,'partial');throw Object.assign(Error('injected partial write'),{code:'EIO'});};
+  assert.equal((await request('/ack',{sha256:hash(raw)})).status,409);
+  assert.equal((await request('/restore',{})).status,409);
+  assert.equal((await request('/ack',{sha256:hash(raw)})).status,409);
+  assert.throws(()=>createBrowserStateRestore(options));
+  fs.fsyncSync=originalFlush;fs.writeFileSync=originalWrite;
+  if(failure==='partial-write')assert.throws(()=>createBrowserStateRestore(options));
+  else {
+   // A new process may only accept an exact receipt after a successful reflush.
+   route=createBrowserStateRestore(options);
+   assert.equal((await request('/restore',{})).status,204);
+   assert.equal((await request('/restore',{})).value,undefined);
+  }
+ }finally{fs.fsyncSync=originalFlush;fs.writeFileSync=originalWrite;fs.rmSync(dir,{recursive:true,force:true});}
+});
+
 test('request lifetime hold closes all noncontrol admission and poisons premature response closure',async()=>{
  const {EventEmitter}=await import('node:events');const {createRequestLifetimeHold}=await import(new URL('src/stsync/request-lifetime-hold.mjs',runtime));
  const gate=createRequestLifetimeHold(),res=new EventEmitter();let entered=false;gate.middleware({path:'/api/save'},res,()=>entered=true);assert.equal(entered,true);

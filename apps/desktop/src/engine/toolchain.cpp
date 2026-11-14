@@ -542,7 +542,13 @@ ToolInfo locate_tool(const ToolQuery& query) {
 
     std::vector<std::string> directories = query.path_directories;
     if (directories.empty()) {
+#if defined(_WIN32)
+        const wchar_t* wide_path = _wgetenv(L"PATH");
+        const std::string utf8_path = wide_path ? wide_to_utf8(wide_path) : std::string();
+        const char* path = wide_path ? utf8_path.c_str() : nullptr;
+#else
         const char* path = std::getenv("PATH");
+#endif
         if (path != nullptr) {
 #if defined(_WIN32)
             const char separator = ';';

@@ -33,7 +33,7 @@ class PreparationTests(unittest.TestCase):
         self.output = self.root / 'output'
     def tearDown(self): self.temp.cleanup()
     def test_android_and_packager_share_fixed_identity(self):
-        kotlin = (module.ROOT / 'apps/android/app/src/main/kotlin/stsync/android/CandidateRuntimeAssets.kt').read_text()
+        kotlin = (module.ROOT / 'apps/android/app/src/main/kotlin/stsync/android/CandidateRuntimeAssets.kt').read_text(encoding='utf-8')
         for key, value in [('BASELINE_HASH', module.BASELINE), ('MARKER_HASH', module.MARKER), ('UPSTREAM', module.COMMIT)]:
             self.assertIn(f'const val {key} = "{value}"', kotlin)
         self.assertIn(f'const val PATCH_COUNT = {module.PATCH_COUNT}', kotlin)
@@ -56,14 +56,14 @@ class PreparationTests(unittest.TestCase):
     def test_fixed_outputs_and_qualification(self):
         result = module.prepare(self.source, self.output)
         self.assertEqual(result['outputCount'], 75)
-        self.assertEqual(result['patchCount'], 32)
+        self.assertEqual(result['patchCount'], 33)
         self.assertFalse(result['productionEnabled'])
         self.assertTrue(result['partialTree'])
         with zipfile.ZipFile(self.output / 'candidate-overlay.zip') as archive:
             self.assertEqual(len(archive.namelist()), 76)
             self.assertEqual(hashlib.sha256(archive.read('OFFLINE_FIXTURE_ONLY.json')).hexdigest(), module.MARKER)
         with zipfile.ZipFile(self.output / 'candidate-sources.zip') as archive:
-            self.assertEqual(sum(n.startswith('patches/') for n in archive.namelist()), 32)
+            self.assertEqual(sum(n.startswith('patches/') for n in archive.namelist()), 33)
             self.assertEqual(sum(n.startswith('upstream/') for n in archive.namelist()), 33)
             self.assertIn('LICENSE-AGPL-3.0.txt', archive.namelist())
     def test_shutdown_patch_is_included_in_sources_and_output(self):

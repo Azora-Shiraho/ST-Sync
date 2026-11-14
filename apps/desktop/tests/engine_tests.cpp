@@ -606,6 +606,34 @@ STSYNC_TEST(toolchain_locates_explicit_program_and_reports_version) {
     STSYNC_CHECK(has_cmd);
 }
 
+#ifdef _WIN32
+STSYNC_TEST(toolchain_reads_unicode_environment_path_in_order) {
+    TempTree tree("unicode-environment-path");
+    tree.write("中文运行库/stsync-path-probe.exe", "first");
+    tree.write("fallback/stsync-path-probe.exe", "second");
+    struct RestorePath {
+        std::wstring value;
+        RestorePath() { if (const auto* original = _wgetenv(L"PATH")) value = original; }
+        ~RestorePath() { _wputenv_s(L"PATH", value.c_str()); }
+    } restore;
+    const auto first = tree.root() / path_from_utf8("中文运行库");
+    const auto second = tree.root() / "fallback";
+    const std::wstring path = first.wstring() + L";" + second.wstring();
+    STSYNC_CHECK(_wputenv_s(L"PATH", path.c_str()) == 0);
+    stsync::desktop::ToolQuery query;
+    query.kind = stsync::desktop::ToolKind::kCustom;
+    query.file_names = {"stsync-path-probe.exe"};
+    const auto found = stsync::desktop::locate_tool(query);
+    STSYNC_CHECK(found.ok());
+    STSYNC_CHECK_EQ(found.origin, stsync::desktop::ToolOrigin::kSystemPath);
+    STSYNC_CHECK(found.executable == first / "stsync-path-probe.exe");
+    query.bundled_roots = {second};
+    const auto bundled = stsync::desktop::locate_tool(query);
+    STSYNC_CHECK_EQ(bundled.origin, stsync::desktop::ToolOrigin::kBundled);
+    STSYNC_CHECK(bundled.executable == second / "stsync-path-probe.exe");
+}
+#endif
+
 STSYNC_TEST(install_plan_orders_stages_and_reports_missing_tools) {
     TempTree tree("install-plan");
     stsync::desktop::InstallRequest request;

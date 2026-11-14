@@ -446,7 +446,7 @@
       "path": "src/stsync/browser-state-restore.mjs",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "5fe3bb0040c814cba6fd6c1b08ad72426a3b74e2a4e3ec2987360816e3641e1e"
+      "output_sha256": "6c838544037a67e558fe10f49772d1b571cbcbfbdc8c29f7abaece205d1e150c"
     },
     {
       "path": "src/stsync/request-lifetime-hold.mjs",
@@ -583,6 +583,10 @@
     {
       "path": "patches/supported-writer-hold.patch",
       "sha256": "e49f786120ad662b1054cff9fb66af1cf5124e53c6b7522c89126dcb7cb48443"
+    },
+    {
+      "path": "patches/windows-restore-receipt.patch",
+      "sha256": "b300d51e53f8d2903e662ceca5bf47f260fa47ff46588c6c4bd97fab9f973883"
     }
   ]
 }

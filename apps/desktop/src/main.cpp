@@ -22,6 +22,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <QLabel>
@@ -69,9 +70,12 @@ void configure_bundled_runtime() {
         if (QFileInfo(path).isDir()) available.push_back(QDir::toNativeSeparators(path));
     }
     if (!available.isEmpty()) {
-        const QString current = QString::fromLocal8Bit(qgetenv("PATH"));
+        const wchar_t* currentPath = _wgetenv(L"PATH");
+        const QString current = currentPath ? QString::fromWCharArray(currentPath) : QString();
         if (!current.isEmpty()) available.push_back(current);
-        qputenv("PATH", available.join(QLatin1Char(';')).toLocal8Bit());
+        const std::wstring updated = available.join(QLatin1Char(';')).toStdWString();
+        if (_wputenv_s(L"PATH", updated.c_str()) != 0)
+            qFatal("Cannot configure bundled runtime PATH.");
     }
 #endif
 }
