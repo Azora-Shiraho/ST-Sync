@@ -37,3 +37,17 @@ test('listeners must exist before any reads resume', () => {
 test('non-Windows or arbitrary network endpoint cannot be selected', async () => {
     await assert.rejects(connectWindowsPrivateParent('127.0.0.1:1234'),/pipe-required/);
 });
+
+test('accepted backpressure remains bounded and asynchronous errors close', () => {
+    const f=fixture();let complete;
+    f.socket.write=(bytes,callback)=>{f.socket.writableLength+=bytes.length;complete=callback;return false;};
+    assert.equal(f.channel.send({data:'x'.repeat(22000)}),true);
+    assert.equal(f.channel.connected,true);
+    assert.equal(f.channel.send({data:'x'.repeat(44000)}),false);
+    assert.equal(f.disconnected,1);
+    const other=fixture();let fail;
+    other.socket.write=(_,callback)=>{fail=callback;return false;};
+    assert.equal(other.channel.send({job:'queued'}),true);
+    fail(Error('write-failed'));assert.equal(other.channel.connected,false);
+    assert.equal(other.disconnected,1);assert.equal(other.channel.send({}),false);
+});

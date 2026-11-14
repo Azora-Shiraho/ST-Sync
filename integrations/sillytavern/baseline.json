@@ -422,7 +422,7 @@
       "path": "src/stsync/windows-private-channel.mjs",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "7690c7a046c695fd6ddabc6b23881227110ec6779bdda9489718caabe50fa389"
+      "output_sha256": "2072d15e724762eb30d5fb8916a91393c84b462457f87e2e41003180e5b4360c"
     },
     {
       "path": "src/stsync/private-parent-channel.mjs",
@@ -651,6 +651,10 @@
     {
       "path": "patches/private-command-dispatch-and-serial-generation.patch",
       "sha256": "6a9bda9d1769ace1b31c7043ceb446b938477abddce2803a2b7b86b1d90850e0"
+    },
+    {
+      "path": "patches/windows-private-channel-backpressure.patch",
+      "sha256": "7f55fb6269d42f7670469c7b1a93c47a28c65e98db4e2d2c494c2766ce225a80"
     }
   ]
 }

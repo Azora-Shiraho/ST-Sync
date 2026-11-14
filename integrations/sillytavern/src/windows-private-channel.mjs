@@ -53,7 +53,10 @@ export function createPrivateLineChannel(socket) {
                 const text = JSON.stringify(message);
                 const frame = Buffer.from(text + '\n', 'utf8');
                 if (!text || frame.length > LIMIT + 1 || socket.writableLength + frame.length > LIMIT + 1) throw Error('private-send-limit');
-                return socket.write(frame, error => { if (error) close(); callback?.(error); });
+                socket.write(frame, error => { if (error) close(); callback?.(error); });
+                // false from write means bounded queued backpressure, not failure.
+                // The queue budget above also applies to every subsequent send.
+                return connected;
             } catch (error) { close(); callback?.(error); return false; }
         },
         close,
