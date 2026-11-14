@@ -110,7 +110,7 @@
       "path": "public/scripts/reasoning.js",
       "input_sha256": "c489812f2598d1a4879b1a7287abde092741adafdf67f5b15cf18f2dd71d82d1",
       "input_git_blob": "c82e95fc1abc4d8547254886c758c8b926cf4453",
-      "output_sha256": "a9a0efd80d19e386ce1feeaaa8ca6e6cb0a1d3f6357d7c028c052c6e91aca20d"
+      "output_sha256": "3a0653d0f6b77cc3ae360bb24031c556be80536fb84c8cb17170e6907e21e127"
     },
     {
       "path": "public/scripts/stats.js",
@@ -611,6 +611,10 @@
     {
       "path": "patches/inert-extension-templates.patch",
       "sha256": "362b3c2bc3d5bc388c8ed259198464def82a5ee1c683f1c8fd21bcb4915448d2"
+    },
+    {
+      "path": "patches/reasoning-disabled-noop.patch",
+      "sha256": "072580947e5bc27d24f443e553449932d73c12d41664f25b4ddd3cff804abfd4"
     }
   ]
 }

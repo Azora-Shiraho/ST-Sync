@@ -1,0 +1,12 @@
+--- a/public/scripts/reasoning.js
++++ b/public/scripts/reasoning.js
+@@ -1696,6 +1696,9 @@
+     };
+ 
+     const ownedReceived = (scope, idx) => {
++        scope.assert();
++        // Disabled parsing has no parser, swipe, DOM or save descendants.
++        if (!power_user.reasoning.auto_parse) return;
+         const assertContext = captureReasoningContext(scope, idx);
+         return eventHandler(event_types.MESSAGE_RECEIVED, idx, { scope, assertContext });
+     };

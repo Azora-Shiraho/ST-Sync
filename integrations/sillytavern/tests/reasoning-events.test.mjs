@@ -50,3 +50,6 @@ test('guarded message-edit candidate rejects group at entry before mutation',asy
  let mutated=false;const c={selected_group:'g',editCompletionGate:{create:(work,prepare)=>async(owner,div)=>work(owner,prepare(div))},messageEditDoneImpl:()=>{mutated=true;}};vm.createContext(c);vm.runInContext(source,c);
  await assert.rejects(c.createMessageEditCompletionCandidate()({},{}),/owned-edit-group-unsupported/);assert.equal(mutated,false);
 });
+
+test('disabled parser with persisted default extension settings has no writer branch',()=>{const h=setup();h.c.power_user.reasoning.auto_parse=false;h.c.extension_settings.disabledExtensions=[];h.c.document.querySelector=()=>({});h.c.chat[0].mes='普通固定回复';const before=JSON.stringify(h.c.chat);assert.equal(h.run(),undefined);assert.equal(JSON.stringify(h.c.chat),before);assert.equal(h.requests.length,0);assert.equal(h.debounce,0);assert.equal(h.updates,0);});
+test('disabled parser still refuses an expired owned scope',()=>{const h=setup();h.c.power_user.reasoning.auto_parse=false;h.scope.active=false;assert.throws(()=>h.run(),/expired/);assert.equal(h.requests.length,0);});
