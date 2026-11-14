@@ -71,6 +71,8 @@ struct TavernLaunchSpec {
     // Combined output of the instance. Empty means the output is not kept.
     std::filesystem::path log_file;
     bool private_windows_channel{false}; // isolated host, not a production source
+    // Captured profile binding for full verification in the start worker.
+    std::string candidate_profile_id;
     // Factory-issued source identity only; host runtime policy is checked separately.
     std::shared_ptr<const VerifiedManagedCandidate> verified_candidate;
 };

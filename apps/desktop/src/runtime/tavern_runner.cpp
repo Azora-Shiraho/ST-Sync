@@ -407,12 +407,16 @@ bool TavernRunner::request_operation(const QString& operation, bool flag, std::u
         const auto finalRecord = worker.m_record;
         const auto finalProcess = worker.m_process;
         const auto finalPrivateLive = worker.m_privateLive;
+        const auto finalCandidate = worker.m_spec ? worker.m_spec->verified_candidate : nullptr;
         QMetaObject::invokeMethod(this, [this, operation, error, finalStatus,
-                                        finalIntent, finalRecord, finalProcess, finalPrivateLive]() {
+                                        finalIntent, finalRecord, finalProcess, finalPrivateLive,
+                                        finalCandidate, specRevision]() {
             m_intent = finalIntent;
             m_record = finalRecord;
             m_process = finalProcess;
             m_privateLive = finalPrivateLive;
+            if(m_spec && m_specRevision==specRevision)
+                m_spec->verified_candidate=finalCandidate;
             if (m_privateLive && !error.isEmpty()) m_privateLive->observed = false;
             m_state = finalStatus.state;
             m_detail = finalStatus.detail;
@@ -978,6 +982,29 @@ QString TavernRunner::start(bool automatic) {
         return QString();
     }
 
+    if(!m_spec->candidate_profile_id.empty()) {
+        if(!m_spec->private_windows_channel)
+            return QStringLiteral("候选核验与启动模式不一致，未启动。");
+        apply_state(InstanceState::kPreparing,"正在核验酒馆程序与运行组件。");
+        const auto cancelled=[this]{return m_cancel&&m_cancel->load();};
+        const auto root=QFileInfo(QString::fromStdString(path_to_utf8(m_spec->instance_directory))).canonicalFilePath();
+        const auto data=QFileInfo(QString::fromStdString(path_to_utf8(m_spec->data_directory))).canonicalFilePath();
+        if(root.isEmpty()||data.isEmpty()||data.compare(root+"/data",Qt::CaseInsensitive)!=0)
+            return QStringLiteral("受管候选的实例与资料目录绑定已变化，未启动。");
+        QString failure;
+        m_spec->verified_candidate=VerifiedManagedCandidate::verify(root,
+            QString::fromStdString(m_spec->instance_id),QString::fromStdString(m_spec->candidate_profile_id),
+            QString::fromStdString(m_spec->entry_relative_path),&failure,cancelled);
+        if(cancelled()) {
+            m_spec->verified_candidate.reset();
+            return QStringLiteral("启动请求已取消。");
+        }
+        if(!m_spec->verified_candidate) {
+            apply_state(InstanceState::kFaulted,failure.toStdString());
+            return failure;
+        }
+    }
+
     // A new process requires a confirmed free port. Timeout or an unavailable
     // probe cannot establish that an unmanaged listener is absent.
     const PortProbe port = probe_port(m_spec->port);
@@ -992,6 +1019,7 @@ QString TavernRunner::start(bool automatic) {
         apply_state(InstanceState::kFaulted, port.detail);
         return to_qstring(port.detail);
     }
+    if(m_cancel&&m_cancel->load())return QStringLiteral("启动请求已取消。");
 
     const QString data_root_error = prepare_data_root(*m_spec);
     if (!data_root_error.isEmpty()) {

@@ -24,7 +24,7 @@ bool safe(const QString& path) {
 }
 // Only a build-embedded archive-derived closure can qualify dependencies.
 // Failure leaves the receipt source-only; no runtime marker can upgrade it.
-QString verifiedDependencies(const QString& root) {
+QString verifiedDependencies(const QString& root,const std::function<bool()>& cancelled) {
     QFile resource(":/stsync/managed-candidate/npm-closure.json");
     if(!resource.open(QIODevice::ReadOnly)||resource.size()>64*1024*1024)return {};
     const auto raw=resource.readAll();const auto manifest=QJsonDocument::fromJson(raw).object();
@@ -37,6 +37,7 @@ QString verifiedDependencies(const QString& root) {
     const auto files=manifest["files"].toArray();
     if(files.isEmpty()||files.size()>400000)return {};
     for(const auto& value:files) {
+        if(cancelled&&cancelled())return {};
         const auto item=value.toObject();const auto path=item["path"].toString();
         if(!safe(path)||!path.startsWith("node_modules/")||expected.contains(path)||
            folded.contains(path.toCaseFolded())||item["sha256"].toString().size()!=64)return {};
@@ -53,6 +54,7 @@ QString verifiedDependencies(const QString& root) {
     while(!pending.isEmpty()) {
         QDirIterator walk(pending.takeLast(),QDir::AllEntries|QDir::Hidden|QDir::NoDotAndDotDot);
         while(walk.hasNext()) {
+            if(cancelled&&cancelled())return {};
             const auto full=walk.next();const auto info=walk.fileInfo();
             const auto relative=QDir(root).relativeFilePath(full);
             if(info.isSymLink()||info.canonicalFilePath()!=full)return {};
@@ -75,11 +77,13 @@ QString verifiedDependencies(const QString& root) {
 
 }
 std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify(
-    const QString& root,const QString& instance,const QString& profile,const QString& entry,QString* error) {
+    const QString& root,const QString& instance,const QString& profile,const QString& entry,QString* error,
+    const std::function<bool()>& cancelled) {
     const auto fail=[&](const QString& why)->std::shared_ptr<const VerifiedManagedCandidate>{
         if(error)*error=why;
         return {};
     };
+    if(cancelled&&cancelled())return fail(QStringLiteral("候选核验已取消。"));
     if(instance.isEmpty()||profile.isEmpty()||entry!="server.js"||
        QFileInfo(root).canonicalFilePath()!=root||QFileInfo(root).isSymLink())
         return fail(QStringLiteral("受管候选的实例身份、根目录或入口无效。"));
@@ -104,6 +108,7 @@ std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify
 #endif
     env.insert("GIT_NO_LAZY_FETCH","1");env.insert("GIT_NO_REPLACE_OBJECTS","1");env.insert("GIT_TERMINAL_PROMPT","0");
     auto run=[&](const QStringList& args,QByteArray& out) {
+        if(cancelled&&cancelled())return false;
         QProcess process;process.setProcessEnvironment(env);process.setWorkingDirectory(root);
         process.start(git,QStringList{"--no-replace-objects","-c","core.fsmonitor=false","-c","core.hooksPath=",
             "-c","core.pager=cat","-c","protocol.allow=never","--git-dir="+gitdir}+args);
@@ -119,6 +124,7 @@ std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify
     struct Item {QByteArray mode,hash;bool tree;};
     QMap<QString,Item> items;QMap<QString,QByteArray> treeBytes;QSet<QString> folded;
     for(const auto& row:listing.split('\0')) {
+        if(cancelled&&cancelled())return fail(QStringLiteral("候选核验已取消。"));
         if(row.isEmpty())continue;
         const auto tab=row.indexOf('\t');const auto fields=row.left(tab).split(' ');
         const auto path=QString::fromUtf8(row.mid(tab+1));
@@ -154,6 +160,7 @@ std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify
     while(!pending.isEmpty()) {
       QDirIterator walk(pending.takeLast(),QDir::AllEntries|QDir::NoDotAndDotDot|QDir::Hidden);
       while(walk.hasNext()) {
+        if(cancelled&&cancelled())return fail(QStringLiteral("候选核验已取消。"));
         const auto full=walk.next();const auto relative=QDir(root).relativeFilePath(full);
         const auto first=relative.section('/',0,0);
         if(first==".git"||first=="data"||first=="node_modules")continue;
@@ -192,15 +199,23 @@ std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify
         actual.insert(relative);
       }
     }
-    for(auto it=items.cbegin();it!=items.cend();++it)if(!it->tree&&!actual.contains(it.key()))
-        return fail(QStringLiteral("候选缺少固定基线程序文件：")+it.key());
+    for(auto it=items.cbegin();it!=items.cend();++it) {
+        // The pinned empty placeholder belongs to mutable runtime data, which
+        // is deliberately excluded from the program inventory above. Keep its
+        // original tree identity checked without requiring a runtime copy.
+        if(it.key()==QStringLiteral("data/.gitkeep")&&it->mode=="100644"&&
+           it->hash==gitHash("blob",QByteArray())&&!patched.contains(it.key()))continue;
+        if(!it->tree&&!actual.contains(it.key()))
+            return fail(QStringLiteral("候选缺少固定基线程序文件：")+it.key());
+    }
     for(auto it=patched.cbegin();it!=patched.cend();++it)if(!actual.contains(it.key()))
         return fail(QStringLiteral("候选缺少补丁输出：")+it.key());
     auto receipt=std::shared_ptr<VerifiedManagedCandidate>(new VerifiedManagedCandidate);
     receipt->m_root=root;receipt->m_instance=instance;receipt->m_profile=profile;
     receipt->m_upstream=QString::fromLatin1(commit);
     receipt->m_baseline="sha256:"+QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
-    receipt->m_dependencyClosure=verifiedDependencies(root);
+    receipt->m_dependencyClosure=verifiedDependencies(root,cancelled);
+    if(cancelled&&cancelled())return fail(QStringLiteral("候选核验已取消。"));
     return receipt;
 }
 bool VerifiedManagedCandidate::matches_current(const QString& root,const QString& instance,

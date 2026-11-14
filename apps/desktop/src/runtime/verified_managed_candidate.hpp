@@ -1,13 +1,15 @@
 #pragma once
 #include <QString>
 #include <memory>
+#include <functional>
 namespace stsync::desktop {
 // Source identity only, not dependency, writer, or publication authority.
 class VerifiedManagedCandidate final {
 public:
     static std::shared_ptr<const VerifiedManagedCandidate> verify(
         const QString& root,const QString& instance,const QString& profile,
-        const QString& entry,QString* error);
+        const QString& entry,QString* error,
+        const std::function<bool()>& cancelled = {});
     bool matches_current(const QString& root,const QString& instance,const QString& profile,
                          const QString& entry,QString* error) const;
     bool dependenciesQualified() const { return !m_dependencyClosure.isEmpty(); }

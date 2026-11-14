@@ -56,10 +56,19 @@
 #include "runtime/service_probe.hpp"
 #include "runtime/task_controller.hpp"
 #include "runtime/tavern_runner.hpp"
+#include "runtime/verified_managed_candidate.hpp"
 #include "stsync/core/content.hpp"
 #include "stsync/protocol/json.hpp"
 
 namespace protocol = stsync::protocol;
+
+STSYNC_TEST(managed_candidate_cancelled_before_source_access) {
+    QString error;
+    const auto result = stsync::desktop::VerifiedManagedCandidate::verify(
+        QString(), QString(), QString(), QString(), &error, [] { return true; });
+    STSYNC_CHECK(!result);
+    STSYNC_CHECK(error == QStringLiteral("候选核验已取消。"));
+}
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN

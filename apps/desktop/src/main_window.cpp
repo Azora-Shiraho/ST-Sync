@@ -542,11 +542,9 @@ QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executabl
         const auto data=QFileInfo(QString::fromStdString(resolve_relative(m_profile.data_space_root,instance->data_relative_path))).canonicalFilePath();
         if(instance->data_relative_path.empty()||data.isEmpty()||data.compare(root+"/data",Qt::CaseInsensitive)!=0)
             return QStringLiteral("受管完整捕获要求明确的实例内资料目录，外置资料未迁移。");
-        QString failure;
-        auto verified=VerifiedManagedCandidate::verify(root,QString::fromStdString(instance->instance_id),
-            QString::fromStdString(m_profile.profile_id),QString::fromStdString(instance->entry_relative_path),&failure);
-        if(!verified)return failure;
-        prepared.spec.verified_candidate=std::move(verified);
+        prepared.spec.candidate_profile_id=m_profile.profile_id;
+        if(prepared.spec.candidate_profile_id.empty())
+            return QStringLiteral("受管候选缺少当前档案身份。");
         prepared.spec.private_windows_channel=true;
         prepared.spec.arguments={"server.js","--port",std::to_string(prepared.spec.port),"--listen","false",
             "--enableIPv6","false","--browserLaunchEnabled","false","--disableCsrf","false"};
