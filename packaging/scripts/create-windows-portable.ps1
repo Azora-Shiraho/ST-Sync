@@ -1,16 +1,26 @@
 [CmdletBinding()]
 param(
     [string]$BuildDirectory = 'build/windows-msvc-release',
-    [string]$OutputDirectory = 'build/candidates/2026-10-28'
+    [string]$OutputDirectory = 'build/candidates/2026-10-28',
+    [string]$Version = '',
+    [string]$CodeCommit = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $repo
-$versionMatch = [regex]::Match((Get-Content -Raw (Join-Path $repo 'CMakeLists.txt')),
-    '(?m)^\s*VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$')
-if (-not $versionMatch.Success) { throw 'Unable to read the Windows application version.' }
-$version = $versionMatch.Groups[1].Value
+if (-not $Version) {
+    $versionMatch = [regex]::Match((Get-Content -Raw (Join-Path $repo 'CMakeLists.txt')),
+        '(?m)^\s*VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$')
+    if (-not $versionMatch.Success) { throw 'Unable to read the Windows application version.' }
+    $Version = $versionMatch.Groups[1].Value
+}
+if ($Version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$') {
+    throw 'Invalid package version.'
+}
+if ($CodeCommit -and $CodeCommit -cnotmatch '^[0-9a-f]{40}$') {
+    throw 'CodeCommit must identify the exact build source commit.'
+}
 $output = Join-Path $repo $OutputDirectory
 $build = Join-Path $repo $BuildDirectory
 $app = Join-Path $build 'apps/desktop/stsync_desktop.exe'
@@ -114,8 +124,11 @@ $componentInventory = @('stsync_desktop.exe', $helperName) | ForEach-Object {
     [ordered]@{ name = $_; bytes = $component.Length;
         sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $component.FullName).Hash.ToLowerInvariant() }
 }
-[ordered]@{ schema = 1; version = $version; components = @($componentInventory);
-    runtimeValidated = $false } | ConvertTo-Json -Depth 5 |
+$inventory = [ordered]@{ schema = 1; version = $version; components = @($componentInventory);
+    runtimeValidated = $false }
+# The caller supplies the actual build identity; packaging HEAD is not evidence.
+if ($CodeCommit) { $inventory.codeCommit = $CodeCommit }
+$inventory | ConvertTo-Json -Depth 5 |
     Set-Content -LiteralPath (Join-Path $appDirectory 'capture-components.json') -Encoding utf8
 
 $archive = Join-Path $output "ST-Sync-$version-Windows-x64-portable.zip"
