@@ -1,0 +1,11 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -4349,7 +4349,7 @@
+ function hasUnsupportedNormalPromptSources() {
+     const settings = structuredClone(power_user);
+     const extensions = structuredClone(extension_settings);
+-    for (const key of ['memory', 'sd', 'objective']) delete extensions[key];
++    for (const key of ['memory', 'sd', 'objective', 'caption', 'expressions']) delete extensions[key];
+     if (settings.context?.story_string !== undefined) {
+         const fields = new Set(['description', 'personality', 'persona', 'scenario', 'system',
+             'char', 'user', 'wiBefore', 'wiAfter', 'loreBefore', 'loreAfter',

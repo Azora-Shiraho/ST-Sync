@@ -32,3 +32,8 @@ for(const [name,mutate] of [
  ['world info',c=>c.selected_world_info=['lore']],
 ]) test('default-path fix keeps '+name+' closed before writes',async()=>{const h=fresh();mutate(h.c);await assert.rejects(h.run(),/unsupported/);assert.equal(h.requests.length,0);});
 test('excluded extension template macros cannot admit a changed context mid-generation',async()=>{const h=fresh();h.c.sendGenerationRequest=async()=>{h.c.extension_settings.memory={prompt:'changed'};return {choices:[{text:'reply'}]}};await assert.rejects(h.run(),/context-changed/);});
+
+for (const key of ['caption', 'expressions']) {
+ test('persisted excluded '+key+' templates admit normal generation',async()=>{const h=fresh();h.c.extension_settings[key]={template:'[{{user}} sends {{char}} a picture: {{caption}}]',llmPrompt:'Choose {{labels}}'};assert.equal(String(await h.run()),'reply');});
+ test('excluded '+key+' settings drift still revokes generation',async()=>{const h=fresh();h.c.extension_settings[key]={template:'{{caption}}'};h.c.sendGenerationRequest=async()=>{h.c.extension_settings[key].template='changed';return {choices:[{text:'reply'}]}};await assert.rejects(h.run(),/context-changed/);});
+}

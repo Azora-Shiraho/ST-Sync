@@ -20,7 +20,7 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "0fa873f4e10801051db4f940f9736f064983f53dd9cb232519eca25757e5689c"
+      "output_sha256": "2ba573c05b800e33e6f598982a05cadfe6d9edfafbb791418bd18a32f4c2a45a"
     },
     {
       "path": "public/scripts/PromptManager.js",
@@ -607,6 +607,10 @@
     {
       "path": "patches/fixed-html-entry.patch",
       "sha256": "9398c15bd07826d6445a454516a68d80e71824b2170336fbc5f8d593aa3aa84f"
+    },
+    {
+      "path": "patches/inert-extension-templates.patch",
+      "sha256": "362b3c2bc3d5bc388c8ed259198464def82a5ee1c683f1c8fd21bcb4915448d2"
     }
   ]
 }
