@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -60,6 +61,24 @@ try {
   request.path='/login';await route('users-public.js','login')(request,res);assert.equal(res.code,200);assert.match(request.session.stsyncAuthorization,/^[\w-]{43}$/);await observe(request);assert.match(bootstrapFence.renderDocument(request,'<head></head>'),/stsync-page-ticket/);assert.equal(bootstrapFence.diagnostic.documents,1);console.log('PASS',mode);throw done;
  }
  const request=await login();await observe(request);
+ if(mode==='same-document-reauth'){
+  const fence=new CandidatePageFence();const html=fence.renderDocument(request,'<head></head>');const doc=html.match(/stsync-page-ticket" content="([^"]+)/)[1];const binding=fence.controlDocument(doc,'alice',request.session.stsyncDocumentSession);const originalSession=request.session.stsyncDocumentSession,oldGrant=request.session.stsyncAuthorization;
+  const now=Date.now;const expiredAt=now()+300001;Date.now=()=>expiredAt;
+  try{
+   host.observeRequest(request);assert.equal(host.current(binding),false);assert.equal(host.state,'ready');
+   assert.equal(host.currentSession(binding),true);assert.equal(host.needsPasswordLogin(request),false);
+   const ordinary=Object.assign(new EventEmitter(),response());let admitted=false;fence.middleware({...request,headers:{'x-stsync-page':doc}},ordinary,()=>admitted=true);assert.equal(admitted,true);ordinary.emit('finish');
+   request.method='POST';
+   const idle=()=>fence.assertIdleDocument(request,doc);
+   await assert.rejects(host.reauthenticateDocument(request,binding,'wrong',idle));assert.equal(host.state,'ready');assert.equal(host.current(binding),false);
+   await assert.rejects(host.reauthenticateDocument(request,binding,'pw',()=>{throw Error('capture-started');}));assert.equal(request.session.stsyncAuthorization,oldGrant);
+   await host.reauthenticateDocument(request,binding,'pw',idle);assert.equal(host.current(binding),true);assert.equal(request.session.stsyncDocumentSession,originalSession);assert.notEqual(request.session.stsyncAuthorization,oldGrant);
+   await assert.rejects(host.reauthenticateDocument(request,{...binding,user:'bob'},'pw',idle));
+   Date.now=()=>expiredAt+300001;assert.equal(host.current(binding),false);assert.equal(host.currentSession(binding),true);host.logout(request);assert.equal(host.currentSession(binding),false);
+  }finally{Date.now=now;}
+  console.log('PASS',mode);throw done;
+ }
+
  if(mode==='logout-writer-fence'){
   const page=new CandidatePageFence();const html=page.renderDocument(request,'<head></head>');const doc=html.match(/stsync-page-ticket\" content=\"([^\"]+)/)[1];
   const replay={...request,session:JSON.parse(JSON.stringify(request.session)),headers:{'x-stsync-page':doc}};
