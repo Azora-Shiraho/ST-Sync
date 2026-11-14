@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import {webcrypto,createHash} from 'node:crypto';
+const tree=process.env.STSYNC_PATCHED_TREE;
+const source=fs.readFileSync(path.join(tree,'public/scripts/stsync-browser-state.mjs'),'utf8');
+const script=fs.readFileSync(path.join(tree,'public/script.js'),'utf8');
+const wire=fs.readFileSync(path.join(tree,'public/scripts/stsync-browser-state-wire.mjs'),'utf8').replace(/^export /gm,'');
+function fixture({selectFails=false,readbackFails=false}={}){
+ const payloadJson=JSON.stringify({composerDraft:'isolated draft',tokenCounts:{},itemizedPrompts:[]});
+ const envelope={schema:1,kind:'stsync-browser-state-v1',binding:{instance:'isolated',bootId:'boot',job:'job',user:'alice',document:'A'.repeat(43),chatId:'exact-chat',nonce:'B'.repeat(43)},payloadJson,payloadBytes:Buffer.byteLength(payloadJson),sha256:createHash('sha256').update(payloadJson).digest('hex')};
+ const stores=new Map(),storage=new Map(),events=[];let chat;
+ const input={isConnected:true,value:'',dispatchEvent(){}};
+ const code=source.replace(/^import .*;\n/gm,'').replace(/^export /gm,'').replaceAll("await import('./user.js')",'await loadUser()').replaceAll("await import('../script.js')",'await loadScript()').replaceAll("await import('./RossAscends-mods.js')",'await loadRoss()');
+ const context={TextEncoder,crypto:webcrypto,Event:class{},localforage:{createInstance({name}){const map=new Map();stores.set(name,map);return{getItem:async k=>map.has(k)?map.get(k):null,setItem:async(k,v)=>map.set(k,v)};}},localStorage:{getItem:k=>storage.has(k)?storage.get(k):null,setItem:(k,v)=>storage.set(k,v)},document:{querySelector:()=>({content:'A'.repeat(43)}),getElementById:()=>input},loadUser:async()=>({getCurrentUserHandle:()=> 'alice'}),loadScript:async()=>({getCurrentChatId:()=>chat,restoreBrowserChatForSync:async(user,id)=>{events.push('chat');if(selectFails)throw Error('unconfirmed');assert.equal(user,'alice');chat=id;return 'exact-context';}}),loadRoss:async()=>({draftStorageParticipant:{active:true,restoreReplacementDraft(value){events.push('draft');assert.equal(chat,'exact-chat');assert.equal(value.chat,'exact-context');input.value=readbackFails?'wrong':value.value;storage.set(value.key,value.value);}}}),fetch:async(url)=>{if(url==='/csrf-token')return{ok:true,json:async()=>({token:'csrf'})};if(url.endsWith('/restore'))return{ok:true,text:async()=>JSON.stringify(envelope)};if(url.endsWith('/ack')){events.push('ack');return{ok:true};}throw Error('unexpected-fetch');}};
+ vm.createContext(context);vm.runInContext(wire+'\n'+code+'\nthis.api={restoreBrowserStateAtStartup,finishBrowserStateRestore,hasPendingBrowserStateRestore};',context);
+ return{api:context.api,events,input};
+}
+test('source restore stages caches but acknowledges only after exact chat and draft readback',async()=>{const f=fixture();await f.api.restoreBrowserStateAtStartup();assert.equal(f.api.hasPendingBrowserStateRestore(),true);assert.deepEqual(f.events,[]);await f.api.finishBrowserStateRestore();assert.deepEqual(f.events,['chat','draft','ack']);assert.equal(f.input.value,'isolated draft');assert.equal(f.api.hasPendingBrowserStateRestore(),false);await f.api.finishBrowserStateRestore();assert.equal(f.events.length,3);});
+test('missing exact chat or failed composer readback never consumes the sidecar',async()=>{for(const options of [{selectFails:true},{readbackFails:true}]){const f=fixture(options);await f.api.restoreBrowserStateAtStartup();await assert.rejects(f.api.finishBrowserStateRestore());assert.equal(f.events.includes('ack'),false);}});
+test('actual pinned selector chooses one exact single chat and refuses ambiguity or a changed active chat',async()=>{
+ const start=script.indexOf('export async function restoreBrowserChatForSync(');assert.ok(start>0);const body=script.slice(start).replace('export async function','async function');
+ for(const mode of ['valid','duplicate','changed']){let selected=0;const c={isOfflineGenerationStartup:()=>false,stsyncCurrentUserHandle:()=> 'alice',selected_group:undefined,active_group:undefined,active_character:undefined,this_edit_mes_id:undefined,is_send_press:false,isChatSaving:false,characters:[{chat:'exact',avatar:'card'}],this_chid:mode==='changed'?1:undefined,getTagKeyForEntity:x=>x.avatar,getCurrentChatId:()=>c.this_chid===0?'exact':undefined,unshallowCharacter:async()=>{},selectCharacterById:async index=>{selected++;c.this_chid=index;c.active_character='card';}};if(mode==='duplicate')c.characters.push({chat:'exact',avatar:'other'});vm.createContext(c);vm.runInContext(body+'\nthis.run=restoreBrowserChatForSync;',c);if(mode==='valid'){await c.run('alice','exact');assert.equal(selected,1);}else{await assert.rejects(c.run('alice','exact'));assert.equal(selected,0);}}
+});
+test('ordinary and scoped production startup both call completion after initialization',()=>{const entry=fs.readFileSync(path.join(tree,'public/scripts/stsync-scoped-command-entry.js'),'utf8');assert.ok(entry.indexOf('finishBrowserStateRestore()')>entry.indexOf('await waitForOfflineGenerationStartup()'));assert.ok(entry.indexOf('finishBrowserStateRestore()')<entry.indexOf('await installPageReplacement()'));assert.match(script,/await completeOfflineGenerationStartup\(\);\s*if\(!isOfflineGenerationStartup\(\)\)await .*finishBrowserStateRestore\(\)/);});

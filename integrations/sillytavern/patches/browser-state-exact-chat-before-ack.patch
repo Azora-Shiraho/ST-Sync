@@ -1,0 +1,99 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -824,6 +824,7 @@
+     await fixViewport();
+     await eventSource.emit(event_types.APP_READY);
+     await completeOfflineGenerationStartup();
++    if(!isOfflineGenerationStartup())await (await import('./scripts/stsync-browser-state.mjs')).finishBrowserStateRestore();
+ }
+ 
+ async function fixViewport() {
+@@ -13133,3 +13134,18 @@
+  await selectCharacterById(index);
+  if(user!==stsyncCurrentUserHandle()||current()!==draft.chat)throw Error('replacement-chat-restore-unconfirmed');
+ }
++
++// Only a unique imported single-character chat may be selected by private restoration.
++export async function restoreBrowserChatForSync(user,chatId) {
++ if(isOfflineGenerationStartup())assertOfflineGenerationStartupScope();
++ if(!user||user!==stsyncCurrentUserHandle()||typeof chatId!=='string'||!chatId||selected_group||active_group||this_edit_mes_id!==undefined||is_send_press||isChatSaving)throw Error('browser-state-chat-context');
++ const matches=characters.map((character,index)=>({character,index})).filter(({character})=>character.chat===chatId);
++ if(matches.length!==1)throw Error('browser-state-chat-not-unique');
++ const index=matches[0].index,identity=getTagKeyForEntity(characters[index]);
++ if(this_chid!==undefined&&(Number(this_chid)!==index||getCurrentChatId()!==chatId))throw Error('browser-state-target-chat-changed');
++ await unshallowCharacter(index);
++ if(user!==stsyncCurrentUserHandle()||selected_group||characters[index]?.chat!==chatId||getTagKeyForEntity(characters[index])!==identity)throw Error('browser-state-source-chat-changed');
++ if(this_chid===undefined)await selectCharacterById(index);
++ if(user!==stsyncCurrentUserHandle()||selected_group||getCurrentChatId()!==chatId||getTagKeyForEntity(characters[this_chid])!==identity)throw Error('browser-state-chat-restore-unconfirmed');
++ return JSON.stringify([getCurrentChatId(),active_group,active_character]);
++}
+--- a/public/scripts/RossAscends-mods.js
++++ b/public/scripts/RossAscends-mods.js
+@@ -1,4 +1,4 @@
+-import {applyRestoredComposer} from './stsync-browser-state.mjs';
++import {applyRestoredComposer,hasPendingBrowserStateRestore} from './stsync-browser-state.mjs';
+ import { createDraftWriter } from './stsync-draft-storage.js';
+ import { DOMPurify, Bowser } from '../lib.js';
+ 
+@@ -454,6 +454,7 @@
+ const getUserInputKey = () => getCurrentUserHandle() + '_userInput';
+ 
+ function restoreUserInput() {
++    if(hasPendingBrowserStateRestore())return;
+     if (draftWriter.active) {
+         const replacement=JSON.parse(sessionStorage.getItem('stsync-page-replacement-v1')||'null');
+         const page=document.querySelector('meta[name="stsync-page-ticket"]')?.content;
+--- a/public/scripts/stsync-scoped-command-entry.js
++++ b/public/scripts/stsync-scoped-command-entry.js
+@@ -15,6 +15,7 @@
+     await startOfflineGenerationStartup();
+     await waitForOfflineGenerationStartup();
+     inputFence.assertOpen();
++    await (await import('./stsync-browser-state.mjs')).finishBrowserStateRestore();
+     const {installPageReplacement}=await import('./stsync-page-replacement.js');
+     await installPageReplacement();
+ } catch (error) { inputFence.abort(error); throw error; }
+--- a/public/scripts/stsync-browser-state.mjs
++++ b/public/scripts/stsync-browser-state.mjs
+@@ -20,7 +20,8 @@
+     const sha256=await digest(payloadJson);check();
+     return {user,chatId,payloadJson,payloadBytes:utf8(payloadJson).length,sha256};
+ }
+-let restored,restoreStarted=false,restoreDone=false;
++let restored,pendingRestore,restoreStarted=false,restoreDone=false;
++export function hasPendingBrowserStateRestore(){return Boolean(pendingRestore);}
+ export async function restoreBrowserStateAtStartup() {
+     if(restoreDone)return;if(restoreStarted)throw Error('browser-state-previous-restore-incomplete');restoreStarted=true;
+     // Server returns 204 unless a verified, isolated import was explicitly supplied.
+@@ -46,8 +47,29 @@
+     cache[chatId]=payload.tokenCounts;
+     await tokens.setItem('tokenCache',cache);await prompts.setItem(chatId,payload.itemizedPrompts);localStorage.setItem(key,payload.composerDraft);
+     if(JSON.stringify((await tokens.getItem('tokenCache'))?.[chatId])!==JSON.stringify(payload.tokenCounts)||JSON.stringify(await prompts.getItem(chatId))!==JSON.stringify(payload.itemizedPrompts)||localStorage.getItem(key)!==payload.composerDraft)throw Error('browser-state-restore-readback');
+-    const acknowledged=await post('ack',{sha256:await digest(raw)});if(!acknowledged.ok)throw Error('browser-state-restore-unconfirmed');
+-    restored={user,chatId,draft:payload.composerDraft};restoreDone=true;
++    // Consumption is deferred until the actual chat and composer are restored.
++    pendingRestore={raw,envelope,payload,post};
++}
++export async function finishBrowserStateRestore() {
++    if(!pendingRestore)return;
++    const {raw,envelope,payload,post}=pendingRestore;
++    const {user,chatId}=envelope.binding,key=user+'_userInput';
++    const {getCurrentUserHandle}=await import('./user.js');
++    const {getCurrentChatId,restoreBrowserChatForSync}=await import('../script.js');
++    const chat=await restoreBrowserChatForSync(user,chatId);
++    if(getCurrentUserHandle()!==user||getCurrentChatId()!==chatId)throw Error('browser-state-selected-chat');
++    const {draftStorageParticipant}=await import('./RossAscends-mods.js');
++    const input=document.getElementById('send_textarea');
++    if(!input||!input.isConnected)throw Error('browser-state-composer-missing');
++    if(draftStorageParticipant.active)draftStorageParticipant.restoreReplacementDraft({user,chat,key,value:payload.composerDraft});
++    else {input.value=payload.composerDraft;input.dispatchEvent(new Event('input',{bubbles:true}));}
++    if(getCurrentUserHandle()!==user||getCurrentChatId()!==chatId||String(input.value)!==payload.composerDraft||
++       localStorage.getItem(key)!==payload.composerDraft||
++       JSON.stringify((await tokens.getItem('tokenCache'))?.[chatId])!==JSON.stringify(payload.tokenCounts)||
++       JSON.stringify(await prompts.getItem(chatId))!==JSON.stringify(payload.itemizedPrompts))throw Error('browser-state-restore-readback');
++    const acknowledged=await post('ack',{sha256:await digest(raw)});
++    if(!acknowledged.ok)throw Error('browser-state-restore-unconfirmed');
++    pendingRestore=undefined;restored=undefined;restoreDone=true;
+ }
+ export function applyRestoredComposer(user,chatId) {
+     if(!restored)return false;

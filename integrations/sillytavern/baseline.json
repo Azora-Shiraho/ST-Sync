@@ -20,7 +20,7 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "6c37bb45ef9e419906965c37ef32e264a9a743a5589ace4d0163d437e88bd165"
+      "output_sha256": "d59ae3a85e24f222049f6540f8ba789e70682b1ecacda19e59a7a0d4431a1988"
     },
     {
       "path": "public/scripts/PromptManager.js",
@@ -32,7 +32,7 @@
       "path": "public/scripts/RossAscends-mods.js",
       "input_sha256": "ae4968fa137438f2dd0116f5464239cd9dfd8c976313c093eb2cbdbb54110636",
       "input_git_blob": "8ad8072ddc3a2756223a4aba756e2f97adab84cc",
-      "output_sha256": "27c104f5e5483671566aed801907a31f350e4e1973e835d510f08f757d4664ac"
+      "output_sha256": "155307c1da00ae2cfd5f62061284d7097aa1599536156faba7fb07992ad21970"
     },
     {
       "path": "public/scripts/chats.js",
@@ -230,7 +230,7 @@
       "path": "public/scripts/stsync-scoped-command-entry.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "f3e0c778608dac7a0df50fee54d6ee81428d47443bc0ad1a51e56bb115e66880"
+      "output_sha256": "b35e7a72a104bc8c18ac7e409a1cac365ae99f01f96c082282786113f256d202"
     },
     {
       "path": "public/scripts/sync-edit-completion.js",
@@ -440,7 +440,7 @@
       "path": "public/scripts/stsync-browser-state.mjs",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "2eb8e15798bdee0a4b68f000a299d43f68465b6a43525160545bbeaadfe3c4a7"
+      "output_sha256": "ab0fa1d72ee8583d26eaf1b679de3142d3e34bccce5a6333ab98833f99c026ae"
     },
     {
       "path": "src/stsync/browser-state-restore.mjs",
@@ -655,6 +655,10 @@
     {
       "path": "patches/windows-private-channel-backpressure.patch",
       "sha256": "7f55fb6269d42f7670469c7b1a93c47a28c65e98db4e2d2c494c2766ce225a80"
+    },
+    {
+      "path": "patches/browser-state-exact-chat-before-ack.patch",
+      "sha256": "fb1c206d98f612090a90e6392c6f35d39647f9884d5c724db01191a2302f3aed"
     }
   ]
 }
