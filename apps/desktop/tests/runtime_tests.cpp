@@ -35,6 +35,7 @@
 #include "runtime/native_receive.hpp"
 #include "runtime/native_share.hpp"
 #include "runtime/native_session.hpp"
+#include "runtime/owned_helper_process.hpp"
 #include <QPointer>
 #include <QJsonObject>
 #include "runtime/native_bootstrap.hpp"
@@ -2198,6 +2199,25 @@ STSYNC_TEST(native_bootstrap_nested_utf8_paths_round_trip_as_generic_index_paths
     QFile copied; STSYNC_CHECK(restored.open_snapshot(mapping, source.snapshot(), 0, &copied, &error));
     STSYNC_CHECK_EQ(copied.readAll().toStdString(), std::string("profile"));
 }
+
+#ifdef _WIN32
+STSYNC_TEST(helper_capture_permission_preflight_matches_enabled_native_groups) {
+    HANDLE token{};STSYNC_CHECK(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token));if(!token)return;
+    DWORD size=0;GetTokenInformation(token,TokenGroups,nullptr,0,&size);
+    std::vector<unsigned char> bytes(size);STSYNC_CHECK(GetTokenInformation(token,TokenGroups,bytes.data(),size,&size));
+    TOKEN_ELEVATION before{},after{};DWORD received=0;
+    STSYNC_CHECK(GetTokenInformation(token,TokenElevation,&before,sizeof(before),&received));
+    const auto* groups=reinterpret_cast<const TOKEN_GROUPS*>(bytes.data());bool allowed=false;
+    for(DWORD i=0;i<groups->GroupCount;++i){const auto& group=groups->Groups[i];
+        if((group.Attributes&SE_GROUP_ENABLED)&&!(group.Attributes&SE_GROUP_USE_FOR_DENY_ONLY)&&
+           (IsWellKnownSid(group.Sid,WinBuiltinAdministratorsSid)||IsWellKnownSid(group.Sid,WinBuiltinBackupOperatorsSid)))allowed=true;
+    }
+    std::string error;const bool actual=OwnedHelperProcess::capture_permissions_available(error);
+    STSYNC_CHECK(actual==allowed);STSYNC_CHECK(allowed?error.empty():error=="snapshot-permission-required");
+    STSYNC_CHECK(GetTokenInformation(token,TokenElevation,&after,sizeof(after),&received));
+    STSYNC_CHECK(before.TokenIsElevated==after.TokenIsElevated);CloseHandle(token);
+}
+#endif
 
 STSYNC_TEST(native_bootstrap_resource_failure_preserves_safe_detail) {
     test_application();const auto root=make_temp_directory("native-resource-failure-detail");

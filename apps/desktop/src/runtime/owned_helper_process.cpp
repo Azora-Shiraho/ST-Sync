@@ -20,6 +20,32 @@
 #include <windows.h>
 #endif
 namespace stsync::desktop {
+bool OwnedHelperProcess::capture_permissions_available(std::string& error) {
+    error.clear();
+#ifdef _WIN32
+    HANDLE processToken{},token{};
+    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE,&processToken)){
+        error="snapshot-token-query-failed";return false;
+    }
+    const bool duplicated=DuplicateToken(processToken,SecurityIdentification,&token)!=FALSE;
+    CloseHandle(processToken);
+    if(!duplicated){error="snapshot-token-query-failed";return false;}
+    bool permitted=false,checked=true;
+    for(const auto group:{WinBuiltinAdministratorsSid,WinBuiltinBackupOperatorsSid}){
+        alignas(DWORD) unsigned char sid[SECURITY_MAX_SID_SIZE]{};DWORD size=sizeof(sid);BOOL member=FALSE;
+        if(!CreateWellKnownSid(group,nullptr,sid,&size)||!CheckTokenMembership(token,sid,&member)){
+            checked=false;break;
+        }
+        permitted=permitted||member;
+    }
+    CloseHandle(token);
+    if(!checked){error="snapshot-token-query-failed";return false;}
+    if(!permitted){error="snapshot-permission-required";return false;}
+    return true;
+#else
+    error="snapshot-windows-required";return false;
+#endif
+}
 bool helper_valid_binding(const std::string& value) noexcept {
     return value.size() == 64 && std::all_of(value.begin(), value.end(), [](char c) {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');

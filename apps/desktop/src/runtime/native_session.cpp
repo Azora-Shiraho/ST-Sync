@@ -1,6 +1,7 @@
 #include "runtime/native_session.hpp"
 #include "runtime/native_store_lock.hpp"
 #include "runtime/managed_source_pause.hpp"
+#include "runtime/owned_helper_process.hpp"
 #include "runtime/managed_live_source_hold.hpp"
 #include "engine/vss_intent_admission.hpp"
 #include <QThread>
@@ -1086,6 +1087,13 @@ bool NativeSession::start_local_bootstrap_capture(TavernRunner& runner, TaskCont
         !load_native_identity(m_path,&identity,&detail) || !identity.peers.contains(peer_id()) ||
         identity.peers.value(peer_id()).certificate_sha256!=native_fingerprint(m_socket.peerCertificate())) {
         if(error)*error=QStringLiteral("本地完整树作业参数、配对或当前授权无效。");
+        return false;
+    }
+    std::string permissionError;
+    if(!OwnedHelperProcess::capture_permissions_available(permissionError)) {
+        if(error)*error=permissionError=="snapshot-permission-required"
+            ? QStringLiteral("完整接续需要 Windows 快照权限。请先停止酒馆实例并退出 ST-Sync，再使用当前 Windows 账号以管理员身份打开 ST-Sync 后重试。本次尚未暂停页面。")
+            : QStringLiteral("无法确认 Windows 快照权限，本次尚未暂停页面。错误：")+QString::fromStdString(permissionError);
         return false;
     }
     if(!begin_bootstrap_live_hold(runner,tasks,std::move(grants),from_std(prepare.job_id),user)) {

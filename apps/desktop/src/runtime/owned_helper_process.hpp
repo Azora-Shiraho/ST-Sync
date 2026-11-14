@@ -13,6 +13,8 @@ namespace stsync::desktop {
 class HelperLifecycleCustody;
 class OwnedHelperProcess final {
 public:
+    // Read-only admission check; never adjusts privileges or launches UAC.
+    static bool capture_permissions_available(std::string& error);
     enum class State { Disabled, NotStarted, Running, RevokedUnknown, ExitedUnqualified };
     struct Options {
         bool diagnostic_transport_enabled = false;
