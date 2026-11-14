@@ -6,6 +6,7 @@ CMakeUserPresets.json
 
 # Android build output and local SDK pointer
 .gradle/
+.kotlin/
 .cxx/
 local.properties
 gradlew
@@ -28,6 +29,7 @@ __pycache__/
 *.7z
 *.zip
 apps/android/app/src/main/assets/embedded-components.json
+apps/android/app/src/main/assets/candidate-baseline.json
 !tests/fixtures/**/*.zip
 
 # OS metadata

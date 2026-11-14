@@ -30,9 +30,9 @@ struct ServiceProbe {
     std::string detail;  // Simplified Chinese
 };
 
-// True while something is listening on the port. A short timeout keeps the
-// interface responsive.
-PortProbe probe_port(std::uint16_t port, std::uint32_t timeout_ms = 400);
+// A Windows loopback refusal can arrive after approximately two seconds.
+// Callers run this bounded probe off the UI thread; a timeout stays unknown.
+PortProbe probe_port(std::uint16_t port, std::uint32_t timeout_ms = 3000);
 
 // Asks the service for its entry page. Only the status line is used; the body is
 // discarded, so a large response cannot stall the interface.

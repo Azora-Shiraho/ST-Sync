@@ -882,7 +882,8 @@ TavernStatus TavernRunner::refresh() {
         receipt_state == ManagedProcessState::MatchingLive;
     const PortProbe port = probe_port(m_spec->port);
     observation.port_in_use = port.state == PortState::kInUse;
-    const ServiceProbe service = probe_http(local_service_url(m_spec->port));
+    const ServiceProbe service = port.state == PortState::kInUse
+        ? probe_http(local_service_url(m_spec->port)) : ServiceProbe{};
     observation.service_available = service.reachable;
     observation.detail = port.detail;
 
@@ -977,9 +978,8 @@ QString TavernRunner::start(bool automatic) {
         return QString();
     }
 
-    // A confirmed listener on the port belongs to somebody else. A port that
-    // cannot be confirmed as occupied is not a reason to refuse the launch: the
-    // launch itself fails visibly when the port is really taken.
+    // A new process requires a confirmed free port. Timeout or an unavailable
+    // probe cannot establish that an unmanaged listener is absent.
     const PortProbe port = probe_port(m_spec->port);
     if (port.state == PortState::kInUse) {
         // An unmanaged process holds the port: it is reported and left alone.
@@ -987,6 +987,10 @@ QString TavernRunner::start(bool automatic) {
         apply_state(InstanceState::kFaulted, detail);
         emit attention_required(to_qstring(detail));
         return to_qstring(detail);
+    }
+    if (port.state != PortState::kFree) {
+        apply_state(InstanceState::kFaulted, port.detail);
+        return to_qstring(port.detail);
     }
 
     const QString data_root_error = prepare_data_root(*m_spec);
@@ -1254,7 +1258,8 @@ ReconciledRun TavernRunner::recover() {
         receipt_state == ManagedProcessState::MatchingLive;
     const PortProbe port = probe_port(m_spec->port);
     observation.port_in_use = port.state == PortState::kInUse;
-    const ServiceProbe service = probe_http(local_service_url(m_spec->port));
+    const ServiceProbe service = port.state == PortState::kInUse
+        ? probe_http(local_service_url(m_spec->port)) : ServiceProbe{};
     observation.service_available = service.reachable;
     observation.detail = port.detail;
 

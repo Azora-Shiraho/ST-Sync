@@ -246,8 +246,13 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     connect(&Theme::instance(), &Theme::changed, this, [this] { updateGeometry(); });
     m_statusPoll = new QTimer(this);
     m_statusPoll->setInterval(1000);
+    m_statusPoll->setSingleShot(true);
     connect(m_statusPoll, &QTimer::timeout, this, [this] {
         if (m_runner != nullptr) {
+            if (m_runner->busy() || m_runner->maintenance()) {
+                m_statusPoll->start();
+                return;
+            }
             m_runner->request_refresh();
         }
     });
@@ -293,6 +298,12 @@ void TavernPage::setRunner(TavernRunner* runner) {
                 [this](const TavernStatus& status) { applyStatus(status); });
         connect(m_runner, &TavernRunner::attention_required, this,
                 [this](const QString& detail) { showError(detail); });
+        connect(m_runner, &TavernRunner::operation_finished, this,
+                [this](const QString&, const QString&) {
+                    // Leave an idle interval after a slow probe so lifecycle
+                    // actions are available before the next status refresh.
+                    if (isVisible()) m_statusPoll->start();
+                });
     }
     refresh();
 }
