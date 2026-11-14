@@ -607,11 +607,20 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
     std::string failure;
     const auto receive = [&](QJsonObject& object) {
         std::string frame;
-        if (!private_live_binding_matches() || !remaining() || !m_process->private_receive(frame, remaining(), failure)) return false;
+        failure.clear();
+        if (!remaining()) { failure="receive-deadline"; return false; }
+        if (!private_live_binding_matches()) { failure="receive-binding-before-read"; return false; }
+        if (!m_process->private_receive(frame, remaining(), failure)) {
+            if(failure.empty())failure="receive-private-transport";
+            return false;
+        }
         QJsonParseError error;
         const auto doc = QJsonDocument::fromJson(QByteArray::fromStdString(frame), &error);
-        if (error.error != QJsonParseError::NoError || !doc.isObject() || !private_live_binding_matches()) return false;
-        object = doc.object(); return diagnostic_false(object, "productionEligible");
+        if (error.error != QJsonParseError::NoError || !doc.isObject()) { failure="receive-json"; return false; }
+        if (!private_live_binding_matches()) { failure="receive-binding-after-read"; return false; }
+        object = doc.object();
+        if(!diagnostic_false(object, "productionEligible")) { failure="receive-production-gate"; return false; }
+        return true;
     };
     const auto send = [&](const QJsonObject& object) {
         failure.clear();
@@ -667,12 +676,24 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
                               {"instance", QString::fromStdString(m_spec->instance_id)}, {"timeoutMs", static_cast<int>(remaining())}}))
             return reject(QStringLiteral("活宿主排空请求发送失败。"));
         QJsonObject started, claimed;
+        const auto drainFailure=[&](const QString& stage,const QJsonObject& message) {
+            QString tag=QString::fromStdString(failure);
+            if(tag.isEmpty()) {
+                const auto kind=message.value("kind").toString();
+                tag=(kind=="private-command-rejected"||kind=="private-command-failed"||kind=="private-command-invalidated")
+                    ? kind : QStringLiteral("unexpected-response");
+                if(kind=="private-command-invalidated" && message.value("reason")=="deadline")tag+="/deadline";
+            }
+            return reject(QStringLiteral("活宿主未完成本作业的排空观察（%1：%2）。").arg(stage,tag));
+        };
         if (!receive(started) || started.size() != 3 || started.value("kind") != QStringLiteral("private-command-started") ||
-            started.value("job") != state.job || !receive(claimed) || claimed.size() != 7 ||
+            started.value("job") != state.job)
+            return drainFailure(QStringLiteral("开始"),started);
+        if (!receive(claimed) || claimed.size() != 7 ||
             claimed.value("kind") != QStringLiteral("private-command-claimed") || claimed.value("job") != state.job ||
             claimed.value("observation") != QStringLiteral("at-send-only") ||
             !diagnostic_false(claimed, "fullStateComplete") || !diagnostic_false(claimed, "exportReady"))
-            return reject(QStringLiteral("活宿主未完成本作业的排空观察。"));
+            return drainFailure(QStringLiteral("排空确认"),claimed);
     }
     if(begin) {
         QByteArray payload; QString expectedDigest; qint64 expectedSize=-1;
