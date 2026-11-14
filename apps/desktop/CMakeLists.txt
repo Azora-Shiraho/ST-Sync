@@ -62,6 +62,8 @@ set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/baseline_store.cpp)
 
 set(STSYNC_DESKTOP_RUNTIME_SOURCES
+    src/runtime/managed_program_guard.hpp
+    src/runtime/managed_program_guard.cpp
     src/runtime/verified_managed_candidate.hpp
     src/runtime/verified_managed_candidate.cpp
     src/runtime/run_store.hpp
@@ -484,6 +486,13 @@ if(STSYNC_BUILD_TESTS)
 
     # Engine and runtime cases: no window, no Qt widgets. The test target is built
     # with the desktop preset and registered by tests/CMakeLists.txt.
+    add_executable(stsync_managed_program_guard_tests
+        src/runtime/managed_program_guard.cpp tests/managed_program_guard_tests.cpp tests/desktop_test_main.cpp)
+    target_include_directories(stsync_managed_program_guard_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests/unit")
+    target_link_libraries(stsync_managed_program_guard_tests PRIVATE Qt6::Core)
+    set_target_properties(stsync_managed_program_guard_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME desktop_managed_program_guard COMMAND stsync_managed_program_guard_tests)
+
     add_executable(stsync_desktop_tests
         tests/engine_tests.cpp
         tests/bootstrap_relative_path_tests.cpp
