@@ -2,9 +2,17 @@
 #include "resource_block_codec.hpp"
 #include <filesystem>
 #include <cstdint>
+#include <utility>
 #include "runtime/snapshot_capture_budget.hpp"
 namespace stsync::desktop {
 struct CaptureJob { std::filesystem::path source, private_parent; snapshot::SnapshotCaptureBudget budget{}; };
+// Call after controller canonical/overlap checks; native open still validates
+// every component, reparse status, directory identity and private ACL.
+inline CaptureJob make_native_capture_job(std::filesystem::path source, std::filesystem::path parent,
+                                          snapshot::SnapshotCaptureBudget budget = {}) {
+    source.make_preferred();parent.make_preferred();
+    return {std::move(source),std::move(parent),budget};
+}
 namespace snapshot::copy_detail {
 inline bool job_utf8(std::string_view s) {
     if(s.empty())return false;

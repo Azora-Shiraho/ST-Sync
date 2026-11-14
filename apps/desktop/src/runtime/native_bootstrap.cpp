@@ -748,7 +748,10 @@ bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const Na
     budget.max_entries=99999; // Reserve the separately authenticated sidecar.
     budget.max_metadata_bytes=32ULL*1024*1024-1024;
     if(!budget.valid())return reject(error,QStringLiteral("完整捕获预算无效。"));
-    const CaptureJob job{path_from_utf8(source.toUtf8().toStdString()),path_from_utf8(recovery.toUtf8().toStdString()),budget};
+    // Canonical Qt paths use '/'. Native held-handle traversal requires the
+    // platform separator; all lexical, no-reparse and private ACL checks remain.
+    const auto job=make_native_capture_job(path_from_utf8(source.toUtf8().toStdString()),
+        path_from_utf8(recovery.toUtf8().toStdString()),budget);
     auto capture_cancel=std::make_shared<std::atomic_bool>(false);
     const auto custody=hold.prepare_helper_lifecycle(binding,options.deadline);
     if(!custody) return reject(error, QStringLiteral("无法保留实际持有任务的辅助进程生命周期。"));

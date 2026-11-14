@@ -1,5 +1,6 @@
 #include "native_copy_parent.hpp"
 #include "copy_detail/copy_parent_path.hpp"
+#include "copy_detail/capture_job_codec.hpp"
 #include <test_support.hpp>
 #include <type_traits>
 using namespace stsync::desktop::snapshot;
@@ -31,5 +32,21 @@ STSYNC_TEST(copy_parent_nonwindows_does_not_create_or_open_path) {
     CopyParentStatus status;
     STSYNC_CHECK(!NativeCopyParent::open("/not/a/staging/directory",status));
     STSYNC_CHECK(status.error==CopyParentError::Unsupported);
+}
+#endif
+
+#ifdef _WIN32
+STSYNC_TEST(copy_parent_accepts_controller_native_job_after_authenticated_codec) {
+    const auto job=stsync::desktop::make_native_capture_job(
+        std::filesystem::path(u"D:/isolated/源"),std::filesystem::path(u"D:/isolated/恢复/snapshot-intents"));
+    const auto wire=copy_detail::encode_capture_job(job);STSYNC_CHECK(wire.has_value());if(!wire)return;
+    const auto received=copy_detail::decode_capture_job(*wire);STSYNC_CHECK(received.has_value());if(!received)return;
+    std::vector<std::u16string> parts;
+    STSYNC_CHECK(copy_detail::split_copy_parent_path(received->source.u16string(),parts));
+    STSYNC_CHECK(parts.back()==u"源");
+    STSYNC_CHECK(copy_detail::split_copy_parent_path(received->private_parent.u16string(),parts));
+    STSYNC_CHECK(parts.size()==3 && parts[1]==u"恢复");
+    const auto invalid=stsync::desktop::make_native_capture_job("D:/source", "D:/owned/../other");
+    STSYNC_CHECK(!copy_detail::split_copy_parent_path(invalid.private_parent.u16string(),parts));
 }
 #endif
