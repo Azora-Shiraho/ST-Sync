@@ -617,8 +617,28 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
             private_live_binding_matches();
     };
     if (begin) {
+        const auto pageRandom=QUuid::createUuid().toRfc4122()+QUuid::createUuid().toRfc4122();
+        const auto pageChallenge=QString::fromLatin1(pageRandom.toBase64(
+            QByteArray::Base64UrlEncoding|QByteArray::OmitTrailingEquals));
+        if(!send(QJsonObject{{"kind","request-current-page-v1"},{"user",state.user},
+                            {"challenge",pageChallenge}}))
+            return reject(QStringLiteral("当前页面查询发送失败。"));
         QJsonObject page;
-        if (!receive(page) || page.size() != 4 || page.value("kind") != QStringLiteral("private-page-ready") ||
+        int staleAnnouncements=0;
+        for(;;) {
+            if(!receive(page))return reject(QStringLiteral("未收到当前页面确认。"));
+            if(page.value("kind")!=QStringLiteral("private-page-ready"))break;
+            // Old unsolicited announcements may precede the correlated answer
+            // after reload. They never select a page or authorize a drain.
+            if(staleAnnouncements++>=64 || page.size()!=4 || !diagnostic_false(page,"productionEligible") ||
+               page.value("user")!=state.user ||
+               !page.value("page").isString() ||
+               !QRegularExpression(QStringLiteral("^[A-Za-z0-9_-]{43}$")).match(page.value("page").toString()).hasMatch())
+                return reject(QStringLiteral("历史页面通知无效或超过限制。"));
+        }
+        if (page.size() != 5 || page.value("kind") != QStringLiteral("private-current-page-v1") ||
+            !diagnostic_false(page,"productionEligible") ||
+            page.value("challenge") != pageChallenge ||
             page.value("user") != state.user || !page.value("page").isString() ||
             !QRegularExpression(QStringLiteral("^[A-Za-z0-9_-]{43}$")).match(page.value("page").toString()).hasMatch())
             return reject(QStringLiteral("未收到匹配用户的活页面，未停止实例。"));

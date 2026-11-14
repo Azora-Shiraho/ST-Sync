@@ -34,8 +34,21 @@ struct FakePrivateProcess final : ProcessHandle {
         if (!open) return false;
         const auto q = QJsonDocument::fromJson(QByteArray::fromStdString(frame)).object();
         const auto kind = q.value("kind").toString(); sent.push_back(kind);
-        if (kind == "begin-scoped") {
+        if(kind=="request-current-page-v1") {
+            STSYNC_CHECK(q.size()==3 && q.value("user")=="alice");
+            QJsonObject reply{{"kind","private-current-page-v1"},{"user",q.value("user")},
+                {"page",QString(43,QChar('Q'))},{"challenge",q.value("challenge")},{"productionEligible",false}};
+            if(fault=="current-challenge")reply.insert("challenge","other");
+            if(fault=="current-user")reply.insert("user","other");
+            if(fault=="current-missing")reply.insert("page",QJsonValue(QJsonValue::Null));
+            if(fault=="current-production")reply.insert("productionEligible",true);
+            if(fault=="current-missing-gate") {
+                reply.remove("productionEligible");reply.insert("unknown",false);
+            }
+            incoming.push_back(reply);
+        } else if (kind == "begin-scoped") {
             STSYNC_CHECK(q.size() == 5 && q.value("instance").toString() == "private-fixture");
+            STSYNC_CHECK(q.value("page")==QString(43,QChar('Q')));
             const QByteArray payload = R"({"drafts":[],"storage":{}})";
             QJsonObject binding{{"instance",q.value("instance")},{"bootId","fixture-boot"},
                 {"job",q.value("job")},{"user","alice"},{"document",q.value("page")},
@@ -153,7 +166,7 @@ STSYNC_TEST(private_live_runner_orders_drain_observation_without_stopping_proces
     auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
     STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
     STSYNC_CHECK(runner.private_live_observed()); STSYNC_CHECK(runner.maintenance());
-    STSYNC_CHECK(process->sent == std::vector<QString>({"begin-scoped", "read-browser-state-v1", "observe-scoped-v1"}));
+    STSYNC_CHECK(process->sent == std::vector<QString>({"request-current-page-v1", "begin-scoped", "read-browser-state-v1", "observe-scoped-v1"}));
     STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner, false).isEmpty());
     STSYNC_CHECK(process->stopped == 0); STSYNC_CHECK(runner.release_private_live_maintenance());
     STSYNC_CHECK(!process->open && !runner.maintenance() && !runner.private_live_observed());
@@ -176,13 +189,42 @@ STSYNC_TEST(private_live_runner_expiry_rejects_before_any_command) {
     STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
     STSYNC_CHECK(process->sent.empty() && !process->open && !runner.private_live_observed());
 }
+STSYNC_TEST(private_live_runner_requires_current_correlated_page) {
+    for(const QString& fault:{QString("current-challenge"),QString("current-user"),QString("current-missing"),
+        QString("current-production"),QString("current-missing-gate"),QString("old-production"),QString("old-missing-gate")}) {
+        QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+        TavernRunner runner(RunStore(path_from_utf8(temp.path().toStdString())));
+        auto process=std::make_shared<FakePrivateProcess>();process->fault=fault;
+        if(fault=="old-production")process->incoming.front().insert("productionEligible",true);
+        if(fault=="old-missing-gate") {
+            process->incoming.front().remove("productionEligible");
+            process->incoming.front().insert("unknown",false);
+        }
+        PrivateLiveRunnerTestAccess::prepare(runner,process);
+        STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner,true).isEmpty());
+        STSYNC_CHECK(process->sent==std::vector<QString>({"request-current-page-v1"}));
+        STSYNC_CHECK(!process->open&&!runner.private_live_observed());
+    }
+}
+STSYNC_TEST(private_live_runner_bounds_stale_page_announcements) {
+    for(const int count:{64,65}) {
+        QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+        TavernRunner runner(RunStore(path_from_utf8(temp.path().toStdString())));
+        auto process=std::make_shared<FakePrivateProcess>();
+        const auto oldPage=process->incoming.front();
+        process->incoming.assign(static_cast<std::size_t>(count),oldPage);
+        PrivateLiveRunnerTestAccess::prepare(runner,process);
+        STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner,true).isEmpty()==(count==64));
+        if(count==65)STSYNC_CHECK(process->sent==std::vector<QString>({"request-current-page-v1"}));
+    }
+}
 STSYNC_TEST(private_live_runner_store_revoke_during_read_prevents_begin) {
     QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
     TavernRunner runner(RunStore(path_from_utf8(temp.path().toStdString())));
     auto process = std::make_shared<FakePrivateProcess>(); PrivateLiveRunnerTestAccess::prepare(runner, process);
     process->on_read = [&] { PrivateLiveRunnerTestAccess::revoke_store(runner); };
     STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
-    STSYNC_CHECK(process->sent.empty() && !process->open && !runner.private_live_observed());
+    STSYNC_CHECK(process->sent==std::vector<QString>({"request-current-page-v1"}) && !process->open && !runner.private_live_observed());
 }
 
 
@@ -197,7 +239,8 @@ STSYNC_TEST(private_live_runner_real_grant_revoke_during_ipc_denies_hold) {
     PrivateLiveRunnerTestAccess::bind_grant(runner, grants, grant);
     process->on_read = [&] { STSYNC_CHECK(grants->revoke("peer", &error)); };
     STSYNC_CHECK(!PrivateLiveRunnerTestAccess::exchange(runner, true).isEmpty());
-    STSYNC_CHECK(!runner.private_live_observed() && !process->open && process->sent.empty());
+    STSYNC_CHECK(!runner.private_live_observed() && !process->open &&
+        process->sent==std::vector<QString>({"request-current-page-v1"}));
     STSYNC_CHECK(runner.maintenance()); // invalidation never silently opens admission
     STSYNC_CHECK(runner.release_private_live_maintenance());
 }
