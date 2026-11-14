@@ -165,6 +165,21 @@ std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify
                 return fail(QStringLiteral("候选程序含未验证目录：")+relative);
             pending.append(full);continue;
         }
+#if defined(STSYNC_ISOLATED_CONTINUITY_CANDIDATE)
+        // This inert marker is read by the pinned authorization module. It
+        // confers no authority and never replaces the complete source checks.
+        if(relative==QStringLiteral("OFFLINE_FIXTURE_ONLY.json")) {
+            QFile marker(full);
+            if(!info.isFile()||info.size()>1024||!marker.open(QIODevice::ReadOnly))
+                return fail(QStringLiteral("隔离候选资格标记无法读取。"));
+            const auto object=QJsonDocument::fromJson(marker.readAll()).object();
+            if(object.size()!=4||object["upstream_commit"]!=QString::fromLatin1(commit)||
+               object["production_enabled"]!=QJsonValue(false)||object["partial_tree"]!=QJsonValue(true)||
+               object["full_application_consistency"]!=QJsonValue(false))
+                return fail(QStringLiteral("隔离候选资格标记与固定声明不符。"));
+            actual.insert(relative);continue;
+        }
+#endif
         const bool defaultConfig=relative=="config.yaml" && items.contains("default/config.yaml");
         if(!info.isFile()||(!items.contains(relative)&&!patched.contains(relative)&&!defaultConfig))
             return fail(QStringLiteral("候选程序含未验证文件：")+relative);

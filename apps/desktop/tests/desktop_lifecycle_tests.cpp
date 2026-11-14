@@ -1,5 +1,6 @@
 #include "app/desktop_lifecycle.hpp"
 #include "app/single_instance.hpp"
+#include "runtime/app_state_paths.hpp"
 #include "test_harness_helpers.hpp"
 
 #include <QApplication>
@@ -67,6 +68,29 @@ static void ready(QProcess& process) {
                   << " exit=" << process.exitCode() << '\n';
     }
     CHECK(primary());
+}
+static void checkStatePaths(const QString& root) {
+    const auto run = [](const QString& value, bool present, int expected) {
+        QProcess child;
+        auto environment = QProcessEnvironment::systemEnvironment();
+        if (present) environment.insert("STSYNC_APP_STATE_DIR", value);
+        else environment.remove("STSYNC_APP_STATE_DIR");
+        child.setProcessEnvironment(environment);
+        child.start(QCoreApplication::applicationFilePath(), {"--state-path-child"});
+        CHECK(child.waitForStarted());
+        CHECK(result(child) == expected);
+        return QString::fromUtf8(child.readAllStandardOutput()).trimmed();
+    };
+    const QString isolated = root + "/isolated";
+    CHECK(run(isolated, true, 0) == isolated + "/desktop-instance");
+    CHECK(!QFileInfo::exists(isolated));
+    CHECK(run("relative-state", true, 1).isEmpty());
+    CHECK(run(QString(), true, 1).isEmpty());
+    QFile file(root + "/state-file");
+    CHECK(file.open(QIODevice::WriteOnly)); file.close();
+    CHECK(run(file.fileName(), true, 1).isEmpty());
+    CHECK(!run(QString(), false, 0).isEmpty());
+    std::cout << "PASS: explicit state root, invalid-root refusal, default path without writes\n";
 }
 static void checkInstances(const QString& root) {
     const QString path = root + "/single";
@@ -230,6 +254,15 @@ static void checkLifecycle(bool trayAvailable) {
 int main(int argc, char** argv) {
     try {
         QApplication app(argc, argv); app.setQuitOnLastWindowClosed(false);
+        if (argc == 2 && QString::fromLocal8Bit(argv[1]) == "--state-path-child") {
+            QTextStream(stdout) << SingleInstance::defaultStateDirectory() << Qt::endl;
+            return 0;
+        }
+        if (argc == 2 && QString::fromLocal8Bit(argv[1]) == "--state-paths") {
+            QTemporaryDir root; CHECK(root.isValid());
+            checkStatePaths(root.path());
+            return 0;
+        }
         if (argc == 3) {
             SingleInstance instance(QString::fromLocal8Bit(argv[2]));
             QObject::connect(&instance, &SingleInstance::activationRequested, [&] { append(QString::fromLocal8Bit(argv[2]) + "/activated"); });

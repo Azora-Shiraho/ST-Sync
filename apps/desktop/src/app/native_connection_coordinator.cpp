@@ -2,7 +2,7 @@
 #include "pages/native_connection_dialog.hpp"
 #include <QDir>
 #include <QFileInfo>
-#include <QStandardPaths>
+#include "runtime/app_state_paths.hpp"
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWidget>
@@ -27,7 +27,7 @@ QString NativeConnectionCoordinator::defaultIdentityPath() {
     if (!explicitPath.isEmpty()) return explicitPath;
     const auto settings = qEnvironmentVariable("STSYNC_SETTINGS_FILE");
     const QString root = settings.isEmpty()
-        ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+        ? app_state_directory(QStandardPaths::AppLocalDataLocation)
         : QFileInfo(settings).absolutePath();
     return QDir(root).absoluteFilePath(QStringLiteral("native/identity.dpapi"));
 }

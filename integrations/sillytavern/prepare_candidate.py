@@ -93,7 +93,7 @@ def prepare(source, output):
     (output / 'OFFLINE_FIXTURE_ONLY.json').write_text(json.dumps({
         'upstream_commit': manifest['commit'], 'production_enabled': False,
         'partial_tree': True, 'full_application_consistency': False,
-    }, indent=2) + '\n')
+    }, indent=2) + '\n', encoding='utf-8', newline='\n')
     return manifest
 
 if __name__ == '__main__':

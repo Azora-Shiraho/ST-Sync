@@ -13,6 +13,11 @@
 
 find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Svg Network)
 
+option(STSYNC_ISOLATED_CONTINUITY_CANDIDATE "Enable complete continuation in an isolated Windows acceptance build" OFF)
+if(STSYNC_ISOLATED_CONTINUITY_CANDIDATE AND NOT WIN32)
+    message(FATAL_ERROR "The isolated continuity candidate requires the Windows capture helper")
+endif()
+
 # The boundary test reuses actual target compiler arguments, not a guessed set.
 if(STSYNC_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_GENERATOR STREQUAL "Ninja" AND NOT MSVC)
     set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -161,6 +166,9 @@ add_library(stsync_desktop_support STATIC
     ${STSYNC_DESKTOP_ENGINE_SOURCES}
     ${STSYNC_DESKTOP_RUNTIME_SOURCES})
 stsync_configure_desktop_support(stsync_desktop_support)
+if(STSYNC_ISOLATED_CONTINUITY_CANDIDATE)
+    target_compile_definitions(stsync_desktop_support PRIVATE STSYNC_ISOLATED_CONTINUITY_CANDIDATE=1)
+endif()
 target_compile_definitions(stsync_desktop_support PUBLIC
     STSYNC_BOOTSTRAP_PRODUCTION_BUILD=1 STSYNC_NATIVE_RECEIVE_PRODUCTION_BUILD=1)
 set_property(TARGET stsync_desktop_support PROPERTY INTERFACE_STSYNC_FIXTURE_COPY_BUILD FALSE)

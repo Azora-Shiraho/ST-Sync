@@ -26,6 +26,7 @@ android {
 
     defaultConfig {
         applicationId = "stsync.android"
+        buildConfigField("boolean", "ISOLATED_CONTINUITY_CANDIDATE", "false")
         minSdk = 26
         targetSdk = 35
         versionCode = providers.gradleProperty("stsyncVersionCode").getOrElse("2").toInt()
@@ -52,6 +53,15 @@ android {
     }
 
     buildTypes {
+        create("betaQa") {
+            initWith(getByName("debug"))
+            buildConfigField("boolean", "ISOLATED_CONTINUITY_CANDIDATE", "true")
+            applicationIdSuffix = ".betaqa20261115"
+            versionNameSuffix = "-beta-qa-20261115"
+            resValue("string", "app_name", "ST-Sync Beta 验收")
+            matchingFallbacks += listOf("debug")
+            isDebuggable = true
+        }
         release {
             isMinifyEnabled = false
             signingConfig = if (releaseSigning) signingConfigs.create("candidateRelease") {

@@ -13,7 +13,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QStackedWidget>
-#include <QStandardPaths>
+#include "runtime/app_state_paths.hpp"
 #include <QStringList>
 #include <QHash>
 #include <QTemporaryDir>
@@ -117,7 +117,7 @@ QString describe_markers(const std::vector<core::LayoutMarker>& markers) {
 }
 
 QString default_profile_file() {
-    const QString directory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString directory = app_state_directory(QStandardPaths::AppDataLocation);
     return QDir(directory).filePath(QStringLiteral("profile.json"));
 }
 
@@ -803,7 +803,7 @@ bool SetupDialog::importFromPhone() {
 
     QString appDataRoot = qEnvironmentVariable("STSYNC_DATA_DIR");
     if (appDataRoot.isEmpty()) {
-        appDataRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        appDataRoot = app_state_directory(QStandardPaths::AppLocalDataLocation);
     }
     const QString receiveRoot = QDir(appDataRoot).absoluteFilePath(
         QStringLiteral("setup/phone-receive"));

@@ -16,7 +16,7 @@
 #include <QScopedValueRollback>
 #include <QSplitter>
 #include <QStackedWidget>
-#include <QStandardPaths>
+#include "runtime/app_state_paths.hpp"
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -44,7 +44,7 @@ namespace {
 // The profile lives in the platform user data directory, next to the application
 // settings. Only this window writes it.
 QString default_profile_file() {
-    const QString directory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString directory = app_state_directory(QStandardPaths::AppDataLocation);
     return QDir(directory).filePath(QStringLiteral("profile.json"));
 }
 
@@ -53,7 +53,7 @@ QString default_run_store_directory() {
     if (!isolated.isEmpty()) {
         return isolated;
     }
-    const QString directory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString directory = app_state_directory(QStandardPaths::AppDataLocation);
     return QDir(directory).filePath(QStringLiteral("run"));
 }
 

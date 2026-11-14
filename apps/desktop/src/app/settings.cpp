@@ -1,4 +1,5 @@
 #include "app/settings.hpp"
+#include "runtime/app_state_paths.hpp"
 
 #include <QCoreApplication>
 
@@ -26,6 +27,8 @@ constexpr auto kKeyConnection = "connection/state";
 QString settingsFilePath() {
     const QString isolated = qEnvironmentVariable("STSYNC_SETTINGS_FILE");
     if (!isolated.isEmpty()) return isolated;
+    if (qEnvironmentVariableIsSet("STSYNC_APP_STATE_DIR"))
+        return QDir(app_state_directory(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("settings.ini"));
     const QSettings defaults(QSettings::IniFormat, QSettings::UserScope,
                              QCoreApplication::organizationName(),
                              QCoreApplication::applicationName());

@@ -287,8 +287,11 @@ p::CapabilitySet NativeSession::advertised_capabilities() const {
         capabilities.add("file.read.manifest");
         capabilities.add("file.read.content");
         capabilities.add(p::capability::kInstanceBootstrapScope);
-        // No production source-freeze issuer exists. A managed stop receipt or
-        // private copy must not enable this capability.
+        // This build-only gate permits the product acceptance path. Every
+        // request still needs the authenticated managed writer and VSS seal.
+#if defined(STSYNC_ISOLATED_CONTINUITY_CANDIDATE)
+        capabilities.add(p::capability::kInstanceBootstrapV2);
+#endif
     }
     if (m_tasks != nullptr) capabilities.add("task.query");
     return capabilities;

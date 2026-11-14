@@ -353,8 +353,14 @@ def check_structure(root: Path = ROOT) -> dict[str, tuple[bool, str]]:
             return False
         # End of this constant must be explicit or followed by a new declaration,
         # never a boolean operator or another part of the initializer expression.
-        return value + 1 == body.stop or protocol.values[value + 1] in {
-            ";", "val", "var", "const", "private", "internal", "public", "fun", "data", "class", "object", "@"}
+        if value + 1 != body.stop and protocol.values[value + 1] not in {
+                ";", "val", "var", "const", "private", "internal", "public", "fun", "data", "class", "object", "@"}:
+            return False
+        candidate = values("val ENABLED = RELEASE_ENABLED || BuildConfig.ISOLATED_CONTINUITY_CANDIDATE")
+        start = body.one("val ENABLED =")
+        stop = start + len(candidate)
+        return protocol.values[start:stop] == candidate and (stop == body.stop or protocol.values[stop] in {
+            ";", "val", "var", "const", "private", "internal", "public", "fun", "data", "class", "object", "@"})
 
     def imports_unique():
         paths = list(ui.glob("*.kt"))
@@ -387,7 +393,7 @@ def check_structure(root: Path = ROOT) -> dict[str, tuple[bool, str]]:
     check("rapid switches cancel prior animation", lambda: motion.has("remember(location, reducedMotion)", "LaunchedEffect(progress)"))
     check("only active page has content and semantics", lambda: motion.function("NavigationMotion").call("Box").require_body().has("content()") and no_calls(motion, ("AnimatedContent",)) and no_calls(page, ("AnimatedContent",)))
     check("local page scroll state remains independent", lambda: page.has("pageStateHolder.SaveableStateProvider(visiblePage)"))
-    check("computer guide precedes optional diagnostics", lambda: computer.function("ComputerInitializationContent").call("ComputerInitializationOverview").stop <= computer.function("ComputerInitializationContent").one("if (showJobs) BootstrapJobsSection(node)"))
+    check("computer guide precedes optional diagnostics", lambda: computer.function("ComputerInitializationContent").call("ComputerInitializationOverview").stop <= computer.function("ComputerInitializationContent").one("if (showJobs) BootstrapJobsSection("))
     check("current pane has an accessible title and heading", lambda: scaffold().has("semantics { paneTitle = title }") and nav.function("GlassTopAppBar").has("text = title", "semantics { heading() }"))
     check("device guidance does not point to first-run-only controls", lambda: not device.labels("首页的“添加我的酒馆”"))
     check("ordinary receive is labeled advanced", lambda: receive.function("ReceivePage").call("GlassScaffold").args.has('title = "高级文件接收"'))
@@ -404,7 +410,7 @@ def check_structure(root: Path = ROOT) -> dict[str, tuple[bool, str]]:
     check("source permission is read-only", lambda: access.function("acquireReadPermission").has("takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)") and access.function("persistReadPermission").has("check(hasPersistedReadPermission(uri))") and not access.has("FLAG_GRANT_WRITE_URI_PERMISSION") and not page.has("FLAG_GRANT_WRITE_URI_PERMISSION"))
     check("network download has explicit confirmation", lambda: first.has("step == FirstSetupStep.Confirm && contextReady && !busy && !recoveryNeeded", "onClick = onStart") and first.labels("确认并开始下载") and confirmed_start().has("manager.createGithubInstall(githubMirror, npmRegistry)") and len(page.positions("createGithubInstall(")) == 1)
     check("computer initialization uses categories instead of files", lambda: presentation.function("ComputerInitializationOverview").labels("程序与依赖", "资料与扩展", "插件") and no_calls(computer, ("receive",)) and no_calls(presentation.function("ComputerInitializationOverview"), ("receive",)))
-    check("bootstrap workflow retains release gate and explicit v2 scope", lambda: computer.block("if (!BootstrapProtocol.RELEASE_ENABLED)").has("ComputerInitializationOverview(") and no_calls(computer.block("if (!BootstrapProtocol.RELEASE_ENABLED)"), ("start", "resume", "authorize")) and computer.has("version = 2", "BootstrapProtocol.categories", "expected != selected", "scopeConfirmed = true") and no_calls(computer, ("receive", "createComputerImport")))
+    check("bootstrap workflow retains release gate and explicit v2 scope", lambda: computer.block("if (!BootstrapProtocol.ENABLED)").has("ComputerInitializationOverview(") and no_calls(computer.block("if (!BootstrapProtocol.ENABLED)"), ("start", "resume", "authorize", "createComputerImport")) and computer.has("version = 2", "BootstrapProtocol.categories", "expected != selected", "scopeConfirmed = true") and no_calls(computer, ("receive", "createComputerImport")))
     check("setup cannot fall back to legacy manifest import", lambda: no_calls(page, ("createComputerImport",)) and page.has("ComputerInitializationContent("))
     check("runtime destination is honest", lambda: page.labels("embedded/tavern") and first.labels("文件夹是读取来源", "应用专属运行副本", "自选目标暂不可用", "不会修改来源文件"))
     check("receive is clearly separated from deployment", lambda: receive.labels("应用暂存区", "接收只保存并校验文件，不会覆盖酒馆"))

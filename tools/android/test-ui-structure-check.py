@@ -172,7 +172,7 @@ class GuardMutations(unittest.TestCase):
                     "receive selection action precedes the long file list")
 
     def test_computer_diagnostics_anchor_cannot_come_from_another_function(self):
-        self.mutate(COMPUTER, lambda text: replace_once(text, "if (showJobs) BootstrapJobsSection(node)", "if (diagnosticsVisible) BootstrapJobsSection(node)")
+        self.mutate(COMPUTER, lambda text: replace_once(text, "if (showJobs) BootstrapJobsSection(", "if (diagnosticsVisible) BootstrapJobsSection(")
                     + "\nprivate fun Decoy() { if (showJobs) BootstrapJobsSection(node) }\n",
                     "computer guide precedes optional diagnostics")
 
@@ -206,6 +206,12 @@ class GuardMutations(unittest.TestCase):
 
     def test_release_capability_expression_cannot_start_with_false(self):
         self.mutate(UI.parent / "BootstrapProtocol.kt", lambda text: replace_once(text, "const val RELEASE_ENABLED = false", "const val RELEASE_ENABLED = false || true"),
+                    "bootstrap release capability remains closed")
+
+    def test_candidate_gate_cannot_be_unconditional(self):
+        self.mutate(UI.parent / "BootstrapProtocol.kt", lambda text: replace_once(text,
+                    "val ENABLED = RELEASE_ENABLED || BuildConfig.ISOLATED_CONTINUITY_CANDIDATE",
+                    "val ENABLED = RELEASE_ENABLED || true"),
                     "bootstrap release capability remains closed")
 
     def test_missing_input_is_failure(self):
@@ -245,8 +251,13 @@ class GuardMutations(unittest.TestCase):
 # Verify every forbidden operation at both extracted boundaries, not just the label.
 def submission_test(path, function, method):
     def test(self):
-        self.mutate(path, lambda text: insert_in_function(text, function, f"node.bootstrap.{method}()"),
-                    "unimplemented bootstrap remains safely disabled")
+        if path == COMPUTER:
+            self.mutate(path, lambda text: replace_once(text, "if (!BootstrapProtocol.ENABLED) {",
+                        f"if (!BootstrapProtocol.ENABLED) {{ node.bootstrap.{method}()"),
+                        "bootstrap workflow retains release gate and explicit v2 scope")
+        else:
+            self.mutate(path, lambda text: insert_in_function(text, function, f"node.bootstrap.{method}()"),
+                        "presentation helpers do not submit computer initialization")
     return test
 
 

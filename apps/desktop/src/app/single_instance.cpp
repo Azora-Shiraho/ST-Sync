@@ -6,7 +6,7 @@
 #include <QFileInfo>
 #include <QFile>
 #include <QLocalSocket>
-#include <QStandardPaths>
+#include "runtime/app_state_paths.hpp"
 #include <QThread>
 #include <QTimer>
 #include <algorithm>
@@ -53,7 +53,7 @@ SingleInstance::~SingleInstance() {
 }
 
 QString SingleInstance::defaultStateDirectory() {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
+    return QDir(app_state_directory(QStandardPaths::AppLocalDataLocation))
         .filePath(QStringLiteral("desktop-instance"));
 }
 

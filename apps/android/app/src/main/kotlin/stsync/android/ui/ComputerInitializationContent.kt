@@ -49,12 +49,12 @@ fun ComputerInitializationContent(
     var submitted by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     val selected = source?.takeIf { connected && it.peerId == status.connectedPeer }
-    val available = BootstrapProtocol.RELEASE_ENABLED && peerSupportsBootstrap && peerSupportsScope && live.available
+    val available = BootstrapProtocol.ENABLED && peerSupportsBootstrap && peerSupportsScope && live.available
     val busy = live.phase in setOf("preparing", "indexing", "receiving", "verifying", "recovery_checking", "recovery_waiting")
     fun canRecoverNow(record: InstanceBootstrapStore.RecoveryRecord? = null): Boolean {
         val now = node.status.value
         val current = node.bootstrap.stateFlow.value
-        return BootstrapProtocol.RELEASE_ENABLED && now.connectedPeer.isNotEmpty() &&
+        return BootstrapProtocol.ENABLED && now.connectedPeer.isNotEmpty() &&
             BootstrapProtocol.CAPABILITY_V2 in now.peerCapabilities &&
             BootstrapProtocol.SCOPE_CAPABILITY in now.peerCapabilities && current.available &&
             current.phase !in setOf("preparing", "indexing", "receiving", "verifying", "recovery_checking", "recovery_waiting") &&
@@ -82,7 +82,7 @@ fun ComputerInitializationContent(
     LaunchedEffect(live.jobId, live.phase, live.detail) {
         submitted = ""
     }
-    if (!BootstrapProtocol.RELEASE_ENABLED) {
+    if (!BootstrapProtocol.ENABLED) {
         ComputerInitializationOverview(
             connection = if (connected) node.peerName(status.connectedPeer) else "尚未连接电脑",
             capabilityDetail = if (peerSupportsBootstrap) "电脑支持完整目录协议，当前构建仍等待双端验收。" else "需要双方支持完整目录 v2 协议；不会降级为逐文件导入。",

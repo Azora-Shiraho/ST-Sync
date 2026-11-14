@@ -7,7 +7,7 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLineEdit>
-#include <QStandardPaths>
+#include "runtime/app_state_paths.hpp"
 #include <QStringList>
 #include <QVBoxLayout>
 
@@ -44,7 +44,7 @@ QString stable_id(const QString& prefix, const QString& seed) {
 }
 
 QString default_profile_file() {
-    const QString directory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString directory = app_state_directory(QStandardPaths::AppDataLocation);
     return QDir(directory).filePath(QStringLiteral("profile.json"));
 }
 

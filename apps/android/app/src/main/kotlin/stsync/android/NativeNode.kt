@@ -615,7 +615,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                 val extension = extra.optJSONObject("bootstrap")
                 if (extension != null) {
                     val bootstrapVersion = BootstrapProtocol.wireVersion(extension)
-                    require(BootstrapProtocol.RELEASE_ENABLED && BootstrapProtocol.negotiated(
+                    require(BootstrapProtocol.ENABLED && BootstrapProtocol.negotiated(
                         parseCapabilities(capabilityArray()), peerCapabilities, bootstrapVersion)) {
                         "初始化扩展尚未通过验收或双方未协商该版本"
                     }
@@ -847,7 +847,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                     if (body.has("bootstrap")) {
                         require(body.getString("request_id") == requestId) { "初始化请求关联不一致" }
                         val bootstrapVersion = BootstrapProtocol.wireVersion(body.getJSONObject("bootstrap"))
-                        require(BootstrapProtocol.RELEASE_ENABLED && BootstrapProtocol.negotiated(
+                        require(BootstrapProtocol.ENABLED && BootstrapProtocol.negotiated(
                             parseCapabilities(capabilityArray()), peerCapabilities, bootstrapVersion)) {
                             "双方未协商该初始化扩展版本"
                         }
@@ -1025,7 +1025,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
             NativePush.CAPABILITY_RECEIVE_STAGE,
             NativePush.CAPABILITY_TASK_QUERY,
             BootstrapProtocol.SCOPE_CAPABILITY,
-        ) + if (BootstrapProtocol.RELEASE_ENABLED) BootstrapProtocol.SUPPORTED_CAPABILITIES else emptySet(),
+        ) + if (BootstrapProtocol.ENABLED) BootstrapProtocol.SUPPORTED_CAPABILITIES else emptySet(),
     )
 
     companion object {

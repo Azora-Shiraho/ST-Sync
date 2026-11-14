@@ -3,7 +3,7 @@
 #include <QThread>
 #include <QDir>
 #include <QFile>
-#include <QStandardPaths>
+#include "runtime/app_state_paths.hpp"
 #include <limits>
 #include <algorithm>
 #include <QUuid>
@@ -255,7 +255,7 @@ void ManagedLiveSourceHold::restart_sealed_source(){
        binding.value(QStringLiteral("job")).toString()!=m_seal->prepare.value(QStringLiteral("job_id")).toString()){
         report(QStringLiteral("快照已封口，但源页面恢复数据绑定未确认，未重启。"));return;
     }
-    const auto recoveryRoot=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const auto recoveryRoot=app_state_directory(QStandardPaths::AppLocalDataLocation);
     if(recoveryRoot.isEmpty()){report(QStringLiteral("缺少私有恢复目录，原实例未重启。"));return;}
     const QString directory=QDir(recoveryRoot).filePath(
         QStringLiteral("native/source-recovery/")+QUuid::createUuid().toString(QUuid::WithoutBraces));

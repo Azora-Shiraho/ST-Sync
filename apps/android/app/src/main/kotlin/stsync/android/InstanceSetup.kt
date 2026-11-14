@@ -202,7 +202,7 @@ class AndroidSetupManager(private val context: Context) {
     )
 
     suspend fun createBootstrapImport(jobId: String, replaceExistingConfirmed: Boolean = false): SetupTask = withContext(Dispatchers.IO) {
-        require(BootstrapProtocol.RELEASE_ENABLED) { "大实例初始化尚未通过联合验收" }
+        require(BootstrapProtocol.ENABLED) { "大实例初始化尚未通过联合验收" }
         val descriptor = InstanceBootstrapStore(context).use { it.verifiedDescriptor(jobId) }
         require(replaceExistingConfirmed || (!activeSource.exists() && !runtime.instance().managed)) {
             "当前已有实例，请确认保留恢复点后切换；旧用户资料不会覆盖"
@@ -288,7 +288,7 @@ class AndroidSetupManager(private val context: Context) {
         }
         try {
             if (task.source == BOOTSTRAP_SOURCE) {
-                require(BootstrapProtocol.RELEASE_ENABLED) { "大实例初始化尚未通过联合验收" }
+                require(BootstrapProtocol.ENABLED) { "大实例初始化尚未通过联合验收" }
                 require(task.operation == "install" && task.bootstrapJobId.isNotBlank())
             }
             update(id, "running", "checking", "正在检查运行状态和存储位置")

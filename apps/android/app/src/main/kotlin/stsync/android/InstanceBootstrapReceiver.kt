@@ -29,7 +29,7 @@ class InstanceBootstrapReceiver internal constructor(
     // the release gate, SQLite store, and application-private files directory.
     constructor(context: Context, store: InstanceBootstrapStore = InstanceBootstrapStore(context)) :
         this(context.filesDir, BootstrapReceiveDatabase(store), BootstrapProtocol.SUPPORTED_CAPABILITIES,
-            { BootstrapProtocol.RELEASE_ENABLED }) {
+            { BootstrapProtocol.ENABLED }) {
         recoveryStores = { BootstrapRecoveryDatabase(InstanceBootstrapStore(context)) }
     }
     internal constructor(context: Context, store: BootstrapReceiveStore,

@@ -10,7 +10,14 @@ repeats="${STSYNC_RECEIVER_TEST_REPEATS:-1}"
 output="$(mktemp -d "${TMPDIR:-/tmp}/stsync-bootstrap-receiver.XXXXXX")"
 trap 'rm -rf "$output"' EXIT
 sources="$root/apps/android/app/src/main/kotlin/stsync/android"
+# Standalone JVM checks have no Gradle-generated BuildConfig. Keep their gate
+# closed; individual receiver tests already inject their explicit test permit.
+cat > "$output/BuildConfig.kt" <<'EOF'
+package stsync.android
+internal object BuildConfig { const val ISOLATED_CONTINUITY_CANDIDATE = false }
+EOF
 "$compiler" -no-stdlib -no-reflect -classpath "$STSYNC_KOTLIN_TEST_CLASSPATH" \
+    "$output/BuildConfig.kt" \
     "$sources/BootstrapFiles.kt" "$sources/BootstrapProtocol.kt" \
     "$sources/BootstrapImportAdapter.kt" "$sources/InstanceBootstrapStore.kt" \
     "$sources/BootstrapAuthority.kt" "$sources/BootstrapJobOwnership.kt" "$sources/BootstrapRecoveryCoordinator.kt" "$sources/BootstrapReceiveStore.kt" "$sources/InstanceBootstrapReceiver.kt" \
