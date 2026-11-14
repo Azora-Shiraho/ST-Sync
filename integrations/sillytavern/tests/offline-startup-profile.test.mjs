@@ -66,3 +66,21 @@ test('startup seal still rejects callback identity mismatch',async t=>{
 test('operation context freezes only once',async t=>{
  const f=await fixture(t);await f.sealCoreGenerationStartupProfile();f.freezeCoreGenerationContext();assert.throws(()=>f.freezeCoreGenerationContext(),/freeze-once/);
 });
+
+test('capture binds the selected idle chat without a generated reply',async t=>{
+ const f=await fixture(t);await f.sealCoreGenerationStartupProfile();f.app.changeChat();
+ f.freezeCoreCaptureContext();f.requireCoreProfileReady(f.eventSource,['message_edited']);
+ await f.drainCoreGenerationEvents();f.assertCoreGenerationEventsHeld();
+});
+test('capture rechecks an existing generation context without rebinding',async t=>{
+ const f=await fixture(t);await f.sealCoreGenerationStartupProfile();f.freezeCoreGenerationContext();
+ f.freezeCoreCaptureContext();f.app.changeChat();assert.throws(()=>f.freezeCoreCaptureContext(),/context-changed/);
+});
+test('capture refuses unsupported selected API before context admission',async t=>{
+ const f=await fixture(t);await f.sealCoreGenerationStartupProfile();f.app.changeApi();
+ assert.throws(()=>f.freezeCoreCaptureContext(),/unsupported-context/);
+});
+test('capture cannot reopen a drained context',async t=>{
+ const f=await fixture(t);await f.sealCoreGenerationStartupProfile();f.freezeCoreCaptureContext();
+ await f.drainCoreGenerationEvents();assert.throws(()=>f.freezeCoreCaptureContext(),/capture-admission-closed/);
+});

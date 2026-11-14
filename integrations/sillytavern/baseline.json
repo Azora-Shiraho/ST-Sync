@@ -20,7 +20,7 @@
       "path": "public/script.js",
       "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
       "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
-      "output_sha256": "61501be7950a6ea849c77d754dcbd87d2d5ee49c31f4160be70a4be30db37593"
+      "output_sha256": "0fa873f4e10801051db4f940f9736f064983f53dd9cb232519eca25757e5689c"
     },
     {
       "path": "public/scripts/PromptManager.js",
@@ -146,7 +146,7 @@
       "path": "public/scripts/stsync-core-event-profile.js",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "06fd93a4595638346264eab426c8f1ce3ac3484501b503815715e798087fef9b"
+      "output_sha256": "1747bb4504d3289296f3fbdcbd4a8fafa0f5ba1c6858a8e497420692ba12f315"
     },
     {
       "path": "public/scripts/stsync-core-render-timer.js",
@@ -453,6 +453,12 @@
       "input_sha256": null,
       "input_git_blob": null,
       "output_sha256": "a35ee00695f54ea4d1694d85cce5ef86f90401abc9b7842c08c4304e73ff6808"
+    },
+    {
+      "path": "public/scripts/world-info.js",
+      "input_sha256": "111c7f47945839e75b021e09bdbb112a54f0a9b7857d2b95435f573efc7cd9a5",
+      "input_git_blob": "1941041a7d3d520bc2239117e3853cd0058feac8",
+      "output_sha256": "bb711f4d5df011c39bd291266fbe19b9205d6a4ee3b7ce98f7c40f5ba8c5b406"
     }
   ],
   "patches": [
@@ -587,6 +593,10 @@
     {
       "path": "patches/windows-restore-receipt.patch",
       "sha256": "b300d51e53f8d2903e662ceca5bf47f260fa47ff46588c6c4bd97fab9f973883"
+    },
+    {
+      "path": "patches/capture-current-context.patch",
+      "sha256": "abb820a9aabdfd00cb91cadcece9344153ed04bbcb7c21215a4786ea83cbf508"
     }
   ]
 }

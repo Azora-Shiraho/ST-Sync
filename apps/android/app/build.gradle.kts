@@ -197,16 +197,16 @@ val verifyCandidateAssets by tasks.registering {
         names.forEach { require(assets.file(it).asFile.isFile) { "Missing $it; run prepare-embedded-runtime.ps1" } }
         val manifest = groovy.json.JsonSlurper().parseText(assets.file("embedded-components.json").asFile.readText().removePrefix("\uFEFF")) as Map<*, *>
         val candidate = manifest["candidate"] as? Map<*, *> ?: error("Missing candidate identity")
-        // Fixed candidate33 identity, independently shared with the packager and
+        // Fixed candidate34 identity, independently shared with the packager and
         // runtime loader. Never learn an approved baseline from asset metadata.
-        val baseline = "c553d796572b970ce511550086f20cb69a210c28cd5cb56220f5bece8d86e02d"
+        val baseline = "41b5d759f73dba1f332ebf485b008eb5fc13a6320ba9cb31096c88bdca11b3c5"
         val marker = "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c"
         val upstream = "06bde939fb1e9c4c8d8641d810f0a916b5bce127"
         val sourceBaseline = rootProject.file("../../integrations/sillytavern/baseline.json")
-        require(sourceBaseline.isFile && digest(sourceBaseline) == baseline) { "Repository candidate baseline differs from fixed candidate33" }
+        require(sourceBaseline.isFile && digest(sourceBaseline) == baseline) { "Repository candidate baseline differs from fixed candidate34" }
         require(candidate["schema"] == 1 && candidate["markerDigest"] == marker &&
             candidate["upstreamCommit"] == upstream && manifest["sourceCommit"] == upstream &&
-            candidate["patchCount"] == 33 && candidate["outputCount"] == 75) { "Candidate33 metadata identity mismatch" }
+            candidate["patchCount"] == 34 && candidate["outputCount"] == 76) { "Candidate34 metadata identity mismatch" }
         require(candidate["baselineDigest"] == baseline && digest(assets.file("candidate-baseline.json").asFile) == baseline)
         require(candidate["productionEnabled"] == false && candidate["partialTree"] == true)
         require(digest(assets.file("candidate-overlay.zip").asFile) == candidate["overlayDigest"])
@@ -237,7 +237,7 @@ val verifyCandidateAssets by tasks.registering {
         require(pinned["commit"] == upstream && pinned["status"] == "offline-candidate-only")
         val files = pinned["files"] as List<*>
         val patches = pinned["patches"] as List<*>
-        require(files.size == 75 && patches.size == 33)
+        require(files.size == 76 && patches.size == 34)
         val overlay = unpack("candidate-overlay.zip")
         val expectedOverlay = linkedMapOf("OFFLINE_FIXTURE_ONLY.json" to marker)
         files.forEach { row ->

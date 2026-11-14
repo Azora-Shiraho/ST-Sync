@@ -24,7 +24,7 @@ function saved(result, scope) {
  * receipt can authorize its completion. This is not source identity proof.
  */
 export function createScopedBrowserParticipant({ scheduler, generation, edit, editRoot, inputFence, browserCacheParticipant, draftStorageParticipant, accountStorageParticipant, coreStorageParticipant,
-    assertEventsReady, drainEvents, abortEvents, documentIdentity, currentDocument }) {
+    assertEventsReady, assertEventsHeld, drainEvents, abortEvents, documentIdentity, currentDocument }) {
     const freezeInput = method(inputFence, 'freeze'), assertInput = method(inputFence, 'assertFrozen');
     const acceptsInput = method(inputFence, 'accepts'), abortInput = method(inputFence, 'abort');
     const stopCache = method(browserCacheParticipant, 'stop'), drainCache = method(browserCacheParticipant, 'drain');
@@ -152,6 +152,7 @@ export function createScopedBrowserParticipant({ scheduler, generation, edit, ed
         try {
             identity();
             inputIdentity();
+            if(assertEventsHeld)sync(assertEventsHeld, 'held-events');
             sync(() => assertCompleted(editReceipt), 'edit-receipt');
             sync(() => assertCache(cacheReceipt), 'cache-receipt');
             sync(() => assertDraft(draftReceipt), 'draft-receipt');

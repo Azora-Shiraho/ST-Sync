@@ -13,7 +13,7 @@ test('actual fixed script binding selects application identities and rejects uns
  let ready=false,opened=false,count=1;const scheduler={active:true};const doc={};const root={get length(){return count;}};
  const context={document:doc,this_edit_mes_id:2,coreSaveScheduler:scheduler,normalGenerationLifecycle:{},browserCacheParticipant:{},draftStorageParticipant:{},accountStorageParticipant:{},coreStorageParticipant:{},
   eventSource:{},event_types:{MESSAGE_EDITED:'edit',MESSAGE_UPDATED:'update'},
-  assertOfflineGenerationStartupScope(){if(!ready)throw Error('startup');},requireCoreProfileReady(){if(!opened)throw Error('not-open');},
+  assertOfflineGenerationStartupScope(){if(!ready)throw Error('startup');},freezeCoreCaptureContext(){if(!opened)throw Error('not-open');},requireCoreProfileReady(){if(!opened)throw Error('not-open');},
   createMessageEditCompletionCandidate:()=>({}),drainCoreGenerationEvents(){},abortCoreGenerationEvents(){},
   $:()=>({filter(fn){assert.equal(fn(0,{getAttribute:()=>2}),true);assert.equal(fn(0,{getAttribute:()=>3}),false);return {find(selector){assert.equal(selector,'.mes_edit_done');return root;}};}})};
  vm.createContext(context);vm.runInContext(source,context);const bind=context.createOfflineBrowserBindings;
