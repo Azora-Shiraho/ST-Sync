@@ -68,7 +68,10 @@ NativeDiscovery::NativeDiscovery(QObject* parent) : QObject(parent),
     connect(&m_timer, &QTimer::timeout, this, [this] {
         expire();
         if (m_queries < 5) query();
-        else m_socket.close();
+        else {
+            stop();
+            emit finished();
+        }
     });
 }
 

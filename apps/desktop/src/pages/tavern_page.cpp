@@ -314,21 +314,9 @@ void TavernPage::setRunner(TavernRunner* runner) {
 }
 
 QString TavernPage::pageSubtitle() const {
-    switch (m_state) {
-        case InstanceState::kRunning:
-            return QStringLiteral("进程运行中");
-        case InstanceState::kStarting:
-            return QStringLiteral("正在启动");
-        case InstanceState::kStopping:
-            return QStringLiteral("正在停止");
-        case InstanceState::kFaulted:
-            return QStringLiteral("实例故障");
-        case InstanceState::kHostUnavailable:
-            return QStringLiteral("主机不可用");
-        default:
-            break;
-    }
-    return QStringLiteral("安装位置、版本与运行状态");
+    // Live status belongs to the instance card. The navigation toolbar reads
+    // its subtitle only on page selection, so it must not cache runtime facts.
+    return {};
 }
 
 QVector<QWidget*> TavernPage::secondaryActions() {

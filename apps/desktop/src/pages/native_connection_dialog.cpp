@@ -119,6 +119,21 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_candidates->setMinimumHeight(theme.scaled(96));
     m_candidates->setMaximumHeight(theme.scaled(150));
     deviceCard->body()->addWidget(m_candidates);
+    deviceCard->body()->addWidget(new Label(QStringLiteral("手动连接"), TextRole::kBody, deviceCard));
+    auto* manualForm = new QFormLayout();
+    manualForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    m_host = new QLineEdit(deviceCard);
+    m_host->setObjectName("nativeHost");
+    m_host->setAccessibleName(QStringLiteral("设备地址"));
+    m_host->setPlaceholderText(QStringLiteral("手机上显示的地址"));
+    m_port = new QSpinBox(deviceCard);
+    m_port->setObjectName("nativePort");
+    m_port->setAccessibleName(QStringLiteral("设备端口"));
+    m_port->setRange(1, 65535);
+    m_port->setValue(8443);
+    manualForm->addRow(QStringLiteral("设备地址"), m_host);
+    manualForm->addRow(QStringLiteral("端口"), m_port);
+    deviceCard->body()->addLayout(manualForm);
     layout->addWidget(deviceCard);
 
     // 2) Confirmation: the code is the one thing the user must compare, so it is
@@ -363,7 +378,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_remove = new Button(QStringLiteral("移除设备…"), content);
     m_remove->setObjectName("nativeRemoveDevice");
     m_remove->setVariant(Button::Variant::kGhost);
-    auto* advancedToggle = new Button(QStringLiteral("手动连接与开发诊断"), content);
+    auto* advancedToggle = new Button(QStringLiteral("开发诊断"), content);
     advancedToggle->setObjectName("nativeDiagnosticsToggle");
     advancedToggle->setCheckable(true);
     layout->addWidget(advancedToggle);
@@ -385,21 +400,11 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     advanced->addWidget(m_prepare);
     auto* form = new QFormLayout();
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    m_host = new QLineEdit(m_advanced);
-    m_host->setObjectName("nativeHost");
-    m_host->setAccessibleName(QStringLiteral("设备地址"));
-    m_port = new QSpinBox(m_advanced);
-    m_port->setObjectName("nativePort");
-    m_port->setAccessibleName(QStringLiteral("设备端口"));
-    m_port->setRange(1, 65535);
-    m_port->setValue(8443);
     m_pin = new QLineEdit(m_advanced);
     m_pin->setObjectName("nativePeerFingerprint");
     m_pin->setAccessibleName(QStringLiteral("对端证书指纹"));
     m_pin->setMaxLength(64);
     m_pin->setPlaceholderText(QStringLiteral("留空使用双端确认码；兼容验证可填写完整指纹"));
-    form->addRow(QStringLiteral("设备地址"), m_host);
-    form->addRow(QStringLiteral("端口"), m_port);
     form->addRow(QStringLiteral("对端指纹"), m_pin);
     advanced->addLayout(form);
     layout->addWidget(m_advanced);
@@ -474,6 +479,14 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         m_report = m_discovery.start() ? QStringLiteral("正在查找手机，请保持手机应用打开。") : QStringLiteral("暂时找不到设备，请检查 Wi-Fi 或使用手动连接。");
         refresh();
     });
+    connect(&m_discovery, &NativeDiscovery::finished, this, [this] {
+        if(m_session && m_session->state()!=NativeSession::State::Failed &&
+           m_session->state()!=NativeSession::State::Closed)return;
+        m_report=m_discovery.candidates().isEmpty()
+            ? QStringLiteral("未找到附近设备，可输入手机地址连接。")
+            : QStringLiteral("查找完成，请选择手机。");
+        refresh();
+    });
     connect(&m_discovery, &NativeDiscovery::changed, this, [this] {
         m_candidates->clear();
         QSet<QString> savedServices;
@@ -506,7 +519,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         }
         if (m_candidates->count() == 0) {
             auto* empty = new QListWidgetItem(
-                QStringLiteral("尚未发现设备：点击“查找附近设备”，或展开开发诊断手动连接。"),
+                QStringLiteral("尚未发现设备，可重新查找或输入手机地址连接。"),
                 m_candidates);
             empty->setFlags(Qt::NoItemFlags);
         }

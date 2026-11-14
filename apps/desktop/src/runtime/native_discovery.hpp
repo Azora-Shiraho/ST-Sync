@@ -28,6 +28,7 @@ public:
     bool accept_response(const QByteArray& packet, quint16 source_port);
 signals:
     void changed();
+    void finished();
 private:
     struct Record {
         QString name, target;
