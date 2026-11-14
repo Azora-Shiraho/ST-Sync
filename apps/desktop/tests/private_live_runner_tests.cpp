@@ -30,8 +30,9 @@ struct FakePrivateProcess final : ProcessHandle {
     bool force_stop() override { ++stopped; return false; }
     bool has_private_channel() const override { return open; }
     void close_private_channel() override { open = false; }
-    bool private_send(const std::string& frame, std::uint32_t, std::string&) override {
+    bool private_send(const std::string& frame, std::uint32_t, std::string& error) override {
         if (!open) return false;
+        if(fault=="pipe-write") { error="pipe-write: 109"; return false; }
         const auto q = QJsonDocument::fromJson(QByteArray::fromStdString(frame)).object();
         const auto kind = q.value("kind").toString(); sent.push_back(kind);
         if(kind=="request-current-page-v1") {
@@ -205,6 +206,14 @@ STSYNC_TEST(private_live_runner_requires_current_correlated_page) {
         STSYNC_CHECK(process->sent==std::vector<QString>({"request-current-page-v1"}));
         STSYNC_CHECK(!process->open&&!runner.private_live_observed());
     }
+}
+STSYNC_TEST(private_live_runner_preserves_page_query_transport_failure) {
+    QTemporaryDir temp; STSYNC_CHECK(temp.isValid());
+    TavernRunner runner(RunStore(path_from_utf8(temp.path().toStdString())));
+    auto process=std::make_shared<FakePrivateProcess>();process->fault="pipe-write";
+    PrivateLiveRunnerTestAccess::prepare(runner,process);
+    STSYNC_CHECK(PrivateLiveRunnerTestAccess::exchange(runner,true).contains("pipe-write: 109"));
+    STSYNC_CHECK(!process->open && !runner.private_live_observed());
 }
 STSYNC_TEST(private_live_runner_current_page_unavailable_can_retry_without_restarting) {
     QTemporaryDir temp; STSYNC_CHECK(temp.isValid());

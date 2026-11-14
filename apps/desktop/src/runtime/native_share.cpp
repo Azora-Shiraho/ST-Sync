@@ -222,7 +222,7 @@ bool same_native_share_grant(const NativeShareMapping& left, const NativeShareMa
 
 std::unique_ptr<NativeShareAuthorization> NativeShareStore::authorize(const QString& peer,
                                                                        QString* error) const {
-    auto lock = lock_native_store(m_file, error, 0);
+    auto lock = lock_native_store(m_file, error);
     std::vector<NativeShareMapping> mappings;
     if (!lock || !read_locked(&mappings, error)) return {};
     for (const auto& mapping : mappings) {
@@ -246,7 +246,7 @@ bool NativeShareStore::mapping(const QString& peer, NativeShareMapping* mapping)
 }
 
 bool NativeShareStore::any_active() const {
-    auto lock = lock_native_store(m_file, nullptr, 0);
+    auto lock = lock_native_store(m_file, nullptr);
     std::vector<NativeShareMapping> mappings;
     if (!lock || !read_locked(&mappings, nullptr)) return false;
     for (const auto& mapping : mappings) if (mapping.active) return true;

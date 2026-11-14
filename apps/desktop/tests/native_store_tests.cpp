@@ -218,6 +218,27 @@ STSYNC_TEST(native_share_publication_lease_serializes_revoke_until_local_boundar
     STSYNC_CHECK(!publisher.mapping("peer", &expected));
 }
 
+STSYNC_TEST(native_share_authorization_waits_for_short_read_contention) {
+    QTemporaryDir temp; QString error;
+    NativeShareStore first(temp.path()+"/shares"), second(temp.path()+"/shares");
+    NativeShareMapping expected;
+    STSYNC_CHECK(first.grant("peer",temp.path(),&expected,&error));
+    auto held=first.authorize("peer",&error);
+    STSYNC_CHECK(held);
+    std::promise<void> started;
+    auto read=std::async(std::launch::async,[&] {
+        started.set_value();
+        auto permit=second.authorize("peer",nullptr);
+        return permit && same_native_share_grant(permit->mapping(),expected);
+    });
+    started.get_future().wait();
+    STSYNC_CHECK(read.wait_for(std::chrono::milliseconds(50))==std::future_status::timeout);
+    held.reset();
+    STSYNC_CHECK(read.get());
+    STSYNC_CHECK(second.revoke("peer",&error));
+    STSYNC_CHECK(!first.authorize("peer",&error));
+}
+
 STSYNC_TEST(native_share_cross_process_revoke_invalidates_existing_authorization_source) {
     QTemporaryDir temp; QString error;
     NativeShareStore live(temp.path() + "/shares"); NativeShareMapping mapping;

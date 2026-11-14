@@ -614,9 +614,18 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
         object = doc.object(); return diagnostic_false(object, "productionEligible");
     };
     const auto send = [&](const QJsonObject& object) {
-        return private_live_binding_matches() && remaining() && m_process->private_send(
-            QJsonDocument(object).toJson(QJsonDocument::Compact).toStdString(), remaining(), failure) &&
-            private_live_binding_matches();
+        failure.clear();
+        if (!remaining()) { failure="send-deadline-before-binding"; return false; }
+        if (!private_live_binding_matches()) { failure="send-binding-before-write"; return false; }
+        const auto timeout=remaining();
+        if (!timeout) { failure="send-deadline-before-write"; return false; }
+        if (!m_process->private_send(QJsonDocument(object).toJson(QJsonDocument::Compact).toStdString(), timeout, failure)) {
+            if(failure.empty())failure="send-private-transport";
+            return false;
+        }
+        if (!remaining()) { failure="send-deadline-after-write"; return false; }
+        if (!private_live_binding_matches()) { failure="send-binding-after-write"; return false; }
+        return true;
     };
     if (begin) {
         const auto pageRandom=QUuid::createUuid().toRfc4122()+QUuid::createUuid().toRfc4122();
@@ -624,7 +633,7 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
             QByteArray::Base64UrlEncoding|QByteArray::OmitTrailingEquals));
         if(!send(QJsonObject{{"kind","request-current-page-v1"},{"user",state.user},
                             {"challenge",pageChallenge}}))
-            return reject(QStringLiteral("当前页面查询发送失败。"));
+            return reject(QStringLiteral("当前页面查询发送失败（%1）。").arg(QString::fromStdString(failure)));
         QJsonObject page;
         int staleAnnouncements=0;
         for(;;) {
