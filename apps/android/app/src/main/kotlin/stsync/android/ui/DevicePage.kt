@@ -1,5 +1,16 @@
 package stsync.android.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Handler
+import android.os.Looper
+import java.net.Inet4Address
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -42,6 +55,9 @@ fun DevicePage(
 
     val confirming = status.pendingPeer.isNotEmpty()
     val connected = status.connectedPeer.isNotEmpty()
+    val waitingForConnection = status.port > 0 && !status.preparing && !connected && !confirming
+    val addresses = rememberConnectionAddresses(if (waitingForConnection) status.port else 0)
+    val context = LocalContext.current
     val (statusText, statusTone, summary) = when {
         confirming -> Triple("等待确认", StatusTone.Waiting, "核对电脑名称和确认码后再允许连接。")
         status.preparing -> Triple("正在准备", StatusTone.Waiting, "正在打开此设备的连接服务。")
@@ -147,6 +163,26 @@ fun DevicePage(
             }
         }
 
+        if (waitingForConnection && addresses.isNotEmpty()) {
+            SectionHeader("手动连接")
+            ListGroup {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text("电脑未找到手机时，可输入以下地址连接。",
+                        style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    addresses.forEach { address ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(address, modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+                            GlassTextButton("复制", onClick = {
+                                context.getSystemService(ClipboardManager::class.java)
+                                    .setPrimaryClip(ClipData.newPlainText("手机连接地址", address))
+                            })
+                        }
+                    }
+                }
+            }
+        }
+
         SectionHeader("电脑")
         ListGroup {
             if (status.peers.isEmpty()) {
@@ -200,4 +236,50 @@ fun DevicePage(
             },
         )
     }
+}
+
+@Composable
+private fun rememberConnectionAddresses(port: Int): List<String> {
+    val context = LocalContext.current.applicationContext
+    var addresses by remember(port) { mutableStateOf(emptyList<String>()) }
+    DisposableEffect(context, port) {
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val networks = mutableMapOf<Network, List<String>>()
+        var active = true
+        fun refresh(network: Network, properties: LinkProperties? = connectivity.getLinkProperties(network)) {
+            if (!active) return
+            val capabilities = connectivity.getNetworkCapabilities(network)
+            val local = capabilities != null && !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+            networks[network] = if (local) properties?.linkAddresses.orEmpty().mapNotNull {
+                val address = it.address
+                if (address is Inet4Address && !address.isLoopbackAddress && !address.isLinkLocalAddress &&
+                    !address.isAnyLocalAddress) "${address.hostAddress}:$port" else null
+            } else emptyList()
+            addresses = networks.values.flatten().distinct().sorted()
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = refresh(network)
+            override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = refresh(network, properties)
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = refresh(network)
+            override fun onLost(network: Network) {
+                if (!active) return
+                networks.remove(network)
+                addresses = networks.values.flatten().distinct().sorted()
+            }
+        }
+        if (port > 0) {
+            val request = NetworkRequest.Builder().clearCapabilities()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET).build()
+            connectivity.registerNetworkCallback(request, callback, Handler(Looper.getMainLooper()))
+            connectivity.allNetworks.forEach { refresh(it) }
+        }
+        onDispose {
+            active = false
+            if (port > 0) connectivity.unregisterNetworkCallback(callback)
+        }
+    }
+    return addresses
 }
