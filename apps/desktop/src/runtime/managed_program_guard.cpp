@@ -3,6 +3,8 @@
 #include <QFileInfo>
 #include <QSet>
 #include <mutex>
+#include <thread>
+#include <condition_variable>
 #include <vector>
 #include <array>
 #ifdef _WIN32
@@ -46,14 +48,43 @@ struct ManagedProgramGuard::Impl {
     QString root;
     bool valid{false};
 #ifdef _WIN32
-    Handle watch,event;
+    Handle watch,event,stopEvent,requestEvent;
+    std::thread owner;
+    std::condition_variable observed;
+    unsigned long long requested{0},completed{0};
+    bool ready{false};
     OVERLAPPED operation{};
     alignas(DWORD) std::array<unsigned char,64*1024> buffer{};
     bool pending{false};
     std::vector<Handle> files, directories;
     QSet<QString> knownFiles,knownDirectories;
     ~Impl(){
-        if(pending){CancelIoEx(watch.h,&operation);DWORD ignored{};GetOverlappedResult(watch.h,&operation,&ignored,TRUE);}
+        if(owner.joinable()){SetEvent(stopEvent.h);owner.join();}
+    }
+    void run(){
+        {
+            std::lock_guard lock(mutex);valid=arm();ready=true;observed.notify_all();
+        }
+        const HANDLE waits[]={stopEvent.h,event.h,requestEvent.h};
+        for(;;){
+            const auto result=WaitForMultipleObjects(3,waits,FALSE,INFINITE);
+            if(result==WAIT_OBJECT_0)break;
+            std::lock_guard lock(mutex);
+            if(result!=WAIT_OBJECT_0+1&&result!=WAIT_OBJECT_0+2)valid=false;
+            ResetEvent(requestEvent.h);
+            if(valid)check();
+            completed=requested;observed.notify_all();
+            if(!valid)break;
+        }
+        // Cancel and reap on the long-lived issuing thread before its exit.
+        if(pending){CancelIoEx(watch.h,&operation);DWORD ignored{};GetOverlappedResult(watch.h,&operation,&ignored,TRUE);pending=false;}
+    }
+    bool observe(std::unique_lock<std::mutex>& lock){
+        if(!valid)return false;
+        const auto sequence=++requested;
+        if(!SetEvent(requestEvent.h)){valid=false;return false;}
+        observed.wait(lock,[&]{return !valid||completed>=sequence;});
+        return valid;
     }
     bool arm(){
         ResetEvent(event.h);operation={};operation.hEvent=event.h;
@@ -111,8 +142,13 @@ std::shared_ptr<ManagedProgramGuard> ManagedProgramGuard::create(const QString& 
         FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_OVERLAPPED,nullptr);
     if(s.watch.h==INVALID_HANDLE_VALUE||!plain(s.watch.h,true)||finalPath(s.watch.h).compare(s.root,Qt::CaseInsensitive)!=0){fail(error,"program-guard-root-unavailable");return {};}
     s.event.h=CreateEventW(nullptr,TRUE,FALSE,nullptr);
-    if(!s.event.h||!s.arm()){fail(error,"program-guard-watch-unavailable");return {};}
-    s.valid=true;return result;
+    s.stopEvent.h=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+    s.requestEvent.h=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+    if(!s.event.h||!s.stopEvent.h||!s.requestEvent.h){fail(error,"program-guard-watch-unavailable");return {};}
+    try{s.owner=std::thread([&s]{s.run();});}catch(...){fail(error,"program-guard-watch-thread-unavailable");return {};}
+    {std::unique_lock lock(s.mutex);s.observed.wait(lock,[&]{return s.ready;});
+        if(!s.valid){fail(error,"program-guard-watch-unavailable");return {};}}
+    return result;
 #else
     Q_UNUSED(root);fail(error,"program-guard-platform-unavailable");return {};
 #endif
@@ -126,7 +162,7 @@ bool ManagedProgramGuard::protect_file(const QString& relative,QString* error){
         parts.contains(QStringLiteral(".."))||parts.contains(QStringLiteral("."))||parts.contains(QString())||
         parts.first().compare(QStringLiteral("data"),Qt::CaseInsensitive)==0||parts.first().compare(QStringLiteral(".git"),Qt::CaseInsensitive)==0)
         return fail(error,"program-guard-path-invalid");
-    if(!m->check())return fail(error,"program-guard-invalidated");
+    if(!m->valid)return fail(error,"program-guard-invalidated");
     const auto key=path.toCaseFolded();if(m->knownFiles.contains(key))return true;
     QString prefix;
     for(qsizetype i=0;i<parts.size();i++){
@@ -144,16 +180,16 @@ bool ManagedProgramGuard::protect_file(const QString& relative,QString* error){
         if(directory){m->knownDirectories.insert(prefix.toCaseFolded());m->directories.push_back(std::move(handle));}
         else m->files.push_back(std::move(handle));
     }
-    if(!m->check())return fail(error,"program-guard-invalidated");
+    if(!m->valid)return fail(error,"program-guard-invalidated");
     m->knownFiles.insert(key);return true;
 #else
     Q_UNUSED(relative);return fail(error,"program-guard-platform-unavailable");
 #endif
 }
 bool ManagedProgramGuard::current()const{
-    std::lock_guard lock(m->mutex);
+    std::unique_lock lock(m->mutex);
 #ifdef _WIN32
-    return m->check();
+    return m->observe(lock);
 #else
     return false;
 #endif

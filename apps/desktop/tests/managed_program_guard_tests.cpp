@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QThread>
+#include <thread>
 using namespace stsync::desktop;
 namespace {
 bool write(const QString& path){QFile f(path);return f.open(QIODevice::WriteOnly)&&f.write("synthetic")==9;}
@@ -35,6 +36,13 @@ STSYNC_TEST(managed_program_guard_sees_nested_renames_and_safely_cancels_a_pendi
     QString error;auto guard=ManagedProgramGuard::create(temp.path(),&error);STSYNC_CHECK(bool(guard));if(!guard)return;
     STSYNC_CHECK(root.rename("lib/a","lib/b"));STSYNC_CHECK(invalidates(guard));guard.reset();
     for(int i=0;i<20;i++){auto pending=ManagedProgramGuard::create(temp.path(),&error);STSYNC_CHECK(bool(pending));STSYNC_CHECK(pending->current());}
+}
+STSYNC_TEST(managed_program_guard_survives_creating_thread_exit) {
+    QTemporaryDir temp;QDir root(temp.path());STSYNC_CHECK(write(root.filePath("main.js")));
+    std::shared_ptr<ManagedProgramGuard> guard;QString error;
+    std::thread worker([&]{guard=ManagedProgramGuard::create(temp.path(),&error);if(guard)STSYNC_CHECK(guard->protect_file("main.js",&error));});worker.join();
+    STSYNC_CHECK(bool(guard));if(!guard)return;STSYNC_CHECK(guard->current());
+    STSYNC_CHECK(write(root.filePath("new.js")));STSYNC_CHECK(invalidates(guard));
 }
 #else
 STSYNC_TEST(managed_program_guard_is_explicitly_unavailable_outside_Windows) {QString error;STSYNC_CHECK(!ManagedProgramGuard::create("/tmp",&error));STSYNC_CHECK(!error.isEmpty());}
