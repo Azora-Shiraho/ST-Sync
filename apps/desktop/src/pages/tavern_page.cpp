@@ -253,6 +253,11 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
                 m_statusPoll->start();
                 return;
             }
+            const auto status = m_runner->status();
+            // A stopped instance has no service to poll. Page activation and
+            // each start still perform fresh probes, including port ownership.
+            if (status.state == InstanceState::kStopped && !status.process_live)
+                return;
             m_runner->request_refresh();
         }
     });
