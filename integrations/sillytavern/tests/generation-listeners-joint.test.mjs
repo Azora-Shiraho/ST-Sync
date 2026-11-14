@@ -90,7 +90,8 @@ test('real Generate uses startup seal, six core callbacks and strict persistence
  assert.equal(f.requests.filter(([url])=>url==='/api/stats/update').length,2);
  assert.equal(f.requests.filter(([url])=>url==='/api/backends/text-completions/generate').length,1);
  assert.deepEqual(f.stores.map(([name])=>name),['tokens','prompts']);
- await assert.rejects(f.run(),/single-operation-only/);assert.equal(f.requests.filter(([url])=>url==='/api/chats/save').length,4);
+ f.c.$('#send_textarea').val('second round');
+ assert.equal(String(await f.settle(f.run())),'<think>idea</think>answer');assert.equal(f.c.chat.length,4);assert.equal(f.requests.filter(([url])=>url==='/api/chats/save').length,8);
  f.c.authority.controller.stop();assert.equal((await f.c.authority.controller.drain()).productionEligible,false);
  assert.equal((await f.drainCoreGenerationEvents()).fullStateComplete,false);
 });
@@ -242,3 +243,5 @@ test('synchronous abort prevents a real reasoning save after compression has awa
  wait.resolve();const result=await f.settle(outcome);assert.equal(result.ok,false);
  assert.equal(f.requests.filter(([url,request])=>url==='/api/chats/save' && JSON.parse(request.body).chat?.at(-1)?.extra?.reasoning==='idea').length,0);
 });
+
+test('rejected unsupported entry does not consume a future normal generation',async t=>{const f=await fixture(t);f.c.textgen_settings.streaming=true;await assert.rejects(f.run(),/scope-unsupported/);assert.equal(f.requests.length,0);f.c.textgen_settings.streaming=false;assert.equal(String(await f.settle(f.run())),'<think>idea</think>answer');});

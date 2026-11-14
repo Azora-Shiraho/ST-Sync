@@ -1,0 +1,112 @@
+--- a/src/stsync/scoped-command-control.mjs
++++ b/src/stsync/scoped-command-control.mjs
+@@ -16,6 +16,10 @@
+        typeof liveAuthorization !== 'function' || typeof server?.stopAndDrain !== 'function' ||
+        typeof pageFence?.controlTerminalDocument !== 'function') throw deny();
+     let round, state='open', receipt, timer, signal, onAbort, resolve, reject, serverFlight;
++    const pendingWaiters=new Set();
++    const wakePending=()=>{for(const done of [...pendingWaiters])done();};
++    const waitForPending=()=>new Promise(done=>{let timeout;const finish=()=>{clearTimeout(timeout);pendingWaiters.delete(finish);done();};pendingWaiters.add(finish);timeout=setTimeout(finish,15000);});
++
+     function binding() {
+         const b=pageFence.controlTerminalDocument(round.document,round.user,round.session);
+         if(b.bootId!==round.bootId || sync(()=>liveAuthorization(Object.freeze({...b}))) !== true) throw deny();
+@@ -28,7 +32,7 @@
+     }
+     function fail(error=deny()) {
+         if(state==='failed') return;
+-        state='failed'; challengeFlight?.reject(error);challengeFlight=undefined;clearTimeout(timer); signal?.removeEventListener('abort',onAbort);
++        state='failed'; wakePending(); challengeFlight?.reject(error);challengeFlight=undefined;clearTimeout(timer); signal?.removeEventListener('abort',onAbort);
+         if(round) closeServer(); reject?.(error);
+     }
+     let stateBytes, stateUpload,challengeFlight;
+@@ -42,7 +46,7 @@
+            (cancel!==undefined && !(cancel instanceof AbortSignal))) throw deny();
+         const b=pageFence.controlDocument(document,user,session);
+         round={...b,job,instance,round:token(),nonce:token(),deadline:Date.now()+timeoutMs}; signal=cancel;
+-        state='queued';
++        state='queued';wakePending();
+         const result=new Promise((yes,no)=>{resolve=yes;reject=no;}); result.catch(()=>{});
+         onAbort=()=>fail(); signal?.addEventListener('abort',onAbort,{once:true});
+         timer=setTimeout(()=>fail(),timeoutMs);
+@@ -56,9 +60,25 @@
+     async function handle(req,res) {
+         res.set('Cache-Control','no-store');
+         try {
+-            if(!round || state==='failed' || req.method!=='POST'||!['/poll','/ack','/state','/held-poll','/held-ack'].includes(req.path)||req.headers.origin!==origin||
++            if(state==='failed' || req.method!=='POST'||!['/pending','/poll','/ack','/state','/held-poll','/held-ack'].includes(req.path)||req.headers.origin!==origin||
+                 req.headers['sec-fetch-site']!=='same-origin'||req.headers['content-type']!=='application/json'||
+                 !same(req.headers['x-csrf-token'],req.session?.csrfToken)||!req.session?.csrfToken)throw deny();
++            if(req.path==='/pending') {
++                const x=req.body;
++                if(!keys(x,['bootId','document'])||req.headers['x-stsync-page']!==x.document||pendingWaiters.size>=16)throw deny();
++                const validate=()=>{
++                    const page=pageFence.controlDocument(x.document,req.user?.profile?.handle,req.session?.stsyncDocumentSession);
++                    if(page.bootId!==x.bootId||!pageFence.isCurrentSession(page))throw deny();
++                    return page;
++                };
++                validate();
++                if(state==='open')await waitForPending();
++                const page=validate();
++                if(state==='open')return res.status(204).end();
++                if(state!=='queued'||!round||round.document!==page.document||round.user!==page.user||round.session!==page.session)throw deny();
++                binding();return res.json({bootId:page.bootId,document:page.document,available:true});
++            }
++            if(!round)throw deny();
+             let b;try{b=binding();}catch(e){fail(e);throw e;}const x=req.body;
+             if(req.headers['x-stsync-page']!==b.document||req.user?.profile?.handle!==b.user||req.session?.stsyncDocumentSession!==b.session||
+                !x||Buffer.byteLength(JSON.stringify(x))>(req.path==='/state'?32768:1024)||x.bootId!==b.bootId||x.document!==b.document)throw deny();
+--- a/public/scripts/stsync-scoped-command-entry.js
++++ b/public/scripts/stsync-scoped-command-entry.js
+@@ -32,3 +32,21 @@
+         return Object.freeze({result,assertCurrent:client.assertCurrent});
+     }catch(error){inputFence.abort(error);throw error;}
+ }
++
++// The browser only observes work already queued by the authenticated private parent.
++async function followPrivateParentCommands() {
++ const {getRequestHeaders}=await import('../script.js');
++ const identity={bootId:page.querySelector('meta[name="stsync-control-boot"]')?.content,document:page.querySelector('meta[name="stsync-page-ticket"]')?.content};
++ const lifetime=new AbortController();addEventListener('pagehide',()=>lifetime.abort(),{once:true});
++ try {
++  while(!lifetime.signal.aborted) {
++   const response=await fetch('/api/stsync-scoped-command/pending',{method:'POST',credentials:'same-origin',cache:'no-store',signal:lifetime.signal,headers:getRequestHeaders(),body:JSON.stringify(identity)});
++   if(response.status===204)continue;
++   if(!response.ok)throw Error('private-command-pending-denied');
++   const command=await response.json();
++   if(!command||Object.keys(command).sort().join()!=='available,bootId,document'||command.available!==true||command.bootId!==identity.bootId||command.document!==identity.document)throw Error('private-command-pending-mismatch');
++   await runOfflineScopedCommand({signal:lifetime.signal});return;
++  }
++ }catch(error){if(!lifetime.signal.aborted){console.error('ST-Sync: capture-entry-failed');if(claimed)inputFence.abort(error);}}
++}
++void followPrivateParentCommands();
+--- a/public/scripts/stsync-generation-ownership.js
++++ b/public/scripts/stsync-generation-ownership.js
+@@ -81,13 +81,13 @@
+     stop: normalGeneration.controller.stop,
+     drain: normalGeneration.controller.drain,
+ });
+-let started = false;
++let activeOperation = false;
+ export function requireSupportedNormalGeneration() {
+     assertOfflineGenerationStartupScope();
+-    if (started) throw new Error('normal-generation-single-operation-only');
++    if (activeOperation) throw new Error('normal-generation-operation-in-flight');
+ }
+ export function runSupportedNormalGeneration(operation) {
+     requireSupportedNormalGeneration();
+-    started = true;
+-    return normalGeneration.controller.run(operation);
++    activeOperation = true;
++    return normalGeneration.controller.run(operation).finally(() => { activeOperation = false; });
+ }
+--- a/public/scripts/stsync-core-event-profile.js
++++ b/public/scripts/stsync-core-event-profile.js
+@@ -163,6 +163,7 @@
+ export function sealCoreGenerationStartupProfile() { return sealProfile(true); }
+ export function freezeCoreGenerationContext() {
+     const s = state(shared);
++    if (s.phase === 'open') { assertContext(s); return; }
+     if (s.phase !== 'ready') reject(s, 'core-profile-context-freeze-once-after-startup');
+     try { assertMacroEngineProfile(s); s.context = contextSnapshot(s.app, s.groups); s.phase = 'open'; }
+     catch (error) { throw poison(s, error); }
