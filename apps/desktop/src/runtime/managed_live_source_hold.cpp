@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include "runtime/app_state_paths.hpp"
+#include "runtime/verified_managed_candidate.hpp"
 #include <limits>
 #include <algorithm>
 #include <QUuid>
@@ -121,6 +122,10 @@ std::optional<QByteArray> ManagedLiveSourceHold::helper_browser_state(const std:
     const auto& bytes=m_runner->m_privateLive->browser_state;
     if(bytes.isEmpty() || bytes.size()>8*1024*1024) return {};
     return bytes;
+}
+std::shared_ptr<ManagedSnapshotVerifier> ManagedLiveSourceHold::helper_program_verifier(const std::string& binding) const {
+    if(!helper_capture_current(binding)||!m_runner->m_privateLive->capture_candidate)return {};
+    return m_runner->m_privateLive->capture_candidate->snapshot_verifier();
 }
 bool ManagedLiveSourceHold::helper_capture_matches(const NativeShareMapping& mapping,const QJsonObject& prepare) const {
     if(QThread::currentThread()!=thread()||!observed()||!m_runner->m_privateLive->grant)return false;

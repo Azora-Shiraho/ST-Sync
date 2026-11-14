@@ -23,6 +23,7 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QThread>
 #include <QTimer>
@@ -61,6 +62,37 @@
 #include "stsync/protocol/json.hpp"
 
 namespace protocol = stsync::protocol;
+
+namespace stsync::desktop {
+struct ManagedCandidateTestAccess {
+    static ManagedSnapshotVerifier expected() {
+        ManagedSnapshotVerifier value;
+        value.m_files.insert("server.js",{3,QCryptographicHash::hash("app",QCryptographicHash::Sha256).toHex()});
+        value.m_files.insert("node_modules/dependency.js",{3,QCryptographicHash::hash("dep",QCryptographicHash::Sha256).toHex()});
+        value.m_directories.insert("node_modules");
+        return value;
+    }
+};
+}
+
+STSYNC_TEST(managed_candidate_snapshot_checks_complete_program_and_dependency_content) {
+    const auto app=QCryptographicHash::hash("app",QCryptographicHash::Sha256).toHex();
+    const auto dep=QCryptographicHash::hash("dep",QCryptographicHash::Sha256).toHex();
+    auto valid=stsync::desktop::ManagedCandidateTestAccess::expected();
+    STSYNC_CHECK(valid.directory("node_modules")&&valid.directory("data"));
+    STSYNC_CHECK(valid.file("server.js",3,app)&&valid.file("node_modules/dependency.js",3,dep));
+    STSYNC_CHECK(valid.file("data/chat.json",7,QByteArray(64,'a'))&&valid.finish());
+    auto missing=stsync::desktop::ManagedCandidateTestAccess::expected();
+    STSYNC_CHECK(missing.directory("node_modules")&&missing.file("server.js",3,app));
+    STSYNC_CHECK(!missing.finish());
+    auto changed=stsync::desktop::ManagedCandidateTestAccess::expected();
+    STSYNC_CHECK(!changed.file("node_modules/dependency.js",3,app));
+    STSYNC_CHECK(!changed.finish());
+    auto added=stsync::desktop::ManagedCandidateTestAccess::expected();
+    STSYNC_CHECK(!added.file("plugin.js",3,app)&&!added.finish());
+    auto addedDirectory=stsync::desktop::ManagedCandidateTestAccess::expected();
+    STSYNC_CHECK(!addedDirectory.directory("plugins")&&!addedDirectory.finish());
+}
 
 STSYNC_TEST(managed_candidate_cancelled_before_source_access) {
     QString error;

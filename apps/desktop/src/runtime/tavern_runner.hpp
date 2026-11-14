@@ -169,6 +169,8 @@ private:
         QString owner, job, user, grant_epoch, page, stored;
         QByteArray browser_state;
         std::shared_ptr<const VerifiedManagedCandidate> candidate;
+        std::shared_ptr<const VerifiedManagedCandidate> capture_candidate;
+        std::uint32_t capture_timeout_ms{30000};
         QJsonObject writer_qualification;
         std::uint64_t writer_initial_sequence = 0, writer_verified_sequence = 0;
         bool writer_qualification_revoked = false;

@@ -16,6 +16,7 @@
 #include <set>
 #include "runtime/bootstrap_sort_record.hpp"
 #include "runtime/managed_live_source_hold.hpp"
+#include "runtime/verified_managed_candidate.hpp"
 #include "runtime/owned_helper_process.hpp"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -549,6 +550,8 @@ struct NativeBootstrapSource::Work {
     bool native_capture = false;
     QByteArray browser_state;
     QJsonObject browser_state_metadata;
+    std::shared_ptr<ManagedSnapshotVerifier> program_verifier;
+    bool program_verified{false};
     QPointer<ManagedLiveSourceHold> capture_hold;
     std::string capture_binding;
     std::optional<snapshot::SourceDirectoryIdentity> capture_identity;
@@ -714,6 +717,8 @@ bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const Na
     const auto browser_state=hold.helper_browser_state(binding);
     if(!browser_state || browser_state->isEmpty() || browser_state->size()>8*1024*1024)
         return reject(error,QStringLiteral("实际持有的浏览器状态不存在或超限。"));
+    const auto program_verifier=hold.helper_program_verifier(binding);
+    if(!program_verifier)return reject(error,QStringLiteral("捕获前程序保护与完整核验清单不可用。"));
     OwnedHelperProcess::Options options;
     options.diagnostic_transport_enabled=true; options.capture_tree_enabled=true;
     options.binding=binding;
@@ -788,7 +793,7 @@ bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const Na
     };
     // Private bytes and a completed index are not a publication permit. The
     // session must retain the real holder and check its separate gate per send.
-    if(!build_private_index(mapping,prepare,feed,error,false,capture_cancel,current,true,*browser_state)) {
+    if(!build_private_index(mapping,prepare,feed,error,false,capture_cancel,current,true,*browser_state,program_verifier)) {
         capture_cancel->store(true); hold.cancel(); return false;
     }
     m_work->capture_hold=&hold;m_work->capture_binding=binding;m_work->capture_identity=identity;
@@ -826,7 +831,7 @@ NativeBootstrapSource::SealStatus NativeBootstrapSource::poll_captured_seal(Mana
     if(m_work->seal)return hold.seal_current(m_work->seal,mapping,prepare,m_work->snapshot)?SealStatus::Ready:
         rejected(QStringLiteral("已封存副本的独立资格已撤销。"));
     if(!m_work->done)return SealStatus::Pending;
-    if(m_work->completion.load()!=Work::Completion::Committed||!m_work->helper_exited_ok||
+    if(m_work->completion.load()!=Work::Completion::Committed||!m_work->program_verified||!m_work->helper_exited_ok||
        !m_work->helper_exited_ok->load()||!m_work->capture_identity||!m_work->capture_sealed||
        !m_work->resource_current||!m_work->resource_current()||m_work->browser_state_metadata.isEmpty())
         return rejected(QStringLiteral("实际快照复制尚未完整封存并确认辅助进程成功退出。"));
@@ -839,7 +844,7 @@ NativeBootstrapSource::SealStatus NativeBootstrapSource::poll_captured_seal(Mana
 }
 bool NativeBootstrapSource::authorize_captured_publication(ManagedLiveSourceHold& hold,
         const NativeShareMapping& mapping, const QJsonObject& prepare, QString* error) const {
-    if(!m_work||m_work->capture_hold!=&hold||!m_work->native_capture||!m_work->done||
+    if(!m_work||m_work->capture_hold!=&hold||!m_work->native_capture||!m_work->done||!m_work->program_verified||
        m_work->completion.load()!=Work::Completion::Committed||m_work->cancelled||
        !m_work->error.isEmpty()||!m_work->seal||!hold.seal_current(m_work->seal,mapping,prepare,m_work->snapshot))
         return reject(error,QStringLiteral("尚无同作业、同授权且未撤销的完整封存资格。"));
@@ -847,7 +852,8 @@ bool NativeBootstrapSource::authorize_captured_publication(ManagedLiveSourceHold
 }
 bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mapping, const QJsonObject& prepare,
         ResourceFeed feed, QString* error, bool windows_flat_source,
-        std::shared_ptr<std::atomic_bool> capture_cancel, std::function<bool()> resource_current, bool native_capture, QByteArray browser_state) {
+        std::shared_ptr<std::atomic_bool> capture_cancel, std::function<bool()> resource_current, bool native_capture, QByteArray browser_state,
+        std::shared_ptr<ManagedSnapshotVerifier> program_verifier) {
 #ifndef STSYNC_BOOTSTRAP_TEST_BUILD
     if (!feed) return reject(error, QStringLiteral("生产初始化只接受内部辅助进程资源。"));
 #endif
@@ -877,6 +883,8 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
 #endif
     work->resource_feed = std::move(feed);
     work->native_capture = native_capture;
+    if(native_capture&&!program_verifier)return reject(error,QStringLiteral("快照程序完整核验清单缺失。"));
+    work->program_verifier=std::move(program_verifier);
     work->browser_state = std::move(browser_state);
     if(native_capture) {
         const auto envelope=QJsonDocument::fromJson(work->browser_state);
@@ -995,6 +1003,10 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
                     if(blob||record.size()!=81||snapshot::copy_detail::resource_number(record.substr(1,8))!=work->entries.load()||
                        snapshot::copy_detail::resource_number(record.substr(9,8))!=work->bytes.load()||
                        record.substr(17)!=core::to_lower_hex(transcript.finish())||(!v2&&directories!=nonempty))return bad();
+                    if(work->program_verifier) {
+                        if(!work->program_verifier->finish())return bad();
+                        work->program_verified=true;
+                    }
                     ended=true;return true;
                 }
                 auto length=snapshot::copy_detail::resource_number(record.size());
@@ -1022,6 +1034,7 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
                     keyfile=std::make_unique<QFile>(QDir(keys).filePath(key));
                     if(!keyfile->open(QIODevice::WriteOnly|QIODevice::NewOnly))return bad();
                     if(record.front()=='D') {
+                        if(work->program_verifier&&!work->program_verifier->directory(path))return bad();
                         if(!directories.insert(relative).second)return bad();
                         const auto stamp=QJsonDocument(QJsonObject{{"kind","directory"},{"path",path}}).toJson(QJsonDocument::Compact);
                         if(!storage(QStringLiteral("directory_metadata"),static_cast<quint64>(stamp.size()))||keyfile->write(stamp)!=stamp.size()||!keyfile->flush())return bad();
@@ -1049,6 +1062,7 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
                 }
                 if(record.front()=='E') {
                     if(!blob||written!=expected_size||record.size()!=65||record.substr(1)!=core::to_lower_hex(file_hash.finish()))return bad();
+                    if(work->program_verifier&&!work->program_verifier->file(path,written,QByteArray(record.data()+1,64)))return bad();
                     const auto relative=path.toUtf8().toStdString();
                     QJsonObject item{{"path",path},{"size_bytes",QString::number(written)},
                         {"digest",QStringLiteral("sha256:")+QString::fromLatin1(record.data()+1,64)},

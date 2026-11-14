@@ -458,6 +458,9 @@ bool TavernRunner::private_live_binding_matches() const {
         m_specRevision != m_privateLive->spec_revision || m_record->generation != m_privateLive->generation ||
         m_process->child().identity != m_record->process || !m_process->is_running() ||
         (m_cancel && m_cancel->load()) || std::chrono::steady_clock::now() >= m_privateLive->deadline) return false;
+    if(m_privateLive->capture_candidate && !m_privateLive->capture_candidate->capture_current(
+        canonical_managed_source_root(QString::fromStdString(path_to_utf8(m_spec->instance_directory))),
+        QString::fromStdString(m_spec->instance_id),m_privateLive->candidate->profileId()))return false;
     // No disk lock is held across an async drain: revoke remains possible.
     // A fresh locked read denies changed, revoked, unreadable or contended grants.
     if (m_privateLive->grants || m_privateLive->grant) {
@@ -500,7 +503,7 @@ bool TavernRunner::private_live_observed() const {
 }
 bool TavernRunner::private_live_capture_qualified(QString* error) const {
     const auto fail=[&](const QString& detail){if(error)*error=detail;return false;};
-    if(!private_live_observed()||!m_spec||!m_spec->verified_candidate||!m_privateLive->candidate||
+    if(!private_live_observed()||!m_spec||!m_spec->verified_candidate||!m_privateLive->candidate||!m_privateLive->capture_candidate||
        m_spec->verified_candidate!=m_privateLive->candidate)
         return fail(QStringLiteral("捕获来源没有当前受信程序身份与实际持有会话。"));
     const auto& state=*m_privateLive;
@@ -569,6 +572,9 @@ bool TavernRunner::begin_private_live_drain(const QString& job, const QString& u
     state.spec_revision = m_specRevision; state.generation = m_record->generation;
     state.stored = private_stored_fingerprint(stored);
     state.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    state.capture_timeout_ms=timeout_ms;
+    // Full source hashing is preflight, before any browser freeze or VSS lease.
+    if(state.candidate)state.deadline=std::chrono::steady_clock::time_point::max();
     m_privateLive = state;
     if (!error.empty() || !private_live_binding_matches() ||
         !request_operation(QStringLiteral("private-drain"), false, timeout_ms)) {
@@ -602,6 +608,17 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
     auto& state = *m_privateLive;
     state.observed = false;
     state.retryable_before_begin = false;
+    if(begin&&state.candidate) {
+        QString error;
+        const auto preflightDeadline=std::chrono::steady_clock::now()+std::chrono::minutes(10);
+        state.capture_candidate=state.candidate->prepare_capture(&error,[&] {
+            return (m_cancel&&m_cancel->load())||std::chrono::steady_clock::now()>=preflightDeadline;
+        });
+        if(!state.capture_candidate||!private_live_binding_matches())
+            return reject(error.isEmpty()?QStringLiteral("捕获前程序保护或授权已失效。"):error);
+        // This is the first short hold deadline. It is never renewed afterward.
+        state.deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(state.capture_timeout_ms);
+    }
     const auto remaining = [&]() -> std::uint32_t {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(state.deadline - std::chrono::steady_clock::now()).count();
         return left > 0 ? static_cast<std::uint32_t>(left) : 0;
@@ -774,20 +791,18 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
         !diagnostic_false(observation, "fullStateComplete") || !diagnostic_false(observation, "exportReady") ||
         !private_live_binding_matches()) return reject(QStringLiteral("活宿主最终观察失效或不匹配。"));
     if(state.candidate) {
-        // Only a factory-verified program can speak this stronger supported
-        // protocol. The old scoped ACK remains diagnostic and cannot upgrade.
-        QString sourceError;
+        // Full hashes were checked with write protection before begin. Keep
+        // those exact handles and namespace watch current throughout this hold.
         const auto verifySource=[&] {
             const auto sourceRoot=canonical_managed_source_root(QString::fromStdString(path_to_utf8(m_spec->instance_directory)));
             return !sourceRoot.isEmpty() &&
                 m_spec->verified_candidate==state.candidate &&
                 state.candidate->supportedProfile()==QStringLiteral("pinned-tracked-source-only-v1") &&
-                state.candidate->matches_current(sourceRoot,
-                    QString::fromStdString(m_spec->instance_id),state.candidate->profileId(),
-                    QString::fromStdString(m_spec->entry_relative_path),&sourceError) && private_live_binding_matches();
+                state.capture_candidate&&state.capture_candidate->capture_current(sourceRoot,
+                    QString::fromStdString(m_spec->instance_id),state.candidate->profileId()) && private_live_binding_matches();
         };
         if(state.writer_qualification_revoked||!verifySource())
-            return reject(sourceError.isEmpty()?QStringLiteral("受信候选程序在捕获资格复核时变化。"):sourceError);
+            return reject(QStringLiteral("受信候选程序在捕获资格复核时变化。"));
         if(state.sequence>=1000000)return reject(QStringLiteral("写者挑战序列已耗尽。"));
         ++state.sequence; // Host shares one strict sequence across both commands.
         const auto qualificationRandom=QUuid::createUuid().toRfc4122()+QUuid::createUuid().toRfc4122();

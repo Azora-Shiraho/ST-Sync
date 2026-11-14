@@ -1,4 +1,5 @@
 #include "runtime/verified_managed_candidate.hpp"
+#include "runtime/managed_program_guard.hpp"
 #include <algorithm>
 #include <QCryptographicHash>
 #include <QDirIterator>
@@ -24,7 +25,10 @@ bool safe(const QString& path) {
 }
 // Only a build-embedded archive-derived closure can qualify dependencies.
 // Failure leaves the receipt source-only; no runtime marker can upgrade it.
-QString verifiedDependencies(const QString& root,const std::function<bool()>& cancelled) {
+QString verifiedDependencies(const QString& root,const std::function<bool()>& cancelled,
+    const std::shared_ptr<ManagedProgramGuard>& guard,
+    const std::function<void(const QString&,quint64,const QByteArray&)>& record,
+    QSet<QString>& acceptedDirectories) {
     QFile resource(":/stsync/managed-candidate/npm-closure.json");
     if(!resource.open(QIODevice::ReadOnly)||resource.size()>64*1024*1024)return {};
     const auto raw=resource.readAll();const auto manifest=QJsonDocument::fromJson(raw).object();
@@ -51,6 +55,7 @@ QString verifiedDependencies(const QString& root,const std::function<bool()>& ca
     const auto modules=root+"/node_modules";
     if(!QFileInfo(modules).isDir()||QFileInfo(modules).isSymLink()||QFileInfo(modules).canonicalFilePath()!=modules)return {};
     QStringList pending{modules};QSet<QString> seen;
+    acceptedDirectories.insert("node_modules");
     while(!pending.isEmpty()) {
         QDirIterator walk(pending.takeLast(),QDir::AllEntries|QDir::Hidden|QDir::NoDotAndDotDot);
         while(walk.hasNext()) {
@@ -60,14 +65,17 @@ QString verifiedDependencies(const QString& root,const std::function<bool()>& ca
             if(info.isSymLink()||info.canonicalFilePath()!=full)return {};
             if(info.isDir()) {
                 if(!directories.contains(relative))return {};
+                acceptedDirectories.insert(relative);
                 pending.append(full);continue;
             }
             if(!info.isFile()||!expected.contains(relative)||seen.contains(relative))return {};
             const auto item=expected.value(relative);
             if(info.size()!=item["bytes"].toInteger(-1))return {};
+            if(guard&&!guard->protect_file(relative,nullptr))return {};
             QFile file(full);QCryptographicHash hash(QCryptographicHash::Sha256);
             if(!file.open(QIODevice::ReadOnly)||!hash.addData(&file)||
                QString::fromLatin1(hash.result().toHex())!=item["sha256"].toString())return {};
+            record(relative,static_cast<quint64>(info.size()),hash.result().toHex());
             seen.insert(relative);
         }
     }
@@ -82,12 +90,13 @@ QString canonical_managed_source_root(const QString& path) {
 }
 std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify(
     const QString& root,const QString& instance,const QString& profile,const QString& entry,QString* error,
-    const std::function<bool()>& cancelled) {
+    const std::function<bool()>& cancelled,std::shared_ptr<ManagedProgramGuard> guard) {
     const auto fail=[&](const QString& why)->std::shared_ptr<const VerifiedManagedCandidate>{
         if(error)*error=why;
         return {};
     };
     if(cancelled&&cancelled())return fail(QStringLiteral("候选核验已取消。"));
+    auto receipt=std::shared_ptr<VerifiedManagedCandidate>(new VerifiedManagedCandidate);
     if(instance.isEmpty()||profile.isEmpty()||entry!="server.js"||
        QFileInfo(root).canonicalFilePath()!=root||QFileInfo(root).isSymLink())
         return fail(QStringLiteral("受管候选的实例身份、根目录或入口无效。"));
@@ -174,32 +183,44 @@ std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify
             if(!items.contains(relative)&&!std::any_of(patched.keyBegin(),patched.keyEnd(),
                 [&](const QString& p){return p.startsWith(relative+'/');}))
                 return fail(QStringLiteral("候选程序含未验证目录：")+relative);
+            receipt->m_directories.insert(relative);
             pending.append(full);continue;
         }
 #if defined(STSYNC_ISOLATED_CONTINUITY_CANDIDATE)
         // This inert marker is read by the pinned authorization module. It
         // confers no authority and never replaces the complete source checks.
         if(relative==QStringLiteral("OFFLINE_FIXTURE_ONLY.json")) {
+            if(guard&&!guard->protect_file(relative,error))return {};
             QFile marker(full);
             if(!info.isFile()||info.size()>1024||!marker.open(QIODevice::ReadOnly))
                 return fail(QStringLiteral("隔离候选资格标记无法读取。"));
-            const auto object=QJsonDocument::fromJson(marker.readAll()).object();
+            const auto markerBytes=marker.readAll();
+            const auto object=QJsonDocument::fromJson(markerBytes).object();
             if(object.size()!=4||object["upstream_commit"]!=QString::fromLatin1(commit)||
                object["production_enabled"]!=QJsonValue(false)||object["partial_tree"]!=QJsonValue(true)||
                object["full_application_consistency"]!=QJsonValue(false))
                 return fail(QStringLiteral("隔离候选资格标记与固定声明不符。"));
+            receipt->m_files.insert(relative,{static_cast<quint64>(markerBytes.size()),QCryptographicHash::hash(markerBytes,QCryptographicHash::Sha256).toHex()});
             actual.insert(relative);continue;
         }
 #endif
         const bool defaultConfig=relative=="config.yaml" && items.contains("default/config.yaml");
         if(!info.isFile()||(!items.contains(relative)&&!patched.contains(relative)&&!defaultConfig))
             return fail(QStringLiteral("候选程序含未验证文件：")+relative);
+        if(guard&&!guard->protect_file(relative,error))return {};
         QFile file(full);if(!file.open(QIODevice::ReadOnly))return fail(QStringLiteral("候选程序文件无法读取。"));
         QCryptographicHash hash(patched.contains(relative)?QCryptographicHash::Sha256:QCryptographicHash::Sha1);
         if(!patched.contains(relative))hash.addData("blob "+QByteArray::number(file.size())+'\0');
-        if(!hash.addData(&file))return fail(QStringLiteral("候选程序文件读取失败。"));
+        QCryptographicHash content(QCryptographicHash::Sha256);
+        while(!file.atEnd()) {
+            if(cancelled&&cancelled())return fail(QStringLiteral("候选核验已取消。"));
+            const auto bytes=file.read(256*1024);
+            if(bytes.isEmpty())return fail(QStringLiteral("候选程序文件读取失败。"));
+            hash.addData(bytes);content.addData(bytes);
+        }
         const auto expected=patched.contains(relative)?patched[relative]:items[defaultConfig?QStringLiteral("default/config.yaml"):relative].hash;
         if(hash.result().toHex()!=expected)return fail(QStringLiteral("候选程序内容与固定声明不符：")+relative);
+        receipt->m_files.insert(relative,{static_cast<quint64>(file.size()),content.result().toHex()});
         actual.insert(relative);
       }
     }
@@ -214,12 +235,14 @@ std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::verify
     }
     for(auto it=patched.cbegin();it!=patched.cend();++it)if(!actual.contains(it.key()))
         return fail(QStringLiteral("候选缺少补丁输出：")+it.key());
-    auto receipt=std::shared_ptr<VerifiedManagedCandidate>(new VerifiedManagedCandidate);
     receipt->m_root=root;receipt->m_instance=instance;receipt->m_profile=profile;
     receipt->m_upstream=QString::fromLatin1(commit);
     receipt->m_baseline="sha256:"+QString::fromLatin1(QCryptographicHash::hash(raw,QCryptographicHash::Sha256).toHex());
-    receipt->m_dependencyClosure=verifiedDependencies(root,cancelled);
+    receipt->m_dependencyClosure=verifiedDependencies(root,cancelled,guard,
+        [&](const QString& name,quint64 size,const QByteArray& hash){receipt->m_files.insert(name,{size,hash});},receipt->m_directories);
     if(cancelled&&cancelled())return fail(QStringLiteral("候选核验已取消。"));
+    if(guard&&!guard->current())return fail(QStringLiteral("程序保护期间来源文件发生变化。"));
+    receipt->m_guard=std::move(guard);
     return receipt;
 }
 bool VerifiedManagedCandidate::matches_current(const QString& root,const QString& instance,
@@ -230,6 +253,52 @@ bool VerifiedManagedCandidate::matches_current(const QString& root,const QString
     }
     const auto current=verify(root,instance,profile,entry,error);
     return current && current->baselineSha256()==m_baseline && current->upstream()==m_upstream && current->dependencyClosureSha256()==m_dependencyClosure;
+}
+
+std::shared_ptr<const VerifiedManagedCandidate> VerifiedManagedCandidate::prepare_capture(
+    QString* error,const std::function<bool()>& cancelled) const {
+    auto guard=ManagedProgramGuard::create(m_root,error);
+    if(!guard)return {};
+    auto current=verify(m_root,m_instance,m_profile,"server.js",error,cancelled,std::move(guard));
+    if(!current||!current->dependenciesQualified()||current->m_baseline!=m_baseline||
+       current->m_upstream!=m_upstream||current->m_dependencyClosure!=m_dependencyClosure) {
+        if(error&&error->isEmpty())*error=QStringLiteral("捕获前完整程序或运行依赖核验失败。");
+        return {};
+    }
+    return current;
+}
+bool VerifiedManagedCandidate::capture_current(const QString& root,const QString& instance,const QString& profile) const {
+    return root==m_root&&instance==m_instance&&profile==m_profile&&m_guard&&m_guard->current()&&dependenciesQualified();
+}
+std::shared_ptr<ManagedSnapshotVerifier> VerifiedManagedCandidate::snapshot_verifier() const {
+    if(!capture_current(m_root,m_instance,m_profile))return {};
+    auto result=std::make_shared<ManagedSnapshotVerifier>();
+    result->m_files=m_files;result->m_directories=m_directories;
+    return result;
+}
+namespace {
+bool mutable_snapshot_path(const QString& path) {
+    const auto first=path.section('/',0,0);
+    return first=="data"||first==".git";
+}
+}
+bool ManagedSnapshotVerifier::directory(const QString& path) {
+    if(m_failed||!safe(path))return m_failed=true,false;
+    if(mutable_snapshot_path(path))return true;
+    if(!m_directories.contains(path)||m_seen_directories.contains(path))return m_failed=true,false;
+    m_seen_directories.insert(path);return true;
+}
+bool ManagedSnapshotVerifier::file(const QString& path,quint64 bytes,const QByteArray& sha256) {
+    if(m_failed||!safe(path))return m_failed=true,false;
+    if(mutable_snapshot_path(path))return true;
+    const auto item=m_files.constFind(path);
+    if(item==m_files.cend()||m_seen_files.contains(path)||item->bytes!=bytes||item->sha256!=sha256)
+        return m_failed=true,false;
+    m_seen_files.insert(path);return true;
+}
+bool ManagedSnapshotVerifier::finish() {
+    if(m_failed||m_seen_files.size()!=m_files.size()||m_seen_directories!=m_directories)return m_failed=true,false;
+    return true;
 }
 
 }
