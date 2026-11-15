@@ -278,6 +278,35 @@ bool HelperCaptureChannel::serve_capture_job(const CaptureJob& job,const std::fu
         ++sequence_;return true;
     }catch(...){revoke();return false;}
 }
+namespace {
+std::string failure_hex(std::uint32_t value) {
+    constexpr char digits[]="0123456789abcdef";std::string text(8,'0');
+    for(int i=7;i>=0;--i){text[i]=digits[value&15];value>>=4;}return text;
+}
+bool parse_failure_number(std::string_view text,std::uint32_t& value) {
+    if(text.size()!=8)return false;value=0;
+    for(const char c:text){if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;
+        value=(value<<4)|static_cast<unsigned>(c<='9'?c-'0':c-'a'+10);}
+    return true;
+}
+}
+std::string HelperCaptureChannel::failure_frame() const {
+    return "{\"binding\":\""+binding_+"\",\"kind\":\"capture-failed\",\"sequence\":\""+
+        std::to_string(sequence_)+"\",\"version\":1,\"detail\":\"";
+}
+bool HelperCaptureChannel::report_capture_failure(std::uint32_t stage,std::uint32_t hresult,
+        std::uint32_t file_error,std::uint32_t native_error) {
+    if(side_!=Side::Helper||!current()||stage>=14||file_error>15||!hresult)return false;
+    try {std::string error;const auto wait=remaining();
+        const bool sent=wait&&pipe_->send_line(failure_frame()+failure_hex(stage)+failure_hex(hresult)+
+            failure_hex(file_error)+failure_hex(native_error)+"\"}",std::min(wait,1000U),error);
+        // Keep the owned process alive until the controller consumes the failure
+        // and closes its pipe. Any input is ignored; no ACK can qualify success.
+        if(sent){std::string ignored;const auto drain=remaining();
+            if(drain)(void)pipe_->receive_line(ignored,std::min(drain,1000U),error);}
+        revoke();return sent;
+    }catch(...){revoke();return false;}
+}
 bool HelperCaptureChannel::serve_capture_step(const std::function<bool(std::string_view)>& accept,const std::function<bool()>& held,
         const std::function<bool(std::string_view)>& snapshot_point) {
     if(side_!=Side::Controller||!current()){revoke();return false;}
@@ -286,6 +315,22 @@ bool HelperCaptureChannel::serve_capture_step(const std::function<bool(std::stri
         if(!accept||!held||!held()||!current()||sequence_!=seq){revoke();return false;}
         std::string request,error;auto wait=remaining();
         if(!wait||!pipe_->receive_line(request,wait,error)||!current()||!held()||!current()||sequence_!=seq){revoke();return false;}
+        const auto failurePrefix=failure_frame();
+        if(request.starts_with(failurePrefix)) {
+            std::uint32_t stage{},hr{},file{},native{};
+            const auto detail=std::string_view(request).substr(failurePrefix.size());
+            if(detail.size()==34&&detail.ends_with("\"}")&&
+               parse_failure_number(detail.substr(0,8),stage)&&stage<14&&
+               parse_failure_number(detail.substr(8,8),hr)&&hr&&
+               parse_failure_number(detail.substr(16,8),file)&&file<=15&&
+               parse_failure_number(detail.substr(24,8),native)) {
+                constexpr const char* stages[]={"initial","initialize","start-set","add-volume","begin-create","drain",
+                    "inspect","capture","abort","delete","confirm-absent","release","done","retained"};
+                if(stage<14)failure_detail_="vss-stage="+std::string(stages[stage])+"; hresult=0x"+failure_hex(hr)+
+                    "; file-error="+std::to_string(file)+"; native=0x"+failure_hex(native);
+            }
+            revoke();return false;
+        }
         std::string response;
         if(request==frame(false))response=frame(true);
         else if(request.starts_with(snapshot_point_frame(false)+",\"receipt\":\"")) {

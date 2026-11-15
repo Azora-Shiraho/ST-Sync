@@ -269,7 +269,7 @@ bool OwnedHelperProcess::pump_captured_tree(const std::function<bool(std::string
     if(error)error->clear();
     const auto failed=[&](const char* stage) {
         cancel();
-        std::string detail=stage;
+        std::string detail=p.channel&&!p.channel->capture_failure().empty()?p.channel->capture_failure():stage;
 #ifdef _WIN32
         // Failure-only bounded drain observation; never renew capture authority.
         if(p.process&&WaitForSingleObject(p.process,1000)==WAIT_OBJECT_0){

@@ -57,6 +57,10 @@ public:
     std::chrono::steady_clock::time_point copy_deadline() const noexcept {
         return deadline_+kSnapshotCopyBudget-std::chrono::seconds(30);
     }
+    // Fixed numeric failure only; no completion, resource or publication authority.
+    bool report_capture_failure(std::uint32_t stage,std::uint32_t hresult,
+        std::uint32_t file_error,std::uint32_t native_error);
+    const std::string& capture_failure() const noexcept { return failure_detail_; }
     void revoke() noexcept;
 private:
     bool serve_recovery_custody(const std::function<std::optional<snapshot::copy_detail::RecoveryCustodyWire>()>&,
@@ -66,6 +70,8 @@ private:
     friend class OwnedHelperProcess;
     std::string job_frame() const;
     std::string snapshot_point_frame(bool acknowledgement) const;
+    std::string failure_frame() const;
+    std::string failure_detail_;
     bool point_attempted_ = false;
     const std::shared_ptr<std::atomic_bool> copy_phase_ = std::make_shared<std::atomic_bool>(false);
     bool job_attempted_ = false;

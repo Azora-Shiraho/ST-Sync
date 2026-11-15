@@ -166,3 +166,26 @@ STSYNC_TEST(helper_recovery_valid_wire_is_not_synthetic_custody) {
 }
 
 #endif
+
+STSYNC_TEST(helper_channel_capture_failure_is_bounded_terminal_and_never_acknowledged) {
+    HelperCaptureChannel sender(pipe(),HelperCaptureChannel::Side::Helper,std::string(64,'a'),deadline());
+    STSYNC_CHECK(sender.report_capture_failure(7,0x80004005U,10,5));
+    const auto failure=output;STSYNC_CHECK(failure.size()<256);
+    STSYNC_CHECK(!sender.check());
+    HelperCaptureChannel receiver(pipe(),HelperCaptureChannel::Side::Controller,std::string(64,'a'),deadline());
+    input=failure;int accepted=0;
+    STSYNC_CHECK(!receiver.serve_capture_step([&](auto){++accepted;return true;},[]{return true;}));
+    STSYNC_CHECK(accepted==0&&sends==0);
+    STSYNC_CHECK(receiver.capture_failure()=="vss-stage=capture; hresult=0x80004005; file-error=10; native=0x00000005");
+    STSYNC_CHECK(!receiver.serve_capture_step([](auto){return true;},[]{return true;}));
+    for(int kind=0;kind<4;++kind){
+        HelperCaptureChannel rejected(pipe(),HelperCaptureChannel::Side::Controller,std::string(64,'a'),deadline());
+        input=failure;
+        if(kind==0)input.replace(input.find("80004005"),8,"00000000");
+        if(kind==1)input.replace(input.find("00000007"),8,"000000ff");
+        if(kind==2)input[12]='b';
+        if(kind==3)input+=' ';
+        STSYNC_CHECK(!rejected.serve_capture_step([](auto){return true;},[]{return true;}));
+        STSYNC_CHECK(rejected.capture_failure().empty()&&sends==0);
+    }
+}
