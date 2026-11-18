@@ -237,7 +237,7 @@ val verifyCandidateAssets by tasks.registering {
         require(pinned["commit"] == upstream && pinned["status"] == "offline-candidate-only")
         val files = pinned["files"] as List<*>
         val patches = pinned["patches"] as List<*>
-        require(files.size == 79 && patches.size == 45)
+        require(files.size == 79 && patches.size == 48)
         val overlay = unpack("candidate-overlay.zip")
         val expectedOverlay = linkedMapOf("OFFLINE_FIXTURE_ONLY.json" to marker)
         files.forEach { row ->
