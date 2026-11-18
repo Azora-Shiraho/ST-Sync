@@ -21,7 +21,7 @@ const read=p=>fs.readFileSync(new URL(p,root),'utf8');
 const users=read('src/users.js');
 function fn(name){const start=users.search(new RegExp('export (?:async )?function '+name+'\\('));assert.ok(start>=0);const tail=users.slice(start);return tail.slice(0,tail.search(/^}/m)+1).replace('export ','').replaceAll('import.meta.url',JSON.stringify(import.meta.url));}
 const color=new Proxy({}, {get:()=>x=>x});
-const ctx={storage,crypto,path,console:{log(){},warn(){},error(){},info(){}},color,KEY_PREFIX:'user:',ENABLE_ACCOUNTS:mode!=='unsupported',AUTHELIA_AUTH:false,AUTHENTIK_AUTH:false,PER_USER_BASIC_AUTH:false,
+const ctx={storage,crypto,path,console:{log(){},warn(){},error(){},info(){}},color,KEY_PREFIX:'user:',ENABLE_ACCOUNTS:mode==='unsupported'?undefined:!mode.startsWith('single-user'),AUTHELIA_AUTH:false,AUTHENTIK_AUTH:false,PER_USER_BASIC_AUTH:false,
  getConfigValue:()=>false,pinnedAuthorization:host,stsyncAuthorizationRequire:()=>require,toKey:x=>'user:'+x,toAvatarKey:x=>'avatar:'+x,getUserDirectories:()=>({root:temp}),getIpAddress:()=> 'fixture',PREFER_REAL_IP_HEADER:false,
  loginLimiter:{async consume(){},async delete(){}},RateLimiterRes:class {},resetLimiter:{async get(){return null},async consume(){},async delete(){}},getPasswordSalt:()=> 'new-salt',requireAdminMiddleware(){},slugify:x=>x,
  DEFAULT_USER:{handle:'default',password:'',salt:'',enabled:true},MFA_CACHE:new Map(),RESET_CACHE:new Map(),fsPromises:fs.promises,ensurePublicDirectoriesExist:async()=>{},checkForNewContent:async()=>{},retryAfter:r=>r};
@@ -46,6 +46,27 @@ try {
   host.terminate();assert.equal(host.state,'uninitialized');console.log('PASS',mode);throw done;
  }
  assert.equal(host.state,'ready');
+ if(mode.startsWith('single-user')){
+  assert.equal(host.accountMode,'single');
+  const request={method:'GET',path:'/',body:{handle:'bob'},session:{csrfToken:'fixture-csrf'}};
+  await observe(request);
+  assert.equal(request.user.profile,ctx.DEFAULT_USER);
+  assert.equal(request.session.handle,ctx.DEFAULT_USER.handle);
+  const fence=new CandidatePageFence();const html=fence.renderDocument(request,'<head></head>');
+  assert.match(html,/stsync-account-mode" content="single/);
+  const doc=html.match(/stsync-page-ticket" content="([^"]+)/)[1];
+  const binding=fence.controlDocument(doc,ctx.DEFAULT_USER.handle,request.session.stsyncDocumentSession);
+  const now=Date.now;Date.now=()=>now()+300001;
+  try{assert.equal(host.current(binding),true);assert.equal(host.needsPasswordLogin(request),false);}finally{Date.now=now;}
+  assert.throws(()=>fence.controlDocument(doc,'bob',request.session.stsyncDocumentSession));
+  const clone={...ctx.DEFAULT_USER};assert.throws(()=>host.acceptDefaultUser({...request,user:{profile:clone}},clone));
+  if(mode==='single-user-mutation'){
+   request.session.handle='bob';assert.equal(host.currentSession(binding),false);assert.equal(host.state,'terminal');
+  }else{
+   host.logout(request);assert.equal(host.currentSession(binding),false);
+  }
+  console.log('PASS',mode);throw done;
+ }
  if(mode==='wrong-password'){
   const req={method:'POST',path:'/login',body:{handle:'alice',password:'bad'},session:{handle:'alice',version:ctx.getAccountVersion(account)}};
   await assert.rejects(host.acceptPasswordLogin(req));assert.equal(req.session.stsyncAuthorization,undefined);assert.equal(host.state,'terminal');console.log('PASS',mode);throw done;

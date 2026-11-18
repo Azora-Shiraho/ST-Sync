@@ -1,0 +1,155 @@
+--- a/src/stsync/pinned-authorization.mjs
++++ b/src/stsync/pinned-authorization.mjs
+@@ -18,7 +18,8 @@
+     'src/node-persist.js':'036650af261ae5615387f8f813b73d1835c27daa3da0a4b7285b988b3b34eb4a',
+     'src/local-storage.js':'3021336e6c040481ad46ef278e6f2c81ef29702eb52f11fea01dec10f7bc0260',
+ });
+-let state='uninitialized', store, instance;
++let state='uninitialized', store, instance, defaultUser, defaultFingerprint;
++let accountMode='multiple';
+ const sessions=new Map(), documents=new Map(), requests=new WeakMap(), listeners=new Set();
+ let integrity=()=>false;
+ function terminate(reason='authorization-revoked') {
+@@ -54,7 +55,13 @@
+     if(!enabled)return;
+     if(state!=='uninitialized')throw deny();
+     try {
+-        if(!modes || modes.accounts!==true || modes.authelia!==false || modes.authentik!==false || modes.basic!==false || modes.plugins!==false)throw deny();
++        if(!modes || typeof modes.accounts!=='boolean' || modes.authelia!==false || modes.authentik!==false || modes.basic!==false || modes.plugins!==false)throw deny();
++        accountMode=modes.accounts?'multiple':'single';
++        if(accountMode==='single'){
++            defaultUser=modes.defaultUser;
++            if(!defaultUser || typeof defaultUser.handle!=='string' || !defaultUser.handle || defaultUser.enabled!==true)throw deny();
++            defaultFingerprint=fingerprint(defaultUser);
++        }
+         const fixture=JSON.parse(fs.readFileSync(new URL('../../OFFLINE_FIXTURE_ONLY.json', import.meta.url)));
+         if(fixture.production_enabled!==false || fixture.partial_tree!==true || fixture.upstream_commit!=='06bde939fb1e9c4c8d8641d810f0a916b5bce127')throw deny();
+         const root=path.dirname(require.resolve('node-persist/package.json'));
+@@ -96,14 +103,44 @@
+         if(request.session.handle!==user.handle || request.session.version!==version(user))throw deny();
+     return user;
+ }
+-function issuePasswordGrant(request,user) {
++function issuePasswordGrant(request,user,single=false) {
+         const previous=sessions.get(request.session.stsyncAuthorization);if(previous)revoke(previous);
+         if(sessions.size>=grantLimit)throw deny();
+         const age=request.sessionOptions?.maxAge;
++        const sessionExpires=typeof age==='number'&&age>0?Date.now()+age:Infinity;
+         const duration=typeof age==='number' && age>0 ? Math.min(300000,age) : 300000;
+-        const id=token();const r={id,user:user.handle,version:version(user),fingerprint:fingerprint(user),expires:Date.now()+duration,sessionExpires:typeof age==='number'&&age>0?Date.now()+age:Infinity,profiles:new Set(),sessionObjects:new Set()};
+-        r.timer=setTimeout(()=>expireCapture(r),duration);r.timer.unref?.();sessions.set(id,r);
++        const id=token();const r={id,user:user.handle,version:version(user),fingerprint:fingerprint(user),single,expires:single?sessionExpires:Date.now()+duration,sessionExpires,profiles:new Set(),sessionObjects:new Set(),seenSessions:new WeakSet()};
++        if(!single){r.timer=setTimeout(()=>expireCapture(r),duration);r.timer.unref?.();}sessions.set(id,r);
+         request.session.stsyncAuthorization=id;
++}
++// Called only by the fixed server's disabled-accounts middleware, after it has
++// selected DEFAULT_USER. Neither request bodies nor cookies can choose a user.
++function acceptDefaultUser(request,user) {
++    if(!enabled)return;
++    alive();
++    if(accountMode!=='single'||user!==defaultUser||request.user?.profile!==defaultUser||
++       fingerprint(defaultUser)!==defaultFingerprint||!request.session)throw deny();
++    const prior=sessions.get(request.session.stsyncAuthorization);
++    if(prior && (request.session.handle!==prior.user||request.session.version!==prior.version)){
++        terminate('default-session-changed');throw deny();
++    }
++    if(!prior || prior.sessionExpires<=Date.now()){
++        if(prior)revoke(prior);
++        delete request.session.stsyncDocumentSession;
++        request.session.handle=defaultUser.handle;
++        request.session.version=version(defaultUser);
++        issuePasswordGrant(request,defaultUser,true);
++    }
++    observeRequest(request);
++}
++// Single-user requests can keep the same document open for the ordinary session
++// lifetime. Weak observations retain mutation checks without retaining every
++// completed HTTP request for that entire lifetime.
++function observedSessions(r) {
++    if(!r.single)return [...r.sessionObjects];
++    const live=[];
++    for(const ref of r.sessionObjects){const value=ref.deref();if(value)live.push(value);else r.sessionObjects.delete(ref);}
++    return live;
+ }
+ async function acceptPasswordLogin(request) {
+     if(!enabled)return;
+@@ -142,9 +179,11 @@
+     try{
+         const r=record(request);
+         if(!request.user?.profile || fingerprint(request.user.profile)!==r.fingerprint)throw deny();
++        if(r.single)observedSessions(r);
+         if((!r.profiles.has(request.user.profile) && r.profiles.size>=observationLimit) ||
+-            (!r.sessionObjects.has(request.session) && r.sessionObjects.size>=observationLimit))throw deny();
+-        r.profiles.add(request.user.profile);r.sessionObjects.add(request.session);
++            (!(r.single?r.seenSessions.has(request.session):r.sessionObjects.has(request.session)) && r.sessionObjects.size>=observationLimit))throw deny();
++        r.profiles.add(request.user.profile);if(r.single){if(!r.seenSessions.has(request.session)){r.seenSessions.add(request.session);r.sessionObjects.add(new WeakRef(request.session));}}
++        else r.sessionObjects.add(request.session);
+         requests.set(request,r);
+     }catch(e){terminate('current-request-unconfirmed');throw e;}
+ }
+@@ -157,7 +196,7 @@
+ function currentSession(binding) {
+     try{
+         alive();const d=documents.get(binding.document),r=d?.record;
+-        if(r && ([...r.profiles].some(p=>fingerprint(p)!==r.fingerprint) || [...r.sessionObjects].some(s=>s.handle!==r.user || s.version!==r.version || s.stsyncAuthorization!==r.id))){terminate('observed-account-changed');return false;}
++        if(r && ([...r.profiles].some(p=>fingerprint(p)!==r.fingerprint) || observedSessions(r).some(s=>s.handle!==r.user || s.version!==r.version || s.stsyncAuthorization!==r.id))){terminate('observed-account-changed');return false;}
+         return !!r && sessions.get(r.id)===r && r.sessionExpires>Date.now() && ['bootId','document','user','session'].every(k=>d[k]===binding[k]);
+     }catch{return false;}
+ }
+@@ -182,5 +221,5 @@
+     if(!listeners.has(listener) && listeners.size>=listenerLimit){terminate('listener-budget-exhausted');throw deny();}
+     listeners.add(listener);return ()=>listeners.delete(listener);
+ }
+-export const pinnedAuthorization=Object.freeze({initialize,acceptPasswordLogin,observeRequest,needsPasswordLogin,reauthenticateDocument,bindDocument,current,currentSession,retireDocument,logout,terminate,subscribe,beforeWriterFence,
+-    get enabled(){return enabled;},get state(){return state;}});
++export const pinnedAuthorization=Object.freeze({initialize,acceptDefaultUser,acceptPasswordLogin,observeRequest,needsPasswordLogin,reauthenticateDocument,bindDocument,current,currentSession,retireDocument,logout,terminate,subscribe,beforeWriterFence,
++    get accountMode(){return accountMode;},get enabled(){return enabled;},get state(){return state;}});
+--- a/src/users.js
++++ b/src/users.js
+@@ -569,7 +569,7 @@
+     if (keys.length === 0) {
+         await storage.setItem(toKey(DEFAULT_USER.handle), DEFAULT_USER);
+     }
+-    pinnedAuthorization.initialize(storage, stsyncAuthorizationRequire(import.meta.url), { accounts: ENABLE_ACCOUNTS, authelia: AUTHELIA_AUTH, authentik: AUTHENTIK_AUTH, basic: PER_USER_BASIC_AUTH, plugins: getConfigValue('enableServerPlugins', false, 'boolean') });
++    pinnedAuthorization.initialize(storage, stsyncAuthorizationRequire(import.meta.url), { accounts: ENABLE_ACCOUNTS, defaultUser: DEFAULT_USER, authelia: AUTHELIA_AUTH, authentik: AUTHENTIK_AUTH, basic: PER_USER_BASIC_AUTH, plugins: getConfigValue('enableServerPlugins', false, 'boolean') });
+ }
+
+ /**
+@@ -964,6 +964,8 @@
+             profile: DEFAULT_USER,
+             directories: directories,
+         };
++        try { pinnedAuthorization.acceptDefaultUser(request, DEFAULT_USER); }
++        catch { return response.sendStatus(403); }
+         return next();
+     }
+
+--- a/src/stsync/page-fence.mjs
++++ b/src/stsync/page-fence.mjs
+@@ -49,7 +49,7 @@
+         if (pinnedAuthorization.enabled) pinnedAuthorization.bindDocument(request, { bootId: this.#bootId, document: token, user, session });
+         this.#documents.set(token, { session, user, retired:false, active:0, uncertain:false });
+         // Both inserted values are constants or random base64url, not user input.
+-        return html.replace('<head>', `<head>\n<meta name="${META}" content="${token}">${controlTransport ? `\n<meta name="stsync-control-boot" content="${this.#bootId}">` : ''}`);
++        return html.replace('<head>', `<head>\n<meta name="stsync-account-mode" content="${pinnedAuthorization.accountMode}">\n<meta name="${META}" content="${token}">${controlTransport ? `\n<meta name="stsync-control-boot" content="${this.#bootId}">` : ''}`);
+     }
+
+     // Trusted server lookup only; never serialized as a capability.
+--- a/public/scripts/stsync-page-replacement.js
++++ b/public/scripts/stsync-page-replacement.js
+@@ -13,6 +13,7 @@
+  const headers=getRequestHeaders();
+  const arm=await fetch('/api/stsync-page-replacement/arm',{method:'POST',credentials:'same-origin',cache:'no-store',headers,body:JSON.stringify(saved)});
+  if(!arm.ok)throw Error('replacement-arm-denied');
++ if(document.querySelector('meta[name="stsync-account-mode"]')?.content!=='single'){
+  const renewButton=document.createElement('button');renewButton.type='button';renewButton.className='menu_button';renewButton.textContent='验证接续';renewButton.style.cssText='position:fixed;bottom:8px;right:8px;z-index:9999';
+  const dialog=document.createElement('dialog');
+  dialog.innerHTML='<form method="dialog"><p>输入当前账号密码</p><input type="password" autocomplete="current-password" required aria-label="账号密码"><p role="status"></p><button type="submit">验证</button><button type="button">取消</button></form>';
+@@ -32,6 +33,7 @@
+   }catch{status.textContent='验证未完成，请检查密码、连接状态，或等待当前操作完成。';}
+  });
+  document.body.append(renewButton,dialog);
++ }
+
+  let hidden=false;
+  const guardCodes=new Set(['replacement-browser-busy','replacement-save-busy','replacement-generation-busy','replacement-edit-busy','replacement-cache-busy','replacement-storage-busy','replacement-account-busy','replacement-draft-busy','replacement-events-busy']);
