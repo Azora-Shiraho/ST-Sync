@@ -170,7 +170,9 @@ class InstanceBootstrapReceiver internal constructor(
             if (sourceRelative.isNotEmpty()) { if (version == 2) BootstrapProtocol.pathV2(sourceRelative) else BootstrapProtocol.path(sourceRelative) }
             require("source" in categories && categories.all { it in BootstrapProtocol.categories })
             require(reservedBytes > 0 && reservedBytes < root.usableSpace)
-            val budget = (root.usableSpace - reservedBytes) / 3
+            // v2 also creates a full native-runtime copy beside receipt, source and data.
+            val copies = if (version == 2) 4 else 3
+            val budget = (root.usableSpace - reservedBytes) / copies
             require(budget > 0) { "没有足够空间准备独立实例" }
             val scope = BootstrapProtocol.Scope(transport.peerId, id, mappingId, rootId, sourceRelative,
                 categories.toSet(), budget, budget, reservedBytes, version, if (version == 2) BootstrapProtocol.TREE_POLICY_V2 else "")

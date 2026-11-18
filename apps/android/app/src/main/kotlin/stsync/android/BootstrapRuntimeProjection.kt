@@ -45,9 +45,19 @@ internal class BootstrapRuntimeProjection(context: Context) {
         companion object {
             internal fun create(prepared: BootstrapImportAdapter.Prepared, destination: File, check: () -> Unit): Attempt {
                 val before = scan(prepared.sourceDirectory, check)
+                val reserve = prepared.job.reserveBytes
+                require(reserve >= 0)
+                val bytes = before.values.fold(0L) { sum, item -> Math.addExact(sum, item.size) }
+                require(destination.parentFile.usableSpace - reserve > bytes) { "手机空间不足，无法准备运行副本" }
                 Files.createDirectory(destination.toPath())
-                for ((name, item) in before.entries.sortedWith(compareBy({ it.key.count { c -> c == '/' } }, { it.key }))) {
+                fun storage(required: Long) {
                     check()
+                    require(required >= 0 && destination.usableSpace - reserve > required) {
+                        "手机空间不足，已停止准备，原酒馆未更改"
+                    }
+                }
+                for ((name, item) in before.entries.sortedWith(compareBy({ it.key.count { c -> c == '/' } }, { it.key }))) {
+                    storage(item.size)
                     val output = BootstrapFiles.child(destination, name)
                     if (item.directory) Files.createDirectory(output.toPath()) else {
                         val input = BootstrapFiles.child(prepared.sourceDirectory, name)
@@ -59,6 +69,7 @@ internal class BootstrapRuntimeProjection(context: Context) {
                                 while (true) {
                                     check(); val n = source.read(buffer); if (n < 0) break
                                     count = Math.addExact(count, n.toLong()); require(count <= item.size)
+                                    storage(n.toLong())
                                     target.write(buffer, 0, n)
                                 }
                                 require(count == item.size)
@@ -66,6 +77,7 @@ internal class BootstrapRuntimeProjection(context: Context) {
                         }
                     }
                 }
+                storage(0)
                 require(scan(prepared.sourceDirectory, check) == before && scan(destination, check) == before) {
                     "Immutable import changed during runtime derivation"
                 }

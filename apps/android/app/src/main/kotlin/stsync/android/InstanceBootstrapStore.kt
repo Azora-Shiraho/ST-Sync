@@ -810,7 +810,8 @@ class InstanceBootstrapStore internal constructor(context: Context,
         return BootstrapVerifiedJob(jobId, job.scope.peer, job.scope.mapping, job.scope.root, job.snapshot,
             job.scope.digest(), job.indexDigest, job.files, bytes,
             categories.toSortedMap().map { BootstrapCategorySummary(it.key, it.value[0], it.value[1]) },
-            job.scope.version, job.scope.treePolicy, job.entries, job.directories, job.browserState?.json()?.toString().orEmpty())
+            job.scope.version, job.scope.treePolicy, job.entries, job.directories, job.browserState?.json()?.toString().orEmpty(),
+            job.scope.reserveBytes)
     }
 
     @Synchronized fun verifyMaterialized(jobId: String, directory: File, generatedDependencies: Boolean = false, check: () -> Unit = {}) {

@@ -12,7 +12,8 @@ data class BootstrapCategorySummary(val category: String, val files: Long, val b
 data class BootstrapVerifiedJob(val jobId: String, val peerId: String, val mappingId: String, val rootId: String,
     val snapshotId: String, val scopeDigest: String, val indexDigest: String, val files: Long, val bytes: Long,
     val categories: List<BootstrapCategorySummary>, val version: Int = 1, val treePolicy: String = "",
-    val entries: Long = files, val directories: Long = 0, val browserStateJson: String = "")
+    val entries: Long = files, val directories: Long = 0, val browserStateJson: String = "",
+    val reserveBytes: Long = 0)
 
 internal interface BootstrapImportSource {
     fun describe(jobId: String, check: () -> Unit): BootstrapVerifiedJob
