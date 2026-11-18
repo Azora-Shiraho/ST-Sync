@@ -27,6 +27,9 @@ public:
                             std::uint32_t timeout_ms, std::string& error);
     bool send_line(std::string_view json, std::uint32_t timeout_ms, std::string& error);
     bool receive_line(std::string& json, std::uint32_t timeout_ms, std::string& error);
+    // One helper-only idle wait before arm. Uses the original boot-clock
+    // preparation cutoff, not a renewed capture/source-hold deadline.
+    bool receive_prepared_arm(std::string& line, std::uint64_t boot_expiry, std::string& error);
     // Helper-only opt-in: copy a handle from the retained authenticated parent.
     // The returned value is locally owned; no PID reopen or remote handle close.
     std::uint64_t duplicate_peer_handle(std::uint64_t handle, std::string& error);
@@ -34,6 +37,7 @@ public:
 private:
     struct Impl;
     explicit WindowsPrivatePipe(std::unique_ptr<Impl> impl);
+    bool receive_until(std::string& line, std::uint64_t boot_expiry, std::string& error);
     std::unique_ptr<Impl> impl_;
 };
 }

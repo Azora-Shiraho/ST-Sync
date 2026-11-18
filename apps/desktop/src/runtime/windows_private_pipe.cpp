@@ -94,6 +94,7 @@ struct WindowsPrivatePipe::Impl {
     bool connected = false;
     bool attempted = false;
     bool permit_handle_pull = false;
+    bool preparation_read = false;
     std::string input;
     std::uint64_t born = 0;
     bool live() const {
@@ -280,6 +281,19 @@ bool WindowsPrivatePipe::receive_line(std::string& json, std::uint32_t timeout, 
     error.clear(); json.clear();
     if (!impl_->live() || timeout == 0 || timeout > kMaxWait) { close(); return fail(error, "pipe-read-state", ERROR_INVALID_PARAMETER); }
     const ULONGLONG deadline = GetTickCount64() + timeout;
+    return receive_until(json, deadline, error);
+}
+bool WindowsPrivatePipe::receive_prepared_arm(std::string& json, std::uint64_t expiry, std::string& error) {
+    error.clear(); json.clear();
+    const auto now=GetTickCount64();
+    if(!impl_->live() || !impl_->permit_handle_pull || impl_->preparation_read ||
+       expiry<=now || expiry-now>300000) {
+        close(); return fail(error,"pipe-preparation-state",ERROR_INVALID_PARAMETER);
+    }
+    impl_->preparation_read=true;
+    return receive_until(json,expiry,error);
+}
+bool WindowsPrivatePipe::receive_until(std::string& json, std::uint64_t deadline, std::string& error) {
     for (;;) {
         const auto newline = impl_->input.find('\n');
         if (newline != std::string::npos) {
@@ -337,6 +351,9 @@ bool WindowsPrivatePipe::send_line(std::string_view, std::uint32_t, std::string&
     return unsupported_private_pipe(error);
 }
 bool WindowsPrivatePipe::receive_line(std::string& output, std::uint32_t, std::string& error) {
+    output.clear(); return unsupported_private_pipe(error);
+}
+bool WindowsPrivatePipe::receive_prepared_arm(std::string& output, std::uint64_t, std::string& error) {
     output.clear(); return unsupported_private_pipe(error);
 }
 std::uint64_t WindowsPrivatePipe::duplicate_peer_handle(std::uint64_t, std::string& error) {

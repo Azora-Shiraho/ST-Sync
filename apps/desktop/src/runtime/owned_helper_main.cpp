@@ -89,7 +89,7 @@ int wmain(int argc, wchar_t** argv) {
         if(!OwnedHelperProcess::capture_permissions_available(error)||
            !pipe->send_line("ready "+binding,30000,error))return 66;
         std::string arm;
-        if(!pipe->receive_line(arm,30000,error)||GetTickCount64()>=expiry||
+        if(!pipe->receive_prepared_arm(arm,expiry,error)||GetTickCount64()>=expiry||
            !arm.starts_with("arm ")||arm.size()<70||arm[68]!=' ')return 66;
         const auto next_binding=arm.substr(4,64);
         const auto expiry_text=arm.substr(69);

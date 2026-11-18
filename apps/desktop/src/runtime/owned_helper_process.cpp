@@ -81,6 +81,7 @@ struct OwnedHelperProcess::Impl {
     bool child_started=false;
     bool capture_mode=false, capture_started=false;
     bool pull_recovery_handles=false;
+    std::string startup_error;
     CaptureJob capture_job;
     snapshot::SourceDirectoryIdentity source_identity;
     std::shared_ptr<HelperLifecycleCustody> lifecycle;
@@ -260,11 +261,13 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_impl(const Options
         (!prepared && !pipe->accept_owned_child(pi.hProcess, child_born, static_cast<std::uint32_t>(std::min<std::int64_t>(remaining, 30000)), error))) {
         pipe->close(); result->cancel();
         if (error.empty()) error = "helper startup revoked";
+        result->impl_->startup_error=error;
         // Return custody even on partial launch; caller must poll, not retry.
         return result;
     }
     if(prepared && !pipe->send_line("arm "+o.binding+" "+std::to_string(boot_expiry),
             static_cast<std::uint32_t>(std::min<std::int64_t>(remaining,30000)),error)) {
+        result->impl_->startup_error="helper-arm: "+error;
         pipe->close();result->cancel();return result;
     }
     result->impl_->channel = std::make_unique<HelperCaptureChannel>(std::move(pipe),
@@ -352,7 +355,8 @@ bool OwnedHelperProcess::pump_captured_tree(const std::function<bool(std::string
     if(error)error->clear();
     const auto failed=[&](const char* stage) {
         cancel();
-        std::string detail=p.channel&&!p.channel->capture_failure().empty()?p.channel->capture_failure():stage;
+        std::string detail=!p.startup_error.empty()?p.startup_error:
+            p.channel&&!p.channel->capture_failure().empty()?p.channel->capture_failure():stage;
 #ifdef _WIN32
         // Failure-only bounded drain observation; never renew capture authority.
         if(p.process&&WaitForSingleObject(p.process,1000)==WAIT_OBJECT_0){
