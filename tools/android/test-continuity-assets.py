@@ -63,7 +63,7 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(len(archive.namelist()), module.OUTPUT_COUNT + 1)
             self.assertEqual(hashlib.sha256(archive.read('OFFLINE_FIXTURE_ONLY.json')).hexdigest(), module.MARKER)
         with zipfile.ZipFile(self.output / 'candidate-sources.zip') as archive:
-            self.assertEqual(sum(n.startswith('patches/') for n in archive.namelist()), 45)
+            self.assertEqual(sum(n.startswith('patches/') for n in archive.namelist()), 48)
             self.assertEqual(sum(n.startswith('upstream/') for n in archive.namelist()), 35)
             self.assertIn('LICENSE-AGPL-3.0.txt', archive.namelist())
     def test_shutdown_patch_is_included_in_sources_and_output(self):
