@@ -1113,7 +1113,12 @@ bool NativeConnectionDialog::authorizeRemoteBootstrap(const stsync::protocol::Bo
         return deny(QStringLiteral("请先在电脑端将这个酒馆共享给手机。"));
     const auto instanceRoot=QFileInfo(QString::fromStdU16String(m_runner->spec()->instance_directory.u16string())).canonicalFilePath();
     const auto sharedRoot=QFileInfo(grant.root_path).canonicalFilePath();
-    if(instanceRoot.isEmpty()||sharedRoot!=instanceRoot)
+#ifdef _WIN32
+    constexpr auto rootCase=Qt::CaseInsensitive;
+#else
+    constexpr auto rootCase=Qt::CaseSensitive;
+#endif
+    if(instanceRoot.isEmpty()||sharedRoot.compare(instanceRoot,rootCase)!=0)
         return deny(QStringLiteral("请在电脑端共享整个酒馆文件夹，再重新同步。"));
     // A remembered device and its explicit whole-instance share are the user's
     // standing scope. A second modal approval adds no authority to that scope.
