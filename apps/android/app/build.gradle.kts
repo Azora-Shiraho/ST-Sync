@@ -199,7 +199,7 @@ val verifyCandidateAssets by tasks.registering {
         val candidate = manifest["candidate"] as? Map<*, *> ?: error("Missing candidate identity")
         // Fixed candidate48 identity, independently shared with the packager and
         // runtime loader. Never learn an approved baseline from asset metadata.
-        val baseline = "35d2955e69de3a48a01aae377afbe111f1a3a845c24c88363851bba38a73a1cc"
+        val baseline = "6148a967138fd9fbd24c9bba936ccc4655df413f174e5465530b1e2d5d5d9033"
         val marker = "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c"
         val upstream = "06bde939fb1e9c4c8d8641d810f0a916b5bce127"
         val sourceBaseline = rootProject.file("../../integrations/sillytavern/baseline.json")

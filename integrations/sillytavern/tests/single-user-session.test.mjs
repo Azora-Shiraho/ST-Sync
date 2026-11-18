@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 
-for(const mode of ['single-user','single-user-mutation','passwordless-account','success','same-document-session','unsupported']) {
+for(const mode of ['single-user-first-start','single-user','single-user-mutation','passwordless-account','success','same-document-session','unsupported']) {
     test('fixed actual user middleware and pinned storage: '+mode,()=>{
         const result=spawnSync(process.execPath,[fileURLToPath(new URL('./auth-worker.mjs',import.meta.url)),mode],{
             env:{...process.env,STSYNC_OFFLINE_SCOPED_COMMAND:'1'},encoding:'utf8',timeout:15000,

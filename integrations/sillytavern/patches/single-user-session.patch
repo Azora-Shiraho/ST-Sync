@@ -106,9 +106,12 @@
 +    get accountMode(){return accountMode;},get enabled(){return enabled;},get state(){return state;}});
 --- a/src/users.js
 +++ b/src/users.js
-@@ -569,7 +569,7 @@
+@@ -569,7 +569,10 @@
      if (keys.length === 0) {
          await storage.setItem(toKey(DEFAULT_USER.handle), DEFAULT_USER);
++        // setItem resolves before node-persist clears its active queue flag.
++        // Let that write finish cleanup before installing the storage guards.
++        await new Promise(resolve => setImmediate(resolve));
      }
 -    pinnedAuthorization.initialize(storage, stsyncAuthorizationRequire(import.meta.url), { accounts: ENABLE_ACCOUNTS, authelia: AUTHELIA_AUTH, authentik: AUTHENTIK_AUTH, basic: PER_USER_BASIC_AUTH, plugins: getConfigValue('enableServerPlugins', false, 'boolean') });
 +    pinnedAuthorization.initialize(storage, stsyncAuthorizationRequire(import.meta.url), { accounts: ENABLE_ACCOUNTS, defaultUser: DEFAULT_USER, authelia: AUTHELIA_AUTH, authentik: AUTHENTIK_AUTH, basic: PER_USER_BASIC_AUTH, plugins: getConfigValue('enableServerPlugins', false, 'boolean') });

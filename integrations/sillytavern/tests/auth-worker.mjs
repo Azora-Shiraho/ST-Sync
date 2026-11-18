@@ -21,11 +21,20 @@ const read=p=>fs.readFileSync(new URL(p,root),'utf8');
 const users=read('src/users.js');
 function fn(name){const start=users.search(new RegExp('export (?:async )?function '+name+'\\('));assert.ok(start>=0);const tail=users.slice(start);return tail.slice(0,tail.search(/^}/m)+1).replace('export ','').replaceAll('import.meta.url',JSON.stringify(import.meta.url));}
 const color=new Proxy({}, {get:()=>x=>x});
-const ctx={storage,crypto,path,console:{log(){},warn(){},error(){},info(){}},color,KEY_PREFIX:'user:',ENABLE_ACCOUNTS:mode==='unsupported'?undefined:!mode.startsWith('single-user'),AUTHELIA_AUTH:false,AUTHENTIK_AUTH:false,PER_USER_BASIC_AUTH:false,
+const ctx={storage,crypto,path,setImmediate,console:{log(){},warn(){},error(){},info(){}},color,KEY_PREFIX:'user:',ENABLE_ACCOUNTS:mode==='unsupported'?undefined:!mode.startsWith('single-user'),AUTHELIA_AUTH:false,AUTHENTIK_AUTH:false,PER_USER_BASIC_AUTH:false,
  getConfigValue:()=>false,pinnedAuthorization:host,stsyncAuthorizationRequire:()=>require,toKey:x=>'user:'+x,toAvatarKey:x=>'avatar:'+x,getUserDirectories:()=>({root:temp}),getIpAddress:()=> 'fixture',PREFER_REAL_IP_HEADER:false,
  loginLimiter:{async consume(){},async delete(){}},RateLimiterRes:class {},resetLimiter:{async get(){return null},async consume(){},async delete(){}},getPasswordSalt:()=> 'new-salt',requireAdminMiddleware(){},slugify:x=>x,
  DEFAULT_USER:{handle:'default',password:'',salt:'',enabled:true},MFA_CACHE:new Map(),RESET_CACHE:new Map(),fsPromises:fs.promises,ensurePublicDirectoriesExist:async()=>{},checkForNewContent:async()=>{},retryAfter:r=>r};
 vm.createContext(ctx);for(const name of ['getPasswordHash','getAccountVersion','getAllUserHandles','initUserStorage','setUserDataMiddleware'])vm.runInContext(fn(name),ctx);
+// Same-realm async functions preserve the application's promise scheduling.
+if(mode==='single-user-first-start'){
+ ctx.pinnedAuthorization={...host,initialize(...args){
+  const i=storage.defaultInstance;console.log('first-start storage guard',JSON.stringify({instance:!!i,ttl:i?.options.ttl,expiredInterval:i?.options.expiredInterval,processingWriteQueue:i?.processingWriteQueue,queueKeys:Object.keys(i?.q??{}).length}));
+  return host.initialize(...args);
+ }};
+ const names=Object.keys(ctx);
+ ctx.initUserStorage=Function(...names,fn('initUserStorage')+';return initUserStorage;')(...names.map(k=>ctx[k]));
+}
 const account={handle:'alice',enabled:true,admin:true,created:1,password:mode==='passwordless-account'?'':ctx.getPasswordHash('pw','salt'),salt:'salt',name:'Alice'};
 const other={...account,handle:'bob',admin:false};
 function response(){return {code:200,value:null,status(n){this.code=n;return this},json(x){this.value=x;return this},sendStatus(n){this.code=n;return this},end(){return this},set(){return this}}}
@@ -35,7 +44,8 @@ async function observe(request){request.path='/';request.method='GET';const res=
 const tick=()=>new Promise(r=>setImmediate(r));
 let drainRelease;const done=Symbol('done');
 try {
- await storage.init({dir:path.join(temp,'_storage'),ttl:false,expiredInterval:0,writeQueue:false});await storage.setItem('user:alice',account);await storage.setItem('user:bob',other);storage.stopWriteQueueInterval();
+ if(mode!=='single-user-first-start'){await storage.init({dir:path.join(temp,'_storage'),ttl:false,expiredInterval:0,writeQueue:false});await storage.setItem('user:alice',account);await storage.setItem('user:bob',other);storage.stopWriteQueueInterval();}
+ else assert.equal(fs.existsSync(path.join(temp,'_storage')),false);
  // Execute the fixed actual initUserStorage, not an injected authorization callback.
  if(mode==='unsupported'){await assert.rejects(ctx.initUserStorage(temp));assert.equal(host.state,'terminal');console.log('PASS',mode);throw done;}
  await ctx.initUserStorage(temp);
@@ -46,6 +56,11 @@ try {
   host.terminate();assert.equal(host.state,'uninitialized');console.log('PASS',mode);throw done;
  }
  assert.equal(host.state,'ready');
+ if(mode==='single-user-first-start'){
+  assert.deepEqual(await storage.getItem('user:default'),ctx.DEFAULT_USER);
+  assert.equal(storage.defaultInstance.processingWriteQueue,false);
+  assert.equal(Object.keys(storage.defaultInstance.q).length,0);
+ }
  if(mode.startsWith('single-user')){
   assert.equal(host.accountMode,'single');
   const request={method:'GET',path:'/',body:{handle:'bob'},session:{csrfToken:'fixture-csrf'}};

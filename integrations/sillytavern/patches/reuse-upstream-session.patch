@@ -198,7 +198,7 @@
      get accountMode(){return accountMode;},get enabled(){return enabled;},get state(){return state;}});
 --- a/src/users.js
 +++ b/src/users.js
-@@ -1019,7 +1019,7 @@
+@@ -1022,7 +1022,7 @@
      // These exact paths still pass the ordinary account/version and CSRF checks.
      const stsyncCredentialRequest = request.method === 'POST' && ['/api/users/login', '/api/users/logout'].includes(request.path);
      if (!stsyncCredentialRequest) {
