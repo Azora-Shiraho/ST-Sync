@@ -554,7 +554,7 @@ bool TavernRunner::begin_private_live_drain(const QString& job, const QString& u
         std::shared_ptr<const NativeShareStore> grants, std::optional<NativeShareMapping> grant) {
     static const QRegularExpression opaque(QStringLiteral("^[A-Za-z0-9_-]{1,96}$"));
     if (QThread::currentThread() != thread() || m_asyncBusy || m_privateLive || !m_spec || !m_spec->private_windows_channel || !m_record || !m_process ||
-        !m_process->has_private_channel() || !opaque.match(job).hasMatch() || user.isEmpty() ||
+        !m_process->has_private_channel() || !opaque.match(job).hasMatch() ||
         user.size() > 256 || !opaque.match(grant_epoch).hasMatch() || timeout_ms < 1 || timeout_ms > 30000)
         return false;
     const QString owner = acquire_maintenance_owner();
@@ -659,8 +659,12 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
         const auto pageRandom=QUuid::createUuid().toRfc4122()+QUuid::createUuid().toRfc4122();
         const auto pageChallenge=QString::fromLatin1(pageRandom.toBase64(
             QByteArray::Base64UrlEncoding|QByteArray::OmitTrailingEquals));
-        if(!send(QJsonObject{{"kind","request-current-page-v1"},{"user",state.user},
-                            {"challenge",pageChallenge}}))
+        // Resolve the current page internally; this does not filter disk data by account.
+        const bool automaticUser = state.user.isEmpty();
+        QJsonObject pageRequest{{"kind", automaticUser ? "request-current-page-auto-v1" : "request-current-page-v1"},
+                                {"challenge", pageChallenge}};
+        if (!automaticUser) pageRequest["user"] = state.user;
+        if(!send(pageRequest))
             return reject(QStringLiteral("当前页面查询发送失败（%1）。").arg(QString::fromStdString(failure)));
         QJsonObject page;
         int staleAnnouncements=0;
@@ -670,26 +674,36 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
             // Old unsolicited announcements may precede the correlated answer
             // after reload. They never select a page or authorize a drain.
             if(staleAnnouncements++>=64 || page.size()!=4 || !diagnostic_false(page,"productionEligible") ||
-               page.value("user")!=state.user ||
+               (!automaticUser && page.value("user")!=state.user) ||
                !page.value("page").isString() ||
                !QRegularExpression(QStringLiteral("^[A-Za-z0-9_-]{43}$")).match(page.value("page").toString()).hasMatch())
                 return reject(QStringLiteral("历史页面通知无效或超过限制。"));
         }
-        if (page.size() != 5 || page.value("kind") != QStringLiteral("private-current-page-v1") ||
+        if (page.size() != 5 || page.value("kind") != (automaticUser ? QStringLiteral("private-current-page-auto-v1") : QStringLiteral("private-current-page-v1")) ||
             !diagnostic_false(page,"productionEligible") ||
             page.value("challenge") != pageChallenge ||
-            page.value("user") != state.user)
+            (!automaticUser && page.value("user") != state.user))
             return reject(QStringLiteral("当前页面确认与请求不匹配。"));
         if (page.value("page").isNull()) {
             // A correlated refusal before begin has acquired no writer hold.
             // Keep the authenticated control channel for a fresh user request.
             state.retryable_before_begin = true;
             state.writer_qualification_revoked = true;
-            return QStringLiteral("当前页面授权不可用。请在电脑酒馆重新登录，保持一个页面打开，再请求完整接续。");
+            return automaticUser
+                ? QStringLiteral("当前酒馆页面尚不能一起保存，本次未开始。请检查是否已打开酒馆；多个页面的接续暂未完成支持，请勿直接关闭未保存的页面。")
+                : QStringLiteral("当前页面登录已失效，本次未开始。请在酒馆重新登录后再试。");
         }
         if (!page.value("page").isString() ||
             !QRegularExpression(QStringLiteral("^[A-Za-z0-9_-]{43}$")).match(page.value("page").toString()).hasMatch())
             return reject(QStringLiteral("未收到匹配用户的活页面，未停止实例。"));
+        if (automaticUser) {
+            if (!page.value("user").isString()) return reject(QStringLiteral("无法确认当前酒馆，本次未开始。"));
+            const auto selectedUser = page.value("user").toString();
+            if (selectedUser.isEmpty() || selectedUser.toUtf8().size() > 256 ||
+                std::any_of(selectedUser.cbegin(), selectedUser.cend(), [](QChar c) { return c.unicode() < 32 || c.unicode() == 127; }))
+                return reject(QStringLiteral("无法确认当前酒馆，本次未开始。"));
+            state.user = selectedUser;
+        }
         state.page = page.value("page").toString();
         if (!send(QJsonObject{{"kind", "begin-scoped"}, {"page", state.page}, {"job", state.job},
                               {"instance", QString::fromStdString(m_spec->instance_id)}, {"timeoutMs", static_cast<int>(remaining())}}))

@@ -102,6 +102,9 @@ void ManagedLiveSourceHold::completed(const QString& operation, const QString& e
     if(m_restartStopping||m_restartStarting){finish_source_restart(operation,error);return;}
     if (operation != "private-drain" && operation != "private-observe") return;
     if (m_phase != Phase::Draining && m_phase != Phase::Rechecking) return;
+    // Preserve a host-resolved identity even when later capture work fails.
+    if (operation == "private-drain" && m_runner && m_runner->m_privateLive && !m_runner->m_privateLive->user.isEmpty())
+        m_restartUser = m_runner->m_privateLive->user;
     if (!error.isEmpty() || !owns() || (m_cancel && m_cancel->load()) || !m_runner->private_live_observed()) {
         m_failure_detail = error;
         cancel(); return;

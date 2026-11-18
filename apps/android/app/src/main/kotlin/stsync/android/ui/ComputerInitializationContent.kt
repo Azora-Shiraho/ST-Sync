@@ -42,7 +42,6 @@ fun ComputerInitializationContent(
     val peerSupportsScope = BootstrapProtocol.SCOPE_CAPABILITY in status.peerCapabilities
     var showJobs by rememberSaveable { mutableStateOf(false) }
     // Never restore a confirmation across process/configuration recreation.
-    var confirmSource by remember { mutableStateOf<BootstrapSourceSelection?>(null) }
     var confirmImport by remember { mutableStateOf<String?>(null) }
     var recoveryJobId by remember { mutableStateOf<String?>(null) }
     var confirmRecovery by remember { mutableStateOf<InstanceBootstrapStore.RecoveryRecord?>(null) }
@@ -76,11 +75,28 @@ fun ComputerInitializationContent(
             recoveryJobId = null
         }
     }
-    LaunchedEffect(status.connectedPeer, selected, available) {
-        confirmSource = null
+    // Scope discovery is read-only and automatic after a trusted connection.
+    LaunchedEffect(status.connectedPeer, available, busy) {
+        if (available && !busy && selected == null) onRefreshSource()
     }
     LaunchedEffect(live.jobId, live.phase, live.detail) {
         submitted = ""
+    }
+    fun startSync() {
+        val expected = selected ?: return
+        val now = node.status.value
+        val current = node.bootstrap.stateFlow.value
+        if (!available || busy || submitted.isNotEmpty() ||
+            expected != node.bootstrapSource.value || now.connectedPeer != expected.peerId ||
+            !current.available || current.phase in setOf("preparing", "indexing", "receiving", "verifying", "recovery_checking", "recovery_waiting")) {
+            error = "连接已变化，请稍后重试。"
+            return
+        }
+        error = ""
+        runCatching {
+            submitted = node.bootstrap.start(expected.mappingId, expected.rootId, "",
+                BootstrapProtocol.categories, 1024L * 1024L * 1024L, scopeConfirmed = true, version = 2)
+        }.onFailure { error = it.message ?: "暂时无法同步"; submitted = "" }
     }
     if (!BootstrapProtocol.ENABLED) {
         ComputerInitializationOverview(
@@ -91,21 +107,21 @@ fun ComputerInitializationContent(
             onToggleJobs = { showJobs = !showJobs },
         )
     } else {
-        SectionHeader("从电脑完整接续")
+        SectionHeader("从电脑同步")
         SetupFact("电脑", if (connected) node.peerName(status.connectedPeer) else "尚未连接")
-        SetupFact("共享来源", selected?.label?.takeIf { it.isNotBlank() } ?: "尚未读取电脑授权范围")
-        SetupNotice("完整目录与浏览器状态", "传输程序、依赖、资料、插件、空目录及受支持的浏览器状态，包含可能敏感的聊天与设置。电脑还会要求选择受管实例和当前账号。手机先存入隔离副本，不会在接收时覆盖当前酒馆。")
+        SetupFact("酒馆", selected?.label?.takeIf { it.isNotBlank() } ?: "正在连接")
+        SetupNotice("同步整个酒馆", "包括所有账号的资料、设置和扩展。同步完成前不会覆盖手机上的酒馆。")
         when {
             !connected -> SetupNotice("尚未连接电脑", "请先通过下方“管理电脑连接”连接电脑。")
-            status.peerCapabilities.isEmpty() -> SetupNotice("正在确认电脑能力", "连接确认完成后，可读取电脑授权范围。")
-            !peerSupportsBootstrap -> SetupNotice("电脑未开放完整接续", "请使用支持完整目录 v2 的电脑端并授权完整实例根目录；不会自动降级。", warning = true)
+            status.peerCapabilities.isEmpty() -> SetupNotice("正在连接", "正在查找电脑上的酒馆。")
+            !peerSupportsBootstrap -> SetupNotice("电脑端需要更新", "请更新电脑端后重试。", warning = true)
             !peerSupportsScope -> SetupNotice("电脑未提供来源选择", "电脑端缺少授权范围查询能力，请使用配套版本；不会猜测目录或自动扫描整个实例。", warning = true)
         }
         if (live.jobId.isEmpty() && live.phase == "failed") SetupNotice("请求未开始", live.detail, warning = true)
         GlassTextButton("管理电脑连接", onOpenDevices)
-        GlassSecondaryButton("读取电脑授权范围", onRefreshSource,
+        if (selected == null) GlassSecondaryButton("重新连接酒馆", onRefreshSource,
             enabled = available && !busy && submitted.isEmpty(), modifier = Modifier.fillMaxWidth())
-        GlassPrimaryButton("请求完整接续", onClick = { selected?.let { confirmSource = it } },
+        GlassPrimaryButton("从电脑同步", onClick = { startSync() },
             enabled = available && selected != null && !busy && submitted.isEmpty(), modifier = Modifier.fillMaxWidth())
         if (live.jobId.isNotEmpty()) {
             SetupFact("当前进度", live.detail.ifBlank { live.phase })
@@ -124,22 +140,6 @@ fun ComputerInitializationContent(
         GlassSecondaryButton(if (showJobs) "收起历史作业" else "查看历史作业", onClick = { showJobs = !showJobs }, modifier = Modifier.fillMaxWidth())
     }
     if (error.isNotBlank()) SetupNotice("未开始操作", error, warning = true)
-    confirmSource?.let { expected ->
-        AlertDialog(onDismissRequest = { confirmSource = null },
-            title = { Text("从 ${node.peerName(expected.peerId)} 接收完整实例？") },
-            text = { Text("来源：${expected.label.ifBlank { "电脑授权的实例根目录" }}\n包含全部资料、插件及受支持浏览器状态。电脑端仍须确认实际实例和账号。手机至少保留 1 GiB 空间；内容先进入隔离暂存，不覆盖当前实例。") },
-            confirmButton = { TextButton(onClick = {
-                confirmSource = null
-                error = ""
-                if (expected != selected || expected != node.bootstrapSource.value || node.status.value.connectedPeer != expected.peerId || !available || busy || submitted.isNotEmpty()) {
-                    error = "连接或共享来源已变化，请重新读取并确认。"
-                } else runCatching {
-                    submitted = node.bootstrap.start(expected.mappingId, expected.rootId, "",
-                        BootstrapProtocol.categories, 1024L * 1024L * 1024L, scopeConfirmed = true, version = 2)
-                }.onFailure { error = it.message ?: "无法开始接收"; submitted = "" }
-            }) { Text("确认请求") } },
-            dismissButton = { TextButton(onClick = { confirmSource = null }) { Text("取消") } })
-    }
     confirmImport?.let { expectedJob ->
         AlertDialog(onDismissRequest = { confirmImport = null }, title = { Text("准备并切换手机运行副本？") },
             text = { Text(if (currentInstancePresent) "当前实例将保留恢复点；导入会准备独立运行副本，核验后才切换。请确认不再编辑当前手机酒馆。" else "将从已校验作业准备手机运行副本及本机依赖。失败时保留接收数据，不自动启动服务。") },

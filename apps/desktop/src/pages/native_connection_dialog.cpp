@@ -1103,56 +1103,31 @@ void NativeConnectionDialog::invalidateCaptureAuthorization() {
 bool NativeConnectionDialog::authorizeRemoteBootstrap(const stsync::protocol::BootstrapMessage& prepare,QString* error) {
     const auto deny=[error](const QString& text){if(error)*error=text;return false;};
     if(m_applicationClosing||m_captureAuthorizing||m_receiveLeaseGeneration||operationBusy()||!authenticated()||!m_session||!m_runner||!m_captureTasks||!m_shares||m_captureTasks->busy())
-        return deny(QStringLiteral("当前连接或任务状态不允许完整初始化授权。"));
+        return deny(QStringLiteral("酒馆正在处理另一项操作，请稍后重试。"));
     const auto* instance=m_profile.active_instance();
     if(!instance||!m_runner->spec()||!m_runner->spec()->verified_candidate||!m_runner->status().process_managed||m_runner->spec()->instance_id!=instance->instance_id)
-        return deny(QStringLiteral("当前受管实例尚未确定，未开始捕获。"));
+        return deny(QStringLiteral("请先在电脑端打开要同步的酒馆。"));
     NativeShareMapping grant;
     QString detail;
     if(!m_shares->load(&detail)||!m_shares->mapping(m_session->peer_id(),&grant)||!grant.active)
-        return deny(QStringLiteral("该手机没有有效共享目录授权。"));
+        return deny(QStringLiteral("请先在电脑端将这个酒馆共享给手机。"));
+    const auto instanceRoot=QFileInfo(QString::fromStdU16String(m_runner->spec()->instance_directory.u16string())).canonicalFilePath();
+    const auto sharedRoot=QFileInfo(grant.root_path).canonicalFilePath();
+    if(instanceRoot.isEmpty()||sharedRoot!=instanceRoot)
+        return deny(QStringLiteral("请在电脑端共享整个酒馆文件夹，再重新同步。"));
+    // A remembered device and its explicit whole-instance share are the user's
+    // standing scope. A second modal approval adds no authority to that scope.
+    // The session/hold still revalidate the peer, grant epoch and instance after
+    // any reentrant UAC wait, and before publication. No account slices are used.
+    const QPointer<NativeConnectionDialog> self(this);
     const QPointer<NativeSession> session=m_session;
     const QPointer<TavernRunner> runner=m_runner;
     const QPointer<TaskController> tasks=m_captureTasks;
-    const auto revision=m_captureContextRevision;
-    const auto instanceId=instance->instance_id;
-    const auto statusAtPrompt=runner->status();
-    const auto peer=session->peer_id();
-    const QPointer<NativeConnectionDialog> self(this);
+    const auto shares=m_shares;
     m_captureAuthorizing=true;
-    QPointer<QDialog> prompt=new QDialog(this);prompt->setWindowTitle(QStringLiteral("允许手机完整初始化"));prompt->setModal(true);
-    m_capturePrompt=prompt;
-    auto* layout=new QVBoxLayout(prompt.data());
-    auto* summary=new QLabel(QStringLiteral("手机：%1\n已配对身份：%2\n当前实例：%3\n实例标识：%4\n共享目录：%5\n\n范围：全部类别，包括程序、设置、角色、聊天记录、世界书、扩展及当前账号浏览器草稿和提示词状态。\n这些内容可能含私密聊天、个人资料和已保存的服务凭据。允许后将先保存并暂停受管实例写入，再向此手机发送完整快照。快照封口成功且运行意图未变时，将安全重启原实例；需要重新打开页面并登录原账号恢复浏览器状态。")
-        .arg(device_name(),peer,QString::fromStdString(instance->display_name),QString::fromStdString(instanceId),grant.root_path),prompt.data());
-    summary->setTextFormat(Qt::PlainText);summary->setWordWrap(true);layout->addWidget(summary);
-    QPointer<QLineEdit> user=new QLineEdit(prompt.data());user->setObjectName(QStringLiteral("bootstrapCurrentUser"));user->setPlaceholderText(QStringLiteral("填写该实例当前实际登录的账号标识，不是显示昵称"));
-    layout->addWidget(new QLabel(QStringLiteral("当前登录账号（必填，后续与实际页面核验）："),prompt.data()));layout->addWidget(user);
-    auto* acknowledge=new QCheckBox(QStringLiteral("我确认此账号与手机，并允许传输上述全部类别和敏感状态。"),prompt.data());layout->addWidget(acknowledge);
-    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,prompt.data());layout->addWidget(buttons);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("允许此次初始化"));buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("拒绝"));buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
-    const auto update=[=]{if(!prompt||!user)return;buttons->button(QDialogButtonBox::Ok)->setEnabled(acknowledge->isChecked()&&!user->text().trimmed().isEmpty());};
-    connect(user.data(),&QLineEdit::textChanged,prompt.data(),update);connect(acknowledge,&QCheckBox::toggled,prompt.data(),update);
-    connect(buttons,&QDialogButtonBox::accepted,prompt.data(),&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,prompt.data(),&QDialog::reject);
-    QTimer validity;
-    validity.setInterval(100);
-    connect(&validity,&QTimer::timeout,prompt.data(),[self,prompt,session,runner,tasks,revision]{
-        if(!prompt)return;
-        if(!self||self->m_applicationClosing||revision!=self->m_captureContextRevision||!session||session!=self->m_session||!self->authenticated()||!runner||runner!=self->m_runner||!tasks||tasks!=self->m_captureTasks)prompt->reject();
-    });
-    validity.start();
-    const int result=prompt->exec();validity.stop();
-    // Both owner and modal children may have been destroyed by the nested loop.
-    if(!self||!prompt||!user){if(self){self->m_captureAuthorizing=false;self->m_capturePrompt=nullptr;}if(prompt)prompt->deleteLater();return deny(QStringLiteral("授权窗口已关闭，未开始捕获。"));}
-    const auto account=user->text().trimmed();
-    self->m_capturePrompt=nullptr;self->m_captureAuthorizing=false;
-    prompt->deleteLater();
-    if(result!=QDialog::Accepted)return deny(QStringLiteral("本机已拒绝或取消此次完整初始化，未暂停实例。"));
-    NativeShareMapping current;
-    const bool invalidAccount=std::any_of(account.cbegin(),account.cend(),[](QChar c){return c.unicode()<32||c.unicode()==127;});
-    if(revision!=m_captureContextRevision||m_applicationClosing||!session||session!=m_session||!authenticated()||session->peer_id()!=peer||!runner||runner!=m_runner||!tasks||tasks!=m_captureTasks||tasks->busy()||m_profile.active_instance_id()!=instanceId||!runner->spec()||runner->spec()->instance_id!=instanceId||!runner->status().process_managed||runner->status().generation!=statusAtPrompt.generation||runner->status().intent_version!=statusAtPrompt.intent_version||!m_shares->load(&detail)||!m_shares->mapping(peer,&current)||!same_native_share_grant(grant,current)||account.isEmpty()||account.toUtf8().size()>256||invalidAccount)
-        return deny(QStringLiteral("授权期间连接、共享目录、账号或实例上下文已变化，请重新发起。"));
-    return session->start_authorized_bootstrap_capture(*runner,*tasks,m_shares,account,prepare,error);
+    const bool started=session->start_authorized_bootstrap_capture(*runner,*tasks,shares,QString{},prepare,error);
+    if(self)self->m_captureAuthorizing=false;
+    return started;
 }
 
 bool NativeConnectionDialog::startLocalCompleteCapture(TaskController& tasks, const QString& user,
