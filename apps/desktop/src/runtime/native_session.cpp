@@ -1,3 +1,4 @@
+#include "runtime/user_error.hpp"
 #include "runtime/native_session.hpp"
 #include "runtime/native_store_lock.hpp"
 #include "runtime/managed_source_pause.hpp"
@@ -1168,7 +1169,7 @@ void NativeSession::poll_local_bootstrap_capture() {
         const bool remote=m_remote_capture;const auto binding=m_bootstrap_prepare;
         m_local_capture_detail=detail;reset_bootstrap_state();
         if(remote) {p::ErrorMessage error;error.envelope=binding.envelope;
-            error.category=p::ErrorCategory::kAuthorizationDenied;error.detail=detail.toStdString();
+            error.category=p::ErrorCategory::kAuthorizationDenied;error.detail=logged_user_error(detail).toStdString();
             send(p::MessageType::kError,p::bootstrap_error_to_json(error,binding));}
     };
     if(!m_local_capture_waiting){m_local_capture_timer.stop();return;}
@@ -1535,7 +1536,7 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
     p::BootstrapMessage request; std::string detail;
     p::ControlEnvelope envelope; p::from_json(body, envelope);
     const auto reject = [&](p::ErrorCategory category, const QString& text) {
-        p::ErrorMessage error; error.envelope = envelope; error.category = category; error.detail = text.toStdString();
+        p::ErrorMessage error; error.envelope = envelope; error.category = category; error.detail = logged_user_error(text).toStdString();
         auto object = p::to_json(error).as_object(); object.emplace_back("bootstrap", bootstrap_error_binding(*body.find("bootstrap")));
         send(p::MessageType::kError, p::JsonValue::object(std::move(object)));
     };
@@ -1565,7 +1566,7 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
             if(!m_remote_bootstrap_request)return; // disconnected/cancelled during prompt
             m_remote_bootstrap_request.reset();
             p::ErrorMessage error;error.envelope=request.envelope;error.category=p::ErrorCategory::kAuthorizationDenied;
-            error.detail=(reason.isEmpty()?QStringLiteral("本机未授权此完整接续请求。"):reason).toStdString();
+            error.detail=logged_user_error(reason.isEmpty()?QStringLiteral("本机未授权此完整接续请求。"):reason).toStdString();
             send(p::MessageType::kError,p::bootstrap_error_to_json(error,request));
         });return;
     }

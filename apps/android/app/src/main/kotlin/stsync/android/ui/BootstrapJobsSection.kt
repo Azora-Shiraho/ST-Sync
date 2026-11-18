@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import stsync.android.InstanceBootstrapStore
 import stsync.android.NativeInbox
 import stsync.android.NativeNode
+import stsync.android.UserErrors
 import java.util.UUID
 
 /** Observation-only by default; an optional product callback selects an ID, never grants permission.
@@ -67,7 +68,7 @@ fun BootstrapJobsSection(node: NativeNode, onSelectRecovery: ((String) -> Unit)?
     if (readFailed) {
         val presentation = bootstrapReadFailurePresentation(observation.issue)
         ListGroup {
-            ListRow(title = presentation.title, subtitle = presentation.detail, danger = observation.issue != BootstrapReadIssue.MISSING)
+            ListRow(title = presentation.title, subtitle = UserErrors.message(presentation.detail), danger = observation.issue != BootstrapReadIssue.MISSING)
             RowDivider()
             ListRow(title = "下一步", subtitle = presentation.nextStep)
         }
@@ -84,7 +85,11 @@ fun BootstrapJobsSection(node: NativeNode, onSelectRecovery: ((String) -> Unit)?
             RowDivider()
             ListRow(title = "内容类别", subtitle = bootstrapCategoriesText(job.categories))
             RowDivider()
-            ListRow(title = "当前情况", subtitle = presentation.detail)
+            val errorPhase = (if (active) live.phase else job.state) in setOf("failed", "interrupted", "cancelled",
+                "persistence_failed", "completion_unknown", "permission_unknown", "completion_pending")
+            ListRow(title = "当前情况", subtitle = if (!loading && errorPhase)
+                UserErrors.message(if (active) live.detail.ifBlank { live.phase } else presentation.detail)
+                else presentation.detail)
             if (!loading && active && live.phase in setOf("preparing", "indexing", "receiving", "verifying")) {
                 RowDivider()
                 ListRow(title = "已校验 ${live.verifiedFiles} 项", subtitle = NativeInbox.formatBytes(live.verifiedBytes))
@@ -100,7 +105,11 @@ fun BootstrapJobsSection(node: NativeNode, onSelectRecovery: ((String) -> Unit)?
     if (!readFailed && live.jobId.isNotEmpty() && jobs.none { it.jobId == live.jobId }) {
         val presentation = bootstrapObservedJobPresentation(null, live.phase, readStatus)
         ListGroup {
-            ListRow(title = presentation.title, subtitle = presentation.detail, danger = presentation.title == "初始化未完成")
+            val errorPhase = live.phase in setOf("failed", "interrupted", "cancelled", "persistence_failed",
+                "completion_unknown", "permission_unknown", "completion_pending")
+            ListRow(title = presentation.title, subtitle = if (!loading && errorPhase)
+                UserErrors.message(live.detail.ifBlank { live.phase }) else presentation.detail,
+                danger = presentation.title == "初始化未完成")
             RowDivider()
             ListRow(title = "下一步", subtitle = presentation.nextStep)
         }

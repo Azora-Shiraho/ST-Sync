@@ -1,3 +1,4 @@
+#include "runtime/user_error.hpp"
 #include "pages/native_connection_dialog.hpp"
 #include "runtime/verification_policy.hpp"
 
@@ -1025,7 +1026,7 @@ void NativeConnectionDialog::query_remote_tasks() {
     if (!m_session->query_tasks(query_id, {}, QStringLiteral("receive"), &error)) {
         m_share_error = error;
         m_remote_tasks->hide();
-        m_remote_tasks_empty->setText(QStringLiteral("查询不可用：%1").arg(error));
+        m_remote_tasks_empty->setText(logged_user_error(error));
         m_remote_tasks_empty->show();
         refresh();
         return;
@@ -1046,7 +1047,7 @@ void NativeConnectionDialog::applyRemoteTasks() {
     const QString error = m_session->query_error();
     if (!error.isEmpty()) {
         m_remote_tasks->hide();
-        m_remote_tasks_empty->setText(QStringLiteral("查询失败：%1").arg(error));
+        m_remote_tasks_empty->setText(logged_user_error(error));
         m_remote_tasks_empty->show();
         return;
     }
@@ -1232,7 +1233,7 @@ void NativeConnectionDialog::refreshShareSection(const NativeShareMapping& mappi
     if (!ready) {
         m_share_status->setText(QStringLiteral("连接手机后可授权共享文件夹。"));
         if (!m_share_error.isEmpty()) {
-            m_share_result->setText(m_share_error);
+            m_share_result->setText(user_error_message(m_share_error));
         } else if (!m_share_event.isEmpty()) {
             m_share_result->setText(m_share_event);
         } else {
@@ -1276,7 +1277,7 @@ void NativeConnectionDialog::refreshShareSection(const NativeShareMapping& mappi
     // last protocol event. The record store is what proves the phone's receipt.
     QString result;
     if (!m_share_error.isEmpty()) {
-        result = m_share_error;
+        result = user_error_message(m_share_error);
     } else if (!m_displaySnapshot.tasks.error.isEmpty()) {
         result = QStringLiteral("任务记录暂不可用：%1").arg(m_displaySnapshot.tasks.error);
     } else if (m_displaySnapshot.tasks.available && m_session != nullptr) {
@@ -1543,7 +1544,7 @@ void NativeConnectionDialog::refreshDisplay() {
             m_list_loaded = true;
         }
         if (!m_session->can_read_files()) m_file_status->setText(QStringLiteral("这部手机暂未开放文件共享。请更新手机应用后重试。"));
-        else if (!m_session->transfer_error().isEmpty()) m_file_status->setText(m_session->transfer_error());
+        else if (!m_session->transfer_error().isEmpty()) m_file_status->setText(user_error_message(m_session->transfer_error()));
         else if (m_session->file_busy()) {
             if (m_session->receive_preparing()) {
                 m_file_status->setText(QStringLiteral("正在复核上次接收… 已核对 %1 / %2 字节。可随时取消连接。")

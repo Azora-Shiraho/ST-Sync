@@ -42,7 +42,8 @@ class InstanceBootstrapReceiver internal constructor(
     }
     data class State(val available: Boolean = false, val jobId: String = "", val phase: String = "idle",
         val totalFiles: Long = 0, val totalBytes: Long = 0, val verifiedFiles: Long = 0,
-        val verifiedBytes: Long = 0, val currentPath: String = "", val detail: String = "")
+        val verifiedBytes: Long = 0, val currentPath: String = "", val detail: String = "",
+        val diagnosticError: String = "")
     private val state = MutableStateFlow(State())
     val stateFlow: StateFlow<State> = state.asStateFlow()
     private val queue = ArrayBlockingQueue<() -> Unit>(8)
@@ -259,7 +260,9 @@ class InstanceBootstrapReceiver internal constructor(
                 else state.value = state.value.copy(phase = "recovery_waiting", detail = "正在重新核对电脑的原快照")
             } catch (_: Exception) {
                 if (recoveryMode && active) finishRecovery(recovery?.failed() ?: recoveryRefused())
-                else state.value = state.value.copy(detail = "恢复条件未满足，未开始恢复；请核对原候选、连接和范围确认。")
+                else state.value = state.value.copy(
+                    detail = UserErrors.message("恢复条件未满足，未开始恢复；请核对原候选、连接和范围确认。"),
+                    diagnosticError = UserErrors.diagnostic("恢复条件未满足，未开始恢复；请核对原候选、连接和范围确认。"))
             }
         }
     }
@@ -274,7 +277,9 @@ class InstanceBootstrapReceiver internal constructor(
             "恢复存储或文件关闭结果未知，不能确认取消或导入资格；本进程保留作业隔离。")
         else if (normalClosed) releaseOwnership()
         active = false; streamOwner = 0
-        state.value = state.value.copy(phase = result.phase, currentPath = "", detail = result.detail)
+        state.value = if (result.phase == "ready_for_import")
+            state.value.copy(phase = result.phase, currentPath = "", detail = result.detail, diagnosticError = "")
+        else failureState(result.phase, result.detail)
     }
     private fun prepare(scope: BootstrapProtocol.Scope, snapshot: String) {
         send(11, if (snapshot.isEmpty()) "prepare" else "resume", snapshot, JSONObject().put("source_relative", scope.sourceRelative)
@@ -308,7 +313,7 @@ class InstanceBootstrapReceiver internal constructor(
             b.getString("root_id") == job.scope.root && link?.peerId == job.scope.peer) { "初始化消息绑定不一致" }
         val op = b.getString("op")
         if (job.snapshot.isNotEmpty()) require(b.getString("snapshot_id") == job.snapshot) { "初始化快照身份变化" }
-        if (type == 15) { fail("电脑未能完成初始化：" + body.optString("detail", "请查看电脑任务")); return@post }
+        if (type == 15) { fail(body.optString("category_name") + ": " + body.optString("detail", "请查看电脑任务")); return@post }
         val snapshot = BootstrapProtocol.id(b.getString("snapshot_id"))
         if (job.snapshot.isNotEmpty()) require(snapshot == job.snapshot) { "初始化快照身份变化" }
         when (op) {
@@ -350,8 +355,8 @@ class InstanceBootstrapReceiver internal constructor(
                         BootstrapCompletionState.UNKNOWN -> {
                             // No best-effort downgrade: it could overwrite a completed job.
                             active = false; streamOwner = 0
-                            state.value = state.value.copy(phase = "completion_unknown", currentPath = "",
-                                detail = "完成提交结果无法确认，接收已停止；不能确认完成、失败或取消，请重新核对作业。")
+                            state.value = failureState("completion_unknown",
+                                "完成提交结果无法确认，接收已停止；不能确认完成、失败或取消，请重新核对作业。")
                             return@post
                         }
                     }
@@ -366,14 +371,14 @@ class InstanceBootstrapReceiver internal constructor(
                 }
                 if (!published) {
                     active = false; streamOwner = 0
-                    state.value = state.value.copy(phase = "completion_pending", currentPath = "",
-                        detail = "内容完成记录已保留，但本地授权已失效，未发布导入许可；请重新核对作业。")
+                    state.value = failureState("completion_pending",
+                        "内容完成记录已保留，但本地授权已失效，未发布导入许可；请重新核对作业。")
                     return@post
                 }
                 if (!authorized) {
                     active = false; streamOwner = 0
-                    state.value = state.value.copy(phase = "permission_unknown", currentPath = "",
-                        detail = "导入许可发布结果无法确认；接收已停止，请核对作业后再决定导入。" + (authorizationError?.message ?: ""))
+                    state.value = failureState("permission_unknown",
+                        "导入许可发布结果无法确认；接收已停止，请核对作业后再决定导入。" + (authorizationError?.message ?: ""))
                     return@post
                 }
                 active = false; streamOwner = 0
@@ -463,6 +468,13 @@ class InstanceBootstrapReceiver internal constructor(
         val keys = extra.keys(); while (keys.hasNext()) { val key = keys.next(); b.put(key, extra.get(key)) }
         requireNotNull(link).sendControl(type, jobId, JSONObject().put("bootstrap", b))
     }
+    private fun failureState(phase: String, detail: String): State {
+        val reason = "$phase: $detail"
+        val safeDiagnostic = UserErrors.diagnostic(reason)
+        if (safeDiagnostic != state.value.diagnosticError) android.util.Log.w("STSync", safeDiagnostic)
+        return state.value.copy(phase = phase, currentPath = "", detail = UserErrors.message(reason),
+            diagnosticError = safeDiagnostic)
+    }
     private fun interrupt(phase: String, detail: String) {
         if (recoveryMode && active) { finishRecovery(recovery?.failed() ?: recoveryRefused()); return }
         if (normalRetired) { active = false; return }
@@ -470,16 +482,16 @@ class InstanceBootstrapReceiver internal constructor(
         if (active && jobId.isNotEmpty()) {
             try {
                 store.state(jobId, phase)
-                state.value = if (!closeUncertain) state.value.copy(phase = phase, currentPath = "", detail = detail)
-                else state.value.copy(phase = "persistence_failed", currentPath = "", detail = "接收已停止，但文件关闭结果未知；本进程保留作业隔离。")
+                state.value = if (!closeUncertain) failureState(phase, detail)
+                else failureState("persistence_failed", "接收已停止，但文件关闭结果未知；本进程保留作业隔离。")
             } catch (error: Exception) {
                 val outcome = when (phase) {
                     "cancelled" -> "不能确认取消成功"
                     "interrupted" -> "不能确认暂停或中断状态"
                     else -> "不能确认失败状态已保存"
                 }
-                state.value = state.value.copy(phase = "persistence_failed", currentPath = "",
-                    detail = "接收已停止，但状态保存失败；$outcome，请重新核对作业。" + (error.message ?: ""))
+                state.value = failureState("persistence_failed",
+                    "接收已停止，但状态保存失败；$outcome，请重新核对作业。" + (error.message ?: ""))
             }
         }
         active = false
@@ -489,8 +501,9 @@ class InstanceBootstrapReceiver internal constructor(
         val wasActive = active
         if (active) runCatching { send(14, "cancel") }
         interrupt(attempt?.reason ?: "failed", detail)
-        if (jobId.isEmpty()) state.value = state.value.copy(phase = "failed", detail = detail)
-        else if (!wasActive) state.value = state.value.copy(detail = detail)
+        if (jobId.isEmpty()) state.value = failureState("failed", detail)
+        else if (!wasActive) state.value = state.value.copy(detail = UserErrors.message(detail),
+            diagnosticError = UserErrors.diagnostic(detail))
     }
     internal fun awaitIdle(timeoutMillis: Long = 10000): Boolean {
         check(Thread.currentThread() !== worker)

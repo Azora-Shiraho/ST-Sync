@@ -39,6 +39,7 @@ fun DiagnosticsPage(node: NativeNode, onBack: () -> Unit) {
     val status = remember { readBridgeStatus() }
     val nodeStatus by node.status.collectAsState()
     val push by node.push.stateFlow.collectAsState()
+    val bootstrap by node.bootstrap.stateFlow.collectAsState()
     var summary by remember { mutableStateOf<OnDeviceCheck.Summary?>(null) }
     var running by remember { mutableStateOf(true) }
     var runCount by remember { mutableIntStateOf(0) }
@@ -163,7 +164,7 @@ fun DiagnosticsPage(node: NativeNode, onBack: () -> Unit) {
         }
 
         GlassSurface(tier = GlassTier.Content, modifier = Modifier.fillMaxWidth()) {
-            SectionTitle(text = "传输诊断", subtitle = "电脑能力、暂存记录与原始错误。")
+            SectionTitle(text = "传输诊断", subtitle = "电脑能力、暂存记录与安全错误摘要。")
             Spacer(Modifier.height(8.dp))
             KeyValueRow(
                 "电脑能力",
@@ -178,6 +179,12 @@ fun DiagnosticsPage(node: NativeNode, onBack: () -> Unit) {
             KeyValueRow("最近错误", push.diagnosticError.ifEmpty { "（无）" }, selectable = true)
             KeyValueRow("本机任务记录", push.localTasks.size.toString() + " 项")
             KeyValueRow("电脑任务记录", push.remoteTasks.size.toString() + " 项")
+        }
+        GlassSurface(tier = GlassTier.Content, modifier = Modifier.fillMaxWidth()) {
+            SectionTitle(text = "完整接续诊断", subtitle = "仅显示错误码与允许公开的数字字段。")
+            Spacer(Modifier.height(8.dp))
+            KeyValueRow("作业阶段", bootstrap.phase)
+            KeyValueRow("最近错误", bootstrap.diagnosticError.ifEmpty { "（无）" }, selectable = true)
         }
     }
 }

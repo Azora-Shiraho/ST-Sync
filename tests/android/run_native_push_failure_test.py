@@ -12,7 +12,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 source_file = ROOT / "apps/android/app/src/main/kotlin/stsync/android/NativePush.kt"
-source = source_file.read_text()
+catalog = source_file.with_name("UserErrors.kt")
+source = source_file.read_text(encoding="utf-8")
+assert catalog.is_file(), "Generate the production UserErrors.kt catalog first"
 marker = "internal fun nativeRemoteFailureMessage("
 assert source.count(marker) == 1
 assert "val requestingManifest = mode == Mode.MANIFEST" in source
@@ -26,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix="stsync-native-push-test-") as work:
     regression = Path(__file__).with_name("native_push_failure_test.kt")
     if classpath:
         classes = Path(work) / "classes"
-        sources = [source_file, source_file.with_name("NativeInbox.kt"),
+        sources = [source_file, catalog, source_file.with_name("NativeInbox.kt"),
                    source_file.parent.parent / "bridge/StsyncBridge.kt", regression,
                    Path(__file__).with_name("native_push_state_test.kt")]
         subprocess.run([compiler, "-no-stdlib", "-no-reflect", "-classpath", classpath,
@@ -37,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix="stsync-native-push-test-") as work:
     else:
         # Compile the actual production helpers, not reimplementations.
         helper = Path(work) / "RemoteFailureMessage.kt"
-        helper.write_text("package stsync.android\n\n" + source[source.index(marker):])
+        helper.write_text("package stsync.android\n\n" + source[source.index(marker):], encoding="utf-8")
         jar = Path(work) / "test.jar"
-        subprocess.run([compiler, str(helper), str(regression), "-include-runtime", "-d", str(jar)], check=True)
+        subprocess.run([compiler, str(helper), str(catalog), str(regression), "-include-runtime", "-d", str(jar)], check=True)
         subprocess.run(["java", "-jar", str(jar)], check=True)

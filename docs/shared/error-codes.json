@@ -1,0 +1,270 @@
+{
+  "version": 1,
+  "errors": [
+    {
+      "code": "ST-E4006",
+      "summary": "同步范围超出限制",
+      "rule": "quota",
+      "contains": [
+        "quota_exceeded",
+        "协议预算",
+        "超出预算"
+      ]
+    },
+    {
+      "code": "ST-E4007",
+      "summary": "存储暂不可用",
+      "rule": "storage-unavailable",
+      "contains": [
+        "storage_unavailable"
+      ]
+    },
+    {
+      "code": "ST-E4004",
+      "summary": "结果尚待核对",
+      "rule": "outcome-unknown",
+      "contains": [
+        "completion_unknown",
+        "completion_pending",
+        "permission_unknown",
+        "persistence_failed",
+        "关闭结果未知",
+        "提交结果无法确认"
+      ]
+    },
+    {
+      "code": "ST-E4005",
+      "summary": "恢复条件未满足",
+      "rule": "recovery-refused",
+      "contains": [
+        "恢复条件未满足",
+        "恢复条件不满足"
+      ]
+    },
+    {
+      "code": "ST-E2006",
+      "summary": "此功能尚未开放",
+      "rule": "unsupported",
+      "contains": [
+        "unsupported_capability",
+        "尚未通过联合验收",
+        "not_implemented"
+      ]
+    },
+    {
+      "code": "ST-E2001",
+      "summary": "当前页面需验证",
+      "rule": "page-auth",
+      "contains": [
+        "当前页面授权不可用",
+        "未收到匹配用户的活页面"
+      ]
+    },
+    {
+      "code": "ST-E2004",
+      "summary": "请重新连接电脑",
+      "rule": "connection-used",
+      "contains": [
+        "本次连接已执行过初始化"
+      ]
+    },
+    {
+      "code": "ST-E3001",
+      "summary": "快照提权已取消",
+      "rule": "elevation-cancelled",
+      "contains": [
+        "snapshot-elevation-cancelled",
+        "已取消快照辅助程序提权"
+      ]
+    },
+    {
+      "code": "ST-E3002",
+      "summary": "快照提权失败",
+      "rule": "elevation",
+      "contains": [
+        "snapshot-elevation",
+        "snapshot-permission-required",
+        "snapshot-token-query"
+      ]
+    },
+    {
+      "code": "ST-E3003",
+      "summary": "辅助程序准备失败",
+      "rule": "helper-start",
+      "contains": [
+        "helper-arm",
+        "helper startup",
+        "helper CreateProcess",
+        "prepared helper",
+        "capture-admission",
+        "pipe-preparation"
+      ]
+    },
+    {
+      "code": "ST-E3006",
+      "summary": "源实例恢复失败",
+      "rule": "source-restore",
+      "contains": [
+        "未执行自动恢复",
+        "源端恢复失败",
+        "源实例恢复失败"
+      ]
+    },
+    {
+      "code": "ST-E3005",
+      "summary": "源实例状态已变化",
+      "rule": "source-changed",
+      "contains": [
+        "holder revoked",
+        "holder check",
+        "source-changed",
+        "source_changed",
+        "源状态",
+        "持有已取消",
+        "持有窗口已失效",
+        "受管实例尚未确定"
+      ]
+    },
+    {
+      "code": "ST-E3004",
+      "summary": "快照捕获失败",
+      "rule": "capture",
+      "contains": [
+        "完整快照捕获失败",
+        "vss-stage=",
+        "capture-handshake",
+        "capture-resource",
+        "capture-exit",
+        "capture-final",
+        "capture-exception",
+        "snapshot-point"
+      ]
+    },
+    {
+      "code": "ST-E1003",
+      "summary": "配对身份不符",
+      "rule": "peer-identity",
+      "contains": [
+        "证书",
+        "certificate",
+        "identity_mismatch",
+        "配对身份"
+      ]
+    },
+    {
+      "code": "ST-E2003",
+      "summary": "操作已取消",
+      "rule": "cancelled",
+      "contains": [
+        "已取消",
+        "用户取消",
+        "cancelled",
+        "canceled"
+      ]
+    },
+    {
+      "code": "ST-E2002",
+      "summary": "共享授权已失效",
+      "rule": "share-authority",
+      "contains": [
+        "authorization_denied",
+        "授权范围",
+        "授权已失效",
+        "授权已改变",
+        "授权代次",
+        "没有有效共享",
+        "未授权",
+        "授权无效"
+      ]
+    },
+    {
+      "code": "ST-E4001",
+      "summary": "可用空间不足",
+      "rule": "storage",
+      "contains": [
+        "storage_quota",
+        "storage_full",
+        "空间不足",
+        "空间不够",
+        "空间不满足",
+        "空间不安全"
+      ]
+    },
+    {
+      "code": "ST-E4002",
+      "summary": "文件校验失败",
+      "rule": "integrity",
+      "contains": [
+        "hash_mismatch",
+        "digest_mismatch",
+        "integrity",
+        "摘要不符",
+        "校验失败",
+        "校验不符",
+        "完整性",
+        "content_mismatch"
+      ]
+    },
+    {
+      "code": "ST-E4003",
+      "summary": "目标恢复失败",
+      "rule": "target-restore",
+      "contains": [
+        "restore_failed",
+        "恢复失败",
+        "部署失败",
+        "导入失败"
+      ]
+    },
+    {
+      "code": "ST-E1002",
+      "summary": "连接或操作超时",
+      "rule": "timeout",
+      "contains": [
+        "timeout",
+        "timed out",
+        "超时"
+      ]
+    },
+    {
+      "code": "ST-E1001",
+      "summary": "连接已断开",
+      "rule": "disconnected",
+      "contains": [
+        "disconnected",
+        "connection_closed",
+        "连接已断开",
+        "连接中断",
+        "连接关闭",
+        "断开连接",
+        "transfer_interrupted"
+      ]
+    },
+    {
+      "code": "ST-E2005",
+      "summary": "当前任务尚未结束",
+      "rule": "busy",
+      "contains": [
+        "service_busy",
+        "仍在进行",
+        "仍在使用",
+        "busy"
+      ]
+    },
+    {
+      "code": "ST-E5001",
+      "summary": "端口暂不可用",
+      "rule": "port-busy",
+      "contains": [
+        "端口",
+        "EADDRINUSE"
+      ]
+    },
+    {
+      "code": "ST-E9000",
+      "summary": "操作未完成",
+      "rule": "unknown",
+      "contains": []
+    }
+  ]
+}

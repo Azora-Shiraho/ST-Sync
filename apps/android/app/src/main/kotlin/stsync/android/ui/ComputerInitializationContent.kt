@@ -1,5 +1,7 @@
 package stsync.android.ui
 
+import stsync.android.UserErrors
+
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -117,14 +119,17 @@ fun ComputerInitializationContent(
             !peerSupportsBootstrap -> SetupNotice("电脑端需要更新", "请更新电脑端后重试。", warning = true)
             !peerSupportsScope -> SetupNotice("电脑未提供来源选择", "电脑端缺少授权范围查询能力，请使用配套版本；不会猜测目录或自动扫描整个实例。", warning = true)
         }
-        if (live.jobId.isEmpty() && live.phase == "failed") SetupNotice("请求未开始", live.detail, warning = true)
+        if (live.jobId.isEmpty() && live.phase == "failed") SetupNotice("请求未开始", UserErrors.message(live.detail), warning = true)
         GlassTextButton("管理电脑连接", onOpenDevices)
         if (selected == null) GlassSecondaryButton("重新连接酒馆", onRefreshSource,
             enabled = available && !busy && submitted.isEmpty(), modifier = Modifier.fillMaxWidth())
         GlassPrimaryButton("从电脑同步", onClick = { startSync() },
             enabled = available && selected != null && !busy && submitted.isEmpty(), modifier = Modifier.fillMaxWidth())
         if (live.jobId.isNotEmpty()) {
-            SetupFact("当前进度", live.detail.ifBlank { live.phase })
+            val errorPhase = live.phase in setOf("failed", "interrupted", "cancelled", "persistence_failed",
+                "completion_unknown", "permission_unknown", "completion_pending")
+            SetupFact("当前进度", if (errorPhase) UserErrors.message(live.detail.ifBlank { live.phase })
+                else live.detail.ifBlank { live.phase })
             SetupFact("已校验", "${live.verifiedFiles} / ${live.totalFiles} 个文件 · ${NativeInbox.formatBytes(live.verifiedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}")
             if (busy) GlassSecondaryButton("取消本次接收", onClick = { node.bootstrap.cancel() }, modifier = Modifier.fillMaxWidth())
             if (!busy && live.phase in setOf("interrupted", "cancelled", "failed")) {

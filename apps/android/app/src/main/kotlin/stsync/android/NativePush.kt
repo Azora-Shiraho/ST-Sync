@@ -680,7 +680,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                         .put("generation", "0"),
                 )
             } catch (error: Exception) {
-                publish {
+                publish(preserveMessage = true) {
                     it.copy(
                         message = "文件已安全暂存并通过校验；电脑端回执未送达，可刷新任务。",
                         lastError = "回执未送达",
@@ -877,7 +877,6 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
     // ----------------------------------------------------------------- errors ---
 
     private fun handleFailure(body: JSONObject) {
-        val category = body.optInt("category", 18)
         val categoryName = body.optString("category_name")
         val retryable = body.optBoolean("retryable", false)
         val detail = body.optString("detail")
@@ -897,7 +896,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             publish {
                 it.copy(
                     taskQuery = "查询电脑任务失败：" + friendly,
-                    diagnosticError = "$categoryName ($category): $detail",
+                    diagnosticError = "$categoryName: $detail",
                 )
             }
             return
@@ -916,7 +915,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                 currentTransferred = 0L,
                 currentTotal = 0L,
                 lastError = friendly,
-                diagnosticError = "$categoryName ($category): $detail",
+                diagnosticError = "$categoryName: $detail",
                 message = friendly,
                 manifestState = if (requestingManifest) "获取清单失败：" + friendly else it.manifestState,
             )
@@ -1019,8 +1018,32 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         }
     }
 
-    private fun publish(block: (State) -> State) {
-        state.value = block(state.value)
+    private fun publish(preserveMessage: Boolean = false, block: (State) -> State) {
+        val previous = state.value
+        val next = block(previous)
+        // Error text is presentation only. Never feed it back into transfer,
+        // retry, authority, or persistence decisions.
+        val freshFailure = next.lastError.isNotEmpty() && next.lastError != previous.lastError
+        val reason = if (next.diagnosticError.isNotEmpty() && next.diagnosticError != previous.diagnosticError)
+            next.diagnosticError else next.lastError
+        val failure = if (next.lastError.isEmpty()) "" else UserErrors.message(reason)
+        val safeDiagnostic = when {
+            freshFailure -> UserErrors.diagnostic(reason)
+            next.diagnosticError.isEmpty() -> ""
+            next.diagnosticError == previous.diagnosticError -> previous.diagnosticError
+            else -> UserErrors.diagnostic(next.diagnosticError)
+        }
+        if (safeDiagnostic.isNotEmpty() && (freshFailure || safeDiagnostic != previous.diagnosticError))
+            android.util.Log.w("STSync", safeDiagnostic)
+        state.value = next.copy(
+            lastError = if (freshFailure) failure else next.lastError,
+            message = if (!preserveMessage && freshFailure && next.message != previous.message) failure else next.message,
+            manifestState = if (next.manifestState.startsWith("获取清单失败"))
+                UserErrors.message(next.manifestState) else next.manifestState,
+            taskQuery = if (next.taskQuery.startsWith("查询电脑任务失败"))
+                UserErrors.message(next.taskQuery) else next.taskQuery,
+            diagnosticError = safeDiagnostic,
+        )
     }
 
     companion object {
@@ -1048,40 +1071,11 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
 }
 
 // Remote errors describe the computer, not the phone's local staging storage.
-// Keep this formatter independent of Android so its phase-specific wording can
+// Keep this formatter independent of Android so its stable coded wording can
 // be checked without a device or a live transport.
-internal fun nativeRemoteFailureMessage(categoryName: String, requestingManifest: Boolean, detail: String): String {
-    val friendly = when (categoryName) {
-        "authorization_denied" -> "电脑端未授权共享或共享范围已失效，请重新查看清单"
-        "content_mismatch" -> "校验失败：接收内容与摘要不一致，可重试"
-        "transfer_interrupted" -> "接收中断，可重试"
-        "service_busy" -> "电脑端正忙，请稍后重试"
-        "quota_exceeded" -> if (requestingManifest) {
-            "电脑共享范围超过限制，请缩小共享范围后重试（最多 4096 个文件、64 层目录、单文件 8 GiB、总量 64 GiB）"
-        } else {
-            "电脑端报告配额超限，请查看电脑端详情后重试"
-        }
-        "storage_unavailable" -> if (requestingManifest) {
-            "电脑共享目录暂时不可读，请检查电脑端目录和权限后重试"
-        } else {
-            "电脑端存储暂时不可用，请检查电脑端后重试"
-        }
-        "not_implemented", "unsupported_capability" -> "对方版本暂不支持此操作"
-        "task_not_found" -> "电脑端找不到此任务记录"
-        else -> "接收失败，已校验的内容和原有暂存仍保留；请查看任务状态后重试"
-    }
-    if (categoryName != "quota_exceeded" && categoryName != "storage_unavailable") return friendly
-    // Treat peer text as plain diagnostic data, not instructions. Bound it and
-    // remove controls and bidi overrides before placing it on the main surface.
-    val visibleDetail = detail.take(1024).map { character ->
-        when {
-            character.isISOControl() -> ' '
-            character in '\u202a'..'\u202e' || character in '\u2066'..'\u2069' -> ' '
-            else -> character
-        }
-    }.joinToString("").trim().take(240)
-    return if (visibleDetail.isEmpty()) friendly else "$friendly。电脑详情：$visibleDetail"
-}
+@Suppress("UNUSED_PARAMETER")
+internal fun nativeRemoteFailureMessage(categoryName: String, requestingManifest: Boolean, detail: String): String =
+    UserErrors.message("$categoryName: $detail")
 
 // A never-started file needs explicit selection in the current manifest. A
 // persisted unfinished record is evidence of a previously requested transfer.

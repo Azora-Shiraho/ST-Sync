@@ -1,3 +1,4 @@
+#include "runtime/user_error.hpp"
 #include "pages/tavern_page.hpp"
 
 #include <QClipboard>
@@ -326,10 +327,8 @@ QVector<QWidget*> TavernPage::secondaryActions() {
 void TavernPage::showError(const QString& message) {
     m_lastError = message;
     if (m_errorLabel != nullptr) {
-        m_errorLabel->setText(message);
-        m_userError->setText(message.contains(QStringLiteral("端口")) ?
-            QStringLiteral("酒馆使用的地址正忙。请关闭占用它的应用，或更换端口后重试。") :
-            QStringLiteral("本次操作未完成。请检查安装位置和访问权限后重试，详细原因可查看开发诊断。"));
+        m_errorLabel->setText(user_error_diagnostic(message));
+        m_userError->setText(logged_user_error(message));
     }
 }
 
