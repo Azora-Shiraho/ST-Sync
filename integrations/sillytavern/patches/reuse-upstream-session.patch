@@ -1,0 +1,298 @@
+--- a/src/stsync/pinned-authorization.mjs
++++ b/src/stsync/pinned-authorization.mjs
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: Apache-2.0
+ // Isolated candidate. Persistence means across requests, never across boots.
+-import { randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
++import { randomBytes, createHash } from 'node:crypto';
+ import fs from 'node:fs';
+ import path from 'node:path';
+ import { bindCharacterCacheDependency } from './character-cache-dependency.mjs';
+@@ -10,7 +10,7 @@
+ const fingerprint = user => createHash('sha256').update(JSON.stringify([user.handle,user.password,user.salt,user.enabled,user.admin,user.created])).digest('hex');
+ const token = () => randomBytes(32).toString('base64url');
+ // Strong observations survive response completion: old references can still mutate.
+-// 250ms serial polling uses at most 1201 observations in a five-minute grant.
++// Live-reference observations are bounded; completed requests are not retained.
+ const observationLimit = 4096;
+ const grantLimit = 16, documentLimit = 128, listenerLimit = 128;
+ const hashes = Object.freeze({
+@@ -20,7 +20,7 @@
+ });
+ let state='uninitialized', store, instance, defaultUser, defaultFingerprint;
+ let accountMode='multiple';
+-const sessions=new Map(), documents=new Map(), requests=new WeakMap(), listeners=new Set();
++const sessions=new Map(), documents=new Map(), requests=new WeakMap(), listeners=new Set(), revokedSessions=new Set();
+ let integrity=()=>false;
+ function terminate(reason='authorization-revoked') {
+     if(!enabled || state==='terminal')return;
+@@ -43,11 +43,10 @@
+ function releaseObservations(r) {
+     clearTimeout(r.timer);r.profiles.clear();r.sessionObjects.clear();
+ }
+-function expireCapture(r) {
+-    for(const listener of [...listeners]){try{listener('capture-confirmation-expired');}catch{}}
+-}
+ function revoke(r) {
+     releaseObservations(r);sessions.delete(r.id);
++    if(revokedSessions.size>=observationLimit){terminate('revocation-budget-exhausted');return;}
++    revokedSessions.add(r.id);
+     for(const [key,d] of documents)if(d.record===r)documents.delete(key);
+     for(const listener of [...listeners]){try{listener('session-revoked');}catch{}}
+ }
+@@ -89,30 +88,36 @@
+         state='ready';
+     } catch(e) {terminate('unsupported-authorization-host');throw e;}
+ }
+-async function verifyPasswordAccount(request,handle,password) {
+-    if(typeof handle!=='string'||typeof password!=='string'||!request.session)throw deny();
+-        // No caller-supplied account object, approval callback, or version is authority.
+-        let readTimer;
+-        let user;
+-        try {user=await Promise.race([store.getItem('user:'+handle),new Promise((_,reject)=>{readTimer=setTimeout(()=>{terminate('account-read-timeout');reject(deny());},2000);})]);}
+-        finally {clearTimeout(readTimer);}
++function issueSessionGrant(request,user) {
++    const previous=sessions.get(request.session.stsyncAuthorization);if(previous)revoke(previous);
++    alive();
++    if(sessions.size>=grantLimit)throw deny();
++    const age=request.sessionOptions?.maxAge;
++    const id=token(),sessionExpires=typeof age==='number'&&age>0?Date.now()+age:Infinity;
++    const r={id,user:user.handle,version:version(user),fingerprint:fingerprint(user),sessionExpires,
++        profiles:new Set(),sessionObjects:new Set(),seenProfiles:new WeakSet(),seenSessions:new WeakSet()};
++    sessions.set(id,r);request.session.stsyncAuthorization=id;
++}
++// These private integration calls receive the actual user object only after the
++// fixed upstream middleware/login route has verified storage, enabled state,
++// the signed session and account version (and the password for a new login).
++function acceptVerifiedSession(request,user,{login=false}={}) {
++    if(!enabled)return;
++    try {
+         alive();
+-        if(!user || user.enabled!==true || typeof user.password!=='string' || !user.password || typeof user.salt!=='string' || user.handle!==handle)throw deny();
+-        const actual=scryptSync(password.normalize(),user.salt,64).toString('base64');
+-        if(Buffer.byteLength(actual)!==Buffer.byteLength(user.password) || !timingSafeEqual(Buffer.from(actual),Buffer.from(user.password)))throw deny();
+-        if(request.session.handle!==user.handle || request.session.version!==version(user))throw deny();
+-    return user;
++        if(accountMode!=='multiple'||!user||user.enabled!==true||!request.session||
++           request.session.handle!==user.handle||request.session.version!==version(user)||
++           (!login&&request.user?.profile!==user))throw deny();
++        const existing=sessions.get(request.session.stsyncAuthorization);
++        if(!login&&revokedSessions.has(request.session.stsyncAuthorization))throw deny();
++        if(login||!existing||existing.sessionExpires<=Date.now()){
++            issueSessionGrant(request,user);
++            delete request.session.stsyncDocumentSession;
++        }
++        if(!login)observeRequest(request);
++    } catch(error){if(login)terminate('login-session-unconfirmed');throw error;}
+ }
+-function issuePasswordGrant(request,user,single=false) {
+-        const previous=sessions.get(request.session.stsyncAuthorization);if(previous)revoke(previous);
+-        if(sessions.size>=grantLimit)throw deny();
+-        const age=request.sessionOptions?.maxAge;
+-        const sessionExpires=typeof age==='number'&&age>0?Date.now()+age:Infinity;
+-        const duration=typeof age==='number' && age>0 ? Math.min(300000,age) : 300000;
+-        const id=token();const r={id,user:user.handle,version:version(user),fingerprint:fingerprint(user),single,expires:single?sessionExpires:Date.now()+duration,sessionExpires,profiles:new Set(),sessionObjects:new Set(),seenSessions:new WeakSet()};
+-        if(!single){r.timer=setTimeout(()=>expireCapture(r),duration);r.timer.unref?.();}sessions.set(id,r);
+-        request.session.stsyncAuthorization=id;
+-}
++function acceptVerifiedLogin(request,user) { return acceptVerifiedSession(request,user,{login:true}); }
+ // Called only by the fixed server's disabled-accounts middleware, after it has
+ // selected DEFAULT_USER. Neither request bodies nor cookies can choose a user.
+ function acceptDefaultUser(request,user) {
+@@ -129,49 +134,20 @@
+         delete request.session.stsyncDocumentSession;
+         request.session.handle=defaultUser.handle;
+         request.session.version=version(defaultUser);
+-        issuePasswordGrant(request,defaultUser,true);
++        issueSessionGrant(request,defaultUser);
+     }
+     observeRequest(request);
+ }
+-// Single-user requests can keep the same document open for the ordinary session
+-// lifetime. Weak observations retain mutation checks without retaining every
+-// completed HTTP request for that entire lifetime.
+-function observedSessions(r) {
+-    if(!r.single)return [...r.sessionObjects];
++// Observe live objects without retaining every completed request for the whole
++// login session. Any still-live historical reference remains checked.
++function observed(values) {
+     const live=[];
+-    for(const ref of r.sessionObjects){const value=ref.deref();if(value)live.push(value);else r.sessionObjects.delete(ref);}
++    for(const ref of values){const value=ref.deref();if(value)live.push(value);else values.delete(ref);}
+     return live;
+-}
+-async function acceptPasswordLogin(request) {
+-    if(!enabled)return;
+-    try {
+-        alive();
+-        if(request.method!=='POST' || request.path!=='/login' || typeof request.body?.handle!=='string' || typeof request.body?.password!=='string' || !request.session)throw deny();
+-        const user=await verifyPasswordAccount(request,request.body.handle,request.body.password);
+-        issuePasswordGrant(request,user);
+-        // A new authenticated login must never inherit a document's identity.
+-        delete request.session.stsyncDocumentSession;
+-    } catch(e){terminate('password-login-unconfirmed');throw e;}
+-}
+-async function reauthenticateDocument(request,binding,password,assertCurrent) {
+-    alive();
+-    if(typeof assertCurrent!=='function'||request.method!=='POST'||binding.user!==request.user?.profile?.handle||binding.session!==request.session?.stsyncDocumentSession)throw deny();
+-    assertCurrent();
+-    const user=await verifyPasswordAccount(request,binding.user,password);
+-    if(fingerprint(request.user.profile)!==fingerprint(user))throw deny();
+-    assertCurrent();
+-    issuePasswordGrant(request,user);
+-    observeRequest(request);
+-    bindDocument(request,binding);
+-}
+-function needsPasswordLogin(request) {
+-    if(!enabled || state!=='ready' || !request.user?.profile || !request.session)return false;
+-    const existing=sessions.get(request.session.stsyncAuthorization);
+-    return !existing || existing.sessionExpires<=Date.now();
+ }
+ function observeRequest(request) {
+     if(!enabled)return;
+-    // Missing/previous-boot grants are a reauthentication case, not host corruption.
++    // The upstream middleware attaches a new local grant to a verified session.
+     // Ordinary auth/CSRF/static bootstrap can proceed without candidate authority.
+     if(state!=='ready' || !sessions.has(request.session?.stsyncAuthorization))return false;
+     const existing=sessions.get(request.session.stsyncAuthorization);
+@@ -179,11 +155,11 @@
+     try{
+         const r=record(request);
+         if(!request.user?.profile || fingerprint(request.user.profile)!==r.fingerprint)throw deny();
+-        if(r.single)observedSessions(r);
+-        if((!r.profiles.has(request.user.profile) && r.profiles.size>=observationLimit) ||
+-            (!(r.single?r.seenSessions.has(request.session):r.sessionObjects.has(request.session)) && r.sessionObjects.size>=observationLimit))throw deny();
+-        r.profiles.add(request.user.profile);if(r.single){if(!r.seenSessions.has(request.session)){r.seenSessions.add(request.session);r.sessionObjects.add(new WeakRef(request.session));}}
+-        else r.sessionObjects.add(request.session);
++        observed(r.profiles);observed(r.sessionObjects);
++        if((!r.seenProfiles.has(request.user.profile) && r.profiles.size>=observationLimit) ||
++            (!r.seenSessions.has(request.session) && r.sessionObjects.size>=observationLimit))throw deny();
++        if(!r.seenProfiles.has(request.user.profile)){r.seenProfiles.add(request.user.profile);r.profiles.add(new WeakRef(request.user.profile));}
++        if(!r.seenSessions.has(request.session)){r.seenSessions.add(request.session);r.sessionObjects.add(new WeakRef(request.session));}
+         requests.set(request,r);
+     }catch(e){terminate('current-request-unconfirmed');throw e;}
+ }
+@@ -196,14 +172,11 @@
+ function currentSession(binding) {
+     try{
+         alive();const d=documents.get(binding.document),r=d?.record;
+-        if(r && ([...r.profiles].some(p=>fingerprint(p)!==r.fingerprint) || observedSessions(r).some(s=>s.handle!==r.user || s.version!==r.version || s.stsyncAuthorization!==r.id))){terminate('observed-account-changed');return false;}
++        if(r && (observed(r.profiles).some(p=>fingerprint(p)!==r.fingerprint) || observed(r.sessionObjects).some(s=>s.handle!==r.user || s.version!==r.version || s.stsyncAuthorization!==r.id))){terminate('observed-account-changed');return false;}
+         return !!r && sessions.get(r.id)===r && r.sessionExpires>Date.now() && ['bootId','document','user','session'].every(k=>d[k]===binding[k]);
+     }catch{return false;}
+ }
+-function current(binding) {
+- const r=documents.get(binding.document)?.record;
+- return currentSession(binding)&&!!r&&r.expires>Date.now();
+-}
++function current(binding) { return currentSession(binding); }
+ function retireDocument(binding) {
+  if(!currentSession(binding))throw deny();
+  documents.delete(binding.document);
+@@ -221,5 +194,5 @@
+     if(!listeners.has(listener) && listeners.size>=listenerLimit){terminate('listener-budget-exhausted');throw deny();}
+     listeners.add(listener);return ()=>listeners.delete(listener);
+ }
+-export const pinnedAuthorization=Object.freeze({initialize,acceptDefaultUser,acceptPasswordLogin,observeRequest,needsPasswordLogin,reauthenticateDocument,bindDocument,current,currentSession,retireDocument,logout,terminate,subscribe,beforeWriterFence,
++export const pinnedAuthorization=Object.freeze({initialize,acceptDefaultUser,acceptVerifiedSession,acceptVerifiedLogin,observeRequest,bindDocument,current,currentSession,retireDocument,logout,terminate,subscribe,beforeWriterFence,
+     get accountMode(){return accountMode;},get enabled(){return enabled;},get state(){return state;}});
+--- a/src/users.js
++++ b/src/users.js
+@@ -1019,7 +1019,7 @@
+     // These exact paths still pass the ordinary account/version and CSRF checks.
+     const stsyncCredentialRequest = request.method === 'POST' && ['/api/users/login', '/api/users/logout'].includes(request.path);
+     if (!stsyncCredentialRequest) {
+-        try { pinnedAuthorization.observeRequest(request); }
++        try { pinnedAuthorization.acceptVerifiedSession(request, user); }
+         catch { return response.sendStatus(403); }
+     }
+
+--- a/src/endpoints/users-public.js
++++ b/src/endpoints/users-public.js
+@@ -95,7 +95,7 @@
+         await loginLimiter.delete(ip);
+         request.session.handle = user.handle;
+         request.session.version = getAccountVersion(user);
+-        await pinnedAuthorization.acceptPasswordLogin(request);
++        pinnedAuthorization.acceptVerifiedLogin(request, user);
+         console.info('Login successful:', user.handle, 'from', ip, 'at', new Date().toLocaleString());
+         return response.json({ handle: user.handle });
+     } catch (error) {
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -306,12 +306,6 @@
+         return response.redirect(redirectUrl);
+     }
+
+-    // A normal login cookie cannot authorize a document in a new managed boot.
+-    // Only the fresh, unused host may ask for password reauthentication here.
+-    if (stsyncPrivateHost?.replacementAllowed() && stsyncPageFence?.diagnostic.documents === 0 && pinnedAuthorization.needsPasswordLogin(request)) {
+-        response.set('Cache-Control', 'no-store');
+-        return response.redirect('/login');
+-    }
+     if (stsyncPageReplacement?.gate(request,response)) return;
+     if (stsyncPageFence || stsyncRestorePageSession) {
+         try {
+--- a/src/stsync/page-replacement.mjs
++++ b/src/stsync/page-replacement.mjs
+@@ -1,4 +1,3 @@
+-import { pinnedAuthorization } from './pinned-authorization.mjs';
+ // SPDX-License-Identifier: Apache-2.0
+ import { randomBytes } from 'node:crypto';
+ const valid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
+@@ -36,13 +35,6 @@
+   res.set('Cache-Control','no-store');
+   try {
+    if(req.method!=='POST'||req.headers.origin!==origin||req.headers['sec-fetch-site']!=='same-origin'||!req.session?.csrfToken||req.headers['x-csrf-token']!==req.session.csrfToken||!valid(req.body?.page)||!user(req)||!host.replacementAllowed())throw Error('replacement-denied');
+-   if(req.path==='/reauthenticate') {
+-    if(!exact(req.body,['page','password'])||typeof req.body.password!=='string'||!req.body.password||req.body.password.length>512)throw Error('reauthentication-shape');
+-    const assertCurrent=()=>{if(!host.replacementAllowed())throw Error('reauthentication-capture-started');return pageFence.assertIdleDocument(req,req.body.page);};
+-    const binding=assertCurrent();
+-    await pinnedAuthorization.reauthenticateDocument(req,binding,req.body.password,assertCurrent);
+-    return res.status(204).end();
+-   }
+    if(!exact(req.body,['page','secret'])||!valid(req.body.secret))throw Error('replacement-shape');
+    const {page,secret}=req.body,who=user(req);let record=records.get(who);
+    if(req.path==='/arm') {
+--- a/public/scripts/stsync-page-replacement.js
++++ b/public/scripts/stsync-page-replacement.js
+@@ -13,28 +13,6 @@
+  const headers=getRequestHeaders();
+  const arm=await fetch('/api/stsync-page-replacement/arm',{method:'POST',credentials:'same-origin',cache:'no-store',headers,body:JSON.stringify(saved)});
+  if(!arm.ok)throw Error('replacement-arm-denied');
+- if(document.querySelector('meta[name="stsync-account-mode"]')?.content!=='single'){
+- const renewButton=document.createElement('button');renewButton.type='button';renewButton.className='menu_button';renewButton.textContent='验证接续';renewButton.style.cssText='position:fixed;bottom:8px;right:8px;z-index:9999';
+- const dialog=document.createElement('dialog');
+- dialog.innerHTML='<form method="dialog"><p>输入当前账号密码</p><input type="password" autocomplete="current-password" required aria-label="账号密码"><p role="status"></p><button type="submit">验证</button><button type="button">取消</button></form>';
+- const form=dialog.querySelector('form'),passwordInput=dialog.querySelector('input'),status=dialog.querySelector('[role="status"]'),cancelButton=dialog.querySelector('button[type="button"]');
+- cancelButton.onclick=()=>{passwordInput.value='';dialog.close();};
+- renewButton.onclick=()=>{status.textContent='';passwordInput.value='';dialog.showModal();passwordInput.focus();};
+- dialog.addEventListener('close',()=>{passwordInput.value='';});
+- form.addEventListener('submit',async event=>{
+-  event.preventDefault();
+-  try {
+-   assertOfflinePageReplacementIdle();
+-   const password=passwordInput.value;passwordInput.value='';
+-   if(!password)return;
+-   const result=await fetch('/api/stsync-page-replacement/reauthenticate',{method:'POST',credentials:'same-origin',cache:'no-store',headers:getRequestHeaders(),body:JSON.stringify({page,password})});
+-   if(!result.ok)throw Error('reauthentication-denied');
+-   status.textContent='验证完成，请在手机重试接续。';
+-  }catch{status.textContent='验证未完成，请检查密码、连接状态，或等待当前操作完成。';}
+- });
+- document.body.append(renewButton,dialog);
+- }
+-
+  let hidden=false;
+  const guardCodes=new Set(['replacement-browser-busy','replacement-save-busy','replacement-generation-busy','replacement-edit-busy','replacement-cache-busy','replacement-storage-busy','replacement-account-busy','replacement-draft-busy','replacement-events-busy']);
+  addEventListener('beforeunload',event=>{try{assertOfflinePageReplacementIdle();}catch(error){console.warn('ST-Sync: '+(guardCodes.has(error?.message)?error.message:'replacement-scope-blocked'));event.preventDefault();event.returnValue='';}});
+--- a/src/stsync/page-fence.mjs
++++ b/src/stsync/page-fence.mjs
+@@ -49,7 +49,7 @@
+         if (pinnedAuthorization.enabled) pinnedAuthorization.bindDocument(request, { bootId: this.#bootId, document: token, user, session });
+         this.#documents.set(token, { session, user, retired:false, active:0, uncertain:false });
+         // Both inserted values are constants or random base64url, not user input.
+-        return html.replace('<head>', `<head>\n<meta name="stsync-account-mode" content="${pinnedAuthorization.accountMode}">\n<meta name="${META}" content="${token}">${controlTransport ? `\n<meta name="stsync-control-boot" content="${this.#bootId}">` : ''}`);
++        return html.replace('<head>', `<head>\n<meta name="${META}" content="${token}">${controlTransport ? `\n<meta name="stsync-control-boot" content="${this.#bootId}">` : ''}`);
+     }
+
+     // Trusted server lookup only; never serialized as a capability.

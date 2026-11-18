@@ -6,13 +6,32 @@ import vm from 'node:vm';
 const root=process.env.STSYNC_PATCHED_TREE;
 const auth=fs.readFileSync(path.join(root,'src/stsync/pinned-authorization.mjs'),'utf8');
 const main=fs.readFileSync(path.join(root,'src/server-main.js'),'utf8');
-const classifier=auth.slice(auth.indexOf('function needsPasswordLogin('),auth.indexOf('function observeRequest('));
-function context(){const c={enabled:true,state:'ready',sessions:new Map(),Date,request:{user:{profile:{handle:'alice'}},session:{stsyncAuthorization:'old-boot'}}};vm.createContext(c);vm.runInContext(classifier,c);return c;}
-test('missing prior-boot grant needs password without mutating ordinary session',()=>{const c=context();const before=JSON.stringify(c.request);assert.equal(c.needsPasswordLogin(c.request),true);assert.equal(JSON.stringify(c.request),before);});
-test('only expired ordinary sessions request login; live session and terminal host do not',()=>{const c=context();c.sessions.set('old-boot',{sessionExpires:Date.now()+10000});assert.equal(c.needsPasswordLogin(c.request),false);c.sessions.set('old-boot',{sessionExpires:0});assert.equal(c.needsPasswordLogin(c.request),true);c.state='terminal';assert.equal(c.needsPasswordLogin(c.request),false);});
-test('ordinary session expiry revokes grant without terminating host',()=>{const c=context();let revoked;Object.assign(c,{revoke:r=>{revoked=r;c.sessions.delete('old-boot');},record(){assert.fail('expired grant must not reach record');}});const record={sessionExpires:0};c.sessions.set('old-boot',record);vm.runInContext(auth.slice(auth.indexOf('function observeRequest('),auth.indexOf('function bindDocument(')),c);assert.equal(c.observeRequest(c.request),false);assert.equal(revoked,record);assert.equal(c.state,'ready');});
-const start=main.indexOf('    // A normal login cookie');const end=main.indexOf('    if (stsyncPageReplacement?.gate',start);const guard=main.slice(start,end);
-for(const [name,documents,allowed,needs,expected] of [['new-boot',0,true,true,true],['live-grant',0,true,false,false],['existing-document',1,true,true,false],['retired-history',2,true,true,false],['capture',0,false,true,false]])test('root recovery classification '+name,()=>{let redirect;const c={request:{},stsyncPrivateHost:{replacementAllowed:()=>allowed},stsyncPageFence:{diagnostic:{documents}},pinnedAuthorization:{needsPasswordLogin:()=>needs},response:{set(){return this;},redirect(value){redirect=value;}}};vm.runInNewContext('(function(){'+guard+'})()',c);assert.equal(redirect,expected?'/login':undefined);});
+
+test('normal upstream login state needs no additional root password redirect',()=>{
+ assert.equal(main.includes('needsPasswordLogin'),false);
+ assert.equal(auth.includes('reauthenticateDocument'),false);
+ assert.equal(auth.includes('expireCapture'),false);
+ assert.ok(main.includes('if (stsyncPageReplacement?.gate(request,response)) return;'));
+});
+test('verified-session integration follows actual storage, enabled and version checks',()=>{
+ const users=fs.readFileSync(path.join(root,'src/users.js'),'utf8');
+ const start=users.indexOf('export async function setUserDataMiddleware(');
+ const source=users.slice(start,users.indexOf('export function requireLoginMiddleware',start));
+ const accept=source.indexOf('pinnedAuthorization.acceptVerifiedSession(request, user)');
+ assert.ok(accept>source.indexOf('await storage.getItem(toKey(handle))'));
+ assert.ok(accept>source.indexOf('if (!user.enabled)'));
+ assert.ok(accept>source.indexOf('request.session.version !== getAccountVersion(user)'));
+ assert.ok(accept>source.indexOf('profile: user'));
+ const login=fs.readFileSync(path.join(root,'src/endpoints/users-public.js'),'utf8');
+ assert.ok(login.indexOf('pinnedAuthorization.acceptVerifiedLogin(request, user)')>login.indexOf('user.password !== getPasswordHash(request.body.password, user.salt)'));
+});
+test('ordinary session expiry revokes its local document binding',()=>{
+ const c={enabled:true,state:'ready',sessions:new Map(),Date,request:{session:{stsyncAuthorization:'expired'}},record(){assert.fail('expired session must not reach record');}};
+ let revoked;Object.assign(c,{revoke:r=>{revoked=r;c.sessions.delete('expired');}});
+ const record={sessionExpires:0};c.sessions.set('expired',record);
+ vm.createContext(c);vm.runInContext(auth.slice(auth.indexOf('function observeRequest('),auth.indexOf('function bindDocument(')),c);
+ assert.equal(c.observeRequest(c.request),false);assert.equal(revoked,record);
+});
 
 test('beforeunload warning emits only fixed codes and preserves blocking',()=>{
  const source=fs.readFileSync(path.join(root,'public/scripts/stsync-page-replacement.js'),'utf8');const code=source.slice(source.indexOf(' const guardCodes='),source.indexOf(" addEventListener('pagehide'"));
