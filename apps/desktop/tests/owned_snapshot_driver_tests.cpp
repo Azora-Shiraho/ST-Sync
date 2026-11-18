@@ -216,3 +216,19 @@ STSYNC_TEST(vss_requester_unknown_source_drain_forbids_abort_delete_release) {
     STSYNC_CHECK_EQ(backend.releases, 0U);
 }
 
+
+STSYNC_TEST(vss_journal_failure_preserves_first_fault_and_denies_completion) {
+    for(const auto stage:{VssRequesterStage::Capture,VssRequesterStage::Inspect,VssRequesterStage::Initial}){
+        SnapshotTransactionResult result;result.cleanup_confirmed=true;
+        result.failed_stage=stage;result.hresult=stage==VssRequesterStage::Inspect?0:0x80004004U;
+        const auto original=result.hresult;
+        result.journal_confirmation_failed();
+        STSYNC_CHECK(result.failed_stage==stage&&result.hresult==original);
+        STSYNC_CHECK(!result.cleanup_confirmed&&result.retained_for_reconciliation);
+    }
+    SnapshotTransactionResult otherwiseSuccessful;otherwiseSuccessful.cleanup_confirmed=true;
+    otherwiseSuccessful.journal_confirmation_failed();
+    STSYNC_CHECK(otherwiseSuccessful.failed_stage==VssRequesterStage::ConfirmAbsent);
+    STSYNC_CHECK(otherwiseSuccessful.hresult==0x80004005U);
+    STSYNC_CHECK(!otherwiseSuccessful.cleanup_confirmed&&otherwiseSuccessful.retained_for_reconciliation);
+}

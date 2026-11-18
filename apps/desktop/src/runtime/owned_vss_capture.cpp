@@ -226,10 +226,7 @@ static SnapshotTransactionResult run_owned_vss_capture_impl(
         if (result.cleanup_confirmed && !backend.finish_journal()) {
             // Native deletion is known, but durable accounting is unresolved.
             // Do not report a fully completed diagnostic or usable capture.
-            result.cleanup_confirmed = false;
-            result.retained_for_reconciliation = true;
-            result.failed_stage = VssRequesterStage::ConfirmAbsent;
-            result.hresult = raw(E_FAIL);
+            result.journal_confirmation_failed();
         }
         return result;
     }

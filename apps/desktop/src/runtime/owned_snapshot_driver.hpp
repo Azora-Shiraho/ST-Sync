@@ -16,6 +16,15 @@ struct SnapshotTransactionResult {
     bool creation_finished{}, metadata_matched{}, stop_requested{};
     bool capture_attempted{}, capture_succeeded{};
     bool cleanup_confirmed{}, retained_for_reconciliation{};
+    void journal_confirmation_failed() noexcept {
+        cleanup_confirmed=false;
+        retained_for_reconciliation=true;
+        // A failed terminal record cannot replace the original native failure.
+        if(failed_stage==VssRequesterStage::Initial&&hresult==0){
+            failed_stage=VssRequesterStage::ConfirmAbsent;
+            hresult=0x80004005U;
+        }
+    }
 };
 struct SnapshotCaptureOutcome {
     std::uint32_t hresult{};
