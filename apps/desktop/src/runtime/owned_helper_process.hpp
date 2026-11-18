@@ -11,10 +11,24 @@ namespace stsync::desktop {
 // Capture accepts only a held lifecycle and never grants publication authority.
 // Owning worker thread only, one-shot; no restart, force-kill or PID reopen.
 class HelperLifecycleCustody;
+class PreparedOwnedHelper final {
+public:
+    ~PreparedOwnedHelper();
+    PreparedOwnedHelper(const PreparedOwnedHelper&) = delete;
+    PreparedOwnedHelper& operator=(const PreparedOwnedHelper&) = delete;
+private:
+    friend class OwnedHelperProcess;
+    struct Impl;
+    explicit PreparedOwnedHelper(std::unique_ptr<Impl>);
+    std::unique_ptr<Impl> impl_;
+};
 class OwnedHelperProcess final {
 public:
     // Read-only admission check; never adjusts privileges or launches UAC.
     static bool capture_permissions_available(std::string& error);
+    // Launch only the fixed sibling via UAC before acquiring any source hold.
+    // Preparation conveys no source paths, recovery handles or capture grant.
+    static std::shared_ptr<PreparedOwnedHelper> prepare_elevated_capture(std::string& error);
     enum class State { Disabled, NotStarted, Running, RevokedUnknown, ExitedUnqualified };
     struct Options {
         bool diagnostic_transport_enabled = false;
@@ -23,6 +37,7 @@ public:
         std::filesystem::path executable;
         std::string binding;
         std::chrono::steady_clock::time_point deadline;
+        std::shared_ptr<PreparedOwnedHelper> prepared;
     };
     static std::unique_ptr<OwnedHelperProcess> start(const Options&,
         std::function<bool()> current, std::string& error);

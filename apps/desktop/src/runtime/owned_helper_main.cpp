@@ -66,23 +66,42 @@ int wmain(int argc, wchar_t** argv) {
     using namespace stsync::desktop;
     if(argc!=7)return 64;
     const bool recovery=std::wstring(argv[1])==L"--recovery-diagnostic";
-    const bool capture=std::wstring(argv[1])==L"--capture-tree";
+    const bool prepared=std::wstring(argv[1])==L"--prepare-capture";
+    const bool capture=prepared||std::wstring(argv[1])==L"--capture-tree";
     if(!capture&&!recovery&&std::wstring(argv[1])!=L"--transport-diagnostic")return 64;
     unsigned long long pid{}, born{}, expiry{};
     if (!helper_parse_unsigned(argv[3], pid) || pid == 0 || pid > std::numeric_limits<std::uint32_t>::max() ||
         !helper_parse_unsigned(argv[4], born) || born == 0 || !helper_parse_unsigned(argv[5], expiry)) return 64;
     const auto now = GetTickCount64();
-    if (expiry <= now || expiry - now > 30000) return 65;
+    if (expiry <= now || expiry - now > (prepared?300000ULL:30000ULL)) return 65;
     std::string address, binding;
     for (const auto c : std::wstring(argv[2])) { if (c > 127) return 64; address += static_cast<char>(c); }
     for (const auto c : std::wstring(argv[6])) { if (c > 127) return 64; binding += static_cast<char>(c); }
     if (!helper_valid_binding(binding)) return 64;
     // Establish local monotonic cutoff BEFORE connect; never renew after I/O.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(expiry - now);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(expiry - now);
     std::string error;
-    auto pipe = WindowsPrivatePipe::connect_parent(address, static_cast<std::uint32_t>(pid), born, error);
+    auto pipe = WindowsPrivatePipe::connect_parent(address, static_cast<std::uint32_t>(pid), born, error,prepared);
     if (!pipe) return 66;
-    HelperCaptureChannel channel(std::move(pipe), HelperCaptureChannel::Side::Helper, binding, deadline);
+    if(prepared) {
+        // No COM, source access or recovery custody before authenticated arm.
+        // The source hold starts only after UAC and this permission check finish.
+        if(!OwnedHelperProcess::capture_permissions_available(error)||
+           !pipe->send_line("ready "+binding,30000,error))return 66;
+        std::string arm;
+        if(!pipe->receive_line(arm,30000,error)||GetTickCount64()>=expiry||
+           !arm.starts_with("arm ")||arm.size()<70||arm[68]!=' ')return 66;
+        const auto next_binding=arm.substr(4,64);
+        const auto expiry_text=arm.substr(69);
+        unsigned long long capture_expiry{};
+        if(!helper_valid_binding(next_binding)||
+           !helper_parse_unsigned(std::wstring(expiry_text.begin(),expiry_text.end()),capture_expiry))return 66;
+        const auto armed_at=GetTickCount64();
+        if(capture_expiry<=armed_at||capture_expiry-armed_at>30000)return 65;
+        binding=next_binding;
+        deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(capture_expiry-armed_at);
+    }
+    HelperCaptureChannel channel(std::move(pipe), HelperCaptureChannel::Side::Helper, binding, deadline,prepared);
     if(capture){
         const auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         if(FAILED(hr))return 76;

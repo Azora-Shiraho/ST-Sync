@@ -1163,8 +1163,10 @@ bool NativeConnectionDialog::startLocalCompleteCapture(TaskController& tasks, co
         return false;
     }
     m_session->set_local_bootstrap_result_handler(std::move(completion));
-    if (m_session->start_local_bootstrap_capture(*m_runner, tasks, m_shares, user, prepare, error)) return true;
-    m_session->set_local_bootstrap_result_handler({});
+    const QPointer<NativeSession> session(m_session);
+    if (session->start_local_bootstrap_capture(*m_runner, tasks, m_shares, user, prepare, error)) return true;
+    // UAC may dispatch events that destroy this dialog or replace its session.
+    if(session&&!session->file_busy())session->set_local_bootstrap_result_handler({});
     return false;
 }
 

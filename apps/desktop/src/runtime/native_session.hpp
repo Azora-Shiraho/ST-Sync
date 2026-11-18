@@ -174,6 +174,8 @@ private:
         const stsync::protocol::BootstrapMessage& request, QString* error);
     QPointer<ManagedSourcePause> m_bootstrap_pause;
     std::unique_ptr<ManagedLiveSourceHold> m_bootstrap_live_hold;
+    std::shared_ptr<PreparedOwnedHelper> m_prepared_capture_helper;
+    std::uint64_t m_capture_preparation_generation = 0;
     std::unique_ptr<NativeBootstrapSource> m_bootstrap;
     stsync::protocol::BootstrapMessage m_bootstrap_prepare, m_bootstrap_ready;
     NativeShareMapping m_bootstrap_mapping;

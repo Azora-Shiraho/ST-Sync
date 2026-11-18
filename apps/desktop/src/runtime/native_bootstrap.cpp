@@ -691,7 +691,8 @@ bool NativeBootstrapSource::build_validation_copy_impl(const NativeShareMapping&
 #endif
 #endif
 bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const NativeShareMapping& mapping,
-        const QJsonObject& prepare, const QString& recovery_parent_path, QString* error) {
+        const QJsonObject& prepare, const QString& recovery_parent_path, QString* error,
+        std::shared_ptr<PreparedOwnedHelper> prepared_helper) {
     if(QThread::currentThread()!=hold.thread() || busy())
         return reject(error, QStringLiteral("捕获必须从持有会话所属线程发起且不能重复。"));
     if(prepare["version"].toInt()!=2 || prepare["tree_policy"]!="preserve-dependencies-v1" ||
@@ -721,6 +722,7 @@ bool NativeBootstrapSource::start_captured(ManagedLiveSourceHold& hold, const Na
     const auto program_verifier=hold.helper_program_verifier(binding);
     if(!program_verifier)return reject(error,QStringLiteral("捕获前程序保护与完整核验清单不可用。"));
     OwnedHelperProcess::Options options;
+    options.prepared=std::move(prepared_helper);
     options.diagnostic_transport_enabled=true; options.capture_tree_enabled=true;
     options.binding=binding;
     const auto deadline=hold.helper_capture_deadline(binding);

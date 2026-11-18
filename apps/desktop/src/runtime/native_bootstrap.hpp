@@ -18,6 +18,7 @@ namespace stsync::desktop {
 class ManagedSourcePause;
 class ManagedLiveSourceHold;
 class ManagedSnapshotVerifier;
+class PreparedOwnedHelper;
 // Independent bootstrap index. Only a completed index is readable. The index
 // contains no live credentials and never becomes a daily-sync manifest.
 class NativeBootstrapSource {
@@ -32,7 +33,8 @@ public:
     // Capture resource input is created internally from the owned helper only.
     // It does not authorize publication of a captured private index.
     bool start_captured(ManagedLiveSourceHold& hold, const NativeShareMapping& mapping,
-                        const QJsonObject& prepare, const QString& recovery_parent_path, QString* error);
+                        const QJsonObject& prepare, const QString& recovery_parent_path, QString* error,
+                        std::shared_ptr<PreparedOwnedHelper> prepared_helper = {});
     // Live in-memory provenance from the authenticated held export only.
     // This getter does not confer publication authority and never trusts disk.
     bool captured_browser_state(const NativeShareMapping& mapping, const QString& snapshot,

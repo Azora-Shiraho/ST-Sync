@@ -18,8 +18,22 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shellapi.h>
+#include <objbase.h>
 #endif
 namespace stsync::desktop {
+struct PreparedOwnedHelper::Impl {
+    std::atomic_bool claimed{false};
+    std::unique_ptr<WindowsPrivatePipe> pipe;
+    std::filesystem::path executable;
+    std::string nonce;
+#ifdef _WIN32
+    HANDLE process = nullptr;
+    ~Impl() { if (pipe) pipe->close(); if (process) CloseHandle(process); }
+#endif
+};
+PreparedOwnedHelper::PreparedOwnedHelper(std::unique_ptr<Impl> p) : impl_(std::move(p)) {}
+PreparedOwnedHelper::~PreparedOwnedHelper() = default;
 bool OwnedHelperProcess::capture_permissions_available(std::string& error) {
     error.clear();
 #ifdef _WIN32
@@ -66,6 +80,7 @@ struct OwnedHelperProcess::Impl {
     State state = State::NotStarted;
     bool child_started=false;
     bool capture_mode=false, capture_started=false;
+    bool pull_recovery_handles=false;
     CaptureJob capture_job;
     snapshot::SourceDirectoryIdentity source_identity;
     std::shared_ptr<HelperLifecycleCustody> lifecycle;
@@ -89,7 +104,7 @@ OwnedHelperProcess::OwnedHelperProcess(std::unique_ptr<Impl> p) : impl_(std::mov
 OwnedHelperProcess::~OwnedHelperProcess() {
     cancel();
     if(impl_&&impl_->recovery&&impl_->child_started&&poll()!=State::ExitedUnqualified){
-        // Bounded one resource-mode launch per controller process. Preserve the
+        // Preserve the one held job's resource custody, including the
         // original lock and real process handle if exit cannot be confirmed.
         // No force-kill, PID reopen, remote-handle close, or false drain receipt.
         if(impl_->lifecycle&&!impl_->lifecycle->process_ended())impl_->lifecycle->unknown();
@@ -109,6 +124,51 @@ std::uint64_t born(HANDLE h) {
 }
 }
 #endif
+std::shared_ptr<PreparedOwnedHelper> OwnedHelperProcess::prepare_elevated_capture(std::string& error) {
+    error.clear();
+#ifndef _WIN32
+    error="snapshot-windows-required";return {};
+#else
+    const auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    if(FAILED(com)){error="snapshot-elevation-com-unavailable";return {};}
+    struct ComScope { ~ComScope(){CoUninitialize();} } com_scope;
+    std::array<wchar_t,32768> image{};
+    const auto length=GetModuleFileNameW(nullptr,image.data(),static_cast<DWORD>(image.size()));
+    if(!length||length>=image.size()){error="helper-controller-image-unavailable";return {};}
+    auto p=std::make_unique<PreparedOwnedHelper::Impl>();
+    p->executable=std::filesystem::path(std::wstring(image.data(),length)).parent_path()/L"stsync_owned_helper_diagnostic.exe";
+    p->pipe=WindowsPrivatePipe::create(error);if(!p->pipe)return {};
+    const auto ticks=born(GetCurrentProcess());
+    if(!ticks){error="parent identity unavailable";return {};}
+    const auto address=p->pipe->address();p->nonce=address.substr(address.size()-64);
+    // UAC time is outside the source hold. The idle helper has no resources and
+    // exits on disconnect; arming later supplies the original, unrenewed cutoff.
+    const auto expiry=GetTickCount64()+300000;
+    const std::wstring parameters=L"--prepare-capture "+std::wstring(address.begin(),address.end())+L" "+
+        std::to_wstring(GetCurrentProcessId())+L" "+std::to_wstring(ticks)+L" "+std::to_wstring(expiry)+L" "+
+        std::wstring(p->nonce.begin(),p->nonce.end());
+    const auto executable=p->executable.wstring();
+    const auto directory=p->executable.parent_path().wstring();
+    SHELLEXECUTEINFOW launch{};launch.cbSize=sizeof(launch);
+    launch.fMask=SEE_MASK_NOCLOSEPROCESS|SEE_MASK_NOASYNC|SEE_MASK_FLAG_NO_UI;
+    launch.lpVerb=L"runas";launch.lpFile=executable.c_str();launch.lpParameters=parameters.c_str();
+    launch.lpDirectory=directory.c_str();launch.nShow=SW_HIDE;
+    if(!ShellExecuteExW(&launch)) {
+        const auto code=GetLastError();
+        error=code==ERROR_CANCELLED?"snapshot-elevation-cancelled":"snapshot-elevation-failed: "+std::to_string(code);
+        return {};
+    }
+    p->process=launch.hProcess;
+    const auto child_born=p->process?born(p->process):0;
+    std::string ready;
+    if(!child_born||GetTickCount64()>=expiry||
+       !p->pipe->accept_owned_child(p->process,child_born,30000,error)||
+       !p->pipe->receive_line(ready,30000,error)||ready!="ready "+p->nonce) {
+        if(error.empty())error="snapshot-elevation-handshake-failed";return {};
+    }
+    return std::shared_ptr<PreparedOwnedHelper>(new PreparedOwnedHelper(std::move(p)));
+#endif
+}
 std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start(const Options& o,
         std::function<bool()> current,std::string& error) {
     return start_impl(o,{},std::move(current),error);
@@ -154,14 +214,22 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_impl(const Options
             (std::filesystem::path(std::wstring(image.data(),length)).parent_path()/L"stsync_owned_helper_diagnostic.exe").lexically_normal()){
             error="recovery helper must be the fixed controller sibling";return {};
         }
-        static std::atomic_bool launched{};
-        if(launched.exchange(true)){error="recovery diagnostic is one-shot";return {};}
+        if(!o.capture_tree_enabled) {
+            static std::atomic_bool launched{};
+            if(launched.exchange(true)){error="recovery diagnostic is one-shot";return {};}
+        }
+        // Real capture is single-use per held lifecycle, not per GUI process.
+        // A new job still needs fresh admission, binding and retained custody.
     }
     const auto boot_expiry = GetTickCount64() + static_cast<ULONGLONG>(ms);
     auto p = std::make_unique<Impl>();
     p->capture_mode=o.capture_tree_enabled;
     p->lifecycle=std::move(lifecycle);p->current = std::move(current); p->deadline = o.deadline;p->recovery=std::move(recovery);
-    auto pipe = WindowsPrivatePipe::create(error);
+    auto prepared=o.prepared;
+    if(prepared && (!o.capture_tree_enabled || !prepared->impl_ ||
+       prepared->impl_->executable.lexically_normal()!=o.executable.lexically_normal() ||
+       prepared->impl_->claimed.exchange(true))) {error="prepared helper unavailable";return {};}
+    auto pipe = prepared?std::move(prepared->impl_->pipe):WindowsPrivatePipe::create(error);
     if (!pipe) return {};
     const auto exe = o.executable.wstring();
     // Explicit lpApplicationName, no shell/PATH resolution and no inherited handles.
@@ -175,25 +243,32 @@ std::unique_ptr<OwnedHelperProcess> OwnedHelperProcess::start_impl(const Options
         L" " + std::wstring(o.binding.begin(), o.binding.end());
     auto result = std::unique_ptr<OwnedHelperProcess>(new OwnedHelperProcess(std::move(p)));
     STARTUPINFOW si{}; si.cb = sizeof(si); PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+    if(prepared) {
+        pi.hProcess=std::exchange(prepared->impl_->process,nullptr);
+        result->impl_->pull_recovery_handles=true;
+    } else if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
             nullptr, o.executable.parent_path().c_str(), &si, &pi)) {
         error = "helper CreateProcess failed: " + std::to_string(GetLastError()); return {};
     }
     result->impl_->process = pi.hProcess;result->impl_->child_started=true;
     if(result->impl_->lifecycle){result->impl_->lifecycle->started();result->impl_->lifecycle->observe_process(pi.hProcess);}
-    CloseHandle(pi.hThread);
+    if(pi.hThread)CloseHandle(pi.hThread);
     result->impl_->state = State::Running;
     const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(o.deadline - std::chrono::steady_clock::now()).count();
     const auto child_born = born(pi.hProcess);
     if (!child_born || remaining <= 0 || !result->impl_->live_policy() ||
-        !pipe->accept_owned_child(pi.hProcess, child_born, static_cast<std::uint32_t>(std::min<std::int64_t>(remaining, 30000)), error)) {
+        (!prepared && !pipe->accept_owned_child(pi.hProcess, child_born, static_cast<std::uint32_t>(std::min<std::int64_t>(remaining, 30000)), error))) {
         pipe->close(); result->cancel();
         if (error.empty()) error = "helper startup revoked";
         // Return custody even on partial launch; caller must poll, not retry.
         return result;
     }
+    if(prepared && !pipe->send_line("arm "+o.binding+" "+std::to_string(boot_expiry),
+            static_cast<std::uint32_t>(std::min<std::int64_t>(remaining,30000)),error)) {
+        pipe->close();result->cancel();return result;
+    }
     result->impl_->channel = std::make_unique<HelperCaptureChannel>(std::move(pipe),
-        HelperCaptureChannel::Side::Controller, o.binding, o.deadline);
+        HelperCaptureChannel::Side::Controller, o.binding, o.deadline,result->impl_->pull_recovery_handles);
     return result;
 #endif
 }
@@ -228,6 +303,14 @@ bool OwnedHelperProcess::serve_recovery_custody() {
         if(!p.live_policy()||!p.process||WaitForSingleObject(p.process,0)!=WAIT_TIMEOUT||!p.transfer.begin())return {}; // Before either native duplicate; irreversible.
         snapshot::copy_detail::RecoveryCustodyWire observed;
         if(!detail::observe_recovery_handles(p.recovery->directory_,p.recovery->lock_,observed))return {};
+        // The elevated helper pulls from its authenticated, retained parent.
+        // The UI never obtains PROCESS_DUP_HANDLE access to the elevated child.
+        if(p.pull_recovery_handles) {
+            observed.directory=reinterpret_cast<std::uintptr_t>(p.recovery->directory_);
+            observed.lock=reinterpret_cast<std::uintptr_t>(p.recovery->lock_);
+            if(!p.live_policy()||!snapshot::copy_detail::valid_recovery_custody(observed))return {};
+            return observed;
+        }
         HANDLE directory{},lock{};
         if(!DuplicateHandle(GetCurrentProcess(),p.recovery->directory_,p.process,&directory,0,FALSE,DUPLICATE_SAME_ACCESS))return {};
         if(!DuplicateHandle(GetCurrentProcess(),p.recovery->lock_,p.process,&lock,0,FALSE,DUPLICATE_SAME_ACCESS))return {};

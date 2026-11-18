@@ -14,17 +14,22 @@ public:
     // the retained server process creation time; this is transport identity,
     // never a source/publication grant. No network paths or reconnects.
     static std::unique_ptr<WindowsPrivatePipe> connect_parent(const std::string& address,
-        std::uint32_t parent_pid, std::uint64_t parent_creation_ticks, std::string& error);
+        std::uint32_t parent_pid, std::uint64_t parent_creation_ticks, std::string& error,
+        bool permit_handle_pull = false);
     ~WindowsPrivatePipe();
     WindowsPrivatePipe(const WindowsPrivatePipe&) = delete;
     WindowsPrivatePipe& operator=(const WindowsPrivatePipe&) = delete;
     const std::string& address() const;
-    // owned_process must be the retained handle returned by CreateProcess, not
+    // owned_process must be the retained handle returned by CreateProcess or
+    // ShellExecuteEx with SEE_MASK_NOCLOSEPROCESS, not
     // a handle reopened using an untrusted PID. This method duplicates it.
     bool accept_owned_child(void* owned_process, std::uint64_t creation_ticks,
                             std::uint32_t timeout_ms, std::string& error);
     bool send_line(std::string_view json, std::uint32_t timeout_ms, std::string& error);
     bool receive_line(std::string& json, std::uint32_t timeout_ms, std::string& error);
+    // Helper-only opt-in: copy a handle from the retained authenticated parent.
+    // The returned value is locally owned; no PID reopen or remote handle close.
+    std::uint64_t duplicate_peer_handle(std::uint64_t handle, std::string& error);
     void close();
 private:
     struct Impl;

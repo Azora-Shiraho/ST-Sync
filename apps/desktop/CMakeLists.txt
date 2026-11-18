@@ -154,7 +154,7 @@ function(stsync_configure_desktop_support target)
     # variable, and the project builds with warnings as errors in the strict run.
     target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
     if(WIN32)
-        target_link_libraries(${target} PRIVATE Crypt32 Ncrypt Advapi32 Bcrypt)
+        target_link_libraries(${target} PRIVATE Crypt32 Ncrypt Advapi32 Bcrypt Shell32 Ole32)
     endif()
 
     set_target_properties(${target} PROPERTIES
@@ -209,14 +209,14 @@ if(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC AND WIN32)
         src/runtime/owned_helper_main.cpp src/runtime/owned_helper_process.cpp src/runtime/helper_lifecycle_custody.cpp)
     target_include_directories(stsync_owned_helper_diagnostic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(stsync_owned_helper_diagnostic PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(stsync_owned_helper_diagnostic PRIVATE stsync_owned_vss_helper_runtime Advapi32 Bcrypt Ole32)
+    target_link_libraries(stsync_owned_helper_diagnostic PRIVATE stsync_owned_vss_helper_runtime Advapi32 Bcrypt Ole32 Shell32)
     set_target_properties(stsync_owned_helper_diagnostic PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     add_executable(stsync_recovery_custody_native_probe EXCLUDE_FROM_ALL
         tests/recovery_custody_native_probe.cpp src/runtime/owned_helper_process.cpp src/runtime/helper_lifecycle_custody.cpp
         src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp src/runtime/windows_private_pipe.cpp)
     target_include_directories(stsync_recovery_custody_native_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(stsync_recovery_custody_native_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(stsync_recovery_custody_native_probe PRIVATE Advapi32 Bcrypt)
+    target_link_libraries(stsync_recovery_custody_native_probe PRIVATE Advapi32 Bcrypt Shell32 Ole32)
     set_target_properties(stsync_recovery_custody_native_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     add_dependencies(stsync_recovery_custody_native_probe stsync_owned_helper_diagnostic)
 endif()

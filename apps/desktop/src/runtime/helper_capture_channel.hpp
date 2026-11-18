@@ -23,7 +23,8 @@ class HelperCaptureChannel final {
 public:
     enum class Side { Controller, Helper };
     HelperCaptureChannel(std::unique_ptr<WindowsPrivatePipe>, Side,
-        std::string binding_sha256, std::chrono::steady_clock::time_point deadline);
+        std::string binding_sha256, std::chrono::steady_clock::time_point deadline,
+        bool pull_recovery_handles = false);
     ~HelperCaptureChannel();
     HelperCaptureChannel(const HelperCaptureChannel&) = delete;
     HelperCaptureChannel& operator=(const HelperCaptureChannel&) = delete;
@@ -82,6 +83,7 @@ private:
     std::string identity_frame() const;
     std::unique_ptr<WindowsPrivatePipe> pipe_;
     const Side side_;
+    const bool pull_recovery_handles_;
     const std::string binding_;
     const std::chrono::steady_clock::time_point deadline_;
     std::uint64_t sequence_ = 1;

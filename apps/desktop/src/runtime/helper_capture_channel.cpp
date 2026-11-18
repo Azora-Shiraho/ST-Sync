@@ -2,11 +2,22 @@
 #include <algorithm>
 #include <limits>
 #include <utility>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 namespace stsync::desktop {
 namespace { bool valid_snapshot_point(std::string_view); }
 HelperCaptureChannel::HelperCaptureChannel(std::unique_ptr<WindowsPrivatePipe> pipe,
-        Side side, std::string binding, std::chrono::steady_clock::time_point deadline)
-    : pipe_(std::move(pipe)), side_(side), binding_(std::move(binding)), deadline_(deadline) {
+        Side side, std::string binding, std::chrono::steady_clock::time_point deadline,
+        bool pull_recovery_handles)
+    : pipe_(std::move(pipe)), side_(side), pull_recovery_handles_(pull_recovery_handles),
+      binding_(std::move(binding)), deadline_(deadline) {
     if (!pipe_ || binding_.size() != 64 ||
         !std::all_of(binding_.begin(), binding_.end(), [](char c) {
             return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
@@ -159,7 +170,8 @@ bool HelperCaptureChannel::serve_source_identity(const snapshot::SourceDirectory
 
 namespace stsync::desktop {
 std::string HelperCaptureChannel::recovery_frame() const {
-    return "{\"binding\":\""+binding_+"\",\"kind\":\"recovery-custody\",\"sequence\":\""+
+    return "{\"binding\":\""+binding_+"\",\"kind\":\""+
+        (pull_recovery_handles_ ? "recovery-source-custody" : "recovery-custody")+"\",\"sequence\":\""+
         std::to_string(sequence_)+"\",\"version\":1}";
 }
 std::unique_ptr<ReceivedRecoveryCustody> HelperCaptureChannel::request_recovery_custody() {
@@ -172,9 +184,34 @@ std::unique_ptr<ReceivedRecoveryCustody> HelperCaptureChannel::request_recovery_
         if(!wait||!pipe_->receive_line(response,wait,error)||!current()){revoke();return {};}
         const auto prefix=recovery_frame().substr(0,recovery_frame().size()-1)+",\"custody\":\"";
         if(!response.starts_with(prefix)||!response.ends_with("\"}")||response.size()!=prefix.size()+118){revoke();return {};}
-        const auto wire=snapshot::copy_detail::parse_recovery_custody(response.substr(prefix.size(),116));
+        auto wire=snapshot::copy_detail::parse_recovery_custody(response.substr(prefix.size(),116));
         if(!wire){revoke();return {};}
+        // Only handles actually duplicated into this process are locally owned.
+        // Source numeric values remain in the authenticated parent's table.
+#ifdef _WIN32
+        struct PulledHandles {
+            HANDLE directory{}, lock{};
+            ~PulledHandles() { if(lock)CloseHandle(lock); if(directory)CloseHandle(directory); }
+            void release() noexcept { directory=nullptr; lock=nullptr; }
+        } pulled;
+        if(pull_recovery_handles_) {
+            const auto directory=pipe_->duplicate_peer_handle(wire->directory,error);
+            if(!directory){revoke();return {};}
+            pulled.directory=reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(directory));
+            if(!current()){revoke();return {};}
+            const auto lock=pipe_->duplicate_peer_handle(wire->lock,error);
+            if(!lock){revoke();return {};}
+            pulled.lock=reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(lock));
+            if(!current()){revoke();return {};}
+            wire->directory=directory; wire->lock=lock;
+        }
+#else
+        if(pull_recovery_handles_){revoke();return {};}
+#endif
         auto result=ReceivedRecoveryCustody::accept(*wire,recovery_revoked_,deadline_,copy_phase_,copy_deadline());
+#ifdef _WIN32
+        if(result) pulled.release(); // Custody now owns both local duplicates.
+#endif
         if(!result||!current()||!result->current()){revoke();return {};}
         ++sequence_;return result;
     }catch(...){revoke();return {};}

@@ -1074,8 +1074,11 @@ bool NativeSession::begin_bootstrap_live_hold(TavernRunner& runner, TaskControll
     return true;
 }
 bool NativeSession::start_local_bootstrap_capture(TavernRunner& runner, TaskController& tasks,
-    std::shared_ptr<const NativeShareStore> grants, const QString& user,
-    const p::BootstrapMessage& prepare, QString* error) {
+    std::shared_ptr<const NativeShareStore> grants, const QString& requested_user,
+    const p::BootstrapMessage& requested_prepare, QString* error) {
+    // UAC may dispatch nested events: never retain references to caller state.
+    const auto user=requested_user;
+    const auto prepare=requested_prepare;
     std::string reason;
     NativeShareMapping mapping; NativeIdentity identity; QString detail;
     const std::set<std::string> categories(prepare.categories.begin(),prepare.categories.end());
@@ -1092,13 +1095,52 @@ bool NativeSession::start_local_bootstrap_capture(TavernRunner& runner, TaskCont
         return false;
     }
     std::string permissionError;
+    std::shared_ptr<PreparedOwnedHelper> preparedHelper;
     if(!OwnedHelperProcess::capture_permissions_available(permissionError)) {
-        if(error)*error=permissionError=="snapshot-permission-required"
-            ? QStringLiteral("完整接续需要 Windows 快照权限。请先停止酒馆实例并退出 ST-Sync，再使用当前 Windows 账号以管理员身份打开 ST-Sync 后重试。本次尚未暂停页面。")
-            : QStringLiteral("无法确认 Windows 快照权限，本次尚未暂停页面。错误：")+QString::fromStdString(permissionError);
-        return false;
+        if(permissionError!="snapshot-permission-required") {
+            if(error)*error=QStringLiteral("无法确认 Windows 快照权限，本次尚未暂停页面。错误：")+QString::fromStdString(permissionError);
+            return false;
+        }
+        // UAC must finish before begin_bootstrap_live_hold starts its fixed
+        // save/freeze deadline. Do not elevate the GUI or renew a source hold.
+        const QPointer<NativeSession> guard(this);
+        const QPointer<TavernRunner> runner_guard(&runner);
+        const QPointer<TaskController> tasks_guard(&tasks);
+        const auto source_spec=runner.spec();
+        const auto source_status=runner.status();
+        const auto preparation=++m_capture_preparation_generation;
+        m_bootstrap_prepare=prepare;
+        m_local_capture_completed=false;
+        m_local_capture_detail.clear();
+        m_local_capture=true;
+        preparedHelper=OwnedHelperProcess::prepare_elevated_capture(permissionError);
+        if(!guard)return false;
+        if(preparation!=m_capture_preparation_generation)return false;
+        const bool still_requested=m_local_capture;
+        m_local_capture=false;
+        NativeShareMapping after;
+        NativeIdentity after_identity;
+        if(!preparedHelper || !still_requested || !runner_guard || !tasks_guard ||
+           tasks_guard->busy() || !source_spec || !runner_guard->spec() ||
+           runner_guard->spec()->instance_id!=source_spec->instance_id ||
+           runner_guard->spec()->instance_directory!=source_spec->instance_directory ||
+           runner_guard->spec()->data_directory!=source_spec->data_directory ||
+           runner_guard->spec()->verified_candidate!=source_spec->verified_candidate ||
+           !runner_guard->status().process_managed ||
+           runner_guard->status().generation!=source_status.generation ||
+           runner_guard->status().intent_version!=source_status.intent_version ||
+           m_state!=State::Ready || !m_local_confirmed ||
+           !share_mapping(&after) || !same_native_share_grant(mapping,after) ||
+           !load_native_identity(m_path,&after_identity,&detail) || !after_identity.peers.contains(peer_id()) ||
+           after_identity.peers.value(peer_id()).certificate_sha256!=native_fingerprint(m_socket.peerCertificate())) {
+            if(error)*error=permissionError=="snapshot-elevation-cancelled"
+                ? QStringLiteral("已取消快照辅助程序提权，源酒馆未暂停。")
+                : QStringLiteral("快照辅助程序未就绪或授权已改变，源酒馆未暂停。错误：")+QString::fromStdString(permissionError);
+            return false;
+        }
     }
     if(!begin_bootstrap_live_hold(runner,tasks,std::move(grants),from_std(prepare.job_id),user,error))return false;
+    m_prepared_capture_helper=std::move(preparedHelper);
     m_local_capture=true;m_local_capture_waiting=true;m_local_capture_completed=false;
     m_local_capture_detail.clear();m_bootstrap_prepare=prepare;m_bootstrap_mapping=mapping;
     m_local_capture_timer.start();
@@ -1166,6 +1208,8 @@ void NativeSession::attach_bootstrap_pause(ManagedSourcePause* pause) {
 }
 
 void NativeSession::reset_bootstrap_state() {
+    ++m_capture_preparation_generation;
+    m_prepared_capture_helper.reset();
     m_local_capture_timer.stop();
     m_remote_bootstrap_request.reset();
     if(m_local_capture) {
@@ -1380,7 +1424,8 @@ bool NativeSession::prepare_bootstrap(const NativeShareMapping& mapping,
         if(!m_bootstrap)m_bootstrap=std::make_unique<NativeBootstrapSource>(QDir(QFileInfo(m_path).absolutePath()).filePath("bootstrap-index"));
         // Do not reset/cancel the very holder whose custody is being handed to
         // this owned child. Staging is private; every publication stays gated.
-        if(!m_bootstrap->start_captured(*m_bootstrap_live_hold,mapping,prepare,QDir(parent).filePath("snapshot-intents"),error))return false;
+        if(!m_bootstrap->start_captured(*m_bootstrap_live_hold,mapping,prepare,QDir(parent).filePath("snapshot-intents"),error,
+                std::move(m_prepared_capture_helper)))return false;
         m_bootstrap_prepare=request;m_bootstrap_ready={};m_bootstrap_mapping=mapping;
         m_bootstrap_pending=true;m_bootstrap_timer.start();poll_bootstrap();return true;
     }

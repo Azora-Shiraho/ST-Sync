@@ -34,6 +34,44 @@ bool fail(std::string& error, const char* operation, DWORD code = GetLastError()
     error = std::string(operation) + ": " + std::to_string(code);
     return false;
 }
+bool same_token_user_and_session(HANDLE a, HANDLE b) {
+    const auto user = [](HANDLE token, std::vector<unsigned char>& bytes) {
+        DWORD size = 0;
+        GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+        if (!size || size > 65536) return false;
+        bytes.resize(size);
+        return GetTokenInformation(token, TokenUser, bytes.data(), size, &size) != FALSE;
+    };
+    std::vector<unsigned char> first, second;
+    DWORD session_a{}, session_b{}, size{};
+    return user(a, first) && user(b, second) &&
+        EqualSid(reinterpret_cast<TOKEN_USER*>(first.data())->User.Sid,
+                 reinterpret_cast<TOKEN_USER*>(second.data())->User.Sid) &&
+        GetTokenInformation(a, TokenSessionId, &session_a, sizeof(session_a), &size) &&
+        GetTokenInformation(b, TokenSessionId, &session_b, sizeof(session_b), &size) &&
+        session_a == session_b;
+}
+bool same_authentication(HANDLE a, HANDLE b) {
+    TOKEN_STATISTICS first{}, second{}; DWORD size{};
+    return GetTokenInformation(a, TokenStatistics, &first, sizeof(first), &size) &&
+        GetTokenInformation(b, TokenStatistics, &second, sizeof(second), &size) &&
+        first.AuthenticationId.LowPart == second.AuthenticationId.LowPart &&
+        first.AuthenticationId.HighPart == second.AuthenticationId.HighPart;
+}
+bool permitted_parent_token(HANDLE parent) {
+    Handle source, self;
+    if (!OpenProcessToken(parent, TOKEN_QUERY, &source.value) ||
+        !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &self.value) ||
+        !same_token_user_and_session(source.value, self.value)) return false;
+    if (same_authentication(source.value, self.value)) return true;
+    // UAC split tokens have distinct authentication LUIDs. Accept only the
+    // OS-linked token, never merely another login by the same account.
+    TOKEN_LINKED_TOKEN linked{}; DWORD size{};
+    if (!GetTokenInformation(self.value, TokenLinkedToken, &linked, sizeof(linked), &size)) return false;
+    Handle linked_token(linked.LinkedToken);
+    return same_token_user_and_session(source.value, linked_token.value) &&
+        same_authentication(source.value, linked_token.value);
+}
 // Never release OVERLAPPED/event/storage until the kernel has completed it,
 // including on timeout. An abandoned request must not write into freed memory.
 bool finish(HANDLE pipe, OVERLAPPED& ov, DWORD timeout, DWORD& count, std::string& error) {
@@ -55,6 +93,7 @@ struct WindowsPrivatePipe::Impl {
     std::string name;
     bool connected = false;
     bool attempted = false;
+    bool permit_handle_pull = false;
     std::string input;
     std::uint64_t born = 0;
     bool live() const {
@@ -117,7 +156,8 @@ std::unique_ptr<WindowsPrivatePipe> WindowsPrivatePipe::create(std::string& erro
     return std::unique_ptr<WindowsPrivatePipe>(new WindowsPrivatePipe(std::move(impl)));
 }
 std::unique_ptr<WindowsPrivatePipe> WindowsPrivatePipe::connect_parent(
-    const std::string& address, std::uint32_t parent_pid, std::uint64_t ticks, std::string& error) {
+    const std::string& address, std::uint32_t parent_pid, std::uint64_t ticks, std::string& error,
+    bool permit_handle_pull) {
     error.clear();
     constexpr std::string_view prefix = "\\\\.\\pipe\\STSync-private-";
     if (!parent_pid || parent_pid == GetCurrentProcessId() || !ticks ||
@@ -128,12 +168,17 @@ std::unique_ptr<WindowsPrivatePipe> WindowsPrivatePipe::connect_parent(
     auto impl = std::make_unique<Impl>();
     // Reopen only to verify an expected parent identity, never for process
     // termination. Retention plus creation time prevents PID-reuse acceptance.
-    impl->child.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, parent_pid);
+    impl->child.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE |
+        (permit_handle_pull ? PROCESS_DUP_HANDLE : 0), FALSE, parent_pid);
+    impl->permit_handle_pull = permit_handle_pull;
     impl->born = ticks;
     impl->attempted = true;
     if (!impl->child.value || creation(impl->child.value) != ticks ||
         WaitForSingleObject(impl->child.value, 0) != WAIT_TIMEOUT) {
         fail(error, "pipe-parent-identity", ERROR_ACCESS_DENIED); return {};
+    }
+    if (permit_handle_pull && !permitted_parent_token(impl->child.value)) {
+        fail(error, "pipe-parent-token", ERROR_ACCESS_DENIED); return {};
     }
     const std::wstring wide(address.begin(), address.end());
     impl->pipe.value = CreateFileW(wide.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
@@ -149,6 +194,25 @@ std::unique_ptr<WindowsPrivatePipe> WindowsPrivatePipe::connect_parent(
     return std::unique_ptr<WindowsPrivatePipe>(new WindowsPrivatePipe(std::move(impl)));
 }
 const std::string& WindowsPrivatePipe::address() const { return impl_->name; }
+std::uint64_t WindowsPrivatePipe::duplicate_peer_handle(std::uint64_t handle, std::string& error) {
+    error.clear();
+    const auto value = static_cast<std::uintptr_t>(handle);
+    // Reject null, truncation, and all pseudo-handle encodings.
+    if (!impl_->permit_handle_pull || !impl_->live() || !value ||
+        static_cast<std::uint64_t>(value) != handle || value >= static_cast<std::uintptr_t>(-16)) {
+        fail(error, "pipe-handle-pull-state", ERROR_INVALID_PARAMETER); return 0;
+    }
+    HANDLE local{};
+    if (!DuplicateHandle(impl_->child.value, reinterpret_cast<HANDLE>(value),
+            GetCurrentProcess(), &local, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        fail(error, "pipe-handle-pull"); return 0;
+    }
+    if (!impl_->live()) {
+        CloseHandle(local);
+        fail(error, "pipe-handle-pull-peer-gone", ERROR_BROKEN_PIPE); return 0;
+    }
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(local));
+}
 void WindowsPrivatePipe::close() {
     impl_->connected = false;
     impl_->attempted = true;
@@ -262,7 +326,7 @@ std::unique_ptr<WindowsPrivatePipe> WindowsPrivatePipe::create(std::string& erro
     unsupported_private_pipe(error); return {};
 }
 std::unique_ptr<WindowsPrivatePipe> WindowsPrivatePipe::connect_parent(const std::string&,
-        std::uint32_t, std::uint64_t, std::string& error) {
+        std::uint32_t, std::uint64_t, std::string& error, bool) {
     unsupported_private_pipe(error); return {};
 }
 const std::string& WindowsPrivatePipe::address() const { static const std::string empty; return empty; }
@@ -274,6 +338,9 @@ bool WindowsPrivatePipe::send_line(std::string_view, std::uint32_t, std::string&
 }
 bool WindowsPrivatePipe::receive_line(std::string& output, std::uint32_t, std::string& error) {
     output.clear(); return unsupported_private_pipe(error);
+}
+std::uint64_t WindowsPrivatePipe::duplicate_peer_handle(std::uint64_t, std::string& error) {
+    unsupported_private_pipe(error); return 0;
 }
 void WindowsPrivatePipe::close() {}
 }
