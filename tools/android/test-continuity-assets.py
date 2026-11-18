@@ -56,7 +56,7 @@ class PreparationTests(unittest.TestCase):
     def test_fixed_outputs_and_qualification(self):
         result = module.prepare(self.source, self.output)
         self.assertEqual(result['outputCount'], 79)
-        self.assertEqual(result['patchCount'], 45)
+        self.assertEqual(result['patchCount'], 48)
         self.assertFalse(result['productionEnabled'])
         self.assertTrue(result['partialTree'])
         with zipfile.ZipFile(self.output / 'candidate-overlay.zip') as archive:
