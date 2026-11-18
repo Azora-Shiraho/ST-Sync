@@ -144,7 +144,7 @@ fun ComputerInitializationContent(
         }
         GlassSecondaryButton(if (showJobs) "收起历史作业" else "查看历史作业", onClick = { showJobs = !showJobs }, modifier = Modifier.fillMaxWidth())
     }
-    if (error.isNotBlank()) SetupNotice("未开始操作", error, warning = true)
+    if (error.isNotBlank()) SetupNotice("未开始操作", UserErrors.message(error), warning = true)
     confirmImport?.let { expectedJob ->
         AlertDialog(onDismissRequest = { confirmImport = null }, title = { Text("准备并切换手机运行副本？") },
             text = { Text(if (currentInstancePresent) "当前实例将保留恢复点；导入会准备独立运行副本，核验后才切换。请确认不再编辑当前手机酒馆。" else "将从已校验作业准备手机运行副本及本机依赖。失败时保留接收数据，不自动启动服务。") },
