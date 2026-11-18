@@ -1030,7 +1030,8 @@ void NativeSession::upsert_receive_record(const QString& task_id, const QString&
 
 bool NativeSession::begin_bootstrap_live_hold(TavernRunner& runner, TaskController& tasks,
     std::shared_ptr<const NativeShareStore> grants, const QString& job, const QString& user,
-    std::uint32_t timeout_ms) {
+    QString* error, std::uint32_t timeout_ms) {
+    if (error) *error = QStringLiteral("暂时无法安全暂停源酒馆，本次未开始捕获。");
     if (QThread::currentThread() != thread() || m_state != State::Ready || !m_local_confirmed || peer_id().isEmpty() || file_busy() ||
         m_bootstrap_live_hold || m_bootstrap_pause || !grants || grants.get() != m_shares) return false;
     // Locally selected task-store sibling, never a peer-supplied path. This is
@@ -1051,7 +1052,7 @@ bool NativeSession::begin_bootstrap_live_hold(TavernRunner& runner, TaskControll
 #endif
         const auto prefix = source.endsWith(QLatin1Char('/')) ? source : source + QLatin1Char('/');
         if (directory.compare(source, sensitivity) == 0 || directory.startsWith(prefix, sensitivity)) {
-            m_transfer_error = QStringLiteral("快照恢复记录位置不能位于共享源目录内。");
+            if (error) *error = QStringLiteral("快照恢复记录位置不能位于共享源目录内。");
             return false;
         }
     } // The runner independently rechecks the same current grant before live IPC.
@@ -1063,12 +1064,13 @@ bool NativeSession::begin_bootstrap_live_hold(TavernRunner& runner, TaskControll
 #endif
     auto recovery = detail::VssIntentAdmission::acquire(recovery_path, recovery_error);
     if (!recovery) {
-        m_transfer_error = QStringLiteral("快照恢复记录未完成、被占用或不安全，未开始新的活宿主任务。");
+        if (error) *error = QStringLiteral("快照恢复记录未完成、被占用或无法安全读取。本次未开始捕获，源酒馆未暂停。");
         return false;
     }
     auto hold = std::make_unique<ManagedLiveSourceHold>(runner, tasks, nullptr, std::move(recovery));
     if (!hold->begin(job, user, std::move(grants), peer_id(), timeout_ms)) return false;
     m_bootstrap_live_hold = std::move(hold);
+    if (error) error->clear();
     return true;
 }
 bool NativeSession::start_local_bootstrap_capture(TavernRunner& runner, TaskController& tasks,
@@ -1096,10 +1098,7 @@ bool NativeSession::start_local_bootstrap_capture(TavernRunner& runner, TaskCont
             : QStringLiteral("无法确认 Windows 快照权限，本次尚未暂停页面。错误：")+QString::fromStdString(permissionError);
         return false;
     }
-    if(!begin_bootstrap_live_hold(runner,tasks,std::move(grants),from_std(prepare.job_id),user)) {
-        if(error)*error=QStringLiteral("无法取得本地活宿主持有，未开始捕获。");
-        return false;
-    }
+    if(!begin_bootstrap_live_hold(runner,tasks,std::move(grants),from_std(prepare.job_id),user,error))return false;
     m_local_capture=true;m_local_capture_waiting=true;m_local_capture_completed=false;
     m_local_capture_detail.clear();m_bootstrap_prepare=prepare;m_bootstrap_mapping=mapping;
     m_local_capture_timer.start();

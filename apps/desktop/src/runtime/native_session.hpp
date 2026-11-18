@@ -92,7 +92,7 @@ public:
     // Complete-state publication remains denied while browser/writer proof is absent.
     bool begin_bootstrap_live_hold(TavernRunner&, TaskController&,
         std::shared_ptr<const NativeShareStore> grants, const QString& job,
-        const QString& user, std::uint32_t timeout_ms = 30000);
+        const QString& user, QString* error, std::uint32_t timeout_ms = 30000);
     // Local job entry only. A true result callback means private capture completed,
     // never that publication or peer transfer was authorized.
     bool start_local_bootstrap_capture(TavernRunner&, TaskController&,
