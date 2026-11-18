@@ -1,0 +1,27 @@
+--- a/src/stsync/pinned-scoped-command.mjs
++++ b/src/stsync/pinned-scoped-command.mjs
+@@ -60,6 +60,15 @@
+     channel.on('disconnect', fail);
+     channel.on('message', message => {
+         if (closed) return;
++        if(message?.kind==='request-current-page-auto-v1') {
++            if(!exact(message,['kind','challenge']) || typeof message.challenge!=='string' || !/^[A-Za-z0-9_-]{43}$/.test(message.challenge)){fail();return;}
++            // Select the sole current page across the entire instance, not a
++            // caller-nominated account. Never ignore another active page.
++            const currentPages=[...pages].filter(([,binding])=>pageFence.isCurrentSession(binding));
++            const selected=!started&&command.state==='open'&&currentPages.length===1&&pageFence.isCurrent(currentPages[0][1])?currentPages[0]:null;
++            send({kind:'private-current-page-auto-v1',user:selected?selected[1].user:null,page:selected?selected[0]:null,
++                challenge:message.challenge,productionEligible:false});return;
++        }
+         if(message?.kind==='request-current-page-v1') {
+             if(!exact(message,['kind','user','challenge']) || typeof message.user!=='string' || !message.user || !/^[A-Za-z0-9_-]{43}$/.test(message.challenge)) { fail(); return; }
+             const currentPages=[...pages].filter(([,b])=>b.user===message.user && pageFence.isCurrent(b));
+@@ -145,7 +154,7 @@
+             const binding = pageFence.controlDocument(tokens[0][1], request.user?.profile?.handle, request.session?.stsyncDocumentSession);
+             const handle = randomToken();
+             if (typeof handle !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(handle) || pages.has(handle)) throw new Error('private-page-handle-invalid');
+-            for(const [key,old] of pages)if(!pageFence.isCurrent(old))pages.delete(key);
++            for(const [key,old] of pages)if(!pageFence.isCurrentSession(old))pages.delete(key);
+             pages.set(handle, binding);
+             // No session ID, document token, nonce or receipt crosses this channel.
+             send({ kind: 'private-page-ready', page: handle, user: binding.user, productionEligible: false });

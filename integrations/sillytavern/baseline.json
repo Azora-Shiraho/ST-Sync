@@ -386,7 +386,7 @@
       "path": "src/stsync/pinned-scoped-command.mjs",
       "input_sha256": null,
       "input_git_blob": null,
-      "output_sha256": "95fb7574b047e78a9186cb4b6d3d6bedbaeebf873b475144f4ae6b987d4086ab"
+      "output_sha256": "b43ed64e4409c4bdcd74ec85599c21a2e522ddbd49afe89d7d0a864cc3e1ad46"
     },
     {
       "path": "src/stsync/scoped-command-control.mjs",
@@ -663,6 +663,10 @@
     {
       "path": "patches/single-user-session.patch",
       "sha256": "782fec09741f497fe2ade4176e19715731150f93dc0f98c957129cdbfef5e94a"
+    },
+    {
+      "path": "patches/automatic-current-page.patch",
+      "sha256": "0bf949b4d2a106339064b522b10723c86825d14c71b8b5a48a3a7dd71ceb5d72"
     }
   ]
 }
