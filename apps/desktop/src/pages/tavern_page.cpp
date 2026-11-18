@@ -390,10 +390,16 @@ void TavernPage::refresh() {
 
     m_empty->setVisible(!configured);
     m_details->setVisible(configured);
-    m_startButton->setEnabled(configured && !(m_runner && (m_runner->busy() || m_runner->maintenance())));
+    // A status probe briefly owns the runner every second. An already-live
+    // instance cannot be started again, even between probes: keep this action
+    // disabled instead of flashing between enabled and disabled colors.
+    const bool processLive = m_runner && m_runner->status().process_live;
+    m_startButton->setEnabled(configured && !processLive &&
+        !(m_runner && (m_runner->busy() || m_runner->maintenance())));
     m_managedStart->setEnabled(configured && m_prepareLaunch && m_runner &&
-        !m_runner->busy() && !m_runner->maintenance() && !m_runner->status().process_live);
-    m_startButton->setToolTip(configured ? QStringLiteral("启动本机酒馆进程")
+        !m_runner->busy() && !m_runner->maintenance() && !processLive);
+    m_startButton->setToolTip(processLive ? QStringLiteral("酒馆已运行，无需重复启动")
+                                         : configured ? QStringLiteral("启动本机酒馆进程")
                                          : QStringLiteral("请先在首次设置中接管酒馆目录"));
     m_stopButton->setEnabled(configured);
     m_openButton->setEnabled(configured && !m_address.isEmpty());
