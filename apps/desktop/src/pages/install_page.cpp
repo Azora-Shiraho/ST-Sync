@@ -19,6 +19,7 @@
 #include "app/settings.hpp"
 #include "app/theme.hpp"
 #include "engine/install_plan.hpp"
+#include "engine/git_mirror_policy.hpp"
 #include "engine/toolchain.hpp"
 #include "runtime/install_controller.hpp"
 #include "runtime/tavern_runner.hpp"
@@ -212,7 +213,7 @@ void InstallPage::buildSourceCard(QWidget* container, QVBoxLayout* content) {
 
     m_sourceBox = new QComboBox(card);
     m_sourceBox->addItem(QStringLiteral("官方源"));
-    m_sourceBox->addItem(QStringLiteral("镜像源"));
+    m_sourceBox->addItem(QStringLiteral("镜像源（Gitee）"));
     m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"));
     m_sourceBox->setCurrentIndex(AppSettings::instance().downloadSource() == QLatin1String("mirror")
                                      ? 1
@@ -229,8 +230,8 @@ void InstallPage::buildSourceCard(QWidget* container, QVBoxLayout* content) {
     mirrorLayout->setContentsMargins(0, 0, 0, 0);
     mirrorLayout->setSpacing(theme.scaled(t.spaceSm));
     m_mirrorEdit = new QLineEdit(m_mirrorRow);
-    m_mirrorEdit->setPlaceholderText(QStringLiteral("镜像或自定义地址，例如 https://镜像/git/ST.git"));
-    m_mirrorEdit->setAccessibleName(QStringLiteral("镜像地址"));
+    m_mirrorEdit->setPlaceholderText(QStringLiteral("填写完整的自定义 Git 仓库地址"));
+    m_mirrorEdit->setAccessibleName(QStringLiteral("自定义 Git 仓库地址"));
     m_mirrorEdit->setText(AppSettings::instance().gitMirror());
     connect(m_mirrorEdit, &QLineEdit::textEdited, this, [](const QString& value) {
         AppSettings::instance().setGitMirror(value);
@@ -342,8 +343,12 @@ InstallSource InstallPage::selectedSource() const {
 }
 
 void InstallPage::updateSourceVisibility() {
-    const bool needs_address = m_sourceBox->currentIndex() != 0;
+    const bool needs_address = m_sourceBox->currentIndex() == 2;
     m_mirrorRow->setVisible(needs_address);
+    m_mirrorField->setVisible(needs_address);
+    m_sourceBox->setToolTip(m_sourceBox->currentIndex() == 1
+        ? QStringLiteral("Gitee：https://gitee.com/mirrors/sillytavern.git；按日同步，可能滞后。仅支持官方 SillyTavern，未做克隆验证；Launcher 需明确选择官方源。")
+        : QString());
     const bool occupies_directory =
         selectedSource() != InstallSource::kExistingDirectory;
     m_sourceCard->setVisible(hasInstallationContext() && occupies_directory);
@@ -439,9 +444,14 @@ void InstallPage::setControllers(TaskController* tasks, InstallController* insta
             m_pathEdit->setText(QDir::toNativeSeparators(text_from_utf8(path_to_utf8(root))));
             m_branchEdit->setText(text_from_utf8(r.branch));
             m_commitEdit->setText(text_from_utf8(r.target_commit));
-            m_sourceBox->setCurrentIndex(!r.mirror_url.empty() ? 1 :
+            const bool preset = r.mirror_url == kBuiltinGitMirror;
+            const bool legacyMirror = !r.git_mirror_prefix.empty() ||
+                                      (!r.mirror_url.empty() && !preset);
+            m_sourceBox->setCurrentIndex(preset ? 1 : legacyMirror ||
                 r.repository_url != "https://github.com/SillyTavern/SillyTavern" ? 2 : 0);
-            m_mirrorEdit->setText(text_from_utf8(!r.mirror_url.empty() ? r.mirror_url : r.repository_url));
+            m_mirrorEdit->setText(preset ? AppSettings::instance().gitMirror()
+                : text_from_utf8(!r.git_mirror_prefix.empty() ? r.git_mirror_prefix
+                    : legacyMirror ? r.mirror_url : r.repository_url));
             m_resultText->setText(QStringLiteral("发现上次未完成的安装或更新，已恢复位置与版本。核对后点击继续；不会自动执行。下载暂存与已有内容均保留，连接凭据使用当前设置。"));
         } else if (!recovery_error.isEmpty()) {
             m_resultText->setText(recovery_error);
@@ -707,14 +717,14 @@ void InstallPage::startInstall() {
     request.target_commit = utf8_from_text(m_commitEdit->text().trimmed());
     request.proxy = utf8_from_text(AppSettings::instance().proxy());
     if (m_sourceBox->currentIndex() == 1) {
-        request.mirror_url = utf8_from_text(m_mirrorEdit->text().trimmed());
-        if (request.mirror_url.empty()) {
-            m_mirrorField->setError(QStringLiteral("请输入镜像地址，或选择官方源。"));
+        request.mirror_url = std::string(kBuiltinGitMirror);
+    } else if (m_sourceBox->currentIndex() == 2) {
+        request.repository_url = utf8_from_text(m_mirrorEdit->text().trimmed());
+        if (request.repository_url.empty()) {
+            m_mirrorField->setError(QStringLiteral("请输入自定义 Git 仓库地址。"));
             m_mirrorEdit->setFocus();
             return;
         }
-    } else if (m_sourceBox->currentIndex() == 2) {
-        request.repository_url = utf8_from_text(m_mirrorEdit->text().trimmed());
     }
     if (request.source == InstallSource::kExistingDirectory && request.repository_url.empty()) {
         // A takeover never downloads; the field is only kept for completeness.
@@ -817,7 +827,8 @@ void InstallPage::startInstall() {
         request.install_launcher = m_recoveryRequest->install_launcher;
         request.launcher_repository_url = m_recoveryRequest->launcher_repository_url;
         request.npm_registry = m_recoveryRequest->npm_registry;
-        request.git_mirror_prefix = m_recoveryRequest->git_mirror_prefix;
+        // Old mirror URLs are shown as Custom Git above. Continuing uses the
+        // explicitly displayed source, never an invisible legacy rewrite rule.
     }
 
     if (m_install == nullptr) {

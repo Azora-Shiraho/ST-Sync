@@ -1,4 +1,5 @@
 #include "engine/install_plan.hpp"
+#include "engine/git_mirror_policy.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -34,8 +35,9 @@ constexpr StageName kStages[] = {
 // rewrite against a real repository instead of trusting the plan text.
 std::vector<std::pair<std::string, std::string>> git_mirror_environment_impl(
     const InstallRequest& request) {
-    const std::string mirror = request.git_mirror_prefix.empty() ? request.mirror_url
-                                                               : request.git_mirror_prefix;
+    const bool builtin = request.mirror_url == kBuiltinGitMirror;
+    const std::string mirror = builtin
+        ? builtin_git_mirror(request.repository_url).value_or(std::string()) : std::string();
     std::vector<std::pair<std::string, std::string>> environment =
         build_tool_environment(request.proxy, {}, mirror);
     // Git reads its global configuration from HOME. A headless environment does
@@ -743,6 +745,18 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
     plan.request = request;
     plan.tools = tools;
 
+    const bool builtinMirror = request.mirror_url == kBuiltinGitMirror;
+    const auto sourceMirror = builtinMirror ? builtin_git_mirror(request.repository_url)
+                                           : std::optional<std::string>{};
+    if (builtinMirror && !sourceMirror) {
+        plan.blockers.push_back({"mirror", ToolRequirement::kRequired,
+            "该仓库没有已核验的内置 Git 镜像，请明确选择官方源或自定义 Git 地址。"});
+    }
+    if ((!request.mirror_url.empty() && !builtinMirror) || !request.git_mirror_prefix.empty()) {
+        plan.blockers.push_back({"legacy_mirror", ToolRequirement::kRequired,
+            "旧任务的自填镜像地址仍保留；请在界面明确选择自定义 Git 地址或官方源后继续，不会当作内置镜像。"});
+    }
+
     std::error_code code;
     const bool directory_exists = fs::is_directory(request.instance_directory, code) && !code;
 
@@ -790,6 +804,10 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
             plan.blockers.push_back({"launcher_directory", ToolRequirement::kRequired,
                                      "Launcher 安装需要独立目录，酒馆位于其中的 SillyTavern 子目录。"});
         } else if (!fs::is_directory(request.launcher_directory / ".git", code)) {
+            if (builtinMirror && !builtin_git_mirror(request.launcher_repository_url)) {
+                plan.blockers.push_back({"launcher_mirror", ToolRequirement::kRequired,
+                    "ST-Launcher 尚无通过仓库与引用核验的内置镜像；此任务未启动，请明确选择官方源。"});
+            }
             InstallStep launcher;
             launcher.stage = InstallStage::kFetchLauncher;
             launcher.kind = InstallStepKind::kCommand;
@@ -826,6 +844,13 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
             // runs in the parent because it creates the instance directory.
             fetch.working_directory = request.instance_directory;
             fetch.arguments = {"fetch", "--tags", "--prune", "origin"};
+            if (sourceMirror) {
+                // Use an exact transport URL, not a prefix rewrite of whatever
+                // origin might contain. Preserve origin's stored official URL.
+                fetch.expected_origin_url = request.repository_url;
+                fetch.arguments = {"fetch", "--tags", "--prune", *sourceMirror,
+                                   "+refs/heads/*:refs/remotes/origin/*"};
+            }
             fetch.destructive = false;
         } else {
             fetch.arguments = {"clone", "--progress"};
@@ -1069,6 +1094,21 @@ CommandResult run_install_step(const InstallStep& step, const std::function<bool
         return result;
     }
     command.cancelled = cancelled;
+    if (!step.expected_origin_url.empty()) {
+        Command inspect = command;
+        inspect.arguments = {"config", "--local", "--get-all", "remote.origin.url"};
+        inspect.timeout_ms = 30000;
+        const CommandResult origin = run_command_capture(inspect);
+        if (!origin.ok()) return origin;
+        const std::string actual = trim(origin.standard_output);
+        const auto expected = builtin_git_mirror(step.expected_origin_url);
+        const auto found = builtin_git_mirror(actual);
+        if (!expected || !found || *expected != *found) {
+            CommandResult refused;
+            refused.failure = "现有 origin 不是唯一匹配的官方仓库地址，未使用内置镜像或改变远端。请保留现场并明确选择来源。";
+            return refused;
+        }
+    }
     return run_command_capture(command);
 }
 
@@ -1345,80 +1385,34 @@ InstallGitVerificationReport run_install_git_verification(const std::filesystem:
                   dev_checkout.ok() && !aligned_head.empty() && aligned_head == main_head,
                   "提交=" + aligned_head + " origin/main=" + main_head));
 
-    // 6. The mirror setting rewrites through a custom prefix: the request URL is
-    // not reachable, so a successful clone proves the rewrite happened.
-    const fs::path mirror_instance = root / "mirror-instance";
-    fs::remove_all(mirror_instance, code);
-    InstallRequest rewrite_request = request;
-    rewrite_request.instance_directory = mirror_instance;
-    rewrite_request.repository_url = "https://github.com/SillyTavern/SillyTavern";
-    rewrite_request.git_mirror_prefix = bare_url;
-    const InstallPlan rewrite_plan = plan_install(rewrite_request, tools, false, false);
-    const CommandResult rewrite_clone = run_plan_step(rewrite_plan, InstallStage::kFetchSource);
-    const std::string rewrite_remote =
-        trim(first_output_line(git_run({"remote", "get-url", "origin"}, mirror_instance)));
-    const auto mirror_environment = git_mirror_environment(rewrite_request);
-    const bool rewrite_key =
-        std::any_of(mirror_environment.begin(), mirror_environment.end(), [&](const auto& item) {
-            return item.first == "GIT_CONFIG_KEY_0" &&
-                   item.second == "url." + bare_url + ".insteadOf";
-        });
-    add(git_check("镜像改写：自定义前缀真的改写 clone 地址",
-                  rewrite_clone.ok() && rewrite_remote == rewrite_request.repository_url &&
-                      rewrite_key,
-                  "clone=" + std::to_string(rewrite_clone.exit_code) + " 远端=" + rewrite_remote +
-                      " 改写键=" + std::string(rewrite_key ? "正确" : "缺失")));
-
-    // 7. The official URL is rewritten to a local bare mirror, and the mirror is
-    // advanced between the two fetches: the objects can only come from the mirror.
-    const fs::path cache = root / "official-mirror.git";
-    fs::remove_all(cache, code);
-    const CommandResult cache_clone =
-        run_command(git, {"clone", "-q", "--bare", path_to_utf8(source), path_to_utf8(cache)},
-                    root, git_home);
-    add(git_check("建立官方地址的本地镜像仓库", cache_clone.ok(), detail_of(cache_clone)));
-    if (!cache_clone.ok()) {
-        return report;
-    }
-    const fs::path network_instance = root / "network-instance";
-    fs::remove_all(network_instance, code);
-    InstallRequest network_request = request;
-    network_request.instance_directory = network_instance;
-    network_request.repository_url = "https://github.com/SillyTavern/SillyTavern";
-    network_request.git_mirror_prefix = file_url_of(cache);
-    const InstallPlan network_plan = plan_install(network_request, tools, false, false);    const CommandResult network_clone = run_plan_step(network_plan, InstallStage::kFetchSource);
-    const std::string network_remote =
-        trim(first_output_line(git_run({"remote", "get-url", "origin"}, network_instance)));
-    add(git_check("镜像改写：官方 URL 的 clone 落到本地 bare 镜像",
-                  network_clone.ok() && network_remote == network_request.repository_url,
-                  "clone=" + std::to_string(network_clone.exit_code) + " 远端=" + network_remote +
-                      " 镜像=" + path_to_utf8(cache)));
-
-    // A commit that exists only in the updated mirror, so a network fetch could
-    // not succeed.
-    const fs::path mirror_work = root / "mirror-work";
-    fs::remove_all(mirror_work, code);
-    const CommandResult mirror_work_clone =
-        run_command(git, {"clone", "-q", path_to_utf8(cache), path_to_utf8(mirror_work)}, root,
-                    git_home);
-    write_text_file(mirror_work / "mirror-new-file.txt", "只存在于镜像\n");
-    run_command(git, {"add", "-A"}, mirror_work, git_home);
-    run_command(git, {"commit", "-q", "-m", "镜像新增提交"}, mirror_work, git_home);
-    const std::string mirror_sha =
-        trim(first_output_line(run_command(git, {"rev-parse", "HEAD"}, mirror_work, git_home)));
-    const CommandResult mirror_push =
-        run_command(git, {"push", "-q", "origin", "main"}, mirror_work, git_home);
-    add(git_check("镜像仓库在更新之间前进", mirror_work_clone.ok() && mirror_push.ok(),
-                  "提交=" + mirror_sha));
-
-    const InstallPlan network_update = plan_install(network_request, tools, true, true);
-    const CommandResult network_fetch = run_plan_step(network_update, InstallStage::kFetchSource);
-    const std::string network_head =
-        trim(first_output_line(git_run({"rev-parse", "origin/main"}, network_instance)));
-    add(git_check("镜像改写：fetch 从镜像取得新的提交",
-                  network_fetch.ok() && network_head == mirror_sha,
-                  "fetch=" + std::to_string(network_fetch.exit_code) + " origin/main=" +
-                      network_head + " 期望=" + mirror_sha));
+    // 6. Preset policy checks are deliberately offline: no provider clone is
+    // claimed by this local verification, and custom remotes are not rewritten.
+    InstallRequest preset = request;
+    preset.repository_url = "https://github.com/SillyTavern/SillyTavern";
+    preset.mirror_url = std::string(kBuiltinGitMirror);
+    const InstallPlan presetClone = plan_install(preset, tools, false, false);
+    const auto* cloneStep = presetClone.find(InstallStage::kFetchSource);
+    add(git_check("内置镜像：仅精确官方仓库匹配",
+        builtin_git_mirror(preset.repository_url).has_value() &&
+        !builtin_git_mirror(preset.repository_url + "-extension").has_value() &&
+        !builtin_git_mirror("https://github.com/SillyTavern/SillyTavern-Launcher").has_value(),
+        "仅核对解析表；没有下载镜像内容。"));
+    add(git_check("内置镜像：clone 保留官方远端参数",
+        cloneStep && std::find(cloneStep->arguments.begin(), cloneStep->arguments.end(),
+                               preset.repository_url) != cloneStep->arguments.end(),
+        "传输改写仅在该子进程环境中，未写入任何全局配置。"));
+    const InstallPlan presetUpdate = plan_install(preset, tools, true, true);
+    const auto* updateStep = presetUpdate.find(InstallStage::kFetchSource);
+    add(git_check("内置镜像：更新绑定官方 origin 并使用精确传输地址",
+        updateStep && updateStep->expected_origin_url == preset.repository_url &&
+        std::find(updateStep->arguments.begin(), updateStep->arguments.end(),
+                  "https://gitee.com/mirrors/sillytavern.git") != updateStep->arguments.end(),
+        "仅核对计划，未执行镜像 fetch。"));
+    InstallRequest legacyMirror = preset;
+    legacyMirror.mirror_url = bare_url;
+    add(git_check("旧自填镜像不冒充内置预设",
+        !plan_install(legacyMirror, tools, false, false).ok(),
+        "必须由使用者明确选择自定义或官方来源。"));
     return report;
 }
 

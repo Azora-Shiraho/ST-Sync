@@ -376,9 +376,10 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     help->setAccessibleName(QStringLiteral("下载源说明"));
     const QString sourceHelp = QStringLiteral(
         "酒馆官方仓库：https://github.com/SillyTavern/SillyTavern\n"
-        "未预置 Git 镜像地址；镜像源与自定义 Git 地址使用下方填写的仓库地址。\n"
-        "中国大陆直连较慢时，可尝试自己信任的酒馆 Git 镜像。\n"
-        "只影响酒馆源码获取；启动器、Node.js、Git 组件和 npm 依赖不会随此选项自动切换。");
+        "Gitee 镜像：https://gitee.com/mirrors/sillytavern.git\n"
+        "中国大陆直连 GitHub 较慢时可尝试。镜像按日同步，版本可能滞后；未验证实际克隆。\n"
+        "仅镜像官方酒馆源码。若需要下载启动器，请选官方源；Node.js、Git 组件和 npm 依赖不会随此选项切换。\n"
+        "选择自定义 Git 地址时，可填写自己的仓库地址。");
     help->setToolTip(sourceHelp);
     help->setAccessibleDescription(sourceHelp);
     connect(help, &QAbstractButton::clicked, this, [help, sourceHelp] {
@@ -390,11 +391,11 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
 
     m_sourceBox = new QComboBox(card);
     m_sourceBox->addItem(QStringLiteral("官方源"));
-    m_sourceBox->addItem(QStringLiteral("镜像源"));
+    m_sourceBox->addItem(QStringLiteral("Gitee 镜像"));
     m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"));
     card->body()->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, card));
     m_gitAddressEdit = new QLineEdit(card);
-    m_gitAddressEdit->setAccessibleName(QStringLiteral("镜像或自定义 Git 仓库地址"));
+    m_gitAddressEdit->setAccessibleName(QStringLiteral("自定义 Git 仓库地址"));
     m_gitAddressEdit->setPlaceholderText(QStringLiteral("填写完整的 Git 仓库地址"));
     m_gitAddressField = new FormField(QStringLiteral("Git 仓库地址"), m_gitAddressEdit, card);
     card->body()->addWidget(m_gitAddressField);
@@ -441,8 +442,9 @@ void SettingsPage::setOnboardingReady(bool ready) {
 
 void SettingsPage::updateSourceVisibility() {
     // Hiding a field must not destroy its unsaved draft.
-    m_gitAddressField->setVisible(m_sourceBox->currentIndex() != 0);
-    if (m_sourceBox->currentIndex() == 0) m_gitAddressField->clearError();
+    const bool custom = m_sourceBox->currentIndex() == 2;
+    m_gitAddressField->setVisible(custom);
+    if (!custom) m_gitAddressField->clearError();
 }
 
 void SettingsPage::activate() {
@@ -827,7 +829,7 @@ void SettingsPage::syncFromSettings() {
                                  : settings.downloadSource() == QLatin1String("custom") ? 2
                                                                                         : 0);
     m_proxyEdit->setText(settings.proxy());
-    m_gitAddressEdit->setText(settings.gitMirror());
+    if (!m_gitAddressEdit->isModified()) m_gitAddressEdit->setText(settings.gitMirror());
     updateSourceVisibility();
     m_updating = previous;
 }
@@ -874,8 +876,8 @@ void SettingsPage::saveProfile() {
 bool SettingsPage::saveNetworkSettings() {
     const int source = m_sourceBox->currentIndex();
     const QString gitAddress = m_gitAddressEdit->text().trimmed();
-    if (source != 0 && gitAddress.isEmpty()) {
-        m_gitAddressField->setError(QStringLiteral("请输入镜像或自定义 Git 仓库地址。"));
+    if (source == 2 && gitAddress.isEmpty()) {
+        m_gitAddressField->setError(QStringLiteral("请输入自定义 Git 仓库地址。"));
         m_gitAddressEdit->setFocus();
         return false;
     }
@@ -894,7 +896,11 @@ bool SettingsPage::saveNetworkSettings() {
                                : source == 2 ? QStringLiteral("custom")
                                                                   : QStringLiteral("official"));
     settings.setProxy(proxy);
-    settings.setGitMirror(gitAddress);
+    if (source == 2) {
+        settings.setGitMirror(gitAddress);
+        m_gitAddressEdit->setText(gitAddress);
+        m_gitAddressEdit->setModified(false);
+    }
 
 
     return true;

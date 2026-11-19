@@ -66,6 +66,7 @@ struct InstallStep {
     std::uint32_t timeout_ms{600000};
     bool resumable{false};   // safe to run again after a cancel or a failure
     bool destructive{false}; // rewrites files inside the instance directory
+    std::string expected_origin_url; // preset fetch: require one exact official remote
 };
 
 struct InstallRequest {
