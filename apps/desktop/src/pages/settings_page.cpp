@@ -75,6 +75,7 @@ QWidget* settingRow(const QString& label, const QString& hint, QWidget* control,
         textColumn->addWidget(hintLabel);
     }
     layout->addLayout(textColumn, 1);
+    control->setAccessibleName(label);
     control->setParent(row);
     layout->addWidget(control, 0, Qt::AlignVCenter);
     return row;
@@ -121,7 +122,7 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
     card->setObjectName(QStringLiteral("appearanceCard"));
     card->body()->addWidget(new SectionHeader(
         QStringLiteral("外观与辅助功能"),
-        QStringLiteral("浅色与深色共用同一套层级；跟随系统时监听系统颜色方案与动画设置"),
+        QString(),
         nullptr, card));
     card->body()->addWidget(new Divider(card));
 
@@ -137,7 +138,7 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         refreshSystemFacts();
     });
     card->body()->addWidget(settingRow(QStringLiteral("主题"),
-                                       QStringLiteral("跟随系统时监听系统颜色方案"),
+                                       QString(),
                                        m_themeControl, card));
 
     m_motionControl = new SegmentedControl(card);
@@ -186,7 +187,7 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
     });
     card->body()->addWidget(settingRow(
         QStringLiteral("文字大小"),
-        QStringLiteral("布局随文字缩放调整，行高与间距按同一比例变化。"),
+        QString(),
         m_textScaleControl, card));
 
     auto* contrastRow = new QWidget(card);
@@ -232,7 +233,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     card->setObjectName(QStringLiteral("profileCard"));
     card->body()->addWidget(new SectionHeader(
         QStringLiteral("目录档案"),
-        QStringLiteral("根目录、活动实例、同步范围与映射；保存走与首次设置相同的档案格式"),
+        QString(),
         nullptr, card));
     card->body()->addWidget(new Divider(card));
 
@@ -367,7 +368,7 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     card->setObjectName(QStringLiteral("networkCard"));
     m_connectionPill = new StatusPill(card);
     card->body()->addWidget(new SectionHeader(
-        QStringLiteral("网络与下载源"), QStringLiteral("下载与更新任务使用这里的选择"), m_connectionPill,
+        QStringLiteral("网络与下载源"), QString(), m_connectionPill,
         card));
     card->body()->addWidget(new Divider(card));
 
