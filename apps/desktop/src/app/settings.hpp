@@ -29,6 +29,8 @@ public:
     void setTextScale(double scale);
 
     // In-app high contrast: solid surfaces with explicit boundaries.
+    HighContrastMode highContrastMode() const;
+    void setHighContrastMode(HighContrastMode mode);
     bool highContrastOverride() const;
     void setHighContrastOverride(bool enabled);
 

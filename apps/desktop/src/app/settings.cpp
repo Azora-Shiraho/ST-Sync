@@ -12,7 +12,8 @@ constexpr auto kKeyTheme = "appearance/themeMode";
 constexpr auto kKeyMotion = "appearance/motion";
 constexpr auto kKeyTransparency = "appearance/transparency";
 constexpr auto kKeyTextScale = "appearance/textScale";
-constexpr auto kKeyHighContrast = "appearance/highContrast";
+constexpr auto kKeyLegacyHighContrast = "appearance/highContrast";
+constexpr auto kKeyHighContrastMode = "appearance/highContrastMode";
 constexpr auto kKeyTaskCenter = "ui/taskCenterExpanded";
 constexpr auto kKeyOnboarding = "appearance/onboardingCompleted";
 constexpr auto kKeyDownloadSource = "network/downloadSource";
@@ -103,14 +104,34 @@ void AppSettings::setTaskCenterExpanded(bool expanded) {
     m_store.setValue(QString::fromUtf8(kKeyTaskCenter), expanded);
 }
 
+HighContrastMode AppSettings::highContrastMode() const {
+    const QString key = QString::fromUtf8(kKeyHighContrastMode);
+    if (m_store.contains(key)) {
+        bool ok = false;
+        const int value = m_store.value(key).toInt(&ok);
+        if (ok && value >= static_cast<int>(HighContrastMode::kSystem) &&
+            value <= static_cast<int>(HighContrastMode::kOff)) {
+            return static_cast<HighContrastMode>(value);
+        }
+        return HighContrastMode::kSystem;
+    }
+    // Older false meant "do not force on", not "ignore the OS setting".
+    return m_store.value(QString::fromUtf8(kKeyLegacyHighContrast), false).toBool()
+               ? HighContrastMode::kOn : HighContrastMode::kSystem;
+}
+
+void AppSettings::setHighContrastMode(HighContrastMode mode) {
+    m_store.setValue(QString::fromUtf8(kKeyHighContrastMode), static_cast<int>(mode));
+    applyAppearance();
+    emit changed();
+}
+
 bool AppSettings::highContrastOverride() const {
-    return m_store.value(QString::fromUtf8(kKeyHighContrast), false).toBool();
+    return highContrastMode() == HighContrastMode::kOn;
 }
 
 void AppSettings::setHighContrastOverride(bool enabled) {
-    m_store.setValue(QString::fromUtf8(kKeyHighContrast), enabled);
-    applyAppearance();
-    emit changed();
+    setHighContrastMode(enabled ? HighContrastMode::kOn : HighContrastMode::kSystem);
 }
 
 bool AppSettings::onboardingCompleted() const {
@@ -210,7 +231,7 @@ void AppSettings::setConnectionState(const QString& value) {
 
 void AppSettings::applyAppearance() {
     Theme& theme = Theme::instance();
-    theme.setHighContrastOverride(highContrastOverride());
+    theme.setHighContrastMode(highContrastMode());
     theme.apply(themeMode(), motionOverride(), transparencyOverride(), textScale());
 }
 

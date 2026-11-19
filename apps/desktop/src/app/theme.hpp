@@ -16,6 +16,7 @@ enum class ThemeMode { kSystem, kLight, kDark };
 // Overrides that normally follow the operating system.
 enum class MotionOverride { kSystem, kOn, kOff };
 enum class TransparencyOverride { kSystem, kOn, kOff };
+enum class HighContrastMode { kSystem, kOn, kOff };
 
 // Text scale steps offered by the settings page.
 inline constexpr double kTextScaleSteps[] = {0.85, 1.0, 1.2, 1.5};
@@ -57,9 +58,9 @@ public:
     bool reduceMotion() const { return m_reduceMotion; }
     bool reduceTransparency() const { return m_reduceTransparency; }
     bool highContrast() const { return m_highContrast; }
-    // In-app override so high contrast can be checked without changing the
-    // Windows accessibility settings. The platform flag still wins when set.
-    bool highContrastOverride() const { return m_highContrastOverride; }
+    // This preference changes the app palette only, not Windows settings.
+    void setHighContrastMode(HighContrastMode mode);
+    bool highContrastOverride() const { return m_highContrastMode == HighContrastMode::kOn; }
     void setHighContrastOverride(bool enabled);
     // True when structural surfaces may be painted translucent. Real backdrop
     // blur stays a later enhancement; the stable solid surface is the default.
@@ -102,7 +103,7 @@ private:
     bool m_reduceMotion = false;
     bool m_reduceTransparency = false;
     bool m_highContrast = false;
-    bool m_highContrastOverride = false;
+    HighContrastMode m_highContrastMode = HighContrastMode::kSystem;
     bool m_systemAnimations = true;
     bool m_systemTransparency = true;
     bool m_experimentalMaterials = false;
