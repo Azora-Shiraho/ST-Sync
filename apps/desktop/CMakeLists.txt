@@ -205,8 +205,12 @@ endif()
 # does not authorize source publication. Existing executable name is retained.
 option(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC "Build isolated owned capture helper" ON)
 if(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC AND WIN32)
+    enable_language(RC)
+    configure_file(resources/owned_helper_version.rc.in
+        "${CMAKE_CURRENT_BINARY_DIR}/owned_helper_version.rc" @ONLY)
     add_executable(stsync_owned_helper_diagnostic EXCLUDE_FROM_ALL
-        src/runtime/owned_helper_main.cpp src/runtime/owned_helper_process.cpp src/runtime/helper_lifecycle_custody.cpp)
+        src/runtime/owned_helper_main.cpp src/runtime/owned_helper_process.cpp src/runtime/helper_lifecycle_custody.cpp
+        "${CMAKE_CURRENT_BINARY_DIR}/owned_helper_version.rc")
     target_include_directories(stsync_owned_helper_diagnostic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(stsync_owned_helper_diagnostic PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(stsync_owned_helper_diagnostic PRIVATE stsync_owned_vss_helper_runtime Advapi32 Bcrypt Ole32 Shell32)
