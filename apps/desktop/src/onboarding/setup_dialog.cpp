@@ -437,26 +437,34 @@ void SetupDialog::buildConfigStep() {
     githubLayout->addWidget(m_githubField);
     m_sourceBox = new QComboBox(github);
     m_sourceBox->addItem(QStringLiteral("官方源"));
-    m_sourceBox->addItem(QStringLiteral("镜像源"));
+    m_sourceBox->addItem(QStringLiteral("Gitee 镜像"));
+    const QString mirrorHelp = QStringLiteral(
+        "https://gitee.com/mirrors/sillytavern.git\n"
+        "每日同步，版本可能滞后；未验证实际克隆。仅镜像官方酒馆源码。\n"
+        "若需要下载启动器，请选官方源；不切换 Node.js、Git 组件或 npm 依赖。");
+    m_sourceBox->setItemData(1, mirrorHelp, Qt::ToolTipRole);
+    m_sourceBox->setToolTip(mirrorHelp);
     m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"));
     m_sourceBox->setCurrentIndex(AppSettings::instance().downloadSource() == QLatin1String("mirror") ? 1
         : AppSettings::instance().downloadSource() == QLatin1String("custom") ? 2 : 0);
     connect(m_sourceBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-        if (m_githubMirrorField != nullptr) m_githubMirrorField->setVisible(index != 0);
+        if (m_githubMirrorField != nullptr) {
+            m_githubMirrorField->setVisible(index == 2);
+            if (index != 2) m_githubMirrorField->clearError();
+        }
         updateNavigation();
     });
     githubLayout->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, github));
     m_githubMirror = new QLineEdit(github);
     m_githubMirror->setText(AppSettings::instance().gitMirror());
-    m_githubMirror->setPlaceholderText(QStringLiteral("https://镜像地址/官方仓库路径"));
-    m_githubMirror->setAccessibleName(QStringLiteral("镜像或自定义 Git 仓库地址"));
+    m_githubMirror->setPlaceholderText(QStringLiteral("填写完整的 Git 仓库地址"));
+    m_githubMirror->setAccessibleName(QStringLiteral("自定义 Git 仓库地址"));
     connect(m_githubMirror, &QLineEdit::textEdited, this, [this](const QString&) {
         m_githubMirrorField->clearError();
         updateNavigation();
     });
     m_githubMirrorField = new FormField(QStringLiteral("Git 仓库地址"), m_githubMirror, github);
-    m_githubMirrorField->setHint(QStringLiteral("镜像用于获取官方酒馆源码；自定义地址则作为仓库来源。"));
-    m_githubMirrorField->setVisible(m_sourceBox->currentIndex() != 0);
+    m_githubMirrorField->setVisible(m_sourceBox->currentIndex() == 2);
     githubLayout->addWidget(m_githubMirrorField);
     githubLayout->addStretch(1);
     branchStack->addWidget(github);
@@ -590,7 +598,7 @@ void SetupDialog::updateNavigation() {
             const bool existing = m_branch == kExisting;
             const bool ready = existing ? (!m_candidates.empty() && m_profileError.isEmpty())
                                         : (m_branch == kGithub && m_detectionError.isEmpty() &&
-                                           (m_sourceBox->currentIndex() == 0 ||
+                                           (m_sourceBox->currentIndex() != 2 ||
                                             !m_githubMirror->text().trimmed().isEmpty()));
             m_nextButton->setText(existing ? QStringLiteral("完成并保存档案")
                                            : QStringLiteral("继续安装"));
@@ -731,8 +739,8 @@ void SetupDialog::validateAndDetect() {
             updateNavigation();
             return;
         }
-        if (m_sourceBox->currentIndex() != 0 && m_githubMirror->text().trimmed().isEmpty()) {
-            m_githubMirrorField->setError(QStringLiteral("请输入镜像或自定义 Git 仓库地址，或选择官方源。"));
+        if (m_sourceBox->currentIndex() == 2 && m_githubMirror->text().trimmed().isEmpty()) {
+            m_githubMirrorField->setError(QStringLiteral("请输入自定义 Git 仓库地址，或选择其他下载源。"));
             m_githubMirror->setFocus();
             updateNavigation();
             return;
@@ -742,7 +750,8 @@ void SetupDialog::validateAndDetect() {
                                                       : m_sourceBox->currentIndex() == 2
                                                           ? QStringLiteral("custom")
                                                           : QStringLiteral("official"));
-        AppSettings::instance().setGitMirror(m_githubMirror->text().trimmed());
+        if (m_sourceBox->currentIndex() == 2)
+            AppSettings::instance().setGitMirror(m_githubMirror->text().trimmed());
         m_session = Session::kIdle;
         m_cancelled = false;
         m_detectionError.clear();
@@ -1584,7 +1593,8 @@ void SetupDialog::finishSetup() {
         settings.setDownloadSource(m_sourceBox->currentIndex() == 1 ? QStringLiteral("mirror")
                                    : m_sourceBox->currentIndex() == 2 ? QStringLiteral("custom")
                                                                     : QStringLiteral("official"));
-        settings.setGitMirror(m_githubMirror->text().trimmed());
+        if (m_sourceBox->currentIndex() == 2)
+            settings.setGitMirror(m_githubMirror->text().trimmed());
         settings.setOnboardingCompleted(false);
         emit completed(path);
         accept();

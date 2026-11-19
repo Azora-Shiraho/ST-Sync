@@ -17,6 +17,7 @@ constexpr auto kKeyHighContrastMode = "appearance/highContrastMode";
 constexpr auto kKeyTaskCenter = "ui/taskCenterExpanded";
 constexpr auto kKeyOnboarding = "appearance/onboardingCompleted";
 constexpr auto kKeyDownloadSource = "network/downloadSource";
+constexpr auto kMirrorPresetSource = "mirror-preset-v1";
 constexpr auto kKeyGitMirror = "network/gitMirror";
 constexpr auto kKeyProxy = "network/proxy";
 constexpr auto kKeyProfilePath = "profile/path";
@@ -144,12 +145,19 @@ void AppSettings::setOnboardingCompleted(bool completed) {
 }
 
 QString AppSettings::downloadSource() const {
-    return m_store.value(QString::fromUtf8(kKeyDownloadSource), QStringLiteral("official"))
-        .toString();
+    const QString stored = m_store.value(QString::fromUtf8(kKeyDownloadSource),
+                                         QStringLiteral("official")).toString();
+    if (stored == QLatin1String(kMirrorPresetSource)) return QStringLiteral("mirror");
+    // Existing mirror URLs belong to the user; keep using them as custom sources.
+    if (stored == QLatin1String("mirror") && !gitMirror().trimmed().isEmpty())
+        return QStringLiteral("custom");
+    return stored;
 }
 
 void AppSettings::setDownloadSource(const QString& value) {
-    m_store.setValue(QString::fromUtf8(kKeyDownloadSource), value);
+    m_store.setValue(QString::fromUtf8(kKeyDownloadSource),
+                     value == QLatin1String("mirror") ? QString::fromLatin1(kMirrorPresetSource)
+                                                      : value);
     emit changed();
 }
 
