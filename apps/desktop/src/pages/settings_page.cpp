@@ -106,6 +106,7 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     connect(m_testButton, &QAbstractButton::clicked, this, &SettingsPage::testConnection);
 
     auto* setupCard = new Card(container);
+    m_setupCard = setupCard;
     m_setupHint = new Label(QStringLiteral("完成酒馆设置后，可在这里管理目录与同步范围。"),
                             TextRole::kSecondary, setupCard);
     m_setupHint->setWordWrap(true);
@@ -348,6 +349,11 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_saveStatus->setSelectable(true);
     card->body()->addWidget(m_saveStatus);
 
+    auto* rerunSetup = new Button(QStringLiteral("重新设置酒馆…"), card);
+    rerunSetup->setVariant(Button::Variant::kGhost);
+    connect(rerunSetup, &QAbstractButton::clicked, this, &Page::setupRequested);
+    card->body()->addWidget(rerunSetup, 0, Qt::AlignLeft);
+
     applyScopeVisibility();
     rebuildMappingRows();
     rebuildExtraRows();
@@ -427,10 +433,7 @@ void SettingsPage::setOnboardingReady(bool ready) {
     m_onboardingReady = ready;
     m_profileCard->setVisible(ready);
     m_saveButton->setVisible(ready);
-    m_setupHint->setVisible(!ready);
-    m_setupButton->setText(ready ? QStringLiteral("重新设置酒馆…")
-                                 : QStringLiteral("前往我的酒馆完成设置"));
-    m_setupButton->setVariant(ready ? Button::Variant::kGhost : Button::Variant::kSecondary);
+    m_setupCard->setVisible(!ready);
     m_setupError->setText(m_profileSaveError);
     m_setupError->setVisible(!ready && !m_profileSaveError.isEmpty());
     m_networkSaveButton->setVisible(!ready);

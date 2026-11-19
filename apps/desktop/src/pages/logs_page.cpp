@@ -136,16 +136,6 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     // scrollable content.
     layout->addWidget(logCard, 1);
 
-    appendLines(QStringList{
-                    QStringLiteral("[2026-10-14 21:04:02] [信息] [任务] 目录检测完成："
-                                   "D:/Documents/酒馆资料/default-user"),
-                    QStringLiteral("[2026-10-14 21:04:05] [信息] [连接] 等待配对：尚未选择设备"),
-                    QStringLiteral("[2026-10-14 21:04:09] [警告] [同步] 待裁决冲突 3 项，"
-                                   "未执行任何写入"),
-                    QStringLiteral("[2026-10-14 21:04:12] [错误] [任务] 打开目录失败："
-                                   "访问被拒绝（D:/酒馆/📦 备份/存档）"),
-                },
-                false);
     refreshCount();
     connect(&Theme::instance(), &Theme::changed, this, [this] {
         m_view->setMinimumHeight(Theme::instance().scaled(240.0));
@@ -165,19 +155,36 @@ void LogsPage::activate() {
 }
 
 void LogsPage::setDemoData(bool enabled) {
-    if (!enabled) {
-        return;
-    }
-    const QStringList lines = demo::makeLogLines(400, 7);
-    appendLines(lines, true);
+    // Preview is replaceable and removable without deleting real runtime logs.
+    m_lines.erase(std::remove_if(m_lines.begin(), m_lines.end(),
+                                [](const LogLine& line) { return line.demo; }), m_lines.end());
+    applyFilter(true);
+    if (!enabled) return;
+    appendLogLines(QStringList{
+                    QStringLiteral("[2026-10-14 21:04:02] [信息] [任务] 目录检测完成："
+                                   "D:/Documents/酒馆资料/default-user"),
+                    QStringLiteral("[2026-10-14 21:04:05] [信息] [连接] 等待配对：尚未选择设备"),
+                    QStringLiteral("[2026-10-14 21:04:09] [警告] [同步] 待裁决冲突 3 项，"
+                                   "未执行任何写入"),
+                    QStringLiteral("[2026-10-14 21:04:12] [错误] [任务] 打开目录失败："
+                                   "访问被拒绝（D:/酒馆/📦 备份/存档）"),
+                },
+                true, true);
+
+    appendLogLines(demo::makeLogLines(400, 7), true, true);
 }
 
 void LogsPage::appendLines(const QStringList& lines, bool keepScrollPosition) {
+    appendLogLines(lines, keepScrollPosition, false);
+}
+
+void LogsPage::appendLogLines(const QStringList& lines, bool keepScrollPosition, bool isDemo) {
     if (lines.isEmpty()) return;
     QString appended;
     int matching = 0;
     for (const QString& line : lines) {
         LogLine entry;
+        entry.demo = isDemo;
         if (line.contains(QLatin1String("[错误]"))) {
             entry.level = 2;
         } else if (line.contains(QLatin1String("[警告]"))) {
@@ -190,7 +197,7 @@ void LogsPage::appendLines(const QStringList& lines, bool keepScrollPosition) {
         } else if (line.contains(QLatin1String("[界面]"))) {
             entry.source = 3;
         }
-        entry.text = line;
+        entry.text = isDemo ? QStringLiteral("[演示] ") + line : line;
         if (matchesFilter(entry)) {
             appended += entry.text + QLatin1Char('\n');
             ++matching;
@@ -263,6 +270,13 @@ void LogsPage::applyFilter(bool keepPosition) {
 }
 
 void LogsPage::refreshCount() {
+    const bool hasRecords = !m_lines.isEmpty();
+    m_countLabel->setVisible(hasRecords);
+    m_view->setPlaceholderText(hasRecords ? QStringLiteral("没有符合当前筛选条件的记录")
+                                          : QStringLiteral("暂无运行记录"));
+    m_copyButton->setEnabled(m_shownCount > 0);
+    m_exportButton->setEnabled(m_shownCount > 0);
+    m_locateButton->setEnabled(hasRecords);
     m_countLabel->setText(m_shownCount == m_lines.size()
         ? QStringLiteral("共 %1 行").arg(m_lines.size())
         : QStringLiteral("显示 %1 / 共 %2 行").arg(m_shownCount).arg(m_lines.size()));

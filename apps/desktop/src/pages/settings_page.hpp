@@ -88,6 +88,7 @@ private:
 
     bool m_onboardingReady = false;
     QWidget* m_profileCard = nullptr;
+    QWidget* m_setupCard = nullptr;
     Label* m_setupHint = nullptr;
     Label* m_setupError = nullptr;
     Button* m_setupButton = nullptr;

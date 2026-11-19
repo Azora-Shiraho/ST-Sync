@@ -32,8 +32,10 @@ private:
         int level = 0;   // 0 info, 1 warning, 2 error
         int source = 0;  // 0 task, 1 connection, 2 sync, 3 interface
         QString text;
+        bool demo = false;
     };
 
+    void appendLogLines(const QStringList& lines, bool keepScrollPosition, bool isDemo);
     void applyFilter(bool keepPosition);
     void locateFirstError();
     void refreshCount();
