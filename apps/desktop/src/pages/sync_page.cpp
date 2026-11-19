@@ -18,6 +18,7 @@
 #include <QPair>
 #include <QPointer>
 #include <QSet>
+#include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTableView>
 #include <QTimer>
@@ -115,25 +116,21 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
 
+    m_views = new QStackedWidget(this);
+    outer->addWidget(m_views, 1);
+
     m_scanButton = new Button(QStringLiteral("扫描差异"), this);
     m_scanButton->setVariant(Button::Variant::kPrimary);
     m_scanButton->setIcon(Icon::kSync);
     m_scanButton->setTooltipAndName(QStringLiteral("扫描本端与对端并生成预览"));
     connect(m_scanButton, &QAbstractButton::clicked, this, &SyncPage::startScan);
 
-    m_executeButton = new Button(QStringLiteral("执行同步"), this);
+    m_executeButton = new Button(QStringLiteral("执行目录同步"), this);
     m_executeButton->setVariant(Button::Variant::kSecondary);
     m_executeButton->setIcon(Icon::kArrowRight);
     connect(m_executeButton, &QAbstractButton::clicked, this, &SyncPage::runExecution);
 
-    m_cancelButton = new Button(QStringLiteral("取消"), this);
-    m_cancelButton->setVariant(Button::Variant::kGhost);
-    m_cancelButton->setIcon(Icon::kClose);
-    m_cancelButton->setCompact(true);
-    m_cancelButton->setVisible(false);
-    connect(m_cancelButton, &QAbstractButton::clicked, this, [this] { cancelCurrentTask(); });
-
-    m_legacyButton = new Button(QStringLiteral("既有服务接收"), this);
+    m_legacyButton = new Button(QStringLiteral("打开接收窗口"), this);
     m_legacyButton->setObjectName(QStringLiteral("legacyReceiveEntry"));
     m_legacyButton->setVariant(Button::Variant::kSecondary);
     connect(m_legacyButton, &QAbstractButton::clicked, this, [this] {
@@ -141,23 +138,36 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
         LegacyReceiveDialog dialog(QString::fromStdString(m_profile.data_space_root),
                                    currentMappingId(), this);
         dialog.exec();
+        m_legacyButton->setFocus();
     });
 
     m_model = new DiffTableModel(this);
     m_nativeButton = new Button(QStringLiteral("连接手机"), this);
     m_nativeButton->setObjectName("nativeConnectionEntry");
-    m_nativeButton->setVariant(Button::Variant::kSecondary);
+    m_nativeButton->setVariant(Button::Variant::kPrimary);
+    m_nativeButton->setEnabled(false);
     connect(m_nativeButton, &QAbstractButton::clicked, this, [this] {
         if (m_controller && m_controller->busy()) return;
         ensureNativeConnection();
         if (m_connections) m_connections->showConnection();
+        refreshScopeLabels();
     });
     m_proxy = new DiffFilterProxy(this);
     m_proxy->setSourceModel(m_model);
 
-    auto* content = new QWidget(this);
+    m_homeView = buildHomeView();
+    m_views->addWidget(m_homeView);
+
+    m_comparisonView = buildSecondaryView(QStringLiteral("本机目录比较"), &m_comparisonBack);
+    m_views->addWidget(m_comparisonView);
+    m_comparisonBack->setObjectName(QStringLiteral("syncComparisonBack"));
+    connect(m_comparisonEntry, &QAbstractButton::clicked, this, &SyncPage::showDirectoryComparison);
+    connect(m_comparisonBack, &QAbstractButton::clicked, this, [this] {
+        showView(m_homeView, m_comparisonEntry);
+    });
+    auto* content = new QWidget(m_comparisonView);
     auto* contentLayout = new QHBoxLayout(content);
-    contentLayout->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceLg),
+    contentLayout->setContentsMargins(theme.scaled(t.contentMargin), 0,
                                       theme.scaled(t.contentMargin), theme.scaled(t.spaceMd));
     contentLayout->setSpacing(theme.scaled(t.spaceMd));
 
@@ -177,7 +187,6 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     leftLayout->addWidget(m_displayGroupFilter);
     leftLayout->addWidget(buildFilterRow());
     connect(m_displayGroupFilter, &QComboBox::currentIndexChanged, this, [this] { applyFilters(); });
-    leftLayout->addWidget(buildProgressRow());
     leftLayout->addWidget(buildIssuesCard());
     leftLayout->addWidget(buildRecheckCard());
     leftLayout->addWidget(buildResultCard());
@@ -217,10 +226,43 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
             });
     connect(m_model, &QAbstractItemModel::modelReset, this, &SyncPage::refreshShownDetail);
     connect(m_detail, &SyncDetailPanel::closed, this, [this] {
-        refreshColumnGeometry(); m_table->setFocus();
+        refreshColumnGeometry();
+        if (m_views->currentWidget() == m_comparisonView) m_table->setFocus();
     });
 
-    outer->addWidget(content, 1);
+    static_cast<QVBoxLayout*>(m_comparisonView->layout())->addWidget(content, 1);
+
+    Button* legacyBack = nullptr;
+    m_legacyView = buildSecondaryView(QStringLiteral("兼容客户端接收"), &legacyBack);
+    m_views->addWidget(m_legacyView);
+    legacyBack->setObjectName(QStringLiteral("syncLegacyBack"));
+    auto* legacyLayout = static_cast<QVBoxLayout*>(m_legacyView->layout());
+    auto* legacyBody = new QScrollArea(m_legacyView);
+    legacyBody->setWidgetResizable(true);
+    legacyBody->setFrameShape(QFrame::NoFrame);
+    auto* legacyContent = new QWidget(legacyBody);
+    auto* legacyContentLayout = new QVBoxLayout(legacyContent);
+    legacyContentLayout->setContentsMargins(theme.scaled(t.contentMargin), 0,
+                                           theme.scaled(t.contentMargin), theme.scaled(t.spaceMd));
+    auto* legacyCard = new Card(legacyContent);
+    legacyCard->setPadded(true);
+    auto* legacyNotice = new Label(QStringLiteral("仅从旧版客户端接收文件到暂存区，不会覆盖酒馆资料。"),
+                                   TextRole::kBody, legacyCard);
+    legacyNotice->setWordWrap(true);
+    legacyCard->body()->addWidget(legacyNotice);
+    legacyCard->body()->addWidget(m_legacyButton, 0, Qt::AlignLeft);
+    legacyContentLayout->addWidget(legacyCard);
+    legacyContentLayout->addStretch(1);
+    legacyBody->setWidget(legacyContent);
+    legacyLayout->addWidget(legacyBody, 1);
+    connect(m_legacyEntry, &QAbstractButton::clicked, this, [this, legacyBack] {
+        showView(m_legacyView, legacyBack);
+    });
+    connect(legacyBack, &QAbstractButton::clicked, this, [this] {
+        showView(m_homeView, m_legacyEntry);
+    });
+    outer->addWidget(buildProgressRow());
+    showView(m_homeView);
 
     connect(m_model, &DiffTableModel::summaryChanged, this, &SyncPage::refreshSummary);
     connect(&Theme::instance(), &Theme::changed, this, [this] {
@@ -241,7 +283,11 @@ void SyncPage::setConnectionCoordinator(NativeConnectionCoordinator* coordinator
     if (m_connections) disconnect(m_connections, nullptr, this, nullptr);
     m_connections = coordinator;
     m_nativeDialog = nullptr;
-    if (!m_connections) return;
+    m_nativeButton->setEnabled(m_connections && (!m_controller || !m_controller->busy()));
+    if (!m_connections) {
+        refreshScopeLabels();
+        return;
+    }
     m_connections->setDeploymentContext(m_profile, m_runner);
     connect(m_connections, &NativeConnectionCoordinator::connectionStateChanged, this, [this] {
         m_nativeDialog = m_connections->existingDialog();
@@ -249,6 +295,7 @@ void SyncPage::setConnectionCoordinator(NativeConnectionCoordinator* coordinator
         emit nativeConnectionChanged();
     });
     if (QFileInfo::exists(NativeConnectionCoordinator::defaultIdentityPath())) ensureNativeConnection();
+    refreshScopeLabels();
 }
 
 void SyncPage::ensureNativeConnection() {
@@ -269,6 +316,15 @@ QString SyncPage::pageSubtitle() const {
     return {};
 }
 
+QWidget* SyncPage::primaryAction() {
+    // Ctrl+R remains a refresh shortcut for comparison, not a connection command.
+    return m_views->currentWidget() == m_comparisonView ? m_scanButton : nullptr;
+}
+
+void SyncPage::showDirectoryComparison() {
+    showView(m_comparisonView, m_comparisonBack);
+}
+
 QVector<QWidget*> SyncPage::secondaryActions() {
     // Actions live beside their device, scope and preview state.
     return {};
@@ -285,6 +341,96 @@ void SyncPage::activate() {
     refreshColumnGeometry();
 }
 
+QWidget* SyncPage::buildHomeView() {
+    const auto& theme = Theme::instance();
+    const auto& t = theme.tokens();
+    auto* scroll = new QScrollArea(m_views);
+    scroll->setObjectName(QStringLiteral("syncHomeView"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* home = new QWidget(scroll);
+    auto* layout = new QVBoxLayout(home);
+    layout->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceLg),
+                               theme.scaled(t.contentMargin), theme.scaled(t.spaceMd));
+    layout->setSpacing(theme.scaled(t.spaceMd));
+
+    auto* deviceCard = new Card(home);
+    deviceCard->setPadded(true);
+    auto* row = new QWidget(deviceCard);
+    auto* rowLayout = new FlowLayout(row);
+    rowLayout->setContentsMargins(0, 0, 0, 0);
+    rowLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_homeDeviceLabel = new Label(QStringLiteral("手机"), TextRole::kSection, row);
+    rowLayout->addWidget(m_homeDeviceLabel);
+    m_connectionPill = new StatusPill(row);
+    m_connectionPill->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
+    rowLayout->addWidget(m_connectionPill);
+    rowLayout->addWidget(m_nativeButton);
+    deviceCard->body()->addWidget(row);
+    layout->addWidget(deviceCard);
+
+    m_setupButton = new Button(QStringLiteral("前往我的酒馆完成设置"), home);
+    m_setupButton->setVariant(Button::Variant::kSecondary);
+    m_setupButton->setCompact(true);
+    connect(m_setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
+    layout->addWidget(m_setupButton, 0, Qt::AlignLeft);
+
+    auto* tools = new QWidget(home);
+    auto* toolsLayout = new FlowLayout(tools);
+    toolsLayout->setContentsMargins(0, 0, 0, 0);
+    toolsLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_comparisonEntry = new Button(QStringLiteral("本机目录比较"), tools);
+    m_comparisonEntry->setObjectName(QStringLiteral("syncOpenComparison"));
+    m_comparisonEntry->setVariant(Button::Variant::kGhost);
+    m_comparisonEntry->setIcon(Icon::kArrowRight);
+    toolsLayout->addWidget(m_comparisonEntry);
+    m_legacyEntry = new Button(QStringLiteral("兼容客户端接收"), tools);
+    m_legacyEntry->setObjectName(QStringLiteral("syncOpenLegacy"));
+    m_legacyEntry->setVariant(Button::Variant::kGhost);
+    m_legacyEntry->setIcon(Icon::kArrowRight);
+    toolsLayout->addWidget(m_legacyEntry);
+    layout->addWidget(tools);
+    layout->addStretch(1);
+    scroll->setWidget(home);
+    return scroll;
+}
+
+QWidget* SyncPage::buildSecondaryView(const QString& title, Button** back) {
+    const auto& theme = Theme::instance();
+    const auto& t = theme.tokens();
+    auto* view = new QWidget(m_views);
+    auto* layout = new QVBoxLayout(view);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(theme.scaled(t.spaceMd));
+    auto* header = new QWidget(view);
+    auto* headerLayout = new FlowLayout(header);
+    headerLayout->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceLg),
+                                     theme.scaled(t.contentMargin), 0);
+    headerLayout->setSpacing(theme.scaled(t.spaceSm));
+    *back = new Button(QStringLiteral("返回设备与同步"), header);
+    (*back)->setVariant(Button::Variant::kGhost);
+    headerLayout->addWidget(*back);
+    headerLayout->addWidget(new Label(title, TextRole::kSection, header));
+    layout->addWidget(header);
+    return view;
+}
+
+void SyncPage::showView(QWidget* view, QWidget* focus) {
+    m_views->setCurrentWidget(view);
+    updateProgressVisibility();
+    if (view == m_comparisonView) {
+        reflowFilterRow();
+        refreshColumnGeometry();
+    }
+    if (focus) focus->setFocus(Qt::OtherFocusReason);
+}
+
+void SyncPage::updateProgressVisibility() {
+    if (!m_progressRow) return;
+    const bool busy = m_controller && m_controller->busy();
+    m_progressRow->setVisible(busy || m_views->currentWidget() == m_comparisonView);
+}
+
 // ---------------------------------------------------------------- context strip
 
 QWidget* SyncPage::buildContextStrip() {
@@ -295,57 +441,30 @@ QWidget* SyncPage::buildContextStrip() {
     card->setPadded(true);
     m_contextCard = card;
 
-    auto* headerRow = new QWidget(card);
-    auto* headerLayout = new FlowLayout(headerRow);
-    headerLayout->setContentsMargins(0, 0, 0, 0);
-    headerLayout->setSpacing(theme.scaled(t.spaceSm));
-    auto* sectionTitle = new Label(QStringLiteral("同步设备"), TextRole::kSection, headerRow);
-    // The chips keep their full text width, so the explanation lives in a
-    // tooltip instead of a caption that only fits at wide widths.
-    sectionTitle->setToolTip(QStringLiteral("设备、连接方式与目录范围"));
-    headerLayout->addWidget(sectionTitle);
-    m_connectionPill = new StatusPill(headerRow);
-    m_connectionPill->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
-    headerLayout->addWidget(m_connectionPill);
-    m_demoPill = new StatusPill(headerRow);
-    m_demoPill->setStatus(Icon::kInfo, QStringLiteral("预览数据未载入"), StatusPill::Tone::kNeutral);
-    headerLayout->addWidget(m_demoPill);
-    m_setupButton = new Button(QStringLiteral("前往我的酒馆完成设置"), headerRow);
-    m_setupButton->setVariant(Button::Variant::kSecondary);
-    m_setupButton->setCompact(true);
-    connect(m_setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
-    headerLayout->addWidget(m_setupButton);
-    card->body()->addWidget(headerRow);
-    card->body()->addWidget(new Divider(card));
+    m_demoPill = new StatusPill(card);
+    m_demoPill->setStatus(Icon::kInfo, QStringLiteral("演示数据"), StatusPill::Tone::kNeutral);
+    card->body()->addWidget(m_demoPill, 0, Qt::AlignLeft);
 
-    // Compact context: which device and which shared content, plus the
-    // connection entry. The editable details stay one level down behind a
-    // labeled toggle instead of filling the card on every visit.
     auto* summaryRow = new QWidget(card);
     auto* summaryLayout = new FlowLayout(summaryRow);
     summaryLayout->setContentsMargins(0, 0, 0, 0);
     summaryLayout->setSpacing(theme.scaled(t.spaceSm));
     m_deviceChip = new StatusPill(summaryRow);
     m_deviceChip->setObjectName(QStringLiteral("syncDeviceChip"));
-    m_deviceChip->setStatus(Icon::kDevice, QStringLiteral("尚未选择设备"),
+    m_deviceChip->setStatus(Icon::kDevice, QStringLiteral("尚未选择映射"),
                             StatusPill::Tone::kNeutral);
     m_scopeChip = new StatusPill(summaryRow);
     m_scopeChip->setObjectName(QStringLiteral("syncScopeChip"));
-    m_scopeChip->setStatus(Icon::kFolder, QStringLiteral("尚未选择共享内容"),
+    m_scopeChip->setStatus(Icon::kFolder, QStringLiteral("未选择目标目录"),
                            StatusPill::Tone::kNeutral);
     summaryLayout->addWidget(m_deviceChip);
     summaryLayout->addWidget(m_scopeChip);
-    m_nativeButton->setParent(summaryRow);
-    // Connection is adjacent to the device it acts on.
-    m_nativeButton->setVariant(Button::Variant::kSecondary);
-    m_nativeButton->setCompact(true);
-    summaryLayout->addWidget(m_nativeButton);
-    m_contextToggle = new Button(QStringLiteral("范围与高级选项"), summaryRow);
+    m_contextToggle = new Button(QStringLiteral("目录范围"), summaryRow);
     m_contextToggle->setObjectName(QStringLiteral("syncContextToggle"));
     m_contextToggle->setVariant(Button::Variant::kGhost);
     m_contextToggle->setCompact(true);
     m_contextToggle->setCheckable(true);
-    m_contextToggle->setTooltipAndName(QStringLiteral("展开或收起同步范围与开发验证选项"));
+    m_contextToggle->setTooltipAndName(QStringLiteral("查看目录范围与开发验证选项"));
     summaryLayout->addWidget(m_contextToggle);
     card->body()->addWidget(summaryRow);
 
@@ -355,7 +474,6 @@ QWidget* SyncPage::buildContextStrip() {
     previewLayout->setSpacing(theme.scaled(t.spaceSm));
     previewLayout->addWidget(m_scanButton);
     previewLayout->addWidget(m_executeButton);
-    previewLayout->addWidget(m_cancelButton);
     m_previewPill = new StatusPill(previewActions);
     m_previewPill->setStatus(Icon::kInfo, QStringLiteral("尚未预览"), StatusPill::Tone::kNeutral);
     previewLayout->addWidget(m_previewPill);
@@ -366,13 +484,6 @@ QWidget* SyncPage::buildContextStrip() {
     auto* detailsLayout = new QVBoxLayout(m_contextDetails);
     detailsLayout->setContentsMargins(0, 0, 0, 0);
     detailsLayout->setSpacing(theme.scaled(t.spaceMd));
-    auto* legacyNotice = new Label(QStringLiteral("兼容客户端接收只保存到暂存区，不是手机完整初始化。"), TextRole::kCaption, m_contextDetails);
-    legacyNotice->setWordWrap(true);
-    detailsLayout->addWidget(legacyNotice);
-    m_legacyButton->setParent(m_contextDetails);
-    m_legacyButton->setVariant(Button::Variant::kGhost);
-    m_legacyButton->setCompact(true);
-    detailsLayout->addWidget(m_legacyButton, 0, Qt::AlignLeft);
     connect(m_contextToggle, &QAbstractButton::toggled, m_contextDetails, &QWidget::setVisible);
     // The expanded view supplies selectable identity and complete paths;
     // do not repeat the same values in the compact summary at the same time.
@@ -389,7 +500,7 @@ QWidget* SyncPage::buildContextStrip() {
     infoLayout->setSpacing(theme.scaled(t.spaceXl));
     auto* deviceColumn = new QVBoxLayout();
     deviceColumn->setSpacing(theme.scaled(2.0));
-    deviceColumn->addWidget(new Label(QStringLiteral("设备"), TextRole::kCaption, infoRow));
+    deviceColumn->addWidget(new Label(QStringLiteral("映射"), TextRole::kCaption, infoRow));
     m_deviceLabel = new Label(QString(), TextRole::kBody, infoRow);
     m_deviceLabel->setSelectable(true);
     deviceColumn->addWidget(m_deviceLabel);
@@ -546,15 +657,26 @@ void SyncPage::rebuildMappingSelector() {
 }
 
 void SyncPage::refreshScopeLabels() {
+    if (m_homeDeviceLabel && m_nativeButton) {
+        const bool connected = m_nativeDialog && m_nativeDialog->authenticated();
+        const QString name = connected ? m_nativeDialog->device_name() : QString{};
+        m_homeDeviceLabel->setText(name.isEmpty() ? QStringLiteral("手机") : name);
+        m_nativeButton->setText(connected ? QStringLiteral("管理设备") : QStringLiteral("连接手机"));
+        const QString state = nativeConnectionSummary();
+        const bool disconnected = state.isEmpty() || state == QStringLiteral("未连接");
+        m_connectionPill->setStatus(Icon::kLink, disconnected ? QStringLiteral("未连接") : state,
+                                    connected ? StatusPill::Tone::kSuccess :
+                                    disconnected ? StatusPill::Tone::kNeutral : StatusPill::Tone::kInfo);
+    }
     const ProfileMapping* mapping = currentMapping();
     if (mapping == nullptr) {
-        m_deviceLabel->setText(m_nativeDialog && m_nativeDialog->authenticated() ? m_nativeDialog->device_name() : m_profile.mappings.empty()
-                                   ? QStringLiteral("尚未选择设备")
+        m_deviceLabel->setText(m_profile.mappings.empty()
+                                   ? QStringLiteral("尚未选择映射")
                                    : QStringLiteral("映射已停用"));
         m_localScopeText = m_profile.data_space_root.empty()
                                ? QStringLiteral("尚未选择资料空间")
                                : QString::fromStdString(m_profile.data_space_root);
-        m_peerScopeText = m_nativeDialog && m_nativeDialog->authenticated() ? QStringLiteral("在设备窗口中选择共享内容") : QStringLiteral("尚未选择共享内容");
+        m_peerScopeText = QStringLiteral("未选择目标目录");
         updateScopeElide();
         updateScopeChips();
         return;
@@ -562,7 +684,7 @@ void SyncPage::refreshScopeLabels() {
     const QString device = !mapping->device_name.empty()
                                ? QString::fromStdString(mapping->device_name)
                                : QString::fromStdString(mapping->device_id);
-    m_deviceLabel->setText(device.isEmpty() ? QStringLiteral("未命名对端设备") : device);
+    m_deviceLabel->setText(device.isEmpty() ? QStringLiteral("未命名映射") : device);
     m_localScopeText = QStringLiteral("本端 %1").arg(QString::fromStdString(
         resolve_relative(m_profile.data_space_root, mapping->range.source_relative)));
     m_peerScopeText = QStringLiteral("对端 %1")
@@ -578,17 +700,14 @@ void SyncPage::updateScopeChips() {
         return;
     }
     const ProfileMapping* mapping = currentMapping();
-    const bool connected = m_nativeDialog != nullptr && m_nativeDialog->authenticated();
-    const QString device = m_deviceLabel->text().isEmpty() ? QStringLiteral("尚未选择设备")
+    const QString device = m_deviceLabel->text().isEmpty() ? QStringLiteral("尚未选择映射")
                                                             : m_deviceLabel->text();
     m_deviceChip->setStatus(Icon::kDevice, device,
-                            connected ? StatusPill::Tone::kSuccess
-                                      : (mapping != nullptr ? StatusPill::Tone::kInfo
-                                                            : StatusPill::Tone::kNeutral));
-    const QString scope = m_peerScopeText.isEmpty() ? QStringLiteral("尚未选择共享内容")
+                            mapping ? StatusPill::Tone::kInfo : StatusPill::Tone::kNeutral);
+    const QString scope = m_peerScopeText.isEmpty() ? QStringLiteral("未选择目标目录")
                                                     : m_peerScopeText;
     m_scopeChip->setStatus(Icon::kFolder, scope,
-                           (mapping != nullptr || connected) ? StatusPill::Tone::kInfo
+                           !peerRoot().isEmpty() ? StatusPill::Tone::kInfo
                                                              : StatusPill::Tone::kNeutral);
     m_scopeChip->setToolTip(
         QStringLiteral("本端：%1\n另一端：%2").arg(m_localScopeText, m_peerScopeText));
@@ -676,10 +795,8 @@ void SyncPage::setProfile(const Profile& profile) {
     refreshColumnGeometry();
 }
 
-void SyncPage::setConnectionState(const QString& text, StatusPill::Tone tone) {
-    if (m_connectionPill != nullptr) {
-        m_connectionPill->setStatus(Icon::kLink, text, tone);
-    }
+void SyncPage::setConnectionState(const QString&, StatusPill::Tone) {
+    refreshScopeLabels();
 }
 
 void SyncPage::setController(SyncController* controller) {
@@ -693,7 +810,7 @@ void SyncPage::setController(SyncController* controller) {
     m_previewStale = true;
     m_controller = controller;
     if (m_controller == nullptr) {
-        refreshSummary();
+        updateBusyUi(false);
         return;
     }
     const QPointer<SyncController> bound(controller);
@@ -794,7 +911,8 @@ QWidget* SyncPage::buildProgressRow() {
     m_progressRow = new QWidget(this);
     m_progressRow->setObjectName(QStringLiteral("syncProgressRow"));
     auto* layout = new QHBoxLayout(m_progressRow);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(theme.scaled(t.contentMargin), 0,
+                               theme.scaled(t.contentMargin), theme.scaled(t.spaceSm));
     layout->setSpacing(theme.scaled(t.spaceSm));
     m_progressLabel = new Label(QStringLiteral("尚未扫描"), TextRole::kCaption, m_progressRow);
     m_progressLabel->setObjectName(QStringLiteral("syncProgressLabel"));
@@ -808,8 +926,7 @@ QWidget* SyncPage::buildProgressRow() {
     m_progressCancel->setVisible(false);
     connect(m_progressCancel, &QAbstractButton::clicked, this, [this] { cancelCurrentTask(); });
     layout->addWidget(m_progressCancel);
-    // The same cancel action is reachable from the toolbar; the row keeps a
-    // second entry so it stays next to the progress text it stops.
+    // Keep the task and its cancel action reachable on every view while busy.
     return m_progressRow;
 }
 
@@ -828,9 +945,9 @@ QString SyncPage::progressText() const {
 }
 
 void SyncPage::updateBusyUi(bool busy) {
-    if (m_cancelButton != nullptr) {
-        m_cancelButton->setVisible(busy);
-    }
+    m_nativeButton->setEnabled(m_connections && !busy);
+    m_legacyButton->setEnabled(!busy);
+    updateProgressVisibility();
     if (m_progressCancel != nullptr) {
         m_progressCancel->setVisible(busy);
     }

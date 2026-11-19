@@ -608,6 +608,7 @@ void MainWindow::buildUi() {
     connect(m_toolbar, &ContextToolbar::demoDataRequested, this, [this] {
         loadDemoData(true);
         showPageByKey(QStringLiteral("sync"));
+        m_sync->showDirectoryComparison();
     });
     connect(m_toolbar, &ContextToolbar::demoDataCleared, this, [this] { loadDemoData(false); });
     connect(m_toolbar, &ContextToolbar::themeQuickSwitchRequested, this, &MainWindow::cycleTheme);
@@ -986,30 +987,16 @@ void MainWindow::refreshConnectionStatus() {
     if (!native.isEmpty()) {
         const auto tone = native == QStringLiteral("已连接") ? StatusPill::Tone::kSuccess :
             native == QStringLiteral("未连接") ? StatusPill::Tone::kNeutral : StatusPill::Tone::kInfo;
-        // The connection state lives in one fixed place: the sidebar footer. The
-        // page context strip repeats it only where the page needs it.
         m_sidebar->setConnection(native, tone);
-        m_sync->setConnectionState(native, tone); return;
+        return;
     }
-    const AppSettings& settings = AppSettings::instance();
-    const QString state = settings.connectionState();
-    // The sync page names its own connection state: with a peer directory chosen
-    // it runs the local two-directory case, which is not "connected" yet.
-    const bool peerConfigured = m_sync != nullptr && !m_sync->peerRoot().isEmpty();
+    const QString state = AppSettings::instance().connectionState();
     if (state == QLatin1String("connected")) {
         m_sidebar->setConnection(QStringLiteral("已连接"), StatusPill::Tone::kSuccess);
-        m_sync->setConnectionState(QStringLiteral("已连接"), StatusPill::Tone::kSuccess);
     } else if (state == QLatin1String("unpaired")) {
         m_sidebar->setConnection(QStringLiteral("等待允许连接"), StatusPill::Tone::kWarning);
-        m_sync->setConnectionState(QStringLiteral("等待允许连接"), StatusPill::Tone::kWarning);
     } else {
-        // The connection strip states the business connection only; the single
-        // preview entry in the toolbar states whether preview data is loaded.
         m_sidebar->setConnection(QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
-        m_sync->setConnectionState(peerConfigured ? QStringLiteral("本机对端目录")
-                                                  : QStringLiteral("未连接"),
-                                   peerConfigured ? StatusPill::Tone::kInfo
-                                                  : StatusPill::Tone::kNeutral);
     }
 }
 

@@ -480,6 +480,9 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(openReceiveOption)) {
         QTimer::singleShot(700, &window, [&window] {
             window.showPageByKey(QStringLiteral("sync"));
+            if (auto* page = window.findChild<QAbstractButton*>(QStringLiteral("syncOpenLegacy"))) {
+                page->click();
+            }
             if (auto* entry = window.findChild<QAbstractButton*>(QStringLiteral("legacyReceiveEntry"))) {
                 entry->click();
             }

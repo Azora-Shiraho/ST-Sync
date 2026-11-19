@@ -367,6 +367,24 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         bool contained = device && scope && viewport;
         QString details;
         window->showPageByKey(QStringLiteral("sync"));
+        auto* page = window->syncPage();
+        auto* entry = page->findChild<Button*>(QStringLiteral("syncOpenComparison"));
+        auto* back = page->findChild<Button*>(QStringLiteral("syncComparisonBack"));
+        auto* home = page->findChild<QWidget*>(QStringLiteral("syncHomeView"));
+        auto* legacyEntry = page->findChild<Button*>(QStringLiteral("syncOpenLegacy"));
+        auto* legacyBack = page->findChild<Button*>(QStringLiteral("syncLegacyBack"));
+        const bool startsOnHome = home && home->isVisible() && viewport && !viewport->isVisible();
+        if (entry) entry->click();
+        const bool opensComparison = back && back->isVisible() && viewport && viewport->isVisible();
+        if (back) back->click();
+        const bool returnsToHome = entry && entry->isVisible() && entry->hasFocus();
+        if (legacyEntry) legacyEntry->click();
+        const bool opensCompatibility = legacyBack && legacyBack->isVisible() && home && !home->isVisible();
+        if (legacyBack) legacyBack->click();
+        recorder.check(startsOnHome && opensComparison && returnsToHome &&
+                       opensCompatibility && legacyEntry && legacyEntry->hasFocus(),
+                       QStringLiteral("设备与同步默认打开主页，次级页面可返回并恢复焦点"));
+        page->showDirectoryComparison();
         window->resize(1200, 800);
         for (const auto mode : {ThemeMode::kLight, ThemeMode::kDark}) {
             theme.apply(mode, MotionOverride::kOn, TransparencyOverride::kOff, 1.5);
@@ -1575,6 +1593,13 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
 
         // 24a. Real scan and preview across two directories on the worker thread.
         const bool previewStarted = page->requestPreview();
+        auto* back = page->findChild<Button*>(QStringLiteral("syncComparisonBack"));
+        auto* cancel = page->findChild<Button*>(QStringLiteral("syncProgressCancel"));
+        if (back) back->click();
+        recorder.check(previewStarted && back && controller->busy() && cancel && cancel->isVisible() &&
+                       page->peerRoot() == peerRoot,
+                       QStringLiteral("返回设备页不丢失目录选择，进行中的任务仍可取消"));
+        page->showDirectoryComparison();
         const bool previewFinished = wait_idle(controller, 30000);
         const int previewItems = page->model()->recordCount();
         recorder.check(previewStarted && previewFinished && controller->has_preview() &&
@@ -2295,6 +2320,7 @@ SelfCheckReport runVisualCheck(MainWindow* window, const QString& directory) {
                      QStringLiteral("sync"), QStringLiteral("settings"), QStringLiteral("logs")}) {
                     window->showPageByKey(page);
                     if (page == "sync") {
+                        window->syncPage()->showDirectoryComparison();
                         window->syncPage()->selectRows({0});
                         window->syncPage()->openDetailForProxyRow(0);
                     }
