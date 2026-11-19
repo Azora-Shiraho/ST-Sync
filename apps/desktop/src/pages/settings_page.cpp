@@ -396,7 +396,7 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
             [this](int) { updateSourceVisibility(); });
 
     m_proxyEdit = new QLineEdit(card);
-    m_proxyEdit->setPlaceholderText(QStringLiteral("留空表示不使用代理，例如 http://127.0.0.1:7890"));
+    m_proxyEdit->setPlaceholderText(QStringLiteral("留空沿用现有环境配置，例如 http://127.0.0.1:7890"));
     m_proxyEdit->setAccessibleName(QStringLiteral("代理"));
     m_proxyField = new FormField(QStringLiteral("代理"), m_proxyEdit, card);
     card->body()->addWidget(m_proxyField);

@@ -867,7 +867,7 @@ void MainWindow::loadDemoData(bool load) {
 }
 
 bool MainWindow::onboardingReady() const {
-    // A stored flag alone is not enough if profile activation failed.
+    // A stored flag alone cannot substitute for an activated profile.
     return AppSettings::instance().onboardingCompleted() &&
            !m_profile.data_space_root.empty() && m_profile.active_instance() != nullptr;
 }
