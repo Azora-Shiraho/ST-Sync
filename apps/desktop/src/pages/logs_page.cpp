@@ -263,9 +263,9 @@ void LogsPage::applyFilter(bool keepPosition) {
 }
 
 void LogsPage::refreshCount() {
-    m_countLabel->setText(QStringLiteral("显示 %1 / 共 %2 行")
-                              .arg(m_shownCount)
-                              .arg(m_lines.size()));
+    m_countLabel->setText(m_shownCount == m_lines.size()
+        ? QStringLiteral("共 %1 行").arg(m_lines.size())
+        : QStringLiteral("显示 %1 / 共 %2 行").arg(m_shownCount).arg(m_lines.size()));
 }
 
 void LogsPage::locateFirstError() {
