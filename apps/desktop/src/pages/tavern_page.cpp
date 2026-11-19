@@ -14,6 +14,7 @@
 #include "app/settings.hpp"
 #include "app/theme.hpp"
 #include "engine/toolchain.hpp"
+#include "widgets/flow_layout.hpp"
 #include "runtime/service_probe.hpp"
 
 namespace stsync::desktop {
@@ -110,8 +111,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     QWidget* container = body->widget();
     QVBoxLayout* content = body->content();
 
-    // Primary action: available from every page state, disabled until a profile
-    // with an instance exists.
+    // Keep lifecycle actions with their instance and live status.
     m_startButton = new Button(QStringLiteral("启动酒馆"), this);
     m_startButton->setVariant(Button::Variant::kPrimary);
     m_startButton->setIcon(Icon::kPlay);
@@ -136,12 +136,11 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
         }
     });
 
-    auto* setupButton = new Button(QStringLiteral("打开首次设置"), this);
+    auto* setupButton = new Button(QStringLiteral("添加酒馆"), this);
     setupButton->setVariant(Button::Variant::kPrimary);
     connect(setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
-    m_empty = new EmptyState(Icon::kTavern, QStringLiteral("尚未接管酒馆目录"),
-                             QStringLiteral("首次设置选择已有文件夹或下载后，这里会展示真实目录、"
-                                            "版本、进程与服务状态；启动与停止都由本机运行层执行。"),
+    m_empty = new EmptyState(Icon::kTavern, QStringLiteral("尚未添加酒馆"),
+                             QStringLiteral("选择已有酒馆文件夹，或下载一个新酒馆。"),
                              setupButton, container);
     content->insertWidget(qMax(0, content->count() - 1), m_empty);
 
@@ -153,7 +152,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     auto* profileCard = new Card(m_details);
     m_profilePill = new StatusPill(profileCard);
     profileCard->body()->addWidget(new SectionHeader(QStringLiteral("本机酒馆"),
-                                                     QStringLiteral("目录档案与版本身份"),
+                                                     QString(),
                                                      m_profilePill, profileCard));
     profileCard->body()->addWidget(new Divider(profileCard));
 
@@ -173,7 +172,6 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_versionValue->setWordWrap(true);
     profileCard->body()->addWidget(
         infoRow(QStringLiteral("版本与提交"), m_versionValue, profileCard));
-    detailsLayout->addWidget(profileCard);
 
     auto* processCard = new Card(m_details);
     auto* processHeader = new QWidget(processCard);
@@ -181,7 +179,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     processHeaderLayout->setContentsMargins(0, 0, 0, 0);
     processHeaderLayout->setSpacing(theme.scaled(t.spaceSm));
     processHeaderLayout->addWidget(
-        new SectionHeader(QStringLiteral("酒馆运行"), QStringLiteral("本机酒馆"), nullptr,
+        new SectionHeader(QStringLiteral("我的酒馆"), QString(), nullptr,
                           processHeader),
         1);
     m_processPill = new StatusPill(processHeader);
@@ -214,16 +212,22 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     processCard->body()->addWidget(addressRow);
 
     auto* processActions = new QWidget(processCard);
-    auto* processLayout = new QHBoxLayout(processActions);
+    auto* processLayout = new FlowLayout(processActions);
     processLayout->setContentsMargins(0, 0, 0, 0);
     processLayout->setSpacing(theme.scaled(t.spaceSm));
     m_stopButton->setParent(processActions);
     m_openButton->setParent(processActions);
-    processLayout->addWidget(m_stopButton);
+    processLayout->addWidget(m_startButton);
     processLayout->addWidget(m_openButton);
-    processLayout->addStretch(1);
+    processLayout->addWidget(m_stopButton);
+#ifdef STSYNC_ISOLATED_CONTINUITY_CANDIDATE
+    processLayout->addWidget(m_managedStart);
+#else
+    m_managedStart->hide();
+#endif
     processCard->body()->addWidget(processActions);
     detailsLayout->addWidget(processCard);
+    detailsLayout->addWidget(profileCard);
 
     m_errorLabel = new Label(QString(), TextRole::kDanger, m_details);
     m_errorLabel->setWordWrap(true);
@@ -321,12 +325,7 @@ QString TavernPage::pageSubtitle() const {
 }
 
 QVector<QWidget*> TavernPage::secondaryActions() {
-#ifdef STSYNC_ISOLATED_CONTINUITY_CANDIDATE
-    return {m_managedStart};
-#else
-    m_managedStart->hide();
     return {};
-#endif
 }
 
 void TavernPage::showError(const QString& message) {

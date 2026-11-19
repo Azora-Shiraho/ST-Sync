@@ -768,7 +768,8 @@ void MainWindow::applyPageContext(int index) {
         return;
     }
     m_toolbar->setContext(page->pageTitle(), page->pageSubtitle(),
-                          page->primaryAction(), page->secondaryActions());
+                          page->primaryActionInContent() ? nullptr : page->primaryAction(),
+                          page->secondaryActions());
 }
 
 void MainWindow::switchToPage(int index, bool animate) {

@@ -266,14 +266,12 @@ QString SyncPage::nativeConnectionSummary() const {
 }
 
 QString SyncPage::pageSubtitle() const {
-    return QStringLiteral("设备、范围、差异与裁决");
+    return {};
 }
 
 QVector<QWidget*> SyncPage::secondaryActions() {
-    // The connection entries live in the compact context strip; the header keeps
-    // only the execution step so the primary (scan) and the next step do not
-    // compete with four equally weighted buttons.
-    return {m_executeButton, m_cancelButton};
+    // Actions live beside their device, scope and preview state.
+    return {};
 }
 
 void SyncPage::activate() {
@@ -297,7 +295,7 @@ QWidget* SyncPage::buildContextStrip() {
     auto* headerLayout = new FlowLayout(headerRow);
     headerLayout->setContentsMargins(0, 0, 0, 0);
     headerLayout->setSpacing(theme.scaled(t.spaceSm));
-    auto* sectionTitle = new Label(QStringLiteral("1 · 连接设备与选择范围"), TextRole::kSection, headerRow);
+    auto* sectionTitle = new Label(QStringLiteral("同步设备"), TextRole::kSection, headerRow);
     // The chips keep their full text width, so the explanation lives in a
     // tooltip instead of a caption that only fits at wide widths.
     sectionTitle->setToolTip(QStringLiteral("设备、连接方式与目录范围"));
@@ -308,13 +306,7 @@ QWidget* SyncPage::buildContextStrip() {
     m_demoPill = new StatusPill(headerRow);
     m_demoPill->setStatus(Icon::kInfo, QStringLiteral("预览数据未载入"), StatusPill::Tone::kNeutral);
     headerLayout->addWidget(m_demoPill);
-    m_previewPill = new StatusPill(headerRow);
-    m_previewPill->setStatus(Icon::kInfo, QStringLiteral("尚未预览"), StatusPill::Tone::kNeutral);
-    headerLayout->addWidget(m_previewPill);
     card->body()->addWidget(headerRow);
-    auto* guidance = new Label(QStringLiteral("先连接手机并选择范围，再扫描差异；预览确认后才执行同步。"), TextRole::kCaption, card);
-    guidance->setWordWrap(true);
-    card->body()->addWidget(guidance);
     card->body()->addWidget(new Divider(card));
 
     // Compact context: which device and which shared content, plus the
@@ -335,8 +327,7 @@ QWidget* SyncPage::buildContextStrip() {
     summaryLayout->addWidget(m_deviceChip);
     summaryLayout->addWidget(m_scopeChip);
     m_nativeButton->setParent(summaryRow);
-    // The page's single primary action stays 扫描差异; connecting is the
-    // prerequisite step next to the device chips.
+    // Connection is adjacent to the device it acts on.
     m_nativeButton->setVariant(Button::Variant::kSecondary);
     m_nativeButton->setCompact(true);
     summaryLayout->addWidget(m_nativeButton);
@@ -348,6 +339,18 @@ QWidget* SyncPage::buildContextStrip() {
     m_contextToggle->setTooltipAndName(QStringLiteral("展开或收起同步范围与开发验证选项"));
     summaryLayout->addWidget(m_contextToggle);
     card->body()->addWidget(summaryRow);
+
+    auto* previewActions = new QWidget(card);
+    auto* previewLayout = new FlowLayout(previewActions);
+    previewLayout->setContentsMargins(0, 0, 0, 0);
+    previewLayout->setSpacing(theme.scaled(t.spaceSm));
+    previewLayout->addWidget(m_scanButton);
+    previewLayout->addWidget(m_executeButton);
+    previewLayout->addWidget(m_cancelButton);
+    m_previewPill = new StatusPill(previewActions);
+    m_previewPill->setStatus(Icon::kInfo, QStringLiteral("尚未预览"), StatusPill::Tone::kNeutral);
+    previewLayout->addWidget(m_previewPill);
+    card->body()->addWidget(previewActions);
 
     m_contextDetails = new QWidget(card);
     m_contextDetails->setObjectName(QStringLiteral("syncContextDetails"));
@@ -1232,7 +1235,7 @@ QWidget* SyncPage::buildTableArea() {
 
     m_empty = new EmptyState(
         Icon::kSync, QStringLiteral("尚未扫描"),
-        QStringLiteral("连接手机并选择同步内容后，查看共享文件。同步差异将在预览后显示。"),
+        QStringLiteral("连接手机，选择同步内容，再点击“扫描差异”。确认预览后才会执行同步。"),
         nullptr, m_tableArea);
     layout->addWidget(m_empty, 1);
 
@@ -1686,7 +1689,7 @@ void SyncPage::refreshSummary() {
             m_previewPill->setStatus(Icon::kAlert, QStringLiteral("复核发现变化"),
                                      StatusPill::Tone::kWarning);
         } else {
-            m_previewPill->setStatus(Icon::kCheck, QStringLiteral("真实预览 %1 条").arg(total),
+            m_previewPill->setStatus(Icon::kCheck, QStringLiteral("预览 %1 条").arg(total),
                                      StatusPill::Tone::kSuccess);
         }
     } else if (m_realPreviewLoaded) {

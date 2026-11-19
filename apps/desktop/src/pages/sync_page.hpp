@@ -41,6 +41,7 @@ public:
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("sync"); }
     QWidget* primaryAction() override { return m_scanButton; }
+    bool primaryActionInContent() const override { return true; }
     QVector<QWidget*> secondaryActions() override;
     void activate() override;
     void setDemoData(bool enabled) override;

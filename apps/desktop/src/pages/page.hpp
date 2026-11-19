@@ -47,8 +47,10 @@ public:
     virtual QString pageSubtitle() const { return QString(); }
     virtual QString pageKey() const = 0;
 
-    // The returned widget is displayed in the context toolbar.
+    // Keep the primary action available to keyboard activation even when it
+    // belongs beside an object in the page rather than in the shared toolbar.
     virtual QWidget* primaryAction() { return nullptr; }
+    virtual bool primaryActionInContent() const { return false; }
     virtual QVector<QWidget*> secondaryActions() { return {}; }
 
     virtual void activate() {}
