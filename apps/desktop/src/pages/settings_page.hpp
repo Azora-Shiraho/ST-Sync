@@ -37,7 +37,7 @@ public:
     explicit SettingsPage(QWidget* parent = nullptr, const QString& profile_file = QString());
 
     QString pageTitle() const override { return QStringLiteral("应用设置"); }
-    QString pageSubtitle() const override { return QStringLiteral("外观、辅助功能、目录与网络"); }
+    QString pageSubtitle() const override { return QString(); }
     QString pageKey() const override { return QStringLiteral("settings"); }
     QWidget* primaryAction() override { return m_saveButton; }
     void activate() override;
