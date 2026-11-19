@@ -109,9 +109,7 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     buildNetworkCard(container, content);
 
     connect(&AppSettings::instance(), &AppSettings::changed, this, [this] { syncFromSettings(); });
-    connect(&Theme::instance(), &Theme::changed, this, [this] { refreshSystemFacts(); });
     syncFromSettings();
-    refreshSystemFacts();
 }
 
 void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content) {
@@ -135,7 +133,6 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
             return;
         }
         AppSettings::instance().setThemeMode(static_cast<ThemeMode>(index));
-        refreshSystemFacts();
     });
     card->body()->addWidget(settingRow(QStringLiteral("主题"),
                                        QString(),
@@ -150,7 +147,6 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
             return;
         }
         AppSettings::instance().setMotionOverride(static_cast<MotionOverride>(index));
-        refreshSystemFacts();
     });
     card->body()->addWidget(settingRow(
         QStringLiteral("动态效果"),
@@ -165,7 +161,6 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
             return;
         }
         AppSettings::instance().setTransparencyOverride(static_cast<TransparencyOverride>(index));
-        refreshSystemFacts();
     });
     card->body()->addWidget(settingRow(
         QStringLiteral("透明度"),
@@ -183,7 +178,6 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         }
         const int clamped = qBound(0, index, kTextScaleStepCount - 1);
         AppSettings::instance().setTextScale(kTextScaleSteps[clamped]);
-        refreshSystemFacts();
     });
     card->body()->addWidget(settingRow(
         QStringLiteral("文字大小"),
@@ -212,15 +206,10 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
             return;
         }
         AppSettings::instance().setHighContrastOverride(checked);
-        refreshSystemFacts();
     });
     contrastLayout->addWidget(m_contrastSwitch, 0, Qt::AlignVCenter);
     card->body()->addWidget(contrastRow);
 
-    m_systemFacts = new Label(QString(), TextRole::kCaption, card);
-    m_systemFacts->setWordWrap(true);
-    m_systemFacts->setSelectable(true);
-    card->body()->addWidget(m_systemFacts);
     // The page body keeps a trailing stretch, so a card goes in before it.
     content->insertWidget(qMax(0, content->count() - 1), card);
 }
@@ -404,7 +393,6 @@ void SettingsPage::activate() {
     }
     if (profiling) setProperty("stsyncProfileIoNs", profileRead.nsecsElapsed());
     syncFromSettings();
-    refreshSystemFacts();
     computeProfile();
 }
 
@@ -778,29 +766,6 @@ void SettingsPage::syncFromSettings() {
                                                                                         : 0);
     m_proxyEdit->setText(settings.proxy());
     m_updating = previous;
-}
-
-void SettingsPage::refreshSystemFacts() {
-    const Theme& theme = Theme::instance();
-    const int screenDpr = static_cast<int>(qRound(devicePixelRatioF() * 100.0));
-    m_systemFacts->setText(QStringLiteral(
-                               "当前：%1主题 · %2 · %3 · 显示缩放 %4% · 系统动画%5 · 系统透明效果%6")
-                               .arg(theme.isDark() ? QStringLiteral("深色") : QStringLiteral("浅色"))
-                               .arg(theme.reduceMotion() ? QStringLiteral("减少动态")
-                                                         : QStringLiteral("完整动效"))
-                               .arg(theme.reduceTransparency() ? QStringLiteral("实色表面")
-                                                               : QStringLiteral("允许材料层次"))
-                               .arg(screenDpr)
-                               .arg(theme.systemAnimationsEnabled() ? QStringLiteral("已开启")
-                                                                    : QStringLiteral("已关闭"))
-                               .arg(theme.systemTransparencyEnabled() ? QStringLiteral("已开启")
-                                                                      : QStringLiteral("已关闭")));
-    if (theme.highContrast()) {
-        m_systemFacts->setText(m_systemFacts->text() +
-                               QStringLiteral(" · 高对比度已开启（实色表面与明确边界）"));
-    } else {
-        m_systemFacts->setText(m_systemFacts->text() + QStringLiteral(" · 高对比度未开启"));
-    }
 }
 
 void SettingsPage::saveProfile() {
