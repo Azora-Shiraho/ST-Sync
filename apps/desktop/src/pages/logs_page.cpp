@@ -82,7 +82,7 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
 
     auto* filterCard = new Card(container);
     filterCard->body()->addWidget(new SectionHeader(
-        QStringLiteral("筛选"), QStringLiteral("更新日志时保留滚动位置与选择"), m_countLabel = new Label(QString(), TextRole::kCaption, filterCard),
+        QStringLiteral("筛选"), QString(), m_countLabel = new Label(QString(), TextRole::kCaption, filterCard),
         filterCard));
     filterCard->body()->addWidget(new Divider(filterCard));
 
@@ -97,10 +97,9 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     auto* filterLayout = new FlowLayout(filterRow);
     filterLayout->setContentsMargins(0, 0, 0, 0);
     filterLayout->setSpacing(theme.scaled(t.spaceMd));
-    filterLayout->addWidget(new Label(QStringLiteral("级别"), TextRole::kCaption, filterRow));
-    m_levelControl->setParent(filterRow);
-    filterLayout->addWidget(m_levelControl);
-    filterLayout->addWidget(new Label(QStringLiteral("来源"), TextRole::kCaption, filterRow));
+    m_levelControl->setAccessibleName(QStringLiteral("日志级别"));
+    auto* levelGroup = new FormField(QStringLiteral("级别"), m_levelControl, filterRow);
+    filterLayout->addWidget(levelGroup);
     filterCard->body()->addWidget(filterRow);
 
     m_sourceControl = new SegmentedControl(filterCard);
@@ -111,11 +110,13 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     m_sourceControl->addSegment(QStringLiteral("界面"));
     connect(m_sourceControl, &SegmentedControl::currentChanged, this,
             [this](int) { applyFilter(false); });
-    m_sourceControl->setParent(filterRow);
-    filterLayout->addWidget(m_sourceControl);
+    m_sourceControl->setAccessibleName(QStringLiteral("日志来源"));
+    auto* sourceGroup = new FormField(QStringLiteral("来源"), m_sourceControl, filterRow);
+    filterLayout->addWidget(sourceGroup);
 
     m_searchEdit = new QLineEdit(filterCard);
     m_searchEdit->setPlaceholderText(QStringLiteral("搜索路径、错误信息或文件名"));
+    m_searchEdit->setAccessibleName(QStringLiteral("搜索日志"));
     m_searchEdit->setClearButtonEnabled(true);
     connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString&) { applyFilter(false); });
     filterCard->body()->addWidget(m_searchEdit);
@@ -123,7 +124,7 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
 
     auto* logCard = new Card(container);
     logCard->body()->addWidget(new SectionHeader(QStringLiteral("日志内容"),
-                                                 QStringLiteral("路径与错误信息可以选择和复制"),
+                                                 QString(),
                                                  nullptr, logCard));
     m_view = new SelectableText(logCard);
     // Programmatic log notifications are records, not user-editable text.
@@ -152,7 +153,7 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
 }
 
 QString LogsPage::pageSubtitle() const {
-    return QStringLiteral("任务、来源、级别与可复制内容");
+    return QString();
 }
 
 QVector<QWidget*> LogsPage::secondaryActions() {
