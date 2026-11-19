@@ -1,6 +1,7 @@
 #include "pages/sync_page.hpp"
 #include "widgets/flow_layout.hpp"
 
+#include <QButtonGroup>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
@@ -17,6 +18,7 @@
 #include <QMessageBox>
 #include <QPair>
 #include <QPointer>
+#include <QRadioButton>
 #include <QSet>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -25,6 +27,8 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <array>
+#include <string_view>
 
 #include "app/settings.hpp"
 #include "app/theme.hpp"
@@ -33,6 +37,8 @@
 #include "pages/legacy_receive_dialog.hpp"
 #include "pages/native_connection_dialog.hpp"
 #include "app/native_connection_coordinator.hpp"
+#include "runtime/verification_policy.hpp"
+#include "stsync/core/judgement.hpp"
 #include "sync/demo_data.hpp"
 
 using stsync::core::DecisionChoice;
@@ -105,6 +111,225 @@ MessageCard make_message_card(QWidget* parent, const QString& objectName, Icon i
     parts.card->body()->addWidget(parts.text);
     return parts;
 }
+
+// Isolated fixture: no profile, paths, controller, device or transport.
+class OfflinePairedSyncPreview final : public Card {
+public:
+    explicit OfflinePairedSyncPreview(QWidget* parent) : Card(parent) {
+        setObjectName(QStringLiteral("offlinePairedSyncPreview"));
+        setPadded(true);
+        const auto& theme = Theme::instance();
+        const auto& t = theme.tokens();
+        body()->addWidget(new Label(QStringLiteral("离线同步预览"), TextRole::kSection, this));
+        auto* note = new Label(QStringLiteral("只使用示例文件，不连接设备，也不写入资料。"),
+                               TextRole::kCaption, this);
+        note->setWordWrap(true);
+        body()->addWidget(note);
+
+        m_fixture = new QComboBox(this);
+        m_fixture->setAccessibleName(QStringLiteral("预览场景"));
+        m_fixture->addItem(QStringLiteral("示例：自动同步，无冲突"), false);
+        m_fixture->addItem(QStringLiteral("示例：有需要取舍的文件"), true);
+        body()->addWidget(m_fixture, 0, Qt::AlignLeft);
+
+        m_status = new Label(QStringLiteral("未配对"), TextRole::kBody, this);
+        m_status->setObjectName(QStringLiteral("offlinePairedSyncStatus"));
+        m_status->setWordWrap(true);
+        body()->addWidget(m_status);
+
+        m_conflictsView = new QWidget(this);
+        m_conflictsView->setObjectName(QStringLiteral("offlinePairedSyncConflicts"));
+        auto* conflicts = new QVBoxLayout(m_conflictsView);
+        conflicts->setContentsMargins(0, 0, 0, 0);
+        conflicts->setSpacing(theme.scaled(t.spaceSm));
+        for (auto& conflict : m_conflicts) {
+            auto* row = new QWidget(m_conflictsView);
+            auto* rowLayout = new QVBoxLayout(row);
+            rowLayout->setContentsMargins(0, 0, 0, 0);
+            conflict.path = new Label(QString{}, TextRole::kBody, row);
+            rowLayout->addWidget(conflict.path);
+            auto* choices = new QWidget(row);
+            auto* flow = new FlowLayout(choices);
+            flow->setContentsMargins(0, 0, 0, 0);
+            flow->setSpacing(theme.scaled(t.spaceMd));
+            conflict.computer = new QRadioButton(QStringLiteral("保留电脑"), choices);
+            conflict.phone = new QRadioButton(QStringLiteral("保留手机"), choices);
+            conflict.selection = new QButtonGroup(row);
+            conflict.selection->addButton(conflict.computer);
+            conflict.selection->addButton(conflict.phone);
+            flow->addWidget(conflict.computer);
+            flow->addWidget(conflict.phone);
+            rowLayout->addWidget(choices);
+            conflicts->addWidget(row);
+            for (auto* choice : {conflict.computer, conflict.phone})
+                connect(choice, &QRadioButton::toggled, this, [this] { updateAction(); });
+        }
+        body()->addWidget(m_conflictsView);
+        m_conflictsView->hide();
+
+        auto* actions = new QWidget(this);
+        auto* flow = new FlowLayout(actions);
+        flow->setContentsMargins(0, 0, 0, 0);
+        flow->setSpacing(theme.scaled(t.spaceSm));
+        m_action = new Button(QStringLiteral("连接手机"), actions);
+        m_action->setObjectName(QStringLiteral("offlinePairedSyncAction"));
+        m_action->setVariant(Button::Variant::kPrimary);
+        flow->addWidget(m_action);
+        m_cancel = new Button(QStringLiteral("取消"), actions);
+        m_cancel->setVariant(Button::Variant::kGhost);
+        flow->addWidget(m_cancel);
+        body()->addWidget(actions);
+        connect(m_action, &QAbstractButton::clicked, this, [this] {
+            if (!verification::is_offline()) return;
+            switch (m_stage) {
+            case Stage::kUnpaired:
+                enter(Stage::kReady, QStringLiteral("已配对（示例手机）"));
+                break;
+            case Stage::kReady:
+                check();
+                break;
+            case Stage::kConflicts:
+                if (allResolved()) apply(true);
+                break;
+            case Stage::kDone:
+                enter(Stage::kReady, QStringLiteral("已配对（示例手机）"));
+                break;
+            default:
+                break;
+            }
+        });
+        connect(m_cancel, &QAbstractButton::clicked, this, [this] {
+            if (!verification::is_offline()) return;
+            ++m_generation;
+            enter(Stage::kReady, QStringLiteral("预览已取消"));
+            m_action->setFocus();
+        });
+        updateAction();
+    }
+
+private:
+    enum class Stage { kUnpaired, kReady, kChecking, kConflicts, kApplying, kDone };
+    struct Conflict {
+        Label* path = nullptr;
+        QRadioButton* computer = nullptr;
+        QRadioButton* phone = nullptr;
+        QButtonGroup* selection = nullptr;
+    };
+
+    bool allResolved() const {
+        for (int i = 0; i < m_conflictCount; ++i)
+            if (!m_conflicts[i].selection->checkedButton()) return false;
+        return m_conflictCount > 0;
+    }
+
+    void updateAction() {
+        const bool busy = m_stage == Stage::kChecking || m_stage == Stage::kApplying;
+        const bool deciding = m_stage == Stage::kConflicts;
+        m_cancel->setVisible(busy || deciding);
+        m_action->setVisible(!busy);
+        m_action->setEnabled(!deciding || allResolved());
+        m_fixture->setEnabled(m_stage == Stage::kUnpaired || m_stage == Stage::kReady ||
+                              m_stage == Stage::kDone);
+        switch (m_stage) {
+        case Stage::kUnpaired: m_action->setText(QStringLiteral("连接手机")); break;
+        case Stage::kReady: m_action->setText(QStringLiteral("同步")); break;
+        case Stage::kConflicts: m_action->setText(QStringLiteral("继续同步")); break;
+        case Stage::kDone: m_action->setText(QStringLiteral("重新演示")); break;
+        default: break;
+        }
+    }
+
+    void enter(Stage stage, const QString& text) {
+        m_stage = stage;
+        m_status->setText(text);
+        m_conflictsView->setVisible(stage == Stage::kConflicts);
+        updateAction();
+    }
+
+    static core::EntrySnapshot content(std::string_view bytes) {
+        return core::EntrySnapshot::present({
+            static_cast<std::uint64_t>(bytes.size()), core::ContentDigest::from_bytes(bytes), 0
+        });
+    }
+
+    void check() {
+        enter(Stage::kChecking, QStringLiteral("正在检查示例文件…"));
+        m_cancel->setFocus();
+        const auto generation = ++m_generation;
+        QTimer::singleShot(350, this, [this, generation] {
+            if (!verification::is_offline() || generation != m_generation) return;
+            const auto base = content("base");
+            const bool hasConflicts = m_fixture->currentData().toBool();
+            const std::array<core::ItemStates, 5> entries{{
+                {"仅电脑更新.json", base, content("computer update"), base},
+                {"仅手机更新.json", base, base, content("phone update")},
+                {"两端内容相同.json", base, content("same update"), content("same update")},
+                {"角色卡.json", base, content("computer edit"), hasConflicts ? content("phone edit") : base},
+                {"世界书.json", base, hasConflicts ? content("computer edit") : base, content("phone edit")},
+            }};
+            m_conflictCount = m_automaticCount = 0;
+            for (const auto& item : entries) {
+                const auto result = core::judge_item(item);
+                if (result.requires_decision) {
+                    auto& conflict = m_conflicts.at(m_conflictCount++);
+                    conflict.selection->setExclusive(false);
+                    conflict.computer->setChecked(false);
+                    conflict.phone->setChecked(false);
+                    conflict.selection->setExclusive(true);
+                    const QString path = QString::fromStdString(item.path);
+                    conflict.path->setText(path);
+                    conflict.computer->setAccessibleName(QStringLiteral("%1：保留电脑").arg(path));
+                    conflict.phone->setAccessibleName(QStringLiteral("%1：保留手机").arg(path));
+                } else if (result.action == core::SyncAction::kCopyLocalToRemote ||
+                           result.action == core::SyncAction::kCopyRemoteToLocal) {
+                    ++m_automaticCount;
+                }
+            }
+            if (m_conflictCount > 0) {
+                enter(Stage::kConflicts, QStringLiteral("%1 项模拟自动同步，%2 项待选择")
+                      .arg(m_automaticCount).arg(m_conflictCount));
+                m_conflicts.front().computer->setFocus();
+            } else {
+                apply(false);
+            }
+        });
+    }
+
+    void apply(bool resolvedConflicts) {
+        // Keep choices local to the fixture result. There is no execution adapter.
+        QStringList resolutions;
+        if (resolvedConflicts) {
+            for (int i = 0; i < m_conflictCount; ++i) {
+                const auto& conflict = m_conflicts[i];
+                resolutions.append(QStringLiteral("%1：%2").arg(
+                    conflict.path->text(), conflict.computer->isChecked()
+                        ? QStringLiteral("保留电脑") : QStringLiteral("保留手机")));
+            }
+        }
+        enter(Stage::kApplying, QStringLiteral("正在模拟同步…"));
+        m_cancel->setFocus();
+        const auto generation = ++m_generation;
+        QTimer::singleShot(400, this, [this, generation, resolutions] {
+            if (!verification::is_offline() || generation != m_generation) return;
+            const int processed = m_automaticCount + static_cast<int>(resolutions.size());
+            QString summary = QStringLiteral("预览完成：%1 项模拟同步，未写入资料").arg(processed);
+            if (!resolutions.isEmpty()) summary += QStringLiteral("\n") + resolutions.join(QChar(u'\n'));
+            enter(Stage::kDone, summary);
+            m_action->setFocus();
+        });
+    }
+
+    Stage m_stage = Stage::kUnpaired;
+    std::uint64_t m_generation = 0;
+    int m_conflictCount = 0;
+    int m_automaticCount = 0;
+    QComboBox* m_fixture = nullptr;
+    Label* m_status = nullptr;
+    QWidget* m_conflictsView = nullptr;
+    Button* m_action = nullptr;
+    Button* m_cancel = nullptr;
+    std::array<Conflict, 2> m_conflicts{};
+};
 
 }  // namespace
 
@@ -325,6 +550,16 @@ void SyncPage::showDirectoryComparison() {
     showView(m_comparisonView, m_comparisonBack);
 }
 
+void SyncPage::showOfflinePairedSyncPreview() {
+    if (!verification::is_offline() || m_offlinePairedSyncPreview) return;
+    auto* home = m_homeDeviceCard->parentWidget();
+    auto* layout = static_cast<QVBoxLayout*>(home->layout());
+    m_offlinePairedSyncPreview = new OfflinePairedSyncPreview(home);
+    layout->insertWidget(layout->indexOf(m_homeDeviceCard), m_offlinePairedSyncPreview);
+    m_homeDeviceCard->hide();
+    showView(m_homeView);
+}
+
 QVector<QWidget*> SyncPage::secondaryActions() {
     // Actions live beside their device, scope and preview state.
     return {};
@@ -355,6 +590,7 @@ QWidget* SyncPage::buildHomeView() {
     layout->setSpacing(theme.scaled(t.spaceMd));
 
     auto* deviceCard = new Card(home);
+    m_homeDeviceCard = deviceCard;
     deviceCard->setPadded(true);
     auto* row = new QWidget(deviceCard);
     auto* rowLayout = new FlowLayout(row);

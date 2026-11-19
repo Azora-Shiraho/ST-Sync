@@ -48,6 +48,7 @@ public:
     void setOnboardingReady(bool ready);
     void setDemoData(bool enabled) override;
     void showDirectoryComparison();
+    void showOfflinePairedSyncPreview();
 
     DiffTableModel* model() const { return m_model; }
     DiffFilterProxy* proxy() const { return m_proxy; }
@@ -220,6 +221,8 @@ private:
     Button* m_comparisonBack = nullptr;
     Button* m_legacyEntry = nullptr;
     Label* m_homeDeviceLabel = nullptr;
+    QWidget* m_homeDeviceCard = nullptr;
+    QWidget* m_offlinePairedSyncPreview = nullptr;
     Button* m_legacyButton = nullptr;
     Button* m_nativeButton = nullptr;
     NativeConnectionDialog* m_nativeDialog = nullptr;
