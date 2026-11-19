@@ -365,6 +365,12 @@ QWidget* SyncPage::buildContextStrip() {
     m_legacyButton->setCompact(true);
     detailsLayout->addWidget(m_legacyButton, 0, Qt::AlignLeft);
     connect(m_contextToggle, &QAbstractButton::toggled, m_contextDetails, &QWidget::setVisible);
+    // The expanded view supplies selectable identity and complete paths;
+    // do not repeat the same values in the compact summary at the same time.
+    connect(m_contextToggle, &QAbstractButton::toggled, m_deviceChip,
+            [this](bool expanded) { m_deviceChip->setVisible(!expanded); });
+    connect(m_contextToggle, &QAbstractButton::toggled, m_scopeChip,
+            [this](bool expanded) { m_scopeChip->setVisible(!expanded); });
     m_contextDetails->hide();
     card->body()->addWidget(m_contextDetails);
 
@@ -1681,6 +1687,11 @@ void SyncPage::refreshSummary() {
     }
 
     const bool hasPreview = m_controller != nullptr && m_controller->has_preview();
+    // Normal counts already live with the filtered results. Keep only statuses
+    // that require attention or mark completion beside the execution action.
+    m_previewPill->setVisible((hasPreview && (m_previewStale || m_recheckRequired)) ||
+                             (!hasPreview && m_realPreviewLoaded));
+    m_countLabel->setVisible(loaded || hasPreview);
     if (hasPreview) {
         if (m_previewStale) {
             m_previewPill->setStatus(Icon::kAlert, QStringLiteral("预览已过期，请重新扫描"),

@@ -151,9 +151,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
 
     auto* profileCard = new Card(m_details);
     m_profilePill = new StatusPill(profileCard);
-    profileCard->body()->addWidget(new SectionHeader(QStringLiteral("本机酒馆"),
-                                                     QString(),
-                                                     m_profilePill, profileCard));
+    profileCard->body()->addWidget(m_profilePill, 0, Qt::AlignLeft);
     profileCard->body()->addWidget(new Divider(profileCard));
 
     m_pathValue = new Label(QString(), TextRole::kPath, profileCard);
@@ -171,21 +169,18 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_versionValue->setSelectable(true);
     m_versionValue->setWordWrap(true);
     profileCard->body()->addWidget(
-        infoRow(QStringLiteral("版本与提交"), m_versionValue, profileCard));
+        infoRow(QStringLiteral("版本"), m_versionValue, profileCard));
 
     auto* processCard = new Card(m_details);
     auto* processHeader = new QWidget(processCard);
     auto* processHeaderLayout = new QHBoxLayout(processHeader);
     processHeaderLayout->setContentsMargins(0, 0, 0, 0);
     processHeaderLayout->setSpacing(theme.scaled(t.spaceSm));
-    processHeaderLayout->addWidget(
-        new SectionHeader(QStringLiteral("我的酒馆"), QString(), nullptr,
-                          processHeader),
-        1);
     m_processPill = new StatusPill(processHeader);
     processHeaderLayout->addWidget(m_processPill, 0, Qt::AlignVCenter);
     m_servicePill = new StatusPill(processHeader);
     processHeaderLayout->addWidget(m_servicePill, 0, Qt::AlignVCenter);
+    processHeaderLayout->addStretch(1);
     processCard->body()->addWidget(processHeader);
     processCard->body()->addWidget(new Divider(processCard));
 
