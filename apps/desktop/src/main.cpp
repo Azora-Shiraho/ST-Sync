@@ -211,6 +211,8 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption offlineUiRootOption(QStringLiteral("offline-ui-root"),
         QStringLiteral("Inspect native UI in a fresh isolated directory with network/processes disabled"),
         QStringLiteral("directory"));
+    const QCommandLineOption pairedSyncPreviewOption(QStringLiteral("paired-sync-preview"),
+        QStringLiteral("Show the synthetic paired sync flow; requires --offline-ui-root"));
     const QCommandLineOption navigationProfileOption(QStringLiteral("navigation-profile"),
         QStringLiteral("Measure real native page switches; requires --offline-ui-root"), QStringLiteral("path"));
     const QCommandLineOption navigationLogStressOption(QStringLiteral("navigation-log-stress"),
@@ -290,7 +292,7 @@ int main(int argc, char* argv[]) {
     parser.addOptions({themeOption, pageOption, demoOption, onboardingOption, noOnboardingOption,
                        profileOption, profileFileOption, scaleOption, motionOption, windowSizeOption,
                        captureOption,
-                       captureDelayOption, exitAfterOption, selfCheckOption, offlineRootOption, offlineUiRootOption, navigationProfileOption, navigationLogStressOption, visualCheckOption,
+                       captureDelayOption, exitAfterOption, selfCheckOption, offlineRootOption, offlineUiRootOption, pairedSyncPreviewOption, navigationProfileOption, navigationLogStressOption, visualCheckOption,
                        openConnectionOption, openReceiveOption, openSetupOption, selectOption,
                        openDeploymentEvidenceOption, deploymentPeerOption, deploymentStagingOption,
                        tasksOption, menuOption, captureScreenOption, auditOption, verifyRunOption,
@@ -309,6 +311,10 @@ int main(int argc, char* argv[]) {
         QTextStream(stderr) << "Navigation profiling requires the isolated offline UI mode\n";
         return 2;
     }
+    if (parser.isSet(pairedSyncPreviewOption) && !parser.isSet(offlineUiRootOption)) {
+        QTextStream(stderr) << "Paired sync preview requires the isolated offline UI mode\n";
+        return 2;
+    }
     if (parser.isSet(offlineRootOption) || parser.isSet(offlineUiRootOption)) {
         const bool uiInspection = parser.isSet(offlineUiRootOption);
         QSet<QString> allowed = {"offline-self-check-root", "self-check", "demo",
@@ -316,7 +322,7 @@ int main(int argc, char* argv[]) {
         if (uiInspection) {
             allowed.remove(QStringLiteral("offline-self-check-root"));
             allowed.remove(QStringLiteral("self-check"));
-            allowed.unite({"offline-ui-root", "page", "capture", "capture-delay", "exit-after", "audit-widgets", "navigation-profile", "navigation-log-stress"});
+            allowed.unite({"offline-ui-root", "paired-sync-preview", "page", "capture", "capture-delay", "exit-after", "audit-widgets", "navigation-profile", "navigation-log-stress"});
             bool validTimeout = false;
             const int timeout = parser.value(exitAfterOption).toInt(&validTimeout);
             if (!validTimeout || timeout < 1000 || timeout > 600000) {
@@ -434,6 +440,10 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(pageOption)) {
         window.showPageByKey(parser.value(pageOption));
     }
+    if (parser.isSet(pairedSyncPreviewOption)) {
+        window.syncPage()->showOfflinePairedSyncPreview();
+        window.showPageByKey(QStringLiteral("sync"));
+    }
     if (parser.isSet(demoOption)) {
         window.loadDemoData(true);
     }
@@ -480,6 +490,9 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(openReceiveOption)) {
         QTimer::singleShot(700, &window, [&window] {
             window.showPageByKey(QStringLiteral("sync"));
+            if (auto* page = window.findChild<QAbstractButton*>(QStringLiteral("syncOpenLegacy"))) {
+                page->click();
+            }
             if (auto* entry = window.findChild<QAbstractButton*>(QStringLiteral("legacyReceiveEntry"))) {
                 entry->click();
             }

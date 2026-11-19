@@ -15,6 +15,7 @@ class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QScrollArea;
+class QStackedWidget;
 class QTableView;
 
 namespace stsync::desktop {
@@ -40,12 +41,14 @@ public:
     QString pageTitle() const override { return QStringLiteral("设备与同步"); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("sync"); }
-    QWidget* primaryAction() override { return m_scanButton; }
+    QWidget* primaryAction() override;
     bool primaryActionInContent() const override { return true; }
     QVector<QWidget*> secondaryActions() override;
     void activate() override;
     void setOnboardingReady(bool ready);
     void setDemoData(bool enabled) override;
+    void showDirectoryComparison();
+    void showOfflinePairedSyncPreview();
 
     DiffTableModel* model() const { return m_model; }
     DiffFilterProxy* proxy() const { return m_proxy; }
@@ -62,7 +65,7 @@ public:
     void setConnectionCoordinator(NativeConnectionCoordinator* coordinator);
     const Profile& profile() const { return m_profile; }
     void setRecoveryNotes(const QStringList& notes);
-    // The connection strip mirrors the same state the sidebar shows.
+    // Used by older desktop shell overlays; device state still comes from the coordinator.
     void setConnectionState(const QString& text, StatusPill::Tone tone);
 
     // Mapping and peer selection of the context strip.
@@ -120,6 +123,10 @@ protected:
 private:
     void refreshShownDetail();
     void ensureNativeConnection();
+    QWidget* buildHomeView();
+    QWidget* buildSecondaryView(const QString& title, Button** back);
+    void showView(QWidget* view, QWidget* focus = nullptr);
+    void updateProgressVisibility();
     QWidget* buildContextStrip();
     QWidget* buildFilterRow();
     QWidget* buildProgressRow();
@@ -206,7 +213,16 @@ private:
     Button* m_setupButton = nullptr;
     Button* m_scanButton = nullptr;
     Button* m_executeButton = nullptr;
-    Button* m_cancelButton = nullptr;
+    QStackedWidget* m_views = nullptr;
+    QWidget* m_homeView = nullptr;
+    QWidget* m_comparisonView = nullptr;
+    QWidget* m_legacyView = nullptr;
+    Button* m_comparisonEntry = nullptr;
+    Button* m_comparisonBack = nullptr;
+    Button* m_legacyEntry = nullptr;
+    Label* m_homeDeviceLabel = nullptr;
+    QWidget* m_homeDeviceCard = nullptr;
+    QWidget* m_offlinePairedSyncPreview = nullptr;
     Button* m_legacyButton = nullptr;
     Button* m_nativeButton = nullptr;
     NativeConnectionDialog* m_nativeDialog = nullptr;
