@@ -1,3 +1,4 @@
+#include "runtime/capture_diagnostic.hpp"
 // Tavern runner: start, stop and recover one managed instance.
 //
 // The runner is the only place that turns the stored intent into operating
@@ -596,7 +597,15 @@ bool TavernRunner::release_private_live_maintenance() {
     return release_maintenance_owner(owner, {});
 }
 QString TavernRunner::run_private_live_exchange(bool begin) {
+    auto diagnosticStage = capture_diagnostic::Fault::Binding;
+    const auto recordFirst = [&] {
+        if (!m_privateLive || !m_privateLive->capture_fault_recorded) {
+            capture_diagnostic::first_fault(diagnosticStage, begin);
+            if (m_privateLive) m_privateLive->capture_fault_recorded = true;
+        }
+    };
     const auto reject = [&](const QString& reason) {
+        recordFirst();
         if (m_privateLive) {
             m_privateLive->observed = false;
             m_privateLive->writer_qualification_revoked = true;
@@ -609,6 +618,7 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
     state.observed = false;
     state.retryable_before_begin = false;
     if(begin&&state.candidate) {
+        diagnosticStage = capture_diagnostic::Fault::Preflight;
         QString error;
         const auto preflightDeadline=std::chrono::steady_clock::now()+std::chrono::minutes(10);
         state.capture_candidate=state.candidate->prepare_capture(&error,[&] {
@@ -664,8 +674,10 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
         QJsonObject pageRequest{{"kind", automaticUser ? "request-current-page-auto-v1" : "request-current-page-v1"},
                                 {"challenge", pageChallenge}};
         if (!automaticUser) pageRequest["user"] = state.user;
+        diagnosticStage = capture_diagnostic::Fault::PageSend;
         if(!send(pageRequest))
             return reject(QStringLiteral("当前页面查询发送失败（%1）。").arg(QString::fromStdString(failure)));
+        diagnosticStage = capture_diagnostic::Fault::PageReceive;
         QJsonObject page;
         int staleAnnouncements=0;
         for(;;) {
@@ -679,12 +691,15 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
                !QRegularExpression(QStringLiteral("^[A-Za-z0-9_-]{43}$")).match(page.value("page").toString()).hasMatch())
                 return reject(QStringLiteral("历史页面通知无效或超过限制。"));
         }
+        diagnosticStage = capture_diagnostic::Fault::PageValidate;
         if (page.size() != 5 || page.value("kind") != (automaticUser ? QStringLiteral("private-current-page-auto-v1") : QStringLiteral("private-current-page-v1")) ||
             !diagnostic_false(page,"productionEligible") ||
             page.value("challenge") != pageChallenge ||
             (!automaticUser && page.value("user") != state.user))
             return reject(QStringLiteral("当前页面确认与请求不匹配。"));
         if (page.value("page").isNull()) {
+            diagnosticStage = capture_diagnostic::Fault::NoPage;
+            recordFirst();
             // A correlated refusal before begin has acquired no writer hold.
             // Keep the authenticated control channel for a fresh user request.
             state.retryable_before_begin = true;
@@ -705,6 +720,7 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
             state.user = selectedUser;
         }
         state.page = page.value("page").toString();
+        diagnosticStage = capture_diagnostic::Fault::BeginSend;
         if (!send(QJsonObject{{"kind", "begin-scoped"}, {"page", state.page}, {"job", state.job},
                               {"instance", QString::fromStdString(m_spec->instance_id)}, {"timeoutMs", static_cast<int>(remaining())}}))
             return reject(QStringLiteral("活宿主排空请求发送失败。"));
@@ -719,9 +735,11 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
             }
             return reject(QStringLiteral("活宿主未完成本作业的排空观察（%1：%2）。").arg(stage,tag));
         };
+        diagnosticStage = capture_diagnostic::Fault::DrainStarted;
         if (!receive(started) || started.size() != 3 || started.value("kind") != QStringLiteral("private-command-started") ||
             started.value("job") != state.job)
             return drainFailure(QStringLiteral("开始"),started);
+        diagnosticStage = capture_diagnostic::Fault::DrainClaimed;
         if (!receive(claimed) || claimed.size() != 7 ||
             claimed.value("kind") != QStringLiteral("private-command-claimed") || claimed.value("job") != state.job ||
             claimed.value("observation") != QStringLiteral("at-send-only") ||
@@ -729,6 +747,7 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
             return drainFailure(QStringLiteral("排空确认"),claimed);
     }
     if(begin) {
+        diagnosticStage = capture_diagnostic::Fault::BrowserState;
         QByteArray payload; QString expectedDigest; qint64 expectedSize=-1;
         constexpr qint64 maxStateBytes=8*1024*1024;
         do {
@@ -789,6 +808,7 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
             return reject(QStringLiteral("浏览器状态正文摘要不匹配。"));
         state.browser_state=std::move(payload);
     }
+    diagnosticStage = capture_diagnostic::Fault::Observe;
     const QByteArray random = QUuid::createUuid().toRfc4122() + QUuid::createUuid().toRfc4122();
     const QString challenge = QString::fromLatin1(random.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
     if (state.sequence >= 1000000) return reject(QStringLiteral("活宿主观察序列已耗尽。"));
@@ -805,6 +825,7 @@ QString TavernRunner::run_private_live_exchange(bool begin) {
         !diagnostic_false(observation, "fullStateComplete") || !diagnostic_false(observation, "exportReady") ||
         !private_live_binding_matches()) return reject(QStringLiteral("活宿主最终观察失效或不匹配。"));
     if(state.candidate) {
+        diagnosticStage = capture_diagnostic::Fault::Qualification;
         // Full hashes were checked with write protection before begin. Keep
         // those exact handles and namespace watch current throughout this hold.
         const auto verifySource=[&] {

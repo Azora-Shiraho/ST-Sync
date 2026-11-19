@@ -1,3 +1,4 @@
+#include "runtime/capture_diagnostic.hpp"
 #include "runtime/managed_live_source_hold.hpp"
 #include "runtime/helper_capture_channel.hpp"
 #include <QThread>
@@ -421,6 +422,9 @@ void ManagedLiveSourceHold::release() {
             browser=live.browser_state;mapping=live.grant;grants=live.grants;job=live.job;
             if(!runner->release_private_live_maintenance())return;
         }
+        capture_diagnostic::recovery({allowRecovery, bool(runner), bool(tasks),
+            tasks && tasks->owns(reservation), bool(taskCancel && taskCancel->load()),
+            !browser.isEmpty(), bool(grants), bool(mapping), !restartInstance.isEmpty()});
         if(allowRecovery&&tasks&&tasks->owns(reservation)&&!(taskCancel&&taskCancel->load())&&
             !browser.isEmpty()&&grants&&mapping&&!restartInstance.isEmpty()){
             // Bytes originate only from completed envelope validation or the same snapshot point.

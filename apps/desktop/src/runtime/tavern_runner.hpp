@@ -178,6 +178,7 @@ private:
         std::chrono::steady_clock::time_point deadline;
         bool observed = false;
         bool retryable_before_begin = false;
+        bool capture_fault_recorded = false;
         std::shared_ptr<const NativeShareStore> grants;
         std::optional<NativeShareMapping> grant;
         std::shared_ptr<const LiveSourceDirectory> source_directory;
