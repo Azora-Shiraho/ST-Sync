@@ -44,6 +44,7 @@ public:
     bool primaryActionInContent() const override { return true; }
     QVector<QWidget*> secondaryActions() override;
     void activate() override;
+    void setOnboardingReady(bool ready);
     void setDemoData(bool enabled) override;
 
     DiffTableModel* model() const { return m_model; }
@@ -202,6 +203,7 @@ private:
     StatusPill* m_previewPill = nullptr;
     Label* m_bulkLabel = nullptr;
     QWidget* m_bulkBar = nullptr;
+    Button* m_setupButton = nullptr;
     Button* m_scanButton = nullptr;
     Button* m_executeButton = nullptr;
     Button* m_cancelButton = nullptr;

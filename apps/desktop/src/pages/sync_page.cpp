@@ -274,6 +274,10 @@ QVector<QWidget*> SyncPage::secondaryActions() {
     return {};
 }
 
+void SyncPage::setOnboardingReady(bool ready) {
+    if (m_setupButton) m_setupButton->setVisible(!ready);
+}
+
 void SyncPage::activate() {
     rebuildMappingSelector();
     refreshScopeLabels();
@@ -306,6 +310,11 @@ QWidget* SyncPage::buildContextStrip() {
     m_demoPill = new StatusPill(headerRow);
     m_demoPill->setStatus(Icon::kInfo, QStringLiteral("预览数据未载入"), StatusPill::Tone::kNeutral);
     headerLayout->addWidget(m_demoPill);
+    m_setupButton = new Button(QStringLiteral("前往我的酒馆完成设置"), headerRow);
+    m_setupButton->setVariant(Button::Variant::kSecondary);
+    m_setupButton->setCompact(true);
+    connect(m_setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
+    headerLayout->addWidget(m_setupButton);
     card->body()->addWidget(headerRow);
     card->body()->addWidget(new Divider(card));
 

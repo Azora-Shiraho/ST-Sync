@@ -502,7 +502,7 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(onboardingOption)) {
         QTimer::singleShot(300, &window, [&window] { window.openSetupDialog(); });
     } else if (!settings.onboardingCompleted()) {
-        QTimer::singleShot(400, &window, [&window] { window.openOnboardingIfNeeded(); });
+        QTimer::singleShot(400, &window, [&window] { window.openOnboardingIfNeeded(false); });
     }
 
     const QString capturePath = parser.value(captureOption);

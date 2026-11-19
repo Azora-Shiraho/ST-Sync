@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -26,6 +27,7 @@
 #include "widgets/task_center.hpp"
 
 class QGraphicsOpacityEffect;
+class QDialog;
 class QSplitter;
 class QStackedWidget;
 class QTimer;
@@ -52,7 +54,7 @@ public:
     void showPageByKey(const QString& key);
     void loadDemoData(bool load);
     void openSetupDialog();
-    void openOnboardingIfNeeded();
+    void openOnboardingIfNeeded(bool allowDialog = true);
 
     // Replaces the profile file the window loads and writes. Used by the
     // verification entries so a check run never touches the user's own profile.
@@ -116,6 +118,8 @@ protected:
 
 private:
     void buildUi();
+    bool onboardingReady() const;
+    void refreshOnboardingUi();
     bool animationEnabled() const;
     void applyPageContext(int index);
     void refreshConnectionStatus();
@@ -169,6 +173,7 @@ private:
     QGraphicsOpacityEffect* m_pageEffect = nullptr;
     QVector<QTimer*> m_taskTimers;
     bool m_demoLoaded = false;
+    QPointer<QDialog> m_setupDialog;
 };
 
 }  // namespace stsync::desktop

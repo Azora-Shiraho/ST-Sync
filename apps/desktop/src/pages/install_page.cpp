@@ -372,7 +372,8 @@ void InstallPage::beginFirstInstall(const QString& data_space_root) {
     m_firstInstallPending = true;
     m_pathEdit->setText(QDir::toNativeSeparators(QDir::cleanPath(data_space_root)));
     m_modeBox->setCurrentIndex(1);
-    m_sourceBox->setCurrentIndex(AppSettings::instance().downloadSource() == QLatin1String("mirror") ? 1 : 0);
+    m_sourceBox->setCurrentIndex(AppSettings::instance().downloadSource() == QLatin1String("mirror") ? 1
+        : AppSettings::instance().downloadSource() == QLatin1String("custom") ? 2 : 0);
     m_mirrorEdit->setText(AppSettings::instance().gitMirror());
     refresh();
 }

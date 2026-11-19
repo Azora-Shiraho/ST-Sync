@@ -32,7 +32,7 @@ public:
     QString pageTitle() const override { return QStringLiteral("我的酒馆"); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("tavern"); }
-    QWidget* primaryAction() override { return m_startButton; }
+    QWidget* primaryAction() override { return m_onboardingReady ? m_startButton : m_setupButton; }
     bool primaryActionInContent() const override { return true; }
     QVector<QWidget*> secondaryActions() override;
     void activate() override;
@@ -41,6 +41,7 @@ public:
     // the platform work.
     void setProfile(const stsync::desktop::Profile& profile);
     void setRunner(TavernRunner* runner);
+    void setOnboardingReady(bool ready);
     void setLaunchPreparer(std::function<QString(bool)> prepare) { m_prepareLaunch=std::move(prepare); }
 
     // Read-only hooks for the interactive check run.
@@ -70,6 +71,8 @@ private:
     void applyStatus(const TavernStatus& status);
     void showError(const QString& message);
 
+    bool m_onboardingReady = false;
+    Button* m_setupButton = nullptr;
     EmptyState* m_empty = nullptr;
     QWidget* m_details = nullptr;
     Label* m_pathValue = nullptr;

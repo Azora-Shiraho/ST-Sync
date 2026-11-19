@@ -228,6 +228,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
         AppSettings::instance().setTaskCenterExpanded(expanded);
     });
     reloadProfile();
+    refreshOnboardingUi();
 }
 
 void MainWindow::wireTaskController() {
@@ -522,6 +523,7 @@ void MainWindow::applyProfileToPages() {
     m_install->setProfile(m_profile);
     m_settings->setProfile(m_profile);
     m_sync->setProfile(m_profile);
+    refreshOnboardingUi();
 }
 
 QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executable, quint16 port, bool managed) {
@@ -700,6 +702,8 @@ void MainWindow::buildUi() {
             &MainWindow::refreshProfileFooter);
     connect(&AppSettings::instance(), &AppSettings::changed, this,
             &MainWindow::refreshConnectionStatus);
+    connect(&AppSettings::instance(), &AppSettings::changed, this,
+            &MainWindow::refreshOnboardingUi);
     connect(&Theme::instance(), &Theme::changed, this, [this] {
         const Theme& current = Theme::instance();
         m_splitter->setHandleWidth(current.scaled(3.0));
@@ -717,7 +721,14 @@ void MainWindow::buildUi() {
 void MainWindow::registerPage(Page* page) {
     m_pages.append(page);
     m_stack->addWidget(page);
-    connect(page, &Page::setupRequested, this, &MainWindow::openSetupDialog);
+    connect(page, &Page::setupRequested, this, [this] {
+        if (!onboardingReady()) {
+            showPageByKey(QStringLiteral("tavern"));
+            openOnboardingIfNeeded();
+        } else {
+            openSetupDialog();
+        }
+    });
     if (auto* tavern = qobject_cast<TavernPage*>(page)) {
         // The page reads the runner state; the task entry is reported by the task
         // controller, so the old preview hook is kept only for the demo path.
@@ -855,8 +866,30 @@ void MainWindow::loadDemoData(bool load) {
     refreshConnectionStatus();
 }
 
+bool MainWindow::onboardingReady() const {
+    // A stored flag alone is not enough if profile activation failed.
+    return AppSettings::instance().onboardingCompleted() &&
+           !m_profile.data_space_root.empty() && m_profile.active_instance() != nullptr;
+}
+
+void MainWindow::refreshOnboardingUi() {
+    const bool ready = onboardingReady();
+    if (m_tavern) m_tavern->setOnboardingReady(ready);
+    if (m_settings) m_settings->setOnboardingReady(ready);
+    if (m_sync) m_sync->setOnboardingReady(ready);
+    if (m_stack && m_toolbar) applyPageContext(currentPageIndex());
+}
+
 void MainWindow::openSetupDialog() {
+    if (m_setupDialog) {
+        m_setupDialog->raise();
+        m_setupDialog->activateWindow();
+        return;
+    }
+    if (m_shutdownInProgress || m_profileActivationInProgress) return;
+    if (!onboardingReady()) showPageByKey(QStringLiteral("tavern"));
     SetupDialog dialog(this);
+    m_setupDialog = &dialog;
     dialog.setConnectionCoordinator(m_connections);
     dialog.setProfileFile(m_profileFile);
     dialog.setProfileCommitter([this](const Profile& profile, QString* error) {
@@ -886,21 +919,30 @@ void MainWindow::openSetupDialog() {
         m_tavern->activate();
     });
     dialog.exec();
+    m_setupDialog.clear();
+    refreshOnboardingUi();
 }
 
-void MainWindow::openOnboardingIfNeeded() {
-    if (!AppSettings::instance().onboardingCompleted()) {
-        if (m_installController->pending_request()) {
+void MainWindow::openOnboardingIfNeeded(bool allowDialog) {
+    if (m_setupDialog) {
+        if (allowDialog) openSetupDialog();
+        return;
+    }
+    refreshOnboardingUi();
+    if (!onboardingReady()) {
+        if (!AppSettings::instance().onboardingCompleted() && m_installController->pending_request()) {
             showPageByKey(QStringLiteral("install"));
             return;
         }
-        if (AppSettings::instance().profileOrigin() == QLatin1String("github") &&
+        if (!AppSettings::instance().onboardingCompleted() &&
+            AppSettings::instance().profileOrigin() == QLatin1String("github") &&
             !AppSettings::instance().profilePath().trimmed().isEmpty()) {
             m_install->beginFirstInstall(AppSettings::instance().profilePath());
             showPageByKey(QStringLiteral("install"));
             return;
         }
-        if (AppSettings::instance().profileOrigin() == QLatin1String("peer")) {
+        if (!AppSettings::instance().onboardingCompleted() &&
+            AppSettings::instance().profileOrigin() == QLatin1String("peer")) {
             reloadProfile();
             const TavernInstance* active = m_profile.active_instance();
             if (active != nullptr) {
@@ -911,7 +953,7 @@ void MainWindow::openOnboardingIfNeeded() {
                 return;
             }
         }
-        openSetupDialog();
+        if (allowDialog) openSetupDialog();
     }
 }
 

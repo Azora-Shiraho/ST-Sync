@@ -39,8 +39,9 @@ public:
     QString pageTitle() const override { return QStringLiteral("应用设置"); }
     QString pageSubtitle() const override { return QString(); }
     QString pageKey() const override { return QStringLiteral("settings"); }
-    QWidget* primaryAction() override { return m_saveButton; }
+    QWidget* primaryAction() override { return m_onboardingReady ? m_saveButton : nullptr; }
     void activate() override;
+    void setOnboardingReady(bool ready);
 
     // The window owns the loaded profile and is the only writer.
     void setProfile(const stsync::desktop::Profile& profile);
@@ -64,6 +65,8 @@ private:
     void buildProfileCard(QWidget* container, QVBoxLayout* content);
     void buildNetworkCard(QWidget* container, QVBoxLayout* content);
     void saveProfile();
+    bool saveNetworkSettings();
+    void updateSourceVisibility();
     void testConnection();
     void syncFromSettings();
     void loadStoredProfile();
@@ -82,6 +85,15 @@ private:
     SegmentedControl* m_transparencyControl = nullptr;
     SegmentedControl* m_textScaleControl = nullptr;
     Switch* m_contrastSwitch = nullptr;
+
+    bool m_onboardingReady = false;
+    QWidget* m_profileCard = nullptr;
+    Label* m_setupHint = nullptr;
+    Label* m_setupError = nullptr;
+    Button* m_setupButton = nullptr;
+    Button* m_networkSaveButton = nullptr;
+    QLineEdit* m_gitAddressEdit = nullptr;
+    FormField* m_gitAddressField = nullptr;
 
     // Directory profile.
     QLineEdit* m_profileNameEdit = nullptr;

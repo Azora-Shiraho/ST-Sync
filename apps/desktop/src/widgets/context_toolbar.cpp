@@ -93,13 +93,13 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     m_moreButton->setCompact(true);
     auto* moreMenu = new SpringMenu(m_moreButton);
     m_moreMenu = moreMenu;
-    QAction* setupAction = moreMenu->addAction(QStringLiteral("首次设置…"));
-    connect(setupAction, &QAction::triggered, this, &ContextToolbar::onboardingRequested);
     connect(m_moreButton, &QAbstractButton::clicked, this, [this] {
         if (m_moreMenu != nullptr && m_moreButton != nullptr) {
             m_moreMenu->popup(m_moreButton->mapToGlobal(QPoint(0, m_moreButton->height())));
         }
     });
+    // No global actions remain after moving setup to its contextual entry.
+    m_moreButton->hide();
     m_toolRow->addWidget(m_moreButton, 0, Qt::AlignVCenter);
 
     connect(&Theme::instance(), &Theme::changed, this, [this] {

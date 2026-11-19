@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLineEdit>
+#include <QToolTip>
 #include "runtime/app_state_paths.hpp"
 #include <QStringList>
 #include <QVBoxLayout>
@@ -104,12 +105,29 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     m_testButton->setIcon(Icon::kLink);
     connect(m_testButton, &QAbstractButton::clicked, this, &SettingsPage::testConnection);
 
+    auto* setupCard = new Card(container);
+    m_setupHint = new Label(QStringLiteral("完成酒馆设置后，可在这里管理目录与同步范围。"),
+                            TextRole::kSecondary, setupCard);
+    m_setupHint->setWordWrap(true);
+    setupCard->body()->addWidget(m_setupHint);
+    m_setupButton = new Button(QStringLiteral("前往我的酒馆完成设置"), setupCard);
+    m_setupButton->setVariant(Button::Variant::kSecondary);
+    connect(m_setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
+    setupCard->body()->addWidget(m_setupButton, 0, Qt::AlignLeft);
+    m_setupError = new Label({}, TextRole::kDanger, setupCard);
+    m_setupError->setWordWrap(true);
+    m_setupError->setSelectable(true);
+    m_setupError->hide();
+    setupCard->body()->addWidget(m_setupError);
+    content->insertWidget(qMax(0, content->count() - 1), setupCard);
+
     buildAppearanceCard(container, content);
     buildProfileCard(container, content);
     buildNetworkCard(container, content);
 
     connect(&AppSettings::instance(), &AppSettings::changed, this, [this] { syncFromSettings(); });
     syncFromSettings();
+    setOnboardingReady(false);
 }
 
 void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content) {
@@ -220,6 +238,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
 
     auto* card = new Card(container);
     card->setObjectName(QStringLiteral("profileCard"));
+    m_profileCard = card;
     card->body()->addWidget(new SectionHeader(
         QStringLiteral("目录档案"),
         QString(),
@@ -356,9 +375,25 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     auto* card = new Card(container);
     card->setObjectName(QStringLiteral("networkCard"));
     m_connectionPill = new StatusPill(card);
+    m_connectionPill->hide();
+    auto* help = new Button(QString(), card);
+    help->setVariant(Button::Variant::kGhost);
+    help->setIcon(Icon::kInfo);
+    help->setIconOnly(true);
+    help->setCompact(true);
+    help->setAccessibleName(QStringLiteral("下载源说明"));
+    const QString sourceHelp = QStringLiteral(
+        "酒馆官方仓库：https://github.com/SillyTavern/SillyTavern\n"
+        "未预置 Git 镜像地址；镜像源与自定义 Git 地址使用下方填写的仓库地址。\n"
+        "中国大陆直连较慢时，可尝试自己信任的酒馆 Git 镜像。\n"
+        "只影响酒馆源码获取；启动器、Node.js、Git 组件和 npm 依赖不会随此选项自动切换。");
+    help->setToolTip(sourceHelp);
+    help->setAccessibleDescription(sourceHelp);
+    connect(help, &QAbstractButton::clicked, this, [help, sourceHelp] {
+        QToolTip::showText(help->mapToGlobal(QPoint(0, help->height())), sourceHelp, help);
+    });
     card->body()->addWidget(new SectionHeader(
-        QStringLiteral("网络与下载源"), QString(), m_connectionPill,
-        card));
+        QStringLiteral("网络与下载源"), QString(), help, card));
     card->body()->addWidget(new Divider(card));
 
     m_sourceBox = new QComboBox(card);
@@ -366,6 +401,13 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     m_sourceBox->addItem(QStringLiteral("镜像源"));
     m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"));
     card->body()->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, card));
+    m_gitAddressEdit = new QLineEdit(card);
+    m_gitAddressEdit->setAccessibleName(QStringLiteral("镜像或自定义 Git 仓库地址"));
+    m_gitAddressEdit->setPlaceholderText(QStringLiteral("填写完整的 Git 仓库地址"));
+    m_gitAddressField = new FormField(QStringLiteral("Git 仓库地址"), m_gitAddressEdit, card);
+    card->body()->addWidget(m_gitAddressField);
+    connect(m_sourceBox, &QComboBox::currentIndexChanged, this,
+            [this](int) { updateSourceVisibility(); });
 
     m_proxyEdit = new QLineEdit(card);
     m_proxyEdit->setPlaceholderText(QStringLiteral("留空表示不使用代理，例如 http://127.0.0.1:7890"));
@@ -379,9 +421,39 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     networkLayout->setSpacing(theme.scaled(t.spaceSm));
     m_testButton->setParent(networkActions);
     networkLayout->addWidget(m_testButton);
+    m_networkSaveButton = new Button(QStringLiteral("保存网络设置"), networkActions);
+    m_networkSaveButton->setVariant(Button::Variant::kSecondary);
+    connect(m_networkSaveButton, &QAbstractButton::clicked, this, [this] {
+        if (saveNetworkSettings()) {
+            m_connectionPill->setStatus(Icon::kCheck, QStringLiteral("网络设置已保存"),
+                                        StatusPill::Tone::kSuccess);
+            m_connectionPill->show();
+        }
+    });
+    networkLayout->addWidget(m_networkSaveButton);
+    networkLayout->addWidget(m_connectionPill);
     networkLayout->addStretch(1);
     card->body()->addWidget(networkActions);
     content->insertWidget(qMax(0, content->count() - 1), card);
+}
+
+void SettingsPage::setOnboardingReady(bool ready) {
+    m_onboardingReady = ready;
+    m_profileCard->setVisible(ready);
+    m_saveButton->setVisible(ready);
+    m_setupHint->setVisible(!ready);
+    m_setupButton->setText(ready ? QStringLiteral("重新设置酒馆…")
+                                 : QStringLiteral("前往我的酒馆完成设置"));
+    m_setupButton->setVariant(ready ? Button::Variant::kGhost : Button::Variant::kSecondary);
+    m_setupError->setText(m_profileSaveError);
+    m_setupError->setVisible(!ready && !m_profileSaveError.isEmpty());
+    m_networkSaveButton->setVisible(!ready);
+}
+
+void SettingsPage::updateSourceVisibility() {
+    // Hiding a field must not destroy its unsaved draft.
+    m_gitAddressField->setVisible(m_sourceBox->currentIndex() != 0);
+    if (m_sourceBox->currentIndex() == 0) m_gitAddressField->clearError();
 }
 
 void SettingsPage::activate() {
@@ -417,6 +489,8 @@ void SettingsPage::setProfile(const Profile& profile) {
 void SettingsPage::setProfileSaveError(const QString& message) {
     m_saveRequested = false;
     m_profileSaveError = message.trimmed();
+    m_setupError->setText(m_profileSaveError);
+    m_setupError->setVisible(!m_onboardingReady && !m_profileSaveError.isEmpty());
     if (message.trimmed().isEmpty()) {
         m_saveStatus->setText(QStringLiteral("档案已保存。"));
         return;
@@ -765,10 +839,16 @@ void SettingsPage::syncFromSettings() {
                                  : settings.downloadSource() == QLatin1String("custom") ? 2
                                                                                         : 0);
     m_proxyEdit->setText(settings.proxy());
+    m_gitAddressEdit->setText(settings.gitMirror());
+    updateSourceVisibility();
     m_updating = previous;
 }
 
 void SettingsPage::saveProfile() {
+    if (!m_onboardingReady) {
+        emit setupRequested();
+        return;
+    }
     computeProfile();
 
     const QString path = m_profilePathEdit->text().trimmed();
@@ -787,20 +867,7 @@ void SettingsPage::saveProfile() {
     }
     m_profilePathField->clearError();
 
-    const QString proxy = m_proxyEdit->text().trimmed();
-    if (!proxy.isEmpty() && !proxy.startsWith(QLatin1String("http://")) &&
-        !proxy.startsWith(QLatin1String("https://")) &&
-        !proxy.startsWith(QLatin1String("socks5://"))) {
-        m_proxyField->setError(QStringLiteral("代理需要以 http://、https:// 或 socks5:// 开头。"));
-        return;
-    }
-    m_proxyField->clearError();
-
-    AppSettings& settings = AppSettings::instance();
-    settings.setDownloadSource(m_sourceBox->currentIndex() == 1   ? QStringLiteral("mirror")
-                               : m_sourceBox->currentIndex() == 2 ? QStringLiteral("custom")
-                                                                  : QStringLiteral("official"));
-    settings.setProxy(proxy);
+    if (!saveNetworkSettings()) return;
 
     if (m_profile.instances.empty()) {
         m_saveStatus->setText(
@@ -816,6 +883,35 @@ void SettingsPage::saveProfile() {
     emit profileSaveRequested(m_profile);
 }
 
+bool SettingsPage::saveNetworkSettings() {
+    const int source = m_sourceBox->currentIndex();
+    const QString gitAddress = m_gitAddressEdit->text().trimmed();
+    if (source != 0 && gitAddress.isEmpty()) {
+        m_gitAddressField->setError(QStringLiteral("请输入镜像或自定义 Git 仓库地址。"));
+        m_gitAddressEdit->setFocus();
+        return false;
+    }
+    m_gitAddressField->clearError();
+    const QString proxy = m_proxyEdit->text().trimmed();
+    if (!proxy.isEmpty() && !proxy.startsWith(QLatin1String("http://")) &&
+        !proxy.startsWith(QLatin1String("https://")) &&
+        !proxy.startsWith(QLatin1String("socks5://"))) {
+        m_proxyField->setError(QStringLiteral("代理需要以 http://、https:// 或 socks5:// 开头。"));
+        return false;
+    }
+    m_proxyField->clearError();
+
+    AppSettings& settings = AppSettings::instance();
+    settings.setDownloadSource(source == 1   ? QStringLiteral("mirror")
+                               : source == 2 ? QStringLiteral("custom")
+                                                                  : QStringLiteral("official"));
+    settings.setProxy(proxy);
+    settings.setGitMirror(gitAddress);
+
+
+    return true;
+}
+
 void SettingsPage::testConnection() {
     const QString proxy = m_proxyEdit->text().trimmed();
     if (!proxy.isEmpty() && !proxy.startsWith(QLatin1String("http://")) &&
@@ -829,6 +925,7 @@ void SettingsPage::testConnection() {
     // a connection that was not verified.
     m_connectionPill->setStatus(Icon::kAlert, QStringLiteral("未接入对端连接"),
                                 StatusPill::Tone::kWarning);
+    m_connectionPill->show();
 }
 
 }  // namespace stsync::desktop

@@ -136,10 +136,11 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
         }
     });
 
-    auto* setupButton = new Button(QStringLiteral("添加酒馆"), this);
+    auto* setupButton = new Button(QStringLiteral("完成设置"), this);
+    m_setupButton = setupButton;
     setupButton->setVariant(Button::Variant::kPrimary);
     connect(setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
-    m_empty = new EmptyState(Icon::kTavern, QStringLiteral("尚未添加酒馆"),
+    m_empty = new EmptyState(Icon::kTavern, QStringLiteral("完成酒馆设置"),
                              QStringLiteral("选择已有酒馆文件夹，或下载一个新酒馆。"),
                              setupButton, container);
     content->insertWidget(qMax(0, content->count() - 1), m_empty);
@@ -383,11 +384,17 @@ void TavernPage::applyStatus(const TavernStatus& status) {
     refresh();
 }
 
+void TavernPage::setOnboardingReady(bool ready) {
+    m_onboardingReady = ready;
+    m_startButton->setVariant(ready ? Button::Variant::kPrimary : Button::Variant::kSecondary);
+    refresh();
+}
+
 void TavernPage::refresh() {
     const TavernInstance* instance = m_profile.active_instance();
     const bool configured = instance != nullptr;
 
-    m_empty->setVisible(!configured);
+    m_empty->setVisible(!m_onboardingReady || !configured);
     m_details->setVisible(configured);
     // A status probe briefly owns the runner every second. An already-live
     // instance cannot be started again, even between probes: keep this action
