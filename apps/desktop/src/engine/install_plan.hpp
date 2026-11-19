@@ -67,6 +67,7 @@ struct InstallStep {
     bool resumable{false};   // safe to run again after a cancel or a failure
     bool destructive{false}; // rewrites files inside the instance directory
     std::string expected_origin_url; // preset fetch: require one exact official remote
+    bool mirror_fast_forward_only{false}; // never roll an existing checkout back
 };
 
 struct InstallRequest {

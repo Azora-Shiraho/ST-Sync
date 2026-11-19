@@ -376,7 +376,7 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     help->setAccessibleName(QStringLiteral("下载源说明"));
     const QString sourceHelp = QStringLiteral(
         "酒馆官方仓库：https://github.com/SillyTavern/SillyTavern\n"
-        "Gitee 镜像：https://gitee.com/mirrors/sillytavern.git\n"
+        "Gitee 第三方镜像：https://gitee.com/mirrors/sillytavern.git\n"
         "中国大陆直连 GitHub 较慢时可尝试。镜像按日同步，版本可能滞后；未验证实际克隆。\n"
         "仅镜像官方酒馆源码。若需要下载启动器，请选官方源；Node.js、Git 组件和 npm 依赖不会随此选项切换。\n"
         "选择自定义 Git 地址时，可填写自己的仓库地址。");
@@ -391,7 +391,7 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
 
     m_sourceBox = new QComboBox(card);
     m_sourceBox->addItem(QStringLiteral("官方源"));
-    m_sourceBox->addItem(QStringLiteral("Gitee 镜像"));
+    m_sourceBox->addItem(QStringLiteral("Gitee 第三方镜像"));
     m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"));
     card->body()->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, card));
     m_gitAddressEdit = new QLineEdit(card);

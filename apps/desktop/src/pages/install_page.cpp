@@ -347,7 +347,7 @@ void InstallPage::updateSourceVisibility() {
     m_mirrorRow->setVisible(needs_address);
     m_mirrorField->setVisible(needs_address);
     m_sourceBox->setToolTip(m_sourceBox->currentIndex() == 1
-        ? QStringLiteral("Gitee：https://gitee.com/mirrors/sillytavern.git；按日同步，可能滞后。仅支持官方 SillyTavern，未做克隆验证；Launcher 需明确选择官方源。")
+        ? QStringLiteral("第三方 Gitee：https://gitee.com/mirrors/sillytavern.git；按日同步，可能滞后。仅支持官方 SillyTavern，未做克隆验证；Launcher 需明确选择官方源。")
         : QString());
     const bool occupies_directory =
         selectedSource() != InstallSource::kExistingDirectory;
@@ -675,6 +675,16 @@ void InstallPage::showStageDetail(const QString& stage_id, const QString& detail
 
 void InstallPage::startInstall() {
     if (m_running || m_closing) return;
+    if (m_recoveryRequest &&
+        (!m_recoveryRequest->git_mirror_prefix.empty() ||
+         (!m_recoveryRequest->mirror_url.empty() &&
+          m_recoveryRequest->mirror_url != kBuiltinGitMirror))) {
+        m_resultText->setText(QStringLiteral(
+            "旧任务使用自填镜像地址，任务记录与原地址已保留。不能将其静默改成内置镜像或自定义仓库继续；"
+            "需先明确处理该旧任务的来源迁移。本次未执行安装、下载或改写记录。"));
+        refresh();
+        return;
+    }
     if (!hasInstallationContext()) {
         emit setupRequested();
         return;
@@ -827,8 +837,8 @@ void InstallPage::startInstall() {
         request.install_launcher = m_recoveryRequest->install_launcher;
         request.launcher_repository_url = m_recoveryRequest->launcher_repository_url;
         request.npm_registry = m_recoveryRequest->npm_registry;
-        // Old mirror URLs are shown as Custom Git above. Continuing uses the
-        // explicitly displayed source, never an invisible legacy rewrite rule.
+        // Legacy mirror journals are blocked above pending explicit migration;
+        // never restore an invisible prefix rewrite into a new task.
     }
 
     if (m_install == nullptr) {

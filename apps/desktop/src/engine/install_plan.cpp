@@ -833,6 +833,7 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
         fetch.stage = InstallStage::kFetchSource;
         fetch.kind = InstallStepKind::kCommand;
         fetch.title = existing_repository ? "更新程序源码" : "获取程序源码";
+        if (sourceMirror) fetch.title += "（Gitee 第三方镜像）";
         fetch.executable = tools.git.executable;
         fetch.working_directory = request.instance_directory.parent_path();
         fetch.environment = git_mirror_environment(request);
@@ -878,6 +879,7 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
             // head that was just fetched, and checking it out would deploy the
             // old content without reporting a failure.
             checkout.arguments = {"checkout", "--detach", align_reference(request)};
+            checkout.mirror_fast_forward_only = builtinMirror && existing_repository;
             plan.steps.push_back(std::move(checkout));
         }
     }
@@ -1106,6 +1108,23 @@ CommandResult run_install_step(const InstallStep& step, const std::function<bool
         if (!expected || !found || *expected != *found) {
             CommandResult refused;
             refused.failure = "现有 origin 不是唯一匹配的官方仓库地址，未使用内置镜像或改变远端。请保留现场并明确选择来源。";
+            return refused;
+        }
+    }
+    if (step.mirror_fast_forward_only) {
+        if (step.arguments.empty()) {
+            CommandResult refused;
+            refused.failure = "镜像对齐计划没有目标，未修改当前版本。";
+            return refused;
+        }
+        Command ancestry = command;
+        ancestry.arguments = {"merge-base", "--is-ancestor", "HEAD", step.arguments.back()};
+        ancestry.timeout_ms = 30000;
+        const CommandResult checked = run_command_capture(ancestry);
+        if (checked.cancelled) return checked;
+        if (!checked.ok()) {
+            CommandResult refused;
+            refused.failure = "镜像目标缺失、落后或与当前安装分叉，未检出或回退现有版本。请明确选择官方源，或等待镜像同步后重试。";
             return refused;
         }
     }
@@ -1408,6 +1427,10 @@ InstallGitVerificationReport run_install_git_verification(const std::filesystem:
         std::find(updateStep->arguments.begin(), updateStep->arguments.end(),
                   "https://gitee.com/mirrors/sillytavern.git") != updateStep->arguments.end(),
         "仅核对计划，未执行镜像 fetch。"));
+    const auto* checkoutStep = presetUpdate.find(InstallStage::kCheckoutVersion);
+    add(git_check("内置镜像：旧检出只允许向前对齐",
+        checkoutStep && checkoutStep->mirror_fast_forward_only,
+        "执行时要求当前 HEAD 是目标祖先；缺失、落后或分叉均阻止检出。"));
     InstallRequest legacyMirror = preset;
     legacyMirror.mirror_url = bare_url;
     add(git_check("旧自填镜像不冒充内置预设",

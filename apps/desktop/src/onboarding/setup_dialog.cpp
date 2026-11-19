@@ -437,9 +437,9 @@ void SetupDialog::buildConfigStep() {
     githubLayout->addWidget(m_githubField);
     m_sourceBox = new QComboBox(github);
     m_sourceBox->addItem(QStringLiteral("官方源"));
-    m_sourceBox->addItem(QStringLiteral("Gitee 镜像"));
+    m_sourceBox->addItem(QStringLiteral("Gitee 第三方镜像"));
     const QString mirrorHelp = QStringLiteral(
-        "https://gitee.com/mirrors/sillytavern.git\n"
+        "第三方 Gitee：https://gitee.com/mirrors/sillytavern.git\n"
         "每日同步，版本可能滞后；未验证实际克隆。仅镜像官方酒馆源码。\n"
         "若需要下载启动器，请选官方源；不切换 Node.js、Git 组件或 npm 依赖。");
     m_sourceBox->setItemData(1, mirrorHelp, Qt::ToolTipRole);
