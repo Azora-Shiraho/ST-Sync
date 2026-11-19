@@ -76,6 +76,10 @@ protected:
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
 private:
+    // Immutable for this dialog: no discovery or non-loopback native transport.
+    const bool m_loopbackOnly{qEnvironmentVariable("STSYNC_NATIVE_LOOPBACK_ONLY") == QStringLiteral("1")};
+    bool startDiscovery();
+    bool connectionTargetAllowed() const;
     struct StoreDisplaySnapshot {
         quint64 generation{0};
         QString target_peer;

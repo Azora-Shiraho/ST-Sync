@@ -99,6 +99,8 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         QStringLiteral("在同一 Wi-Fi 下打开手机上的 ST-Sync。首次连接时核对两端确认码，"
                        "允许后会记住此设备。"),
         TextRole::kBody, content);
+    if (m_loopbackOnly) help->setText(QStringLiteral(
+        "仅本机手动连接：不搜索局域网设备；只接受 127.0.0.1 或 ::1。仍须核对两端确认码。"));
     help->setWordWrap(true);
     layout->addWidget(help);
     // 1) Device: saved and nearby devices in one grouped card, with an empty
@@ -113,9 +115,11 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     deviceCard->body()->addWidget(m_device_info);
     m_discover = new Button(QStringLiteral("查找附近设备"), deviceCard);
     m_discover->setObjectName("nativeDiscover");
+    m_discover->setVisible(!m_loopbackOnly);
     deviceCard->body()->addWidget(m_discover);
     m_candidates = new QListWidget(deviceCard);
     m_candidates->setObjectName("nativeCandidates");
+    m_candidates->setVisible(!m_loopbackOnly);
     m_candidates->setAccessibleName(QStringLiteral("选择手机"));
     m_candidates->setMinimumHeight(theme.scaled(96));
     m_candidates->setMaximumHeight(theme.scaled(150));
@@ -125,6 +129,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     manualForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     m_host = new QLineEdit(deviceCard);
     m_host->setObjectName("nativeHost");
+    if (m_loopbackOnly) m_host->setText(QStringLiteral("127.0.0.1"));
     m_host->setAccessibleName(QStringLiteral("设备地址"));
     m_host->setPlaceholderText(QStringLiteral("手机上显示的地址"));
     m_port = new QSpinBox(deviceCard);
@@ -466,7 +471,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
             if (settings.value("last").toString() == id) settings.remove("last");
             load_native_identity(m_path, &m_identity, &error);
             m_target_peer.clear(); m_pin->clear();
-            m_discovery.start();
+            startDiscovery();
             m_report = QStringLiteral("设备已移除。再次连接时需要重新允许。");
         }
         refresh();
@@ -477,7 +482,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         else hide();
     });
     connect(m_discover, &QAbstractButton::clicked, this, [this] {
-        m_report = m_discovery.start() ? QStringLiteral("正在查找手机，请保持手机应用打开。") : QStringLiteral("暂时找不到设备，请检查 Wi-Fi 或使用手动连接。");
+        m_report = startDiscovery() ? QStringLiteral("正在查找手机，请保持手机应用打开。") : QStringLiteral("暂时找不到设备，请检查 Wi-Fi 或使用手动连接。");
         refresh();
     });
     connect(&m_discovery, &NativeDiscovery::finished, this, [this] {
@@ -564,10 +569,10 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     QTimer::singleShot(0, this, [this] {
         if (m_applicationClosing) return;
         if (m_identity.certificate.isNull()) prepare_identity();
-        m_discovery.start();
+        startDiscovery();
         QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
         const auto id = settings.value("last").toString();
-        if (m_identity.peers.contains(id)) { select_saved_peer(id); connect_node(); }
+        if (!m_loopbackOnly && m_identity.peers.contains(id)) { select_saved_peer(id); connect_node(); }
     });
     refresh();
 }
@@ -797,7 +802,23 @@ bool NativeConnectionDialog::prepare_identity() {
     return true;
 }
 
+bool NativeConnectionDialog::startDiscovery() {
+    // All entry points (initial open, manual scan, retries and exit recovery)
+    // share this guard. Do not create an mDNS socket in loopback-only mode.
+    return !m_loopbackOnly && m_discovery.start();
+}
+
+bool NativeConnectionDialog::connectionTargetAllowed() const {
+    const auto host = m_host->text().trimmed();
+    // Exact literals only: no DNS, aliases, mapped addresses or scoped IPv6.
+    return !m_loopbackOnly || host == QStringLiteral("127.0.0.1") || host == QStringLiteral("::1");
+}
+
 bool NativeConnectionDialog::connect_node() {
+    if (!connectionTargetAllowed()) {
+        m_report = QStringLiteral("仅本机模式拒绝此地址。");
+        refresh(); return false;
+    }
     if (m_applicationClosing || m_receiveLeaseFinishing || !verification::network_allowed()) return false;
     const auto pin = m_pin->text().trimmed().toLower();
     const auto host = m_host->text().trimmed();
@@ -812,6 +833,12 @@ bool NativeConnectionDialog::connect_node() {
 }
 
 void NativeConnectionDialog::begin_connection() {
+    // Recheck at the actual connection boundary, including delayed retries.
+    if (!connectionTargetAllowed()) {
+        m_reconnect = false; m_retry_at = 0;
+        m_report = QStringLiteral("仅本机模式拒绝此地址。");
+        refresh(); return;
+    }
     invalidateDisplaySnapshot();
     if (m_applicationClosing || m_receiveLeaseFinishing || !verification::network_allowed()) return;
     if (m_batch_receiving) m_batch_incomplete = true;
@@ -920,7 +947,7 @@ bool NativeConnectionDialog::applicationExitReady() const {
 void NativeConnectionDialog::resumeAfterCancelledExit() {
     if (!m_applicationClosing) return;
     m_applicationClosing = false;
-    const bool discoveryRestored = !m_discoveryBeforeExit || m_discovery.start();
+    const bool discoveryRestored = !m_discoveryBeforeExit || startDiscovery();
     m_report = m_connectionBeforeExit
         ? QStringLiteral("已取消退出。原连接已断开，请选择设备重新连接；已取消的任务不会自动重启。")
         : QStringLiteral("已取消退出，可继续使用。");
@@ -1398,7 +1425,7 @@ void NativeConnectionDialog::maintainConnection() {
     const bool retryable = error.contains(QStringLiteral("超时")) || error.contains(QStringLiteral("连接中断")) ||
         (m_session && m_session->state() == State::Closed);
     if (!m_disconnect_pending && ended && m_reconnect && retryable && m_retries < 3) {
-        if (m_retry_at == 0) { m_retry_at = now + (2000LL << m_retries); m_discovery.start(); }
+        if (m_retry_at == 0) { m_retry_at = now + (2000LL << m_retries); startDiscovery(); }
         if (now >= m_retry_at) { ++m_retries; m_retry_at = 0; begin_connection(); }
     }
     const bool active = m_session && m_session->state() != State::Failed && m_session->state() != State::Closed;
@@ -1424,7 +1451,7 @@ void NativeConnectionDialog::maintainConnection() {
                                     ? ordinaryReceiveDestination(m_session->peer_id())
                                     : m_forced_destination;
                 m_saved = true; m_reconnect = true; m_retries = 0;
-                m_discovery.start();
+                startDiscovery();
             }
             if (now - m_last_ping >= 15000) { m_session->ping(); m_last_ping = now; }
             m_statusText =
