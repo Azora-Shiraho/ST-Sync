@@ -29,6 +29,9 @@ const char* pathData(Icon icon) {
             return "<circle cx=\"12\" cy=\"12\" r=\"3.1\"/>"
                    "<path d=\"M12 3.4v2.4M12 18.2v2.4M4.7 7.7l2 1.2M17.3 15.1l2 1.2"
                    "M4.7 16.3l2-1.2M17.3 8.9l2-1.2\"/>";
+        case Icon::kNavigationSettings:
+            return "<path d=\"M10 3.5h4l.5 2.4 1.3.8 2.3-.8 2 3.4-1.8 1.6v1.6l1.8 1.6-2 3.4-2.3-.8-1.3.8-.5 2.4h-4l-.5-2.4-1.3-.8-2.3.8-2-3.4 1.8-1.6v-1.6L3.9 9.3l2-3.4 2.3.8 1.3-.8z\"/>"
+                   "<circle cx=\"12\" cy=\"11.5\" r=\"3\"/>";
         case Icon::kLogs:
             return "<path d=\"M5 7h14M5 12h14M5 17h9\"/>";
         case Icon::kPlay:

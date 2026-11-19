@@ -43,6 +43,7 @@ enum class Icon {
     kShield,
     kLink,
     kArrowRight,
+    kNavigationSettings,
 };
 
 // SVG document for one icon and color; exposed for tests and for evidence.

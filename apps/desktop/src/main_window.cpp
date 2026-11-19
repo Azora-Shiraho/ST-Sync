@@ -583,7 +583,7 @@ void MainWindow::buildUi() {
     m_sidebar->addItem(Icon::kTavern, QStringLiteral("我的酒馆"));
     m_sidebar->addItem(Icon::kInstall, QStringLiteral("安装与更新"));
     m_sidebar->addItem(Icon::kSync, QStringLiteral("设备与同步"));
-    m_sidebar->addItem(Icon::kSettings, QStringLiteral("应用设置"));
+    m_sidebar->addItem(Icon::kNavigationSettings, QStringLiteral("应用设置"));
     m_sidebar->addItem(Icon::kLogs, QStringLiteral("运行记录"));
     connect(m_sidebar, &SidebarNav::currentChanged, this, [this](int index) {
         if (index == m_stack->currentIndex()) {
@@ -767,9 +767,8 @@ void MainWindow::applyPageContext(int index) {
     if (page == nullptr) {
         return;
     }
-    m_toolbar->setPage(page->pageTitle(), page->pageSubtitle());
-    m_toolbar->setPrimaryAction(page->primaryAction());
-    m_toolbar->setSecondaryActions(page->secondaryActions());
+    m_toolbar->setContext(page->pageTitle(), page->pageSubtitle(),
+                          page->primaryAction(), page->secondaryActions());
 }
 
 void MainWindow::switchToPage(int index, bool animate) {

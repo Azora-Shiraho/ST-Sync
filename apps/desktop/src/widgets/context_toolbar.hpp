@@ -25,6 +25,8 @@ class ContextToolbar : public QWidget {
 public:
     explicit ContextToolbar(QWidget* parent = nullptr);
 
+    void setContext(const QString& title, const QString& subtitle,
+                    QWidget* primary, const QVector<QWidget*>& secondary);
     void setPage(const QString& title, const QString& subtitle);
     void setPrimaryAction(QWidget* action);
     void setSecondaryActions(const QVector<QWidget*>& actions);
@@ -57,6 +59,7 @@ protected:
 
 private:
     void updateHeight();
+    bool m_updatingContext = false;
     QVBoxLayout* m_root = nullptr;
     QHBoxLayout* m_topRow = nullptr;
     QWidget* m_actionHost = nullptr;

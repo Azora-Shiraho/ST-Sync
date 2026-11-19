@@ -117,7 +117,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_startButton->setIcon(Icon::kPlay);
     m_startButton->setTooltipAndName(QStringLiteral("启动本机酒馆进程"));
     connect(m_startButton, &QAbstractButton::clicked, this, [this]{startProcess(false);});
-    m_managedStart=new Button(QStringLiteral("受管候选启动"),this);
+    m_managedStart=new Button(QStringLiteral("测试：受管启动"),this);
     m_managedStart->setVariant(Button::Variant::kSecondary);
     m_managedStart->setTooltipAndName(QStringLiteral("仅对已停止、完整源码核验通过的候选启用本次私有控制；不代表完整接续已开放"));
     connect(m_managedStart,&QAbstractButton::clicked,this,[this]{startProcess(true);});
@@ -321,7 +321,12 @@ QString TavernPage::pageSubtitle() const {
 }
 
 QVector<QWidget*> TavernPage::secondaryActions() {
+#ifdef STSYNC_ISOLATED_CONTINUITY_CANDIDATE
     return {m_managedStart};
+#else
+    m_managedStart->hide();
+    return {};
+#endif
 }
 
 void TavernPage::showError(const QString& message) {

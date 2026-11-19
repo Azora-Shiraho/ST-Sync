@@ -83,6 +83,8 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     connect(m_demoButton, &QAbstractButton::clicked, this, &ContextToolbar::popupDemoMenu);
     connect(loadAction, &QAction::triggered, this, &ContextToolbar::demoDataRequested);
     connect(clearAction, &QAction::triggered, this, &ContextToolbar::demoDataCleared);
+    // Preview data is an explicit verification opt-in, never standard chrome.
+    m_demoButton->setVisible(qEnvironmentVariable("STSYNC_UI_PREVIEW") == QStringLiteral("1"));
     m_toolRow->addWidget(m_demoButton, 0, Qt::AlignVCenter);
 
     m_moreButton = new Button(QStringLiteral("更多"), this);
@@ -91,9 +93,7 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     m_moreButton->setCompact(true);
     auto* moreMenu = new SpringMenu(m_moreButton);
     m_moreMenu = moreMenu;
-    QAction* themeAction = moreMenu->addAction(QStringLiteral("切换外观（Ctrl+D）"));
     QAction* setupAction = moreMenu->addAction(QStringLiteral("首次设置…"));
-    connect(themeAction, &QAction::triggered, this, &ContextToolbar::themeQuickSwitchRequested);
     connect(setupAction, &QAction::triggered, this, &ContextToolbar::onboardingRequested);
     connect(m_moreButton, &QAbstractButton::clicked, this, [this] {
         if (m_moreMenu != nullptr && m_moreButton != nullptr) {
@@ -110,10 +110,21 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     updateHeight();
 }
 
+void ContextToolbar::setContext(const QString& title, const QString& subtitle,
+                                QWidget* primary, const QVector<QWidget*>& secondary) {
+    m_updatingContext = true;
+    setPage(title, subtitle);
+    setPrimaryAction(primary);
+    setSecondaryActions(secondary);
+    m_updatingContext = false;
+    updateHeight();
+}
+
 void ContextToolbar::setPage(const QString& title, const QString& subtitle) {
     m_title->setText(title);
     m_subtitle->setText(subtitle);
-    m_subtitle->setVisible(!subtitle.isEmpty());
+    // Reserve the caption row even for pages without a subtitle.
+    m_subtitle->show();
     updateHeight();
 }
 
@@ -181,6 +192,7 @@ QString ContextToolbar::titleText() const {
 }
 
 void ContextToolbar::updateHeight() {
+    if (m_updatingContext) return;
     if (m_root == nullptr || m_topRow == nullptr || m_secondarySlot == nullptr ||
         m_toolRow == nullptr || m_actionHost == nullptr) {
         return;
@@ -192,20 +204,25 @@ void ContextToolbar::updateHeight() {
     if (m_title != nullptr) {
         topHeight += m_title->sizeHint().height();
     }
-    if (m_subtitle != nullptr && m_subtitle->isVisible()) {
-        topHeight += m_subtitle->sizeHint().height() + theme.scaled(2.0);
+    if (m_subtitle != nullptr) {
+        topHeight += qMax(m_subtitle->sizeHint().height(), m_subtitle->fontMetrics().height())
+                     + theme.scaled(2.0);
     }
     if (m_primary != nullptr) {
         topHeight = qMax(topHeight, m_primary->sizeHint().height());
     }
     int toolsWidth = 0;
+    int toolCount = 0;
     for (int i = 0; i < m_toolRow->count(); ++i) {
         if (QLayoutItem* item = m_toolRow->itemAt(i)) {
-            toolsWidth += item->sizeHint().width();
+            if (!item->isEmpty()) {
+                toolsWidth += item->sizeHint().width();
+                ++toolCount;
+            }
         }
     }
-    if (m_toolRow->count() > 1) {
-        toolsWidth += (m_toolRow->count() - 1) * m_toolRow->spacing();
+    if (toolCount > 1) {
+        toolsWidth += (toolCount - 1) * m_toolRow->spacing();
     }
     const int actionWidth = qMax(theme.scaled(120.0),
                                  inner - toolsWidth - theme.scaled(theme.tokens().spaceSm));
