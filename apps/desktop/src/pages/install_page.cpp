@@ -260,6 +260,7 @@ void InstallPage::buildStepsCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     auto* card = new Card(container);
+    m_stepsCard = card;
     card->body()->addWidget(new SectionHeader(
         QStringLiteral("安装步骤"), QStringLiteral("取消会结束本任务启动的进程"),
         m_cancelButton, card));
@@ -345,7 +346,7 @@ void InstallPage::updateSourceVisibility() {
     m_mirrorRow->setVisible(needs_address);
     const bool occupies_directory =
         selectedSource() != InstallSource::kExistingDirectory;
-    m_sourceCard->setVisible(occupies_directory);
+    m_sourceCard->setVisible(hasInstallationContext() && occupies_directory);
     m_modeField->setHint(selectedSource() == InstallSource::kExistingDirectory
         ? QStringLiteral("保留已有源码，核对运行条件；缺少依赖时会按安装计划准备。")
         : selectedSource() == InstallSource::kOfficialGit
@@ -1131,6 +1132,10 @@ void InstallPage::refresh() {
                              m_recoveryRequest ? QStringLiteral("继续安装或更新") : QStringLiteral("安装或更新"));
     const bool hasContext = hasInstallationContext();
     m_setupPrompt->setVisible(!hasContext && !m_running);
+    m_modeField->setVisible(hasContext);
+    if (!hasContext) m_installButton->hide();
+    m_stepsCard->setVisible(m_running || m_firstInstallPending || m_recoveryRequest.has_value() ||
+                            !m_plan.steps.empty() || !m_resultText->text().isEmpty());
     m_installButton->setEnabled(!m_running && hasContext);
     m_installButton->setToolTip(hasContext ? QString()
         : QStringLiteral("请先在我的酒馆完成设置；已移交或中断的安装可直接继续"));
@@ -1138,6 +1143,10 @@ void InstallPage::refresh() {
     m_sourceBox->setEnabled(!m_running);
     m_pathEdit->setEnabled(!m_running);
     updateSourceVisibility();
+    if (!m_presentedContext || *m_presentedContext != hasContext) {
+        m_presentedContext = hasContext;
+        emit setupContextChanged();
+    }
 }
 
 }  // namespace stsync::desktop

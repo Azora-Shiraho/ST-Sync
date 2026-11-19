@@ -743,6 +743,9 @@ void MainWindow::registerPage(Page* page) {
     } else if (auto* install = qobject_cast<InstallPage*>(page)) {
         install->setControllers(m_taskController, m_installController);
         install->setRunner(m_runner);
+        connect(install, &InstallPage::setupContextChanged, this, [this, install] {
+            if (pageAt(currentPageIndex()) == install) applyPageContext(currentPageIndex());
+        });
         connect(install, &InstallPage::profileSaveRequested, this,
                 [this, install](const Profile& profile) {
                     const bool stored = saveProfile(profile);

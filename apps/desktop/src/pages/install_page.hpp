@@ -45,7 +45,7 @@ public:
     QString pageTitle() const override { return QStringLiteral("安装与更新"); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("install"); }
-    QWidget* primaryAction() override { return m_installButton; }
+    QWidget* primaryAction() override { return hasInstallationContext() ? m_installButton : nullptr; }
     void activate() override;
 
     // Window wiring: the profile describes the material space, the controllers
@@ -70,6 +70,7 @@ public:
     InstallSource selectedSource() const;
 
 signals:
+    void setupContextChanged();
     // Reserved for the window's task area; real stages come from the controller.
     void taskRequested(const QString& id, const QString& title, const QString& detail);
     // The window owns the single profile writer.
@@ -97,6 +98,8 @@ private:
     QString restoreServiceAfterMaintenance(bool updateSucceeded);
 
     QWidget* m_setupPrompt = nullptr;
+    QWidget* m_stepsCard = nullptr;
+    std::optional<bool> m_presentedContext;
     QLineEdit* m_pathEdit = nullptr;
     Card* m_sourceCard = nullptr;
     QComboBox* m_modeBox = nullptr;
