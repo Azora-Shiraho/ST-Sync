@@ -310,7 +310,7 @@ void InstallPage::buildStepsCard(QWidget* container, QVBoxLayout* content) {
 }
 
 QString InstallPage::pageSubtitle() const {
-    return m_running ? QStringLiteral("安装进行中") : QString();
+    return QString();
 }
 
 void InstallPage::activate() {
