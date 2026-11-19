@@ -1255,16 +1255,23 @@ void SetupDialog::applyDetectionResult() {
 
     if (const core::TavernCandidate* primary = detection.primary()) {
         lines.append(QString());
-        lines.append(QStringLiteral("布局：%1（%2）")
-                         .arg(text_from_utf8(label_for_layout_kind(primary->kind)),
-                              describe_relative(primary->relative_path)));
+        lines.append(QStringLiteral("识别到 SillyTavern 本体候选：%1")
+                         .arg(describe_relative(primary->relative_path)));
+        lines.append(primary->kind == core::LayoutKind::kTavernInLauncher
+            ? QStringLiteral("启动器关联：上层发现启动脚本线索，尚未核验为官方 ST-Launcher；不会据此自动选择 Launcher 安装。")
+            : QStringLiteral("启动器关联：本次扫描未确认 ST-Launcher 归属；只选择内层本体时，不检查扫描范围之外的父目录。"));
     }
-    if (!detection.material_space_root.empty() || !detection.launcher_root.empty()) {
-        lines.append(QStringLiteral("Launcher：%1 · 资料空间：%2")
-                         .arg(describe_relative(detection.launcher_root),
-                              detection.material_space_root.empty()
-                                  ? QStringLiteral("所选目录")
-                                  : describe_relative(detection.material_space_root)));
+    const bool hasLauncherClue = std::any_of(m_candidates.begin(), m_candidates.end(),
+        [](const core::TavernCandidate& candidate) {
+            return candidate.kind == core::LayoutKind::kTavernInLauncher;
+        });
+    if (hasLauncherClue) {
+        lines.append(QStringLiteral("启动脚本线索目录：%1")
+                         .arg(describe_relative(detection.launcher_root)));
+    }
+    if (!detection.material_space_root.empty()) {
+        lines.append(QStringLiteral("资料空间：%1")
+                         .arg(describe_relative(detection.material_space_root)));
     }
 
     if (!m_candidates.empty()) {
@@ -1356,7 +1363,9 @@ void SetupDialog::refreshCandidateView() {
         m_candidateBox->addItem(QStringLiteral("%1 · 置信度 %2 · %3")
                                     .arg(describe_relative(candidate.relative_path))
                                     .arg(candidate.confidence)
-                                    .arg(text_from_utf8(label_for_layout_kind(candidate.kind))));
+                                    .arg(candidate.kind == core::LayoutKind::kTavernInLauncher
+                                        ? QStringLiteral("SillyTavern 本体（上层有启动脚本）")
+                                        : QStringLiteral("SillyTavern 本体")));
     }
     m_selected_candidate = qBound(0, previous, static_cast<int>(m_candidates.size()) - 1);
     m_candidateBox->setCurrentIndex(m_selected_candidate);

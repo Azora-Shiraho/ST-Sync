@@ -136,6 +136,18 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
     m_cancelButton->setIcon(Icon::kClose);
     connect(m_cancelButton, &QAbstractButton::clicked, this, &InstallPage::cancelInstall);
 
+    auto* setupPrompt = new Card(container);
+    m_setupPrompt = setupPrompt;
+    auto* setupHint = new Label(QStringLiteral("安装前请先设置酒馆。仍可选择目录并查看目录状态。"),
+                                TextRole::kSecondary, setupPrompt);
+    setupHint->setWordWrap(true);
+    setupPrompt->body()->addWidget(setupHint);
+    auto* setupAction = new Button(QStringLiteral("前往我的酒馆完成设置"), setupPrompt);
+    setupAction->setVariant(Button::Variant::kSecondary);
+    connect(setupAction, &QAbstractButton::clicked, this, &Page::setupRequested);
+    setupPrompt->body()->addWidget(setupAction, 0, Qt::AlignLeft);
+    content->insertWidget(qMax(0, content->count() - 1), setupPrompt);
+
     buildDetectionCard(container, content);
     buildSourceCard(container, content);
     buildStepsCard(container, content);
@@ -652,6 +664,10 @@ void InstallPage::showStageDetail(const QString& stage_id, const QString& detail
 
 void InstallPage::startInstall() {
     if (m_running || m_closing) return;
+    if (!hasInstallationContext()) {
+        emit setupRequested();
+        return;
+    }
     m_pathField->clearError();
     m_resultText->setText(QString());
     m_failedStage = -1;
@@ -1088,6 +1104,13 @@ void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, 
     refresh();
 }
 
+bool InstallPage::hasInstallationContext() const {
+    // Completion is deliberately not required: wizard handoffs and recovered
+    // first installs must finish before they can persist that completion flag.
+    return (!m_profile.data_space_root.empty() && m_profile.active_instance() != nullptr) ||
+           m_firstInstallPending || m_recoveryRequest.has_value();
+}
+
 void InstallPage::refresh() {
     const QString path = m_pathEdit->text().trimmed();
     if (path.isEmpty()) {
@@ -1100,13 +1123,17 @@ void InstallPage::refresh() {
         m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("不是目录"),
                                    StatusPill::Tone::kDanger);
     } else {
-        m_detectionPill->setStatus(Icon::kCheck, QStringLiteral("目录可用"),
+        m_detectionPill->setStatus(Icon::kCheck, QStringLiteral("目录存在"),
                                    StatusPill::Tone::kSuccess);
     }
     m_cancelButton->setVisible(m_running);
     m_installButton->setText(m_running ? QStringLiteral("安装进行中…") :
                              m_recoveryRequest ? QStringLiteral("继续安装或更新") : QStringLiteral("安装或更新"));
-    m_installButton->setEnabled(!m_running);
+    const bool hasContext = hasInstallationContext();
+    m_setupPrompt->setVisible(!hasContext && !m_running);
+    m_installButton->setEnabled(!m_running && hasContext);
+    m_installButton->setToolTip(hasContext ? QString()
+        : QStringLiteral("请先在我的酒馆完成设置；已移交或中断的安装可直接继续"));
     m_modeBox->setEnabled(!m_running);
     m_sourceBox->setEnabled(!m_running);
     m_pathEdit->setEnabled(!m_running);

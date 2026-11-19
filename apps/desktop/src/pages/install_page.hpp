@@ -84,6 +84,7 @@ private:
     void startPreparedInstall(const InstallRequest& request, const QString& native_root);
     void cancelInstall();
     void refresh();
+    bool hasInstallationContext() const;
     void resetStepStates();
     void setStepState(int index, TaskStageState state, const QString& detail);
     void setBlockers(const InstallPlan& plan);
@@ -95,6 +96,7 @@ private:
     void updateSourceVisibility();
     QString restoreServiceAfterMaintenance(bool updateSucceeded);
 
+    QWidget* m_setupPrompt = nullptr;
     QLineEdit* m_pathEdit = nullptr;
     Card* m_sourceCard = nullptr;
     QComboBox* m_modeBox = nullptr;
