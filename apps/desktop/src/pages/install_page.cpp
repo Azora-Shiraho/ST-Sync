@@ -151,7 +151,7 @@ void InstallPage::buildDetectionCard(QWidget* container, QVBoxLayout* content) {
     m_detectionPill = new StatusPill(card);
     card->body()->addWidget(new SectionHeader(
         QStringLiteral("目录与安装方式"),
-        QStringLiteral("先选择目录和添加方式，再核对检测结果；确认后执行任务。"),
+        QString(),
         m_detectionPill, card));
     card->body()->addWidget(new Divider(card));
 
@@ -169,7 +169,6 @@ void InstallPage::buildDetectionCard(QWidget* container, QVBoxLayout* content) {
     pathLayout->addWidget(m_chooseButton);
     m_pathField = new FormField(QStringLiteral("目录"), pathRow, card);
     m_pathField->setErrorTarget(m_pathEdit);
-    m_pathField->setHint(QStringLiteral("支持中文长路径与表情名称；工具缺失会作为阻塞项列出。"));
     card->body()->addWidget(m_pathField);
 
     m_modeBox = new QComboBox(card);
@@ -196,7 +195,7 @@ void InstallPage::buildSourceCard(QWidget* container, QVBoxLayout* content) {
     card->setObjectName(QStringLiteral("installSourceCard"));
     card->body()->addWidget(new SectionHeader(
         QStringLiteral("来源与版本"),
-        QStringLiteral("镜像与代理随任务生效；分支与目标提交决定程序内容的版本身份"), nullptr, card));
+        QString(), nullptr, card));
     card->body()->addWidget(new Divider(card));
 
     m_sourceBox = new QComboBox(card);
@@ -250,7 +249,7 @@ void InstallPage::buildStepsCard(QWidget* container, QVBoxLayout* content) {
     const ThemeTokens& t = theme.tokens();
     auto* card = new Card(container);
     card->body()->addWidget(new SectionHeader(
-        QStringLiteral("安装步骤"), QStringLiteral("阶段由真实任务驱动；取消会结束本任务启动的进程"),
+        QStringLiteral("安装步骤"), QStringLiteral("取消会结束本任务启动的进程"),
         m_cancelButton, card));
     card->body()->addWidget(new Divider(card));
 
@@ -311,7 +310,7 @@ void InstallPage::buildStepsCard(QWidget* container, QVBoxLayout* content) {
 }
 
 QString InstallPage::pageSubtitle() const {
-    return m_running ? QStringLiteral("安装进行中") : QStringLiteral("目录检测、依赖与更新");
+    return m_running ? QStringLiteral("安装进行中") : QString();
 }
 
 void InstallPage::activate() {
