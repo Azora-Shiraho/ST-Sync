@@ -202,31 +202,17 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         QString(),
         m_textScaleControl, card));
 
-    auto* contrastRow = new QWidget(card);
-    auto* contrastLayout = new QHBoxLayout(contrastRow);
-    contrastLayout->setContentsMargins(0, 0, 0, 0);
-    contrastLayout->setSpacing(theme.scaled(t.spaceMd));
-    auto* contrastText = new QVBoxLayout();
-    contrastText->setContentsMargins(0, 0, 0, 0);
-    contrastText->setSpacing(theme.scaled(2.0));
-    contrastText->addWidget(new Label(QStringLiteral("高对比度"), TextRole::kBody, contrastRow));
-    auto* contrastHint = new Label(
-        QStringLiteral("表面改为实色、边界与焦点环加粗；与 Windows 高对比度设置取并集，"
-                       "系统开启时不受此处影响。"),
-        TextRole::kCaption, contrastRow);
-    contrastHint->setWordWrap(true);
-    contrastText->addWidget(contrastHint);
-    contrastLayout->addLayout(contrastText, 1);
-    m_contrastSwitch = new Switch(contrastRow);
-    m_contrastSwitch->setAccessibleName(QStringLiteral("高对比度"));
-    connect(m_contrastSwitch, &QAbstractButton::toggled, this, [this](bool checked) {
-        if (m_updating) {
-            return;
-        }
-        AppSettings::instance().setHighContrastOverride(checked);
+    m_contrastControl = new SegmentedControl(card);
+    m_contrastControl->addSegment(QStringLiteral("跟随系统"));
+    m_contrastControl->addSegment(QStringLiteral("开启"));
+    m_contrastControl->addSegment(QStringLiteral("关闭"));
+    connect(m_contrastControl, &SegmentedControl::currentChanged, this, [this](int index) {
+        if (m_updating) return;
+        AppSettings::instance().setHighContrastMode(static_cast<HighContrastMode>(index));
     });
-    contrastLayout->addWidget(m_contrastSwitch, 0, Qt::AlignVCenter);
-    card->body()->addWidget(contrastRow);
+    card->body()->addWidget(settingRow(
+        QStringLiteral("高对比度"),
+        QStringLiteral("仅影响本应用，不更改 Windows 设置。"), m_contrastControl, card));
 
     // The page body keeps a trailing stretch, so a card goes in before it.
     content->insertWidget(qMax(0, content->count() - 1), card);
@@ -833,8 +819,7 @@ void SettingsPage::syncFromSettings() {
         }
     }
     m_textScaleControl->setCurrentIndex(scaleIndex);
-    m_contrastSwitch->setChecked(settings.highContrastOverride() ||
-                                Theme::instance().highContrast());
+    m_contrastControl->setCurrentIndex(static_cast<int>(settings.highContrastMode()));
     m_sourceBox->setCurrentIndex(settings.downloadSource() == QLatin1String("mirror")   ? 1
                                  : settings.downloadSource() == QLatin1String("custom") ? 2
                                                                                         : 0);
