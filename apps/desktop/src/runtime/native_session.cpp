@@ -891,6 +891,16 @@ bool NativeSession::receive_file(std::size_t index, const QString& data_space) {
     return true;
 }
 
+std::optional<NativeTaskRecord> NativeSession::verified_receive_record() const {
+    NativeTaskRecord record;
+    if (m_received_path.isEmpty() || !m_transfer_error.isEmpty() || !m_tasks ||
+        !m_tasks->find(m_receive_snapshot.id, &record) || record.direction != QStringLiteral("receive") ||
+        record.state != QStringLiteral("verified") || record.peer != peer_id() ||
+        record.staged_content_path != m_received_path || record.size_bytes != record.transferred_bytes)
+        return std::nullopt;
+    return record;
+}
+
 bool NativeSession::receive_binding_current() const {
     return m_state == State::Ready && can_read_files() && m_manifest_ready &&
         !m_receive_cancelling && m_receive_request.generation == m_receive_generation &&

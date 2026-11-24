@@ -589,6 +589,33 @@ DeploymentStatus item_status_from_recovery(RecoveryAction action) {
 
 }  // namespace
 
+bool verify_paired_deployment_receipt(const DeploymentOptions& options,
+                                      const StagedDeployTask& expected,
+                                      const std::string& target_space_root,
+                                      const std::string& target_relative_path) {
+    if (options.data_space_root.empty() || !options.paired_write_scope_current ||
+        !options.paired_write_scope_current() || expected.task_id.empty() ||
+        expected.source_task_id.empty() || expected.scope_id.empty() || expected.mapping_id.empty() ||
+        expected.device_pair.empty() || target_space_root.empty()) return false;
+    const auto actual = load_deployment_receipt(options.data_space_root, expected.task_id);
+    if (!actual || !actual->ok() || !actual->committed || actual->scope_id != expected.scope_id ||
+        actual->source_task_id != expected.source_task_id || actual->device_pair != expected.device_pair ||
+        actual->mapping_id != expected.mapping_id || actual->target_space_root != target_space_root ||
+        actual->target_relative_path != target_relative_path || actual->relative_path != expected.relative_path ||
+        actual->size_bytes != expected.size_bytes || lower_digest(actual->digest) != lower_digest(expected.digest))
+        return false;
+    const auto normalized = core::normalize_relative_path(target_relative_path, core::PathRules::windows());
+    if (!normalized.ok() || normalized.path.value != target_relative_path) return false;
+    const auto target = path_from_utf8(target_space_root) / path_from_utf8(target_relative_path);
+    std::error_code code;
+    if (!fs::is_regular_file(fs::symlink_status(target, code)) || code) return false;
+    std::uint64_t size = 0;
+    std::string digest;
+    return hash_file(target, &size, &digest, nullptr, expected.size_bytes) &&
+           size == expected.size_bytes && lower_digest(digest) == lower_digest(expected.digest) &&
+           options.paired_write_scope_current();
+}
+
 DeploymentReceipt execute_deployment(const DeployGateInput& input,
                                      const DeploymentOptions& options,
                                      const DeploymentSnapshotProvider& snapshot,

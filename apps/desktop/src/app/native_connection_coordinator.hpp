@@ -6,6 +6,8 @@
 #include <functional>
 #include "engine/profile.hpp"
 #include "runtime/native_task_store.hpp"
+#include "runtime/paired_sync_incoming.hpp"
+#include "runtime/paired_sync_save_guard.hpp"
 #include "stsync/protocol/bootstrap.hpp"
 
 class QWidget;
@@ -31,6 +33,12 @@ public:
     NativeConnectionDialog* existingDialog() const;
     void showConnection();
     void setPairedSyncPage(SyncPage* page);
+    using PairedIncomingReady = std::function<void(std::vector<PairedIncomingFile>,
+        std::optional<PairedSaveProof>, QString)>;
+    bool preparePairedIncoming(QObject* owner, const QString& instanceId, const QString& dataRoot,
+        const QString& targetScope, std::vector<protocol::PairedSyncBinding> files,
+        PairedSyncIncoming::Current stillCurrent, PairedIncomingReady completed, QString* error);
+    void cancelPairedIncoming();
     void setTaskController(TaskController* tasks);
     void setDeploymentContext(const Profile& profile, TavernRunner* runner);
     quint64 requestSetupReceive(QObject* owner, const QString& stagingParent,
@@ -55,6 +63,9 @@ private:
     QString m_identityPath;
     QPointer<NativeConnectionDialog> m_dialog;
     QPointer<SyncPage> m_pairedSyncPage;
+    PairedSyncIncoming* m_pairedIncoming{nullptr};
+    quint64 m_pairedIncomingOperation{0};
+    bool m_pairedIncomingPending{false};
     Profile m_profile;
     TavernRunner* m_runner = nullptr;
     TaskController* m_captureTasks = nullptr;

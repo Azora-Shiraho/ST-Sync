@@ -66,6 +66,8 @@ public:
     const Manifest& manifest() const { return m_manifest; }
     QString transfer_error() const { return m_transfer_error; }
     QString received_path() const { return m_received_path; }
+    std::optional<NativeTaskRecord> verified_receive_record() const;
+    const stsync::protocol::ControlEnvelope& paired_sync_envelope() const { return m_envelope; }
     quint64 received_bytes() const { return m_receive_snapshot.bytes; }
     quint64 receive_checked_bytes() const { return m_receive_snapshot.checked_bytes; }
     quint64 receive_total_bytes() const { return m_receive_snapshot.total_bytes; }

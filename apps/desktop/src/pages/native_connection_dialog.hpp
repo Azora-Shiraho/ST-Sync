@@ -42,6 +42,10 @@ public:
     QString receiveDestination() const { return m_destination; }
     bool preparing() const { return m_worker != nullptr; }
     bool authenticated() const;
+    // Application owner entry, not a second user-facing connection or an
+    // independent socket. Caller must reserve the transfer while using it.
+    NativeSession* pairedSyncSession() const;
+    void holdPairedSyncStage(bool hold) { m_paired_stage_active = hold; }
     QString status_text() const;
     QString connection_diagnostic() const;
     void disconnect_node();
@@ -107,6 +111,7 @@ private:
     bool m_receiveLeaseFinishing{false};
     bool m_receiveLeaseCancelled{false};
     bool m_deploymentActive{false};
+    bool m_paired_stage_active{false};
     QString m_receiveLeaseRoot;
     Qt::WindowModality m_previousModality{Qt::NonModal};
     Button* m_closeButton = nullptr;

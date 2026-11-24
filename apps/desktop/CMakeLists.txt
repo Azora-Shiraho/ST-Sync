@@ -123,7 +123,9 @@ list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/paired_sync_journal.hpp
     src/runtime/paired_sync_journal.cpp
     src/runtime/paired_sync_outbound.hpp
-    src/runtime/paired_sync_outbound.cpp)
+    src/runtime/paired_sync_outbound.cpp
+    src/runtime/paired_sync_incoming.hpp
+    src/runtime/paired_sync_incoming.cpp)
 
 # DG6: verified staging -> runtime material deployment. The gate is Qt free and
 # the controller reuses the transaction journal and the shared consensus.
@@ -240,6 +242,10 @@ set(STSYNC_DESKTOP_SOURCES
     src/main.cpp
     src/app/native_connection_coordinator.hpp
     src/app/native_connection_coordinator.cpp
+    src/runtime/paired_sync_save_guard.hpp
+    src/runtime/paired_sync_save_guard.cpp
+    src/runtime/paired_sync_local_apply.hpp
+    src/runtime/paired_sync_local_apply.cpp
     src/app/single_instance.hpp
     src/app/single_instance.cpp
     src/app/desktop_lifecycle.hpp

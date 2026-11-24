@@ -2,12 +2,16 @@
 #include "pages/native_connection_dialog.hpp"
 #include "pages/sync_page.hpp"
 #include "runtime/verification_policy.hpp"
+#include <QDateTime>
+#include <QTimeZone>
 #include <QDir>
 #include <QFileInfo>
 #include "runtime/app_state_paths.hpp"
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWidget>
+#include <algorithm>
+#include <memory>
 
 namespace stsync::desktop {
 NativeConnectionCoordinator::NativeConnectionCoordinator(QWidget& window, QObject* parent,
@@ -73,6 +77,85 @@ void NativeConnectionCoordinator::updatePairedSyncView() {
     // advertise no live capability, show no write action and leave tools intact.
     if (m_dialog && m_dialog->authenticated()) view.message = QStringLiteral("双向同步尚未就绪");
     m_pairedSyncPage->setPairedSyncView(view);
+}
+
+bool NativeConnectionCoordinator::preparePairedIncoming(QObject* owner, const QString& instanceId,
+    const QString& dataRoot, const QString& targetScope, std::vector<protocol::PairedSyncBinding> files,
+    PairedSyncIncoming::Current stillCurrent, PairedIncomingReady completed, QString* error) {
+    if (error) error->clear();
+    auto* session = m_dialog ? m_dialog->pairedSyncSession() : nullptr;
+    if (!owner || !completed || !stillCurrent || !session || !m_runner || m_contextPending ||
+        m_shuttingDown || m_generation || m_pairedIncomingPending || m_dialog->operationBusy() ||
+        !verification::network_allowed() || files.empty()) {
+        if (error) *error = QStringLiteral("双向同步尚未就绪");
+        return false;
+    }
+    if (!m_pairedIncoming) m_pairedIncoming = new PairedSyncIncoming(this);
+    const auto operation = ++m_pairedIncomingOperation;
+    const auto peer = session->peer_id();
+    const auto stageDirectory = QDir(QFileInfo(m_identityPath).absolutePath()).filePath(QStringLiteral("paired-staging"));
+    const QPointer<QObject> operationOwner(owner);
+    auto authority = [this, operationOwner, operation, peer, stillCurrent](const protocol::PairedSyncBinding& binding) {
+        const auto* current = m_dialog ? m_dialog->pairedSyncSession() : nullptr;
+        return operationOwner && m_pairedIncomingPending && operation == m_pairedIncomingOperation &&
+            !m_contextPending && !m_shuttingDown && current && current->peer_id() == peer && stillCurrent(binding);
+    };
+    m_pairedIncomingPending = true;
+    m_dialog->holdPairedSyncStage(true);
+    if (!m_pairedIncoming->begin(*session, stageDirectory, std::move(files), authority,
+        [this, operationOwner, operation, authority, completed = std::move(completed),
+         instanceId, dataRoot, targetScope](std::vector<PairedIncomingFile> records, const QString& failure) mutable {
+            if (operation != m_pairedIncomingOperation) return;
+            const auto release = [this] {
+                m_pairedIncomingPending = false;
+                if (m_dialog) m_dialog->holdPairedSyncStage(false);
+            };
+            if (!failure.isEmpty() || records.empty() || !operationOwner) {
+                release();
+                if (operationOwner) completed(std::move(records), std::nullopt, failure);
+                return;
+            }
+            PairedSaveBatch batch;
+            batch.batchId = QString::fromStdString(records.front().binding.job_id);
+            batch.instanceId = instanceId; batch.absoluteDataRoot = dataRoot;
+            for (const auto& item : records) {
+                const auto received = QDateTime::fromMSecsSinceEpoch(
+                    static_cast<qint64>(item.stage.updated_utc / 1000000ULL), QTimeZone::utc());
+                batch.jobs.push_back({QString::fromStdString(item.binding.operation_id), item.stage.task_id,
+                    targetScope, received.toString(QStringLiteral("yyyy-MM-dd'T'HH:mm:ss'Z'"))});
+            }
+            // Preserve the exact verified task IDs and timestamp; the paired
+            // deployment must use the original evidence, not re-stamp it.
+            auto ownedRecords = std::make_shared<std::vector<PairedIncomingFile>>(std::move(records));
+            const QPointer<NativeConnectionCoordinator> guard(this);
+            requestPairedSyncSaveConsent(&m_window, m_runner, std::move(batch),
+                [guard, authority, ownedRecords](const PairedSaveBatch&) {
+                    return guard && std::all_of(ownedRecords->cbegin(), ownedRecords->cend(),
+                        [&](const auto& item) { return authority(item.binding); });
+                }, [guard, operation, operationOwner, ownedRecords, completed = std::move(completed)]
+                    (std::optional<PairedSaveProof> proof, QString error) mutable {
+                    if (!guard || operation != guard->m_pairedIncomingOperation) return;
+                    guard->m_pairedIncomingPending = false;
+                    if (guard->m_dialog) guard->m_dialog->holdPairedSyncStage(false);
+                    if (operationOwner) completed(std::move(*ownedRecords), std::move(proof), error);
+                });
+        }, error)) {
+        m_pairedIncomingPending = false;
+        m_dialog->holdPairedSyncStage(false);
+        return false;
+    }
+    connect(owner, &QObject::destroyed, this, [this, operation] {
+        if (m_pairedIncomingPending && operation == m_pairedIncomingOperation) cancelPairedIncoming();
+    });
+    return true;
+}
+
+void NativeConnectionCoordinator::cancelPairedIncoming() {
+    if (!m_pairedIncomingPending) return;
+    ++m_pairedIncomingOperation;
+    m_pairedIncomingPending = false;
+    if (m_pairedIncoming) m_pairedIncoming->cancel();
+    if (m_dialog) m_dialog->holdPairedSyncStage(false);
 }
 
 void NativeConnectionCoordinator::showConnection() {
@@ -165,6 +248,7 @@ void NativeConnectionCoordinator::cancelSetupReceive(QObject* owner, quint64 gen
     if (m_dialog) m_dialog->finishReceiveLease(generation, true);
 }
 void NativeConnectionCoordinator::beginApplicationExit() {
+    cancelPairedIncoming();
     m_shuttingDown = true;
     if (m_dialog) m_dialog->beginApplicationExit();
 }

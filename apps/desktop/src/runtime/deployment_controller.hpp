@@ -152,6 +152,14 @@ std::vector<std::filesystem::path> deployment_receipts(
 std::optional<DeploymentReceipt> load_deployment_receipt(
     const std::filesystem::path& data_space_root, const std::string& task_id);
 
+// Read-only confirmation for a desktop destination after reply loss. The
+// caller must resolve the request from its durable pending record and supply
+// currently authorized roots: raw target paths are never taken off the wire.
+bool verify_paired_deployment_receipt(const DeploymentOptions& options,
+                                      const StagedDeployTask& expected,
+                                      const std::string& target_space_root,
+                                      const std::string& target_relative_path);
+
 // JSON forms of the receipt. Encoding writes every field; decoding rejects an
 // unknown schema version instead of returning a half-read receipt.
 protocol::JsonValue deployment_receipt_to_json(const DeploymentReceipt& receipt);

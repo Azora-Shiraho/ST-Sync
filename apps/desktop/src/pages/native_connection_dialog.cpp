@@ -591,7 +591,7 @@ NativeConnectionDialog::~NativeConnectionDialog() {
 }
 
 bool NativeConnectionDialog::operationBusy() const {
-    return m_captureAuthorizing || m_deploymentActive || m_worker != nullptr || m_disconnect_pending ||
+    return m_captureAuthorizing || m_deploymentActive || m_paired_stage_active || m_worker != nullptr || m_disconnect_pending ||
         m_batch_receiving || m_receiveLeaseFinishing || (m_session && m_session->file_busy());
 }
 
@@ -882,6 +882,11 @@ void NativeConnectionDialog::begin_connection() {
     m_remote_tasks_empty->setText(QStringLiteral("尚未查询手机任务。"));
     m_remote_tasks_empty->show();
     m_socket->connectToHostEncrypted(m_host->text().trimmed(), static_cast<quint16>(m_port->value()));
+}
+
+NativeSession* NativeConnectionDialog::pairedSyncSession() const {
+    return !m_applicationClosing && !m_receiveLeaseGeneration && authenticated() &&
+           m_session && m_session->can_paired_sync() ? m_session : nullptr;
 }
 
 bool NativeConnectionDialog::authenticated() const {
