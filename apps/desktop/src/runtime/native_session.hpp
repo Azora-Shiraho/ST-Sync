@@ -19,6 +19,7 @@
 #include "stsync/protocol/bootstrap.hpp"
 #include "runtime/native_task_store.hpp"
 #include "stsync/protocol/messages.hpp"
+#include "stsync/protocol/paired_sync.hpp"
 #include "stsync/core/sha256.hpp"
 
 namespace stsync::desktop {
@@ -113,6 +114,13 @@ public:
     bool recheck_bootstrap_live_hold();
     void cancel_bootstrap_live_hold();
     bool peer_can(std::string_view capability) const;
+    using PairedSyncHandler = std::function<void(const stsync::protocol::PairedSyncMessage&)>;
+    // Both callbacks belong to the session owner. Never set readiness until
+    // the actual destination adapter and recovery store are usable.
+    void set_paired_sync_endpoint(std::function<bool()> ready, PairedSyncHandler handler);
+    bool can_paired_sync() const;
+    bool send_paired_sync(stsync::protocol::PairedSyncMessage message);
+    const QString& received_root_id() const { return m_root_id; }
     bool serving() const;
     QString serving_task_id() const;
     int serve_chunks_acked() const { return m_serve_chunks_acked; }
@@ -239,6 +247,8 @@ private:
     std::uint32_t m_sent{0}, m_received{0};
     int m_pongs{0};
     stsync::protocol::CapabilitySet m_remote_capabilities;
+    std::function<bool()> m_paired_sync_ready;
+    PairedSyncHandler m_paired_sync_handler;
     Manifest m_manifest;
     std::set<std::string> m_manifest_seen;
     QString m_root_id, m_transfer_error;

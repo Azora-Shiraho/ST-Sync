@@ -69,7 +69,7 @@ bool path_within(const fs::path& root, const fs::path& target) {
 }
 
 bool hash_file(const fs::path& file, std::uint64_t* size_bytes, std::string* digest,
-               std::string* error) {
+               std::string* error, std::optional<std::uint64_t> maximum = std::nullopt) {
     std::error_code code;
     if (!fs::is_regular_file(file, code)) {
         if (error != nullptr) {
@@ -93,6 +93,7 @@ bool hash_file(const fs::path& file, std::uint64_t* size_bytes, std::string* dig
         if (got <= 0) {
             break;
         }
+        if (maximum && static_cast<std::uint64_t>(got) > *maximum - total) return false;
         hasher.update(buffer.data(), static_cast<std::size_t>(got));
         total += static_cast<std::uint64_t>(got);
     }
@@ -665,6 +666,34 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
         return receipt;
     }
 
+    const bool paired = options.paired_expected_target.has_value();
+    const auto paired_target_matches = [&target_path](const core::EntrySnapshot& expected) {
+        std::error_code ec;
+        const auto status = fs::symlink_status(target_path, ec);
+        if (ec && ec != std::errc::no_such_file_or_directory) return false;
+        if (status.type() == fs::file_type::not_found) return expected.state == core::EntryState::kDeleted;
+        if (ec || !fs::is_regular_file(status) || !expected.has_identity()) return false;
+        std::uint64_t size = 0;
+        std::string digest;
+        return fs::file_size(target_path, ec) == expected.content.size_bytes && !ec &&
+               hash_file(target_path, &size, &digest, nullptr, expected.content.size_bytes) &&
+               size == expected.content.size_bytes &&
+               lower_digest(digest) == expected.content.digest.hex;
+    };
+    if (paired && (!snapshot || !options.paired_write_scope_current ||
+        !options.paired_write_scope_current() || options.allow_group_bundle_replacements ||
+        options.allow_settings_merge_replacement || options.baseline ||
+        options.paired_expected_target->state == core::EntryState::kUnknown ||
+        (options.paired_expected_target->is_present() && !options.paired_expected_target->has_identity()))) {
+        receipt.status = DeploymentStatus::kBlocked;
+        receipt.failure = "配对同步写入条件不可用";
+        receipt.finished_utc = utc_now();
+        item.status = receipt.status;
+        item.detail = receipt.failure;
+        receipt.items.push_back(std::move(item));
+        return receipt;
+    }
+
     const fs::path journal = deployment_journal_path(options.data_space_root, receipt.task_id);
     const fs::path receipt_file =
         deployment_receipt_path(options.data_space_root, receipt.task_id);
@@ -682,7 +711,13 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
             existing->target_relative_path == receipt.target_relative_path &&
             lower_digest(existing->digest) == receipt.digest &&
             existing->size_bytes == receipt.size_bytes;
-        if (same_content && existing->ok()) {
+        const auto paired_committed_content = core::EntrySnapshot::present(
+            {receipt.size_bytes, core::ContentDigest::from_hex(receipt.digest), 0});
+        const bool paired_repeat_ok = !paired ||
+            (existing->scope_id == receipt.scope_id && existing->source_task_id == receipt.source_task_id &&
+             existing->target_space_root == receipt.target_space_root &&
+             options.paired_write_scope_current() && paired_target_matches(paired_committed_content));
+        if (same_content && existing->ok() && paired_repeat_ok) {
             DeploymentReceipt repeat = *existing;
             repeat.status = DeploymentStatus::kAlreadyDeployed;
             repeat.failure.clear();
@@ -743,7 +778,10 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
     const bool target_exists = fs::exists(target_path, target_code);
     bool target_conflict = static_cast<bool>(target_code);
     std::string target_conflict_detail = target_conflict ? "无法核对目标文件状态" : std::string{};
-    if (target_exists && !target_code) {
+    if (paired) {
+        target_conflict = !paired_target_matches(*options.paired_expected_target);
+        target_conflict_detail = target_conflict ? "目标文件已偏离本次同步计划" : std::string{};
+    } else if (target_exists && !target_code) {
         if (!fs::is_regular_file(target_path, target_code) || target_code) {
             target_conflict = true;
             target_conflict_detail = "目标位置不是可核对的普通文件";
@@ -973,6 +1011,11 @@ DeploymentReceipt execute_deployment(const DeployGateInput& input,
             write_receipt();
             return receipt;
         }
+    }
+
+    if (paired && (!options.paired_write_scope_current() ||
+        !paired_target_matches(*options.paired_expected_target))) {
+        return fail_with_journal("配对同步范围或目标内容已变化，未替换目标", false);
     }
 
     std::string replace_error;

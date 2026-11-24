@@ -1,6 +1,8 @@
 package stsync.android
 
 import android.content.Context
+import android.system.Os
+import android.system.OsConstants
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract as Documents
@@ -33,6 +35,37 @@ class NativeShares(private val context: Context) {
     private val prefs = context.getSharedPreferences("native-shares", Context.MODE_PRIVATE)
 
     data class Grant(val uri: Uri, val mapping: String, val root: String, val name: String)
+
+    internal data class DailyRoot(val mapping: String, val root: String, val file: File, val identity: String)
+
+    internal fun dailyRoot(peer: String): DailyRoot {
+        val g = requireNotNull(grant(peer))
+        require(g.uri == embeddedUri)
+        val root = embeddedRoot()
+        val canonical = root.canonicalFile
+        val privateRoot = context.filesDir.canonicalFile
+        require(canonical != privateRoot && canonical.toPath().startsWith(privateRoot.toPath()))
+        val logicalPrivate = context.filesDir.absoluteFile.toPath().normalize()
+        var component = root.absoluteFile.toPath().normalize()
+        require(component.startsWith(logicalPrivate) && component != logicalPrivate)
+        while (component != logicalPrivate) {
+            dailyRootIdentity(component.toFile()) // Lstat verifies each app-controlled ancestor.
+            component = requireNotNull(component.parent)
+        }
+        require(File(canonical, "settings.json").let { it.isFile && !Files.isSymbolicLink(it.toPath()) })
+        current(peer, g)
+        val identity = dailyRootIdentity(canonical)
+        val token = NativeInbox.sha256Hex(listOf(g.root, canonical.path, identity).joinToString("\n").toByteArray(Charsets.UTF_8))
+        return DailyRoot(g.mapping, token, canonical, identity)
+    }
+
+    companion object {
+        internal fun dailyRootIdentity(file: File): String {
+            val stat = Os.lstat(file.absolutePath)
+            require(OsConstants.S_ISDIR(stat.st_mode))
+            return "${stat.st_dev}:${stat.st_ino}"
+        }
+    }
 
     private fun activeDataRoot(create: Boolean = false): File {
         val instance = RuntimeStore(context, "embedded").instance()
@@ -232,7 +265,7 @@ class NativeShares(private val context: Context) {
                     require(depth <= 64)
                     current(peer, g)
                     require(!Files.isSymbolicLink(directory.toPath()))
-                    for (file in directory.listFiles().orEmpty().sortedBy { it.name }) {
+                    for (file in requireNotNull(directory.listFiles()) { "共享目录无法读取" }.sortedBy { it.name }) {
                         current(peer, g)
                         require(!file.name.contains('/') && !file.name.contains('\\'))
                         val relative = if (prefix.isEmpty()) file.name else "$prefix/${file.name}"

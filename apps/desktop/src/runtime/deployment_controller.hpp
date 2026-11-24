@@ -69,6 +69,11 @@ struct DeploymentOptions {
     // A field-aware settings merge has retained the target credentials and
     // device fields, and every shared-field conflict has an explicit choice.
     bool allow_settings_merge_replacement{false};
+    // Paired exact-copy protection. When supplied, the target must match this
+    // observed state (absent or exact bytes). This is neither save evidence nor
+    // a substitute for the caller holding local writer exclusion.
+    std::optional<core::EntrySnapshot> paired_expected_target;
+    std::function<bool()> paired_write_scope_current;
 };
 
 struct DeploymentItemResult {

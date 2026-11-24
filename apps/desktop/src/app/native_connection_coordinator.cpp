@@ -1,5 +1,7 @@
 #include "app/native_connection_coordinator.hpp"
 #include "pages/native_connection_dialog.hpp"
+#include "pages/sync_page.hpp"
+#include "runtime/verification_policy.hpp"
 #include <QDir>
 #include <QFileInfo>
 #include "runtime/app_state_paths.hpp"
@@ -40,6 +42,8 @@ NativeConnectionDialog* NativeConnectionCoordinator::dialog() {
         m_dialog->setTaskController(m_captureTasks);
         connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
                 this, &NativeConnectionCoordinator::connectionStateChanged);
+        connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
+                this, &NativeConnectionCoordinator::updatePairedSyncView);
         connect(m_dialog, &NativeConnectionDialog::receiveLeaseFinished, this,
             [this](quint64 generation, const QVector<NativeTaskRecord>& records, bool cancelled) {
                 if (generation == 0 || generation != m_generation) return;
@@ -56,6 +60,21 @@ NativeConnectionDialog* NativeConnectionCoordinator::dialog() {
     }
     return m_dialog;
 }
+void NativeConnectionCoordinator::setPairedSyncPage(SyncPage* page) {
+    m_pairedSyncPage = page;
+    updatePairedSyncView();
+}
+
+void NativeConnectionCoordinator::updatePairedSyncView() {
+    if (!m_pairedSyncPage || verification::is_offline()) return;
+    PairedSyncViewState view;
+    // Staging and pairing alone are not enough to enable this action. Until
+    // batch save/stop, verified local scope and durable recovery have owners,
+    // advertise no live capability, show no write action and leave tools intact.
+    if (m_dialog && m_dialog->authenticated()) view.message = QStringLiteral("双向同步尚未就绪");
+    m_pairedSyncPage->setPairedSyncView(view);
+}
+
 void NativeConnectionCoordinator::showConnection() {
     if (m_shuttingDown) return;
     auto* view = dialog();

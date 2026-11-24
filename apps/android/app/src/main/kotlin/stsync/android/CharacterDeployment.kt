@@ -108,7 +108,7 @@ class CharacterDeployment(private val context: Context) {
         NativeInbox.sha256File(file)
     } else null
 
-    private fun validateContent(relativePath: String, file: File) {
+    internal fun validateContent(relativePath: String, file: File) {
         require(file.isFile && file.length() <= NativeInbox.MAX_FILE_BYTES)
         when (TavernMaterial.kind(relativePath)) {
             TavernMaterialKind.CHARACTER -> {

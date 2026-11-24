@@ -296,6 +296,8 @@ p::CapabilitySet NativeSession::advertised_capabilities() const {
 #endif
     }
     if (m_tasks != nullptr) capabilities.add("task.query");
+    if (m_paired_sync_ready && m_paired_sync_handler && m_paired_sync_ready())
+        capabilities.add(p::capability::kPairedSyncApplyV1);
     return capabilities;
 }
 
@@ -605,6 +607,24 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         const auto* stream = body.find("stream_id");
         if (stream && stream->as_int(-1) == static_cast<std::int64_t>(m_retired_receive_stream)) return;
     }
+    if (body.find("paired_sync")) {
+        if (m_state != State::Ready || body.find("bootstrap")) {
+            fail(QStringLiteral("同步消息状态无效。"));
+            return;
+        }
+        p::PairedSyncMessage message;
+        if (!p::paired_sync_from_json(body, type, message)) {
+            send_error(envelope, p::ErrorCategory::kInvalidFrame, QStringLiteral("同步消息无效。"));
+            return;
+        }
+        if (!can_paired_sync() || !authorize_pairing()) {
+            send_error(envelope, p::ErrorCategory::kAuthorizationDenied, QStringLiteral("同步授权不可用。"));
+            return;
+        }
+        const auto handler = m_paired_sync_handler;
+        handler(message);
+        return;  // callbacks may close the session
+    }
     if (body.find("bootstrap") != nullptr && m_state == State::Ready) { serve_bootstrap(type, body); return; }
     if (serving() && m_serve->bootstrap && (type == p::MessageType::kTaskStatus || type == p::MessageType::kTaskResult || type == p::MessageType::kTaskCancel)) {
         send_error(envelope, p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化确认必须包含快照绑定。")); return;
@@ -641,6 +661,23 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
             .arg(static_cast<int>(m_remote_capabilities.names.size())));
     } else if (type == p::MessageType::kManifestResponse && m_state == State::Ready && m_manifest_busy) {
         p::ManifestBatchMessage batch;
+        // A negotiated daily sync must never interpret omitted/malformed fields
+        // as an empty, first or last page. Preserve legacy reader compatibility.
+        const auto* sequence = body.find("sequence");
+        const auto* more = body.find("more");
+        const auto* entries = body.find("entries");
+        if (can_paired_sync() &&
+            (!sequence || p::json_int64(sequence, -1) < 0 || !more || !more->is_bool() ||
+             !entries || !entries->is_array() ||
+             std::any_of(entries->as_array().begin(), entries->as_array().end(), [](const p::JsonValue& item) {
+                 const auto* present = item.find("present");
+                 const auto* size = item.find("size_bytes");
+                 return (present && (!present->is_bool() || !present->as_bool())) ||
+                        !size || p::json_int64(size, -1) < 0;
+             }))) {
+            fail(QStringLiteral("同步清单不完整。"));
+            return;
+        }
         if (!p::from_json(body, batch) || batch.sequence != m_manifest_sequence++ ||
             batch.mapping_id.empty() || batch.mapping_id.size() > 128 || batch.root_id.empty() || batch.root_id.size() > 128 ||
             (!m_manifest.mapping_id.empty() && (batch.mapping_id != m_manifest.mapping_id ||
@@ -995,6 +1032,32 @@ bool NativeSession::report_capabilities() {
 
 bool NativeSession::peer_can(std::string_view capability) const {
     return m_state == State::Ready && m_remote_capabilities.has(capability);
+}
+
+void NativeSession::set_paired_sync_endpoint(std::function<bool()> ready, PairedSyncHandler handler) {
+    m_paired_sync_ready = std::move(ready);
+    m_paired_sync_handler = std::move(handler);
+    if (m_state == State::Ready) report_capabilities();
+}
+
+bool NativeSession::can_paired_sync() const {
+    return m_state == State::Ready && !m_bootstrap_live_hold && !m_bootstrap_pending &&
+        !m_local_capture && !m_local_capture_waiting && m_paired_sync_ready &&
+        m_paired_sync_handler && m_paired_sync_ready() &&
+        p::operation_available(m_remote_capabilities, p::capability::kPairedSyncApplyV1);
+}
+
+bool NativeSession::send_paired_sync(p::PairedSyncMessage message) {
+    if (!can_paired_sync()) return false;
+    message.envelope = m_envelope;
+    message.envelope.task_id = message.binding.operation_id;
+    auto body = p::paired_sync_to_json(message);
+    if (body.is_null()) return false;
+    const auto type = message.op == p::PairedSyncOp::kReceipt
+        ? p::MessageType::kTaskResult : p::MessageType::kTaskStatus;
+    QPointer<NativeSession> guard(this);
+    send(type, body);
+    return guard && m_state == State::Ready;
 }
 
 bool NativeSession::serving() const { return m_serve != nullptr && m_serve->active; }

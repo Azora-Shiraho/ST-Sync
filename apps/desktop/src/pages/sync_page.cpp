@@ -1,6 +1,7 @@
 #include "pages/sync_page.hpp"
 #include "widgets/flow_layout.hpp"
 
+#include <QApplication>
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QDateTime>
@@ -29,6 +30,7 @@
 #include <algorithm>
 #include <array>
 #include <string_view>
+#include <utility>
 
 #include "app/settings.hpp"
 #include "app/theme.hpp"
@@ -560,6 +562,166 @@ void SyncPage::showOfflinePairedSyncPreview() {
     showView(m_homeView);
 }
 
+void SyncPage::setPairedSyncHandlers(PairedSyncHandlers handlers) {
+    m_pairedSyncHandlers = std::move(handlers);
+    refreshPairedSyncView();
+}
+
+void SyncPage::setPairedSyncView(const PairedSyncViewState& state) {
+    const bool wasDeciding = m_pairedSyncState.phase == PairedSyncPhase::kConflicts;
+    const bool isDeciding = state.phase == PairedSyncPhase::kConflicts;
+    const bool newPlan = state.operationId != m_pairedSyncState.operationId ||
+                         state.conflictPaths != m_pairedSyncState.conflictPaths;
+    const auto* focus = QApplication::focusWidget();
+    const bool phaseChanged = state.phase != m_pairedSyncState.phase;
+    const bool restoreFocus = focus && (phaseChanged || newPlan) && m_livePairedSyncView &&
+                              m_livePairedSyncView->isAncestorOf(focus);
+    m_pairedSyncState = state;
+    m_pairedSyncDispatching = false;
+    if (wasDeciding != isDeciding || newPlan) rebuildPairedSyncConflicts();
+    refreshPairedSyncView();
+    if (restoreFocus && m_livePairedSyncView->isVisible()) {
+        if (auto* choice = m_pairedSyncConflicts->findChild<QRadioButton*>();
+            isDeciding && choice && choice->isVisible()) {
+            choice->setFocus();
+        } else if (m_pairedSyncAction->isVisible()) {
+            m_pairedSyncAction->setFocus();
+        } else if (m_pairedSyncCancel->isVisible()) {
+            m_pairedSyncCancel->setFocus();
+        }
+    }
+}
+
+void SyncPage::rebuildPairedSyncConflicts() {
+    m_pairedSyncChoices.clear();
+    if (!m_pairedSyncConflicts) return;
+    auto* column = static_cast<QVBoxLayout*>(m_pairedSyncConflicts->layout());
+    while (auto* item = column->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    if (m_pairedSyncState.phase != PairedSyncPhase::kConflicts) return;
+    const auto& theme = Theme::instance();
+    QSet<QString> seen;
+    for (const QString& path : std::as_const(m_pairedSyncState.conflictPaths)) {
+        if (path.isEmpty() || seen.contains(path)) continue;
+        seen.insert(path);
+        auto* row = new QWidget(m_pairedSyncConflicts);
+        auto* stack = new QVBoxLayout(row);
+        stack->setContentsMargins(0, 0, 0, 0);
+        stack->setSpacing(theme.scaled(theme.tokens().spaceSm));
+        auto* name = new Label(path, TextRole::kBody, row);
+        name->setTextFormat(Qt::PlainText);
+        name->setWordWrap(true);
+        name->setSelectable(true);
+        stack->addWidget(name);
+        auto* choices = new QWidget(row);
+        auto* options = new FlowLayout(choices);
+        options->setContentsMargins(0, 0, 0, 0);
+        options->setSpacing(theme.scaled(theme.tokens().spaceSm));
+        auto* computer = new QRadioButton(QStringLiteral("保留电脑"), choices);
+        auto* phone = new QRadioButton(QStringLiteral("保留手机"), choices);
+        computer->setAccessibleName(QStringLiteral("%1：保留电脑").arg(path));
+        phone->setAccessibleName(QStringLiteral("%1：保留手机").arg(path));
+        auto* group = new QButtonGroup(row);
+        group->addButton(computer, 1);
+        group->addButton(phone, 0);
+        options->addWidget(computer);
+        options->addWidget(phone);
+        stack->addWidget(choices);
+        column->addWidget(row);
+        connect(group, &QButtonGroup::idToggled, this, [this, path](int id, bool checked) {
+            if (!checked || m_pairedSyncDispatching ||
+                m_pairedSyncState.phase != PairedSyncPhase::kConflicts) return;
+            m_pairedSyncChoices.insert(path, id == 1);
+            refreshPairedSyncAction();
+        });
+    }
+}
+
+void SyncPage::refreshPairedSyncAction() {
+    using Phase = PairedSyncPhase;
+    if (!m_pairedSyncAction) return;
+    const auto phase = m_pairedSyncState.phase;
+    const auto& paths = m_pairedSyncState.conflictPaths;
+    const bool decisionsReady = !m_pairedSyncState.operationId.isEmpty() &&
+                                !paths.isEmpty() &&
+                                m_pairedSyncChoices.size() == paths.size();
+    QString action;
+    bool enabled = !m_pairedSyncDispatching;
+    if ((phase == Phase::kReady || (phase == Phase::kCompleted && m_pairedSyncState.canStart)) &&
+        m_pairedSyncHandlers.start) {
+        action = QStringLiteral("同步");
+    } else if (phase == Phase::kConflicts && m_pairedSyncHandlers.resolve) {
+        action = QStringLiteral("继续同步");
+        enabled = enabled && decisionsReady;
+    } else if (phase == Phase::kRetry && m_pairedSyncHandlers.retry) {
+        action = QStringLiteral("重试");
+    }
+    m_pairedSyncAction->setText(action);
+    m_pairedSyncAction->setVisible(!action.isEmpty());
+    m_pairedSyncAction->setEnabled(!action.isEmpty() && enabled);
+    m_pairedSyncCancel->setVisible(m_pairedSyncState.canCancel && bool(m_pairedSyncHandlers.cancel));
+    m_pairedSyncCancel->setEnabled(!m_pairedSyncDispatching);
+    m_pairedSyncConflicts->setEnabled(!m_pairedSyncDispatching);
+    m_nativeButton->setVariant(action.isEmpty() ? Button::Variant::kPrimary : Button::Variant::kSecondary);
+}
+
+void SyncPage::refreshPairedSyncView() {
+    if (!m_livePairedSyncView) return;
+    const auto phase = m_pairedSyncState.phase;
+    if (verification::is_offline() || m_offlinePairedSyncPreview ||
+        (phase == PairedSyncPhase::kUnavailable && m_pairedSyncState.message.isEmpty())) {
+        m_livePairedSyncView->hide();
+        m_nativeButton->setVariant(Button::Variant::kPrimary);
+        return;
+    }
+    QString status = m_pairedSyncState.message;
+    using Phase = PairedSyncPhase;
+    if (phase == Phase::kCompleted) {
+        const QString complete = QStringLiteral("已同步");
+        status = status.isEmpty() ? complete : complete + QStringLiteral("：") + status;
+    } else if (status.isEmpty()) {
+        switch (phase) {
+        case Phase::kChecking: status = QStringLiteral("正在检查文件…"); break;
+        case Phase::kConflicts: status = QStringLiteral("选择每个冲突文件要保留的一侧"); break;
+        case Phase::kApplying: status = QStringLiteral("正在同步…"); break;
+        case Phase::kRetry: status = QStringLiteral("同步中断"); break;
+        case Phase::kBlocked: status = QStringLiteral("暂时无法同步"); break;
+        default: break;
+        }
+    }
+    m_pairedSyncStatus->setText(status);
+    m_pairedSyncStatus->setVisible(!status.isEmpty());
+    m_pairedSyncConflicts->setVisible(phase == Phase::kConflicts &&
+                                      !m_pairedSyncState.conflictPaths.isEmpty());
+    refreshPairedSyncAction();
+    m_livePairedSyncView->show();
+}
+
+void SyncPage::dispatchPairedSyncAction() {
+    if (verification::is_offline() || m_offlinePairedSyncPreview ||
+        m_pairedSyncDispatching || !m_pairedSyncAction->isVisible() ||
+        !m_pairedSyncAction->isEnabled()) return;
+    using Phase = PairedSyncPhase;
+    const auto phase = m_pairedSyncState.phase;
+    const auto resolve = m_pairedSyncHandlers.resolve;
+    const auto handler = phase == Phase::kRetry ? m_pairedSyncHandlers.retry : m_pairedSyncHandlers.start;
+    if (phase == Phase::kConflicts) {
+        if (!resolve) return;
+        const auto operationId = m_pairedSyncState.operationId;
+        const auto choices = m_pairedSyncChoices;
+        m_pairedSyncDispatching = true;
+        refreshPairedSyncAction();
+        resolve(operationId, choices);
+    } else if (handler && (phase == Phase::kReady || phase == Phase::kRetry ||
+                           (phase == Phase::kCompleted && m_pairedSyncState.canStart))) {
+        m_pairedSyncDispatching = true;
+        refreshPairedSyncAction();
+        handler();
+    }
+}
+
 QVector<QWidget*> SyncPage::secondaryActions() {
     // Actions live beside their device, scope and preview state.
     return {};
@@ -603,6 +765,49 @@ QWidget* SyncPage::buildHomeView() {
     rowLayout->addWidget(m_connectionPill);
     rowLayout->addWidget(m_nativeButton);
     deviceCard->body()->addWidget(row);
+
+    auto* paired = new QWidget(deviceCard);
+    m_livePairedSyncView = paired;
+    paired->setObjectName(QStringLiteral("livePairedSyncView"));
+    auto* pairedLayout = new QVBoxLayout(paired);
+    pairedLayout->setContentsMargins(0, 0, 0, 0);
+    pairedLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_pairedSyncStatus = new Label(QString(), TextRole::kBody, paired);
+    m_pairedSyncStatus->setObjectName(QStringLiteral("livePairedSyncStatus"));
+    m_pairedSyncStatus->setTextFormat(Qt::PlainText);
+    m_pairedSyncStatus->setWordWrap(true);
+    pairedLayout->addWidget(m_pairedSyncStatus);
+    m_pairedSyncConflicts = new QWidget(paired);
+    m_pairedSyncConflicts->setObjectName(QStringLiteral("livePairedSyncConflicts"));
+    auto* conflictLayout = new QVBoxLayout(m_pairedSyncConflicts);
+    conflictLayout->setContentsMargins(0, 0, 0, 0);
+    conflictLayout->setSpacing(theme.scaled(t.spaceMd));
+    pairedLayout->addWidget(m_pairedSyncConflicts);
+    auto* pairedActions = new QWidget(paired);
+    auto* actionsLayout = new FlowLayout(pairedActions);
+    actionsLayout->setContentsMargins(0, 0, 0, 0);
+    actionsLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_pairedSyncAction = new Button(QStringLiteral("同步"), pairedActions);
+    m_pairedSyncAction->setObjectName(QStringLiteral("livePairedSyncAction"));
+    m_pairedSyncAction->setVariant(Button::Variant::kPrimary);
+    actionsLayout->addWidget(m_pairedSyncAction);
+    m_pairedSyncCancel = new Button(QStringLiteral("取消"), pairedActions);
+    m_pairedSyncCancel->setObjectName(QStringLiteral("livePairedSyncCancel"));
+    m_pairedSyncCancel->setVariant(Button::Variant::kGhost);
+    actionsLayout->addWidget(m_pairedSyncCancel);
+    pairedLayout->addWidget(pairedActions);
+    connect(m_pairedSyncAction, &QAbstractButton::clicked, this, &SyncPage::dispatchPairedSyncAction);
+    connect(m_pairedSyncCancel, &QAbstractButton::clicked, this, [this] {
+        if (verification::is_offline() || m_offlinePairedSyncPreview || m_pairedSyncDispatching ||
+            !m_pairedSyncState.canCancel || !m_pairedSyncCancel->isVisible()) return;
+        const auto cancel = m_pairedSyncHandlers.cancel;
+        if (!cancel) return;
+        m_pairedSyncDispatching = true;
+        refreshPairedSyncAction();
+        cancel();
+    });
+    deviceCard->body()->addWidget(paired);
+    paired->hide();
     layout->addWidget(deviceCard);
 
     m_setupButton = new Button(QStringLiteral("前往我的酒馆完成设置"), home);

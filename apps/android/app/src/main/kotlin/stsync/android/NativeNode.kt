@@ -58,6 +58,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
     private val prefs = context.getSharedPreferences("native-pairs", Context.MODE_PRIVATE)
     private val shares = NativeShares(context)
     private val inbox = NativeInbox(context)
+    private val pairedApplyBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     val push = NativePush(inbox) { id -> peerName(id) }
     val bootstrap = InstanceBootstrapReceiver(context)
     private val sourceSelection = MutableStateFlow<BootstrapSourceSelection?>(null)
@@ -376,6 +377,106 @@ class NativeNode(private val context: Context) : AutoCloseable {
                 .put("tasks", tasks),
             body.optString("request_id"),
         )
+    }
+
+    private fun pairedScopeCurrent(link: Session, target: NativeShares.DailyRoot): Boolean =
+        synchronized(this) {
+            !stopped && session === link && state.value.connectedPeer == link.peerId &&
+                prefs.getString(link.peerId, null) == link.peerPin &&
+                PairedSyncWire.CAPABILITY in link.peerCapabilities &&
+                runCatching { shares.dailyRoot(link.peerId) == target }.getOrDefault(false)
+        }
+
+    private fun answerPairedSync(link: Session, body: JSONObject) {
+        if (!PairedSyncWire.ENABLED || PairedSyncWire.CAPABILITY !in link.peerCapabilities) {
+            link.sendError(2, "unsupported_capability", false, "日常双向同步尚不可用")
+            return
+        }
+        val request = runCatching { PairedSyncWire.parse(body.getJSONObject("paired_sync")) }.getOrElse {
+            link.sendError(1, "invalid_frame", false, "同步请求字段无效")
+            return
+        }
+        val requestId = body.opt("request_id") as? String
+        val taskId = body.opt("task_id") as? String
+        if (requestId == null || !PairedSyncDestination.validId(requestId) || taskId != request.operationId) {
+            link.sendError(1, "invalid_frame", false, "同步请求标识无效")
+            return
+        }
+        fun respond(result: PairedSyncDestination.Result, target: NativeShares.DailyRoot? = null,
+                    source: NativePush.PairedSource? = null) {
+            link.sendControlEnvelope(13, taskId, JSONObject()
+                .put("state", 9).put("state_name", "completed").put("generation", request.generation.toString())
+                .put("verified_items", if (result.status == "applied") 1 else 0)
+                .put("failed_items", if (result.status == "blocked") 1 else 0)
+                .put("skipped_items", 0).put("pending_items", 0)
+                .put("paired_sync", PairedSyncWire.receipt(request, result, target, source)), requestId)
+        }
+        if (!pairedApplyBusy.compareAndSet(false, true)) {
+            respond(PairedSyncDestination.Result("interrupted", "service_busy"))
+            return
+        }
+        Thread({
+            try {
+                val target = runCatching { shares.dailyRoot(link.peerId) }.getOrNull()
+                val scopeValid = target != null && pairedScopeCurrent(link, target) &&
+                    (request.targetMapping == null ||
+                        (request.targetMapping == target.mapping && request.targetRoot == target.root))
+                if (target == null || !scopeValid) {
+                    respond(PairedSyncDestination.Result("blocked", "scope_changed"))
+                } else {
+                    val receiver = PairedSyncDestination(context)
+                    val binding = request.binding
+                    val source = push.pairedSource(link)
+                    val sourceMatches = source != null && (request.mapping == null ||
+                        (request.mapping == source.mapping && request.sourceRoot == source.root))
+                    val result = when {
+                        request.op == "describe" && !sourceMatches -> {
+                            push.requestPairedManifest(link)
+                            PairedSyncDestination.Result("interrupted", "stage_missing")
+                        }
+                        request.op == "describe" -> receiver.authorizeGeneration(link.peerId, request.jobId,
+                            request.generation, requireNotNull(source), target, adopt = true,
+                            authorized = { pairedScopeCurrent(link, target) })
+                        binding == null -> PairedSyncDestination.Result("blocked", "path_rejected")
+                        (request.op == "apply" || request.op == "stage") &&
+                            !push.authorizesPairedFile(link, binding) ->
+                            PairedSyncDestination.Result("blocked", "scope_changed")
+                        request.op == "apply" -> receiver.apply(link.peerId, binding, target,
+                            authorized = { pairedScopeCurrent(link, target) },
+                            commitAuthorized = { commit -> synchronized(this) {
+                                require(pairedScopeCurrent(link, target) && push.authorizesPairedFile(link, binding))
+                                commit()
+                            } })
+                        else -> {
+                            val admitted = if (request.op == "stage") receiver.authorizeGeneration(
+                                link.peerId, binding.jobId, binding.generation,
+                                NativePush.PairedSource(binding.mappingId, binding.sourceRootId), target,
+                                adopt = false, authorized = { pairedScopeCurrent(link, target) }) else null
+                            if (admitted != null && admitted.status != "ready") admitted else {
+                                val observed = receiver.status(link.peerId, binding, target,
+                                    authorized = { pairedScopeCurrent(link, target) })
+                                if (request.op == "stage" && observed.status == "missing" &&
+                                    pairedScopeCurrent(link, target)) {
+                                    push.requestPairedStage(link, binding)
+                                    PairedSyncDestination.Result("interrupted", "stage_missing")
+                                } else observed
+                            }
+                        }
+                    }
+                    respond(result, if (result.status == "ready") target else null,
+                        if (result.status == "ready") source else null)
+                }
+            } catch (error: Exception) {
+                Log.w("STSYNC-NATIVE", "Daily sync request failed", error)
+                runCatching { respond(PairedSyncDestination.Result("blocked", "storage_error")) }
+            } finally { pairedApplyBusy.set(false) }
+        }, "stsync-paired-apply").apply {
+            isDaemon = true
+            try { start() } catch (error: Exception) {
+                pairedApplyBusy.set(false)
+                respond(PairedSyncDestination.Result("blocked", "storage_error"))
+            }
+        }
     }
 
     // ------------------------------------------------------- shared file source ---
@@ -887,7 +988,10 @@ class NativeNode(private val context: Context) : AutoCloseable {
                             if (owner.active) push.onFileEnd(body)
                         }
                         "task_result" -> push.onTaskResult(body)
-                        "task_status" -> if (body.optString("request") == "query") answerTaskQuery(this, body)
+                        "task_status" -> when {
+                            body.has("paired_sync") -> answerPairedSync(this, body)
+                            body.optString("request") == "query" -> answerTaskQuery(this, body)
+                        }
                         "error" -> push.onError(body)
                         else -> Log.w("STSYNC-NATIVE", "Unhandled control message: " + body.getString("kind"))
                     }
@@ -1025,7 +1129,8 @@ class NativeNode(private val context: Context) : AutoCloseable {
             NativePush.CAPABILITY_RECEIVE_STAGE,
             NativePush.CAPABILITY_TASK_QUERY,
             BootstrapProtocol.SCOPE_CAPABILITY,
-        ) + if (BootstrapProtocol.ENABLED) BootstrapProtocol.SUPPORTED_CAPABILITIES else emptySet(),
+        ) + (if (BootstrapProtocol.ENABLED) BootstrapProtocol.SUPPORTED_CAPABILITIES else emptySet()) +
+            (if (PairedSyncWire.ENABLED) setOf(PairedSyncWire.CAPABILITY) else emptySet()),
     )
 
     companion object {

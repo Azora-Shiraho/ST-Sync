@@ -85,6 +85,11 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         data class Failure(val body: JSONObject) : Event
         object Refresh : Event
         data class Receive(val paths: List<String>) : Event
+        data class PairedManifest(val transport: Transport) : Event
+        data class PairedStage(
+            val transport: Transport, val mapping: String, val root: String, val path: String,
+            val size: Long, val digest: String,
+        ) : Event
         object Pause : Event
         object Cancel : Event
         object Resume : Event
@@ -120,6 +125,20 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
     // Remember selected but not yet started files across pause/failure. This
     // authority belongs only to the current manifest/session.
     private val selectedPaths = mutableSetOf<String>()
+    internal data class PairedSource(val mapping: String, val root: String)
+    private data class ObservedPairedSource(
+        val transport: Transport, val source: PairedSource, val files: List<NativeInbox.Entry>,
+    )
+    @Volatile private var observedPairedSource: ObservedPairedSource? = null
+
+    internal fun pairedSource(link: Transport): PairedSource? =
+        observedPairedSource?.takeIf { it.transport === link }?.source
+
+    internal fun authorizesPairedFile(link: Transport, b: PairedSyncDestination.Binding): Boolean =
+        observedPairedSource?.let { it.transport === link && it.source == PairedSource(b.mappingId, b.sourceRootId) &&
+            it.files.any { file -> file.path == b.path && file.sizeBytes == b.desired.size && file.digest == b.desired.digest }
+        } == true
+
     private var manifestEntries: List<NativeInbox.Entry> = emptyList()
     private var manifestMapping = ""
     private var manifestRoot = ""
@@ -146,6 +165,9 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
     fun onError(body: JSONObject) = post(Event.Failure(body))
     fun refresh() = post(Event.Refresh)
     fun receive(paths: List<String>) = post(Event.Receive(paths))
+    internal fun requestPairedManifest(link: Transport) = post(Event.PairedManifest(link))
+    internal fun requestPairedStage(link: Transport, b: PairedSyncDestination.Binding) =
+        post(Event.PairedStage(link, b.mappingId, b.sourceRootId, b.path, b.desired.size, b.desired.digest))
     fun pause() = post(Event.Pause)
     fun cancel() = post(Event.Cancel)
     fun resume() = post(Event.Resume)
@@ -197,6 +219,20 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             is Event.Failure -> handleFailure(event.body)
             Event.Refresh -> beginManifest()
             is Event.Receive -> beginReceive(event.paths)
+            is Event.PairedManifest -> {
+                if (transport === event.transport && mode == Mode.IDLE && current == null && pending.isEmpty())
+                    beginManifest()
+            }
+            is Event.PairedStage -> {
+                if (transport === event.transport && mode == Mode.IDLE && current == null && pending.isEmpty() &&
+                    manifestMapping == event.mapping && manifestRoot == event.root &&
+                    manifestEntries.any { it.path == event.path && it.sizeBytes == event.size && it.digest == event.digest }) {
+                    beginReceive(listOf(event.path))
+                } else if (transport === event.transport && mode == Mode.IDLE && current == null && pending.isEmpty() &&
+                    !state.value.scopeReady) {
+                    beginManifest()
+                }
+            }
             Event.Pause -> pauseReceive()
             Event.Cancel -> cancelReceive()
             Event.Resume -> resumeReceive()
@@ -210,6 +246,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
     // ---------------------------------------------------------------- session ---
 
     private fun attachSession(event: Event.Attached) {
+        observedPairedSource = null
         abortCurrent("interrupted")
         pending.clear()
         transport = event.transport
@@ -255,6 +292,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
     }
 
     private fun detachSession() {
+        observedPairedSource = null
         abortCurrent("interrupted")
         pending.clear()
         transport = null
@@ -318,6 +356,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
         manifestRoot = ""
         expectedSequence = 0
         manifestBytes = 0
+        observedPairedSource = null
         mode = Mode.MANIFEST
         publish {
             it.copy(
@@ -351,7 +390,12 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             failManifest("清单批次序号不连续")
             return
         }
-        val array = body.optJSONArray("entries") ?: JSONArray()
+        val array = body.optJSONArray("entries")
+        val more = body.opt("more") as? Boolean
+        if (array == null || more == null) {
+            failManifest("清单批次格式错误")
+            return
+        }
         if (array.length() > MAX_ENTRIES_PER_BATCH) {
             failManifest("清单批次超过上限")
             return
@@ -380,7 +424,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
                     manifestEntries.size + " 项）",
             )
         }
-        if (!body.optBoolean("more", false)) finalizeManifest()
+        if (!more) finalizeManifest()
     }
 
     private fun parseEntry(item: JSONObject): NativeInbox.Entry? {
@@ -389,7 +433,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             failManifest("电脑共享清单包含越界路径")
             return null
         }
-        if (item.has("present") && !item.optBoolean("present", true)) {
+        if (item.opt("present") != true) {
             failManifest("电脑共享清单包含无效条目")
             return null
         }
@@ -422,6 +466,9 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
             failManifest("无法复核已暂存内容或保存恢复记录，请检查存储空间和应用权限后重试")
             return
         }
+        observedPairedSource = transport?.let {
+            ObservedPairedSource(it, PairedSource(manifestMapping, manifestRoot), manifestEntries)
+        }
         manifestAttempts = 0
         mode = Mode.IDLE
         publish {
@@ -437,6 +484,7 @@ class NativePush(private val inbox: NativeInbox, private val peerNameOf: (String
     }
 
     private fun failManifest(detail: String) {
+        observedPairedSource = null
         mode = Mode.IDLE
         if (manifestAttempts < 1 && transport != null) {
             manifestAttempts += 1

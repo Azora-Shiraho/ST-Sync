@@ -8,6 +8,7 @@
 #include "pages/page.hpp"
 #include "runtime/sync_controller.hpp"
 #include "sync/diff_model.hpp"
+#include "sync/paired_sync_view_state.hpp"
 #include "sync/sync_detail_panel.hpp"
 
 class QComboBox;
@@ -49,6 +50,8 @@ public:
     void setDemoData(bool enabled) override;
     void showDirectoryComparison();
     void showOfflinePairedSyncPreview();
+    void setPairedSyncHandlers(PairedSyncHandlers handlers);
+    void setPairedSyncView(const PairedSyncViewState& state);
 
     DiffTableModel* model() const { return m_model; }
     DiffFilterProxy* proxy() const { return m_proxy; }
@@ -124,6 +127,10 @@ private:
     void refreshShownDetail();
     void ensureNativeConnection();
     QWidget* buildHomeView();
+    void refreshPairedSyncView();
+    void refreshPairedSyncAction();
+    void dispatchPairedSyncAction();
+    void rebuildPairedSyncConflicts();
     QWidget* buildSecondaryView(const QString& title, Button** back);
     void showView(QWidget* view, QWidget* focus = nullptr);
     void updateProgressVisibility();
@@ -223,6 +230,15 @@ private:
     Label* m_homeDeviceLabel = nullptr;
     QWidget* m_homeDeviceCard = nullptr;
     QWidget* m_offlinePairedSyncPreview = nullptr;
+    QWidget* m_livePairedSyncView = nullptr;
+    Label* m_pairedSyncStatus = nullptr;
+    QWidget* m_pairedSyncConflicts = nullptr;
+    Button* m_pairedSyncAction = nullptr;
+    Button* m_pairedSyncCancel = nullptr;
+    PairedSyncViewState m_pairedSyncState;
+    PairedSyncHandlers m_pairedSyncHandlers;
+    QHash<QString, bool> m_pairedSyncChoices;
+    bool m_pairedSyncDispatching = false;
     Button* m_legacyButton = nullptr;
     Button* m_nativeButton = nullptr;
     NativeConnectionDialog* m_nativeDialog = nullptr;

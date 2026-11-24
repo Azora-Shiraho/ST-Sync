@@ -59,7 +59,11 @@ set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/executor.hpp
     src/engine/executor.cpp
     src/engine/baseline_store.hpp
-    src/engine/baseline_store.cpp)
+    src/engine/baseline_store.cpp
+    src/engine/paired_sync_history.hpp
+    src/engine/paired_sync_history.cpp
+    src/engine/paired_sync_plan.hpp
+    src/engine/paired_sync_plan.cpp)
 
 set(STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/managed_program_guard.hpp
@@ -115,7 +119,11 @@ list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/native_share.hpp
     src/runtime/native_share.cpp
     src/runtime/native_task_store.hpp
-    src/runtime/native_task_store.cpp)
+    src/runtime/native_task_store.cpp
+    src/runtime/paired_sync_journal.hpp
+    src/runtime/paired_sync_journal.cpp
+    src/runtime/paired_sync_outbound.hpp
+    src/runtime/paired_sync_outbound.cpp)
 
 # DG6: verified staging -> runtime material deployment. The gate is Qt free and
 # the controller reuses the transaction journal and the shared consensus.
@@ -598,7 +606,11 @@ if(STSYNC_BUILD_TESTS)
         src/engine/sync_session.cpp
         src/engine/transaction.cpp
         src/engine/executor.cpp
-        src/engine/baseline_store.cpp)
+        src/engine/baseline_store.cpp
+    src/engine/paired_sync_history.hpp
+    src/engine/paired_sync_history.cpp
+    src/engine/paired_sync_plan.hpp
+    src/engine/paired_sync_plan.cpp)
 
     add_executable(stsync_sync_tests
         ${STSYNC_SYNC_TEST_ENGINE_SOURCES}

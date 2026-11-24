@@ -219,6 +219,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
     m_connections->setTaskController(m_taskController);
     buildUi();
     m_sync->setConnectionCoordinator(m_connections);
+    m_connections->setPairedSyncPage(m_sync);
     wireTaskController();
     wireInstallController();
     // The task area starts collapsed unless the user expanded it before; a task

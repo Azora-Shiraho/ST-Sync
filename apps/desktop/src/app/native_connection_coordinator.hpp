@@ -13,6 +13,7 @@ namespace stsync::desktop {
 class NativeConnectionDialog;
 class TavernRunner;
 class TaskController;
+class SyncPage;
 
 // One application-level owner for connection/session/authorization state.
 // The persistent view still contains the existing protocol implementation;
@@ -29,6 +30,7 @@ public:
     NativeConnectionDialog* dialog();
     NativeConnectionDialog* existingDialog() const;
     void showConnection();
+    void setPairedSyncPage(SyncPage* page);
     void setTaskController(TaskController* tasks);
     void setDeploymentContext(const Profile& profile, TavernRunner* runner);
     quint64 requestSetupReceive(QObject* owner, const QString& stagingParent,
@@ -48,9 +50,11 @@ signals:
 
 private:
     void applyPendingContext();
+    void updatePairedSyncView();
     QWidget& m_window;
     QString m_identityPath;
     QPointer<NativeConnectionDialog> m_dialog;
+    QPointer<SyncPage> m_pairedSyncPage;
     Profile m_profile;
     TavernRunner* m_runner = nullptr;
     TaskController* m_captureTasks = nullptr;
