@@ -19,7 +19,13 @@ STABLE_APK = '3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662'
 ABI = {'arm64-v8a', 'x86_64'}
 ASSETS = {'assets/embedded-components.json', 'assets/npm.zip', 'assets/candidate-baseline.json',
           'assets/candidate-overlay.zip', 'assets/candidate-sources.zip'}
-BETA_SOURCE_PATHS = SOURCE_PATHS + ('integrations/sillytavern',)
+# Include the shared Android build inputs, not the desktop fixtures or test dependencies.
+BETA_SOURCE_PATHS = SOURCE_PATHS + (
+    'integrations/sillytavern/android-1.19.1',
+    'integrations/sillytavern/patches',
+    'integrations/sillytavern/prepare_candidate.py',
+    'integrations/sillytavern/LICENSE-AGPL-3.0.txt',
+)
 LOCAL_LIBS = {'libstsync_jni.so', 'libstsync_node_host.so'}
 
 
