@@ -10,7 +10,8 @@ param(
     [switch]$QaOnly,
     [switch]$PairedWholeBeta,
     [switch]$Offline,
-    [string]$GradleExecutable = ''
+    [string]$GradleExecutable = '',
+    [string]$SigningDirectory = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,8 +27,15 @@ if (($QaOnly -and [string]::IsNullOrWhiteSpace($ReleaseQaOutputDirectory)) -or
     throw 'Use the non-debuggable Beta acceptance variant for this release.'
 }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$secretsPath = Join-Path $env:LOCALAPPDATA 'ST-Sync/signing/android-release.secrets.dpapi'
-$keystorePath = Join-Path $env:LOCALAPPDATA 'ST-Sync/signing/stsync-android-release.p12'
+$activeSigningDirectory = Join-Path $env:LOCALAPPDATA 'ST-Sync/signing'
+$activeKeystorePath = Join-Path $activeSigningDirectory 'stsync-android-release.p12'
+if ([string]::IsNullOrWhiteSpace($SigningDirectory)) {
+    $SigningDirectory = $activeSigningDirectory
+} else {
+    $SigningDirectory = (Resolve-Path -LiteralPath $SigningDirectory).Path
+}
+$secretsPath = Join-Path $SigningDirectory 'android-release.secrets.dpapi'
+$keystorePath = Join-Path $SigningDirectory 'stsync-android-release.p12'
 if (-not (Test-Path -LiteralPath $secretsPath -PathType Leaf) -or
     -not (Test-Path -LiteralPath $keystorePath -PathType Leaf)) {
     throw 'Android 发布签名材料未在本机安全目录中找到。'
@@ -38,7 +46,7 @@ $plain = [Security.Cryptography.ProtectedData]::Unprotect(
     [IO.File]::ReadAllBytes($secretsPath), $entropy,
     [Security.Cryptography.DataProtectionScope]::CurrentUser)
 $secrets = [Text.Encoding]::UTF8.GetString($plain) | ConvertFrom-Json
-if ($secrets.keystore -ne $keystorePath -or $secrets.alias -ne 'stsync-release') {
+if ($secrets.keystore -ne $activeKeystorePath -or $secrets.alias -ne 'stsync-release') {
     [Array]::Clear($plain, 0, $plain.Length)
     throw 'Android 发布签名配置与本机密钥位置不一致。'
 }
@@ -52,7 +60,7 @@ $names = @(
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
 try {
-    $env:STSYNC_ANDROID_KEYSTORE_FILE = $secrets.keystore
+    $env:STSYNC_ANDROID_KEYSTORE_FILE = $keystorePath
     $env:STSYNC_ANDROID_KEY_ALIAS = $secrets.alias
     $env:STSYNC_ANDROID_KEYSTORE_PASSWORD = $secrets.storePassword
     $env:STSYNC_ANDROID_KEY_PASSWORD = $secrets.keyPassword

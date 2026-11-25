@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)] [string]$GradleExecutable,
     [Parameter(Mandatory)] [string]$Aapt,
     [Parameter(Mandatory)] [string]$ApkSigner,
-    [string]$Python = 'python.exe'
+    [string]$Python = 'python.exe',
+    [string]$SigningDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
@@ -31,6 +32,14 @@ try {
     $GradleExecutable = (Get-Item -LiteralPath $GradleExecutable).FullName
     $Aapt = (Get-Item -LiteralPath $Aapt).FullName
     $ApkSigner = (Get-Item -LiteralPath $ApkSigner).FullName
+    if ([string]::IsNullOrWhiteSpace($SigningDirectory)) {
+        $SigningDirectory = Join-Path $env:LOCALAPPDATA 'ST-Sync/signing'
+    }
+    foreach ($file in @('android-release.secrets.dpapi', 'stsync-android-release.p12')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $SigningDirectory $file) -PathType Leaf)) {
+            throw 'Android release signing inputs must already be available to this Windows account.'
+        }
+    }
     $qtDeploy = 'D:\Qt\6.11.2\msvc2022_64\bin\windeployqt.exe'
     if (-not (Test-Path -LiteralPath $qtDeploy -PathType Leaf)) { throw 'Qt 6.11.2 MSVC deployment tool is required.' }
     foreach ($asset in @('embedded-components.json', 'candidate-baseline.json', 'candidate-overlay.zip', 'candidate-sources.zip', 'npm.zip', 'embedded-tavern.zip')) {
@@ -64,7 +73,8 @@ try {
 
     & (Join-Path $PSScriptRoot 'build-android-candidate.ps1') -PairedWholeBeta -VersionName '0.1.2-beta.1' `
         -VersionCode 4 -GradleExecutable $GradleExecutable -ApkSigner $ApkSigner -OutputDirectory $androidRelease `
-        -ReleaseQaVariant 'releaseBetaAcceptance' -ReleaseQaOutputDirectory $isolatedAndroid -Offline
+        -ReleaseQaVariant 'releaseBetaAcceptance' -ReleaseQaOutputDirectory $isolatedAndroid `
+        -SigningDirectory $SigningDirectory -Offline
     & $Python (Join-Path $PSScriptRoot 'verify_android_paired_beta.py') --stable $androidReference `
         --beta (Join-Path $androidRelease 'ST-Sync-0.1.2-beta.1-Android-signed.apk') `
         --acceptance (Join-Path $isolatedAndroid 'ST-Sync-0.1.2-beta.1-Android-releaseBetaAcceptance.apk') `
