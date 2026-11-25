@@ -15,15 +15,15 @@ if (!(Test-Path -LiteralPath $archive)) {
 if ((Get-FileHash -LiteralPath $archive).Hash -ne 'd6fd9f610fe5d81fede8f0d400c5a62723247725a19831835f15abf4f0604250') { throw 'Runtime checksum mismatch.' }
 & tar.exe -xf $archive -C $node
 if ($LASTEXITCODE) { throw 'Runtime extraction failed.' }
-$commit = '06bde939fb1e9c4c8d8641d810f0a916b5bce127'
+$commit = '82b64a45c34facbc98ff4b9f33c067d3ccab6a17'
 $tavern = Join-Path $components 'tavern'
 New-Item -ItemType Directory -Force $tavern | Out-Null
-$sourceArchive = Join-Path $tavern 'source.zip'
+$sourceArchive = Join-Path $tavern "source-$commit.zip"
 if (!(Test-Path -LiteralPath $sourceArchive)) {
     Invoke-WebRequest "https://codeload.github.com/SillyTavern/SillyTavern/zip/$commit" -OutFile $sourceArchive
 }
 $source = Join-Path $tavern "SillyTavern-$commit"
-if ((Get-FileHash -LiteralPath $sourceArchive).Hash -ne 'c1fd49f2b4a2ccc6731c901e04a7696eb8f91c66abba22df56ccd8bffa8d56bd') { throw 'Source checksum mismatch.' }
+if ((Get-FileHash -LiteralPath $sourceArchive).Hash -ne 'a3feec14b1f729f9de691d8e247bb8b1c10114d097d7725520d729edb975c25b') { throw 'Source checksum mismatch.' }
 if (Test-Path -LiteralPath $source) { Remove-Item -LiteralPath $source -Recurse -Force }
 & {
     & tar.exe -xf $sourceArchive -C $tavern

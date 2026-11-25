@@ -50,9 +50,9 @@ internal class CandidateRuntimeAssets private constructor(
     companion object {
         const val PATCH_COUNT = 48
         const val OUTPUT_COUNT = 79
-        const val BASELINE_HASH = "6148a967138fd9fbd24c9bba936ccc4655df413f174e5465530b1e2d5d5d9033"
-        const val MARKER_HASH = "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c"
-        const val UPSTREAM = "06bde939fb1e9c4c8d8641d810f0a916b5bce127"
+        const val BASELINE_HASH = "c627f8783b22c87e77c922b09560b9a28f2401ad0ca8dd852f8e83462508bf3e"
+        const val MARKER_HASH = "b9fc2007e6cf0b210267e42c9fdc142690b0fbc3397ae3cb936d4731543c0bf6"
+        const val UPSTREAM = "82b64a45c34facbc98ff4b9f33c067d3ccab6a17"
         const val MARKER_NAME = "OFFLINE_FIXTURE_ONLY.json"
         private const val MAX_BYTES = 16 * 1024 * 1024
 
@@ -116,6 +116,9 @@ internal class CandidateRuntimeAssets private constructor(
             val source = instance.installPath.takeIf { it.isNotBlank() }?.let(::File)
                 ?: File(context.filesDir, "embedded/tavern")
             if (instance.source in setOf("github", "bundled") || File(source, MARKER_NAME).exists()) {
+                if (instance.source in setOf("github", "bundled")) {
+                    require(instance.commit.equals(UPSTREAM, ignoreCase = true)) { "请先更新酒馆" }
+                }
                 load(context).verifyInstalled(source)
             }
         }

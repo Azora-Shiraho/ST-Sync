@@ -1,0 +1,676 @@
+{
+  "schema": 2,
+  "repository": "SillyTavern/SillyTavern",
+  "commit": "82b64a45c34facbc98ff4b9f33c067d3ccab6a17",
+  "status": "offline-candidate-only",
+  "files": [
+    {
+      "path": "public/lib/eventemitter.js",
+      "input_sha256": "a43e0c8b85efe8defd0c70d5f5ef4464b152d427233022393cfbfce562fcfc1e",
+      "input_git_blob": "03dd3bd09bbcad054c2a977631b9ff6c377e78a0",
+      "output_sha256": "c5ee0807d7e2be2b023bb26832368c2227f382b32bd33b76094903b3cca27164"
+    },
+    {
+      "path": "public/lib/st-sync-event-ownership.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "f6ea546e46af5eca97e5df029f83a595a4086741a3f2e93d8cff0de62d0b547d"
+    },
+    {
+      "path": "public/script.js",
+      "input_sha256": "955c603d0bad84bac5a716f0818d85c2543e44d4c43878e0d63ef1e55ca91855",
+      "input_git_blob": "777a2d5983a6283ef9b26726e75192da1e3f3cea",
+      "output_sha256": "d59ae3a85e24f222049f6540f8ba789e70682b1ecacda19e59a7a0d4431a1988"
+    },
+    {
+      "path": "public/scripts/PromptManager.js",
+      "input_sha256": "b0054793b763d92b265f5f487645b68b4eca0867cb5ad6b5deb1034004b2c1cc",
+      "input_git_blob": "20219dc45ffa232ef61ebbfac0836241f168a55a",
+      "output_sha256": "0fa48eb2e596e43667baabdde2cdf87e42a4f17f3ce6ecbee4aa2982e8ff7f9e"
+    },
+    {
+      "path": "public/scripts/RossAscends-mods.js",
+      "input_sha256": "ae4968fa137438f2dd0116f5464239cd9dfd8c976313c093eb2cbdbb54110636",
+      "input_git_blob": "8ad8072ddc3a2756223a4aba756e2f97adab84cc",
+      "output_sha256": "155307c1da00ae2cfd5f62061284d7097aa1599536156faba7fb07992ad21970"
+    },
+    {
+      "path": "public/scripts/chats.js",
+      "input_sha256": "4ca68968def0015f47f0b1663f7c62ba3fc593a2e9da8d5bb9351f6ce5eeb5b3",
+      "input_git_blob": "0727d74a8004d840e563d4890fa1483493c1057f",
+      "output_sha256": "6d3f17536ee5aea768517c973fcd8a78596ca156dbcbc502426228f1d72d2d22"
+    },
+    {
+      "path": "public/scripts/events.js",
+      "input_sha256": "2aa1c20f140fab8967e6f850bd6e253bd0aa6e7c6a2e0540778cb11dd0f3a6ea",
+      "input_git_blob": "852eaa7fc9e725f7646eb00f8d5f41c39307ef02",
+      "output_sha256": "b9bdb8cfb28a1a1d8252f6c2471a69d83bcd73aea3deaab4e313a53a8d650b1e"
+    },
+    {
+      "path": "public/scripts/extensions.js",
+      "input_sha256": "f5ee3fee55d52e8b7041ceafb260dba5a2b2dada53081f930045ab8b6447d30d",
+      "input_git_blob": "3c1cd876e603a64af9bc74c6e63e93470d46c2a2",
+      "output_sha256": "e6407d5d49ab0560b8da8c6910667837529acf5451b2629b39bca54ecb53532c"
+    },
+    {
+      "path": "public/scripts/extensions/regex/engine.js",
+      "input_sha256": "091bb3402a12552cf1754d6e4d2b44df38d3553aa374539896c716e78905d350",
+      "input_git_blob": "2b6bdc235816542c6348a558665804388f71e73b",
+      "output_sha256": "091bb3402a12552cf1754d6e4d2b44df38d3553aa374539896c716e78905d350"
+    },
+    {
+      "path": "public/scripts/extensions/shared.js",
+      "input_sha256": "217ba94eae0eac4205c270f5dfb5fa5a061c7bebfa3a90ab56597e76cd38f1ec",
+      "input_git_blob": "baf7c5cc944d03752851ff308c6157c5bce99eff",
+      "output_sha256": "cb7aae535c6a5793a6bee2ab720499de3e0d1fe9454a061277a7edbe7a2898bc"
+    },
+    {
+      "path": "public/scripts/f-localStorage.js",
+      "input_sha256": "f8308454f85995a4f5f0206975c649a4fc85f60b23f867728eaba995efe0c1f0",
+      "input_git_blob": "67c728372f9c26a627c9cd310dfa427e2f465f5e",
+      "output_sha256": "e184004ff7fd2dd8b2251d1ab22ab4c56d01a507a439aa0d6312412919f3876b"
+    },
+    {
+      "path": "public/scripts/group-chats.js",
+      "input_sha256": "862eb24dfe1f596a2bd6d039a69397667829e0fc34471d22d2028d7781a5c73c",
+      "input_git_blob": "7b82ca84132f2e04ab41ee8ee26a1bf7c1796a1f",
+      "output_sha256": "e38f936d3006daab699e846f804c3f1873ffc17084b79f8e2871582c42a4a652"
+    },
+    {
+      "path": "public/scripts/i18n.js",
+      "input_sha256": "ba05c8722f1a67e611f3864398f42ad7791deddf95af41756f6341238023762b",
+      "input_git_blob": "7469ab64fb8bab2869069b84ded21dc659fbc473",
+      "output_sha256": "b27c2090fa52f06281d15b101611ef86563ba08380b1c44243f9ff66b6263fcd"
+    },
+    {
+      "path": "public/scripts/itemized-prompts.js",
+      "input_sha256": "945789e8dedfaa154b5973265e6a37b9e50ce9329b7327c1391f56913f46d257",
+      "input_git_blob": "8bc9b78e5106ae9447d821265b57053bc0a08319",
+      "output_sha256": "99644710423ce887602282117e670e7c4fd9e157d011935e805249b8a9c28973"
+    },
+    {
+      "path": "public/scripts/logprobs.js",
+      "input_sha256": "970780e6384070ae177dfe13bb8e33f17758a21c8d4bff21a49830987da038d1",
+      "input_git_blob": "90a1c6904156ea8577ad7fad1ebf163553b3629d",
+      "output_sha256": "7e1b8a8b7e9f538458b08131410f17fff4b23b93f227a4a2c1297ed2df146420"
+    },
+    {
+      "path": "public/scripts/macros.js",
+      "input_sha256": "1926c394e22a35827f594a4c4bfb044ed4c80dcc911680875991a880f8e53f11",
+      "input_git_blob": "cbe174264179ba2e3432dfb37b5cbd4521718062",
+      "output_sha256": "4ef9382cf6329670662f96c762218ed194624fac1b806651c2f3266cf1b11924"
+    },
+    {
+      "path": "public/scripts/macros/definitions/state-macros.js",
+      "input_sha256": "6e21a98c580e4c79e95aafa2ffec048f3296f2a7a5c0ff3a60bcae3a7e5073b8",
+      "input_git_blob": "8a4b430e10d6d7d6db4e07fb4ef66125a672d4f7",
+      "output_sha256": "5098d0b7828bb9d441807c10f1b6b64f8fa668abb356862b27840bcd988175dc"
+    },
+    {
+      "path": "public/scripts/reasoning.js",
+      "input_sha256": "c489812f2598d1a4879b1a7287abde092741adafdf67f5b15cf18f2dd71d82d1",
+      "input_git_blob": "c82e95fc1abc4d8547254886c758c8b926cf4453",
+      "output_sha256": "3a0653d0f6b77cc3ae360bb24031c556be80536fb84c8cb17170e6907e21e127"
+    },
+    {
+      "path": "public/scripts/stats.js",
+      "input_sha256": "92eec99668ba7bff3aafbd058083a9b209b2df4921e77f7ad568b20f1fcb8219",
+      "input_git_blob": "abd04e27951bf6059c21f7c67243250781a7bd52",
+      "output_sha256": "97412395c7731cbc431825c6a10bf5e2dc6fda5612cecaff2c6ef780de38c639"
+    },
+    {
+      "path": "public/scripts/stsync-browser-storage.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "bb5037c90482edf87aafadf33a158c67370bd1204dbf2477c13b883555db9a26"
+    },
+    {
+      "path": "public/scripts/stsync-cache-participant.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "9cd75ab77420277a9c9151dc3b1063051cea14bc0df412b8398d157500e84d26"
+    },
+    {
+      "path": "public/scripts/stsync-control-report.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "020755e15347f734e324e9415c93471151b7a68d20481dd25c039fae8450934d"
+    },
+    {
+      "path": "public/scripts/stsync-core-event-bootstrap.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "b539dcf1fd59c8cc362600cc11817865577c6521f6e3d27bfc477421cffec0ad"
+    },
+    {
+      "path": "public/scripts/stsync-core-event-profile.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "51912efa5755fe850fcd7ab93a18c841c25b23486f74ac7ddb0b99671a87880b"
+    },
+    {
+      "path": "public/scripts/stsync-core-render-timer.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "98af83240556f7a0b7589551f8b498c21b990e724692663cc5568cfdc78908e5"
+    },
+    {
+      "path": "public/scripts/stsync-core-storage.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "e10ecdd749ebc99b6c3996243d152f796f64941f3a875113c869ab521813044d"
+    },
+    {
+      "path": "public/scripts/stsync-draft-storage.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "e04b682dd3e2c012e9e1f07d8f06d7b61375ac8002fb4fc3a7480f519e734272"
+    },
+    {
+      "path": "public/scripts/stsync-generation-ownership.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "8e1fca93d5ef418c5232a777946a108a24b8214d2b633c21a9d24c6cb8f38fa4"
+    },
+    {
+      "path": "public/scripts/stsync-input-fence-early.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "74908e376672602731b29d664675246c9fb68dec4cb315b200b19f69bdebc5c1"
+    },
+    {
+      "path": "public/scripts/stsync-input-fence.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "45474b5ceb2a147f5a14e47190c15df6fb9916a8d83ed2718358dd8d6e2ac180"
+    },
+    {
+      "path": "public/scripts/stsync-offline-entry.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "7befe853cdd317118b9b24214950257664680366ba256f89e374b7a9a3f5a8c3"
+    },
+    {
+      "path": "public/scripts/stsync-offline-startup.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "7dec2fcd42ab85dbcefa2cc04cae6f00761acd5bf4d694f10ad9002d544ac209"
+    },
+    {
+      "path": "public/scripts/stsync-page-identity.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "0a8b7fb65890a6370b0d8ab2e8b5ead60aba4e45e7a962846e05a203af12e71e"
+    },
+    {
+      "path": "public/scripts/stsync-save-result.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "2d4881762d0a07abcccd1c447415417e385e6ce5828a2e5f10bf99cddbe97f20"
+    },
+    {
+      "path": "public/scripts/stsync-save-scheduler.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "ca0b919ccdabdeb52952104ef4f60f1c056d56a57777b1debf4c5d1ba38b849c"
+    },
+    {
+      "path": "public/scripts/stsync-scoped-browser-participant.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "1558f45e19711060b096c6f7c13d1d2b9b75b5c9cc22da283f31685afa445f0f"
+    },
+    {
+      "path": "public/scripts/stsync-scoped-command-client.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "195b148346a7702f844377918914943f1df3e72986f899dcdbaf64e02c40d1f0"
+    },
+    {
+      "path": "public/scripts/stsync-scoped-command-entry.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "b35e7a72a104bc8c18ac7e409a1cac365ae99f01f96c082282786113f256d202"
+    },
+    {
+      "path": "public/scripts/sync-edit-completion.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "9b589bbf62e4e708dd3220fab98bc478488fec63ada19356f9e9e29d7733aa11"
+    },
+    {
+      "path": "public/scripts/textgen-settings.js",
+      "input_sha256": "216705649b725bfaae557045a04f045d98335bf5b6f80d0609680df8bcec0e3f",
+      "input_git_blob": "27759770406585ac6c72a348e0d996840f23bc68",
+      "output_sha256": "edd05211414a679e2ab8ac740a13d252ef40b6d2ff97f3370b69d8cf6668e777"
+    },
+    {
+      "path": "public/scripts/tokenizers.js",
+      "input_sha256": "59abb66e4d2ad0ff7171c2ec9f3009d26ed79088e78b87eb0b60638eaae4d6f9",
+      "input_git_blob": "5e445ec077de6559b90df4d30cbc540c0e662e82",
+      "output_sha256": "bffef4b8a8d3cf876f68d3bb97b56171133f3254914438b985cffb8149661e34"
+    },
+    {
+      "path": "public/scripts/util/AccountStorage.js",
+      "input_sha256": "f2f9add1de47c23b8c17b61d9309689620790bfcaf4b4c45251f540be9b44fdd",
+      "input_git_blob": "5e39cdf450056e13cfb9b96038e537899991f120",
+      "output_sha256": "dbff78787f185b763cf60875db457efb2d38ef677c6e038bb2f6d5d6076ca2ce"
+    },
+    {
+      "path": "src/endpoints/characters.js",
+      "input_sha256": "71079a401ed4ae7858a71feb9c8a911354e9769242c8a6b7a3f4ec9f08783975",
+      "input_git_blob": "46e630b59eaeea51cd7528b14aff73e3d1549442",
+      "output_sha256": "e14365de9ea883c952e273ada8bc415d178d603e59c4c75504e6aec154579bac"
+    },
+    {
+      "path": "src/endpoints/chats.js",
+      "input_sha256": "40012ebc71a75357e62f7532e5b20def0d8b6c132bb6ab48f662993cc97b9063",
+      "input_git_blob": "390abc3cb2aeefd0edeffe4294186f199a14b3ec",
+      "output_sha256": "e7c787ae40a8ee2d3b6864cd156c6e62c427d54774f3a3935b64c5aadb2fc679"
+    },
+    {
+      "path": "src/endpoints/groups.js",
+      "input_sha256": "c5b956f8b4a2809b554229fed24588ed37163f1e73c129d4270ac6832438612b",
+      "input_git_blob": "68094f9fc53e0765ff186d09093a0dd5e3a2d6ab",
+      "output_sha256": "d3e2014818d6c8b8972f8e70c1aa0c155fd23dabbb1ffdb96c66ca4bb87a028c"
+    },
+    {
+      "path": "src/endpoints/settings.js",
+      "input_sha256": "bbc3d36ad758b1fc567f63f1e24eada063172791005c5b3baadc195b78726955",
+      "input_git_blob": "3892ad2d3e908fb594b3ef66ecf36c782f143128",
+      "output_sha256": "6cc47b25591cdfc44275c906455af5982c87830790554b3d3dfbb5eb9200046e"
+    },
+    {
+      "path": "src/endpoints/stats.js",
+      "input_sha256": "3ff08d54af9e6468ccba158b94530eed460175343e04d6a66ab24f5c2cb36fb2",
+      "input_git_blob": "9028217731402254cd341059c4ebafb20df953fe",
+      "output_sha256": "cfa34f2760386c08c50c0e1ca5ad05c1f8b6b58be8c11043c4f26b91e4666ae0"
+    },
+    {
+      "path": "src/endpoints/users-admin.js",
+      "input_sha256": "c1ef350fca832d58885a56c86b6335fa73b7d9030621d025505c693e0a2cbe4a",
+      "input_git_blob": "c941fa029fb2ab76f1547ba489dadcd7fe842afa",
+      "output_sha256": "349e7ceff9ef1c43c0ec7d4440486fc464d1159745914186883d8f34f17547d7"
+    },
+    {
+      "path": "src/endpoints/users-private.js",
+      "input_sha256": "aab9dcc797bcf9f6fbcd016900dcbdf2bd032614e64ded9ac0fc7e17caad5e82",
+      "input_git_blob": "c78fe210e52ef3766fae40ce7b3ad58f1029096b",
+      "output_sha256": "4078fcbc1573381fcc09053075cb5ea6fa0c0f73bea34da8cf21853b6eb2acf5"
+    },
+    {
+      "path": "src/endpoints/users-public.js",
+      "input_sha256": "5f1e2fa776dcb989debd3e7887462fa82ac1ca22a51b405fd25b397864a65503",
+      "input_git_blob": "1645f4c529bcfc22ededddaebfdbce4753c6d36e",
+      "output_sha256": "54baed3c7a7cd5f760083cd6c7f4c74f1e7d38fab14e1d479d86bb8583ba8ccb"
+    },
+    {
+      "path": "src/endpoints/worldinfo.js",
+      "input_sha256": "1c7bcf4fc54b41beaaa69a88f0398978be048d735a15891e93691930d31991d2",
+      "input_git_blob": "cbff2f108b8e701dc6218e6fbe507141a4645940",
+      "output_sha256": "3aa3b7bc5f3bcc069a17445ae484025038b2650c99aa8530f9afd0ea66f65651"
+    },
+    {
+      "path": "src/middleware/accessLogWriter.js",
+      "input_sha256": "e4ef15d967f1dc277f781b59dbcdd87ba85b57608d7fc68aac29cd3b0f40c762",
+      "input_git_blob": "2bfef1515cc3f53a73611e6af9772b91b8963384",
+      "output_sha256": "99a6f02d56c6122f4a390e3e42547fa507178da37969341c8b07267bc87afefe"
+    },
+    {
+      "path": "src/server-main.js",
+      "input_sha256": "567d8a9d52e70816e74f119409933f2b42ad03132d7ef01f8db3ae145c2fe7bf",
+      "input_git_blob": "bcf5bed8d6248af1db5ed0d59796e2c284bde95b",
+      "output_sha256": "e3a1423e8388462f4d4a53dfed0c88dde56c60c42f3930ff478afb54586a1c63"
+    },
+    {
+      "path": "src/stsync/access-log-lifecycle.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "17a793baa978d8a841a1dd9759006371bb1a45ad5f5da33deb7f20de7b311e32"
+    },
+    {
+      "path": "src/stsync/authenticated-control.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "bc37da54058a6703a65c73695d0edbba8fbd14de34c613247c48638e992d5c0b"
+    },
+    {
+      "path": "src/stsync/character-cache-dependency.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "4dc8fb7fb97d4423d6f93d084ddfea62098014828c1a7936c1304dd274e66f57"
+    },
+    {
+      "path": "src/stsync/character-disk-lifecycle.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "9f8e8927a561ab8225fb9ebc962cb19bcb469bdd41145d1a20ac175f50baf9a9"
+    },
+    {
+      "path": "src/stsync/character-upload-lifecycle.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "dbf7499bc1e6c50ce9396a3221712d719af50dc8aca33bb0fa48d450032a4a1b"
+    },
+    {
+      "path": "src/stsync/chat-backup-drain.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "acae8af14ff56d8f424b0dac837cd25d555f19912bd47a1a95c20bf1cdde7269"
+    },
+    {
+      "path": "src/stsync/group-world-drain.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "69a01139ef7a2a9368d6ff8437ab9ea82e25ac8c6ecdd5478d8b0bcaf4d288e7"
+    },
+    {
+      "path": "src/stsync/heartbeat-lifecycle.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "96cee5585c596091714e7c52be8c93801b19fde40dc18bc271e7ba3e5f6fba42"
+    },
+    {
+      "path": "src/stsync/page-fence.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "0932a80413d6cd1584aab6d2635a67de1efae6b8edeb5e3023088ab7462d6731"
+    },
+    {
+      "path": "src/stsync/pinned-authorization.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "142f532bfa58e40c8e92fc440385ca2bc7922a97ac20a744197cbed6dd4f8264"
+    },
+    {
+      "path": "src/stsync/pinned-scoped-command.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "b43ed64e4409c4bdcd74ec85599c21a2e522ddbd49afe89d7d0a864cc3e1ad46"
+    },
+    {
+      "path": "src/stsync/scoped-command-control.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "0a7df95003b0258dfd0c7dd2bf552b7d0411ddbd46ad7071822a12100f69eaa4"
+    },
+    {
+      "path": "src/stsync/server-drain-coordinator.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "7356a0d67278c35b88763c89fe94ecefa01864f29c35b772177c7501eb7402c4"
+    },
+    {
+      "path": "src/stsync/settings-backup-lifecycle.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "20895f6522f9b30e7b4c5d090ab2aec629370f1d7726ff97a6029de9265266cb"
+    },
+    {
+      "path": "src/stsync/stats-drain.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "d041d97cfd3295181f82bf4f9ebd2b82d1ed79e56c9d254c2a03c68fa4abac45"
+    },
+    {
+      "path": "src/users.js",
+      "input_sha256": "3100591d000a28f6d3a548242c9de69060c2fd4777c170b13f38a99bc67f3476",
+      "input_git_blob": "3ef054eb725afc3ba1b1ac1952fd9e54d549c073",
+      "output_sha256": "281377c16b582eb7e7406b9ea221ae9f541579de6d28d3bbd1231d0662d70f62"
+    },
+    {
+      "path": "src/stsync/windows-private-channel.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "2072d15e724762eb30d5fb8916a91393c84b462457f87e2e41003180e5b4360c"
+    },
+    {
+      "path": "src/stsync/private-parent-channel.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "25e56bf0a4bb15decbf27614b133eceb8ef654a3cf901ee03e63cbaa883cd3eb"
+    },
+    {
+      "path": "public/scripts/stsync-browser-state-wire.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "5fe75ff5f1e78e0ef4a13e6be30b8c735022fa1c8568715f18a04992dae7d3c9"
+    },
+    {
+      "path": "public/scripts/stsync-browser-state.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "ab0fa1d72ee8583d26eaf1b679de3142d3e34bccce5a6333ab98833f99c026ae"
+    },
+    {
+      "path": "src/stsync/browser-state-restore.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "6c838544037a67e558fe10f49772d1b571cbcbfbdc8c29f7abaece205d1e150c"
+    },
+    {
+      "path": "src/stsync/request-lifetime-hold.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "a35ee00695f54ea4d1694d85cce5ef86f90401abc9b7842c08c4304e73ff6808"
+    },
+    {
+      "path": "public/scripts/world-info.js",
+      "input_sha256": "111c7f47945839e75b021e09bdbb112a54f0a9b7857d2b95435f573efc7cd9a5",
+      "input_git_blob": "1941041a7d3d520bc2239117e3853cd0058feac8",
+      "output_sha256": "bb711f4d5df011c39bd291266fbe19b9205d6a4ee3b7ce98f7c40f5ba8c5b406"
+    },
+    {
+      "path": "public/index.html",
+      "input_sha256": "647c22a47feff92148c07a0f821bbd84feea7400e543085841a95a418679419f",
+      "input_git_blob": "7b028e4098dd67ffde59f6b1968eec5c7a96a7a0",
+      "output_sha256": "4ce87fc52e35f364e8dc0ee5cdb786fb8cb93d74497b177f718e8f9bf9ba611a"
+    },
+    {
+      "path": "public/scripts/stsync-page-replacement.js",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "6df8355f361a9574357cf2fc8d82b759230ff2e4f0e07371d0734f309b587260"
+    },
+    {
+      "path": "src/stsync/page-replacement.mjs",
+      "input_sha256": null,
+      "input_git_blob": null,
+      "output_sha256": "844b487e5859f96e40870c38716734a9166ce86d5ae54b45b205a90de7115364"
+    }
+  ],
+  "patches": [
+    {
+      "path": "patches/strict-save.patch",
+      "sha256": "266d9b278ef051a908c7afecf1eddc7d1eb1537ec1f70687a9172a203e8506ab"
+    },
+    {
+      "path": "patches/coordination.patch",
+      "sha256": "7dedb87bbd3a188a618c5be582919e35aef4f9b73f9909209fa8ad7e5edefde9"
+    },
+    {
+      "path": "patches/backup-drain.patch",
+      "sha256": "7a5cf3e370350051ae5fafdfe2595574f67013b8997df067656676913228da36"
+    },
+    {
+      "path": "patches/core-writers.patch",
+      "sha256": "dc59905e9880bf788987e80fdc6afe8d21c3a3fd236844412f65f5741b16b3da"
+    },
+    {
+      "path": "patches/browser-strict-prerequisites.patch",
+      "sha256": "537311403007126dead805e667c7e50e6f98095ea888c7857454c462d1dc9d8f"
+    },
+    {
+      "path": "patches/browser-ownership.patch",
+      "sha256": "9d5bd1d70f3cd32991240292fe82d6467d87b04376fd11d6f8cba80cd0cad68c"
+    },
+    {
+      "path": "patches/core-listeners.patch",
+      "sha256": "10c381ff49334e880c5c35ee1fc99a746d28a8b7237294259ae4fd3b3bfb4b30"
+    },
+    {
+      "path": "patches/startup-generation.patch",
+      "sha256": "3787bdb28f954b550bc4496d93f08c8a771e270119fc47432106e4cccb3a94d3"
+    },
+    {
+      "path": "patches/staged-edit-controller.patch",
+      "sha256": "0f0521fe5a7334e918a187a4a78d53cd21f066b1558cd9a4aa78bd6e3f20e004"
+    },
+    {
+      "path": "patches/input-cache-character-closure.patch",
+      "sha256": "66078150207fb1955b4d01c3b020039872a733386e4cf74da8110a7e685711d1"
+    },
+    {
+      "path": "patches/draft-upload-control.patch",
+      "sha256": "d479d5867552fd0f15c635d3159d81dd10a3b54d1247ffba943012da5177efb7"
+    },
+    {
+      "path": "patches/account-command-closure.patch",
+      "sha256": "e02c9db48939d9777c997ee356a3745915b9c3fbd5e90944e8549ce729a406bf"
+    },
+    {
+      "path": "patches/authorization-core-storage.patch",
+      "sha256": "06ac63a6faf021ee6dc3c4c4b78d3b2ff1acb0c869d875d1afdd131f7e111ec6"
+    },
+    {
+      "path": "patches/authorization-budget-heartbeat.patch",
+      "sha256": "3d5305b2a6c4e90533e1ab1e0b937a9aedc5e3bab1402d35f175ae9aabf57c28"
+    },
+    {
+      "path": "patches/access-log-closure.patch",
+      "sha256": "7adb7c9927b38b6ea3d022f7c4c0f0e13f2acc8fe1e2c8a6f4ea62025cb64a2a"
+    },
+    {
+      "path": "patches/chat-mutation-closure.patch",
+      "sha256": "40671c0ca5b6ebdac8758bdeb78f5668596286318e44c5e7ab179a9ec7bbc448"
+    },
+    {
+      "path": "patches/chat-import-closure.patch",
+      "sha256": "e9ea8a2c646051e61484911756893f1c013f68611f09a55ed139cb56559516e5"
+    },
+    {
+      "path": "patches/browser-import-order.patch",
+      "sha256": "a866ba8730f6eca367fd53064e198ad389634aecb621f1e29a2eedeac713a5a8"
+    },
+    {
+      "path": "patches/shutdown-drain.patch",
+      "sha256": "d96fe81e21b40f118830023edb2d4ed9b466cb7cdc6106fcab218f80cb3e5c65"
+    },
+    {
+      "path": "patches/offline-send-entry.patch",
+      "sha256": "0816a70dbf3ca1a70c302e9dd4ad4e696535f15f9754312c2a9e1c809d6fa411"
+    },
+    {
+      "path": "patches/private-parent-command.patch",
+      "sha256": "7187ada76c97c0c5dcfe0322c1741bd057e71cd1f5832f2a6f53a39b5ba12910"
+    },
+    {
+      "path": "patches/macro-engine-profile.patch",
+      "sha256": "ca6de50d8fd0099c020f925c572cbbde11565face93fa36b0a5aa71d908cc133"
+    },
+    {
+      "path": "patches/startup-listener-order.patch",
+      "sha256": "425f56e61d679453f17e89ebe4862c377bf3231f4d944e1c9aa34c7c586fa0bb"
+    },
+    {
+      "path": "patches/version-page-ticket.patch",
+      "sha256": "190834be3960305fc2240f7065dc4fc5b0eb11018e2ba5f8a11a3ed76eeb3a0c"
+    },
+    {
+      "path": "patches/settings-startup-readiness.patch",
+      "sha256": "4412f70aeb5fb991cc530e24477d7a07aebfe51481ee6031268f09f537e038a0"
+    },
+    {
+      "path": "patches/private-observation-correlation.patch",
+      "sha256": "cf158d22d572cd8cb19556485af27b9b834fbc70c311a68ae28fe990595e8a4a"
+    },
+    {
+      "path": "patches/explicit-private-channel.patch",
+      "sha256": "76ac74d10953fa5602af98fcf9acf49ed2132df7b308ae25224cb200ab5d3009"
+    },
+    {
+      "path": "patches/held-browser-custody.patch",
+      "sha256": "12131d74e4f98df4d46ec23e75e8c58ae42307d517798feaf14b02b89ecfd774"
+    },
+    {
+      "path": "patches/idle-chat-final-save.patch",
+      "sha256": "630e164b1eb3e20388f953a9666ea29bdeae9bccd12272e3ab76df0e374f4e61"
+    },
+    {
+      "path": "patches/browser-state-sidecar.patch",
+      "sha256": "ca4db4edb1d2d7389a651473df6e6271eeb8a68aa7662aca854d266283141544"
+    },
+    {
+      "path": "patches/restore-only-startup.patch",
+      "sha256": "c83833e91e5b4928e9b55cc5bbf1ea6748403afaf08d7d39d5df589235a5fe85"
+    },
+    {
+      "path": "patches/supported-writer-hold.patch",
+      "sha256": "e49f786120ad662b1054cff9fb66af1cf5124e53c6b7522c89126dcb7cb48443"
+    },
+    {
+      "path": "patches/windows-restore-receipt.patch",
+      "sha256": "b300d51e53f8d2903e662ceca5bf47f260fa47ff46588c6c4bd97fab9f973883"
+    },
+    {
+      "path": "patches/capture-current-context.patch",
+      "sha256": "abb820a9aabdfd00cb91cadcece9344153ed04bbcb7c21215a4786ea83cbf508"
+    },
+    {
+      "path": "patches/fixed-html-entry.patch",
+      "sha256": "9398c15bd07826d6445a454516a68d80e71824b2170336fbc5f8d593aa3aa84f"
+    },
+    {
+      "path": "patches/inert-extension-templates.patch",
+      "sha256": "362b3c2bc3d5bc388c8ed259198464def82a5ee1c683f1c8fd21bcb4915448d2"
+    },
+    {
+      "path": "patches/reasoning-disabled-noop.patch",
+      "sha256": "072580947e5bc27d24f443e553449932d73c12d41664f25b4ddd3cff804abfd4"
+    },
+    {
+      "path": "patches/safe-page-replacement.patch",
+      "sha256": "37c6293982c8ab66514e0c2908e2e523bdb14fe3f036b39c662264c221f5b4b3"
+    },
+    {
+      "path": "patches/fresh-host-login-route.patch",
+      "sha256": "74f31cd3708846a3e5aab2e059661aeb235fbbb62dfc6fc13f594b857b0baaf8"
+    },
+    {
+      "path": "patches/actual-editor-idle-sentinel.patch",
+      "sha256": "5afae9f766019bcb7d23fa80bfca9759a5ad0db34597d3680e1100de583e313d"
+    },
+    {
+      "path": "patches/replacement-startup-readiness.patch",
+      "sha256": "4f84240a130d4b3a8e46d7b4f62df7cc8e57646bead3ffe640092bdac8635c19"
+    },
+    {
+      "path": "patches/current-page-password-reauthentication.patch",
+      "sha256": "c68bf8974fc2ba2c9a4fc081d47a0fa1edb2fbd6c03ce9c98895654cf7c8d81b"
+    },
+    {
+      "path": "patches/private-command-dispatch-and-serial-generation.patch",
+      "sha256": "6a9bda9d1769ace1b31c7043ceb446b938477abddce2803a2b7b86b1d90850e0"
+    },
+    {
+      "path": "patches/windows-private-channel-backpressure.patch",
+      "sha256": "7f55fb6269d42f7670469c7b1a93c47a28c65e98db4e2d2c494c2766ce225a80"
+    },
+    {
+      "path": "patches/browser-state-exact-chat-before-ack.patch",
+      "sha256": "fb1c206d98f612090a90e6392c6f35d39647f9884d5c724db01191a2302f3aed"
+    },
+    {
+      "path": "patches/single-user-session.patch",
+      "sha256": "5c38d1e1e1d15baabc56c36342d9f80ed58ebc78f64a85989d21de57a8cd478a"
+    },
+    {
+      "path": "patches/automatic-current-page.patch",
+      "sha256": "0bf949b4d2a106339064b522b10723c86825d14c71b8b5a48a3a7dd71ceb5d72"
+    },
+    {
+      "path": "patches/reuse-upstream-session.patch",
+      "sha256": "101b59db515dc773b392b384d84558e927f138d718fcdffdeae1d726694474e5"
+    }
+  ]
+}

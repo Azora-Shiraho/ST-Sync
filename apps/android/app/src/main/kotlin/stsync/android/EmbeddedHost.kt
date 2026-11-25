@@ -32,8 +32,8 @@ object EmbeddedHost {
             val desiredState = File(root, "desired-state")
             if (!desiredState.isFile) desiredState.writeText("stopped")
             val port = reserveFreshPort(context, store.instance().port)
-            val manifest = org.json.JSONObject(context.assets.open("embedded-components.json").bufferedReader().use { it.readText() })
-            store.update { it.copy(managed = true, state = "stopped", version = "1.19.0", installPath = File(root, "tavern").path,
+            val manifest = org.json.JSONObject(context.assets.open("embedded-components.json").bufferedReader().use { it.readText().removePrefix("\uFEFF") })
+            store.update { it.copy(managed = true, state = "stopped", version = org.json.JSONObject(File(root, "tavern/package.json").readText()).getString("version"), installPath = File(root, "tavern").path,
                 dataRoot = File(root, "data").path, logPath = File(root, "runtime.log").path, port = port,
                 source = "bundled", commit = manifest.getString("sourceCommit"), detail = "随包酒馆组件已准备") }
             configure(context)
@@ -47,7 +47,7 @@ object EmbeddedHost {
         require(File(root, "desired-state").takeIf { it.isFile }?.readText() != "running") { "runtime intent must be stopped" }
         val manifest = org.json.JSONObject(context.assets.open("embedded-components.json").bufferedReader().use { it.readText().removePrefix("\uFEFF") })
         require(manifest.getString("node") == "24.22.1" && manifest.getString("mobile") == "24.22.1-0")
-        require(manifest.getString("sourceCommit") == "06bde939fb1e9c4c8d8641d810f0a916b5bce127")
+        require(manifest.getString("sourceCommit") == CandidateRuntimeAssets.UPSTREAM)
         val hasher = java.security.MessageDigest.getInstance("SHA-256")
         context.assets.open("embedded-tavern.zip").use { input ->
             val buffer = ByteArray(1024 * 1024)

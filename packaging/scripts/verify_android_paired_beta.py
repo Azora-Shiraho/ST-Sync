@@ -52,8 +52,22 @@ def verify_release(apk, package, aapt):
         dex = {name for name in names if re.fullmatch(r'classes\d*\.dex', name)}
         if not dex or any(b'.paired-qa-drop-after-apply' in archive.read(name) for name in dex):
             raise ValueError('No DEX or a prohibited fault-injection marker was packaged.')
+        verify_tavern_pin(archive)
         runtime_assets = {name for name in names if name.startswith('assets/') and name.endswith('.zip')}
         return libs, ASSETS | runtime_assets
+
+
+def verify_tavern_pin(archive):
+    manifest = json.loads(archive.read('assets/embedded-components.json').decode('utf-8-sig'))
+    expected = {
+        'sourceCommit': '82b64a45c34facbc98ff4b9f33c067d3ccab6a17',
+        'sourceDigest': 'a3feec14b1f729f9de691d8e247bb8b1c10114d097d7725520d729edb975c25b',
+        'lockDigest': 'a295d25687263c7807018119333eeb93d22c531f998a753a76f8613b09af1877',
+    }
+    baseline = 'c627f8783b22c87e77c922b09560b9a28f2401ad0ca8dd852f8e83462508bf3e'
+    if (any(str(manifest.get(key, '')).lower() != value for key, value in expected.items())
+            or member_hash(archive, 'assets/candidate-baseline.json') != baseline):
+        raise ValueError('The build does not carry the pinned SillyTavern 1.19.1 sources and overlay.')
 
 
 def member_hash(zip_path, name):

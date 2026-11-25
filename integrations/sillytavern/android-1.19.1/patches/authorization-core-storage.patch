@@ -1,0 +1,756 @@
+--- a/public/script.js
++++ b/public/script.js
+@@ -1,3 +1,4 @@
++import { coreStorage, coreStorageParticipant } from './scripts/stsync-core-storage.js';
+ import { normalGenerationLifecycle } from './scripts/stsync-generation-ownership.js';
+ import { browserCacheParticipant } from './scripts/stsync-cache-participant.js';
+ import { draftStorageParticipant } from './scripts/RossAscends-mods.js';
+@@ -286,7 +287,7 @@
+ import { initBulkEdit } from './scripts/bulk-edit.js';
+ import { getContext } from './scripts/st-context.js';
+ import { completeReasoningEdit, extractReasoningFromData, extractReasoningSignatureFromData, initReasoning, parseReasoningInSwipes, PromptReasoning, ReasoningHandler, removeReasoningFromString, updateReasoningUI } from './scripts/reasoning.js';
+-import { accountStorage, bindAccountStorageSettingsOwner } from './scripts/util/AccountStorage.js';
++import { accountStorage, accountStorageParticipant, bindAccountStorageSettingsOwner } from './scripts/util/AccountStorage.js';
+ const accountStorageSettingsOwner = bindAccountStorageSettingsOwner();
+ import { initWelcomeScreen, openPermanentAssistantChat, openPermanentAssistantCard, getPermanentAssistantAvatar } from './scripts/welcome-screen.js';
+ import { initDataMaid } from './scripts/data-maid.js';
+@@ -8124,7 +8125,7 @@
+     let reloads = Number(sessionStorage.getItem('reloads') || 0);
+     if (reloads < MAX_RELOADS) {
+         reloads++;
+-        sessionStorage.setItem('reloads', String(reloads));
++        coreStorage.reloads.set(String(reloads));
+         window.location.reload();
+     }
+ }
+@@ -11421,7 +11422,7 @@
+         alert(message);
+     });
+     registerDebugFunction('toggleEventTracing', 'Toggle event tracing', 'Useful to see what triggered a certain event.', () => {
+-        localStorage.setItem('eventTracing', localStorage.getItem('eventTracing') === 'true' ? 'false' : 'true');
++        coreStorage.eventTracing.set(localStorage.getItem('eventTracing') === 'true' ? 'false' : 'true');
+         toastr.info('Event tracing is now ' + (localStorage.getItem('eventTracing') === 'true' ? 'enabled' : 'disabled'));
+     });
+ 
+@@ -13009,7 +13010,7 @@
+     const capturedDocument = document;
+     return Object.freeze({ inputFence, scheduler: coreSaveScheduler, generation: normalGenerationLifecycle,
+         edit: createMessageEditCompletionCandidate(), editRoot: root,
+-        browserCacheParticipant, draftStorageParticipant, accountStorageParticipant,
++        browserCacheParticipant, draftStorageParticipant, accountStorageParticipant, coreStorageParticipant,
+         assertEventsReady: () => requireCoreProfileReady(eventSource, [event_types.MESSAGE_EDITED, event_types.MESSAGE_UPDATED]),
+         drainEvents: drainCoreGenerationEvents, abortEvents: abortCoreGenerationEvents,
+         documentIdentity: capturedDocument, currentDocument: () => document });
+--- a/public/scripts/chats.js
++++ b/public/scripts/chats.js
+@@ -1,3 +1,4 @@
++import { coreStorage } from './stsync-core-storage.js';
+ // Move chat functions here from script.js (eventually)
+ 
+ import { Popper, css, DOMPurify } from '../lib.js';
+@@ -1859,7 +1860,7 @@
+         return;
+     }
+ 
+-    sessionStorage.setItem(NEUTRAL_CHAT_KEY, JSON.stringify({ chat, chat_metadata }));
++    coreStorage.neutralChat.set(JSON.stringify({ chat, chat_metadata }));
+ }
+ 
+ export function restoreNeutralChat() {
+@@ -1875,7 +1876,7 @@
+     const { chat: neutralChatData, chat_metadata: neutralChatMetadata } = JSON.parse(neutralChat);
+     chat.splice(0, chat.length, ...neutralChatData);
+     updateChatMetadata(neutralChatMetadata, true);
+-    sessionStorage.removeItem(NEUTRAL_CHAT_KEY);
++    coreStorage.neutralChat.remove();
+ }
+ 
+ /**
+--- a/public/scripts/extensions/shared.js
++++ b/public/scripts/extensions/shared.js
+@@ -1,3 +1,4 @@
++import { coreStorage } from '../stsync-core-storage.js';
+ import { CONNECT_API_MAP, createModelIcon, getRequestHeaders, substituteParams } from '../../script.js';
+ import { extension_settings, openThirdPartyExtensionMenu } from '../extensions.js';
+ import { t } from '../i18n.js';
+@@ -310,7 +311,7 @@
+                 timeOut: 0,
+                 extendedTimeOut: 0,
+             });
+-            sessionStorage.setItem(warningKey, '1');
++            coreStorage.webllmBrowserWarning.set('1');
+         }
+         return false;
+     }
+@@ -324,7 +325,7 @@
+                 preventDuplicates: true,
+                 onclick: () => openThirdPartyExtensionMenu('https://github.com/SillyTavern/Extension-WebLLM'),
+             });
+-            sessionStorage.setItem(warningKey, '1');
++            coreStorage.webllmExtensionWarning.set('1');
+         }
+         return false;
+     }
+--- a/public/scripts/f-localStorage.js
++++ b/public/scripts/f-localStorage.js
+@@ -1,10 +1,11 @@
++import { coreStorage } from './stsync-core-storage.js';
+ ////////////////// LOCAL STORAGE HANDLING /////////////////////
+ 
+ /**
+  * @deprecated THIS FUNCTION IS OBSOLETE. DO NOT USE
+  */
+ export function SaveLocal(target, val) {
+-    localStorage.setItem(target, val);
++    coreStorage.legacySet(target, val);
+     console.debug('SaveLocal -- ' + target + ' : ' + val);
+ }
+ /**
+@@ -36,6 +37,6 @@
+ /**
+  * @deprecated THIS FUNCTION IS OBSOLETE. DO NOT USE
+  */
+-export function ClearLocal() { localStorage.clear(); console.log('Removed All Local Storage'); }
++export function ClearLocal() { coreStorage.legacyClear(); console.log('Removed All Local Storage'); }
+ 
+ /////////////////////////////////////////////////////////////////////////
+--- a/public/scripts/i18n.js
++++ b/public/scripts/i18n.js
+@@ -1,3 +1,4 @@
++import { coreStorage } from './stsync-core-storage.js';
+ import { registerDebugFunction } from './power-user.js';
+ import { updateSecretDisplay } from './secrets.js';
+ 
+@@ -287,9 +288,9 @@
+         const language = String($(this).val());
+ 
+         if (language) {
+-            localStorage.setItem(storageKey, language);
++            coreStorage.language.set(language);
+         } else {
+-            localStorage.removeItem(storageKey);
++            coreStorage.language.remove();
+         }
+ 
+         location.reload();
+@@ -316,7 +317,7 @@
+         + 'and when they actually pop up, so refreshing the page and opening popups, etc, is needed. Will only track if the current locale is not English.',
+         () => {
+             const isTracking = localStorage.getItem('trackDynamicTranslate') !== 'true';
+-            localStorage.setItem('trackDynamicTranslate', isTracking ? 'true' : 'false');
++            coreStorage.trackDynamicTranslate.set(isTracking ? 'true' : 'false');
+             if (isTracking && isSupportedNonEnglish()) {
+                 trackMissingDynamicTranslate = new Set();
+                 toastr.success('Dynamic translation tracking enabled.');
+--- /dev/null
++++ b/public/scripts/stsync-core-storage.js
+@@ -0,0 +1,81 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Audited fixed keys only. No Storage prototype patch or arbitrary-key capability.
++import { isOfflineGenerationStartup } from './stsync-core-event-bootstrap.js';
++import { getCurrentUserHandle } from './user.js';
++const active = isOfflineGenerationStartup();
++const capturedDocument = active ? document : undefined;
++const stores = active ? { local: localStorage, session: sessionStorage } : undefined;
++let closed = false, failed = false, failure, invoking = false, receipt, user, bound = false;
++const confirmed = new Map();
++function fail(error) { if (!failed) { failed = true; failure = error; } closed = true; receipt = undefined; }
++function identity() {
++    if (failed) throw failure;
++    if (document !== capturedDocument || localStorage !== stores.local || sessionStorage !== stores.session) throw new Error('core-storage-binding-changed');
++    const now = getCurrentUserHandle();
++    if (typeof now !== 'string' || !now) throw new Error('core-storage-user-unavailable');
++    if (bound && user !== now) throw new Error('core-storage-user-changed');
++    if (!bound) { user = now; bound = true; }
++}
++function guarded(fn) {
++    if (invoking) { const error = new Error('core-storage-reentrant'); fail(error); throw error; }
++    invoking = true;
++    try { identity(); return fn(); } catch (error) { fail(error); throw error; }
++    finally { invoking = false; }
++}
++function writer(area, key) {
++    function mutate(method, value) {
++        if (!active) return globalThis[area + 'Storage'][method](key, value);
++        return guarded(() => {
++            if (closed) throw new Error('core-storage-admission-closed');
++            // Reject coercion callbacks before invoking a storage driver.
++            if (method === 'setItem' && typeof value !== 'string') throw new Error('core-storage-string-required');
++            const store = stores[area];
++            const expected = method === 'setItem' ? value : null;
++            const result = method === 'setItem' ? store.setItem(key, value) : store.removeItem(key);
++            if (result !== undefined) throw new Error('core-storage-driver-unconfirmed');
++            identity();
++            if (store.getItem(key) !== expected) throw new Error('core-storage-readback-mismatch');
++            identity();
++            confirmed.set(area + ':' + key, {area, key, expected});
++            receipt = undefined;
++        });
++    }
++    return Object.freeze({ set: value => mutate('setItem', value), remove: () => mutate('removeItem') });
++}
++export const coreStorage = Object.freeze({
++    reloads: writer('session', 'reloads'), eventTracing: writer('local', 'eventTracing'),
++    tokenizerWarning: writer('session', 'tokenizationWarningShown'), tokenizerSupported: writer('session', 'tokenizationSupported'),
++    neutralChat: writer('session', 'neutralChat'), language: writer('local', 'language'),
++    trackDynamicTranslate: writer('local', 'trackDynamicTranslate'), mancerServer: writer('local', 'mancer_server'),
++    webllmBrowserWarning: writer('session', 'webllm_browser_warning_shown'),
++    webllmExtensionWarning: writer('session', 'webllm_extension_warning_shown'),
++    legacySet(key, value) {
++        if (!active) return localStorage.setItem(key, value);
++        return guarded(() => { throw new Error('core-storage-dynamic-key-unsupported'); });
++    },
++    legacyClear() {
++        if (!active) return localStorage.clear();
++        return guarded(() => { throw new Error('core-storage-clear-unsupported'); });
++    },
++});
++function verify() {
++    identity();
++    for (const {area, key, expected} of confirmed.values()) {
++        if (stores[area].getItem(key) !== expected) throw new Error('core-storage-state-changed');
++        identity();
++    }
++}
++export const coreStorageParticipant = Object.freeze({
++    active,
++    stop() { if (!active) throw new Error('core-storage-profile-unavailable'); return guarded(() => { closed = true; }); },
++    abort(error) { fail(error); },
++    drain() { if (!active) throw new Error('core-storage-profile-unavailable'); return guarded(() => {
++        if (!closed) throw new Error('core-storage-stop-required');
++        verify();
++        return receipt = Object.freeze({schema: 1, scope: 'fixed-core-storage-only', productionEligible: false, fullStateComplete: false, exportReady: false});
++    }); },
++    assertCompleted(value) { return guarded(() => {
++        if (!closed || !receipt || receipt !== value) throw new Error('core-storage-private-receipt-required');
++        verify();
++    }); },
++});
+--- a/public/scripts/stsync-scoped-browser-participant.mjs
++++ b/public/scripts/stsync-scoped-browser-participant.mjs
+@@ -23,7 +23,7 @@
+  * supplied by the private loader; no arbitrary completion callback or serialized
+  * receipt can authorize its completion. This is not source identity proof.
+  */
+-export function createScopedBrowserParticipant({ scheduler, generation, edit, editRoot, inputFence, browserCacheParticipant, draftStorageParticipant, accountStorageParticipant,
++export function createScopedBrowserParticipant({ scheduler, generation, edit, editRoot, inputFence, browserCacheParticipant, draftStorageParticipant, accountStorageParticipant, coreStorageParticipant,
+     assertEventsReady, drainEvents, abortEvents, documentIdentity, currentDocument }) {
+     const freezeInput = method(inputFence, 'freeze'), assertInput = method(inputFence, 'assertFrozen');
+     const acceptsInput = method(inputFence, 'accepts'), abortInput = method(inputFence, 'abort');
+@@ -33,6 +33,9 @@
+     const abortDraft = method(draftStorageParticipant, 'abort'), assertDraft = method(draftStorageParticipant, 'assertCompleted');
+     const stopAccount = method(accountStorageParticipant, 'stop'), drainAccount = method(accountStorageParticipant, 'drain');
+     const abortAccount = method(accountStorageParticipant, 'abort'), assertAccount = method(accountStorageParticipant, 'assertCompleted');
++    const stopCore = method(coreStorageParticipant, 'stop'), drainCore = method(coreStorageParticipant, 'drain');
++    const abortCore = method(coreStorageParticipant, 'abort'), assertCore = method(coreStorageParticipant, 'assertCompleted');
++    let coreReceipt;
+     let inputReceipt;
+     const inputIdentity = () => {
+         const current = sync(assertInput, 'input-state');
+@@ -61,7 +64,7 @@
+         const errors = [];
+         // Always attempt every mutation admission, including on partial closure.
+         for (const [name, close] of [['input', () => { inputReceipt = freezeInput(); if (thenable(inputReceipt)) return inputReceipt; inputIdentity(); }],
+-            ['generation', stopGeneration], ['account', stopAccount], ['scheduler', stopScheduler],
++            ['generation', stopGeneration], ['core-storage', stopCore], ['account', stopAccount], ['scheduler', stopScheduler],
+             ['edit', () => freezeEdit(editRoot)], ['cache', stopCache], ['draft', stopDraft]]) {
+             try { sync(close, name); } catch (error) { errors.push(error); }
+         }
+@@ -75,6 +78,7 @@
+         try { sync(() => abortCache(failure), 'cache-abort'); } catch { /* Original failure wins. */ }
+         try { sync(() => abortDraft(failure), 'draft-abort'); } catch { /* Original failure wins. */ }
+         try { sync(() => abortAccount(failure), 'account-abort'); } catch { /* Original failure wins. */ }
++        try { sync(() => abortCore(failure), 'core-storage-abort'); } catch { /* Original failure wins. */ }
+         // Revoke the real edit owner even while its HTTP/cache await is pending.
+         try { sync(() => cancelEdit(failure), 'edit-cancel'); } catch { /* Original failure wins. */ }
+         try { sync(() => abortEvents(failure), 'event-abort'); } catch { /* Still preserve original failure. */ }
+@@ -128,6 +132,12 @@
+             sync(() => assertAccount(accounted), 'account-receipt');
+             if (accounted?.schema !== 1 || accounted.scope !== 'account-storage-settings-only'
+                 || accounted.productionEligible !== false || accounted.fullStateComplete !== false || accounted.exportReady !== false) throw new Error('Invalid account scope');
++            const cored = sync(drainCore, 'core-storage-drain');
++            assertPhase();
++            sync(() => assertCore(cored), 'core-storage-receipt');
++            if (cored?.schema !== 1 || cored.scope !== 'fixed-core-storage-only' || cored.productionEligible !== false
++                || cored.fullStateComplete !== false || cored.exportReady !== false) throw new Error('Invalid core storage scope');
++            coreReceipt = cored;
+             accountReceipt = accounted;
+             cacheReceipt = cached;
+             draftReceipt = drafted;
+@@ -144,6 +154,7 @@
+             sync(() => assertCache(cacheReceipt), 'cache-receipt');
+             sync(() => assertDraft(draftReceipt), 'draft-receipt');
+             sync(() => assertAccount(accountReceipt), 'account-receipt');
++            sync(() => assertCore(coreReceipt), 'core-storage-receipt');
+             return !failed && state === 'drained';
+         } catch (error) { abort(error); return false; }
+     }
+--- a/public/scripts/textgen-settings.js
++++ b/public/scripts/textgen-settings.js
+@@ -1,3 +1,4 @@
++import { coreStorage } from './stsync-core-storage.js';
+ import {
+     abortStatusCheck,
+     eventSource,
+@@ -601,7 +602,7 @@
+         const result = prompt(`Enter Mancer base URL\nDefault: ${MANCER_SERVER_DEFAULT}`, MANCER_SERVER);
+ 
+         if (result) {
+-            localStorage.setItem(MANCER_SERVER_KEY, result);
++            coreStorage.mancerServer.set(result);
+             MANCER_SERVER = result;
+         }
+     });
+@@ -738,7 +739,7 @@
+         const autoSelected = autoSelectInstructPreset(online_status);
+ 
+         const supportsTokenization = response.headers.get('x-supports-tokenization') === 'true';
+-        supportsTokenization ? sessionStorage.setItem(TOKENIZER_SUPPORTED_KEY, 'true') : sessionStorage.removeItem(TOKENIZER_SUPPORTED_KEY);
++        supportsTokenization ? coreStorage.tokenizerSupported.set('true') : coreStorage.tokenizerSupported.remove();
+ 
+         const wantsInstructDerivation = !autoSelected && (power_user.instruct.enabled && power_user.instruct_derived);
+         const wantsContextDerivation = !autoSelected && power_user.context_derived;
+--- a/public/scripts/tokenizers.js
++++ b/public/scripts/tokenizers.js
+@@ -1,3 +1,4 @@
++import { coreStorage } from './stsync-core-storage.js';
+ import { createCacheWriter } from './stsync-browser-storage.js';
+ // SPDX-License-Identifier: AGPL-3.0-or-later
+ import { localforage } from '../lib.js';
+@@ -1029,7 +1030,7 @@
+ 
+     if (!sessionStorage.getItem(TOKENIZER_WARNING_KEY)) {
+         const bestMatchBefore = getTokenizerBestMatch(main_api);
+-        sessionStorage.setItem(TOKENIZER_WARNING_KEY, String(true));
++        coreStorage.tokenizerWarning.set(String(true));
+         const bestMatchAfter = getTokenizerBestMatch(main_api);
+         if ([tokenizers.API_TEXTGENERATIONWEBUI, tokenizers.API_KOBOLD].includes(bestMatchBefore) && bestMatchBefore !== bestMatchAfter) {
+             shouldTryAgain = true;
+@@ -1229,7 +1230,7 @@
+     eventSource.on(event_types.ONLINE_STATUS_CHANGED, async () => {
+         // Clear tokenizer warning when (re)connecting to an LLM backend that supports tokenization
+         if (main_api === 'textgenerationwebui' && TEXTGEN_TOKENIZERS.includes(textgen_settings.type)) {
+-            sessionStorage.removeItem(TOKENIZER_WARNING_KEY);
++            coreStorage.tokenizerWarning.remove();
+         }
+     });
+     await loadTokenCache();
+--- a/src/endpoints/users-admin.js
++++ b/src/endpoints/users-admin.js
+@@ -1,3 +1,4 @@
++import { pinnedAuthorization } from '../stsync/pinned-authorization.mjs';
+ import { promises as fsPromises } from 'node:fs';
+ 
+ import storage from 'node-persist';
+@@ -64,6 +65,7 @@
+ });
+ 
+ router.post('/disable', requireAdminMiddleware, async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:disable');
+     try {
+         if (!request.body.handle) {
+             console.warn('Disable user failed: Missing required fields');
+@@ -93,6 +95,7 @@
+ });
+ 
+ router.post('/enable', requireAdminMiddleware, async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:enable');
+     try {
+         if (!request.body.handle) {
+             console.warn('Enable user failed: Missing required fields');
+@@ -117,6 +120,7 @@
+ });
+ 
+ router.post('/promote', requireAdminMiddleware, async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:promote');
+     try {
+         if (!request.body.handle) {
+             console.warn('Promote user failed: Missing required fields');
+@@ -141,6 +145,7 @@
+ });
+ 
+ router.post('/demote', requireAdminMiddleware, async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:demote');
+     try {
+         if (!request.body.handle) {
+             console.warn('Demote user failed: Missing required fields');
+@@ -170,6 +175,7 @@
+ });
+ 
+ router.post('/create', requireAdminMiddleware, async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:create');
+     try {
+         if (!request.body.handle || !request.body.name) {
+             console.warn('Create user failed: Missing required fields');
+@@ -217,6 +223,7 @@
+ });
+ 
+ router.post('/delete', requireAdminMiddleware, async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:delete');
+     try {
+         if (!request.body.handle || typeof request.body.handle !== 'string') {
+             console.warn('Delete user failed: Missing required fields');
+--- a/src/endpoints/users-private.js
++++ b/src/endpoints/users-private.js
+@@ -1,3 +1,4 @@
++import { pinnedAuthorization } from '../stsync/pinned-authorization.mjs';
+ import path from 'node:path';
+ import { promises as fsPromises } from 'node:fs';
+ import crypto from 'node:crypto';
+@@ -25,6 +26,7 @@
+ });
+ 
+ router.post('/logout', async (request, response) => {
++    pinnedAuthorization.logout(request);
+     try {
+         if (!request.session) {
+             console.error('Session not available');
+@@ -66,6 +68,7 @@
+ });
+ 
+ router.post('/change-avatar', async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:change-avatar');
+     try {
+         if (!request.body.handle) {
+             console.warn('Change avatar failed: Missing required fields');
+@@ -101,6 +104,7 @@
+ });
+ 
+ router.post('/change-password', async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:change-password');
+     try {
+         if (!request.body.handle) {
+             console.warn('Change password failed: Missing required fields');
+@@ -182,6 +186,7 @@
+ });
+ 
+ router.post('/reset-settings', async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:reset-settings');
+     try {
+         const password = request.body.password;
+ 
+@@ -202,6 +207,7 @@
+ });
+ 
+ router.post('/change-name', async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:change-name');
+     try {
+         if (!request.body.name || !request.body.handle) {
+             console.warn('Change name failed: Missing required fields');
+@@ -259,6 +265,7 @@
+ });
+ 
+ router.post('/reset-step2', async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:reset-step2');
+     try {
+         if (!request.body.code) {
+             console.warn('Reset step 2 failed: Missing required fields');
+--- a/src/endpoints/users-public.js
++++ b/src/endpoints/users-public.js
+@@ -1,3 +1,4 @@
++import { pinnedAuthorization } from '../stsync/pinned-authorization.mjs';
+ import crypto from 'node:crypto';
+ 
+ import storage from 'node-persist';
+@@ -94,6 +95,7 @@
+         await loginLimiter.delete(ip);
+         request.session.handle = user.handle;
+         request.session.version = getAccountVersion(user);
++        await pinnedAuthorization.acceptPasswordLogin(request);
+         console.info('Login successful:', user.handle, 'from', ip, 'at', new Date().toLocaleString());
+         return response.json({ handle: user.handle });
+     } catch (error) {
+@@ -148,6 +150,7 @@
+ });
+ 
+ router.post('/recover-step2', async (request, response) => {
++    pinnedAuthorization.terminate('account-mutation:recover-step2');
+     try {
+         if (!request.body.handle || !request.body.code) {
+             console.warn('Recover step 2 failed: Missing required fields');
+--- a/src/server-main.js
++++ b/src/server-main.js
+@@ -1,3 +1,7 @@
++import { pinnedAuthorization } from './stsync/pinned-authorization.mjs';
++import { router as stsyncUsersPrivateRouter } from './endpoints/users-private.js';
++import { createPinnedScopedCommandControl } from './stsync/pinned-scoped-command.mjs';
++import { installScopedCommandBodyGuard } from './stsync/scoped-command-control.mjs';
+ import { createAuthenticatedControlTransport, installControlBodyGuard } from './stsync/authenticated-control.mjs';
+ import { createRequire as stsyncCreateRequire } from 'node:module';
+ import { createCharacterUploadLifecycle, bindPinnedUploadDependency, UPLOAD_SCOPE } from './stsync/character-upload-lifecycle.mjs';
+@@ -109,6 +113,8 @@
+ https.globalAgent = new https.Agent({ keepAlive: cliArgs.enableKeepAlive });
+ 
+ // This opt-in is confined to the offline integration candidate, not source proof.
++const stsyncCommandEnabled = process.env.STSYNC_OFFLINE_SCOPED_COMMAND === '1';
++if (stsyncCommandEnabled && (process.env.STSYNC_OFFLINE_SCOPED_DRAIN !== '1' || process.env.STSYNC_OFFLINE_CONTROL_TRANSPORT === '1' || cliArgs.listen || cliArgs.basicAuthMode || cliArgs.disableCsrf)) throw new Error('isolated-command-profile-required');
+ const stsyncControlEnabled = process.env.STSYNC_OFFLINE_CONTROL_TRANSPORT === '1';
+ const stsyncScopedDrainEnabled = process.env.STSYNC_OFFLINE_SCOPED_DRAIN === '1';
+ const stsyncPageFence = (stsyncControlEnabled || stsyncScopedDrainEnabled || process.env.STSYNC_OFFLINE_PAGE_FENCE === '1') ? new CandidatePageFence() : null;
+@@ -146,6 +152,8 @@
+     pageFence: stsyncPageFence, origin: process.env.STSYNC_OFFLINE_CONTROL_ORIGIN,
+     csrfEnabled: !cliArgs.disableCsrf,
+ }) : null;
++const stsyncCommand = stsyncCommandEnabled ? createPinnedScopedCommandControl({ pageFence: stsyncPageFence, server: stsyncScopedServerDrain, origin: process.env.STSYNC_OFFLINE_CONTROL_ORIGIN, csrfEnabled: !cliArgs.disableCsrf }) : null;
++// begin stays private; no HTTP initiation endpoint.
+ const app = express();
+ app.use(helmet({
+     contentSecurityPolicy: false,
+@@ -154,6 +162,7 @@
+ app.use(responseTime());
+ 
+ if (stsyncControl) installControlBodyGuard(app, bodyParser);
++if (stsyncCommand) installScopedCommandBodyGuard(app, bodyParser);
+ app.use(bodyParser.json({ limit: '500mb' }));
+ app.use(bodyParser.urlencoded({ extended: true, limit: '500mb' }));
+ 
+@@ -268,7 +277,7 @@
+     if (stsyncPageFence) {
+         try {
+             const template = await fs.promises.readFile(path.join(serverDirectory, 'public', 'index.html'), 'utf8');
+-            const html = stsyncPageFence.renderDocument(request, template, { controlTransport: stsyncControlEnabled });
++            const html = stsyncPageFence.renderDocument(request, template, { controlTransport: stsyncControlEnabled || stsyncCommandEnabled });
+             response.set('Cache-Control', 'no-store, max-age=0');
+             response.set('Pragma', 'no-cache');
+             response.set('Expires', '0');
+@@ -308,7 +317,15 @@
+ app.use(requireLoginMiddleware);
+ // Already behind cookie-session, setUserData and csrf-sync; before writer fencing.
+ if (stsyncControl) app.use('/api/stsync-control', stsyncControl.handle);
+-// Deliberately no global/exported start API and no server-drain connection.
++if (stsyncCommand) app.use('/api/stsync-scoped-command', stsyncCommand.handle);
++// Revocation is not a data writer: logout must remain reachable after drain.
++// Other account changes still pass through the existing writer fence.
++if (stsyncCommand) app.use('/api/users', (request, response, next) => {
++    pinnedAuthorization.beforeWriterFence(request);
++    if (request.method === 'POST' && request.path === '/logout') return stsyncUsersPrivateRouter(request, response, next);
++    return next();
++});
++// No network start API; scoped command uses the fixed private server coordinator.
+ 
+ // Deliberately before ping, proxy, uploads, and the private endpoint registry.
+ // This checks admission only. Business completion still needs explicit tracking.
+--- a/src/stsync/page-fence.mjs
++++ b/src/stsync/page-fence.mjs
+@@ -1,3 +1,4 @@
++import { pinnedAuthorization } from './pinned-authorization.mjs';
+ // ST-Sync candidate integration, 2026-11-08. Apache-2.0.
+ import { randomBytes, randomUUID } from 'node:crypto';
+ 
+@@ -44,6 +45,8 @@
+         if (!validToken(session)) throw new Error('invalid-document-session');
+         const token = randomBytes(32).toString('base64url');
+         if (this.#documents.has(token)) throw new Error('document-identity-collision');
++        // Denied bootstrap attempts must not leave an admitted document behind.
++        if (pinnedAuthorization.enabled) pinnedAuthorization.bindDocument(request, { bootId: this.#bootId, document: token, user, session });
+         this.#documents.set(token, Object.freeze({ session, user }));
+         // Both inserted values are constants or random base64url, not user input.
+         return html.replace('<head>', `<head>\n<meta name="${META}" content="${token}">${controlTransport ? `\n<meta name="stsync-control-boot" content="${this.#bootId}">` : ''}`);
+@@ -72,6 +75,9 @@
+         if (!record || record.user !== request.user?.profile?.handle || record.session !== request.session?.[SESSION_KEY]) {
+             return response.status(409).json({ error: 'stsync-page-reload-required' });
+         }
++        if (pinnedAuthorization.enabled && !pinnedAuthorization.current({ bootId: this.#bootId, document: token, user: record.user, session: record.session })) {
++            return response.status(409).json({ error: 'stsync-reauthentication-required' });
++        }
+         return next();
+     }
+ 
+--- /dev/null
++++ b/src/stsync/pinned-authorization.mjs
+@@ -0,0 +1,137 @@
++// SPDX-License-Identifier: Apache-2.0
++// Isolated candidate. Persistence means across requests, never across boots.
++import { randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
++import fs from 'node:fs';
++import path from 'node:path';
++import { bindCharacterCacheDependency } from './character-cache-dependency.mjs';
++const enabled = process.env.STSYNC_OFFLINE_SCOPED_COMMAND === '1';
++const deny = () => new Error('pinned-authorization-denied');
++const version = user => createHash('shake256', {outputLength:8}).update(JSON.stringify([user.handle,user.password,user.salt])).digest('hex');
++const fingerprint = user => createHash('sha256').update(JSON.stringify([user.handle,user.password,user.salt,user.enabled,user.admin,user.created])).digest('hex');
++const token = () => randomBytes(32).toString('base64url');
++const hashes = Object.freeze({
++    'package.json':'99e280d65e9f80b41531fd4b0303e06bf0f8ddd7267e39a9a012a425d3f5650c',
++    'src/node-persist.js':'036650af261ae5615387f8f813b73d1835c27daa3da0a4b7285b988b3b34eb4a',
++    'src/local-storage.js':'3021336e6c040481ad46ef278e6f2c81ef29702eb52f11fea01dec10f7bc0260',
++});
++let state='uninitialized', store, instance;
++const sessions=new Map(), documents=new Map(), requests=new WeakMap(), listeners=new Set();
++let integrity=()=>false;
++function terminate(reason='authorization-revoked') {
++    if(!enabled || state==='terminal')return;
++    state='terminal';
++    for(const r of sessions.values())clearTimeout(r.timer);
++    sessions.clear();documents.clear();
++    for(const listener of [...listeners]) {try{listener(reason);}catch{ /* All records are already revoked. */ }}
++    listeners.clear();
++}
++function alive() {
++    if(state!=='ready')throw deny();
++    if(!integrity()){terminate('storage-binding-changed');throw deny();}
++}
++function record(request) {
++    alive();
++    const session=request.session, r=sessions.get(session?.stsyncAuthorization);
++    if(!r || r.expires<=Date.now() || session.handle!==r.user || session.version!==r.version)throw deny();
++    return r;
++}
++function revoke(r) {
++    clearTimeout(r.timer);sessions.delete(r.id);
++    for(const [key,d] of documents)if(d.record===r)documents.delete(key);
++    for(const listener of [...listeners]){try{listener('session-revoked');}catch{}}
++}
++function initialize(storage, require, modes) {
++    if(!enabled)return;
++    if(state!=='uninitialized')throw deny();
++    try {
++        if(!modes || modes.accounts!==true || modes.authelia!==false || modes.authentik!==false || modes.basic!==false || modes.plugins!==false)throw deny();
++        const fixture=JSON.parse(fs.readFileSync(new URL('../../OFFLINE_FIXTURE_ONLY.json', import.meta.url)));
++        if(fixture.production_enabled!==false || fixture.partial_tree!==true || fixture.upstream_commit!=='06bde939fb1e9c4c8d8641d810f0a916b5bce127')throw deny();
++        const root=path.dirname(require.resolve('node-persist/package.json'));
++        if(require('node-persist')!==storage)throw deny();
++        for(const [file,hash] of Object.entries(hashes))if(createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex')!==hash)throw deny();
++        instance=storage.defaultInstance;
++        if(!instance || instance.options.ttl!==false || instance.options.expiredInterval!==0 || instance.processingWriteQueue || Object.keys(instance.q).length)throw deny();
++        const verified=bindCharacterCacheDependency(storage,require)({ttl:false,expiredInterval:0});
++        for(const name of Object.keys(Object.getPrototypeOf(verified)))if(typeof verified[name]==='function' && instance[name]!==verified[name])throw deny();
++        store=storage;
++        // node-persist exposes bound aliases on the singleton and mutable methods on
++        // defaultInstance. Guard both, before original code can await or enqueue.
++        const guarded=['set','setItem','update','updateItem','del','rm','removeItem','clear','removeExpiredItems','setOptions','queueWriteFile','writeFile','deleteFile','init','initSync'];
++        const pins=[];
++        for(const object of [instance,store])for(const name of guarded){
++            const original=object[name];if(typeof original!=='function')throw deny();
++            const wrapped=function(...args){terminate('account-storage-mutation');return original.apply(this,args);};
++            Object.defineProperty(object,name,{value:wrapped,writable:false,configurable:false,enumerable:true});pins.push([object,name,wrapped]);
++        }
++        const getItem=store.getItem, options=instance.options;
++        if(options.parse!==JSON.parse || options.stringify!==JSON.stringify || options.logging!==false)throw deny();
++        Object.freeze(options);
++        for(const name in instance)if(typeof instance[name]==='function')pins.push([instance,name,instance[name]]);
++        integrity=()=>store.defaultInstance===instance && store.getItem===getItem && instance.options===options && options.ttl===false && options.expiredInterval===0 && pins.every(([o,k,v])=>o[k]===v);
++        state='ready';
++    } catch(e) {terminate('unsupported-authorization-host');throw e;}
++}
++async function acceptPasswordLogin(request) {
++    if(!enabled)return;
++    try {
++        alive();
++        if(request.method!=='POST' || request.path!=='/login' || typeof request.body?.handle!=='string' || typeof request.body?.password!=='string' || !request.session)throw deny();
++        // No caller-supplied account object, approval callback, or version is authority.
++        let readTimer;
++        let user;
++        try {user=await Promise.race([store.getItem('user:'+request.body.handle),new Promise((_,reject)=>{readTimer=setTimeout(()=>{terminate('account-read-timeout');reject(deny());},2000);})]);}
++        finally {clearTimeout(readTimer);}
++        alive();
++        if(!user || user.enabled!==true || typeof user.password!=='string' || !user.password || typeof user.salt!=='string' || user.handle!==request.body.handle)throw deny();
++        const actual=scryptSync(request.body.password.normalize(),user.salt,64).toString('base64');
++        if(Buffer.byteLength(actual)!==Buffer.byteLength(user.password) || !timingSafeEqual(Buffer.from(actual),Buffer.from(user.password)))throw deny();
++        if(request.session.handle!==user.handle || request.session.version!==version(user))throw deny();
++        const previous=sessions.get(request.session.stsyncAuthorization);if(previous)revoke(previous);
++        const age=request.sessionOptions?.maxAge;
++        const duration=typeof age==='number' && age>0 ? Math.min(300000,age) : 300000;
++        const id=token();const r={id,user:user.handle,version:version(user),fingerprint:fingerprint(user),expires:Date.now()+duration,profiles:new Set(),sessionObjects:new Set()};
++        r.timer=setTimeout(()=>revoke(r),duration);r.timer.unref?.();sessions.set(id,r);
++        request.session.stsyncAuthorization=id;
++        // A new authenticated login must never inherit a document's identity.
++        delete request.session.stsyncDocumentSession;
++    } catch(e){terminate('password-login-unconfirmed');throw e;}
++}
++function observeRequest(request) {
++    if(!enabled)return;
++    // Missing/previous-boot grants are a reauthentication case, not host corruption.
++    // Ordinary auth/CSRF/static bootstrap can proceed without candidate authority.
++    if(state!=='ready' || !sessions.has(request.session?.stsyncAuthorization))return false;
++    try{
++        const r=record(request);
++        if(!request.user?.profile || fingerprint(request.user.profile)!==r.fingerprint)throw deny();
++        if(r.profiles.size>=256 || r.sessionObjects.size>=256)throw deny();
++        r.profiles.add(request.user.profile);r.sessionObjects.add(request.session);
++        requests.set(request,r);
++    }catch(e){terminate('current-request-unconfirmed');throw e;}
++}
++function bindDocument(request,binding) {
++    const r=record(request);
++    if(requests.get(request)!==r || binding.user!==r.user || binding.session!==request.session.stsyncDocumentSession || !binding.bootId || !binding.document)throw deny();
++    documents.set(binding.document,{...binding,record:r});
++}
++function current(binding) {
++    try{
++        alive();const d=documents.get(binding.document),r=d?.record;
++        if(r && ([...r.profiles].some(p=>fingerprint(p)!==r.fingerprint) || [...r.sessionObjects].some(s=>s.handle!==r.user || s.version!==r.version || s.stsyncAuthorization!==r.id))){terminate('observed-account-changed');return false;}
++        return !!r && sessions.get(r.id)===r && r.expires>Date.now() && ['bootId','document','user','session'].every(k=>d[k]===binding[k]);
++    }catch{return false;}
++}
++function logout(request) {
++    if(!enabled)return;
++    const r=sessions.get(request.session?.stsyncAuthorization);if(r)revoke(r);
++}
++const accountMutationPaths=new Set(['/disable','/enable','/promote','/demote','/create','/delete','/change-avatar','/change-password','/change-name','/reset-settings','/reset-step2']);
++function beforeWriterFence(request) {
++    if(enabled && request.method==='POST' && accountMutationPaths.has(request.path))terminate('account-mutation-intent');
++}
++function subscribe(listener) {
++    alive();listeners.add(listener);return ()=>listeners.delete(listener);
++}
++export const pinnedAuthorization=Object.freeze({initialize,acceptPasswordLogin,observeRequest,bindDocument,current,logout,terminate,subscribe,beforeWriterFence,
++    get enabled(){return enabled;},get state(){return state;}});
+--- /dev/null
++++ b/src/stsync/pinned-scoped-command.mjs
+@@ -0,0 +1,24 @@
++// SPDX-License-Identifier: Apache-2.0
++// This fixed host is separate from report-only control, and never starts via HTTP.
++import { pinnedAuthorization } from './pinned-authorization.mjs';
++import { createScopedCommandControl } from './scoped-command-control.mjs';
++export function createPinnedScopedCommandControl({pageFence,server,origin,csrfEnabled}) {
++    if(!pinnedAuthorization.enabled)throw new Error('isolated-authorization-host-required');
++    const control=createScopedCommandControl({pageFence,server,origin,csrfEnabled,liveAuthorization:pinnedAuthorization.current});
++    return Object.freeze({
++        begin(args) {
++            // Subscription must be armed before begin checks authority. Revocations
++            // during async server drain or after ACK immediately cancel the round.
++            let run, revoked=false;
++            const unsubscribe=pinnedAuthorization.subscribe(()=>{revoked=true;run?.cancel();});
++            try {run=control.begin(args);if(revoked)run.cancel();}
++            catch(e){unsubscribe();throw e;}
++            // A completed ACK remains revocable until the claim deadline.
++            const cleanup=setTimeout(unsubscribe,args?.timeoutMs??5000);cleanup.unref?.();
++            run.result.catch(()=>{clearTimeout(cleanup);unsubscribe();});
++            return Object.freeze({result:run.result,accepts:run.accepts,cancel(){run.cancel();clearTimeout(cleanup);unsubscribe();}});
++        },
++        handle:control.handle,
++        get state(){return control.state;},
++    });
++}
+--- a/src/users.js
++++ b/src/users.js
+@@ -1,3 +1,5 @@
++import { pinnedAuthorization } from './stsync/pinned-authorization.mjs';
++import { createRequire as stsyncAuthorizationRequire } from 'node:module';
+ // Native Node Modules
+ import path from 'node:path';
+ import fs from 'node:fs';
+@@ -567,6 +569,7 @@
+     if (keys.length === 0) {
+         await storage.setItem(toKey(DEFAULT_USER.handle), DEFAULT_USER);
+     }
++    pinnedAuthorization.initialize(storage, stsyncAuthorizationRequire(import.meta.url), { accounts: ENABLE_ACCOUNTS, authelia: AUTHELIA_AUTH, authentik: AUTHENTIK_AUTH, basic: PER_USER_BASIC_AUTH, plugins: getConfigValue('enableServerPlugins', false, 'boolean') });
+ }
+ 
+ /**
+@@ -1010,6 +1013,14 @@
+         directories: directories,
+     };
+ 
++    // Credential login and cookie cleanup cannot require a pre-existing candidate grant.
++    // These exact paths still pass the ordinary account/version and CSRF checks.
++    const stsyncCredentialRequest = request.method === 'POST' && ['/api/users/login', '/api/users/logout'].includes(request.path);
++    if (!stsyncCredentialRequest) {
++        try { pinnedAuthorization.observeRequest(request); }
++        catch { return response.sendStatus(403); }
++    }
++
+     // Touch the session if loading the home page
+     if (request.method === 'GET' && request.path === '/') {
+         request.session.touch = Date.now();

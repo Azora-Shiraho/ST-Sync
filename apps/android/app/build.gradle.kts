@@ -229,9 +229,9 @@ val verifyCandidateAssets by tasks.registering {
         val candidate = manifest["candidate"] as? Map<*, *> ?: error("Missing candidate identity")
         // Fixed candidate48 identity, independently shared with the packager and
         // runtime loader. Never learn an approved baseline from asset metadata.
-        val baseline = "6148a967138fd9fbd24c9bba936ccc4655df413f174e5465530b1e2d5d5d9033"
-        val marker = "4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c"
-        val upstream = "06bde939fb1e9c4c8d8641d810f0a916b5bce127"
+        val baseline = "c627f8783b22c87e77c922b09560b9a28f2401ad0ca8dd852f8e83462508bf3e"
+        val marker = "b9fc2007e6cf0b210267e42c9fdc142690b0fbc3397ae3cb936d4731543c0bf6"
+        val upstream = "82b64a45c34facbc98ff4b9f33c067d3ccab6a17"
         val sourceBaseline = rootProject.file("../../integrations/sillytavern/baseline.json")
         require(sourceBaseline.isFile && digest(sourceBaseline) == baseline) { "Repository candidate baseline differs from fixed candidate48" }
         require(candidate["schema"] == 1 && candidate["markerDigest"] == marker &&
@@ -291,4 +291,3 @@ val verifyCandidateAssets by tasks.registering {
     }
 }
 tasks.named("preBuild").configure { dependsOn(verifyCandidateAssets) }
-

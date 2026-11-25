@@ -22,7 +22,7 @@ def manifest_path(value):
         raise ValueError('Unsafe manifest path')
     return relative
 
-def prepare(source, output):
+def prepare(source, output, *, manifest_root=ROOT):
     source = Path(source).resolve(strict=True)
     output = Path(output).absolute()
     if output.exists() or output.is_symlink():
@@ -31,7 +31,7 @@ def prepare(source, output):
     resolved_output = output.resolve()
     if source == resolved_output or source in resolved_output.parents or resolved_output in source.parents:
         raise ValueError('Source and output trees must be disjoint')
-    manifest = json.loads((ROOT / 'baseline.json').read_text())
+    manifest = json.loads((manifest_root / 'baseline.json').read_text())
     if manifest.get('schema') != 2 or not manifest.get('patches') or not manifest.get('files'):
         raise ValueError('Unsupported candidate manifest')
     patches = []
@@ -41,8 +41,9 @@ def prepare(source, output):
         if relative in patch_paths:
             raise ValueError('Duplicate patch path')
         patch_paths.add(relative)
-        patch = ROOT / relative
-        if patch.is_symlink() or not patch.resolve().is_relative_to(ROOT.resolve()):
+        patch_root = manifest_root if (manifest_root / relative).exists() else ROOT
+        patch = patch_root / relative
+        if patch.is_symlink() or not patch.resolve().is_relative_to(patch_root.resolve()):
             raise ValueError('Patch escapes candidate directory')
         raw = patch.read_bytes()
         if hashlib.sha256(raw).hexdigest() != item['sha256']:
@@ -76,8 +77,9 @@ def prepare(source, output):
         target = output / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(raw)
+    # The Android rebase has exact hashes but expected line offsets in older patches.
     for raw in patches:
-        subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '--strip=1',
+        subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '--no-backup-if-mismatch', '--strip=1',
                         '--directory', str(output)], input=raw, check=True)
     actual = set()
     for path in output.rglob('*'):

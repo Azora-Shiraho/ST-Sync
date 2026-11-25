@@ -13,9 +13,9 @@ from pathlib import Path
 import tempfile
 import zipfile
 
-BASELINE = '6148a967138fd9fbd24c9bba936ccc4655df413f174e5465530b1e2d5d5d9033'
-MARKER = '4d220f1b3b1489afc4c2ea2ee4e122a16f0d7696c0df47c0a36f5796c797778c'
-COMMIT = '06bde939fb1e9c4c8d8641d810f0a916b5bce127'
+BASELINE = 'c627f8783b22c87e77c922b09560b9a28f2401ad0ca8dd852f8e83462508bf3e'
+MARKER = 'b9fc2007e6cf0b210267e42c9fdc142690b0fbc3397ae3cb936d4731543c0bf6'
+COMMIT = '82b64a45c34facbc98ff4b9f33c067d3ccab6a17'
 PATCH_COUNT = 48
 OUTPUT_COUNT = 79
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,7 +33,8 @@ def pack(path, entries):
 
 def prepare(source, output):
     integration = ROOT / 'integrations/sillytavern'
-    raw = (integration / 'baseline.json').read_bytes()
+    android = integration / 'android-1.19.1'
+    raw = (android / 'baseline.json').read_bytes()
     if digest(raw) != BASELINE:
         raise ValueError('Candidate baseline changed; explicit requalification required')
     baseline = json.loads(raw)
@@ -51,17 +52,19 @@ def prepare(source, output):
     spec.loader.exec_module(module)
     with tempfile.TemporaryDirectory(prefix='stsync-candidate-') as temporary:
         candidate = Path(temporary) / 'candidate'
-        module.prepare(source, candidate)
+        module.prepare(source, candidate, manifest_root=android)
         marker = (candidate / 'OFFLINE_FIXTURE_ONLY.json').read_bytes()
         if digest(marker) != MARKER:
             raise ValueError('Candidate qualification marker changed')
         entries = {item['path']: (candidate / item['path']).read_bytes() for item in baseline['files']}
         entries['OFFLINE_FIXTURE_ONLY.json'] = marker
         sources = {'baseline.json': raw, 'OFFLINE_FIXTURE_ONLY.json': marker}
-        for name in ['LICENSE-AGPL-3.0.txt', 'README.md', 'prepare_candidate.py']:
+        for name in ['LICENSE-AGPL-3.0.txt', 'prepare_candidate.py']:
             sources[name] = (integration / name).read_bytes()
+        sources['README.md'] = (android / 'README.md').read_bytes()
         for item in baseline['patches']:
-            data = (integration / item['path']).read_bytes()
+            override = android / item['path']
+            data = (override if override.is_file() else integration / item['path']).read_bytes()
             if digest(data) != item['sha256']:
                 raise ValueError('Patch changed')
             sources[item['path']] = data
@@ -73,7 +76,7 @@ def prepare(source, output):
                 sources['upstream/' + item['path']] = data
         sources['ANDROID-CANDIDATE-NOTICE.txt'] = (
             'SillyTavern modified-source candidate, upstream ' + COMMIT + '\n'
-            f'{PATCH_COUNT} patches; {OUTPUT_COUNT} output files. Modification date: 2026-11-12.\n'
+            f'{PATCH_COUNT} patches; {OUTPUT_COUNT} output files. Modification date: 2026-11-25.\n'
             'Upstream and derived modifications retain AGPL-3.0; see included license.\n'
             'Original fixed inputs and all patches are included. Output is in candidate-overlay.zip.\n'
             'Source: https://github.com/SillyTavern/SillyTavern/tree/' + COMMIT + '\n'
