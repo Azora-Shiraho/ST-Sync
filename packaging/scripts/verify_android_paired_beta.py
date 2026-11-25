@@ -9,7 +9,9 @@ import subprocess
 import zipfile
 from pathlib import Path
 
-from collect_android_license_materials import apk_identity, archive_project_sources, embedded_sources, validate_source_commit
+from collect_android_license_materials import (
+    SOURCE_PATHS, apk_identity, archive_project_sources, embedded_sources, validate_source_commit,
+)
 from create_windows_variants import REPO, digest, isolated
 
 VERSION = '0.1.2-beta.1'
@@ -17,6 +19,7 @@ STABLE_APK = '3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662'
 ABI = {'arm64-v8a', 'x86_64'}
 ASSETS = {'assets/embedded-components.json', 'assets/npm.zip', 'assets/candidate-baseline.json',
           'assets/candidate-overlay.zip', 'assets/candidate-sources.zip'}
+BETA_SOURCE_PATHS = SOURCE_PATHS + ('integrations/sillytavern',)
 LOCAL_LIBS = {'libstsync_jni.so', 'libstsync_node_host.so'}
 
 
@@ -79,7 +82,7 @@ def verify(args):
     stable, beta, acceptance, output = map(isolated, (args.stable, args.beta, args.acceptance, args.output))
     if output.exists() or len({stable, beta, acceptance}) != 3:
         raise ValueError('Provide distinct original APKs and a fresh output directory.')
-    source = validate_source_commit(REPO, args.source_commit)
+    source = validate_source_commit(REPO, args.source_commit, source_paths=BETA_SOURCE_PATHS)
     if digest(stable) != STABLE_APK:
         raise ValueError('The signing reference must be the exact published Android 0.1.1 APK.')
     stable_cert = certificate(stable, args.apksigner)
@@ -107,7 +110,7 @@ def verify(args):
         # Older Android project/source attachments do not describe this build.
         output.mkdir(parents=True)
         archive = output / f'ST-Sync-{VERSION}-Android-sources.tar'
-        archive_project_sources(REPO, source, archive)
+        archive_project_sources(REPO, source, archive, source_paths=BETA_SOURCE_PATHS)
         with released.open('assets/candidate-sources.zip') as payload, (output / 'Android-candidate-sources.zip').open('xb') as dst:
             shutil.copyfileobj(payload, dst)
     result = dict(sourceCommit=source, signerSha256=stable_cert, runtimeValidated=False,

@@ -43,7 +43,7 @@ def apk_identity(apk, aapt):
                 versionCode=int(values['versionCode']))
 
 
-def validate_source_commit(repo, source_commit):
+def validate_source_commit(repo, source_commit, *, source_paths=SOURCE_PATHS):
     if not re.fullmatch(r'[0-9a-fA-F]{40}', source_commit):
         raise ValueError('Provide the full 40-character source commit; refs and short SHAs are rejected.')
     source_commit = source_commit.lower()
@@ -51,15 +51,15 @@ def validate_source_commit(repo, source_commit):
                               cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
     if resolved != source_commit:
         raise ValueError('Source identity is not a commit object.')
-    for path in SOURCE_PATHS:
+    for path in source_paths:
         subprocess.run(['git', 'cat-file', '-e', source_commit + ':' + path],
                        cwd=repo, check=True, capture_output=True)
     return source_commit
 
 
-def archive_project_sources(repo, source_commit, archive):
+def archive_project_sources(repo, source_commit, archive, *, source_paths=SOURCE_PATHS):
     subprocess.run(['git', 'archive', '--format=tar', '--output=' + str(archive),
-                    source_commit, *SOURCE_PATHS], cwd=repo, check=True)
+                    source_commit, *source_paths], cwd=repo, check=True)
 
 
 def copy_project_licenses(repo, source_commit, output):

@@ -220,7 +220,9 @@ tasks.withType<Test>().configureEach {
 val verifyCandidateAssets by tasks.registering {
     val assets = layout.projectDirectory.dir("src/main/assets")
     val names = listOf("embedded-components.json", "candidate-baseline.json", "candidate-overlay.zip", "candidate-sources.zip")
+    val sourceBaseline = rootProject.file("../../integrations/sillytavern/android-1.19.1/baseline.json")
     inputs.files(names.map { assets.file(it) })
+    inputs.file(sourceBaseline)
     doLast {
         fun digest(file: java.io.File) = MessageDigest.getInstance("SHA-256")
             .digest(file.readBytes()).joinToString("") { "%02x".format(it) }
@@ -232,8 +234,7 @@ val verifyCandidateAssets by tasks.registering {
         val baseline = "c627f8783b22c87e77c922b09560b9a28f2401ad0ca8dd852f8e83462508bf3e"
         val marker = "b9fc2007e6cf0b210267e42c9fdc142690b0fbc3397ae3cb936d4731543c0bf6"
         val upstream = "82b64a45c34facbc98ff4b9f33c067d3ccab6a17"
-        val sourceBaseline = rootProject.file("../../integrations/sillytavern/baseline.json")
-        require(sourceBaseline.isFile && digest(sourceBaseline) == baseline) { "Repository candidate baseline differs from fixed candidate48" }
+        require(sourceBaseline.isFile && digest(sourceBaseline) == baseline) { "Repository Android baseline differs from fixed candidate48" }
         require(candidate["schema"] == 1 && candidate["markerDigest"] == marker &&
             candidate["upstreamCommit"] == upstream && manifest["sourceCommit"] == upstream &&
             candidate["patchCount"] == 48 && candidate["outputCount"] == 79) { "Candidate48 metadata identity mismatch" }
