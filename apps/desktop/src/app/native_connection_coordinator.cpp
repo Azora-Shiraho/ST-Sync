@@ -186,8 +186,10 @@ void NativeConnectionCoordinator::startWhole() {
             [flag,pin,rooted]{return flag->load()&&pin&&pin->matches(rooted);}},[this](const auto& view){
                 if(m_dialog)m_dialog->holdPairedSyncStage(view.phase==PairedSyncPhase::kChecking||
                     view.phase==PairedSyncPhase::kApplying||view.phase==PairedSyncPhase::kConflicts);
-                if(view.phase==PairedSyncPhase::kCompleted||view.phase==PairedSyncPhase::kBlocked||
-                    view.phase==PairedSyncPhase::kRetry)m_wholeRelease=true;
+                if(view.phase==PairedSyncPhase::kChecking||view.phase==PairedSyncPhase::kApplying||
+                   view.phase==PairedSyncPhase::kConflicts)m_wholeRelease=false;
+                else if(view.phase==PairedSyncPhase::kCompleted||view.phase==PairedSyncPhase::kBlocked||
+                        view.phase==PairedSyncPhase::kRetry)m_wholeRelease=true;
                 if(m_pairedSyncPage)m_pairedSyncPage->setPairedSyncView(view);
             })){m_wholeRelease=true; denied(QStringLiteral("同步范围已变化"));return;}
     }
