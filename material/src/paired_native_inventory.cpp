@@ -29,6 +29,10 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#if defined(__ANDROID__)
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#endif
 #include <unistd.h>
 #endif
 
@@ -361,9 +365,16 @@ public:
                            parent_.handle->value,path.filename().c_str())!=0)return false;
             owned_=false;
         } else {
+#if defined(__ANDROID__)
+            // Android app sandboxes can reject hard links even for owned files.
+            // Publish the sibling atomically, still refusing any existing name.
+            if (::syscall(SYS_renameat2,parent_.handle->value,path_.filename().c_str(),
+                          parent_.handle->value,path.filename().c_str(),RENAME_NOREPLACE)!=0)return false;
+#else
             if (::linkat(parent_.handle->value,path_.filename().c_str(),
                          parent_.handle->value,path.filename().c_str(),0)!=0)return false;
             if (::unlinkat(parent_.handle->value,path_.filename().c_str(),0)!=0)return false;
+#endif
             owned_=false;
         }
 #endif
