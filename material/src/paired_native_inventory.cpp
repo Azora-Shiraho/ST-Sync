@@ -288,6 +288,14 @@ bool flush_directory(const Node& dir) {
     return ::fsync(dir.handle->value)==0;
 #endif
 }
+bool make_child_directory(const Node& parent, const fs::path& path) {
+    if (presence(parent,path)!=Presence::kMissing) return false;
+#ifdef _WIN32
+    return CreateDirectoryW(path.c_str(),nullptr)!=0;
+#else
+    return ::mkdirat(parent.handle->value,path.filename().c_str(),0700)==0;
+#endif
+}
 class Temporary {
 public:
     Temporary(const Node& parent,fs::path path)
@@ -471,17 +479,26 @@ public:
         return result;
     }
 
-    std::optional<std::vector<Node>> parent_chain(std::string_view relative) const {
+    std::optional<std::vector<Node>> parent_chain(std::string_view relative, bool create_missing = false) const {
         if (!valid_relative(relative)||!current())return {};
         auto chain=chain_;
         auto path=chain.back().path;
+        bool has_account=false;
         for (const auto& segment:native_path(relative).parent_path()) {
             path/=segment;
             auto child=open_node(path,&chain.back(),true);
+            // Never create an account root or replace a file, alias or redirect.
+            // Only new files in an already matched account can need new folders.
+            if (!child && create_missing && has_account && authorization_() && names_match(chain) &&
+                authorization_() && make_child_directory(chain.back(),path)) {
+                child=open_node(path,&chain.back(),true);
+                if (!child || !flush_directory(chain.back())) return {};
+            }
             if (!child||child->stat.id.volume!=chain_.back().stat.id.volume) return {};
             chain.push_back(std::move(*child));
+            has_account=true;
         }
-        if (!names_match(chain)) return {};
+        if (!names_match(chain) || !authorization_()) return {};
         return chain;
     }
 
@@ -689,9 +706,10 @@ PairedCommitStatus native_paired_commit(const PairedNativeWrite& request,
     };
     if (nested(dataRoot,backupRoot)||nested(backupRoot,dataRoot)) return Status::kHeld;
     const auto relative=std::string_view(request.path).substr(5);
-    const auto parent=root->parent_chain(relative);
     const auto backupParent=vault->parent_chain("local.bak");
-    if (!parent||!backupParent) return Status::kHeld;
+    if (!backupParent) return Status::kHeld;
+    const auto parent=root->parent_chain(relative,route->route==Route::kCopy&&!request.expectedPortable);
+    if (!parent) return Status::kHeld;
     const auto file=parent->back().path/native_path(relative).filename();
     const auto beforePresence=presence(parent->back(),file);
     if (beforePresence==Presence::kUnknown||
