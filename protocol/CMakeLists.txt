@@ -5,7 +5,9 @@ add_library(stsync_protocol STATIC
     src/json.cpp
     src/limits.cpp
     src/messages.cpp
-    src/paired_sync.cpp)
+    src/paired_sync.cpp
+    src/paired_file.cpp
+    src/paired_whole.cpp)
 
 add_library(stsync::protocol ALIAS stsync_protocol)
 

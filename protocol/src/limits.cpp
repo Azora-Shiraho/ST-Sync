@@ -26,7 +26,7 @@ constexpr std::array<ErrorInfo, 18> kErrorTable{{
     {ErrorCategory::kInternalError, "internal_error", true, true},
 }};
 
-constexpr std::array<std::string_view, 16> kCapabilities{{
+constexpr std::array<std::string_view, 17> kCapabilities{{
     capability::kInstanceBootstrap,
     capability::kInstanceBootstrapV2,
     capability::kIdentityCompare,
@@ -43,6 +43,7 @@ constexpr std::array<std::string_view, 16> kCapabilities{{
     capability::kPrivilegeHelper,
     capability::kProtocolNative,
     capability::kPairedSyncApplyV1,
+    capability::kPairedWhole,
 }};
 
 }  // namespace

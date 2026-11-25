@@ -45,6 +45,7 @@ public:
     // Application owner entry, not a second user-facing connection or an
     // independent socket. Caller must reserve the transfer while using it.
     NativeSession* pairedSyncSession() const;
+    NativeSession* authenticatedSession() const;
     void holdPairedSyncStage(bool hold) { m_paired_stage_active = hold; }
     QString status_text() const;
     QString connection_diagnostic() const;

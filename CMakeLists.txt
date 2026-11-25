@@ -18,6 +18,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(STSYNC_BUILD_DESKTOP "Build the Qt Widgets desktop application" ON)
 option(STSYNC_BUILD_TESTS "Build unit and fixture tests" ON)
+option(STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE "Enable only the isolated paired whole-instance acceptance build" OFF)
 option(STSYNC_BUILD_JNI "Build the JNI bridge library for the Android application" OFF)
 option(STSYNC_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 include(stsync_windows_stamp_candidate)

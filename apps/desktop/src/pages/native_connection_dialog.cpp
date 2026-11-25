@@ -889,6 +889,10 @@ NativeSession* NativeConnectionDialog::pairedSyncSession() const {
            m_session && m_session->can_paired_sync() ? m_session : nullptr;
 }
 
+NativeSession* NativeConnectionDialog::authenticatedSession() const {
+    return !m_applicationClosing && !m_receiveLeaseGeneration && authenticated() ? m_session : nullptr;
+}
+
 bool NativeConnectionDialog::authenticated() const {
     return m_session && m_session->state() == NativeSession::State::Ready;
 }

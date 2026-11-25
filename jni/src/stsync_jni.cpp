@@ -19,6 +19,11 @@
 
 #include <jni.h>
 #include "stsync/protocol/bootstrap.hpp"
+#include "stsync/protocol/paired_sync.hpp"
+#include "stsync/protocol/paired_whole.hpp"
+#include "stsync/protocol/paired_file.hpp"
+#include "stsync/material/paired_native_inventory.hpp"
+#include "stsync/material/paired_group.hpp"
 
 #include <algorithm>
 #include <array>
@@ -407,6 +412,24 @@ bool normalise_digest(std::string text, core::ContentDigest& out) {
 // Mirrors the decoder contract: a message whose typed model exists must accept
 // the payload and re-encode to the same canonical bytes.
 bool recode_control(proto::MessageType type, const proto::JsonValue& value, std::string& out) {
+    if (value.find("paired_file")) {
+        proto::PairedFileMessage message;
+        if (!proto::paired_file_from_json(value,type,message)) return false;
+        out = proto::canonical_payload(proto::paired_file_to_json(message));
+        return true;
+    }
+    if (value.find("paired_whole")) {
+        proto::PairedWholeMessage message;
+        if (!proto::paired_whole_from_json(value,type,message)) return false;
+        out = proto::canonical_payload(proto::paired_whole_to_json(message));
+        return true;
+    }
+    if (value.find("paired_sync")) {
+        proto::PairedSyncMessage message;
+        if (!proto::paired_sync_from_json(value,type,message)) return false;
+        out = proto::canonical_payload(proto::paired_sync_to_json(message));
+        return true;
+    }
     if (const auto* scope = value.find("bootstrap_scope")) {
         const bool query = type == proto::MessageType::kManifestRequest;
         if ((!query && type != proto::MessageType::kManifestResponse) || !scope->is_object() ||
@@ -1211,6 +1234,231 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_stsync_bridge_StsyncBridge_applyPai
             !read_preference_bytes(env, portable, 4096, received)) return nullptr;
         return preference_result(env, material::apply_paired_preferences(*kind, bytes_view(local), bytes_view(received)));
     }, nullptr);
+}
+
+namespace {
+material::PairedNativeCurrent current_function(JNIEnv* env,jobject supplier) {
+    if (!supplier) return {};
+    const auto type=env->GetObjectClass(supplier);
+    if (!type) return {};
+    const auto method=env->GetMethodID(type,"getAsBoolean","()Z");
+    env->DeleteLocalRef(type);
+    if (!method) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return {};
+    }
+    return [env,supplier,method]{
+        const auto value=env->CallBooleanMethod(supplier,method);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); return false; }
+        return value==JNI_TRUE;
+    };
+}
+std::optional<std::vector<std::string>> local_roster(JNIEnv* env,jstring input) {
+    std::string text;
+    if (!read_jstring(env,input,text) || text.size()>100000) return {};
+    const auto value=proto::parse_json(text);
+    if (!value || !value->is_array() || value->size()>proto::kPairedWholeRosterLimit) return {};
+    std::vector<std::string> handles;
+    for (const auto& item:value->as_array()) {
+        if (!item.is_string() || !material::paired_account_handle(item.as_string())) return {};
+        handles.emplace_back(item.as_string());
+    }
+    return handles;
+}
+} // namespace
+
+extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_nativePairedRoster(
+    JNIEnv* env,jclass,jstring data_root,jobject authorized) {
+    return guarded<jstring>([&]() -> jstring {
+        std::string root;
+        const auto current=current_function(env,authorized);
+        if (!current || !read_jstring(env,data_root,root)) return nullptr;
+        const auto result=material::native_paired_roster(root,current);
+        if (!result || result->handles.size()>proto::kPairedWholeRosterLimit) {
+            set_failure(jni::BridgeStatus::kInvalidArgument,"paired account registry unavailable");
+            return nullptr;
+        }
+        proto::JsonArray values;
+        for (const auto& name:result->handles) values.push_back(proto::JsonValue::string(name));
+        return make_jstring(env,proto::write_canonical(proto::JsonValue::array(std::move(values))));
+    },nullptr);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_nativePairedInventory(
+    JNIEnv* env,jclass,jstring data_root,jstring roster,jstring matched,jobject authorized) {
+    return guarded<jstring>([&]() -> jstring {
+        std::string root;
+        const auto current=current_function(env,authorized);
+        auto expected=local_roster(env,roster), same=local_roster(env,matched);
+        if (!current || !expected || !same || !read_jstring(env,data_root,root)) return nullptr;
+        const auto result=material::native_paired_inventory(root,{std::move(*expected)},*same,current);
+        if (!result.inventory) {
+            set_failure(jni::BridgeStatus::kInvalidArgument,
+                result.error==material::PairedInventoryError::kBound?"quota_exceeded":"scope_changed");
+            return nullptr;
+        }
+        proto::JsonArray entries;
+        for (const auto& file:result.inventory->entries) {
+            entries.push_back(proto::JsonValue::array({proto::JsonValue::string(file.path),
+                proto::JsonValue::string(file.portableIdentity.digest.qualified()),
+                proto::JsonValue::string(std::to_string(file.portableIdentity.size_bytes))}));
+        }
+        return make_jstring(env,proto::write_canonical(proto::JsonValue::object({
+            {"held",proto::JsonValue::integer(result.inventory->held)},{"entries",proto::JsonValue::array(std::move(entries))}})));
+    },nullptr);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_nativePairedInventoryId(
+    JNIEnv* env,jclass,jstring pc_mapping,jstring pc_root,jstring phone_mapping,jstring phone_root,
+    jboolean phone,jstring matched,jstring rows,jint held) {
+    return guarded<jstring>([&]() -> jstring {
+        proto::PairedWholeBinding binding;
+        std::string text;
+        if (!read_jstring(env,pc_mapping,binding.pcMapping) || !read_jstring(env,pc_root,binding.pcRoot) ||
+            !read_jstring(env,phone_mapping,binding.phoneMapping) || !read_jstring(env,phone_root,binding.phoneRoot) ||
+            !read_jstring(env,rows,text) || text.size()>(32u<<20) || held<0 || held>50'000) return nullptr;
+        const auto handles=local_roster(env,matched);
+        const auto value=proto::parse_json(text,nullptr,{32u<<20,8,8192});
+        if (!handles || !value || !value->is_array() || value->size()>4096) return nullptr;
+        std::vector<proto::PairedWholeRow> items;
+        for (const auto& row:value->as_array()) {
+            const auto size=proto::json_int64(&row.at(2),-1);
+            if (!row.is_array() || row.size()!=3 || !row.at(0).is_string() || !row.at(1).is_string() || size<0)
+                return nullptr;
+            items.push_back({std::string(row.at(0).as_string()),std::string(row.at(1).as_string()),
+                static_cast<std::uint64_t>(size)});
+        }
+        const auto hash=proto::paired_whole_inventory_id(binding,phone==JNI_TRUE,*handles,items,static_cast<std::uint32_t>(held));
+        return hash.empty()?nullptr:make_jstring(env,hash);
+    },nullptr);
+}
+
+namespace {
+core::ContentId paired_content(std::uint64_t size,std::string_view digest) {
+    return {size,core::ContentDigest::from_hex(std::string(digest.starts_with("sha256:")?digest.substr(7):digest)),0};
+}
+proto::JsonValue paired_content_json(const core::ContentId& id) {
+    return proto::JsonValue::array({proto::JsonValue::string(id.digest.qualified()),
+        proto::JsonValue::string(std::to_string(id.size_bytes))});
+}
+jmethodID callback_method(JNIEnv* env,jobject object,const char* name,const char* signature) {
+    if(!object)return nullptr;
+    const auto type=env->GetObjectClass(object);
+    if(!type)return nullptr;
+    const auto method=env->GetMethodID(type,name,signature);
+    env->DeleteLocalRef(type);
+    if(env->ExceptionCheck())env->ExceptionClear();
+    return method;
+}
+} // namespace
+extern "C" JNIEXPORT jint JNICALL Java_stsync_bridge_StsyncBridge_nativePairedRoute(
+    JNIEnv* env,jclass,jstring logical) {
+    return guarded<jint>([&]() -> jint {
+        std::string path;
+        if(!read_jstring(env,logical,path))return -1;
+        const auto route=material::paired_account_path(path);
+        return route?static_cast<jint>(route->route):-1;
+    },-1);
+}
+extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_nativePairedRawId(
+    JNIEnv* env,jclass,jstring data_root,jstring logical,jobject supplier) {
+    return guarded<jstring>([&]() -> jstring {
+        std::string root,path;
+        const auto current=current_function(env,supplier);
+        if(!current||!read_jstring(env,data_root,root)||!read_jstring(env,logical,path))return nullptr;
+        const auto id=material::native_paired_raw_identity(root,path,current);
+        return id?make_jstring(env,proto::write_canonical(paired_content_json(*id))):nullptr;
+    },nullptr);
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_stsync_bridge_StsyncBridge_nativePairedStream(
+    JNIEnv* env,jclass,jstring data_root,jstring logical,jlong size,jstring sha,jobject supplier,jobject sink) {
+    return guarded<jboolean>([&]() -> jboolean {
+        std::string root,path,digest;
+        const auto current=current_function(env,supplier);
+        const auto method=callback_method(env,sink,"accept","(Ljava/lang/Object;)V");
+        if(!current||!method||size<0||!read_jstring(env,data_root,root)||!read_jstring(env,logical,path)||
+            !read_jstring(env,sha,digest))return JNI_FALSE;
+        const auto expected=paired_content(static_cast<std::uint64_t>(size),digest);
+        const auto ok=material::native_paired_stream(root,path,expected,current,[&](std::string_view chunk) {
+            const auto bytes=make_bytes(env,reinterpret_cast<const std::uint8_t*>(chunk.data()),chunk.size());
+            if(!bytes)return false;
+            env->CallVoidMethod(sink,method,bytes);
+            env->DeleteLocalRef(bytes);
+            if(env->ExceptionCheck()){env->ExceptionClear();return false;}
+            return true;
+        });
+        return ok?JNI_TRUE:JNI_FALSE;
+    },JNI_FALSE);
+}
+extern "C" JNIEXPORT jint JNICALL Java_stsync_bridge_StsyncBridge_nativePairedCommit(
+    JNIEnv* env,jclass,jstring data_root,jstring logical,jlong old_size,jstring old_digest,
+    jlong new_size,jstring new_digest,jstring staging,jstring backups,jstring operation,
+    jboolean group,jobject supplier,jobject arm) {
+    return guarded<jint>([&]() -> jint {
+        material::PairedNativeWrite request;
+        std::string before,after,stage;
+        const auto current=current_function(env,supplier);
+        const auto method=callback_method(env,arm,"test","(Ljava/lang/Object;)Z");
+        if(!current||!method||old_size< -1||new_size<0||
+            !read_jstring(env,data_root,request.absoluteDataRoot)||!read_jstring(env,logical,request.path)||
+            !read_jstring(env,old_digest,before)||!read_jstring(env,new_digest,after)||!read_jstring(env,staging,stage)||
+            !read_jstring(env,backups,request.absoluteBackupRoot)||!read_jstring(env,operation,request.operationId))
+            return 1;
+        if (old_size>=0) request.expectedPortable=paired_content(static_cast<std::uint64_t>(old_size),before);
+        request.incomingPortable=paired_content(static_cast<std::uint64_t>(new_size),after);
+        request.groupPlanDurable=group==JNI_TRUE;
+        const auto result=material::native_paired_commit(request,current,
+            [&](const material::PairedNativeSink& sink) {
+                return material::native_paired_read_stage(stage,request.incomingPortable.size_bytes,current,sink);
+            },[&](const material::PairedNativeIntent& record) {
+                auto row=proto::JsonValue::object({
+                    {"before",record.rawBefore?paired_content_json(*record.rawBefore):proto::JsonValue::null()},
+                    {"after",paired_content_json(record.rawAfter)}});
+                const auto json=make_jstring(env,proto::write_canonical(row));
+                if(!json)return false;
+                const auto ok=env->CallBooleanMethod(arm,method,json);
+                env->DeleteLocalRef(json);
+                if(env->ExceptionCheck()){env->ExceptionClear();return false;}
+                return ok==JNI_TRUE;
+            });
+        return static_cast<jint>(result);
+    },1);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_nativePairedGroupProof(
+    JNIEnv* env,jclass,jstring logical,jstring bytes,jstring expected,jstring target,jstring stages) {
+    return guarded<jstring>([&]() -> jstring {
+        std::string path,json;
+        if(!read_jstring(env,logical,path)||!read_jstring(env,bytes,json)||json.size()>(16u<<20))return nullptr;
+        const auto catalog=[&](jstring input)->std::optional<material::PairedGroupCatalog> {
+            std::string rows;
+            constexpr std::size_t cap=32u<<20;
+            if(!read_jstring(env,input,rows)||rows.size()>cap)return {};
+            const auto list=proto::parse_json(rows,nullptr,{cap,12,8192});
+            if(!list||!list->is_array()||list->size()>4096)return {};
+            material::PairedGroupCatalog result;
+            for(const auto& row:list->as_array()) {
+                if(!row.is_array()||row.size()!=3||!row.at(0).is_string()||!row.at(1).is_string())return {};
+                const auto size=proto::json_int64(&row.at(2),-1);
+                if(size<0||(std::uint64_t)size>proto::kPairedSyncMaxFileBytes)return {};
+                auto id=paired_content(static_cast<std::uint64_t>(size),row.at(1).as_string());
+                if(!id.has_identity()||!result.emplace(row.at(0).as_string(),std::move(id)).second)return {};
+            }
+            return result;
+        };
+        const auto source=catalog(expected), destination=catalog(target), staged=catalog(stages);
+        if(!source||!destination||!staged)return nullptr;
+        const auto plan=material::plan_paired_group(path,json,*source,*destination,*staged,true);
+        if(!plan||plan->size()>41)return nullptr;
+        proto::JsonArray out;
+        for(const auto& member:*plan) {
+            if(member.path==path)continue;
+            out.push_back(proto::JsonValue::array({proto::JsonValue::string(member.path),
+                proto::JsonValue::string(member.selected.digest.qualified()),
+                proto::JsonValue::string(std::to_string(member.selected.size_bytes))}));
+        }
+        return make_jstring(env,proto::write_canonical(proto::JsonValue::array(std::move(out))));
+    },nullptr);
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_mergeTavernSettings(

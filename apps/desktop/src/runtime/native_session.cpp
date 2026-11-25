@@ -298,6 +298,8 @@ p::CapabilitySet NativeSession::advertised_capabilities() const {
     if (m_tasks != nullptr) capabilities.add("task.query");
     if (m_paired_sync_ready && m_paired_sync_handler && m_paired_sync_ready())
         capabilities.add(p::capability::kPairedSyncApplyV1);
+    if (m_paired_whole_ready && m_paired_whole_handler && m_paired_file_handler && m_paired_whole_ready())
+        capabilities.add(p::capability::kPairedWhole);
     return capabilities;
 }
 
@@ -606,6 +608,31 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         field_string(body, "task_id") == m_retired_receive_task.toStdString()) {
         const auto* stream = body.find("stream_id");
         if (stream && stream->as_int(-1) == static_cast<std::int64_t>(m_retired_receive_stream)) return;
+    }
+    if (body.find("paired_file")) {
+        p::PairedFileMessage message;
+        if (!p::paired_file_from_json(body,type,message)) {
+            send_error(envelope,p::ErrorCategory::kInvalidFrame,QStringLiteral("同步文件消息无效"));return;
+        }
+        if (!can_paired_whole() || !authorize_pairing()) {
+            send_error(envelope,p::ErrorCategory::kAuthorizationDenied,QStringLiteral("同步授权不可用"));return;
+        }
+        const auto handler=m_paired_file_handler;
+        handler(message);return;
+    }
+    if (body.find("paired_whole")) {
+        p::PairedWholeMessage message;
+        if (!p::paired_whole_from_json(body,type,message)) {
+            send_error(envelope,p::ErrorCategory::kInvalidFrame,QStringLiteral("同步消息无效"));
+            return;
+        }
+        if (!can_paired_whole() || !authorize_pairing()) {
+            send_error(envelope,p::ErrorCategory::kAuthorizationDenied,QStringLiteral("同步授权不可用"));
+            return;
+        }
+        const auto handler=m_paired_whole_handler;
+        handler(message);
+        return;
     }
     if (body.find("paired_sync")) {
         if (m_state != State::Ready || body.find("bootstrap")) {
@@ -1068,6 +1095,41 @@ bool NativeSession::send_paired_sync(p::PairedSyncMessage message) {
     QPointer<NativeSession> guard(this);
     send(type, body);
     return guard && m_state == State::Ready;
+}
+
+void NativeSession::set_paired_whole_endpoint(std::function<bool()> ready, PairedWholeHandler handler) {
+    m_paired_whole_ready=std::move(ready);
+    m_paired_whole_handler=std::move(handler);
+    if (m_state==State::Ready) report_capabilities();
+}
+
+bool NativeSession::can_paired_whole() const {
+    return m_state==State::Ready && m_local_confirmed && !m_bootstrap_live_hold &&
+        !m_bootstrap_pending && !m_local_capture && !m_local_capture_waiting && m_paired_whole_ready &&
+        m_paired_whole_handler && m_paired_file_handler && m_paired_whole_ready() &&
+        p::operation_available(m_remote_capabilities,p::capability::kPairedWhole);
+}
+
+bool NativeSession::send_paired_whole(p::PairedWholeMessage message) {
+    if (!can_paired_whole() || !authorize_pairing()) return false;
+    message.envelope=m_envelope;
+    message.envelope.task_id=message.id;
+    const auto body=p::paired_whole_to_json(message);
+    if (body.is_null()) return false;
+    QPointer<NativeSession> guard(this);
+    send(p::paired_whole_response(message.op)?p::MessageType::kTaskResult:p::MessageType::kTaskStatus,body);
+    return guard && m_state==State::Ready;
+}
+
+bool NativeSession::send_paired_file(p::PairedFileMessage message) {
+    if (!can_paired_whole() || !authorize_pairing()) return false;
+    message.envelope=m_envelope;
+    message.envelope.task_id=message.id;
+    const auto body=p::paired_file_to_json(message);
+    if (body.is_null()) return false;
+    QPointer<NativeSession> guard(this);
+    send(p::paired_file_response(message.op)?p::MessageType::kTaskResult:p::MessageType::kTaskStatus,body);
+    return guard && m_state==State::Ready;
 }
 
 bool NativeSession::serving() const { return m_serve != nullptr && m_serve->active; }

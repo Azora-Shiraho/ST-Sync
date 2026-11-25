@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QObject>
+#include <atomic>
+#include <memory>
 #include <QPointer>
 #include <QString>
 #include <functional>
@@ -16,6 +18,8 @@ class NativeConnectionDialog;
 class TavernRunner;
 class TaskController;
 class SyncPage;
+class NativeSession;
+class PairedWholeJob;
 
 // One application-level owner for connection/session/authorization state.
 // The persistent view still contains the existing protocol implementation;
@@ -59,7 +63,16 @@ signals:
 private:
     void applyPendingContext();
     void updatePairedSyncView();
+    void refreshWholeLease();
+    void startWhole();
     QWidget& m_window;
+    std::unique_ptr<PairedWholeJob> m_wholeJob;
+    QPointer<NativeSession> m_wholeSession;
+    std::shared_ptr<std::atomic_bool> m_wholeLease;
+    quint64 m_wholeGeneration{}, m_wholeIntent{};
+    QString m_wholeRoot, m_wholeInstance, m_wholeMaintenance;
+    QPointer<TavernRunner> m_wholeRunner;
+    bool m_wholeRelease = false;
     QString m_identityPath;
     QPointer<NativeConnectionDialog> m_dialog;
     QPointer<SyncPage> m_pairedSyncPage;

@@ -128,6 +128,9 @@ list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/paired_sync_incoming.cpp
     src/runtime/paired_sync_run.hpp
     src/runtime/paired_sync_run.cpp
+    src/runtime/paired_whole_scan.cpp
+    src/runtime/paired_whole_transfer.cpp
+    src/runtime/paired_whole_job.cpp
     src/runtime/paired_sync_whole_scope.hpp
     src/runtime/paired_sync_whole_scope.cpp)
 
@@ -325,6 +328,9 @@ endif()
 
 target_include_directories(stsync_desktop PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
+if(STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE)
+    target_compile_definitions(stsync_desktop PRIVATE STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE=1)
+endif()
 target_link_libraries(stsync_desktop
     PRIVATE
         stsync_desktop_support

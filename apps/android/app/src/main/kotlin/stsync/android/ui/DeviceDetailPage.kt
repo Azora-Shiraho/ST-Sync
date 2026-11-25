@@ -1,5 +1,6 @@
 package stsync.android.ui
 
+import stsync.android.PairedWholeEndpoint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -82,6 +83,14 @@ fun DeviceDetailPage(
             if (node.hasShare(peer)) {
                 RowDivider()
                 ListRow(title = "共享来源", subtitle = node.sharedPath(peer))
+            }
+            if (PairedWholeEndpoint.LIVE) {
+                RowDivider()
+                val permitted=node.hasWholeTavern(peer)
+                ListRow(title = if(permitted) "撤销内置酒馆同步" else "允许同步内置酒馆", onClick = {
+                    if(permitted){node.revokeWholeTavern(peer);shareError=null}
+                    else shareError=if(node.grantWholeTavernAfterConsent(peer)) null else "请先连接电脑并准备内置酒馆"
+                })
             }
             RowDivider()
             ListRow(

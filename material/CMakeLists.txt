@@ -3,6 +3,7 @@ add_library(stsync_material STATIC
     src/paired_account_path.cpp
     src/paired_group.cpp
     src/paired_inventory.cpp
+    src/paired_native_inventory.cpp
     src/paired_preferences.cpp
     src/settings_merge.cpp)
 

@@ -196,6 +196,7 @@ private:
     friend class ManagedSourcePause;
     friend class ManagedLiveSourceHold;
     friend struct ManagedSourcePauseTestAccess;
+    friend class NativeConnectionCoordinator;
     QString acquire_maintenance_owner();
     bool release_maintenance_owner(const QString& owner, std::function<void()> on_drained);
     bool owns_maintenance(const QString& owner) const;

@@ -18,6 +18,7 @@ import org.json.JSONObject
 import stsync.bridge.StsyncBridge
 import java.io.Closeable
 import java.io.DataInputStream
+import java.io.File
 import java.io.DataOutputStream
 import java.math.BigInteger
 import java.security.KeyPairGenerator
@@ -56,6 +57,12 @@ class NativeNode(private val context: Context) : AutoCloseable {
     )
 
     private val prefs = context.getSharedPreferences("native-pairs", Context.MODE_PRIVATE)
+    private val wholeEpochs = context.getSharedPreferences("paired-whole-epochs-v1", Context.MODE_PRIVATE)
+    private val wholeGrants = PairedWholeDataGrant(context)
+    private val wholeEndpoint = PairedWholeEndpoint(context)
+    private val wholeFiles = PairedWholeFiles(context)
+    private var wholeCapabilityRevision = 0L
+    private val wholeBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     private val shares = NativeShares(context)
     private val inbox = NativeInbox(context)
     private val pairedApplyBusy = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -290,6 +297,8 @@ class NativeNode(private val context: Context) : AutoCloseable {
         if (prefs.edit().remove(peerId).commit()) {
             runCatching { shares.remove(peerId) }
                 .onFailure { Log.w("STSYNC-NATIVE", "Grant cleanup failed after revocation", it) }
+            runCatching { wholeGrants.revoke(peerId) }
+            wholeEpochs.edit().remove(peerId).commit()
             names.edit().remove(peerId).apply()
             state.value = state.value.copy(
                 detail = "设备已移除，再次连接需要重新允许",
@@ -480,6 +489,135 @@ class NativeNode(private val context: Context) : AutoCloseable {
     }
 
     // ------------------------------------------------------- shared file source ---
+
+    // Invoked only from an explicit local 'allow sync for this Tavern' action.
+    @Synchronized
+    internal fun grantWholeTavernAfterConsent(expectedPeer: String): Boolean {
+        val link = session ?: return false
+        if (link.peerId != expectedPeer || !wholeAuthenticated(link)) return false
+        val epoch = wholeEpochs.getString(expectedPeer, null) ?: return false
+        return runCatching {
+            wholeGrants.grantAfterLocalConsent(expectedPeer, link.peerPin, epoch,
+                wholeGrants.observeActiveScope()) { wholeAuthenticated(link) }
+            link.sendControl(5, "", JSONObject()
+                .put("revision", (++wholeCapabilityRevision).toString())
+                .put("capabilities", capabilityArray()).put("required_capabilities", JSONArray()))
+            state.value=state.value.copy(sharesRevision=state.value.sharesRevision+1)
+            true
+        }.getOrDefault(false)
+    }
+
+    @Synchronized
+    internal fun revokeWholeTavern(peer: String) {
+        if (prefs.contains(peer)) wholeGrants.revoke(peer)
+        state.value=state.value.copy(sharesRevision=state.value.sharesRevision+1)
+    }
+
+    @Synchronized
+    internal fun hasWholeTavern(peer: String): Boolean {
+        val link=session?.takeIf { it.peerId==peer && wholeAuthenticated(it) } ?: return false
+        val epoch=wholeEpochs.getString(peer,null) ?: return false
+        return wholeGrants.current(peer,link.peerPin,epoch){wholeAuthenticated(link)}!=null
+    }
+
+    private fun wholeAuthenticated(link: Session): Boolean = synchronized(this) {
+        !stopped && session === link && state.value.connectedPeer == link.peerId &&
+            prefs.getString(link.peerId, null) == link.peerPin
+    }
+
+    private fun answerPairedWhole(link: Session, outer: JSONObject) {
+        val fileMessage = outer.has("paired_file")
+        val field = if (fileMessage) "paired_file" else "paired_whole"
+        val body = outer.getJSONObject(field)
+        if (!PairedWholeEndpoint.LIVE || PairedWholeEndpoint.CAPABILITY !in link.peerCapabilities ||
+            outer.getString("request_id") != link.requestId || !wholeAuthenticated(link)) {
+            link.sendError(5, "authorization_denied", false, "同步授权不可用")
+            return
+        }
+        fun reject(reason: String): JSONObject {
+            if (fileMessage) {
+                val isPush = body.getString("op") == "push"
+                return JSONObject().put("op", if (isPush) "ack" else "status")
+                    .put("id", body.getString("id")).put("status", "held").put("reason", reason)
+                    .put("source_snapshot", body.getString("source_snapshot")).put("binding", body.getJSONObject("binding"))
+                    .apply { if (isPush) put("offset", body.getString("offset")) }
+            }
+            return JSONObject().put("op", "reject").put("policy", PairedWholeEndpoint.POLICY)
+                .put("reason", reason).put("id", body.getString("id")).put("job", body.getString("job"))
+                .put("generation", body.getString("generation")).put("pc_mapping", body.getString("pc_mapping"))
+                .put("pc_root", body.getString("pc_root"))
+        }
+        fun answer(message: JSONObject) {
+            if (wholeAuthenticated(link))
+                link.sendControlEnvelope(13, body.getString("id"),
+                    JSONObject().put(field, message), link.requestId)
+        }
+        if (!wholeBusy.compareAndSet(false, true)) { answer(reject("service_busy")); return }
+        val worker = Thread({
+            var released = false
+            fun send(value: JSONObject) {
+                released=true
+                wholeBusy.set(false)
+                answer(value)
+            }
+            try {
+                val epoch = wholeEpochs.getString(link.peerId, null)
+                val grant = synchronized(this) {
+                    epoch?.let { value -> wholeGrants.current(link.peerId, link.peerPin, value) {
+                        wholeAuthenticated(link)
+                    } }
+                }
+                if (epoch == null || grant == null) { send(reject("scope_changed")); return@Thread }
+                val scope = PairedWholeEndpoint.Scope(link.peerId, link.peerPin, epoch, grant)
+                fun current(): Boolean = synchronized(this) {
+                    wholeAuthenticated(link) && wholeEpochs.getString(link.peerId, null) == epoch &&
+                        wholeGrants.current(link.peerId, link.peerPin, epoch) { wholeAuthenticated(link) } == grant
+                }
+                fun stoppedNow(): Boolean = EmbeddedHost.snapshot(context).let { host ->
+                    host.state == "stopped" && host.desiredState == "stopped" &&
+                        host.processId == null && !host.httpReady
+                }
+                if (body.getString("op") != "result_query") {
+                    val host = EmbeddedHost.snapshot(context)
+                    if (!stoppedNow() || EmbeddedHost.ready(host.port)) {
+                        send(reject("runtime_active")); return@Thread
+                    }
+                }
+                val persistAuthorized: ((() -> Unit) -> Unit) = { commit -> synchronized(this) {
+                    require(current())
+                    commit()
+                } }
+                val message = if (fileMessage) {
+                    val authority = wholeEndpoint.fileAuthorization(scope, ::current, ::stoppedNow)
+                    if (authority == null) reject("scope_changed")
+                    else wholeFiles.operate(body, authority, persistAuthorized)
+                } else wholeEndpoint.resolve(outer, scope, ::current, ::stoppedNow,
+                    commitAuthorized = persistAuthorized,
+                    cleanFinishAllowed = { job, partial -> wholeFiles.permitsSeal(scope, job, partial) })
+                if (fileMessage && dropPairedQaReply(body, message)) {
+                    link.close()
+                } else send(message)
+            } catch (_: Exception) {
+                if(!released) runCatching { send(reject("storage_unavailable")) }
+            } finally { if(!released) wholeBusy.set(false) }
+        }, "stsync-whole-sync").apply { isDaemon = true }
+        try { worker.start() } catch (_: Exception) {
+            wholeBusy.set(false); answer(reject("service_busy"))
+        }
+    }
+
+    // Local, one-shot acceptance fixture only. No protocol message or normal
+    // application build can set this marker. The committed file and receipt
+    // must already exist before the authenticated session is cut.
+    private fun dropPairedQaReply(command: JSONObject, result: JSONObject): Boolean {
+        if (!BuildConfig.PAIRED_WHOLE_CANDIDATE || command.optString("op") != "apply" ||
+            result.optString("status") != "applied") return false
+        val gate = File(context.filesDir, ".paired-qa-drop-after-apply")
+        if (!gate.isFile || java.nio.file.Files.isSymbolicLink(gate.toPath()) || gate.length() !in 1..1024)
+            return false
+        val expect = gate.readText(Charsets.UTF_8).trim()
+        return expect == command.getJSONObject("binding").getString("path") && gate.delete()
+    }
 
     private fun serveManifest(link: Session, base: Status) {
         val peerId = link.peerId
@@ -902,7 +1040,10 @@ class NativeNode(private val context: Context) : AutoCloseable {
             require(pairConfirm.type == 4 && pairConfirm.control != null) { "配对确认缺失" }
             synchronized(this@NativeNode) {
                 require(!stopped && session === this@Session)
+                val prior = prefs.getString(peerId, null)
                 require(prefs.edit().putString(peerId, peerPin).commit())
+                if (prior == null || wholeEpochs.getString(peerId, null) == null)
+                    require(wholeEpochs.edit().putString(peerId, java.util.UUID.randomUUID().toString()).commit())
                 names.edit().putString(peerId, peerName).putLong("last:" + peerId, System.currentTimeMillis()).apply()
                 state.value = base.copy(
                     detail = "已连接", peers = prefs.all.keys.sorted(), connectedPeer = peerId,
@@ -989,6 +1130,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                         }
                         "task_result" -> push.onTaskResult(body)
                         "task_status" -> when {
+                            body.has("paired_whole") || body.has("paired_file") -> answerPairedWhole(this, body)
                             body.has("paired_sync") -> answerPairedSync(this, body)
                             body.optString("request") == "query" -> answerTaskQuery(this, body)
                         }
@@ -1130,7 +1272,8 @@ class NativeNode(private val context: Context) : AutoCloseable {
             NativePush.CAPABILITY_TASK_QUERY,
             BootstrapProtocol.SCOPE_CAPABILITY,
         ) + (if (BootstrapProtocol.ENABLED) BootstrapProtocol.SUPPORTED_CAPABILITIES else emptySet()) +
-            (if (PairedSyncWire.ENABLED) setOf(PairedSyncWire.CAPABILITY) else emptySet()),
+            (if (PairedSyncWire.ENABLED) setOf(PairedSyncWire.CAPABILITY) else emptySet()) +
+            (if (PairedWholeEndpoint.LIVE) setOf(PairedWholeEndpoint.CAPABILITY) else emptySet()),
     )
 
     companion object {

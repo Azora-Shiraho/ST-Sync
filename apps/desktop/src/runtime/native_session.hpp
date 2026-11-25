@@ -20,6 +20,8 @@
 #include "runtime/native_task_store.hpp"
 #include "stsync/protocol/messages.hpp"
 #include "stsync/protocol/paired_sync.hpp"
+#include "stsync/protocol/paired_whole.hpp"
+#include "stsync/protocol/paired_file.hpp"
 #include "stsync/core/sha256.hpp"
 
 namespace stsync::desktop {
@@ -122,6 +124,13 @@ public:
     void set_paired_sync_endpoint(std::function<bool()> ready, PairedSyncHandler handler);
     bool can_paired_sync() const;
     bool send_paired_sync(stsync::protocol::PairedSyncMessage message);
+    using PairedWholeHandler = std::function<void(const stsync::protocol::PairedWholeMessage&)>;
+    void set_paired_whole_endpoint(std::function<bool()> ready, PairedWholeHandler);
+    bool can_paired_whole() const;
+    using PairedFileHandler = std::function<void(const stsync::protocol::PairedFileMessage&)>;
+    void set_paired_file_endpoint(PairedFileHandler handler) { m_paired_file_handler=std::move(handler); }
+    bool send_paired_file(stsync::protocol::PairedFileMessage);
+    bool send_paired_whole(stsync::protocol::PairedWholeMessage);
     const QString& received_root_id() const { return m_root_id; }
     bool serving() const;
     QString serving_task_id() const;
@@ -251,6 +260,9 @@ private:
     stsync::protocol::CapabilitySet m_remote_capabilities;
     std::function<bool()> m_paired_sync_ready;
     PairedSyncHandler m_paired_sync_handler;
+    std::function<bool()> m_paired_whole_ready;
+    PairedWholeHandler m_paired_whole_handler;
+    PairedFileHandler m_paired_file_handler;
     Manifest m_manifest;
     std::set<std::string> m_manifest_seen;
     QString m_root_id, m_transfer_error;

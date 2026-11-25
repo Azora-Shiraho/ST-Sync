@@ -117,6 +117,40 @@ object StsyncBridge {
     @JvmStatic
     external fun canonicalizeJson(json: ByteArray?): String?
 
+    @JvmStatic
+    external fun nativePairedRoster(dataRoot: String, authorized: java.util.function.BooleanSupplier): String?
+
+    @JvmStatic
+    external fun nativePairedInventory(dataRoot: String, roster: String, matched: String,
+                                       authorized: java.util.function.BooleanSupplier): String?
+
+    @JvmStatic
+    external fun nativePairedInventoryId(pcMapping: String, pcRoot: String, phoneMapping: String, phoneRoot: String,
+                                         phone: Boolean, matched: String, rows: String, held: Int): String?
+
+    @JvmStatic
+    external fun nativePairedRoute(path: String): Int
+
+    @JvmStatic
+    external fun nativePairedRawId(dataRoot: String, path: String,
+                                    authorized: java.util.function.BooleanSupplier): String?
+
+    @JvmStatic
+    external fun nativePairedStream(dataRoot: String, path: String, size: Long, digest: String,
+                                      authorized: java.util.function.BooleanSupplier,
+                                      sink: java.util.function.Consumer<ByteArray>): Boolean
+
+    @JvmStatic
+    external fun nativePairedCommit(dataRoot: String, path: String, oldSize: Long, oldDigest: String,
+                                      size: Long, digest: String, stage: String, backups: String,
+                                      operation: String, group: Boolean,
+                                      authorized: java.util.function.BooleanSupplier,
+                                      arm: java.util.function.Predicate<String>): Int
+
+    @JvmStatic
+    external fun nativePairedGroupProof(path: String, groupJson: String, expected: String,
+                                         target: String, stages: String): String?
+
     // Paired settings are a distinct typed transfer, never the raw file.
     // Callers must bind the logical path to the pinned account and root.
     @JvmStatic

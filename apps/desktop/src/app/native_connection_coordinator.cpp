@@ -2,6 +2,11 @@
 #include "pages/native_connection_dialog.hpp"
 #include "pages/sync_page.hpp"
 #include "runtime/verification_policy.hpp"
+#include "runtime/paired_whole_job.hpp"
+#include "runtime/paired_sync_whole_scope.hpp"
+#include "runtime/tavern_runner.hpp"
+#include "engine/toolchain.hpp"
+#include <QMessageBox>
 #include <QDateTime>
 #include <QTimeZone>
 #include <QDir>
@@ -21,11 +26,16 @@ NativeConnectionCoordinator::NativeConnectionCoordinator(QWidget& window, QObjec
     auto* timer = new QTimer(this);
     timer->setInterval(100);
     connect(timer, &QTimer::timeout, this, &NativeConnectionCoordinator::applyPendingContext);
+    connect(timer, &QTimer::timeout, this, &NativeConnectionCoordinator::refreshWholeLease);
     timer->start();
 }
 NativeConnectionCoordinator::~NativeConnectionCoordinator() {
     QObject::disconnect(m_ownerDestroyed);
     m_completion = {};
+    if (m_wholeLease) m_wholeLease->store(false);
+    m_wholeJob.reset();
+    if (m_wholeRunner && !m_wholeMaintenance.isEmpty())
+        m_wholeRunner->release_maintenance_owner(m_wholeMaintenance,{});
     delete m_dialog.data();
 }
 QString NativeConnectionCoordinator::defaultIdentityPath() {
@@ -66,17 +76,124 @@ NativeConnectionDialog* NativeConnectionCoordinator::dialog() {
 }
 void NativeConnectionCoordinator::setPairedSyncPage(SyncPage* page) {
     m_pairedSyncPage = page;
+#if defined(STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE)
+    if (page && !verification::is_offline()) page->setPairedSyncHandlers({
+        [this]{startWhole();}, [this]{if(m_wholeJob)m_wholeJob->cancel();}, [this]{startWhole();},
+        [this](const auto& task,const auto& choices){if(m_wholeJob)m_wholeJob->choose(task,choices);}
+    });
+#endif
     updatePairedSyncView();
 }
 
 void NativeConnectionCoordinator::updatePairedSyncView() {
     if (!m_pairedSyncPage || verification::is_offline()) return;
     PairedSyncViewState view;
+#if defined(STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE)
+    if (auto* session=m_dialog?m_dialog->authenticatedSession():nullptr) {
+        if (m_wholeJob && m_wholeSession==session) return;
+        if (session->peer_can(protocol::capability::kPairedWhole)) {
+            view.phase=PairedSyncPhase::kReady; view.canStart=true;
+            m_pairedSyncPage->setPairedSyncView(view); return;
+        }
+    }
+#endif
     // Staging and pairing alone are not enough to enable this action. Until
     // batch save/stop, verified local scope and durable recovery have owners,
     // advertise no live capability, show no write action and leave tools intact.
     if (m_dialog && m_dialog->authenticated()) view.message = QStringLiteral("双向同步尚未就绪");
     m_pairedSyncPage->setPairedSyncView(view);
+}
+
+void NativeConnectionCoordinator::refreshWholeLease() {
+#if defined(STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE)
+    if (m_wholeRelease && m_wholeRunner && (!m_wholeJob || !m_wholeJob->localWriterBusy())) {
+        if (!m_wholeMaintenance.isEmpty())
+            m_wholeRunner->release_maintenance_owner(m_wholeMaintenance,{});
+        m_wholeMaintenance.clear();m_wholeRunner.clear();m_wholeRelease=false;
+        if(m_wholeLease)m_wholeLease->store(false);
+    }
+    if (!m_wholeLease || !m_wholeLease->load()) return;
+    if (!m_wholeRunner || !m_wholeRunner->owns_maintenance(m_wholeMaintenance) || !m_runner || !m_wholeSession || m_wholeSession->state()!=NativeSession::State::Ready ||
+        !m_runner->spec() || m_runner->busy() || m_runner->start_pending() || m_runner->stop_pending()) {
+        m_wholeLease->store(false);m_wholeRelease=true;
+        if(m_wholeJob&&(!m_wholeSession||m_wholeSession->state()!=NativeSession::State::Ready))
+            m_wholeJob->connectionLost();
+        return;
+    }
+    const auto state=m_runner->status();
+    const auto& spec=*m_runner->spec();
+    if (state.state!=InstanceState::kStopped || state.process_live || state.service_reachable ||
+        state.generation!=m_wholeGeneration || state.intent_version!=m_wholeIntent ||
+        QString::fromStdString(spec.instance_id)!=m_wholeInstance ||
+        QString::fromStdString(spec.data_directory)!=m_wholeRoot) {
+        m_wholeLease->store(false);m_wholeRelease=true;
+    }
+#endif
+}
+void NativeConnectionCoordinator::startWhole() {
+#if defined(STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE)
+    auto* session=m_dialog?m_dialog->authenticatedSession():nullptr;
+    const auto denied=[this](QString message) {
+        if(m_pairedSyncPage){PairedSyncViewState v;v.phase=PairedSyncPhase::kBlocked;
+            v.message=std::move(message);m_pairedSyncPage->setPairedSyncView(v);}
+    };
+    if(!session||!session->peer_can(protocol::capability::kPairedWhole)||m_shuttingDown||
+       m_generation||!m_runner||!m_runner->spec()||!verification::network_allowed()){
+        denied(QStringLiteral("同步连接尚未就绪"));return;
+    }
+    auto stopped=[this]{
+        if(!m_runner||!m_runner->spec()||m_runner->busy()||m_runner->start_pending()||m_runner->stop_pending())return false;
+        auto state=m_runner->status(); return state.state==InstanceState::kStopped&&
+            !state.process_live&&!state.service_reachable&&m_runner->spec()->port!=0;
+    };
+    if(!stopped()){denied(QStringLiteral("请先保存并关闭酒馆"));return;}
+    refreshWholeLease();
+    if(!m_wholeJob||!m_wholeLease||!m_wholeLease->load()){
+        if(!m_runner->can_reconfigure()){
+            denied(QStringLiteral("请先保存并关闭酒馆"));return;
+        }
+        const QPointer<NativeSession> same(session);
+        const auto spec=*m_runner->spec();
+        const auto initial=m_runner->status();
+        if(QMessageBox::question(&m_window,QStringLiteral("同步酒馆"),
+           QStringLiteral("请先保存并关闭两端的酒馆页面。同步仅写入已配对设备的内置或受管酒馆资料。"),
+           QMessageBox::Ok|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Ok)return;
+        if(!same||same!=m_dialog->authenticatedSession()||!stopped()||!m_runner->can_reconfigure()||
+           m_runner->spec()->instance_id!=spec.instance_id||m_runner->spec()->data_directory!=spec.data_directory)return;
+        auto now=m_runner->status();
+        if(now.generation!=initial.generation||now.intent_version!=initial.intent_version)return;
+        const auto root=QString::fromStdString(spec.data_directory);
+        const auto instance=QString::fromStdString(spec.instance_id);
+        const auto privateRoot=QDir(QFileInfo(m_identityPath).absolutePath()).filePath(QStringLiteral("whole-sync"));
+        PairedWholeScopeStore grants(privateRoot);
+        QString error;
+        auto saved=grants.resolve(session->peer_id(),instance,root,&error);
+        if(!saved&&grants.grant(session->peer_id(),instance,root,&error))
+            saved=grants.resolve(session->peer_id(),instance,root,&error);
+        if(!saved){denied(QStringLiteral("同步范围不可用"));return;}
+        m_wholeMaintenance=m_runner->acquire_maintenance_owner();
+        if(m_wholeMaintenance.isEmpty()){denied(QStringLiteral("酒馆正在处理操作"));return;}
+        m_wholeRunner=m_runner;
+        if(m_wholeLease)m_wholeLease->store(false);
+        m_wholeLease=std::make_shared<std::atomic_bool>(true);
+        m_wholeGeneration=now.generation;m_wholeIntent=now.intent_version;
+        m_wholeInstance=instance;m_wholeRoot=root;m_wholeSession=session;
+        auto flag=m_wholeLease;auto pin=saved->pinnedRoot;
+        const auto rooted=path_from_utf8(root.toStdString()).lexically_normal();
+        if(!m_wholeJob)m_wholeJob=std::make_unique<PairedWholeJob>();
+        if(!m_wholeJob->attach(*session,{saved->mappingId.toStdString(),saved->rootId.toStdString(),
+            root.toStdString(),QDir(privateRoot).filePath(saved->mappingId),
+            [flag,pin,rooted]{return flag->load()&&pin&&pin->matches(rooted);}},[this](const auto& view){
+                if(m_dialog)m_dialog->holdPairedSyncStage(view.phase==PairedSyncPhase::kChecking||
+                    view.phase==PairedSyncPhase::kApplying||view.phase==PairedSyncPhase::kConflicts);
+                if(view.phase==PairedSyncPhase::kCompleted||view.phase==PairedSyncPhase::kBlocked||
+                    view.phase==PairedSyncPhase::kRetry)m_wholeRelease=true;
+                if(m_pairedSyncPage)m_pairedSyncPage->setPairedSyncView(view);
+            })){m_wholeRelease=true; denied(QStringLiteral("同步范围已变化"));return;}
+    }
+    m_wholeRelease=false;
+    if(!m_wholeJob->retry()&&!m_wholeJob->start())m_wholeRelease=true;
+#endif
 }
 
 bool NativeConnectionCoordinator::preparePairedIncoming(QObject* owner, const QString& instanceId,
@@ -169,6 +286,8 @@ void NativeConnectionCoordinator::setTaskController(TaskController* tasks) {
     if(m_dialog)m_dialog->setTaskController(tasks);
 }
 void NativeConnectionCoordinator::setDeploymentContext(const Profile& profile, TavernRunner* runner) {
+    if(m_wholeLease)m_wholeLease->store(false);
+    if(m_wholeRunner)m_wholeRelease=true;
     if(m_dialog)m_dialog->invalidateCaptureAuthorization();
     m_profile = profile; m_runner = runner; m_contextPending = true;
     applyPendingContext();
@@ -248,6 +367,8 @@ void NativeConnectionCoordinator::cancelSetupReceive(QObject* owner, quint64 gen
     if (m_dialog) m_dialog->finishReceiveLease(generation, true);
 }
 void NativeConnectionCoordinator::beginApplicationExit() {
+    if(m_wholeLease)m_wholeLease->store(false);
+    if(m_wholeJob)m_wholeJob->detach();
     cancelPairedIncoming();
     m_shuttingDown = true;
     if (m_dialog) m_dialog->beginApplicationExit();
