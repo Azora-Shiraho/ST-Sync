@@ -162,13 +162,20 @@ struct Node {
     Stat stat;
 };
 
-std::optional<Node> open_node(const fs::path& path, const Node* parent, bool directory) {
+std::optional<Node> open_node(const fs::path& path, const Node* parent, bool directory,
+                              [[maybe_unused]] bool search_only = false) {
 #ifdef _WIN32
     (void)parent;
     auto handle = std::make_shared<Handle>(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | (directory ? FILE_SHARE_WRITE : 0),
         nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | (directory ? FILE_FLAG_BACKUP_SEMANTICS : FILE_FLAG_SEQUENTIAL_SCAN), nullptr));
 #else
-    const auto flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (directory ? O_DIRECTORY : 0);
+    auto flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (directory ? O_DIRECTORY : 0);
+#if defined(__ANDROID__)
+    // Android's app UID can traverse, but cannot list, system-owned ancestors
+    // such as /data and /data/user/0. Retain a no-follow search handle there;
+    // the data root and mutation directories still use ordinary read handles.
+    if (directory && search_only) flags = O_PATH | O_NOFOLLOW | O_CLOEXEC | O_DIRECTORY;
+#endif
     auto handle = std::make_shared<Handle>(parent ? ::openat(parent->handle->value, path.filename().c_str(), flags)
                                                 : ::open(path.c_str(),flags));
 #endif
@@ -189,13 +196,13 @@ std::optional<std::vector<Node>> root_chain(std::string_view root) {
         return std::nullopt;
     std::vector<Node> chain;
     auto path = absolute.root_path();
-    auto start = open_node(path,nullptr,true);
+    auto start = open_node(path,nullptr,true,true);
     if (!start) return std::nullopt;
     chain.push_back(std::move(*start));
     for (const auto& part : absolute.relative_path()) {
         if (part.empty() || part == "." || part == ".." || chain.size() > 64) return std::nullopt;
         path /= part;
-        auto next = open_node(path,&chain.back(),true);
+        auto next = open_node(path,&chain.back(),true,path != absolute);
         if (!next) return std::nullopt;
         chain.push_back(std::move(*next));
     }
@@ -204,7 +211,7 @@ std::optional<std::vector<Node>> root_chain(std::string_view root) {
 
 bool names_match(const std::vector<Node>& chain) {
     for (std::size_t i=0;i<chain.size();++i) {
-        auto next = open_node(chain[i].path,i ? &chain[i-1] : nullptr,true);
+        auto next = open_node(chain[i].path,i ? &chain[i-1] : nullptr,true,i + 1 < chain.size());
         if (!next || next->stat.id != chain[i].stat.id) return false;
     }
     return true;
