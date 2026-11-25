@@ -65,6 +65,8 @@ PairedInventoryResult assemble_paired_inventory(
                 return {{}, E::kUnsafeName};
         }
         if (!regular) continue;  // scan attests directories, not redirects/special files
+        // SillyTavern stores its session-signing key at the data root. Keep it device-local.
+        if (observation.rootRelativePath == "cookie-secret.txt") continue;
         const auto path = "data/" + observation.rootRelativePath;
         const auto route = paired_account_path(path);
         if (!route || route->route == R::kHeld || !accounts.contains(route->account)) {
