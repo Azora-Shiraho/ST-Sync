@@ -370,11 +370,16 @@ std::optional<BaselineHistory> history_from_json(const protocol::JsonValue& valu
 }
 
 std::optional<core::Baseline> load_baseline_file(const std::filesystem::path& path) {
-    std::string text;
-    if (!read_file(path, &text, nullptr)) {
-        return std::nullopt;
-    }
-    const auto parsed = protocol::parse_json(text, nullptr);
+    std::error_code ec;
+    const auto size = fs::file_size(path, ec);
+    if (ec || size > kMaxBaselineBytes) return std::nullopt;
+    std::ifstream input(path, std::ios::binary);
+    if (!input) return std::nullopt;
+    std::string text(static_cast<std::size_t>(size), char{0});
+    if (!input.read(text.data(), static_cast<std::streamsize>(size)) ||
+        input.peek() != std::char_traits<char>::eof() || input.bad()) return std::nullopt;
+    const auto parsed = protocol::parse_json(text, nullptr,
+        {kMaxBaselineBytes, protocol::kMaxJsonDepth, protocol::kMaxJsonStringBytes});
     if (!parsed) {
         return std::nullopt;
     }
