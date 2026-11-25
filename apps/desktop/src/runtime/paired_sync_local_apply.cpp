@@ -7,6 +7,7 @@
 
 #include "engine/toolchain.hpp"
 #include "stsync/core/relative_path.hpp"
+#include "stsync/material/paired_account_path.hpp"
 
 namespace stsync::desktop {
 namespace p = stsync::protocol;
@@ -49,6 +50,12 @@ DeploymentReceipt executePairedLocalApply(
     if (failure) failure->clear();
     const auto& b = incoming.binding;
     const auto& record = incoming.stage;
+    const auto route = material::paired_account_path(b.path);
+    if (!route || route->route != material::PairedMaterialRoute::kCopy ||
+        !scope.accountCurrent || !scope.accountCurrent(route->account))
+        return blocked(QStringLiteral("资料暂不能写入"));
+    const auto owner = QString::fromUtf8(route->account.data(), static_cast<qsizetype>(route->account.size()));
+    const auto relativeFile = QString::fromUtf8(route->relative.data(), static_cast<qsizetype>(route->relative.size()));
     if (!pending.target_is_local || pending.peer != scope.peer || pending.scope != scope.scopeId ||
         pending.request.binding != b || pending.request.op != p::PairedSyncOp::kApply ||
         !p::validate_paired_sync(pending.request) ||
@@ -65,6 +72,7 @@ DeploymentReceipt executePairedLocalApply(
 
     if (saved.batch().batchId.toStdString() != b.job_id ||
         saved.batch().absoluteDataRoot != scope.authorizedDataRoot ||
+        scope.exactTargetScope != QDir(scope.authorizedDataRoot).filePath(owner) ||
         !canonical_directory(scope.authorizedDataRoot) || !canonical_directory(scope.exactTargetScope) ||
         !canonical_directory(scope.verifiedStageRoot) || scope.privateJournalRoot.empty() ||
         !scope.privateJournalRoot.is_absolute())
@@ -84,12 +92,12 @@ DeploymentReceipt executePairedLocalApply(
     const auto uncoupled = core::normalize_relative_path(relative.toStdString(), core::PathRules::windows());
     if (!uncoupled.ok() || uncoupled.path.value != relative.toStdString() ||
         !staged.isFile() || staged.isSymLink() || QDir::cleanPath(expectedStage) != staged.canonicalFilePath() ||
-        !scope.validatedMaterial(record.path, staged.canonicalFilePath()))
+        !scope.validatedMaterial(relativeFile, staged.canonicalFilePath()))
         return blocked(QStringLiteral("资料路径或格式不符"));
 
     DeployGateInput input;
     input.task = {b.operation_id, record.task_id.toStdString(), scope.scopeId.toStdString(),
-        scope.peer.toStdString(), scope.mappingId.toStdString(), relative.toStdString(), b.path,
+        scope.peer.toStdString(), scope.mappingId.toStdString(), relative.toStdString(), relativeFile.toStdString(),
         b.content->size, b.content->digest.substr(7), staged.canonicalFilePath().toStdString(),
         recordTime.toStdString()};
     input.association = {true, true, true, scope.mappingId.toStdString(), {}};
@@ -104,7 +112,7 @@ DeploymentReceipt executePairedLocalApply(
               core::ContentDigest::from_hex(b.expected_target->digest.substr(7)), 0})
         : core::EntrySnapshot::absent();
     options.paired_write_scope_current = [&] {
-        return scope.authorityCurrent() && same_stopped(current(), saved) &&
+        return scope.authorityCurrent() && scope.accountCurrent(route->account) && same_stopped(current(), saved) &&
                (!cancelled || !cancelled());
     };
     if (!options.paired_write_scope_current()) return blocked(QStringLiteral("同步授权已变化"));

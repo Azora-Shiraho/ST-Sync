@@ -19,7 +19,10 @@ struct PairedLocalScope {
     // The operation owner must keep the authenticated pair, pinned object
     // identities and a locally owned writer exclusion current while applying.
     std::function<bool()> authorityCurrent;
-    std::function<bool(const QString& path, const QString& stagedFile)> validatedMaterial;
+    std::function<bool(const QString& accountRelativePath, const QString& stagedFile)> validatedMaterial;
+    // Must check the account registry and matching paired owner, not just
+    // whether a directory bearing that handle happens to exist.
+    std::function<bool(std::string_view account)> accountCurrent;
 };
 
 // Worker route for one staged incoming item, after the application's genuine

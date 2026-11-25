@@ -27,6 +27,9 @@ constexpr const char* kBaselineDirectory = ".stsync";
 constexpr const char* kBaselinesSubdirectory = "baselines";
 constexpr const char* kHistoryFile = "history.json";
 constexpr std::uint32_t kHistorySchema = 1;
+// On-disk state is not a control frame. A 4,096-path paired inventory with
+// maximum-length portable paths cannot round trip under the 256 KiB frame cap.
+constexpr std::size_t kMaxBaselineBytes = 32 * 1024 * 1024;
 
 std::string sanitize_mapping_id(const std::string& mapping_id) {
     std::string result;
@@ -380,6 +383,7 @@ std::optional<core::Baseline> load_baseline_file(const std::filesystem::path& pa
 
 bool save_baseline_file(const std::filesystem::path& path, const core::Baseline& baseline) {
     const std::string text = protocol::write_canonical(baseline_to_json(baseline));
+    if (text.size() > kMaxBaselineBytes) return false;
     return write_file_atomic(path, text, nullptr);
 }
 

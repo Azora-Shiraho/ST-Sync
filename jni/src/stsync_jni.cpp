@@ -39,6 +39,8 @@
 #include "stsync/core/relative_path.hpp"
 #include "stsync/core/tavern_layout.hpp"
 #include "stsync/material/group_bundle.hpp"
+#include "stsync/material/paired_account_path.hpp"
+#include "stsync/material/paired_preferences.hpp"
 #include "stsync/material/settings_merge.hpp"
 #include "stsync/jni/status.hpp"
 #include "stsync/protocol/frame.hpp"
@@ -1156,6 +1158,59 @@ extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_canonicaliz
             return make_jstring(env, proto::write_canonical(*parsed));
         },
         nullptr);
+}
+
+namespace {
+namespace material = stsync::material;
+
+std::optional<material::PairedPreferenceKind> preference_kind(JNIEnv* env, jstring path) {
+    std::string wire;
+    if (!read_jstring(env, path, wire)) return std::nullopt;
+    const auto scope = material::paired_account_path(wire);
+    if (scope && scope->route == material::PairedMaterialRoute::kSettings)
+        return material::PairedPreferenceKind::kSettings;
+    if (scope && scope->route == material::PairedMaterialRoute::kOpenAiPreset)
+        return material::PairedPreferenceKind::kOpenAiPreset;
+    set_failure(jni::BridgeStatus::kInvalidArgument, "not a paired preference path");
+    return std::nullopt;
+}
+
+jbyteArray preference_result(JNIEnv* env, const std::optional<std::string>& result) {
+    if (!result) {
+        set_failure(jni::BridgeStatus::kJsonRejected, "unsupported paired preference document");
+        return nullptr;
+    }
+    return make_bytes(env, reinterpret_cast<const std::uint8_t*>(result->data()), result->size());
+}
+
+bool read_preference_bytes(JNIEnv* env, jbyteArray input, jsize limit, std::vector<std::uint8_t>& bytes) {
+    if (input && env->GetArrayLength(input) > limit) {
+        set_failure(jni::BridgeStatus::kInvalidArgument, "paired preference document exceeds the limit");
+        return false;
+    }
+    return read_bytes(env, input, bytes);
+}
+}  // namespace
+
+extern "C" JNIEXPORT jbyteArray JNICALL Java_stsync_bridge_StsyncBridge_projectPairedPreferences(
+    JNIEnv* env, jclass, jstring path, jbyteArray input) {
+    return guarded<jbyteArray>([&]() -> jbyteArray {
+        const auto kind = preference_kind(env, path);
+        std::vector<std::uint8_t> bytes;
+        if (!kind || !read_preference_bytes(env, input, 16 * 1024 * 1024, bytes)) return nullptr;
+        return preference_result(env, material::project_paired_preferences(*kind, bytes_view(bytes)));
+    }, nullptr);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL Java_stsync_bridge_StsyncBridge_applyPairedPreferences(
+    JNIEnv* env, jclass, jstring path, jbyteArray target, jbyteArray portable) {
+    return guarded<jbyteArray>([&]() -> jbyteArray {
+        const auto kind = preference_kind(env, path);
+        std::vector<std::uint8_t> local, received;
+        if (!kind || !read_preference_bytes(env, target, 16 * 1024 * 1024, local) ||
+            !read_preference_bytes(env, portable, 4096, received)) return nullptr;
+        return preference_result(env, material::apply_paired_preferences(*kind, bytes_view(local), bytes_view(received)));
+    }, nullptr);
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_mergeTavernSettings(

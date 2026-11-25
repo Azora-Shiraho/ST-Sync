@@ -1,5 +1,9 @@
 add_library(stsync_material STATIC
     src/group_bundle.cpp
+    src/paired_account_path.cpp
+    src/paired_group.cpp
+    src/paired_inventory.cpp
+    src/paired_preferences.cpp
     src/settings_merge.cpp)
 
 add_library(stsync::material ALIAS stsync_material)

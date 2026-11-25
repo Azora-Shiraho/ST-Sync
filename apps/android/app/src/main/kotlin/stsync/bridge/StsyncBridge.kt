@@ -117,6 +117,15 @@ object StsyncBridge {
     @JvmStatic
     external fun canonicalizeJson(json: ByteArray?): String?
 
+    // Paired settings are a distinct typed transfer, never the raw file.
+    // Callers must bind the logical path to the pinned account and root.
+    @JvmStatic
+    external fun projectPairedPreferences(path: String, localJson: ByteArray): ByteArray?
+
+    @JvmStatic
+    external fun applyPairedPreferences(path: String, targetJson: ByteArray,
+                                        portable: ByteArray): ByteArray?
+
     @JvmStatic
     external fun mergeTavernSettings(baselineJson: String, targetJson: String,
                                      incomingJson: String, resolutionsJson: String): String?

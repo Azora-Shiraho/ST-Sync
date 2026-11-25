@@ -1,4 +1,5 @@
 #include "runtime/paired_sync_incoming.hpp"
+#include "stsync/material/paired_account_path.hpp"
 
 #include <QDir>
 #include <QFileInfo>
@@ -33,7 +34,9 @@ bool PairedSyncIncoming::begin(NativeSession& session, const QString& private_pa
     std::uint64_t sum = 0;
     for (auto& binding : expected) {
         const auto* item = session.manifest().find(binding.path);
-        if (!binding.content || binding.generation != generation || binding.job_id != job ||
+        const auto route = material::paired_account_path(binding.path);
+        if (!route || route->route != material::PairedMaterialRoute::kCopy ||
+            !binding.content || binding.generation != generation || binding.job_id != job ||
             !ids.emplace(binding.operation_id).second || !paths.emplace(binding.path).second ||
             binding.content->size > p::kPairedSyncMaxFileBytes || !item ||
             item->size_bytes != binding.content->size || "sha256:" + item->digest != binding.content->digest ||

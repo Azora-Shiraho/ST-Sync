@@ -127,6 +127,22 @@ PairedPlanAction actionFor(const core::ItemStates& states) {
 
 }  // namespace
 
+PairedManifest pairedManifestFromInventory(std::string rootId, std::string scopeId,
+                                            const material::PairedInventoryResult& input) {
+    PairedManifest result;
+    result.rootId = std::move(rootId);
+    result.scopeId = std::move(scopeId);
+    if (!input.inventory || input.error != material::PairedInventoryError::kNone) return result;
+    for (const auto& item : input.inventory->entries) {
+        result.entries.push_back({item.path, true, item.portableIdentity.size_bytes,
+            item.portableIdentity.digest.qualified(), item.portableIdentity.mtime_ns});
+    }
+    result.heldItems = input.inventory->held;
+    result.portablePolicy = kPairedPortablePolicy;
+    result.complete = true;
+    return result;
+}
+
 PairedSyncPlan planPairedSync(const PairedPlanBinding& binding, const PairedManifest& local,
                               const PairedManifest& remote, const core::Baseline& baseline,
                               const PairedPlanLimits& limits) {
@@ -185,6 +201,40 @@ PairedSyncPlan planPairedSync(const PairedPlanBinding& binding, const PairedMani
         result.items.push_back({path, state.local, state.remote, actionFor(state)});
     }
     return result;
+}
+
+bool pairedProjectionFits(const PairedSyncPlan& plan, const core::Baseline& baseline,
+    const std::function<bool(std::string_view)>& applies, const PairedPlanLimits& limits) {
+    if (!plan.ok() || !applies || baseline.size() > limits.maxEntries) return false;
+    struct Budget {
+        std::size_t files = 0;
+        std::uint64_t bytes = 0;
+    } pc, phone;
+    auto historyCount = baseline.size();
+    const auto charge = [&limits](Budget& budget, const core::EntrySnapshot& snapshot) {
+        if (!snapshot.has_identity()) return snapshot.state == core::EntryState::kDeleted;
+        const auto size = snapshot.content.size_bytes;
+        if (budget.files >= limits.maxEntries || size > limits.maxFileBytes ||
+            size > limits.maxTotalBytes - budget.bytes) return false;
+        ++budget.files;
+        budget.bytes += size;
+        return true;
+    };
+    for (const auto& item : plan.items) {
+        const auto* local = &item.local;
+        const auto* remote = &item.remote;
+        if (applies(item.path)) {
+            if (item.action == PairedPlanAction::kConflict) return false;
+            if (item.action == PairedPlanAction::kToPc) local = remote;
+            if (item.action == PairedPlanAction::kToPhone) remote = local;
+        }
+        if (!charge(pc, *local) || !charge(phone, *remote)) return false;
+        if (core::same_observed_content(*local, *remote) && !baseline.find(item.path)) {
+            if (historyCount >= limits.maxEntries) return false;
+            ++historyCount;
+        }
+    }
+    return true;
 }
 
 bool resolvePairedConflict(PairedSyncPlan& plan, std::string_view path, bool keepComputer) {

@@ -1,6 +1,8 @@
 #include "runtime/paired_sync_run.hpp"
 #include "runtime/paired_sync_whole_scope.hpp"
+#include "stsync/material/paired_account_path.hpp"
 
+#include <limits>
 #include <map>
 #include <utility>
 
@@ -15,8 +17,10 @@ bool fail(QString* error, const QString& message) {
 }
 
 bool whole_paths(const PairedManifest& manifest) {
+    if (manifest.portablePolicy != kPairedPortablePolicy || manifest.heldItems > 50'000) return false;
     for (const auto& entry : manifest.entries) {
-        if (!fromWholeDataWirePath(entry.path)) return false;
+        const auto route = material::paired_account_path(entry.path);
+        if (!route || route->route == material::PairedMaterialRoute::kPrivate) return false;
     }
     for (const auto& prefix : manifest.excludedPrefixes) {
         if (!fromWholeDataWirePath(prefix)) return false;
@@ -38,6 +42,40 @@ bool same_precondition(const c::EntrySnapshot& observed, const c::EntrySnapshot&
 std::optional<p::PairedSyncContent> wire_content(const c::EntrySnapshot& value) {
     if (!value.has_identity()) return std::nullopt;
     return p::PairedSyncContent{value.content.size_bytes, value.content.digest.qualified()};
+}
+
+PairedSyncJournal::Job job_key(const PairedSyncRun::Config& config, const std::string& scope) {
+    return {config.authenticatedPeer, QString::fromStdString(config.pair), QString::fromStdString(scope),
+        QString::fromStdString(config.baselineMapping), QString::fromStdString(config.jobId), config.generation};
+}
+
+QString exact_baseline(const c::Baseline& baseline) {
+    return QString::fromStdString(c::ContentDigest::from_bytes(
+        p::write_canonical(baseline_to_json(baseline))).hex);
+}
+
+QString final_observation(const PairedSyncPlan& plan, const PairedManifest& pc, const PairedManifest& phone) {
+    p::JsonArray rows;
+    const auto state = [](const c::EntrySnapshot& entry) {
+        if (!entry.has_identity()) return p::JsonValue::null();
+        return p::JsonValue::array({p::JsonValue::string(entry.content.digest.qualified()),
+            p::JsonValue::string(std::to_string(entry.content.size_bytes))});
+    };
+    for (const auto& item : plan.items) {
+        rows.push_back(p::JsonValue::array({p::JsonValue::string(item.path), state(item.local), state(item.remote)}));
+    }
+    p::JsonArray exclusions;
+    const std::set<std::string, std::less<>> sorted(pc.excludedPrefixes.begin(), pc.excludedPrefixes.end());
+    for (const auto& path : sorted) exclusions.push_back(p::JsonValue::string(path));
+    return QString::fromStdString(c::ContentDigest::from_bytes(p::write_canonical(
+        p::JsonValue::array({p::JsonValue::string(pc.portablePolicy), p::JsonValue::array(std::move(rows)),
+            p::JsonValue::array(std::move(exclusions)), p::JsonValue::integer(pc.heldItems),
+            p::JsonValue::integer(phone.heldItems)}))).hex);
+}
+
+bool can_copy_bytes(std::string_view path) {
+    const auto route = material::paired_account_path(path);
+    return route && route->route == material::PairedMaterialRoute::kCopy;
 }
 
 }  // namespace
@@ -71,17 +109,30 @@ bool PairedSyncRun::start(Config config, PairedManifest computer, PairedManifest
     auto plan = planPairedSync(bind, computer, phone, baseline);
     if (!plan.ok()) return fail(error, QStringLiteral("同步清单未通过复核"));
 
+    std::set<std::string, std::less<>> selected;
+    bool needsChoices = false;
+    for (const auto& item : plan.items) {
+        if (item.action == PairedPlanAction::kUnchanged || item.action == PairedPlanAction::kHeldDeletion ||
+            !can_copy_bytes(item.path) || !allowed(item.path)) continue;
+        selected.insert(item.path);
+        needsChoices |= item.action == PairedPlanAction::kConflict;
+    }
+    if (!needsChoices && !pairedProjectionFits(plan, baseline,
+            [&selected](auto path) { return selected.contains(path); }))
+        return fail(error, QStringLiteral("同步范围超出限制（ST-E4006）"));
+
+    m_selected = std::move(selected);
     m_config = std::move(config);
     m_scope = std::move(scope);
     m_baseline = std::move(baseline);
     m_plan = std::move(plan);
     m_allowed = std::move(allowed);
     m_finished.clear();
-    m_partial = false;
+    m_partial = computer.heldItems != 0 || phone.heldItems != 0;
     m_recoveryOnly = false;
     for (const auto& item : m_plan.items)
         if (item.action == PairedPlanAction::kHeldDeletion ||
-            (item.action != PairedPlanAction::kUnchanged && !m_allowed(item.path))) m_partial = true;
+            (item.action != PairedPlanAction::kUnchanged && !m_selected.contains(item.path))) m_partial = true;
     refreshState();
     return true;
 }
@@ -99,7 +150,7 @@ std::optional<p::PairedSyncMessage> PairedSyncRun::resumePending(Config config,
     if (!original || scope.empty() || m_store.scope_id() != scope ||
         original->scope != QString::fromStdString(scope) || original->peer != config.authenticatedPeer ||
         original->request.binding.job_id != config.jobId || original->request.binding.generation != config.generation ||
-        !fromWholeDataWirePath(original->request.binding.path) ||
+        !can_copy_bytes(original->request.binding.path) ||
         (m_active && m_active->request.binding != original->request.binding)) {
         fail(error, journalError.isEmpty() ? QStringLiteral("同步恢复绑定不符") : journalError);
         return std::nullopt;
@@ -131,13 +182,14 @@ std::optional<p::PairedSyncMessage> PairedSyncRun::resumePending(Config config,
 std::vector<std::string> PairedSyncRun::conflicts() const {
     std::vector<std::string> paths;
     for (const auto& item : m_plan.items)
-        if (item.action == PairedPlanAction::kConflict && m_allowed && m_allowed(item.path))
+        if (item.action == PairedPlanAction::kConflict && m_selected.contains(item.path))
             paths.push_back(item.path);
     return paths;
 }
 
 bool PairedSyncRun::choose(std::string_view planId,
-                           const std::vector<std::pair<std::string,bool>>& choices) {
+                           const std::vector<std::pair<std::string,bool>>& choices, QString* error) {
+    if (error) error->clear();
     if (m_state != State::kConflicts || planId != m_config.jobId || m_active) return false;
     auto candidate = m_plan;
     const auto paths = conflicts();
@@ -145,6 +197,9 @@ bool PairedSyncRun::choose(std::string_view planId,
     std::set<std::string, std::less<>> pending(paths.begin(), paths.end());
     for (const auto& [path, pc] : choices)
         if (!pending.erase(path) || !resolvePairedConflict(candidate, path, pc)) return false;
+    if (!pairedProjectionFits(candidate, m_baseline,
+            [this](auto path) { return m_selected.contains(path); }))
+        return fail(error, QStringLiteral("同步范围超出限制（ST-E4006）"));
     m_plan = std::move(candidate);
     refreshState();
     return true;
@@ -153,13 +208,13 @@ bool PairedSyncRun::choose(std::string_view planId,
 const PairedPlannedItem* PairedSyncRun::nextItem() const {
     if (!m_allowed) return nullptr;
     for (const auto& item : m_plan.items)
-        if (copy_action(item.action) && !m_finished.contains(item.path) && m_allowed(item.path)) return &item;
+        if (copy_action(item.action) && !m_finished.contains(item.path) && m_selected.contains(item.path)) return &item;
     return nullptr;
 }
 
 void PairedSyncRun::refreshState() {
-    if (nextItem()) m_state = State::kAutomatic;
-    else if (!conflicts().empty()) m_state = State::kConflicts;
+    if (!conflicts().empty()) m_state = State::kConflicts;
+    else if (nextItem()) m_state = State::kAutomatic;
     else m_state = State::kAwaitingReadback;
 }
 
@@ -168,7 +223,7 @@ std::optional<PairedSyncJournal::Pending> PairedSyncRun::beginItem(std::string_v
     const c::EntrySnapshot& phone, QString* error) {
     if (error) error->clear();
     const auto* item = nextItem();
-    if (m_active || m_state != State::kAutomatic || !item ||
+    if (m_active || m_state != State::kAutomatic || !item || !m_allowed(item->path) ||
         !same_precondition(computer, item->local) || !same_precondition(phone, item->remote)) {
         fail(error, QStringLiteral("同步计划已变化"));
         return std::nullopt;
@@ -241,10 +296,11 @@ bool PairedSyncRun::finishRun(const PairedManifest& pc, const PairedManifest& ph
         m_config.roots.computer_read_root, m_config.roots.phone_read_root};
     std::string currentError;
     const auto current = m_store.load(m_config.baselineMapping, m_config.pair, &currentError);
-    if (!currentError.empty() || baseline_stream_fingerprint(current) != baseline_stream_fingerprint(m_baseline))
+    if (!currentError.empty() || exact_baseline(current) != exact_baseline(m_baseline))
         return fail(error, QStringLiteral("同步历史已变化"));
     const auto fresh = planPairedSync(bind, pc, phone, current);
     if (!fresh.ok()) return fail(error, QStringLiteral("无法复核完整清单"));
+    m_partial |= pc.heldItems != 0 || phone.heldItems != 0;
     c::TaskResultSet observed;
     observed.task_id = m_config.jobId;
     observed.mapping_id = m_config.baselineMapping;
@@ -255,8 +311,11 @@ bool PairedSyncRun::finishRun(const PairedManifest& pc, const PairedManifest& ph
             m_partial = true;
             continue;
         }
-        if (item.local.has_identity() && c::same_observed_content(item.local, item.remote))
-            observed.items.push_back({item.path, c::VerificationOutcome::kVerified, item.local, {}});
+        if (item.local.has_identity() && c::same_observed_content(item.local, item.remote)) {
+            if (can_copy_bytes(item.path) && m_allowed && m_allowed(item.path))
+                observed.items.push_back({item.path, c::VerificationOutcome::kVerified, item.local, {}});
+            else m_partial = true;
+        }
     }
     // This is independently observed equality from two complete scopes, not
     // the legacy transport's generation-zero verified staging result.
@@ -264,13 +323,38 @@ bool PairedSyncRun::finishRun(const PairedManifest& pc, const PairedManifest& ph
     c::ConsensusOptions confirmed;
     confirmed.advance_on_verified = true;
     c::apply_task_result(baseline, observed, confirmed);
-    if (baseline.revision != m_baseline.revision) {
+    const PairedSyncJournal::JobResult result{job_key(m_config, m_scope),
+        exact_baseline(m_baseline), exact_baseline(baseline), final_observation(fresh, pc, phone), m_partial};
+    if (!m_journal.seal_job(result, [&] {
         std::string ioError;
-        if (!m_store.save(baseline, &ioError)) return fail(error, QStringLiteral("无法保存同步历史"));
-        m_baseline = std::move(baseline);
-    }
+        const auto stored = m_store.load(m_config.baselineMapping, m_config.pair, &ioError);
+        if (!ioError.empty() || exact_baseline(stored) != result.historyBefore) return false;
+        if (result.historyBefore != result.historyAfter && !m_store.save(baseline, &ioError)) return false;
+        const auto readback = m_store.load(m_config.baselineMapping, m_config.pair, &ioError);
+        return ioError.empty() && exact_baseline(readback) == result.historyAfter;
+    }, error)) return false;
+    m_baseline = std::move(baseline);
     m_state = m_partial ? State::kPartial : State::kCompleted;
     return true;
+}
+
+std::optional<PairedSyncJournal::JobResult> PairedSyncRun::finalResult(
+    const Config& config, bool wholeInstanceCoverageProven, QString* error) const {
+    if (error) error->clear();
+    const auto scope = paired_sync_scope_id(config.pair, config.roots);
+    if (!wholeInstanceCoverageProven || scope.empty() || m_store.scope_id() != scope) {
+        fail(error, QStringLiteral("同步恢复范围不可用"));
+        return std::nullopt;
+    }
+    return m_journal.job_result(job_key(config, scope), [&] {
+        std::string ioError;
+        const auto baseline = m_store.load(config.baselineMapping, config.pair, &ioError);
+        if (!ioError.empty()) {
+            fail(error, QStringLiteral("无法读取同步历史"));
+            return QString{};
+        }
+        return exact_baseline(baseline);
+    }, error);
 }
 
 void PairedSyncRun::interrupted() {

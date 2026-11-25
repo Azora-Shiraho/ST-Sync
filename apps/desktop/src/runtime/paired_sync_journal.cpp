@@ -111,6 +111,69 @@ bool read_pending(const QString& path, std::optional<PairedSyncJournal::Pending>
     result = std::move(pending);
     return true;
 }
+using Job = PairedSyncJournal::Job;
+using JobResult = PairedSyncJournal::JobResult;
+struct Finalization { JobResult result; bool sealed = false; };
+
+bool safe_field(const QString& value) {
+    if (value.isEmpty() || value.size() > 128) return false;
+    for (const auto ch : value)
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7f) return false;
+    return true;
+}
+bool safe_job(const Job& job) {
+    return safe_field(job.peer) && safe_field(job.pair) && safe_field(job.scope) &&
+           safe_field(job.mapping) && safe_field(job.jobId) && job.generation > 0 &&
+           job.generation <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+}
+bool safe_hash(const QString& value) {
+    if (value.size() != 64) return false;
+    for (const auto ch : value) {
+        const auto code = ch.unicode();
+        if (!((code >= '0' && code <= '9') || (code >= 'a' && code <= 'f'))) return false;
+    }
+    return true;
+}
+p::JsonValue write_job(const Finalization& item) {
+    const auto& j = item.result.job;
+    const auto text = [](const QString& v) { return p::JsonValue::string(v.toStdString()); };
+    p::JsonObject fields{
+        {"version", p::JsonValue::integer(1)},
+        {"peer", text(j.peer)}, {"pair", text(j.pair)}, {"scope", text(j.scope)},
+        {"mapping", text(j.mapping)}, {"job", text(j.jobId)},
+        {"before", text(item.result.historyBefore)}, {"after", text(item.result.historyAfter)},
+        {"observation", text(item.result.observation)},
+        {"partial", p::JsonValue::boolean(item.result.partial)}, {"sealed", p::JsonValue::boolean(item.sealed)}};
+    p::set_int64(fields, "generation", static_cast<std::int64_t>(j.generation));
+    return p::JsonValue::object(std::move(fields));
+}
+
+bool load_job(const QString& file, std::optional<Finalization>& result, QString* error) {
+    std::optional<p::JsonValue> row;
+    if (!load_object(file, row, error)) return false;
+    if (!row) return true;
+    const auto get = [&](std::string_view key) {
+        const auto* value = row->find(key);
+        return value && value->is_string()
+            ? QString::fromStdString(std::string(value->as_string())) : QString{};
+    };
+    const auto generation = p::json_int64(row->find("generation"), -1);
+    const auto* partial = row->find("partial");
+    const auto* sealed = row->find("sealed");
+    Job job{get("peer"), get("pair"), get("scope"), get("mapping"), get("job"),
+            generation > 0 ? static_cast<std::uint64_t>(generation) : 0};
+    auto before = get("before"), after = get("after"), observation = get("observation");
+    if (p::json_int64(row->find("version"), -1) != 1 || !safe_job(job) ||
+        !safe_hash(before) || !safe_hash(after) || !safe_hash(observation) || !partial || !partial->is_bool() ||
+        !sealed || !sealed->is_bool())
+        return fail(error, QStringLiteral("同步结果记录损坏"));
+    Finalization value{{std::move(job), std::move(before), std::move(after), std::move(observation), partial->as_bool()},
+                      sealed->as_bool()};
+    if (write_job(value) != *row)
+        return fail(error, QStringLiteral("同步结果记录损坏"));
+    result = std::move(value);
+    return true;
+}
 }  // namespace
 
 PairedSyncJournal::PairedSyncJournal(QString directory) : m_directory(std::move(directory)) {}
@@ -126,6 +189,13 @@ std::optional<std::uint64_t> PairedSyncJournal::reserve_generation(QString* erro
         return std::nullopt;
     if (unfinished) {
         fail(error, QStringLiteral("请先恢复上次同步"));
+        return std::nullopt;
+    }
+    std::optional<Finalization> unfinishedJob;
+    if (!load_job(QDir(m_directory).filePath(QStringLiteral("finalization.json")), unfinishedJob, error))
+        return std::nullopt;
+    if (unfinishedJob && !unfinishedJob->sealed) {
+        fail(error, QStringLiteral("请先核对上次结果"));
         return std::nullopt;
     }
     const auto current = row ? p::json_int64(row->find("last_generation"), -1) : 0;
@@ -151,6 +221,11 @@ bool PairedSyncJournal::store_pending(const Pending& pending, QString* error) co
     if (prev) return same(*prev, pending) || fail(error, QStringLiteral("已有同步恢复待处理"));
     std::optional<p::JsonValue> generation;
     if (!load_object(directory.filePath(QStringLiteral("generation.json")), generation, error)) return false;
+    std::optional<Finalization> finalization;
+    if (!load_job(directory.filePath(QStringLiteral("finalization.json")), finalization, error)) return false;
+    if (finalization && (!finalization->sealed ||
+        finalization->result.job.generation >= pending.request.binding.generation))
+        return fail(error, QStringLiteral("同步任务已结束或待核对"));
     if (!generation || p::json_int64(generation->find("last_generation"), -1) !=
             static_cast<std::int64_t>(pending.request.binding.generation))
         return fail(error, QStringLiteral("同步代次已过期"));
@@ -174,6 +249,46 @@ bool PairedSyncJournal::clear_pending(const Pending& expected, QString* error) c
     if (!read_pending(path, actual, error)) return false;
     if (!actual || !same(*actual, expected)) return fail(error, QStringLiteral("同步恢复绑定已变化"));
     return QFile::remove(path) || fail(error, QStringLiteral("同步恢复记录清理失败"));
+}
+
+bool PairedSyncJournal::seal_job(const JobResult& result,
+    const std::function<bool()>& publish, QString* error) const {
+    auto lock = lock_directory(m_directory, error);
+    if (!lock || !publish || !safe_job(result.job) ||
+        !safe_hash(result.historyBefore) || !safe_hash(result.historyAfter) ||
+        !safe_hash(result.observation)) return false;
+    const QDir dir(m_directory);
+    const QString path = dir.filePath(QStringLiteral("finalization.json"));
+    std::optional<Pending> apply;
+    std::optional<Finalization> prior;
+    std::optional<p::JsonValue> generation;
+    if (!read_pending(dir.filePath(QStringLiteral("pending.json")), apply, error) ||
+        !load_job(path, prior, error) ||
+        !load_object(dir.filePath(QStringLiteral("generation.json")), generation, error)) return false;
+    if (apply || !generation || p::json_int64(generation->find("last_generation"), -1) !=
+        static_cast<std::int64_t>(result.job.generation))
+        return fail(error, QStringLiteral("同步结果绑定已变化"));
+    if (prior && (prior->result.job.generation == result.job.generation || !prior->sealed)) {
+        if (prior->result != result) return fail(error, QStringLiteral("同步结果绑定已变化"));
+        if (prior->sealed) return true;
+    } else if (!save_object(path, write_job({result, false}), error)) return false;
+    if (!publish()) return fail(error, QStringLiteral("无法保存同步历史"));
+    return save_object(path, write_job({result, true}), error);
+}
+
+std::optional<JobResult> PairedSyncJournal::job_result(const Job& expected,
+    const std::function<QString()>& persistedHistory, QString* error) const {
+    auto lock = lock_directory(m_directory, error);
+    if (!lock) return std::nullopt;
+    const auto file = QDir(m_directory).filePath(QStringLiteral("finalization.json"));
+    std::optional<Finalization> row;
+    if (!safe_job(expected) || !load_job(file, row, error) || !row || row->result.job != expected ||
+        !persistedHistory || row->result.historyAfter != persistedHistory()) return std::nullopt;
+    // This exact intent was durably recorded before any baseline update. When the
+    // expected final fingerprint is already committed, no write is issued again.
+    if (!row->sealed && !save_object(file, write_job({row->result, true}), error))
+        return std::nullopt;
+    return row->result;
 }
 
 }  // namespace stsync::desktop

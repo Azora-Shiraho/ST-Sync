@@ -2,12 +2,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "stsync/core/consensus.hpp"
 #include "stsync/protocol/messages.hpp"
+#include "stsync/material/paired_inventory.hpp"
 
 namespace stsync::desktop {
 
@@ -19,7 +21,15 @@ struct PairedManifest {
     std::vector<protocol::ManifestEntry> entries;
     bool complete = false;
     std::vector<std::string> excludedPrefixes;
+    std::string portablePolicy;
+    std::size_t heldItems{0};
 };
+
+// Only install-bound local inventory and authenticated protocol code may set
+// this tag in a live run; legacy transfer listings must not be relabeled.
+inline constexpr std::string_view kPairedPortablePolicy = "tavern.instance-portable.v1";
+PairedManifest pairedManifestFromInventory(std::string rootId, std::string scopeId,
+                                            const material::PairedInventoryResult& inventory);
 
 struct PairedPlanBinding {
     std::string mappingId;
@@ -57,6 +67,11 @@ struct PairedSyncPlan {
 PairedSyncPlan planPairedSync(const PairedPlanBinding& binding, const PairedManifest& local,
                               const PairedManifest& remote, const core::Baseline& baseline,
                               const PairedPlanLimits& limits = {});
+
+// Check the post-copy inventories and retained history before the first write.
+// applies identifies the exact byte-copy operations this run may execute.
+bool pairedProjectionFits(const PairedSyncPlan& plan, const core::Baseline& baseline,
+    const std::function<bool(std::string_view)>& applies, const PairedPlanLimits& limits = {});
 
 // Exact, case-sensitive path only, and only for two competing present copies.
 bool resolvePairedConflict(PairedSyncPlan& plan, std::string_view path, bool keepComputer);

@@ -34,7 +34,8 @@ public:
     std::optional<protocol::PairedSyncMessage> resumePending(Config config,
         const protocol::ControlEnvelope& envelope, bool wholeInstanceCoverageProven, QString* error);
     std::vector<std::string> conflicts() const;
-    bool choose(std::string_view planId, const std::vector<std::pair<std::string,bool>>& choices);
+    bool choose(std::string_view planId, const std::vector<std::pair<std::string,bool>>& choices,
+                QString* error = nullptr);
     State state() const { return m_state; }
     const Config& config() const { return m_config; }
     const std::string& scopeId() const { return m_scope; }
@@ -62,6 +63,10 @@ public:
     // Any held files or mismatched readbacks keep the run partial.
     bool finishRun(const PairedManifest& computer, const PairedManifest& phone,
                    bool wholeInstanceCoverageProven, bool peerHistoryDurable, QString* error);
+    // Local, exact finalization lookup. A live peer receipt is independent
+    // and is still required to advertise bilateral reachability.
+    std::optional<PairedSyncJournal::JobResult> finalResult(
+        const Config& config, bool wholeInstanceCoverageProven, QString* error) const;
     void interrupted();
 
 private:
@@ -71,6 +76,7 @@ private:
     Config m_config;
     std::string m_scope;
     SupportedPath m_allowed;
+    std::set<std::string, std::less<>> m_selected;
     core::Baseline m_baseline;
     PairedSyncPlan m_plan;
     std::optional<PairedSyncJournal::Pending> m_active;

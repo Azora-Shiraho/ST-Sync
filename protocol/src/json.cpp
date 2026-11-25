@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <locale>
+#include <sstream>
 
 namespace stsync::protocol {
 namespace {
@@ -405,10 +407,11 @@ private:
             return true;
         }
 
-        const std::string copy(token);
-        char* end = nullptr;
-        const double value = std::strtod(copy.c_str(), &end);
-        if (end != copy.c_str() + copy.size() || !std::isfinite(value)) {
+        std::istringstream number{std::string(token)};
+        number.imbue(std::locale::classic());
+        double value = 0;
+        if (!(number >> std::noskipws >> value) ||
+            number.rdbuf()->sgetc() != std::char_traits<char>::eof() || !std::isfinite(value)) {
             fail("invalid number", start);
             return false;
         }
