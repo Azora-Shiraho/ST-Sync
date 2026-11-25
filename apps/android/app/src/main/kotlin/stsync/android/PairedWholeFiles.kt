@@ -16,7 +16,10 @@ import java.util.function.Predicate
 import stsync.bridge.StsyncBridge
 
 internal class PairedWholeFiles(private val context: Context) {
-    private val area = File(context.filesDir, "paired-whole-files-v1")
+    // Android can expose its trusted app files root through /data/user/0.
+    // Pin its canonical spelling before appending any operation-relative names:
+    // native code must still reject links underneath that trusted root.
+    private val area = File(context.filesDir.canonicalFile, "paired-whole-files-v1")
     private val hex = Regex("^sha256:[0-9a-f]{64}$")
     private class Refused(val reason: String) : IllegalStateException(reason)
 
