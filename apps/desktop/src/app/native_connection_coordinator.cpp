@@ -125,7 +125,7 @@ void NativeConnectionCoordinator::refreshWholeLease() {
     if (state.state!=InstanceState::kStopped || state.process_live || state.service_reachable ||
         state.generation!=m_wholeGeneration || state.intent_version!=m_wholeIntent ||
         QString::fromStdString(spec.instance_id)!=m_wholeInstance ||
-        QString::fromStdString(spec.data_directory)!=m_wholeRoot) {
+        QString::fromStdString(path_to_utf8(spec.data_directory))!=m_wholeRoot) {
         m_wholeLease->store(false);m_wholeRelease=true;
     }
 #endif
@@ -162,7 +162,7 @@ void NativeConnectionCoordinator::startWhole() {
            m_runner->spec()->instance_id!=spec.instance_id||m_runner->spec()->data_directory!=spec.data_directory)return;
         auto now=m_runner->status();
         if(now.generation!=initial.generation||now.intent_version!=initial.intent_version)return;
-        const auto root=QString::fromStdString(spec.data_directory);
+        const auto root=QString::fromStdString(path_to_utf8(spec.data_directory));
         const auto instance=QString::fromStdString(spec.instance_id);
         const auto privateRoot=QDir(QFileInfo(m_identityPath).absolutePath()).filePath(QStringLiteral("whole-sync"));
         PairedWholeScopeStore grants(privateRoot);
