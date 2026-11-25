@@ -22,6 +22,16 @@
       }
     },
     {
+      "name": "windows-msvc-beta",
+      "inherits": "windows-msvc",
+      "displayName": "Windows x64 Beta / MSVC 2022 / Ninja",
+      "binaryDir": "${sourceDir}/build/windows-msvc-beta",
+      "cacheVariables": {
+        "STSYNC_PAIRED_WHOLE_BETA": "ON",
+        "STSYNC_BUILD_TESTS": "OFF"
+      }
+    },
+    {
       "name": "windows-msvc-debug",
       "inherits": "windows-msvc",
       "displayName": "Windows / MSVC 2022 / Ninja / Debug",
@@ -59,6 +69,10 @@
     {
       "name": "windows-msvc",
       "configurePreset": "windows-msvc"
+    },
+    {
+      "name": "windows-msvc-beta",
+      "configurePreset": "windows-msvc-beta"
     },
     {
       "name": "windows-msvc-debug",

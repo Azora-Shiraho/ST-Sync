@@ -20,6 +20,17 @@ val releaseSigning = listOf(
 ).all { !it.isNullOrBlank() } &&
     System.getenv("STSYNC_ANDROID_KEYSTORE_FILE")?.let { file(it).isFile } == true
 
+val pairedWholeBeta = providers.gradleProperty("stsyncPairedWholeBeta").map { value ->
+    require(value == "true" || value == "false") { "stsyncPairedWholeBeta must be true or false." }
+    value.toBoolean()
+}.getOrElse(false)
+if (pairedWholeBeta) {
+    require(providers.gradleProperty("stsyncVersionName").orNull == "0.1.2-beta.1" &&
+        providers.gradleProperty("stsyncVersionCode").orNull == "4") {
+        "The paired-sync Beta requires version 0.1.2-beta.1 and version code 4."
+    }
+}
+
 android {
     namespace = "stsync.android"
     compileSdk = 35
@@ -27,7 +38,7 @@ android {
     defaultConfig {
         applicationId = "stsync.android"
         buildConfigField("boolean", "ISOLATED_CONTINUITY_CANDIDATE", "false")
-        buildConfigField("boolean", "PAIRED_WHOLE_CANDIDATE", "false")
+        buildConfigField("boolean", "PAIRED_WHOLE_ENABLED", "false")
         minSdk = 26
         targetSdk = 35
         versionCode = providers.gradleProperty("stsyncVersionCode").getOrElse("2").toInt()
@@ -65,7 +76,7 @@ android {
         }
         create("pairedWholeQa") {
             initWith(getByName("debug"))
-            buildConfigField("boolean", "PAIRED_WHOLE_CANDIDATE", "true")
+            buildConfigField("boolean", "PAIRED_WHOLE_ENABLED", "true")
             applicationIdSuffix = ".pairedwholeqa20261125"
             versionNameSuffix = "-paired-whole-qa"
             resValue("string", "app_name", "ST-Sync 同步验收")
@@ -73,6 +84,8 @@ android {
             isDebuggable = true
         }
         release {
+            buildConfigField("boolean", "PAIRED_WHOLE_ENABLED", pairedWholeBeta.toString())
+            isDebuggable = false
             isMinifyEnabled = false
             signingConfig = if (releaseSigning) signingConfigs.create("candidateRelease") {
                 storeFile = file(requireNotNull(System.getenv("STSYNC_ANDROID_KEYSTORE_FILE")))
@@ -120,6 +133,13 @@ android {
             applicationIdSuffix = ".releaseqa"
             matchingFallbacks += listOf("release")
             isDebuggable = true
+        }
+        create("releaseBetaAcceptance") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".releasebetaacceptance"
+            resValue("string", "app_name", "ST-Sync Beta 隔离验收")
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
         }
         create("releaseQaArm64") {
             initWith(getByName("release"))

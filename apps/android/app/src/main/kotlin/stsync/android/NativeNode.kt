@@ -594,9 +594,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                 } else wholeEndpoint.resolve(outer, scope, ::current, ::stoppedNow,
                     commitAuthorized = persistAuthorized,
                     cleanFinishAllowed = { job, partial -> wholeFiles.permitsSeal(scope, job, partial) })
-                if (fileMessage && dropPairedQaReply(body, message)) {
-                    link.close()
-                } else send(message)
+                send(message)
             } catch (_: Exception) {
                 if(!released) runCatching { send(reject("storage_unavailable")) }
             } finally { if(!released) wholeBusy.set(false) }
@@ -604,19 +602,6 @@ class NativeNode(private val context: Context) : AutoCloseable {
         try { worker.start() } catch (_: Exception) {
             wholeBusy.set(false); answer(reject("service_busy"))
         }
-    }
-
-    // Local, one-shot acceptance fixture only. No protocol message or normal
-    // application build can set this marker. The committed file and receipt
-    // must already exist before the authenticated session is cut.
-    private fun dropPairedQaReply(command: JSONObject, result: JSONObject): Boolean {
-        if (!BuildConfig.PAIRED_WHOLE_CANDIDATE || command.optString("op") != "apply" ||
-            result.optString("status") != "applied") return false
-        val gate = File(context.filesDir, ".paired-qa-drop-after-apply")
-        if (!gate.isFile || java.nio.file.Files.isSymbolicLink(gate.toPath()) || gate.length() !in 1..1024)
-            return false
-        val expect = gate.readText(Charsets.UTF_8).trim()
-        return expect == command.getJSONObject("binding").getString("path") && gate.delete()
     }
 
     private fun serveManifest(link: Session, base: Status) {

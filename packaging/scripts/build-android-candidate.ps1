@@ -5,14 +5,26 @@ param(
     [string]$VersionName = '',
     [int]$VersionCode = 0,
     [string]$ReleaseQaOutputDirectory = '',
-    [ValidateSet('releaseQa', 'releaseQaArm64')]
+    [ValidateSet('releaseQa', 'releaseQaArm64', 'releaseBetaAcceptance')]
     [string]$ReleaseQaVariant = 'releaseQa',
     [switch]$QaOnly,
+    [switch]$PairedWholeBeta,
     [switch]$Offline,
     [string]$GradleExecutable = ''
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PairedWholeBeta -and ($VersionName -cne '0.1.2-beta.1' -or $VersionCode -ne 4)) {
+    throw 'The paired-sync Beta requires explicit version 0.1.2-beta.1 and code 4.'
+}
+if ($ReleaseQaVariant -eq 'releaseBetaAcceptance' -and
+        (-not $PairedWholeBeta -or [string]::IsNullOrWhiteSpace($ReleaseQaOutputDirectory))) {
+    throw 'The isolated Beta acceptance variant requires Beta release settings and a separate output directory.'
+}
+if (($QaOnly -and [string]::IsNullOrWhiteSpace($ReleaseQaOutputDirectory)) -or
+        ($PairedWholeBeta -and $ReleaseQaOutputDirectory -and $ReleaseQaVariant -ne 'releaseBetaAcceptance')) {
+    throw 'Use the non-debuggable Beta acceptance variant for this release.'
+}
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $secretsPath = Join-Path $env:LOCALAPPDATA 'ST-Sync/signing/android-release.secrets.dpapi'
 $keystorePath = Join-Path $env:LOCALAPPDATA 'ST-Sync/signing/stsync-android-release.p12'
@@ -65,6 +77,7 @@ try {
             $gradleArguments = @(
                 ":app:assemble$taskSuffix", '--no-daemon', '--max-workers=2',
                 "-PstsyncVersionName=$VersionName", "-PstsyncVersionCode=$VersionCode")
+            if ($PairedWholeBeta) { $gradleArguments += '-PstsyncPairedWholeBeta=true' }
             if ($Offline) { $gradleArguments += '--offline' }
             & $gradle @gradleArguments
             if ($LASTEXITCODE -ne 0) { throw "Android Release QA build failed with exit code $LASTEXITCODE" }
@@ -87,6 +100,7 @@ try {
     $arguments = @{
         OutputDirectory = $OutputDirectory
         RequireSigned = $true
+        PairedWholeBeta = $PairedWholeBeta
         Offline = $Offline
         GradleExecutable = $GradleExecutable
     }

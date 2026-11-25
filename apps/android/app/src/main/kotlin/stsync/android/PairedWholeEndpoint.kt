@@ -207,6 +207,6 @@ internal class PairedWholeEndpoint(private val context: Context) {
         const val PAGE = 24
         // Enabled only in a build that owns the full batch writes and matching
         // receipt semantics, never merely because the page codec is available.
-        const val LIVE = BuildConfig.PAIRED_WHOLE_CANDIDATE
+        const val LIVE = BuildConfig.PAIRED_WHOLE_ENABLED
     }
 }

@@ -328,8 +328,8 @@ endif()
 
 target_include_directories(stsync_desktop PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-if(STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE)
-    target_compile_definitions(stsync_desktop PRIVATE STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE=1)
+if(STSYNC_PAIRED_WHOLE_BETA OR STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE)
+    target_compile_definitions(stsync_desktop PRIVATE STSYNC_ENABLE_PAIRED_WHOLE=1)
 endif()
 target_link_libraries(stsync_desktop
     PRIVATE
@@ -344,7 +344,7 @@ if(STSYNC_ISOLATED_CONTINUITY_CANDIDATE)
     target_compile_definitions(stsync_desktop PRIVATE STSYNC_ISOLATED_CONTINUITY_CANDIDATE=1)
 endif()
 target_compile_definitions(stsync_desktop PRIVATE
-    STSYNC_DESKTOP_VERSION="${PROJECT_VERSION}")
+    STSYNC_DESKTOP_VERSION="${STSYNC_DESKTOP_DISPLAY_VERSION}")
 
 set_target_properties(stsync_desktop PROPERTIES
     CXX_STANDARD 20

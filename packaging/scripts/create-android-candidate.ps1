@@ -5,11 +5,15 @@ param(
     [string]$VersionName = '',
     [int]$VersionCode = 0,
     [switch]$RequireSigned,
+    [switch]$PairedWholeBeta,
     [switch]$Offline,
     [string]$GradleExecutable = ''
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PairedWholeBeta -and (-not $RequireSigned -or $VersionName -cne '0.1.2-beta.1' -or $VersionCode -ne 4)) {
+    throw 'The paired-sync Beta requires release signing and explicit version 0.1.2-beta.1 with code 4.'
+}
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $android = Join-Path $repo 'apps/android'
 $output = Join-Path $repo $OutputDirectory
@@ -45,6 +49,7 @@ if ($RequireSigned -and $missing.Count -gt 0) {
 Push-Location $android
 try {
     $gradleArguments = @(':app:assembleRelease', '--no-daemon', '--max-workers=2', "-PstsyncVersionName=$VersionName", "-PstsyncVersionCode=$VersionCode")
+    if ($PairedWholeBeta) { $gradleArguments += '-PstsyncPairedWholeBeta=true' }
     if ($Offline) { $gradleArguments += '--offline' }
     $gradle = if ($GradleExecutable) { $GradleExecutable } else { Join-Path $android 'gradlew.bat' }
     if (!(Test-Path -LiteralPath $gradle -PathType Leaf)) { throw 'Provide an existing Gradle executable; no tool is installed by this script.' }
@@ -105,7 +110,11 @@ $note = @(
     "SHA-256：$sha256",
     $(if ($missing.Count -eq 0) { '' } else { '签名阻塞项：' + ($missing -join '、') }),
     '',
-    'Release 候选不含调试入口。真机资料适配检查使用独立 layoutQa 包与隔离数据，不清理 Termux 或酒馆资料。'
+    $(if ($PairedWholeBeta) {
+        '发布包仅用于最终分发；集中实机验收使用同签名、非调试的独立应用标识，不接触已安装发行版的资料。'
+    } else {
+        'Release 候选不含调试入口。真机资料适配检查使用独立 layoutQa 包与隔离数据，不清理 Termux 或酒馆资料。'
+    })
 ) -join "`n"
 Set-Content -LiteralPath (Join-Path $output "Android-$VersionName-候选说明.md") -Value $note -Encoding utf8
 Get-Item -LiteralPath $candidate | Select-Object FullName, Length

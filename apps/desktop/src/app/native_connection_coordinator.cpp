@@ -76,7 +76,7 @@ NativeConnectionDialog* NativeConnectionCoordinator::dialog() {
 }
 void NativeConnectionCoordinator::setPairedSyncPage(SyncPage* page) {
     m_pairedSyncPage = page;
-#if defined(STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE)
+#if defined(STSYNC_ENABLE_PAIRED_WHOLE)
     if (page && !verification::is_offline()) page->setPairedSyncHandlers({
         [this]{startWhole();}, [this]{if(m_wholeJob)m_wholeJob->cancel();}, [this]{startWhole();},
         [this](const auto& task,const auto& choices){if(m_wholeJob)m_wholeJob->choose(task,choices);}
@@ -88,7 +88,7 @@ void NativeConnectionCoordinator::setPairedSyncPage(SyncPage* page) {
 void NativeConnectionCoordinator::updatePairedSyncView() {
     if (!m_pairedSyncPage || verification::is_offline()) return;
     PairedSyncViewState view;
-#if defined(STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE)
+#if defined(STSYNC_ENABLE_PAIRED_WHOLE)
     if (auto* session=m_dialog?m_dialog->authenticatedSession():nullptr) {
         if (m_wholeJob && m_wholeSession==session) return;
         if (session->peer_can(protocol::capability::kPairedWhole)) {
@@ -97,15 +97,13 @@ void NativeConnectionCoordinator::updatePairedSyncView() {
         }
     }
 #endif
-    // Staging and pairing alone are not enough to enable this action. Until
-    // batch save/stop, verified local scope and durable recovery have owners,
-    // advertise no live capability, show no write action and leave tools intact.
+    // Do not offer live sync when either build does not support it.
     if (m_dialog && m_dialog->authenticated()) view.message = QStringLiteral("双向同步尚未就绪");
     m_pairedSyncPage->setPairedSyncView(view);
 }
 
 void NativeConnectionCoordinator::refreshWholeLease() {
-#if defined(STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE)
+#if defined(STSYNC_ENABLE_PAIRED_WHOLE)
     if (m_wholeRelease && m_wholeRunner && (!m_wholeJob || !m_wholeJob->localWriterBusy())) {
         if (!m_wholeMaintenance.isEmpty())
             m_wholeRunner->release_maintenance_owner(m_wholeMaintenance,{});
@@ -131,7 +129,7 @@ void NativeConnectionCoordinator::refreshWholeLease() {
 #endif
 }
 void NativeConnectionCoordinator::startWhole() {
-#if defined(STSYNC_ISOLATED_PAIRED_WHOLE_CANDIDATE)
+#if defined(STSYNC_ENABLE_PAIRED_WHOLE)
     auto* session=m_dialog?m_dialog->authenticatedSession():nullptr;
     const auto denied=[this](QString message) {
         if(m_pairedSyncPage){PairedSyncViewState v;v.phase=PairedSyncPhase::kBlocked;
