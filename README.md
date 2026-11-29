@@ -11,7 +11,7 @@ ST-Sync 用来在电脑和 Android 手机之间管好同一个 SillyTavern（酒
 - **版本管理**：分开管理酒馆本体、Launcher、第三方扩展和服务端插件，更新前自动留一份恢复点。
 - **双端同步**：在局域网里同步角色卡、世界书、聊天记录、设置和常用资料。两边改重了会让你选留哪一份，不会直接覆盖；覆盖前有备份，删掉的文件进回收站，传完校验无误再落盘。
 
-## 下载哪个版本
+## 版本选择
 
 - **日常使用（推荐）**：[ST-Sync 0.1.1](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.1.1)。提供 Windows 带环境版、Windows 精简版和 Android APK。第三方组件的源码与许可文件单独放在 [0.1.1 配套资料](docs/release/0.1.1-第三方资料下载.md)。
 - **抢先体验**：[ST-Sync 0.1.2 Beta 2](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.1.2-beta.2)。测试版用来试用新同步流程，建议先备份数据再试，暂时不要拿来替代 0.1.1。
