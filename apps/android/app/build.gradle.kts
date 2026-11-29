@@ -25,9 +25,9 @@ val pairedWholeBeta = providers.gradleProperty("stsyncPairedWholeBeta").map { va
     value.toBoolean()
 }.getOrElse(false)
 if (pairedWholeBeta) {
-    require(providers.gradleProperty("stsyncVersionName").orNull == "0.1.2-beta.1" &&
-        providers.gradleProperty("stsyncVersionCode").orNull == "4") {
-        "The paired-sync Beta requires version 0.1.2-beta.1 and version code 4."
+    require(providers.gradleProperty("stsyncVersionName").orNull == "0.1.2-beta.2" &&
+        providers.gradleProperty("stsyncVersionCode").orNull == "5") {
+        "The paired-sync Beta requires version 0.1.2-beta.2 and version code 5."
     }
 }
 

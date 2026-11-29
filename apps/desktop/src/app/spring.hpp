@@ -14,7 +14,7 @@ namespace stsync::desktop {
 // a positional change: animateTo() reads the live value and the live velocity and
 // continues from them. Apple's parameters are used directly (damping ratio and
 // response in seconds); a critically damped spring with response r settles in
-// about 1.05 * r seconds, which is why the token table in docs/desktop/电脑端技术设计.md
+// about 1.05 * r seconds, which is why the token table in apps/desktop/docs/电脑端技术设计.md
 // §5 maps one-to-one onto these responses.
 class SpringAnimator : public QObject {
     Q_OBJECT

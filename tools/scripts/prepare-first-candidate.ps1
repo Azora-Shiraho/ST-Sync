@@ -1,4 +1,4 @@
-# Freeze exact verified artifacts and sidecar documentation; never run or publish them.
+﻿# Freeze exact verified artifacts and sidecar documentation; never run or publish them.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$AndroidProductionArchive,
@@ -19,7 +19,7 @@ if ($ExpectedAndroidSha256 -ne $expectedAndroid -or
 if (Test-Path -LiteralPath $root) { throw 'Frozen delivery already exists; do not overwrite it.' }
 $audit=Join-Path $build 'evidence/release-freeze-20261103'
 $copyDocs=[ordered]@{
-    'docs/shared/Windows便携版使用说明.md'='Windows使用说明.md'
+    'docs/user/Windows便携版使用说明.md'='Windows使用说明.md'
     'docs/release/0.1.1-Windows首版候选说明.md'='候选说明与验证矩阵.md'
     'docs/release/0.1.1-组件许可与签名核查.md'='组件许可与签名核查.md'
     'docs/release/0.1.1-清理候选清单.md'='清理候选清单.md'

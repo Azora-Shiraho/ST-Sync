@@ -1,57 +1,55 @@
 # 代理协作入口
 
-本文件面向在本仓库执行任务的代理，说明作用范围、必读路径、约定与完成依据。人类协作者可以据此了解代理读取与写入边界。
+本文件面向在 `ST-Sync` 仓库执行任务的代理，说明作用范围、写入边界、共享约定与条件读取路径。各子模块的特殊要求由对应目录的局部 `AGENTS.md` 维护。
 
-## 1. 范围与阶段
+## 1. 仓库定位与状态入口
 
-仓库根为 `ST-Sync`，产品是电脑与 Android 的原生酒馆管理应用。产品需求、技术方案、调研依据、双端计划与工程文档都在本仓库 `docs` 下，其中产品与设计部分属于主来源；实现、样本与验证记录同样在本仓库维护。
+`ST-Sync` 是电脑与 Android 的原生酒馆（SillyTavern）管理与同步应用。面向用户的说明集中在根 `docs/user/`；产品与跨模块设计在 `docs/product/` 与 `docs/shared/`；各模块自身的设计与计划位于对应模块下的 `docs/`；历史验收记录统一归档在 `docs/archive/evidence/`。
 
-当前阶段为电脑端 P3 文件同步基础验收通过，P4a、P4b 与 DG6 按各自范围推进。P0—P2 的电脑端基础门槛已通过；P3 的清单、判定、裁决、保护、事务恢复、共识存储及同步页接入已完成严格构建与专用目录验证。P4a 的桌面多文件接收、任务暂存与进程异常退出恢复通过专用既有服务副本验收，真实手机兼容节点仍待验证。P4b 的 Windows 与 Android 配对探测、持久身份、撤销、实际发现、按设备授权目录、双向清单与分块接收、跨端任务查询及异常退出恢复已通过当前设备组合的真机联调；切网与更多设备组合待验证。资料部署已接入电脑端正式界面，并在隔离 SillyTavern 副本上完成一次手机角色卡接收、事务写入、共识回执和运行时列表核验。多资料场景、跨端保存协调及浏览器旧页面回写风险仍待验证。双端界面已按人机界面指南重构结构与交互。具体证据与适用范围见工程实施状态，未通过门槛的能力不得标注为可用。
+当前阶段进展、门槛结论与未验证范围以 [docs/工程实施状态.md](docs/工程实施状态.md) 为准。未通过门槛的能力保持验证状态，不得在用户文案或发布说明中标注为可用。
 
 ## 2. 写入边界
 
 | 路径 | 归属 |
 | --- | --- |
-| core、protocol | 双端公共契约，修改需同步样本与两端核对 |
-| tests/fixtures | 共享样本，属于契约 |
-| apps/desktop | 电脑端应用 |
-| apps/android、jni | Android 应用与 JNI 边界 |
-| tools、packaging | 构建辅助与交付配置 |
-| docs | 产品与设计主来源、工程文档 |
+| `core`、`protocol` | 双端公共契约，修改须同步固定样本与两端核对 |
+| `tests/fixtures` | 共享样本，属于公共契约 |
+| `apps/desktop` | 电脑端应用及电脑端模块文档（含局部规则） |
+| `apps/android`、`jni` | Android 应用、JNI 边界及 Android 模块文档（含局部规则） |
+| `integrations/sillytavern` | SillyTavern 上游补丁、屏障候选与集成测试（含 AGPL 边界） |
+| `tools`、`packaging` | 构建辅助、环境脚本与交付打包配置 |
+| `docs` | 用户说明、产品与跨模块设计、发布资料、构建环境与历史证据归档 |
 
-本仓库 `docs` 是产品需求、技术设计、调研依据与双端计划的主来源，由负责人维护；代理按必读路由读取，需要改动时先核对对应主来源，再同步实现与工程文档。工作区中的 `ST-Android同步`、`SillyTavern-reference` 与 `旧版存档` 位于本仓库之外，属于既有资料，只读参考：不移动、不删除、不改写其中的实现与存档；用户资料空间与真实酒馆目录也不属于本仓库范围。
+工作区中位于本仓库之外的 `ST-Android同步`、`SillyTavern-reference`、`dsh-bridge` 与 `旧版存档` 为只读参考，不移动、不删除、不改写。用户真实资料空间与在用酒馆目录不属于本仓库范围。
 
-## 3. 必读路由
+## 3. 条件读取路由
 
-| 任务 | 必读 |
+| 任务 | 先读 |
 | --- | --- |
-| 了解产品范围与功能 | `docs/product/需求与功能总览.md` |
-| 修改判定、计划或共识 | `core/README.md`、`docs/shared/双端协同实施约定.md` |
-| 修改消息、能力、状态或错误 | `protocol/README.md`、`docs/shared/双端协同实施约定.md` |
-| 修改目录、映射或安装布局 | `docs/shared/仓库与安装目录设计.md`、`core/README.md` |
-| 修改更新、版本或程序来源 | `docs/shared/更新与同步协同设计.md` |
-| 修改酒馆资料与插件规则 | `docs/shared/酒馆数据与插件同步设计.md` |
-| 电脑端界面与平台实现 | `docs/desktop/电脑端技术设计.md`、`docs/desktop/电脑端实施计划.md`、`apps/desktop/README.md` |
-| Android 实现 | `docs/android/Android端技术设计.md`、`docs/android/Android端实施计划.md` |
-| 修改样本 | `tests/fixtures/README.md` |
-| 构建、测试或环境准备 | `docs/构建与验证环境.md` |
+| 了解产品范围与用户可见功能 | [docs/product/需求与功能总览.md](docs/product/需求与功能总览.md) |
+| 修改用户指南或错误码说明 | [docs/user/Windows便携版使用说明.md](docs/user/Windows便携版使用说明.md)、[docs/user/Android版安装与升级说明.md](docs/user/Android版安装与升级说明.md)、[docs/user/用户错误码对照.md](docs/user/用户错误码对照.md) |
+| 修改判定、计划、共识或目录映射 | [core/README.md](core/README.md)、[docs/shared/双端协同实施约定.md](docs/shared/双端协同实施约定.md)、[docs/shared/仓库与安装目录设计.md](docs/shared/仓库与安装目录设计.md) |
+| 修改协议消息、能力、状态或错误 | [protocol/AGENTS.md](protocol/AGENTS.md)、[protocol/README.md](protocol/README.md) |
+| 修改更新、版本对齐或资料插件规则 | [docs/shared/更新与同步协同设计.md](docs/shared/更新与同步协同设计.md)、[docs/shared/酒馆数据与插件同步设计.md](docs/shared/酒馆数据与插件同步设计.md) |
+| 电脑端界面、运行层与平台实现 | [apps/desktop/AGENTS.md](apps/desktop/AGENTS.md)、[apps/desktop/README.md](apps/desktop/README.md) |
+| Android 应用与原生桥接实现 | [apps/android/AGENTS.md](apps/android/AGENTS.md)、[apps/android/README.md](apps/android/README.md) |
+| SillyTavern 补丁、屏障与集成测试 | [integrations/sillytavern/AGENTS.md](integrations/sillytavern/AGENTS.md)、[integrations/sillytavern/README.md](integrations/sillytavern/README.md) |
+| 修改固定样本或运行自动化测试 | [tests/README.md](tests/README.md)、[tests/fixtures/README.md](tests/fixtures/README.md) |
+| 构建、打包与验证环境 | [docs/构建与验证环境.md](docs/构建与验证环境.md)、[packaging/README.md](packaging/README.md) |
+| 发布资料、许可附件或发布说明 | [docs/release/AGENTS.md](docs/release/AGENTS.md)、[docs/release/README.md](docs/release/README.md) |
 
-发布资料、许可附件或发布说明任务还须读取 `docs/release/AGENTS.md` 与 `docs/release/README.md`。
-
-## 4. 约定
+## 4. 仓库共享约定
 
 - 文档正文、提交信息与发布说明使用简体中文；代码标识符与代码注释使用英文。
-- 文档只描述当前状态与当前约定，不写程序片段、不记录写作过程；命令与可执行示例保存在程序文件与脚本中，正文说明用途、输入、结果与条件。
-- 协议主号内只允许增加可选字段与新增能力名。修改帧布局、字段类型、上限、错误类别或能力名属于不兼容变更，需要先更新 `protocol/README.md`。
-- 公共行为以主来源为准，界面与平台实现引用主来源，不复制规则正文。
-- 所有验证使用专用目录与样本；覆盖前保留原始内容，删除进入回收站，接收内容校验后落盘。
-- 未通过门槛的能力保持验证状态，交付说明与安装包声明只列出已通过范围。
+- 文档只描述当前状态与当前约定，不写程序片段，不记录写作过程；命令与可执行示例保留在脚本与程序文件中，正文说明用途、输入、结果与条件。
+- 面向用户的文档统一放在根 `docs/user/`；模块专属设计、计划与调研放在对应模块的 `docs/` 目录。
+- 公共行为以主来源为准，各端实现与文档通过链接引用主来源，不复制规则正文。
+- 协议主版本号内只允许追加可选字段与新增能力名；不兼容变更须先更新 `protocol/README.md` 并同步两端样本。
+- 所有验证使用仓库 `build/` 下的专用隔离目录与样本；覆盖前备份、删除进回收站、接收校验后落盘。
 
 ## 5. 完成依据
 
-- 公共核心与协议的修改：构建通过，且核心与协议测试全通过；样本与文档一致。
+- 公共核心与协议修改：严格构建通过，核心与协议测试全通过，样本与两端文档一致，JNI 边界核对通过。
 - 界面修改：在真实原生窗口检查键盘导航、焦点、深浅色、文字缩放与减少动态效果，并保留构建与检查记录。
-- 协议或公共模型修改：两端对同一批样本结果一致，JNI 边界核对通过。
-- 文档修改：导航与引用可用，受影响的主来源与链接已经核对。
-
-验证命令与预设见 `docs/构建与验证环境.md`，构建脚本用法见 `tools/scripts/build-windows.ps1` 头部说明。
+- 文档修改：受影响的导航、相对链接、主来源及代理路由均已核对无断链；历史归档快照保持原事实。
+- 构建与验证命令参数见 [docs/构建与验证环境.md](docs/构建与验证环境.md) 与 `tools/scripts/build-windows.ps1` 头部说明。

@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$OutputDirectory = 'build/candidates/2026-10-28',
     [string]$ApkSigner = '',
@@ -15,8 +15,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($PairedWholeBeta -and ($VersionName -cne '0.1.2-beta.1' -or $VersionCode -ne 4)) {
-    throw 'The paired-sync Beta requires explicit version 0.1.2-beta.1 and code 4.'
+if ($PairedWholeBeta -and ($VersionName -cne '0.1.2-beta.2' -or $VersionCode -ne 5)) {
+    throw 'The paired-sync Beta requires explicit version 0.1.2-beta.2 and code 5.'
 }
 if ($ReleaseQaVariant -eq 'releaseBetaAcceptance' -and
         (-not $PairedWholeBeta -or [string]::IsNullOrWhiteSpace($ReleaseQaOutputDirectory))) {

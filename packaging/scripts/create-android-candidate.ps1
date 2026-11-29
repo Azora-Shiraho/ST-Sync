@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$OutputDirectory = 'build/candidates/2026-10-28',
     [string]$ApkSigner = '',
@@ -11,8 +11,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($PairedWholeBeta -and (-not $RequireSigned -or $VersionName -cne '0.1.2-beta.1' -or $VersionCode -ne 4)) {
-    throw 'The paired-sync Beta requires release signing and explicit version 0.1.2-beta.1 with code 4.'
+if ($PairedWholeBeta -and (-not $RequireSigned -or $VersionName -cne '0.1.2-beta.2' -or $VersionCode -ne 5)) {
+    throw 'The paired-sync Beta requires release signing and explicit version 0.1.2-beta.2 with code 5.'
 }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $android = Join-Path $repo 'apps/android'

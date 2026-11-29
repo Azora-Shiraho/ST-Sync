@@ -5,7 +5,7 @@
 namespace stsync::desktop {
 
 // Design tokens shared by every widget: colors, spacing, radii, icon sizes and
-// the motion parameters taken from docs/desktop/电脑端技术设计.md §4 and §5.
+// the motion parameters taken from apps/desktop/docs/电脑端技术设计.md §4 and §5.
 // Values are stored at a text scale of 1.0; layout code scales spacing through
 // Theme::scaled() so a larger text size also grows the surrounding layout.
 struct ThemeTokens {

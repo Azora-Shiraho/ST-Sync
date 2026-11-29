@@ -65,7 +65,7 @@ def build(args):
         raise ValueError('Output already exists; choose a fresh candidate directory.')
     if digest(source) != WINDOWS_SHA or digest(android) != ANDROID_SHA:
         raise ValueError('The approved source candidate identity does not match.')
-    docs = ['docs/shared/Windows便携版使用说明.md',
+    docs = ['docs/user/Windows便携版使用说明.md',
             'docs/release/0.1.1-Windows双版本候选.md',
             'docs/release/0.1.1-许可采用与材料缺口.md',
             'docs/release/0.1.1-第三方许可补充核查.md',
@@ -122,7 +122,7 @@ def build(args):
                 text = ('# ST-Sync Windows 0.1.1 新装候选\n\n' + explanation
                         + '\n\n两版都保留Git安装/更新流程，包含应用所需Qt/MSVC DLL。'
                         + '不自动下载或安装缺失工具；下载酒馆与安装依赖仍需网络。'
-                        + '\n\n解压完整目录后运行stsync_desktop.exe。详细步骤见docs/shared/Windows便携版使用说明.md，'
+                        + '\n\n解压完整目录后运行stsync_desktop.exe。详细步骤见docs/user/Windows便携版使用说明.md，'
                         + '版本区别见docs/release/0.1.1-Windows双版本候选.md。'
                         + '\n\n本包尚未正式发布，面向新装；旧二进制升级未验。许可材料仍有缺口，见THIRD_PARTY_NOTICES.md。'
                         + '其中未随本变体携带的工具仅为外部依赖说明，实际组件以package-info.json为准。\n')

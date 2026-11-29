@@ -14,7 +14,7 @@ from collect_android_license_materials import (
 )
 from create_windows_variants import REPO, digest, isolated
 
-VERSION = '0.1.2-beta.1'
+VERSION = '0.1.2-beta.2'
 STABLE_APK = '3cae5607946ca3eaa31f3448f011e0cfd79698a7f2f63f6f45658109ff047662'
 ABI = {'arm64-v8a', 'x86_64'}
 ASSETS = {'assets/embedded-components.json', 'assets/npm.zip', 'assets/candidate-baseline.json',
@@ -43,7 +43,7 @@ def certificate(apk, signer):
 
 
 def verify_release(apk, package, aapt):
-    if apk_identity(apk, aapt) != dict(packageName=package, versionName=VERSION, versionCode=4):
+    if apk_identity(apk, aapt) != dict(packageName=package, versionName=VERSION, versionCode=5):
         raise ValueError('Unexpected Beta APK identity: ' + apk.name)
     if re.search(r'^application-debuggable(?:\s|$)', tool(aapt, 'dump', 'badging', apk), re.M):
         raise ValueError('Debuggable APK is not accepted: ' + apk.name)

@@ -12,13 +12,13 @@ ST-Sync 使用电脑和 Android 原生管理界面，管理官方 SillyTavern。
 
 | 部分 | 采用方向 | 详细设计 |
 | --- | --- | --- |
-| 电脑应用 | Qt Widgets、C++20、CMake，统一 Fusion 风格 | [电脑端技术设计](../desktop/电脑端技术设计.md) |
-| Android 应用 | Kotlin、Jetpack Compose | [Android 端技术设计](../android/Android端技术设计.md) |
+| 电脑应用 | Qt Widgets、C++20、CMake，统一 Fusion 风格 | [电脑端技术设计](..\..\apps\desktop\docs\电脑端技术设计.md) |
+| Android 应用 | Kotlin、Jetpack Compose | [Android 端技术设计](..\..\apps\android\docs\Android端技术设计.md) |
 | 公共核心 | 平台独立 C++，电脑直接调用，Android 通过 NDK/JNI 接入 | [双端协同实施约定](双端协同实施约定.md) |
-| 手机运行宿主 | Termux 与 APK 内置 Android Node.js 分项验证 | [Android 运行宿主](../android/Android端技术设计.md#3-运行宿主) |
-| 手机权限辅助 | 普通权限、Shizuku、root 与宿主分别配置 | [Android 权限与监督](../android/Android端技术设计.md#4-权限与监督) |
+| 手机运行宿主 | Termux 与 APK 内置 Android Node.js 分项验证 | [Android 运行宿主](..\..\apps\android\docs\Android端技术设计.md#3-运行宿主) |
+| 手机权限辅助 | 普通权限、Shizuku、root 与宿主分别配置 | [Android 权限与监督](..\..\apps\android\docs\Android端技术设计.md#4-权限与监督) |
 | 原生连接 | 局域网优先，USB 无需 ADB；标准 TLS 流承载公共消息 | [连接与消息](双端协同实施约定.md#3-连接与消息) |
-| 既有服务 | 独立 HTTP 兼容适配器，按实际版本与能力接入 | [电脑端同步与协议](../desktop/电脑端技术设计.md#7-同步与协议实现) |
+| 既有服务 | 独立 HTTP 兼容适配器，按实际版本与能力接入 | [电脑端同步与协议](..\..\apps\desktop\docs\电脑端技术设计.md#7-同步与协议实现) |
 
 Qt、Android 工具链、Node 与平台组件的具体候选组合由各端技术设计维护。调研依据记录来源与支持条件，实施计划确定构建、兼容和交付的通过条件。
 
@@ -72,6 +72,6 @@ Qt、Android 工具链、Node 与平台组件的具体候选组合由各端技�
 
 双端采用同一仓库，分别构建和发布，应用、协议与运行组件独立记录版本。仓库内模块和交付资源见 [仓库组织](仓库与安装目录设计.md#1-代码仓库)。
 
-电脑端优先实施，Android 的公共接口、JNI 和最小节点配合关键联调。具体交付顺序见 [电脑端实施计划](../desktop/电脑端实施计划.md)与 [Android 端实施计划](../android/Android端实施计划.md)，联合条件见 [联合里程碑](双端协同实施约定.md#7-联合里程碑)。
+电脑端优先实施，Android 的公共接口、JNI 和最小节点配合关键联调。具体交付顺序见 [电脑端实施计划](..\..\apps\desktop\docs\电脑端实施计划.md)与 [Android 端实施计划](..\..\apps\android\docs\Android端实施计划.md)，联合条件见 [联合里程碑](双端协同实施约定.md#7-联合里程碑)。
 
 各系统分别生成适用安装包。电脑组件、macOS 无付费开发者身份的交付流程以及 Linux 依赖范围由电脑设计与验收维护；APK、Android 运行库和权限组合由 Android 设计与验收维护。

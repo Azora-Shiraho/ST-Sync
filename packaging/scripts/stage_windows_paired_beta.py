@@ -13,9 +13,9 @@ from pathlib import Path
 from create_windows_beta_variants import APP, HELPER, build, checked_names, zip_digest
 from create_windows_variants import REPO, digest, isolated
 
-VERSION = '0.1.2-beta.1'
+VERSION = '0.1.2-beta.2'
 PUBLISHED_RUNTIME = 'f2254b8b8cefdd73cc7cfadb5459360544399f41df63daf05437164dc36b68b1'
-NOTES = 'ST-Sync/docs/0.1.2-beta.1-发布说明.md'
+NOTES = 'ST-Sync/docs/0.1.2-beta.2-发布说明.md'
 OLD_GENERATED = {APP, HELPER, 'ST-Sync/capture-components.json',
                  'ST-Sync/package-info.json', 'ST-Sync/使用说明.md'}
 
@@ -78,7 +78,7 @@ def stage(args):
         if digest(seed) != PUBLISHED_RUNTIME:
             raise ValueError('Published runtime archive changed during staging.')
         notes = scratch / 'notes.md'
-        notes.write_bytes((REPO / 'docs/release/0.1.2-beta.1-发布说明草稿.md').read_bytes())
+        notes.write_bytes((REPO / 'docs/release/0.1.2-beta.2-发布说明草稿.md').read_bytes())
         material = scratch / 'materials.json'
         material.write_text(json.dumps(dict(releaseNotes=NOTES, files=[
             dict(source=str(notes), archivePath=NOTES, sha256=digest(notes))

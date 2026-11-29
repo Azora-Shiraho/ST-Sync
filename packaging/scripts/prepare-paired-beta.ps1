@@ -48,7 +48,7 @@ try {
         }
     }
     $build = 'build/windows-msvc-beta'
-    $stage = 'build/paired-beta-0.1.2-beta.1'
+    $stage = 'build/paired-beta-0.1.2-beta.2'
     if ((Test-Path -LiteralPath $build) -or (Test-Path -LiteralPath $stage)) {
         throw 'Use fresh output directories in a fresh isolated checkout.'
     }
@@ -71,13 +71,13 @@ try {
         --deployed-runtime $deploy --desktop $desktop --helper $helper --output $publish --code-commit $CodeCommit
     if ($LASTEXITCODE -ne 0) { throw 'Windows package verification failed.' }
 
-    & (Join-Path $PSScriptRoot 'build-android-candidate.ps1') -PairedWholeBeta -VersionName '0.1.2-beta.1' `
-        -VersionCode 4 -GradleExecutable $GradleExecutable -ApkSigner $ApkSigner -OutputDirectory $androidRelease `
+    & (Join-Path $PSScriptRoot 'build-android-candidate.ps1') -PairedWholeBeta -VersionName '0.1.2-beta.2' `
+        -VersionCode 5 -GradleExecutable $GradleExecutable -ApkSigner $ApkSigner -OutputDirectory $androidRelease `
         -ReleaseQaVariant 'releaseBetaAcceptance' -ReleaseQaOutputDirectory $isolatedAndroid `
         -SigningDirectory $SigningDirectory -Offline
     & $Python (Join-Path $PSScriptRoot 'verify_android_paired_beta.py') --stable $androidReference `
-        --beta (Join-Path $androidRelease 'ST-Sync-0.1.2-beta.1-Android-signed.apk') `
-        --acceptance (Join-Path $isolatedAndroid 'ST-Sync-0.1.2-beta.1-Android-releaseBetaAcceptance.apk') `
+        --beta (Join-Path $androidRelease 'ST-Sync-0.1.2-beta.2-Android-signed.apk') `
+        --acceptance (Join-Path $isolatedAndroid 'ST-Sync-0.1.2-beta.2-Android-releaseBetaAcceptance.apk') `
         --output $androidProof --source-commit $CodeCommit --aapt $Aapt --apksigner $ApkSigner
     if ($LASTEXITCODE -ne 0) { throw 'Android package verification failed.' }
     Write-Host 'PAIRED_BETA_ARTIFACTS_READY (runtime acceptance and publication are pending)'
