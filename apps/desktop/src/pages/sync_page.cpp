@@ -741,30 +741,35 @@ void SyncPage::activate() {
 QWidget* SyncPage::buildHomeView() {
     const auto& theme = Theme::instance();
     const auto& t = theme.tokens();
-    auto* scroll = new QScrollArea(m_views);
-    scroll->setObjectName(QStringLiteral("syncHomeView"));
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    auto* home = new QWidget(scroll);
-    auto* layout = new QVBoxLayout(home);
-    layout->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceLg),
-                               theme.scaled(t.contentMargin), theme.scaled(t.spaceMd));
-    layout->setSpacing(theme.scaled(t.spaceMd));
+    auto* body = new PageBody(m_views);
+    body->setObjectName(QStringLiteral("syncHomeView"));
+    body->setContentMaxWidth(760);
+    QWidget* home = body->widget();
+    QVBoxLayout* layout = body->content();
 
     auto* deviceCard = new Card(home);
+    deviceCard->setElevated(true);
     m_homeDeviceCard = deviceCard;
     deviceCard->setPadded(true);
     auto* row = new QWidget(deviceCard);
-    auto* rowLayout = new FlowLayout(row);
+    auto* rowLayout = new QHBoxLayout(row);
     rowLayout->setContentsMargins(0, 0, 0, 0);
     rowLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_homeDeviceLabel = new Label(QStringLiteral("手机"), TextRole::kSection, row);
+    m_homeDeviceLabel = new Label(QStringLiteral("手机同步"), TextRole::kTitle, row);
     rowLayout->addWidget(m_homeDeviceLabel);
+    rowLayout->addStretch(1);
     m_connectionPill = new StatusPill(row);
     m_connectionPill->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
-    rowLayout->addWidget(m_connectionPill);
-    rowLayout->addWidget(m_nativeButton);
+    rowLayout->addWidget(m_connectionPill, 0, Qt::AlignVCenter);
     deviceCard->body()->addWidget(row);
+    deviceCard->body()->addWidget(new Divider(deviceCard));
+
+    auto* connectRow = new QWidget(deviceCard);
+    auto* connectLayout = new FlowLayout(connectRow);
+    connectLayout->setContentsMargins(0, 0, 0, 0);
+    connectLayout->setSpacing(theme.scaled(t.spaceSm));
+    connectLayout->addWidget(m_nativeButton);
+    deviceCard->body()->addWidget(connectRow);
 
     auto* paired = new QWidget(deviceCard);
     m_livePairedSyncView = paired;
@@ -808,32 +813,38 @@ QWidget* SyncPage::buildHomeView() {
     });
     deviceCard->body()->addWidget(paired);
     paired->hide();
-    layout->addWidget(deviceCard);
+    layout->insertWidget(qMax(0, layout->count() - 1), deviceCard);
 
-    m_setupButton = new Button(QStringLiteral("前往我的酒馆完成设置"), home);
+    m_setupButton = new Button(QStringLiteral("先完成酒馆设置"), home);
     m_setupButton->setVariant(Button::Variant::kSecondary);
     m_setupButton->setCompact(true);
     connect(m_setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
-    layout->addWidget(m_setupButton, 0, Qt::AlignLeft);
+    layout->insertWidget(qMax(0, layout->count() - 1), m_setupButton, 0, Qt::AlignLeft);
+
+    auto* advancedToggle = new Button(QStringLiteral("高级工具"), home);
+    advancedToggle->setVariant(Button::Variant::kGhost);
+    advancedToggle->setCompact(true);
+    advancedToggle->setCheckable(true);
+    layout->insertWidget(qMax(0, layout->count() - 1), advancedToggle, 0, Qt::AlignLeft);
 
     auto* tools = new QWidget(home);
+    tools->hide();
     auto* toolsLayout = new FlowLayout(tools);
     toolsLayout->setContentsMargins(0, 0, 0, 0);
     toolsLayout->setSpacing(theme.scaled(t.spaceSm));
     m_comparisonEntry = new Button(QStringLiteral("本机目录比较"), tools);
     m_comparisonEntry->setObjectName(QStringLiteral("syncOpenComparison"));
-    m_comparisonEntry->setVariant(Button::Variant::kGhost);
+    m_comparisonEntry->setVariant(Button::Variant::kSecondary);
     m_comparisonEntry->setIcon(Icon::kArrowRight);
     toolsLayout->addWidget(m_comparisonEntry);
     m_legacyEntry = new Button(QStringLiteral("兼容客户端接收"), tools);
     m_legacyEntry->setObjectName(QStringLiteral("syncOpenLegacy"));
-    m_legacyEntry->setVariant(Button::Variant::kGhost);
+    m_legacyEntry->setVariant(Button::Variant::kSecondary);
     m_legacyEntry->setIcon(Icon::kArrowRight);
     toolsLayout->addWidget(m_legacyEntry);
-    layout->addWidget(tools);
-    layout->addStretch(1);
-    scroll->setWidget(home);
-    return scroll;
+    connect(advancedToggle, &QAbstractButton::toggled, tools, &QWidget::setVisible);
+    layout->insertWidget(qMax(0, layout->count() - 1), tools);
+    return body;
 }
 
 QWidget* SyncPage::buildSecondaryView(const QString& title, Button** back) {

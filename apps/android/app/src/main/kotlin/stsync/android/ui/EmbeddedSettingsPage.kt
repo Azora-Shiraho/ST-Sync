@@ -48,6 +48,7 @@ fun EmbeddedSettingsPage(
     onOpenDevices: () -> Unit,
     onBack: (() -> Unit)? = null,
     onWizardVisibilityChanged: (Boolean) -> Unit = {},
+    initialPage: String = "home",
 ) {
     val activityContext = LocalContext.current
     val context = activityContext.applicationContext
@@ -55,12 +56,16 @@ fun EmbeddedSettingsPage(
     val manager = remember(context) { AndroidSetupManager(context.applicationContext) }
     val access = LocalEmbeddedSetupAccess.current ?: remember(context, manager) { EmbeddedSetupAccess(context, manager) }
     val preferences = remember(context) { AppPreferences(context) }
-    var page by rememberSaveable { mutableStateOf("home") }
-    SideEffect { onWizardVisibilityChanged(page == "setup" || page == "computer") }
+    var page by rememberSaveable(initialPage) { mutableStateOf(initialPage) }
+    SideEffect { onWizardVisibilityChanged(initialPage == "home" && (page == "setup" || page == "computer")) }
     DisposableEffect(Unit) { onDispose { onWizardVisibilityChanged(false) } }
     var setupFlow by rememberSaveable(stateSaver = FirstSetupState.Saver) { mutableStateOf(FirstSetupState()) }
     val hasBundledTavern = remember(context) { EmbeddedHost.hasBundledTavern(context) }
     fun returnToParent() {
+        if (page == initialPage && onBack != null) {
+            onBack()
+            return
+        }
         if (page == "setup" && setupFlow.step == FirstSetupStep.Confirm) {
             val scanning = operations.safSelection.scanning
             operations.safScanJob?.cancel()
@@ -69,9 +74,9 @@ fun EmbeddedSettingsPage(
             if (scanning) operations.busy = false
             operations.notice = ""
             setupFlow = FirstSetupState()
-        } else page = if (page == "computer") "setup" else "home"
+        } else page = "home"
     }
-    BackHandler(enabled = page != "home" && page != "setup", onBack = ::returnToParent)
+    BackHandler(enabled = page != initialPage, onBack = ::returnToParent)
     var status by remember { mutableStateOf("正在检查") }
     var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
     var runtimeTasks by remember { mutableStateOf(emptyList<RuntimeTask>()) }
@@ -423,28 +428,54 @@ fun EmbeddedSettingsPage(
         if (visiblePage == "home") {
             val isManaged = instance?.managed == true
             val isRunning = instance?.httpReady == true
-            TavernHomeSummary(
-                status = if (!isManaged) "欢迎使用 ST-Sync" else if (isRunning) "酒馆运行中" else status,
-                managed = isManaged,
-                running = isRunning,
-                version = instance?.version.orEmpty(),
-                source = displaySource,
-                port = instance?.port ?: 18884,
-                action = when {
-                    !isManaged -> "开始配置酒馆"
-                    isRunning -> "打开酒馆"
-                    else -> "启动酒馆"
-                },
-                enabled = !operations.busy && (isManaged || (instance != null && operations.recoveryChecked)),
-                onAction = {
-                    when {
-                        !isManaged -> {
-                            setupFlow = FirstSetupState(); operations.notice = ""; page = "setup"
-                        }
-                        isRunning -> {
+            if (!isManaged) {
+                val readyForSetup = !operations.busy && instance != null && operations.recoveryChecked
+                SectionHeader("开始使用酒馆")
+                SetupChoice(
+                    title = "从电脑迁移",
+                    description = "完整迁移电脑酒馆与资料",
+                    glyph = SetupGlyph.Sync,
+                    enabled = readyForSetup,
+                    onClick = { operations.notice = ""; page = "computer" },
+                    recommended = true,
+                )
+                SetupChoice(
+                    title = "在线下载",
+                    description = "下载官方 SillyTavern",
+                    glyph = SetupGlyph.Download,
+                    enabled = readyForSetup,
+                    onClick = {
+                        setupFlow = FirstSetupState().choose(FirstSetupSource.Network)
+                        operations.notice = ""
+                        page = "setup"
+                    },
+                )
+                SetupChoice(
+                    title = "导入本地目录",
+                    description = "选择手机已有酒馆文件夹",
+                    glyph = SetupGlyph.Folder,
+                    enabled = readyForSetup,
+                    onClick = {
+                        setupFlow = FirstSetupState().choose(FirstSetupSource.Folder)
+                        operations.notice = ""
+                        page = "setup"
+                        folderPicker.launch(null)
+                    },
+                )
+            } else {
+                TavernHomeSummary(
+                    status = if (isRunning) "酒馆运行中" else status,
+                    managed = true,
+                    running = isRunning,
+                    version = instance?.version.orEmpty(),
+                    source = displaySource,
+                    port = instance?.port ?: 18884,
+                    action = if (isRunning) "打开酒馆" else "启动酒馆",
+                    enabled = !operations.busy,
+                    onAction = {
+                        if (isRunning) {
                             activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
-                        }
-                        else -> {
+                        } else {
                             operations.busy = true
                             scope.launch {
                                 try { withContext(Dispatchers.IO) { EmbeddedHost.start(context) } }
@@ -452,83 +483,44 @@ fun EmbeddedSettingsPage(
                                 finally { operations.busy = false }
                             }
                         }
-                    }
-                },
-                secondaryAction = when {
-                    !isManaged -> "从电脑迁移"
-                    isRunning -> "停止"
-                    else -> null
-                },
-                secondaryEnabled = !operations.busy,
-                onSecondaryAction = {
-                    if (!isManaged) {
-                        operations.notice = ""; page = "computer"
-                    } else if (isRunning) {
+                    },
+                    secondaryAction = if (isRunning) "停止" else null,
+                    secondaryEnabled = !operations.busy,
+                    onSecondaryAction = if (isRunning) ({
                         operations.busy = true
                         scope.launch {
                             try { withContext(Dispatchers.IO) { EmbeddedHost.stop(context) } }
                             catch (error: Exception) { operations.notice = error.message ?: "停止未完成。" }
                             finally { operations.busy = false }
                         }
-                    }
-                },
-            )
-            if (instance?.accessUri?.isNotBlank() == true) {
-                if (sourceReadPermissionValid == true) {
-                    SectionCaption("来源读取授权有效；运行使用应用独立副本。")
-                } else SetupNotice("来源授权需要核对", if (sourceReadPermissionValid == false)
-                    "来源文件夹读取授权已失效；已有运行副本保留，重新导入前需重新授权。"
-                    else "来源文件夹读取授权尚未核实；已有运行副本保留。", warning = true)
+                    }) else null,
+                )
+                if (instance?.accessUri?.isNotBlank() == true) {
+                    if (sourceReadPermissionValid == true) {
+                        SectionCaption("来源读取授权有效；运行使用应用独立副本。")
+                    } else SetupNotice("来源授权需要核对", if (sourceReadPermissionValid == false)
+                        "来源文件夹读取授权已失效；已有运行副本保留，重新导入前需重新授权。"
+                        else "来源文件夹读取授权尚未核实；已有运行副本保留。", warning = true)
+                }
+                ListGroup {
+                    ListRow(
+                        title = "版本更新与目录",
+                        onClick = { page = "manage" },
+                        trailing = { TrailingChevron() },
+                    )
+                    RowDivider()
+                    ListRow(
+                        title = "安装与恢复记录",
+                        onClick = { page = "history" },
+                        trailing = { TrailingChevron() },
+                    )
+                }
             }
             if (setupFlow.taskId.isNotEmpty()) {
                 GlassSecondaryButton(text = "查看本次安装进度与结果", onClick = {
                     setupFlow = setupFlow.copy(step = FirstSetupStep.Progress)
                     page = "setup"
                 }, modifier = Modifier.fillMaxWidth())
-            }
-            SectionHeader("快捷入口")
-            androidx.compose.foundation.layout.Column(
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
-            ) {
-                androidx.compose.foundation.layout.Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
-                ) {
-                    BentoActionTile(
-                        title = "从电脑初始化",
-                        subtitle = "迁移完整酒馆与资料",
-                        glyph = SetupGlyph.Download,
-                        onClick = { operations.notice = ""; page = "computer" },
-                        modifier = Modifier.weight(1f),
-                        accentHighlight = !isManaged,
-                    )
-                    BentoActionTile(
-                        title = "设备与同步",
-                        subtitle = "配对电脑与双向同步",
-                        glyph = SetupGlyph.Sync,
-                        onClick = onOpenDevices,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                androidx.compose.foundation.layout.Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
-                ) {
-                    BentoActionTile(
-                        title = "版本与管理",
-                        subtitle = "更新、目录与来源切换",
-                        glyph = SetupGlyph.Folder,
-                        onClick = { page = if (isManaged) "manage" else "setup" },
-                        modifier = Modifier.weight(1f),
-                    )
-                    BentoActionTile(
-                        title = "运行与恢复",
-                        subtitle = "查看任务历史与恢复点",
-                        glyph = SetupGlyph.History,
-                        onClick = { page = "history" },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
             }
         }
 

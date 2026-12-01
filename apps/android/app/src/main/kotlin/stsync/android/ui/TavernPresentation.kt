@@ -208,19 +208,13 @@ internal fun TavernHomeSummary(
         managed -> "已就绪"
         else -> "待配置"
     }
-    val heroBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
-        colors = if (palette.dark) {
-            listOf(palette.contentTint, palette.accent.copy(alpha = 0.14f))
-        } else {
-            listOf(palette.contentTint, palette.accent.copy(alpha = 0.05f))
-        },
-    )
+    val material = LocalUiMaterial.current
+    val cardColor = if (material == UiMaterial.Classic) palette.solidSurface else palette.contentTint
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(heroBrush)
-            .border(1.dp, palette.borderTop.copy(alpha = if (palette.dark) 0.25f else 0.9f), shape)
+            .background(cardColor)
             .border(1.dp, palette.hairline, shape)
             .padding(22.dp)
             .testTag("tavern-home-summary"),
@@ -296,12 +290,14 @@ internal fun BentoActionTile(
     accentHighlight: Boolean = false,
 ) {
     val palette = LocalGlassPalette.current
-    val shape = RoundedCornerShape(22.dp)
+    val material = LocalUiMaterial.current
+    val shape = RoundedCornerShape(20.dp)
+    val tileBg = if (material == UiMaterial.Classic) palette.solidSurface else palette.contentTint
     Column(
         modifier = modifier
             .clip(shape)
-            .background(if (accentHighlight) palette.accent.copy(alpha = if (palette.dark) 0.16f else 0.07f) else palette.contentTint)
-            .border(1.dp, if (accentHighlight) palette.accent.copy(alpha = 0.28f) else palette.hairline, shape)
+            .background(tileBg)
+            .border(1.dp, if (accentHighlight) palette.accent.copy(alpha = 0.32f) else palette.hairline, shape)
             .clickable(role = Role.Button, onClickLabel = title, onClick = onClick)
             .heightIn(min = 112.dp)
             .padding(16.dp),

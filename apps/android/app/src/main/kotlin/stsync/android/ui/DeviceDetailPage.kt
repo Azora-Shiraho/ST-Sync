@@ -20,6 +20,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,19 +61,14 @@ fun DeviceDetailPage(
     }
 
     GlassScaffold(title = node.peerName(peer), onBack = onBack) {
-        val heroShape = RoundedCornerShape(26.dp)
-        val heroBrush = Brush.verticalGradient(
-            colors = if (palette.dark) {
-                listOf(palette.contentTint, palette.accent.copy(alpha = 0.14f))
-            } else {
-                listOf(palette.contentTint, palette.accent.copy(alpha = 0.05f))
-            },
-        )
+        val heroShape = RoundedCornerShape(22.dp)
+        val material = LocalUiMaterial.current
+        val heroBg = if (material == UiMaterial.Classic) palette.solidSurface else palette.contentTint
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(heroShape)
-                .background(heroBrush)
+                .background(heroBg)
                 .border(1.dp, palette.hairline, heroShape)
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -114,71 +111,33 @@ fun DeviceDetailPage(
             )
         }
 
-        SectionHeader("共享给这台电脑的文件夹")
-        ListGroup {
-            ListRow(
-                title = "共享状态",
-                subtitle = if (node.hasShare(peer)) {
-                    node.sharedName(peer) + " · 允许此电脑只读访问"
-                } else {
-                    "尚未选择。电脑只能读取你授权的文件夹。"
-                },
-                trailing = {
-                    StateChip(
-                        text = if (node.hasShare(peer)) "已授权" else "未选择",
-                        tone = if (node.hasShare(peer)) StatusTone.Connected else StatusTone.Idle,
-                    )
-                },
-            )
-            if (node.hasShare(peer)) {
-                RowDivider()
-                ListRow(title = "共享来源", subtitle = node.sharedPath(peer))
-            }
-            if (PairedWholeEndpoint.LIVE) {
-                RowDivider()
-                val permitted=node.hasWholeTavern(peer)
-                ListRow(title = if(permitted) "撤销内置酒馆同步" else "允许同步内置酒馆", onClick = {
-                    if(permitted){node.revokeWholeTavern(peer);shareError=null}
-                    else shareError=if(node.grantWholeTavernAfterConsent(peer)) null else "请先连接电脑并准备内置酒馆"
-                })
-            }
-            RowDivider()
-            ListRow(
-                title = "共享内置酒馆资料",
-                subtitle = "角色、聊天、世界书与预设；切换当前共享来源",
-                onClick = {
-                    shareError = runCatching { node.shareEmbeddedData(peer) }.exceptionOrNull()?.let { "请先准备内置酒馆资料" }
-                },
-            )
-            RowDivider()
-            ListRow(
-                title = "作为电脑初始化来源",
-                subtitle = "电脑首次设置用；切换当前共享来源",
-                onClick = {
-                    shareError = runCatching { node.shareEmbeddedSetup(peer) }.exceptionOrNull()?.let { "请先准备内置酒馆与资料" }
-                },
-            )
-            RowDivider()
-            ListRow(
-                title = if (node.hasShare(peer)) "更换共享文件夹" else "选择共享文件夹",
-                subtitle = "通过 Android 文件夹选择器授予读取权限。",
-                onClick = {
-                    shareError = null
-                    folderPicker.launch(null)
-                },
-                trailing = { TrailingChevron() },
-            )
-            if (node.hasShare(peer)) {
-                RowDivider()
+        if (PairedWholeEndpoint.LIVE) {
+            val permitted = node.hasWholeTavern(peer)
+            ListGroup {
                 ListRow(
-                    title = "停止共享",
-                    subtitle = "撤销这台电脑的后续读取权限。",
+                    title = "允许双向同步",
                     onClick = {
-                        shareError = runCatching { node.removeShare(peer) }.exceptionOrNull()?.let {
-                            "未能停止共享，请重试。"
+                        if (permitted) {
+                            node.revokeWholeTavern(peer)
+                            shareError = null
+                        } else {
+                            shareError = if (node.grantWholeTavernAfterConsent(peer)) null else "请先连接电脑并准备本机酒馆"
                         }
                     },
-                    danger = true,
+                    trailing = {
+                        Switch(
+                            checked = permitted,
+                            onCheckedChange = { enable ->
+                                if (!enable) {
+                                    node.revokeWholeTavern(peer)
+                                    shareError = null
+                                } else {
+                                    shareError = if (node.grantWholeTavernAfterConsent(peer)) null else "请先连接电脑并准备本机酒馆"
+                                }
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = palette.accent),
+                        )
+                    },
                 )
             }
         }
@@ -191,33 +150,58 @@ fun DeviceDetailPage(
             )
         }
 
-        SectionHeader("从电脑初始化与同步")
-        ListGroup {
-            ListRow(
-                title = "从电脑初始化完整酒馆",
-                subtitle = "从这台电脑迁移完整酒馆、扩展与资料（需先停止电脑端酒馆并在电脑端确认）",
-                onClick = onOpenComputerInit,
-                trailing = { TrailingChevron() },
-            )
-            RowDivider()
-            ListRow(
-                title = "日常双向同步",
-                subtitle = "已开启「允许同步内置酒馆」后，直接到电脑端「同步」页点击一键同步即可。",
-            )
-        }
-        SectionHeader("高级 · 单文件暂存接收")
-        ListGroup {
-            ListRow(
-                title = "按文件选择并暂存",
-                subtitle = when {
-                    !connected -> "电脑未连接，重连后可查看共享文件。"
-                    !push.manifestAvailable -> "电脑尚未共享目录，请先在电脑端开启共享。"
-                    push.scopeReady -> push.manifestState
-                    else -> "仅将选中文件保存到手机暂存区，不会修改或覆盖当前酒馆。"
-                },
-                onClick = onReceive,
-                trailing = { TrailingChevron() },
-            )
+        SetupDetails("高级共享与单文件接收") {
+            ListGroup {
+                ListRow(
+                    title = "按文件选择并暂存",
+                    subtitle = when {
+                        !connected -> "电脑未连接"
+                        !push.manifestAvailable -> "电脑未共享目录"
+                        push.scopeReady -> push.manifestState
+                        else -> null
+                    },
+                    onClick = onReceive,
+                    trailing = { TrailingChevron() },
+                )
+                RowDivider()
+                ListRow(
+                    title = "当前共享给电脑",
+                    subtitle = if (node.hasShare(peer)) node.sharedName(peer) else "未共享",
+                )
+                RowDivider()
+                ListRow(
+                    title = "共享内置酒馆资料",
+                    onClick = {
+                        shareError = runCatching { node.shareEmbeddedData(peer) }.exceptionOrNull()?.let { "请先准备本机酒馆" }
+                    },
+                )
+                RowDivider()
+                ListRow(
+                    title = "作为电脑初始化来源",
+                    onClick = {
+                        shareError = runCatching { node.shareEmbeddedSetup(peer) }.exceptionOrNull()?.let { "请先准备本机酒馆" }
+                    },
+                )
+                RowDivider()
+                ListRow(
+                    title = if (node.hasShare(peer)) "更换共享文件夹" else "选择共享文件夹",
+                    onClick = {
+                        shareError = null
+                        folderPicker.launch(null)
+                    },
+                    trailing = { TrailingChevron() },
+                )
+                if (node.hasShare(peer)) {
+                    RowDivider()
+                    ListRow(
+                        title = "停止共享",
+                        onClick = {
+                            shareError = runCatching { node.removeShare(peer) }.exceptionOrNull()?.let { "未能停止共享" }
+                        },
+                        danger = true,
+                    )
+                }
+            }
         }
 
         val tasks = remember(push.localTasks, push.remoteTasks, peer) {

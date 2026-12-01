@@ -195,7 +195,14 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onOpenActivity = { section = "activity" },
                                             onBack = { pop(deviceStack) },
-                                            onOpenComputerInit = { section = "tavern" },
+                                            onOpenComputerInit = { deviceStack.add(route("computer-init", parsed.second)) },
+                                        )
+                                        "computer-init" -> stsync.android.ui.EmbeddedSettingsPage(
+                                            node = node,
+                                            operations = tavernOperations,
+                                            onOpenDevices = { pop(deviceStack) },
+                                            onBack = { pop(deviceStack) },
+                                            initialPage = "computer",
                                         )
                                         "receive" -> ReceivePage(
                                             node = node,

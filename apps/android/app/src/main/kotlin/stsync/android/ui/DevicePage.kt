@@ -129,19 +129,14 @@ fun DevicePage(
             return@GlassScaffold
         }
 
-        val heroShape = RoundedCornerShape(26.dp)
-        val heroBrush = Brush.verticalGradient(
-            colors = if (palette.dark) {
-                listOf(palette.contentTint, palette.accent.copy(alpha = 0.14f))
-            } else {
-                listOf(palette.contentTint, palette.accent.copy(alpha = 0.05f))
-            },
-        )
+        val heroShape = RoundedCornerShape(22.dp)
+        val material = LocalUiMaterial.current
+        val heroBg = if (material == UiMaterial.Classic) palette.solidSurface else palette.contentTint
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(heroShape)
-                .background(heroBrush)
+                .background(heroBg)
                 .border(1.dp, palette.hairline, heroShape)
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -160,17 +155,19 @@ fun DevicePage(
                 ) {
                     SetupLineIcon(SetupGlyph.Sync, Modifier.size(24.dp))
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = if (connected) node.peerName(status.connectedPeer) else statusText,
                         style = MaterialTheme.typography.titleLarge,
                         color = palette.textPrimary,
                     )
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                    )
+                    if (status.certificateIssue.isNotEmpty()) {
+                        Text(
+                            text = status.certificateIssue,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.danger,
+                        )
+                    }
                 }
                 StateChip(statusText, statusTone)
             }
