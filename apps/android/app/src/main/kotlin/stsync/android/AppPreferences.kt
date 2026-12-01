@@ -20,6 +20,18 @@ class AppPreferences(context: Context) {
             prefs.edit().putString(KEY_COLOR_PRESET, value).apply()
         }
 
+    var themeMode: String
+        get() = prefs.getString(KEY_THEME_MODE, THEME_SYSTEM) ?: THEME_SYSTEM
+        set(value) {
+            prefs.edit().putString(KEY_THEME_MODE, value).apply()
+        }
+
+    var developerModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DEVELOPER_MODE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DEVELOPER_MODE, value).apply()
+        }
+
     var githubMirror: String
         get() = prefs.getString(KEY_GITHUB_MIRROR, "").orEmpty()
         set(value) { prefs.edit().putString(KEY_GITHUB_MIRROR, value.trim()).apply() }
@@ -38,6 +50,11 @@ class AppPreferences(context: Context) {
         const val PRESET_SAGE = "sage"
         const val PRESET_TERRACOTTA = "terracotta"
         const val PRESET_GRAPHITE = "graphite"
+        const val KEY_THEME_MODE = "ui.themeMode"
+        const val THEME_SYSTEM = "system"
+        const val THEME_LIGHT = "light"
+        const val THEME_DARK = "dark"
+        const val KEY_DEVELOPER_MODE = "dev.enabled"
         const val KEY_GITHUB_MIRROR = "install.githubMirror"
         const val KEY_NPM_REGISTRY = "install.npmRegistry"
     }

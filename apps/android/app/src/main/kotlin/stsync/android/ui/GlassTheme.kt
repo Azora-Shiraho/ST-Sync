@@ -393,14 +393,41 @@ fun paletteForPreset(preset: ColorPreset, dark: Boolean): GlassPalette = when (p
     )
 }
 
+enum class ThemeMode(val key: String, val label: String) {
+    System("system", "跟随系统"),
+    Light("light", "浅色"),
+    Dark("dark", "深色");
+
+    companion object {
+        fun fromKey(key: String): ThemeMode = entries.firstOrNull { it.key == key } ?: System
+    }
+}
+
 @Composable
 fun GlassTheme(
     material: UiMaterial = UiMaterial.Classic,
     colorPreset: ColorPreset = ColorPreset.Default,
+    themeMode: ThemeMode = ThemeMode.System,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val dark = when (themeMode) {
+        ThemeMode.System -> systemDark
+        ThemeMode.Light -> false
+        ThemeMode.Dark -> true
+    }
+    val view = androidx.compose.ui.platform.LocalView.current
+    if (!view.isInEditMode) {
+        androidx.compose.runtime.SideEffect {
+            val window = (context as? android.app.Activity)?.window
+            if (window != null) {
+                val controller = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !dark
+                controller.isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
     val palette = paletteForPreset(colorPreset, dark)
     fun readReducedMotion(): Boolean = runCatching {
         !ValueAnimator.areAnimatorsEnabled() ||

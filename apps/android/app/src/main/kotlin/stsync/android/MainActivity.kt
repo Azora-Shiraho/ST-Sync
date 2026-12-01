@@ -129,8 +129,14 @@ class MainActivity : ComponentActivity() {
             var colorPreset by remember {
                 mutableStateOf(stsync.android.ui.ColorPreset.fromKey(preferences.colorPreset))
             }
+            var themeMode by remember {
+                mutableStateOf(stsync.android.ui.ThemeMode.fromKey(preferences.themeMode))
+            }
+            var developerModeEnabled by remember {
+                mutableStateOf(preferences.developerModeEnabled)
+            }
             val node = nodeModel.node
-            GlassTheme(material = UiMaterial.Classic, colorPreset = colorPreset) {
+            GlassTheme(material = UiMaterial.Classic, colorPreset = colorPreset, themeMode = themeMode) {
                 var section by rememberSaveable {
                     mutableStateOf(if (diagnosticStart) "settings" else "tavern")
                 }
@@ -399,6 +405,11 @@ class MainActivity : ComponentActivity() {
                                             },
                                         )
                                         "help" -> HelpSettingsPage(
+                                            developerModeEnabled = developerModeEnabled,
+                                            onDeveloperModeChange = { enabled ->
+                                                developerModeEnabled = enabled
+                                                preferences.developerModeEnabled = enabled
+                                            },
                                             onBack = { pop(settingsStack) },
                                             onDiagnostics = { settingsStack.add("diagnostics") },
                                         )
@@ -408,6 +419,11 @@ class MainActivity : ComponentActivity() {
                                             onColorPresetChange = { chosen ->
                                                 colorPreset = chosen
                                                 preferences.colorPreset = chosen.key
+                                            },
+                                            themeMode = themeMode,
+                                            onThemeModeChange = { chosen ->
+                                                themeMode = chosen
+                                                preferences.themeMode = chosen.key
                                             },
                                             onOpen = { destination -> settingsStack.add(destination) },
                                             onOpenSystemAccessibility = {

@@ -34,6 +34,8 @@ import stsync.android.TermuxTavernStatus
 fun SettingsHomePage(
     colorPreset: ColorPreset,
     onColorPresetChange: (ColorPreset) -> Unit,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     onOpen: (String) -> Unit,
     onOpenSystemAccessibility: () -> Unit = {},
     onOpenSystemPermissions: () -> Unit = {},
@@ -41,6 +43,7 @@ fun SettingsHomePage(
     val palette = LocalGlassPalette.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val preferences = androidx.compose.runtime.remember(context) { stsync.android.AppPreferences(context.applicationContext) }
+    var showThemeDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var showNetworkDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var mirrorDraft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(preferences.githubMirror) }
     var npmDraft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(preferences.npmRegistry) }
@@ -74,7 +77,9 @@ fun SettingsHomePage(
             RowDivider()
             ListRow(
                 title = "深浅模式",
-                subtitle = "跟随系统",
+                subtitle = themeMode.label,
+                onClick = { showThemeDialog = true },
+                trailing = { TrailingChevron() },
             )
             RowDivider()
             ListRow(
@@ -116,12 +121,6 @@ fun SettingsHomePage(
         SectionHeader("系统与关于")
         ListGroup {
             ListRow(
-                title = "开发者诊断",
-                onClick = { onOpen("diagnostics") },
-                trailing = { TrailingChevron() },
-            )
-            RowDivider()
-            ListRow(
                 title = "关于",
                 subtitle = BuildConfig.VERSION_NAME,
                 onClick = { onOpen("help") },
@@ -129,6 +128,46 @@ fun SettingsHomePage(
             )
         }
         Spacer(Modifier.height(8.dp))
+    }
+
+    if (showThemeDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            title = { Text("深浅模式") },
+            text = {
+                Column {
+                    ThemeMode.entries.forEach { mode ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onThemeModeChange(mode)
+                                    showThemeDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = themeMode == mode,
+                                onClick = {
+                                    onThemeModeChange(mode)
+                                    showThemeDialog = false
+                                },
+                                colors = RadioButtonDefaults.colors(selectedColor = palette.accent),
+                            )
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.textPrimary,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showThemeDialog = false }) { Text("关闭") }
+            },
+        )
     }
 
     if (showNetworkDialog) {
@@ -459,33 +498,55 @@ private fun taskOperationLabel(operation: String): String = when (operation) {
 }
 
 @Composable
-fun HelpSettingsPage(onBack: () -> Unit, onDiagnostics: () -> Unit) {
-    val palette = LocalGlassPalette.current
-    GlassScaffold(title = "帮助与关于", onBack = onBack) {
-        SectionHeader("应用")
+fun HelpSettingsPage(
+    developerModeEnabled: Boolean,
+    onDeveloperModeChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onDiagnostics: () -> Unit,
+) {
+    var versionTapCount by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val remaining = (7 - versionTapCount).coerceAtLeast(0)
+
+    GlassScaffold(title = "关于", onBack = onBack) {
         ListGroup {
-            ListRow(title = "ST-Sync", subtitle = "版本 ${BuildConfig.VERSION_NAME}")
-            RowDivider()
             ListRow(
-                title = "文件接收",
-                subtitle = "手机接收文件后会保存到隔离暂存区。已校验文件尚未写入酒馆。",
+                title = "ST-Sync",
+                subtitle = when {
+                    developerModeEnabled -> "版本 ${BuildConfig.VERSION_NAME}"
+                    versionTapCount in 4..6 -> "版本 ${BuildConfig.VERSION_NAME} · 再点 $remaining 次开启开发者选项"
+                    else -> "版本 ${BuildConfig.VERSION_NAME}"
+                },
+                onClick = {
+                    if (!developerModeEnabled) {
+                        val next = versionTapCount + 1
+                        if (next >= 7) {
+                            versionTapCount = 0
+                            onDeveloperModeChange(true)
+                        } else {
+                            versionTapCount = next
+                        }
+                    }
+                },
             )
         }
 
-        SectionHeader("开发支持")
-        ListGroup {
-            ListRow(
-                title = "开发诊断",
-                subtitle = "查看完整身份、端口、能力和原始错误。",
-                onClick = onDiagnostics,
-                trailing = { TrailingChevron() },
-            )
+        if (developerModeEnabled) {
+            SectionHeader("开发者选项")
+            ListGroup {
+                ListRow(
+                    title = "开发诊断",
+                    onClick = onDiagnostics,
+                    trailing = { TrailingChevron() },
+                )
+                RowDivider()
+                ListRow(
+                    title = "关闭开发者选项",
+                    onClick = {
+                        versionTapCount = 0
+                        onDeveloperModeChange(false)
+                    },
+                )
+            }
         }
-        Text(
-            text = "版本信息来自当前安装包。运行能力以“运行环境”页实际检测到的状态为准。",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textSecondary,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
     }
 }
