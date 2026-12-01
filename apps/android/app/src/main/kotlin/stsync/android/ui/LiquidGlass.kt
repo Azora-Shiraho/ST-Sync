@@ -46,6 +46,7 @@ uniform float cornerRadius;
 uniform float refractionHeight;
 uniform float refractionAmount;
 uniform float chromaticAberration;
+uniform float magnification;
 uniform float darkMode;
 
 float sdRoundedBox(float2 p, float2 b, float r) {
@@ -78,8 +79,8 @@ half4 main(float2 fragCoord) {
 
     // Optical refraction pulls outside pixels inward around the curved glass rim
     float2 refractOffset = -normal * (refractionAmount * lensCurve);
-    // Slight central magnification for authentic thick-glass lens feel
-    float2 centerOffset = -p * 0.035;
+    // Central magnification for authentic thick-glass droplet lens feel
+    float2 centerOffset = -p * magnification;
     float2 baseCoord = fragCoord + refractOffset + centerOffset;
     float2 chromaOffset = normal * (chromaticAberration * lensCurve);
 
@@ -111,7 +112,9 @@ half4 main(float2 fragCoord) {
 }
 """
 
-class LiquidBackdropState(val graphicsLayer: GraphicsLayer)
+class LiquidBackdropState(val graphicsLayer: GraphicsLayer) {
+    var originInRoot by mutableStateOf(Offset.Zero)
+}
 
 val LocalLiquidBackdrop = staticCompositionLocalOf<LiquidBackdropState?> { null }
 
@@ -123,12 +126,16 @@ fun rememberLiquidBackdropState(): LiquidBackdropState {
 
 fun Modifier.liquidBackdropSource(state: LiquidBackdropState?): Modifier {
     if (state == null) return this
-    return this.drawWithContent {
-        state.graphicsLayer.record {
-            this@drawWithContent.drawContent()
+    return this
+        .onGloballyPositioned { coords ->
+            state.originInRoot = coords.positionInRoot()
         }
-        drawLayer(state.graphicsLayer)
-    }
+        .drawWithContent {
+            state.graphicsLayer.record {
+                this@drawWithContent.drawContent()
+            }
+            drawLayer(state.graphicsLayer)
+        }
 }
 
 @Composable
@@ -139,12 +146,14 @@ fun LiquidGlassContainer(
     blurRadius: Dp = 3.5.dp,
     refractionHeight: Dp = 20.dp,
     refractionAmount: Dp = 30.dp,
+    magnification: Float = 0.04f,
     tintColor: Color? = null,
     elevation: Dp = 14.dp,
+    backdropOverride: LiquidBackdropState? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val palette = LocalGlassPalette.current
-    val backdrop = LocalLiquidBackdrop.current
+    val backdrop = backdropOverride ?: LocalLiquidBackdrop.current
     val density = LocalDensity.current
     var rootOffset by remember { mutableStateOf(Offset.Zero) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
@@ -178,6 +187,7 @@ fun LiquidGlassContainer(
         refractHeightPx,
         refractAmountPx,
         chromaPx,
+        magnification,
         palette.dark,
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -191,6 +201,7 @@ fun LiquidGlassContainer(
                 shader.setFloatUniform("refractionHeight", refractHeightPx)
                 shader.setFloatUniform("refractionAmount", refractAmountPx)
                 shader.setFloatUniform("chromaticAberration", chromaPx)
+                shader.setFloatUniform("magnification", magnification)
                 shader.setFloatUniform("darkMode", if (palette.dark) 1f else 0f)
                 val lensEffect = AndroidRenderEffect.createRuntimeShaderEffect(shader, "content")
                 if (blurPx > 0.5f) {
@@ -244,7 +255,9 @@ fun LiquidGlassContainer(
                         this.shape = shape
                     }
                     .drawWithContent {
-                        translate(-rootOffset.x, -rootOffset.y) {
+                        val relX = rootOffset.x - backdrop.originInRoot.x
+                        val relY = rootOffset.y - backdrop.originInRoot.y
+                        translate(-relX, -relY) {
                             drawLayer(backdrop.graphicsLayer)
                         }
                     },
