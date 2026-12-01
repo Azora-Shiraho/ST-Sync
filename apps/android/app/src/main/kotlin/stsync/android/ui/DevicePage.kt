@@ -192,11 +192,9 @@ fun DevicePage(
         }
 
         if (waitingForConnection && addresses.isNotEmpty()) {
-            SectionHeader("手动连接")
+            SectionHeader("本机地址")
             ListGroup {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text("电脑未找到手机时，可输入以下地址连接。",
-                        style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     addresses.forEach { address ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(address, modifier = Modifier.weight(1f),
@@ -214,22 +212,24 @@ fun DevicePage(
         SectionHeader("电脑")
         ListGroup {
             if (status.peers.isEmpty()) {
-                EmptyState("尚未连接电脑。点击“添加设备”，再从电脑端选择这部手机。")
+                EmptyState("未添加电脑")
             } else {
                 status.peers.forEachIndexed { index, peer ->
                     if (index > 0) RowDivider()
                     val isConnected = status.connectedPeer == peer
                     ListRow(
                         title = node.peerName(peer),
-                        subtitle = if (isConnected) "当前已连接" else node.lastSeen(peer),
+                        subtitle = if (isConnected) null else node.lastSeen(peer),
                         onClick = { onOpenDetail(peer) },
                         trailing = {
-                            androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.End) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 StateChip(
-                                    text = if (isConnected) "已连接" else "已断开",
+                                    text = if (isConnected) "已连接" else "未连接",
                                     tone = if (isConnected) StatusTone.Connected else StatusTone.Idle,
                                 )
-                                Spacer(Modifier.height(2.dp))
                                 TrailingChevron()
                             }
                         },

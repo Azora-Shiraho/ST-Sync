@@ -430,10 +430,9 @@ fun EmbeddedSettingsPage(
             val isRunning = instance?.httpReady == true
             if (!isManaged) {
                 val readyForSetup = !operations.busy && instance != null && operations.recoveryChecked
-                SectionHeader("开始使用酒馆")
                 SetupChoice(
                     title = "从电脑迁移",
-                    description = "完整迁移电脑酒馆与资料",
+                    description = "",
                     glyph = SetupGlyph.Sync,
                     enabled = readyForSetup,
                     onClick = { operations.notice = ""; page = "computer" },
@@ -441,7 +440,7 @@ fun EmbeddedSettingsPage(
                 )
                 SetupChoice(
                     title = "在线下载",
-                    description = "下载官方 SillyTavern",
+                    description = "",
                     glyph = SetupGlyph.Download,
                     enabled = readyForSetup,
                     onClick = {
@@ -452,7 +451,7 @@ fun EmbeddedSettingsPage(
                 )
                 SetupChoice(
                     title = "导入本地目录",
-                    description = "选择手机已有酒馆文件夹",
+                    description = "",
                     glyph = SetupGlyph.Folder,
                     enabled = readyForSetup,
                     onClick = {
@@ -495,12 +494,8 @@ fun EmbeddedSettingsPage(
                         }
                     }) else null,
                 )
-                if (instance?.accessUri?.isNotBlank() == true) {
-                    if (sourceReadPermissionValid == true) {
-                        SectionCaption("来源读取授权有效；运行使用应用独立副本。")
-                    } else SetupNotice("来源授权需要核对", if (sourceReadPermissionValid == false)
-                        "来源文件夹读取授权已失效；已有运行副本保留，重新导入前需重新授权。"
-                        else "来源文件夹读取授权尚未核实；已有运行副本保留。", warning = true)
+                if (instance?.accessUri?.isNotBlank() == true && sourceReadPermissionValid != true) {
+                    SetupNotice("来源授权已失效", "请重新选择来源文件夹。", warning = true)
                 }
                 ListGroup {
                     ListRow(

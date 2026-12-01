@@ -217,17 +217,14 @@ fun DeviceDetailPage(
                 .sortedByDescending { it.updatedUtc }
                 .take(3)
         }
-        SectionHeader("最近活动", if (tasks.isNotEmpty()) "查看全部" else null, onOpenActivity.takeIf { tasks.isNotEmpty() })
-        ListGroup {
-            if (tasks.isEmpty()) {
-                EmptyState("与这台电脑有关的任务会显示在这里。")
-            } else {
+        if (tasks.isNotEmpty()) {
+            SectionHeader("最近活动", "查看全部", onOpenActivity)
+            ListGroup {
                 tasks.forEachIndexed { index, task ->
                     if (index > 0) RowDivider()
                     val state = if (task.taskId == push.currentTaskId) "receiving" else task.state
                     ListRow(
                         title = task.path.substringAfterLast('/'),
-                        subtitle = taskStateLabel(state),
                         onClick = { onOpenTask(task.taskId) },
                         trailing = { StateChip(taskStateLabel(state), taskStateTone(state)) },
                     )
@@ -235,15 +232,11 @@ fun DeviceDetailPage(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-        SectionHeader("移除设备")
         ListGroup {
             ListRow(
                 title = "移除此电脑",
-                subtitle = "撤销连接与共享授权。手机上的文件会保留。",
                 danger = true,
                 onClick = { confirmRemove = true },
-                trailing = { TrailingChevron() },
             )
         }
     }

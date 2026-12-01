@@ -96,18 +96,19 @@ internal fun SetupChoice(
     val shape = RoundedCornerShape(18.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape)
-            .background(if (recommended) palette.accent.copy(alpha = .06f) else palette.solidSurface)
-            .border(1.dp, if (recommended) palette.accent.copy(alpha = .28f) else palette.hairline, shape)
+            .background(palette.solidSurface)
+            .border(1.dp, if (recommended) palette.accent.copy(alpha = .35f) else palette.hairline, shape)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = title, onClick = onClick)
-            .heightIn(min = 88.dp).padding(16.dp),
+            .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SetupLineIcon(glyph)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (recommended) Text("推荐首次使用", style = MaterialTheme.typography.labelSmall, color = palette.accent)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+            if (description.isNotBlank()) {
+                Text(description, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+            }
         }
         TrailingChevron()
     }

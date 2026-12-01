@@ -140,8 +140,8 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_setupButton = setupButton;
     setupButton->setVariant(Button::Variant::kPrimary);
     connect(setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
-    m_empty = new EmptyState(Icon::kTavern, QStringLiteral("完成酒馆设置"),
-                             QStringLiteral("选择已有酒馆文件夹，或下载一个新酒馆。"),
+    m_empty = new EmptyState(Icon::kTavern, QStringLiteral("尚未配置酒馆"),
+                             QString(),
                              setupButton, container);
     content->insertWidget(qMax(0, content->count() - 1), m_empty);
 

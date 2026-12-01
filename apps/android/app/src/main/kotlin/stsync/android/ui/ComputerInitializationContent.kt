@@ -113,20 +113,19 @@ fun ComputerInitializationContent(
             onToggleJobs = { showJobs = !showJobs },
         )
     } else {
-        SectionHeader("从电脑初始化")
-        SetupFact("已连接电脑", if (connected) node.peerName(status.connectedPeer) else "尚未连接")
-        SetupFact("电脑酒馆", selected?.label?.takeIf { it.isNotBlank() } ?: if (connected) "正在读取来源" else "连接后自动识别")
-        SetupNotice("初始化说明", "将从电脑迁移完整酒馆、扩展与资料。请先在电脑端停止酒馆，并在电脑上点击「允许本次初始化」。")
+        SetupFact("电脑", if (connected) node.peerName(status.connectedPeer) else "未连接")
+        if (selected?.label?.isNotBlank() == true) {
+            SetupFact("酒馆", selected.label)
+        }
         when {
-            !connected -> SetupNotice("尚未连接电脑", "请先前往「同步」连接电脑，再回来开始初始化。")
-            status.peerCapabilities.isEmpty() -> SetupNotice("正在连接", "正在与电脑确认酒馆信息。")
-            !peerSupportsBootstrap -> SetupNotice("电脑端需要更新", "请将电脑端升级到最新版本后重试。", warning = true)
-            !peerSupportsScope -> SetupNotice("电脑端未就绪", "请先在电脑端完成酒馆配置并保持酒馆已停止。", warning = true)
+            !connected -> SetupNotice("未连接电脑", "请先连接电脑。")
+            !peerSupportsBootstrap -> SetupNotice("电脑端需要更新", "请升级电脑端后重试。", warning = true)
+            !peerSupportsScope -> SetupNotice("电脑端未就绪", "请先在电脑端配置酒馆。", warning = true)
         }
         if (live.waitingDesktopStop) {
-            SetupNotice("请先停止电脑端酒馆", "检测到电脑端酒馆仍在运行。请先在电脑上点击「停止酒馆」，再回来点击开始。", warning = true)
+            SetupNotice("请先停止电脑端酒馆", "停止后点击开始。", warning = true)
         } else if (live.waitingDesktopApproval) {
-            SetupNotice("等待电脑端确认", "请在电脑端弹窗或同步页点击「允许本次初始化」，确认后将自动开始传输。")
+            SetupNotice("等待电脑端确认", "请在电脑上点击「允许本次初始化」。")
         }
         if (live.jobId.isEmpty() && live.phase == "failed" && !live.waitingDesktopStop && !live.waitingDesktopApproval) {
             SetupNotice("未能开始", UserErrors.message(live.detail), warning = true)

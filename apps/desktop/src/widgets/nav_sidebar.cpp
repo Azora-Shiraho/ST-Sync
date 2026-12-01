@@ -79,9 +79,7 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     titleColumn->setContentsMargins(0, 0, 0, 0);
     titleColumn->setSpacing(theme.scaled(2.0));
     auto* appTitle = new Label(QStringLiteral("ST-Sync"), TextRole::kSection, m_header);
-    auto* appSubtitle = new Label(QStringLiteral("本机酒馆 · 设备同步"), TextRole::kCaption, m_header);
     titleColumn->addWidget(appTitle);
-    titleColumn->addWidget(appSubtitle);
     headerLayout->addLayout(titleColumn, 1);
     layout->addWidget(m_header);
     layout->addStretch(1);
@@ -255,11 +253,15 @@ void SidebarNav::relayoutItems() {
     const double itemHeight = theme.scaled(theme.tokens().navItemHeight);
     const double maxTop = footerTop - theme.scaled(theme.tokens().spaceSm);
     const int groupHeight = qMax(theme.scaled(24.0), m_primaryGroup->sizeHint().height() + theme.scaled(6.0));
-    m_primaryGroup->setGeometry(margin + theme.scaled(4.0), static_cast<int>(top),
-        qMax(0, width() - 2 * margin), groupHeight);
-    top += groupHeight;
+    const bool showGroups = m_items.size() > 3;
+    m_primaryGroup->setVisible(showGroups);
+    m_preferencesGroup->setVisible(showGroups);
+    if (showGroups) {
+        m_primaryGroup->setGeometry(margin + theme.scaled(4.0), static_cast<int>(top),
+            qMax(0, width() - 2 * margin), groupHeight);
+        top += groupHeight;
+    }
     const double firstTop = top;
-    m_preferencesGroup->setVisible(m_items.size() > 3);
     for (int index = 0; index < m_items.size(); ++index) {
         Item& item = m_items[index];
         if (index == 3) {
