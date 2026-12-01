@@ -98,14 +98,13 @@ half4 main(float2 fragCoord) {
     half luma = dot(color.rgb, half3(0.299, 0.587, 0.114));
     color.rgb = mix(half3(luma, luma, luma), color.rgb, half(1.28));
 
-    // Crisp Fresnel specular rim highlight (top-left primary + bottom-right bounce)
-    float rim = smoothstep(4.5, 0.0, edgeDist);
+    // Subtle Fresnel specular rim highlight (no harsh white ring)
+    float rim = smoothstep(2.2, 0.0, edgeDist);
     float lightDir = dot(normal, normalize(float2(-0.55, -0.83)));
     float topSpec = max(lightDir, 0.0) * rim;
-    float bottomSpec = max(-lightDir, 0.0) * rim * 0.55;
-    float innerGlow = smoothstep(band * 0.6, 0.0, edgeDist) * (darkMode > 0.5 ? 0.08 : 0.14);
-    float specStrength = darkMode > 0.5 ? 0.45 : 0.78;
-    float addLight = (topSpec + bottomSpec) * specStrength + innerGlow;
+    float bottomSpec = max(-lightDir, 0.0) * rim * 0.35;
+    float specStrength = darkMode > 0.5 ? 0.22 : 0.26;
+    float addLight = (topSpec + bottomSpec) * specStrength;
     color.rgb += half3(addLight, addLight, addLight);
 
     return color;
@@ -234,13 +233,6 @@ fun LiquidGlassContainer(
                 rootOffset = coords.positionInRoot()
             }
             .onSizeChanged { boxSize = it }
-            .shadow(
-                elevation = elevation,
-                shape = shape,
-                clip = false,
-                ambientColor = palette.shadow,
-                spotColor = palette.shadow,
-            )
             .clip(shape),
     ) {
         if (backdrop != null) {
@@ -272,11 +264,11 @@ fun LiquidGlassContainer(
             modifier = Modifier
                 .matchParentSize()
                 .border(
-                    width = 1.dp,
+                    width = 0.5.dp,
                     brush = Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = if (palette.dark) 0.42f else 0.90f),
-                            Color.White.copy(alpha = if (palette.dark) 0.12f else 0.30f),
+                            Color.White.copy(alpha = if (palette.dark) 0.18f else 0.36f),
+                            if (palette.dark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.08f),
                         ),
                     ),
                     shape = shape,
