@@ -46,6 +46,7 @@ import stsync.android.ui.DeviceDetailPage
 import stsync.android.ui.DevicePage
 import stsync.android.ui.DiagnosticsPage
 import stsync.android.ui.GlassTheme
+import stsync.android.ui.liquidBackdropSource
 import stsync.android.ui.ReceivePage
 import stsync.android.ui.RuntimeSettingsPage
 import stsync.android.ui.SettingsHomePage
@@ -132,11 +133,17 @@ class MainActivity : ComponentActivity() {
             var themeMode by remember {
                 mutableStateOf(stsync.android.ui.ThemeMode.fromKey(preferences.themeMode))
             }
+            var uiMaterial by remember {
+                mutableStateOf(
+                    if (preferences.material == AppPreferences.MATERIAL_GLASS) UiMaterial.Glass
+                    else UiMaterial.Classic,
+                )
+            }
             var developerModeEnabled by remember {
                 mutableStateOf(preferences.developerModeEnabled)
             }
             val node = nodeModel.node
-            GlassTheme(material = UiMaterial.Classic, colorPreset = colorPreset, themeMode = themeMode) {
+            GlassTheme(material = uiMaterial, colorPreset = colorPreset, themeMode = themeMode) {
                 var section by rememberSaveable {
                     mutableStateOf(if (diagnosticStart) "settings" else "tavern")
                 }
@@ -166,8 +173,18 @@ class MainActivity : ComponentActivity() {
                     else section = "tavern"
                 }
 
+                val liquidBackdrop = if (uiMaterial == UiMaterial.Glass) stsync.android.ui.rememberLiquidBackdropState() else null
+                androidx.compose.runtime.CompositionLocalProvider(
+                    stsync.android.ui.LocalLiquidBackdrop provides liquidBackdrop,
+                ) {
                 AuroraBackground {
-                    Column(Modifier.fillMaxSize()) {
+                    val isGlass = uiMaterial == UiMaterial.Glass
+                    Box(Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .then(if (isGlass) Modifier.liquidBackdropSource(liquidBackdrop) else Modifier),
+                        ) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             val currentRoute = if (section == "tavern") "tavern" else currentStack.lastOrNull() ?: when (section) {
                                 "activity" -> "activity"
@@ -251,6 +268,19 @@ class MainActivity : ComponentActivity() {
                                             onColorPresetChange = { chosen ->
                                                 colorPreset = chosen
                                                 preferences.colorPreset = chosen.key
+                                            },
+                                            themeMode = themeMode,
+                                            onThemeModeChange = { chosen ->
+                                                themeMode = chosen
+                                                preferences.themeMode = chosen.key
+                                            },
+                                            liquidGlassEnabled = uiMaterial == UiMaterial.Glass,
+                                            onLiquidGlassChange = { enabled ->
+                                                uiMaterial = if (enabled) UiMaterial.Glass else UiMaterial.Classic
+                                                preferences.material = if (enabled) AppPreferences.MATERIAL_GLASS else AppPreferences.MATERIAL_CLASSIC
+                                            },
+                                            onOpenSystemAccessibility = {
+                                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                                             },
                                             onBack = { pop(settingsStack) },
                                         )
@@ -416,19 +446,9 @@ class MainActivity : ComponentActivity() {
                                         "diagnostics" -> DiagnosticsPage(node, onBack = { pop(settingsStack) })
                                         else -> SettingsHomePage(
                                             colorPreset = colorPreset,
-                                            onColorPresetChange = { chosen ->
-                                                colorPreset = chosen
-                                                preferences.colorPreset = chosen.key
-                                            },
                                             themeMode = themeMode,
-                                            onThemeModeChange = { chosen ->
-                                                themeMode = chosen
-                                                preferences.themeMode = chosen.key
-                                            },
+                                            liquidGlassEnabled = uiMaterial == UiMaterial.Glass,
                                             onOpen = { destination -> settingsStack.add(destination) },
-                                            onOpenSystemAccessibility = {
-                                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                            },
                                             onOpenSystemPermissions = {
                                                 startActivity(
                                                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -452,13 +472,37 @@ class MainActivity : ComponentActivity() {
                             "settings" -> settingsStack.size <= 1
                             else -> false
                         }
-                        if (atRoot) AppBottomNavigation(
-                            selected = section,
-                            attentionCount = pendingAttention,
-                            onSelect = { section = it },
-                        )
-                        else Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
+                        if (!isGlass) {
+                            if (atRoot) AppBottomNavigation(
+                                selected = section,
+                                attentionCount = pendingAttention,
+                                onSelect = { section = it },
+                            )
+                            else Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
+                        }
+                        }
+                        val tasks = push.localTasks + push.remoteTasks
+                        val pendingAttention = tasks
+                            .distinctBy { it.taskId.ifEmpty { it.path + it.updatedUtc } }
+                            .count { it.state == "failed" || it.state == "interrupted" }
+                        val atRoot = when (section) {
+                            "tavern" -> !tavernWizardVisible
+                            "devices" -> deviceStack.size <= 1
+                            "settings" -> settingsStack.size <= 1
+                            else -> false
+                        }
+                        if (isGlass && atRoot) {
+                            AppBottomNavigation(
+                                selected = section,
+                                attentionCount = pendingAttention,
+                                onSelect = { section = it },
+                                modifier = Modifier
+                                    .align(androidx.compose.ui.Alignment.BottomCenter)
+                                    .navigationBarsPadding(),
+                            )
+                        }
                     }
+                }
                 }
 
                 LaunchedEffect(node) {

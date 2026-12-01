@@ -56,4 +56,9 @@ QPixmap iconPixmap(Icon icon, int size, const QColor& color, double devicePixelR
 QIcon themedIcon(Icon icon, int size);
 QIcon themedIcon(Icon icon, int size, const QColor& color);
 
+// Native spring-morphable icon pairs (Play/Stop, ChevronDown/Up, Copy/Check).
+bool canMorphIcons(Icon from, Icon to);
+QPixmap morphIconPixmap(Icon from, Icon to, double progress, int size, const QColor& color,
+                        double devicePixelRatio = 0.0);
+
 }  // namespace stsync::desktop

@@ -33,64 +33,33 @@ import stsync.android.TermuxTavernStatus
 @Composable
 fun SettingsHomePage(
     colorPreset: ColorPreset,
-    onColorPresetChange: (ColorPreset) -> Unit,
     themeMode: ThemeMode,
-    onThemeModeChange: (ThemeMode) -> Unit,
+    liquidGlassEnabled: Boolean,
     onOpen: (String) -> Unit,
-    onOpenSystemAccessibility: () -> Unit = {},
     onOpenSystemPermissions: () -> Unit = {},
 ) {
-    val palette = LocalGlassPalette.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val preferences = androidx.compose.runtime.remember(context) { stsync.android.AppPreferences(context.applicationContext) }
-    var showThemeDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var showNetworkDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var mirrorDraft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(preferences.githubMirror) }
     var npmDraft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(preferences.npmRegistry) }
 
-    GlassScaffold(title = "设置") {
-        SectionHeader("外观")
-        ListGroup {
-            ListRow(
-                title = "配色方案",
-                subtitle = colorPreset.label,
-                onClick = { onOpen("appearance") },
-                trailing = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                    ) {
-                        ColorPreset.entries.forEach { preset ->
-                            val swatch = if (palette.dark) preset.previewDark else preset.previewLight
-                            val selected = preset == colorPreset
-                            Box(
-                                modifier = Modifier
-                                    .size(if (selected) 22.dp else 18.dp)
-                                    .clip(CircleShape)
-                                    .background(swatch)
-                                    .clickable { onColorPresetChange(preset) },
-                            )
-                        }
-                    }
-                },
-            )
-            RowDivider()
-            ListRow(
-                title = "深浅模式",
-                subtitle = themeMode.label,
-                onClick = { showThemeDialog = true },
-                trailing = { TrailingChevron() },
-            )
-            RowDivider()
-            ListRow(
-                title = "系统辅助功能",
-                onClick = onOpenSystemAccessibility,
-                trailing = { TrailingChevron() },
-            )
-        }
+    val appearanceSummary = buildString {
+        append(colorPreset.label)
+        append(" · ")
+        append(themeMode.label)
+        if (liquidGlassEnabled) append(" · 液态玻璃")
+    }
 
-        SectionHeader("网络与下载")
+    GlassScaffold(title = "设置") {
         ListGroup {
+            ListRow(
+                title = "外观",
+                subtitle = appearanceSummary,
+                onClick = { onOpen("appearance") },
+                trailing = { TrailingChevron() },
+            )
+            RowDivider()
             ListRow(
                 title = "下载源与镜像",
                 subtitle = if (preferences.githubMirror.isBlank()) "官方源" else preferences.githubMirror,
@@ -118,56 +87,16 @@ fun SettingsHomePage(
             )
         }
 
-        SectionHeader("系统与关于")
+        SectionHeader("关于")
         ListGroup {
             ListRow(
-                title = "关于",
+                title = "关于 ST-Sync",
                 subtitle = BuildConfig.VERSION_NAME,
                 onClick = { onOpen("help") },
                 trailing = { TrailingChevron() },
             )
         }
         Spacer(Modifier.height(8.dp))
-    }
-
-    if (showThemeDialog) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showThemeDialog = false },
-            title = { Text("深浅模式") },
-            text = {
-                Column {
-                    ThemeMode.entries.forEach { mode ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onThemeModeChange(mode)
-                                    showThemeDialog = false
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = themeMode == mode,
-                                onClick = {
-                                    onThemeModeChange(mode)
-                                    showThemeDialog = false
-                                },
-                                colors = RadioButtonDefaults.colors(selectedColor = palette.accent),
-                            )
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = palette.textPrimary,
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { showThemeDialog = false }) { Text("关闭") }
-            },
-        )
     }
 
     if (showNetworkDialog) {
@@ -210,10 +139,46 @@ fun SettingsHomePage(
 fun AppearanceSettingsPage(
     colorPreset: ColorPreset,
     onColorPresetChange: (ColorPreset) -> Unit,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    liquidGlassEnabled: Boolean,
+    onLiquidGlassChange: (Boolean) -> Unit,
+    onOpenSystemAccessibility: () -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = LocalGlassPalette.current
-    GlassScaffold(title = "配色方案", onBack = onBack) {
+    var showThemeDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    GlassScaffold(title = "外观", onBack = onBack) {
+        SectionHeader("主题与材质")
+        ListGroup {
+            ListRow(
+                title = "深浅模式",
+                subtitle = themeMode.label,
+                onClick = { showThemeDialog = true },
+                trailing = { TrailingChevron() },
+            )
+            RowDivider()
+            ListRow(
+                title = "液态玻璃",
+                onClick = { onLiquidGlassChange(!liquidGlassEnabled) },
+                trailing = {
+                    androidx.compose.material3.Switch(
+                        checked = liquidGlassEnabled,
+                        onCheckedChange = onLiquidGlassChange,
+                        colors = androidx.compose.material3.SwitchDefaults.colors(
+                            checkedThumbColor = palette.switchThumb,
+                            checkedTrackColor = palette.switchOnTrack,
+                            uncheckedThumbColor = palette.switchThumb,
+                            uncheckedTrackColor = palette.switchOffTrack,
+                            uncheckedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                        ),
+                    )
+                },
+            )
+        }
+
+        SectionHeader("配色方案")
         ListGroup {
             ColorPreset.entries.forEachIndexed { index, preset ->
                 if (index > 0) RowDivider()
@@ -222,9 +187,7 @@ fun AppearanceSettingsPage(
                     title = preset.label,
                     onClick = { onColorPresetChange(preset) },
                     trailing = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
                                     .size(20.dp)
@@ -241,6 +204,55 @@ fun AppearanceSettingsPage(
                 )
             }
         }
+
+        SectionHeader("辅助功能")
+        ListGroup {
+            ListRow(
+                title = "系统辅助功能",
+                onClick = onOpenSystemAccessibility,
+                trailing = { TrailingChevron() },
+            )
+        }
+    }
+
+    if (showThemeDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            title = { Text("深浅模式") },
+            text = {
+                Column {
+                    ThemeMode.entries.forEach { mode ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onThemeModeChange(mode)
+                                    showThemeDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = themeMode == mode,
+                                onClick = {
+                                    onThemeModeChange(mode)
+                                    showThemeDialog = false
+                                },
+                                colors = RadioButtonDefaults.colors(selectedColor = palette.accent),
+                            )
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.textPrimary,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showThemeDialog = false }) { Text("关闭") }
+            },
+        )
     }
 }
 

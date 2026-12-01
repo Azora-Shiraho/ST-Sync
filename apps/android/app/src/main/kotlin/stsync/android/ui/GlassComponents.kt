@@ -327,7 +327,7 @@ fun GlassScaffold(
                         pageActions()
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(if (onBack == null && LocalUiMaterial.current == UiMaterial.Glass) 96.dp else 8.dp))
             }
         }
     }
@@ -388,10 +388,75 @@ fun AppBottomNavigation(
     selected: String,
     attentionCount: Int,
     onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalGlassPalette.current
-    // A quiet edge-to-edge bar anchors the four destinations, without a floating card.
-    Surface(color = palette.solidSurface, tonalElevation = 0.dp) {
+    val material = LocalUiMaterial.current
+    val items = listOf("tavern" to "酒馆", "devices" to "同步", "settings" to "设置")
+
+    if (material == UiMaterial.Glass) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            LiquidGlassContainer(
+                shape = CircleShape,
+                cornerRadius = 32.dp,
+                blurRadius = 20.dp,
+                refractionHeight = 20.dp,
+                refractionAmount = 16.dp,
+                elevation = 14.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    items.forEach { (key, label) ->
+                        val isSelected = selected == key || (key == "settings" && selected == "activity")
+                        val itemBg = if (isSelected) palette.accent.copy(alpha = if (palette.dark) 0.24f else 0.14f) else Color.Transparent
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(CircleShape)
+                                .background(itemBg)
+                                .clickable(role = Role.Tab, onClickLabel = label) { onSelect(key) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (key == "devices" && attentionCount > 0) {
+                                    BadgedBox(badge = {
+                                        Badge { Text(if (attentionCount > 9) "9+" else attentionCount.toString()) }
+                                    }) {
+                                        TabGlyph(key, isSelected)
+                                    }
+                                } else {
+                                    TabGlyph(key, isSelected)
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) palette.accent else palette.textSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Classic edge-to-edge bar anchors the destinations without a floating card.
+    Surface(modifier = modifier, color = palette.solidSurface, tonalElevation = 0.dp) {
       Column {
         HorizontalDivider(color = palette.hairline)
         NavigationBar(
@@ -400,7 +465,6 @@ fun AppBottomNavigation(
             tonalElevation = 0.dp,
             windowInsets = NavigationBarDefaults.windowInsets,
         ) {
-            val items = listOf("tavern" to "酒馆", "devices" to "同步", "settings" to "设置")
             items.forEach { (key, label) ->
                 val isSelected = selected == key || (key == "settings" && selected == "activity")
                 NavigationBarItem(
@@ -514,15 +578,36 @@ fun SectionCaption(text: String) {
 @Composable
 fun ListGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val palette = LocalGlassPalette.current
-    val shape = RoundedCornerShape(12.dp)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(palette.solidSurface)
-            .border(1.dp, palette.hairline, shape),
-        content = content,
-    )
+    val glass = LocalUiMaterial.current == UiMaterial.Glass
+    val shape = RoundedCornerShape(if (glass) 18.dp else 12.dp)
+    if (glass) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(if (palette.dark) palette.solidSurface.copy(alpha = 0.68f) else Color.White.copy(alpha = 0.72f))
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (palette.dark) 0.22f else 0.85f),
+                            palette.hairline,
+                        ),
+                    ),
+                    shape = shape,
+                ),
+            content = content,
+        )
+    } else {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(palette.solidSurface)
+                .border(1.dp, palette.hairline, shape),
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -696,6 +781,7 @@ fun GlassPrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalGlassPalette.current
     Button(
@@ -711,6 +797,10 @@ fun GlassPrimaryButton(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         modifier = modifier.defaultMinSize(minHeight = 48.dp),
     ) {
+        if (leadingIcon != null) {
+            leadingIcon()
+            Spacer(Modifier.width(8.dp))
+        }
         Text(text, style = MaterialTheme.typography.labelLarge)
     }
 }

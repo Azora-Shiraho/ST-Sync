@@ -192,6 +192,7 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
 
     auto* a11yToggle = new Button(QStringLiteral("视觉与辅助"), card);
     a11yToggle->setVariant(Button::Variant::kGhost);
+    a11yToggle->setIcon(Icon::kChevronDown);
     a11yToggle->setCompact(true);
     a11yToggle->setCheckable(true);
     card->body()->addWidget(a11yToggle, 0, Qt::AlignLeft);
@@ -236,7 +237,10 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
     });
     a11yLayout->addWidget(settingRow(QStringLiteral("高对比度"), QString(), m_contrastControl, a11yBox));
 
-    connect(a11yToggle, &QAbstractButton::toggled, a11yBox, &QWidget::setVisible);
+    connect(a11yToggle, &QAbstractButton::toggled, this, [a11yToggle, a11yBox](bool checked) {
+        a11yBox->setVisible(checked);
+        a11yToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
+    });
     card->body()->addWidget(a11yBox);
 
     // The page body keeps a trailing stretch, so a card goes in before it.

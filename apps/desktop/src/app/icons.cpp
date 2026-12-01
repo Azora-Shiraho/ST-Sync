@@ -1,11 +1,14 @@
 #include "app/icons.hpp"
 
 #include <QGuiApplication>
-#include <QPixmapCache>
-#include <cmath>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPen>
+#include <QPixmapCache>
 #include <QScreen>
 #include <QSvgRenderer>
+#include <algorithm>
+#include <cmath>
 
 #include "app/theme.hpp"
 
@@ -159,6 +162,93 @@ QIcon themedIcon(Icon icon, int size) {
 QIcon themedIcon(Icon icon, int size, const QColor& color) {
     // Avoid a second unbounded cache retaining pixmaps after LRU eviction.
     return QIcon(iconPixmap(icon, size, color));
+}
+
+bool canMorphIcons(Icon from, Icon to) {
+    if (from == to) return false;
+    auto isPair = [&](Icon a, Icon b) {
+        return (from == a && to == b) || (from == b && to == a);
+    };
+    return isPair(Icon::kPlay, Icon::kStop) ||
+           isPair(Icon::kChevronDown, Icon::kChevronUp) ||
+           isPair(Icon::kCopy, Icon::kCheck);
+}
+
+QPixmap morphIconPixmap(Icon from, Icon to, double progress, int size, const QColor& color,
+                        double devicePixelRatio) {
+    const double requestedDpr = devicePixelRatio > 0.0 ? devicePixelRatio : screenDpr();
+    const double dpr = std::isfinite(requestedDpr) && requestedDpr > 0.0 ? requestedDpr : 1.0;
+    if (size <= 0 || static_cast<double>(size) * dpr > 8192.0) return {};
+
+    const double clamped = std::clamp(progress, 0.0, 1.0);
+    const int pixels = qMax(1, qRound(size * dpr));
+    QPixmap pixmap(pixels, pixels);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const double s = static_cast<double>(size) / 24.0;
+    QPen pen(color, 1.8 * s, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+
+    auto lerp = [](double a, double b, double t) { return a + (b - a) * t; };
+    auto pt = [&](double x1, double y1, double x2, double y2, double t) {
+        return QPointF(lerp(x1, x2, t) * s, lerp(y1, y2, t) * s);
+    };
+
+    if ((from == Icon::kPlay && to == Icon::kStop) ||
+        (from == Icon::kStop && to == Icon::kPlay)) {
+        const double t = (from == Icon::kPlay) ? clamped : (1.0 - clamped);
+        QPainterPath path;
+        path.moveTo(pt(8.4, 5.4, 7.0, 7.0, t));
+        path.lineTo(pt(18.0, 12.0, 17.0, 7.0, t));
+        path.lineTo(pt(18.0, 12.0, 17.0, 17.0, t));
+        path.lineTo(pt(8.4, 18.6, 7.0, 17.0, t));
+        path.closeSubpath();
+        painter.drawPath(path);
+    } else if ((from == Icon::kChevronDown && to == Icon::kChevronUp) ||
+               (from == Icon::kChevronUp && to == Icon::kChevronDown)) {
+        const double t = (from == Icon::kChevronDown) ? clamped : (1.0 - clamped);
+        QPainterPath path;
+        path.moveTo(pt(7.0, 10.4, 7.0, 13.6, t));
+        path.lineTo(pt(12.0, 15.0, 12.0, 9.0, t));
+        path.lineTo(pt(17.0, 10.4, 17.0, 13.6, t));
+        painter.drawPath(path);
+    } else if ((from == Icon::kCopy && to == Icon::kCheck) ||
+               (from == Icon::kCheck && to == Icon::kCopy)) {
+        const double t = (from == Icon::kCopy) ? clamped : (1.0 - clamped);
+        QPainterPath primary;
+        primary.moveTo(pt(9.0, 9.0, 5.4, 12.6, t));
+        primary.lineTo(pt(9.0, 20.0, 10.0, 17.2, t));
+        primary.lineTo(pt(19.0, 20.0, 18.6, 8.0, t));
+        painter.drawPath(primary);
+
+        const double secondaryAlpha = std::clamp(1.0 - t * 1.4, 0.0, 1.0);
+        if (secondaryAlpha > 0.01) {
+            QColor faded = color;
+            faded.setAlphaF(color.alphaF() * secondaryAlpha);
+            QPen fadedPen(faded, 1.8 * s, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+            painter.setPen(fadedPen);
+            QPainterPath extra;
+            extra.moveTo(9.0 * s, 9.0 * s);
+            extra.lineTo(19.0 * s, 9.0 * s);
+            extra.lineTo(19.0 * s, 20.0 * s);
+            extra.moveTo(6.6 * s, 16.0 * s);
+            extra.lineTo(4.0 * s, 16.0 * s);
+            extra.lineTo(4.0 * s, 4.0 * s);
+            extra.lineTo(15.0 * s, 4.0 * s);
+            extra.lineTo(15.0 * s, 6.6 * s);
+            painter.drawPath(extra);
+        }
+    } else {
+        painter.end();
+        return iconPixmap(clamped < 0.5 ? from : to, size, color, dpr);
+    }
+
+    painter.end();
+    return pixmap;
 }
 
 }  // namespace stsync::desktop

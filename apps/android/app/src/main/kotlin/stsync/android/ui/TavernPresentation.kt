@@ -148,7 +148,7 @@ internal fun SetupDetails(title: String, content: @Composable ColumnScope.() -> 
                 .semantics { stateDescription = if (expanded) "已展开" else "已收起" },
         ) {
             Text(if (expanded) "收起详情" else title, Modifier.weight(1f), color = palette.accent)
-            Text(if (expanded) "−" else "+", color = palette.accent)
+            MorphChevronIcon(expanded = expanded, color = palette.accent)
         }
         if (expanded) Column(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -268,6 +268,12 @@ internal fun TavernHomeSummary(
                 text = action,
                 onClick = onAction,
                 enabled = enabled,
+                leadingIcon = if (managed) ({
+                    MorphPlayStopIcon(
+                        running = running,
+                        color = if (enabled) palette.onAccent else palette.disabledText,
+                    )
+                }) else null,
                 modifier = Modifier.weight(1f),
             )
             if (secondaryAction != null && onSecondaryAction != null) {

@@ -823,6 +823,7 @@ QWidget* SyncPage::buildHomeView() {
 
     auto* advancedToggle = new Button(QStringLiteral("高级工具"), home);
     advancedToggle->setVariant(Button::Variant::kGhost);
+    advancedToggle->setIcon(Icon::kChevronDown);
     advancedToggle->setCompact(true);
     advancedToggle->setCheckable(true);
     layout->insertWidget(qMax(0, layout->count() - 1), advancedToggle, 0, Qt::AlignLeft);
@@ -842,7 +843,10 @@ QWidget* SyncPage::buildHomeView() {
     m_legacyEntry->setVariant(Button::Variant::kSecondary);
     m_legacyEntry->setIcon(Icon::kArrowRight);
     toolsLayout->addWidget(m_legacyEntry);
-    connect(advancedToggle, &QAbstractButton::toggled, tools, &QWidget::setVisible);
+    connect(advancedToggle, &QAbstractButton::toggled, this, [advancedToggle, tools](bool checked) {
+        tools->setVisible(checked);
+        advancedToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
+    });
     layout->insertWidget(qMax(0, layout->count() - 1), tools);
     return body;
 }

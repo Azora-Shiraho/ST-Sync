@@ -248,12 +248,22 @@ Button::Button(const QString& text, QWidget* parent) : QAbstractButton(parent) {
     m_hover.setCatchUp(true);
     m_hover.setResponse(Theme::instance().tokens().motionHover);
     m_press.setResponse(Theme::instance().tokens().motionPressRelease);
+    m_iconMorph.setResponse(0.24);
+    m_iconMorph.setDampingRatio(0.76);
+    m_iconMorph.jumpTo(1.0);
     connect(&m_hover, &SpringAnimator::valueChanged, this, [this](double value) {
         m_hoverAmount = value;
         update();
     });
     connect(&m_press, &SpringAnimator::valueChanged, this, [this](double value) {
         m_pressAmount = value;
+        update();
+    });
+    connect(&m_iconMorph, &SpringAnimator::valueChanged, this, [this](double value) {
+        m_morphProgress = value;
+        if (m_morphProgress >= 0.998 && !m_iconMorph.isAnimating()) {
+            m_morphing = false;
+        }
         update();
     });
     connect(&Theme::instance(), &Theme::changed, this, [this] { refreshTheme(); });
@@ -266,6 +276,19 @@ void Button::setVariant(Variant variant) {
 }
 
 void Button::setIcon(Icon icon) {
+    const bool shouldMorph = m_hasIcon && canMorphIcons(m_icon, icon);
+    if (shouldMorph) {
+        m_morphFrom = m_icon;
+        m_morphing = true;
+        m_morphProgress = 0.0;
+        m_iconMorph.setImmediate(Theme::instance().reduceMotion());
+        m_iconMorph.jumpTo(0.0);
+        m_iconMorph.animateTo(1.0);
+    } else {
+        m_morphing = false;
+        m_morphProgress = 1.0;
+        m_iconMorph.jumpTo(1.0);
+    }
     m_icon = icon;
     m_hasIcon = true;
     updateGeometry();
@@ -408,7 +431,12 @@ void Button::paintEvent(QPaintEvent*) {
 
     QPixmap icon;
     if (m_hasIcon) {
-        icon = iconPixmap(m_icon, m_compact ? t.iconSm : t.iconMd, foreground, devicePixelRatioF());
+        const int iconSize = m_compact ? t.iconSm : t.iconMd;
+        if (m_morphing && m_morphProgress < 0.995) {
+            icon = morphIconPixmap(m_morphFrom, m_icon, m_morphProgress, iconSize, foreground, devicePixelRatioF());
+        } else {
+            icon = iconPixmap(m_icon, iconSize, foreground, devicePixelRatioF());
+        }
     }
     paintIconText(painter, QRectF(rect()), icon, m_hasIcon, m_iconOnly ? QString() : text(), theme.fontBody(), foreground,
                   Qt::AlignCenter, theme.scaled(6), true);

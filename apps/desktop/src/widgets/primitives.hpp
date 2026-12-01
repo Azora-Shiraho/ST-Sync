@@ -114,14 +114,18 @@ private:
 
     Variant m_variant = Variant::kSecondary;
     Icon m_icon = Icon::kCheck;
+    Icon m_morphFrom = Icon::kCheck;
     bool m_hasIcon = false;
+    bool m_morphing = false;
     bool m_iconOnly = false;
     bool m_compact = false;
     bool m_pressVisual = false;
     double m_hoverAmount = 0.0;
     double m_pressAmount = 0.0;
+    double m_morphProgress = 1.0;
     SpringAnimator m_hover;
     SpringAnimator m_press;
+    SpringAnimator m_iconMorph;
 };
 
 // Rounded surface container. Cards carry the content surface tone; the sidebar
