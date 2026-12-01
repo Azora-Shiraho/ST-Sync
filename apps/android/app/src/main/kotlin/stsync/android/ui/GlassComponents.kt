@@ -705,8 +705,8 @@ fun GlassPrimaryButton(
         colors = ButtonDefaults.buttonColors(
             containerColor = palette.accent,
             contentColor = palette.onAccent,
-            disabledContainerColor = palette.hairline,
-            disabledContentColor = palette.textSecondary,
+            disabledContainerColor = palette.disabledBg,
+            disabledContentColor = palette.disabledText,
         ),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         modifier = modifier.defaultMinSize(minHeight = 48.dp),
@@ -729,7 +729,8 @@ fun GlassSecondaryButton(
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = palette.accent,
-            disabledContentColor = palette.textSecondary,
+            disabledContainerColor = palette.disabledBg,
+            disabledContentColor = palette.disabledText,
         ),
         border = androidx.compose.foundation.BorderStroke(1.dp, palette.hairline),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
@@ -775,16 +776,20 @@ fun StateChip(text: String, tone: StatusTone) {
         StatusTone.Idle -> palette.textSecondary
         StatusTone.Error -> palette.danger
     }
-    Surface(
-        shape = CircleShape,
-        color = color.copy(alpha = 0.12f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, color.copy(alpha = 0.25f)),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
         Text(
             text,
-            style = MaterialTheme.typography.labelSmall,
-            color = color,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (tone == StatusTone.Idle) palette.textSecondary else color,
         )
     }
 }

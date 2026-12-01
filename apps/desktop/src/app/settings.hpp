@@ -19,6 +19,9 @@ public:
     ThemeMode themeMode() const;
     void setThemeMode(ThemeMode mode);
 
+    ColorPreset colorPreset() const;
+    void setColorPreset(ColorPreset preset);
+
     MotionOverride motionOverride() const;
     void setMotionOverride(MotionOverride value);
 

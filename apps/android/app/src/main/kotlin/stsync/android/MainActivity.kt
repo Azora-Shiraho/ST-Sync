@@ -126,14 +126,11 @@ class MainActivity : ComponentActivity() {
             }
             val coroutineScope = rememberCoroutineScope()
             val preferences = remember { AppPreferences(applicationContext) }
-            var material by remember {
-                mutableStateOf(
-                    if (preferences.material == AppPreferences.MATERIAL_GLASS) UiMaterial.Glass
-                    else UiMaterial.Classic,
-                )
+            var colorPreset by remember {
+                mutableStateOf(stsync.android.ui.ColorPreset.fromKey(preferences.colorPreset))
             }
             val node = nodeModel.node
-            GlassTheme(material = material) {
+            GlassTheme(material = UiMaterial.Classic, colorPreset = colorPreset) {
                 var section by rememberSaveable {
                     mutableStateOf(if (diagnosticStart) "settings" else "tavern")
                 }
@@ -244,12 +241,10 @@ class MainActivity : ComponentActivity() {
                                     }
                                     else -> when (parsed.first) {
                                         "appearance" -> AppearanceSettingsPage(
-                                            material = material,
-                                            onMaterialChange = { chosen ->
-                                                material = chosen
-                                                preferences.material = if (chosen == UiMaterial.Classic) {
-                                                    AppPreferences.MATERIAL_CLASSIC
-                                                } else AppPreferences.MATERIAL_GLASS
+                                            colorPreset = colorPreset,
+                                            onColorPresetChange = { chosen ->
+                                                colorPreset = chosen
+                                                preferences.colorPreset = chosen.key
                                             },
                                             onBack = { pop(settingsStack) },
                                         )
@@ -409,8 +404,22 @@ class MainActivity : ComponentActivity() {
                                         )
                                         "diagnostics" -> DiagnosticsPage(node, onBack = { pop(settingsStack) })
                                         else -> SettingsHomePage(
-                                            material = material,
+                                            colorPreset = colorPreset,
+                                            onColorPresetChange = { chosen ->
+                                                colorPreset = chosen
+                                                preferences.colorPreset = chosen.key
+                                            },
                                             onOpen = { destination -> settingsStack.add(destination) },
+                                            onOpenSystemAccessibility = {
+                                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                            },
+                                            onOpenSystemPermissions = {
+                                                startActivity(
+                                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                        data = Uri.fromParts("package", packageName, null)
+                                                    },
+                                                )
+                                            },
                                         )
                                     }
                                 }
@@ -421,7 +430,13 @@ class MainActivity : ComponentActivity() {
                         val pendingAttention = tasks
                             .distinctBy { it.taskId.ifEmpty { it.path + it.updatedUtc } }
                             .count { it.state == "failed" || it.state == "interrupted" }
-                        if (section != "tavern" || !tavernWizardVisible) AppBottomNavigation(
+                        val atRoot = when (section) {
+                            "tavern" -> !tavernWizardVisible
+                            "devices" -> deviceStack.size <= 1
+                            "settings" -> settingsStack.size <= 1
+                            else -> false
+                        }
+                        if (atRoot) AppBottomNavigation(
                             selected = section,
                             attentionCount = pendingAttention,
                             onSelect = { section = it },

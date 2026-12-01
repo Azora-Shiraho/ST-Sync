@@ -12,6 +12,7 @@ namespace stsync::desktop {
 
 // Theme choice stored by the user.
 enum class ThemeMode { kSystem, kLight, kDark };
+enum class ColorPreset { kDefault, kIndigo, kSage, kTerracotta, kGraphite };
 
 // Overrides that normally follow the operating system.
 enum class MotionOverride { kSystem, kOn, kOff };
@@ -50,6 +51,8 @@ public:
     QFont fontMono() const;
 
     ThemeMode mode() const { return m_mode; }
+    ColorPreset colorPreset() const { return m_colorPreset; }
+    void setColorPreset(ColorPreset preset);
     MotionOverride motionOverride() const { return m_motion; }
     TransparencyOverride transparencyOverride() const { return m_transparency; }
 
@@ -96,6 +99,7 @@ private:
 
     ThemeTokens m_tokens;
     ThemeMode m_mode = ThemeMode::kSystem;
+    ColorPreset m_colorPreset = ColorPreset::kDefault;
     MotionOverride m_motion = MotionOverride::kSystem;
     TransparencyOverride m_transparency = TransparencyOverride::kSystem;
     double m_textScale = 1.0;

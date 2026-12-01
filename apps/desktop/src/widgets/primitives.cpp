@@ -649,14 +649,20 @@ void StatusPill::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
     const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(soft);
-    const double radius = qMin(t.radiusPill, r.height() / 2.0);
-    painter.drawRoundedRect(r, radius, radius);
+    Q_UNUSED(soft);
 
-    const QPixmap pixmap = iconPixmap(m_icon, t.iconSm, tone, devicePixelRatioF());
-    paintIconText(painter, r.adjusted(theme.scaled(t.spaceSm), 0, -theme.scaled(t.spaceSm), 0), pixmap,
-                  true, m_text, theme.fontCaption(), tone, Qt::AlignCenter, theme.scaled(5), true);
+    const double dotSize = theme.scaled(8.0);
+    const double leftPad = theme.scaled(4.0);
+    const QRectF dotRect(r.left() + leftPad, r.center().y() - dotSize / 2.0, dotSize, dotSize);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(tone);
+    painter.drawEllipse(dotRect);
+
+    const QRectF textRect(dotRect.right() + theme.scaled(6.0), r.top(),
+                          qMax(0.0, r.right() - dotRect.right() - theme.scaled(6.0)), r.height());
+    painter.setFont(theme.fontCaption());
+    painter.setPen(tone);
+    painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, m_text);
 }
 
 // ---------------------------------------------------------------------------

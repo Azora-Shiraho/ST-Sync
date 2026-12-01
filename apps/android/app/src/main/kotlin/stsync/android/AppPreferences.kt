@@ -14,6 +14,12 @@ class AppPreferences(context: Context) {
             prefs.edit().putString(KEY_MATERIAL, value).apply()
         }
 
+    var colorPreset: String
+        get() = prefs.getString(KEY_COLOR_PRESET, PRESET_DEFAULT) ?: PRESET_DEFAULT
+        set(value) {
+            prefs.edit().putString(KEY_COLOR_PRESET, value).apply()
+        }
+
     var githubMirror: String
         get() = prefs.getString(KEY_GITHUB_MIRROR, "").orEmpty()
         set(value) { prefs.edit().putString(KEY_GITHUB_MIRROR, value.trim()).apply() }
@@ -26,6 +32,12 @@ class AppPreferences(context: Context) {
         const val KEY_MATERIAL = "ui.material"
         const val MATERIAL_GLASS = "glass"
         const val MATERIAL_CLASSIC = "classic"
+        const val KEY_COLOR_PRESET = "ui.colorPreset"
+        const val PRESET_DEFAULT = "default"
+        const val PRESET_INDIGO = "indigo"
+        const val PRESET_SAGE = "sage"
+        const val PRESET_TERRACOTTA = "terracotta"
+        const val PRESET_GRAPHITE = "graphite"
         const val KEY_GITHUB_MIRROR = "install.githubMirror"
         const val KEY_NPM_REGISTRY = "install.npmRegistry"
     }

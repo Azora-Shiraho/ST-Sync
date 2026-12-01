@@ -135,7 +135,13 @@ fun DeviceDetailPage(
                                     shareError = if (node.grantWholeTavernAfterConsent(peer)) null else "请先连接电脑并准备本机酒馆"
                                 }
                             },
-                            colors = SwitchDefaults.colors(checkedTrackColor = palette.accent),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = palette.switchThumb,
+                                checkedTrackColor = palette.switchOnTrack,
+                                uncheckedThumbColor = palette.switchThumb,
+                                uncheckedTrackColor = palette.switchOffTrack,
+                                uncheckedBorderColor = palette.hairline,
+                            ),
                         )
                     },
                 )

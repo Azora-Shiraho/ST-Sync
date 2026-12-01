@@ -9,6 +9,7 @@ namespace stsync::desktop {
 namespace {
 
 constexpr auto kKeyTheme = "appearance/themeMode";
+constexpr auto kKeyColorPreset = "appearance/colorPreset";
 constexpr auto kKeyMotion = "appearance/motion";
 constexpr auto kKeyTransparency = "appearance/transparency";
 constexpr auto kKeyTextScale = "appearance/textScale";
@@ -62,6 +63,16 @@ ThemeMode AppSettings::themeMode() const {
 
 void AppSettings::setThemeMode(ThemeMode mode) {
     m_store.setValue(QString::fromUtf8(kKeyTheme), static_cast<int>(mode));
+    applyAppearance();
+    emit changed();
+}
+
+ColorPreset AppSettings::colorPreset() const {
+    return readEnum(m_store, kKeyColorPreset, ColorPreset::kDefault, 4);
+}
+
+void AppSettings::setColorPreset(ColorPreset preset) {
+    m_store.setValue(QString::fromUtf8(kKeyColorPreset), static_cast<int>(preset));
     applyAppearance();
     emit changed();
 }
@@ -239,6 +250,7 @@ void AppSettings::setConnectionState(const QString& value) {
 
 void AppSettings::applyAppearance() {
     Theme& theme = Theme::instance();
+    theme.setColorPreset(colorPreset());
     theme.setHighContrastMode(highContrastMode());
     theme.apply(themeMode(), motionOverride(), transparencyOverride(), textScale());
 }

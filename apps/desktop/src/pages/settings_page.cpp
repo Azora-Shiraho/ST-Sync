@@ -138,10 +138,26 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
     auto* card = new Card(container);
     card->setObjectName(QStringLiteral("appearanceCard"));
     card->body()->addWidget(new SectionHeader(
-        QStringLiteral("外观与辅助功能"),
+        QStringLiteral("外观"),
         QString(),
         nullptr, card));
     card->body()->addWidget(new Divider(card));
+
+    m_colorPresetControl = new SegmentedControl(card);
+    m_colorPresetControl->addSegment(QStringLiteral("默认方案"));
+    m_colorPresetControl->addSegment(QStringLiteral("月白靛蓝"));
+    m_colorPresetControl->addSegment(QStringLiteral("青瓷苔绿"));
+    m_colorPresetControl->addSegment(QStringLiteral("陶土琥珀"));
+    m_colorPresetControl->addSegment(QStringLiteral("极简石墨"));
+    connect(m_colorPresetControl, &SegmentedControl::currentChanged, this, [this](int index) {
+        if (m_updating) {
+            return;
+        }
+        AppSettings::instance().setColorPreset(static_cast<ColorPreset>(index));
+    });
+    card->body()->addWidget(settingRow(QStringLiteral("配色方案"),
+                                       QString(),
+                                       m_colorPresetControl, card));
 
     m_themeControl = new SegmentedControl(card);
     m_themeControl->addSegment(QStringLiteral("跟随系统"));
@@ -153,38 +169,9 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         }
         AppSettings::instance().setThemeMode(static_cast<ThemeMode>(index));
     });
-    card->body()->addWidget(settingRow(QStringLiteral("主题"),
+    card->body()->addWidget(settingRow(QStringLiteral("主题模式"),
                                        QString(),
                                        m_themeControl, card));
-
-    m_motionControl = new SegmentedControl(card);
-    m_motionControl->addSegment(QStringLiteral("跟随系统"));
-    m_motionControl->addSegment(QStringLiteral("减少动态"));
-    m_motionControl->addSegment(QStringLiteral("完整动效"));
-    connect(m_motionControl, &SegmentedControl::currentChanged, this, [this](int index) {
-        if (m_updating) {
-            return;
-        }
-        AppSettings::instance().setMotionOverride(static_cast<MotionOverride>(index));
-    });
-    card->body()->addWidget(settingRow(
-        QStringLiteral("动态效果"),
-        QStringLiteral("减少动态时改用直接切换或短淡入，不移动位置。"), m_motionControl, card));
-
-    m_transparencyControl = new SegmentedControl(card);
-    m_transparencyControl->addSegment(QStringLiteral("跟随系统"));
-    m_transparencyControl->addSegment(QStringLiteral("减少透明度"));
-    m_transparencyControl->addSegment(QStringLiteral("完整透明度"));
-    connect(m_transparencyControl, &SegmentedControl::currentChanged, this, [this](int index) {
-        if (m_updating) {
-            return;
-        }
-        AppSettings::instance().setTransparencyOverride(static_cast<TransparencyOverride>(index));
-    });
-    card->body()->addWidget(settingRow(
-        QStringLiteral("透明度"),
-        QStringLiteral("减少透明度或高对比度时使用实色表面与明确边界。"),
-        m_transparencyControl, card));
 
     m_textScaleControl = new SegmentedControl(card);
     m_textScaleControl->addSegment(QStringLiteral("85%"));
@@ -203,7 +190,43 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         QString(),
         m_textScaleControl, card));
 
-    m_contrastControl = new SegmentedControl(card);
+    auto* a11yToggle = new Button(QStringLiteral("视觉与辅助"), card);
+    a11yToggle->setVariant(Button::Variant::kGhost);
+    a11yToggle->setCompact(true);
+    a11yToggle->setCheckable(true);
+    card->body()->addWidget(a11yToggle, 0, Qt::AlignLeft);
+
+    auto* a11yBox = new QWidget(card);
+    a11yBox->hide();
+    auto* a11yLayout = new QVBoxLayout(a11yBox);
+    a11yLayout->setContentsMargins(0, 0, 0, 0);
+    a11yLayout->setSpacing(theme.scaled(theme.tokens().spaceMd));
+
+    m_motionControl = new SegmentedControl(a11yBox);
+    m_motionControl->addSegment(QStringLiteral("跟随系统"));
+    m_motionControl->addSegment(QStringLiteral("减少动态"));
+    m_motionControl->addSegment(QStringLiteral("完整动效"));
+    connect(m_motionControl, &SegmentedControl::currentChanged, this, [this](int index) {
+        if (m_updating) {
+            return;
+        }
+        AppSettings::instance().setMotionOverride(static_cast<MotionOverride>(index));
+    });
+    a11yLayout->addWidget(settingRow(QStringLiteral("动态效果"), QString(), m_motionControl, a11yBox));
+
+    m_transparencyControl = new SegmentedControl(a11yBox);
+    m_transparencyControl->addSegment(QStringLiteral("跟随系统"));
+    m_transparencyControl->addSegment(QStringLiteral("减少透明度"));
+    m_transparencyControl->addSegment(QStringLiteral("完整透明度"));
+    connect(m_transparencyControl, &SegmentedControl::currentChanged, this, [this](int index) {
+        if (m_updating) {
+            return;
+        }
+        AppSettings::instance().setTransparencyOverride(static_cast<TransparencyOverride>(index));
+    });
+    a11yLayout->addWidget(settingRow(QStringLiteral("透明度"), QString(), m_transparencyControl, a11yBox));
+
+    m_contrastControl = new SegmentedControl(a11yBox);
     m_contrastControl->addSegment(QStringLiteral("跟随系统"));
     m_contrastControl->addSegment(QStringLiteral("开启"));
     m_contrastControl->addSegment(QStringLiteral("关闭"));
@@ -211,9 +234,10 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         if (m_updating) return;
         AppSettings::instance().setHighContrastMode(static_cast<HighContrastMode>(index));
     });
-    card->body()->addWidget(settingRow(
-        QStringLiteral("高对比度"),
-        QStringLiteral("仅影响本应用，不更改 Windows 设置。"), m_contrastControl, card));
+    a11yLayout->addWidget(settingRow(QStringLiteral("高对比度"), QString(), m_contrastControl, a11yBox));
+
+    connect(a11yToggle, &QAbstractButton::toggled, a11yBox, &QWidget::setVisible);
+    card->body()->addWidget(a11yBox);
 
     // The page body keeps a trailing stretch, so a card goes in before it.
     content->insertWidget(qMax(0, content->count() - 1), card);
@@ -813,6 +837,9 @@ void SettingsPage::syncFromSettings() {
     const AppSettings& settings = AppSettings::instance();
     const bool previous = m_updating;
     m_updating = true;
+    if (m_colorPresetControl != nullptr) {
+        m_colorPresetControl->setCurrentIndex(static_cast<int>(settings.colorPreset()));
+    }
     m_themeControl->setCurrentIndex(static_cast<int>(settings.themeMode()));
     m_motionControl->setCurrentIndex(static_cast<int>(settings.motionOverride()));
     m_transparencyControl->setCurrentIndex(static_cast<int>(settings.transparencyOverride()));

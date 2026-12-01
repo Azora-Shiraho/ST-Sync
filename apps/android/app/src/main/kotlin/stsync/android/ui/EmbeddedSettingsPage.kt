@@ -57,7 +57,7 @@ fun EmbeddedSettingsPage(
     val access = LocalEmbeddedSetupAccess.current ?: remember(context, manager) { EmbeddedSetupAccess(context, manager) }
     val preferences = remember(context) { AppPreferences(context) }
     var page by rememberSaveable(initialPage) { mutableStateOf(initialPage) }
-    SideEffect { onWizardVisibilityChanged(initialPage == "home" && (page == "setup" || page == "computer")) }
+    SideEffect { onWizardVisibilityChanged(initialPage == "home" && page != "home") }
     DisposableEffect(Unit) { onDispose { onWizardVisibilityChanged(false) } }
     var setupFlow by rememberSaveable(stateSaver = FirstSetupState.Saver) { mutableStateOf(FirstSetupState()) }
     val hasBundledTavern = remember(context) { EmbeddedHost.hasBundledTavern(context) }

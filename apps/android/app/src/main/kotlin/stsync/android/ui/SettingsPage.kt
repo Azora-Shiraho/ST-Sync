@@ -1,10 +1,20 @@
 package stsync.android.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -22,98 +32,176 @@ import stsync.android.TermuxTavernStatus
 
 @Composable
 fun SettingsHomePage(
-    material: UiMaterial,
+    colorPreset: ColorPreset,
+    onColorPresetChange: (ColorPreset) -> Unit,
     onOpen: (String) -> Unit,
+    onOpenSystemAccessibility: () -> Unit = {},
+    onOpenSystemPermissions: () -> Unit = {},
 ) {
     val palette = LocalGlassPalette.current
-    val fontScale = LocalDensity.current.fontScale
-    val materialName = if (material == UiMaterial.Glass) "液态玻璃" else "经典实色"
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val preferences = androidx.compose.runtime.remember(context) { stsync.android.AppPreferences(context.applicationContext) }
+    var showNetworkDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var mirrorDraft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(preferences.githubMirror) }
+    var npmDraft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(preferences.npmRegistry) }
 
     GlassScaffold(title = "设置") {
         SectionHeader("外观")
         ListGroup {
             ListRow(
-                title = "界面材质",
-                subtitle = materialName,
+                title = "配色方案",
+                subtitle = colorPreset.label,
                 onClick = { onOpen("appearance") },
-                trailing = { TrailingChevron() },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    ) {
+                        ColorPreset.entries.forEach { preset ->
+                            val swatch = if (palette.dark) preset.previewDark else preset.previewLight
+                            val selected = preset == colorPreset
+                            Box(
+                                modifier = Modifier
+                                    .size(if (selected) 22.dp else 18.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                                    .clickable { onColorPresetChange(preset) },
+                            )
+                        }
+                    }
+                },
             )
             RowDivider()
             ListRow(
-                title = "文字与动态效果",
-                subtitle = "${(fontScale * 100).toInt()}%",
-                onClick = { onOpen("accessibility") },
+                title = "深浅模式",
+                subtitle = "跟随系统",
+            )
+            RowDivider()
+            ListRow(
+                title = "系统辅助功能",
+                onClick = onOpenSystemAccessibility,
                 trailing = { TrailingChevron() },
             )
         }
 
-        SectionHeader("工具与记录")
+        SectionHeader("网络与下载")
         ListGroup {
             ListRow(
-                title = "任务与活动记录",
-                onClick = { onOpen("activity") },
+                title = "下载源与镜像",
+                subtitle = if (preferences.githubMirror.isBlank()) "官方源" else preferences.githubMirror,
+                onClick = {
+                    mirrorDraft = preferences.githubMirror
+                    npmDraft = preferences.npmRegistry
+                    showNetworkDialog = true
+                },
                 trailing = { TrailingChevron() },
             )
-            RowDivider()
+        }
+
+        SectionHeader("运行与同步")
+        ListGroup {
             ListRow(
-                title = "Termux 运行模式",
+                title = "Termux 模式",
                 onClick = { onOpen("runtime") },
                 trailing = { TrailingChevron() },
             )
             RowDivider()
             ListRow(
-                title = "帮助与开发诊断",
+                title = "应用权限",
+                onClick = onOpenSystemPermissions,
+                trailing = { TrailingChevron() },
+            )
+        }
+
+        SectionHeader("系统与关于")
+        ListGroup {
+            ListRow(
+                title = "开发者诊断",
+                onClick = { onOpen("diagnostics") },
+                trailing = { TrailingChevron() },
+            )
+            RowDivider()
+            ListRow(
+                title = "关于",
+                subtitle = BuildConfig.VERSION_NAME,
                 onClick = { onOpen("help") },
                 trailing = { TrailingChevron() },
             )
         }
         Spacer(Modifier.height(8.dp))
     }
+
+    if (showNetworkDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showNetworkDialog = false },
+            title = { Text("下载源与镜像") },
+            text = {
+                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = mirrorDraft,
+                        onValueChange = { mirrorDraft = it },
+                        label = { Text("GitHub 镜像（留空用官方源）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = npmDraft,
+                        onValueChange = { npmDraft = it },
+                        label = { Text("npm 源") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    preferences.githubMirror = mirrorDraft
+                    preferences.npmRegistry = npmDraft.ifBlank { "https://registry.npmjs.org" }
+                    showNetworkDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showNetworkDialog = false }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
 fun AppearanceSettingsPage(
-    material: UiMaterial,
-    onMaterialChange: (UiMaterial) -> Unit,
+    colorPreset: ColorPreset,
+    onColorPresetChange: (ColorPreset) -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = LocalGlassPalette.current
-    val materialName = if (material == UiMaterial.Glass) "液态玻璃" else "经典实色"
-    GlassScaffold(title = "外观", onBack = onBack) {
-        SectionHeader("界面材质")
+    GlassScaffold(title = "配色方案", onBack = onBack) {
         ListGroup {
-            ListRow(
-                title = "经典实色",
-                subtitle = "内容使用清晰的不透明表面。",
-                onClick = { onMaterialChange(UiMaterial.Classic) },
-                trailing = {
-                    RadioButton(
-                        selected = material == UiMaterial.Classic,
-                        onClick = { onMaterialChange(UiMaterial.Classic) },
-                        colors = RadioButtonDefaults.colors(selectedColor = palette.accent),
-                    )
-                },
-            )
-            RowDivider()
-            ListRow(
-                title = "液态玻璃",
-                subtitle = "实验材质，用于导航与临时控制层。",
-                onClick = { onMaterialChange(UiMaterial.Glass) },
-                trailing = {
-                    RadioButton(
-                        selected = material == UiMaterial.Glass,
-                        onClick = { onMaterialChange(UiMaterial.Glass) },
-                        colors = RadioButtonDefaults.colors(selectedColor = palette.accent),
-                    )
-                },
-            )
+            ColorPreset.entries.forEachIndexed { index, preset ->
+                if (index > 0) RowDivider()
+                val swatch = if (palette.dark) preset.previewDark else preset.previewLight
+                ListRow(
+                    title = preset.label,
+                    onClick = { onColorPresetChange(preset) },
+                    trailing = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch),
+                            )
+                            RadioButton(
+                                selected = colorPreset == preset,
+                                onClick = { onColorPresetChange(preset) },
+                                colors = RadioButtonDefaults.colors(selectedColor = palette.accent),
+                            )
+                        }
+                    },
+                )
+            }
         }
-        Text(
-            text = "当前选择：$materialName。选择会保存在本机。",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textSecondary,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
     }
 }
 

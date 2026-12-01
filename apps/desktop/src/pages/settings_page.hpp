@@ -80,6 +80,7 @@ private:
     void showValidation();
     void clearValidation();
 
+    SegmentedControl* m_colorPresetControl = nullptr;
     SegmentedControl* m_themeControl = nullptr;
     SegmentedControl* m_motionControl = nullptr;
     SegmentedControl* m_transparencyControl = nullptr;

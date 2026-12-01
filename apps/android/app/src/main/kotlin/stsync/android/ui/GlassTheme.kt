@@ -54,6 +54,11 @@ data class GlassPalette(
     val hairline: Color,
     val solidSurface: Color,
     val solidBackground: Color,
+    val disabledBg: Color = Color(0xFFE9E9EE),
+    val disabledText: Color = Color(0xFFAEAEB2),
+    val switchOnTrack: Color = Color(0xFF34C759),
+    val switchOffTrack: Color = Color(0xFFE5E5EA),
+    val switchThumb: Color = Color(0xFFFFFFFF),
 ) {
     companion object {
         val Light = GlassPalette(
@@ -211,11 +216,192 @@ private val StsyncTypography = Typography(
     ),
 )
 
+enum class ColorPreset(
+    val key: String,
+    val label: String,
+    val previewLight: Color,
+    val previewDark: Color,
+) {
+    Default("default", "默认方案", Color(0xFF007AFF), Color(0xFF0A84FF)),
+    Indigo("indigo", "月白靛蓝", Color(0xFF3A5699), Color(0xFF7EA0E8)),
+    Sage("sage", "青瓷苔绿", Color(0xFF236B58), Color(0xFF5AC8A8)),
+    Terracotta("terracotta", "陶土琥珀", Color(0xFFB85035), Color(0xFFEC8B6F)),
+    Graphite("graphite", "极简石墨", Color(0xFF22252A), Color(0xFFE4E6EB));
+
+    companion object {
+        fun fromKey(key: String): ColorPreset = entries.firstOrNull { it.key == key } ?: Default
+    }
+}
+
+fun paletteForPreset(preset: ColorPreset, dark: Boolean): GlassPalette = when (preset) {
+    ColorPreset.Default -> if (!dark) GlassPalette.Light.copy(
+        backgroundTop = Color(0xFFF2F2F7),
+        backgroundBottom = Color(0xFFF2F2F7),
+        solidBackground = Color(0xFFF2F2F7),
+        solidSurface = Color(0xFFFFFFFF),
+        hairline = Color(0x243C3C43),
+        textPrimary = Color(0xFF1C1C1E),
+        textSecondary = Color(0xFF6E6E73),
+        accent = Color(0xFF007AFF),
+        onAccent = Color(0xFFFFFFFF),
+        success = Color(0xFF248A3D),
+        warning = Color(0xFFC96A00),
+        danger = Color(0xFFFF3B30),
+        disabledBg = Color(0xFFE9E9EE),
+        disabledText = Color(0xFFAEAEB2),
+        switchOnTrack = Color(0xFF34C759),
+        switchOffTrack = Color(0xFFE5E5EA),
+        switchThumb = Color(0xFFFFFFFF),
+    ) else GlassPalette.Dark.copy(
+        backgroundTop = Color(0xFF000000),
+        backgroundBottom = Color(0xFF000000),
+        solidBackground = Color(0xFF000000),
+        solidSurface = Color(0xFF1C1C1E),
+        hairline = Color(0x1FFFFFFF),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFF98989D),
+        accent = Color(0xFF0A84FF),
+        onAccent = Color(0xFFFFFFFF),
+        success = Color(0xFF30D158),
+        warning = Color(0xFFFF9F0A),
+        danger = Color(0xFFFF453A),
+        disabledBg = Color(0xFF242426),
+        disabledText = Color(0xFF636366),
+        switchOnTrack = Color(0xFF30D158),
+        switchOffTrack = Color(0xFF39393D),
+        switchThumb = Color(0xFFFFFFFF),
+    )
+    ColorPreset.Indigo -> if (!dark) GlassPalette.Light.copy(
+        backgroundTop = Color(0xFFF6F3EC),
+        backgroundBottom = Color(0xFFF6F3EC),
+        solidBackground = Color(0xFFF6F3EC),
+        accent = Color(0xFF3A5699),
+        onAccent = Color(0xFFFFFFFF),
+        success = Color(0xFF1A7F5A),
+        warning = Color(0xFFB36B14),
+        danger = Color(0xFFC93B3B),
+        disabledBg = Color(0xFFEAE7E0),
+        disabledText = Color(0xFFA3A8B4),
+        switchOnTrack = Color(0xFF3A5699),
+        switchOffTrack = Color(0xFFDDD9D0),
+        switchThumb = Color(0xFFFFFFFF),
+    ) else GlassPalette.Dark.copy(
+        backgroundTop = Color(0xFF10131C),
+        backgroundBottom = Color(0xFF10131C),
+        solidBackground = Color(0xFF10131C),
+        solidSurface = Color(0xFF191F2E),
+        accent = Color(0xFF7EA0E8),
+        onAccent = Color(0xFF0E1526),
+        success = Color(0xFF4CD19E),
+        warning = Color(0xFFEAB34C),
+        danger = Color(0xFFF26D6D),
+        disabledBg = Color(0xFF222838),
+        disabledText = Color(0xFF5F6A80),
+        switchOnTrack = Color(0xFF7EA0E8),
+        switchOffTrack = Color(0xFF31394D),
+        switchThumb = Color(0xFF0E1526),
+    )
+    ColorPreset.Sage -> if (!dark) GlassPalette.Light.copy(
+        backgroundTop = Color(0xFFF3F6F4),
+        backgroundBottom = Color(0xFFF3F6F4),
+        solidBackground = Color(0xFFF3F6F4),
+        accent = Color(0xFF236B58),
+        onAccent = Color(0xFFFFFFFF),
+        success = Color(0xFF1E7A55),
+        warning = Color(0xFFB67818),
+        danger = Color(0xFFC84337),
+        disabledBg = Color(0xFFE5ECE9),
+        disabledText = Color(0xFF9DB0A9),
+        switchOnTrack = Color(0xFF236B58),
+        switchOffTrack = Color(0xFFD7E2DD),
+        switchThumb = Color(0xFFFFFFFF),
+    ) else GlassPalette.Dark.copy(
+        backgroundTop = Color(0xFF0E1513),
+        backgroundBottom = Color(0xFF0E1513),
+        solidBackground = Color(0xFF0E1513),
+        solidSurface = Color(0xFF17221F),
+        accent = Color(0xFF5AC8A8),
+        onAccent = Color(0xFF091D17),
+        success = Color(0xFF52D19C),
+        warning = Color(0xFFE9B954),
+        danger = Color(0xFFF2746B),
+        disabledBg = Color(0xFF1F2C28),
+        disabledText = Color(0xFF5B7069),
+        switchOnTrack = Color(0xFF5AC8A8),
+        switchOffTrack = Color(0xFF2D3E38),
+        switchThumb = Color(0xFF091D17),
+    )
+    ColorPreset.Terracotta -> if (!dark) GlassPalette.Light.copy(
+        backgroundTop = Color(0xFFF7F2EC),
+        backgroundBottom = Color(0xFFF7F2EC),
+        solidBackground = Color(0xFFF7F2EC),
+        accent = Color(0xFFB85035),
+        onAccent = Color(0xFFFFFFFF),
+        success = Color(0xFF2D7A56),
+        warning = Color(0xFFC07618),
+        danger = Color(0xFFC42B3B),
+        disabledBg = Color(0xFFEFE7DF),
+        disabledText = Color(0xFFB5A59D),
+        switchOnTrack = Color(0xFFB85035),
+        switchOffTrack = Color(0xFFE2D6CC),
+        switchThumb = Color(0xFFFFFFFF),
+    ) else GlassPalette.Dark.copy(
+        backgroundTop = Color(0xFF161110),
+        backgroundBottom = Color(0xFF161110),
+        solidBackground = Color(0xFF161110),
+        solidSurface = Color(0xFF231B19),
+        accent = Color(0xFFEC8B6F),
+        onAccent = Color(0xFF281009),
+        success = Color(0xFF58C991),
+        warning = Color(0xFFF0B454),
+        danger = Color(0xFFFF6E7A),
+        disabledBg = Color(0xFF2E2421),
+        disabledText = Color(0xFF75645E),
+        switchOnTrack = Color(0xFFEC8B6F),
+        switchOffTrack = Color(0xFF3F322E),
+        switchThumb = Color(0xFF281009),
+    )
+    ColorPreset.Graphite -> if (!dark) GlassPalette.Light.copy(
+        backgroundTop = Color(0xFFF4F4F6),
+        backgroundBottom = Color(0xFFF4F4F6),
+        solidBackground = Color(0xFFF4F4F6),
+        accent = Color(0xFF22252A),
+        onAccent = Color(0xFFFFFFFF),
+        success = Color(0xFF198055),
+        warning = Color(0xFFB66D0E),
+        danger = Color(0xFFD1383D),
+        disabledBg = Color(0xFFECEEF0),
+        disabledText = Color(0xFFA8ADB6),
+        switchOnTrack = Color(0xFF22252A),
+        switchOffTrack = Color(0xFFD9DCE1),
+        switchThumb = Color(0xFFFFFFFF),
+    ) else GlassPalette.Dark.copy(
+        backgroundTop = Color(0xFF111214),
+        backgroundBottom = Color(0xFF111214),
+        solidBackground = Color(0xFF111214),
+        solidSurface = Color(0xFF1B1D21),
+        accent = Color(0xFFE4E6EB),
+        onAccent = Color(0xFF14161A),
+        success = Color(0xFF47CE96),
+        warning = Color(0xFFF0B44C),
+        danger = Color(0xFFFF6D72),
+        disabledBg = Color(0xFF24272C),
+        disabledText = Color(0xFF626770),
+        switchOnTrack = Color(0xFFE4E6EB),
+        switchOffTrack = Color(0xFF353940),
+        switchThumb = Color(0xFF14161A),
+    )
+}
+
 @Composable
-fun GlassTheme(material: UiMaterial = UiMaterial.Glass, content: @Composable () -> Unit) {
+fun GlassTheme(
+    material: UiMaterial = UiMaterial.Classic,
+    colorPreset: ColorPreset = ColorPreset.Default,
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val palette = if (dark) GlassPalette.Dark else GlassPalette.Light
+    val palette = paletteForPreset(colorPreset, dark)
     fun readReducedMotion(): Boolean = runCatching {
         !ValueAnimator.areAnimatorsEnabled() ||
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f ||
