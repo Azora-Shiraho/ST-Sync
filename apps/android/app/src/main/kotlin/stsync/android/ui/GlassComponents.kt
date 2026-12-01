@@ -502,19 +502,37 @@ fun AppBottomNavigation(
     val items = listOf("tavern" to "酒馆", "devices" to "同步", "settings" to "设置")
 
     if (material == UiMaterial.Glass) {
-        val mainItems = listOf("tavern" to "酒馆", "devices" to "同步")
         val inSettings = selected == "settings" || selected == "activity"
-        val selectedMainIndex = mainItems.indexOfFirst { (key, _) -> selected == key }.coerceAtLeast(0)
+        val reducedMotion = LocalReducedMotion.current
+        val activeItems = if (inSettings) items else listOf("tavern" to "酒馆", "devices" to "同步")
+        val selectedIndex = activeItems.indexOfFirst { (key, _) ->
+            selected == key || (key == "settings" && selected == "activity")
+        }.coerceAtLeast(0)
+
+        val mergeProgress by animateFloatAsState(
+            targetValue = if (inSettings) 1f else 0f,
+            animationSpec = if (reducedMotion) {
+                androidx.compose.animation.core.snap()
+            } else {
+                spring(dampingRatio = 0.74f, stiffness = 360f)
+            },
+            label = "liquid-nav-merge",
+        )
+        val pillWidth = androidx.compose.ui.unit.lerp(196.dp, 244.dp, mergeProgress)
+        val pillEndPadding = androidx.compose.ui.unit.lerp(68.dp, 0.dp, mergeProgress)
+
         var isInteracting by remember { mutableStateOf(false) }
-        var dragIndex by remember { mutableStateOf(selectedMainIndex.toFloat()) }
-        LaunchedEffect(selectedMainIndex, isInteracting) {
+        var dragIndex by remember { mutableStateOf(selectedIndex.toFloat()) }
+        LaunchedEffect(selectedIndex, activeItems.size, isInteracting) {
             if (!isInteracting) {
-                dragIndex = selectedMainIndex.toFloat()
+                dragIndex = selectedIndex.toFloat()
             }
         }
         val animatedIndex by animateFloatAsState(
-            targetValue = dragIndex,
-            animationSpec = if (isInteracting) {
+            targetValue = dragIndex.coerceIn(0f, (activeItems.size - 1).toFloat()),
+            animationSpec = if (reducedMotion) {
+                androidx.compose.animation.core.snap()
+            } else if (isInteracting) {
                 spring(dampingRatio = 0.85f, stiffness = 1200f)
             } else {
                 spring(dampingRatio = 0.68f, stiffness = 420f)
@@ -544,14 +562,16 @@ fun AppBottomNavigation(
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center,
+                .padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // Primary pill: 2 tabs centered-slightly-left, smoothly merges to 3 centered tabs in Settings
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = pillEndPadding)
+                    .align(Alignment.Center),
+                contentAlignment = Alignment.Center,
             ) {
-                // Compact primary pill for 酒馆 & 同步
                 LiquidGlassContainer(
                     shape = CircleShape,
                     cornerRadius = 30.dp,
@@ -560,45 +580,46 @@ fun AppBottomNavigation(
                     refractionAmount = 30.dp,
                     magnification = 0.04f,
                     elevation = 14.dp,
-                    modifier = Modifier.width(196.dp),
+                    modifier = Modifier.width(pillWidth),
                 ) {
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(60.dp)
                             .padding(horizontal = 5.dp)
-                            .pointerInput(mainItems.size) {
+                            .pointerInput(activeItems.size) {
                                 awaitPointerEventScope {
                                     while (true) {
                                         val down = awaitPointerEvent(PointerEventPass.Initial)
                                             .changes.firstOrNull { it.pressed } ?: continue
-                                        val tabWidth = (size.width.toFloat() / mainItems.size).coerceAtLeast(1f)
+                                        val tabWidth = (size.width.toFloat() / activeItems.size).coerceAtLeast(1f)
                                         isInteracting = true
                                         dragIndex = ((down.position.x / tabWidth) - 0.5f)
-                                            .coerceIn(0f, (mainItems.size - 1).toFloat())
+                                            .coerceIn(0f, (activeItems.size - 1).toFloat())
                                         while (true) {
                                             val event = awaitPointerEvent(PointerEventPass.Initial)
                                             val change = event.changes.firstOrNull() ?: break
                                             if (!change.pressed) {
                                                 val target = kotlin.math.round(dragIndex)
                                                     .toInt()
-                                                    .coerceIn(0, mainItems.lastIndex)
+                                                    .coerceIn(0, activeItems.lastIndex)
                                                 isInteracting = false
                                                 dragIndex = target.toFloat()
-                                                onSelect(mainItems[target].first)
+                                                onSelect(activeItems[target].first)
                                                 break
                                             }
                                             dragIndex = ((change.position.x / tabWidth) - 0.5f)
-                                                .coerceIn(0f, (mainItems.size - 1).toFloat())
+                                                .coerceIn(0f, (activeItems.size - 1).toFloat())
                                             change.consume()
                                         }
                                     }
                                 }
                             },
                     ) {
-                        val slotWidth = maxWidth / mainItems.size
-                        val indicatorOffsetX = slotWidth * animatedIndex
-                        val activeIndex = kotlin.math.round(animatedIndex).toInt().coerceIn(0, mainItems.lastIndex)
+                        val slotWidth = maxWidth / activeItems.size
+                        val clampedIndex = animatedIndex.coerceIn(0f, (activeItems.size - 1).toFloat())
+                        val indicatorOffsetX = slotWidth * clampedIndex
+                        val activeIndex = kotlin.math.round(clampedIndex).toInt().coerceIn(0, activeItems.lastIndex)
 
                         Row(
                             modifier = Modifier
@@ -606,8 +627,8 @@ fun AppBottomNavigation(
                                 .liquidBackdropSource(barBackdrop),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            mainItems.forEachIndexed { idx, (key, label) ->
-                                val isSelected = (!inSettings || isInteracting) && idx == activeIndex
+                            activeItems.forEachIndexed { idx, (key, label) ->
+                                val isSelected = idx == activeIndex
                                 Box(
                                     modifier = Modifier.weight(1f).fillMaxSize(),
                                     contentAlignment = Alignment.Center,
@@ -633,38 +654,41 @@ fun AppBottomNavigation(
                             }
                         }
 
-                        if (!inSettings || isInteracting) {
-                            LiquidGlassContainer(
-                                shape = CircleShape,
-                                cornerRadius = 25.dp,
-                                blurRadius = if (isInteracting) 0.8.dp else 1.6.dp,
-                                refractionHeight = 16.dp,
-                                refractionAmount = if (isInteracting) 38.dp else 22.dp,
-                                magnification = lensMagnification,
-                                tintColor = if (isInteracting) {
-                                    Color.White.copy(alpha = if (palette.dark) 0.14f else 0.10f)
-                                } else {
-                                    palette.accent.copy(alpha = if (palette.dark) 0.16f else 0.10f)
-                                },
-                                elevation = if (isInteracting) 16.dp else 4.dp,
-                                backdropOverride = barBackdrop,
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .offset {
-                                        androidx.compose.ui.unit.IntOffset(indicatorOffsetX.roundToPx(), 0)
-                                    }
-                                    .graphicsLayer {
-                                        scaleX = lensScale
-                                        scaleY = lensScale
-                                    }
-                                    .width(slotWidth)
-                                    .height(50.dp),
-                            ) {}
-                        }
+                        LiquidGlassContainer(
+                            shape = CircleShape,
+                            cornerRadius = 25.dp,
+                            blurRadius = if (isInteracting) 0.8.dp else 1.6.dp,
+                            refractionHeight = 16.dp,
+                            refractionAmount = if (isInteracting) 38.dp else 22.dp,
+                            magnification = lensMagnification,
+                            tintColor = if (isInteracting) {
+                                Color.White.copy(alpha = if (palette.dark) 0.14f else 0.10f)
+                            } else {
+                                palette.accent.copy(alpha = if (palette.dark) 0.16f else 0.10f)
+                            },
+                            elevation = if (isInteracting) 16.dp else 4.dp,
+                            backdropOverride = barBackdrop,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .offset {
+                                    androidx.compose.ui.unit.IntOffset(indicatorOffsetX.roundToPx(), 0)
+                                }
+                                .graphicsLayer {
+                                    scaleX = lensScale
+                                    scaleY = lensScale
+                                }
+                                .width(slotWidth)
+                                .height(50.dp),
+                        ) {}
                     }
                 }
+            }
 
-                // Detached circular Liquid Glass orb for 设置
+            // Detached right-edge Settings orb: smoothly melts into the main pill when entering Settings
+            val orbAlpha = (1f - mergeProgress * 1.4f).coerceIn(0f, 1f)
+            if (orbAlpha > 0.01f) {
+                val orbScale = settingsScale * (1f - mergeProgress * 0.35f)
+                val orbSlideX = with(LocalDensity.current) { (-36.dp * mergeProgress).toPx() }
                 LiquidGlassContainer(
                     shape = CircleShape,
                     cornerRadius = 30.dp,
@@ -672,21 +696,22 @@ fun AppBottomNavigation(
                     refractionHeight = 18.dp,
                     refractionAmount = if (settingsPressed) 34.dp else 26.dp,
                     magnification = if (settingsPressed) 0.18f else 0.06f,
-                    tintColor = if (inSettings) {
-                        palette.accent.copy(alpha = if (palette.dark) 0.24f else 0.16f)
-                    } else null,
                     elevation = 14.dp,
                     modifier = Modifier
+                        .align(Alignment.CenterEnd)
                         .size(60.dp)
                         .graphicsLayer {
-                            scaleX = settingsScale
-                            scaleY = settingsScale
+                            alpha = orbAlpha
+                            translationX = orbSlideX
+                            scaleX = orbScale
+                            scaleY = orbScale
                         },
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .clickable(
+                                enabled = !inSettings,
                                 interactionSource = settingsInteraction,
                                 indication = null,
                                 role = Role.Tab,
@@ -695,7 +720,7 @@ fun AppBottomNavigation(
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        TabGlyph("settings", inSettings)
+                        TabGlyph("settings", false)
                     }
                 }
             }
