@@ -61,10 +61,10 @@ std::optional<std::vector<PairedGroupMember>> plan_paired_group(
         members.push_back({full, before, expected->second, write});
         return true;
     };
-    for (const auto& path : plan.already_present_paths)
-        if (!append(prefix + path, false)) return std::nullopt;
-    for (const auto& path : plan.staged_paths) {
-        const auto full = prefix + path;
+    for (const auto& rel_path : plan.already_present_paths)
+        if (!append(prefix + rel_path, false)) return std::nullopt;
+    for (const auto& rel_path : plan.staged_paths) {
+        const auto full = prefix + rel_path;
         if (full != definition && !append(full, true)) return std::nullopt;
     }
     if (!append(std::string(definition), true)) return std::nullopt;

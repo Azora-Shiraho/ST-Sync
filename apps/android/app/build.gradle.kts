@@ -39,6 +39,7 @@ android {
         applicationId = "stsync.android"
         buildConfigField("boolean", "ISOLATED_CONTINUITY_CANDIDATE", "false")
         buildConfigField("boolean", "PAIRED_WHOLE_ENABLED", "false")
+        buildConfigField("boolean", "BOOTSTRAP_V2_ENABLED", "true")
         minSdk = 26
         targetSdk = 35
         versionCode = providers.gradleProperty("stsyncVersionCode").getOrElse("2").toInt()

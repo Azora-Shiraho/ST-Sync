@@ -70,8 +70,7 @@ void configure_bundled_runtime() {
         if (QFileInfo(path).isDir()) available.push_back(QDir::toNativeSeparators(path));
     }
     if (!available.isEmpty()) {
-        const wchar_t* currentPath = _wgetenv(L"PATH");
-        const QString current = currentPath ? QString::fromWCharArray(currentPath) : QString();
+        const QString current = qEnvironmentVariable("PATH");
         if (!current.isEmpty()) available.push_back(current);
         const std::wstring updated = available.join(QLatin1Char(';')).toStdWString();
         if (_wputenv_s(L"PATH", updated.c_str()) != 0)

@@ -64,7 +64,7 @@ internal object BootstrapProtocol {
     // Enable only after the documented cross-device acceptance gate.
     const val RELEASE_ENABLED = false
     // Only the separate acceptance package enables this before joint release.
-    val ENABLED = RELEASE_ENABLED || BuildConfig.ISOLATED_CONTINUITY_CANDIDATE
+    val ENABLED = BuildConfig.BOOTSTRAP_V2_ENABLED || BuildConfig.ISOLATED_CONTINUITY_CANDIDATE
     val categories = setOf("source", "user_data", "plugins", "other")
     private val excluded = setOf(".stsync", "_sync-report", ".git", "__pycache__", ".cache", "node_modules")
     private val reserved = Regex("(?i)^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$")

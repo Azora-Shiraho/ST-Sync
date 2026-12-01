@@ -39,15 +39,15 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-internal enum class SetupGlyph { Download, Folder, Tavern }
+internal enum class SetupGlyph { Download, Folder, Tavern, Sync, History }
 
 /** A small, decorative line icon. The adjacent label owns the accessible name. */
 @Composable
-internal fun SetupLineIcon(glyph: SetupGlyph, modifier: Modifier = Modifier) {
-    val color = LocalGlassPalette.current.accent
+internal fun SetupLineIcon(glyph: SetupGlyph, modifier: Modifier = Modifier, tint: androidx.compose.ui.graphics.Color? = null) {
+    val color = tint ?: LocalGlassPalette.current.accent
     Canvas(modifier.size(24.dp)) {
         val u = size.minDimension
-        val stroke = u * .075f
+        val stroke = u * .08f
         when (glyph) {
             SetupGlyph.Download -> {
                 drawLine(color, Offset(u * .5f, u * .16f), Offset(u * .5f, u * .65f), stroke)
@@ -58,15 +58,26 @@ internal fun SetupLineIcon(glyph: SetupGlyph, modifier: Modifier = Modifier) {
                 drawLine(color, Offset(u * .82f, u * .73f), Offset(u * .82f, u * .86f), stroke)
             }
             SetupGlyph.Folder -> {
-                drawRoundRect(color, Offset(u * .12f, u * .32f), Size(u * .76f, u * .49f), CornerRadius(u * .06f), style = Stroke(stroke))
+                drawRoundRect(color, Offset(u * .12f, u * .32f), Size(u * .76f, u * .49f), CornerRadius(u * .08f), style = Stroke(stroke))
                 drawLine(color, Offset(u * .14f, u * .32f), Offset(u * .14f, u * .2f), stroke)
                 drawLine(color, Offset(u * .14f, u * .2f), Offset(u * .42f, u * .2f), stroke)
                 drawLine(color, Offset(u * .42f, u * .2f), Offset(u * .55f, u * .32f), stroke)
             }
             SetupGlyph.Tavern -> {
-                drawRoundRect(color, Offset(u * .18f, u * .18f), Size(u * .64f, u * .65f), CornerRadius(u * .06f), style = Stroke(stroke))
+                drawRoundRect(color, Offset(u * .18f, u * .18f), Size(u * .64f, u * .65f), CornerRadius(u * .10f), style = Stroke(stroke))
                 drawLine(color, Offset(u * .18f, u * .4f), Offset(u * .82f, u * .4f), stroke)
                 drawLine(color, Offset(u * .5f, u * .4f), Offset(u * .5f, u * .83f), stroke)
+            }
+            SetupGlyph.Sync -> {
+                drawArc(color, 210f, 140f, false, Offset(u * .18f, u * .18f), Size(u * .64f, u * .64f), style = Stroke(stroke))
+                drawArc(color, 30f, 140f, false, Offset(u * .18f, u * .18f), Size(u * .64f, u * .64f), style = Stroke(stroke))
+                drawLine(color, Offset(u * .76f, u * .26f), Offset(u * .82f, u * .42f), stroke)
+                drawLine(color, Offset(u * .24f, u * .74f), Offset(u * .18f, u * .58f), stroke)
+            }
+            SetupGlyph.History -> {
+                drawCircle(color, u * .34f, Offset(u * .5f, u * .5f), style = Stroke(stroke))
+                drawLine(color, Offset(u * .5f, u * .30f), Offset(u * .5f, u * .52f), stroke)
+                drawLine(color, Offset(u * .5f, u * .52f), Offset(u * .66f, u * .60f), stroke)
             }
         }
     }
@@ -169,38 +180,147 @@ internal fun ReceiveSelectionActions(
     }
 }
 
-/** One status area, one primary action; controls do not infer runtime success. */
+/** Flagship hero status card with direct primary/secondary lifecycle actions. */
 @Composable
 internal fun TavernHomeSummary(
     status: String,
     managed: Boolean,
+    running: Boolean = false,
     version: String,
     source: String,
+    port: Int = 18884,
     action: String,
     enabled: Boolean,
     onAction: () -> Unit,
+    secondaryAction: String? = null,
+    secondaryEnabled: Boolean = true,
+    onSecondaryAction: (() -> Unit)? = null,
 ) {
     val palette = LocalGlassPalette.current
+    val shape = RoundedCornerShape(26.dp)
+    val badgeTone = when {
+        running -> StatusTone.Connected
+        managed -> StatusTone.Idle
+        else -> StatusTone.Waiting
+    }
+    val badgeText = when {
+        running -> "运行中"
+        managed -> "已就绪"
+        else -> "待配置"
+    }
+    val heroBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
+        colors = if (palette.dark) {
+            listOf(palette.contentTint, palette.accent.copy(alpha = 0.14f))
+        } else {
+            listOf(palette.contentTint, palette.accent.copy(alpha = 0.05f))
+        },
+    )
     Column(
-        Modifier.fillMaxWidth().background(palette.solidSurface, RoundedCornerShape(20.dp))
-            .border(1.dp, palette.hairline, RoundedCornerShape(20.dp)).padding(20.dp).testTag("tavern-home-summary"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(heroBrush)
+            .border(1.dp, palette.borderTop.copy(alpha = if (palette.dark) 0.25f else 0.9f), shape)
+            .border(1.dp, palette.hairline, shape)
+            .padding(22.dp)
+            .testTag("tavern-home-summary"),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(40.dp).background(palette.accent.copy(alpha = .09f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                SetupLineIcon(SetupGlyph.Tavern)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.accent.copy(alpha = if (palette.dark) 0.22f else 0.10f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                SetupLineIcon(SetupGlyph.Tavern, Modifier.size(28.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(status, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary,
-                    modifier = Modifier.semantics { heading() })
-                if (managed) Text(listOf(version.takeIf { it.isNotBlank() }?.let { "版本 $it" }, source.takeIf { it.isNotBlank() }).filterNotNull().joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = palette.textPrimary,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                }
+                val meta = if (managed) {
+                    listOfNotNull(
+                        version.takeIf { it.isNotBlank() }?.let { "v$it" },
+                        if (running) "端口 $port" else null,
+                        source.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                } else {
+                    "选择从电脑迁移、网络下载或本地目录导入"
+                }
+                Text(meta, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+            }
+            StateChip(badgeText, badgeTone)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            GlassPrimaryButton(
+                text = action,
+                onClick = onAction,
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+            )
+            if (secondaryAction != null && onSecondaryAction != null) {
+                GlassSecondaryButton(
+                    text = secondaryAction,
+                    onClick = onSecondaryAction,
+                    enabled = secondaryEnabled,
+                )
             }
         }
-        if (!managed) Text("从网络获取，或导入已有酒馆目录。原文件会保留。",
-            style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
-        Spacer(Modifier.height(2.dp))
-        GlassPrimaryButton(action, onAction, enabled = enabled, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+internal fun BentoActionTile(
+    title: String,
+    subtitle: String,
+    glyph: SetupGlyph,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentHighlight: Boolean = false,
+) {
+    val palette = LocalGlassPalette.current
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(if (accentHighlight) palette.accent.copy(alpha = if (palette.dark) 0.16f else 0.07f) else palette.contentTint)
+            .border(1.dp, if (accentHighlight) palette.accent.copy(alpha = 0.28f) else palette.hairline, shape)
+            .clickable(role = Role.Button, onClickLabel = title, onClick = onClick)
+            .heightIn(min = 112.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.accent.copy(alpha = if (palette.dark) 0.22f else 0.10f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            SetupLineIcon(glyph, Modifier.size(20.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+        }
     }
 }
 

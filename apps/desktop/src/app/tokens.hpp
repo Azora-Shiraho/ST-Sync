@@ -59,21 +59,21 @@ struct ThemeTokens {
     int spaceXxl = 32;
 
     // Layout metrics.
-    int contentMargin = 24;
-    int sidebarWidth = 208;
-    int sidebarMin = 164;
+    int contentMargin = 28;
+    int sidebarWidth = 224;
+    int sidebarMin = 180;
     int sidebarMax = 320;
-    int toolbarHeight = 64;
-    int rowHeight = 34;
-    int navItemHeight = 38;
+    int toolbarHeight = 68;
+    int rowHeight = 36;
+    int navItemHeight = 44;
     int detailWidth = 380;
-    int taskCollapsedHeight = 44;
+    int taskCollapsedHeight = 46;
     int taskExpandedHeight = 236;
-    int controlHeight = 32;
-    int controlHeightCompact = 28;
+    int controlHeight = 38;
+    int controlHeightCompact = 32;
 
-    double radiusControl = 7.0;
-    double radiusLayer = 11.0;
+    double radiusControl = 10.0;
+    double radiusLayer = 16.0;
     double radiusPill = 999.0;
 
     // Icon optical sizes: 14 / 16 / 20 logical pixels.

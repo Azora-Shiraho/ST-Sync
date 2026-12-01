@@ -13,6 +13,7 @@
 
 find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Svg Network)
 
+option(STSYNC_BOOTSTRAP_V2_STOPPED_ENABLED "Enable stopped directory bootstrap" ON)
 option(STSYNC_ISOLATED_CONTINUITY_CANDIDATE "Enable complete continuation in an isolated Windows acceptance build" OFF)
 if(STSYNC_ISOLATED_CONTINUITY_CANDIDATE AND NOT WIN32)
     message(FATAL_ERROR "The isolated continuity candidate requires the Windows capture helper")
@@ -185,6 +186,9 @@ add_library(stsync_desktop_support STATIC
     ${STSYNC_DESKTOP_ENGINE_SOURCES}
     ${STSYNC_DESKTOP_RUNTIME_SOURCES})
 stsync_configure_desktop_support(stsync_desktop_support)
+if(STSYNC_BOOTSTRAP_V2_STOPPED_ENABLED)
+    target_compile_definitions(stsync_desktop_support PRIVATE STSYNC_BOOTSTRAP_V2_STOPPED_ENABLED=1)
+endif()
 if(STSYNC_ISOLATED_CONTINUITY_CANDIDATE)
     target_compile_definitions(stsync_desktop_support PRIVATE STSYNC_ISOLATED_CONTINUITY_CANDIDATE=1)
 endif()
@@ -340,6 +344,9 @@ target_link_libraries(stsync_desktop
         stsync::core)
 
 # The shared core is Qt independent, so the desktop target only consumes it.
+if(STSYNC_BOOTSTRAP_V2_STOPPED_ENABLED)
+    target_compile_definitions(stsync_desktop PRIVATE STSYNC_BOOTSTRAP_V2_STOPPED_ENABLED=1)
+endif()
 if(STSYNC_ISOLATED_CONTINUITY_CANDIDATE)
     target_compile_definitions(stsync_desktop PRIVATE STSYNC_ISOLATED_CONTINUITY_CANDIDATE=1)
 endif()
@@ -524,6 +531,7 @@ if(STSYNC_BUILD_TESTS)
     add_executable(stsync_desktop_tests
         tests/engine_tests.cpp
         tests/bootstrap_relative_path_tests.cpp
+        tests/bootstrap_stopped_capture_tests.cpp
         tests/runtime_tests.cpp
         tests/source_pause_tests.cpp
         tests/source_bridge_tests.cpp
@@ -637,7 +645,7 @@ if(STSYNC_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests"
         "${CMAKE_SOURCE_DIR}/tests/unit")
-    target_link_libraries(stsync_sync_tests PRIVATE stsync::core stsync::protocol)
+    target_link_libraries(stsync_sync_tests PRIVATE stsync::core stsync::protocol stsync::material)
     target_compile_definitions(stsync_sync_tests PRIVATE
         _CRT_SECURE_NO_WARNINGS
         STSYNC_DESKTOP_TEST_TMP_DIR="${CMAKE_CURRENT_BINARY_DIR}/tmp-sync")

@@ -55,7 +55,7 @@ private:
 
 SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     setAccessibleName(QStringLiteral("主导航"));
-    setAccessibleDescription(QStringLiteral("本机与设备：我的酒馆、安装与更新、设备与同步。偏好与记录：应用设置、运行记录。使用上下方向键切换页面。"));
+    setAccessibleDescription(QStringLiteral("酒馆、同步、设置。使用上下方向键切换页面。"));
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setAttribute(Qt::WA_Hover, true);
@@ -85,8 +85,8 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     headerLayout->addLayout(titleColumn, 1);
     layout->addWidget(m_header);
     layout->addStretch(1);
-    m_primaryGroup = new Label(QStringLiteral("本机与设备"), TextRole::kCaption, this);
-    m_preferencesGroup = new Label(QStringLiteral("偏好与记录"), TextRole::kCaption, this);
+    m_primaryGroup = new Label(QStringLiteral("导航"), TextRole::kCaption, this);
+    m_preferencesGroup = new Label(QStringLiteral("更多"), TextRole::kCaption, this);
     m_primaryGroup->setAttribute(Qt::WA_TransparentForMouseEvents);
     m_preferencesGroup->setAttribute(Qt::WA_TransparentForMouseEvents);
 

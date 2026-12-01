@@ -111,6 +111,15 @@ public:
     bool start_authorized_bootstrap_capture(TavernRunner&,TaskController&,
         std::shared_ptr<const NativeShareStore> grants,const QString& user,
         const stsync::protocol::BootstrapMessage& prepare,QString* error);
+    bool start_stopped_bootstrap_capture(const stsync::protocol::BootstrapMessage& prepare,
+        const QString& source, std::function<bool()> stopped, QString* error);
+    bool bootstrap_request_pending(const QString& job) const {
+        return m_remote_bootstrap_request && QString::fromStdString(m_remote_bootstrap_request->job_id) == job;
+    }
+    void cancel_stopped_bootstrap(const QString& job);
+    void set_stopped_bootstrap_observer(std::function<void(const QString&, bool, const QString&)> observer) {
+        m_stopped_observer = std::move(observer);
+    }
     void cancel_local_bootstrap_capture(const QString& job_id);
     void set_local_bootstrap_result_handler(std::function<void(bool,const QString&)> handler) {
         m_local_capture_handler = std::move(handler);
@@ -173,6 +182,8 @@ private:
     void poll_local_bootstrap_capture();
     QTimer m_local_capture_timer;
     bool m_local_capture{false}, m_local_capture_waiting{false}, m_local_capture_completed{false};
+    bool m_stopped_capture{false};
+    std::function<void(const QString&, bool, const QString&)> m_stopped_observer;
     bool m_remote_capture{false};
     std::optional<stsync::protocol::BootstrapMessage> m_remote_bootstrap_request;
     std::function<bool(const stsync::protocol::BootstrapMessage&,QString*)> m_remote_bootstrap_handler;

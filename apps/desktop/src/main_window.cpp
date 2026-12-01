@@ -12,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QShortcut>
 #include <QScopedValueRollback>
 #include <QSplitter>
@@ -217,9 +218,71 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
     m_syncController = new SyncController(this);
     m_connections = new NativeConnectionCoordinator(*this, this);
     m_connections->setTaskController(m_taskController);
+    m_connections->setBootstrapStoppedProvider(
+        [this]() { return m_runner != nullptr && !m_runner->status().process_live; },
+        [this]() {
+            const auto* active = m_profile.active_instance();
+            return active != nullptr ? QString::fromStdString(active->display_name) : QString();
+        },
+        [this]() {
+            const auto* active = m_profile.active_instance();
+            if (active == nullptr || m_profile.data_space_root.empty() ||
+                !is_safe_relative_path(active->relative_path)) {
+                return std::filesystem::path{};
+            }
+            return path_from_utf8(resolve_relative(m_profile.data_space_root, active->relative_path));
+        });
     buildUi();
     m_sync->setConnectionCoordinator(m_connections);
     m_connections->setPairedSyncPage(m_sync);
+    connect(m_connections, &NativeConnectionCoordinator::bootstrapApprovalRequested, this,
+            [this](const BootstrapApprovalRequest& req) {
+                QMessageBox box(this);
+                box.setWindowTitle(QStringLiteral("允许手机初始化酒馆？"));
+                box.setIcon(QMessageBox::Question);
+                box.setText(QStringLiteral("设备「%1」请求从本机初始化完整酒馆。")
+                                .arg(req.peerName.isEmpty() ? req.peerId : req.peerName));
+                box.setInformativeText(
+                    QStringLiteral("目标实例：%1\n来源目录：%2\n\n确认后将只读复制当前已停止的酒馆目录并发送到手机，不会修改电脑端文件。")
+                        .arg(req.instanceName.isEmpty() ? QStringLiteral("默认酒馆") : req.instanceName,
+                             req.sourceDirectory));
+                auto* allowBtn = box.addButton(QStringLiteral("允许本次初始化"), QMessageBox::AcceptRole);
+                auto* rejectBtn = box.addButton(QStringLiteral("拒绝"), QMessageBox::RejectRole);
+                box.setDefaultButton(allowBtn);
+                box.exec();
+                if (box.clickedButton() == allowBtn) {
+                    m_connections->approveBootstrap(req.requestId);
+                } else {
+                    Q_UNUSED(rejectBtn);
+                    m_connections->rejectBootstrap(req.requestId);
+                }
+            });
+    connect(m_connections, &NativeConnectionCoordinator::bootstrapStateChanged, this,
+            [this](const BootstrapRunState& state) {
+                if (state.jobId.isEmpty() || state.phase == QStringLiteral("idle")) return;
+                const QString taskId = QStringLiteral("bootstrap:%1").arg(state.jobId);
+                TaskEntry entry;
+                entry.id = taskId;
+                entry.title = QStringLiteral("向手机初始化酒馆");
+                entry.detail = state.message.isEmpty() ? state.phase : state.message;
+                entry.state = state.phase == QStringLiteral("completed")   ? TaskState::kSucceeded
+                              : state.phase == QStringLiteral("cancelled") ? TaskState::kCancelled
+                              : state.phase == QStringLiteral("failed")    ? TaskState::kFailed
+                                                                           : TaskState::kRunning;
+                entry.progress = state.progress;
+                m_tasks->addTask(entry);
+                m_tasks->updateTask(taskId, entry.state, entry.progress, entry.detail);
+                if (entry.state == TaskState::kRunning) m_tasks->setExpanded(true, true);
+            });
+    connect(m_connections, &NativeConnectionCoordinator::bootstrapFinished, this,
+            [this](const QString& jobId, bool ok, const QString& errorCode, const QString& message) {
+                const QString taskId = QStringLiteral("bootstrap:%1").arg(jobId);
+                const TaskState st = ok ? TaskState::kSucceeded
+                                        : (errorCode == QStringLiteral("cancelled") ? TaskState::kCancelled : TaskState::kFailed);
+                m_tasks->updateTask(taskId, st, ok ? 100 : -1,
+                                    ok ? QStringLiteral("手机初始化传输完成") : QStringLiteral("手机初始化未完成"),
+                                    message);
+            });
     wireTaskController();
     wireInstallController();
     // The task area starts collapsed unless the user expanded it before; a task
@@ -273,6 +336,12 @@ void MainWindow::wireTaskController() {
                                                                   : outcome.result_text);
             });
     connect(m_tasks, &TaskCenter::cancelRequested, this, [this](const QString& id) {
+        if (id.startsWith(QStringLiteral("bootstrap:"))) {
+            if (m_connections != nullptr) {
+                m_connections->cancelBootstrap(id.mid(QStringLiteral("bootstrap:").size()));
+            }
+            return;
+        }
         if (m_taskController->owns(id)) {
             m_taskController->request_cancel(id);
             return;
@@ -542,8 +611,8 @@ QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executabl
             return QStringLiteral("请先自行保存并停止当前实例；不会为切换模式自动停止服务。");
         const auto* instance=m_profile.active_instance();
         const auto root=QFileInfo(QString::fromStdString(resolve_relative(m_profile.data_space_root,instance->relative_path))).canonicalFilePath();
-        const auto data=QFileInfo(QString::fromStdString(resolve_relative(m_profile.data_space_root,instance->data_relative_path))).canonicalFilePath();
-        if(instance->data_relative_path.empty()||data.isEmpty()||data.compare(root+"/data",Qt::CaseInsensitive)!=0)
+        const auto dataDir=QFileInfo(QString::fromStdString(resolve_relative(m_profile.data_space_root,instance->data_relative_path))).canonicalFilePath();
+        if(instance->data_relative_path.empty()||dataDir.isEmpty()||dataDir.compare(root+"/data",Qt::CaseInsensitive)!=0)
             return QStringLiteral("受管完整捕获要求明确的实例内资料目录，外置资料未迁移。");
         prepared.spec.candidate_profile_id=m_profile.profile_id;
         if(prepared.spec.candidate_profile_id.empty())
@@ -583,16 +652,15 @@ void MainWindow::buildUi() {
     m_splitter->setHandleWidth(theme.scaled(3.0));
 
     m_sidebar = new SidebarNav(m_splitter);
-    m_sidebar->addItem(Icon::kTavern, QStringLiteral("我的酒馆"));
-    m_sidebar->addItem(Icon::kInstall, QStringLiteral("安装与更新"));
-    m_sidebar->addItem(Icon::kSync, QStringLiteral("设备与同步"));
-    m_sidebar->addItem(Icon::kNavigationSettings, QStringLiteral("应用设置"));
-    m_sidebar->addItem(Icon::kLogs, QStringLiteral("运行记录"));
+    m_sidebar->addItem(Icon::kTavern, QStringLiteral("酒馆"));
+    m_sidebar->addItem(Icon::kSync, QStringLiteral("同步"));
+    m_sidebar->addItem(Icon::kNavigationSettings, QStringLiteral("设置"));
     connect(m_sidebar, &SidebarNav::currentChanged, this, [this](int index) {
-        if (index == m_stack->currentIndex()) {
+        const int targetPage = index == 0 ? 0 : (index == 1 ? 2 : 3);
+        if (targetPage == m_stack->currentIndex()) {
             return;
         }
-        switchToPage(index, true);
+        switchToPage(targetPage, true);
     });
     connect(m_sidebar, &SidebarNav::connectionCheckRequested, this, [this] {
         m_sidebar->setConnection(QStringLiteral("检测中…"), StatusPill::Tone::kInfo);
@@ -783,9 +851,30 @@ void MainWindow::applyPageContext(int index) {
     if (page == nullptr) {
         return;
     }
+    QVector<QWidget*> secondary = page->secondaryActions();
+    auto ensureNavButton = [this](const QString& objectName, const QString& label, const QString& targetKey) -> Button* {
+        if (auto* existing = m_toolbar->findChild<Button*>(objectName)) {
+            return existing;
+        }
+        auto* btn = new Button(label, m_toolbar);
+        btn->setObjectName(objectName);
+        btn->setVariant(Button::Variant::kGhost);
+        btn->setCompact(true);
+        connect(btn, &QAbstractButton::clicked, this, [this, targetKey] { showPageByKey(targetKey); });
+        return btn;
+    };
+    if (page == m_tavern) {
+        secondary.append(ensureNavButton(QStringLiteral("navToInstallBtn"), QStringLiteral("安装与更新"), QStringLiteral("install")));
+    } else if (page == m_install) {
+        secondary.append(ensureNavButton(QStringLiteral("navBackTavernBtn"), QStringLiteral("返回酒馆"), QStringLiteral("tavern")));
+    } else if (page == m_settings) {
+        secondary.append(ensureNavButton(QStringLiteral("navToLogsBtn"), QStringLiteral("运行记录"), QStringLiteral("logs")));
+    } else if (page == m_logs) {
+        secondary.append(ensureNavButton(QStringLiteral("navBackSettingsBtn"), QStringLiteral("返回设置"), QStringLiteral("settings")));
+    }
     m_toolbar->setContext(page->pageTitle(), page->pageSubtitle(),
                           page->primaryActionInContent() ? nullptr : page->primaryAction(),
-                          page->secondaryActions());
+                          secondary);
 }
 
 void MainWindow::switchToPage(int index, bool animate) {
@@ -816,7 +905,8 @@ void MainWindow::switchToPage(int index, bool animate) {
         pageAt(index)->activate();
         emit pageActivationProfiled(index, activation.nsecsElapsed());
     });
-    if (m_sidebar->currentIndex() != index) m_sidebar->setCurrentIndex(index);
+    const int sidebarIndex = (index == 0 || index == 1) ? 0 : (index == 2 ? 1 : 2);
+    if (m_sidebar->currentIndex() != sidebarIndex) m_sidebar->setCurrentIndex(sidebarIndex);
     if (!animationEnabled() || !animate) return;
     // Fading a page re-renders its entire table/form subtree on every frame.
     // Keep the spatial cue on lightweight chrome; new content is readable at once.
@@ -829,8 +919,8 @@ void MainWindow::switchToPage(int index, bool animate) {
     m_pageFade->setImmediate(false);
     m_pageFade->jumpTo(0.85);
     m_pageFade->animateTo(1.0);
-    if (m_sidebar->currentIndex() != index) {
-        m_sidebar->setCurrentIndex(index);
+    if (m_sidebar->currentIndex() != sidebarIndex) {
+        m_sidebar->setCurrentIndex(sidebarIndex);
     }
 }
 

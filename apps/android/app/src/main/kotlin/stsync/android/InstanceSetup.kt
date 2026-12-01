@@ -48,6 +48,7 @@ data class SetupTask(
     val bootstrapAttemptId: String = "",
     val bootstrapTargetToken: String = "",
     val safEnumerationVersion: Int = 0,
+    val keepRecoveryPoint: Boolean = true,
 )
 
 /** Durable setup/update requests. Interrupted work remains visible and can be resumed. */
@@ -145,6 +146,7 @@ class SetupTaskStore(context: Context) {
         .put("bootstrapJobId", task.bootstrapJobId).put("bootstrapAttemptId", task.bootstrapAttemptId)
         .put("bootstrapTargetToken", task.bootstrapTargetToken)
         .put("safEnumerationVersion", task.safEnumerationVersion)
+        .put("keepRecoveryPoint", task.keepRecoveryPoint)
 
     internal fun decode(value: JSONObject) = SetupTask(
         id = value.optString("id"), source = value.optString("source"), operation = value.optString("operation"),
@@ -158,6 +160,7 @@ class SetupTaskStore(context: Context) {
         bootstrapJobId = value.optString("bootstrapJobId"), bootstrapAttemptId = value.optString("bootstrapAttemptId"),
         bootstrapTargetToken = value.optString("bootstrapTargetToken"),
         safEnumerationVersion = value.optInt("safEnumerationVersion"),
+        keepRecoveryPoint = setupKeepsRecoveryPoint(value),
     )
 
     companion object {
@@ -201,16 +204,14 @@ class AndroidSetupManager(private val context: Context) {
         peerId = group.peerId, mappingId = group.mappingId, rootId = group.rootId,
     )
 
-    suspend fun createBootstrapImport(jobId: String, replaceExistingConfirmed: Boolean = false): SetupTask = withContext(Dispatchers.IO) {
+    suspend fun createBootstrapImport(jobId: String, replaceExistingConfirmed: Boolean = false, keepRecoveryPoint: Boolean = true): SetupTask = withContext(Dispatchers.IO) {
         require(BootstrapProtocol.ENABLED) { "大实例初始化尚未通过联合验收" }
         val descriptor = InstanceBootstrapStore(context).use { it.verifiedDescriptor(jobId) }
-        require(replaceExistingConfirmed || (!activeSource.exists() && !runtime.instance().managed)) {
-            "当前已有实例，请确认保留恢复点后切换；旧用户资料不会覆盖"
-        }
+        requireBootstrapReplacementConfirmed(activeSource.exists() || runtime.instance().managed, replaceExistingConfirmed)
         store.create(SetupTask(id = UUID.randomUUID().toString(), source = BOOTSTRAP_SOURCE,
             operation = "install", state = "queued", stage = "queued", detail = "等待导入已完整核验的初始化作业",
             peerId = descriptor.peerId, mappingId = descriptor.mappingId, rootId = descriptor.rootId,
-            bootstrapJobId = jobId, bootstrapTargetToken = bootstrapTargetToken()))
+            bootstrapJobId = jobId, bootstrapTargetToken = bootstrapTargetToken(), keepRecoveryPoint = keepRecoveryPoint))
     }
 
     private fun bootstrapTargetToken(): String {
@@ -401,7 +402,7 @@ class AndroidSetupManager(private val context: Context) {
             update(id, "succeeded", "complete", if (task.source == "folder")
                 "酒馆运行副本已准备；来源未提供内容快照证明，未知长度无法排除截断"
                 else "酒馆源码、依赖和运行位置已核验")
-            File(root, "recovery/$id/pending.json").delete()
+            finishCommittedSwitch(File(root, "recovery/$id"))
             runtime.operation("tavern.install", "succeeded", id, "首次设置已完成")
         } catch (error: CancellationException) {
             recoverPendingSwitches()
@@ -874,6 +875,7 @@ class AndroidSetupManager(private val context: Context) {
         val previous = runtime.instance()
         val journal = AtomicFile(File(recovery, "pending.json"))
         val info = JSONObject().put("stagingPath", incoming.absolutePath).put("hadOld", activeSource.exists())
+            .put("keepRecoveryPoint", task.keepRecoveryPoint).put("cleanupPending", !task.keepRecoveryPoint)
             .put("managed", previous.managed).put("version", previous.version).put("source", previous.source)
             .put("commit", previous.commit).put("dataRoot", previous.dataRoot).put("accessUri", previous.accessUri)
             .put("installPath", previous.installPath).put("recoveryPath", previous.recoveryPath)
@@ -895,7 +897,7 @@ class AndroidSetupManager(private val context: Context) {
                 .put("installPath", previous.installPath).toString())
             require(activeSource.renameTo(local)) { "无法保存当前酒馆恢复点" }
             movedOld = true
-            store.update(id) { it.copy(recoveryPath = local.absolutePath) }
+            store.update(id) { it.copy(recoveryPath = if (task.keepRecoveryPoint) local.absolutePath else "") }
         }
         if (!incoming.renameTo(activeSource)) {
             if (movedOld) File(recovery, "tavern").renameTo(activeSource)
@@ -919,7 +921,7 @@ class AndroidSetupManager(private val context: Context) {
             val status = EmbeddedHost.snapshot(context)
             require(status.processId == null && status.desiredState != "running") { "请先停止酒馆再恢复未完成的切换" }
             if (decisions.getValue(id) == SetupSwitchRecoveryDecision.KEEP_COMPLETED) {
-                clearSetupSwitchJournal(directory)
+                finishCommittedSwitch(directory)
                 return@forEach
             }
             val info = JSONObject(AtomicFile(pending).openRead().use { it.readBytes().toString(Charsets.UTF_8) })
@@ -940,6 +942,40 @@ class AndroidSetupManager(private val context: Context) {
                     "切换已撤回；旧暂存仍未核验，请重新选择来源并导入"
                     else "切换已撤回，原文件和暂存保留，可继续准备",
             ) }) { "恢复后无法更新关联任务，切换日志与文件已保留" }
+            clearSetupSwitchJournal(directory)
+        }
+    }
+
+    private fun finishCommittedSwitch(directory: File) {
+        // A succeeded task is the commit marker; leave the journal on cleanup failure.
+        runCatching {
+            val info = JSONObject(AtomicFile(File(directory, "pending.json")).openRead().use {
+                it.readBytes().toString(Charsets.UTF_8)
+            })
+            if (!setupKeepsRecoveryPoint(info)) {
+                val references = mutableListOf<String>()
+                for (host in listOf("embedded", "termux")) {
+                    val instance = RuntimeStore(context, host).instance()
+                    references.addAll(listOf(instance.dataRoot, instance.installPath, instance.accessUri))
+                }
+                // Every other recovery record protects its data, including pending switches.
+                val recovery = File(root, "recovery")
+                require(!java.nio.file.Files.isSymbolicLink(recovery.toPath()))
+                requireNotNull(recovery.listFiles()).filter { it != directory }.forEach { point ->
+                    require(!java.nio.file.Files.isSymbolicLink(point.toPath()))
+                    if (point.isDirectory) {
+                        requireNotNull(point.listFiles()).filter {
+                            it.name == "runtime.json" || it.name.startsWith("pending.json")
+                        }.forEach { record ->
+                            require(!java.nio.file.Files.isSymbolicLink(record.toPath()))
+                            val retained = JSONObject(record.readText())
+                            references.addAll(listOf(retained.optString("dataRoot"), retained.optString("accessUri")))
+                        }
+                    }
+                }
+                cleanupCommittedSetupData(root, info, references)
+                cleanupCommittedSetupSwitch(root, directory)
+            }
             clearSetupSwitchJournal(directory)
         }
     }

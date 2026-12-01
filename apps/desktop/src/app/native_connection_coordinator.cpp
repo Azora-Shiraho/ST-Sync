@@ -1,4 +1,6 @@
 #include "app/native_connection_coordinator.hpp"
+#include "runtime/native_session.hpp"
+#include <QUuid>
 #include "pages/native_connection_dialog.hpp"
 #include "pages/sync_page.hpp"
 #include "runtime/verification_policy.hpp"
@@ -27,9 +29,125 @@ NativeConnectionCoordinator::NativeConnectionCoordinator(QWidget& window, QObjec
     timer->setInterval(100);
     connect(timer, &QTimer::timeout, this, &NativeConnectionCoordinator::applyPendingContext);
     connect(timer, &QTimer::timeout, this, &NativeConnectionCoordinator::refreshWholeLease);
+    connect(timer, &QTimer::timeout, this, [this] {
+        refreshStoppedBootstrap();
+        if (!m_bootstrapApproval.requestId.isEmpty() &&
+            (!m_bootstrapApprovalCurrent || !m_bootstrapApprovalCurrent()))
+            cancelBootstrap(m_bootstrapApproval.jobId);
+    });
     timer->start();
 }
+void NativeConnectionCoordinator::setBootstrapStoppedProvider(std::function<bool()> stopped,
+    std::function<QString()> name, std::function<std::filesystem::path()> source) {
+    if (m_stoppedLease) m_stoppedLease->store(false);
+    m_isStopped = std::move(stopped); m_instanceName = std::move(name); m_sourceDir = std::move(source);
+    refreshStoppedBootstrap();
+}
+void NativeConnectionCoordinator::refreshStoppedBootstrap() {
+    if (m_stoppedLease && (!m_isStopped || !m_isStopped() || !m_sourceDir ||
+        m_sourceDir() != m_stoppedRoot || m_shuttingDown)) {
+        m_stoppedLease->store(false);
+        if (m_stoppedSession) m_stoppedSession->cancel_stopped_bootstrap(m_stoppedJob);
+    }
+    QPointer<NativeSession> session = m_dialog ? m_dialog->authenticatedSession() : nullptr;
+    if (!session || session == m_stoppedSession || !m_isStopped || !m_sourceDir || !m_instanceName) return;
+    m_stoppedSession = session;
+    session->set_remote_bootstrap_request_handler([this, session](const protocol::BootstrapMessage& prepare, QString* error) {
+        if (!session || m_shuttingDown || !m_isStopped || !m_isStopped()) {
+            if (error) *error = QStringLiteral("desktop_not_stopped");
+            return false;
+        }
+        const auto root = m_sourceDir();
+        const auto job = QString::fromStdString(prepare.job_id);
+        BootstrapApprovalRequest request;
+        request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        request.jobId = job; request.peerId = session->peer_id(); request.peerName = request.peerId;
+        request.instanceName = m_instanceName(); request.sourceDirectory = QString::fromStdString(path_to_utf8(root));
+        const bool accepted = requestBootstrapApproval(request,
+            [this, session, root, job] { return session && session->bootstrap_request_pending(job) &&
+                m_isStopped && m_isStopped() && m_sourceDir && m_sourceDir() == root && !m_shuttingDown; },
+            [this, session, prepare, root, job] {
+                if (!session) return;
+                m_stoppedRoot = root; m_stoppedJob = job;
+                m_stoppedLease = std::make_shared<std::atomic_bool>(true);
+                const auto lease = m_stoppedLease;
+                session->set_stopped_bootstrap_observer([this, job](const QString& phase, bool ok, const QString& detail) {
+                    emit bootstrapStateChanged({job, phase, detail, phase == QStringLiteral("complete") ? 100 : 0});
+                    if (!ok || phase == QStringLiteral("complete")) {
+                        m_stoppedJob.clear(); m_stoppedLease.reset();
+                        emit bootstrapFinished(job, ok, ok ? QString{} : QStringLiteral("capture_failed"), detail);
+                    }
+                });
+                QString detail;
+                if (!session->start_stopped_bootstrap_capture(prepare, QString::fromStdString(path_to_utf8(root)),
+                    [lease] { return lease->load(); }, &detail)) {
+                    m_stoppedJob.clear(); m_stoppedLease.reset();
+                    session->cancel_stopped_bootstrap(job);
+                    emit bootstrapStateChanged({job, QStringLiteral("failed"), detail, 0});
+                    emit bootstrapFinished(job, false, detail, detail);
+                }
+            }, [session, job] { if (session) session->cancel_stopped_bootstrap(job); });
+        if (accepted && error) *error = QStringLiteral("waiting_desktop_approval");
+        return accepted;
+    });
+}
+
+bool NativeConnectionCoordinator::requestBootstrapApproval(const BootstrapApprovalRequest& request,
+    std::function<bool()> current, std::function<void()> approved, std::function<void()> cancelled) {
+    if (request.requestId.isEmpty() || request.jobId.isEmpty() || !current || !approved ||
+        !cancelled || !m_bootstrapApproval.requestId.isEmpty() || m_shuttingDown ||
+        (m_wholeLease && m_wholeLease->load()) || m_pairedIncomingPending) return false;
+    if (!current()) return false;
+    m_bootstrapApproval = request;
+    m_bootstrapApprovalCurrent = std::move(current);
+    m_bootstrapApproved = std::move(approved);
+    m_bootstrapCancelled = std::move(cancelled);
+    emit bootstrapStateChanged({request.jobId, QStringLiteral("waiting_desktop_approval"), {}, 0});
+    emit bootstrapApprovalRequested(request);
+    QTimer::singleShot(60000, this, [this, id=request.requestId] {
+        if (m_bootstrapApproval.requestId == id) rejectBootstrap(id);
+    });
+    return true;
+}
+void NativeConnectionCoordinator::approveBootstrap(const QString& requestId) {
+    if (requestId.isEmpty() || requestId != m_bootstrapApproval.requestId) return;
+    if (!m_bootstrapApprovalCurrent || !m_bootstrapApprovalCurrent()) {
+        rejectBootstrap(requestId); return;
+    }
+    auto approved = std::move(m_bootstrapApproved);
+    const auto job = m_bootstrapApproval.jobId;
+    m_bootstrapApproval = {};
+    m_bootstrapApprovalCurrent = {};
+    m_bootstrapCancelled = {};
+    emit bootstrapStateChanged({job, QStringLiteral("capturing"), {}, 0});
+    if (approved) approved();
+}
+void NativeConnectionCoordinator::rejectBootstrap(const QString& requestId) {
+    if (requestId.isEmpty() || requestId != m_bootstrapApproval.requestId) return;
+    cancelBootstrap(m_bootstrapApproval.jobId);
+}
+void NativeConnectionCoordinator::cancelBootstrap(const QString& jobId) {
+    if (!jobId.isEmpty() && jobId == m_stoppedJob) {
+        if (m_stoppedLease) m_stoppedLease->store(false);
+        if (m_stoppedSession) m_stoppedSession->cancel_stopped_bootstrap(jobId);
+        return;
+    }
+    if (jobId.isEmpty() || jobId != m_bootstrapApproval.jobId) return;
+    const QString job = jobId;
+    auto cancelled = std::move(m_bootstrapCancelled);
+    m_bootstrapApproval = {};
+    m_bootstrapApproved = {};
+    m_bootstrapApprovalCurrent = {};
+    if (cancelled) cancelled();
+    emit bootstrapStateChanged({job, QStringLiteral("cancelled"), {}, 0});
+    emit bootstrapFinished(job, false, QStringLiteral("cancelled"), QStringLiteral("初始化已取消"));
+}
 NativeConnectionCoordinator::~NativeConnectionCoordinator() {
+    if (m_stoppedLease) m_stoppedLease->store(false);
+    if (m_stoppedSession) {
+        m_stoppedSession->set_remote_bootstrap_request_handler({});
+        m_stoppedSession->set_stopped_bootstrap_observer({});
+    }
     QObject::disconnect(m_ownerDestroyed);
     m_completion = {};
     if (m_wholeLease) m_wholeLease->store(false);

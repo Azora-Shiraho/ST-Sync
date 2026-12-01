@@ -133,7 +133,7 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
 
 void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
-    const ThemeTokens& t = theme.tokens();
+    Q_UNUSED(theme);
 
     auto* card = new Card(container);
     card->setObjectName(QStringLiteral("appearanceCard"));

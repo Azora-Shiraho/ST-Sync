@@ -858,6 +858,71 @@ bool NativeBootstrapSource::authorize_captured_publication(ManagedLiveSourceHold
         return reject(error,QStringLiteral("尚无同作业、同授权且未撤销的完整封存资格。"));
     return hold.authorize_publication(error);
 }
+bool NativeBootstrapSource::start_stopped_directory(const NativeShareMapping& mapping,
+        const QJsonObject& prepare, std::function<bool()> stopped_current, QString* error) {
+    const QFileInfo root(mapping.root_path);
+    if (!stopped_current || !stopped_current())
+        return reject(error, QStringLiteral("desktop_not_stopped"));
+    if (!root.isDir() || root.isSymLink() || root.canonicalFilePath() != mapping.root_path ||
+        !prepare["source_relative"].toString().isEmpty() || prepare["version"].toInt() != 2)
+        return reject(error, QStringLiteral("停服捕获需要规范的完整实例目录与 v2 请求。"));
+    auto cancelled = std::make_shared<std::atomic_bool>(false);
+    const auto current = [cancelled, stopped_current] { return !cancelled->load() && stopped_current(); };
+    const auto feed = [mapping, current](const snapshot::copy_detail::ResourceEmit& emit_chunk) {
+        struct Stamp { QString path; qint64 size; QDateTime modified; QByteArray digest; };
+        QList<Stamp> stamps;
+        QStringList paths;
+        snapshot::copy_detail::TreeResourceWriter writer(emit_chunk);
+        const auto scan = [&](bool copying) {
+            QStringList observed;
+            QDirIterator iterator(mapping.root_path, QDir::AllEntries | QDir::NoDotAndDotDot |
+                QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+            while (iterator.hasNext()) {
+                if (!current()) return false;
+                const auto absolute = iterator.next();
+                const auto relative = QDir(mapping.root_path).relativeFilePath(absolute);
+                if (!safe_path(mapping.root_path, relative)) return false;
+                const auto name = relative.toUtf8().toStdString();
+                if (core::is_excluded(name, core::default_exclusion_rules())) continue;
+                observed.append(relative);
+                const QFileInfo before(absolute);
+                if (before.isDir()) {
+                    if (copying && !writer.directory(name)) return false;
+                    continue;
+                }
+                if (!before.isFile()) return false;
+                QFile file(absolute);
+                if (!file.open(QIODevice::ReadOnly)) return false;
+                if (copying && !writer.file(name, static_cast<std::uint64_t>(before.size()))) return false;
+                QCryptographicHash hash(QCryptographicHash::Sha256);
+                qint64 total = 0;
+                while (!file.atEnd()) {
+                    if (!current()) return false;
+                    const auto bytes = file.read(16383);
+                    if (bytes.isEmpty() || file.error() != QFile::NoError) return false;
+                    total += bytes.size(); hash.addData(bytes);
+                    if (copying && !writer.bytes(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())))) return false;
+                }
+                const QFileInfo after(absolute);
+                if (!safe_path(mapping.root_path, relative) || total != before.size() ||
+                    after.size() != before.size() || after.lastModified() != before.lastModified()) return false;
+                if (copying) {
+                    stamps.append({relative, total, before.lastModified(), hash.result()});
+                    if (!writer.end_file()) return false;
+                } else {
+                    const auto found = std::find_if(stamps.cbegin(), stamps.cend(), [&](const Stamp& stamp) { return stamp.path == relative; });
+                    if (found == stamps.cend() || found->size != total || found->modified != before.lastModified() || found->digest != hash.result()) return false;
+                }
+            }
+            observed.sort();
+            if (copying) paths = observed;
+            return copying || paths == observed;
+        };
+        return scan(true) && scan(false) && current() && writer.finish();
+    };
+    return build_private_index(mapping, prepare, feed, error, false, cancelled, current);
+}
+
 bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mapping, const QJsonObject& prepare,
         ResourceFeed feed, QString* error, bool windows_flat_source,
         std::shared_ptr<std::atomic_bool> capture_cancel, std::function<bool()> resource_current, bool native_capture, QByteArray browser_state,

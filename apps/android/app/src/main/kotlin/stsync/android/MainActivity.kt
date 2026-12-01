@@ -195,6 +195,7 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onOpenActivity = { section = "activity" },
                                             onBack = { pop(deviceStack) },
+                                            onOpenComputerInit = { section = "tavern" },
                                         )
                                         "receive" -> ReceivePage(
                                             node = node,
@@ -383,6 +384,17 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             },
                                             onBack = { pop(settingsStack) },
+                                        )
+                                        "activity" -> ActivityPage(
+                                            node = node,
+                                            onOpenTask = { taskId ->
+                                                activityStack.add(route("task", taskId))
+                                                section = "activity"
+                                            },
+                                            onRefresh = {
+                                                node.push.loadLocalTasks()
+                                                node.push.queryRemoteTasks()
+                                            },
                                         )
                                         "help" -> HelpSettingsPage(
                                             onBack = { pop(settingsStack) },

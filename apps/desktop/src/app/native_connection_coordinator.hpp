@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QString>
 #include <functional>
+#include <filesystem>
 #include "engine/profile.hpp"
 #include "runtime/native_task_store.hpp"
 #include "runtime/paired_sync_incoming.hpp"
@@ -20,6 +21,14 @@ class TaskController;
 class SyncPage;
 class NativeSession;
 class PairedWholeJob;
+
+struct BootstrapApprovalRequest {
+    QString requestId, peerId, peerName, instanceName, sourceDirectory, jobId, blockingReason;
+};
+struct BootstrapRunState {
+    QString jobId, phase{QStringLiteral("idle")}, message;
+    int progress{0};
+};
 
 // One application-level owner for connection/session/authorization state.
 // The persistent view still contains the existing protocol implementation;
@@ -43,6 +52,8 @@ public:
         const QString& targetScope, std::vector<protocol::PairedSyncBinding> files,
         PairedSyncIncoming::Current stillCurrent, PairedIncomingReady completed, QString* error);
     void cancelPairedIncoming();
+    void setBootstrapStoppedProvider(std::function<bool()> isStopped,
+        std::function<QString()> instanceName, std::function<std::filesystem::path()> sourceDir);
     void setTaskController(TaskController* tasks);
     void setDeploymentContext(const Profile& profile, TavernRunner* runner);
     quint64 requestSetupReceive(QObject* owner, const QString& stagingParent,
@@ -56,12 +67,36 @@ public:
     bool shuttingDown() const { return m_shuttingDown; }
     void beginApplicationExit();
     void resumeAfterCancelledExit();
+    // The session owner supplies a fresh identity/share/instance/stopped-state check.
+    bool requestBootstrapApproval(const BootstrapApprovalRequest& request,
+        std::function<bool()> current, std::function<void()> approved,
+        std::function<void()> cancelled);
+
+public slots:
+    void approveBootstrap(const QString& requestId);
+    void rejectBootstrap(const QString& requestId);
+    void cancelBootstrap(const QString& jobId);
 
 signals:
+    void bootstrapApprovalRequested(const BootstrapApprovalRequest& request);
+    void bootstrapStateChanged(const BootstrapRunState& state);
+    void bootstrapFinished(const QString& jobId, bool ok, const QString& errorCode, const QString& message);
     void connectionStateChanged(const QString& summary);
 
 private:
     void applyPendingContext();
+    void refreshStoppedBootstrap();
+    std::function<bool()> m_isStopped;
+    std::function<QString()> m_instanceName;
+    std::function<std::filesystem::path()> m_sourceDir;
+    QPointer<NativeSession> m_stoppedSession;
+    QString m_stoppedJob;
+    std::shared_ptr<std::atomic_bool> m_stoppedLease;
+    std::filesystem::path m_stoppedRoot;
+    BootstrapApprovalRequest m_bootstrapApproval;
+    std::function<bool()> m_bootstrapApprovalCurrent;
+    std::function<void()> m_bootstrapApproved;
+    std::function<void()> m_bootstrapCancelled;
     void updatePairedSyncView();
     void refreshWholeLease();
     void startWhole();

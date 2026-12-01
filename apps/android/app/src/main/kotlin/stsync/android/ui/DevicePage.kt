@@ -11,14 +11,21 @@ import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import java.net.Inet4Address
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -68,9 +75,9 @@ fun DevicePage(
     }
 
     GlassScaffold(
-        title = "设备",
+        title = "同步",
         actions = {
-            GlassTextButton(text = "添加设备", onClick = {
+            GlassTextButton(text = "添加电脑", onClick = {
                 if (status.port == 0) onAddDevice() else showAddInstructions = true
             })
         },
@@ -122,43 +129,67 @@ fun DevicePage(
             return@GlassScaffold
         }
 
-        SectionHeader("连接状态")
-        ListGroup {
+        val heroShape = RoundedCornerShape(26.dp)
+        val heroBrush = Brush.verticalGradient(
+            colors = if (palette.dark) {
+                listOf(palette.contentTint, palette.accent.copy(alpha = 0.14f))
+            } else {
+                listOf(palette.contentTint, palette.accent.copy(alpha = 0.05f))
+            },
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(heroShape)
+                .background(heroBrush)
+                .border(1.dp, palette.hairline, heroShape)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusPill(statusText, statusTone)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(palette.accent.copy(alpha = if (palette.dark) 0.22f else 0.10f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SetupLineIcon(SetupGlyph.Sync, Modifier.size(24.dp))
                 }
-                androidx.compose.foundation.layout.Box {
-                    androidx.compose.material3.IconButton(
-                        onClick = { showConnectionMenu = true },
-                        modifier = Modifier.semantics { contentDescription = "连接管理" },
-                    ) {
-                        Text("⋮", style = MaterialTheme.typography.titleLarge, color = palette.textSecondary)
-                    }
-                    DropdownMenu(
-                        expanded = showConnectionMenu,
-                        onDismissRequest = { showConnectionMenu = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(if (status.port == 0) "允许电脑连接" else "暂停连接") },
-                            onClick = {
-                                showConnectionMenu = false
-                                if (status.port == 0) node.start() else node.close()
-                            },
-                        )
-                    }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = if (connected) node.peerName(status.connectedPeer) else statusText,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                }
+                StateChip(statusText, statusTone)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GlassPrimaryButton(
+                    text = if (status.port == 0) "开启局域网发现" else if (connected) "添加新电脑" else "查看配对步骤",
+                    onClick = {
+                        if (status.port == 0) onAddDevice() else showAddInstructions = true
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                if (status.port != 0) {
+                    GlassSecondaryButton(
+                        text = "暂停发现",
+                        onClick = { node.close() },
+                    )
                 }
             }
         }

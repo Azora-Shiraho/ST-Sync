@@ -421,23 +421,61 @@ fun EmbeddedSettingsPage(
 
         }
         if (visiblePage == "home") {
+            val isManaged = instance?.managed == true
+            val isRunning = instance?.httpReady == true
             TavernHomeSummary(
-                status = status, managed = instance?.managed == true,
-                version = instance?.version.orEmpty(), source = displaySource,
-                action = if (instance?.managed != true) "添加我的酒馆"
-                    else if (instance?.httpReady == true) "打开酒馆" else "管理本机酒馆",
-                enabled = !operations.busy && (instance?.managed == true || instance != null && operations.recoveryChecked),
+                status = if (!isManaged) "欢迎使用 ST-Sync" else if (isRunning) "酒馆运行中" else status,
+                managed = isManaged,
+                running = isRunning,
+                version = instance?.version.orEmpty(),
+                source = displaySource,
+                port = instance?.port ?: 18884,
+                action = when {
+                    !isManaged -> "开始配置酒馆"
+                    isRunning -> "打开酒馆"
+                    else -> "启动酒馆"
+                },
+                enabled = !operations.busy && (isManaged || (instance != null && operations.recoveryChecked)),
                 onAction = {
-                    if (instance?.managed != true) {
-                        setupFlow = FirstSetupState(); operations.notice = ""; page = "setup"
-                    } else if (instance?.httpReady == true) {
-                        activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
-                    } else page = "manage"
+                    when {
+                        !isManaged -> {
+                            setupFlow = FirstSetupState(); operations.notice = ""; page = "setup"
+                        }
+                        isRunning -> {
+                            activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
+                        }
+                        else -> {
+                            operations.busy = true
+                            scope.launch {
+                                try { withContext(Dispatchers.IO) { EmbeddedHost.start(context) } }
+                                catch (error: Exception) { operations.notice = error.message ?: "启动未完成，可重试。" }
+                                finally { operations.busy = false }
+                            }
+                        }
+                    }
+                },
+                secondaryAction = when {
+                    !isManaged -> "从电脑迁移"
+                    isRunning -> "停止"
+                    else -> null
+                },
+                secondaryEnabled = !operations.busy,
+                onSecondaryAction = {
+                    if (!isManaged) {
+                        operations.notice = ""; page = "computer"
+                    } else if (isRunning) {
+                        operations.busy = true
+                        scope.launch {
+                            try { withContext(Dispatchers.IO) { EmbeddedHost.stop(context) } }
+                            catch (error: Exception) { operations.notice = error.message ?: "停止未完成。" }
+                            finally { operations.busy = false }
+                        }
+                    }
                 },
             )
             if (instance?.accessUri?.isNotBlank() == true) {
                 if (sourceReadPermissionValid == true) {
-                    SectionCaption("来源读取授权有效；运行使用应用专属副本。")
+                    SectionCaption("来源读取授权有效；运行使用应用独立副本。")
                 } else SetupNotice("来源授权需要核对", if (sourceReadPermissionValid == false)
                     "来源文件夹读取授权已失效；已有运行副本保留，重新导入前需重新授权。"
                     else "来源文件夹读取授权尚未核实；已有运行副本保留。", warning = true)
@@ -448,21 +486,49 @@ fun EmbeddedSettingsPage(
                     page = "setup"
                 }, modifier = Modifier.fillMaxWidth())
             }
-            SectionHeader("管理")
-            ListGroup {
-                if (instance?.managed == true && instance?.httpReady == true) {
-                    ListRow(title = "运行与更新", subtitle = "启停服务、查看位置与更新版本",
-                        onClick = { page = "manage" }, trailing = { TrailingChevron() })
-                    RowDivider()
+            SectionHeader("快捷入口")
+            androidx.compose.foundation.layout.Column(
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+            ) {
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                ) {
+                    BentoActionTile(
+                        title = "从电脑初始化",
+                        subtitle = "迁移完整酒馆与资料",
+                        glyph = SetupGlyph.Download,
+                        onClick = { operations.notice = ""; page = "computer" },
+                        modifier = Modifier.weight(1f),
+                        accentHighlight = !isManaged,
+                    )
+                    BentoActionTile(
+                        title = "设备与同步",
+                        subtitle = "配对电脑与双向同步",
+                        glyph = SetupGlyph.Sync,
+                        onClick = onOpenDevices,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                ListRow(title = "从电脑完整接续", subtitle = "接收完整实例与受支持浏览器状态；先隔离核验，再准备运行副本",
-                    onClick = { operations.notice = ""; page = "computer" }, trailing = { TrailingChevron() })
-                RowDivider()
-                ListRow(title = "设备与文件共享", subtitle = "管理连接与共享授权；高级文件接收只保存到暂存区",
-                    onClick = onOpenDevices, trailing = { TrailingChevron() })
-                RowDivider()
-                ListRow(title = "安装与运行记录", subtitle = "查看进度、核对未完成任务与可用恢复方式",
-                    onClick = { page = "history" }, trailing = { TrailingChevron() })
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                ) {
+                    BentoActionTile(
+                        title = "版本与管理",
+                        subtitle = "更新、目录与来源切换",
+                        glyph = SetupGlyph.Folder,
+                        onClick = { page = if (isManaged) "manage" else "setup" },
+                        modifier = Modifier.weight(1f),
+                    )
+                    BentoActionTile(
+                        title = "运行与恢复",
+                        subtitle = "查看任务历史与恢复点",
+                        glyph = SetupGlyph.History,
+                        onClick = { page = "history" },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 
@@ -473,24 +539,24 @@ fun EmbeddedSettingsPage(
                 onOpenDevices = onOpenDevices,
                 canImport = !operations.busy && operations.recoveryChecked && !sourceSwitchRecoveryNeeded,
                 currentInstancePresent = instance?.managed == true,
-                onImport = { jobId, replaceConfirmed ->
+                onImport = { jobId, replaceConfirmed, keepRecoveryPoint ->
                     if (!operations.busy && operations.recoveryChecked && !sourceSwitchRecoveryNeeded) {
                         operations.busy = true
-                        operations.notice = "正在核对完整接收作业"
+                        operations.notice = "正在准备导入到手机酒馆"
                         scope.launch {
                             try {
-                                val task = manager.createBootstrapImport(jobId, replaceConfirmed)
+                                val task = manager.createBootstrapImport(jobId, replaceConfirmed, keepRecoveryPoint)
                                 operations.busy = false
                                 setupFlow = FirstSetupState(step = FirstSetupStep.Progress, taskId = task.id)
                                 page = "setup"
                                 launchTask(task)
                             } catch (error: CancellationException) {
                                 operations.busy = false
-                                operations.notice = "导入准备已取消，接收数据保留。"
+                                operations.notice = "导入已取消，已接收的文件仍保留。"
                                 throw error
                             } catch (error: Exception) {
                                 operations.busy = false
-                                operations.notice = error.message ?: "无法准备手机运行副本，原实例保留。"
+                                operations.notice = error.message ?: "无法导入手机酒馆，原实例保持不变。"
                             }
                         }
                     }

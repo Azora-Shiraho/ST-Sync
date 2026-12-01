@@ -291,8 +291,8 @@ p::CapabilitySet NativeSession::advertised_capabilities() const {
         capabilities.add(p::capability::kInstanceBootstrapScope);
         // This build-only gate permits the product acceptance path. Every
         // request still needs the authenticated managed writer and VSS seal.
-#if defined(STSYNC_ISOLATED_CONTINUITY_CANDIDATE)
-        capabilities.add(p::capability::kInstanceBootstrapV2);
+#if defined(STSYNC_ISOLATED_CONTINUITY_CANDIDATE) || defined(STSYNC_BOOTSTRAP_V2_STOPPED_ENABLED)
+        if (!(m_paired_whole_ready && m_paired_whole_ready())) capabilities.add(p::capability::kInstanceBootstrapV2);
 #endif
     }
     if (m_tasks != nullptr) capabilities.add("task.query");
@@ -1282,6 +1282,38 @@ bool NativeSession::start_local_bootstrap_capture(TavernRunner& runner, TaskCont
     m_local_capture_timer.start();
     return true;
 }
+bool NativeSession::start_stopped_bootstrap_capture(const p::BootstrapMessage& prepare,
+    const QString& source, std::function<bool()> stopped, QString* error) {
+#if defined(STSYNC_BOOTSTRAP_V2_STOPPED_ENABLED)
+    NativeShareMapping mapping;
+    if (!stopped || !stopped()) return reject_bootstrap_publication(error, QStringLiteral("desktop_not_stopped"));
+    if (!m_remote_bootstrap_request || p::bootstrap_to_json(*m_remote_bootstrap_request) != p::bootstrap_to_json(prepare) ||
+        m_state != State::Ready || file_busy() || !share_mapping(&mapping) ||
+        mapping.root_path != QFileInfo(source).canonicalFilePath() || prepare.version != 2 ||
+        !p::bootstrap_negotiated(advertised_capabilities(), m_remote_capabilities, 2))
+        return reject_bootstrap_publication(error, QStringLiteral("初始化请求或目录授权已失效"));
+    if (!m_bootstrap) m_bootstrap = std::make_unique<NativeBootstrapSource>(QDir(QFileInfo(m_path).absolutePath()).filePath("bootstrap-index"));
+    const auto encoded = p::bootstrap_to_json(prepare);
+    const auto body = QJsonDocument::fromJson(QByteArray::fromStdString(p::write_canonical(*encoded.find("bootstrap")))).object();
+    if (!m_bootstrap->start_stopped_directory(mapping, body, std::move(stopped), error)) return false;
+    m_remote_bootstrap_request.reset();
+    m_bootstrap_prepare = prepare; m_bootstrap_mapping = mapping; m_bootstrap_ready = {};
+    m_stopped_capture = true; m_bootstrap_pending = true; m_bootstrap_timer.start();
+    return true;
+#else
+    Q_UNUSED(prepare); Q_UNUSED(source); Q_UNUSED(stopped);
+    return reject_bootstrap_publication(error, QStringLiteral("停服初始化未启用"));
+#endif
+}
+void NativeSession::cancel_stopped_bootstrap(const QString& job) {
+    if (!bootstrap_request_pending(job) && (!m_stopped_capture || from_std(m_bootstrap_prepare.job_id) != job)) return;
+    const auto binding = m_remote_bootstrap_request ? *m_remote_bootstrap_request : m_bootstrap_prepare;
+    p::ErrorMessage error; error.envelope = binding.envelope;
+    error.category = p::ErrorCategory::kAuthorizationDenied; error.detail = "cancelled";
+    send(p::MessageType::kError, p::bootstrap_error_to_json(error, binding));
+    cancel_bootstrap(QStringLiteral("初始化已取消"));
+}
+
 bool NativeSession::start_authorized_bootstrap_capture(TavernRunner& runner,TaskController& tasks,
     std::shared_ptr<const NativeShareStore> grants,const QString& user,
     const p::BootstrapMessage& prepare,QString* error) {
@@ -1344,6 +1376,9 @@ void NativeSession::attach_bootstrap_pause(ManagedSourcePause* pause) {
 }
 
 void NativeSession::reset_bootstrap_state() {
+    const bool stopped = m_stopped_capture;
+    m_stopped_capture = false;
+    if (stopped && m_stopped_observer) m_stopped_observer(QStringLiteral("failed"), false, QStringLiteral("初始化已中止"));
     ++m_capture_preparation_generation;
     m_prepared_capture_helper.reset();
     m_local_capture_timer.stop();
@@ -1407,7 +1442,7 @@ bool NativeSession::bootstrap_context_matches(QString* error) const {
     if (m_bootstrap_live_hold && !m_bootstrap_live_hold->authorize_publication(error)) return false;
     const auto& prepare = m_bootstrap_prepare;
     const auto& ready = m_bootstrap_ready;
-    if (m_state != State::Ready || m_bootstrap_pending || !m_bootstrap || (!m_bootstrap_pause&&!m_bootstrap_live_hold) ||
+    if (m_state != State::Ready || m_bootstrap_pending || !m_bootstrap || (!m_bootstrap_pause&&!m_bootstrap_live_hold&&!m_stopped_capture) ||
         !m_bootstrap_mapping.active || m_bootstrap_mapping.peer.isEmpty() ||
         m_bootstrap_mapping.peer != peer_id() || m_bootstrap_mapping.root_path.isEmpty() ||
         m_bootstrap_mapping.grant_token.isEmpty() || m_bootstrap_mapping.authorized_ns <= 0 ||
@@ -1532,6 +1567,7 @@ bool NativeSession::bootstrap_publication_allowed(const NativeShareMapping& mapp
     // Source sealing does not waive the final joint release/negotiation gate.
     if(!p::bootstrap_negotiated(advertised_capabilities(),m_remote_capabilities,request.version))
         return reject_bootstrap_publication(error,QStringLiteral("完整接续尚未通过双端正式验收，未开放发布。"));
+    if (m_stopped_capture) return m_bootstrap && same_native_share_grant(mapping, m_bootstrap_mapping) && same_bootstrap_binding(request, m_bootstrap_prepare);
     if (m_bootstrap_live_hold) {
         if(!m_bootstrap)return reject_bootstrap_publication(error,QStringLiteral("尚无完整捕获副本。"));
         const auto encoded=p::bootstrap_to_json(request);
@@ -1664,7 +1700,8 @@ void NativeSession::poll_bootstrap() {
         m_local_capture_detail=QStringLiteral("私有捕获完成；本地作业未发布，也未向对端发送快照。");
         reset_bootstrap_state();return;
     }
-    send_share_control(p::MessageType::kTaskResult, p::bootstrap_to_json(m_bootstrap_ready), mapping);
+    if (send_share_control(p::MessageType::kTaskResult, p::bootstrap_to_json(m_bootstrap_ready), mapping) && m_stopped_capture && m_stopped_observer)
+        m_stopped_observer(QStringLiteral("transferring"), true, {});
 }
 
 void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& body) {
@@ -1697,7 +1734,7 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
             QPointer<NativeSession> alive(this);QString reason;
             const bool started=handler&&handler(request,&reason);
             if(!alive)return;
-            if(started&&m_remote_capture&&!m_remote_bootstrap_request)return;
+            if(started)return; // Local approval may be asynchronous.
             if(!m_remote_bootstrap_request)return; // disconnected/cancelled during prompt
             m_remote_bootstrap_request.reset();
             p::ErrorMessage error;error.envelope=request.envelope;error.category=p::ErrorCategory::kAuthorizationDenied;
@@ -1764,7 +1801,13 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
     }
     if (request.op == "finish" && !serving() && request.scope_digest == m_bootstrap_ready.scope_digest && request.index_digest == m_bootstrap_ready.index_digest && request.total_files == m_bootstrap_ready.total_files && request.total_bytes == m_bootstrap_ready.total_bytes &&
         (request.version!=2||(request.total_entries==m_bootstrap_ready.total_entries&&request.total_directories==m_bootstrap_ready.total_directories&&request.browser_state==m_bootstrap_ready.browser_state))) {
-        auto reply = m_bootstrap_ready; reply.op = "complete"; send_share_control(p::MessageType::kTaskResult, p::bootstrap_to_json(reply), mapping); return;
+        auto reply = m_bootstrap_ready; reply.op = "complete";
+        if (send_share_control(p::MessageType::kTaskResult, p::bootstrap_to_json(reply), mapping)) {
+            const bool stopped = m_stopped_capture; m_stopped_capture = false;
+            if (stopped && m_stopped_observer) m_stopped_observer(QStringLiteral("complete"), true, {});
+            reset_bootstrap_state();
+        }
+        return;
     }
     reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化操作状态不符。"));
 }

@@ -43,7 +43,14 @@ class InstanceBootstrapReceiver internal constructor(
     data class State(val available: Boolean = false, val jobId: String = "", val phase: String = "idle",
         val totalFiles: Long = 0, val totalBytes: Long = 0, val verifiedFiles: Long = 0,
         val verifiedBytes: Long = 0, val currentPath: String = "", val detail: String = "",
-        val diagnosticError: String = "")
+        val diagnosticError: String = "") {
+        val waitingDesktopApproval: Boolean
+            get() = listOf(phase, detail, diagnosticError).any { it == "waiting_desktop_approval" }
+        val waitingDesktopStop: Boolean
+            get() = listOf(phase, detail, diagnosticError).any {
+                it == "waiting_desktop_stop" || it == "desktop_not_stopped"
+            }
+    }
     private val state = MutableStateFlow(State())
     val stateFlow: StateFlow<State> = state.asStateFlow()
     private val queue = ArrayBlockingQueue<() -> Unit>(8)

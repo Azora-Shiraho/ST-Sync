@@ -112,3 +112,62 @@ internal fun hasPendingSourceSwitch(root: File): Boolean =
 internal fun requireNoPendingSourceSwitch(root: File) {
     require(!hasPendingSourceSwitch(root)) { "上次版本切换尚未完成，请先在安装任务中继续或恢复，再启动酒馆" }
 }
+
+internal fun setupKeepsRecoveryPoint(value: org.json.JSONObject): Boolean =
+    value.optBoolean("keepRecoveryPoint", true)
+
+internal fun cleanupCommittedSetupSwitch(root: File, directory: File) {
+    require(directory.canonicalFile.parentFile == File(root, "recovery").canonicalFile)
+    val old = File(directory, "tavern")
+    require(!Files.isSymbolicLink(old.toPath()))
+    require(!old.exists() || old.deleteRecursively()) { "旧版本清理待重试" }
+    val metadata = File(directory, "runtime.json")
+    require(!metadata.exists() || metadata.delete()) { "旧版本记录清理待重试" }
+}
+
+internal fun requireBootstrapReplacementConfirmed(existing: Boolean, confirmed: Boolean) {
+    require(!existing || confirmed) { "当前已有实例，请确认后切换" }
+}
+
+/** Unknown URI references fail closed; only dedicated private data locations qualify. */
+internal fun setupDataCleanupEligible(root: File, dataRoot: String, references: List<String>): Boolean = runCatching {
+    if (dataRoot.isBlank()) return@runCatching false
+    val base = root.canonicalFile.toPath()
+    val candidate = File(dataRoot).absoluteFile.toPath().normalize()
+    if (candidate != File(dataRoot).canonicalFile.toPath()) return@runCatching false
+    val data = base.resolve("data")
+    val imports = base.resolve("data-imports")
+    val bootstrap = base.resolve("bootstrap-imports")
+    val bootstrapData = candidate.startsWith(bootstrap) &&
+        candidate.nameCount == bootstrap.nameCount + 2 && candidate.fileName.toString() == "data"
+    if (candidate != data && !(candidate.startsWith(imports) && candidate != imports) && !bootstrapData) return@runCatching false
+    var component: java.nio.file.Path? = candidate
+    while (component != null) {
+        if (Files.isSymbolicLink(component)) return@runCatching false
+        component = component.parent
+    }
+    references.filter { it.isNotBlank() }.none { reference ->
+        if (!File(reference).isAbsolute || reference.contains("://")) true
+        else File(reference).canonicalFile.toPath().let { candidate.startsWith(it) || it.startsWith(candidate) }
+    }
+}.getOrDefault(false)
+
+internal fun cleanupCommittedSetupData(root: File, info: org.json.JSONObject, references: List<String>) {
+    if (setupKeepsRecoveryPoint(info) || !info.optBoolean("managed") || info.optString("accessUri").isNotBlank()) return
+    val path = info.optString("dataRoot")
+    if (!setupDataCleanupEligible(root, path, references)) return
+    val directory = File(path)
+    // walkFileTree does not follow symbolic links, including links inside user data.
+    if (Files.notExists(directory.toPath())) return
+    Files.walkFileTree(directory.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+        override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+            Files.delete(file)
+            return java.nio.file.FileVisitResult.CONTINUE
+        }
+        override fun postVisitDirectory(dir: java.nio.file.Path, error: java.io.IOException?): java.nio.file.FileVisitResult {
+            if (error != null) throw error
+            Files.delete(dir)
+            return java.nio.file.FileVisitResult.CONTINUE
+        }
+    })
+}

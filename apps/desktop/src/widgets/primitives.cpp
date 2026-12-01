@@ -528,20 +528,30 @@ void Card::paintEvent(QPaintEvent*) {
     const ThemeTokens& t = Theme::instance().tokens();
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -2.5);
 
-    if (m_elevated) {
-        // A soft offset shadow keeps the layer readable without a real blur,
-        // which stays a measured enhancement rather than a default.
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(withAlpha(QColor(0, 0, 0), 0.10));
-        painter.drawRoundedRect(r.adjusted(0, 1.5, 0, 1.5), t.radiusLayer, t.radiusLayer);
-    }
-    painter.setBrush(t.surface);
-    QPen pen(t.border);
+    // Soft layered drop shadow for crisp card separation over warm/dark canvas.
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(withAlpha(QColor(0x14, 0x1D, 0x33), m_elevated ? 0.14 : 0.06));
+    painter.drawRoundedRect(r.adjusted(0, m_elevated ? 2.5 : 1.5, 0, m_elevated ? 2.5 : 1.5),
+                            t.radiusLayer, t.radiusLayer);
+
+    // Translucent glass-tinted card surface with subtle top sheen.
+    QLinearGradient fill(r.topLeft(), r.bottomLeft());
+    fill.setColorAt(0.0, withAlpha(m_elevated ? t.surfaceRaised : t.surface, t.materialAlpha));
+    fill.setColorAt(1.0, withAlpha(blend(t.surface, t.accentSoft, m_elevated ? 0.22 : 0.06), t.materialAlpha));
+    painter.setBrush(fill);
+    QPen pen(m_elevated ? t.borderStrong : t.border);
     pen.setWidthF(1.0);
     painter.setPen(pen);
     painter.drawRoundedRect(r, t.radiusLayer, t.radiusLayer);
+
+    // Subtle glass top-edge highlight.
+    QPen sheen(QColor(255, 255, 255, m_elevated ? 120 : 75));
+    sheen.setWidthF(1.0);
+    painter.setPen(sheen);
+    painter.drawLine(QPointF(r.left() + t.radiusLayer, r.top() + 1.0),
+                     QPointF(r.right() - t.radiusLayer, r.top() + 1.0));
 }
 
 // ---------------------------------------------------------------------------

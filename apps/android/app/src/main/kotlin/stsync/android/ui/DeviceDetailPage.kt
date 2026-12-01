@@ -3,11 +3,21 @@ package stsync.android.ui
 import stsync.android.PairedWholeEndpoint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,6 +41,7 @@ fun DeviceDetailPage(
     onOpenTask: (String) -> Unit,
     onOpenActivity: () -> Unit,
     onBack: () -> Unit,
+    onOpenComputerInit: () -> Unit = {},
 ) {
     val status by node.status.collectAsState()
     val push by node.push.stateFlow.collectAsState()
@@ -48,20 +59,59 @@ fun DeviceDetailPage(
     }
 
     GlassScaffold(title = node.peerName(peer), onBack = onBack) {
-        SectionHeader("设备")
-        ListGroup {
-            ListRow(
-                title = "连接状态",
-                subtitle = if (connected) "电脑已连接到这部手机。" else "连接已中断。请在电脑重新选择这部手机。",
-                trailing = {
-                    StateChip(
-                        text = if (connected) "已连接" else "已断开",
-                        tone = if (connected) StatusTone.Connected else StatusTone.Idle,
+        val heroShape = RoundedCornerShape(26.dp)
+        val heroBrush = Brush.verticalGradient(
+            colors = if (palette.dark) {
+                listOf(palette.contentTint, palette.accent.copy(alpha = 0.14f))
+            } else {
+                listOf(palette.contentTint, palette.accent.copy(alpha = 0.05f))
+            },
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(heroShape)
+                .background(heroBrush)
+                .border(1.dp, palette.hairline, heroShape)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(palette.accent.copy(alpha = if (palette.dark) 0.22f else 0.10f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SetupLineIcon(SetupGlyph.Sync, Modifier.size(24.dp))
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = if (connected) "已连接到这台电脑" else "当前未连接",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.textPrimary,
                     )
-                },
+                    Text(
+                        text = "最近连接：${node.lastSeen(peer)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                }
+                StateChip(
+                    text = if (connected) "已连接" else "已断开",
+                    tone = if (connected) StatusTone.Connected else StatusTone.Idle,
+                )
+            }
+            GlassPrimaryButton(
+                text = "从这台电脑初始化酒馆",
+                onClick = onOpenComputerInit,
+                modifier = Modifier.fillMaxWidth(),
             )
-            RowDivider()
-            ListRow(title = "最近连接", subtitle = node.lastSeen(peer))
         }
 
         SectionHeader("共享给这台电脑的文件夹")
@@ -141,21 +191,29 @@ fun DeviceDetailPage(
             )
         }
 
-        SectionHeader("初始化与资料同步")
-        ListGroup {
-            ListRow(title = "完整初始化", subtitle = "当前手机尚未开放从电脑完整初始化酒馆。此处不会建立或替换运行实例，也不能用逐文件接收替代。")
-            RowDivider()
-            ListRow(title = "酒馆资料同步", subtitle = "资料同步需要识别关联内容并确认写入目标。本页只管理连接、共享和暂存文件，不会自动把资料写入酒馆。")
-        }
-        SectionHeader("高级文件接收")
+        SectionHeader("从电脑初始化与同步")
         ListGroup {
             ListRow(
-                title = "选择文件并暂存",
+                title = "从电脑初始化完整酒馆",
+                subtitle = "从这台电脑迁移完整酒馆、扩展与资料（需先停止电脑端酒馆并在电脑端确认）",
+                onClick = onOpenComputerInit,
+                trailing = { TrailingChevron() },
+            )
+            RowDivider()
+            ListRow(
+                title = "日常双向同步",
+                subtitle = "已开启「允许同步内置酒馆」后，直接到电脑端「同步」页点击一键同步即可。",
+            )
+        }
+        SectionHeader("高级 · 单文件暂存接收")
+        ListGroup {
+            ListRow(
+                title = "按文件选择并暂存",
                 subtitle = when {
-                    !connected -> "电脑连接已中断。重新连接后可以读取清单。"
-                    !push.manifestAvailable -> "电脑尚未开放文件接收能力。请检查电脑端共享设置。"
+                    !connected -> "电脑未连接，重连后可查看共享文件。"
+                    !push.manifestAvailable -> "电脑尚未共享目录，请先在电脑端开启共享。"
                     push.scopeReady -> push.manifestState
-                    else -> "按文件选择并保存到手机暂存区，不安装酒馆，也不自动合并资料。"
+                    else -> "仅将选中文件保存到手机暂存区，不会修改或覆盖当前酒馆。"
                 },
                 onClick = onReceive,
                 trailing = { TrailingChevron() },

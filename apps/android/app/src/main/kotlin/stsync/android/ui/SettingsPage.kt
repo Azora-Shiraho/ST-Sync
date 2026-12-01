@@ -30,32 +30,42 @@ fun SettingsHomePage(
     val materialName = if (material == UiMaterial.Glass) "液态玻璃" else "经典实色"
 
     GlassScaffold(title = "设置") {
-        SectionHeader("外观")
+        SectionHeader("外观与显示")
         ListGroup {
             ListRow(
                 title = "界面材质",
-                subtitle = materialName,
+                subtitle = "$materialName · 暖米白 / 深靛蓝主题",
                 onClick = { onOpen("appearance") },
                 trailing = { TrailingChevron() },
             )
-        }
-
-        SectionHeader("辅助功能")
-        ListGroup {
+            RowDivider()
             ListRow(
                 title = "文字与动态效果",
-                subtitle = "系统字号 ${(fontScale * 100).toInt()}% · 跟随系统辅助功能设置",
+                subtitle = "系统字号 ${(fontScale * 100).toInt()}% · 跟随系统辅助功能",
                 onClick = { onOpen("accessibility") },
                 trailing = { TrailingChevron() },
             )
         }
 
-        SectionHeader("酒馆")
+        SectionHeader("高级与维护")
         ListGroup {
-            ListRow(title = "内置运行", subtitle = "验证中", onClick = { onOpen("embedded") }, trailing = { TrailingChevron() })
             ListRow(
-                title = "Termux 运行",
-                subtitle = "可选运行方式",
+                title = "任务与活动记录",
+                subtitle = "查看同步任务进度、失败原因与历史记录",
+                onClick = { onOpen("activity") },
+                trailing = { TrailingChevron() },
+            )
+            RowDivider()
+            ListRow(
+                title = "内置酒馆管理",
+                subtitle = "版本更新、导入来源与恢复点",
+                onClick = { onOpen("embedded") },
+                trailing = { TrailingChevron() },
+            )
+            RowDivider()
+            ListRow(
+                title = "Termux 可选运行",
+                subtitle = "面向高阶用户的可选宿主方式",
                 onClick = { onOpen("runtime") },
                 trailing = { TrailingChevron() },
             )
@@ -64,8 +74,8 @@ fun SettingsHomePage(
         SectionHeader("帮助与关于")
         ListGroup {
             ListRow(
-                title = "帮助与关于",
-                subtitle = "应用版本、文件暂存说明和开发诊断入口",
+                title = "帮助与开发诊断",
+                subtitle = "应用版本、使用说明与诊断工具",
                 onClick = { onOpen("help") },
                 trailing = { TrailingChevron() },
             )

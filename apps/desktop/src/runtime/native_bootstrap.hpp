@@ -25,6 +25,10 @@ class NativeBootstrapSource {
 public:
     explicit NativeBootstrapSource(QString directory);
     ~NativeBootstrapSource();
+    // The caller retains a stopped-server lease. This thread-safe predicate
+    // must remain true for the entire capture; this method never stops a server.
+    bool start_stopped_directory(const NativeShareMapping& mapping,
+        const QJsonObject& prepare, std::function<bool()> stopped_current, QString* error);
     // Production requests require a current, correctly scoped managed lease.
     // That lease does not exclude external writers, so requests currently fail
     // before creating staging or starting a copy. There is no freeze issuer yet.

@@ -2,10 +2,13 @@ package stsync.android.ui
 
 import stsync.android.UserErrors
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -34,7 +37,7 @@ fun ComputerInitializationContent(
     onOpenDevices: () -> Unit,
     canImport: Boolean,
     currentInstancePresent: Boolean,
-    onImport: (String, Boolean) -> Unit,
+    onImport: (String, Boolean, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val status by node.status.collectAsState()
@@ -45,6 +48,7 @@ fun ComputerInitializationContent(
     var showJobs by rememberSaveable { mutableStateOf(false) }
     // Never restore a confirmation across process/configuration recreation.
     var confirmImport by remember { mutableStateOf<String?>(null) }
+    var directOverwrite by remember { mutableStateOf(false) }
     var recoveryJobId by remember { mutableStateOf<String?>(null) }
     var confirmRecovery by remember { mutableStateOf<InstanceBootstrapStore.RecoveryRecord?>(null) }
     var submitted by remember { mutableStateOf("") }
@@ -109,21 +113,28 @@ fun ComputerInitializationContent(
             onToggleJobs = { showJobs = !showJobs },
         )
     } else {
-        SectionHeader("从电脑同步")
-        SetupFact("电脑", if (connected) node.peerName(status.connectedPeer) else "尚未连接")
-        SetupFact("酒馆", selected?.label?.takeIf { it.isNotBlank() } ?: "正在连接")
-        SetupNotice("同步整个酒馆", "包括所有账号的资料、设置和扩展。同步完成前不会覆盖手机上的酒馆。")
+        SectionHeader("从电脑初始化")
+        SetupFact("已连接电脑", if (connected) node.peerName(status.connectedPeer) else "尚未连接")
+        SetupFact("电脑酒馆", selected?.label?.takeIf { it.isNotBlank() } ?: if (connected) "正在读取来源" else "连接后自动识别")
+        SetupNotice("初始化说明", "将从电脑迁移完整酒馆、扩展与资料。请先在电脑端停止酒馆，并在电脑上点击「允许本次初始化」。")
         when {
-            !connected -> SetupNotice("尚未连接电脑", "请先通过下方“管理电脑连接”连接电脑。")
-            status.peerCapabilities.isEmpty() -> SetupNotice("正在连接", "正在查找电脑上的酒馆。")
-            !peerSupportsBootstrap -> SetupNotice("电脑端需要更新", "请更新电脑端后重试。", warning = true)
-            !peerSupportsScope -> SetupNotice("电脑未提供来源选择", "电脑端缺少授权范围查询能力，请使用配套版本；不会猜测目录或自动扫描整个实例。", warning = true)
+            !connected -> SetupNotice("尚未连接电脑", "请先前往「同步」连接电脑，再回来开始初始化。")
+            status.peerCapabilities.isEmpty() -> SetupNotice("正在连接", "正在与电脑确认酒馆信息。")
+            !peerSupportsBootstrap -> SetupNotice("电脑端需要更新", "请将电脑端升级到最新版本后重试。", warning = true)
+            !peerSupportsScope -> SetupNotice("电脑端未就绪", "请先在电脑端完成酒馆配置并保持酒馆已停止。", warning = true)
         }
-        if (live.jobId.isEmpty() && live.phase == "failed") SetupNotice("请求未开始", UserErrors.message(live.detail), warning = true)
+        if (live.waitingDesktopStop) {
+            SetupNotice("请先停止电脑端酒馆", "检测到电脑端酒馆仍在运行。请先在电脑上点击「停止酒馆」，再回来点击开始。", warning = true)
+        } else if (live.waitingDesktopApproval) {
+            SetupNotice("等待电脑端确认", "请在电脑端弹窗或同步页点击「允许本次初始化」，确认后将自动开始传输。")
+        }
+        if (live.jobId.isEmpty() && live.phase == "failed" && !live.waitingDesktopStop && !live.waitingDesktopApproval) {
+            SetupNotice("未能开始", UserErrors.message(live.detail), warning = true)
+        }
         GlassTextButton("管理电脑连接", onOpenDevices)
-        if (selected == null) GlassSecondaryButton("重新连接酒馆", onRefreshSource,
+        if (selected == null) GlassSecondaryButton("重新读取电脑酒馆", onRefreshSource,
             enabled = available && !busy && submitted.isEmpty(), modifier = Modifier.fillMaxWidth())
-        GlassPrimaryButton("从电脑同步", onClick = { startSync() },
+        GlassPrimaryButton("开始从电脑初始化", onClick = { startSync() },
             enabled = available && selected != null && !busy && submitted.isEmpty(), modifier = Modifier.fillMaxWidth())
         if (live.jobId.isNotEmpty()) {
             val errorPhase = live.phase in setOf("failed", "interrupted", "cancelled", "persistence_failed",
@@ -137,23 +148,56 @@ fun ComputerInitializationContent(
                     enabled = available && submitted.isEmpty(), modifier = Modifier.fillMaxWidth())
             }
             if (live.phase == "ready_for_import") {
-                SetupNotice("已完整接收，尚未切换", "下一步会创建独立手机运行副本并准备本机依赖。已有实例将保留恢复点，导入完成不代表浏览器状态已恢复。")
-                GlassPrimaryButton("准备手机运行副本", onClick = { confirmImport = live.jobId },
-                    enabled = canImport, modifier = Modifier.fillMaxWidth())
+                SetupNotice("接收完成，可以导入", "文件已全部校验通过。点击下方按钮将在手机上准备运行环境并切换为新酒馆。")
+                GlassPrimaryButton("导入到手机酒馆", onClick = {
+                    directOverwrite = false
+                    confirmImport = live.jobId
+                }, enabled = canImport, modifier = Modifier.fillMaxWidth())
             }
         }
-        GlassSecondaryButton(if (showJobs) "收起历史作业" else "查看历史作业", onClick = { showJobs = !showJobs }, modifier = Modifier.fillMaxWidth())
+        GlassSecondaryButton(if (showJobs) "收起历史记录" else "查看历史记录", onClick = { showJobs = !showJobs }, modifier = Modifier.fillMaxWidth())
     }
-    if (error.isNotBlank()) SetupNotice("未开始操作", UserErrors.message(error), warning = true)
+    if (error.isNotBlank()) SetupNotice("提示", UserErrors.message(error), warning = true)
     confirmImport?.let { expectedJob ->
-        AlertDialog(onDismissRequest = { confirmImport = null }, title = { Text("准备并切换手机运行副本？") },
-            text = { Text(if (currentInstancePresent) "当前实例将保留恢复点；导入会准备独立运行副本，核验后才切换。请确认不再编辑当前手机酒馆。" else "将从已校验作业准备手机运行副本及本机依赖。失败时保留接收数据，不自动启动服务。") },
-            confirmButton = { TextButton(onClick = {
-                confirmImport = null
-                if (canImport && live.jobId == expectedJob && live.phase == "ready_for_import") onImport(expectedJob, currentInstancePresent)
-                else error = "作业状态或本机准备状态已变化，请重新核对。"
-            }) { Text("确认准备") } },
-            dismissButton = { TextButton(onClick = { confirmImport = null }) { Text("取消") } })
+        val palette = LocalGlassPalette.current
+        AlertDialog(
+            onDismissRequest = { confirmImport = null },
+            title = { Text(if (currentInstancePresent) "替换当前手机酒馆？" else "导入为手机酒馆？") },
+            text = {
+                androidx.compose.foundation.layout.Column {
+                    Text(
+                        if (currentInstancePresent) {
+                            if (directOverwrite) "将在校验通过后直接覆盖现有酒馆，并清理旧版本目录（不保留恢复点，无法一键回退）。"
+                            else "默认会为当前酒馆保留恢复点，在新版本校验通过后再切换，随时可回退。"
+                        } else "将基于已校验的内容准备手机运行环境，完成后即可直接启动酒馆。",
+                        color = palette.textSecondary,
+                    )
+                    if (currentInstancePresent) {
+                        androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(12.dp))
+                        androidx.compose.foundation.layout.Row(
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            modifier = androidx.compose.ui.Modifier.fillMaxWidth().clickable { directOverwrite = !directOverwrite },
+                        ) {
+                            androidx.compose.material3.Checkbox(
+                                checked = directOverwrite,
+                                onCheckedChange = { directOverwrite = it },
+                            )
+                            Text("直接覆盖（不保留旧恢复点，节省空间）", color = palette.textPrimary)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val keepRecoveryPoint = !directOverwrite
+                    confirmImport = null
+                    if (canImport && live.jobId == expectedJob && live.phase == "ready_for_import") {
+                        onImport(expectedJob, currentInstancePresent, keepRecoveryPoint)
+                    } else error = "作业状态或本机准备状态已变化，请重新核对。"
+                }) { Text(if (directOverwrite && currentInstancePresent) "确认直接覆盖" else "确认导入") }
+            },
+            dismissButton = { TextButton(onClick = { confirmImport = null }) { Text("取消") } },
+        )
     }
     confirmRecovery?.let { expected ->
         val job = expected.job

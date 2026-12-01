@@ -400,14 +400,14 @@ fun AppBottomNavigation(
             tonalElevation = 0.dp,
             windowInsets = NavigationBarDefaults.windowInsets,
         ) {
-            val items = listOf("tavern" to "酒馆", "devices" to "设备", "activity" to "活动", "settings" to "设置")
+            val items = listOf("tavern" to "酒馆", "devices" to "同步", "settings" to "设置")
             items.forEach { (key, label) ->
-                val isSelected = selected == key
+                val isSelected = selected == key || (key == "settings" && selected == "activity")
                 NavigationBarItem(
                     selected = isSelected,
                     onClick = { onSelect(key) },
                     icon = {
-                        if (key == "activity" && attentionCount > 0) {
+                        if (key == "devices" && attentionCount > 0) {
                             BadgedBox(badge = {
                                 Badge { Text(if (attentionCount > 9) "9+" else attentionCount.toString()) }
                             }) {

@@ -165,9 +165,9 @@ internal fun FirstSetupPage(
                             onStateChange(state.choose(FirstSetupSource.Folder))
                             onChooseFolder()
                         })
-                    SetupNotice("从电脑完整初始化", "尚未开放。当前不会通过旧版文件接收安装酒馆。")
-                    GlassTextButton("查看电脑初始化说明", onComputerInfo)
-                    Text("自选运行目标尚未支持。文件夹是读取来源，运行使用应用专属副本。",
+                    SetupChoice("从电脑初始化", "从已配对电脑迁移完整酒馆、扩展与资料。", SetupGlyph.Download,
+                        enabled, onComputerInfo)
+                    Text("从文件夹导入时原文件会保留，运行使用应用独立副本。",
                         style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                 }
                 FirstSetupStep.Confirm -> {

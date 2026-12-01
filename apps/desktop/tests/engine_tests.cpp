@@ -613,7 +613,14 @@ STSYNC_TEST(toolchain_reads_unicode_environment_path_in_order) {
     tree.write("fallback/stsync-path-probe.exe", "second");
     struct RestorePath {
         std::wstring value;
-        RestorePath() { if (const auto* original = _wgetenv(L"PATH")) value = original; }
+        RestorePath() {
+            wchar_t* original = nullptr;
+            std::size_t len = 0;
+            if (_wdupenv_s(&original, &len, L"PATH") == 0 && original != nullptr) {
+                value = original;
+                std::free(original);
+            }
+        }
         ~RestorePath() { _wputenv_s(L"PATH", value.c_str()); }
     } restore;
     const auto first = tree.root() / path_from_utf8("中文运行库");
