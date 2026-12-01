@@ -183,24 +183,33 @@ fun AppearanceSettingsPage(
             ColorPreset.entries.forEachIndexed { index, preset ->
                 if (index > 0) RowDivider()
                 val swatch = if (palette.dark) preset.previewDark else preset.previewLight
+                val selected = colorPreset == preset
                 ListRow(
                     title = preset.label,
                     onClick = { onColorPresetChange(preset) },
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(swatch),
-                            )
-                            RadioButton(
-                                selected = colorPreset == preset,
-                                onClick = { onColorPresetChange(preset) },
-                                colors = RadioButtonDefaults.colors(selectedColor = palette.accent),
-                            )
-                        }
+                    leading = {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(swatch),
+                        )
                     },
+                    trailing = if (selected) ({
+                        androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
+                            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = size.minDimension * 0.13f,
+                                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                            )
+                            val path = androidx.compose.ui.graphics.Path().apply {
+                                moveTo(size.width * 0.18f, size.height * 0.52f)
+                                lineTo(size.width * 0.42f, size.height * 0.76f)
+                                lineTo(size.width * 0.84f, size.height * 0.26f)
+                            }
+                            drawPath(path, color = palette.accent, style = stroke)
+                        }
+                    }) else null,
                 )
             }
         }

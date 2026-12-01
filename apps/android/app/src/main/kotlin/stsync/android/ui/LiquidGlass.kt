@@ -4,6 +4,7 @@ import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -36,10 +37,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
-// Native AGSL Liquid Glass lens refraction shader (Android 13+ / API 33+).
-// Computes a rounded-rectangle signed distance field, bends edge pixels along
-// the surface normal with subtle chromatic dispersion, and adds a crisp Fresnel
-// specular rim highlight.
+// Native AGSL Liquid Glass lens refraction shader (Android 13+ / API 33+),
+// inspired by Kyant0/AndroidLiquidGlass (RoundedRectRefraction + Dispersion + Rim Highlight).
 private const val LIQUID_GLASS_AGSL = """
 uniform shader content;
 uniform float2 resolution;
@@ -50,8 +49,8 @@ uniform float chromaticAberration;
 uniform float darkMode;
 
 float sdRoundedBox(float2 p, float2 b, float r) {
-    float2 q = abs(p) - b + float2(r);
-    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+    float2 q = abs(p) - b + float2(r, r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0, 0.0))) - r;
 }
 
 float2 sdfNormal(float2 p, float2 b, float r) {
@@ -64,43 +63,49 @@ float2 sdfNormal(float2 p, float2 b, float r) {
 }
 
 half4 main(float2 fragCoord) {
-    float2 halfSize = max(resolution * 0.5, float2(1.0));
+    float2 halfSize = max(resolution * 0.5, float2(1.0, 1.0));
     float2 p = fragCoord - halfSize;
     float r = clamp(cornerRadius, 1.0, min(halfSize.x, halfSize.y));
     float d = sdRoundedBox(p, halfSize, r);
 
-    // Distance inward from the outer edge (0 at edge, positive inside)
+    // Distance inward from outer edge (0 at edge, positive inside)
     float edgeDist = max(-d, 0.0);
     float band = max(refractionHeight, 1.0);
-    float edgeFactor = clamp(1.0 - edgeDist / band, 0.0, 1.0);
-    // Smooth convex lens profile near the rim
-    float lensCurve = edgeFactor * edgeFactor * (3.0 - 2.0 * edgeFactor);
+    float x = clamp(1.0 - edgeDist / band, 0.0, 1.0);
+    // True circular-arc convex lens slope near the rim (strong optical bend)
+    float lensCurve = x * x * (2.0 - x);
     float2 normal = sdfNormal(p, halfSize, r);
 
+    // Optical refraction pulls outside pixels inward around the curved glass rim
     float2 refractOffset = -normal * (refractionAmount * lensCurve);
+    // Slight central magnification for authentic thick-glass lens feel
+    float2 centerOffset = -p * 0.035;
+    float2 baseCoord = fragCoord + refractOffset + centerOffset;
     float2 chromaOffset = normal * (chromaticAberration * lensCurve);
 
-    float2 uvR = clamp(fragCoord + refractOffset + chromaOffset, float2(0.0), resolution - float2(1.0));
-    float2 uvG = clamp(fragCoord + refractOffset, float2(0.0), resolution - float2(1.0));
-    float2 uvB = clamp(fragCoord + refractOffset - chromaOffset, float2(0.0), resolution - float2(1.0));
+    float2 maxCoord = max(resolution - float2(1.0, 1.0), float2(1.0, 1.0));
+    float2 uvR = clamp(baseCoord + chromaOffset, float2(0.0, 0.0), maxCoord);
+    float2 uvG = clamp(baseCoord, float2(0.0, 0.0), maxCoord);
+    float2 uvB = clamp(baseCoord - chromaOffset, float2(0.0, 0.0), maxCoord);
 
-    half rCol = content.eval(uvR).r;
-    half gCol = content.eval(uvG).g;
-    half bCol = content.eval(uvB).b;
-    half aCol = content.eval(uvG).a;
-    half4 color = half4(rCol, gCol, bCol, aCol);
+    half4 sampleR = content.eval(uvR);
+    half4 sampleG = content.eval(uvG);
+    half4 sampleB = content.eval(uvB);
+    half4 color = half4(sampleR.r, sampleG.g, sampleB.b, sampleG.a);
 
-    // Subtle vibrancy boost
+    // Vibrancy boost (saturate refracted light like iOS 26 Liquid Glass)
     half luma = dot(color.rgb, half3(0.299, 0.587, 0.114));
-    color.rgb = mix(half3(luma), color.rgb, half(1.18));
+    color.rgb = mix(half3(luma, luma, luma), color.rgb, half(1.28));
 
-    // Directional Fresnel specular highlight along top-left & bottom-right rims
-    float rim = smoothstep(3.5, 0.0, edgeDist);
+    // Crisp Fresnel specular rim highlight (top-left primary + bottom-right bounce)
+    float rim = smoothstep(4.5, 0.0, edgeDist);
     float lightDir = dot(normal, normalize(float2(-0.55, -0.83)));
     float topSpec = max(lightDir, 0.0) * rim;
-    float bottomSpec = max(-lightDir, 0.0) * rim * 0.45;
-    float specStrength = darkMode > 0.5 ? 0.34 : 0.62;
-    color.rgb += half3((topSpec + bottomSpec) * specStrength);
+    float bottomSpec = max(-lightDir, 0.0) * rim * 0.55;
+    float innerGlow = smoothstep(band * 0.6, 0.0, edgeDist) * (darkMode > 0.5 ? 0.08 : 0.14);
+    float specStrength = darkMode > 0.5 ? 0.45 : 0.78;
+    float addLight = (topSpec + bottomSpec) * specStrength + innerGlow;
+    color.rgb += half3(addLight, addLight, addLight);
 
     return color;
 }
@@ -131,11 +136,11 @@ fun LiquidGlassContainer(
     shape: Shape,
     cornerRadius: Dp,
     modifier: Modifier = Modifier,
-    blurRadius: Dp = 18.dp,
-    refractionHeight: Dp = 18.dp,
-    refractionAmount: Dp = 14.dp,
+    blurRadius: Dp = 3.5.dp,
+    refractionHeight: Dp = 20.dp,
+    refractionAmount: Dp = 30.dp,
     tintColor: Color? = null,
-    elevation: Dp = 12.dp,
+    elevation: Dp = 14.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val palette = LocalGlassPalette.current
@@ -144,21 +149,24 @@ fun LiquidGlassContainer(
     var rootOffset by remember { mutableStateOf(Offset.Zero) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
 
+    // Crystal-clear low-opacity glass tint so underlying colors & refraction stay vivid
     val resolvedTint = tintColor ?: if (palette.dark) {
-        palette.solidSurface.copy(alpha = 0.52f)
+        palette.solidSurface.copy(alpha = 0.28f)
     } else {
-        Color.White.copy(alpha = 0.54f)
+        Color.White.copy(alpha = 0.18f)
     }
 
     val blurPx = with(density) { blurRadius.toPx() }
     val cornerPx = with(density) { cornerRadius.toPx() }
     val refractHeightPx = with(density) { refractionHeight.toPx() }
     val refractAmountPx = with(density) { refractionAmount.toPx() }
-    val chromaPx = with(density) { 1.8.dp.toPx() }
+    val chromaPx = with(density) { 3.2.dp.toPx() }
 
     val shader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull()
+            runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }
+                .onFailure { Log.e("LiquidGlass", "AGSL shader compile failed", it) }
+                .getOrNull()
         } else null
     }
 
@@ -184,19 +192,23 @@ fun LiquidGlassContainer(
                 shader.setFloatUniform("refractionAmount", refractAmountPx)
                 shader.setFloatUniform("chromaticAberration", chromaPx)
                 shader.setFloatUniform("darkMode", if (palette.dark) 1f else 0f)
-                val blurEffect = AndroidRenderEffect.createBlurEffect(
-                    blurPx,
-                    blurPx,
-                    Shader.TileMode.CLAMP,
-                )
                 val lensEffect = AndroidRenderEffect.createRuntimeShaderEffect(shader, "content")
-                AndroidRenderEffect.createChainEffect(lensEffect, blurEffect).asComposeRenderEffect()
-            }.getOrNull()
+                if (blurPx > 0.5f) {
+                    val blurEffect = AndroidRenderEffect.createBlurEffect(
+                        blurPx,
+                        blurPx,
+                        Shader.TileMode.CLAMP,
+                    )
+                    AndroidRenderEffect.createChainEffect(lensEffect, blurEffect).asComposeRenderEffect()
+                } else {
+                    lensEffect.asComposeRenderEffect()
+                }
+            }.onFailure { Log.e("LiquidGlass", "RenderEffect creation failed", it) }.getOrNull()
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && boxSize.width > 0 && boxSize.height > 0) {
             runCatching {
                 AndroidRenderEffect.createBlurEffect(
-                    blurPx,
-                    blurPx,
+                    blurPx.coerceAtLeast(1f),
+                    blurPx.coerceAtLeast(1f),
                     Shader.TileMode.CLAMP,
                 ).asComposeRenderEffect()
             }.getOrNull()
@@ -250,8 +262,8 @@ fun LiquidGlassContainer(
                     width = 1.dp,
                     brush = Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = if (palette.dark) 0.28f else 0.78f),
-                            Color.White.copy(alpha = if (palette.dark) 0.08f else 0.22f),
+                            Color.White.copy(alpha = if (palette.dark) 0.42f else 0.90f),
+                            Color.White.copy(alpha = if (palette.dark) 0.12f else 0.30f),
                         ),
                     ),
                     shape = shape,

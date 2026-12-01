@@ -302,6 +302,47 @@ fun GlassScaffold(
     pageActions: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val isGlass = LocalUiMaterial.current == UiMaterial.Glass
+    if (isGlass) {
+        val scaffoldBackdrop = rememberLiquidBackdropState()
+        Box(Modifier.fillMaxSize().semantics { paneTitle = title }) {
+            AuroraBackground(Modifier.fillMaxSize().liquidBackdropSource(scaffoldBackdrop)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .statusBarsPadding()
+                        .padding(start = 20.dp, end = 20.dp, top = 76.dp, bottom = if (onBack == null) 104.dp else 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    content()
+                    if (pageActions != null) {
+                        Column(
+                            Modifier.fillMaxWidth().imePadding(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            pageActions()
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            CompositionLocalProvider(LocalLiquidBackdrop provides scaffoldBackdrop) {
+                GlassTopAppBar(
+                    title = title,
+                    onBack = onBack,
+                    actions = actions,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .zIndex(2f),
+                )
+            }
+        }
+        return
+    }
+
     AuroraBackground {
         Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
             // Keep scrolled row semantics below the fixed app bar.
@@ -327,7 +368,7 @@ fun GlassScaffold(
                         pageActions()
                     }
                 }
-                Spacer(Modifier.height(if (onBack == null && LocalUiMaterial.current == UiMaterial.Glass) 96.dp else 8.dp))
+                Spacer(Modifier.height(8.dp))
             }
         }
     }
@@ -341,6 +382,60 @@ fun GlassTopAppBar(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalGlassPalette.current
+    val isGlass = LocalUiMaterial.current == UiMaterial.Glass
+    if (isGlass) {
+        Row(
+            modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 52.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (onBack != null) {
+                LiquidGlassContainer(
+                    shape = CircleShape,
+                    cornerRadius = 24.dp,
+                    blurRadius = 3.dp,
+                    refractionHeight = 16.dp,
+                    refractionAmount = 24.dp,
+                    elevation = 10.dp,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(role = Role.Button, onClickLabel = "返回", onClick = onBack)
+                            .semantics { contentDescription = "返回" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(Modifier.size(22.dp)) { drawChevron(palette.textPrimary, forward = false) }
+                    }
+                }
+            }
+            LiquidGlassContainer(
+                shape = CircleShape,
+                cornerRadius = 26.dp,
+                blurRadius = 3.5.dp,
+                refractionHeight = 18.dp,
+                refractionAmount = 26.dp,
+                elevation = 10.dp,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = title,
+                        style = if (onBack == null) MaterialTheme.typography.titleLarge
+                        else MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.textPrimary,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+                }
+            }
+        }
+        return
+    }
     Row(
         modifier = modifier.padding(horizontal = 20.dp, vertical = 8.dp).heightIn(min = 56.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -404,9 +499,9 @@ fun AppBottomNavigation(
             LiquidGlassContainer(
                 shape = CircleShape,
                 cornerRadius = 32.dp,
-                blurRadius = 20.dp,
+                blurRadius = 3.5.dp,
                 refractionHeight = 20.dp,
-                refractionAmount = 16.dp,
+                refractionAmount = 32.dp,
                 elevation = 14.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
