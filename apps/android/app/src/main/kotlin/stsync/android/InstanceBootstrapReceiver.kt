@@ -352,6 +352,17 @@ class InstanceBootstrapReceiver internal constructor(
         val snapshot = BootstrapProtocol.id(b.getString("snapshot_id"))
         if (job.snapshot.isNotEmpty()) require(snapshot == job.snapshot) { "初始化快照身份变化" }
         when (op) {
+            "progress" -> {
+                if (state.value.phase == "preparing") {
+                    val packedBytes = b.optString("transferred_bytes", "0").toLongOrNull() ?: 0L
+                    val text = if (packedBytes > 0L) {
+                        "电脑正在打包酒馆资料：${NativeInbox.formatBytes(packedBytes)}"
+                    } else {
+                        "电脑正在扫描与打包酒馆资料…"
+                    }
+                    state.value = state.value.copy(detail = text)
+                }
+            }
             "ready" -> {
                 require(type == 13 && state.value.phase == "preparing")
                 require(b.getString("scope_digest") == job.scope.digest()) { "初始化范围不匹配" }

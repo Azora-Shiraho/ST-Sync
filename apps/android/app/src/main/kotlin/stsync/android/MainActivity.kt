@@ -405,8 +405,18 @@ class MainActivity : ComponentActivity() {
                                         "install_history" -> stsync.android.ui.InstallHistoryPage(
                                             node = node,
                                             onBack = { pop(settingsStack) },
+                                            onOpenDetail = { taskId -> settingsStack.add(route("install_detail", taskId)) },
                                         )
                                         "runtime_history" -> stsync.android.ui.RuntimeHistoryPage(
+                                            onBack = { pop(settingsStack) },
+                                            onOpenDetail = { taskId -> settingsStack.add(route("runtime_detail", taskId)) },
+                                        )
+                                        "install_detail" -> stsync.android.ui.InstallRecordDetailPage(
+                                            taskId = parsed.second,
+                                            onBack = { pop(settingsStack) },
+                                        )
+                                        "runtime_detail" -> stsync.android.ui.RuntimeRecordDetailPage(
+                                            taskId = parsed.second,
                                             onBack = { pop(settingsStack) },
                                         )
                                         "help" -> HelpSettingsPage(

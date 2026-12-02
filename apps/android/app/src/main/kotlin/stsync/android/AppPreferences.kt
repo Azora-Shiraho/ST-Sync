@@ -53,6 +53,22 @@ class AppPreferences(context: Context) {
             prefs.edit().putInt(KEY_BOOTSTRAP_MAX_GB, value.coerceIn(0, 64)).apply()
         }
 
+    var loggingEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LOGGING_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LOGGING_ENABLED, value).apply()
+        }
+
+    var logLevel: String
+        get() = prefs.getString(KEY_LOG_LEVEL, LOG_LEVEL_ERROR) ?: LOG_LEVEL_ERROR
+        set(value) {
+            val normalized = when (value.uppercase()) {
+                LOG_LEVEL_INFO, LOG_LEVEL_WARNING, LOG_LEVEL_ERROR -> value.uppercase()
+                else -> LOG_LEVEL_ERROR
+            }
+            prefs.edit().putString(KEY_LOG_LEVEL, normalized).apply()
+        }
+
     companion object {
         const val KEY_MATERIAL = "ui.material"
         const val MATERIAL_GLASS = "glass"
@@ -76,5 +92,10 @@ class AppPreferences(context: Context) {
         const val RUNTIME_SHIZUKU = "shizuku"
         const val RUNTIME_ROOT = "root"
         const val KEY_BOOTSTRAP_MAX_GB = "transfer.bootstrapMaxGb"
+        const val KEY_LOGGING_ENABLED = "logging.enabled"
+        const val KEY_LOG_LEVEL = "logging.level"
+        const val LOG_LEVEL_INFO = "INFO"
+        const val LOG_LEVEL_WARNING = "WARNING"
+        const val LOG_LEVEL_ERROR = "ERROR"
     }
 }

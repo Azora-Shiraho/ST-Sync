@@ -275,6 +275,8 @@ class AndroidSetupManager(private val context: Context) {
     private suspend fun runExclusive(id: String) = withContext(Dispatchers.IO) {
         val task = requireNotNull(store.get(id)) { "任务记录已失效" }
         if (task.state == "succeeded") return@withContext
+        AppLogStore.begin(context, "setup:$id")
+        AppLogStore.record(context, "setup:$id", AppLogLevel.INFO, "开始任务：source=${task.source} operation=${task.operation}")
         if (task.source == "folder") {
             try {
                 requireVerifiedSetupSafStaging(task.stagingPath, task.safEnumerationVersion)
@@ -411,6 +413,8 @@ class AndroidSetupManager(private val context: Context) {
             throw error
         } catch (error: Exception) {
             android.util.Log.e("STSync", "Setup task failed: id=$id", error)
+            val traceSnippet = error.stackTraceToString().lineSequence().take(12).joinToString("\n")
+            AppLogStore.record(context, "setup:$id", AppLogLevel.ERROR, "${error.javaClass.simpleName}: ${error.message}\n$traceSnippet")
             recoverPendingSwitches()
             val current = store.get(id)
             val raw = error.message?.trim().orEmpty()
@@ -1088,6 +1092,12 @@ class AndroidSetupManager(private val context: Context) {
             state = state, stage = stage, detail = detail,
             localChanges = changes ?: old.localChanges,
         ) }
+        val level = when (state) {
+            "failed" -> AppLogLevel.ERROR
+            "interrupted", "cancelled", "needs_confirmation" -> AppLogLevel.WARNING
+            else -> AppLogLevel.INFO
+        }
+        AppLogStore.record(context, "setup:$id", level, "[$stage] state=$state $detail")
     }
 
     private fun checkCancelled(id: String) {

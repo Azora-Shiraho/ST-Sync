@@ -1525,6 +1525,11 @@ bool NativeSession::bootstrap_control_publication_allowed(p::MessageType type,
             return reject_bootstrap_publication(error, QStringLiteral("初始化文件结束消息缺少快照绑定。"));
         return true;
     }
+    if (type == p::MessageType::kTaskStatus && m_bootstrap_pending) {
+        if (const auto* b = body.find("bootstrap"); b && field_string(*b, "op") == "progress") {
+            return true;
+        }
+    }
     p::BootstrapMessage message;
     if (!p::bootstrap_from_json(body, type, message))
         return reject_bootstrap_publication(error, QStringLiteral("初始化发布消息类型或操作不匹配。"));
@@ -1685,6 +1690,28 @@ void NativeSession::poll_bootstrap() {
                 ? QStringLiteral("正在打包酒馆资料：%1").arg(sizeText)
                 : QStringLiteral("正在准备资料：已扫描 %1 项，%2").arg(scannedEntries, sizeText);
             m_stopped_observer(QStringLiteral("capturing"), true, captureText, -1);
+
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            if (m_state == State::Ready && m_socket.isEncrypted() &&
+                (m_bootstrap_last_progress_ms == 0 || (now - m_bootstrap_last_progress_ms) >= 300)) {
+                m_bootstrap_last_progress_ms = now;
+                auto prog = m_bootstrap_prepare;
+                prog.op = "progress";
+                prog.snapshot_id = snapshot.toStdString();
+                prog.transferred_bytes = scannedBytes;
+                auto obj = p::to_json(prog.envelope, p::MessageType::kTaskStatus).as_object();
+                obj.emplace_back("bootstrap", p::JsonValue::object({
+                    {"version", p::JsonValue::integer(prog.version)},
+                    {"op", p::JsonValue::string("progress")},
+                    {"job_id", p::JsonValue::string(prog.job_id)},
+                    {"mapping_id", p::JsonValue::string(prog.mapping_id)},
+                    {"root_id", p::JsonValue::string(prog.root_id)},
+                    {"snapshot_id", p::JsonValue::string(prog.snapshot_id)},
+                    {"transferred_bytes", p::JsonValue::string(std::to_string(scannedBytes))},
+                }));
+                QString ignored;
+                queue_control(p::MessageType::kTaskStatus, p::JsonValue::object(std::move(obj)), &ignored);
+            }
         }
         return;
     }
@@ -1808,12 +1835,15 @@ void NativeSession::notify_bootstrap_transfer_progress(quint64 delta_bytes, bool
         return QStringLiteral("%1 B/s").arg(static_cast<qint64>(bps));
     };
 
-    const quint64 in_flight = (serving() && m_serve->bootstrap) ? m_serve->sent : 0;
+    const quint64 in_flight = (serving() && m_serve->bootstrap) ? m_serve->acked : 0;
     const quint64 transferred = std::min(m_bootstrap_ready.total_bytes, m_bootstrap_verified_bytes + in_flight);
     int pct = 0;
     if (m_bootstrap_ready.total_bytes > 0) {
         pct = static_cast<int>(std::clamp<quint64>(
             (transferred * 100ULL) / m_bootstrap_ready.total_bytes, 0ULL, 100ULL));
+        if (m_bootstrap_verified_files < m_bootstrap_ready.total_files && pct >= 100) {
+            pct = 99;
+        }
     } else if (m_bootstrap_ready.total_files > 0) {
         pct = static_cast<int>(std::clamp<quint64>(
             (m_bootstrap_verified_files * 100ULL) / m_bootstrap_ready.total_files, 0ULL, 100ULL));
@@ -1909,6 +1939,11 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
         if (!serving() || !m_serve->bootstrap || request.entry != m_serve->bootstrap_request.entry || request.stream_id != m_serve->stream || request.transferred_bytes > m_serve->sent) { reject(p::ErrorCategory::kContentMismatch, QStringLiteral("初始化流确认不符。")); return; }
         if (request.op == "file_ack") {
             m_reply_timer.start(static_cast<int>(p::kAckTimeoutMs));
+            if (request.transferred_bytes > m_serve->acked) {
+                const quint64 delta = request.transferred_bytes - m_serve->acked;
+                m_serve->acked = request.transferred_bytes;
+                notify_bootstrap_transfer_progress(delta, false);
+            }
             if (m_serve->awaiting_ack) {
                 m_serve->awaiting_ack = false;
                 continue_serve();
@@ -1917,10 +1952,11 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
         }
         if (request.op == "file_verified" && m_serve->awaiting_result && request.transferred_bytes == m_serve->size) {
             const quint64 done_size = m_serve->size;
+            const quint64 tail_delta = done_size > m_serve->acked ? (done_size - m_serve->acked) : 0;
             finish_serve(QStringLiteral("verified"), QStringLiteral("初始化文件已校验"));
             ++m_bootstrap_verified_files;
             m_bootstrap_verified_bytes += done_size;
-            notify_bootstrap_transfer_progress(0, m_bootstrap_verified_files == m_bootstrap_ready.total_files);
+            notify_bootstrap_transfer_progress(tail_delta, m_bootstrap_verified_files == m_bootstrap_ready.total_files);
             return;
         }
         reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化流确认顺序不符。")); return;
@@ -2303,7 +2339,6 @@ void NativeSession::continue_serve() {
         constexpr int kMaxBurstChunks = 16;  // 1 MiB burst per event-loop turn
         constexpr qint64 kBackpressureBytes = 2 * 1024 * 1024;
         int burst = 0;
-        quint64 burst_bytes = 0;
         while (m_serve->sent < m_serve->size && burst < kMaxBurstChunks) {
             const quint64 amount = std::min<quint64>(m_serve->size - m_serve->sent, kChunkBytes);
             QByteArray data;
@@ -2320,14 +2355,10 @@ void NativeSession::continue_serve() {
             if (!guard || !serving()) return;
             if (m_state == State::Failed) { finish_serve(QStringLiteral("failed"), m_error); return; }
             m_serve->sent += static_cast<quint64>(data.size());
-            burst_bytes += static_cast<quint64>(data.size());
             ++burst;
             if (m_socket.bytesToWrite() >= kBackpressureBytes) {
                 break;
             }
-        }
-        if (burst_bytes > 0) {
-            notify_bootstrap_transfer_progress(burst_bytes, false);
         }
         if (m_serve->sent < m_serve->size) {
             m_reply_timer.start(static_cast<int>(p::kAckTimeoutMs));

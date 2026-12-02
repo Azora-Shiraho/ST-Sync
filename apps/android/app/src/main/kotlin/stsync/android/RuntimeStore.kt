@@ -26,6 +26,7 @@ data class RuntimeInstance(
 // Both host adapters keep durable observations; unavailable hosts retain their
 // last instance references and task history without claiming a live process.
 class RuntimeStore(context: Context, private val host: String) {
+    private val appContext = context.applicationContext
     private val root = File(context.filesDir, "runtimes")
     private val file = File(root, "$host.json")
     init { require(host == "embedded" || host == "termux") }
@@ -95,6 +96,16 @@ class RuntimeStore(context: Context, private val host: String) {
         val now = java.time.Instant.now().toString()
         val previous = decodeTasks(value)
         val old = previous.find { it.id == id }
+        val logScope = "runtime:$id"
+        if (old == null) {
+            AppLogStore.begin(appContext, logScope)
+        }
+        val level = when (state) {
+            "failed" -> AppLogLevel.ERROR
+            "interrupted", "cancelled", "needs_confirmation" -> AppLogLevel.WARNING
+            else -> AppLogLevel.INFO
+        }
+        AppLogStore.record(appContext, logScope, level, "[$operation] state=$state ${detail.ifBlank { "" }}".trim())
         encodeTasks(value, previous.filterNot { it.id == id } + RuntimeTask(id, operation, state, detail, old?.submittedAt ?: now, now))
         id
     }

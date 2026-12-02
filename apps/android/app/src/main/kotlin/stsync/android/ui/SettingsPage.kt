@@ -56,6 +56,9 @@ fun SettingsHomePage(
     var showTransferLimitDialog by remember { mutableStateOf(false) }
     var transferLimitGb by remember { mutableStateOf(preferences.bootstrapMaxGb) }
     var transferLimitInput by remember { mutableStateOf(if (transferLimitGb > 0) transferLimitGb.toString() else "") }
+    var loggingEnabled by remember { mutableStateOf(preferences.loggingEnabled) }
+    var logLevel by remember { mutableStateOf(preferences.logLevel) }
+    var showLogLevelDialog by remember { mutableStateOf(false) }
 
     val appearanceSummary = buildString {
         append(colorPreset.label)
@@ -95,7 +98,7 @@ fun SettingsHomePage(
             )
         }
 
-        SectionHeader("记录")
+        SectionHeader("记录与日志")
         ListGroup {
             ListRow(
                 title = "安装记录",
@@ -108,6 +111,30 @@ fun SettingsHomePage(
                 onClick = { onOpen("runtime_history") },
                 trailing = { TrailingChevron() },
             )
+            RowDivider()
+            ListRow(
+                title = "记录日志",
+                subtitle = if (loggingEnabled) "已开启，可在记录详情中查看与导出" else "已关闭，新任务不会记录日志",
+                trailing = {
+                    Switch(
+                        checked = loggingEnabled,
+                        onCheckedChange = { enabled ->
+                            loggingEnabled = enabled
+                            preferences.loggingEnabled = enabled
+                        },
+                        colors = SwitchDefaults.colors(checkedTrackColor = palette.accent),
+                    )
+                },
+            )
+            if (loggingEnabled) {
+                RowDivider()
+                ListRow(
+                    title = "日志级别",
+                    subtitle = logLevel,
+                    onClick = { showLogLevelDialog = true },
+                    trailing = { TrailingChevron() },
+                )
+            }
         }
 
         SectionHeader("系统")
@@ -135,6 +162,51 @@ fun SettingsHomePage(
             )
         }
         Spacer(Modifier.height(8.dp))
+    }
+
+    if (showLogLevelDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogLevelDialog = false },
+            title = { Text("日志级别") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(
+                        AppPreferences.LOG_LEVEL_ERROR to "仅记录错误（默认）",
+                        AppPreferences.LOG_LEVEL_WARNING to "记录警告与错误",
+                        AppPreferences.LOG_LEVEL_INFO to "记录全部运行信息",
+                    ).forEach { (level, desc) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    logLevel = level
+                                    preferences.logLevel = level
+                                    showLogLevelDialog = false
+                                }
+                                .padding(vertical = 8.dp),
+                        ) {
+                            RadioButton(
+                                selected = logLevel == level,
+                                onClick = {
+                                    logLevel = level
+                                    preferences.logLevel = level
+                                    showLogLevelDialog = false
+                                },
+                                colors = RadioButtonDefaults.colors(selectedColor = palette.accent),
+                            )
+                            Column(modifier = Modifier.padding(start = 8.dp)) {
+                                Text(level, style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
+                                Text(desc, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLogLevelDialog = false }) { Text("关闭") }
+            },
+        )
     }
 
     if (showTransferLimitDialog) {

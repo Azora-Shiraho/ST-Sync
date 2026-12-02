@@ -162,7 +162,7 @@ private:
         stsync::protocol::BootstrapMessage bootstrap_request;
         NativeShareMapping source_mapping;
         QString task_id, mapping_id, root_id, path, digest_hex;
-        quint64 size{0}, sent{0}, saved_sent{0}, generation{0}, bootstrap_mtime{0};
+        quint64 size{0}, sent{0}, acked{0}, saved_sent{0}, generation{0}, bootstrap_mtime{0};
         std::uint32_t stream{0}, sequence{0};
         QFile file;
         stsync::core::Sha256 hash;

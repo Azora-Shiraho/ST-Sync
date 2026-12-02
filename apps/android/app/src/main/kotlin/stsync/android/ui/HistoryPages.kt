@@ -1,5 +1,18 @@
 package stsync.android.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -7,143 +20,103 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import stsync.android.AndroidSetupManager
+import stsync.android.AppLogStore
 import stsync.android.AppPreferences
 import stsync.android.NativeNode
 import stsync.android.RuntimeStore
 import stsync.android.RuntimeTask
 import stsync.android.SetupTask
+import stsync.android.TaskLogSnapshot
+
+private fun setupTaskTitle(task: SetupTask): String = when (task.operation) {
+    "update" -> "酒馆更新"
+    "restore" -> "恢复版本"
+    "recover_pending" -> "恢复未完成切换"
+    else -> when (task.source) {
+        "github" -> "在线安装"
+        "computer", "computer_bootstrap" -> "电脑初始化"
+        "folder" -> "目录导入"
+        else -> "酒馆安装"
+    }
+}
+
+private fun runtimeTaskTitle(task: RuntimeTask): String = when (task.operation) {
+    "tavern.prepare" -> "准备随包组件"
+    "tavern.start" -> "启动酒馆"
+    "tavern.stop" -> "停止酒馆"
+    "tavern.install" -> "初始化酒馆"
+    "material.write" -> "写入酒馆资料"
+    "material.recover" -> "核对资料写入"
+    "tavern.reload" -> "重新加载酒馆"
+    else -> "酒馆运行"
+}
+
+private fun formatRecordTime(raw: String): String =
+    raw.take(19).replace('T', ' ').ifBlank { "未知时间" }
 
 @Composable
 fun InstallHistoryPage(
     node: NativeNode,
     onBack: () -> Unit,
+    onOpenDetail: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val manager = remember(context) { AndroidSetupManager(context.applicationContext) }
-    val preferences = remember(context) { AppPreferences(context.applicationContext) }
     var tasks by remember { mutableStateOf<List<SetupTask>>(emptyList()) }
-    var busy by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf("") }
 
-    fun reload() {
-        scope.launch {
-            tasks = runCatching { withContext(Dispatchers.IO) { manager.store.tasks() } }
-                .getOrDefault(emptyList())
-        }
+    LaunchedEffect(Unit) {
+        tasks = runCatching { withContext(Dispatchers.IO) { manager.store.tasks() } }
+            .getOrDefault(emptyList())
     }
 
-    LaunchedEffect(Unit) { reload() }
-
     GlassScaffold(title = "安装记录", onBack = onBack) {
-        if (notice.isNotBlank()) {
-            SetupNotice("提示", notice)
-        }
-
-        val recent = tasks.take(12)
-        if (recent.isNotEmpty()) {
-            SectionHeader("安装与初始化")
-            recent.forEach { task ->
-                val title = when (task.operation) {
-                    "update" -> "酒馆更新"
-                    "restore" -> "恢复版本"
-                    "recover_pending" -> "恢复未完成切换"
-                    else -> when (task.source) {
-                        "github" -> "在线安装"
-                        "computer", "computer_bootstrap" -> "电脑初始化"
-                        "folder" -> "目录导入"
-                        else -> "酒馆安装"
-                    }
-                }
-                val timeText = task.updatedAt.take(16).replace('T', ' ')
-                val detailText = buildString {
-                    val clean = friendlySetupDetail(task.detail)
-                    if (clean.isNotBlank()) append(clean)
-                    if (timeText.isNotBlank()) {
-                        if (isNotEmpty()) append("\n")
-                        append(timeText)
-                    }
-                }.ifBlank { null }
-
-                ListGroup {
+        val recent = tasks.take(30)
+        if (recent.isEmpty()) {
+            ListGroup {
+                EmptyState("暂无安装记录。")
+            }
+        } else {
+            ListGroup {
+                recent.forEachIndexed { index, task ->
+                    if (index > 0) RowDivider()
                     ListRow(
-                        title = title,
-                        subtitle = detailText,
-                        danger = task.state == "failed",
-                        trailing = { StateChip(taskStateLabel(task.state), taskStateTone(task.state)) },
+                        title = setupTaskTitle(task),
+                        subtitle = formatRecordTime(task.updatedAt),
+                        onClick = { onOpenDetail(task.id) },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                StateChip(taskStateLabel(task.state), taskStateTone(task.state))
+                                TrailingChevron()
+                            }
+                        },
                     )
-                    if (task.state in setOf("failed", "interrupted", "cancelled")) {
-                        RowDivider()
-                        ListRow(
-                            title = "重试此任务",
-                            onClick = if (!busy) ({
-                                busy = true
-                                notice = ""
-                                scope.launch {
-                                    try {
-                                        val resumed = withContext(Dispatchers.IO) {
-                                            requireNotNull(
-                                                manager.resume(task.id, preferences.githubMirror, preferences.npmRegistry),
-                                            ) { "任务记录已失效，请重新开始" }
-                                        }
-                                        withContext(Dispatchers.IO) { manager.run(resumed.id) }
-                                        notice = "已完成重试。"
-                                    } catch (error: Exception) {
-                                        notice = error.message ?: "重试未完成。"
-                                    } finally {
-                                        busy = false
-                                        reload()
-                                    }
-                                }
-                            }) else null,
-                            trailing = { TrailingChevron() },
-                        )
-                    }
-                    if (task.recoveryPath.isNotBlank()) {
-                        RowDivider()
-                        ListRow(
-                            title = "恢复更新前版本",
-                            onClick = if (!busy) ({
-                                busy = true
-                                notice = ""
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) { manager.restoreRecovery(task.recoveryPath) }
-                                        notice = "已恢复更新前版本。"
-                                    } catch (error: Exception) {
-                                        notice = error.message ?: "恢复失败，请重试。"
-                                    } finally {
-                                        busy = false
-                                        reload()
-                                    }
-                                }
-                            }) else null,
-                            trailing = { TrailingChevron() },
-                        )
-                    }
                 }
             }
         }
 
         SectionHeader("电脑初始化包")
         BootstrapJobsSection(node)
-
-        if (recent.isEmpty()) {
-            ListGroup {
-                EmptyState("暂无安装记录。")
-            }
-        }
     }
 }
 
 @Composable
 fun RuntimeHistoryPage(
     onBack: () -> Unit,
+    onOpenDetail: (String) -> Unit,
 ) {
     val context = LocalContext.current
     var runtimeTasks by remember { mutableStateOf<List<RuntimeTask>>(emptyList()) }
@@ -160,26 +133,342 @@ fun RuntimeHistoryPage(
                 EmptyState("暂无运行记录。")
             }
         } else {
-            runtimeTasks.take(20).forEach { task ->
-                val title = when (task.operation) {
-                    "tavern.prepare" -> "准备随包组件"
-                    "tavern.start" -> "启动酒馆"
-                    "tavern.stop" -> "停止酒馆"
-                    "tavern.install" -> "初始化酒馆"
-                    "material.write" -> "写入酒馆资料"
-                    "material.recover" -> "核对资料写入"
-                    "tavern.reload" -> "重新加载酒馆"
-                    else -> "酒馆运行"
-                }
-                ListGroup {
+            ListGroup {
+                runtimeTasks.take(30).forEachIndexed { index, task ->
+                    if (index > 0) RowDivider()
                     ListRow(
-                        title = title,
-                        subtitle = friendlySetupDetail(task.detail).ifBlank { null },
-                        danger = task.state == "failed",
-                        trailing = { StateChip(taskStateLabel(task.state), taskStateTone(task.state)) },
+                        title = runtimeTaskTitle(task),
+                        subtitle = formatRecordTime(task.updatedAt),
+                        onClick = { onOpenDetail(task.id) },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                StateChip(taskStateLabel(task.state), taskStateTone(task.state))
+                                TrailingChevron()
+                            }
+                        },
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+fun InstallRecordDetailPage(
+    taskId: String,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val manager = remember(context) { AndroidSetupManager(context.applicationContext) }
+    val preferences = remember(context) { AppPreferences(context.applicationContext) }
+    var task by remember { mutableStateOf<SetupTask?>(null) }
+    var logSnapshot by remember { mutableStateOf<TaskLogSnapshot?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+
+    fun reload() {
+        scope.launch {
+            task = runCatching { withContext(Dispatchers.IO) { manager.store.get(taskId) } }.getOrNull()
+            logSnapshot = runCatching { withContext(Dispatchers.IO) { AppLogStore.read(context, "setup:$taskId") } }.getOrNull()
+        }
+    }
+
+    LaunchedEffect(taskId) { reload() }
+
+    val current = task
+    val exportText = remember(current, logSnapshot) {
+        buildString {
+            appendLine("=== ST-Sync 安装记录详情 ===")
+            appendLine("任务名称：${current?.let(::setupTaskTitle) ?: "未知"}")
+            appendLine("任务标识：$taskId")
+            appendLine("当前状态：${current?.let { taskStateLabel(it.state) } ?: "未知"}")
+            appendLine("执行阶段：${current?.let { firstSetupStageLabel(it.stage) } ?: "-"}")
+            appendLine("更新时间：${current?.let { formatRecordTime(it.updatedAt) } ?: "-"}")
+            if (!current?.detail.isNullOrBlank()) {
+                appendLine("说明：${friendlySetupDetail(current!!.detail)}")
+            }
+            appendLine()
+            appendLine("=== 日志（级别：${logSnapshot?.configuredLevel ?: "-"}）===")
+            append(logSnapshot?.content?.ifBlank { "（无该级别日志）" } ?: "")
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(exportText.toByteArray(Charsets.UTF_8))
+                        } ?: error("无法写入目标文件")
+                    }
+                }.isSuccess
+                notice = if (ok) "日志已导出。" else "导出日志失败，请重试。"
+            }
+        }
+    }
+
+    GlassScaffold(title = "安装详情", onBack = onBack) {
+        if (current == null) {
+            ListGroup { EmptyState("未找到该安装记录。") }
+            return@GlassScaffold
+        }
+
+        if (notice.isNotBlank()) {
+            SetupNotice("提示", notice)
+        }
+
+        TraditionalDetailTable(
+            rows = listOf(
+                "任务类型" to setupTaskTitle(current),
+                "当前状态" to taskStateLabel(current.state),
+                "执行阶段" to firstSetupStageLabel(current.stage),
+                "更新时间" to formatRecordTime(current.updatedAt),
+                "任务标识" to current.id,
+            ),
+            summary = friendlySetupDetail(current.detail),
+            isError = current.state == "failed",
+        )
+
+        if (current.state in setOf("failed", "interrupted", "cancelled")) {
+            GlassPrimaryButton(
+                text = if (busy) "正在重试…" else "重试此任务",
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    notice = ""
+                    scope.launch {
+                        try {
+                            val resumed = withContext(Dispatchers.IO) {
+                                requireNotNull(
+                                    manager.resume(current.id, preferences.githubMirror, preferences.npmRegistry),
+                                ) { "任务记录已失效，请重新开始" }
+                            }
+                            withContext(Dispatchers.IO) { manager.run(resumed.id) }
+                            notice = "重试已完成。"
+                        } catch (error: Exception) {
+                            notice = error.message ?: "重试未完成。"
+                        } finally {
+                            busy = false
+                            reload()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (current.recoveryPath.isNotBlank()) {
+            GlassSecondaryButton(
+                text = "恢复更新前版本",
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    notice = ""
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { manager.restoreRecovery(current.recoveryPath) }
+                            notice = "已恢复更新前版本。"
+                        } catch (error: Exception) {
+                            notice = error.message ?: "恢复失败，请重试。"
+                        } finally {
+                            busy = false
+                            reload()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        LogDetailSection(
+            snapshot = logSnapshot,
+            onExport = { exportLauncher.launch("stsync-install-${current.id.take(8)}.txt") },
+        )
+    }
+}
+
+@Composable
+fun RuntimeRecordDetailPage(
+    taskId: String,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var task by remember { mutableStateOf<RuntimeTask?>(null) }
+    var logSnapshot by remember { mutableStateOf<TaskLogSnapshot?>(null) }
+    var notice by remember { mutableStateOf("") }
+
+    LaunchedEffect(taskId) {
+        task = runCatching {
+            withContext(Dispatchers.IO) {
+                RuntimeStore(context.applicationContext, "embedded").tasks().firstOrNull { it.id == taskId }
+            }
+        }.getOrNull()
+        logSnapshot = runCatching {
+            withContext(Dispatchers.IO) { AppLogStore.read(context, "runtime:$taskId") }
+        }.getOrNull()
+    }
+
+    val current = task
+    val exportText = remember(current, logSnapshot) {
+        buildString {
+            appendLine("=== ST-Sync 运行记录详情 ===")
+            appendLine("操作名称：${current?.let(::runtimeTaskTitle) ?: "未知"}")
+            appendLine("任务标识：$taskId")
+            appendLine("当前状态：${current?.let { taskStateLabel(it.state) } ?: "未知"}")
+            appendLine("开始时间：${current?.let { formatRecordTime(it.submittedAt) } ?: "-"}")
+            appendLine("更新时间：${current?.let { formatRecordTime(it.updatedAt) } ?: "-"}")
+            if (!current?.detail.isNullOrBlank()) {
+                appendLine("说明：${friendlySetupDetail(current!!.detail)}")
+            }
+            appendLine()
+            appendLine("=== 日志（级别：${logSnapshot?.configuredLevel ?: "-"}）===")
+            append(logSnapshot?.content?.ifBlank { "（无该级别日志）" } ?: "")
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(exportText.toByteArray(Charsets.UTF_8))
+                        } ?: error("无法写入目标文件")
+                    }
+                }.isSuccess
+                notice = if (ok) "日志已导出。" else "导出日志失败，请重试。"
+            }
+        }
+    }
+
+    GlassScaffold(title = "运行详情", onBack = onBack) {
+        if (current == null) {
+            ListGroup { EmptyState("未找到该运行记录。") }
+            return@GlassScaffold
+        }
+
+        if (notice.isNotBlank()) {
+            SetupNotice("提示", notice)
+        }
+
+        TraditionalDetailTable(
+            rows = listOf(
+                "操作名称" to runtimeTaskTitle(current),
+                "当前状态" to taskStateLabel(current.state),
+                "开始时间" to formatRecordTime(current.submittedAt),
+                "更新时间" to formatRecordTime(current.updatedAt),
+                "任务标识" to current.id,
+            ),
+            summary = friendlySetupDetail(current.detail),
+            isError = current.state == "failed",
+        )
+
+        LogDetailSection(
+            snapshot = logSnapshot,
+            onExport = { exportLauncher.launch("stsync-runtime-${current.id.take(8)}.txt") },
+        )
+    }
+}
+
+@Composable
+private fun TraditionalDetailTable(
+    rows: List<Pair<String, String>>,
+    summary: String,
+    isError: Boolean,
+) {
+    val palette = LocalGlassPalette.current
+    SectionHeader("基本信息")
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        rows.forEach { (label, value) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    modifier = Modifier.padding(end = 12.dp),
+                )
+                SelectionContainer {
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textPrimary,
+                    )
+                }
+            }
+        }
+        if (summary.isNotBlank()) {
+            RowDivider()
+            SelectionContainer {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isError) palette.danger else palette.textPrimary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogDetailSection(
+    snapshot: TaskLogSnapshot?,
+    onExport: () -> Unit,
+) {
+    val palette = LocalGlassPalette.current
+    val enabled = snapshot?.loggingEnabled == true
+    val content = snapshot?.content.orEmpty()
+
+    SectionHeader(if (enabled) "任务日志（${snapshot?.configuredLevel ?: "ERROR"}）" else "任务日志")
+
+    if (!enabled) {
+        SetupNotice(
+            title = "未记录日志",
+            detail = "该记录期间未开启日志记录，可在「设置 → 记录与日志」中开启。",
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                .padding(12.dp),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = content.ifBlank { "本次记录未产生 ${snapshot?.configuredLevel ?: "ERROR"} 及以上级别日志。" },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = if (content.isBlank()) palette.textSecondary else palette.textPrimary,
+                )
+            }
+        }
+    }
+
+    GlassSecondaryButton(
+        text = "导出日志 (.txt)",
+        enabled = enabled,
+        onClick = onExport,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
