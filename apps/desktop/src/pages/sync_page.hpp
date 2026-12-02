@@ -39,7 +39,7 @@ class SyncPage : public Page {
 public:
     explicit SyncPage(QWidget* parent = nullptr);
 
-    QString pageTitle() const override { return QStringLiteral("设备与同步"); }
+    QString pageTitle() const override { return QStringLiteral("同步"); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("sync"); }
     QWidget* primaryAction() override;

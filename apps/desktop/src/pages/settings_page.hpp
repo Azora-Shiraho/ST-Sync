@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QVector>
+#include <functional>
 
 #include "engine/profile.hpp"
 #include "pages/page.hpp"
@@ -36,7 +37,7 @@ class SettingsPage : public Page {
 public:
     explicit SettingsPage(QWidget* parent = nullptr, const QString& profile_file = QString());
 
-    QString pageTitle() const override { return QStringLiteral("应用设置"); }
+    QString pageTitle() const override { return QStringLiteral("设置"); }
     QString pageSubtitle() const override { return QString(); }
     QString pageKey() const override { return QStringLiteral("settings"); }
     QWidget* primaryAction() override { return m_onboardingReady ? m_saveButton : nullptr; }
@@ -80,7 +81,7 @@ private:
     void showValidation();
     void clearValidation();
 
-    SegmentedControl* m_colorPresetControl = nullptr;
+    std::function<void(int)> m_setColorPresetIndex;
     SegmentedControl* m_themeControl = nullptr;
     SegmentedControl* m_motionControl = nullptr;
     SegmentedControl* m_transparencyControl = nullptr;

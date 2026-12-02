@@ -55,7 +55,7 @@ private:
 
 SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     setAccessibleName(QStringLiteral("主导航"));
-    setAccessibleDescription(QStringLiteral("酒馆、同步、设置。使用上下方向键切换页面。"));
+    setAccessibleDescription(QStringLiteral("酒馆、同步、环境、设置。使用上下方向键切换页面。"));
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setAttribute(Qt::WA_Hover, true);
@@ -229,18 +229,9 @@ void SidebarNav::setConnection(const QString& text, StatusPill::Tone tone) {
 }
 
 void SidebarNav::updateProfileElide() {
-    const Theme& theme = Theme::instance();
-    const int available = qMax(theme.scaled(60.0), width() - theme.scaled(72.0));
-    const QFontMetricsF metrics(theme.fontMono());
-    if (m_profilePathFull.isEmpty()) {
-        m_profilePath->clear();
-        m_profilePath->setToolTip(QString());
-        m_profilePath->hide();
-        return;
-    }
-    m_profilePath->show();
-    m_profilePath->setText(metrics.elidedText(m_profilePathFull, Qt::ElideMiddle, available));
-    m_profilePath->setToolTip(m_profilePathFull);
+    m_profilePath->clear();
+    m_profilePath->hide();
+    m_profileName->setToolTip(m_profilePathFull);
 }
 
 void SidebarNav::relayoutItems() {
@@ -252,25 +243,15 @@ void SidebarNav::relayoutItems() {
     double top = headerBottom + theme.scaled(theme.tokens().spaceSm);
     const double itemHeight = theme.scaled(theme.tokens().navItemHeight);
     const double maxTop = footerTop - theme.scaled(theme.tokens().spaceSm);
-    const int groupHeight = qMax(theme.scaled(24.0), m_primaryGroup->sizeHint().height() + theme.scaled(6.0));
-    const bool showGroups = m_items.size() > 3;
-    m_primaryGroup->setVisible(showGroups);
-    m_preferencesGroup->setVisible(showGroups);
-    if (showGroups) {
-        m_primaryGroup->setGeometry(margin + theme.scaled(4.0), static_cast<int>(top),
-            qMax(0, width() - 2 * margin), groupHeight);
-        top += groupHeight;
-    }
+    m_primaryGroup->hide();
+    m_preferencesGroup->hide();
     const double firstTop = top;
     for (int index = 0; index < m_items.size(); ++index) {
         Item& item = m_items[index];
         if (index == 3) {
-            top += theme.scaled(theme.tokens().spaceMd);
-            m_preferencesGroup->setGeometry(margin + theme.scaled(4.0), static_cast<int>(top),
-                qMax(0, width() - 2 * margin), groupHeight);
-            top += groupHeight;
+            top += theme.scaled(theme.tokens().spaceLg);
         }
-        item.rect = QRectF(margin, top, qMax(0, width() - 2 * margin), itemHeight - 2.0);
+        item.rect = QRectF(margin, top, qMax(0, width() - 2 * margin), itemHeight - 4.0);
         top += itemHeight;
     }
     m_itemArea = QRectF(margin, firstTop,
@@ -316,15 +297,20 @@ void SidebarNav::paintEvent(QPaintEvent* event) {
     const QColor sidebarTone = withAlpha(t.sidebar, t.materialAlpha);
     painter.fillRect(rect(), sidebarTone);
 
-    // Selection indicator: one spring, moved from its live position.
+    // Subtle hairline separator between primary group (酒馆·同步·环境) and 设置.
+    if (m_items.size() > 3) {
+        const double sepY = m_items[3].rect.top() - theme.scaled(theme.tokens().spaceLg) * 0.5;
+        painter.fillRect(QRectF(m_itemArea.left() + 6.0, sepY, qMax(0.0, m_itemArea.width() - 12.0), 1.0),
+                         t.border);
+    }
+
+    // Selection indicator: one spring-driven tinted pill.
     if (!m_items.isEmpty()) {
         const double itemHeight = theme.scaled(t.navItemHeight);
         const double y = indicatorTop(m_indicatorIndex);
-        const QRectF indicator(m_itemArea.left(), y, m_itemArea.width(), itemHeight - 2.0);
+        const QRectF indicator(m_itemArea.left(), y, m_itemArea.width(), itemHeight - 4.0);
         painter.setPen(Qt::NoPen);
-        // Neutral selection surface: the accent lives in the left bar and the
-        // label colour, so a whole saturated block never dominates the sidebar.
-        painter.setBrush(blend(t.sidebar, t.neutralSoft, 1.0));
+        painter.setBrush(t.accentSoft);
         painter.drawRoundedRect(indicator, t.radiusControl, t.radiusControl);
     }
 
@@ -343,28 +329,18 @@ void SidebarNav::paintEvent(QPaintEvent* event) {
             painter.drawRoundedRect(item.rect, t.radiusControl, t.radiusControl);
         }
 
-        if (selected) {
-            // Selection is expressed by a bar, a tinted surface and weight, so
-            // it never depends on color alone.
-            const QRectF bar(item.rect.left() + 1.0, item.rect.top() + 8.0, 3.0,
-                             qMax(6.0, item.rect.height() - 16.0));
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(t.accent);
-            painter.drawRoundedRect(bar, 1.5, 1.5);
-        }
-
         QFont font = theme.fontBody();
         if (selected) {
-            font.setWeight(QFont::Medium);
+            font.setWeight(QFont::DemiBold);
         }
-        QColor color = selected ? t.accent : t.textPrimary;
+        QColor color = selected ? t.accent : t.textSecondary;
         if (!isEnabled()) {
             color = t.textDisabled;
         }
-        const int inset = theme.scaled(t.spaceMd) + (selected ? theme.scaled(2.0) : 0.0);
+        const int inset = theme.scaled(t.spaceMd);
         const QPixmap pixmap = iconPixmap(item.icon, t.iconMd, color, devicePixelRatioF());
         paintIconText(painter, item.rect.adjusted(inset, 0, -theme.scaled(t.spaceSm), 0), pixmap, true,
-                      item.title, font, color, Qt::AlignLeft | Qt::AlignVCenter, theme.scaled(8),
+                      item.title, font, color, Qt::AlignLeft | Qt::AlignVCenter, theme.scaled(10),
                       true);
     }
 

@@ -160,7 +160,6 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_profilePill = new StatusPill(profileHeader);
     profileHeaderLayout->addWidget(m_profilePill, 0, Qt::AlignVCenter);
     profileCard->body()->addWidget(profileHeader);
-    profileCard->body()->addWidget(new Divider(profileCard));
 
     m_pathValue = new Label(QString(), TextRole::kPath, profileCard);
     m_pathValue->setSelectable(true);
@@ -194,11 +193,10 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     processHeaderLayout->addStretch(1);
     m_processPill = new StatusPill(processHeader);
     processHeaderLayout->addWidget(m_processPill, 0, Qt::AlignVCenter);
-    m_servicePill = new StatusPill(processHeader);
-    processHeaderLayout->addWidget(m_servicePill, 0, Qt::AlignVCenter);
     processCard->body()->addWidget(processHeader);
-    processCard->body()->addWidget(new Divider(processCard));
 
+    m_servicePill = new StatusPill(processCard);
+    m_servicePill->hide();
     m_processDetail = new Label(QString(), TextRole::kSecondary, processCard);
     m_processDetail->setWordWrap(true);
     m_processDetail->setSelectable(true);
@@ -221,7 +219,11 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     processLayout->addWidget(m_openButton);
     processLayout->addWidget(m_stopButton);
 #ifdef STSYNC_ISOLATED_CONTINUITY_CANDIDATE
-    processLayout->addWidget(m_managedStart);
+    if (qEnvironmentVariable("STSYNC_UI_PREVIEW") == QStringLiteral("1")) {
+        processLayout->addWidget(m_managedStart);
+    } else {
+        m_managedStart->hide();
+    }
 #else
     m_managedStart->hide();
 #endif

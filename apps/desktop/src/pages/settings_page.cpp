@@ -7,6 +7,9 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLineEdit>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QToolTip>
 #include "runtime/app_state_paths.hpp"
 #include <QStringList>
@@ -82,6 +85,123 @@ QWidget* settingRow(const QString& label, const QString& hint, QWidget* control,
     return row;
 }
 
+// Circular color swatch row matching Android's AppearanceSettingsPage:
+// 5 crisp circles with a checkmark inside the selected swatch (zero double-circle clutter).
+class ColorSwatchPicker final : public QWidget {
+public:
+    explicit ColorSwatchPicker(std::function<void(int)> onSelected, QWidget* parent = nullptr)
+        : QWidget(parent), m_onSelected(std::move(onSelected)) {
+        setCursor(Qt::PointingHandCursor);
+        setMouseTracking(true);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        connect(&Theme::instance(), &Theme::changed, this, [this] {
+            updateGeometry();
+            update();
+        });
+    }
+
+    void setCurrentIndex(int index) {
+        const int clamped = qBound(0, index, 4);
+        if (m_current == clamped) return;
+        m_current = clamped;
+        update();
+    }
+
+    QSize sizeHint() const override {
+        const int d = Theme::instance().scaled(28.0);
+        const int gap = Theme::instance().scaled(10.0);
+        return QSize(5 * d + 4 * gap + 4, d + 4);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        const bool dark = theme.isDark();
+        const QColor swatches[5] = {
+            dark ? QColor(0x6B, 0x9B, 0xFF) : QColor(0x2B, 0x5C, 0xE6),
+            dark ? QColor(0x8C, 0x96, 0xFF) : QColor(0x5B, 0x65, 0xDC),
+            dark ? QColor(0x65, 0xC4, 0xA8) : QColor(0x2F, 0x7D, 0x6D),
+            dark ? QColor(0xEC, 0x8B, 0x6F) : QColor(0xB8, 0x50, 0x35),
+            dark ? QColor(0xE4, 0xE6, 0xEB) : QColor(0x22, 0x25, 0x2A),
+        };
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        for (int i = 0; i < 5; ++i) {
+            const QRectF r = swatchRect(i);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(swatches[i]);
+            painter.drawEllipse(r);
+            if (i == m_hover && i != m_current) {
+                QPen ring(theme.tokens().borderStrong);
+                ring.setWidthF(1.5);
+                painter.setPen(ring);
+                painter.setBrush(Qt::NoBrush);
+                painter.drawEllipse(r.adjusted(-1.0, -1.0, 1.0, 1.0));
+            }
+            if (i == m_current) {
+                const bool lightFill = swatches[i].lightnessF() > 0.62;
+                QPen checkPen(lightFill ? QColor(0x14, 0x16, 0x1A) : QColor(0xFF, 0xFF, 0xFF));
+                checkPen.setWidthF(2.2);
+                checkPen.setCapStyle(Qt::RoundCap);
+                checkPen.setJoinStyle(Qt::RoundJoin);
+                painter.setPen(checkPen);
+                painter.setBrush(Qt::NoBrush);
+                QPainterPath path;
+                path.moveTo(r.left() + r.width() * 0.27, r.top() + r.height() * 0.52);
+                path.lineTo(r.left() + r.width() * 0.44, r.top() + r.height() * 0.69);
+                path.lineTo(r.left() + r.width() * 0.74, r.top() + r.height() * 0.34);
+                painter.drawPath(path);
+            }
+        }
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override {
+        const int idx = indexAt(event->position());
+        if (idx != m_hover) {
+            m_hover = idx;
+            static const char* kNames[5] = {"默认方案", "月白靛蓝", "青瓷苔绿", "陶土琥珀", "极简石墨"};
+            setToolTip(idx >= 0 ? QString::fromUtf8(kNames[idx]) : QString());
+            update();
+        }
+    }
+
+    void leaveEvent(QEvent*) override {
+        if (m_hover != -1) {
+            m_hover = -1;
+            update();
+        }
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton) {
+            const int idx = indexAt(event->position());
+            if (idx >= 0 && idx != m_current) {
+                m_current = idx;
+                update();
+                if (m_onSelected) m_onSelected(idx);
+            }
+        }
+    }
+
+private:
+    QRectF swatchRect(int index) const {
+        const double d = Theme::instance().scaled(28.0);
+        const double gap = Theme::instance().scaled(10.0);
+        return QRectF(2.0 + index * (d + gap), (height() - d) / 2.0, d, d);
+    }
+
+    int indexAt(const QPointF& pos) const {
+        for (int i = 0; i < 5; ++i) {
+            if (swatchRect(i).adjusted(-3.0, -3.0, 3.0, 3.0).contains(pos)) return i;
+        }
+        return -1;
+    }
+
+    std::function<void(int)> m_onSelected;
+    int m_current = 0;
+    int m_hover = -1;
+};
+
 }  // namespace
 
 SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
@@ -141,23 +261,17 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         QStringLiteral("外观"),
         QString(),
         nullptr, card));
-    card->body()->addWidget(new Divider(card));
 
-    m_colorPresetControl = new SegmentedControl(card);
-    m_colorPresetControl->addSegment(QStringLiteral("默认方案"));
-    m_colorPresetControl->addSegment(QStringLiteral("月白靛蓝"));
-    m_colorPresetControl->addSegment(QStringLiteral("青瓷苔绿"));
-    m_colorPresetControl->addSegment(QStringLiteral("陶土琥珀"));
-    m_colorPresetControl->addSegment(QStringLiteral("极简石墨"));
-    connect(m_colorPresetControl, &SegmentedControl::currentChanged, this, [this](int index) {
-        if (m_updating) {
-            return;
-        }
-        AppSettings::instance().setColorPreset(static_cast<ColorPreset>(index));
-    });
+    auto* swatchPicker = new ColorSwatchPicker(
+        [this](int index) {
+            if (m_updating) return;
+            AppSettings::instance().setColorPreset(static_cast<ColorPreset>(index));
+        },
+        card);
+    m_setColorPresetIndex = [swatchPicker](int index) { swatchPicker->setCurrentIndex(index); };
     card->body()->addWidget(settingRow(QStringLiteral("配色方案"),
                                        QString(),
-                                       m_colorPresetControl, card));
+                                       swatchPicker, card));
 
     m_themeControl = new SegmentedControl(card);
     m_themeControl->addSegment(QStringLiteral("跟随系统"));
@@ -841,8 +955,8 @@ void SettingsPage::syncFromSettings() {
     const AppSettings& settings = AppSettings::instance();
     const bool previous = m_updating;
     m_updating = true;
-    if (m_colorPresetControl != nullptr) {
-        m_colorPresetControl->setCurrentIndex(static_cast<int>(settings.colorPreset()));
+    if (m_setColorPresetIndex) {
+        m_setColorPresetIndex(static_cast<int>(settings.colorPreset()));
     }
     m_themeControl->setCurrentIndex(static_cast<int>(settings.themeMode()));
     m_motionControl->setCurrentIndex(static_cast<int>(settings.motionOverride()));

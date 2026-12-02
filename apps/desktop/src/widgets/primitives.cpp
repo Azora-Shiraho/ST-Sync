@@ -556,13 +556,7 @@ void Card::paintEvent(QPaintEvent*) {
     const ThemeTokens& t = Theme::instance().tokens();
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -1.5);
-
-    if (m_elevated) {
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(withAlpha(QColor(0x14, 0x1D, 0x33), 0.08));
-        painter.drawRoundedRect(r.adjusted(0, 1.5, 0, 1.5), t.radiusLayer, t.radiusLayer);
-    }
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 
     painter.setBrush(withAlpha(m_elevated ? t.surfaceRaised : t.surface, t.materialAlpha));
     QPen pen(t.border);

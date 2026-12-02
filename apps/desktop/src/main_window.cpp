@@ -654,9 +654,10 @@ void MainWindow::buildUi() {
     m_sidebar = new SidebarNav(m_splitter);
     m_sidebar->addItem(Icon::kTavern, QStringLiteral("酒馆"));
     m_sidebar->addItem(Icon::kSync, QStringLiteral("同步"));
+    m_sidebar->addItem(Icon::kInstall, QStringLiteral("环境"));
     m_sidebar->addItem(Icon::kNavigationSettings, QStringLiteral("设置"));
     connect(m_sidebar, &SidebarNav::currentChanged, this, [this](int index) {
-        const int targetPage = index == 0 ? 0 : (index == 1 ? 2 : 3);
+        const int targetPage = index == 0 ? 0 : (index == 1 ? 2 : (index == 2 ? 1 : 3));
         if (targetPage == m_stack->currentIndex()) {
             return;
         }
@@ -905,7 +906,7 @@ void MainWindow::switchToPage(int index, bool animate) {
         pageAt(index)->activate();
         emit pageActivationProfiled(index, activation.nsecsElapsed());
     });
-    const int sidebarIndex = (index == 0 || index == 1) ? 0 : (index == 2 ? 1 : 2);
+    const int sidebarIndex = index == 0 ? 0 : (index == 1 ? 2 : (index == 2 ? 1 : 3));
     if (m_sidebar->currentIndex() != sidebarIndex) m_sidebar->setCurrentIndex(sidebarIndex);
     if (!animationEnabled() || !animate) return;
     // Fading a page re-renders its entire table/form subtree on every frame.
@@ -945,7 +946,6 @@ void MainWindow::showPageByKey(const QString& key) {
     for (int i = 0; i < m_pages.size(); ++i) {
         if (m_pages.at(i)->pageKey() == key) {
             switchToPage(i, true);
-            m_sidebar->setCurrentIndex(i);
             return;
         }
     }

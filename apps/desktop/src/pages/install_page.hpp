@@ -42,7 +42,7 @@ class InstallPage : public Page {
 public:
     explicit InstallPage(QWidget* parent = nullptr);
 
-    QString pageTitle() const override { return QStringLiteral("安装与更新"); }
+    QString pageTitle() const override { return QStringLiteral("环境"); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("install"); }
     QWidget* primaryAction() override { return hasInstallationContext() ? m_installButton : nullptr; }

@@ -50,30 +50,30 @@ struct ThemeTokens {
     QColor neutralSoft;
     QColor scrollThumb;
 
-    // Spacing scale: 4, 8, 12, 16, 24, 32 logical pixels.
+    // Spacing scale: 4, 8, 12, 20, 24, 32 logical pixels.
     int spaceXs = 4;
     int spaceSm = 8;
     int spaceMd = 12;
-    int spaceLg = 16;
+    int spaceLg = 20;
     int spaceXl = 24;
     int spaceXxl = 32;
 
     // Layout metrics.
-    int contentMargin = 28;
-    int sidebarWidth = 224;
-    int sidebarMin = 180;
-    int sidebarMax = 320;
-    int toolbarHeight = 68;
-    int rowHeight = 36;
-    int navItemHeight = 44;
+    int contentMargin = 32;
+    int sidebarWidth = 228;
+    int sidebarMin = 188;
+    int sidebarMax = 300;
+    int toolbarHeight = 64;
+    int rowHeight = 38;
+    int navItemHeight = 46;
     int detailWidth = 380;
-    int taskCollapsedHeight = 46;
+    int taskCollapsedHeight = 44;
     int taskExpandedHeight = 236;
     int controlHeight = 38;
     int controlHeightCompact = 32;
 
-    double radiusControl = 10.0;
-    double radiusLayer = 16.0;
+    double radiusControl = 12.0;
+    double radiusLayer = 20.0;
     double radiusPill = 999.0;
 
     // Icon optical sizes: 14 / 16 / 20 logical pixels.

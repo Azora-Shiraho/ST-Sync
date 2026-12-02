@@ -123,8 +123,7 @@ void ContextToolbar::setContext(const QString& title, const QString& subtitle,
 void ContextToolbar::setPage(const QString& title, const QString& subtitle) {
     m_title->setText(title);
     m_subtitle->setText(subtitle);
-    // Reserve the caption row even for pages without a subtitle.
-    m_subtitle->show();
+    m_subtitle->setVisible(!subtitle.isEmpty());
     updateHeight();
 }
 
@@ -204,7 +203,7 @@ void ContextToolbar::updateHeight() {
     if (m_title != nullptr) {
         topHeight += m_title->sizeHint().height();
     }
-    if (m_subtitle != nullptr) {
+    if (m_subtitle != nullptr && m_subtitle->isVisible()) {
         topHeight += qMax(m_subtitle->sizeHint().height(), m_subtitle->fontMetrics().height())
                      + theme.scaled(2.0);
     }
@@ -215,8 +214,8 @@ void ContextToolbar::updateHeight() {
     int toolCount = 0;
     for (int i = 0; i < m_toolRow->count(); ++i) {
         if (QLayoutItem* item = m_toolRow->itemAt(i)) {
-            if (!item->isEmpty()) {
-                toolsWidth += item->sizeHint().width();
+            if (QWidget* w = item->widget(); w != nullptr && !w->isHidden()) {
+                toolsWidth += w->sizeHint().width();
                 ++toolCount;
             }
         }
@@ -224,14 +223,20 @@ void ContextToolbar::updateHeight() {
     if (toolCount > 1) {
         toolsWidth += (toolCount - 1) * m_toolRow->spacing();
     }
-    const int actionWidth = qMax(theme.scaled(120.0),
-                                 inner - toolsWidth - theme.scaled(theme.tokens().spaceSm));
-    const int actionHeight =
-        qMax(m_secondarySlot->heightForWidth(actionWidth),
-             theme.scaled(theme.tokens().controlHeightCompact));
-    m_actionHost->setFixedHeight(actionHeight);
-    const int total =
-        margins.top() + margins.bottom() + topHeight + m_root->spacing() + actionHeight;
+    const bool hasActionRow = !m_secondary.isEmpty() || toolCount > 0;
+    m_actionHost->setVisible(hasActionRow);
+    int actionHeight = 0;
+    if (hasActionRow) {
+        const int actionWidth = qMax(theme.scaled(120.0),
+                                     inner - toolsWidth - theme.scaled(theme.tokens().spaceSm));
+        actionHeight = qMax(m_secondarySlot->heightForWidth(actionWidth),
+                            theme.scaled(theme.tokens().controlHeightCompact));
+        m_actionHost->setFixedHeight(actionHeight);
+    } else {
+        m_actionHost->setFixedHeight(0);
+    }
+    const int total = margins.top() + margins.bottom() + topHeight +
+                      (hasActionRow ? m_root->spacing() + actionHeight : 0);
     if (height() != total) {
         setFixedHeight(total);
     }
@@ -254,15 +259,8 @@ void ContextToolbar::paintEvent(QPaintEvent*) {
     const ThemeTokens& t = theme.tokens();
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, false);
-    painter.fillRect(rect(), withAlpha(t.toolbar, t.materialAlpha));
-
-    // A soft scroll edge replaces a hard divider: content scrolls under the
-    // floating chrome and only the overlap area is masked.
-    const int edge = qMax(2, theme.scaled(6.0));
-    QLinearGradient gradient(0, height() - edge, 0, height());
-    gradient.setColorAt(0.0, withAlpha(t.border, 0.0));
-    gradient.setColorAt(1.0, withAlpha(t.border, 0.85));
-    painter.fillRect(QRect(0, height() - edge, width(), edge), gradient);
+    painter.fillRect(rect(), t.window);
+    painter.fillRect(QRect(0, height() - 1, width(), 1), t.border);
 }
 
 }  // namespace stsync::desktop
