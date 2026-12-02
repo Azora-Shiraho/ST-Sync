@@ -499,12 +499,12 @@ fun AppBottomNavigation(
 ) {
     val palette = LocalGlassPalette.current
     val material = LocalUiMaterial.current
-    val items = listOf("tavern" to "酒馆", "devices" to "同步", "settings" to "设置")
+    val items = listOf("tavern" to "酒馆", "devices" to "同步", "runtime" to "环境", "settings" to "设置")
 
     if (material == UiMaterial.Glass) {
         val inSettings = selected == "settings" || selected == "activity"
         val reducedMotion = LocalReducedMotion.current
-        val activeItems = if (inSettings) items else listOf("tavern" to "酒馆", "devices" to "同步")
+        val activeItems = if (inSettings) items else listOf("tavern" to "酒馆", "devices" to "同步", "runtime" to "环境")
         val selectedIndex = activeItems.indexOfFirst { (key, _) ->
             selected == key || (key == "settings" && selected == "activity")
         }.coerceAtLeast(0)
@@ -518,7 +518,6 @@ fun AppBottomNavigation(
             },
             label = "liquid-nav-merge",
         )
-        val pillWidth = androidx.compose.ui.unit.lerp(196.dp, 244.dp, mergeProgress)
 
         var isInteracting by remember { mutableStateOf(false) }
         var dragIndex by remember { mutableStateOf(selectedIndex.toFloat()) }
@@ -563,10 +562,13 @@ fun AppBottomNavigation(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
+            val splitWidth = minOf(236.dp, (maxWidth - 72.dp).coerceAtLeast(180.dp))
+            val mergedWidth = minOf(284.dp, maxWidth)
+            val pillWidth = androidx.compose.ui.unit.lerp(splitWidth, mergedWidth, mergeProgress)
             val centerX = ((maxWidth - pillWidth) / 2f).coerceAtLeast(0.dp)
             val pillX = androidx.compose.ui.unit.lerp(0.dp, centerX, mergeProgress)
 
-            // Primary pill: left-aligned (2 tabs) in 酒馆/同步, smoothly glides to center (3 tabs) in 设置
+            // Primary pill: left-aligned (3 tabs) in 酒馆/同步/环境, smoothly glides to center (4 tabs) in 设置
             LiquidGlassContainer(
                 shape = CircleShape,
                 cornerRadius = 30.dp,
@@ -823,6 +825,19 @@ private fun TabGlyph(section: String, selected: Boolean) {
                 )
                 drawLine(color, Offset(size.width * 0.18f, size.height * 0.45f), Offset(size.width * 0.82f, size.height * 0.45f), stroke)
                 drawLine(color, Offset(size.width * 0.5f, size.height * 0.45f), Offset(size.width * 0.5f, size.height * 0.85f), stroke)
+            }
+            "runtime" -> {
+                val stroke = size.minDimension * 0.09f
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(size.width * 0.16f, size.height * 0.18f),
+                    size = Size(size.width * 0.68f, size.height * 0.64f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension * 0.10f),
+                    style = Stroke(stroke),
+                )
+                drawLine(color, Offset(size.width * 0.30f, size.height * 0.38f), Offset(size.width * 0.44f, size.height * 0.50f), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(color, Offset(size.width * 0.44f, size.height * 0.50f), Offset(size.width * 0.30f, size.height * 0.62f), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(color, Offset(size.width * 0.50f, size.height * 0.62f), Offset(size.width * 0.68f, size.height * 0.62f), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
             }
             else -> drawSettingsGlyph(color)
         }

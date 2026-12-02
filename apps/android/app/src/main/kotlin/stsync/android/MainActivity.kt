@@ -45,6 +45,7 @@ import stsync.android.ui.AppearanceSettingsPage
 import stsync.android.ui.DeviceDetailPage
 import stsync.android.ui.DevicePage
 import stsync.android.ui.DiagnosticsPage
+import stsync.android.ui.EnvironmentHomePage
 import stsync.android.ui.GlassTheme
 import stsync.android.ui.liquidBackdropSource
 import stsync.android.ui.ReceivePage
@@ -142,6 +143,9 @@ class MainActivity : ComponentActivity() {
             var developerModeEnabled by remember {
                 mutableStateOf(preferences.developerModeEnabled)
             }
+            var runtimeMode by remember {
+                mutableStateOf(preferences.runtimeMode)
+            }
             val node = nodeModel.node
             GlassTheme(material = uiMaterial, colorPreset = colorPreset, themeMode = themeMode) {
                 var section by rememberSaveable {
@@ -150,6 +154,9 @@ class MainActivity : ComponentActivity() {
                 var tavernWizardVisible by rememberSaveable { mutableStateOf(false) }
                 val deviceStack = rememberSaveable(saver = routeStackSaver()) {
                     mutableStateListOf("devices")
+                }
+                val runtimeStack = rememberSaveable(saver = routeStackSaver()) {
+                    mutableStateListOf("runtime")
                 }
                 val activityStack = rememberSaveable(saver = routeStackSaver()) {
                     mutableStateListOf("activity")
@@ -164,6 +171,7 @@ class MainActivity : ComponentActivity() {
                 val push by node.push.stateFlow.collectAsState()
 
                 val currentStack = when (section) {
+                    "runtime" -> runtimeStack
                     "activity" -> activityStack
                     "settings" -> settingsStack
                     else -> deviceStack
@@ -187,6 +195,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             val currentRoute = if (section == "tavern") "tavern" else currentStack.lastOrNull() ?: when (section) {
+                                "runtime" -> "runtime"
                                 "activity" -> "activity"
                                 "settings" -> "settings"
                                 else -> "devices"
@@ -243,60 +252,8 @@ class MainActivity : ComponentActivity() {
                                             },
                                         )
                                     }
-                                    "activity" -> when (parsed.first) {
-                                        "task" -> TaskDetailPage(
-                                            node = node,
-                                            taskId = parsed.second,
-                                            onBack = { pop(activityStack) },
-                                            onOpenDevice = { peer ->
-                                                if (peer.isNotEmpty()) deviceStack.add(route("device-detail", peer))
-                                                section = "devices"
-                                            },
-                                        )
-                                        else -> ActivityPage(
-                                            node = node,
-                                            onOpenTask = { taskId -> activityStack.add(route("task", taskId)) },
-                                            onRefresh = {
-                                                node.push.loadLocalTasks()
-                                                node.push.queryRemoteTasks()
-                                            },
-                                        )
-                                    }
-                                    else -> when (parsed.first) {
-                                        "appearance" -> AppearanceSettingsPage(
-                                            colorPreset = colorPreset,
-                                            onColorPresetChange = { chosen ->
-                                                colorPreset = chosen
-                                                preferences.colorPreset = chosen.key
-                                            },
-                                            themeMode = themeMode,
-                                            onThemeModeChange = { chosen ->
-                                                themeMode = chosen
-                                                preferences.themeMode = chosen.key
-                                            },
-                                            liquidGlassEnabled = uiMaterial == UiMaterial.Glass,
-                                            onLiquidGlassChange = { enabled ->
-                                                uiMaterial = if (enabled) UiMaterial.Glass else UiMaterial.Classic
-                                                preferences.material = if (enabled) AppPreferences.MATERIAL_GLASS else AppPreferences.MATERIAL_CLASSIC
-                                            },
-                                            onOpenSystemAccessibility = {
-                                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                            },
-                                            onBack = { pop(settingsStack) },
-                                        )
-                                        "accessibility" -> AccessibilitySettingsPage(
-                                            onBack = { pop(settingsStack) },
-                                            onOpenSystemSettings = {
-                                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                            },
-                                        )
-                                        "embedded" -> stsync.android.ui.EmbeddedSettingsPage(
-                                            node = node,
-                                            operations = tavernOperations,
-                                            onOpenDevices = { section = "devices" },
-                                            onBack = { pop(settingsStack) },
-                                        )
-                                        "runtime" -> RuntimeSettingsPage(
+                                    "runtime" -> when (parsed.first) {
+                                        "termux" -> RuntimeSettingsPage(
                                             status = termuxStatus,
                                             proxyStatus = termuxProxyState,
                                             tavernStatus = termuxTavernState,
@@ -421,6 +378,67 @@ class MainActivity : ComponentActivity() {
                                                     },
                                                 )
                                             },
+                                            onBack = { pop(runtimeStack) },
+                                        )
+                                        else -> EnvironmentHomePage(
+                                            runtimeMode = runtimeMode,
+                                            onSelectRuntimeMode = { mode ->
+                                                runtimeMode = mode
+                                                preferences.runtimeMode = mode
+                                            },
+                                            termuxStatus = termuxStatus,
+                                            termuxProxyStatus = termuxProxyState,
+                                            onOpenTermux = { runtimeStack.add("termux") },
+                                        )
+                                    }
+                                    "activity" -> when (parsed.first) {
+                                        "task" -> TaskDetailPage(
+                                            node = node,
+                                            taskId = parsed.second,
+                                            onBack = { pop(activityStack) },
+                                            onOpenDevice = { peer ->
+                                                if (peer.isNotEmpty()) deviceStack.add(route("device-detail", peer))
+                                                section = "devices"
+                                            },
+                                        )
+                                        else -> ActivityPage(
+                                            node = node,
+                                            onOpenTask = { taskId -> activityStack.add(route("task", taskId)) },
+                                            onRefresh = {
+                                                node.push.loadLocalTasks()
+                                                node.push.queryRemoteTasks()
+                                            },
+                                        )
+                                    }
+                                    else -> when (parsed.first) {
+                                        "appearance" -> AppearanceSettingsPage(
+                                            colorPreset = colorPreset,
+                                            onColorPresetChange = { chosen ->
+                                                colorPreset = chosen
+                                                preferences.colorPreset = chosen.key
+                                            },
+                                            themeMode = themeMode,
+                                            onThemeModeChange = { chosen ->
+                                                themeMode = chosen
+                                                preferences.themeMode = chosen.key
+                                            },
+                                            liquidGlassEnabled = uiMaterial == UiMaterial.Glass,
+                                            onLiquidGlassChange = { enabled ->
+                                                uiMaterial = if (enabled) UiMaterial.Glass else UiMaterial.Classic
+                                                preferences.material = if (enabled) AppPreferences.MATERIAL_GLASS else AppPreferences.MATERIAL_CLASSIC
+                                            },
+                                            onBack = { pop(settingsStack) },
+                                        )
+                                        "accessibility" -> AccessibilitySettingsPage(
+                                            onBack = { pop(settingsStack) },
+                                            onOpenSystemSettings = {
+                                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                            },
+                                        )
+                                        "embedded" -> stsync.android.ui.EmbeddedSettingsPage(
+                                            node = node,
+                                            operations = tavernOperations,
+                                            onOpenDevices = { section = "devices" },
                                             onBack = { pop(settingsStack) },
                                         )
                                         "activity" -> ActivityPage(
@@ -456,6 +474,9 @@ class MainActivity : ComponentActivity() {
                                                     },
                                                 )
                                             },
+                                            onOpenSystemAccessibility = {
+                                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                            },
                                         )
                                     }
                                 }
@@ -469,6 +490,7 @@ class MainActivity : ComponentActivity() {
                         val atRoot = when (section) {
                             "tavern" -> !tavernWizardVisible
                             "devices" -> deviceStack.size <= 1
+                            "runtime" -> runtimeStack.size <= 1
                             "settings" -> settingsStack.size <= 1
                             else -> false
                         }
@@ -488,6 +510,7 @@ class MainActivity : ComponentActivity() {
                         val atRoot = when (section) {
                             "tavern" -> !tavernWizardVisible
                             "devices" -> deviceStack.size <= 1
+                            "runtime" -> runtimeStack.size <= 1
                             "settings" -> settingsStack.size <= 1
                             else -> false
                         }

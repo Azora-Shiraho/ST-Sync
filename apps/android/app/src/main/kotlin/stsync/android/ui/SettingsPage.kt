@@ -37,6 +37,7 @@ fun SettingsHomePage(
     liquidGlassEnabled: Boolean,
     onOpen: (String) -> Unit,
     onOpenSystemPermissions: () -> Unit = {},
+    onOpenSystemAccessibility: () -> Unit = {},
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val preferences = androidx.compose.runtime.remember(context) { stsync.android.AppPreferences(context.applicationContext) }
@@ -72,17 +73,17 @@ fun SettingsHomePage(
             )
         }
 
-        SectionHeader("运行与同步")
+        SectionHeader("系统")
         ListGroup {
             ListRow(
-                title = "Termux 模式",
-                onClick = { onOpen("runtime") },
+                title = "应用权限",
+                onClick = onOpenSystemPermissions,
                 trailing = { TrailingChevron() },
             )
             RowDivider()
             ListRow(
-                title = "应用权限",
-                onClick = onOpenSystemPermissions,
+                title = "辅助功能",
+                onClick = onOpenSystemAccessibility,
                 trailing = { TrailingChevron() },
             )
         }
@@ -143,7 +144,6 @@ fun AppearanceSettingsPage(
     onThemeModeChange: (ThemeMode) -> Unit,
     liquidGlassEnabled: Boolean,
     onLiquidGlassChange: (Boolean) -> Unit,
-    onOpenSystemAccessibility: () -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = LocalGlassPalette.current
@@ -212,15 +212,6 @@ fun AppearanceSettingsPage(
                     }) else null,
                 )
             }
-        }
-
-        SectionHeader("辅助功能")
-        ListGroup {
-            ListRow(
-                title = "系统辅助功能",
-                onClick = onOpenSystemAccessibility,
-                trailing = { TrailingChevron() },
-            )
         }
     }
 

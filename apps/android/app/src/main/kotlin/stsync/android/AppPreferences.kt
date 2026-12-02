@@ -40,6 +40,12 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_NPM_REGISTRY, "https://registry.npmjs.org").orEmpty()
         set(value) { prefs.edit().putString(KEY_NPM_REGISTRY, value.trim()).apply() }
 
+    var runtimeMode: String
+        get() = prefs.getString(KEY_RUNTIME_MODE, RUNTIME_EMBEDDED) ?: RUNTIME_EMBEDDED
+        set(value) {
+            prefs.edit().putString(KEY_RUNTIME_MODE, value).apply()
+        }
+
     companion object {
         const val KEY_MATERIAL = "ui.material"
         const val MATERIAL_GLASS = "glass"
@@ -57,5 +63,10 @@ class AppPreferences(context: Context) {
         const val KEY_DEVELOPER_MODE = "dev.enabled"
         const val KEY_GITHUB_MIRROR = "install.githubMirror"
         const val KEY_NPM_REGISTRY = "install.npmRegistry"
+        const val KEY_RUNTIME_MODE = "runtime.mode"
+        const val RUNTIME_EMBEDDED = "embedded"
+        const val RUNTIME_TERMUX = "termux"
+        const val RUNTIME_SHIZUKU = "shizuku"
+        const val RUNTIME_ROOT = "root"
     }
 }
