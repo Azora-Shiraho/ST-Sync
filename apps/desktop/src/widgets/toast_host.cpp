@@ -9,6 +9,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 
 #include "app/spring.hpp"
 #include "app/theme.hpp"
@@ -65,15 +66,14 @@ public:
         m_effect->setOpacity(0.0);
         setGraphicsEffect(m_effect);
 
-        m_opacity.setResponse(0.16);
-        m_opacity.setDampingRatio(1.0);
-        m_opacity.setImmediate(theme.reduceMotion());
-        connect(&m_opacity, &SpringAnimator::valueChanged, this, [this](double value) {
-            if (m_effect != nullptr) {
-                m_effect->setOpacity(std::clamp(value, 0.0, 1.0));
-            }
+        m_progress.setResponse(0.28);
+        m_progress.setDampingRatio(0.86);
+        m_progress.setImmediate(theme.reduceMotion());
+        connect(&m_progress, &SpringAnimator::valueChanged, this, [this](double value) {
+            m_currentProgress = value;
+            applyVisualProgress();
         });
-        connect(&m_opacity, &SpringAnimator::finished, this, [this] {
+        connect(&m_progress, &SpringAnimator::finished, this, [this] {
             if (m_closing && m_onDismissed) {
                 auto cb = std::move(m_onDismissed);
                 cb(this);
@@ -86,18 +86,38 @@ public:
         connect(m_timer, &QTimer::timeout, this, [this] { dismiss(); });
         m_timer->start();
 
-        m_opacity.jumpTo(0.0);
-        m_opacity.animateTo(1.0);
-        if (theme.reduceMotion() && m_effect != nullptr) {
-            m_effect->setOpacity(1.0);
-        }
-
+        m_progress.jumpTo(0.0);
+        m_currentProgress = 0.0;
         connect(&Theme::instance(), &Theme::changed, this, [this] { update(); });
         adjustSize();
     }
 
     void setOnDismissed(std::function<void(ToastCard*)> callback) {
         m_onDismissed = std::move(callback);
+    }
+
+    void setTargetPosition(const QPoint& pos) {
+        m_targetPos = pos;
+        applyVisualProgress();
+    }
+
+    void playEnter() {
+        if (Theme::instance().reduceMotion()) {
+            m_progress.jumpTo(1.0);
+            m_currentProgress = 1.0;
+            applyVisualProgress();
+            return;
+        }
+        m_progress.setResponse(0.28);
+        m_progress.setDampingRatio(0.86);
+        m_progress.jumpTo(0.0);
+        m_currentProgress = 0.0;
+        applyVisualProgress();
+        QTimer::singleShot(16, this, [this] {
+            if (!m_closing) {
+                m_progress.animateTo(1.0);
+            }
+        });
     }
 
     void dismiss() {
@@ -111,7 +131,9 @@ public:
             }
             return;
         }
-        m_opacity.animateTo(0.0);
+        m_progress.setResponse(0.22);
+        m_progress.setDampingRatio(1.0);
+        m_progress.animateTo(0.0);
     }
 
 protected:
@@ -134,7 +156,6 @@ protected:
         const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -2.0);
         const double radius = 16.0;
 
-        // Subtle floating shadow so the card separates cleanly from page cards underneath.
         painter.setPen(Qt::NoPen);
         painter.setBrush(withAlpha(QColor(0, 0, 0), theme.isDark() ? 0.36 : 0.10));
         painter.drawRoundedRect(r.adjusted(0.0, 2.0, 0.0, 2.0), radius, radius);
@@ -170,9 +191,23 @@ protected:
     }
 
 private:
+    void applyVisualProgress() {
+        const double clamped = std::clamp(m_currentProgress, 0.0, 1.0);
+        if (m_effect != nullptr) {
+            m_effect->setOpacity(clamped);
+        }
+        const Theme& theme = Theme::instance();
+        const int dx = static_cast<int>(std::lround((1.0 - m_currentProgress) * theme.scaled(36.0)));
+        const int dy = static_cast<int>(std::lround((1.0 - clamped) * theme.scaled(8.0)));
+        move(m_targetPos.x() + dx, m_targetPos.y() + dy);
+        update();
+    }
+
     ToastTone m_tone = ToastTone::kInfo;
     QGraphicsOpacityEffect* m_effect = nullptr;
-    SpringAnimator m_opacity;
+    SpringAnimator m_progress;
+    double m_currentProgress = 0.0;
+    QPoint m_targetPos;
     QTimer* m_timer = nullptr;
     bool m_closing = false;
     std::function<void(ToastCard*)> m_onDismissed;
@@ -206,11 +241,12 @@ void ToastHost::notify(const QString& title, const QString& detail, ToastTone to
 
     auto* card = new ToastCard(shownTitle, shownDetail, tone, this);
     card->setOnDismissed([this](ToastCard* finished) { removeCard(finished); });
-    card->show();
     m_cards.append(card);
     QWidget::show();
-    raise();
     reposition();
+    card->show();
+    card->playEnter();
+    raise();
 }
 
 void ToastHost::removeCard(ToastCard* card) {
@@ -232,6 +268,8 @@ void ToastHost::reposition() {
     const Theme& theme = Theme::instance();
     const int margin = theme.scaled(20.0);
     const int gap = theme.scaled(10.0);
+    const int slidePadX = theme.scaled(42.0);
+    const int slidePadY = theme.scaled(12.0);
     int totalHeight = 0;
     int maxWidth = 0;
     for (ToastCard* card : m_cards) {
@@ -241,15 +279,15 @@ void ToastHost::reposition() {
     }
     totalHeight += qMax(0, static_cast<int>(m_cards.size()) - 1) * gap;
 
-    const int hostW = maxWidth + 4;
-    const int hostH = totalHeight + 4;
-    const int x = qMax(margin, p->width() - hostW - margin);
-    const int y = qMax(margin, p->height() - hostH - m_bottomOffset);
+    const int hostW = maxWidth + slidePadX + 4;
+    const int hostH = totalHeight + slidePadY + 4;
+    const int x = qMax(0, p->width() - maxWidth - margin - 2);
+    const int y = qMax(margin, p->height() - totalHeight - m_bottomOffset - 2);
     setGeometry(x, y, hostW, hostH);
 
     int cursorY = 2;
     for (ToastCard* card : m_cards) {
-        card->move(hostW - card->width() - 2, cursorY);
+        card->setTargetPosition(QPoint(2, cursorY));
         cursorY += card->height() + gap;
     }
     raise();
