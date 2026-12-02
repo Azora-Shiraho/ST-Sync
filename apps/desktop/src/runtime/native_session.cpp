@@ -1570,9 +1570,21 @@ bool NativeSession::bootstrap_control_publication_allowed(p::MessageType type,
 
 bool NativeSession::bootstrap_publication_allowed(const NativeShareMapping& mapping,
     const p::BootstrapMessage& request, QString* error) const {
-    // Source sealing does not waive the final joint release/negotiation gate.
-    if(!p::bootstrap_negotiated(advertised_capabilities(),m_remote_capabilities,request.version))
-        return reject_bootstrap_publication(error,QStringLiteral("完整接续尚未通过双端正式验收，未开放发布。"));
+    // Notice: callers such as send_share_control() already hold the exclusive
+    // lock on NativeShareStore's file. Calling advertised_capabilities() here
+    // would re-enter m_shares->any_active() -> lock_native_store() and fail on
+    // Windows non-reentrant file locks! Compute local capability without
+    // re-locking the store when `mapping.active` is already verified.
+    p::CapabilitySet localCaps;
+    if (mapping.active && m_shares != nullptr) {
+#if defined(STSYNC_ISOLATED_CONTINUITY_CANDIDATE) || defined(STSYNC_BOOTSTRAP_V2_STOPPED_ENABLED)
+        localCaps.add(p::capability::kInstanceBootstrapV2);
+#endif
+    } else {
+        localCaps = advertised_capabilities();
+    }
+    if (!p::bootstrap_negotiated(localCaps, m_remote_capabilities, request.version))
+        return reject_bootstrap_publication(error, QStringLiteral("当前连接不支持此版本的初始化传输，请检查双方版本。"));
     if (m_stopped_capture) return m_bootstrap && same_native_share_grant(mapping, m_bootstrap_mapping) && same_bootstrap_binding(request, m_bootstrap_prepare);
     if (m_bootstrap_live_hold) {
         if(!m_bootstrap)return reject_bootstrap_publication(error,QStringLiteral("尚无完整捕获副本。"));

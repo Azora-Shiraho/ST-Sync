@@ -100,8 +100,14 @@ fun ComputerInitializationContent(
         }
         error = ""
         runCatching {
+            val availableBytes = runCatching {
+                android.os.StatFs(context.filesDir.absolutePath).availableBytes
+            }.getOrDefault(4L * 1024L * 1024L * 1024L)
+            val reserveBytes = 512L * 1024L * 1024L
+            val maxBudget = 8L * 1024L * 1024L * 1024L
+            val budgetBytes = (availableBytes - reserveBytes).coerceIn(1024L * 1024L * 1024L, maxBudget)
             submitted = node.bootstrap.start(expected.mappingId, expected.rootId, "",
-                BootstrapProtocol.categories, 1024L * 1024L * 1024L, scopeConfirmed = true, version = 2)
+                BootstrapProtocol.categories, budgetBytes, scopeConfirmed = true, version = 2)
         }.onFailure { error = it.message ?: "暂时无法同步"; submitted = "" }
     }
     if (!BootstrapProtocol.ENABLED) {
