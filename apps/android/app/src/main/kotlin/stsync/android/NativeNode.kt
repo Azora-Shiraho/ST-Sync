@@ -85,7 +85,21 @@ class NativeNode(private val context: Context) : AutoCloseable {
     fun sharedName(peer: String): String = shares.grant(peer)?.name ?: "尚未选择"
     fun sharedPath(peer: String): String = shares.displayPath(peer) ?: sharedName(peer)
     fun hasShare(peer: String): Boolean = shares.grant(peer) != null
-    fun peerName(id: String): String = names.getString(id, "已保存的电脑") ?: "已保存的电脑"
+    fun peerName(id: String): String {
+        val alias = names.getString("alias:$id", null)?.trim()
+        if (!alias.isNullOrEmpty()) return alias
+        val raw = (names.getString(id, "已保存的电脑") ?: "已保存的电脑").trim()
+        return raw.removeSuffix(" · st-sync").removeSuffix("· st-sync").trim().ifEmpty { "已保存的电脑" }
+    }
+
+    @Synchronized
+    fun setPeerAlias(peer: String, alias: String) {
+        val trimmed = alias.trim()
+        names.edit().apply {
+            if (trimmed.isEmpty()) remove("alias:$peer") else putString("alias:$peer", trimmed)
+        }.apply()
+        state.value = state.value.copy(sharesRevision = state.value.sharesRevision + 1)
+    }
 
     // Last successful connection time, kept next to the display name.
     fun lastSeen(peer: String): String {

@@ -1,16 +1,16 @@
 #include "widgets/task_center.hpp"
 
+#include <QClipboard>
 #include <QDateTime>
 #include <QDialog>
-#include <QDialogButtonBox>
 #include <QEnterEvent>
 #include <QEvent>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProgressBar>
-#include <QPushButton>
 #include <QScrollArea>
 #include <QShowEvent>
 #include <QTimer>
@@ -20,6 +20,8 @@
 #include <cmath>
 
 #include "app/theme.hpp"
+#include "runtime/user_error.hpp"
+#include "widgets/toast_host.hpp"
 
 namespace stsync::desktop {
 namespace {
@@ -130,36 +132,277 @@ private:
     double m_phase = 0.0;
 };
 
-// Result dialog: paths and error text stay selectable and copyable.
-void showResult(QWidget* parent, const TaskEntry& entry) {
-    QDialog dialog(parent);
-    dialog.setWindowTitle(QStringLiteral("任务结果 · %1").arg(entry.title));
-    dialog.resize(640, 420);
+// Modern live-updating task detail sheet: shows workflow timeline, active stage,
+// and structured fault diagnostics (step, cause, error code) when a failure occurs.
+class TaskDetailDialog final : public QDialog {
+public:
+    TaskDetailDialog(TaskCenter* center, QString taskId, QWidget* parent)
+        : QDialog(parent), m_center(center), m_taskId(std::move(taskId)) {
+        setWindowTitle(QStringLiteral("任务详情"));
+        setAttribute(Qt::WA_DeleteOnClose);
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        resize(qMax(540, theme.scaled(520.0)), qMax(460, theme.scaled(440.0)));
+        setStyleSheet(QStringLiteral("QDialog { background: %1; }")
+                          .arg(t.window.name(QColor::HexArgb)));
 
-    auto* layout = new QVBoxLayout(&dialog);
-    const Theme& theme = Theme::instance();
-    layout->setContentsMargins(theme.scaled(theme.tokens().spaceLg), theme.scaled(theme.tokens().spaceLg),
-                               theme.scaled(theme.tokens().spaceLg), theme.scaled(theme.tokens().spaceLg));
-    layout->setSpacing(theme.scaled(theme.tokens().spaceMd));
-    layout->addWidget(new Label(entry.title, TextRole::kSection, &dialog));
+        auto* outer = new QVBoxLayout(this);
+        outer->setContentsMargins(theme.scaled(t.spaceLg), theme.scaled(t.spaceLg),
+                                  theme.scaled(t.spaceLg), theme.scaled(t.spaceLg));
+        outer->setSpacing(theme.scaled(t.spaceMd));
 
-    auto* text = new SelectableText(&dialog);
-    text->setContent(entry.resultText.isEmpty() ? entry.detail : entry.resultText);
-    layout->addWidget(text, 1);
+        // Top summary card
+        auto* summaryCard = new Card(this);
+        auto* titleRow = new QWidget(summaryCard);
+        auto* titleLayout = new QHBoxLayout(titleRow);
+        titleLayout->setContentsMargins(0, 0, 0, 0);
+        titleLayout->setSpacing(theme.scaled(t.spaceSm));
+        m_title = new Label(QString(), TextRole::kTitle, titleRow);
+        titleLayout->addWidget(m_title, 1);
+        m_statusPill = new StatusPill(titleRow);
+        titleLayout->addWidget(m_statusPill, 0, Qt::AlignVCenter);
+        summaryCard->body()->addWidget(titleRow);
 
-    auto* buttons = new QDialogButtonBox(&dialog);
-    QPushButton* copyButton = buttons->addButton(QStringLiteral("复制全部"),
-                                                 QDialogButtonBox::ActionRole);
-    QObject::connect(copyButton, &QPushButton::clicked, text, [text] {
-        text->selectAll();
-        text->copy();
-    });
-    QPushButton* closeButton = buttons->addButton(QStringLiteral("关闭"),
-                                                 QDialogButtonBox::RejectRole);
-    QObject::connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::reject);
-    layout->addWidget(buttons);
-    dialog.exec();
-}
+        m_currentDetail = new Label(QString(), TextRole::kSecondary, summaryCard);
+        m_currentDetail->setWordWrap(true);
+        summaryCard->body()->addWidget(m_currentDetail);
+
+        m_progress = new QProgressBar(summaryCard);
+        m_progress->setTextVisible(false);
+        m_progress->setFixedHeight(theme.scaled(5.0));
+        summaryCard->body()->addWidget(m_progress);
+        outer->addWidget(summaryCard);
+
+        // Structured error card (shown only on failure)
+        m_errorCard = new Card(this);
+        m_errorCard->setStyleSheet(
+            QStringLiteral("Card { background: %1; border: 1px solid %2; border-radius: 16px; }")
+                .arg(t.dangerSoft.name(QColor::HexArgb), t.danger.name(QColor::HexArgb)));
+        auto* errHeader = new QWidget(m_errorCard);
+        auto* errHeaderLayout = new QHBoxLayout(errHeader);
+        errHeaderLayout->setContentsMargins(0, 0, 0, 0);
+        errHeaderLayout->setSpacing(theme.scaled(t.spaceSm));
+        m_errorStepLabel = new Label(QString(), TextRole::kDanger, errHeader);
+        QFont errFont = theme.fontBody();
+        errFont.setWeight(QFont::DemiBold);
+        m_errorStepLabel->setFont(errFont);
+        errHeaderLayout->addWidget(m_errorStepLabel, 1);
+        m_errorCodePill = new StatusPill(errHeader);
+        errHeaderLayout->addWidget(m_errorCodePill, 0, Qt::AlignVCenter);
+        m_errorCard->body()->addWidget(errHeader);
+
+        m_errorReasonLabel = new Label(QString(), TextRole::kBody, m_errorCard);
+        m_errorReasonLabel->setWordWrap(true);
+        m_errorReasonLabel->setSelectable(true);
+        m_errorCard->body()->addWidget(m_errorReasonLabel);
+        m_errorCard->hide();
+        outer->addWidget(m_errorCard);
+
+        // Workflow steps timeline card
+        auto* scroll = new QScrollArea(this);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"
+                                             "QScrollArea > QWidget > QWidget { background: transparent; }"));
+        auto* stagesCard = new Card(scroll);
+        stagesCard->body()->addWidget(new SectionHeader(QStringLiteral("执行流程"), QString(), nullptr, stagesCard));
+        m_stagesContainer = new QWidget(stagesCard);
+        m_stagesLayout = new QVBoxLayout(m_stagesContainer);
+        m_stagesLayout->setContentsMargins(0, 0, 0, 0);
+        m_stagesLayout->setSpacing(theme.scaled(t.spaceSm));
+        stagesCard->body()->addWidget(m_stagesContainer);
+        stagesCard->body()->addStretch(1);
+        scroll->setWidget(stagesCard);
+        outer->addWidget(scroll, 1);
+
+        // Footer
+        auto* footer = new QWidget(this);
+        auto* footerLayout = new QHBoxLayout(footer);
+        footerLayout->setContentsMargins(0, 0, 0, 0);
+        footerLayout->setSpacing(theme.scaled(t.spaceSm));
+        auto* copyBtn = new Button(QStringLiteral("复制诊断信息"), footer);
+        copyBtn->setVariant(Button::Variant::kSecondary);
+        copyBtn->setIcon(Icon::kCopy);
+        connect(copyBtn, &QAbstractButton::clicked, this, [this, copyBtn] {
+            QGuiApplication::clipboard()->setText(buildDiagnosticText());
+            ToastHost::show(copyBtn, QStringLiteral("已复制诊断信息"), QString(), ToastTone::kSuccess);
+        });
+        auto* closeBtn = new Button(QStringLiteral("关闭"), footer);
+        closeBtn->setVariant(Button::Variant::kPrimary);
+        connect(closeBtn, &QAbstractButton::clicked, this, &QDialog::accept);
+        footerLayout->addWidget(copyBtn);
+        footerLayout->addStretch(1);
+        footerLayout->addWidget(closeBtn);
+        outer->addWidget(footer);
+
+        connect(m_center, &TaskCenter::taskUpdated, this, [this](const QString& updatedId) {
+            if (updatedId == m_taskId) {
+                refreshFromEntry();
+            }
+        });
+        refreshFromEntry();
+    }
+
+private:
+    void refreshFromEntry() {
+        const TaskEntry* entry = m_center != nullptr ? m_center->findEntry(m_taskId) : nullptr;
+        if (entry == nullptr) {
+            return;
+        }
+        m_snapshot = *entry;
+        m_title->setText(entry->title);
+        const StateVisual visual = visualFor(entry->state);
+        m_statusPill->setStatus(visual.icon, visual.text, visual.tone);
+        m_currentDetail->setText(entry->detail);
+        m_currentDetail->setVisible(!entry->detail.isEmpty());
+
+        const bool running = entry->state == TaskState::kRunning || entry->state == TaskState::kQueued;
+        m_progress->setVisible(running);
+        if (running) {
+            if (entry->progress < 0) {
+                m_progress->setRange(0, 0);
+            } else {
+                m_progress->setRange(0, 100);
+                m_progress->setValue(std::clamp(entry->progress, 0, 100));
+            }
+        }
+
+        // Error card
+        const bool isFailed = entry->state == TaskState::kFailed || entry->state == TaskState::kRetryNeeded;
+        if (isFailed) {
+            const QString rawErr = !entry->resultText.isEmpty() ? entry->resultText : entry->detail;
+            const auto classified = classify_user_error(rawErr);
+            const QString code = !entry->errorCode.isEmpty() ? entry->errorCode : classified.code;
+            QString stepName = entry->errorStep;
+            if (stepName.isEmpty()) {
+                for (const TaskStageEntry& s : entry->stages) {
+                    if (s.state == TaskState::kFailed) {
+                        stepName = s.title;
+                        break;
+                    }
+                }
+            }
+            m_errorStepLabel->setText(stepName.isEmpty()
+                                          ? QStringLiteral("执行中断")
+                                          : QStringLiteral("出错步骤：%1").arg(stepName));
+            m_errorCodePill->setStatus(Icon::kAlert, code, StatusPill::Tone::kDanger);
+            const QString reason = !rawErr.isEmpty() ? rawErr : classified.summary;
+            m_errorReasonLabel->setText(reason);
+            m_errorCard->show();
+        } else {
+            m_errorCard->hide();
+        }
+
+        // Rebuild steps timeline
+        while (QLayoutItem* item = m_stagesLayout->takeAt(0)) {
+            if (QWidget* w = item->widget()) w->deleteLater();
+            delete item;
+        }
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+
+        QVector<TaskStageEntry> displayStages = entry->stages;
+        if (displayStages.isEmpty()) {
+            TaskStageEntry single;
+            single.title = entry->title;
+            single.state = entry->state;
+            single.detail = entry->detail;
+            displayStages.append(single);
+        }
+
+        for (int i = 0; i < displayStages.size(); ++i) {
+            const TaskStageEntry& st = displayStages.at(i);
+            const StateVisual sv = visualFor(st.state);
+            auto* row = new QWidget(m_stagesContainer);
+            auto* rowLayout = new QHBoxLayout(row);
+            rowLayout->setContentsMargins(theme.scaled(6.0), theme.scaled(6.0),
+                                          theme.scaled(6.0), theme.scaled(6.0));
+            rowLayout->setSpacing(theme.scaled(t.spaceMd));
+
+            auto* badge = new QLabel(QString::number(i + 1), row);
+            badge->setAlignment(Qt::AlignCenter);
+            badge->setFixedSize(theme.scaled(24.0), theme.scaled(24.0));
+            const QColor badgeBg = st.state == TaskState::kSucceeded ? t.successSoft
+                                   : st.state == TaskState::kRunning ? t.accentSoft
+                                   : st.state == TaskState::kFailed  ? t.dangerSoft
+                                                                     : t.surfaceSunken;
+            const QColor badgeFg = st.state == TaskState::kSucceeded ? t.success
+                                   : st.state == TaskState::kRunning ? t.accent
+                                   : st.state == TaskState::kFailed  ? t.danger
+                                                                     : t.textSecondary;
+            badge->setStyleSheet(
+                QStringLiteral("QLabel { background: %1; color: %2; border-radius: 12px; font-weight: 600; }")
+                    .arg(badgeBg.name(QColor::HexArgb), badgeFg.name(QColor::HexArgb)));
+            rowLayout->addWidget(badge, 0, Qt::AlignTop);
+
+            auto* textCol = new QVBoxLayout();
+            textCol->setContentsMargins(0, 0, 0, 0);
+            textCol->setSpacing(theme.scaled(2.0));
+            auto* stepTitle = new Label(st.title, TextRole::kBody, row);
+            if (st.state == TaskState::kRunning || st.state == TaskState::kFailed) {
+                QFont f = theme.fontBody();
+                f.setWeight(QFont::DemiBold);
+                stepTitle->setFont(f);
+            }
+            textCol->addWidget(stepTitle);
+            if (!st.detail.isEmpty()) {
+                auto* stepDetail = new Label(st.detail, TextRole::kCaption, row);
+                stepDetail->setWordWrap(true);
+                stepDetail->setSelectable(true);
+                textCol->addWidget(stepDetail);
+            }
+            rowLayout->addLayout(textCol, 1);
+
+            auto* pill = new StatusPill(row);
+            pill->setStatus(sv.icon, sv.text, sv.tone);
+            rowLayout->addWidget(pill, 0, Qt::AlignVCenter);
+            m_stagesLayout->addWidget(row);
+        }
+    }
+
+    QString buildDiagnosticText() const {
+        QStringList lines;
+        lines.append(QStringLiteral("任务：%1 (%2)").arg(m_snapshot.title, m_snapshot.id));
+        lines.append(QStringLiteral("状态：%1").arg(visualFor(m_snapshot.state).text));
+        if (!m_snapshot.errorStep.isEmpty()) {
+            lines.append(QStringLiteral("出错步骤：%1").arg(m_snapshot.errorStep));
+        }
+        const QString rawErr = !m_snapshot.resultText.isEmpty() ? m_snapshot.resultText : m_snapshot.detail;
+        if (m_snapshot.state == TaskState::kFailed || !m_snapshot.errorCode.isEmpty()) {
+            const auto classified = classify_user_error(rawErr);
+            const QString code = !m_snapshot.errorCode.isEmpty() ? m_snapshot.errorCode : classified.code;
+            lines.append(QStringLiteral("故障代码：%1").arg(code));
+        }
+        if (!rawErr.isEmpty()) {
+            lines.append(QStringLiteral("详细信息：%1").arg(rawErr));
+        }
+        if (!m_snapshot.stages.isEmpty()) {
+            lines.append(QStringLiteral("执行步骤："));
+            for (int i = 0; i < m_snapshot.stages.size(); ++i) {
+                const auto& s = m_snapshot.stages.at(i);
+                lines.append(QStringLiteral("  %1. [%2] %3 %4")
+                                 .arg(i + 1)
+                                 .arg(visualFor(s.state).text, s.title, s.detail)
+                                 .trimmed());
+            }
+        }
+        return lines.join(QLatin1Char('\n'));
+    }
+
+    TaskCenter* m_center = nullptr;
+    QString m_taskId;
+    TaskEntry m_snapshot;
+    Label* m_title = nullptr;
+    StatusPill* m_statusPill = nullptr;
+    Label* m_currentDetail = nullptr;
+    QProgressBar* m_progress = nullptr;
+    Card* m_errorCard = nullptr;
+    Label* m_errorStepLabel = nullptr;
+    StatusPill* m_errorCodePill = nullptr;
+    Label* m_errorReasonLabel = nullptr;
+    QWidget* m_stagesContainer = nullptr;
+    QVBoxLayout* m_stagesLayout = nullptr;
+};
 
 }  // namespace
 
@@ -197,10 +440,9 @@ TaskRow::TaskRow(const TaskEntry& entry, QWidget* parent) : QWidget(parent) {
     m_status = new StatusPill(this);
     layout->addWidget(m_status, 0, Qt::AlignVCenter);
 
-    m_resultButton = new Button(QStringLiteral("查看结果"), this);
-    m_resultButton->setVariant(Button::Variant::kSecondary);
+    m_resultButton = new Button(QStringLiteral("查看详情"), this);
+    m_resultButton->setVariant(Button::Variant::kGhost);
     m_resultButton->setCompact(true);
-    m_resultButton->setIcon(Icon::kExternal);
     layout->addWidget(m_resultButton, 0, Qt::AlignVCenter);
 
     m_cancelButton = new Button(QString(), this);
@@ -236,9 +478,7 @@ void TaskRow::setEntry(const TaskEntry& entry) {
         }
         progress->setVisible(entry.state == TaskState::kRunning);
     }
-    const bool finished = entry.state == TaskState::kSucceeded || entry.state == TaskState::kFailed ||
-                          entry.state == TaskState::kCancelled || entry.state == TaskState::kRetryNeeded;
-    m_resultButton->setVisible(finished);
+    m_resultButton->setVisible(true);
     m_cancelButton->setVisible(entry.state == TaskState::kQueued || entry.state == TaskState::kRunning);
     update();
 }
@@ -314,7 +554,9 @@ TaskCenter::TaskCenter(QWidget* parent) : QWidget(parent) {
     headerLayout->addWidget(m_headerIndicator, 0, Qt::AlignVCenter);
     m_summary = new Label(QString(), TextRole::kBody, m_header);
     m_summary->setObjectName(QStringLiteral("taskCenterSummary"));
-    headerLayout->addWidget(m_summary, 1);
+    headerLayout->addWidget(m_summary, 0, Qt::AlignVCenter);
+    m_summaryDetail = new Label(QString(), TextRole::kSecondary, m_header);
+    headerLayout->addWidget(m_summaryDetail, 1, Qt::AlignVCenter);
 
     m_spinTimer = new QTimer(this);
     m_spinTimer->setInterval(16);
@@ -470,13 +712,14 @@ QString TaskCenter::summaryText() const {
     if (m_entries.isEmpty()) {
         return QStringLiteral("暂无任务");
     }
+    if (m_expanded) {
+        return active > 0 ? QStringLiteral("正在进行（%1）").arg(active)
+                          : QStringLiteral("任务记录（%1）").arg(m_entries.size());
+    }
     if (active > 0) {
         for (int i = m_entries.size() - 1; i >= 0; --i) {
             const TaskEntry& e = m_entries.at(i);
             if (e.state == TaskState::kRunning || e.state == TaskState::kQueued) {
-                if (!e.detail.isEmpty()) {
-                    return QStringLiteral("%1 · %2").arg(e.title, e.detail);
-                }
                 return e.title;
             }
         }
@@ -495,10 +738,33 @@ int TaskCenter::activeCount() const {
     return active;
 }
 
+const TaskEntry* TaskCenter::findEntry(const QString& id) const {
+    for (const TaskEntry& entry : m_entries) {
+        if (entry.id == id) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
 void TaskCenter::refreshSummary() {
     m_summary->setText(summaryText());
     const bool shouldShow = !m_entries.isEmpty();
     const bool running = activeCount() > 0;
+    QString secondaryText;
+    if (!m_expanded && running) {
+        for (int i = m_entries.size() - 1; i >= 0; --i) {
+            const TaskEntry& e = m_entries.at(i);
+            if (e.state == TaskState::kRunning || e.state == TaskState::kQueued) {
+                secondaryText = e.detail;
+                break;
+            }
+        }
+    }
+    if (m_summaryDetail != nullptr) {
+        m_summaryDetail->setText(secondaryText);
+        m_summaryDetail->setVisible(!secondaryText.isEmpty());
+    }
     bool hasFailure = false;
     for (const TaskEntry& e : m_entries) {
         if (e.state == TaskState::kFailed || e.state == TaskState::kRetryNeeded) {
@@ -506,8 +772,13 @@ void TaskCenter::refreshSummary() {
             break;
         }
     }
-    if (auto* ind = static_cast<HeaderIndicatorWidget*>(m_headerIndicator)) {
-        ind->setVisual(running, hasFailure, m_spinPhase);
+    // Hide the duplicate spinner in the header when expanded, since each running
+    // TaskRow already shows its own spinner right below.
+    if (m_headerIndicator != nullptr) {
+        m_headerIndicator->setVisible(!m_expanded);
+        if (auto* ind = static_cast<HeaderIndicatorWidget*>(m_headerIndicator)) {
+            ind->setVisual(running, hasFailure, m_spinPhase);
+        }
     }
     if (m_spinTimer != nullptr) {
         if (running && shouldShow && !Theme::instance().reduceMotion()) {
@@ -549,17 +820,12 @@ void TaskCenter::addTask(const TaskEntry& entry) {
     m_entries.append(entry);
     connect(row->cancelButton(), &QAbstractButton::clicked, this,
             [this, id = entry.id] { emit cancelRequested(id); });
-    connect(row->resultButton(), &QAbstractButton::clicked, this, [this, row] {
-        TaskEntry entryForRow;
-        for (const TaskEntry& stored : m_entries) {
-            if (stored.id == row->id()) {
-                entryForRow = stored;
-            }
-        }
-        entryForRow.resultText = row->resultText();
-        showResult(this, entryForRow);
+    connect(row->resultButton(), &QAbstractButton::clicked, this, [this, id = entry.id] {
+        auto* dialog = new TaskDetailDialog(this, id, window());
+        dialog->show();
     });
     refreshSummary();
+    emit taskUpdated(entry.id);
 }
 
 void TaskCenter::updateTask(const QString& id, TaskState state, int progress, const QString& detail,
@@ -582,6 +848,59 @@ void TaskCenter::updateTask(const QString& id, TaskState state, int progress, co
         }
     }
     refreshSummary();
+    emit taskUpdated(id);
+}
+
+void TaskCenter::setTaskStages(const QString& id, const QVector<TaskStageEntry>& stages) {
+    for (TaskEntry& stored : m_entries) {
+        if (stored.id == id) {
+            stored.stages = stages;
+            break;
+        }
+    }
+    emit taskUpdated(id);
+}
+
+void TaskCenter::updateTaskStage(const QString& id, const QString& stageId, const QString& stageTitle,
+                                 TaskState state, const QString& detail) {
+    for (TaskEntry& stored : m_entries) {
+        if (stored.id != id) continue;
+        bool found = false;
+        for (TaskStageEntry& s : stored.stages) {
+            if (s.id == stageId) {
+                if (!stageTitle.isEmpty()) s.title = stageTitle;
+                s.state = state;
+                if (!detail.isEmpty()) s.detail = detail;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            TaskStageEntry added;
+            added.id = stageId;
+            added.title = stageTitle.isEmpty() ? stageId : stageTitle;
+            added.state = state;
+            added.detail = detail;
+            stored.stages.append(added);
+        }
+        if (state == TaskState::kFailed) {
+            stored.errorStep = stageTitle.isEmpty() ? stageId : stageTitle;
+        }
+        break;
+    }
+    emit taskUpdated(id);
+}
+
+void TaskCenter::setTaskError(const QString& id, const QString& step, const QString& code,
+                              const QString& detail) {
+    for (TaskEntry& stored : m_entries) {
+        if (stored.id != id) continue;
+        if (!step.isEmpty()) stored.errorStep = step;
+        if (!code.isEmpty()) stored.errorCode = code;
+        if (!detail.isEmpty()) stored.resultText = detail;
+        break;
+    }
+    emit taskUpdated(id);
 }
 
 void TaskCenter::clearFinished() {

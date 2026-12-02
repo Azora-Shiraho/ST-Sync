@@ -20,6 +20,13 @@ namespace stsync::desktop {
 
 enum class TaskState { kQueued, kRunning, kSucceeded, kFailed, kCancelled, kRetryNeeded };
 
+struct TaskStageEntry {
+    QString id;
+    QString title;
+    TaskState state = TaskState::kQueued;
+    QString detail;
+};
+
 struct TaskEntry {
     QString id;
     QString title;
@@ -27,6 +34,9 @@ struct TaskEntry {
     QString resultText;  // full result or error text offered for copying
     TaskState state = TaskState::kQueued;
     int progress = 0;    // 0-100, or -1 for an indeterminate stage
+    QVector<TaskStageEntry> stages;
+    QString errorStep;
+    QString errorCode;
 };
 
 // One row of the task area: status text, icon, progress and a result entry.
@@ -75,6 +85,12 @@ public:
     void addTask(const TaskEntry& entry);
     void updateTask(const QString& id, TaskState state, int progress,
                     const QString& detail = QString(), const QString& resultText = QString());
+    void setTaskStages(const QString& id, const QVector<TaskStageEntry>& stages);
+    void updateTaskStage(const QString& id, const QString& stageId, const QString& stageTitle,
+                         TaskState state, const QString& detail = QString());
+    void setTaskError(const QString& id, const QString& step, const QString& code,
+                      const QString& detail = QString());
+    const TaskEntry* findEntry(const QString& id) const;
     void clearFinished();
     void clearAll();
     int taskCount() const { return m_entries.size(); }
@@ -91,6 +107,7 @@ public:
 signals:
     void expandedChanged(bool expanded);
     void cancelRequested(const QString& id);
+    void taskUpdated(const QString& id);
 
 protected:
     void mousePressEvent(QMouseEvent* event) override;
@@ -112,6 +129,7 @@ private:
     QWidget* m_header = nullptr;
     QWidget* m_headerIndicator = nullptr;
     Label* m_summary = nullptr;
+    Label* m_summaryDetail = nullptr;
     Button* m_toggle = nullptr;
     QScrollArea* m_scroll = nullptr;
     QWidget* m_list = nullptr;

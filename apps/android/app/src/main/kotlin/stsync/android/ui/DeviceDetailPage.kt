@@ -50,7 +50,10 @@ fun DeviceDetailPage(
     val palette = LocalGlassPalette.current
     val connected = status.connectedPeer == peer
     var confirmRemove by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf(false) }
+    var aliasDraft by remember { mutableStateOf("") }
     var shareError by remember { mutableStateOf<String?>(null) }
+    val displayName = remember(status.sharesRevision, peer) { node.peerName(peer) }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -60,7 +63,16 @@ fun DeviceDetailPage(
         }
     }
 
-    GlassScaffold(title = node.peerName(peer), onBack = onBack) {
+    GlassScaffold(
+        title = displayName,
+        onBack = onBack,
+        actions = {
+            GlassTextButton("备注", onClick = {
+                aliasDraft = displayName
+                showRename = true
+            })
+        },
+    ) {
         val heroShape = RoundedCornerShape(22.dp)
         val material = LocalUiMaterial.current
         val heroBg = if (material == UiMaterial.Classic) palette.solidSurface else palette.contentTint
@@ -239,6 +251,39 @@ fun DeviceDetailPage(
                 onClick = { confirmRemove = true },
             )
         }
+    }
+
+    if (showRename) {
+        AlertDialog(
+            onDismissRequest = { showRename = false },
+            title = { Text("修改设备备注") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = aliasDraft,
+                    onValueChange = { aliasDraft = it },
+                    label = { Text("备注名（留空恢复默认）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        node.setPeerAlias(peer, aliasDraft)
+                        showRename = false
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                    ),
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRename = false }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
+        )
     }
 
     if (confirmRemove) {

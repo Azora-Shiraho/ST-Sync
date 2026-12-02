@@ -1378,7 +1378,7 @@ void NativeSession::attach_bootstrap_pause(ManagedSourcePause* pause) {
 void NativeSession::reset_bootstrap_state() {
     const bool stopped = m_stopped_capture;
     m_stopped_capture = false;
-    if (stopped && m_stopped_observer) m_stopped_observer(QStringLiteral("failed"), false, QStringLiteral("初始化已中止"));
+    if (stopped && m_stopped_observer) m_stopped_observer(QStringLiteral("failed"), false, (m_local_capture_detail.isEmpty() ? QStringLiteral("初始化已取消或连接已断开") : m_local_capture_detail));
     ++m_capture_preparation_generation;
     m_prepared_capture_helper.reset();
     m_local_capture_timer.stop();
@@ -1623,6 +1623,7 @@ void NativeSession::poll_bootstrap() {
     if (!m_bootstrap_pending) { m_bootstrap_timer.stop(); return; }
     if (!m_bootstrap) { reset_bootstrap_state(); return; }
     const auto reject = [this](p::ErrorCategory category, const QString& detail) {
+        m_local_capture_detail = detail;
         if(m_local_capture&&!m_remote_capture) {
             m_local_capture_detail=detail;
             reset_bootstrap_state();return;
@@ -1637,6 +1638,14 @@ void NativeSession::poll_bootstrap() {
     };
     NativeShareMapping mapping; QString error; QJsonObject page; NativeIdentity current_identity;
     const auto snapshot = m_bootstrap_prepare.snapshot_id.empty() ? m_bootstrap->snapshot() : from_std(m_bootstrap_prepare.snapshot_id);
+    if (m_bootstrap->busy()) {
+        if (m_stopped_capture && m_stopped_observer &&
+            m_bootstrap->page(m_bootstrap_mapping, snapshot, 0, &page, &error))
+            m_stopped_observer(QStringLiteral("capturing"), true,
+                QStringLiteral("正在准备资料：已扫描 %1 项，%2 字节")
+                    .arg(page["scanned_entries"].toString(), page["scanned_bytes"].toString()));
+        return;
+    }
     if (m_state != State::Ready || !share_mapping(&mapping) ||
         !same_native_share_grant(mapping, m_bootstrap_mapping) ||
         !load_native_identity(m_path, &current_identity, &error) || !current_identity.peers.contains(peer_id()) ||

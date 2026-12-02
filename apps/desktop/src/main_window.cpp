@@ -260,26 +260,91 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
             [this](const BootstrapRunState& state) {
                 if (state.jobId.isEmpty() || state.phase == QStringLiteral("idle")) return;
                 const QString taskId = QStringLiteral("bootstrap:%1").arg(state.jobId);
+                auto localizePhase = [](const QString& phase) -> QString {
+                    if (phase == QStringLiteral("waiting_desktop_approval")) return QStringLiteral("等待电脑确认");
+                    if (phase == QStringLiteral("capturing")) return QStringLiteral("正在扫描与打包酒馆资料");
+                    if (phase == QStringLiteral("transferring")) return QStringLiteral("正在传输到手机");
+                    if (phase == QStringLiteral("complete") || phase == QStringLiteral("completed"))
+                        return QStringLiteral("初始化完成");
+                    if (phase == QStringLiteral("cancelled")) return QStringLiteral("已取消");
+                    if (phase == QStringLiteral("failed")) return QStringLiteral("初始化失败");
+                    return phase;
+                };
+                const bool isNew = m_tasks->findEntry(taskId) == nullptr;
                 TaskEntry entry;
                 entry.id = taskId;
                 entry.title = QStringLiteral("向手机初始化酒馆");
-                entry.detail = state.message.isEmpty() ? state.phase : state.message;
-                entry.state = state.phase == QStringLiteral("completed")   ? TaskState::kSucceeded
+                entry.detail = state.message.isEmpty() ? localizePhase(state.phase) : state.message;
+                entry.state = (state.phase == QStringLiteral("complete") || state.phase == QStringLiteral("completed"))
+                                  ? TaskState::kSucceeded
                               : state.phase == QStringLiteral("cancelled") ? TaskState::kCancelled
                               : state.phase == QStringLiteral("failed")    ? TaskState::kFailed
                                                                            : TaskState::kRunning;
-                entry.progress = state.progress;
-                m_tasks->addTask(entry);
+                entry.progress = state.progress > 0 ? state.progress : (entry.state == TaskState::kRunning ? -1 : 0);
+                if (isNew) {
+                    entry.stages = {
+                        {QStringLiteral("waiting_desktop_approval"), QStringLiteral("等待电脑确认"), TaskState::kQueued, {}},
+                        {QStringLiteral("capturing"), QStringLiteral("扫描与打包酒馆资料"), TaskState::kQueued, {}},
+                        {QStringLiteral("transferring"), QStringLiteral("传输资料到手机"), TaskState::kQueued, {}},
+                        {QStringLiteral("complete"), QStringLiteral("完成校验"), TaskState::kQueued, {}},
+                    };
+                    m_tasks->addTask(entry);
+                }
                 m_tasks->updateTask(taskId, entry.state, entry.progress, entry.detail);
+
+                if (state.phase == QStringLiteral("waiting_desktop_approval")) {
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("waiting_desktop_approval"), {}, TaskState::kRunning, entry.detail);
+                } else if (state.phase == QStringLiteral("capturing")) {
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("waiting_desktop_approval"), {}, TaskState::kSucceeded);
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("capturing"), {}, TaskState::kRunning, entry.detail);
+                } else if (state.phase == QStringLiteral("transferring")) {
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("waiting_desktop_approval"), {}, TaskState::kSucceeded);
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("capturing"), {}, TaskState::kSucceeded);
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("transferring"), {}, TaskState::kRunning, entry.detail);
+                } else if (state.phase == QStringLiteral("complete") || state.phase == QStringLiteral("completed")) {
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("waiting_desktop_approval"), {}, TaskState::kSucceeded);
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("capturing"), {}, TaskState::kSucceeded);
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("transferring"), {}, TaskState::kSucceeded);
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("complete"), {}, TaskState::kSucceeded, entry.detail);
+                } else if (state.phase == QStringLiteral("failed")) {
+                    QString failedStep = QStringLiteral("扫描与打包酒馆资料");
+                    if (const TaskEntry* cur = m_tasks->findEntry(taskId)) {
+                        for (const TaskStageEntry& s : cur->stages) {
+                            if (s.state == TaskState::kRunning) {
+                                failedStep = s.title;
+                                m_tasks->updateTaskStage(taskId, s.id, {}, TaskState::kFailed, entry.detail);
+                                break;
+                            }
+                        }
+                    }
+                    m_tasks->setTaskError(taskId, failedStep, QStringLiteral("ST-E4100"), entry.detail);
+                }
             });
     connect(m_connections, &NativeConnectionCoordinator::bootstrapFinished, this,
             [this](const QString& jobId, bool ok, const QString& errorCode, const QString& message) {
                 const QString taskId = QStringLiteral("bootstrap:%1").arg(jobId);
                 const TaskState st = ok ? TaskState::kSucceeded
                                         : (errorCode == QStringLiteral("cancelled") ? TaskState::kCancelled : TaskState::kFailed);
-                m_tasks->updateTask(taskId, st, ok ? 100 : -1,
-                                    ok ? QStringLiteral("手机初始化传输完成") : QStringLiteral("手机初始化未完成"),
-                                    message);
+                const QString summary = ok ? QStringLiteral("已完成")
+                                           : (st == TaskState::kCancelled ? QStringLiteral("已取消")
+                                                                          : (message.isEmpty() ? QStringLiteral("初始化失败") : message));
+                if (!ok && st == TaskState::kFailed) {
+                    QString failedStep = QStringLiteral("扫描与打包酒馆资料");
+                    if (const TaskEntry* cur = m_tasks->findEntry(taskId)) {
+                        for (const TaskStageEntry& s : cur->stages) {
+                            if (s.state == TaskState::kRunning || s.state == TaskState::kFailed) {
+                                failedStep = s.title;
+                                m_tasks->updateTaskStage(taskId, s.id, {}, TaskState::kFailed, message);
+                                break;
+                            }
+                        }
+                    }
+                    const QString code = errorCode.isEmpty() || errorCode == QStringLiteral("capture_failed")
+                                             ? QStringLiteral("ST-E4100")
+                                             : errorCode;
+                    m_tasks->setTaskError(taskId, failedStep, code, message);
+                }
+                m_tasks->updateTask(taskId, st, ok ? 100 : -1, summary, message);
                 if (m_toasts != nullptr) {
                     const ToastTone tone = ok ? ToastTone::kSuccess
                                               : (errorCode == QStringLiteral("cancelled") ? ToastTone::kWarning
@@ -318,14 +383,31 @@ void MainWindow::wireTaskController() {
                 m_tasks->updateTask(id, TaskState::kRunning, percent, detail);
             });
     connect(m_taskController, &TaskController::stage_changed, this,
-            [this](const QString& id, const QString&, TaskStageState state, const QString& detail) {
-                const TaskState mapped = state == TaskStageState::kFailed   ? TaskState::kFailed
+            [this](const QString& id, const QString& stage_id, TaskStageState state, const QString& detail) {
+                const TaskState mapped = state == TaskStageState::kSucceeded  ? TaskState::kSucceeded
+                                         : state == TaskStageState::kFailed   ? TaskState::kFailed
                                          : state == TaskStageState::kCancelled ? TaskState::kCancelled
                                                                                : TaskState::kRunning;
+                auto stageLabel = [](const QString& key) -> QString {
+                    if (key == QStringLiteral("detect_directory")) return QStringLiteral("检测目录与权限");
+                    if (key == QStringLiteral("check_tools")) return QStringLiteral("核对运行组件");
+                    if (key == QStringLiteral("fetch_launcher")) return QStringLiteral("更新 ST-Launcher");
+                    if (key == QStringLiteral("fetch_source")) return QStringLiteral("获取程序源码");
+                    if (key == QStringLiteral("checkout_version")) return QStringLiteral("对齐版本");
+                    if (key == QStringLiteral("prepare_dependencies")) return QStringLiteral("安装依赖");
+                    if (key == QStringLiteral("validate")) return QStringLiteral("校验实例");
+                    if (key == QStringLiteral("record_profile")) return QStringLiteral("写入目录档案");
+                    return key;
+                };
+                const QString title = stageLabel(stage_id);
+                m_tasks->updateTaskStage(id, stage_id, title, mapped, detail);
                 if (state == TaskStageState::kFailed || state == TaskStageState::kCancelled) {
+                    if (state == TaskStageState::kFailed) {
+                        m_tasks->setTaskError(id, title, QString(), detail);
+                    }
                     m_tasks->updateTask(id, mapped, -1, detail);
                 } else {
-                    m_tasks->updateTask(id, TaskState::kRunning, -1, detail);
+                    m_tasks->updateTask(id, TaskState::kRunning, -1, detail.isEmpty() ? title : detail);
                 }
             });
     connect(m_taskController, &TaskController::finished, this,

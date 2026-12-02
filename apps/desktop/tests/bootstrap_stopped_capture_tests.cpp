@@ -25,6 +25,10 @@ void capture_case(int mode) {
     STSYNC_CHECK(temp.isValid());
     const auto root = temp.path() + "/source";
     STSYNC_CHECK(QDir().mkpath(root));
+    if (mode == 0) for (const auto& excluded : {QStringLiteral("node_modules"), QStringLiteral(".git")}) {
+        STSYNC_CHECK(QDir().mkpath(root + "/" + excluded + "/nested"));
+        write_source(root + "/" + excluded + "/nested/ignored", QByteArray(1024, 'x'));
+    }
     const auto file = root + "/server.js";
     write_source(file, QByteArray(65536, 'a'));
     NativeShareMapping mapping;
@@ -50,6 +54,7 @@ void capture_case(int mode) {
     QJsonObject page;
     const bool readable = source.page(mapping, source.snapshot(), 0, &page, &error);
     if (mode == 0) {
+        if (!readable) fprintf(stderr, "%s\n", error.toUtf8().constData());
         STSYNC_CHECK(readable);
         STSYNC_CHECK_EQ(page["total_files"].toString().toStdString(), std::string("1"));
     } else {

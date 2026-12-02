@@ -1,3 +1,5 @@
+#include <QHash>
+#include <QThreadPool>
 #if defined(STSYNC_WINDOWS_STAMP_COPY_CANDIDATE)
 #include "windows_stamp_candidate_gate.hpp"
 #endif
@@ -582,7 +584,17 @@ NativeBootstrapSource::NativeBootstrapSource(QString directory) : m_directory(st
     m_directory = canonical.isEmpty() ? QDir(m_directory).absolutePath() : canonical;
 }
 NativeBootstrapSource::~NativeBootstrapSource() {
-    cancel(); if (m_thread.joinable()) m_thread.join();
+    cancel();
+    if (m_thread.joinable()) {
+        auto thread = std::make_shared<std::thread>(std::move(m_thread));
+        const auto work = m_work;
+        const bool discard = m_discard_requested;
+        QThreadPool::globalInstance()->start([thread, work, discard] {
+            thread->join();
+            if (discard && work) remove_owned_snapshot(work->directory);
+        });
+        m_work.reset();
+    }
     if(m_discard_requested) { QString ignored; discard_current_private_index(&ignored); }
 }
 void NativeBootstrapSource::cancel() {
@@ -606,15 +618,13 @@ bool NativeBootstrapSource::discard_current_private_index(QString* error) {
     if(m_work->snapshot.isEmpty() || directory!=QDir(m_directory).filePath(m_work->snapshot) ||
        QFileInfo(m_directory).canonicalFilePath()!=m_directory)
         return reject(error, QStringLiteral("私有索引归属无法核对，未删除。"));
-    QLockFile lease(QDir(m_directory).filePath("lease-"+m_work->snapshot+".lock"));
-    lease.setStaleLockTime(0);
-    if(!lease.tryLock(0)) return reject(error, QStringLiteral("私有索引仍有活动持有者，未删除。"));
-    const QFileInfo existing(directory);
-    if(existing.exists() || existing.isSymLink()) {
-        QJsonObject failure;
-        if(!remove_owned_snapshot(directory,&failure))
-            return reject(error, QStringLiteral("私有索引归属或清理失败，已保留现场。"));
-    }
+    const auto root = m_directory;
+    const auto snapshot = m_work->snapshot;
+    QThreadPool::globalInstance()->start([root, snapshot, directory] {
+        QLockFile lease(QDir(root).filePath("lease-" + snapshot + ".lock"));
+        lease.setStaleLockTime(0);
+        if (lease.tryLock(0)) remove_owned_snapshot(directory);
+    });
     m_work.reset();m_discard_requested=false;
     return true;
 }
@@ -868,31 +878,44 @@ bool NativeBootstrapSource::start_stopped_directory(const NativeShareMapping& ma
         return reject(error, QStringLiteral("停服捕获需要规范的完整实例目录与 v2 请求。"));
     auto cancelled = std::make_shared<std::atomic_bool>(false);
     const auto current = [cancelled, stopped_current] { return !cancelled->load() && stopped_current(); };
-    const auto feed = [mapping, current](const snapshot::copy_detail::ResourceEmit& emit_chunk) {
+    const auto resource_error = std::make_shared<QString>();
+    const auto feed = [mapping, current, resource_error](const snapshot::copy_detail::ResourceEmit& emit_chunk) {
         struct Stamp { QString path; qint64 size; QDateTime modified; QByteArray digest; };
-        QList<Stamp> stamps;
+        QHash<QString, Stamp> stamps;
+        QString active_path;
         QStringList paths;
         snapshot::copy_detail::TreeResourceWriter writer(emit_chunk);
         const auto scan = [&](bool copying) {
             QStringList observed;
-            QDirIterator iterator(mapping.root_path, QDir::AllEntries | QDir::NoDotAndDotDot |
-                QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
-            while (iterator.hasNext()) {
-                if (!current()) return false;
+            QStringList pending{mapping.root_path};
+            const auto rules = core::default_exclusion_rules();
+            while (!pending.isEmpty()) {
+                const auto directory = pending.takeLast();
+                active_path = QDir(mapping.root_path).relativeFilePath(directory);
+                if (!QFileInfo(directory).isReadable()) { *resource_error = active_path + QStringLiteral("：目录无法读取"); return false; }
+                QDirIterator iterator(directory, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+                while (iterator.hasNext()) {
+                if (!current()) { *resource_error = QStringLiteral("任务已取消或停止状态已失效"); return false; }
                 const auto absolute = iterator.next();
                 const auto relative = QDir(mapping.root_path).relativeFilePath(absolute);
-                if (!safe_path(mapping.root_path, relative)) return false;
+                active_path = relative;
                 const auto name = relative.toUtf8().toStdString();
-                if (core::is_excluded(name, core::default_exclusion_rules())) continue;
+                if (core::is_excluded(name, rules)) continue;
+                *resource_error = relative + QStringLiteral("：读取、写入失败或来源内容已变化");
+                if (iterator.fileInfo().isSymLink() || iterator.fileInfo().isJunction()) {
+                    *resource_error = relative + QStringLiteral("：不支持符号链接或目录联接"); return false;
+                }
+                if (!safe_path(mapping.root_path, relative)) return false;
                 observed.append(relative);
                 const QFileInfo before(absolute);
                 if (before.isDir()) {
+                    pending.append(absolute);
                     if (copying && !writer.directory(name)) return false;
                     continue;
                 }
-                if (!before.isFile()) return false;
+                if (!before.isFile()) { *resource_error = relative + QStringLiteral("：不支持的特殊文件"); return false; }
                 QFile file(absolute);
-                if (!file.open(QIODevice::ReadOnly)) return false;
+                if (!file.open(QIODevice::ReadOnly)) { *resource_error = relative + QStringLiteral("：") + file.errorString(); return false; }
                 if (copying && !writer.file(name, static_cast<std::uint64_t>(before.size()))) return false;
                 QCryptographicHash hash(QCryptographicHash::Sha256);
                 qint64 total = 0;
@@ -907,12 +930,13 @@ bool NativeBootstrapSource::start_stopped_directory(const NativeShareMapping& ma
                 if (!safe_path(mapping.root_path, relative) || total != before.size() ||
                     after.size() != before.size() || after.lastModified() != before.lastModified()) return false;
                 if (copying) {
-                    stamps.append({relative, total, before.lastModified(), hash.result()});
+                    stamps.insert(relative, {relative, total, before.lastModified(), hash.result()});
                     if (!writer.end_file()) return false;
                 } else {
-                    const auto found = std::find_if(stamps.cbegin(), stamps.cend(), [&](const Stamp& stamp) { return stamp.path == relative; });
+                    const auto found = stamps.constFind(relative);
                     if (found == stamps.cend() || found->size != total || found->modified != before.lastModified() || found->digest != hash.result()) return false;
                 }
+            }
             }
             observed.sort();
             if (copying) paths = observed;
@@ -920,7 +944,7 @@ bool NativeBootstrapSource::start_stopped_directory(const NativeShareMapping& ma
         };
         return scan(true) && scan(false) && current() && writer.finish();
     };
-    return build_private_index(mapping, prepare, feed, error, false, cancelled, current);
+    return build_private_index(mapping, prepare, feed, error, false, cancelled, current, false, {}, {}, resource_error);
 }
 
 bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mapping, const QJsonObject& prepare,
@@ -949,7 +973,11 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
         return reject(error, QStringLiteral("初始化索引必须位于共享范围之外。"));
     if (m_thread.joinable()) m_thread.join();
     if (m_discard_requested && !discard_current_private_index(error)) return false;
-    if (!cleanup_incomplete(error)) return false;
+    const auto cleanup_root = m_directory;
+    QThreadPool::globalInstance()->start([cleanup_root] {
+        NativeBootstrapSource source(cleanup_root);
+        QString ignored; source.cleanup_incomplete(&ignored);
+    });
     auto work = std::make_shared<Work>();
 #if defined(STSYNC_WINDOWS_FLAT_COPY_CANDIDATE)
     work->windows_flat_source = windows_flat_source;
@@ -1385,7 +1413,7 @@ bool NativeBootstrapSource::page(const NativeShareMapping& mapping, const QStrin
     if (m_work && snapshot == m_work->snapshot) {
         if (m_work->mapping.peer != mapping.peer || m_work->mapping.root_id != mapping.root_id || m_work->mapping.mapping_id != mapping.mapping_id || mapping_root(m_work->mapping.root_path, m_work->prepare["source_relative"].toString()) != mapping.root_path || m_work->mapping.authorized_ns != mapping.authorized_ns || m_work->mapping.grant_token != mapping.grant_token || (m_work->cancelled && !m_work->done))
             return reject(error, QStringLiteral("初始化授权已失效或任务已取消。"));
-        if (!m_work->done) { *output = QJsonObject{{"state", "scanning"}, {"snapshot_id", snapshot}, {"scanned_entries", QString::number(m_work->entries.load())}}; return true; }
+        if (!m_work->done) { *output = QJsonObject{{"state", "scanning"}, {"snapshot_id", snapshot}, {"scanned_entries", QString::number(m_work->entries.load())}, {"scanned_bytes", QString::number(m_work->bytes.load())}}; return true; }
         if (!m_work->error.isEmpty()) return reject(error, m_work->error);
     }
     const auto directory = QDir(m_directory).filePath(snapshot);

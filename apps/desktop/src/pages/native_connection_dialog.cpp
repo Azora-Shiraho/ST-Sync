@@ -20,6 +20,7 @@
 #include <QHBoxLayout>
 #include <QFormLayout>
 #include <QGridLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -175,8 +176,12 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
 
     // Step 3) Connected summary card.
     m_connectedCard = new Card(content);
+    auto* renameBtn = new Button(QStringLiteral("修改备注"), m_connectedCard);
+    renameBtn->setVariant(Button::Variant::kGhost);
+    renameBtn->setCompact(true);
+    connect(renameBtn, &QAbstractButton::clicked, this, &NativeConnectionDialog::rename_device);
     m_connectedCard->body()->addWidget(new SectionHeader(
-        QStringLiteral("已连接"), QString(), nullptr, m_connectedCard));
+        QStringLiteral("已连接"), QString(), renameBtn, m_connectedCard));
     m_connectedSummary = new Label(QString(), TextRole::kBody, m_connectedCard);
     m_connectedSummary->setWordWrap(true);
     m_connectedCard->body()->addWidget(m_connectedSummary);
@@ -1222,6 +1227,52 @@ bool NativeConnectionDialog::startLocalCompleteCapture(TaskController& tasks, co
 
 void NativeConnectionDialog::cancelLocalCompleteCapture(const QString& job) {
     if (m_session) m_session->cancel_local_bootstrap_capture(job);
+}
+
+QString NativeConnectionDialog::device_name() const {
+    const QString peer = m_session && authenticated() ? m_session->peer_id() : m_target_peer;
+    if (!peer.isEmpty()) {
+        QSettings settings(m_path + QStringLiteral(".connections.ini"), QSettings::IniFormat);
+        const QString alias = settings.value(peer + QStringLiteral("/alias")).toString().trimmed();
+        if (!alias.isEmpty()) {
+            return alias;
+        }
+    }
+    if (m_service.isEmpty()) {
+        return QStringLiteral("手机");
+    }
+    QString raw = m_service.section(QStringLiteral("._stsync"), 0, 0).trimmed();
+    for (const QString& suffix : {QStringLiteral(" · st-sync"), QStringLiteral("· st-sync"),
+                                  QStringLiteral(" - st-sync"), QStringLiteral(" st-sync")}) {
+        if (raw.endsWith(suffix, Qt::CaseInsensitive)) {
+            raw.chop(suffix.size());
+            raw = raw.trimmed();
+        }
+    }
+    return raw.isEmpty() ? QStringLiteral("手机") : raw;
+}
+
+void NativeConnectionDialog::rename_device() {
+    const QString peer = m_session && authenticated() ? m_session->peer_id() : m_target_peer;
+    if (peer.isEmpty()) {
+        return;
+    }
+    bool ok = false;
+    const QString next = QInputDialog::getText(
+        this, QStringLiteral("修改设备备注"), QStringLiteral("设备备注（留空恢复默认名称）："),
+        QLineEdit::Normal, device_name(), &ok);
+    if (!ok) {
+        return;
+    }
+    QSettings settings(m_path + QStringLiteral(".connections.ini"), QSettings::IniFormat);
+    const QString trimmed = next.trimmed();
+    if (trimmed.isEmpty()) {
+        settings.remove(peer + QStringLiteral("/alias"));
+    } else {
+        settings.setValue(peer + QStringLiteral("/alias"), trimmed);
+    }
+    refreshDisplay();
+    emit connectionStateChanged(m_summary);
 }
 
 void NativeConnectionDialog::setDeploymentContext(const Profile& profile, TavernRunner* runner) {

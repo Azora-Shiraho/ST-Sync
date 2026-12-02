@@ -58,7 +58,8 @@ public:
     void invalidateCaptureAuthorization();
     void setDeploymentContext(const Profile& profile, TavernRunner* runner);
     QString connection_summary() const { return m_summary; }
-    QString device_name() const { return m_service.isEmpty() ? QStringLiteral("手机") : m_service.section("._stsync", 0, 0); }
+    QString device_name() const;
+    void rename_device();
 
     // §14 serve side and cross-device task query, exposed for the check run.
     // Explicit local job only; never called by a peer message or auto-connect.
