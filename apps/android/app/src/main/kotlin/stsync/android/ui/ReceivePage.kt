@@ -1,15 +1,9 @@
 package stsync.android.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -31,7 +25,6 @@ fun ReceivePage(
 ) {
     val status by node.status.collectAsState()
     val received by node.push.stateFlow.collectAsState()
-    val palette = LocalGlassPalette.current
     val connected = status.connectedPeer.isNotEmpty() && received.attached
     val sourceName = if (connected && received.peerName.isNotEmpty()) received.peerName else node.peerName(sourcePeer)
     var selectedPaths by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -49,14 +42,24 @@ fun ReceivePage(
     }
 
     GlassScaffold(
-        title = "高级文件接收",
+        title = "文件接收",
         onBack = onBack,
+        actions = {
+            if (connected && !received.receiving) {
+                GlassTextButton(
+                    text = "刷新",
+                    onClick = {
+                        selectedPaths = emptyList()
+                        node.push.refresh()
+                    },
+                )
+            }
+        },
     ) {
-        SectionHeader("来源电脑")
         ListGroup {
             ListRow(
                 title = sourceName,
-                subtitle = "电脑端已授权的共享文件夹 · 列表显示范围内相对路径",
+                subtitle = "接收至应用暂存区",
                 trailing = {
                     StateChip(
                         text = if (connected) "已连接" else "已断开",
@@ -66,10 +69,6 @@ fun ReceivePage(
             )
         }
 
-        SectionHeader("接收位置")
-        ListGroup {
-            ListRow(title = "应用暂存区", subtitle = "接收只保存并校验文件，不会覆盖酒馆。通用文件接收不是完整实例初始化；资料写入需要另外确认。")
-        }
         if (received.currentPath.isNotEmpty()) {
             SectionHeader("正在接收")
             ListGroup {
@@ -80,73 +79,53 @@ fun ReceivePage(
                     title = received.currentPath.substringAfterLast('/'),
                     subtitle = NativeInbox.formatBytes(received.currentTransferred) + " / " +
                         NativeInbox.formatBytes(received.currentTotal),
+                    onClick = { onOpenTask(received.currentTaskId) },
+                    trailing = { TrailingChevron() },
                 )
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     GlassProgressBar(fraction.toFloat())
                 }
                 RowDivider()
-                GlassTextButton(
-                    text = "取消接收",
+                ListRow(
+                    title = "取消接收",
                     danger = true,
                     onClick = { node.push.cancel() },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            SectionHeader("任务详情")
-            ListGroup {
-                ListRow(
-                    title = "查看此任务",
-                    subtitle = "进度、设备状态和恢复操作",
-                    onClick = { onOpenTask(received.currentTaskId) },
-                    trailing = { TrailingChevron() },
                 )
             }
         }
 
         if (!connected) {
-            SectionHeader("连接已中断")
             ListGroup {
-                EmptyState("电脑连接已断开。已校验的文件保留在暂存区；重新连接后可以恢复接收。")
-                RowDivider()
-                ListRow(title = "下一步", subtitle = "返回设备详情，等待电脑重新连接后再查看共享清单。")
+                EmptyState("电脑已断开连接，重新连接后可继续接收。")
             }
-            GlassSecondaryButton(text = "返回设备详情", onClick = onBack, modifier = Modifier.fillMaxWidth())
         } else if (!received.manifestAvailable) {
-            SectionHeader("接收能力不可用")
             ListGroup {
-                EmptyState("这台电脑当前未开放文件接收能力。请检查电脑端共享设置和应用版本。")
+                EmptyState("这台电脑暂未共享文件目录。")
             }
         } else if (!received.scopeReady) {
             val failed = received.manifestState.startsWith("获取清单失败")
-            SectionHeader(if (failed) "读取共享清单失败" else "正在读取共享清单")
             ListGroup {
                 ListRow(
-                    title = if (failed) "无法读取文件列表" else "请稍候",
-                    subtitle = if (failed) received.message.ifEmpty { "检查连接和共享权限后重试。" }
-                    else received.manifestState.ifEmpty { "正在读取电脑已授权的共享文件夹。" },
+                    title = if (failed) "读取共享清单失败" else "正在读取共享清单…",
+                    subtitle = if (failed) received.message.ifEmpty { "请检查电脑共享设置后重试" } else null,
                     danger = failed,
                 )
                 if (failed) {
                     RowDivider()
-                    ListRow(title = "先检查电脑共享范围", subtitle = "源端扫描有文件数、目录深度和大小限制，与手机接收配额不同。可以缩小共享目录后重新读取；仅凭清单失败无法判断手机磁盘不足。")
-                }
-                if (failed) {
-                    RowDivider()
-                    GlassTextButton(
-                        text = "重新读取",
+                    ListRow(
+                        title = "重新读取",
                         onClick = { node.push.refresh() },
-                        modifier = Modifier.fillMaxWidth(),
+                        trailing = { TrailingChevron() },
                     )
                 }
             }
         } else if (received.entries.isEmpty()) {
-            SectionHeader("共享文件")
             ListGroup {
-                EmptyState("这个共享文件夹中没有可接收的文件。")
+                EmptyState("共享目录中没有可接收的文件。")
             }
         } else {
             SectionHeader(
-                title = "共享文件（${received.entries.size} 项）",
+                title = "共享文件（${received.entries.size}）",
                 actionText = if (notVerified.isNotEmpty()) {
                     if (selected.size == selectablePaths.size) "取消全选" else "全选"
                 } else null,
@@ -167,15 +146,6 @@ fun ReceivePage(
                         selectedPaths = emptyList()
                     }
                 },
-            )
-            GlassTextButton(
-                text = "重新读取",
-                onClick = {
-                    selectedPaths = emptyList()
-                    node.push.refresh()
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = connected && !received.receiving,
             )
             ListGroup {
                 received.entries.forEachIndexed { index, file ->
@@ -207,20 +177,13 @@ fun ReceivePage(
         }
 
         if (received.lastError.isNotEmpty() && !received.manifestState.startsWith("获取清单失败")) {
-            SectionHeader("接收状态")
-            ListGroup {
-                ListRow(
-                    title = received.message.ifEmpty { "接收失败" },
-                    subtitle = if (received.stagedCount > 0) "已校验的文件仍保留在暂存区。" else null,
-                    danger = true,
-                )
-            }
+            SetupNotice("接收异常", received.message.ifEmpty { "接收失败" }, warning = true)
         } else if (received.stagedCount > 0 && received.currentPath.isEmpty()) {
-            SectionHeader("已接收")
+            SectionHeader("已暂存")
             ListGroup {
                 ListRow(
-                    title = "已校验暂存 ${received.stagedCount} 项",
-                    subtitle = NativeInbox.formatBytes(received.stagedBytes) + " · 文件已接收，尚未写入酒馆",
+                    title = "已校验 ${received.stagedCount} 项",
+                    subtitle = NativeInbox.formatBytes(received.stagedBytes),
                     onClick = { onOpenTask(received.results.firstOrNull()?.taskId.orEmpty()) },
                     trailing = { TrailingChevron() },
                 )

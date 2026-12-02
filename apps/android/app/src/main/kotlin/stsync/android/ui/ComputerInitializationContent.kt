@@ -107,54 +107,101 @@ fun ComputerInitializationContent(
     if (!BootstrapProtocol.ENABLED) {
         ComputerInitializationOverview(
             connection = if (connected) node.peerName(status.connectedPeer) else "尚未连接电脑",
-            capabilityDetail = if (peerSupportsBootstrap) "电脑支持完整目录协议，当前构建仍等待双端验收。" else "需要双方支持完整目录 v2 协议；不会降级为逐文件导入。",
+            capabilityDetail = if (peerSupportsBootstrap) "电脑支持完整目录协议。" else "需要双方支持完整目录 v2 协议。",
             showJobs = showJobs,
             onOpenDevices = onOpenDevices,
             onToggleJobs = { showJobs = !showJobs },
         )
     } else {
-        SetupFact("电脑", if (connected) node.peerName(status.connectedPeer) else "未连接")
-        if (selected?.label?.isNotBlank() == true) {
-            SetupFact("酒馆", selected.label)
+        SectionHeader("来源电脑")
+        ListGroup {
+            ListRow(
+                title = if (connected) node.peerName(status.connectedPeer) else "未连接电脑",
+                subtitle = selected?.label?.takeIf { it.isNotBlank() },
+                trailing = {
+                    StateChip(
+                        text = if (connected) "已连接" else "未连接",
+                        tone = if (connected) StatusTone.Connected else StatusTone.Idle,
+                    )
+                },
+            )
+            RowDivider()
+            ListRow(
+                title = "管理电脑连接",
+                onClick = onOpenDevices,
+                trailing = { TrailingChevron() },
+            )
+            if (connected && selected == null) {
+                RowDivider()
+                ListRow(
+                    title = "重新读取电脑酒馆",
+                    onClick = if (available && !busy && submitted.isEmpty()) onRefreshSource else null,
+                    trailing = { TrailingChevron() },
+                )
+            }
         }
+
         when {
-            !connected -> SetupNotice("未连接电脑", "请先连接电脑。")
+            !connected -> SetupNotice("未连接电脑", "请先在「同步」页连接电脑。")
             !peerSupportsBootstrap -> SetupNotice("电脑端需要更新", "请升级电脑端后重试。", warning = true)
-            !peerSupportsScope -> SetupNotice("电脑端未就绪", "请先在电脑端配置酒馆。", warning = true)
+            !peerSupportsScope -> SetupNotice("电脑端未就绪", "请先在电脑端配置酒馆目录。", warning = true)
+            live.waitingDesktopStop -> SetupNotice("请先停止电脑端酒馆", "停止后点击开始。", warning = true)
+            live.waitingDesktopApproval -> SetupNotice("等待电脑端确认", "请在电脑上点击「允许本次初始化」。")
+            live.jobId.isEmpty() && live.phase == "failed" -> SetupNotice("未能开始", UserErrors.message(live.detail), warning = true)
         }
-        if (live.waitingDesktopStop) {
-            SetupNotice("请先停止电脑端酒馆", "停止后点击开始。", warning = true)
-        } else if (live.waitingDesktopApproval) {
-            SetupNotice("等待电脑端确认", "请在电脑上点击「允许本次初始化」。")
-        }
-        if (live.jobId.isEmpty() && live.phase == "failed" && !live.waitingDesktopStop && !live.waitingDesktopApproval) {
-            SetupNotice("未能开始", UserErrors.message(live.detail), warning = true)
-        }
-        GlassTextButton("管理电脑连接", onOpenDevices)
-        if (selected == null) GlassSecondaryButton("重新读取电脑酒馆", onRefreshSource,
-            enabled = available && !busy && submitted.isEmpty(), modifier = Modifier.fillMaxWidth())
-        GlassPrimaryButton("开始从电脑初始化", onClick = { startSync() },
-            enabled = available && selected != null && !busy && submitted.isEmpty(), modifier = Modifier.fillMaxWidth())
+
+        GlassPrimaryButton(
+            text = "开始从电脑初始化",
+            onClick = { startSync() },
+            enabled = available && selected != null && !busy && submitted.isEmpty(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
         if (live.jobId.isNotEmpty()) {
             val errorPhase = live.phase in setOf("failed", "interrupted", "cancelled", "persistence_failed",
                 "completion_unknown", "permission_unknown", "completion_pending")
-            SetupFact("当前进度", if (errorPhase) UserErrors.message(live.detail.ifBlank { live.phase })
-                else live.detail.ifBlank { live.phase })
-            SetupFact("已校验", "${live.verifiedFiles} / ${live.totalFiles} 个文件 · ${NativeInbox.formatBytes(live.verifiedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}")
-            if (busy) GlassSecondaryButton("取消本次接收", onClick = { node.bootstrap.cancel() }, modifier = Modifier.fillMaxWidth())
+            SectionHeader("传输进度")
+            ListGroup {
+                ListRow(
+                    title = if (errorPhase) UserErrors.message(live.detail.ifBlank { live.phase })
+                    else live.detail.ifBlank { live.phase },
+                    subtitle = "${live.verifiedFiles} / ${live.totalFiles} 个文件 · ${NativeInbox.formatBytes(live.verifiedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}",
+                    danger = errorPhase,
+                )
+            }
+            if (busy) {
+                GlassSecondaryButton("取消接收", onClick = { node.bootstrap.cancel() }, modifier = Modifier.fillMaxWidth())
+            }
             if (!busy && live.phase in setOf("interrupted", "cancelled", "failed")) {
-                GlassSecondaryButton("重新核对并继续", onClick = { node.bootstrap.resume(live.jobId) },
-                    enabled = available && submitted.isEmpty(), modifier = Modifier.fillMaxWidth())
+                GlassSecondaryButton(
+                    text = "重新核对并继续",
+                    onClick = { node.bootstrap.resume(live.jobId) },
+                    enabled = available && submitted.isEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             if (live.phase == "ready_for_import") {
-                SetupNotice("接收完成，可以导入", "文件已全部校验通过。点击下方按钮将在手机上准备运行环境并切换为新酒馆。")
-                GlassPrimaryButton("导入到手机酒馆", onClick = {
-                    directOverwrite = false
-                    confirmImport = live.jobId
-                }, enabled = canImport, modifier = Modifier.fillMaxWidth())
+                SetupNotice("接收完成", "文件已全部校验通过，可以导入为手机酒馆。")
+                GlassPrimaryButton(
+                    text = "导入到手机酒馆",
+                    onClick = {
+                        directOverwrite = false
+                        confirmImport = live.jobId
+                    },
+                    enabled = canImport,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
-        GlassSecondaryButton(if (showJobs) "收起历史记录" else "查看历史记录", onClick = { showJobs = !showJobs }, modifier = Modifier.fillMaxWidth())
+        SetupDetails("迁移历史") {
+            BootstrapJobsSection(
+                node = node,
+                onSelectRecovery = { id ->
+                    if (canRecoverNow()) { error = ""; recoveryJobId = id }
+                },
+                recoveryEnabled = available && !busy && submitted.isEmpty() && recoveryJobId == null,
+            )
+        }
     }
     if (error.isNotBlank()) SetupNotice("提示", UserErrors.message(error), warning = true)
     confirmImport?.let { expectedJob ->
@@ -210,8 +257,8 @@ fun ComputerInitializationContent(
             }) { Text("确认原范围并核对") } },
             dismissButton = { TextButton(onClick = { confirmRecovery = null; recoveryJobId = null }) { Text("取消") } })
     }
-    if (recoveryJobId != null && confirmRecovery == null) SetupFact("候选核对", "正在只读读取原作业记录")
-    if (showJobs) BootstrapJobsSection(node, onSelectRecovery = { id ->
+    if (recoveryJobId != null && confirmRecovery == null) SetupFact("候选核对", "正在读取原作业记录")
+    if (!BootstrapProtocol.ENABLED && showJobs) BootstrapJobsSection(node, onSelectRecovery = { id ->
         if (canRecoverNow()) { error = ""; recoveryJobId = id }
     }, recoveryEnabled = available && !busy && submitted.isEmpty() && recoveryJobId == null)
 }

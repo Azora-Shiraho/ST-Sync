@@ -1,19 +1,36 @@
 package stsync.android.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import stsync.android.AppPreferences
+import stsync.android.TermuxBusinessTask
 import stsync.android.TermuxHost
 import stsync.android.TermuxProxyStatus
+import stsync.android.TermuxTavernStatus
 
 @Composable
 fun EnvironmentHomePage(
@@ -37,7 +54,7 @@ fun EnvironmentHomePage(
         ListGroup {
             ListRow(
                 title = "内置运行",
-                subtitle = "应用内嵌运行，开箱即用",
+                subtitle = "应用内嵌运行",
                 onClick = { onSelectRuntimeMode(AppPreferences.RUNTIME_EMBEDDED) },
                 trailing = if (runtimeMode == AppPreferences.RUNTIME_EMBEDDED) ({
                     SelectionCheckmark(palette.accent)
@@ -48,7 +65,17 @@ fun EnvironmentHomePage(
                 title = "Termux",
                 subtitle = termuxSummary,
                 onClick = onOpenTermux,
-                trailing = { TrailingChevron() },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (runtimeMode == AppPreferences.RUNTIME_TERMUX) {
+                            SelectionCheckmark(palette.accent)
+                        }
+                        TrailingChevron()
+                    }
+                },
             )
             RowDivider()
             ListRow(
@@ -84,7 +111,279 @@ fun EnvironmentHomePage(
 }
 
 @Composable
-private fun SelectionCheckmark(color: androidx.compose.ui.graphics.Color) {
+fun TermuxModePage(
+    activeMode: Boolean,
+    onUseTermuxMode: () -> Unit,
+    status: TermuxHost.Status,
+    proxyStatus: TermuxProxyStatus,
+    tavernStatus: TermuxTavernStatus,
+    tavernLogs: List<String>,
+    businessTasks: List<TermuxBusinessTask>,
+    onRefresh: () -> Unit,
+    onPrepareTavern: () -> Unit,
+    onStartTavern: () -> Unit,
+    onStopTavern: () -> Unit,
+    onRefreshTavern: () -> Unit,
+    onOpenTavern: () -> Unit,
+    onRefreshTavernLogs: () -> Unit,
+    onStopWaiting: () -> Unit,
+    onRefreshTasks: () -> Unit,
+    onCancelBusinessTask: (String) -> Unit,
+    onOpenAppPermissions: () -> Unit,
+    onRequestCommandPermission: () -> Unit,
+    onOpenTermux: () -> Unit,
+    onEnsureProxy: () -> Unit,
+    onStopProxy: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val palette = LocalGlassPalette.current
+    val material = LocalUiMaterial.current
+    val heroShape = RoundedCornerShape(22.dp)
+    val heroBg = if (material == UiMaterial.Classic) palette.solidSurface else palette.contentTint
+
+    LaunchedEffect(proxyStatus.ready, tavernStatus.state) {
+        if (proxyStatus.ready) {
+            onRefreshTavern()
+            onRefreshTasks()
+        }
+    }
+
+    val hostReady = status.installed && status.serviceAvailable && status.commandPermissionGranted
+    val heroTitle = when {
+        !status.installed -> "未检测到 Termux"
+        !status.serviceAvailable -> "Termux 服务不可用"
+        !status.commandPermissionGranted -> "需要命令权限"
+        !proxyStatus.ready -> "未连接管理服务"
+        tavernStatus.httpReady -> "酒馆运行中"
+        tavernStatus.state == "starting" -> "酒馆启动中"
+        tavernStatus.managed -> "酒馆已停止"
+        else -> "Termux 已就绪"
+    }
+    val heroChipText = when {
+        !hostReady -> "待配置"
+        !proxyStatus.ready -> "未连接"
+        tavernStatus.httpReady -> "运行中"
+        tavernStatus.state == "starting" -> "启动中"
+        else -> "已就绪"
+    }
+    val heroChipTone = when {
+        !hostReady -> StatusTone.Waiting
+        tavernStatus.httpReady || proxyStatus.ready -> StatusTone.Connected
+        tavernStatus.state == "starting" -> StatusTone.Waiting
+        else -> StatusTone.Idle
+    }
+
+    GlassScaffold(
+        title = "Termux",
+        onBack = onBack,
+        actions = { GlassTextButton(text = "刷新", onClick = onRefresh) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(heroShape)
+                .background(heroBg)
+                .border(1.dp, palette.hairline, heroShape)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = heroTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.textPrimary,
+                    )
+                    val meta = buildString {
+                        if (status.installed && !status.versionName.isNullOrBlank()) {
+                            append("Termux ${status.versionName}")
+                        }
+                        if (tavernStatus.version.isNotBlank()) {
+                            if (isNotEmpty()) append(" · ")
+                            append("v${tavernStatus.version}")
+                        }
+                    }
+                    if (meta.isNotEmpty()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                        )
+                    }
+                }
+                StateChip(heroChipText, heroChipTone)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                when {
+                    !status.installed || !status.serviceAvailable -> {
+                        GlassSecondaryButton(
+                            text = "重新检测",
+                            onClick = onRefresh,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    !status.commandPermissionGranted -> {
+                        GlassPrimaryButton(
+                            text = "授予命令权限",
+                            onClick = onRequestCommandPermission,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    !proxyStatus.ready -> {
+                        GlassPrimaryButton(
+                            text = "连接管理服务",
+                            onClick = onEnsureProxy,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    !tavernStatus.managed -> {
+                        GlassPrimaryButton(
+                            text = "准备酒馆",
+                            onClick = onPrepareTavern,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    tavernStatus.httpReady -> {
+                        GlassPrimaryButton(
+                            text = "打开酒馆",
+                            onClick = onOpenTavern,
+                            modifier = Modifier.weight(1f),
+                        )
+                        GlassSecondaryButton(
+                            text = "停止",
+                            onClick = onStopTavern,
+                        )
+                    }
+                    else -> {
+                        GlassPrimaryButton(
+                            text = if (tavernStatus.state == "starting") "启动中…" else "启动酒馆",
+                            enabled = tavernStatus.state != "starting",
+                            onClick = onStartTavern,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+
+        SectionHeader("环境与授权")
+        ListGroup {
+            ListRow(
+                title = "设为当前运行模式",
+                subtitle = if (activeMode) "当前正在使用 Termux 模式" else "切换后将优先使用 Termux 环境",
+                onClick = if (hostReady && !activeMode) onUseTermuxMode else null,
+                trailing = if (activeMode) ({ SelectionCheckmark(palette.accent) }) else null,
+            )
+            RowDivider()
+            ListRow(
+                title = "命令权限",
+                subtitle = if (status.commandPermissionGranted) "已授权" else "未授权",
+                onClick = if (status.installed) {
+                    if (status.commandPermissionGranted) onOpenAppPermissions else onRequestCommandPermission
+                } else null,
+                trailing = {
+                    if (status.installed) TrailingChevron()
+                    else StateChip("未安装", StatusTone.Idle)
+                },
+            )
+            if (status.installed) {
+                RowDivider()
+                ListRow(
+                    title = "打开 Termux",
+                    onClick = onOpenTermux,
+                    trailing = { TrailingChevron() },
+                )
+            }
+            if (hostReady) {
+                RowDivider()
+                ListRow(
+                    title = if (proxyStatus.ready) "停止管理服务" else "连接管理服务",
+                    subtitle = if (proxyStatus.ready) proxyStatus.runtime.ifBlank { "已连接" } else "未连接",
+                    onClick = if (proxyStatus.ready) onStopProxy else onEnsureProxy,
+                    danger = proxyStatus.ready,
+                )
+            }
+        }
+
+        if (tavernStatus.managed) {
+            SectionHeader("酒馆管理")
+            ListGroup {
+                ListRow(
+                    title = "读取运行日志",
+                    onClick = onRefreshTavernLogs,
+                    trailing = { TrailingChevron() },
+                )
+                if (tavernLogs.isNotEmpty()) {
+                    RowDivider()
+                    ListRow(
+                        title = "最近日志",
+                        subtitle = tavernLogs.takeLast(10).joinToString("\n"),
+                    )
+                }
+            }
+        }
+
+        val activeTask = businessTasks.lastOrNull { it.state == "submitted" || it.state == "running" }
+        if (activeTask != null) {
+            ListGroup {
+                ListRow(
+                    title = "停止等待回执",
+                    onClick = onStopWaiting,
+                    danger = true,
+                )
+            }
+        }
+
+        if (businessTasks.isNotEmpty()) {
+            SetupDetails("任务记录（${businessTasks.size}）") {
+                ListGroup {
+                    businessTasks.takeLast(6).asReversed().forEachIndexed { index, task ->
+                        if (index > 0) RowDivider()
+                        ListRow(
+                            title = "${termuxTaskStateLabel(task.state)} · ${taskOperationLabel(task.operation)}",
+                            subtitle = task.detail.ifBlank { null },
+                            trailing = if (task.state == "submitted" || task.state == "running") ({
+                                GlassTextButton(text = "取消", danger = true, onClick = { onCancelBusinessTask(task.id) })
+                            }) else null,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+private fun termuxTaskStateLabel(state: String): String = when (state) {
+    "submitted" -> "已提交"
+    "running" -> "运行中"
+    "succeeded" -> "已完成"
+    "failed" -> "失败"
+    "cancelled" -> "已取消"
+    "waiting_recovery" -> "待核对"
+    else -> "未知"
+}
+
+private fun taskOperationLabel(operation: String): String = when (operation) {
+    "runtime.inspect" -> "检查环境"
+    "tavern.prepare" -> "准备酒馆"
+    "tavern.start" -> "启动酒馆"
+    "tavern.stop" -> "停止酒馆"
+    "tavern.status" -> "检查状态"
+    "tavern.logs" -> "读取日志"
+    else -> "运行任务"
+}
+
+@Composable
+internal fun SelectionCheckmark(color: Color) {
     Canvas(Modifier.size(20.dp)) {
         val stroke = Stroke(
             width = size.minDimension * 0.13f,

@@ -576,71 +576,35 @@ fun EmbeddedSettingsPage(
             }
         }
         if (visiblePage == "manage" && instance?.managed == true) {
-            SectionHeader("实例与位置")
+            SectionHeader("版本与来源")
             ListGroup {
-                ListRow(title = "运行目录", subtitle = instance?.installPath?.ifBlank { "尚未建立" })
+                ListRow(
+                    title = "更新酒馆",
+                    subtitle = if (instance?.source in AndroidSetupManager.UPDATEABLE_SOURCES) "检查并更新版本" else "当前来源暂不支持在线更新",
+                    onClick = if (operations.busy || !operations.recoveryChecked || instance?.source !in AndroidSetupManager.UPDATEABLE_SOURCES) null else ({
+                        launchNewTask { manager.createGithubUpdate(githubMirror, npmRegistry) }
+                    }),
+                    trailing = { TrailingChevron() },
+                )
                 RowDivider()
-                ListRow(title = "资料目录", subtitle = instance?.dataRoot?.ifBlank { "尚未建立" })
-            }
-            ListGroup {
-                ListRow(title = "更换酒馆来源", subtitle = "重新选择下载或导入来源；确认前不会修改当前实例",
+                ListRow(
+                    title = "更换酒馆来源",
                     onClick = if (operations.busy || !operations.recoveryChecked || !setupHistoryLoaded || sourceSwitchRecoveryNeeded) null else ({
                         if (!operations.busy && operations.recoveryChecked && setupHistoryLoaded && !sourceSwitchRecoveryNeeded) {
                             setupFlow = FirstSetupState()
                             operations.notice = ""
                             page = "setup"
                         }
-                    }), trailing = { TrailingChevron() })
-            }
-            SectionHeader("更新")
-            ListGroup {
-                ListRow(
-                    title = "更新酒馆",
-                    subtitle = if (instance?.source in AndroidSetupManager.UPDATEABLE_SOURCES) "检查本地改动并准备恢复点" else "当前实例暂不可更新",
-                    onClick = if (operations.busy || !operations.recoveryChecked || instance?.source !in AndroidSetupManager.UPDATEABLE_SOURCES) null else ({
-                        launchNewTask { manager.createGithubUpdate(githubMirror, npmRegistry) }
                     }),
+                    trailing = { TrailingChevron() },
                 )
             }
-        }
-
-        if (visiblePage == "manage") {
-        SectionHeader("酒馆操作")
-        ListGroup {
-            ListRow(
-                title = "启动酒馆",
-                subtitle = "启动本机服务",
-                onClick = if (operations.busy || !operations.recoveryChecked || instance?.managed != true || instance?.httpReady == true) null else ({
-                    operations.busy = true
-                    scope.launch {
-                        try { withContext(Dispatchers.IO) { EmbeddedHost.start(context) } }
-                        catch (error: Exception) { operations.notice = error.message ?: "启动未完成，可重试。" }
-                        finally { operations.busy = false }
-                    }
-                }),
-            )
-            RowDivider()
-            ListRow(
-                title = "停止酒馆",
-                onClick = if (operations.busy || instance?.managed != true || instance?.state == "stopped") null else ({
-                    operations.busy = true
-                    scope.launch {
-                        try { withContext(Dispatchers.IO) { EmbeddedHost.stop(context) } }
-                        catch (error: Exception) { operations.notice = error.message ?: "停止未完成。" }
-                        finally { operations.busy = false }
-                    }
-                }),
-            )
-            RowDivider()
-            ListRow(
-                title = "打开酒馆",
-                subtitle = if (instance?.httpReady == true) "在浏览器中打开本机服务" else "服务就绪后可打开",
-                onClick = if (instance?.httpReady == true) ({
-                    activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
-                }) else null,
-            )
-        }
-
+            SectionHeader("目录位置")
+            ListGroup {
+                ListRow(title = "运行目录", subtitle = instance?.installPath?.ifBlank { "尚未建立" })
+                RowDivider()
+                ListRow(title = "资料目录", subtitle = instance?.dataRoot?.ifBlank { "尚未建立" })
+            }
         }
         if (operations.busy && !operations.recoveryChecking) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
@@ -649,29 +613,22 @@ fun EmbeddedSettingsPage(
                 ListGroup {
                     ListRow(title = task.detail, subtitle = task.stage)
                     RowDivider()
-                    GlassTextButton(
-                        text = "取消任务",
+                    ListRow(
+                        title = "取消任务",
                         danger = true,
                         onClick = { manager.cancel(task.id); EmbeddedHost.cancelTool(context) },
-                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
         }
         if (displayNotice.isNotEmpty()) {
-            SectionHeader("设置状态")
-            ListGroup { ListRow(title = displayNotice) }
+            SetupNotice("状态", displayNotice)
         }
 
-        if (visiblePage == "history" && instance?.managed == true) {
-            GlassSecondaryButton(text = "前往运行与更新", onClick = { page = "manage" }, modifier = Modifier.fillMaxWidth())
-        }
         if (visiblePage == "history" && sourceSwitchRecoveryNeeded) {
-            ListGroup {
-                ListRow(title = "上次版本切换记录待核对", subtitle = "先停止酒馆并核对记录：未完成事务回滚，已完成事务保留当前版本。不会采用未核验暂存；原资料和导入副本保留。")
-            }
+            SetupNotice("上次版本切换待核对", "将先核对记录并恢复，原资料保持不变。", warning = true)
             GlassPrimaryButton(
-                text = "仅核对并恢复切换",
+                text = "核对并恢复切换",
                 enabled = !operations.busy && operations.recoveryChecked,
                 onClick = { launchNewTask { manager.createSourceSwitchRecovery() } },
                 modifier = Modifier.fillMaxWidth(),
@@ -684,11 +641,16 @@ fun EmbeddedSettingsPage(
         }
         if (visiblePage == "history" && olderSafReimportNeeded) {
             GlassSecondaryButton(
-                text = "重新选择旧导入的来源",
+                text = "重新选择旧导入来源",
                 enabled = !operations.busy && operations.recoveryChecked && !sourceSwitchRecoveryNeeded,
                 onClick = ::openFolderSource,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+        if (visiblePage == "history" && recent.isEmpty()) {
+            ListGroup {
+                EmptyState("暂无安装与恢复记录。")
+            }
         }
         if (visiblePage == "history" && recent.isNotEmpty()) {
             SectionHeader("安装与更新")
@@ -697,62 +659,59 @@ fun EmbeddedSettingsPage(
                     if (index > 0) RowDivider()
                     val title = when (task.operation) {
                         "update" -> "酒馆更新"
-                        "restore" -> "恢复酒馆版本"
+                        "restore" -> "恢复版本"
                         "recover_pending" -> "恢复未完成切换"
                         else -> when (task.source) {
-                            "github" -> "GitHub 安装"
-                            "computer" -> "电脑目录导入"
-                            "folder" -> "已有目录导入"
+                            "github" -> "在线安装"
+                            "computer" -> "电脑迁移"
+                            "folder" -> "目录导入"
                             else -> "酒馆设置"
                         }
                     }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleSmall)
-                        Text(task.detail, style = MaterialTheme.typography.bodySmall)
-                        if (task.state == "needs_confirmation") {
-                            GlassPrimaryButton(
-                                text = "保存恢复点并继续更新",
-                                enabled = !operations.busy && operations.recoveryChecked,
-                                onClick = {
-                                    launchNewTask {
-                                        manager.requestLocalChangeConfirmation(task.id)
-                                        requireNotNull(manager.store.get(task.id)) { "任务记录已失效，原文件已保留" }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                            )
-                        } else if (task.state in setOf("failed", "interrupted", "cancelled")) {
-                            val requiresSafReimport = task.source == "folder" &&
-                                setupSafStagingRequiresReimport(task.stagingPath, task.safEnumerationVersion)
-                            GlassSecondaryButton(
-                                text = if (requiresSafReimport) "重新选择来源并导入" else "继续此任务",
-                                enabled = !operations.busy && operations.recoveryChecked && (!requiresSafReimport || !sourceSwitchRecoveryNeeded),
-                                onClick = {
-                                    if (requiresSafReimport) openFolderSource()
-                                    else launchNewTask { requireNotNull(manager.resume(task.id, githubMirror, npmRegistry)) { "任务记录已失效，原文件已保留" } }
-                                },
-                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                            )
-                            if (requiresSafReimport && sourceSwitchRecoveryNeeded) {
-                                Text("请先恢复未完成的切换，再重新选择来源。", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        if (task.recoveryPath.isNotBlank()) {
-                            GlassTextButton(
-                                text = "恢复更新前版本",
-                                enabled = !operations.busy && operations.recoveryChecked,
-                                onClick = restore@{
-                                    if (operations.busy || !operations.recoveryChecked) return@restore
-                                    operations.busy = true
-                                    scope.launch {
-                                        try { manager.restoreRecovery(task.recoveryPath); operations.notice = "已恢复更新前版本。" }
-                                        catch (error: Exception) { operations.notice = error.message ?: "恢复失败，当前文件已保留。" }
-                                        finally { operations.busy = false; refreshSetupHistory() }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                            )
-                        }
+                    ListRow(
+                        title = title,
+                        subtitle = task.detail.ifBlank { null },
+                        trailing = { StateChip(taskStateLabel(task.state), taskStateTone(task.state)) },
+                    )
+                    if (task.state == "needs_confirmation") {
+                        RowDivider()
+                        ListRow(
+                            title = "保存恢复点并继续更新",
+                            onClick = if (!operations.busy && operations.recoveryChecked) ({
+                                launchNewTask {
+                                    manager.requestLocalChangeConfirmation(task.id)
+                                    requireNotNull(manager.store.get(task.id)) { "任务记录已失效，原文件已保留" }
+                                }
+                            }) else null,
+                            trailing = { TrailingChevron() },
+                        )
+                    } else if (task.state in setOf("failed", "interrupted", "cancelled")) {
+                        val requiresSafReimport = task.source == "folder" &&
+                            setupSafStagingRequiresReimport(task.stagingPath, task.safEnumerationVersion)
+                        RowDivider()
+                        ListRow(
+                            title = if (requiresSafReimport) "重新选择来源并导入" else "继续此任务",
+                            onClick = if (!operations.busy && operations.recoveryChecked && (!requiresSafReimport || !sourceSwitchRecoveryNeeded)) ({
+                                if (requiresSafReimport) openFolderSource()
+                                else launchNewTask { requireNotNull(manager.resume(task.id, githubMirror, npmRegistry)) { "任务记录已失效，原文件已保留" } }
+                            }) else null,
+                            trailing = { TrailingChevron() },
+                        )
+                    }
+                    if (task.recoveryPath.isNotBlank()) {
+                        RowDivider()
+                        ListRow(
+                            title = "恢复更新前版本",
+                            onClick = if (!operations.busy && operations.recoveryChecked) ({
+                                operations.busy = true
+                                scope.launch {
+                                    try { manager.restoreRecovery(task.recoveryPath); operations.notice = "已恢复更新前版本。" }
+                                    catch (error: Exception) { operations.notice = error.message ?: "恢复失败，当前文件已保留。" }
+                                    finally { operations.busy = false; refreshSetupHistory() }
+                                }
+                            }) else null,
+                            trailing = { TrailingChevron() },
+                        )
                     }
                 }
             }

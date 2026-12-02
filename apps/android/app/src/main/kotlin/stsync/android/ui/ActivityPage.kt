@@ -1,8 +1,6 @@
 package stsync.android.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,8 +13,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import stsync.android.NativeNode
 import stsync.android.NativeInbox
+import stsync.android.NativeNode
 import stsync.android.NativePush
 import java.time.Instant
 
@@ -34,7 +32,6 @@ fun ActivityPage(
 ) {
     val push by node.push.stateFlow.collectAsState()
     val status by node.status.collectAsState()
-    val palette = LocalGlassPalette.current
     val entries = remember(push, status.connectedPeer) {
         activityEntries(status.connectedPeer, push)
     }
@@ -47,41 +44,26 @@ fun ActivityPage(
         title = "活动",
         actions = { GlassTextButton(text = "刷新", onClick = onRefresh) },
     ) {
-        if (active.isEmpty() && needsAttention.isEmpty() && recent.isEmpty() && other.isEmpty()) {
-            SectionHeader("任务")
+        if (entries.isEmpty()) {
             ListGroup {
-                EmptyState("暂无任务记录。接收文件后，可在这里查看进度和结果。")
-            }
-            if (push.queryAvailable && push.attached) {
-                GlassSecondaryButton(text = "查询电脑任务", onClick = onRefresh, modifier = Modifier.fillMaxWidth())
+                EmptyState("暂无传输记录。")
             }
         } else {
             if (active.isNotEmpty()) {
-                SectionHeader("正在进行")
+                SectionHeader("进行中")
                 ActivityGroup(active, push, onOpenTask)
             }
             if (needsAttention.isNotEmpty()) {
-                SectionHeader("需要处理", "${needsAttention.size} 项")
+                SectionHeader("需要处理")
                 ActivityGroup(needsAttention, push, onOpenTask)
             }
             if (recent.isNotEmpty()) {
-                SectionHeader("最近完成")
+                SectionHeader("已完成")
                 ActivityGroup(recent, push, onOpenTask)
             }
             if (other.isNotEmpty()) {
-                SectionHeader("最近记录")
+                SectionHeader("其他")
                 ActivityGroup(other, push, onOpenTask)
-            }
-            if (push.attached && push.queryAvailable) {
-                SectionHeader("电脑任务")
-                ListGroup {
-                    ListRow(
-                        title = "刷新电脑任务",
-                        subtitle = push.taskQuery,
-                        onClick = onRefresh,
-                        trailing = { TrailingChevron() },
-                    )
-                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -116,12 +98,10 @@ private fun ActivityGroup(
                     }
                 },
                 onClick = { if (task.taskId.isNotEmpty()) onOpenTask(task.taskId) },
-                trailing = {
-                    StateChip(taskStateLabel(task.state), taskStateTone(task.state))
-                },
+                trailing = { StateChip(taskStateLabel(task.state), taskStateTone(task.state)) },
             )
             if (progress != null) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     GlassProgressBar(progress.toFloat())
                 }
             }
@@ -145,15 +125,13 @@ fun TaskDetailPage(
     val current = push.currentPath.isNotEmpty() && push.currentTaskId == taskId
     val task = entry?.task
     val displayName = task?.path?.substringAfterLast('/') ?: push.currentPath.substringAfterLast('/').ifEmpty { "任务详情" }
-    val isLocal = entry?.origin?.contains("手机接收") == true || entry?.origin?.contains("关联") == true
+    val isLocal = entry?.origin?.contains("手机") == true
     val needsRetry = isLocal && (task?.state == "failed" || task?.state == "interrupted")
 
     GlassScaffold(title = displayName, onBack = onBack) {
-        SectionHeader("任务状态")
         ListGroup {
             ListRow(
                 title = "状态",
-                subtitle = task?.let { taskStateLabel(if (current) "receiving" else it.state) } ?: "任务记录暂不可用",
                 trailing = {
                     StateChip(
                         text = task?.let { taskStateLabel(if (current) "receiving" else it.state) } ?: "未知",
@@ -165,19 +143,14 @@ fun TaskDetailPage(
                 RowDivider()
                 ListRow(title = "来源电脑", subtitle = task.peerName.ifEmpty { "未知电脑" })
                 RowDivider()
-                ListRow(title = "来源", subtitle = entry?.origin ?: "任务记录")
+                ListRow(title = "文件路径", subtitle = task.path)
                 RowDivider()
-                ListRow(title = "文件", subtitle = task.path)
-                RowDivider()
-                ListRow(
-                    title = "大小",
-                    subtitle = NativeInbox.formatBytes(task.sizeBytes),
-                )
+                ListRow(title = "大小", subtitle = NativeInbox.formatBytes(task.sizeBytes))
             } else if (current) {
                 RowDivider()
                 ListRow(title = "来源电脑", subtitle = push.peerName)
                 RowDivider()
-                ListRow(title = "文件", subtitle = push.currentPath)
+                ListRow(title = "文件路径", subtitle = push.currentPath)
             }
         }
 
@@ -189,7 +162,7 @@ fun TaskDetailPage(
                 } else 0.0
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     GlassProgressBar(fraction.toFloat())
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         NativeInbox.formatBytes(push.currentTransferred) + " / " +
                             NativeInbox.formatBytes(push.currentTotal),
@@ -198,58 +171,38 @@ fun TaskDetailPage(
                     )
                 }
                 RowDivider()
-                GlassTextButton(
-                    text = "取消接收",
+                ListRow(
+                    title = "取消接收",
                     danger = true,
                     onClick = { node.push.cancel() },
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-        } else if (task?.state == "verified") {
-            SectionHeader("接收结果")
-            ListGroup {
-                EmptyState("文件已接收并校验。写入结果见下方。")
-            }
-            if (isLocal) CharacterDeploymentSection(taskId)
+        } else if (task?.state == "verified" && isLocal) {
+            CharacterDeploymentSection(taskId)
         } else if (task?.state == "failed" || task?.state == "interrupted") {
             SectionHeader("恢复")
             ListGroup {
-                val message = push.lastError.ifEmpty {
-                    if (task.state == "interrupted") "接收中断，已校验的文件仍保留在暂存区。"
-                    else "接收失败，已校验的文件仍保留在暂存区。"
-                }
-                ListRow(title = "失败原因", subtitle = message, danger = true)
-                if (needsRetry) {
+                ListRow(
+                    title = push.lastError.ifEmpty { if (task.state == "interrupted") "接收中断" else "接收失败" },
+                    danger = true,
+                )
+                if (needsRetry && status.connectedPeer.isNotEmpty()) {
                     RowDivider()
-                    if (status.connectedPeer.isNotEmpty()) {
-                        GlassPrimaryButton(
-                            text = "重试接收",
-                            onClick = { node.push.retryFailed() },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    } else {
+                    ListRow(
+                        title = "重试接收",
+                        onClick = { node.push.retryFailed() },
+                        trailing = { TrailingChevron() },
+                    )
+                } else if (needsRetry) {
+                    entry?.task?.peerId?.takeIf { it.isNotEmpty() }?.let { peerId ->
+                        RowDivider()
                         ListRow(
-                            title = "等待电脑重新连接",
-                            subtitle = "连接恢复后，可从活动详情重试此文件。",
+                            title = "前往设备详情",
+                            onClick = { onOpenDevice(peerId) },
+                            trailing = { TrailingChevron() },
                         )
-                        entry?.task?.peerId?.let { peerId ->
-                            if (peerId.isNotEmpty()) {
-                                GlassSecondaryButton(
-                                    text = "查看设备",
-                                    onClick = { onOpenDevice(peerId) },
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                                )
-                            }
-                        }
                     }
-                } else {
-                    ListRow(title = "电脑端任务", subtitle = "请在电脑重新连接后检查并重新发起接收。")
                 }
-            }
-        } else if (task != null) {
-            SectionHeader("任务结果")
-            ListGroup {
-                EmptyState(taskStateLabel(task.state))
             }
         }
     }
@@ -293,22 +246,19 @@ private fun activityEntries(connectedPeer: String, push: NativePush.State): List
             else -> remote?.state ?: base.state
         }
         val origin = when {
-            local != null && remote != null -> "手机接收与电脑传输记录已关联"
-            local != null -> "手机接收"
-            else -> "电脑任务"
+            local != null && remote != null -> "手机与电脑"
+            local != null -> "手机"
+            else -> "电脑"
         }
         val merged = base.copy(
             state = state,
-            peerId = local?.peerId?.takeIf { it.isNotEmpty() } ?: remote?.peerId.orEmpty(),
+            peerName = base.peerName.ifEmpty { remote?.peerName.orEmpty() },
+            sizeBytes = if (base.sizeBytes > 0) base.sizeBytes else remote?.sizeBytes ?: 0L,
+            updatedUtc = listOfNotNull(local?.updatedUtc, remote?.updatedUtc).maxByOrNull { parseUtc(it) }.orEmpty(),
         )
-        ActivityEntry(
-            task = merged,
-            origin = origin,
-            updatedMillis = maxOf(parseTaskTime(local?.updatedUtc), parseTaskTime(remote?.updatedUtc)),
-        )
+        ActivityEntry(merged, origin, parseUtc(merged.updatedUtc))
     }
 }
 
-private fun parseTaskTime(value: String?): Long = value?.let { text ->
-    text.toLongOrNull()?.div(1_000_000L) ?: runCatching { Instant.parse(text).toEpochMilli() }.getOrDefault(0L)
-} ?: 0L
+private fun parseUtc(value: String): Long =
+    runCatching { if (value.isBlank()) 0L else Instant.parse(value).toEpochMilli() }.getOrDefault(0L)
