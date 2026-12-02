@@ -204,14 +204,14 @@ QString command_failure_text(const InstallStep& step, const CommandResult& comma
     } else if (!command.failure.empty()) {
         text += "：" + command.failure;
     } else if (!command.standard_error.empty() || !command.standard_output.empty()) {
-        text += "：命令未能完成，请检查运行组件、目录权限和下载源（退出码 " +
+        text += "：请检查网络或目录权限后重试（退出码 " +
                 std::to_string(command.exit_code) + "）。";
     } else if (command.timed_out) {
-        text += "：命令执行超时。";
+        text += "：操作超时，请稍后重试。";
     } else if (!command.started) {
-        text += "：命令没有启动。";
+        text += "：未能启动所需组件。";
     } else {
-        text += "：命令返回非零退出码（" + std::to_string(command.exit_code) + "）。";
+        text += "：执行出错（退出码 " + std::to_string(command.exit_code) + "）。";
     }
     if (!text.empty() && !text.ends_with("。")) {
         text += "。";
@@ -730,16 +730,15 @@ void InstallController::execute() {
         outcome.version = instance.version_hint;
         outcome.instance = instance;
     } else if (!task_outcome.ok && !task_outcome.cancelled) {
-        // Name the stage that owns the failed work and whether it can be
-        // repeated instead of restarting the whole install.
         const auto found = step_by_id.find(stage_text(current_stage));
         const bool resumable =
             found != step_by_id.end() && found->second->resumable;
-        const QString suffix = resumable ? QStringLiteral("该阶段可以重试。")
-                                         : QStringLiteral("该阶段需要重新开始。");
-        outcome.error = outcome.error.isEmpty()
-                            ? suffix
-                            : outcome.error + suffix;
+        if (outcome.error.isEmpty()) {
+            outcome.error = resumable ? QStringLiteral("操作未能完成，请重试。")
+                                      : QStringLiteral("操作未能完成，请重新开始。");
+        } else if (!resumable && !outcome.error.contains(QStringLiteral("重新开始"))) {
+            outcome.error += QStringLiteral("请重新开始。");
+        }
     }
     finish(outcome);
 }

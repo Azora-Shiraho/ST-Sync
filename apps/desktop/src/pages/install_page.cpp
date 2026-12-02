@@ -1180,7 +1180,6 @@ void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, 
     const QString detail = error.isEmpty() ? stage_title(failed_stage) : error;
     m_resultText->setText(QStringLiteral("%1：%2").arg(stage_title(failed_stage), detail));
     m_resultText->show();
-    ToastHost::show(this, QStringLiteral("操作未完成"), detail, ToastTone::kDanger);
     refresh();
 }
 

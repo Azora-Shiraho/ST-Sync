@@ -83,6 +83,9 @@ public:
         });
     }
 
+    const QString& title() const { return m_title; }
+    const QString& detail() const { return m_detail; }
+
     void dismiss() {
         if (m_closing) return;
         m_closing = true;
@@ -309,6 +312,14 @@ void ToastHost::notify(const QString& title, const QString& detail, ToastTone to
     }
     const QString shownTitle = title.trimmed().isEmpty() ? detail.trimmed() : title.trimmed();
     const QString shownDetail = title.trimmed().isEmpty() ? QString() : detail.trimmed();
+
+    for (const ToastCard* existing : m_cards) {
+        if (existing != nullptr &&
+            ((!shownDetail.isEmpty() && existing->detail() == shownDetail) ||
+             (existing->title() == shownTitle && existing->detail() == shownDetail))) {
+            return;
+        }
+    }
 
     while (m_cards.size() >= 3) {
         m_cards.front()->dismiss();
