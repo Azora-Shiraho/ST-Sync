@@ -2,6 +2,8 @@ package stsync.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,16 +48,20 @@ fun SettingsHomePage(
     onOpenSystemAccessibility: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val palette = LocalGlassPalette.current
     val preferences = remember(context) { AppPreferences(context.applicationContext) }
     var showNetworkDialog by remember { mutableStateOf(false) }
     var mirrorDraft by remember { mutableStateOf(preferences.githubMirror) }
     var npmDraft by remember { mutableStateOf(preferences.npmRegistry) }
+    var showTransferLimitDialog by remember { mutableStateOf(false) }
+    var transferLimitGb by remember { mutableStateOf(preferences.bootstrapMaxGb) }
+    var transferLimitInput by remember { mutableStateOf(if (transferLimitGb > 0) transferLimitGb.toString() else "") }
 
     val appearanceSummary = buildString {
         append(colorPreset.label)
-        append(" · ")
+        append("  ")
         append(themeMode.label)
-        if (liquidGlassEnabled) append(" · 液态玻璃")
+        if (liquidGlassEnabled) append("  液态玻璃")
     }
 
     GlassScaffold(title = "设置") {
@@ -74,6 +80,16 @@ fun SettingsHomePage(
                     mirrorDraft = preferences.githubMirror
                     npmDraft = preferences.npmRegistry
                     showNetworkDialog = true
+                },
+                trailing = { TrailingChevron() },
+            )
+            RowDivider()
+            ListRow(
+                title = "传输上限",
+                subtitle = if (transferLimitGb <= 0) "自动（按手机可用空间）" else "$transferLimitGb GB",
+                onClick = {
+                    transferLimitInput = if (transferLimitGb > 0) transferLimitGb.toString() else ""
+                    showTransferLimitDialog = true
                 },
                 trailing = { TrailingChevron() },
             )
@@ -104,6 +120,58 @@ fun SettingsHomePage(
             )
         }
         Spacer(Modifier.height(8.dp))
+    }
+
+    if (showTransferLimitDialog) {
+        AlertDialog(
+            onDismissRequest = { showTransferLimitDialog = false },
+            title = { Text("最大传输限制") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = transferLimitInput,
+                        onValueChange = { next ->
+                            transferLimitInput = next.filter { it.isDigit() }.take(2)
+                        },
+                        label = { Text("上限（GB，留空自动按可用空间）") },
+                        placeholder = { Text("1 ~ 64") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(0 to "自动", 4 to "4 GB", 8 to "8 GB", 16 to "16 GB", 32 to "32 GB").forEach { (gb, label) ->
+                            GlassTextButton(label, onClick = {
+                                transferLimitInput = if (gb == 0) "" else gb.toString()
+                            })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        val parsed = transferLimitInput.toIntOrNull()?.coerceIn(1, 64) ?: 0
+                        transferLimitGb = parsed
+                        preferences.bootstrapMaxGb = parsed
+                        showTransferLimitDialog = false
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                    ),
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTransferLimitDialog = false }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
+        )
     }
 
     if (showNetworkDialog) {

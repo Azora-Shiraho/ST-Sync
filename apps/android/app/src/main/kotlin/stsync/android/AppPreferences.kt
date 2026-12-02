@@ -46,6 +46,13 @@ class AppPreferences(context: Context) {
             prefs.edit().putString(KEY_RUNTIME_MODE, value).apply()
         }
 
+    // 0 means automatic (based on device available storage); positive value is cap in GiB.
+    var bootstrapMaxGb: Int
+        get() = prefs.getInt(KEY_BOOTSTRAP_MAX_GB, 0).coerceIn(0, 64)
+        set(value) {
+            prefs.edit().putInt(KEY_BOOTSTRAP_MAX_GB, value.coerceIn(0, 64)).apply()
+        }
+
     companion object {
         const val KEY_MATERIAL = "ui.material"
         const val MATERIAL_GLASS = "glass"
@@ -68,5 +75,6 @@ class AppPreferences(context: Context) {
         const val RUNTIME_TERMUX = "termux"
         const val RUNTIME_SHIZUKU = "shizuku"
         const val RUNTIME_ROOT = "root"
+        const val KEY_BOOTSTRAP_MAX_GB = "transfer.bootstrapMaxGb"
     }
 }

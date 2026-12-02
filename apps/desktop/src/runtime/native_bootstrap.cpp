@@ -1101,8 +1101,8 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
             std::unique_ptr<QFile> keyfile;
             QString path, blob_path;
             quint64 expected_size=0, written=0, metadata_bytes=0;
-            const quint64 resource_byte_limit=std::min<quint64>(work->max_bytes,8ULL*1024*1024*1024);
-            const quint64 resource_file_limit=std::min<quint64>(work->max_file_bytes,1024ULL*1024*1024);
+            const quint64 resource_byte_limit=std::min<quint64>(work->max_bytes,64ULL*1024*1024*1024);
+            const quint64 resource_file_limit=std::min<quint64>(work->max_file_bytes,4ULL*1024*1024*1024);
             constexpr quint64 resource_entry_limit=100000, resource_metadata_limit=32ULL*1024*1024;
             core::Sha256 file_hash, transcript;
             bool ended=false, failed=false;

@@ -100,12 +100,19 @@ fun ComputerInitializationContent(
         }
         error = ""
         runCatching {
+            val giB = 1024L * 1024L * 1024L
             val availableBytes = runCatching {
                 android.os.StatFs(context.filesDir.absolutePath).availableBytes
-            }.getOrDefault(4L * 1024L * 1024L * 1024L)
+            }.getOrDefault(8L * giB)
             val reserveBytes = 512L * 1024L * 1024L
-            val maxBudget = 8L * 1024L * 1024L * 1024L
-            val budgetBytes = (availableBytes - reserveBytes).coerceIn(1024L * 1024L * 1024L, maxBudget)
+            val usableBytes = (availableBytes - reserveBytes).coerceAtLeast(giB)
+            val configuredGb = stsync.android.AppPreferences(context).bootstrapMaxGb
+            val maxBudget = 64L * giB
+            val budgetBytes = if (configuredGb > 0) {
+                (configuredGb.toLong() * giB).coerceAtMost(usableBytes).coerceIn(giB, maxBudget)
+            } else {
+                usableBytes.coerceIn(giB, maxBudget)
+            }
             submitted = node.bootstrap.start(expected.mappingId, expected.rootId, "",
                 BootstrapProtocol.categories, budgetBytes, scopeConfirmed = true, version = 2)
         }.onFailure { error = it.message ?: "暂时无法同步"; submitted = "" }
