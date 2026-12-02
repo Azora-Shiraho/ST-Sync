@@ -3,8 +3,11 @@
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
 #include <QCoreApplication>
+#include <QEvent>
+#include <QMenu>
 #include <QSettings>
 #include <QStyleHints>
+#include <QWidget>
 #include <QtGlobal>
 
 #include <cmath>
@@ -172,6 +175,34 @@ PaletteSet darkSet() {
     return set;
 }
 
+// Ensures every QMenu (tray menu, context menus, SpringMenu) and QComboBox popup
+// uses a translucent frameless popup window on Windows so rounded QSS corners never
+// sit inside an ugly opaque square window frame.
+class PopupSurfaceFilter final : public QObject {
+public:
+    explicit PopupSurfaceFilter(QObject* parent = nullptr) : QObject(parent) {}
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Polish || event->type() == QEvent::Show) {
+            if (auto* widget = qobject_cast<QWidget*>(watched)) {
+                const bool isMenu = qobject_cast<QMenu*>(widget) != nullptr;
+                const bool isComboPopup =
+                    widget->metaObject()->className() == QByteArray("QComboBoxPrivateContainer");
+                if ((isMenu || isComboPopup) && !widget->testAttribute(Qt::WA_TranslucentBackground)) {
+                    widget->setWindowFlags(widget->windowFlags() | Qt::FramelessWindowHint |
+                                           Qt::NoDropShadowWindowHint);
+                    widget->setAttribute(Qt::WA_TranslucentBackground, true);
+                    if (isComboPopup) {
+                        widget->setStyleSheet(QStringLiteral(
+                            "QFrame { background: transparent; border: none; }"));
+                    }
+                }
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+
 }  // namespace
 
 QColor blend(const QColor& base, const QColor& overlay, double amount) {
@@ -206,6 +237,7 @@ Theme::Theme() {
         // Intentionally never removed: the singleton outlives the QApplication
         // destructor, so the filter is released by the process instead.
         qApp->installNativeEventFilter(new PlatformSettingsFilter(this));
+        qApp->installEventFilter(new PopupSurfaceFilter(qApp));
     }
     recompute();
 }
@@ -574,9 +606,9 @@ QString Theme::styleSheet() const {
                  .arg(inputSelector, hex(t.textDisabled), hex(t.surfaceSunken));
     sheet += QStringLiteral("QComboBox::drop-down { border: none; width: 20px; }\n");
     sheet += QStringLiteral("QComboBox QAbstractItemView { background: %1; color: %2;"
-                            " border: 1px solid %3; border-radius: %4; padding: 4px;"
-                            " selection-background-color: %5; selection-color: %6; outline: none; }\n")
-                 .arg(hex(t.surfaceRaised), hex(t.textPrimary), hex(t.borderStrong), radius,
+                            " border: 1px solid %3; border-radius: 10px; padding: 4px;"
+                            " selection-background-color: %4; selection-color: %5; outline: none; }\n")
+                 .arg(hex(t.surfaceRaised), hex(t.textPrimary), hex(t.borderStrong),
                       hex(t.accentSoft), hex(t.textPrimary));
 
     // Plain buttons are used by dialogs and the file picker.
@@ -643,8 +675,8 @@ QString Theme::styleSheet() const {
     sheet += QStringLiteral("QSplitter::handle:hover { background: %1; }\n").arg(hex(t.accentSoft));
 
     sheet += QStringLiteral("QMenu { background: %1; color: %2; border: 1px solid %3;"
-                            " border-radius: %4; padding: 6px; }\n")
-                 .arg(hex(t.surfaceRaised), hex(t.textPrimary), hex(t.borderStrong), layer);
+                            " border-radius: 12px; padding: 6px; }\n")
+                 .arg(hex(t.surfaceRaised), hex(t.textPrimary), hex(t.borderStrong));
     sheet += QStringLiteral("QMenu::item { padding: 6px 26px 6px 12px; border-radius: 6px; }\n");
     sheet += QStringLiteral("QMenu::item:selected { background: %1; }\n").arg(hex(t.accentSoft));
     sheet += QStringLiteral("QMenu::item:disabled { color: %1; }\n").arg(hex(t.textDisabled));
