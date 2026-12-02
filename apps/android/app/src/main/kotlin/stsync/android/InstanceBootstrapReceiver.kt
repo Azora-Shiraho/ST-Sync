@@ -30,6 +30,7 @@ class InstanceBootstrapReceiver internal constructor(
     constructor(context: Context, store: InstanceBootstrapStore = InstanceBootstrapStore(context)) :
         this(context.filesDir, BootstrapReceiveDatabase(store), BootstrapProtocol.SUPPORTED_CAPABILITIES,
             { BootstrapProtocol.ENABLED }) {
+        appContext = context.applicationContext
         recoveryStores = { BootstrapRecoveryDatabase(InstanceBootstrapStore(context)) }
     }
     internal constructor(context: Context, store: BootstrapReceiveStore,
@@ -70,7 +71,14 @@ class InstanceBootstrapReceiver internal constructor(
     private var normalRetired = false
     private var normalClosed = false
     private var closeUncertain = false
+    private var appContext: Context? = null
     private var recoveryStores: (() -> BootstrapRecoveryStore)? = null
+
+    private fun logBootstrap(level: AppLogLevel, message: String) {
+        val ctx = appContext ?: return
+        val id = jobId
+        if (id.isNotBlank()) AppLogStore.record(ctx, "bootstrap:$id", level, message)
+    }
     private var recovery: BootstrapRecoveryCoordinator? = null
     private var recoveryMode = false
     private var connection: BootstrapAuthority.Connection? = null
@@ -216,6 +224,8 @@ class InstanceBootstrapReceiver internal constructor(
             attempt = authority.begin(request)
             own(id)
             store.create(scope); jobId = id; active = true
+            appContext?.let { AppLogStore.begin(it, "bootstrap:$id") }
+            logBootstrap(AppLogLevel.INFO, "开始向电脑请求初始化：version=$version budget=${NativeInbox.formatBytes(budget)}")
             state.value = State(available = true, jobId = id, phase = "preparing", detail = "正在准备已批准范围的完整快照")
             prepare(scope, "")
         }
@@ -563,6 +573,8 @@ class InstanceBootstrapReceiver internal constructor(
         val reason = "$phase: $detail"
         val safeDiagnostic = UserErrors.diagnostic(reason)
         if (safeDiagnostic != state.value.diagnosticError) android.util.Log.w("STSync", safeDiagnostic)
+        val level = if (phase == "cancelled" || phase == "interrupted") AppLogLevel.WARNING else AppLogLevel.ERROR
+        logBootstrap(level, "[$phase] $detail")
         return state.value.copy(phase = phase, currentPath = "", detail = UserErrors.message(reason),
             diagnosticError = safeDiagnostic)
     }

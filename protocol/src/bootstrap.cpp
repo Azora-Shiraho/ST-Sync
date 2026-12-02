@@ -74,7 +74,7 @@ MessageType bootstrap_frame_type(std::string_view op) {
     if (op == "page") return MessageType::kManifestResponse;
     if (op == "file_request") return MessageType::kFileRequest;
     if (op == "file_end") return MessageType::kFileEnd;
-    if (op == "file_ack" || op == "finish") return MessageType::kTaskStatus;
+    if (op == "file_ack" || op == "finish" || op == "progress") return MessageType::kTaskStatus;
     if (op == "cancel") return MessageType::kTaskCancel;
     if (op == "error") return MessageType::kError;
     return MessageType::kInvalid;
@@ -153,6 +153,8 @@ JsonValue bootstrap_to_json(const BootstrapMessage& m) {
     } else if (file_op(m.op)) {
         b.emplace_back("entry", bootstrap_entry_json(m.entry,m.version)); b.emplace_back("stream_id", JsonValue::integer(m.stream_id));
         if (m.op == "file_ack" || m.op == "file_verified") num(b, "transferred_bytes", m.transferred_bytes);
+    } else if (m.op == "progress") {
+        num(b, "transferred_bytes", m.transferred_bytes);
     }
     JsonObject result = to_json(m.envelope, bootstrap_frame_type(m.op)).as_object();
     result.emplace_back("bootstrap", JsonValue::object(std::move(b))); return JsonValue::object(std::move(result));
@@ -192,6 +194,8 @@ bool bootstrap_from_json(const JsonValue& value, MessageType frame, BootstrapMes
         ok = e && read_entry(*e, m.entry,m.version) && stream && stream->is_int() && stream->as_int() >= 1 && stream->as_int() <= 4096;
         if (ok) m.stream_id = static_cast<std::uint32_t>(stream->as_int());
         if (m.op == "file_ack" || m.op == "file_verified") ok = ok && number_field(*b, "transferred_bytes", m.transferred_bytes);
+    } else if (m.op == "progress") {
+        ok = number_field(*b, "transferred_bytes", m.transferred_bytes);
     }
     if (!ok || !validate_bootstrap(m, error) || write_canonical(value).size() > kMaxControlPayload) return fail(error, "invalid bootstrap fields or size");
     out = std::move(m); return true;

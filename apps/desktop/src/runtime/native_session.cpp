@@ -1447,6 +1447,11 @@ void NativeSession::handle_disconnected() {
     m_authorization_timer.stop();
     m_timer.stop();
     m_reply_timer.stop();
+    if (m_error.isEmpty()) {
+        const QString sockErr = m_socket.errorString().trimmed();
+        m_error = sockErr.isEmpty() ? QStringLiteral("连接已断开（对端关闭连接）")
+                                    : QStringLiteral("连接已断开（%1）").arg(sockErr);
+    }
     reset_bootstrap_state();
     cancel_shared_manifest(QStringLiteral("连接已断开"), false);
     stop_receive();
@@ -1699,22 +1704,8 @@ void NativeSession::poll_bootstrap() {
                 prog.op = "progress";
                 prog.snapshot_id = snapshot.toStdString();
                 prog.transferred_bytes = scannedBytes;
-                auto obj = p::to_json(prog.envelope, p::MessageType::kTaskStatus).as_object();
-                p::JsonObject bootstrap_obj{
-                    {"version", p::JsonValue::integer(prog.version)},
-                    {"op", p::JsonValue::string("progress")},
-                    {"job_id", p::JsonValue::string(prog.job_id)},
-                    {"mapping_id", p::JsonValue::string(prog.mapping_id)},
-                    {"root_id", p::JsonValue::string(prog.root_id)},
-                    {"snapshot_id", p::JsonValue::string(prog.snapshot_id)},
-                    {"transferred_bytes", p::JsonValue::string(std::to_string(scannedBytes))},
-                };
-                if (prog.version == 2) {
-                    bootstrap_obj.emplace_back("tree_policy", p::JsonValue::string(prog.tree_policy));
-                }
-                obj.emplace_back("bootstrap", p::JsonValue::object(std::move(bootstrap_obj)));
                 QString ignored;
-                queue_control(p::MessageType::kTaskStatus, p::JsonValue::object(std::move(obj)), &ignored);
+                queue_control(p::MessageType::kTaskStatus, p::bootstrap_to_json(prog), &ignored);
             }
         }
         return;
