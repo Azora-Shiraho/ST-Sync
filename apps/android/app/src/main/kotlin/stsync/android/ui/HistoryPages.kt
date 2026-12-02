@@ -33,6 +33,8 @@ import kotlinx.coroutines.withContext
 import stsync.android.AndroidSetupManager
 import stsync.android.AppLogStore
 import stsync.android.AppPreferences
+import stsync.android.InstanceBootstrapStore
+import stsync.android.NativeInbox
 import stsync.android.NativeNode
 import stsync.android.RuntimeStore
 import stsync.android.RuntimeTask
@@ -70,23 +72,34 @@ fun InstallHistoryPage(
     node: NativeNode,
     onBack: () -> Unit,
     onOpenDetail: (String) -> Unit,
+    onOpenBootstrapDetail: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val manager = remember(context) { AndroidSetupManager(context.applicationContext) }
     var tasks by remember { mutableStateOf<List<SetupTask>>(emptyList()) }
+    var bootstrapJobs by remember { mutableStateOf<List<InstanceBootstrapStore.Summary>>(emptyList()) }
 
     LaunchedEffect(Unit) {
         tasks = runCatching { withContext(Dispatchers.IO) { manager.store.tasks() } }
             .getOrDefault(emptyList())
+        bootstrapJobs = runCatching {
+            withContext(Dispatchers.IO) {
+                InstanceBootstrapStore(context.applicationContext).use { it.readRecentJobsPreserving(20) }
+            }
+        }.getOrDefault(emptyList())
     }
 
     GlassScaffold(title = "安装记录", onBack = onBack) {
         val recent = tasks.take(30)
-        if (recent.isEmpty()) {
+        if (recent.isEmpty() && bootstrapJobs.isEmpty()) {
             ListGroup {
                 EmptyState("暂无安装记录。")
             }
-        } else {
+            return@GlassScaffold
+        }
+
+        if (recent.isNotEmpty()) {
+            SectionHeader("安装与初始化")
             ListGroup {
                 recent.forEachIndexed { index, task ->
                     if (index > 0) RowDivider()
@@ -108,8 +121,128 @@ fun InstallHistoryPage(
             }
         }
 
-        SectionHeader("电脑初始化包")
-        BootstrapJobsSection(node)
+        if (bootstrapJobs.isNotEmpty()) {
+            SectionHeader("电脑接收记录")
+            ListGroup {
+                bootstrapJobs.forEachIndexed { index, job ->
+                    if (index > 0) RowDivider()
+                    val label = when (job.state) {
+                        "ready_for_import" -> "已接收"
+                        "failed" -> "失败"
+                        "cancelled" -> "已取消"
+                        "interrupted" -> "已中断"
+                        else -> "进行中"
+                    }
+                    val tone = when (job.state) {
+                        "ready_for_import" -> StatusTone.Connected
+                        else -> taskStateTone(job.state)
+                    }
+                    ListRow(
+                        title = "来自 ${node.peerName(job.peerId)}",
+                        subtitle = NativeInbox.formatBytes(job.totalBytes),
+                        onClick = { onOpenBootstrapDetail(job.jobId) },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                StateChip(label, tone)
+                                TrailingChevron()
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BootstrapRecordDetailPage(
+    node: NativeNode,
+    jobId: String,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var summary by remember { mutableStateOf<InstanceBootstrapStore.Summary?>(null) }
+    var logSnapshot by remember { mutableStateOf<TaskLogSnapshot?>(null) }
+    var notice by remember { mutableStateOf("") }
+
+    LaunchedEffect(jobId) {
+        summary = runCatching {
+            withContext(Dispatchers.IO) {
+                InstanceBootstrapStore(context.applicationContext).use { store ->
+                    store.readRecentJobsPreserving(32).firstOrNull { it.jobId == jobId }
+                }
+            }
+        }.getOrNull()
+        logSnapshot = runCatching {
+            withContext(Dispatchers.IO) { AppLogStore.read(context, "bootstrap:$jobId") }
+        }.getOrNull()
+    }
+
+    val current = summary
+    val statusText = when (current?.state) {
+        "ready_for_import" -> "已接收完成（可导入）"
+        "failed" -> "接收失败"
+        "cancelled" -> "已取消"
+        "interrupted" -> "已中断"
+        null -> "未知"
+        else -> current.state
+    }
+    val exportText = remember(current, logSnapshot) {
+        buildString {
+            appendLine("=== ST-Sync 电脑接收记录详情 ===")
+            appendLine("任务标识：$jobId")
+            appendLine("来源电脑：${current?.let { node.peerName(it.peerId) } ?: "未知"}")
+            appendLine("当前状态：$statusText")
+            appendLine("总大小：${current?.let { NativeInbox.formatBytes(it.totalBytes) } ?: "-"}")
+            appendLine()
+            appendLine("=== 日志（级别：${logSnapshot?.configuredLevel ?: "-"}）===")
+            append(logSnapshot?.content?.ifBlank { "（无该级别日志）" } ?: "")
+        }
+    }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(exportText.toByteArray(Charsets.UTF_8))
+                        } ?: error("无法写入目标文件")
+                    }
+                }.isSuccess
+                notice = if (ok) "日志已导出。" else "导出日志失败，请重试。"
+            }
+        }
+    }
+
+    GlassScaffold(title = "接收详情", onBack = onBack) {
+        if (current == null) {
+            ListGroup { EmptyState("未找到该接收记录。") }
+            return@GlassScaffold
+        }
+        if (notice.isNotBlank()) {
+            SetupNotice("提示", notice)
+        }
+        TraditionalDetailTable(
+            rows = listOf(
+                "来源电脑" to node.peerName(current.peerId),
+                "当前状态" to statusText,
+                "资料大小" to NativeInbox.formatBytes(current.totalBytes),
+                "文件数量" to "${current.totalFiles}",
+                "任务标识" to current.jobId,
+            ),
+            summary = if (current.state == "ready_for_import") "已完成校验，可在酒馆页进行导入。" else "",
+            isError = current.state == "failed",
+        )
+        LogDetailSection(
+            snapshot = logSnapshot,
+            onExport = { exportLauncher.launch("stsync-receive-${current.jobId.take(8)}.txt") },
+        )
     }
 }
 

@@ -406,6 +406,7 @@ class MainActivity : ComponentActivity() {
                                             node = node,
                                             onBack = { pop(settingsStack) },
                                             onOpenDetail = { taskId -> settingsStack.add(route("install_detail", taskId)) },
+                                            onOpenBootstrapDetail = { jobId -> settingsStack.add(route("bootstrap_detail", jobId)) },
                                         )
                                         "runtime_history" -> stsync.android.ui.RuntimeHistoryPage(
                                             onBack = { pop(settingsStack) },
@@ -413,6 +414,11 @@ class MainActivity : ComponentActivity() {
                                         )
                                         "install_detail" -> stsync.android.ui.InstallRecordDetailPage(
                                             taskId = parsed.second,
+                                            onBack = { pop(settingsStack) },
+                                        )
+                                        "bootstrap_detail" -> stsync.android.ui.BootstrapRecordDetailPage(
+                                            node = node,
+                                            jobId = parsed.second,
                                             onBack = { pop(settingsStack) },
                                         )
                                         "runtime_detail" -> stsync.android.ui.RuntimeRecordDetailPage(
