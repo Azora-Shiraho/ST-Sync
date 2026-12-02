@@ -542,8 +542,10 @@ fun AppBottomNavigation(
             targetValue = if (isInteracting) 1f else 0f,
             animationSpec = if (reducedMotion) {
                 androidx.compose.animation.core.snap()
+            } else if (isInteracting) {
+                spring(dampingRatio = 0.78f, stiffness = 360f)
             } else {
-                spring(dampingRatio = 0.78f, stiffness = 380f)
+                spring(dampingRatio = 0.90f, stiffness = 240f)
             },
             label = "liquid-lens-progress",
         )
@@ -625,7 +627,7 @@ fun AppBottomNavigation(
                     val indicatorOffsetX = slotWidth * clampedIndex
                     val activeIndex = kotlin.math.round(clampedIndex).toInt().coerceIn(0, activeItems.lastIndex)
 
-                    // Resting translucent glass capsule sits BEHIND icons & labels and smoothly hands off to the active lens
+                    // Clean resting selection pill behind icons & labels, smoothly crossfading with the active lens
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
@@ -633,33 +635,14 @@ fun AppBottomNavigation(
                                 androidx.compose.ui.unit.IntOffset(indicatorOffsetX.roundToPx(), 0)
                             }
                             .graphicsLayer {
-                                alpha = (1f - clampedLens * 0.65f).coerceIn(0.35f, 1f)
+                                alpha = (1f - clampedLens).coerceIn(0f, 1f)
                                 scaleX = 1f + 0.08f * clampedLens
                                 scaleY = 1f + 0.08f * clampedLens
                             }
                             .width(slotWidth)
                             .height(50.dp)
                             .clip(CircleShape)
-                            .background(
-                                Brush.verticalGradient(
-                                    if (palette.dark) {
-                                        listOf(
-                                            Color.White.copy(alpha = 0.20f),
-                                            palette.accent.copy(alpha = 0.22f),
-                                        )
-                                    } else {
-                                        listOf(
-                                            Color.White.copy(alpha = 0.58f),
-                                            palette.accent.copy(alpha = 0.14f),
-                                        )
-                                    },
-                                ),
-                            )
-                            .border(
-                                width = 0.5.dp,
-                                color = Color.White.copy(alpha = if (palette.dark) 0.18f else 0.48f),
-                                shape = CircleShape,
-                            ),
+                            .background(palette.accent.copy(alpha = if (palette.dark) 0.24f else 0.14f)),
                     )
 
                     Row(
