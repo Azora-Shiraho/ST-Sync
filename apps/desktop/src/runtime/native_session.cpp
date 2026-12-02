@@ -1378,7 +1378,13 @@ void NativeSession::attach_bootstrap_pause(ManagedSourcePause* pause) {
 void NativeSession::reset_bootstrap_state() {
     const bool stopped = m_stopped_capture;
     m_stopped_capture = false;
-    if (stopped && m_stopped_observer) m_stopped_observer(QStringLiteral("failed"), false, (m_local_capture_detail.isEmpty() ? QStringLiteral("初始化已取消或连接已断开") : m_local_capture_detail));
+    if (stopped && m_stopped_observer) {
+        const QString reason = !m_local_capture_detail.isEmpty()
+                                   ? m_local_capture_detail
+                                   : (!m_error.isEmpty() ? m_error
+                                                         : QStringLiteral("初始化已取消或连接已断开"));
+        m_stopped_observer(QStringLiteral("failed"), false, reason);
+    }
     ++m_capture_preparation_generation;
     m_prepared_capture_helper.reset();
     m_local_capture_timer.stop();

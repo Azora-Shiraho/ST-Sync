@@ -921,7 +921,7 @@ bool NativeBootstrapSource::start_stopped_directory(const NativeShareMapping& ma
                 qint64 total = 0;
                 while (!file.atEnd()) {
                     if (!current()) return false;
-                    const auto bytes = file.read(16383);
+                    const auto bytes = file.read(256 * 1024);
                     if (bytes.isEmpty() || file.error() != QFile::NoError) return false;
                     total += bytes.size(); hash.addData(bytes);
                     if (copying && !writer.bytes(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())))) return false;
