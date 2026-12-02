@@ -27,7 +27,7 @@ public:
         setMouseTracking(true);
         recomputeGeometry();
 
-        m_progress.setResponse(0.26);
+        m_progress.setResponse(0.17);
         m_progress.setDampingRatio(0.88);
         m_progress.setImmediate(Theme::instance().reduceMotion());
         connect(&m_progress, &SpringAnimator::valueChanged, this, [this](double value) {
@@ -71,7 +71,7 @@ public:
             applyVisualProgress();
             return;
         }
-        m_progress.setResponse(0.26);
+        m_progress.setResponse(0.17);
         m_progress.setDampingRatio(0.88);
         m_progress.jumpTo(0.0);
         m_currentProgress = 0.0;
@@ -94,7 +94,7 @@ public:
             }
             return;
         }
-        m_progress.setResponse(0.20);
+        m_progress.setResponse(0.13);
         m_progress.setDampingRatio(1.0);
         m_progress.animateTo(0.0);
     }

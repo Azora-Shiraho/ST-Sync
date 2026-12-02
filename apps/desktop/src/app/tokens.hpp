@@ -85,13 +85,13 @@ struct ThemeTokens {
     // unless a gesture supplies momentum, so a critically damped spring with
     // response r settles in roughly 1.05 * r seconds.
     double dampingDefault = 1.0;   // critically damped, no overshoot
-    double dampingMomentum = 0.8;  // only for releases that carried velocity
-    double motionPressRelease = 0.10;  // 80-120 ms
-    double motionHover = 0.11;         // 100-140 ms
-    double motionPageFade = 0.14;      // 120-160 ms
-    double motionMenu = 0.15;          // 120-180 ms
-    double motionDetail = 0.35;        // 0.30-0.40 s for the detail sheet
-    double motionNavIndicator = 0.28;  // interruptible indicator movement
+    double dampingMomentum = 0.82; // only for releases that carried velocity
+    double motionPressRelease = 0.06;  // crisp tactile press
+    double motionHover = 0.07;         // snappy hover
+    double motionPageFade = 0.09;      // quick title cross-fade
+    double motionMenu = 0.10;          // snappy menu
+    double motionDetail = 0.18;        // responsive drawer / detail sheet
+    double motionNavIndicator = 0.16;  // crisp indicator glide
 
     // Reduced motion: cross-fade only, never a positional spring.
     double motionReducedFade = 0.12;
