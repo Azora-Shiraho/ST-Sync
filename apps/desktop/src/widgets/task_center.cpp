@@ -789,6 +789,10 @@ void TaskCenter::refreshSummary() {
     }
     setVisible(shouldShow);
     if (shouldShow) {
+        const double target = m_expanded ? expandedHeight() : collapsedHeight();
+        if (!m_dragging && !m_height.isAnimating() && std::abs(m_heightValue - target) > 1.0) {
+            m_heightValue = target;
+        }
         applyAnimatedHeight(m_heightValue);
     }
     update();

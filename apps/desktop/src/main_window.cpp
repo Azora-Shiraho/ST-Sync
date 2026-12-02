@@ -355,12 +355,8 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
             });
     wireTaskController();
     wireInstallController();
-    // The task area starts collapsed unless the user expanded it before; a task
-    // starting still expands it automatically.
-    m_tasks->setExpanded(AppSettings::instance().taskCenterExpanded(), false);
-    connect(m_tasks, &TaskCenter::expandedChanged, this, [](bool expanded) {
-        AppSettings::instance().setTaskCenterExpanded(expanded);
-    });
+    // Always start collapsed so the bottom task bar stays unobtrusive by default.
+    m_tasks->setExpanded(false, false);
     reloadProfile();
     refreshOnboardingUi();
 }
