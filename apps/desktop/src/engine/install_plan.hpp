@@ -22,6 +22,15 @@
 #include "engine/toolchain.hpp"
 
 namespace stsync::desktop {
+struct TavernDetection {
+    bool valid{false};
+    bool is_launcher_managed{false};
+    std::filesystem::path instance_directory;
+    std::filesystem::path launcher_directory;
+    std::filesystem::path data_space_root;
+};
+
+TavernDetection detect_tavern_directory(const std::filesystem::path& selected_directory);
 
 enum class InstallSource : std::uint8_t {
     kOfficialGit = 0,  // direct checkout of the official repository

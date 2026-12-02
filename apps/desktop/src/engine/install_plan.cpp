@@ -739,12 +739,73 @@ InstallTools locate_install_tools(const InstallRequest& request) {
     return tools;
 }
 
+TavernDetection detect_tavern_directory(const fs::path& selected_directory) {
+    TavernDetection result;
+    const auto valid = [](const fs::path& path) {
+        std::error_code ec;
+        return fs::is_regular_file(path / "server.js", ec) &&
+               fs::is_regular_file(path / "package.json", ec);
+    };
+    for (const auto& candidate : {selected_directory, selected_directory / "SillyTavern",
+                                  selected_directory / "Launcher" / "SillyTavern"}) {
+        if (valid(candidate)) {
+            result.instance_directory = candidate;
+            break;
+        }
+    }
+    std::error_code code;
+    if (result.instance_directory.empty()) {
+        fs::directory_iterator it(selected_directory, code), end;
+        for (; !code && it != end; it.increment(code)) {
+            if (it->is_directory(code) && valid(it->path())) {
+                if (!result.instance_directory.empty()) return {};
+                result.instance_directory = it->path();
+            }
+        }
+        if (code || result.instance_directory.empty()) return {};
+    }
+    result.valid = true;
+    const auto parent = result.instance_directory.parent_path();
+    const auto lower = [](std::string text) {
+        for (char& c : text) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+        }
+        return text;
+    };
+    fs::directory_iterator it(parent, code), end;
+    for (; !code && it != end; it.increment(code)) {
+        const auto name = lower(path_to_utf8(it->path().filename()));
+        std::error_code ec;
+        if ((name == "launcher.bat" || name == "menu.bat" ||
+             name == "installer.bat" || name == "update.bat") && it->is_regular_file(ec)) {
+            result.is_launcher_managed = true;
+        }
+        if (name == "bin" && it->is_directory(ec)) {
+            fs::directory_iterator child(it->path(), ec);
+            for (; !ec && child != end; child.increment(ec)) {
+                if (lower(path_to_utf8(child->path().filename())) == "scripts" &&
+                    child->is_directory(ec)) result.is_launcher_managed = true;
+            }
+        }
+    }
+    std::string config;
+    if (read_text_file(parent / ".git" / "config", &config) &&
+        lower(config).find("sillytavern-launcher") != std::string::npos) {
+        result.is_launcher_managed = true;
+    }
+    if (result.is_launcher_managed) result.launcher_directory = parent;
+    result.data_space_root = selected_directory != result.instance_directory
+        ? selected_directory : parent;
+    return result;
+}
+
 InstallPlan plan_install(const InstallRequest& request, const InstallTools& tools,
                          bool existing_repository, bool dependencies_present) {
     InstallPlan plan;
     plan.request = request;
     plan.tools = tools;
 
+    const bool launcher_update = request.source == InstallSource::kLauncherInstall && existing_repository;
     const bool builtinMirror = request.mirror_url == kBuiltinGitMirror;
     const auto sourceMirror = builtinMirror ? builtin_git_mirror(request.repository_url)
                                            : std::optional<std::string>{};
@@ -798,7 +859,22 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
     plan.steps.push_back(internal_step(InstallStage::kCheckTools, "核对运行组件与版本", false));
 
     if (request.source == InstallSource::kLauncherInstall || request.install_launcher) {
-        if (request.launcher_directory.empty() ||
+        if (launcher_update) {
+            if (!request.launcher_directory.empty() &&
+                fs::is_directory(request.launcher_directory / ".git", code)) {
+                InstallStep launcher;
+                launcher.stage = InstallStage::kFetchLauncher;
+                launcher.kind = InstallStepKind::kCommand;
+                launcher.title = "更新 ST-Launcher";
+                launcher.executable = tools.git.executable;
+                launcher.arguments = {"pull", "--ff-only"};
+                launcher.working_directory = request.launcher_directory;
+                launcher.environment = build_tool_environment(request.proxy, {}, {});
+                launcher.resumable = true;
+                launcher.destructive = false;
+                plan.steps.push_back(std::move(launcher));
+            }
+        } else if (request.launcher_directory.empty() ||
             request.instance_directory.lexically_normal() !=
                 (request.launcher_directory / "SillyTavern").lexically_normal()) {
             plan.blockers.push_back({"launcher_directory", ToolRequirement::kRequired,
@@ -852,6 +928,10 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
                 fetch.arguments = {"fetch", "--tags", "--prune", *sourceMirror,
                                    "+refs/heads/*:refs/remotes/origin/*"};
             }
+            if (launcher_update && !sourceMirror) {
+                fetch.arguments = {"pull", "--rebase", "--autostash"};
+                fetch.title = "通过 ST-Launcher 方式更新酒馆";
+            }
             fetch.destructive = false;
         } else {
             fetch.arguments = {"clone", "--progress"};
@@ -864,7 +944,7 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
         }
         plan.steps.push_back(std::move(fetch));
 
-        if (existing_repository || !request.target_commit.empty()) {
+        if ((existing_repository || !request.target_commit.empty()) && (!launcher_update || sourceMirror)) {
             InstallStep checkout;
             checkout.stage = InstallStage::kCheckoutVersion;
             checkout.kind = InstallStepKind::kCommand;
@@ -879,6 +959,7 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
             // head that was just fetched, and checking it out would deploy the
             // old content without reporting a failure.
             checkout.arguments = {"checkout", "--detach", align_reference(request)};
+            if (launcher_update) checkout.arguments = {"merge", "--ff-only", align_reference(request)};
             checkout.mirror_fast_forward_only = builtinMirror && existing_repository;
             plan.steps.push_back(std::move(checkout));
         }

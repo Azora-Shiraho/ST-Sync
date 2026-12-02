@@ -41,6 +41,7 @@ public:
     QString pageSubtitle() const override { return QString(); }
     QString pageKey() const override { return QStringLiteral("settings"); }
     QWidget* primaryAction() override { return m_onboardingReady ? m_saveButton : nullptr; }
+    bool primaryActionInContent() const override { return true; }
     void activate() override;
     void setOnboardingReady(bool ready);
 
@@ -61,6 +62,7 @@ public:
 signals:
     void profileSaveRequested(const stsync::desktop::Profile& profile);
     void logsRequested();
+    void reconfigureTavernRequested();
 
 private:
     void buildAppearanceCard(QWidget* container, QVBoxLayout* content);

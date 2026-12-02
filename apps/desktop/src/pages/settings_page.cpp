@@ -391,28 +391,21 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     card->body()->addWidget(new FormField(QStringLiteral("档案名称"), m_profileNameEdit, card));
 
     m_profilePathEdit = new QLineEdit(card);
+    m_profilePathEdit->setReadOnly(true);
     m_profilePathEdit->setPlaceholderText(QStringLiteral("根目录路径"));
     m_profilePathEdit->setAccessibleName(QStringLiteral("资料空间根目录"));
-    connect(m_profilePathEdit, &QLineEdit::textEdited, this, [this] { computeProfile(); });
     auto* pathRow = new QWidget(card);
     auto* pathLayout = new QHBoxLayout(pathRow);
     pathLayout->setContentsMargins(0, 0, 0, 0);
     pathLayout->setSpacing(theme.scaled(t.spaceSm));
     pathLayout->addWidget(m_profilePathEdit, 1);
-    auto* browse = new Button(QStringLiteral("浏览"), pathRow);
-    browse->setVariant(Button::Variant::kSecondary);
-    browse->setIcon(Icon::kFolder);
-    connect(browse, &QAbstractButton::clicked, this, [this] {
-        const QString chosen = QFileDialog::getExistingDirectory(this, QStringLiteral("选择目录"),
-                                                                 m_profilePathEdit->text());
-        if (!chosen.isEmpty()) {
-            m_profilePathEdit->setText(chosen);
-            m_profilePathField->clearError();
-            computeProfile();
-        }
-    });
-    pathLayout->addWidget(browse);
-    m_profilePathField = new FormField(QStringLiteral("根目录"), pathRow, card);
+    auto* reconfigureBtn = new Button(QStringLiteral("更换或重装…"), pathRow);
+    reconfigureBtn->setVariant(Button::Variant::kSecondary);
+    reconfigureBtn->setIcon(Icon::kFolder);
+    connect(reconfigureBtn, &QAbstractButton::clicked, this,
+            &SettingsPage::reconfigureTavernRequested);
+    pathLayout->addWidget(reconfigureBtn);
+    m_profilePathField = new FormField(QStringLiteral("当前目录"), pathRow, card);
     m_profilePathField->setErrorTarget(m_profilePathEdit);
     card->body()->addWidget(m_profilePathField);
 
@@ -498,10 +491,17 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_saveStatus->hide();
     card->body()->addWidget(m_saveStatus);
 
-    auto* rerunSetup = new Button(QStringLiteral("重新设置酒馆…"), card);
-    rerunSetup->setVariant(Button::Variant::kGhost);
-    connect(rerunSetup, &QAbstractButton::clicked, this, &Page::setupRequested);
-    card->body()->addWidget(rerunSetup, 0, Qt::AlignLeft);
+    card->body()->addWidget(new Divider(card));
+
+    auto* profileActions = new QWidget(card);
+    auto* profileActionLayout = new QHBoxLayout(profileActions);
+    profileActionLayout->setContentsMargins(0, 0, 0, 0);
+    profileActionLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_saveButton->setParent(profileActions);
+    m_saveButton->setText(QStringLiteral("保存档案设置"));
+    profileActionLayout->addWidget(m_saveButton);
+    profileActionLayout->addStretch(1);
+    card->body()->addWidget(profileActions);
 
     applyScopeVisibility();
     rebuildMappingRows();
@@ -566,7 +566,7 @@ void SettingsPage::setOnboardingReady(bool ready) {
     m_setupCard->setVisible(!ready);
     m_setupError->setText(m_profileSaveError);
     m_setupError->setVisible(!ready && !m_profileSaveError.isEmpty());
-    m_networkSaveButton->setVisible(!ready);
+    m_networkSaveButton->setVisible(true);
 }
 
 void SettingsPage::updateSourceVisibility() {

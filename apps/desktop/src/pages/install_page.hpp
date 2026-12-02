@@ -46,6 +46,7 @@ public:
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("install"); }
     QWidget* primaryAction() override { return hasInstallationContext() ? m_installButton : nullptr; }
+    bool primaryActionInContent() const override { return true; }
     void activate() override;
 
     // Window wiring: the profile describes the material space, the controllers
@@ -58,6 +59,7 @@ public:
     void beginFirstInstall(const QString& data_space_root);
     void beginPeerInstall(const QString& instance_directory);
     void beginUpdateExisting();
+    void beginReconfigure();
     void confirmFirstInstallProfileStored(bool stored, const QString& error = QString());
 
     // Read-only hooks for the interactive check run.
@@ -76,19 +78,22 @@ signals:
     void taskRequested(const QString& id, const QString& title, const QString& detail);
     // The window owns the single profile writer.
     void profileSaveRequested(const stsync::desktop::Profile& profile);
+    // Navigate to Settings -> Network & download source.
+    void networkSettingsRequested();
 
 private:
     void buildRuntimeCard(QWidget* container, QVBoxLayout* content);
     void refreshRuntimeTools();
-    void buildDetectionCard(QWidget* container, QVBoxLayout* content);
-    void buildSourceCard(QWidget* container, QVBoxLayout* content);
-    void buildStepsCard(QWidget* container, QVBoxLayout* content);
+    void buildLockedCard(QWidget* container, QVBoxLayout* content);
+    void buildReconfigureCard(QWidget* container, QVBoxLayout* content);
     void chooseFolder();
+    void startLockedUpdate();
     void startInstall();
     void startPreparedInstall(const InstallRequest& request, const QString& native_root);
     void cancelInstall();
     void refresh();
     bool hasInstallationContext() const;
+    bool isLockedView() const;
     void resetStepStates();
     void setStepState(int index, TaskStageState state, const QString& detail);
     void setBlockers(const InstallPlan& plan);
@@ -100,32 +105,37 @@ private:
     void updateSourceVisibility();
     QString restoreServiceAfterMaintenance(bool updateSucceeded);
 
-    QWidget* m_setupPrompt = nullptr;
-    QWidget* m_stepsCard = nullptr;
+    Card* m_lockedCard = nullptr;
+    StatusPill* m_lockedTypePill = nullptr;
+    Label* m_lockedPathValue = nullptr;
+    Label* m_lockedVersionValue = nullptr;
+    Label* m_lockedStrategyValue = nullptr;
+    Label* m_lockedNetworkValue = nullptr;
+    Button* m_updateButton = nullptr;
+    Button* m_reconfigureButton = nullptr;
+    Button* m_lockedCancelButton = nullptr;
+
+    Card* m_reconfigureCard = nullptr;
+    Label* m_reconfigureTitle = nullptr;
+    QWidget* m_networkSummaryRow = nullptr;
+    Label* m_reconfigureNetworkValue = nullptr;
+    Button* m_cancelReconfigureButton = nullptr;
+
     std::optional<bool> m_presentedContext;
+    bool m_reconfigureMode = false;
     QLineEdit* m_pathEdit = nullptr;
-    Card* m_sourceCard = nullptr;
     QComboBox* m_modeBox = nullptr;
-    QComboBox* m_sourceBox = nullptr;
-    QLineEdit* m_mirrorEdit = nullptr;
     QLineEdit* m_branchEdit = nullptr;
-    QLineEdit* m_commitEdit = nullptr;
-    QWidget* m_mirrorRow = nullptr;
     FormField* m_pathField = nullptr;
     FormField* m_modeField = nullptr;
-    FormField* m_mirrorField = nullptr;
     FormField* m_branchField = nullptr;
-    FormField* m_commitField = nullptr;
     StatusPill* m_nodePill = nullptr;
     StatusPill* m_gitPill = nullptr;
     Label* m_nodePath = nullptr;
     Label* m_gitPath = nullptr;
     StatusPill* m_detectionPill = nullptr;
-    StatusPill* m_planPill = nullptr;
-    Label* m_planNote = nullptr;
     Label* m_blockers = nullptr;
     Label* m_resultText = nullptr;
-    QProgressBar* m_progressBar = nullptr;
     Button* m_installButton = nullptr;
     Button* m_chooseButton = nullptr;
     Button* m_cancelButton = nullptr;

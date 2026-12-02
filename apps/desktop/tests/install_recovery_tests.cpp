@@ -17,6 +17,7 @@
 #include <QTemporaryDir>
 #include "runtime/install_controller.hpp"
 #include "engine/profile_store.hpp"
+#include "engine/git_mirror_policy.hpp"
 #include "runtime/run_store.hpp"
 #include "runtime/verification_policy.hpp"
 #include "test_harness_helpers.hpp"
@@ -669,4 +670,89 @@ STSYNC_TEST(install_worker_destruction_joins_and_releases_task) {
     }
     STSYNC_CHECK(exited.load() && !tasks.busy());
     QCoreApplication::processEvents(QEventLoop::AllEvents);
+}
+
+STSYNC_TEST(install_detection_launcher_and_standalone) {
+    QTemporaryDir temporary(QDir::currentPath() + "/detection-XXXXXX");
+    STSYNC_CHECK(temporary.isValid());
+    const auto root = path_from_utf8(temporary.path().toStdString());
+    const auto launcher = root / "Launcher";
+    const auto instance = launcher / "SillyTavern";
+    write(instance / "server.js", "");
+    STSYNC_CHECK(!detect_tavern_directory(instance).valid);
+    write(instance / "package.json", "{}");
+    auto detection = detect_tavern_directory(instance);
+    STSYNC_CHECK(detection.valid && !detection.is_launcher_managed);
+    STSYNC_CHECK(detection.data_space_root == launcher);
+    write(launcher / "LaUnChEr.BaT", "");
+    for (const auto& selected : {root, launcher, instance}) {
+        detection = detect_tavern_directory(selected);
+        STSYNC_CHECK(detection.valid && detection.is_launcher_managed);
+        STSYNC_CHECK(detection.instance_directory == instance);
+        STSYNC_CHECK(detection.launcher_directory == launcher);
+        STSYNC_CHECK(detection.data_space_root == (selected == root ? root : launcher));
+    }
+}
+
+STSYNC_TEST(install_launcher_update_preserves_named_branch) {
+    QTemporaryDir temporary(QDir::currentPath() + "/launcher-plan-XXXXXX");
+    STSYNC_CHECK(temporary.isValid());
+    const auto root = path_from_utf8(temporary.path().toStdString());
+    auto request = request_at(root, true);
+    request.source = InstallSource::kLauncherInstall;
+    request.launcher_directory = request.data_space_root;
+    fs::create_directories(request.instance_directory);
+    const auto tools = locate_install_tools(request);
+    for (const bool git : {false, true}) {
+        if (git) fs::create_directories(request.launcher_directory / ".git");
+        const auto plan = plan_install(request, tools, true, false);
+        const auto launcher = plan.find(InstallStage::kFetchLauncher);
+        STSYNC_CHECK((launcher != nullptr) == git);
+        if (launcher) {
+            STSYNC_CHECK(launcher->arguments == (std::vector<std::string>{"pull", "--ff-only"}));
+            STSYNC_CHECK(launcher->working_directory == request.launcher_directory);
+            STSYNC_CHECK(launcher->resumable && !launcher->destructive);
+        }
+        const auto source = plan.find(InstallStage::kFetchSource);
+        STSYNC_CHECK(source);
+        STSYNC_CHECK(source->arguments == (std::vector<std::string>{"pull", "--rebase", "--autostash"}));
+        STSYNC_CHECK(source->working_directory == request.instance_directory);
+        STSYNC_CHECK(source->resumable && !source->destructive);
+        STSYNC_CHECK(!plan.find(InstallStage::kCheckoutVersion));
+        STSYNC_CHECK(plan.find(InstallStage::kPrepareDependencies));
+    }
+}
+
+STSYNC_TEST(install_takeover_records_launcher_root) {
+    application();
+    QTemporaryDir temporary(QDir::currentPath() + "/launcher-profile-XXXXXX");
+    STSYNC_CHECK(temporary.isValid());
+    auto request = request_at(path_from_utf8(temporary.path().toStdString()), false);
+    write(request.instance_directory / "server.js", "");
+    write(request.instance_directory / "package.json", "{}");
+    write(request.data_space_root / "menu.bat", "");
+    TaskController tasks;
+    InstallController controller(&tasks);
+    controller.set_step_runner(fake_dependencies);
+    const auto outcome = execute(controller, request);
+    STSYNC_CHECK(outcome.ok);
+    STSYNC_CHECK(outcome.instance.launcher_relative_path == ".");
+}
+
+STSYNC_TEST(install_launcher_mirror_merges_without_detaching) {
+    QTemporaryDir temporary(QDir::currentPath() + "/launcher-mirror-XXXXXX");
+    auto request = request_at(path_from_utf8(temporary.path().toStdString()), true);
+    request.source = InstallSource::kLauncherInstall;
+    request.repository_url = "https://github.com/SillyTavern/SillyTavern.git";
+    request.mirror_url = kBuiltinGitMirror;
+    request.launcher_directory = request.data_space_root;
+    const auto plan = plan_install(request, {}, true, false);
+    const auto fetch = plan.find(InstallStage::kFetchSource);
+    const auto checkout = plan.find(InstallStage::kCheckoutVersion);
+    STSYNC_CHECK(fetch && checkout);
+    STSYNC_CHECK(fetch->arguments.front() == "fetch");
+    STSYNC_CHECK(fetch->arguments.back() == "+refs/heads/*:refs/remotes/origin/*");
+    STSYNC_CHECK(checkout->arguments.size() == 3);
+    STSYNC_CHECK(checkout->arguments[0] == "merge");
+    STSYNC_CHECK(checkout->arguments[1] == "--ff-only");
 }

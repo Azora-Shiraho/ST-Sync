@@ -689,11 +689,18 @@ void InstallController::execute() {
                 instance.sync_method = validated_repository ? SyncMethod::kGitSource
                                                            : SyncMethod::kFileSync;
                 instance.active = true;
-                if (!m_request.launcher_directory.empty()) {
+                auto launcher_directory = m_request.launcher_directory;
+                if (launcher_directory.empty()) {
+                    const auto detection = detect_tavern_directory(m_request.instance_directory);
+                    if (detection.is_launcher_managed) launcher_directory = detection.launcher_directory;
+                }
+                if (!launcher_directory.empty()) {
                     const auto launcher_relative = relative_inside(
                         path_to_utf8(m_request.data_space_root),
-                        path_to_utf8(m_request.launcher_directory));
-                    if (launcher_relative) instance.launcher_relative_path = *launcher_relative;
+                        path_to_utf8(launcher_directory));
+                    if (launcher_directory.lexically_normal() == m_request.data_space_root.lexically_normal())
+                        instance.launcher_relative_path = ".";
+                    else if (launcher_relative) instance.launcher_relative_path = *launcher_relative;
                 }
                 completed = true;
                 result.detail = QStringLiteral("入口与依赖已校验。");

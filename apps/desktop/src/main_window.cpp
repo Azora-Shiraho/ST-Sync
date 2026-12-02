@@ -854,11 +854,20 @@ void MainWindow::registerPage(Page* page) {
                     install->confirmFirstInstallProfileStored(
                         stored, stored ? QString() : m_settings->profileSaveError());
                 });
+        connect(install, &InstallPage::networkSettingsRequested, this, [this] {
+            showPageByKey(QStringLiteral("settings"));
+        });
     } else if (auto* settings = qobject_cast<SettingsPage*>(page)) {
         connect(settings, &SettingsPage::profileSaveRequested, this,
                 [this](const Profile& profile) {
                     if (saveProfile(profile)) m_install->confirmFirstInstallProfileStored(true);
                 });
+        connect(settings, &SettingsPage::reconfigureTavernRequested, this, [this] {
+            if (m_install != nullptr) {
+                m_install->beginReconfigure();
+            }
+            showPageByKey(QStringLiteral("install"));
+        });
     } else if (auto* sync = qobject_cast<SyncPage*>(page)) {
         sync->setController(m_syncController);
         sync->setDeploymentRunner(m_runner);
