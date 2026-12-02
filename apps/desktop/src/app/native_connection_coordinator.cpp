@@ -71,12 +71,13 @@ void NativeConnectionCoordinator::refreshStoppedBootstrap() {
                 m_stoppedRoot = root; m_stoppedJob = job;
                 m_stoppedLease = std::make_shared<std::atomic_bool>(true);
                 const auto lease = m_stoppedLease;
-                session->set_stopped_bootstrap_observer([this, job](const QString& phase, bool ok, const QString& detail) {
+                session->set_stopped_bootstrap_observer([this, job](const QString& phase, bool ok, const QString& detail, int progress) {
                     const auto message = detail.isEmpty()
                         ? (phase == QStringLiteral("transferring") ? QStringLiteral("正在向手机传输资料")
                            : phase == QStringLiteral("complete") ? QStringLiteral("初始化完成") : detail)
                         : detail;
-                    emit bootstrapStateChanged({job, phase, message, phase == QStringLiteral("complete") ? 100 : 0});
+                    const int resolvedProgress = phase == QStringLiteral("complete") ? 100 : progress;
+                    emit bootstrapStateChanged({job, phase, message, resolvedProgress});
                     if (!ok || phase == QStringLiteral("complete")) {
                         m_stoppedJob.clear(); m_stoppedLease.reset();
                         emit bootstrapFinished(job, ok, ok ? QString{} : QStringLiteral("capture_failed"), detail);
@@ -106,7 +107,7 @@ bool NativeConnectionCoordinator::requestBootstrapApproval(const BootstrapApprov
     m_bootstrapApprovalCurrent = std::move(current);
     m_bootstrapApproved = std::move(approved);
     m_bootstrapCancelled = std::move(cancelled);
-    emit bootstrapStateChanged({request.jobId, QStringLiteral("waiting_desktop_approval"), {}, 0});
+    emit bootstrapStateChanged({request.jobId, QStringLiteral("waiting_desktop_approval"), {}, -1});
     emit bootstrapApprovalRequested(request);
     QTimer::singleShot(60000, this, [this, id=request.requestId] {
         if (m_bootstrapApproval.requestId == id) rejectBootstrap(id);

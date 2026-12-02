@@ -1378,12 +1378,18 @@ void NativeSession::attach_bootstrap_pause(ManagedSourcePause* pause) {
 void NativeSession::reset_bootstrap_state() {
     const bool stopped = m_stopped_capture;
     m_stopped_capture = false;
+    m_bootstrap_verified_files = 0;
+    m_bootstrap_verified_bytes = 0;
+    m_bootstrap_speed_window_ms = 0;
+    m_bootstrap_speed_window_bytes = 0;
+    m_bootstrap_speed_bps = 0.0;
+    m_bootstrap_last_progress_ms = 0;
     if (stopped && m_stopped_observer) {
         const QString reason = !m_local_capture_detail.isEmpty()
                                    ? m_local_capture_detail
                                    : (!m_error.isEmpty() ? m_error
                                                          : QStringLiteral("初始化已取消或连接已断开"));
-        m_stopped_observer(QStringLiteral("failed"), false, reason);
+        m_stopped_observer(QStringLiteral("failed"), false, reason, 0);
     }
     ++m_capture_preparation_generation;
     m_prepared_capture_helper.reset();
@@ -1672,7 +1678,7 @@ void NativeSession::poll_bootstrap() {
             }
             m_stopped_observer(QStringLiteral("capturing"), true,
                 QStringLiteral("正在准备资料：已扫描 %1 项，%2")
-                    .arg(page["scanned_entries"].toString(), sizeText));
+                    .arg(page["scanned_entries"].toString(), sizeText), -1);
         }
         return;
     }
@@ -1739,8 +1745,81 @@ void NativeSession::poll_bootstrap() {
         m_local_capture_detail=QStringLiteral("私有捕获完成；本地作业未发布，也未向对端发送快照。");
         reset_bootstrap_state();return;
     }
-    if (send_share_control(p::MessageType::kTaskResult, p::bootstrap_to_json(m_bootstrap_ready), mapping) && m_stopped_capture && m_stopped_observer)
-        m_stopped_observer(QStringLiteral("transferring"), true, {});
+    if (send_share_control(p::MessageType::kTaskResult, p::bootstrap_to_json(m_bootstrap_ready), mapping) && m_stopped_capture && m_stopped_observer) {
+        m_bootstrap_verified_files = 0;
+        m_bootstrap_verified_bytes = 0;
+        m_bootstrap_speed_window_ms = QDateTime::currentMSecsSinceEpoch();
+        m_bootstrap_speed_window_bytes = 0;
+        m_bootstrap_speed_bps = 0.0;
+        m_bootstrap_last_progress_ms = 0;
+        m_stopped_observer(QStringLiteral("transferring"), true,
+            QStringLiteral("正在同步目录索引…"), 0);
+    }
+}
+
+void NativeSession::notify_bootstrap_transfer_progress(quint64 delta_bytes, bool force) {
+    if (!m_stopped_capture || !m_stopped_observer) {
+        return;
+    }
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (m_bootstrap_speed_window_ms == 0) {
+        m_bootstrap_speed_window_ms = now;
+    }
+    m_bootstrap_speed_window_bytes += delta_bytes;
+    const qint64 window_ms = now - m_bootstrap_speed_window_ms;
+    if (window_ms >= 350) {
+        const double instant_bps =
+            static_cast<double>(m_bootstrap_speed_window_bytes) * 1000.0 / static_cast<double>(window_ms);
+        m_bootstrap_speed_bps =
+            m_bootstrap_speed_bps > 0.0 ? (instant_bps * 0.65 + m_bootstrap_speed_bps * 0.35) : instant_bps;
+        m_bootstrap_speed_window_ms = now;
+        m_bootstrap_speed_window_bytes = 0;
+    }
+    if (!force && m_bootstrap_last_progress_ms != 0 && (now - m_bootstrap_last_progress_ms) < 150) {
+        return;
+    }
+    m_bootstrap_last_progress_ms = now;
+
+    auto format_bytes = [](quint64 bytes) -> QString {
+        if (bytes >= 1024ULL * 1024ULL * 1024ULL) {
+            return QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+        }
+        if (bytes >= 1024ULL * 1024ULL) {
+            return QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+        }
+        if (bytes >= 1024ULL) {
+            return QStringLiteral("%1 KB").arg(static_cast<double>(bytes) / 1024.0, 0, 'f', 1);
+        }
+        return QStringLiteral("%1 B").arg(bytes);
+    };
+    auto format_speed = [](double bps) -> QString {
+        if (bps >= 1024.0 * 1024.0) {
+            return QStringLiteral("%1 MB/s").arg(bps / (1024.0 * 1024.0), 0, 'f', 1);
+        }
+        if (bps >= 1024.0) {
+            return QStringLiteral("%1 KB/s").arg(bps / 1024.0, 0, 'f', 0);
+        }
+        return QStringLiteral("%1 B/s").arg(static_cast<qint64>(bps));
+    };
+
+    const quint64 in_flight = (serving() && m_serve->bootstrap) ? m_serve->sent : 0;
+    const quint64 transferred = std::min(m_bootstrap_ready.total_bytes, m_bootstrap_verified_bytes + in_flight);
+    int pct = 0;
+    if (m_bootstrap_ready.total_bytes > 0) {
+        pct = static_cast<int>(std::clamp<quint64>(
+            (transferred * 100ULL) / m_bootstrap_ready.total_bytes, 0ULL, 100ULL));
+    } else if (m_bootstrap_ready.total_files > 0) {
+        pct = static_cast<int>(std::clamp<quint64>(
+            (m_bootstrap_verified_files * 100ULL) / m_bootstrap_ready.total_files, 0ULL, 100ULL));
+    }
+    QString text = QStringLiteral("已传输 %1 / %2 项  %3 / %4")
+                       .arg(m_bootstrap_verified_files)
+                       .arg(m_bootstrap_ready.total_files)
+                       .arg(format_bytes(transferred), format_bytes(m_bootstrap_ready.total_bytes));
+    if (m_bootstrap_speed_bps >= 1.0) {
+        text += QStringLiteral("  %1").arg(format_speed(m_bootstrap_speed_bps));
+    }
+    m_stopped_observer(QStringLiteral("transferring"), true, text, pct);
 }
 
 void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& body) {
@@ -1803,11 +1882,43 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
         return;
     }
     const auto total_entries=m_bootstrap_ready.version==2?m_bootstrap_ready.total_entries:m_bootstrap_ready.total_files;
-    if (request.op == "page_request" && (total_entries == 0 || request.sequence > (total_entries - 1) / 32)) { reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化页序号无效。")); return; }
-    QJsonObject page; QString error;
-    if (!m_bootstrap->page(mapping, from_std(request.snapshot_id), request.op == "page_request" ? request.sequence * 32 : 0, &page, &error)) { reject(p::ErrorCategory::kStaleGeneration, error); return; }
+    if (request.op == "file_ack" || request.op == "file_verified") {
+        if (!serving() || !m_serve->bootstrap || request.entry != m_serve->bootstrap_request.entry || request.stream_id != m_serve->stream || request.transferred_bytes != m_serve->sent) { reject(p::ErrorCategory::kContentMismatch, QStringLiteral("初始化流确认不符。")); return; }
+        if (request.op == "file_ack" && m_serve->awaiting_ack) { m_reply_timer.stop(); m_serve->awaiting_ack = false; continue_serve(); return; }
+        if (request.op == "file_verified" && m_serve->awaiting_result && request.transferred_bytes == m_serve->size) {
+            const quint64 done_size = m_serve->size;
+            finish_serve(QStringLiteral("verified"), QStringLiteral("初始化文件已校验"));
+            ++m_bootstrap_verified_files;
+            m_bootstrap_verified_bytes += done_size;
+            notify_bootstrap_transfer_progress(0, m_bootstrap_verified_files == m_bootstrap_ready.total_files);
+            return;
+        }
+        reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化流确认顺序不符。")); return;
+    }
+    if (request.op == "file_request") {
+        if (serving() || m_receiving) { reject(p::ErrorCategory::kServiceBusy, QStringLiteral("已有活动文件流。")); return; }
+        if (request.entry.size_bytes > m_bootstrap_prepare.max_file_bytes) { reject(p::ErrorCategory::kContentMismatch, QStringLiteral("初始化文件与持久索引不符。")); return; }
+        const auto expected = QJsonDocument::fromJson(QByteArray::fromStdString(p::write_canonical(p::bootstrap_entry_json(request.entry,request.version)))).object();
+        ManifestEntry entry;
+        QString error;
+        auto serve = std::make_unique<ServeFile>();
+        if (!m_bootstrap->open_snapshot_for_request(mapping, from_std(request.snapshot_id), request.entry.entry_id, expected, &serve->file, &entry, &error)) {
+            const auto cat = error == QStringLiteral("初始化文件与持久索引不符。") ? p::ErrorCategory::kContentMismatch
+                           : error.contains(QStringLiteral("内容")) ? p::ErrorCategory::kStorageUnavailable
+                                                                   : p::ErrorCategory::kStaleGeneration;
+            reject(cat, error);
+            return;
+        }
+        serve->bootstrap = true; serve->bootstrap_request = request; serve->source_mapping = mapping;
+        serve->task_id = from_std(request.job_id); serve->mapping_id = mapping.mapping_id; serve->root_id = mapping.root_id;
+        serve->path = from_std(entry.path); serve->digest_hex = from_std(entry.digest); serve->size = entry.size_bytes; serve->stream = request.stream_id;
+        serve->bootstrap_mtime = static_cast<quint64>(QFileInfo(serve->file).lastModified().toMSecsSinceEpoch()) * 1000000;
+        m_serve = std::move(serve); continue_serve(); return;
+    }
     if (request.op == "page_request") {
-        if (request.sequence > (total_entries - 1) / 32) { reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化页序号无效。")); return; }
+        if (total_entries == 0 || request.sequence > (total_entries - 1) / 32) { reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化页序号无效。")); return; }
+        QJsonObject page; QString error;
+        if (!m_bootstrap->page(mapping, from_std(request.snapshot_id), request.sequence * 32, &page, &error)) { reject(p::ErrorCategory::kStaleGeneration, error); return; }
         auto reply = request; reply.op = "page"; reply.more = page["more"].toBool();
         for (const auto& value : page["entries"].toArray()) {
             const auto item = value.toObject(); p::BootstrapEntry entry;
@@ -1816,34 +1927,26 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
             entry.category = item["category"].toString().toStdString(); entry.object_id = item["object_id"].toString().toStdString();
             entry.size_bytes = item["size_bytes"].toString().toULongLong(); entry.digest = item["digest"].toString().toStdString(); reply.entries.push_back(entry);
         }
-        send_share_control(p::MessageType::kManifestResponse, p::bootstrap_to_json(reply), mapping); return;
-    }
-    if (request.op == "file_request") {
-        if (serving() || m_receiving) { reject(p::ErrorCategory::kServiceBusy, QStringLiteral("已有活动文件流。")); return; }
-        if (!m_bootstrap->page(mapping, from_std(request.snapshot_id), (request.entry.entry_id / 32) * 32, &page, &error)) { reject(p::ErrorCategory::kStaleGeneration, error); return; }
-        const auto entries = page["entries"].toArray(); const auto slot = request.entry.entry_id % 32;
-        const auto expected = QJsonDocument::fromJson(QByteArray::fromStdString(p::write_canonical(p::bootstrap_entry_json(request.entry,request.version)))).object();
-        if (slot >= static_cast<quint64>(entries.size()) || entries[static_cast<int>(slot)].toObject() != expected || request.entry.size_bytes > m_bootstrap_prepare.max_file_bytes) { reject(p::ErrorCategory::kContentMismatch, QStringLiteral("初始化文件与持久索引不符。")); return; }
-        ManifestEntry entry; if (!m_bootstrap->entry(mapping, from_std(request.snapshot_id), request.entry.entry_id, &entry, &error)) { reject(p::ErrorCategory::kStaleGeneration, error); return; }
-        auto serve = std::make_unique<ServeFile>(); serve->bootstrap = true; serve->bootstrap_request = request; serve->source_mapping = mapping;
-        serve->task_id = from_std(request.job_id); serve->mapping_id = mapping.mapping_id; serve->root_id = mapping.root_id;
-        serve->path = from_std(entry.path); serve->digest_hex = from_std(entry.digest); serve->size = entry.size_bytes; serve->stream = request.stream_id;
-        if (!m_bootstrap->open_snapshot(mapping, from_std(request.snapshot_id), request.entry.entry_id, &serve->file, &error)) { reject(p::ErrorCategory::kStorageUnavailable, error); return; }
-        serve->bootstrap_mtime = static_cast<quint64>(QFileInfo(serve->file).lastModified().toMSecsSinceEpoch()) * 1000000;
-        m_serve = std::move(serve); continue_serve(); return;
-    }
-    if (request.op == "file_ack" || request.op == "file_verified") {
-        if (!serving() || !m_serve->bootstrap || request.entry != m_serve->bootstrap_request.entry || request.stream_id != m_serve->stream || request.transferred_bytes != m_serve->sent) { reject(p::ErrorCategory::kContentMismatch, QStringLiteral("初始化流确认不符。")); return; }
-        if (request.op == "file_ack" && m_serve->awaiting_ack) { m_reply_timer.stop(); m_serve->awaiting_ack = false; continue_serve(); return; }
-        if (request.op == "file_verified" && m_serve->awaiting_result && request.transferred_bytes == m_serve->size) { finish_serve(QStringLiteral("verified"), QStringLiteral("初始化文件已校验")); return; }
-        reject(p::ErrorCategory::kInvalidFrame, QStringLiteral("初始化流确认顺序不符。")); return;
+        if (send_share_control(p::MessageType::kManifestResponse, p::bootstrap_to_json(reply), mapping) &&
+            m_stopped_capture && m_stopped_observer) {
+            const quint64 indexed = std::min(total_entries, (request.sequence + 1) * 32);
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            if (!reply.more || m_bootstrap_last_progress_ms == 0 || (now - m_bootstrap_last_progress_ms) >= 150) {
+                m_bootstrap_last_progress_ms = now;
+                m_stopped_observer(QStringLiteral("transferring"), true,
+                    QStringLiteral("正在同步目录索引：%1 / %2 项").arg(indexed).arg(total_entries), 0);
+            }
+        }
+        return;
     }
     if (request.op == "finish" && !serving() && request.scope_digest == m_bootstrap_ready.scope_digest && request.index_digest == m_bootstrap_ready.index_digest && request.total_files == m_bootstrap_ready.total_files && request.total_bytes == m_bootstrap_ready.total_bytes &&
         (request.version!=2||(request.total_entries==m_bootstrap_ready.total_entries&&request.total_directories==m_bootstrap_ready.total_directories&&request.browser_state==m_bootstrap_ready.browser_state))) {
+        QJsonObject page; QString error;
+        if (!m_bootstrap->page(mapping, from_std(request.snapshot_id), 0, &page, &error)) { reject(p::ErrorCategory::kStaleGeneration, error); return; }
         auto reply = m_bootstrap_ready; reply.op = "complete";
         if (send_share_control(p::MessageType::kTaskResult, p::bootstrap_to_json(reply), mapping)) {
             const bool stopped = m_stopped_capture; m_stopped_capture = false;
-            if (stopped && m_stopped_observer) m_stopped_observer(QStringLiteral("complete"), true, {});
+            if (stopped && m_stopped_observer) m_stopped_observer(QStringLiteral("complete"), true, {}, 100);
             reset_bootstrap_state();
         }
         return;
@@ -2178,6 +2281,9 @@ void NativeSession::continue_serve() {
         m_serve->sent += static_cast<quint64>(data.size());
         m_serve->awaiting_ack = true;
         m_reply_timer.start(static_cast<int>(p::kAckTimeoutMs));
+        if (m_serve->bootstrap) {
+            notify_bootstrap_transfer_progress(static_cast<quint64>(data.size()), false);
+        }
         return;
     }
     if (!m_serve->hash_done) {

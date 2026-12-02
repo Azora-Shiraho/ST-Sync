@@ -64,6 +64,9 @@ public:
                quint64 index, ManifestEntry* output, QString* error) const;
     bool open_snapshot(const NativeShareMapping& mapping, const QString& snapshot,
                        quint64 index, QFile* output, QString* error) const;
+    bool open_snapshot_for_request(const NativeShareMapping& mapping, const QString& snapshot,
+                                   quint64 index, const QJsonObject& expected_entry,
+                                   QFile* output, ManifestEntry* out_entry, QString* error) const;
     // Local preparation details; never includes absolute source paths.
     bool summary(const NativeShareMapping& mapping, const QString& snapshot,
                  QJsonObject* output, QString* error) const;

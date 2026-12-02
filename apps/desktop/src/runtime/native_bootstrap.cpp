@@ -1485,6 +1485,58 @@ bool NativeBootstrapSource::open_snapshot(const NativeShareMapping& mapping, con
     }
     return true;
 }
+bool NativeBootstrapSource::open_snapshot_for_request(const NativeShareMapping& mapping, const QString& snapshot,
+                                                      quint64 index, const QJsonObject& expected_entry,
+                                                      QFile* output, ManifestEntry* out_entry, QString* error) const {
+    if (!output || !out_entry || !mapping.active || snapshot.isEmpty() ||
+        QUuid(snapshot).isNull() || QUuid(snapshot).toString(QUuid::WithoutBraces) != snapshot) {
+        return reject(error, QStringLiteral("初始化快照或授权已失效。"));
+    }
+    const auto directory = QDir(m_directory).filePath(snapshot);
+    QFile metadata(QDir(directory).filePath("complete.json"));
+    if (!metadata.open(QIODevice::ReadOnly) || metadata.size() > 16384) {
+        return reject(error, QStringLiteral("初始化快照不存在或尚未完成。"));
+    }
+    const auto object = QJsonDocument::fromJson(metadata.readAll()).object();
+    if ((object.contains("grant_token") && !object["grant_token"].isString()) ||
+        object["storage_version"].toInt() != 2 || object["peer"].toString() != mapping.peer ||
+        object["mapping_id"].toString() != mapping.mapping_id || object["root_id"].toString() != mapping.root_id ||
+        object["root_path"].toString() != mapping.root_path ||
+        object["authorized_ns"].toString() != QString::number(mapping.authorized_ns) ||
+        object["grant_token"].toString() != mapping.grant_token) {
+        return reject(error, QStringLiteral("初始化快照授权不匹配。"));
+    }
+    const auto version = object["version"].toInt(1);
+    const bool v2 = version == 2;
+    const auto count = object[v2 ? "total_entries" : "total_files"].toString().toULongLong();
+    if (index >= count) {
+        return reject(error, QStringLiteral("初始化文件索引无效。"));
+    }
+    QJsonObject item;
+    if (!read_record(directory, index, &item)) {
+        return reject(error, QStringLiteral("初始化索引损坏。"));
+    }
+    if (item != expected_entry) {
+        return reject(error, QStringLiteral("初始化文件与持久索引不符。"));
+    }
+    if (item["kind"] == "directory") {
+        return reject(error, QStringLiteral("目录条目不包含文件块。"));
+    }
+    out_entry->path = item["path"].toString().toStdString();
+    out_entry->size_bytes = item["size_bytes"].toString().toULongLong();
+    out_entry->digest = item["digest"].toString().mid(7).toStdString();
+    const auto blob = object_path(directory, out_entry->path);
+    const auto relative = QDir(directory).relativeFilePath(blob);
+    if (!safe_path(directory, relative) || !QFileInfo(blob).isFile()) {
+        return reject(error, QStringLiteral("初始化快照内容路径无效。"));
+    }
+    output->setFileName(blob);
+    if (!output->open(QIODevice::ReadOnly) || static_cast<quint64>(output->size()) != out_entry->size_bytes) {
+        output->close();
+        return reject(error, QStringLiteral("初始化快照内容缺失或已变化。"));
+    }
+    return true;
+}
 bool NativeBootstrapSource::summary(const NativeShareMapping& mapping, const QString& snapshot,
                                    QJsonObject* output, QString* error) const {
     QJsonObject first;

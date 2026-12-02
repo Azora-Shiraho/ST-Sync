@@ -117,7 +117,7 @@ public:
         return m_remote_bootstrap_request && QString::fromStdString(m_remote_bootstrap_request->job_id) == job;
     }
     void cancel_stopped_bootstrap(const QString& job);
-    void set_stopped_bootstrap_observer(std::function<void(const QString&, bool, const QString&)> observer) {
+    void set_stopped_bootstrap_observer(std::function<void(const QString&, bool, const QString&, int)> observer) {
         m_stopped_observer = std::move(observer);
     }
     void cancel_local_bootstrap_capture(const QString& job_id);
@@ -183,7 +183,14 @@ private:
     QTimer m_local_capture_timer;
     bool m_local_capture{false}, m_local_capture_waiting{false}, m_local_capture_completed{false};
     bool m_stopped_capture{false};
-    std::function<void(const QString&, bool, const QString&)> m_stopped_observer;
+    std::function<void(const QString&, bool, const QString&, int)> m_stopped_observer;
+    quint64 m_bootstrap_verified_files{0};
+    quint64 m_bootstrap_verified_bytes{0};
+    qint64 m_bootstrap_speed_window_ms{0};
+    quint64 m_bootstrap_speed_window_bytes{0};
+    double m_bootstrap_speed_bps{0.0};
+    qint64 m_bootstrap_last_progress_ms{0};
+    void notify_bootstrap_transfer_progress(quint64 delta_bytes = 0, bool force = false);
     bool m_remote_capture{false};
     std::optional<stsync::protocol::BootstrapMessage> m_remote_bootstrap_request;
     std::function<bool(const stsync::protocol::BootstrapMessage&,QString*)> m_remote_bootstrap_handler;

@@ -43,7 +43,8 @@ class InstanceBootstrapReceiver internal constructor(
     data class State(val available: Boolean = false, val jobId: String = "", val phase: String = "idle",
         val totalFiles: Long = 0, val totalBytes: Long = 0, val verifiedFiles: Long = 0,
         val verifiedBytes: Long = 0, val currentPath: String = "", val detail: String = "",
-        val diagnosticError: String = "") {
+        val diagnosticError: String = "", val indexedEntries: Long = 0, val totalEntries: Long = 0,
+        val currentWrittenBytes: Long = 0, val bytesPerSecond: Long = 0) {
         val waitingDesktopApproval: Boolean
             get() = listOf(phase, detail, diagnosticError).any { it == "waiting_desktop_approval" }
         val waitingDesktopStop: Boolean
@@ -83,6 +84,33 @@ class InstanceBootstrapReceiver internal constructor(
     private var nextEntry = 0L
     private var pagePending = false
     private var streamCounter = 0
+    private val pendingVerified = ArrayList<Long>(64)
+    private var lastVerifiedFlushMs = 0L
+    private var speedWindowStartMs = 0L
+    private var speedWindowBytes = 0L
+    private var smoothedBps = 0L
+    private var lastUiUpdateMs = 0L
+    private var verifiedFilesCount = 0L
+    private var verifiedBytesCount = 0L
+
+    private fun flushVerified() {
+        if (pendingVerified.isEmpty() || jobId.isEmpty()) return
+        store.markVerifiedBatch(jobId, pendingVerified)
+        pendingVerified.clear()
+        lastVerifiedFlushMs = System.currentTimeMillis()
+    }
+
+    private fun updateSpeedSample(deltaBytes: Long, nowMs: Long) {
+        if (speedWindowStartMs == 0L) speedWindowStartMs = nowMs
+        speedWindowBytes += deltaBytes
+        val elapsed = nowMs - speedWindowStartMs
+        if (elapsed >= 350L) {
+            val instant = (speedWindowBytes * 1000L) / elapsed
+            smoothedBps = if (smoothedBps > 0L) (instant * 65L + smoothedBps * 35L) / 100L else instant
+            speedWindowStartMs = nowMs
+            speedWindowBytes = 0L
+        }
+    }
     private val worker = Thread({
         try {
             while (!stopped) {
@@ -332,18 +360,32 @@ class InstanceBootstrapReceiver internal constructor(
                 val index = BootstrapProtocol.digest(b.getString("index_digest"))
                 if (job.scope.version == 2) store.readyV2State(jobId, snapshot, files, bytes, index, totals.entries, totals.directories, BootstrapProtocol.browserState(b, job.scope.version, jobId))
                 else { require(BootstrapProtocol.browserState(b, job.scope.version, jobId) == null); store.ready(jobId, snapshot, files, bytes, index) }
-                state.value = state.value.copy(totalFiles = files, totalBytes = bytes, phase = "indexing", detail = "正在接收完整初始化索引")
+                pendingVerified.clear(); lastVerifiedFlushMs = System.currentTimeMillis()
+                speedWindowStartMs = System.currentTimeMillis(); speedWindowBytes = 0L; smoothedBps = 0L; lastUiUpdateMs = 0L
+                verifiedFilesCount = 0L; verifiedBytesCount = 0L
+                state.value = state.value.copy(totalFiles = files, totalBytes = bytes, totalEntries = totals.entries,
+                    indexedEntries = 0L, verifiedFiles = 0L, verifiedBytes = 0L, currentWrittenBytes = 0L,
+                    bytesPerSecond = 0L, phase = "indexing", detail = "正在同步目录索引")
                 if (requireNotNull(store.job(jobId)).sealed) { nextEntry = 0; requestNextFile() } else requestPage()
             }
             "page" -> {
                 require(type == 7 && pagePending && state.value.phase == "indexing")
                 val entries = b.getJSONArray("entries"); require(entries.length() in 1..32)
                 val more = b.get("more"); require(more is Boolean)
-                store.page(jobId, BootstrapProtocol.decimal(b, "sequence"), (0 until entries.length()).map {
+                val pageSeq = BootstrapProtocol.decimal(b, "sequence")
+                store.page(jobId, pageSeq, (0 until entries.length()).map {
                     BootstrapProtocol.entry(entries.getJSONObject(it), job.scope.version)
                 }, more)
                 pagePending = false
-                if (requireNotNull(store.job(jobId)).sealed) { nextEntry = 0; requestNextFile() } else requestPage()
+                val updatedJob = requireNotNull(store.job(jobId))
+                val indexed = minOf(updatedJob.entries, (pageSeq + 1L) * 32L)
+                val now = System.currentTimeMillis()
+                if (!more || lastUiUpdateMs == 0L || now - lastUiUpdateMs >= 120L) {
+                    lastUiUpdateMs = now
+                    state.value = state.value.copy(indexedEntries = indexed, totalEntries = updatedJob.entries,
+                        detail = "正在同步目录索引")
+                }
+                if (updatedJob.sealed) { nextEntry = 0; requestNextFile() } else requestPage()
             }
             "file_end" -> finishFile(type, b)
             "complete" -> {
@@ -409,11 +451,15 @@ class InstanceBootstrapReceiver internal constructor(
                 "已校验暂存内容发生变化，原文件已保留"
             }
             nextEntry++
-            state.value = state.value.copy(verifiedFiles = state.value.verifiedFiles + 1, verifiedBytes = state.value.verifiedBytes + entry.size)
+            verifiedFilesCount++; verifiedBytesCount += entry.size
+            state.value = state.value.copy(verifiedFiles = verifiedFilesCount, verifiedBytes = verifiedBytesCount)
         }
         checkRunning()
         if (nextEntry == job.entries) {
-            state.value = state.value.copy(phase = "verifying", currentPath = "", detail = "正在等待完整作业终结校验")
+            flushVerified()
+            state.value = state.value.copy(phase = "verifying", currentPath = "", currentWrittenBytes = 0L,
+                bytesPerSecond = 0L, verifiedFiles = verifiedFilesCount, verifiedBytes = verifiedBytesCount,
+                detail = "正在等待完整作业终结校验")
             val summary = JSONObject().put("scope_digest", job.scope.digest()).put("index_digest", job.indexDigest)
                 .put("total_files", job.files.toString()).put("total_bytes", job.bytes.toString())
             if (job.scope.version == 2) summary.put("total_entries", job.entries.toString()).put("total_directories", job.directories.toString())
@@ -427,7 +473,14 @@ class InstanceBootstrapReceiver internal constructor(
         require(root.usableSpace - job.scope.reserveBytes > entry.size) { "暂存剩余空间不足" }
         output = FileOutputStream(partial, false); hasher = MessageDigest.getInstance("SHA-256")
         streamCounter = streamCounter % 4096 + 1; streamOwner = streamCounter
-        state.value = state.value.copy(phase = "receiving", currentPath = entry.path)
+        val now = System.currentTimeMillis()
+        if (state.value.phase != "receiving" || now - lastUiUpdateMs >= 150L) {
+            lastUiUpdateMs = now
+            state.value = state.value.copy(phase = "receiving", detail = "正在接收酒馆资料",
+                currentPath = entry.path, currentWrittenBytes = 0L,
+                verifiedFiles = verifiedFilesCount, verifiedBytes = verifiedBytesCount,
+                bytesPerSecond = smoothedBps)
+        }
         send(8, "file_request", extra = JSONObject().put("entry", entry.json(requireNotNull(store.job(jobId)).scope.version)).put("stream_id", streamOwner))
     }
     internal fun onChunk(token: BootstrapAuthority.Connection, stream: Int, frameSequence: Int, bytes: ByteArray) = post {
@@ -441,6 +494,14 @@ class InstanceBootstrapReceiver internal constructor(
         }
         require(authority.available(connection))
         output!!.write(bytes); hasher!!.update(bytes); written += bytes.size; sequence++
+        val now = System.currentTimeMillis()
+        updateSpeedSample(bytes.size.toLong(), now)
+        if (now - lastUiUpdateMs >= 150L) {
+            lastUiUpdateMs = now
+            state.value = state.value.copy(phase = "receiving", detail = "正在接收酒馆资料",
+                currentWrittenBytes = written, verifiedFiles = verifiedFilesCount,
+                verifiedBytes = verifiedBytesCount, bytesPerSecond = smoothedBps)
+        }
         send(12, "file_ack", extra = JSONObject().put("entry", entry.json(requireNotNull(store.job(jobId)).scope.version)).put("stream_id", stream)
             .put("transferred_bytes", written.toString()))
     }
@@ -449,7 +510,7 @@ class InstanceBootstrapReceiver internal constructor(
         require(type == 10)
         val entry = requireNotNull(current)
         require(BootstrapProtocol.entry(b.getJSONObject("entry"), requireNotNull(store.job(jobId)).scope.version) == entry && b.get("stream_id") is Int && b.getInt("stream_id") == streamOwner)
-        output!!.flush(); output!!.fd.sync(); closeOutput()
+        output!!.flush(); closeOutput()
         require(written == entry.size && BootstrapProtocol.hex(requireNotNull(hasher)) == entry.digest) { "初始化文件摘要或长度不匹配" }
         val complete = store.content(jobId, entry.id)
         if (complete.exists()) {
@@ -458,11 +519,21 @@ class InstanceBootstrapReceiver internal constructor(
             require(store.content(jobId, entry.id, true).delete())
         } else Files.move(store.content(jobId, entry.id, true).toPath(), complete.toPath())
         checkRunning()
-        store.markVerified(jobId, entry.id)
+        pendingVerified.add(entry.id)
+        val now = System.currentTimeMillis()
+        if (pendingVerified.size >= 64 || now - lastVerifiedFlushMs >= 500L) {
+            flushVerified()
+        }
         send(13, "file_verified", extra = JSONObject().put("entry", entry.json(requireNotNull(store.job(jobId)).scope.version)).put("stream_id", streamOwner)
             .put("transferred_bytes", written.toString()))
         current = null; streamOwner = 0; nextEntry++
-        state.value = state.value.copy(verifiedFiles = state.value.verifiedFiles + 1, verifiedBytes = state.value.verifiedBytes + entry.size)
+        verifiedFilesCount++; verifiedBytesCount += entry.size
+        if (now - lastUiUpdateMs >= 150L) {
+            lastUiUpdateMs = now
+            state.value = state.value.copy(phase = "receiving", detail = "正在接收酒馆资料",
+                verifiedFiles = verifiedFilesCount, verifiedBytes = verifiedBytesCount,
+                currentWrittenBytes = 0L, bytesPerSecond = smoothedBps)
+        }
         requestNextFile()
     }
     private fun send(type: Int, op: String, snapshot: String? = null, extra: JSONObject = JSONObject()) {
@@ -488,6 +559,7 @@ class InstanceBootstrapReceiver internal constructor(
         runCatching { closeOutput() }; hasher = null; current = null; streamOwner = 0; pagePending = false
         if (active && jobId.isNotEmpty()) {
             try {
+                runCatching { flushVerified() }
                 store.state(jobId, phase)
                 state.value = if (!closeUncertain) failureState(phase, detail)
                 else failureState("persistence_failed", "接收已停止，但文件关闭结果未知；本进程保留作业隔离。")

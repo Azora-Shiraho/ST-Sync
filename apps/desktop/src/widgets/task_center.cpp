@@ -133,6 +133,79 @@ private:
     double m_phase = 0.0;
 };
 
+class StepBadgeWidget final : public QWidget {
+public:
+    StepBadgeWidget(int number, TaskState state, double phase, QWidget* parent = nullptr)
+        : QWidget(parent), m_number(number), m_state(state), m_phase(phase) {
+        const int sz = Theme::instance().scaled(26.0);
+        setFixedSize(sz, sz);
+        setToolTip(visualFor(state).text);
+    }
+
+    void setPhase(double phase) {
+        if (m_state != TaskState::kRunning) {
+            return;
+        }
+        m_phase = phase;
+        update();
+    }
+
+    bool isRunning() const { return m_state == TaskState::kRunning; }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QColor bg = m_state == TaskState::kSucceeded     ? t.successSoft
+                          : m_state == TaskState::kRunning     ? t.accentSoft
+                          : m_state == TaskState::kFailed      ? t.dangerSoft
+                          : m_state == TaskState::kRetryNeeded ? t.warningSoft
+                                                               : t.surfaceSunken;
+        const QColor fg = m_state == TaskState::kSucceeded     ? t.success
+                          : m_state == TaskState::kRunning     ? t.accent
+                          : m_state == TaskState::kFailed      ? t.danger
+                          : m_state == TaskState::kRetryNeeded ? t.warning
+                                                               : t.textSecondary;
+
+        const double pad = 1.5;
+        const QRectF circle = QRectF(rect()).adjusted(pad, pad, -pad, -pad);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(bg);
+        painter.drawEllipse(circle);
+
+        if (m_state == TaskState::kRunning) {
+            QColor track = t.accent;
+            track.setAlphaF(0.18f);
+            const double penW = 2.0;
+            const QRectF arcRect = circle.adjusted(penW / 2.0, penW / 2.0, -penW / 2.0, -penW / 2.0);
+            QPen trackPen(track, penW);
+            painter.setPen(trackPen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawEllipse(arcRect);
+
+            QPen arcPen(t.accent, penW);
+            arcPen.setCapStyle(Qt::RoundCap);
+            painter.setPen(arcPen);
+            const int startAngle16 = static_cast<int>(-m_phase * 360.0 * 16.0);
+            painter.drawArc(arcRect, startAngle16, -110 * 16);
+        }
+
+        QFont font = theme.fontCaption();
+        font.setWeight(QFont::DemiBold);
+        painter.setFont(font);
+        painter.setPen(fg);
+        painter.drawText(rect(), Qt::AlignCenter, QString::number(m_number));
+    }
+
+private:
+    int m_number = 1;
+    TaskState m_state = TaskState::kQueued;
+    double m_phase = 0.0;
+};
+
 // Modern live-updating task detail sheet: shows workflow timeline, active stage,
 // and structured fault diagnostics (step, cause, error code) when a failure occurs.
 class TaskDetailDialog final : public QDialog {
@@ -236,6 +309,17 @@ public:
         footerLayout->addWidget(closeBtn);
         outer->addWidget(footer);
 
+        m_badgeTimer = new QTimer(this);
+        m_badgeTimer->setInterval(16);
+        connect(m_badgeTimer, &QTimer::timeout, this, [this] {
+            m_badgePhase = std::fmod(m_badgePhase + 0.022, 1.0);
+            for (StepBadgeWidget* b : m_runningBadges) {
+                if (b != nullptr) {
+                    b->setPhase(m_badgePhase);
+                }
+            }
+        });
+
         connect(m_center, &TaskCenter::taskUpdated, this, [this](const QString& updatedId) {
             if (updatedId == m_taskId) {
                 refreshFromEntry();
@@ -295,6 +379,7 @@ private:
         }
 
         // Rebuild steps timeline
+        m_runningBadges.clear();
         while (QLayoutItem* item = m_stagesLayout->takeAt(0)) {
             if (QWidget* w = item->widget()) w->deleteLater();
             delete item;
@@ -313,27 +398,16 @@ private:
 
         for (int i = 0; i < displayStages.size(); ++i) {
             const TaskStageEntry& st = displayStages.at(i);
-            const StateVisual sv = visualFor(st.state);
             auto* row = new QWidget(m_stagesContainer);
             auto* rowLayout = new QHBoxLayout(row);
             rowLayout->setContentsMargins(theme.scaled(6.0), theme.scaled(6.0),
                                           theme.scaled(6.0), theme.scaled(6.0));
             rowLayout->setSpacing(theme.scaled(t.spaceMd));
 
-            auto* badge = new QLabel(QString::number(i + 1), row);
-            badge->setAlignment(Qt::AlignCenter);
-            badge->setFixedSize(theme.scaled(24.0), theme.scaled(24.0));
-            const QColor badgeBg = st.state == TaskState::kSucceeded ? t.successSoft
-                                   : st.state == TaskState::kRunning ? t.accentSoft
-                                   : st.state == TaskState::kFailed  ? t.dangerSoft
-                                                                     : t.surfaceSunken;
-            const QColor badgeFg = st.state == TaskState::kSucceeded ? t.success
-                                   : st.state == TaskState::kRunning ? t.accent
-                                   : st.state == TaskState::kFailed  ? t.danger
-                                                                     : t.textSecondary;
-            badge->setStyleSheet(
-                QStringLiteral("QLabel { background: %1; color: %2; border-radius: 12px; font-weight: 600; }")
-                    .arg(badgeBg.name(QColor::HexArgb), badgeFg.name(QColor::HexArgb)));
+            auto* badge = new StepBadgeWidget(i + 1, st.state, m_badgePhase, row);
+            if (badge->isRunning()) {
+                m_runningBadges.append(badge);
+            }
             rowLayout->addWidget(badge, 0, Qt::AlignTop);
 
             auto* textCol = new QVBoxLayout();
@@ -346,18 +420,24 @@ private:
                 stepTitle->setFont(f);
             }
             textCol->addWidget(stepTitle);
-            if (!st.detail.isEmpty()) {
+            if (!st.detail.isEmpty() && st.detail != st.title) {
                 auto* stepDetail = new Label(st.detail, TextRole::kCaption, row);
                 stepDetail->setWordWrap(true);
                 stepDetail->setSelectable(true);
                 textCol->addWidget(stepDetail);
             }
             rowLayout->addLayout(textCol, 1);
-
-            auto* pill = new StatusPill(row);
-            pill->setStatus(sv.icon, sv.text, sv.tone);
-            rowLayout->addWidget(pill, 0, Qt::AlignVCenter);
             m_stagesLayout->addWidget(row);
+        }
+
+        if (m_badgeTimer != nullptr) {
+            if (!m_runningBadges.isEmpty() && !theme.reduceMotion()) {
+                if (!m_badgeTimer->isActive()) {
+                    m_badgeTimer->start();
+                }
+            } else {
+                m_badgeTimer->stop();
+            }
         }
     }
 
@@ -435,6 +515,9 @@ private:
     Label* m_errorReasonLabel = nullptr;
     QWidget* m_stagesContainer = nullptr;
     QVBoxLayout* m_stagesLayout = nullptr;
+    QVector<StepBadgeWidget*> m_runningBadges;
+    QTimer* m_badgeTimer = nullptr;
+    double m_badgePhase = 0.0;
 };
 
 }  // namespace

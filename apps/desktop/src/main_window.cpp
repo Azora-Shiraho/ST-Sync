@@ -280,7 +280,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
                               : state.phase == QStringLiteral("cancelled") ? TaskState::kCancelled
                               : state.phase == QStringLiteral("failed")    ? TaskState::kFailed
                                                                            : TaskState::kRunning;
-                entry.progress = state.progress > 0 ? state.progress : (entry.state == TaskState::kRunning ? -1 : 0);
+                entry.progress = state.progress >= 0 ? state.progress : (entry.state == TaskState::kRunning ? -1 : 0);
                 if (isNew) {
                     entry.stages = {
                         {QStringLiteral("waiting_desktop_approval"), QStringLiteral("等待电脑确认"), TaskState::kQueued, {}},

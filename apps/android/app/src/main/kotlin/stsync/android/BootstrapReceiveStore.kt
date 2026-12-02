@@ -22,6 +22,9 @@ internal interface BootstrapReceiveStore : AutoCloseable {
     fun entry(id: String, ordinal: Long): BootstrapProtocol.Entry?
     fun verified(id: String, ordinal: Long): Boolean
     fun markVerified(id: String, ordinal: Long)
+    fun markVerifiedBatch(id: String, ordinals: List<Long>) {
+        ordinals.forEach { markVerified(id, it) }
+    }
     fun content(id: String, ordinal: Long, partial: Boolean = false): File
     // Cancellation checked by the store before its atomic completion commit.
     fun finish(id: String, attempt: String, checkCancelled: () -> Unit = {})
@@ -45,6 +48,7 @@ internal class BootstrapReceiveDatabase(private val store: InstanceBootstrapStor
     override fun entry(id: String, ordinal: Long) = store.entry(id, ordinal)
     override fun verified(id: String, ordinal: Long) = store.verified(id, ordinal)
     override fun markVerified(id: String, ordinal: Long) = store.markVerified(id, ordinal)
+    override fun markVerifiedBatch(id: String, ordinals: List<Long>) = store.markVerifiedBatch(id, ordinals)
     override fun content(id: String, ordinal: Long, partial: Boolean) = store.content(id, ordinal, partial)
     override fun finish(id: String, attempt: String, checkCancelled: () -> Unit) = store.finish(id, attempt, checkCancelled)
     override fun completion(id: String, expected: InstanceBootstrapStore.Job, attempt: String) = store.completion(id, expected, attempt)

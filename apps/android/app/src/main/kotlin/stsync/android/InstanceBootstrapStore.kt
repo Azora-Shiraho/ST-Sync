@@ -548,6 +548,22 @@ class InstanceBootstrapStore internal constructor(context: Context,
             "job=? AND ordinal=? AND EXISTS (SELECT 1 FROM jobs WHERE id=? AND completion_attempt='' AND state NOT IN ('completion_pending','ready_for_import'))",
             arrayOf(id, ordinal.toString(), id)) == 1)
     }
+    @Synchronized internal fun markVerifiedBatch(id: String, ordinals: List<Long>) {
+        if (ordinals.isEmpty()) return
+        val database = db
+        database.beginTransaction()
+        try {
+            val values = ContentValues().apply { put("verified", 1) }
+            for (ordinal in ordinals) {
+                check(database.update("entries", values,
+                    "job=? AND ordinal=? AND EXISTS (SELECT 1 FROM jobs WHERE id=? AND completion_attempt='' AND state NOT IN ('completion_pending','ready_for_import'))",
+                    arrayOf(id, ordinal.toString(), id)) == 1)
+            }
+            database.setTransactionSuccessful()
+        } finally {
+            endTransaction(database)
+        }
+    }
     @Synchronized internal fun content(id: String, ordinal: Long, partial: Boolean = false): File {
         val job = requireNotNull(job(id))
         if (partial) receiving(job)

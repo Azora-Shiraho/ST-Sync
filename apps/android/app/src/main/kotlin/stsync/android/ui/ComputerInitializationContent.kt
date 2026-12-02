@@ -182,17 +182,47 @@ fun ComputerInitializationContent(
         if (live.jobId.isNotEmpty()) {
             val errorPhase = live.phase in setOf("failed", "interrupted", "cancelled", "persistence_failed",
                 "completion_unknown", "permission_unknown", "completion_pending")
+            val receivedBytes = (live.verifiedBytes + live.currentWrittenBytes).coerceAtMost(
+                if (live.totalBytes > 0L) live.totalBytes else Long.MAX_VALUE,
+            )
+            val speedText = when {
+                live.bytesPerSecond >= 1024L * 1024L -> String.format("%.1f MB/s", live.bytesPerSecond / (1024.0 * 1024.0))
+                live.bytesPerSecond >= 1024L -> String.format("%.0f KB/s", live.bytesPerSecond / 1024.0)
+                live.bytesPerSecond > 0L -> "${live.bytesPerSecond} B/s"
+                else -> ""
+            }
+            val progressSubtitle = when (live.phase) {
+                "indexing" -> if (live.totalEntries > 0L) {
+                    "已读取 ${live.indexedEntries} / ${live.totalEntries} 项"
+                } else {
+                    "正在读取电脑端文件清单…"
+                }
+                "receiving" -> buildString {
+                    append("${live.verifiedFiles} / ${live.totalFiles} 项  ")
+                    append("${NativeInbox.formatBytes(receivedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}")
+                    if (speedText.isNotEmpty()) append("  $speedText")
+                }
+                else -> "${live.verifiedFiles} / ${live.totalFiles} 项  ${NativeInbox.formatBytes(live.verifiedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}"
+            }
             ListGroup {
                 ListRow(
                     title = if (errorPhase) UserErrors.message(live.detail.ifBlank { live.phase })
                     else live.detail.ifBlank { live.phase },
-                    subtitle = "${live.verifiedFiles} / ${live.totalFiles} · ${NativeInbox.formatBytes(live.verifiedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}",
+                    subtitle = progressSubtitle,
                     danger = errorPhase,
                 )
                 if (busy) {
                     val palette = LocalGlassPalette.current
-                    if (live.totalBytes > 0L) {
-                        val fraction = (live.verifiedBytes.toFloat() / live.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    val fraction = when {
+                        live.phase == "indexing" && live.totalEntries > 0L ->
+                            (live.indexedEntries.toFloat() / live.totalEntries.toFloat()).coerceIn(0f, 1f)
+                        live.phase == "receiving" && live.totalBytes > 0L ->
+                            (receivedBytes.toFloat() / live.totalBytes.toFloat()).coerceIn(0f, 1f)
+                        live.phase == "receiving" && live.totalFiles > 0L ->
+                            (live.verifiedFiles.toFloat() / live.totalFiles.toFloat()).coerceIn(0f, 1f)
+                        else -> null
+                    }
+                    if (fraction != null) {
                         androidx.compose.material3.LinearProgressIndicator(
                             progress = { fraction },
                             color = palette.accent,
