@@ -144,15 +144,54 @@ fun ComputerInitializationContent(
             onToggleJobs = { showJobs = !showJobs },
         )
     } else {
+        val showPersistedReady = live.jobId.isEmpty() && persistedReadyJob != null
+
+        if (showPersistedReady) {
+            val ready = persistedReadyJob!!
+            SectionHeader("已接收的酒馆资料")
+            ListGroup {
+                ListRow(
+                    title = "来源电脑",
+                    subtitle = node.peerName(ready.peerId),
+                    trailing = { StateChip("已校验", StatusTone.Connected) },
+                )
+                RowDivider()
+                ListRow(
+                    title = "资料大小",
+                    subtitle = NativeInbox.formatBytes(ready.totalBytes),
+                )
+            }
+            GlassPrimaryButton(
+                text = "导入到手机酒馆",
+                onClick = {
+                    directOverwrite = false
+                    confirmImport = ready.jobId
+                },
+                enabled = canImport,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+            SectionHeader("或重新从电脑获取")
+        } else {
+            SectionHeader("电脑连接")
+        }
+
         ListGroup {
             ListRow(
                 title = if (connected) node.peerName(status.connectedPeer) else "电脑",
+                subtitle = if (!connected && showPersistedReady) "前往设备页连接电脑" else null,
                 onClick = onOpenDevices,
                 trailing = {
-                    StateChip(
-                        text = if (connected) "已连接" else "未连接",
-                        tone = if (connected) StatusTone.Connected else StatusTone.Idle,
-                    )
+                    androidx.compose.foundation.layout.Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                    ) {
+                        StateChip(
+                            text = if (connected) "已连接" else "未连接",
+                            tone = if (connected) StatusTone.Connected else StatusTone.Idle,
+                        )
+                        TrailingChevron()
+                    }
                 },
             )
             if (connected) {
@@ -183,27 +222,15 @@ fun ComputerInitializationContent(
             SetupNotice("无法开始", UserErrors.message(live.detail), warning = true)
         }
 
-        if (live.jobId.isEmpty() && persistedReadyJob != null) {
-            val ready = persistedReadyJob!!
-            SetupNotice(
-                "已有待导入资料",
-                "已从 ${node.peerName(ready.peerId)} 接收并校验完成（${NativeInbox.formatBytes(ready.totalBytes)}），可直接导入，无需重新传输。",
-            )
-            GlassPrimaryButton(
-                text = "导入到手机酒馆",
-                onClick = {
-                    directOverwrite = false
-                    confirmImport = ready.jobId
-                },
-                enabled = canImport,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            GlassSecondaryButton(
-                text = if (!connected) "连接电脑" else "重新从电脑接收",
-                onClick = { if (!connected) onOpenDevices() else startSync() },
-                enabled = !connected || (available && selected != null && !busy && submitted.isEmpty()),
-                modifier = Modifier.fillMaxWidth(),
-            )
+        if (showPersistedReady) {
+            if (connected) {
+                GlassSecondaryButton(
+                    text = "重新从电脑接收",
+                    onClick = { startSync() },
+                    enabled = available && selected != null && !busy && submitted.isEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         } else if (live.phase != "ready_for_import") {
             GlassPrimaryButton(
                 text = when {
