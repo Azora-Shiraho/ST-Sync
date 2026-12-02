@@ -403,16 +403,25 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     leftLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->setSpacing(theme.scaled(t.spaceMd));
     leftLayout->addWidget(buildContextStrip());
-    m_displayGroupFilter = new QComboBox(leftColumn);
+
+    auto* filterCard = new Card(leftColumn);
+    auto* topFilterRow = new QWidget(filterCard);
+    auto* topFilterLayout = new QHBoxLayout(topFilterRow);
+    topFilterLayout->setContentsMargins(0, 0, 0, 0);
+    topFilterLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_displayGroupFilter = new QComboBox(topFilterRow);
     m_displayGroupFilter->setObjectName(QStringLiteral("syncContentGroups"));
     m_displayGroupFilter->setAccessibleName(QStringLiteral("按资料类型分组筛选"));
-    m_displayGroupFilter->addItem(QStringLiteral("全部资料（按类型分组）"), -1);
+    m_displayGroupFilter->setMinimumWidth(theme.scaled(200.0));
+    m_displayGroupFilter->addItem(QStringLiteral("全部类型"), -1);
     for (int group = 0; group <= static_cast<int>(TavernDisplayGroup::kUnknown); ++group)
         m_displayGroupFilter->addItem(QString::fromUtf8(tavern_display_group_label(
             static_cast<TavernDisplayGroup>(group))), group);
-    m_displayGroupFilter->setToolTip(QStringLiteral("按已知存储目录分类；名称来自文件名，不代表已确认角色、脚本或聊天关联。"));
-    leftLayout->addWidget(m_displayGroupFilter);
-    leftLayout->addWidget(buildFilterRow());
+    topFilterLayout->addWidget(m_displayGroupFilter, 0);
+    topFilterLayout->addStretch(1);
+    filterCard->body()->addWidget(topFilterRow);
+    filterCard->body()->addWidget(buildFilterRow());
+    leftLayout->addWidget(filterCard);
     connect(m_displayGroupFilter, &QComboBox::currentIndexChanged, this, [this] { applyFilters(); });
     leftLayout->addWidget(buildIssuesCard());
     leftLayout->addWidget(buildRecheckCard());

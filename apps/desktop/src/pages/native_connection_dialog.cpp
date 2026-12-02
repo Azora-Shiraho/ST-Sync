@@ -44,8 +44,10 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     setWindowTitle(QStringLiteral("连接手机"));
     const auto& theme = Theme::instance();
     const auto& t = theme.tokens();
-    resize(qMax(560, theme.scaled(520.0)), qMax(500, theme.scaled(460.0)));
+    resize(qMax(540, theme.scaled(500.0)), qMax(460, theme.scaled(430.0)));
     const int margin = theme.scaled(t.spaceLg);
+    applyDialogChromeStyle();
+    connect(&Theme::instance(), &Theme::changed, this, [this] { applyDialogChromeStyle(); });
     // §14 stores live next to the identity file: share grants and both
     // directions of task records survive a dialog closure and a reconnect.
     m_shares = std::make_shared<NativeShareStore>(m_path + QStringLiteral(".shares"));
@@ -152,21 +154,21 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_confirmCard = new Card(content);
     auto* confirmCard = m_confirmCard;
     confirmCard->body()->addWidget(new SectionHeader(
-        QStringLiteral("核对确认码"), QStringLiteral("两端显示一致时点击允许"), nullptr,
-        confirmCard));
-    m_status = new Label({}, TextRole::kBody, confirmCard);
+        QStringLiteral("核对确认码"), QString(), nullptr, confirmCard));
+    m_status = new Label({}, TextRole::kSecondary, confirmCard);
     m_status->setObjectName("nativeConnectionStatus");
     m_status->setWordWrap(true);
     confirmCard->body()->addWidget(m_status);
     m_code = new Label({}, TextRole::kTitle, confirmCard);
     m_code->setObjectName("nativeConfirmationCode");
     QFont codeFont = theme.fontMono();
-    codeFont.setPointSizeF(codeFont.pointSizeF() * 1.6);
+    codeFont.setPointSizeF(codeFont.pointSizeF() * 1.9);
     codeFont.setWeight(QFont::Bold);
-    codeFont.setLetterSpacing(QFont::AbsoluteSpacing, 3.0);
+    codeFont.setLetterSpacing(QFont::AbsoluteSpacing, 6.0);
     m_code->setFont(codeFont);
     m_code->setWordWrap(true);
     m_code->setAlignment(Qt::AlignCenter);
+    m_code->setMinimumHeight(theme.scaled(72.0));
     m_code->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     confirmCard->body()->addWidget(m_code);
     layout->addWidget(confirmCard);
@@ -174,10 +176,8 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     // Step 3) Connected summary card.
     m_connectedCard = new Card(content);
     m_connectedCard->body()->addWidget(new SectionHeader(
-        QStringLiteral("已连接手机"), QString(), nullptr, m_connectedCard));
-    m_connectedSummary = new Label(
-        QStringLiteral("连接已就绪。现在可以直接关闭此窗口，在手机端发起「从电脑初始化」，或在「同步」页同步酒馆数据。"),
-        TextRole::kBody, m_connectedCard);
+        QStringLiteral("已连接"), QString(), nullptr, m_connectedCard));
+    m_connectedSummary = new Label(QString(), TextRole::kBody, m_connectedCard);
     m_connectedSummary->setWordWrap(true);
     m_connectedCard->body()->addWidget(m_connectedSummary);
     layout->addWidget(m_connectedCard);
@@ -1233,8 +1233,53 @@ void NativeConnectionDialog::setDeploymentContext(const Profile& profile, Tavern
          m_profile.active_instance_id() != profile.active_instance_id())) disconnect_node();
     m_profile = profile;
     m_runner = runner;
+    ensureDefaultTavernShare();
     invalidateDisplaySnapshot();
     refresh();
+}
+
+void NativeConnectionDialog::ensureDefaultTavernShare() {
+    if (!authenticated() || m_session == nullptr || m_shares == nullptr) return;
+    const auto* active = m_profile.active_instance();
+    if (active == nullptr || m_profile.data_space_root.empty() || active->relative_path.empty()) return;
+    NativeShareMapping existing;
+    if (m_shares->mapping(m_session->peer_id(), &existing) && existing.active) return;
+    const QString activeDir = QDir::toNativeSeparators(
+        QString::fromStdString(resolve_relative(m_profile.data_space_root, active->relative_path)));
+    if (activeDir.isEmpty() || !QFileInfo(activeDir).isDir()) return;
+    grant_share(activeDir);
+}
+
+void NativeConnectionDialog::applyDialogChromeStyle() {
+    const auto& theme = Theme::instance();
+    const auto& t = theme.tokens();
+    const QString qss = QStringLiteral(
+        "QDialog#nativeConnectionDialog { background: %1; }"
+        "QDialog#nativeConnectionDialog QScrollArea { background: transparent; border: none; }"
+        "QDialog#nativeConnectionDialog QScrollArea > QWidget > QWidget { background: transparent; }"
+        "QDialog#nativeConnectionDialog QListWidget {"
+        "  background: %2; border: 1px solid %3; border-radius: 12px; padding: 6px; outline: none;"
+        "}"
+        "QDialog#nativeConnectionDialog QListWidget::item {"
+        "  padding: 9px 12px; border-radius: 8px; color: %4;"
+        "}"
+        "QDialog#nativeConnectionDialog QListWidget::item:hover {"
+        "  background: %5;"
+        "}"
+        "QDialog#nativeConnectionDialog QListWidget::item:selected {"
+        "  background: %6; color: %7;"
+        "}"
+        "QLabel#nativeConfirmationCode {"
+        "  background: %2; border: 1px solid %3; border-radius: 14px; padding: 14px 20px; color: %4;"
+        "}")
+        .arg(t.window.name(QColor::HexArgb),
+             t.surfaceSunken.name(QColor::HexArgb),
+             t.border.name(QColor::HexArgb),
+             t.textPrimary.name(QColor::HexArgb),
+             t.hover.name(QColor::HexArgb),
+             t.accentSoft.name(QColor::HexArgb),
+             t.accent.name(QColor::HexArgb));
+    setStyleSheet(qss);
 }
 
 void NativeConnectionDialog::refreshStagedTasks() {
@@ -1494,6 +1539,7 @@ void NativeConnectionDialog::maintainConnection() {
                                     ? ordinaryReceiveDestination(m_session->peer_id())
                                     : m_forced_destination;
                 m_saved = true; m_reconnect = true; m_retries = 0;
+                ensureDefaultTavernShare();
                 startDiscovery();
             }
             if (now - m_last_ping >= 15000) { m_session->ping(); m_last_ping = now; }
@@ -1555,9 +1601,7 @@ void NativeConnectionDialog::refreshDisplay() {
         m_connectedCard->setVisible(isAuth);
     }
     if (m_connectedSummary != nullptr && isAuth) {
-        m_connectedSummary->setText(
-            QStringLiteral("已连接「%1」。可以直接关闭此窗口，在手机端发起「从电脑初始化」，或在「同步」页同步酒馆数据。")
-                .arg(device_name()));
+        m_connectedSummary->setText(QStringLiteral("%1").arg(device_name()));
     }
     const bool hasStagedTasks = m_staged_tasks != nullptr && m_staged_tasks->count() > 0;
     if (m_transferToggle != nullptr) {

@@ -64,12 +64,12 @@ fun DevicePage(
     val addresses = rememberConnectionAddresses(if (waitingForConnection) status.port else 0)
     val context = LocalContext.current
     val (statusText, statusTone, summary) = when {
-        confirming -> Triple("等待确认", StatusTone.Waiting, "核对电脑名称和确认码后再允许连接。")
-        status.preparing -> Triple("正在准备", StatusTone.Waiting, "正在开启局域网发现服务…")
-        connected -> Triple("已连接", StatusTone.Connected, "已与电脑建立安全连接。")
-        status.certificateIssue.isNotEmpty() -> Triple("证书校验失败", StatusTone.Error, status.certificateIssue)
-        status.port == 0 -> Triple("未开启", StatusTone.Idle, "开启后，可在电脑端「连接手机」里找到这部手机。")
-        else -> Triple("等待电脑连接", StatusTone.Waiting, "在电脑端点击「连接手机」选择这部手机，两端核对确认码即可配对。")
+        confirming -> Triple("等待确认", StatusTone.Waiting, "核对两端确认码")
+        status.preparing -> Triple("准备中", StatusTone.Waiting, "")
+        connected -> Triple("已连接", StatusTone.Connected, "")
+        status.certificateIssue.isNotEmpty() -> Triple("证书异常", StatusTone.Error, status.certificateIssue)
+        status.port == 0 -> Triple("未开启", StatusTone.Idle, "")
+        else -> Triple("等待连接", StatusTone.Waiting, "在电脑端「连接手机」中选择本机")
     }
 
     GlassScaffold(
@@ -154,11 +154,13 @@ fun DevicePage(
                         style = MaterialTheme.typography.titleLarge,
                         color = palette.textPrimary,
                     )
-                    Text(
-                        text = if (status.certificateIssue.isNotEmpty()) status.certificateIssue else summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (status.certificateIssue.isNotEmpty()) palette.danger else palette.textSecondary,
-                    )
+                    if (status.certificateIssue.isNotEmpty() || summary.isNotEmpty()) {
+                        Text(
+                            text = if (status.certificateIssue.isNotEmpty()) status.certificateIssue else summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (status.certificateIssue.isNotEmpty()) palette.danger else palette.textSecondary,
+                        )
+                    }
                 }
                 StateChip(statusText, statusTone)
             }

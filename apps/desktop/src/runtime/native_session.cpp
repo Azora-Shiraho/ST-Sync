@@ -1831,6 +1831,9 @@ void NativeSession::serve_manifest(const p::ControlEnvelope& envelope, const p::
             send_error(envelope, p::ErrorCategory::kAuthorizationDenied, QStringLiteral("当前电脑尚未授权实例目录。"));
             return;
         }
+        const QString folderName = QFileInfo(mapping.root_path).fileName();
+        const std::string displayLabel =
+            folderName.isEmpty() ? std::string("电脑酒馆") : folderName.toStdString();
         auto response = p::to_json(envelope, p::MessageType::kManifestResponse).as_object();
         response.emplace_back("bootstrap_scope", p::JsonValue::object({
             {"version", p::JsonValue::integer(1)},
@@ -1838,7 +1841,7 @@ void NativeSession::serve_manifest(const p::ControlEnvelope& envelope, const p::
             {"nonce", p::JsonValue::string(nonce)},
             {"mapping_id", p::JsonValue::string(mapping.mapping_id.toStdString())},
             {"root_id", p::JsonValue::string(mapping.root_id.toStdString())},
-            {"label", p::JsonValue::string("电脑已授权目录（捕获前仍须确认完整实例）")}
+            {"label", p::JsonValue::string(displayLabel)}
         }));
         // No scan and no empty-list claim. This does not authorize capture.
         send_share_control(p::MessageType::kManifestResponse, p::JsonValue::object(std::move(response)), mapping);

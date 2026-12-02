@@ -104,6 +104,8 @@ private:
     void refreshShareSection(const NativeShareMapping& mapping, bool granted);
     void applyRemoteTasks();
     void refreshStagedTasks();
+    void ensureDefaultTavernShare();
+    void applyDialogChromeStyle();
     void receive_next_batch_file();
     void advance_batch_receive();
     void begin_connection();
