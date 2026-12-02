@@ -358,7 +358,11 @@ class InstanceBootstrapReceiver internal constructor(
             b.getString("root_id") == job.scope.root && link?.peerId == job.scope.peer) { "初始化消息绑定不一致" }
         val op = b.getString("op")
         if (job.snapshot.isNotEmpty()) require(b.getString("snapshot_id") == job.snapshot) { "初始化快照身份变化" }
-        if (type == 15) { fail(body.optString("category_name") + ": " + body.optString("detail", "请查看电脑任务")); return@post }
+        if (type == 15) {
+            logBootstrap(AppLogLevel.ERROR, "收到电脑端错误帧：category=${body.optString("category_name")} detail=${body.optString("detail")}")
+            fail(body.optString("category_name") + ": " + body.optString("detail", "请查看电脑任务"))
+            return@post
+        }
         val snapshot = BootstrapProtocol.id(b.getString("snapshot_id"))
         if (job.snapshot.isNotEmpty()) require(snapshot == job.snapshot) { "初始化快照身份变化" }
         when (op) {
@@ -387,6 +391,7 @@ class InstanceBootstrapReceiver internal constructor(
                 state.value = state.value.copy(totalFiles = files, totalBytes = bytes, totalEntries = totals.entries,
                     indexedEntries = 0L, verifiedFiles = 0L, verifiedBytes = 0L, currentWrittenBytes = 0L,
                     bytesPerSecond = 0L, phase = "indexing", detail = "正在同步目录索引")
+                logBootstrap(AppLogLevel.INFO, "电脑打包完成：snapshot=${snapshot.take(12)} files=$files dirs=${totals.directories} entries=${totals.entries} total=${NativeInbox.formatBytes(bytes)}")
                 if (requireNotNull(store.job(jobId)).sealed) { nextEntry = 0; requestNextFile() } else requestPage()
             }
             "page" -> {
@@ -452,6 +457,7 @@ class InstanceBootstrapReceiver internal constructor(
                     return@post
                 }
                 active = false; streamOwner = 0
+                logBootstrap(AppLogLevel.INFO, "接收校验完成并获得导入许可：files=${job.files} total=${NativeInbox.formatBytes(job.bytes)}")
                 state.value = state.value.copy(phase = "ready_for_import", currentPath = "", detail = "全部文件已完整核验，可导入独立实例")
             }
             else -> error("未预期的初始化消息")
@@ -478,6 +484,7 @@ class InstanceBootstrapReceiver internal constructor(
         checkRunning()
         if (nextEntry == job.entries) {
             flushVerified()
+            logBootstrap(AppLogLevel.INFO, "文件接收完毕，请求终结校验：verifiedFiles=$verifiedFilesCount verifiedBytes=${NativeInbox.formatBytes(verifiedBytesCount)}")
             state.value = state.value.copy(phase = "verifying", currentPath = "", currentWrittenBytes = 0L,
                 bytesPerSecond = 0L, verifiedFiles = verifiedFilesCount, verifiedBytes = verifiedBytesCount,
                 detail = "正在等待完整作业终结校验")
@@ -574,7 +581,9 @@ class InstanceBootstrapReceiver internal constructor(
         val safeDiagnostic = UserErrors.diagnostic(reason)
         if (safeDiagnostic != state.value.diagnosticError) android.util.Log.w("STSync", safeDiagnostic)
         val level = if (phase == "cancelled" || phase == "interrupted") AppLogLevel.WARNING else AppLogLevel.ERROR
-        logBootstrap(level, "[$phase] $detail")
+        val progress = "verifiedFiles=$verifiedFilesCount verifiedBytes=${NativeInbox.formatBytes(verifiedBytesCount)}" +
+            (current?.let { " current=${it.path} written=$written/${it.size}" } ?: "")
+        logBootstrap(level, "[$phase] $detail ($progress)")
         return state.value.copy(phase = phase, currentPath = "", detail = UserErrors.message(reason),
             diagnosticError = safeDiagnostic)
     }

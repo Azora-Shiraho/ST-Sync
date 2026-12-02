@@ -994,7 +994,7 @@ void TaskCenter::updateTask(const QString& id, TaskState state, int progress, co
                                      .arg(!resultText.isEmpty() ? resultText : stored.detail);
             if (stored.eventLog.isEmpty() || stored.eventLog.last() != line) {
                 stored.eventLog.append(line);
-                if (stored.eventLog.size() > 80) stored.eventLog.removeFirst();
+                if (stored.eventLog.size() > 160) stored.eventLog.removeFirst();
             }
         }
         if (row != nullptr) {

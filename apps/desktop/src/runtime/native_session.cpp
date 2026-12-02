@@ -1449,8 +1449,18 @@ void NativeSession::handle_disconnected() {
     m_reply_timer.stop();
     if (m_error.isEmpty()) {
         const QString sockErr = m_socket.errorString().trimmed();
-        m_error = sockErr.isEmpty() ? QStringLiteral("连接已断开（对端关闭连接）")
-                                    : QStringLiteral("连接已断开（%1）").arg(sockErr);
+        QString extra = QStringLiteral("socketError=%1, pendingTx=%2 B")
+                            .arg(static_cast<int>(m_socket.error()))
+                            .arg(m_socket.bytesToWrite());
+        if (serving() && m_serve->bootstrap) {
+            extra += QStringLiteral(", sent=%1, acked=%2, total=%3")
+                         .arg(m_serve->sent)
+                         .arg(m_serve->acked)
+                         .arg(m_serve->size);
+        }
+        m_error = sockErr.isEmpty()
+                      ? QStringLiteral("连接已断开（对端关闭连接；%1）").arg(extra)
+                      : QStringLiteral("连接已断开（%1；%2）").arg(sockErr, extra);
     }
     reset_bootstrap_state();
     cancel_shared_manifest(QStringLiteral("连接已断开"), false);

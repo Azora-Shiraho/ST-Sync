@@ -101,11 +101,20 @@ class RuntimeStore(context: Context, private val host: String) {
             AppLogStore.begin(appContext, logScope)
         }
         val level = when (state) {
-            "failed" -> AppLogLevel.ERROR
+            "failed", "waiting_recovery" -> AppLogLevel.ERROR
             "interrupted", "cancelled", "needs_confirmation" -> AppLogLevel.WARNING
             else -> AppLogLevel.INFO
         }
         AppLogStore.record(appContext, logScope, level, "[$operation] state=$state ${detail.ifBlank { "" }}".trim())
+        if (state in setOf("failed", "waiting_recovery")) {
+            val runtimeLog = File(appContext.filesDir, "embedded/runtime.log")
+            val tail = runCatching {
+                if (runtimeLog.isFile) runtimeLog.readLines(Charsets.UTF_8).takeLast(25).joinToString("\n").trim() else ""
+            }.getOrDefault("")
+            if (tail.isNotEmpty()) {
+                AppLogStore.record(appContext, logScope, AppLogLevel.ERROR, "embedded/runtime.log 末尾输出：\n$tail")
+            }
+        }
         encodeTasks(value, previous.filterNot { it.id == id } + RuntimeTask(id, operation, state, detail, old?.submittedAt ?: now, now))
         id
     }

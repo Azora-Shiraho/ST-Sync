@@ -333,7 +333,10 @@ class AndroidSetupManager(private val context: Context) {
                     val check = bootstrapCancellation(id)
                     val prepared = adapter.reopen(current.bootstrapJobId, current.bootstrapAttemptId, false, check)
                     if (prepared.job.version == 2) {
+                        val projStart = System.currentTimeMillis()
+                        AppLogStore.record(context, "setup:$id", AppLogLevel.INFO, "[projection] 开始派生运行副本 job=${current.bootstrapJobId} files=${prepared.job.files} bytes=${NativeInbox.formatBytes(prepared.job.bytes)}")
                         val projection = BootstrapRuntimeProjection(context).create(adapter, current.bootstrapJobId, current.bootstrapAttemptId, check)
+                        AppLogStore.record(context, "setup:$id", AppLogLevel.INFO, "[projection] 运行副本创建完成，耗时 ${System.currentTimeMillis() - projStart} ms dir=${projection.directory.name}")
                         runtimeProjection = projection
                         store.update(id) { it.copy(stagingPath = projection.directory.absolutePath) }
                         projection.directory
@@ -874,16 +877,54 @@ class AndroidSetupManager(private val context: Context) {
             process.exit=(code)=>{process.exitCode=Number.isInteger(code)?code:0};
             require(cli);
         """.trimIndent())
+        val resolvedRegistry = registry.ifBlank { "https://registry.npmjs.org" }
         File(setupRoot, "npm-args.json").writeText(JSONArray(listOf(
             "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund",
             "--cache=${npmCache.absolutePath}",
-            "--os=android", "--cpu=$cpu", "--registry=${registry.ifBlank { "https://registry.npmjs.org" }}",
+            "--os=android", "--cpu=$cpu", "--registry=$resolvedRegistry",
             "--replace-registry-host=always",
         ) + if (noBinLinks) listOf("--no-bin-links") else emptyList<String>()).toString())
+        val npmStart = System.currentTimeMillis()
+        AppLogStore.record(context, "setup:$id", AppLogLevel.INFO, "[dependencies] 启动 npm ci：cpu=$cpu noBinLinks=$noBinLinks registry=$resolvedRegistry")
         val outcome = EmbeddedHost.runTool(context, id, source, wrapper)
+        val npmElapsed = System.currentTimeMillis() - npmStart
+        val treeOk = hasDependencyTree(source)
+        val npmFailureSummary = if (outcome != 0 || !treeOk) {
+            val latestLog = File(npmCache, "_logs").listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".log") }
+                ?.maxByOrNull { it.lastModified() }
+            val tailLines = runCatching {
+                latestLog?.readLines(Charsets.UTF_8)?.takeLast(40).orEmpty()
+            }.getOrDefault(emptyList())
+            val errorLines = tailLines.filter {
+                it.contains(" error ") || it.contains(" failed with ") || it.contains("FetchError:")
+            }.takeLast(12)
+            if (errorLines.isNotEmpty()) {
+                AppLogStore.record(
+                    context,
+                    "setup:$id",
+                    AppLogLevel.ERROR,
+                    "[dependencies] npm 关键错误日志（${latestLog?.name}）：\n${errorLines.joinToString("\n")}",
+                )
+            }
+            val joined = errorLines.joinToString("\n")
+            when {
+                joined.contains("ETIMEDOUT") -> "下载依赖超时（ETIMEDOUT），无法顺畅访问 $resolvedRegistry，建议检查网络或在设置中切换 npm 镜像源（如 https://registry.npmmirror.com ）后重试。"
+                joined.contains("ENOTFOUND") || joined.contains("EAI_AGAIN") -> "无法解析 npm 源域名（$resolvedRegistry），请检查网络连接或 DNS 后重试。"
+                joined.contains("ECONNREFUSED") || joined.contains("ECONNRESET") -> "连接 npm 源被中断（$resolvedRegistry），请检查网络/代理或切换镜像源后重试。"
+                joined.contains("ENOSPC") -> "手机存储空间不足（ENOSPC），无法完成依赖安装。"
+                else -> "依赖准备失败（退出码 $outcome）。可在安装记录中查看详细 npm 日志。"
+            }
+        } else ""
+        AppLogStore.record(
+            context,
+            "setup:$id",
+            if (outcome == 0 && treeOk) AppLogLevel.INFO else AppLogLevel.ERROR,
+            "[dependencies] npm ci 结束：exitCode=$outcome hasDependencyTree=$treeOk 耗时 ${npmElapsed} ms",
+        )
         coroutineContext.ensureActive()
         if (store.get(id)?.cancelRequested == true) throw CancellationException("依赖准备已取消")
-        require(outcome == 0 && hasDependencyTree(source)) { "依赖准备失败，退出状态 $outcome。可重试此阶段或恢复上一个版本。" }
+        require(outcome == 0 && treeOk) { npmFailureSummary }
         File(source, ".stsync-dependencies-ready").writeText(sha256(File(source, "package-lock.json")))
     }
 
