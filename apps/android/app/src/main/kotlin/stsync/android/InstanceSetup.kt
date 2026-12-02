@@ -856,17 +856,27 @@ class AndroidSetupManager(private val context: Context) {
             "x86", "i686" -> "ia32"
             else -> error("当前设备架构暂不支持安装酒馆依赖")
         }
+        val npmHome = File(context.cacheDir, "npm-home").apply { mkdirs() }
+        val npmCache = File(context.cacheDir, "npm-cache").apply { mkdirs() }
+        val npmTmp = File(context.cacheDir, "npm-tmp").apply { mkdirs() }
         val wrapper = File(setupRoot, "npm-runner.cjs")
         wrapper.writeText("""
             const fs=require('node:fs'),path=require('node:path');
-            const cli=path.join('$npmRoot/bin/npm-cli.js');
-            const args=JSON.parse(fs.readFileSync(path.join('$setupRoot/npm-args.json'),'utf8'));
+            process.env.HOME=${JSONObject.quote(npmHome.absolutePath)};
+            process.env.TMPDIR=${JSONObject.quote(npmTmp.absolutePath)};
+            process.env.XDG_CACHE_HOME=${JSONObject.quote(npmCache.absolutePath)};
+            process.env.XDG_CONFIG_HOME=${JSONObject.quote(npmHome.absolutePath)};
+            process.env.npm_config_cache=${JSONObject.quote(npmCache.absolutePath)};
+            process.env.npm_config_tmp=${JSONObject.quote(npmTmp.absolutePath)};
+            const cli=path.join(${JSONObject.quote("$npmRoot/bin/npm-cli.js")});
+            const args=JSON.parse(fs.readFileSync(path.join(${JSONObject.quote("$setupRoot/npm-args.json")}),'utf8'));
             process.argv=['node',cli,...args];
             process.exit=(code)=>{process.exitCode=Number.isInteger(code)?code:0};
             require(cli);
         """.trimIndent())
         File(setupRoot, "npm-args.json").writeText(JSONArray(listOf(
             "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund",
+            "--cache=${npmCache.absolutePath}",
             "--os=android", "--cpu=$cpu", "--registry=${registry.ifBlank { "https://registry.npmjs.org" }}",
             "--replace-registry-host=always",
         ) + if (noBinLinks) listOf("--no-bin-links") else emptyList<String>()).toString())

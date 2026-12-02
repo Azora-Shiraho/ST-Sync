@@ -27,8 +27,19 @@ internal class BootstrapRuntimeProjection(context: Context) {
             val verified = adapter.reopen(jobId, importAttemptId, false, check)
             require(verified.job == original.job && verified.sourceDirectory.canonicalFile == original.sourceDirectory.canonicalFile)
             val actual = scan(directory, check)
-            require(actual.filterKeys { !adaptable(it) } == roster.filterKeys { !adaptable(it) }) {
-                "Runtime derivation changed source files outside native dependencies"
+            val actualFiltered = actual.filterKeys { !adaptable(it) }
+            val rosterFiltered = roster.filterKeys { !adaptable(it) }
+            if (actualFiltered != rosterFiltered) {
+                val added = (actualFiltered.keys - rosterFiltered.keys).take(5)
+                val removed = (rosterFiltered.keys - actualFiltered.keys).take(5)
+                val changed = actualFiltered.keys.intersect(rosterFiltered.keys)
+                    .filter { actualFiltered[it] != rosterFiltered[it] }.take(5)
+                val detail = listOfNotNull(
+                    added.takeIf { it.isNotEmpty() }?.let { "新增: ${it.joinToString(", ")}" },
+                    removed.takeIf { it.isNotEmpty() }?.let { "缺失: ${it.joinToString(", ")}" },
+                    changed.takeIf { it.isNotEmpty() }?.let { "变更: ${it.joinToString(", ")}" },
+                ).joinToString("；")
+                throw IllegalArgumentException("Runtime derivation changed source files outside native dependencies ($detail)")
             }
             require(actual["node_modules"]?.directory == true &&
                 actual[".stsync-dependencies-ready"]?.directory == false && dependenciesReady(directory)) {
