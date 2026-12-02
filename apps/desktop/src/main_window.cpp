@@ -735,7 +735,9 @@ void MainWindow::buildUi() {
                             QStringLiteral("任务 %1 已取消。\n未修改任何目录内容；可恢复阶段已保留。")
                                 .arg(id));
     });
-    rightLayout->addWidget(m_tasks);
+    // Float TaskCenter as a bottom overlay over rightColumn so expanding/collapsing
+    // never relayouts the page stack or scroll areas above it.
+    m_tasks->hide();
 
     m_splitter->addWidget(rightColumn);
     m_splitter->setStretchFactor(0, 0);
@@ -743,7 +745,6 @@ void MainWindow::buildUi() {
     m_splitter->setSizes({theme.sidebarWidth(), theme.scaled(1000.0)});
     setCentralWidget(m_splitter);
 
-    m_tasks->hide();
     m_toasts = new ToastHost(this);
     m_toasts->setBottomAnchor(m_tasks);
 

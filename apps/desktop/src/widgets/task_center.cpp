@@ -267,6 +267,9 @@ TaskCenter::TaskCenter(QWidget* parent) : QWidget(parent) {
 
     m_header->installEventFilter(this);
     m_header->setMouseTracking(true);
+    if (parent != nullptr) {
+        parent->installEventFilter(this);
+    }
 
     m_height.setResponse(t.motionDetail);
     m_height.setDampingRatio(t.dampingDefault);
@@ -323,7 +326,16 @@ void TaskCenter::applyAnimatedHeight(double value) {
     // The collapsed bar is the floor: it must keep the height its own captions
     // need, otherwise the header is clipped and the texts are cut in half.
     const int applied = qMax(collapsedHeight(), qMax(1, qRound(value)));
-    if (height() != applied) {
+    QWidget* p = parentWidget();
+    const bool overlayMode =
+        p != nullptr && (p->layout() == nullptr || p->layout()->indexOf(this) < 0);
+    if (overlayMode) {
+        const QRect targetRect(0, qMax(0, p->height() - applied), p->width(), applied);
+        if (geometry() != targetRect) {
+            setGeometry(targetRect);
+        }
+        raise();
+    } else if (height() != applied) {
         setFixedHeight(applied);
     }
     // The header follows the bar exactly, and the list only appears when there
@@ -388,7 +400,11 @@ int TaskCenter::activeCount() const {
 
 void TaskCenter::refreshSummary() {
     m_summary->setText(summaryText());
-    setVisible(!m_entries.isEmpty());
+    const bool shouldShow = !m_entries.isEmpty();
+    setVisible(shouldShow);
+    if (shouldShow) {
+        applyAnimatedHeight(m_heightValue);
+    }
 }
 
 TaskRow* TaskCenter::rowFor(const QString& id) const {
@@ -493,6 +509,7 @@ void TaskCenter::paintEvent(QPaintEvent*) {
 
 bool TaskCenter::eventFilter(QObject* watched, QEvent* event) {
     if (watched == parentWidget() && event->type() == QEvent::Resize) {
+        applyAnimatedHeight(m_heightValue);
         QTimer::singleShot(0, this, [this] { updateBounds(); });
     }
     if (watched != m_header) {
@@ -536,9 +553,7 @@ bool TaskCenter::eventFilter(QObject* watched, QEvent* event) {
                 applied = max + rubberband(wanted - max, qMax(1.0, max));
             }
             // One-to-one tracking with the pointer, continuously.
-            const int roundedHeight = qMax(1, qRound(applied));
-            if (height() != roundedHeight) setFixedHeight(roundedHeight);
-            m_heightValue = applied;
+            applyAnimatedHeight(applied);
             const qint64 now = QDateTime::currentMSecsSinceEpoch() * 1'000'000;
             m_dragVelocity.addSample(applied, now);
             m_lastDragNs = now;
