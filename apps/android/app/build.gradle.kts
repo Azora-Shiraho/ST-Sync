@@ -1,3 +1,4 @@
+import java.util.Properties
 import java.util.zip.ZipFile
 import java.security.MessageDigest
 // Application module of the ST-Sync Android app.
@@ -19,6 +20,47 @@ val releaseSigning = listOf(
     System.getenv("STSYNC_ANDROID_KEY_PASSWORD"),
 ).all { !it.isNullOrBlank() } &&
     System.getenv("STSYNC_ANDROID_KEYSTORE_FILE")?.let { file(it).isFile } == true
+
+val rootVersionProps = Properties().apply {
+    val versionFile = rootProject.file("../../version.properties")
+    if (versionFile.isFile) {
+        versionFile.inputStream().use { load(it) }
+    }
+}
+val stsyncMajor = rootVersionProps.getProperty("major", "0").trim().toInt()
+val stsyncMinor = rootVersionProps.getProperty("minor", "2").trim().toInt()
+val stsyncPatch = rootVersionProps.getProperty("patch", "0").trim().toInt()
+val stsyncChannel = rootVersionProps.getProperty("channel", "dev").trim().lowercase()
+val stsyncDate = rootVersionProps.getProperty("date", "").trim()
+val stsyncBuild = rootVersionProps.getProperty("build", "1").trim().toInt()
+
+val stsyncChannelCode = when (stsyncChannel) {
+    "dev" -> 1
+    "alpha" -> 2
+    "beta" -> 3
+    "rc" -> 4
+    "release", "" -> 9
+    else -> error("Unsupported version channel in version.properties: '$stsyncChannel'")
+}
+require(stsyncMajor in 0..20 && stsyncMinor in 0..99 && stsyncPatch in 0..99 && stsyncBuild in 0..999) {
+    "Version components out of supported versionCode bounds: $stsyncMajor.$stsyncMinor.$stsyncPatch build=$stsyncBuild"
+}
+
+val computedVersionCode =
+    stsyncMajor * 100_000_000 +
+        stsyncMinor * 1_000_000 +
+        stsyncPatch * 10_000 +
+        stsyncChannelCode * 1_000 +
+        stsyncBuild
+
+val computedVersionName = buildString {
+    append("$stsyncMajor.$stsyncMinor.$stsyncPatch")
+    if (stsyncChannel.isNotEmpty() && stsyncChannel != "release") {
+        append("-$stsyncChannel")
+        if (stsyncDate.isNotEmpty()) append(".$stsyncDate")
+        if (stsyncBuild > 1) append(".$stsyncBuild")
+    }
+}
 
 val pairedWholeBeta = providers.gradleProperty("stsyncPairedWholeBeta").map { value ->
     require(value == "true" || value == "false") { "stsyncPairedWholeBeta must be true or false." }
@@ -42,8 +84,8 @@ android {
         buildConfigField("boolean", "BOOTSTRAP_V2_ENABLED", "true")
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("stsyncVersionCode").getOrElse("2").toInt()
-        versionName = providers.gradleProperty("stsyncVersionName").getOrElse("0.1.1")
+        versionCode = providers.gradleProperty("stsyncVersionCode").orNull?.toInt() ?: computedVersionCode
+        versionName = providers.gradleProperty("stsyncVersionName").orNull ?: computedVersionName
 
         ndk {
             // Phones and tablets; add more ABIs only with a matching build check.
