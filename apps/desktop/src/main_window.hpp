@@ -25,6 +25,7 @@
 #include "widgets/context_toolbar.hpp"
 #include "widgets/nav_sidebar.hpp"
 #include "widgets/task_center.hpp"
+#include "widgets/toast_host.hpp"
 
 class QGraphicsOpacityEffect;
 class QDialog;
@@ -138,6 +139,7 @@ private:
     ContextToolbar* m_toolbar = nullptr;
     QStackedWidget* m_stack = nullptr;
     TaskCenter* m_tasks = nullptr;
+    ToastHost* m_toasts = nullptr;
 
     TavernPage* m_tavern = nullptr;
     InstallPage* m_install = nullptr;

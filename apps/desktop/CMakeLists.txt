@@ -286,6 +286,8 @@ set(STSYNC_DESKTOP_SOURCES
     src/widgets/context_toolbar.cpp
     src/widgets/task_center.hpp
     src/widgets/task_center.cpp
+    src/widgets/toast_host.hpp
+    src/widgets/toast_host.cpp
 
     src/pages/page.hpp
     src/pages/page.cpp

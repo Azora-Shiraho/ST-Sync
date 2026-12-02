@@ -20,6 +20,7 @@
 #include "engine/profile_store.hpp"
 #include "engine/scope_names.hpp"
 #include "engine/toolchain.hpp"
+#include "widgets/toast_host.hpp"
 #include "stsync/core/sha256.hpp"
 #include "stsync/core/utf8.hpp"
 
@@ -484,6 +485,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_saveStatus = new Label(QString(), TextRole::kCaption, card);
     m_saveStatus->setWordWrap(true);
     m_saveStatus->setSelectable(true);
+    m_saveStatus->hide();
     card->body()->addWidget(m_saveStatus);
 
     auto* rerunSetup = new Button(QStringLiteral("重新设置酒馆…"), card);
@@ -537,9 +539,7 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     m_networkSaveButton->setVariant(Button::Variant::kSecondary);
     connect(m_networkSaveButton, &QAbstractButton::clicked, this, [this] {
         if (saveNetworkSettings()) {
-            m_connectionPill->setStatus(Icon::kCheck, QStringLiteral("网络设置已保存"),
-                                        StatusPill::Tone::kSuccess);
-            m_connectionPill->show();
+            ToastHost::show(this, QStringLiteral("网络设置已保存"), QString(), ToastTone::kSuccess);
         }
     });
     networkLayout->addWidget(m_networkSaveButton);
@@ -594,6 +594,9 @@ void SettingsPage::setProfile(const Profile& profile) {
     refreshProfileEditors();
     m_saveStatus->setText(was_saving ? QStringLiteral("档案已保存。")
                                      : QStringLiteral("已读取当前档案。"));
+    if (was_saving) {
+        ToastHost::show(this, QStringLiteral("配置已保存"), QString(), ToastTone::kSuccess);
+    }
 }
 
 void SettingsPage::setProfileSaveError(const QString& message) {
@@ -607,6 +610,7 @@ void SettingsPage::setProfileSaveError(const QString& message) {
     }
     m_saveStatus->setText(QStringLiteral("档案未保存：%1").arg(message.trimmed()));
     m_profilePathField->setError(message.trimmed());
+    ToastHost::show(this, QStringLiteral("配置未保存"), message.trimmed(), ToastTone::kDanger);
 }
 
 void SettingsPage::loadStoredProfile() {
@@ -982,16 +986,17 @@ void SettingsPage::saveProfile() {
     if (!saveNetworkSettings()) return;
 
     if (m_profile.instances.empty()) {
-        m_saveStatus->setText(
-            QStringLiteral("网络与外观设置已保存；目录档案还没有实例，请先在首次设置中接管目录。"));
+        ToastHost::show(this, QStringLiteral("网络与外观设置已保存"),
+                        QStringLiteral("目录档案尚未包含酒馆实例。"), ToastTone::kInfo);
         return;
     }
     if (m_blockingCount > 0) {
-        m_saveStatus->setText(QStringLiteral("存在 %1 个阻塞项，未请求保存。").arg(m_blockingCount));
+        ToastHost::show(this, QStringLiteral("存在未解决的阻塞项"),
+                        QStringLiteral("共 %1 项阻塞，请修正后再保存。").arg(m_blockingCount),
+                        ToastTone::kWarning);
         return;
     }
     m_saveRequested = true;
-    m_saveStatus->setText(QStringLiteral("已提交保存，等待写入结果…"));
     emit profileSaveRequested(m_profile);
 }
 
@@ -1037,11 +1042,8 @@ void SettingsPage::testConnection() {
         return;
     }
     m_proxyField->clearError();
-    // The peer connection is a later stage: the state says so instead of claiming
-    // a connection that was not verified.
-    m_connectionPill->setStatus(Icon::kAlert, QStringLiteral("未接入对端连接"),
-                                StatusPill::Tone::kWarning);
-    m_connectionPill->show();
+    ToastHost::show(this, QStringLiteral("连接检测"), QStringLiteral("未接入对端连接"),
+                    ToastTone::kWarning);
 }
 
 }  // namespace stsync::desktop

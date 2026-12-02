@@ -15,6 +15,7 @@
 #include "app/theme.hpp"
 #include "engine/toolchain.hpp"
 #include "widgets/flow_layout.hpp"
+#include "widgets/toast_host.hpp"
 #include "runtime/service_probe.hpp"
 
 namespace stsync::desktop {
@@ -47,8 +48,9 @@ Button* copyButton(QWidget* parent, const QString& tooltip, Label* source) {
     button->setIconOnly(true);
     button->setCompact(true);
     button->setTooltipAndName(tooltip);
-    QObject::connect(button, &QAbstractButton::clicked, button, [source] {
+    QObject::connect(button, &QAbstractButton::clicked, button, [button, source] {
         QGuiApplication::clipboard()->setText(source->text());
+        ToastHost::show(button, QStringLiteral("已复制"), source->text(), ToastTone::kSuccess);
     });
     return button;
 }
@@ -340,10 +342,14 @@ void TavernPage::showError(const QString& message) {
     m_lastError = message;
     if (m_errorLabel != nullptr) {
         m_errorLabel->setText(user_error_diagnostic(message));
-        m_errorLabel->setVisible(!message.isEmpty());
+        m_errorLabel->hide();
         const QString userText = logged_user_error(message);
         m_userError->setText(userText);
-        m_userError->setVisible(!userText.isEmpty());
+        m_userError->hide();
+        if (!message.isEmpty()) {
+            ToastHost::show(this, QStringLiteral("操作未完成"),
+                            userText.isEmpty() ? message : userText, ToastTone::kDanger);
+        }
     }
 }
 

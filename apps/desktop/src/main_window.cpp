@@ -282,6 +282,13 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
                 m_tasks->updateTask(taskId, st, ok ? 100 : -1,
                                     ok ? QStringLiteral("手机初始化传输完成") : QStringLiteral("手机初始化未完成"),
                                     message);
+                if (m_toasts != nullptr) {
+                    const ToastTone tone = ok ? ToastTone::kSuccess
+                                              : (errorCode == QStringLiteral("cancelled") ? ToastTone::kWarning
+                                                                                          : ToastTone::kDanger);
+                    m_toasts->notify(ok ? QStringLiteral("手机初始化完成") : QStringLiteral("手机初始化未完成"),
+                                     message, tone);
+                }
             });
     wireTaskController();
     wireInstallController();
@@ -334,6 +341,17 @@ void MainWindow::wireTaskController() {
                                                : QStringLiteral("未完成"),
                                     outcome.result_text.isEmpty() ? outcome.error
                                                                   : outcome.result_text);
+                if (m_toasts != nullptr) {
+                    const ToastTone tone = outcome.cancelled ? ToastTone::kWarning
+                                           : outcome.ok      ? ToastTone::kSuccess
+                                                             : ToastTone::kDanger;
+                    const QString detail = outcome.result_text.isEmpty() ? outcome.error
+                                                                         : outcome.result_text;
+                    m_toasts->notify(outcome.cancelled ? QStringLiteral("任务已取消")
+                                     : outcome.ok      ? QStringLiteral("任务已完成")
+                                                       : QStringLiteral("任务未完成"),
+                                     detail, tone);
+                }
             });
     connect(m_tasks, &TaskCenter::cancelRequested, this, [this](const QString& id) {
         if (id.startsWith(QStringLiteral("bootstrap:"))) {
@@ -724,6 +742,15 @@ void MainWindow::buildUi() {
     m_splitter->setStretchFactor(1, 1);
     m_splitter->setSizes({theme.sidebarWidth(), theme.scaled(1000.0)});
     setCentralWidget(m_splitter);
+
+    m_toasts = new ToastHost(this);
+    m_toasts->setBottomOffset(theme.scaled(theme.tokens().taskCollapsedHeight + 16.0));
+    connect(m_tasks, &TaskCenter::expandedChanged, this, [this](bool expanded) {
+        if (m_toasts == nullptr) return;
+        const Theme& th = Theme::instance();
+        const double h = expanded ? th.tokens().taskExpandedHeight : th.tokens().taskCollapsedHeight;
+        m_toasts->setBottomOffset(th.scaled(h + 16.0));
+    });
 
     m_pageFade = new SpringAnimator(this);
     m_pageFade->setObjectName(QStringLiteral("desktopPageFade"));
