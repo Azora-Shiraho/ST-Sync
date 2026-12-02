@@ -465,15 +465,29 @@ fun EmbeddedSettingsPage(
                     },
                 )
             } else {
+                val isStarting = instance?.state == "starting"
+                val isStopping = instance?.state == "stopping"
+                val isTransitioning = isStarting || isStopping || operations.busy
                 TavernHomeSummary(
-                    status = if (isRunning) "酒馆运行中" else status,
+                    status = when {
+                        isRunning -> "酒馆运行中"
+                        isStarting -> "正在启动酒馆"
+                        isStopping -> "正在停止酒馆"
+                        else -> status
+                    },
                     managed = true,
                     running = isRunning,
+                    transitioning = isTransitioning,
                     version = instance?.version.orEmpty(),
                     source = displaySource,
                     port = instance?.port ?: 18884,
-                    action = if (isRunning) "打开酒馆" else "启动酒馆",
-                    enabled = !operations.busy,
+                    action = when {
+                        isStarting -> "正在启动…"
+                        isStopping -> "正在停止…"
+                        isRunning -> "打开酒馆"
+                        else -> "启动酒馆"
+                    },
+                    enabled = !isTransitioning,
                     onAction = {
                         if (isRunning) {
                             activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
@@ -487,7 +501,7 @@ fun EmbeddedSettingsPage(
                         }
                     },
                     secondaryAction = if (isRunning) "停止" else null,
-                    secondaryEnabled = !operations.busy,
+                    secondaryEnabled = !isTransitioning,
                     onSecondaryAction = if (isRunning) ({
                         operations.busy = true
                         scope.launch {

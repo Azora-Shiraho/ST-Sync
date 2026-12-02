@@ -181,7 +181,7 @@ fun InstallHistoryPage(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            StateChip(taskStateLabel(task.state), taskStateTone(task.state))
+                                            RecordStatusTag(taskStateLabel(task.state), taskStateTone(task.state))
                                             TrailingChevron()
                                         }
                                     },
@@ -215,7 +215,7 @@ fun InstallHistoryPage(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            StateChip(label, tone)
+                                            RecordStatusTag(label, tone)
                                             TrailingChevron()
                                         }
                                     },
@@ -401,7 +401,7 @@ fun RuntimeHistoryPage(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    StateChip(taskStateLabel(task.state), taskStateTone(task.state))
+                                    RecordStatusTag(taskStateLabel(task.state), taskStateTone(task.state))
                                     TrailingChevron()
                                 }
                             },
@@ -676,6 +676,30 @@ fun RuntimeRecordDetailPage(
         LogDetailSection(
             snapshot = logSnapshot,
             onExport = { exportLauncher.launch("stsync-runtime-${current.id.take(8)}.txt") },
+        )
+    }
+}
+
+@Composable
+private fun RecordStatusTag(text: String, tone: StatusTone) {
+    val palette = LocalGlassPalette.current
+    val fg = when (tone) {
+        StatusTone.Connected -> palette.success
+        StatusTone.Waiting -> palette.warning
+        StatusTone.Idle -> palette.textSecondary
+        StatusTone.Error -> palette.danger
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(fg.copy(alpha = 0.12f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = fg,
+            maxLines = 1,
         )
     }
 }

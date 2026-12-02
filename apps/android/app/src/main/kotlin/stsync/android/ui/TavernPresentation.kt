@@ -187,6 +187,7 @@ internal fun TavernHomeSummary(
     status: String,
     managed: Boolean,
     running: Boolean = false,
+    transitioning: Boolean = false,
     version: String,
     source: String,
     port: Int = 18884,
@@ -200,11 +201,13 @@ internal fun TavernHomeSummary(
     val palette = LocalGlassPalette.current
     val shape = RoundedCornerShape(26.dp)
     val badgeTone = when {
+        transitioning -> StatusTone.Waiting
         running -> StatusTone.Connected
         managed -> StatusTone.Idle
         else -> StatusTone.Waiting
     }
     val badgeText = when {
+        transitioning -> if (status.contains("停止")) "停止中" else "启动中"
         running -> "运行中"
         managed -> "已就绪"
         else -> "待配置"
@@ -260,6 +263,13 @@ internal fun TavernHomeSummary(
             }
             StateChip(badgeText, badgeTone)
         }
+        if (transitioning) {
+            androidx.compose.material3.LinearProgressIndicator(
+                color = palette.accent,
+                trackColor = palette.hairline,
+                modifier = Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(2.dp)),
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -269,10 +279,18 @@ internal fun TavernHomeSummary(
                 onClick = onAction,
                 enabled = enabled,
                 leadingIcon = if (managed) ({
-                    MorphPlayStopIcon(
-                        running = running,
-                        color = if (enabled) palette.onAccent else palette.disabledText,
-                    )
+                    if (transitioning) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = if (enabled) palette.onAccent else palette.disabledText,
+                        )
+                    } else {
+                        MorphPlayStopIcon(
+                            running = running,
+                            color = if (enabled) palette.onAccent else palette.disabledText,
+                        )
+                    }
                 }) else null,
                 modifier = Modifier.weight(1f),
             )
