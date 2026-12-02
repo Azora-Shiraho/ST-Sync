@@ -70,6 +70,66 @@ QColor toneColor(const ThemeTokens& t, StatusPill::Tone tone) {
     }
 }
 
+void paintSpinnerRing(QPainter& painter, const QRectF& bounds, double phase,
+                      const QColor& accent, const QColor& track) {
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const double penWidth = std::max(2.0, bounds.width() * 0.14);
+    const QRectF arcRect = bounds.adjusted(penWidth / 2.0, penWidth / 2.0,
+                                           -penWidth / 2.0, -penWidth / 2.0);
+    QPen trackPen(track, penWidth);
+    trackPen.setCapStyle(Qt::RoundCap);
+    painter.setPen(trackPen);
+    painter.drawEllipse(arcRect);
+
+    QPen arcPen(accent, penWidth);
+    arcPen.setCapStyle(Qt::RoundCap);
+    painter.setPen(arcPen);
+    const int startAngle16 = static_cast<int>(-phase * 360.0 * 16.0);
+    const int spanAngle16 = -110 * 16;
+    painter.drawArc(arcRect, startAngle16, spanAngle16);
+    painter.restore();
+}
+
+class HeaderIndicatorWidget final : public QWidget {
+public:
+    explicit HeaderIndicatorWidget(QWidget* parent = nullptr) : QWidget(parent) {
+        setFixedSize(20, 20);
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    }
+
+    void setVisual(bool running, bool hasFailure, double phase) {
+        m_running = running;
+        m_hasFailure = hasFailure;
+        m_phase = phase;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        const ThemeTokens& t = Theme::instance().tokens();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        if (m_running) {
+            const QRectF ring(2.0, 2.0, width() - 4.0, height() - 4.0);
+            paintSpinnerRing(painter, ring, m_phase, t.accent, t.border);
+            return;
+        }
+        const Icon icon = m_hasFailure ? Icon::kAlert : Icon::kCheck;
+        const QColor color = m_hasFailure ? t.danger : t.success;
+        const QPixmap pix = iconPixmap(icon, t.iconMd, color, devicePixelRatioF());
+        const double w = pix.width() / pix.devicePixelRatio();
+        const double h = pix.height() / pix.devicePixelRatio();
+        painter.drawPixmap(QRectF((width() - w) / 2.0, (height() - h) / 2.0, w, h), pix,
+                           QRectF(0, 0, pix.width(), pix.height()));
+    }
+
+private:
+    bool m_running = false;
+    bool m_hasFailure = false;
+    double m_phase = 0.0;
+};
+
 // Result dialog: paths and error text stay selectable and copyable.
 void showResult(QWidget* parent, const TaskEntry& entry) {
     QDialog dialog(parent);
@@ -183,6 +243,13 @@ void TaskRow::setEntry(const TaskEntry& entry) {
     update();
 }
 
+void TaskRow::setSpinPhase(double phase) {
+    m_spinPhase = phase;
+    if (m_state == TaskState::kRunning) {
+        update();
+    }
+}
+
 void TaskRow::paintEvent(QPaintEvent*) {
     const ThemeTokens& t = Theme::instance().tokens();
     QPainter painter(this);
@@ -193,13 +260,19 @@ void TaskRow::paintEvent(QPaintEvent*) {
         painter.drawRoundedRect(QRectF(rect()).adjusted(4.0, 1.0, -4.0, -1.0), t.radiusControl,
                                 t.radiusControl);
     }
+    const double x = Theme::instance().scaled(t.spaceLg) - 2.0;
+    if (m_state == TaskState::kRunning) {
+        const double d = static_cast<double>(t.iconMd);
+        const QRectF ring(x, height() / 2.0 - d / 2.0, d, d);
+        paintSpinnerRing(painter, ring, m_spinPhase, t.accent, t.border);
+        return;
+    }
     const StateVisual visual = visualFor(m_state);
     const QColor color = toneColor(t, visual.tone);
     const int size = t.iconMd;
     const QPixmap pixmap = iconPixmap(visual.icon, size, color, devicePixelRatioF());
     const double drawW = pixmap.width() / pixmap.devicePixelRatio();
     const double drawH = pixmap.height() / pixmap.devicePixelRatio();
-    const double x = Theme::instance().scaled(Theme::instance().tokens().spaceLg) - 2.0;
     const double y = height() / 2.0 - drawH / 2.0;
     painter.drawPixmap(QRectF(x, y, drawW, drawH), pixmap, QRectF(0, 0, pixmap.width(), pixmap.height()));
 }
@@ -237,9 +310,26 @@ TaskCenter::TaskCenter(QWidget* parent) : QWidget(parent) {
     auto* headerLayout = new QHBoxLayout(m_header);
     headerLayout->setContentsMargins(theme.scaled(t.contentMargin), 0, theme.scaled(t.contentMargin), 0);
     headerLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_headerIndicator = new HeaderIndicatorWidget(m_header);
+    headerLayout->addWidget(m_headerIndicator, 0, Qt::AlignVCenter);
     m_summary = new Label(QString(), TextRole::kBody, m_header);
     m_summary->setObjectName(QStringLiteral("taskCenterSummary"));
     headerLayout->addWidget(m_summary, 1);
+
+    m_spinTimer = new QTimer(this);
+    m_spinTimer->setInterval(16);
+    connect(m_spinTimer, &QTimer::timeout, this, [this] {
+        m_spinPhase = std::fmod(m_spinPhase + 0.022, 1.0);
+        if (auto* ind = static_cast<HeaderIndicatorWidget*>(m_headerIndicator)) {
+            ind->setVisual(true, false, m_spinPhase);
+        }
+        for (TaskRow* row : m_rows) {
+            if (row->state() == TaskState::kRunning) {
+                row->setSpinPhase(m_spinPhase);
+            }
+        }
+        update(0, 0, width(), 5);
+    });
     // One explicit text button is the collapse/expand affordance; an unlabeled
     // chevron alone is not a sufficient control at any text scale.
     m_toggle = new Button(QStringLiteral("展开"), m_header);
@@ -378,14 +468,21 @@ void TaskCenter::toggleExpanded() {
 QString TaskCenter::summaryText() const {
     const int active = activeCount();
     if (m_entries.isEmpty()) {
-        return QStringLiteral("任务区 · 暂无任务");
+        return QStringLiteral("暂无任务");
     }
     if (active > 0) {
-        return QStringLiteral("任务区 · %1 个任务 · %2 个进行中")
-            .arg(m_entries.size())
-            .arg(active);
+        for (int i = m_entries.size() - 1; i >= 0; --i) {
+            const TaskEntry& e = m_entries.at(i);
+            if (e.state == TaskState::kRunning || e.state == TaskState::kQueued) {
+                if (!e.detail.isEmpty()) {
+                    return QStringLiteral("%1 · %2").arg(e.title, e.detail);
+                }
+                return e.title;
+            }
+        }
+        return QStringLiteral("%1 个任务进行中").arg(active);
     }
-    return QStringLiteral("任务区 · %1 个任务 · 全部结束").arg(m_entries.size());
+    return QStringLiteral("%1 个任务已完成").arg(m_entries.size());
 }
 
 int TaskCenter::activeCount() const {
@@ -401,10 +498,29 @@ int TaskCenter::activeCount() const {
 void TaskCenter::refreshSummary() {
     m_summary->setText(summaryText());
     const bool shouldShow = !m_entries.isEmpty();
+    const bool running = activeCount() > 0;
+    bool hasFailure = false;
+    for (const TaskEntry& e : m_entries) {
+        if (e.state == TaskState::kFailed || e.state == TaskState::kRetryNeeded) {
+            hasFailure = true;
+            break;
+        }
+    }
+    if (auto* ind = static_cast<HeaderIndicatorWidget*>(m_headerIndicator)) {
+        ind->setVisual(running, hasFailure, m_spinPhase);
+    }
+    if (m_spinTimer != nullptr) {
+        if (running && shouldShow && !Theme::instance().reduceMotion()) {
+            if (!m_spinTimer->isActive()) m_spinTimer->start();
+        } else {
+            m_spinTimer->stop();
+        }
+    }
     setVisible(shouldShow);
     if (shouldShow) {
         applyAnimatedHeight(m_heightValue);
     }
+    update();
 }
 
 TaskRow* TaskCenter::rowFor(const QString& id) const {
@@ -505,6 +621,26 @@ void TaskCenter::paintEvent(QPaintEvent*) {
     painter.setRenderHint(QPainter::Antialiasing, false);
     painter.fillRect(rect(), withAlpha(t.surface, t.materialAlpha));
     painter.fillRect(QRect(0, 0, width(), qMax(1, t.hairline)), t.border);
+
+    if (activeCount() > 0 && width() > 0) {
+        int activeProgress = -1;
+        for (int i = m_entries.size() - 1; i >= 0; --i) {
+            if (m_entries[i].state == TaskState::kRunning) {
+                activeProgress = m_entries[i].progress;
+                break;
+            }
+        }
+        const int barHeight = 3;
+        if (activeProgress > 0 && activeProgress <= 100) {
+            const int barWidth = (width() * activeProgress) / 100;
+            painter.fillRect(QRect(0, 0, barWidth, barHeight), t.accent);
+        } else {
+            const double barW = std::max(48.0, width() * 0.28);
+            const double travel = width() + barW;
+            const double left = m_spinPhase * travel - barW;
+            painter.fillRect(QRectF(left, 0.0, barW, barHeight), t.accent);
+        }
+    }
 }
 
 bool TaskCenter::eventFilter(QObject* watched, QEvent* event) {

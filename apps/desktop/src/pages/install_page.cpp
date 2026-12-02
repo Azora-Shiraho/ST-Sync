@@ -784,9 +784,8 @@ void InstallPage::startLockedUpdate() {
 #ifdef Q_OS_WIN
     if (!tools.git.ok() || !tools.node.ok() || !tools.npm.ok()) {
         const auto answer = QMessageBox::question(
-            this, QStringLiteral("准备缺少的运行组件"),
-            QStringLiteral("是否下载缺少的 Git 与 Node.js 官方组件？\n"
-                           "仅从官方源获取并校验 SHA-256，保存在用户组件目录，不覆盖现有环境。"),
+            this, QStringLiteral("安装缺少的组件？"),
+            QStringLiteral("缺少必要的运行组件（Git / Node.js），是否自动下载安装？"),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         request.prepare_missing_tools = answer == QMessageBox::Yes;
     }
@@ -980,9 +979,8 @@ void InstallPage::startInstall() {
     const bool missing_git = !tools.git.ok() && request.source != InstallSource::kExistingDirectory;
     if (missing_git || !tools.node.ok() || !tools.npm.ok()) {
         const auto answer = QMessageBox::question(
-            this, QStringLiteral("准备缺少的运行组件"),
-            QStringLiteral("是否下载缺少的 Git 与 Node.js 官方组件？\n"
-                           "仅从官方源获取并校验 SHA-256，保存在用户组件目录，不覆盖现有环境。"),
+            this, QStringLiteral("安装缺少的组件？"),
+            QStringLiteral("缺少必要的运行组件（Git / Node.js），是否自动下载安装？"),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         request.prepare_missing_tools = answer == QMessageBox::Yes;
     }

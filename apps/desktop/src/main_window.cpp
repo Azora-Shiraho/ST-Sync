@@ -238,15 +238,15 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
     connect(m_connections, &NativeConnectionCoordinator::bootstrapApprovalRequested, this,
             [this](const BootstrapApprovalRequest& req) {
                 QMessageBox box(this);
-                box.setWindowTitle(QStringLiteral("允许手机初始化酒馆？"));
+                box.setWindowTitle(QStringLiteral("发送酒馆到手机？"));
                 box.setIcon(QMessageBox::Question);
-                box.setText(QStringLiteral("设备「%1」请求从本机初始化完整酒馆。")
-                                .arg(req.peerName.isEmpty() ? req.peerId : req.peerName));
+                box.setText(QStringLiteral("「%1」请求复制本机酒馆「%2」到手机。")
+                                .arg(req.peerName.isEmpty() ? req.peerId : req.peerName,
+                                     req.instanceName.isEmpty() ? QStringLiteral("默认酒馆") : req.instanceName));
                 box.setInformativeText(
-                    QStringLiteral("目标实例：%1\n来源目录：%2\n\n确认后将只读复制当前已停止的酒馆目录并发送到手机，不会修改电脑端文件。")
-                        .arg(req.instanceName.isEmpty() ? QStringLiteral("默认酒馆") : req.instanceName,
-                             req.sourceDirectory));
-                auto* allowBtn = box.addButton(QStringLiteral("允许本次初始化"), QMessageBox::AcceptRole);
+                    QStringLiteral("仅读取并发送副本，不会改动电脑上的原文件。\n目录：%1")
+                        .arg(req.sourceDirectory));
+                auto* allowBtn = box.addButton(QStringLiteral("允许"), QMessageBox::AcceptRole);
                 auto* rejectBtn = box.addButton(QStringLiteral("拒绝"), QMessageBox::RejectRole);
                 box.setDefaultButton(allowBtn);
                 box.exec();

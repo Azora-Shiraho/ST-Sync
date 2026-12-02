@@ -488,9 +488,8 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         const auto id = m_target_peer;
         // Removing a device revokes its credentials and shared authorization, so
         // the destructive action is confirmed instead of firing on one click.
-        if (QMessageBox::question(this, QStringLiteral("移除设备"),
-                                  QStringLiteral("移除后需要重新允许连接，且该设备的共享授权一并撤销。"
-                                                 "确定移除吗？"),
+        if (QMessageBox::question(this, QStringLiteral("移除设备？"),
+                                  QStringLiteral("移除后下次连接需要重新核对确认码，确定移除吗？"),
                                   QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes) {
             return;
         }

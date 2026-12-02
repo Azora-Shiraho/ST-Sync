@@ -244,16 +244,16 @@ fun DeviceDetailPage(
     if (confirmRemove) {
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
-            title = { Text("移除此电脑") },
+            title = { Text("移除此电脑？") },
             text = {
-                Text("移除 " + node.peerName(peer) + " 的连接和共享授权。再次连接时需要重新允许，手机上的文件会保留。")
+                Text("移除「${node.peerName(peer)}」后，下次连接需要重新配对，手机本地文件不受影响。")
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmRemove = false
                     node.revoke(peer)
                     onBack()
-                }) { Text("确认移除") }
+                }) { Text("移除") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmRemove = false }) { Text("取消") }

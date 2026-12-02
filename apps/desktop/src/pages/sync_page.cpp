@@ -2079,10 +2079,8 @@ bool SyncPage::requestExecution() {
             deletePaths.append(QStringLiteral("另一端：") + record.path);
     }
     if (!deletePaths.isEmpty()) {
-        const QPointer<QMessageBox> confirm = new QMessageBox(QMessageBox::Warning, QStringLiteral("确认同步删除"),
-            QStringLiteral("本次会删除 %1 个现有副本，删除前移入同步回收位置。\n"
-                           "可取消并在文件详情中逐项暂缓；暂缓不会推进共同历史。\n"
-                           "请展开详细信息核对完整路径。是否继续？").arg(deletePaths.size()),
+        const QPointer<QMessageBox> confirm = new QMessageBox(QMessageBox::Warning, QStringLiteral("确认移除文件？"),
+            QStringLiteral("本次同步将移除 %1 个文件（会先备份到回收站），确定继续吗？").arg(deletePaths.size()),
             QMessageBox::Yes | QMessageBox::Cancel, this);
         confirm->setDefaultButton(QMessageBox::Cancel);
         confirm->setDetailedText(deletePaths.join(QLatin1Char('\n')));

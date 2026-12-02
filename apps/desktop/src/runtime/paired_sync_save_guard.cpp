@@ -361,13 +361,13 @@ void requestPairedSyncSaveConsent(QWidget* owner, TavernRunner* runner, PairedSa
             complete(std::nullopt, QStringLiteral("请保存并关闭酒馆网页，再停止酒馆"));
             return;
         }
-        auto* prompt = new QMessageBox(QMessageBox::Question, QStringLiteral("确认写入同步资料"),
-            QStringLiteral("手机文件已校验。请确认本机酒馆资料已保存，且所有酒馆网页已关闭。"),
+        auto* prompt = new QMessageBox(QMessageBox::Question, QStringLiteral("确认写入同步资料？"),
+            QStringLiteral("准备写入手机同步过来的资料。请确认电脑上的酒馆网页已全部关闭。"),
             QMessageBox::Cancel, owner);
         prompt->setTextFormat(Qt::PlainText);
         prompt->setObjectName(QStringLiteral("pairedSyncSaveConsent"));
         prompt->setAttribute(Qt::WA_DeleteOnClose);
-        auto* accept = prompt->addButton(QStringLiteral("已保存并关闭网页"), QMessageBox::AcceptRole);
+        auto* accept = prompt->addButton(QStringLiteral("继续写入"), QMessageBox::AcceptRole);
         prompt->setDefaultButton(QMessageBox::Cancel);
         prompt->setEscapeButton(QMessageBox::Cancel);
         QObject::connect(prompt, &QMessageBox::finished, owner,

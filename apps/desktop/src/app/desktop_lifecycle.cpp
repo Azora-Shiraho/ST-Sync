@@ -117,14 +117,14 @@ void DesktopLifecycle::requestExit() {
             QSystemTrayIcon::Information, 5000);
         return;
     }
-    const QString prefix = m_trayAvailable() ? QString() : QStringLiteral("当前桌面没有可用托盘，窗口将保持可见。\n\n");
+    const QString prefix = m_trayAvailable() ? QString() : QStringLiteral("当前系统不支持托盘图标。\n\n");
     auto* message = new QMessageBox(QMessageBox::Question, QStringLiteral("退出 ST-Sync？"),
-        prefix + QStringLiteral("退出会取消并安全结束后台任务、断开设备连接，并停止由 ST-Sync 管理的酒馆。外部启动的酒馆不受影响。\n\n如需酒馆和同步继续运行，请选择“继续运行”。"),
+        prefix + QStringLiteral("退出后会停止当前由 ST-Sync 启动的酒馆，并断开手机连接。"),
         QMessageBox::NoButton, &m_window);
     message->setObjectName(QStringLiteral("desktopExitConfirmation"));
     message->setAttribute(Qt::WA_DeleteOnClose);
-    auto* cancel = message->addButton(QStringLiteral("继续运行"), QMessageBox::RejectRole);
-    auto* exit = message->addButton(QStringLiteral("退出并停止受管酒馆"), QMessageBox::AcceptRole);
+    auto* cancel = message->addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+    auto* exit = message->addButton(QStringLiteral("退出"), QMessageBox::AcceptRole);
     message->setDefaultButton(cancel);
     message->setEscapeButton(cancel);
     m_confirmation = message;

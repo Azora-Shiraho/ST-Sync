@@ -169,14 +169,31 @@ fun ComputerInitializationContent(
         if (live.jobId.isNotEmpty()) {
             val errorPhase = live.phase in setOf("failed", "interrupted", "cancelled", "persistence_failed",
                 "completion_unknown", "permission_unknown", "completion_pending")
-            SectionHeader("传输进度")
             ListGroup {
                 ListRow(
                     title = if (errorPhase) UserErrors.message(live.detail.ifBlank { live.phase })
                     else live.detail.ifBlank { live.phase },
-                    subtitle = "${live.verifiedFiles} / ${live.totalFiles} 个文件 · ${NativeInbox.formatBytes(live.verifiedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}",
+                    subtitle = "${live.verifiedFiles} / ${live.totalFiles} · ${NativeInbox.formatBytes(live.verifiedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}",
                     danger = errorPhase,
                 )
+                if (busy) {
+                    val palette = LocalGlassPalette.current
+                    if (live.totalBytes > 0L) {
+                        val fraction = (live.verifiedBytes.toFloat() / live.totalBytes.toFloat()).coerceIn(0f, 1f)
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { fraction },
+                            color = palette.accent,
+                            trackColor = palette.hairline,
+                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                        )
+                    } else {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            color = palette.accent,
+                            trackColor = palette.hairline,
+                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                        )
+                    }
+                }
             }
             if (busy) {
                 GlassSecondaryButton("取消接收", onClick = { node.bootstrap.cancel() }, modifier = Modifier.fillMaxWidth())
@@ -217,14 +234,14 @@ fun ComputerInitializationContent(
         val palette = LocalGlassPalette.current
         AlertDialog(
             onDismissRequest = { confirmImport = null },
-            title = { Text(if (currentInstancePresent) "替换当前手机酒馆？" else "导入为手机酒馆？") },
+            title = { Text(if (currentInstancePresent) "替换当前酒馆？" else "导入酒馆？") },
             text = {
                 androidx.compose.foundation.layout.Column {
                     Text(
                         if (currentInstancePresent) {
-                            if (directOverwrite) "将在校验通过后直接覆盖现有酒馆，并清理旧版本目录（不保留恢复点，无法一键回退）。"
-                            else "默认会为当前酒馆保留恢复点，在新版本校验通过后再切换，随时可回退。"
-                        } else "将基于已校验的内容准备手机运行环境，完成后即可直接启动酒馆。",
+                            if (directOverwrite) "直接覆盖现有酒馆，不保留旧版备份。"
+                            else "导入前会自动备份当前酒馆，随时可以回退。"
+                        } else "文件已就绪，导入后即可直接启动酒馆。",
                         color = palette.textSecondary,
                     )
                     if (currentInstancePresent) {
@@ -237,7 +254,7 @@ fun ComputerInitializationContent(
                                 checked = directOverwrite,
                                 onCheckedChange = { directOverwrite = it },
                             )
-                            Text("直接覆盖（不保留旧恢复点，节省空间）", color = palette.textPrimary)
+                            Text("直接覆盖（不保留旧备份）", color = palette.textPrimary)
                         }
                     }
                 }
@@ -248,8 +265,8 @@ fun ComputerInitializationContent(
                     confirmImport = null
                     if (canImport && live.jobId == expectedJob && live.phase == "ready_for_import") {
                         onImport(expectedJob, currentInstancePresent, keepRecoveryPoint)
-                    } else error = "作业状态或本机准备状态已变化，请重新核对。"
-                }) { Text(if (directOverwrite && currentInstancePresent) "确认直接覆盖" else "确认导入") }
+                    } else error = "状态已变化，请重试。"
+                }) { Text(if (directOverwrite && currentInstancePresent) "确认覆盖" else "开始导入") }
             },
             dismissButton = { TextButton(onClick = { confirmImport = null }) { Text("取消") } },
         )
@@ -257,13 +274,13 @@ fun ComputerInitializationContent(
     confirmRecovery?.let { expected ->
         val job = expected.job
         AlertDialog(onDismissRequest = { confirmRecovery = null; recoveryJobId = null },
-            title = { Text("恢复原完成候选？") },
-            text = { Text("原作业：${job.scope.job}\n来源电脑：${node.peerName(job.scope.peer)}\n映射：${job.scope.mapping}\n根目录：${job.scope.root}\n范围：${job.scope.sourceRelative.ifEmpty { "授权实例根目录" }}\n类别：${bootstrapCategoriesText(job.scope.categories)}\n${job.entries} 项 · ${NativeInbox.formatBytes(job.bytes)}\n仅重新核对原快照、文件和许可，不重新选择范围，不直接覆盖或导入当前实例。") },
+            title = { Text("继续上次的传输？") },
+            text = { Text("来源电脑：${node.peerName(job.scope.peer)}\n共 ${job.entries} 项（${NativeInbox.formatBytes(job.bytes)}），将继续校验上次未完成的记录。") },
             confirmButton = { TextButton(onClick = {
                 confirmRecovery = null; recoveryJobId = null
-                if (!canRecoverNow(expected)) error = "连接、能力或作业状态已变化，请重新选择候选。"
+                if (!canRecoverNow(expected)) error = "连接状态已变化，请重试。"
                 else { error = ""; submitted = job.scope.job; node.bootstrap.recoverCandidate(expected, scopeConfirmed = true) }
-            }) { Text("确认原范围并核对") } },
+            }) { Text("继续") } },
             dismissButton = { TextButton(onClick = { confirmRecovery = null; recoveryJobId = null }) { Text("取消") } })
     }
     if (recoveryJobId != null && confirmRecovery == null) SetupFact("候选核对", "正在读取原作业记录")

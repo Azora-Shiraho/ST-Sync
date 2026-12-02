@@ -9,6 +9,7 @@
 
 class QLabel;
 class QScrollArea;
+class QTimer;
 class QVBoxLayout;
 class QKeyEvent;
 class QMouseEvent;
@@ -35,6 +36,7 @@ class TaskRow : public QWidget {
 public:
     TaskRow(const TaskEntry& entry, QWidget* parent = nullptr);
     void setEntry(const TaskEntry& entry);
+    void setSpinPhase(double phase);
     QString id() const { return m_id; }
     TaskState state() const { return m_state; }
     Button* resultButton() const { return m_resultButton; }
@@ -57,6 +59,7 @@ private:
     Button* m_resultButton = nullptr;
     Button* m_cancelButton = nullptr;
     bool m_hovered = false;
+    double m_spinPhase = 0.0;
 };
 
 // Expandable bottom task area. The header is a direct-manipulation drag handle:
@@ -107,11 +110,14 @@ private:
     QVector<TaskRow*> m_rows;
 
     QWidget* m_header = nullptr;
+    QWidget* m_headerIndicator = nullptr;
     Label* m_summary = nullptr;
     Button* m_toggle = nullptr;
     QScrollArea* m_scroll = nullptr;
     QWidget* m_list = nullptr;
     QVBoxLayout* m_listLayout = nullptr;
+    QTimer* m_spinTimer = nullptr;
+    double m_spinPhase = 0.0;
 
     SpringAnimator m_height;
     double m_heightValue = 0.0;

@@ -271,8 +271,8 @@ void NativeConnectionCoordinator::startWhole() {
         const QPointer<NativeSession> same(session);
         const auto spec=*m_runner->spec();
         const auto initial=m_runner->status();
-        if(QMessageBox::question(&m_window,QStringLiteral("同步酒馆"),
-           QStringLiteral("请先保存并关闭两端的酒馆页面。同步仅写入已配对设备的内置或受管酒馆资料。"),
+        if(QMessageBox::question(&m_window,QStringLiteral("开始同步？"),
+           QStringLiteral("同步前请先关闭两端正在打开的酒馆网页，避免数据冲突。"),
            QMessageBox::Ok|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Ok)return;
         if(!same||same!=m_dialog->authenticatedSession()||!stopped()||!m_runner->can_reconfigure()||
            m_runner->spec()->instance_id!=spec.instance_id||m_runner->spec()->data_directory!=spec.data_directory)return;
