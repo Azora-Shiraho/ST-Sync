@@ -194,7 +194,7 @@ public:
                     widget->setAttribute(Qt::WA_TranslucentBackground, true);
                     if (isComboPopup) {
                         widget->setStyleSheet(QStringLiteral(
-                            "QFrame { background: transparent; border: none; }"));
+                            "QComboBoxPrivateContainer { background: transparent; border: none; }"));
                     }
                 }
             }
