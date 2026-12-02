@@ -190,6 +190,7 @@ private:
     quint64 m_bootstrap_speed_window_bytes{0};
     double m_bootstrap_speed_bps{0.0};
     qint64 m_bootstrap_last_progress_ms{0};
+    qint64 m_bootstrap_auth_verified_ms{0};
     void notify_bootstrap_transfer_progress(quint64 delta_bytes = 0, bool force = false);
     bool m_remote_capture{false};
     std::optional<stsync::protocol::BootstrapMessage> m_remote_bootstrap_request;

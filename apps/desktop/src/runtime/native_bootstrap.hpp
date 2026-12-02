@@ -103,5 +103,13 @@ private:
     bool m_discard_requested = false;
     std::shared_ptr<Work> m_work;
     std::thread m_thread;
+    mutable QString m_cached_snapshot;
+    mutable QString m_cached_grant_token;
+    mutable QString m_cached_peer;
+    mutable QString m_cached_mapping_id;
+    mutable QString m_cached_root_id;
+    mutable QString m_cached_root_path;
+    mutable qint64 m_cached_authorized_ns = 0;
+    mutable quint64 m_cached_count = 0;
 };
 } // namespace stsync::desktop

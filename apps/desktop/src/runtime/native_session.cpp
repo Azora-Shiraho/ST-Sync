@@ -1384,6 +1384,7 @@ void NativeSession::reset_bootstrap_state() {
     m_bootstrap_speed_window_bytes = 0;
     m_bootstrap_speed_bps = 0.0;
     m_bootstrap_last_progress_ms = 0;
+    m_bootstrap_auth_verified_ms = 0;
     if (stopped && m_stopped_observer) {
         const QString reason = !m_local_capture_detail.isEmpty()
                                    ? m_local_capture_detail
@@ -1832,10 +1833,25 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
     };
     if (!p::bootstrap_from_json(body, type, request, &detail)) { reject(p::ErrorCategory::kInvalidFrame, from_std(detail)); return; }
     if (!p::bootstrap_negotiated(advertised_capabilities(), m_remote_capabilities,request.version)) { reject(p::ErrorCategory::kUnsupportedCapability, QStringLiteral("初始化传输尚未通过联合验收。")); return; }
-    NativeShareMapping mapping; NativeIdentity current_identity; QString identity_error;
-    if (!load_native_identity(m_path, &current_identity, &identity_error) || !current_identity.peers.contains(peer_id()) ||
-        current_identity.peers.value(peer_id()).certificate_sha256 != native_fingerprint(m_socket.peerCertificate()) ||
-        !share_mapping(&mapping) || mapping.mapping_id.toStdString() != request.mapping_id || mapping.root_id.toStdString() != request.root_id) { reject(p::ErrorCategory::kAuthorizationDenied, QStringLiteral("初始化授权范围不符。")); return; }
+    NativeShareMapping mapping;
+    const qint64 auth_now = QDateTime::currentMSecsSinceEpoch();
+    const bool fast_transfer_op =
+        (request.op == "file_request" || request.op == "file_ack" || request.op == "file_verified" ||
+         request.op == "page_request") &&
+        m_bootstrap && !m_bootstrap_ready.snapshot_id.empty() &&
+        m_bootstrap_mapping.active &&
+        m_bootstrap_mapping.mapping_id.toStdString() == request.mapping_id &&
+        m_bootstrap_mapping.root_id.toStdString() == request.root_id &&
+        m_bootstrap_auth_verified_ms != 0 && (auth_now - m_bootstrap_auth_verified_ms) < 500;
+    if (fast_transfer_op) {
+        mapping = m_bootstrap_mapping;
+    } else {
+        NativeIdentity current_identity; QString identity_error;
+        if (!load_native_identity(m_path, &current_identity, &identity_error) || !current_identity.peers.contains(peer_id()) ||
+            current_identity.peers.value(peer_id()).certificate_sha256 != native_fingerprint(m_socket.peerCertificate()) ||
+            !share_mapping(&mapping) || mapping.mapping_id.toStdString() != request.mapping_id || mapping.root_id.toStdString() != request.root_id) { reject(p::ErrorCategory::kAuthorizationDenied, QStringLiteral("初始化授权范围不符。")); return; }
+        m_bootstrap_auth_verified_ms = auth_now;
+    }
     if(m_remote_bootstrap_request) {
         if(request.op=="cancel" && same_bootstrap_binding(request,*m_remote_bootstrap_request)) {
             reset_bootstrap_state();return;
@@ -1883,8 +1899,15 @@ void NativeSession::serve_bootstrap(p::MessageType type, const p::JsonValue& bod
     }
     const auto total_entries=m_bootstrap_ready.version==2?m_bootstrap_ready.total_entries:m_bootstrap_ready.total_files;
     if (request.op == "file_ack" || request.op == "file_verified") {
-        if (!serving() || !m_serve->bootstrap || request.entry != m_serve->bootstrap_request.entry || request.stream_id != m_serve->stream || request.transferred_bytes != m_serve->sent) { reject(p::ErrorCategory::kContentMismatch, QStringLiteral("初始化流确认不符。")); return; }
-        if (request.op == "file_ack" && m_serve->awaiting_ack) { m_reply_timer.stop(); m_serve->awaiting_ack = false; continue_serve(); return; }
+        if (!serving() || !m_serve->bootstrap || request.entry != m_serve->bootstrap_request.entry || request.stream_id != m_serve->stream || request.transferred_bytes > m_serve->sent) { reject(p::ErrorCategory::kContentMismatch, QStringLiteral("初始化流确认不符。")); return; }
+        if (request.op == "file_ack") {
+            m_reply_timer.start(static_cast<int>(p::kAckTimeoutMs));
+            if (m_serve->awaiting_ack) {
+                m_serve->awaiting_ack = false;
+                continue_serve();
+            }
+            return;
+        }
         if (request.op == "file_verified" && m_serve->awaiting_result && request.transferred_bytes == m_serve->size) {
             const quint64 done_size = m_serve->size;
             finish_serve(QStringLiteral("verified"), QStringLiteral("初始化文件已校验"));
@@ -2245,8 +2268,15 @@ bool NativeSession::save_serve_record(const QString& state) {
 void NativeSession::continue_serve() {
     if (!serving()) return;
     m_authorization_timer.start();
-    auto publication = authorize_share_publication(m_serve->source_mapping);
-    if (!publication) { stop_unauthorized_serve(); return; }
+    const qint64 now_ms = QDateTime::currentMSecsSinceEpoch();
+    const bool reuse_bootstrap_auth =
+        m_serve->bootstrap && m_bootstrap_auth_verified_ms != 0 && (now_ms - m_bootstrap_auth_verified_ms) < 500;
+    std::unique_ptr<SharePublication> publication;
+    if (!reuse_bootstrap_auth) {
+        publication = authorize_share_publication(m_serve->source_mapping);
+        if (!publication) { stop_unauthorized_serve(); return; }
+        if (m_serve->bootstrap) m_bootstrap_auth_verified_ms = now_ms;
+    }
     QPointer<NativeSession> guard(this);
     QString publication_error;
     if (m_serve->bootstrap && !bootstrap_binary_publication_allowed(m_serve->stream, &publication_error)) {
@@ -2254,14 +2284,58 @@ void NativeSession::continue_serve() {
         fail(publication_error);
         return;
     }
-    if (m_serve->bootstrap && (
+    if (m_serve->bootstrap && m_serve->sent == 0 && (
         static_cast<quint64>(m_serve->file.size()) != m_serve->size ||
         static_cast<quint64>(QFileInfo(m_serve->file).lastModified().toMSecsSinceEpoch()) * 1000000 != m_serve->bootstrap_mtime)) {
         publication.reset();
         fail(QStringLiteral("初始化私有快照内容变化。"));
         return;
     }
-    if (m_serve->sent < m_serve->size) {
+    if (m_serve->bootstrap) {
+        publication.reset();
+        constexpr int kMaxBurstChunks = 16;  // 1 MiB burst per event-loop turn
+        constexpr qint64 kBackpressureBytes = 2 * 1024 * 1024;
+        int burst = 0;
+        quint64 burst_bytes = 0;
+        while (m_serve->sent < m_serve->size && burst < kMaxBurstChunks) {
+            const quint64 amount = std::min<quint64>(m_serve->size - m_serve->sent, kChunkBytes);
+            QByteArray data;
+            QString error;
+            if (!NativeShareSource::read(&m_serve->file, m_serve->sent, amount, &data, &error)) {
+                send_error(m_envelope, p::ErrorCategory::kStorageUnavailable, error);
+                if (guard) finish_serve(QStringLiteral("interrupted"), error);
+                return;
+            }
+            m_serve->hash.update(data.constData(), static_cast<std::size_t>(data.size()));
+            const bool queued = queue_binary(m_serve->stream, m_serve->sequence, data, &error);
+            if (queued) ++m_serve->sequence;
+            if (!queued) fail(error);
+            if (!guard || !serving()) return;
+            if (m_state == State::Failed) { finish_serve(QStringLiteral("failed"), m_error); return; }
+            m_serve->sent += static_cast<quint64>(data.size());
+            burst_bytes += static_cast<quint64>(data.size());
+            ++burst;
+            if (m_socket.bytesToWrite() >= kBackpressureBytes) {
+                break;
+            }
+        }
+        if (burst_bytes > 0) {
+            notify_bootstrap_transfer_progress(burst_bytes, false);
+        }
+        if (m_serve->sent < m_serve->size) {
+            m_reply_timer.start(static_cast<int>(p::kAckTimeoutMs));
+            if (m_socket.bytesToWrite() >= kBackpressureBytes) {
+                m_serve->awaiting_ack = true;
+            } else {
+                QTimer::singleShot(0, this, [this] {
+                    if (serving() && m_serve->bootstrap && !m_serve->awaiting_ack && !m_serve->awaiting_result) {
+                        continue_serve();
+                    }
+                });
+            }
+            return;
+        }
+    } else if (m_serve->sent < m_serve->size) {
         const quint64 amount = std::min<quint64>(m_serve->size - m_serve->sent, kChunkBytes);
         QByteArray data;
         QString error;
@@ -2281,9 +2355,6 @@ void NativeSession::continue_serve() {
         m_serve->sent += static_cast<quint64>(data.size());
         m_serve->awaiting_ack = true;
         m_reply_timer.start(static_cast<int>(p::kAckTimeoutMs));
-        if (m_serve->bootstrap) {
-            notify_bootstrap_transfer_progress(static_cast<quint64>(data.size()), false);
-        }
         return;
     }
     if (!m_serve->hash_done) {

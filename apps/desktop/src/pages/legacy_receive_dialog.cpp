@@ -96,42 +96,38 @@ LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id,
     layout->setContentsMargins(margin, theme.scaled(theme.tokens().spaceSm), margin, margin);
     layout->setSpacing(theme.scaled(theme.tokens().spaceLg));
 
-    // Service connection: one grouped card with its form and inline status.
-    auto* connectCard = new Card(content);
-    connectCard->body()->addWidget(new SectionHeader(
-        QStringLiteral("服务连接"), QStringLiteral("连接后读取手机共享清单"), nullptr, connectCard));
-    connectCard->body()->addWidget(new Divider(connectCard));
+    // Service connection: flat section inside dialog.
+    layout->addWidget(new SectionHeader(
+        QStringLiteral("服务连接"), QStringLiteral("连接后读取手机共享清单"), nullptr, content));
     auto* form = new QFormLayout();
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    m_address = new QLineEdit(connectCard);
+    m_address = new QLineEdit(content);
     m_address->setObjectName(QStringLiteral("legacyAddress"));
     m_address->setAccessibleName(QStringLiteral("服务地址"));
     m_address->setPlaceholderText(QStringLiteral("http://手机地址:端口/"));
-    m_username = new QLineEdit(connectCard);
+    m_username = new QLineEdit(content);
     m_username->setObjectName(QStringLiteral("legacyUsername"));
     m_username->setAccessibleName(QStringLiteral("用户名"));
-    m_password = new QLineEdit(connectCard);
+    m_password = new QLineEdit(content);
     m_password->setObjectName(QStringLiteral("legacyPassword"));
     m_password->setAccessibleName(QStringLiteral("密码"));
     m_password->setEchoMode(QLineEdit::Password);
     form->addRow(QStringLiteral("服务地址"), m_address);
     form->addRow(QStringLiteral("用户名"), m_username);
     form->addRow(QStringLiteral("密码"), m_password);
-    m_tasks = new QComboBox(connectCard);
+    m_tasks = new QComboBox(content);
     m_tasks->setObjectName(QStringLiteral("legacyRecoveryTasks"));
     m_tasks->setAccessibleName(QStringLiteral("接收任务"));
     m_tasks->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     form->addRow(QStringLiteral("接收任务"), m_tasks);
-    connectCard->body()->addLayout(form);
-    layout->addWidget(connectCard);
+    layout->addLayout(form);
+    layout->addWidget(new Divider(content));
 
-    // File list and the receive result, in their own card.
-    auto* listCard = new Card(content);
-    listCard->body()->addWidget(new SectionHeader(
+    // File list and the receive result, flat inside dialog.
+    layout->addWidget(new SectionHeader(
         QStringLiteral("文件清单"),
-        QStringLiteral("使用 Ctrl 或 Shift 选择多个文件，接收后先校验"), nullptr, listCard));
-    listCard->body()->addWidget(new Divider(listCard));
-    m_table = new QTableView(listCard);
+        QStringLiteral("使用 Ctrl 或 Shift 选择多个文件，接收后先校验"), nullptr, content));
+    m_table = new QTableView(content);
     m_table->setMinimumHeight(theme.scaled(140));
     m_table->setObjectName(QStringLiteral("legacyManifest"));
     m_table->setAccessibleName(QStringLiteral("共享文件"));
@@ -143,28 +139,27 @@ LegacyReceiveDialog::LegacyReceiveDialog(QString data_space, QString mapping_id,
     m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_table->verticalHeader()->hide();
-    listCard->body()->addWidget(m_table, 1);
+    layout->addWidget(m_table, 1);
     m_status = new Label(QStringLiteral("请输入既有服务地址并连接服务。"), TextRole::kBody,
-                         listCard);
+                         content);
     m_status->setObjectName(QStringLiteral("legacyStatus"));
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    listCard->body()->addWidget(m_status);
-    m_progress = new QProgressBar(listCard);
+    layout->addWidget(m_status);
+    m_progress = new QProgressBar(content);
     m_progress->setAccessibleName(QStringLiteral("接收进度"));
     m_progress->setRange(0, 1000);
-    listCard->body()->addWidget(m_progress);
-    auto* diagnostics = new Button(QStringLiteral("开发诊断"), listCard);
+    layout->addWidget(m_progress);
+    auto* diagnostics = new Button(QStringLiteral("开发诊断"), content);
     diagnostics->setCheckable(true);
     diagnostics->setVariant(Button::Variant::kGhost);
-    listCard->body()->addWidget(diagnostics);
-    m_diagnostics = new Label({}, TextRole::kBody, listCard);
+    layout->addWidget(diagnostics, 0, Qt::AlignLeft);
+    m_diagnostics = new Label({}, TextRole::kBody, content);
     m_diagnostics->setWordWrap(true);
     m_diagnostics->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    listCard->body()->addWidget(m_diagnostics);
+    layout->addWidget(m_diagnostics);
     m_diagnostics->hide();
     connect(diagnostics, &QAbstractButton::toggled, m_diagnostics, &QWidget::setVisible);
-    layout->addWidget(listCard);
     layout->addStretch(1);
     outer->addWidget(scroll, 1);
 

@@ -157,10 +157,10 @@ private:
     QProgressBar* m_receive_progress;
     QLabel* m_code;
     QLabel* m_diagnostics;
-    Card* m_deviceCard = nullptr;
+    QWidget* m_deviceCard = nullptr;
     QWidget* m_manualBox = nullptr;
-    Card* m_confirmCard = nullptr;
-    Card* m_connectedCard = nullptr;
+    QWidget* m_confirmCard = nullptr;
+    QWidget* m_connectedCard = nullptr;
     QLabel* m_connectedSummary = nullptr;
     Button* m_transferToggle = nullptr;
     QWidget* m_transferPanel = nullptr;
@@ -180,7 +180,7 @@ private:
     Button* m_query_tasks = nullptr;
     QListWidget* m_remote_tasks = nullptr;
     QLabel* m_remote_tasks_empty = nullptr;
-    Card* m_staged_card = nullptr;
+    QWidget* m_staged_card = nullptr;
     QLabel* m_staged_status = nullptr;
     QListWidget* m_staged_tasks = nullptr;
     Button* m_deploy_received = nullptr;

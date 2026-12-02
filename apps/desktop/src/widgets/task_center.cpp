@@ -221,13 +221,12 @@ public:
                           .arg(t.window.name(QColor::HexArgb)));
 
         auto* outer = new QVBoxLayout(this);
-        outer->setContentsMargins(theme.scaled(t.spaceLg), theme.scaled(t.spaceLg),
-                                  theme.scaled(t.spaceLg), theme.scaled(t.spaceLg));
+        outer->setContentsMargins(theme.scaled(22.0), theme.scaled(20.0),
+                                  theme.scaled(22.0), theme.scaled(18.0));
         outer->setSpacing(theme.scaled(t.spaceMd));
 
-        // Top summary card
-        auto* summaryCard = new Card(this);
-        auto* titleRow = new QWidget(summaryCard);
+        // Flat top summary header (dialog itself is already the surface container)
+        auto* titleRow = new QWidget(this);
         auto* titleLayout = new QHBoxLayout(titleRow);
         titleLayout->setContentsMargins(0, 0, 0, 0);
         titleLayout->setSpacing(theme.scaled(t.spaceSm));
@@ -235,23 +234,27 @@ public:
         titleLayout->addWidget(m_title, 1);
         m_statusPill = new StatusPill(titleRow);
         titleLayout->addWidget(m_statusPill, 0, Qt::AlignVCenter);
-        summaryCard->body()->addWidget(titleRow);
+        outer->addWidget(titleRow);
 
-        m_currentDetail = new Label(QString(), TextRole::kSecondary, summaryCard);
+        m_currentDetail = new Label(QString(), TextRole::kSecondary, this);
         m_currentDetail->setWordWrap(true);
-        summaryCard->body()->addWidget(m_currentDetail);
+        outer->addWidget(m_currentDetail);
 
-        m_progress = new QProgressBar(summaryCard);
+        m_progress = new QProgressBar(this);
         m_progress->setTextVisible(false);
-        m_progress->setFixedHeight(theme.scaled(5.0));
-        summaryCard->body()->addWidget(m_progress);
-        outer->addWidget(summaryCard);
+        m_progress->setFixedHeight(theme.scaled(4.0));
+        outer->addWidget(m_progress);
 
-        // Structured error card (shown only on failure)
-        m_errorCard = new Card(this);
+        // Lightweight tinted error banner (shown only on failure, no heavy border)
+        m_errorCard = new QWidget(this);
+        m_errorCard->setObjectName(QStringLiteral("taskErrorBanner"));
         m_errorCard->setStyleSheet(
-            QStringLiteral("Card { background: %1; border: 1px solid %2; border-radius: 16px; }")
-                .arg(t.dangerSoft.name(QColor::HexArgb), t.danger.name(QColor::HexArgb)));
+            QStringLiteral("#taskErrorBanner { background: %1; border-radius: 10px; }")
+                .arg(t.dangerSoft.name(QColor::HexArgb)));
+        auto* errLayout = new QVBoxLayout(m_errorCard);
+        errLayout->setContentsMargins(theme.scaled(14.0), theme.scaled(10.0),
+                                      theme.scaled(14.0), theme.scaled(10.0));
+        errLayout->setSpacing(theme.scaled(t.spaceXs));
         auto* errHeader = new QWidget(m_errorCard);
         auto* errHeaderLayout = new QHBoxLayout(errHeader);
         errHeaderLayout->setContentsMargins(0, 0, 0, 0);
@@ -263,30 +266,35 @@ public:
         errHeaderLayout->addWidget(m_errorStepLabel, 1);
         m_errorCodePill = new StatusPill(errHeader);
         errHeaderLayout->addWidget(m_errorCodePill, 0, Qt::AlignVCenter);
-        m_errorCard->body()->addWidget(errHeader);
+        errLayout->addWidget(errHeader);
 
         m_errorReasonLabel = new Label(QString(), TextRole::kBody, m_errorCard);
         m_errorReasonLabel->setWordWrap(true);
         m_errorReasonLabel->setSelectable(true);
-        m_errorCard->body()->addWidget(m_errorReasonLabel);
+        errLayout->addWidget(m_errorReasonLabel);
         m_errorCard->hide();
         outer->addWidget(m_errorCard);
 
-        // Workflow steps timeline card
+        outer->addWidget(new Divider(this));
+
+        // Flat workflow steps timeline (no nested card)
         auto* scroll = new QScrollArea(this);
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
         scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"
                                              "QScrollArea > QWidget > QWidget { background: transparent; }"));
-        auto* stagesCard = new Card(scroll);
-        stagesCard->body()->addWidget(new SectionHeader(QStringLiteral("执行流程"), QString(), nullptr, stagesCard));
-        m_stagesContainer = new QWidget(stagesCard);
+        auto* stagesPane = new QWidget(scroll);
+        auto* stagesPaneLayout = new QVBoxLayout(stagesPane);
+        stagesPaneLayout->setContentsMargins(0, theme.scaled(2.0), 0, 0);
+        stagesPaneLayout->setSpacing(theme.scaled(t.spaceSm));
+        stagesPaneLayout->addWidget(new SectionHeader(QStringLiteral("执行流程"), QString(), nullptr, stagesPane));
+        m_stagesContainer = new QWidget(stagesPane);
         m_stagesLayout = new QVBoxLayout(m_stagesContainer);
         m_stagesLayout->setContentsMargins(0, 0, 0, 0);
         m_stagesLayout->setSpacing(theme.scaled(t.spaceSm));
-        stagesCard->body()->addWidget(m_stagesContainer);
-        stagesCard->body()->addStretch(1);
-        scroll->setWidget(stagesCard);
+        stagesPaneLayout->addWidget(m_stagesContainer);
+        stagesPaneLayout->addStretch(1);
+        scroll->setWidget(stagesPane);
         outer->addWidget(scroll, 1);
 
         // Footer
@@ -509,7 +517,7 @@ private:
     StatusPill* m_statusPill = nullptr;
     Label* m_currentDetail = nullptr;
     QProgressBar* m_progress = nullptr;
-    Card* m_errorCard = nullptr;
+    QWidget* m_errorCard = nullptr;
     Label* m_errorStepLabel = nullptr;
     StatusPill* m_errorCodePill = nullptr;
     Label* m_errorReasonLabel = nullptr;

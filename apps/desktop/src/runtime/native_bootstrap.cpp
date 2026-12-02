@@ -1493,22 +1493,40 @@ bool NativeBootstrapSource::open_snapshot_for_request(const NativeShareMapping& 
         return reject(error, QStringLiteral("初始化快照或授权已失效。"));
     }
     const auto directory = QDir(m_directory).filePath(snapshot);
-    QFile metadata(QDir(directory).filePath("complete.json"));
-    if (!metadata.open(QIODevice::ReadOnly) || metadata.size() > 16384) {
-        return reject(error, QStringLiteral("初始化快照不存在或尚未完成。"));
+    quint64 count = 0;
+    const bool cache_hit = !m_cached_snapshot.isEmpty() && m_cached_snapshot == snapshot &&
+                           m_cached_peer == mapping.peer && m_cached_mapping_id == mapping.mapping_id &&
+                           m_cached_root_id == mapping.root_id && m_cached_root_path == mapping.root_path &&
+                           m_cached_authorized_ns == mapping.authorized_ns &&
+                           m_cached_grant_token == mapping.grant_token;
+    if (cache_hit) {
+        count = m_cached_count;
+    } else {
+        QFile metadata(QDir(directory).filePath("complete.json"));
+        if (!metadata.open(QIODevice::ReadOnly) || metadata.size() > 16384) {
+            return reject(error, QStringLiteral("初始化快照不存在或尚未完成。"));
+        }
+        const auto object = QJsonDocument::fromJson(metadata.readAll()).object();
+        if ((object.contains("grant_token") && !object["grant_token"].isString()) ||
+            object["storage_version"].toInt() != 2 || object["peer"].toString() != mapping.peer ||
+            object["mapping_id"].toString() != mapping.mapping_id || object["root_id"].toString() != mapping.root_id ||
+            object["root_path"].toString() != mapping.root_path ||
+            object["authorized_ns"].toString() != QString::number(mapping.authorized_ns) ||
+            object["grant_token"].toString() != mapping.grant_token) {
+            return reject(error, QStringLiteral("初始化快照授权不匹配。"));
+        }
+        const auto version = object["version"].toInt(1);
+        const bool v2 = version == 2;
+        count = object[v2 ? "total_entries" : "total_files"].toString().toULongLong();
+        m_cached_snapshot = snapshot;
+        m_cached_peer = mapping.peer;
+        m_cached_mapping_id = mapping.mapping_id;
+        m_cached_root_id = mapping.root_id;
+        m_cached_root_path = mapping.root_path;
+        m_cached_authorized_ns = mapping.authorized_ns;
+        m_cached_grant_token = mapping.grant_token;
+        m_cached_count = count;
     }
-    const auto object = QJsonDocument::fromJson(metadata.readAll()).object();
-    if ((object.contains("grant_token") && !object["grant_token"].isString()) ||
-        object["storage_version"].toInt() != 2 || object["peer"].toString() != mapping.peer ||
-        object["mapping_id"].toString() != mapping.mapping_id || object["root_id"].toString() != mapping.root_id ||
-        object["root_path"].toString() != mapping.root_path ||
-        object["authorized_ns"].toString() != QString::number(mapping.authorized_ns) ||
-        object["grant_token"].toString() != mapping.grant_token) {
-        return reject(error, QStringLiteral("初始化快照授权不匹配。"));
-    }
-    const auto version = object["version"].toInt(1);
-    const bool v2 = version == 2;
-    const auto count = object[v2 ? "total_entries" : "total_files"].toString().toULongLong();
     if (index >= count) {
         return reject(error, QStringLiteral("初始化文件索引无效。"));
     }

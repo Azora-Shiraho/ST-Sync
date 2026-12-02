@@ -84,28 +84,31 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
         ToastHost::show(this, QStringLiteral("日志已导出"), path, ToastTone::kSuccess);
     });
 
-    auto* filterCard = new Card(container);
-    filterCard->body()->addWidget(new SectionHeader(
-        QStringLiteral("筛选"), QString(), m_countLabel = new Label(QString(), TextRole::kCaption, filterCard),
-        filterCard));
+    auto* filterBar = new QWidget(container);
+    auto* filterBarLayout = new QVBoxLayout(filterBar);
+    filterBarLayout->setContentsMargins(0, 0, 0, 0);
+    filterBarLayout->setSpacing(theme.scaled(t.spaceSm));
+    filterBarLayout->addWidget(new SectionHeader(
+        QStringLiteral("筛选"), QString(), m_countLabel = new Label(QString(), TextRole::kCaption, filterBar),
+        filterBar));
 
-    m_levelControl = new SegmentedControl(filterCard);
+    m_levelControl = new SegmentedControl(filterBar);
     m_levelControl->addSegment(QStringLiteral("全部"));
     m_levelControl->addSegment(QStringLiteral("信息"));
     m_levelControl->addSegment(QStringLiteral("警告"));
     m_levelControl->addSegment(QStringLiteral("错误"));
     connect(m_levelControl, &SegmentedControl::currentChanged, this,
             [this](int) { applyFilter(false); });
-    auto* filterRow = new QWidget(filterCard);
+    auto* filterRow = new QWidget(filterBar);
     auto* filterLayout = new FlowLayout(filterRow);
     filterLayout->setContentsMargins(0, 0, 0, 0);
     filterLayout->setSpacing(theme.scaled(t.spaceMd));
     m_levelControl->setAccessibleName(QStringLiteral("日志级别"));
     auto* levelGroup = new FormField(QStringLiteral("级别"), m_levelControl, filterRow);
     filterLayout->addWidget(levelGroup);
-    filterCard->body()->addWidget(filterRow);
+    filterBarLayout->addWidget(filterRow);
 
-    m_sourceControl = new SegmentedControl(filterCard);
+    m_sourceControl = new SegmentedControl(filterBar);
     m_sourceControl->addSegment(QStringLiteral("全部"));
     m_sourceControl->addSegment(QStringLiteral("任务"));
     m_sourceControl->addSegment(QStringLiteral("连接"));
@@ -117,27 +120,22 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     auto* sourceGroup = new FormField(QStringLiteral("来源"), m_sourceControl, filterRow);
     filterLayout->addWidget(sourceGroup);
 
-    m_searchEdit = new QLineEdit(filterCard);
+    m_searchEdit = new QLineEdit(filterBar);
     m_searchEdit->setPlaceholderText(QStringLiteral("搜索路径、错误信息或文件名"));
     m_searchEdit->setAccessibleName(QStringLiteral("搜索日志"));
     m_searchEdit->setClearButtonEnabled(true);
     connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString&) { applyFilter(false); });
-    filterCard->body()->addWidget(m_searchEdit);
-    layout->addWidget(filterCard);
+    filterBarLayout->addWidget(m_searchEdit);
+    layout->addWidget(filterBar);
+    layout->addWidget(new Divider(container));
 
-    auto* logCard = new Card(container);
-    logCard->body()->addWidget(new SectionHeader(QStringLiteral("日志内容"),
-                                                 QString(),
-                                                 nullptr, logCard));
-    m_view = new SelectableText(logCard);
+    layout->addWidget(new SectionHeader(QStringLiteral("日志内容"), QString(), nullptr, container));
+    m_view = new SelectableText(container);
     // Programmatic log notifications are records, not user-editable text.
     // Retaining an undo command per inserted block wastes an unbounded history.
     m_view->setUndoRedoEnabled(false);
     m_view->setMinimumHeight(theme.scaled(240.0));
-    logCard->body()->addWidget(m_view, 1);
-    // Copy and export live once, in the page header; the log card only holds the
-    // scrollable content.
-    layout->addWidget(logCard, 1);
+    layout->addWidget(m_view, 1);
 
     refreshCount();
     connect(&Theme::instance(), &Theme::changed, this, [this] {

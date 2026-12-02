@@ -114,16 +114,24 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     layout->setContentsMargins(margin, theme.scaled(t.spaceSm), margin, margin);
     layout->setSpacing(theme.scaled(t.spaceMd));
 
+    auto makeSection = [&](QWidget* parent) -> std::pair<QWidget*, QVBoxLayout*> {
+        auto* box = new QWidget(parent);
+        auto* boxLayout = new QVBoxLayout(box);
+        boxLayout->setContentsMargins(0, 0, 0, 0);
+        boxLayout->setSpacing(theme.scaled(t.spaceSm));
+        return {box, boxLayout};
+    };
+
     // Step 1) Select or enter the phone to connect to.
-    m_deviceCard = new Card(content);
-    auto* deviceCard = m_deviceCard;
+    auto [deviceCard, deviceBody] = makeSection(content);
+    m_deviceCard = deviceCard;
     m_discover = new Button(QStringLiteral("刷新设备"), deviceCard);
     m_discover->setObjectName("nativeDiscover");
     m_discover->setVariant(Button::Variant::kGhost);
     m_discover->setIcon(Icon::kRefresh);
     m_discover->setCompact(true);
     m_discover->setVisible(!m_loopbackOnly);
-    deviceCard->body()->addWidget(new SectionHeader(
+    deviceBody->addWidget(new SectionHeader(
         QStringLiteral("选择手机"),
         m_loopbackOnly
             ? QStringLiteral("仅本机手动连接（127.0.0.1 / ::1）")
@@ -131,21 +139,21 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         m_loopbackOnly ? nullptr : m_discover, deviceCard));
     m_device_info = new Label(QStringLiteral("尚未选择设备"), TextRole::kCaption, deviceCard);
     m_device_info->setObjectName(QStringLiteral("nativeDeviceSummary"));
-    deviceCard->body()->addWidget(m_device_info);
+    deviceBody->addWidget(m_device_info);
     m_candidates = new QListWidget(deviceCard);
     m_candidates->setObjectName("nativeCandidates");
     m_candidates->setVisible(!m_loopbackOnly);
     m_candidates->setAccessibleName(QStringLiteral("选择手机"));
     m_candidates->setMinimumHeight(theme.scaled(120));
     m_candidates->setMaximumHeight(theme.scaled(180));
-    deviceCard->body()->addWidget(m_candidates);
+    deviceBody->addWidget(m_candidates);
 
     auto* manualToggle = new Button(QStringLiteral("手动输入地址"), deviceCard);
     manualToggle->setVariant(Button::Variant::kGhost);
     manualToggle->setCompact(true);
     manualToggle->setCheckable(true);
     manualToggle->setChecked(m_loopbackOnly);
-    deviceCard->body()->addWidget(manualToggle, 0, Qt::AlignLeft);
+    deviceBody->addWidget(manualToggle, 0, Qt::AlignLeft);
 
     m_manualBox = new QWidget(deviceCard);
     auto* manualForm = new QFormLayout(m_manualBox);
@@ -165,18 +173,18 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     manualForm->addRow(QStringLiteral("端口"), m_port);
     m_manualBox->setVisible(m_loopbackOnly);
     connect(manualToggle, &QAbstractButton::toggled, m_manualBox, &QWidget::setVisible);
-    deviceCard->body()->addWidget(m_manualBox);
+    deviceBody->addWidget(m_manualBox);
     layout->addWidget(deviceCard);
 
-    // Step 2) Confirmation: focused card shown only while connecting or confirming code.
-    m_confirmCard = new Card(content);
-    auto* confirmCard = m_confirmCard;
-    confirmCard->body()->addWidget(new SectionHeader(
+    // Step 2) Confirmation: focused flat section shown only while connecting or confirming code.
+    auto [confirmCard, confirmBody] = makeSection(content);
+    m_confirmCard = confirmCard;
+    confirmBody->addWidget(new SectionHeader(
         QStringLiteral("核对确认码"), QString(), nullptr, confirmCard));
     m_status = new Label({}, TextRole::kSecondary, confirmCard);
     m_status->setObjectName("nativeConnectionStatus");
     m_status->setWordWrap(true);
-    confirmCard->body()->addWidget(m_status);
+    confirmBody->addWidget(m_status);
     m_code = new Label({}, TextRole::kTitle, confirmCard);
     m_code->setObjectName("nativeConfirmationCode");
     QFont codeFont = theme.fontMono();
@@ -188,20 +196,21 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_code->setAlignment(Qt::AlignCenter);
     m_code->setMinimumHeight(theme.scaled(72.0));
     m_code->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    confirmCard->body()->addWidget(m_code);
+    confirmBody->addWidget(m_code);
     layout->addWidget(confirmCard);
 
-    // Step 3) Connected summary card.
-    m_connectedCard = new Card(content);
+    // Step 3) Connected summary section.
+    auto [connectedCard, connectedBody] = makeSection(content);
+    m_connectedCard = connectedCard;
     auto* renameBtn = new Button(QStringLiteral("修改备注"), m_connectedCard);
     renameBtn->setVariant(Button::Variant::kGhost);
     renameBtn->setCompact(true);
     connect(renameBtn, &QAbstractButton::clicked, this, &NativeConnectionDialog::rename_device);
-    m_connectedCard->body()->addWidget(new SectionHeader(
+    connectedBody->addWidget(new SectionHeader(
         QStringLiteral("已连接"), QString(), renameBtn, m_connectedCard));
     m_connectedSummary = new Label(QString(), TextRole::kBody, m_connectedCard);
     m_connectedSummary->setWordWrap(true);
-    m_connectedCard->body()->addWidget(m_connectedSummary);
+    connectedBody->addWidget(m_connectedSummary);
     layout->addWidget(m_connectedCard);
 
     // Collapsible advanced manual file transfer section (kept intact for power users & tests).
@@ -214,26 +223,25 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_transferPanel = new QWidget(content);
     auto* transferLayout = new QVBoxLayout(m_transferPanel);
     transferLayout->setContentsMargins(0, 0, 0, 0);
-    transferLayout->setSpacing(theme.scaled(t.spaceMd));
+    transferLayout->setSpacing(theme.scaled(t.spaceLg));
     m_transferPanel->hide();
     connect(m_transferToggle, &QAbstractButton::toggled, m_transferPanel, &QWidget::setVisible);
     layout->addWidget(m_transferPanel);
 
     // 3) Share this computer's folder with the paired phone (§14 serve side).
-    auto* shareCard = new Card(m_transferPanel);
-    shareCard->body()->addWidget(new SectionHeader(
+    auto [shareCard, shareBody] = makeSection(m_transferPanel);
+    shareBody->addWidget(new SectionHeader(
         QStringLiteral("共享给手机"), QStringLiteral("按设备授权一个文件夹；撤销后立即失效"),
         nullptr, shareCard));
-    shareCard->body()->addWidget(new Divider(shareCard));
     m_share_status = new Label(QStringLiteral("连接手机后可授权共享文件夹。"), TextRole::kBody,
                                shareCard);
     m_share_status->setObjectName(QStringLiteral("nativeShareStatus"));
     m_share_status->setWordWrap(true);
-    shareCard->body()->addWidget(m_share_status);
+    shareBody->addWidget(m_share_status);
     m_share_detail = new Label(QString(), TextRole::kCaption, shareCard);
     m_share_detail->setObjectName(QStringLiteral("nativeShareDetail"));
     m_share_detail->setWordWrap(true);
-    shareCard->body()->addWidget(m_share_detail);
+    shareBody->addWidget(m_share_detail);
     auto* shareButtons = new QHBoxLayout();
     shareButtons->setContentsMargins(0, 0, 0, 0);
     shareButtons->setSpacing(theme.scaled(t.spaceSm));
@@ -254,24 +262,24 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     shareButtons->addWidget(m_share_choose);
     shareButtons->addWidget(m_share_stop);
     shareButtons->addStretch(1);
-    shareCard->body()->addLayout(shareButtons);
+    shareBody->addLayout(shareButtons);
     m_share_progress = new QProgressBar(shareCard);
     m_share_progress->setObjectName(QStringLiteral("nativeShareProgress"));
     m_share_progress->setAccessibleName(QStringLiteral("手机接收进度"));
     m_share_progress->setTextVisible(false);
     m_share_progress->setFixedHeight(theme.scaled(5.0));
     m_share_progress->setVisible(false);
-    shareCard->body()->addWidget(m_share_progress);
+    shareBody->addWidget(m_share_progress);
     m_share_progress_label = new Label(QString(), TextRole::kCaption, shareCard);
     m_share_progress_label->setObjectName(QStringLiteral("nativeShareProgressLabel"));
     m_share_progress_label->setWordWrap(true);
-    shareCard->body()->addWidget(m_share_progress_label);
+    shareBody->addWidget(m_share_progress_label);
     m_share_result = new Label(QString(), TextRole::kBody, shareCard);
     m_share_result->setObjectName(QStringLiteral("nativeShareResult"));
     m_share_result->setWordWrap(true);
     m_share_result->setTextInteractionFlags(Qt::TextSelectableByMouse |
                                              Qt::TextSelectableByKeyboard);
-    shareCard->body()->addWidget(m_share_result);
+    shareBody->addWidget(m_share_result);
 
     // Cross-device task query: the phone's received-task list, on demand.
     auto* queryRow = new QHBoxLayout();
@@ -283,32 +291,32 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     connect(m_query_tasks, &QAbstractButton::clicked, this, [this] { query_remote_tasks(); });
     queryRow->addWidget(m_query_tasks);
     queryRow->addStretch(1);
-    shareCard->body()->addLayout(queryRow);
+    shareBody->addLayout(queryRow);
     m_remote_tasks = new QListWidget(shareCard);
     m_remote_tasks->setObjectName(QStringLiteral("nativeRemoteTasks"));
     m_remote_tasks->setAccessibleName(QStringLiteral("手机接收任务"));
     m_remote_tasks->setMinimumHeight(theme.scaled(80));
     m_remote_tasks->setMaximumHeight(theme.scaled(150));
     m_remote_tasks->hide();
-    shareCard->body()->addWidget(m_remote_tasks);
+    shareBody->addWidget(m_remote_tasks);
     m_remote_tasks_empty = new Label(QStringLiteral("尚未查询手机任务。"), TextRole::kCaption,
                                      shareCard);
     m_remote_tasks_empty->setObjectName(QStringLiteral("nativeRemoteTasksEmpty"));
     m_remote_tasks_empty->setWordWrap(true);
-    shareCard->body()->addWidget(m_remote_tasks_empty);
+    shareBody->addWidget(m_remote_tasks_empty);
     transferLayout->addWidget(shareCard);
+    transferLayout->addWidget(new Divider(m_transferPanel));
 
     // 4) Receive side: the phone authorizes its own content for this computer.
-    auto* scopeCard = new Card(m_transferPanel);
-    scopeCard->body()->addWidget(new SectionHeader(
+    auto [scopeCard, scopeBody] = makeSection(m_transferPanel);
+    scopeBody->addWidget(new SectionHeader(
         QStringLiteral("从手机接收"), QStringLiteral("由手机授权；接收文件先校验并暂存"), nullptr,
         scopeCard));
-    scopeCard->body()->addWidget(new Divider(scopeCard));
     auto* scope = new Label(
         QStringLiteral("共享内容由手机上的“选择同步内容”授权。接收文件会先校验并暂存。"),
         TextRole::kBody, scopeCard);
     scope->setWordWrap(true);
-    scopeCard->body()->addWidget(scope);
+    scopeBody->addWidget(scope);
     m_files = new QWidget(scopeCard);
     auto* files = new QVBoxLayout(m_files);
     files->setContentsMargins(0, 0, 0, 0);
@@ -350,32 +358,33 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_file_status->setWordWrap(true);
     m_file_status->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     files->addWidget(m_file_status);
-    scopeCard->body()->addWidget(m_files);
+    scopeBody->addWidget(m_files);
     transferLayout->addWidget(scopeCard);
+    transferLayout->addWidget(new Divider(m_transferPanel));
 
     // Verified receive tasks remain available after the phone disconnects.
     // This is the user-facing entry to the separate deployment gate.
-    m_staged_card = new Card(m_transferPanel);
+    auto [stagedCard, stagedBody] = makeSection(m_transferPanel);
+    m_staged_card = stagedCard;
     m_staged_card->setObjectName(QStringLiteral("nativeStagedTasksCard"));
-    m_staged_card->body()->addWidget(new SectionHeader(
+    stagedBody->addWidget(new SectionHeader(
         QStringLiteral("电脑上的已接收资料"),
         QStringLiteral("待导入酒馆"), nullptr, m_staged_card));
-    m_staged_card->body()->addWidget(new Divider(m_staged_card));
     m_staged_status = new Label(QStringLiteral("暂无已校验暂存。"), TextRole::kBody,
                                 m_staged_card);
     m_staged_status->setObjectName(QStringLiteral("nativeStagedTasksStatus"));
     m_staged_status->setWordWrap(true);
-    m_staged_card->body()->addWidget(m_staged_status);
+    stagedBody->addWidget(m_staged_status);
     m_staged_tasks = new QListWidget(m_staged_card);
     m_staged_tasks->setObjectName(QStringLiteral("nativeStagedTasks"));
     m_staged_tasks->setAccessibleName(QStringLiteral("电脑上的已校验接收文件"));
     m_staged_tasks->setMinimumHeight(theme.scaled(72));
     m_staged_tasks->setMaximumHeight(theme.scaled(140));
-    m_staged_card->body()->addWidget(m_staged_tasks);
+    stagedBody->addWidget(m_staged_tasks);
     m_deploy_received = new Button(QStringLiteral("同步到酒馆"), m_staged_card);
     m_deploy_received->setObjectName(QStringLiteral("nativeDeployReceived"));
     m_deploy_received->setVariant(Button::Variant::kPrimary);
-    m_staged_card->body()->addWidget(m_deploy_received);
+    stagedBody->addWidget(m_deploy_received);
     connect(m_deploy_received, &QAbstractButton::clicked, this, [this] {
         if (m_receiveLeaseGeneration || operationBusy()) return;
         QScopedValueRollback<bool> deploymentGuard(m_deploymentActive, true);

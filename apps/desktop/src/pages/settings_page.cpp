@@ -226,34 +226,44 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     m_testButton->setIcon(Icon::kLink);
     connect(m_testButton, &QAbstractButton::clicked, this, &SettingsPage::testConnection);
 
-    auto* setupCard = new Card(container);
+    auto* setupCard = new QWidget(container);
+    auto* setupLayout = new QVBoxLayout(setupCard);
+    setupLayout->setContentsMargins(0, 0, 0, 0);
+    setupLayout->setSpacing(Theme::instance().scaled(Theme::instance().tokens().spaceSm));
     m_setupCard = setupCard;
     m_setupHint = new Label(QStringLiteral("尚未配置酒馆"),
                             TextRole::kSecondary, setupCard);
     m_setupHint->setWordWrap(true);
-    setupCard->body()->addWidget(m_setupHint);
+    setupLayout->addWidget(m_setupHint);
     m_setupButton = new Button(QStringLiteral("前往我的酒馆完成设置"), setupCard);
     m_setupButton->setVariant(Button::Variant::kSecondary);
     connect(m_setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
-    setupCard->body()->addWidget(m_setupButton, 0, Qt::AlignLeft);
+    setupLayout->addWidget(m_setupButton, 0, Qt::AlignLeft);
     m_setupError = new Label({}, TextRole::kDanger, setupCard);
     m_setupError->setWordWrap(true);
     m_setupError->setSelectable(true);
     m_setupError->hide();
-    setupCard->body()->addWidget(m_setupError);
+    setupLayout->addWidget(m_setupError);
+    setupLayout->addWidget(new Divider(setupCard));
     content->insertWidget(qMax(0, content->count() - 1), setupCard);
 
     buildAppearanceCard(container, content);
+    content->insertWidget(qMax(0, content->count() - 1), new Divider(container));
     buildNetworkCard(container, content);
+    content->insertWidget(qMax(0, content->count() - 1), new Divider(container));
     buildProfileCard(container, content);
+    content->insertWidget(qMax(0, content->count() - 1), new Divider(container));
 
-    auto* diagCard = new Card(container);
+    auto* diagCard = new QWidget(container);
+    auto* diagLayout = new QVBoxLayout(diagCard);
+    diagLayout->setContentsMargins(0, 0, 0, 0);
+    diagLayout->setSpacing(0);
     auto* openLogsBtn = new Button(QStringLiteral("查看"), diagCard);
     openLogsBtn->setVariant(Button::Variant::kGhost);
     openLogsBtn->setIcon(Icon::kArrowRight);
     openLogsBtn->setCompact(true);
     connect(openLogsBtn, &QAbstractButton::clicked, this, &SettingsPage::logsRequested);
-    diagCard->body()->addWidget(
+    diagLayout->addWidget(
         settingRow(QStringLiteral("运行记录"), QString(), openLogsBtn, diagCard));
     content->insertWidget(qMax(0, content->count() - 1), diagCard);
 
@@ -264,11 +274,14 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
 
 void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
-    Q_UNUSED(theme);
+    const ThemeTokens& t = theme.tokens();
 
-    auto* card = new Card(container);
+    auto* card = new QWidget(container);
     card->setObjectName(QStringLiteral("appearanceCard"));
-    card->body()->addWidget(new SectionHeader(
+    auto* body = new QVBoxLayout(card);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(theme.scaled(t.spaceMd));
+    body->addWidget(new SectionHeader(
         QStringLiteral("外观"),
         QString(),
         nullptr, card));
@@ -280,9 +293,9 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         },
         card);
     m_setColorPresetIndex = [swatchPicker](int index) { swatchPicker->setCurrentIndex(index); };
-    card->body()->addWidget(settingRow(QStringLiteral("配色方案"),
-                                       QString(),
-                                       swatchPicker, card));
+    body->addWidget(settingRow(QStringLiteral("配色方案"),
+                               QString(),
+                               swatchPicker, card));
 
     m_themeControl = new SegmentedControl(card);
     m_themeControl->addSegment(QStringLiteral("跟随系统"));
@@ -294,9 +307,9 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         }
         AppSettings::instance().setThemeMode(static_cast<ThemeMode>(index));
     });
-    card->body()->addWidget(settingRow(QStringLiteral("主题模式"),
-                                       QString(),
-                                       m_themeControl, card));
+    body->addWidget(settingRow(QStringLiteral("主题模式"),
+                               QString(),
+                               m_themeControl, card));
 
     m_textScaleControl = new SegmentedControl(card);
     m_textScaleControl->addSegment(QStringLiteral("85%"));
@@ -310,7 +323,7 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         const int clamped = qBound(0, index, kTextScaleStepCount - 1);
         AppSettings::instance().setTextScale(kTextScaleSteps[clamped]);
     });
-    card->body()->addWidget(settingRow(
+    body->addWidget(settingRow(
         QStringLiteral("文字大小"),
         QString(),
         m_textScaleControl, card));
@@ -320,7 +333,7 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
     a11yToggle->setIcon(Icon::kChevronDown);
     a11yToggle->setCompact(true);
     a11yToggle->setCheckable(true);
-    card->body()->addWidget(a11yToggle, 0, Qt::AlignLeft);
+    body->addWidget(a11yToggle, 0, Qt::AlignLeft);
 
     auto* a11yBox = new QWidget(card);
     a11yBox->hide();
@@ -366,9 +379,8 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         a11yBox->setVisible(checked);
         a11yToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
     });
-    card->body()->addWidget(a11yBox);
+    body->addWidget(a11yBox);
 
-    // The page body keeps a trailing stretch, so a card goes in before it.
     content->insertWidget(qMax(0, content->count() - 1), card);
 }
 
@@ -376,10 +388,13 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
 
-    auto* card = new Card(container);
+    auto* card = new QWidget(container);
     card->setObjectName(QStringLiteral("profileCard"));
+    auto* body = new QVBoxLayout(card);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(theme.scaled(t.spaceMd));
     m_profileCard = card;
-    card->body()->addWidget(new SectionHeader(
+    body->addWidget(new SectionHeader(
         QStringLiteral("目录档案"),
         QString(),
         nullptr, card));
@@ -388,7 +403,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_profileNameEdit->setPlaceholderText(QStringLiteral("主资料空间"));
     m_profileNameEdit->setAccessibleName(QStringLiteral("档案名称"));
     connect(m_profileNameEdit, &QLineEdit::textEdited, this, [this] { computeProfile(); });
-    card->body()->addWidget(new FormField(QStringLiteral("档案名称"), m_profileNameEdit, card));
+    body->addWidget(new FormField(QStringLiteral("档案名称"), m_profileNameEdit, card));
 
     m_profilePathEdit = new QLineEdit(card);
     m_profilePathEdit->setReadOnly(true);
@@ -407,7 +422,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     pathLayout->addWidget(reconfigureBtn);
     m_profilePathField = new FormField(QStringLiteral("当前目录"), pathRow, card);
     m_profilePathField->setErrorTarget(m_profilePathEdit);
-    card->body()->addWidget(m_profilePathField);
+    body->addWidget(m_profilePathField);
 
     m_activeInstanceBox = new QComboBox(card);
     m_activeInstanceBox->setAccessibleName(QStringLiteral("活动实例"));
@@ -415,7 +430,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
             [this](int) { computeProfile(); });
     m_activeInstanceField =
         new FormField(QStringLiteral("活动实例"), m_activeInstanceBox, card);
-    card->body()->addWidget(m_activeInstanceField);
+    body->addWidget(m_activeInstanceField);
 
     m_scopeControl = new SegmentedControl(card);
     m_scopeControl->addSegment(QStringLiteral("仅酒馆"));
@@ -429,7 +444,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
         computeProfile();
     });
     auto* scopeField = new FormField(QStringLiteral("同步范围"), m_scopeControl, card);
-    card->body()->addWidget(scopeField);
+    body->addWidget(scopeField);
 
     m_extrasBox = new QWidget(card);
     m_extrasLayout = new QVBoxLayout(m_extrasBox);
@@ -449,9 +464,9 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     extraActionLayout->addWidget(addExtra);
     extraActionLayout->addStretch(1);
     m_extrasLayout->addWidget(extraActions);
-    card->body()->addWidget(m_extrasBox);
+    body->addWidget(m_extrasBox);
 
-    card->body()->addWidget(new SectionHeader(
+    body->addWidget(new SectionHeader(
         QStringLiteral("映射列表"),
         QString(), nullptr, card));
 
@@ -473,25 +488,23 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     mappingActionLayout->addWidget(addMapping);
     mappingActionLayout->addStretch(1);
     m_mappingsLayout->addWidget(mappingActions);
-    card->body()->addWidget(m_mappingsBox);
+    body->addWidget(m_mappingsBox);
 
     m_validationBlocking = new Label(QString(), TextRole::kDanger, card);
     m_validationBlocking->setWordWrap(true);
     m_validationBlocking->setSelectable(true);
-    card->body()->addWidget(m_validationBlocking);
+    body->addWidget(m_validationBlocking);
 
     m_validationAdvisory = new Label(QString(), TextRole::kWarning, card);
     m_validationAdvisory->setWordWrap(true);
     m_validationAdvisory->setSelectable(true);
-    card->body()->addWidget(m_validationAdvisory);
+    body->addWidget(m_validationAdvisory);
 
     m_saveStatus = new Label(QString(), TextRole::kCaption, card);
     m_saveStatus->setWordWrap(true);
     m_saveStatus->setSelectable(true);
     m_saveStatus->hide();
-    card->body()->addWidget(m_saveStatus);
-
-    card->body()->addWidget(new Divider(card));
+    body->addWidget(m_saveStatus);
 
     auto* profileActions = new QWidget(card);
     auto* profileActionLayout = new QHBoxLayout(profileActions);
@@ -501,7 +514,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_saveButton->setText(QStringLiteral("保存档案设置"));
     profileActionLayout->addWidget(m_saveButton);
     profileActionLayout->addStretch(1);
-    card->body()->addWidget(profileActions);
+    body->addWidget(profileActions);
 
     applyScopeVisibility();
     rebuildMappingRows();
@@ -513,23 +526,26 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
 
-    auto* card = new Card(container);
+    auto* card = new QWidget(container);
     card->setObjectName(QStringLiteral("networkCard"));
+    auto* body = new QVBoxLayout(card);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(theme.scaled(t.spaceMd));
     m_connectionPill = new StatusPill(card);
     m_connectionPill->hide();
-    card->body()->addWidget(new SectionHeader(
+    body->addWidget(new SectionHeader(
         QStringLiteral("网络与下载源"), QString(), nullptr, card));
 
     m_sourceBox = new QComboBox(card);
     m_sourceBox->addItem(QStringLiteral("官方源"));
     m_sourceBox->addItem(QStringLiteral("Gitee 镜像"));
     m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"));
-    card->body()->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, card));
+    body->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, card));
     m_gitAddressEdit = new QLineEdit(card);
     m_gitAddressEdit->setAccessibleName(QStringLiteral("自定义 Git 仓库地址"));
     m_gitAddressEdit->setPlaceholderText(QStringLiteral("Git 仓库地址"));
     m_gitAddressField = new FormField(QStringLiteral("Git 地址"), m_gitAddressEdit, card);
-    card->body()->addWidget(m_gitAddressField);
+    body->addWidget(m_gitAddressField);
     connect(m_sourceBox, &QComboBox::currentIndexChanged, this,
             [this](int) { updateSourceVisibility(); });
 
@@ -537,7 +553,7 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     m_proxyEdit->setPlaceholderText(QStringLiteral("http://127.0.0.1:7890"));
     m_proxyEdit->setAccessibleName(QStringLiteral("代理"));
     m_proxyField = new FormField(QStringLiteral("代理"), m_proxyEdit, card);
-    card->body()->addWidget(m_proxyField);
+    body->addWidget(m_proxyField);
 
     auto* networkActions = new QWidget(card);
     auto* networkLayout = new QHBoxLayout(networkActions);
@@ -555,7 +571,7 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     networkLayout->addWidget(m_networkSaveButton);
     networkLayout->addWidget(m_connectionPill);
     networkLayout->addStretch(1);
-    card->body()->addWidget(networkActions);
+    body->addWidget(networkActions);
     content->insertWidget(qMax(0, content->count() - 1), card);
 }
 

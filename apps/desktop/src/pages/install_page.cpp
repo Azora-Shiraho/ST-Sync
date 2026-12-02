@@ -241,8 +241,11 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
 void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
-    auto* card = new Card(container);
-    auto* refreshBtn = new Button(QStringLiteral("检测"), card);
+    auto* section = new QWidget(container);
+    auto* body = new QVBoxLayout(section);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(theme.scaled(t.spaceSm));
+    auto* refreshBtn = new Button(QStringLiteral("检测"), section);
     refreshBtn->setVariant(Button::Variant::kGhost);
     refreshBtn->setIcon(Icon::kRefresh);
     refreshBtn->setCompact(true);
@@ -250,9 +253,9 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
         refreshRuntimeTools();
         ToastHost::show(this, QStringLiteral("运行环境已刷新"), QString(), ToastTone::kInfo);
     });
-    card->body()->addWidget(new SectionHeader(QStringLiteral("运行环境"), QString(), refreshBtn, card));
+    body->addWidget(new SectionHeader(QStringLiteral("运行环境"), QString(), refreshBtn, section));
 
-    auto* grid = new QWidget(card);
+    auto* grid = new QWidget(section);
     auto* gridLayout = new QHBoxLayout(grid);
     gridLayout->setContentsMargins(0, 0, 0, 0);
     gridLayout->setSpacing(theme.scaled(t.spaceLg));
@@ -281,9 +284,10 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
     };
     makeToolTile(QStringLiteral("Node.js"), &m_nodePath, &m_nodePill);
     makeToolTile(QStringLiteral("Git"), &m_gitPath, &m_gitPill);
-    card->body()->addWidget(grid);
+    body->addWidget(grid);
 
-    content->insertWidget(qMax(0, content->count() - 1), card);
+    content->insertWidget(qMax(0, content->count() - 1), section);
+    content->insertWidget(qMax(0, content->count() - 1), new Divider(container));
 }
 
 void InstallPage::refreshRuntimeTools() {
@@ -314,16 +318,19 @@ void InstallPage::refreshRuntimeTools() {
 void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
-    auto* card = new Card(container);
+    auto* card = new QWidget(container);
+    auto* body = new QVBoxLayout(card);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(theme.scaled(t.spaceMd));
     m_lockedCard = card;
 
     m_lockedTypePill = new StatusPill(card);
-    card->body()->addWidget(new SectionHeader(QStringLiteral("当前酒馆"), QString(), m_lockedTypePill, card));
+    body->addWidget(new SectionHeader(QStringLiteral("当前酒馆"), QString(), m_lockedTypePill, card));
 
     m_lockedPathValue = new Label(QString(), TextRole::kPath, card);
     m_lockedPathValue->setSelectable(true);
     m_lockedPathValue->setWordWrap(true);
-    card->body()->addWidget(infoRow(QStringLiteral("实例目录"), m_lockedPathValue, card));
+    body->addWidget(infoRow(QStringLiteral("实例目录"), m_lockedPathValue, card));
 
     auto* metaGrid = new QWidget(card);
     auto* metaLayout = new QHBoxLayout(metaGrid);
@@ -336,7 +343,7 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
 
     metaLayout->addWidget(infoRow(QStringLiteral("当前版本"), m_lockedVersionValue, metaGrid), 1);
     metaLayout->addWidget(infoRow(QStringLiteral("更新方式"), m_lockedStrategyValue, metaGrid), 2);
-    card->body()->addWidget(metaGrid);
+    body->addWidget(metaGrid);
 
     auto* netRow = new QWidget(card);
     auto* netLayout = new QHBoxLayout(netRow);
@@ -350,9 +357,9 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     netBtn->setCompact(true);
     connect(netBtn, &QAbstractButton::clicked, this, &InstallPage::networkSettingsRequested);
     netLayout->addWidget(netBtn, 0, Qt::AlignBottom);
-    card->body()->addWidget(netRow);
+    body->addWidget(netRow);
 
-    card->body()->addWidget(new Divider(card));
+    body->addWidget(new Divider(card));
 
     auto* actions = new QWidget(card);
     auto* actionsLayout = new FlowLayout(actions);
@@ -378,7 +385,7 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     actionsLayout->addWidget(m_updateButton);
     actionsLayout->addWidget(m_reconfigureButton);
     actionsLayout->addWidget(m_lockedCancelButton);
-    card->body()->addWidget(actions);
+    body->addWidget(actions);
 
     content->insertWidget(qMax(0, content->count() - 1), card);
 }
@@ -386,7 +393,10 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
 void InstallPage::buildReconfigureCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
-    auto* card = new Card(container);
+    auto* card = new QWidget(container);
+    auto* body = new QVBoxLayout(card);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(theme.scaled(t.spaceMd));
     m_reconfigureCard = card;
 
     auto* headerRow = new QWidget(card);
@@ -398,7 +408,7 @@ void InstallPage::buildReconfigureCard(QWidget* container, QVBoxLayout* content)
     headerLayout->addStretch(1);
     m_detectionPill = new StatusPill(headerRow);
     headerLayout->addWidget(m_detectionPill, 0, Qt::AlignVCenter);
-    card->body()->addWidget(headerRow);
+    body->addWidget(headerRow);
 
     // Only two clear choices: take over an existing folder (auto-detecting
     // ST-Launcher vs standard SillyTavern) or fresh install from official ST.
@@ -410,7 +420,7 @@ void InstallPage::buildReconfigureCard(QWidget* container, QVBoxLayout* content)
         refresh();
     });
     m_modeField = new FormField(QStringLiteral("配置方式"), m_modeBox, card);
-    card->body()->addWidget(m_modeField);
+    body->addWidget(m_modeField);
 
     m_pathEdit = new QLineEdit(card);
     m_pathEdit->setPlaceholderText(QStringLiteral("选择酒馆目录或安装位置"));
@@ -425,14 +435,14 @@ void InstallPage::buildReconfigureCard(QWidget* container, QVBoxLayout* content)
     pathLayout->addWidget(m_chooseButton);
     m_pathField = new FormField(QStringLiteral("目录"), pathRow, card);
     m_pathField->setErrorTarget(m_pathEdit);
-    card->body()->addWidget(m_pathField);
+    body->addWidget(m_pathField);
 
     m_branchEdit = new QLineEdit(card);
     m_branchEdit->setText(QStringLiteral("release"));
     m_branchEdit->setAccessibleName(QStringLiteral("分支"));
     connect(m_branchEdit, &QLineEdit::textEdited, this, [this] { refresh(); });
     m_branchField = new FormField(QStringLiteral("分支"), m_branchEdit, card);
-    card->body()->addWidget(m_branchField);
+    body->addWidget(m_branchField);
 
     m_networkSummaryRow = new QWidget(card);
     auto* netLayout = new QHBoxLayout(m_networkSummaryRow);
@@ -446,9 +456,9 @@ void InstallPage::buildReconfigureCard(QWidget* container, QVBoxLayout* content)
     netBtn->setCompact(true);
     connect(netBtn, &QAbstractButton::clicked, this, &InstallPage::networkSettingsRequested);
     netLayout->addWidget(netBtn, 0, Qt::AlignBottom);
-    card->body()->addWidget(m_networkSummaryRow);
+    body->addWidget(m_networkSummaryRow);
 
-    card->body()->addWidget(new Divider(card));
+    body->addWidget(new Divider(card));
 
     auto* actions = new QWidget(card);
     auto* actionsLayout = new FlowLayout(actions);
@@ -468,7 +478,7 @@ void InstallPage::buildReconfigureCard(QWidget* container, QVBoxLayout* content)
     actionsLayout->addWidget(m_installButton);
     actionsLayout->addWidget(m_cancelButton);
     actionsLayout->addWidget(m_cancelReconfigureButton);
-    card->body()->addWidget(actions);
+    body->addWidget(actions);
 
     content->insertWidget(qMax(0, content->count() - 1), card);
 }

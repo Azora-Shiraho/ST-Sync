@@ -404,8 +404,11 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     leftLayout->setSpacing(theme.scaled(t.spaceMd));
     leftLayout->addWidget(buildContextStrip());
 
-    auto* filterCard = new Card(leftColumn);
-    auto* topFilterRow = new QWidget(filterCard);
+    auto* filterBar = new QWidget(leftColumn);
+    auto* filterBarLayout = new QVBoxLayout(filterBar);
+    filterBarLayout->setContentsMargins(0, 0, 0, 0);
+    filterBarLayout->setSpacing(theme.scaled(t.spaceSm));
+    auto* topFilterRow = new QWidget(filterBar);
     auto* topFilterLayout = new QHBoxLayout(topFilterRow);
     topFilterLayout->setContentsMargins(0, 0, 0, 0);
     topFilterLayout->setSpacing(theme.scaled(t.spaceSm));
@@ -419,9 +422,10 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
             static_cast<TavernDisplayGroup>(group))), group);
     topFilterLayout->addWidget(m_displayGroupFilter, 0);
     topFilterLayout->addStretch(1);
-    filterCard->body()->addWidget(topFilterRow);
-    filterCard->body()->addWidget(buildFilterRow());
-    leftLayout->addWidget(filterCard);
+    filterBarLayout->addWidget(topFilterRow);
+    filterBarLayout->addWidget(buildFilterRow());
+    leftLayout->addWidget(filterBar);
+    leftLayout->addWidget(new Divider(leftColumn));
     connect(m_displayGroupFilter, &QComboBox::currentIndexChanged, this, [this] { applyFilters(); });
     leftLayout->addWidget(buildIssuesCard());
     leftLayout->addWidget(buildRecheckCard());
@@ -756,10 +760,11 @@ QWidget* SyncPage::buildHomeView() {
     QWidget* home = body->widget();
     QVBoxLayout* layout = body->content();
 
-    auto* deviceCard = new Card(home);
-    deviceCard->setElevated(true);
+    auto* deviceCard = new QWidget(home);
+    auto* deviceBody = new QVBoxLayout(deviceCard);
+    deviceBody->setContentsMargins(0, 0, 0, 0);
+    deviceBody->setSpacing(theme.scaled(t.spaceMd));
     m_homeDeviceCard = deviceCard;
-    deviceCard->setPadded(true);
     auto* row = new QWidget(deviceCard);
     auto* rowLayout = new QHBoxLayout(row);
     rowLayout->setContentsMargins(0, 0, 0, 0);
@@ -770,14 +775,14 @@ QWidget* SyncPage::buildHomeView() {
     m_connectionPill = new StatusPill(row);
     m_connectionPill->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
     rowLayout->addWidget(m_connectionPill, 0, Qt::AlignVCenter);
-    deviceCard->body()->addWidget(row);
+    deviceBody->addWidget(row);
 
     auto* connectRow = new QWidget(deviceCard);
     auto* connectLayout = new FlowLayout(connectRow);
     connectLayout->setContentsMargins(0, 0, 0, 0);
     connectLayout->setSpacing(theme.scaled(t.spaceSm));
     connectLayout->addWidget(m_nativeButton);
-    deviceCard->body()->addWidget(connectRow);
+    deviceBody->addWidget(connectRow);
 
     auto* paired = new QWidget(deviceCard);
     m_livePairedSyncView = paired;
@@ -819,7 +824,7 @@ QWidget* SyncPage::buildHomeView() {
         refreshPairedSyncAction();
         cancel();
     });
-    deviceCard->body()->addWidget(paired);
+    deviceBody->addWidget(paired);
     paired->hide();
     layout->insertWidget(qMax(0, layout->count() - 1), deviceCard);
 

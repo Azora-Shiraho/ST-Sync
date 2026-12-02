@@ -54,7 +54,7 @@ class InstanceBootstrapReceiver internal constructor(
     }
     private val state = MutableStateFlow(State())
     val stateFlow: StateFlow<State> = state.asStateFlow()
-    private val queue = ArrayBlockingQueue<() -> Unit>(8)
+    private val queue = ArrayBlockingQueue<() -> Unit>(64)
     private val lifecycle = linkedMapOf<String, () -> Unit>()
     private val wakeup = Semaphore(0)
     @Volatile private var streamOwner = 0
@@ -502,8 +502,10 @@ class InstanceBootstrapReceiver internal constructor(
                 currentWrittenBytes = written, verifiedFiles = verifiedFilesCount,
                 verifiedBytes = verifiedBytesCount, bytesPerSecond = smoothedBps)
         }
-        send(12, "file_ack", extra = JSONObject().put("entry", entry.json(requireNotNull(store.job(jobId)).scope.version)).put("stream_id", stream)
-            .put("transferred_bytes", written.toString()))
+        if (sequence % 8 == 0) {
+            send(12, "file_ack", extra = JSONObject().put("entry", entry.json(requireNotNull(store.job(jobId)).scope.version)).put("stream_id", stream)
+                .put("transferred_bytes", written.toString()))
+        }
     }
     private fun finishFile(type: Int, b: JSONObject) {
         checkRunning()

@@ -105,7 +105,7 @@ private:
     void updateSourceVisibility();
     QString restoreServiceAfterMaintenance(bool updateSucceeded);
 
-    Card* m_lockedCard = nullptr;
+    QWidget* m_lockedCard = nullptr;
     StatusPill* m_lockedTypePill = nullptr;
     Label* m_lockedPathValue = nullptr;
     Label* m_lockedVersionValue = nullptr;
@@ -115,7 +115,7 @@ private:
     Button* m_reconfigureButton = nullptr;
     Button* m_lockedCancelButton = nullptr;
 
-    Card* m_reconfigureCard = nullptr;
+    QWidget* m_reconfigureCard = nullptr;
     Label* m_reconfigureTitle = nullptr;
     QWidget* m_networkSummaryRow = nullptr;
     Label* m_reconfigureNetworkValue = nullptr;
