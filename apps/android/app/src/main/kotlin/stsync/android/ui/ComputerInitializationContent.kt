@@ -53,6 +53,7 @@ fun ComputerInitializationContent(
     var confirmRecovery by remember { mutableStateOf<InstanceBootstrapStore.RecoveryRecord?>(null) }
     var submitted by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    var persistedReadyJob by remember { mutableStateOf<InstanceBootstrapStore.Summary?>(null) }
     val selected = source?.takeIf { connected && it.peerId == status.connectedPeer }
     val available = BootstrapProtocol.ENABLED && peerSupportsBootstrap && peerSupportsScope && live.available
     val busy = live.phase in setOf("preparing", "indexing", "receiving", "verifying", "recovery_checking", "recovery_waiting")
@@ -87,6 +88,20 @@ fun ComputerInitializationContent(
     }
     LaunchedEffect(live.jobId, live.phase, live.detail) {
         submitted = ""
+        if (live.jobId.isEmpty()) {
+            persistedReadyJob = runCatching {
+                withContext(Dispatchers.IO) {
+                    InstanceBootstrapStore(context).use { store ->
+                        store.readRecentJobsPreserving(8).firstOrNull { job ->
+                            job.state == "ready_for_import" &&
+                                java.io.File(context.filesDir, "instance-bootstrap/${job.jobId}").isDirectory
+                        }
+                    }
+                }
+            }.getOrNull()
+        } else {
+            persistedReadyJob = null
+        }
     }
     fun startSync() {
         val expected = selected ?: return
@@ -165,7 +180,28 @@ fun ComputerInitializationContent(
             SetupNotice("无法开始", UserErrors.message(live.detail), warning = true)
         }
 
-        if (live.phase != "ready_for_import") {
+        if (live.jobId.isEmpty() && persistedReadyJob != null) {
+            val ready = persistedReadyJob!!
+            SetupNotice(
+                "已有待导入资料",
+                "已从 ${node.peerName(ready.peerId)} 接收并校验完成（${NativeInbox.formatBytes(ready.totalBytes)}），可直接导入，无需重新传输。",
+            )
+            GlassPrimaryButton(
+                text = "导入到手机酒馆",
+                onClick = {
+                    directOverwrite = false
+                    confirmImport = ready.jobId
+                },
+                enabled = canImport,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            GlassSecondaryButton(
+                text = if (!connected) "连接电脑" else "重新从电脑接收",
+                onClick = { if (!connected) onOpenDevices() else startSync() },
+                enabled = !connected || (available && selected != null && !busy && submitted.isEmpty()),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else if (live.phase != "ready_for_import") {
             GlassPrimaryButton(
                 text = when {
                     !connected -> "连接电脑"
