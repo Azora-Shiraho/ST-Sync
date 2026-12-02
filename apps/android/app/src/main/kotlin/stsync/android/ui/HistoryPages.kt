@@ -422,19 +422,32 @@ fun InstallRecordDetailPage(
     val scope = rememberCoroutineScope()
     val manager = remember(context) { AndroidSetupManager(context.applicationContext) }
     val preferences = remember(context) { AppPreferences(context.applicationContext) }
+    val palette = LocalGlassPalette.current
+    var activeTaskId by remember(taskId) { mutableStateOf(taskId) }
     var task by remember { mutableStateOf<SetupTask?>(null) }
     var logSnapshot by remember { mutableStateOf<TaskLogSnapshot?>(null) }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
 
-    fun reload() {
-        scope.launch {
-            task = runCatching { withContext(Dispatchers.IO) { manager.store.get(taskId) } }.getOrNull()
-            logSnapshot = runCatching { withContext(Dispatchers.IO) { AppLogStore.read(context, "setup:$taskId") } }.getOrNull()
-        }
+    suspend fun refreshOnce(targetId: String = activeTaskId) {
+        val loadedTask = runCatching { withContext(Dispatchers.IO) { manager.store.get(targetId) } }.getOrNull()
+        val loadedLog = runCatching { withContext(Dispatchers.IO) { AppLogStore.read(context, "setup:$targetId") } }.getOrNull()
+        task = loadedTask
+        logSnapshot = loadedLog
     }
 
-    LaunchedEffect(taskId) { reload() }
+    fun reload(targetId: String = activeTaskId) {
+        scope.launch { refreshOnce(targetId) }
+    }
+
+    LaunchedEffect(activeTaskId) { refreshOnce(activeTaskId) }
+
+    LaunchedEffect(busy, activeTaskId) {
+        while (busy) {
+            refreshOnce(activeTaskId)
+            kotlinx.coroutines.delay(600L)
+        }
+    }
 
     val current = task
     val exportText = remember(current, logSnapshot) {
@@ -481,19 +494,46 @@ fun InstallRecordDetailPage(
             SetupNotice("提示", notice)
         }
 
-        TraditionalDetailTable(
-            rows = listOf(
-                "任务类型" to setupTaskTitle(current),
-                "当前状态" to taskStateLabel(current.state),
-                "执行阶段" to firstSetupStageLabel(current.stage),
-                "更新时间" to formatRecordTime(current.updatedAt),
-                "任务标识" to current.id,
-            ),
-            summary = friendlySetupDetail(current.detail),
-            isError = current.state == "failed",
-        )
+        androidx.compose.animation.AnimatedVisibility(visible = busy) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    color = palette.accent,
+                    trackColor = palette.hairline,
+                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                )
+            }
+        }
 
-        if (current.state in setOf("failed", "interrupted", "cancelled")) {
+        androidx.compose.animation.AnimatedContent(
+            targetState = "${current.state}|${current.stage}|${current.updatedAt}",
+            transitionSpec = {
+                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)))
+                    .togetherWith(androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)))
+            },
+            label = "install-detail-status",
+        ) { _ ->
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TraditionalDetailTable(
+                    rows = listOf(
+                        "任务类型" to setupTaskTitle(current),
+                        "当前状态" to if (busy && current.state !in setOf("succeeded")) "进行中" else taskStateLabel(current.state),
+                        "执行阶段" to firstSetupStageLabel(current.stage),
+                        "更新时间" to formatRecordTime(current.updatedAt),
+                        "任务标识" to current.id,
+                    ),
+                    summary = friendlySetupDetail(current.detail),
+                    isError = !busy && current.state == "failed",
+                )
+            }
+        }
+
+        if (current.state in setOf("failed", "interrupted", "cancelled") || busy) {
             GlassPrimaryButton(
                 text = if (busy) "正在重试…" else "重试此任务",
                 enabled = !busy,
@@ -501,19 +541,23 @@ fun InstallRecordDetailPage(
                     busy = true
                     notice = ""
                     scope.launch {
+                        var targetId = activeTaskId
                         try {
                             val resumed = withContext(Dispatchers.IO) {
                                 requireNotNull(
                                     manager.resume(current.id, preferences.githubMirror, preferences.npmRegistry),
                                 ) { "任务记录已失效，请重新开始" }
                             }
+                            targetId = resumed.id
+                            activeTaskId = resumed.id
+                            refreshOnce(targetId)
                             withContext(Dispatchers.IO) { manager.run(resumed.id) }
                             notice = "重试已完成。"
                         } catch (error: Exception) {
                             notice = error.message ?: "重试未完成。"
                         } finally {
                             busy = false
-                            reload()
+                            refreshOnce(targetId)
                         }
                     }
                 },
