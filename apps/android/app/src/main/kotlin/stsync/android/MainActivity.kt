@@ -151,6 +151,8 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf(if (diagnosticStart) "settings" else "tavern")
                 }
                 var tavernWizardVisible by rememberSaveable { mutableStateOf(false) }
+                var installHistoryEpoch by remember { mutableStateOf(0) }
+                var runtimeHistoryEpoch by remember { mutableStateOf(0) }
                 val deviceStack = rememberSaveable(saver = routeStackSaver()) {
                     mutableStateListOf("devices")
                 }
@@ -404,11 +406,13 @@ class MainActivity : ComponentActivity() {
                                         )
                                         "install_history" -> stsync.android.ui.InstallHistoryPage(
                                             node = node,
+                                            refreshEpoch = installHistoryEpoch,
                                             onBack = { pop(settingsStack) },
                                             onOpenDetail = { taskId -> settingsStack.add(route("install_detail", taskId)) },
                                             onOpenBootstrapDetail = { jobId -> settingsStack.add(route("bootstrap_detail", jobId)) },
                                         )
                                         "runtime_history" -> stsync.android.ui.RuntimeHistoryPage(
+                                            refreshEpoch = runtimeHistoryEpoch,
                                             onBack = { pop(settingsStack) },
                                             onOpenDetail = { taskId -> settingsStack.add(route("runtime_detail", taskId)) },
                                         )
@@ -468,7 +472,11 @@ class MainActivity : ComponentActivity() {
                                             colorPreset = colorPreset,
                                             themeMode = themeMode,
                                             liquidGlassEnabled = uiMaterial == UiMaterial.Glass,
-                                            onOpen = { destination -> settingsStack.add(destination) },
+                                            onOpen = { destination ->
+                                                if (destination == "install_history") installHistoryEpoch++
+                                                if (destination == "runtime_history") runtimeHistoryEpoch++
+                                                settingsStack.add(destination)
+                                            },
                                             onOpenSystemPermissions = {
                                                 startActivity(
                                                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {

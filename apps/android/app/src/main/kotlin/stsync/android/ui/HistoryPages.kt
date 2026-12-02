@@ -2,20 +2,29 @@ package stsync.android.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,90 +76,153 @@ private fun runtimeTaskTitle(task: RuntimeTask): String = when (task.operation) 
 private fun formatRecordTime(raw: String): String =
     raw.take(19).replace('T', ' ').ifBlank { "未知时间" }
 
+private object HistoryMemoryCache {
+    @Volatile var installTasks: List<SetupTask> = emptyList()
+    @Volatile var bootstrapJobs: List<InstanceBootstrapStore.Summary> = emptyList()
+    @Volatile var installEpochLoaded: Int = -1
+    @Volatile var runtimeTasks: List<RuntimeTask> = emptyList()
+    @Volatile var runtimeEpochLoaded: Int = -1
+}
+
 @Composable
 fun InstallHistoryPage(
     node: NativeNode,
+    refreshEpoch: Int,
     onBack: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onOpenBootstrapDetail: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val palette = LocalGlassPalette.current
     val manager = remember(context) { AndroidSetupManager(context.applicationContext) }
-    var tasks by remember { mutableStateOf<List<SetupTask>>(emptyList()) }
-    var bootstrapJobs by remember { mutableStateOf<List<InstanceBootstrapStore.Summary>>(emptyList()) }
+    var tasks by remember { mutableStateOf(HistoryMemoryCache.installTasks) }
+    var bootstrapJobs by remember { mutableStateOf(HistoryMemoryCache.bootstrapJobs) }
+    var refreshing by remember { mutableStateOf(false) }
+    var dataRevision by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        tasks = runCatching { withContext(Dispatchers.IO) { manager.store.tasks() } }
-            .getOrDefault(emptyList())
-        bootstrapJobs = runCatching {
-            withContext(Dispatchers.IO) {
-                InstanceBootstrapStore(context.applicationContext).use { it.readRecentJobsPreserving(20) }
+    fun triggerRefresh(epochToMark: Int? = null) {
+        if (refreshing) return
+        refreshing = true
+        scope.launch {
+            val loadedTasks = runCatching { withContext(Dispatchers.IO) { manager.store.tasks() } }
+                .getOrDefault(tasks)
+            val loadedJobs = runCatching {
+                withContext(Dispatchers.IO) {
+                    InstanceBootstrapStore(context.applicationContext).use { it.readRecentJobsPreserving(20) }
+                }
+            }.getOrDefault(bootstrapJobs)
+            val changed = loadedTasks != tasks || loadedJobs != bootstrapJobs
+            HistoryMemoryCache.installTasks = loadedTasks
+            HistoryMemoryCache.bootstrapJobs = loadedJobs
+            if (epochToMark != null) {
+                HistoryMemoryCache.installEpochLoaded = epochToMark
             }
-        }.getOrDefault(emptyList())
+            tasks = loadedTasks
+            bootstrapJobs = loadedJobs
+            if (changed) {
+                dataRevision++
+            }
+            refreshing = false
+        }
     }
 
-    GlassScaffold(title = "安装记录", onBack = onBack) {
-        val recent = tasks.take(30)
-        if (recent.isEmpty() && bootstrapJobs.isEmpty()) {
-            ListGroup {
-                EmptyState("暂无安装记录。")
-            }
-            return@GlassScaffold
+    LaunchedEffect(refreshEpoch) {
+        if (HistoryMemoryCache.installEpochLoaded != refreshEpoch) {
+            triggerRefresh(refreshEpoch)
+        }
+    }
+
+    GlassScaffold(
+        title = "安装记录",
+        onBack = onBack,
+        actions = {
+            GlassTextButton(
+                text = if (refreshing) "刷新中" else "刷新",
+                enabled = !refreshing,
+                onClick = { triggerRefresh() },
+            )
+        },
+    ) {
+        if (refreshing) {
+            LinearProgressIndicator(
+                color = palette.accent,
+                trackColor = palette.hairline,
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+            )
         }
 
-        if (recent.isNotEmpty()) {
-            SectionHeader("安装与初始化")
-            ListGroup {
-                recent.forEachIndexed { index, task ->
-                    if (index > 0) RowDivider()
-                    ListRow(
-                        title = setupTaskTitle(task),
-                        subtitle = formatRecordTime(task.updatedAt),
-                        onClick = { onOpenDetail(task.id) },
-                        trailing = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                StateChip(taskStateLabel(task.state), taskStateTone(task.state))
-                                TrailingChevron()
+        AnimatedContent(
+            targetState = dataRevision,
+            transitionSpec = {
+                (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 24 })
+                    .togetherWith(fadeOut(tween(120)))
+            },
+            label = "install-history-update",
+        ) { _ ->
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val recent = tasks.take(30)
+                if (recent.isEmpty() && bootstrapJobs.isEmpty()) {
+                    ListGroup {
+                        EmptyState(if (refreshing) "正在加载安装记录…" else "暂无安装记录。")
+                    }
+                } else {
+                    if (recent.isNotEmpty()) {
+                        SectionHeader("安装与初始化")
+                        ListGroup {
+                            recent.forEachIndexed { index, task ->
+                                if (index > 0) RowDivider()
+                                ListRow(
+                                    title = setupTaskTitle(task),
+                                    subtitle = formatRecordTime(task.updatedAt),
+                                    onClick = { onOpenDetail(task.id) },
+                                    trailing = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            StateChip(taskStateLabel(task.state), taskStateTone(task.state))
+                                            TrailingChevron()
+                                        }
+                                    },
+                                )
                             }
-                        },
-                    )
-                }
-            }
-        }
+                        }
+                    }
 
-        if (bootstrapJobs.isNotEmpty()) {
-            SectionHeader("电脑接收记录")
-            ListGroup {
-                bootstrapJobs.forEachIndexed { index, job ->
-                    if (index > 0) RowDivider()
-                    val label = when (job.state) {
-                        "ready_for_import" -> "已接收"
-                        "failed" -> "失败"
-                        "cancelled" -> "已取消"
-                        "interrupted" -> "已中断"
-                        else -> "进行中"
-                    }
-                    val tone = when (job.state) {
-                        "ready_for_import" -> StatusTone.Connected
-                        else -> taskStateTone(job.state)
-                    }
-                    ListRow(
-                        title = "来自 ${node.peerName(job.peerId)}",
-                        subtitle = NativeInbox.formatBytes(job.totalBytes),
-                        onClick = { onOpenBootstrapDetail(job.jobId) },
-                        trailing = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                StateChip(label, tone)
-                                TrailingChevron()
+                    if (bootstrapJobs.isNotEmpty()) {
+                        SectionHeader("电脑接收记录")
+                        ListGroup {
+                            bootstrapJobs.forEachIndexed { index, job ->
+                                if (index > 0) RowDivider()
+                                val label = when (job.state) {
+                                    "ready_for_import" -> "已接收"
+                                    "failed" -> "失败"
+                                    "cancelled" -> "已取消"
+                                    "interrupted" -> "已中断"
+                                    else -> "进行中"
+                                }
+                                val tone = when (job.state) {
+                                    "ready_for_import" -> StatusTone.Connected
+                                    else -> taskStateTone(job.state)
+                                }
+                                ListRow(
+                                    title = "来自 ${node.peerName(job.peerId)}",
+                                    subtitle = NativeInbox.formatBytes(job.totalBytes),
+                                    onClick = { onOpenBootstrapDetail(job.jobId) },
+                                    trailing = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            StateChip(label, tone)
+                                            TrailingChevron()
+                                        }
+                                    },
+                                )
                             }
-                        },
-                    )
+                        }
+                    }
                 }
             }
         }
@@ -248,41 +320,93 @@ fun BootstrapRecordDetailPage(
 
 @Composable
 fun RuntimeHistoryPage(
+    refreshEpoch: Int,
     onBack: () -> Unit,
     onOpenDetail: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    var runtimeTasks by remember { mutableStateOf<List<RuntimeTask>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+    val palette = LocalGlassPalette.current
+    var runtimeTasks by remember { mutableStateOf(HistoryMemoryCache.runtimeTasks) }
+    var refreshing by remember { mutableStateOf(false) }
+    var dataRevision by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        runtimeTasks = runCatching {
-            withContext(Dispatchers.IO) { RuntimeStore(context.applicationContext, "embedded").tasks().asReversed() }
-        }.getOrDefault(emptyList())
+    fun triggerRefresh(epochToMark: Int? = null) {
+        if (refreshing) return
+        refreshing = true
+        scope.launch {
+            val loaded = runCatching {
+                withContext(Dispatchers.IO) { RuntimeStore(context.applicationContext, "embedded").tasks().asReversed() }
+            }.getOrDefault(runtimeTasks)
+            val changed = loaded != runtimeTasks
+            HistoryMemoryCache.runtimeTasks = loaded
+            if (epochToMark != null) {
+                HistoryMemoryCache.runtimeEpochLoaded = epochToMark
+            }
+            runtimeTasks = loaded
+            if (changed) {
+                dataRevision++
+            }
+            refreshing = false
+        }
     }
 
-    GlassScaffold(title = "运行记录", onBack = onBack) {
-        if (runtimeTasks.isEmpty()) {
-            ListGroup {
-                EmptyState("暂无运行记录。")
-            }
-        } else {
-            ListGroup {
-                runtimeTasks.take(30).forEachIndexed { index, task ->
-                    if (index > 0) RowDivider()
-                    ListRow(
-                        title = runtimeTaskTitle(task),
-                        subtitle = formatRecordTime(task.updatedAt),
-                        onClick = { onOpenDetail(task.id) },
-                        trailing = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                StateChip(taskStateLabel(task.state), taskStateTone(task.state))
-                                TrailingChevron()
-                            }
-                        },
-                    )
+    LaunchedEffect(refreshEpoch) {
+        if (HistoryMemoryCache.runtimeEpochLoaded != refreshEpoch) {
+            triggerRefresh(refreshEpoch)
+        }
+    }
+
+    GlassScaffold(
+        title = "运行记录",
+        onBack = onBack,
+        actions = {
+            GlassTextButton(
+                text = if (refreshing) "刷新中" else "刷新",
+                enabled = !refreshing,
+                onClick = { triggerRefresh() },
+            )
+        },
+    ) {
+        if (refreshing) {
+            LinearProgressIndicator(
+                color = palette.accent,
+                trackColor = palette.hairline,
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+            )
+        }
+
+        AnimatedContent(
+            targetState = dataRevision,
+            transitionSpec = {
+                (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 24 })
+                    .togetherWith(fadeOut(tween(120)))
+            },
+            label = "runtime-history-update",
+        ) { _ ->
+            if (runtimeTasks.isEmpty()) {
+                ListGroup {
+                    EmptyState(if (refreshing) "正在加载运行记录…" else "暂无运行记录。")
+                }
+            } else {
+                ListGroup {
+                    runtimeTasks.take(30).forEachIndexed { index, task ->
+                        if (index > 0) RowDivider()
+                        ListRow(
+                            title = runtimeTaskTitle(task),
+                            subtitle = formatRecordTime(task.updatedAt),
+                            onClick = { onOpenDetail(task.id) },
+                            trailing = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    StateChip(taskStateLabel(task.state), taskStateTone(task.state))
+                                    TrailingChevron()
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
