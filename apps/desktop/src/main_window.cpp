@@ -836,6 +836,12 @@ void MainWindow::registerPage(Page* page) {
             if (!verification::network_allowed()) return;
             QDesktopServices::openUrl(QUrl(url));
         });
+        connect(tavern, &TavernPage::updateRequested, this, [this] {
+            if (m_install != nullptr) {
+                m_install->beginUpdateExisting();
+            }
+            showPageByKey(QStringLiteral("install"));
+        });
     } else if (auto* install = qobject_cast<InstallPage*>(page)) {
         install->setControllers(m_taskController, m_installController);
         install->setRunner(m_runner);

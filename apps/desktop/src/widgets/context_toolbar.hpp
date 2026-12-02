@@ -63,6 +63,7 @@ private:
     QVBoxLayout* m_root = nullptr;
     QHBoxLayout* m_topRow = nullptr;
     QWidget* m_actionHost = nullptr;
+    QWidget* m_parkingHost = nullptr;
     QHBoxLayout* m_toolRow = nullptr;
     Label* m_title = nullptr;
     QWidget* m_titleSurface = nullptr;

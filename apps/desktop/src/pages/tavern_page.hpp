@@ -10,6 +10,7 @@
 
 class QLabel;
 class QHideEvent;
+class QNetworkAccessManager;
 class QShowEvent;
 class QTimer;
 
@@ -63,9 +64,13 @@ signals:
     void taskRequested(const QString& id, const QString& title, const QString& detail);
     // The window opens the system browser for the running service.
     void openServiceRequested(const QString& url);
+    // The user clicked the update banner/button to update SillyTavern on the Environment page.
+    void updateRequested();
 
 private:
     void refresh();
+    void checkForUpdate(bool userInitiated);
+    void updateVersionActionVisibility();
     void startProcess(bool managed = false);
     void stopProcess();
     void applyStatus(const TavernStatus& status);
@@ -91,6 +96,14 @@ private:
     std::function<QString(bool)> m_prepareLaunch;
     Button* m_stopButton = nullptr;
     Button* m_openButton = nullptr;
+    Button* m_checkUpdateButton = nullptr;
+    Button* m_updateAvailableButton = nullptr;
+
+    QNetworkAccessManager* m_net = nullptr;
+    QString m_currentVersion;
+    QString m_latestVersion;
+    bool m_checkingUpdate = false;
+    bool m_autoCheckedOnce = false;
 
     Profile m_profile;
     TavernRunner* m_runner = nullptr;

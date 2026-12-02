@@ -42,6 +42,9 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     topRow->addWidget(m_titleSurface);
     topRow->addStretch(1);
 
+    m_parkingHost = new QWidget(this);
+    m_parkingHost->hide();
+
     m_primarySlot = new QHBoxLayout();
     m_primarySlot->setContentsMargins(0, 0, 0, 0);
     m_primarySlot->setSpacing(theme.scaled(t.spaceSm));
@@ -134,7 +137,7 @@ void ContextToolbar::setPrimaryAction(QWidget* action) {
     if (m_primary != nullptr) {
         m_primarySlot->removeWidget(m_primary);
         m_primary->hide();
-        m_primary->setParent(nullptr);
+        m_primary->setParent(m_parkingHost);
         m_primary = nullptr;
     }
     if (action != nullptr) {
@@ -150,7 +153,7 @@ void ContextToolbar::setSecondaryActions(const QVector<QWidget*>& actions) {
     for (QWidget* previous : m_secondary) {
         m_secondarySlot->removeWidget(previous);
         previous->hide();
-        previous->setParent(nullptr);
+        previous->setParent(m_parkingHost);
     }
     m_secondary.clear();
     for (QWidget* action : actions) {

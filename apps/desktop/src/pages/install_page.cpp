@@ -332,7 +332,7 @@ void InstallPage::buildDetectionCard(QWidget* container, QVBoxLayout* content) {
 
     m_modeBox = new QComboBox(card);
     m_modeBox->addItem(QStringLiteral("接管已有目录"));
-    m_modeBox->addItem(QStringLiteral("安装官方 ST"));
+    m_modeBox->addItem(QStringLiteral("安装或更新官方 ST"));
     m_modeBox->addItem(QStringLiteral("安装官方 Launcher"));
     connect(m_modeBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         updateSourceVisibility();
@@ -542,6 +542,24 @@ void InstallPage::beginPeerInstall(const QString& instance_directory) {
     m_firstInstallPending = true;
     m_pathEdit->setText(QDir::toNativeSeparators(QDir::cleanPath(instance_directory)));
     m_modeBox->setCurrentIndex(0);
+    refresh();
+}
+
+void InstallPage::beginUpdateExisting() {
+    if (const TavernInstance* active = m_profile.active_instance();
+        active != nullptr && !m_profile.data_space_root.empty()) {
+        const QString instanceDir = QDir::toNativeSeparators(
+            text_from_utf8(resolve_relative(m_profile.data_space_root, active->relative_path)));
+        if (!instanceDir.isEmpty()) {
+            m_pathEdit->setText(instanceDir);
+        }
+    }
+    m_modeBox->setCurrentIndex(1);
+    const QString src = AppSettings::instance().downloadSource();
+    m_sourceBox->setCurrentIndex(src == QLatin1String("mirror") ? 1
+                                 : src == QLatin1String("custom") ? 2 : 0);
+    m_mirrorEdit->setText(AppSettings::instance().gitMirror());
+    m_pathField->clearError();
     refresh();
 }
 
@@ -899,28 +917,38 @@ void InstallPage::startInstall() {
                                           ? active->entry_relative_path
                                           : std::string("server.js");
     } else {
-        request.data_space_root = path_from_utf8(utf8_from_text(native_root));
-        QString instance_directory = QDir(native_root).filePath(QStringLiteral("SillyTavern"));
-        if (active != nullptr) {
-            const QString resolved = QDir::toNativeSeparators(
-                text_from_utf8(resolve_relative(m_profile.data_space_root, active->relative_path)));
-            const auto active_within_root =
-                relative_inside(utf8_from_text(native_root), utf8_from_text(resolved));
-            if (!resolved.isEmpty() && QFileInfo(resolved).isDir() &&
-                active_within_root.has_value()) {
-                instance_directory = resolved;
-            }
-        }
-        request.instance_directory =
-            path_from_utf8(utf8_from_text(QDir::toNativeSeparators(instance_directory)));
         request.entry_relative_path = active != nullptr && !active->entry_relative_path.empty()
                                           ? active->entry_relative_path
                                           : std::string("server.js");
         request.install_launcher = request.source == InstallSource::kLauncherInstall;
         if (request.install_launcher) {
+            request.data_space_root = path_from_utf8(utf8_from_text(native_root));
             request.launcher_directory =
                 path_from_utf8(utf8_from_text(native_root + QStringLiteral("/Launcher")));
             request.instance_directory = request.launcher_directory / "SillyTavern";
+        } else {
+            // If the selected path is already a SillyTavern checkout (or contains one),
+            // update it in place instead of cloning into a nested SillyTavern/SillyTavern folder.
+            const ResolvedTakeoverPaths existing = resolve_takeover_paths(native_root, m_profile);
+            if (existing.valid) {
+                request.instance_directory = path_from_utf8(utf8_from_text(existing.instanceDir));
+                request.data_space_root = path_from_utf8(utf8_from_text(existing.dataSpaceRoot));
+            } else {
+                request.data_space_root = path_from_utf8(utf8_from_text(native_root));
+                QString instance_directory = QDir(native_root).filePath(QStringLiteral("SillyTavern"));
+                if (active != nullptr) {
+                    const QString resolved = QDir::toNativeSeparators(
+                        text_from_utf8(resolve_relative(m_profile.data_space_root, active->relative_path)));
+                    const auto active_within_root =
+                        relative_inside(utf8_from_text(native_root), utf8_from_text(resolved));
+                    if (!resolved.isEmpty() && QFileInfo(resolved).isDir() &&
+                        active_within_root.has_value()) {
+                        instance_directory = resolved;
+                    }
+                }
+                request.instance_directory =
+                    path_from_utf8(utf8_from_text(QDir::toNativeSeparators(instance_directory)));
+            }
         }
     }
 
@@ -1289,6 +1317,12 @@ bool InstallPage::hasInstallationContext() const {
 
 void InstallPage::refresh() {
     const QString path = m_pathEdit->text().trimmed();
+    const ResolvedTakeoverPaths resolvedExisting =
+        path.isEmpty() ? ResolvedTakeoverPaths{} : resolve_takeover_paths(path, m_profile);
+    const bool canUpdateGit =
+        selectedSource() == InstallSource::kOfficialGit && resolvedExisting.valid &&
+        QFileInfo(QDir(resolvedExisting.instanceDir).filePath(QStringLiteral(".git"))).isDir();
+
     if (path.isEmpty()) {
         m_detectionPill->setStatus(Icon::kInfo, QStringLiteral("未选择"), StatusPill::Tone::kNeutral);
     } else if (!QFileInfo::exists(path)) {
@@ -1298,20 +1332,27 @@ void InstallPage::refresh() {
         if (!QFileInfo(path).isDir()) {
             m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("不是目录"),
                                        StatusPill::Tone::kDanger);
-        } else if (resolve_takeover_paths(path, m_profile).valid) {
+        } else if (resolvedExisting.valid) {
             m_detectionPill->setStatus(Icon::kCheck, QStringLiteral("酒馆可用"),
                                        StatusPill::Tone::kSuccess);
         } else {
             m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("未找到酒馆"),
                                        StatusPill::Tone::kWarning);
         }
+    } else if (canUpdateGit) {
+        m_detectionPill->setStatus(Icon::kCheck, QStringLiteral("可原地更新"),
+                                   StatusPill::Tone::kSuccess);
     } else {
         m_detectionPill->setStatus(Icon::kCheck, QStringLiteral("目录存在"),
                                    StatusPill::Tone::kSuccess);
     }
     m_cancelButton->setVisible(m_running);
-    m_installButton->setText(m_running ? QStringLiteral("安装进行中…") :
-                             m_recoveryRequest ? QStringLiteral("继续安装或更新") : QStringLiteral("安装或更新"));
+    m_installButton->setText(m_running            ? QStringLiteral("处理中…")
+                             : m_recoveryRequest  ? QStringLiteral("继续任务")
+                             : canUpdateGit       ? QStringLiteral("更新酒馆")
+                             : selectedSource() == InstallSource::kExistingDirectory
+                                                  ? QStringLiteral("接管目录")
+                                                  : QStringLiteral("开始安装"));
     const bool hasContext = hasInstallationContext();
     m_setupPrompt->setVisible(!hasContext && !m_running);
     m_modeField->setVisible(hasContext);

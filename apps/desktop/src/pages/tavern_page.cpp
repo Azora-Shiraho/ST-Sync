@@ -3,13 +3,24 @@
 
 #include <QClipboard>
 #include <QDir>
+#include <QFile>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHideEvent>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QShowEvent>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
+#include <array>
+#include <optional>
 
 #include "app/settings.hpp"
 #include "app/theme.hpp"
@@ -75,6 +86,87 @@ StatusPill::Tone tone_for_state(InstanceState state) {
     return StatusPill::Tone::kNeutral;
 }
 
+QString normalize_version_tag(QString raw) {
+    raw = raw.trimmed();
+    if (raw.startsWith(QLatin1Char('v')) || raw.startsWith(QLatin1Char('V'))) {
+        raw.remove(0, 1);
+    }
+    return raw.trimmed();
+}
+
+std::optional<std::array<int, 3>> parse_semver_triplet(const QString& raw) {
+    const QString cleaned = normalize_version_tag(raw);
+    static const QRegularExpression kPattern(QStringLiteral(R"(^(\d+)\.(\d+)(?:\.(\d+))?)"));
+    const QRegularExpressionMatch match = kPattern.match(cleaned);
+    if (!match.hasMatch()) {
+        return std::nullopt;
+    }
+    bool ok0 = false;
+    bool ok1 = false;
+    bool ok2 = true;
+    const int major = match.captured(1).toInt(&ok0);
+    const int minor = match.captured(2).toInt(&ok1);
+    const int patch = match.captured(3).isEmpty() ? 0 : match.captured(3).toInt(&ok2);
+    if (!ok0 || !ok1 || !ok2) {
+        return std::nullopt;
+    }
+    return std::array<int, 3>{major, minor, patch};
+}
+
+bool is_remote_version_newer(const QString& current, const QString& remote) {
+    const auto remoteVer = parse_semver_triplet(remote);
+    if (!remoteVer.has_value()) {
+        return false;
+    }
+    const auto currentVer = parse_semver_triplet(current);
+    if (!currentVer.has_value()) {
+        return false;
+    }
+    return *remoteVer > *currentVer;
+}
+
+QString read_package_json_version(const QString& instanceDir) {
+    if (instanceDir.isEmpty()) {
+        return {};
+    }
+    QFile file(QDir(instanceDir).filePath(QStringLiteral("package.json")));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject()) {
+        return {};
+    }
+    return normalize_version_tag(doc.object().value(QStringLiteral("version")).toString());
+}
+
+void apply_configured_proxy(QNetworkAccessManager* net) {
+    if (net == nullptr) {
+        return;
+    }
+    const QString rawProxy = AppSettings::instance().proxy().trimmed();
+    if (rawProxy.isEmpty()) {
+        net->setProxy(QNetworkProxy(QNetworkProxy::DefaultProxy));
+        return;
+    }
+    const QUrl url = QUrl::fromUserInput(rawProxy);
+    if (!url.isValid() || url.host().isEmpty() || url.port() <= 0) {
+        net->setProxy(QNetworkProxy(QNetworkProxy::DefaultProxy));
+        return;
+    }
+    const QString scheme = url.scheme().toLower();
+    const QNetworkProxy::ProxyType type =
+        (scheme == QStringLiteral("socks5") || scheme == QStringLiteral("socks5h"))
+            ? QNetworkProxy::Socks5Proxy
+            : QNetworkProxy::HttpProxy;
+    QNetworkProxy proxy(type, url.host(), static_cast<quint16>(url.port()));
+    if (!url.userName().isEmpty()) {
+        proxy.setUser(url.userName());
+        proxy.setPassword(url.password());
+    }
+    net->setProxy(proxy);
+}
+
 Icon icon_for_state(InstanceState state) {
     switch (state) {
         case InstanceState::kRunning:
@@ -138,6 +230,15 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
         }
     });
 
+    m_updateAvailableButton = new Button(QStringLiteral("更新酒馆"), this);
+    m_updateAvailableButton->setVariant(Button::Variant::kSecondary);
+    m_updateAvailableButton->setIcon(Icon::kRefresh);
+    m_updateAvailableButton->setTooltipAndName(QStringLiteral("前往环境页更新本机酒馆"));
+    m_updateAvailableButton->hide();
+    connect(m_updateAvailableButton, &QAbstractButton::clicked, this, &TavernPage::updateRequested);
+
+    m_net = new QNetworkAccessManager(this);
+
     auto* setupButton = new Button(QStringLiteral("完成设置"), this);
     m_setupButton = setupButton;
     setupButton->setVariant(Button::Variant::kPrimary);
@@ -186,9 +287,11 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     processLayout->setSpacing(theme.scaled(t.spaceMd));
     m_stopButton->setParent(processActions);
     m_openButton->setParent(processActions);
+    m_updateAvailableButton->setParent(processActions);
     processLayout->addWidget(m_startButton);
     processLayout->addWidget(m_openButton);
     processLayout->addWidget(m_stopButton);
+    processLayout->addWidget(m_updateAvailableButton);
 #ifdef STSYNC_ISOLATED_CONTINUITY_CANDIDATE
     if (qEnvironmentVariable("STSYNC_UI_PREVIEW") == QStringLiteral("1")) {
         processLayout->addWidget(m_managedStart);
@@ -223,7 +326,20 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     addressLayout->addWidget(copyButton(addressRow, QStringLiteral("复制服务地址"), m_addressValue));
     metaLayout->addWidget(addressRow, 2);
 
-    metaLayout->addWidget(infoRow(QStringLiteral("当前版本"), m_versionValue, metaGrid), 1);
+    auto* versionRow = new QWidget(metaGrid);
+    auto* versionLayout = new QHBoxLayout(versionRow);
+    versionLayout->setContentsMargins(0, 0, 0, 0);
+    versionLayout->setSpacing(theme.scaled(t.spaceXs));
+    versionLayout->addWidget(infoRow(QStringLiteral("当前版本"), m_versionValue, versionRow), 1);
+    m_checkUpdateButton = new Button(QString(), versionRow);
+    m_checkUpdateButton->setVariant(Button::Variant::kGhost);
+    m_checkUpdateButton->setIcon(Icon::kRefresh);
+    m_checkUpdateButton->setIconOnly(true);
+    m_checkUpdateButton->setCompact(true);
+    m_checkUpdateButton->setTooltipAndName(QStringLiteral("检查酒馆更新"));
+    connect(m_checkUpdateButton, &QAbstractButton::clicked, this, [this] { checkForUpdate(true); });
+    versionLayout->addWidget(m_checkUpdateButton);
+    metaLayout->addWidget(versionRow, 1);
     processCard->body()->addWidget(metaGrid);
 
     auto* pathCard = new Card(m_details);
@@ -276,6 +392,10 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
 void TavernPage::setProfile(const Profile& profile) {
     m_profile = profile;
     refresh();
+    if (isVisible() && m_profile.active_instance() != nullptr && !m_autoCheckedOnce) {
+        m_autoCheckedOnce = true;
+        checkForUpdate(false);
+    }
 }
 
 void TavernPage::activate() {
@@ -283,6 +403,96 @@ void TavernPage::activate() {
         m_runner->request_refresh();
     }
     refresh();
+    if (m_profile.active_instance() != nullptr && !m_autoCheckedOnce) {
+        m_autoCheckedOnce = true;
+        checkForUpdate(false);
+    }
+}
+
+void TavernPage::updateVersionActionVisibility() {
+    if (m_updateAvailableButton == nullptr) {
+        return;
+    }
+    const bool configured = m_profile.active_instance() != nullptr;
+    const bool hasNewer = configured && !m_latestVersion.isEmpty() &&
+                          is_remote_version_newer(m_currentVersion, m_latestVersion);
+    if (hasNewer) {
+        m_updateAvailableButton->setText(QStringLiteral("更新到 v%1").arg(m_latestVersion));
+        m_updateAvailableButton->setTooltipAndName(
+            QStringLiteral("检测到酒馆新版本 v%1，点击前往环境页更新").arg(m_latestVersion));
+    }
+    m_updateAvailableButton->setVisible(hasNewer);
+}
+
+void TavernPage::checkForUpdate(bool userInitiated) {
+    if (m_profile.active_instance() == nullptr || m_net == nullptr) {
+        return;
+    }
+    if (qEnvironmentVariableIsSet("STSYNC_DISABLE_NETWORK")) {
+        return;
+    }
+    if (m_checkingUpdate) {
+        return;
+    }
+    m_checkingUpdate = true;
+    if (m_checkUpdateButton != nullptr) {
+        m_checkUpdateButton->setEnabled(false);
+    }
+
+    apply_configured_proxy(m_net);
+    QNetworkRequest request(QUrl(QStringLiteral("https://api.github.com/repos/SillyTavern/SillyTavern/releases/latest")));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("ST-Sync-Desktop"));
+    request.setRawHeader("Accept", "application/vnd.github+json");
+    request.setTransferTimeout(8000);
+
+    QNetworkReply* reply = m_net->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, userInitiated] {
+        m_checkingUpdate = false;
+        if (m_checkUpdateButton != nullptr) {
+            m_checkUpdateButton->setEnabled(m_profile.active_instance() != nullptr);
+        }
+        const auto error = reply->error();
+        const QByteArray payload = reply->readAll();
+        reply->deleteLater();
+
+        if (error != QNetworkReply::NoError) {
+            if (userInitiated) {
+                ToastHost::show(this, QStringLiteral("检查更新失败"),
+                                QStringLiteral("无法连接 GitHub，请检查网络或代理设置后重试。"),
+                                ToastTone::kWarning);
+            }
+            return;
+        }
+
+        const QJsonDocument doc = QJsonDocument::fromJson(payload);
+        const QString tagName = doc.isObject()
+                                    ? normalize_version_tag(doc.object().value(QStringLiteral("tag_name")).toString())
+                                    : QString();
+        if (tagName.isEmpty()) {
+            if (userInitiated) {
+                ToastHost::show(this, QStringLiteral("检查更新失败"),
+                                QStringLiteral("未获取到有效的版本信息。"),
+                                ToastTone::kWarning);
+            }
+            return;
+        }
+
+        m_latestVersion = tagName;
+        updateVersionActionVisibility();
+
+        if (is_remote_version_newer(m_currentVersion, m_latestVersion)) {
+            if (userInitiated) {
+                ToastHost::show(this, QStringLiteral("发现新版本 v%1").arg(m_latestVersion),
+                                QStringLiteral("点击「更新到 v%1」即可前往环境页原地更新。").arg(m_latestVersion),
+                                ToastTone::kInfo);
+            }
+        } else if (userInitiated) {
+            const QString currentLabel = m_currentVersion.isEmpty()
+                                             ? QStringLiteral("最新正式版 v%1").arg(m_latestVersion)
+                                             : QStringLiteral("当前 v%1 已是最新版本").arg(m_currentVersion);
+            ToastHost::show(this, QStringLiteral("已是最新版本"), currentLabel, ToastTone::kSuccess);
+        }
+    });
 }
 
 void TavernPage::showEvent(QShowEvent* event) {
@@ -434,8 +644,13 @@ void TavernPage::refresh() {
         m_servicePill->setStatus(Icon::kInfo, QStringLiteral("服务未探测"),
                                  StatusPill::Tone::kNeutral);
         m_instanceDirectory.clear();
+        m_currentVersion.clear();
         m_address.clear();
         m_processDetailText.clear();
+        if (m_checkUpdateButton != nullptr) {
+            m_checkUpdateButton->setEnabled(false);
+        }
+        updateVersionActionVisibility();
         return;
     }
 
@@ -453,11 +668,15 @@ void TavernPage::refresh() {
         directory = QDir::toNativeSeparators(
             text_from_utf8(path_to_utf8(m_runner->spec()->instance_directory)));
     }
+    const bool directoryChanged = m_instanceDirectory != directory;
     m_instanceDirectory = directory;
     m_pathValue->setText(directory);
 
-    QString version = instance->version_hint.empty() ? QStringLiteral("未记录版本")
-                                                     : text_from_utf8(instance->version_hint);
+    const QString diskVersion = read_package_json_version(directory);
+    const QString profileVersion = normalize_version_tag(text_from_utf8(instance->version_hint));
+    m_currentVersion = !diskVersion.isEmpty() ? diskVersion : profileVersion;
+
+    QString version = m_currentVersion.isEmpty() ? QStringLiteral("未记录版本") : m_currentVersion;
     if (!instance->commit.empty()) {
         version += QStringLiteral(" · 提交 %1").arg(text_from_utf8(instance->commit));
     } else {
@@ -467,7 +686,14 @@ void TavernPage::refresh() {
         version += QStringLiteral(" · 资料根 %1").arg(text_from_utf8(instance->data_relative_path));
     }
     m_versionDetails = version;
-    m_versionValue->setText(instance->version_hint.empty() ? QStringLiteral("未记录版本") : text_from_utf8(instance->version_hint));
+    m_versionValue->setText(m_currentVersion.isEmpty() ? QStringLiteral("未记录版本") : m_currentVersion);
+    if (m_checkUpdateButton != nullptr) {
+        m_checkUpdateButton->setEnabled(!m_checkingUpdate);
+    }
+    if (directoryChanged) {
+        m_autoCheckedOnce = false;
+    }
+    updateVersionActionVisibility();
 
     std::uint16_t port = 8000;
     if (m_runner != nullptr && m_runner->spec().has_value()) {

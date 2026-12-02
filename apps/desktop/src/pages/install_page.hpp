@@ -57,6 +57,7 @@ public:
     void resumeAfterCancelledClose() { m_closing = false; refresh(); }
     void beginFirstInstall(const QString& data_space_root);
     void beginPeerInstall(const QString& instance_directory);
+    void beginUpdateExisting();
     void confirmFirstInstallProfileStored(bool stored, const QString& error = QString());
 
     // Read-only hooks for the interactive check run.
