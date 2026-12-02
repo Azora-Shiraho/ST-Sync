@@ -227,7 +227,7 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
 
     auto* setupCard = new Card(container);
     m_setupCard = setupCard;
-    m_setupHint = new Label(QStringLiteral("完成酒馆设置后，可在这里管理目录与同步范围。"),
+    m_setupHint = new Label(QStringLiteral("尚未配置酒馆"),
                             TextRole::kSecondary, setupCard);
     m_setupHint->setWordWrap(true);
     setupCard->body()->addWidget(m_setupHint);
@@ -372,16 +372,15 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
         QStringLiteral("目录档案"),
         QString(),
         nullptr, card));
-    card->body()->addWidget(new Divider(card));
 
     m_profileNameEdit = new QLineEdit(card);
-    m_profileNameEdit->setPlaceholderText(QStringLiteral("例如：主资料空间"));
+    m_profileNameEdit->setPlaceholderText(QStringLiteral("主资料空间"));
     m_profileNameEdit->setAccessibleName(QStringLiteral("档案名称"));
     connect(m_profileNameEdit, &QLineEdit::textEdited, this, [this] { computeProfile(); });
     card->body()->addWidget(new FormField(QStringLiteral("档案名称"), m_profileNameEdit, card));
 
     m_profilePathEdit = new QLineEdit(card);
-    m_profilePathEdit->setPlaceholderText(QStringLiteral("资料空间根目录，绝对路径"));
+    m_profilePathEdit->setPlaceholderText(QStringLiteral("根目录路径"));
     m_profilePathEdit->setAccessibleName(QStringLiteral("资料空间根目录"));
     connect(m_profilePathEdit, &QLineEdit::textEdited, this, [this] { computeProfile(); });
     auto* pathRow = new QWidget(card);
@@ -404,8 +403,6 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     pathLayout->addWidget(browse);
     m_profilePathField = new FormField(QStringLiteral("根目录"), pathRow, card);
     m_profilePathField->setErrorTarget(m_profilePathEdit);
-    m_profilePathField->setHint(
-        QStringLiteral("实例与映射都相对这个目录记录，移动资料空间后档案仍然有效。"));
     card->body()->addWidget(m_profilePathField);
 
     m_activeInstanceBox = new QComboBox(card);
@@ -428,8 +425,6 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
         computeProfile();
     });
     auto* scopeField = new FormField(QStringLiteral("同步范围"), m_scopeControl, card);
-    scopeField->setHint(
-        QStringLiteral("分类依据公共核心的范围规则，默认排除管理数据、缓存与依赖目录。"));
     card->body()->addWidget(scopeField);
 
     m_extrasBox = new QWidget(card);
@@ -454,7 +449,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
 
     card->body()->addWidget(new SectionHeader(
         QStringLiteral("映射列表"),
-        QStringLiteral("来源与目标都是相对路径；阻塞项修正前不会保存"), nullptr, card));
+        QString(), nullptr, card));
 
     m_mappingsBox = new QWidget(card);
     m_mappingsLayout = new QVBoxLayout(m_mappingsBox);
@@ -510,42 +505,24 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     card->setObjectName(QStringLiteral("networkCard"));
     m_connectionPill = new StatusPill(card);
     m_connectionPill->hide();
-    auto* help = new Button(QString(), card);
-    help->setVariant(Button::Variant::kGhost);
-    help->setIcon(Icon::kInfo);
-    help->setIconOnly(true);
-    help->setCompact(true);
-    help->setAccessibleName(QStringLiteral("下载源说明"));
-    const QString sourceHelp = QStringLiteral(
-        "酒馆官方仓库：https://github.com/SillyTavern/SillyTavern\n"
-        "Gitee 第三方镜像：https://gitee.com/mirrors/sillytavern.git\n"
-        "中国大陆直连 GitHub 较慢时可尝试。镜像按日同步，版本可能滞后；未验证实际克隆。\n"
-        "仅镜像官方酒馆源码。若需要下载启动器，请选官方源；Node.js、Git 组件和 npm 依赖不会随此选项切换。\n"
-        "选择自定义 Git 地址时，可填写自己的仓库地址。");
-    help->setToolTip(sourceHelp);
-    help->setAccessibleDescription(sourceHelp);
-    connect(help, &QAbstractButton::clicked, this, [help, sourceHelp] {
-        QToolTip::showText(help->mapToGlobal(QPoint(0, help->height())), sourceHelp, help);
-    });
     card->body()->addWidget(new SectionHeader(
-        QStringLiteral("网络与下载源"), QString(), help, card));
-    card->body()->addWidget(new Divider(card));
+        QStringLiteral("网络与下载源"), QString(), nullptr, card));
 
     m_sourceBox = new QComboBox(card);
     m_sourceBox->addItem(QStringLiteral("官方源"));
-    m_sourceBox->addItem(QStringLiteral("Gitee 第三方镜像"));
+    m_sourceBox->addItem(QStringLiteral("Gitee 镜像"));
     m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"));
     card->body()->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, card));
     m_gitAddressEdit = new QLineEdit(card);
     m_gitAddressEdit->setAccessibleName(QStringLiteral("自定义 Git 仓库地址"));
-    m_gitAddressEdit->setPlaceholderText(QStringLiteral("填写完整的 Git 仓库地址"));
-    m_gitAddressField = new FormField(QStringLiteral("Git 仓库地址"), m_gitAddressEdit, card);
+    m_gitAddressEdit->setPlaceholderText(QStringLiteral("Git 仓库地址"));
+    m_gitAddressField = new FormField(QStringLiteral("Git 地址"), m_gitAddressEdit, card);
     card->body()->addWidget(m_gitAddressField);
     connect(m_sourceBox, &QComboBox::currentIndexChanged, this,
             [this](int) { updateSourceVisibility(); });
 
     m_proxyEdit = new QLineEdit(card);
-    m_proxyEdit->setPlaceholderText(QStringLiteral("留空沿用现有环境配置，例如 http://127.0.0.1:7890"));
+    m_proxyEdit->setPlaceholderText(QStringLiteral("http://127.0.0.1:7890"));
     m_proxyEdit->setAccessibleName(QStringLiteral("代理"));
     m_proxyField = new FormField(QStringLiteral("代理"), m_proxyEdit, card);
     card->body()->addWidget(m_proxyField);

@@ -249,6 +249,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     detailsLayout->addWidget(m_errorLabel);
     m_userError = new Label({}, TextRole::kDanger, m_details);
     m_userError->setWordWrap(true);
+    m_userError->hide();
     detailsLayout->addWidget(m_userError);
     detailsLayout->addStretch(1);
 
@@ -339,7 +340,10 @@ void TavernPage::showError(const QString& message) {
     m_lastError = message;
     if (m_errorLabel != nullptr) {
         m_errorLabel->setText(user_error_diagnostic(message));
-        m_userError->setText(logged_user_error(message));
+        m_errorLabel->setVisible(!message.isEmpty());
+        const QString userText = logged_user_error(message);
+        m_userError->setText(userText);
+        m_userError->setVisible(!userText.isEmpty());
     }
 }
 

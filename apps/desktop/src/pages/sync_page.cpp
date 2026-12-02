@@ -762,7 +762,6 @@ QWidget* SyncPage::buildHomeView() {
     m_connectionPill->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
     rowLayout->addWidget(m_connectionPill, 0, Qt::AlignVCenter);
     deviceCard->body()->addWidget(row);
-    deviceCard->body()->addWidget(new Divider(deviceCard));
 
     auto* connectRow = new QWidget(deviceCard);
     auto* connectLayout = new FlowLayout(connectRow);

@@ -139,11 +139,11 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
 
     auto* setupPrompt = new Card(container);
     m_setupPrompt = setupPrompt;
-    auto* setupHint = new Label(QStringLiteral("安装前请先设置酒馆。仍可选择目录并查看目录状态。"),
+    auto* setupHint = new Label(QStringLiteral("尚未配置酒馆"),
                                 TextRole::kSecondary, setupPrompt);
     setupHint->setWordWrap(true);
     setupPrompt->body()->addWidget(setupHint);
-    auto* setupAction = new Button(QStringLiteral("前往我的酒馆完成设置"), setupPrompt);
+    auto* setupAction = new Button(QStringLiteral("前往设置"), setupPrompt);
     setupAction->setVariant(Button::Variant::kSecondary);
     connect(setupAction, &QAbstractButton::clicked, this, &Page::setupRequested);
     setupPrompt->body()->addWidget(setupAction, 0, Qt::AlignLeft);
@@ -166,10 +166,9 @@ void InstallPage::buildDetectionCard(QWidget* container, QVBoxLayout* content) {
         QStringLiteral("目录与安装方式"),
         QString(),
         m_detectionPill, card));
-    card->body()->addWidget(new Divider(card));
 
     m_pathEdit = new QLineEdit(card);
-    m_pathEdit->setPlaceholderText(QStringLiteral("酒馆目录或资料空间，绝对路径"));
+    m_pathEdit->setPlaceholderText(QStringLiteral("酒馆目录路径"));
     m_pathEdit->setAccessibleName(QStringLiteral("酒馆目录"));
     m_pathEdit->setText(AppSettings::instance().profilePath());
     connect(m_pathEdit, &QLineEdit::textEdited, this, [this] { refresh(); });
@@ -186,16 +185,13 @@ void InstallPage::buildDetectionCard(QWidget* container, QVBoxLayout* content) {
 
     m_modeBox = new QComboBox(card);
     m_modeBox->addItem(QStringLiteral("接管已有目录"));
-    m_modeBox->addItem(QStringLiteral("安装官方 ST（直接获取）"));
-    m_modeBox->addItem(QStringLiteral("安装官方 Launcher（部分操作仍在验证）"));
+    m_modeBox->addItem(QStringLiteral("安装官方 ST"));
+    m_modeBox->addItem(QStringLiteral("安装官方 Launcher"));
     connect(m_modeBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         updateSourceVisibility();
         refresh();
     });
     m_modeField = new FormField(QStringLiteral("安装方式"), m_modeBox, card);
-    m_modeField->setHint(
-        QStringLiteral("Launcher 安装与自动更新脚本的门槛验证尚未通过，界面按验证中标注，"
-                       "执行结果以真实阶段为准。"));
     card->body()->addWidget(m_modeField);
     content->insertWidget(qMax(0, content->count() - 1), card);
 }
@@ -209,7 +205,6 @@ void InstallPage::buildSourceCard(QWidget* container, QVBoxLayout* content) {
     card->body()->addWidget(new SectionHeader(
         QStringLiteral("来源与版本"),
         QString(), nullptr, card));
-    card->body()->addWidget(new Divider(card));
 
     m_sourceBox = new QComboBox(card);
     m_sourceBox->addItem(QStringLiteral("官方源"));
@@ -230,7 +225,7 @@ void InstallPage::buildSourceCard(QWidget* container, QVBoxLayout* content) {
     mirrorLayout->setContentsMargins(0, 0, 0, 0);
     mirrorLayout->setSpacing(theme.scaled(t.spaceSm));
     m_mirrorEdit = new QLineEdit(m_mirrorRow);
-    m_mirrorEdit->setPlaceholderText(QStringLiteral("填写完整的自定义 Git 仓库地址"));
+    m_mirrorEdit->setPlaceholderText(QStringLiteral("Git 仓库地址"));
     m_mirrorEdit->setAccessibleName(QStringLiteral("自定义 Git 仓库地址"));
     m_mirrorEdit->setText(AppSettings::instance().gitMirror());
     connect(m_mirrorEdit, &QLineEdit::textEdited, this, [](const QString& value) {
@@ -245,11 +240,10 @@ void InstallPage::buildSourceCard(QWidget* container, QVBoxLayout* content) {
     m_branchEdit->setAccessibleName(QStringLiteral("分支"));
     connect(m_branchEdit, &QLineEdit::textEdited, this, [this] { refresh(); });
     m_branchField = new FormField(QStringLiteral("分支"), m_branchEdit, card);
-    m_branchField->setHint(QStringLiteral("新建检出使用该分支；已有检出在未填目标提交时对齐到分支头。"));
     card->body()->addWidget(m_branchField);
 
     m_commitEdit = new QLineEdit(card);
-    m_commitEdit->setPlaceholderText(QStringLiteral("留空表示跟随分支，可填完整提交"));
+    m_commitEdit->setPlaceholderText(QStringLiteral("可选"));
     m_commitEdit->setAccessibleName(QStringLiteral("目标提交"));
     m_commitField = new FormField(QStringLiteral("目标提交"), m_commitEdit, card);
     card->body()->addWidget(m_commitField);
@@ -263,9 +257,8 @@ void InstallPage::buildStepsCard(QWidget* container, QVBoxLayout* content) {
     auto* card = new Card(container);
     m_stepsCard = card;
     card->body()->addWidget(new SectionHeader(
-        QStringLiteral("安装步骤"), QStringLiteral("取消会结束本任务启动的进程"),
+        QStringLiteral("安装步骤"), QString(),
         m_cancelButton, card));
-    card->body()->addWidget(new Divider(card));
 
     const std::vector<InstallStage> order = install_stage_order();
     for (std::size_t index = 0; index < order.size(); ++index) {
