@@ -29,12 +29,24 @@ public:
         return parent.isValid() ? 0 : static_cast<int>(m_manifest.entries.size());
     }
     int columnCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : 2; }
+    static QString formatBytes(std::uint64_t bytes) {
+        if (bytes >= 1024ULL * 1024ULL * 1024ULL) {
+            return QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+        }
+        if (bytes >= 1024ULL * 1024ULL) {
+            return QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+        }
+        if (bytes >= 1024ULL) {
+            return QStringLiteral("%1 KB").arg(static_cast<double>(bytes) / 1024.0, 0, 'f', 1);
+        }
+        return QStringLiteral("%1 B").arg(bytes);
+    }
     QVariant data(const QModelIndex& index, int role) const override {
         if (!index.isValid() || index.row() < 0 || index.row() >= rowCount() ||
             (role != Qt::DisplayRole && role != Qt::ToolTipRole)) return {};
         const auto& entry = m_manifest.entries[static_cast<std::size_t>(index.row())];
         return index.column() == 0 ? QVariant(QString::fromStdString(entry.path))
-            : QVariant(QString::number(entry.size_bytes) + QStringLiteral(" 字节"));
+            : QVariant(formatBytes(entry.size_bytes));
     }
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override {
         if (orientation != Qt::Horizontal || role != Qt::DisplayRole) return {};
@@ -319,8 +331,9 @@ bool LegacyReceiveDialog::receive_selected() {
                     const double fraction = total == 0 ? 0.0 : static_cast<double>(done) / static_cast<double>(total);
                     m_progress->setValue(static_cast<int>((static_cast<double>(index) + fraction) /
                         static_cast<double>(count) * 1000));
-                    m_status->setText(QStringLiteral("已完成 %1 / %2 项 · 当前文件 %3 / %4 字节")
-                        .arg(index).arg(count).arg(done).arg(total));
+                    m_status->setText(QStringLiteral("已完成 %1 / %2 项，当前文件 %3 / %4")
+                        .arg(index).arg(count)
+                        .arg(LegacyManifestModel::formatBytes(done), LegacyManifestModel::formatBytes(total)));
                 }, Qt::QueuedConnection);
             };
         if (resume.isEmpty()) {

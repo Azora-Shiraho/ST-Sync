@@ -1640,10 +1640,22 @@ void NativeSession::poll_bootstrap() {
     const auto snapshot = m_bootstrap_prepare.snapshot_id.empty() ? m_bootstrap->snapshot() : from_std(m_bootstrap_prepare.snapshot_id);
     if (m_bootstrap->busy()) {
         if (m_stopped_capture && m_stopped_observer &&
-            m_bootstrap->page(m_bootstrap_mapping, snapshot, 0, &page, &error))
+            m_bootstrap->page(m_bootstrap_mapping, snapshot, 0, &page, &error)) {
+            const quint64 scannedBytes = page["scanned_bytes"].toString().toULongLong();
+            QString sizeText;
+            if (scannedBytes >= 1024ULL * 1024ULL * 1024ULL) {
+                sizeText = QStringLiteral("%1 GB").arg(static_cast<double>(scannedBytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+            } else if (scannedBytes >= 1024ULL * 1024ULL) {
+                sizeText = QStringLiteral("%1 MB").arg(static_cast<double>(scannedBytes) / (1024.0 * 1024.0), 0, 'f', 1);
+            } else if (scannedBytes >= 1024ULL) {
+                sizeText = QStringLiteral("%1 KB").arg(static_cast<double>(scannedBytes) / 1024.0, 0, 'f', 1);
+            } else {
+                sizeText = QStringLiteral("%1 B").arg(scannedBytes);
+            }
             m_stopped_observer(QStringLiteral("capturing"), true,
-                QStringLiteral("正在准备资料：已扫描 %1 项，%2 字节")
-                    .arg(page["scanned_entries"].toString(), page["scanned_bytes"].toString()));
+                QStringLiteral("正在准备资料：已扫描 %1 项，%2")
+                    .arg(page["scanned_entries"].toString(), sizeText));
+        }
         return;
     }
     if (m_state != State::Ready || !share_mapping(&mapping) ||

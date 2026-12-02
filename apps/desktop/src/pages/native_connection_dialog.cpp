@@ -39,6 +39,23 @@
 #include "widgets/primitives.hpp"
 
 namespace stsync::desktop {
+namespace {
+
+QString format_byte_size(std::uint64_t bytes) {
+    if (bytes >= 1024ULL * 1024ULL * 1024ULL) {
+        return QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+    }
+    if (bytes >= 1024ULL * 1024ULL) {
+        return QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+    }
+    if (bytes >= 1024ULL) {
+        return QStringLiteral("%1 KB").arg(static_cast<double>(bytes) / 1024.0, 0, 'f', 1);
+    }
+    return QStringLiteral("%1 B").arg(bytes);
+}
+
+}  // namespace
+
 NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* parent)
     : QDialog(parent), m_path(std::move(identity_path)) {
     setObjectName("nativeConnectionDialog");
@@ -1450,14 +1467,12 @@ void NativeConnectionDialog::refreshShareSection(const NativeShareMapping& mappi
         if (!records.isEmpty()) {
             const NativeTaskRecord& record = records.first();
             if (record.state == QStringLiteral("verified")) {
-                result = QStringLiteral("最近结果：手机已校验暂存「%1」（%2 字节），尚未部署。")
-                             .arg(record.path)
-                             .arg(record.size_bytes);
+                result = QStringLiteral("最近结果：手机已接收「%1」（%2）")
+                             .arg(record.path, format_byte_size(record.size_bytes));
             } else if (record.state == QStringLiteral("pending")) {
-                result = QStringLiteral("最近任务：手机接收中「%1」已传输 %2 / %3 字节。")
-                             .arg(record.path)
-                             .arg(record.transferred_bytes)
-                             .arg(record.size_bytes);
+                result = QStringLiteral("最近任务：手机接收中「%1」已传输 %2 / %3")
+                             .arg(record.path, format_byte_size(record.transferred_bytes),
+                                  format_byte_size(record.size_bytes));
             } else if (record.state == QStringLiteral("failed") ||
                        record.state == QStringLiteral("interrupted")) {
                 result = QStringLiteral("最近任务未完成「%1」，可在手机上重新接收。")
@@ -1726,26 +1741,27 @@ void NativeConnectionDialog::refreshDisplay() {
     if (authenticated()) {
         if (m_session->manifest_ready() && !m_list_loaded) {
             for (const auto& entry : m_session->manifest().entries)
-                m_file_list->addItem(QStringLiteral("%1 · %2 字节").arg(QString::fromStdString(entry.path)).arg(entry.size_bytes));
+                m_file_list->addItem(QStringLiteral("%1（%2）").arg(QString::fromStdString(entry.path), format_byte_size(entry.size_bytes)));
             m_list_loaded = true;
         }
         if (!m_session->can_read_files()) m_file_status->setText(QStringLiteral("这部手机暂未开放文件共享。请更新手机应用后重试。"));
         else if (!m_session->transfer_error().isEmpty()) m_file_status->setText(user_error_message(m_session->transfer_error()));
         else if (m_session->file_busy()) {
             if (m_session->receive_preparing()) {
-                m_file_status->setText(QStringLiteral("正在复核上次接收… 已核对 %1 / %2 字节。可随时取消连接。")
-                    .arg(m_session->receive_checked_bytes()).arg(m_session->receive_total_bytes()));
+                m_file_status->setText(QStringLiteral("正在复核上次接收… 已核对 %1 / %2")
+                    .arg(format_byte_size(m_session->receive_checked_bytes()),
+                         format_byte_size(m_session->receive_total_bytes())));
             } else if (m_session->receive_finishing()) {
                 m_file_status->setText(QStringLiteral("正在校验并保存接收结果…"));
             } else if (m_session->receive_draining()) {
-                m_file_status->setText(QStringLiteral("正在安全取消接收…"));
+                m_file_status->setText(QStringLiteral("正在取消接收…"));
             } else if (m_batch_receiving) {
-                m_file_status->setText(QStringLiteral("正在接收第 %1 / %2 项… 已接收 %3 字节。")
+                m_file_status->setText(QStringLiteral("正在接收第 %1 / %2 项… 已接收 %3")
                     .arg(m_receive_queue_cursor).arg(m_receive_queue.size())
-                    .arg(m_session->received_bytes()));
+                    .arg(format_byte_size(m_session->received_bytes())));
             } else {
-                m_file_status->setText(QStringLiteral("正在读取或接收… 已接收 %1 字节。可随时取消连接。")
-                    .arg(m_session->received_bytes()));
+                m_file_status->setText(QStringLiteral("正在接收… 已接收 %1")
+                    .arg(format_byte_size(m_session->received_bytes())));
             }
         }
         else if (!m_session->received_path().isEmpty())
