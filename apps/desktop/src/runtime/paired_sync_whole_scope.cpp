@@ -29,8 +29,13 @@ QString grant_key(const QString& peer, const QString& instance) {
 
 std::shared_ptr<const LiveSourceDirectory> checked_tavern_root(const QString& dataRoot) {
     const QFileInfo info(dataRoot);
-    if (!QDir::isAbsolutePath(dataRoot) || !info.isDir() || info.isSymLink() ||
-        QDir::cleanPath(dataRoot) != QDir::cleanPath(info.canonicalFilePath())) return {};
+    if (!QDir::isAbsolutePath(dataRoot) || !info.isDir() || info.isSymLink()) return {};
+#ifdef _WIN32
+    if (QDir::cleanPath(dataRoot).compare(QDir::cleanPath(info.canonicalFilePath()), Qt::CaseInsensitive) != 0)
+        return {};
+#else
+    if (QDir::cleanPath(dataRoot) != QDir::cleanPath(info.canonicalFilePath())) return {};
+#endif
     const fs::path absolute = path_from_utf8(dataRoot.toStdString()).lexically_normal();
     if (!absolute.is_absolute() || absolute == absolute.root_path()) return {};
     // New expected scope is the app's explicit data root; the leaf passed in
@@ -118,8 +123,14 @@ std::optional<PairedWholeScopeStore::Scope> PairedWholeScopeStore::resolve(
         return std::nullopt;
     }
     const auto permit = m_grants->authorize(key,error);
-    if (!permit || permit->mapping().grant_token.isEmpty() ||
-        QDir::cleanPath(permit->mapping().root_path) != QDir::cleanPath(explicitDataRoot))
+#ifdef _WIN32
+    const bool sameRoot = permit &&
+        QDir::cleanPath(permit->mapping().root_path).compare(QDir::cleanPath(explicitDataRoot), Qt::CaseInsensitive) == 0;
+#else
+    const bool sameRoot = permit &&
+        QDir::cleanPath(permit->mapping().root_path) == QDir::cleanPath(explicitDataRoot);
+#endif
+    if (!permit || permit->mapping().grant_token.isEmpty() || !sameRoot)
         return std::nullopt;
     auto pinned = checked_tavern_root(explicitDataRoot);
     if (!pinned) {

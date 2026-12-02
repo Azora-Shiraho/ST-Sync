@@ -132,7 +132,10 @@ bool PairedWholeJob::start() {
     if(!scanner_.begin(*session_,{job_,generation_,scope_.mapping,scope_.root,scope_.absoluteDataRoot,
        [stopped,authorization]{return !stopped->load()&&authorization();}},
        [this](auto observed,auto failure){readInitial(std::move(observed),std::move(failure));})) {
-        job_.clear();view(PairedSyncPhase::kBlocked,QStringLiteral("同步范围不可用"));return false;
+        const QString reason = (!session_ || !session_->can_paired_whole())
+                                   ? QStringLiteral("会话未就绪或对端未授权")
+                                   : QStringLiteral("扫描器忙或资料根不可访问");
+        job_.clear();view(PairedSyncPhase::kBlocked,QStringLiteral("同步范围不可用：%1").arg(reason));return false;
     }
     return true;
 }

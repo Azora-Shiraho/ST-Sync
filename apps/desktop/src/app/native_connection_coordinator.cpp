@@ -283,7 +283,10 @@ void NativeConnectionCoordinator::startWhole() {
            m_runner->spec()->instance_id!=spec.instance_id||m_runner->spec()->data_directory!=spec.data_directory)return;
         auto now=m_runner->status();
         if(now.generation!=initial.generation||now.intent_version!=initial.intent_version)return;
-        const auto root=QString::fromStdString(path_to_utf8(spec.data_directory));
+        const auto effectiveDataDir = !spec.data_directory.empty()
+                                          ? spec.data_directory
+                                          : (spec.instance_directory / "data");
+        const auto root=QFileInfo(QString::fromStdString(path_to_utf8(effectiveDataDir))).canonicalFilePath();
         const auto instance=QString::fromStdString(spec.instance_id);
         const auto privateRoot=QDir(QFileInfo(m_identityPath).absolutePath()).filePath(QStringLiteral("whole-sync"));
         PairedWholeScopeStore grants(privateRoot);
@@ -291,7 +294,12 @@ void NativeConnectionCoordinator::startWhole() {
         auto saved=grants.resolve(session->peer_id(),instance,root,&error);
         if(!saved&&grants.grant(session->peer_id(),instance,root,&error))
             saved=grants.resolve(session->peer_id(),instance,root,&error);
-        if(!saved){denied(QStringLiteral("同步范围不可用"));return;}
+        if(!saved){
+            denied(error.isEmpty()
+                       ? QStringLiteral("同步范围不可用")
+                       : QStringLiteral("同步范围不可用：%1").arg(error));
+            return;
+        }
         m_wholeMaintenance=m_runner->acquire_maintenance_owner();
         if(m_wholeMaintenance.isEmpty()){denied(QStringLiteral("酒馆正在处理操作"));return;}
         m_wholeRunner=m_runner;
