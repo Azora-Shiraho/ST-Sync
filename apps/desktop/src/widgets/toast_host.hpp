@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointer>
 #include <QString>
 #include <QVector>
 #include <QWidget>
@@ -14,8 +15,8 @@ enum class ToastTone {
 };
 
 // Floating bottom-right notification card stack attached to MainWindow.
-// Any widget in the window can call ToastHost::show(this, title, detail, tone)
-// to present operation results as clean transient cards instead of inline text.
+// Self-painted cards avoid QGraphicsOpacityEffect offscreen overhead for 60fps animations,
+// and an optional bottom anchor widget (e.g. TaskCenter) is tracked live on Show/Hide/Resize.
 class ToastHost : public QWidget {
     Q_OBJECT
 
@@ -25,7 +26,7 @@ public:
     void notify(const QString& title, const QString& detail = QString(),
                 ToastTone tone = ToastTone::kInfo);
 
-    void setBottomOffset(int pixels);
+    void setBottomAnchor(QWidget* anchor);
     void reposition();
 
     static void show(QWidget* context, const QString& title, const QString& detail = QString(),
@@ -36,10 +37,11 @@ protected:
 
 private:
     class ToastCard;
+    int effectiveBottomOffset() const;
     void removeCard(ToastCard* card);
 
     QVector<ToastCard*> m_cards;
-    int m_bottomOffset = 60;
+    QPointer<QWidget> m_bottomAnchor;
 };
 
 }  // namespace stsync::desktop

@@ -337,12 +337,15 @@ void TavernPage::showError(const QString& message) {
     if (m_errorLabel != nullptr) {
         m_errorLabel->setText(user_error_diagnostic(message));
         m_errorLabel->hide();
-        const QString userText = logged_user_error(message);
-        m_userError->setText(userText);
+        const QString logged = logged_user_error(message);
+        m_userError->setText(logged);
         m_userError->hide();
         if (!message.isEmpty()) {
-            ToastHost::show(this, QStringLiteral("操作未完成"),
-                            userText.isEmpty() ? message : userText, ToastTone::kDanger);
+            const auto classified = classify_user_error(message);
+            const QString detail = (classified.code == QStringLiteral("ST-E9000"))
+                                       ? message.trimmed()
+                                       : classified.summary;
+            ToastHost::show(this, QStringLiteral("酒馆操作失败"), detail, ToastTone::kDanger);
         }
     }
 }

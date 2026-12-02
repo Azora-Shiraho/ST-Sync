@@ -372,21 +372,25 @@ void InstallPage::buildStepsCard(QWidget* container, QVBoxLayout* content) {
 
     m_planPill = new StatusPill(card);
     m_planPill->setStatus(Icon::kInfo, QStringLiteral("尚未检查"), StatusPill::Tone::kNeutral);
+    m_planPill->hide();
     card->body()->addWidget(m_planPill, 0, Qt::AlignLeft);
 
     m_planNote = new Label(QString(), TextRole::kCaption, card);
     m_planNote->setWordWrap(true);
     m_planNote->setSelectable(true);
+    m_planNote->hide();
     card->body()->addWidget(m_planNote);
 
     m_blockers = new Label(QString(), TextRole::kDanger, card);
     m_blockers->setWordWrap(true);
     m_blockers->setSelectable(true);
+    m_blockers->hide();
     card->body()->addWidget(m_blockers);
 
     m_resultText = new Label(QString(), TextRole::kSecondary, card);
     m_resultText->setWordWrap(true);
     m_resultText->setSelectable(true);
+    m_resultText->hide();
     card->body()->addWidget(m_resultText);
 
     content->insertWidget(qMax(0, content->count() - 1), card);
@@ -1228,8 +1232,7 @@ void InstallPage::refresh() {
     m_setupPrompt->setVisible(!hasContext && !m_running);
     m_modeField->setVisible(hasContext);
     if (!hasContext) m_installButton->hide();
-    m_stepsCard->setVisible(m_running || m_firstInstallPending || m_recoveryRequest.has_value() ||
-                            !m_resultText->text().isEmpty());
+    m_stepsCard->setVisible(m_running || m_firstInstallPending || m_recoveryRequest.has_value());
     m_installButton->setEnabled(!m_running && hasContext);
     m_installButton->setToolTip(hasContext ? QString()
         : QStringLiteral("请先在我的酒馆完成设置；已移交或中断的安装可直接继续"));

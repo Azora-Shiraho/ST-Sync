@@ -272,7 +272,6 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
                 entry.progress = state.progress;
                 m_tasks->addTask(entry);
                 m_tasks->updateTask(taskId, entry.state, entry.progress, entry.detail);
-                if (entry.state == TaskState::kRunning) m_tasks->setExpanded(true, true);
             });
     connect(m_connections, &NativeConnectionCoordinator::bootstrapFinished, this,
             [this](const QString& jobId, bool ok, const QString& errorCode, const QString& message) {
@@ -314,7 +313,6 @@ void MainWindow::wireTaskController() {
                 entry.state = TaskState::kRunning;
                 entry.progress = 0;
                 m_tasks->addTask(entry);
-                m_tasks->setExpanded(true, true);
             });
     connect(m_taskController, &TaskController::progress_changed, this,
             [this](const QString& id, int percent, const QString& detail) {
@@ -745,21 +743,9 @@ void MainWindow::buildUi() {
     m_splitter->setSizes({theme.sidebarWidth(), theme.scaled(1000.0)});
     setCentralWidget(m_splitter);
 
-    m_toasts = new ToastHost(this);
-    auto syncToastBottom = [this] {
-        if (m_toasts == nullptr) return;
-        const Theme& th = Theme::instance();
-        if (m_tasks == nullptr || !m_tasks->isVisible()) {
-            m_toasts->setBottomOffset(th.scaled(20.0));
-        } else {
-            const double h = m_tasks->isExpanded() ? th.tokens().taskExpandedHeight
-                                                   : th.tokens().taskCollapsedHeight;
-            m_toasts->setBottomOffset(th.scaled(h + 16.0));
-        }
-    };
     m_tasks->hide();
-    syncToastBottom();
-    connect(m_tasks, &TaskCenter::expandedChanged, this, [syncToastBottom](bool) { syncToastBottom(); });
+    m_toasts = new ToastHost(this);
+    m_toasts->setBottomAnchor(m_tasks);
 
     m_pageFade = new SpringAnimator(this);
     m_pageFade->setObjectName(QStringLiteral("desktopPageFade"));

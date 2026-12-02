@@ -996,13 +996,13 @@ void SettingsPage::saveProfile() {
     if (!saveNetworkSettings()) return;
 
     if (m_profile.instances.empty()) {
-        ToastHost::show(this, QStringLiteral("网络与外观设置已保存"),
-                        QStringLiteral("目录档案尚未包含酒馆实例。"), ToastTone::kInfo);
+        ToastHost::show(this, QStringLiteral("设置已保存"),
+                        QStringLiteral("请先在「酒馆」页添加酒馆目录。"), ToastTone::kInfo);
         return;
     }
     if (m_blockingCount > 0) {
-        ToastHost::show(this, QStringLiteral("存在未解决的阻塞项"),
-                        QStringLiteral("共 %1 项阻塞，请修正后再保存。").arg(m_blockingCount),
+        ToastHost::show(this, QStringLiteral("配置有误，暂未保存"),
+                        QStringLiteral("请先修正页面中标红的 %1 项设置。").arg(m_blockingCount),
                         ToastTone::kWarning);
         return;
     }
@@ -1052,8 +1052,8 @@ void SettingsPage::testConnection() {
         return;
     }
     m_proxyField->clearError();
-    ToastHost::show(this, QStringLiteral("连接检测"), QStringLiteral("未接入对端连接"),
-                    ToastTone::kWarning);
+    ToastHost::show(this, QStringLiteral("尚未连接手机"),
+                    QStringLiteral("请先前往「同步」页与手机配对连接。"), ToastTone::kInfo);
 }
 
 }  // namespace stsync::desktop
