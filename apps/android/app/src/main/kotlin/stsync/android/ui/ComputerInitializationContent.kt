@@ -262,15 +262,6 @@ fun ComputerInitializationContent(
                 )
             }
         }
-        SetupDetails("迁移历史") {
-            BootstrapJobsSection(
-                node = node,
-                onSelectRecovery = { id ->
-                    if (canRecoverNow()) { error = ""; recoveryJobId = id }
-                },
-                recoveryEnabled = available && !busy && submitted.isEmpty() && recoveryJobId == null,
-            )
-        }
     }
     if (error.isNotBlank()) SetupNotice("提示", UserErrors.message(error), warning = true)
     confirmImport?.let { expectedJob ->

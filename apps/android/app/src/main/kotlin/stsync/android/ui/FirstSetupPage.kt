@@ -184,9 +184,9 @@ internal fun FirstSetupPage(
                     )
                 } else {
                     GlassSecondaryButton(
-                        text = "查看安装记录",
+                        text = "返回",
                         enabled = true,
-                        onClick = onHistory,
+                        onClick = onBack,
                         modifier = Modifier.fillMaxWidth().testTag("setup-result-action"),
                     )
                 }

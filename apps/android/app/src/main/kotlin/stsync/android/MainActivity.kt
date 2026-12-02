@@ -402,6 +402,13 @@ class MainActivity : ComponentActivity() {
                                                 node.push.queryRemoteTasks()
                                             },
                                         )
+                                        "install_history" -> stsync.android.ui.InstallHistoryPage(
+                                            node = node,
+                                            onBack = { pop(settingsStack) },
+                                        )
+                                        "runtime_history" -> stsync.android.ui.RuntimeHistoryPage(
+                                            onBack = { pop(settingsStack) },
+                                        )
                                         "help" -> HelpSettingsPage(
                                             developerModeEnabled = developerModeEnabled,
                                             onDeveloperModeChange = { enabled ->

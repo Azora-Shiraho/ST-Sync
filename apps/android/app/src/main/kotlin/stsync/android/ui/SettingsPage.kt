@@ -95,6 +95,21 @@ fun SettingsHomePage(
             )
         }
 
+        SectionHeader("记录")
+        ListGroup {
+            ListRow(
+                title = "安装记录",
+                onClick = { onOpen("install_history") },
+                trailing = { TrailingChevron() },
+            )
+            RowDivider()
+            ListRow(
+                title = "运行记录",
+                onClick = { onOpen("runtime_history") },
+                trailing = { TrailingChevron() },
+            )
+        }
+
         SectionHeader("系统")
         ListGroup {
             ListRow(

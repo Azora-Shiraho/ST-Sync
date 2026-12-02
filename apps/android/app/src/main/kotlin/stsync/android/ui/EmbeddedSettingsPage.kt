@@ -506,12 +506,6 @@ fun EmbeddedSettingsPage(
                         onClick = { page = "manage" },
                         trailing = { TrailingChevron() },
                     )
-                    RowDivider()
-                    ListRow(
-                        title = "安装与恢复记录",
-                        onClick = { page = "history" },
-                        trailing = { TrailingChevron() },
-                    )
                 }
             }
             if (setupFlow.taskId.isNotEmpty()) {
