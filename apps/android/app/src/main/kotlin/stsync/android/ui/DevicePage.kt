@@ -57,8 +57,6 @@ fun DevicePage(
     val status by node.status.collectAsState()
     val push by node.push.stateFlow.collectAsState()
     val palette = LocalGlassPalette.current
-    var showConnectionMenu by remember { mutableStateOf(false) }
-    var showAddInstructions by remember { mutableStateOf(false) }
 
     val confirming = status.pendingPeer.isNotEmpty()
     val connected = status.connectedPeer.isNotEmpty()
@@ -67,20 +65,15 @@ fun DevicePage(
     val context = LocalContext.current
     val (statusText, statusTone, summary) = when {
         confirming -> Triple("等待确认", StatusTone.Waiting, "核对电脑名称和确认码后再允许连接。")
-        status.preparing -> Triple("正在准备", StatusTone.Waiting, "正在打开此设备的连接服务。")
-        connected -> Triple("已连接", StatusTone.Connected, "电脑已连接到这部手机。")
+        status.preparing -> Triple("正在准备", StatusTone.Waiting, "正在开启局域网发现服务…")
+        connected -> Triple("已连接", StatusTone.Connected, "已与电脑建立安全连接。")
         status.certificateIssue.isNotEmpty() -> Triple("证书校验失败", StatusTone.Error, status.certificateIssue)
-        status.port == 0 -> Triple("已暂停", StatusTone.Idle, "添加电脑时会按需打开连接服务。")
-        else -> Triple("等待电脑", StatusTone.Waiting, "在电脑端选择这部手机即可连接。")
+        status.port == 0 -> Triple("未开启", StatusTone.Idle, "开启后，可在电脑端「连接手机」里找到这部手机。")
+        else -> Triple("等待电脑连接", StatusTone.Waiting, "在电脑端点击「连接手机」选择这部手机，两端核对确认码即可配对。")
     }
 
     GlassScaffold(
         title = "同步",
-        actions = {
-            GlassTextButton(text = "添加电脑", onClick = {
-                if (status.port == 0) onAddDevice() else showAddInstructions = true
-            })
-        },
     ) {
         if (confirming) {
             SectionHeader("连接请求")
@@ -161,13 +154,11 @@ fun DevicePage(
                         style = MaterialTheme.typography.titleLarge,
                         color = palette.textPrimary,
                     )
-                    if (status.certificateIssue.isNotEmpty()) {
-                        Text(
-                            text = status.certificateIssue,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.danger,
-                        )
-                    }
+                    Text(
+                        text = if (status.certificateIssue.isNotEmpty()) status.certificateIssue else summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (status.certificateIssue.isNotEmpty()) palette.danger else palette.textSecondary,
+                    )
                 }
                 StateChip(statusText, statusTone)
             }
@@ -175,17 +166,17 @@ fun DevicePage(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                GlassPrimaryButton(
-                    text = if (status.port == 0) "开启局域网发现" else if (connected) "添加新电脑" else "查看配对步骤",
-                    onClick = {
-                        if (status.port == 0) onAddDevice() else showAddInstructions = true
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                if (status.port != 0) {
+                if (status.port == 0) {
+                    GlassPrimaryButton(
+                        text = "开启局域网发现",
+                        onClick = onAddDevice,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
                     GlassSecondaryButton(
-                        text = "暂停发现",
+                        text = if (connected) "断开连接" else "暂停发现",
                         onClick = { node.close() },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -252,17 +243,6 @@ fun DevicePage(
                 )
             }
         }
-    }
-
-    if (showAddInstructions) {
-        AlertDialog(
-            onDismissRequest = { showAddInstructions = false },
-            title = { Text("添加设备") },
-            text = { Text("此手机已准备好接受连接。请在电脑端选择这部手机，并核对两端显示的确认码。") },
-            confirmButton = {
-                TextButton(onClick = { showAddInstructions = false }) { Text("知道了") }
-            },
-        )
     }
 }
 

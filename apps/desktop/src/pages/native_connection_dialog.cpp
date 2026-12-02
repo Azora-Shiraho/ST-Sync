@@ -44,9 +44,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     setWindowTitle(QStringLiteral("连接手机"));
     const auto& theme = Theme::instance();
     const auto& t = theme.tokens();
-    // The sheet grows with the text scale so the grouped cards keep a readable
-    // width instead of producing a horizontal scrollbar at 150%.
-    resize(qMax(720, theme.scaled(560.0)), qMax(680, theme.scaled(440.0)));
+    resize(qMax(560, theme.scaled(520.0)), qMax(500, theme.scaled(460.0)));
     const int margin = theme.scaled(t.spaceLg);
     // §14 stores live next to the identity file: share grants and both
     // directions of task records survive a dialog closure and a reconnect.
@@ -94,79 +92,113 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     auto* content = new QWidget(scroll);
     auto* layout = new QVBoxLayout(content);
     layout->setContentsMargins(margin, theme.scaled(t.spaceSm), margin, margin);
-    layout->setSpacing(theme.scaled(t.spaceLg));
-    auto* help = new Label(
-        QStringLiteral("在同一 Wi-Fi 下打开手机上的 ST-Sync。首次连接时核对两端确认码，"
-                       "允许后会记住此设备。"),
-        TextRole::kBody, content);
-    if (m_loopbackOnly) help->setText(QStringLiteral(
-        "仅本机手动连接：不搜索局域网设备；只接受 127.0.0.1 或 ::1。仍须核对两端确认码。"));
-    help->setWordWrap(true);
-    layout->addWidget(help);
-    // 1) Device: saved and nearby devices in one grouped card, with an empty
-    // state instead of a large blank list.
-    auto* deviceCard = new Card(content);
-    deviceCard->body()->addWidget(new SectionHeader(QStringLiteral("设备"),
-                                                    QStringLiteral("附近设备与已保存的设备"),
-                                                    nullptr, deviceCard));
-    deviceCard->body()->addWidget(new Divider(deviceCard));
-    m_device_info = new Label(QStringLiteral("设备：尚未选择"), TextRole::kBody, deviceCard);
+    layout->setSpacing(theme.scaled(t.spaceMd));
+
+    // Step 1) Select or enter the phone to connect to.
+    m_deviceCard = new Card(content);
+    auto* deviceCard = m_deviceCard;
+    m_discover = new Button(QStringLiteral("刷新设备"), deviceCard);
+    m_discover->setObjectName("nativeDiscover");
+    m_discover->setVariant(Button::Variant::kGhost);
+    m_discover->setIcon(Icon::kRefresh);
+    m_discover->setCompact(true);
+    m_discover->setVisible(!m_loopbackOnly);
+    deviceCard->body()->addWidget(new SectionHeader(
+        QStringLiteral("选择手机"),
+        m_loopbackOnly
+            ? QStringLiteral("仅本机手动连接（127.0.0.1 / ::1）")
+            : QStringLiteral("在同一 Wi-Fi 下打开手机 ST-Sync「同步」页"),
+        m_loopbackOnly ? nullptr : m_discover, deviceCard));
+    m_device_info = new Label(QStringLiteral("尚未选择设备"), TextRole::kCaption, deviceCard);
     m_device_info->setObjectName(QStringLiteral("nativeDeviceSummary"));
     deviceCard->body()->addWidget(m_device_info);
-    m_discover = new Button(QStringLiteral("查找附近设备"), deviceCard);
-    m_discover->setObjectName("nativeDiscover");
-    m_discover->setVisible(!m_loopbackOnly);
-    deviceCard->body()->addWidget(m_discover);
     m_candidates = new QListWidget(deviceCard);
     m_candidates->setObjectName("nativeCandidates");
     m_candidates->setVisible(!m_loopbackOnly);
     m_candidates->setAccessibleName(QStringLiteral("选择手机"));
-    m_candidates->setMinimumHeight(theme.scaled(96));
-    m_candidates->setMaximumHeight(theme.scaled(150));
+    m_candidates->setMinimumHeight(theme.scaled(120));
+    m_candidates->setMaximumHeight(theme.scaled(180));
     deviceCard->body()->addWidget(m_candidates);
-    deviceCard->body()->addWidget(new Label(QStringLiteral("手动连接"), TextRole::kBody, deviceCard));
-    auto* manualForm = new QFormLayout();
+
+    auto* manualToggle = new Button(QStringLiteral("手动输入地址"), deviceCard);
+    manualToggle->setVariant(Button::Variant::kGhost);
+    manualToggle->setCompact(true);
+    manualToggle->setCheckable(true);
+    manualToggle->setChecked(m_loopbackOnly);
+    deviceCard->body()->addWidget(manualToggle, 0, Qt::AlignLeft);
+
+    m_manualBox = new QWidget(deviceCard);
+    auto* manualForm = new QFormLayout(m_manualBox);
+    manualForm->setContentsMargins(0, theme.scaled(t.spaceXs), 0, 0);
     manualForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    m_host = new QLineEdit(deviceCard);
+    m_host = new QLineEdit(m_manualBox);
     m_host->setObjectName("nativeHost");
     if (m_loopbackOnly) m_host->setText(QStringLiteral("127.0.0.1"));
     m_host->setAccessibleName(QStringLiteral("设备地址"));
-    m_host->setPlaceholderText(QStringLiteral("手机上显示的地址"));
-    m_port = new QSpinBox(deviceCard);
+    m_host->setPlaceholderText(QStringLiteral("手机「同步」页显示的局域网地址"));
+    m_port = new QSpinBox(m_manualBox);
     m_port->setObjectName("nativePort");
     m_port->setAccessibleName(QStringLiteral("设备端口"));
     m_port->setRange(1, 65535);
     m_port->setValue(8443);
     manualForm->addRow(QStringLiteral("设备地址"), m_host);
     manualForm->addRow(QStringLiteral("端口"), m_port);
-    deviceCard->body()->addLayout(manualForm);
+    m_manualBox->setVisible(m_loopbackOnly);
+    connect(manualToggle, &QAbstractButton::toggled, m_manualBox, &QWidget::setVisible);
+    deviceCard->body()->addWidget(m_manualBox);
     layout->addWidget(deviceCard);
 
-    // 2) Confirmation: the code is the one thing the user must compare, so it is
-    // a large centred element inside its own card.
-    auto* confirmCard = new Card(content);
+    // Step 2) Confirmation: focused card shown only while connecting or confirming code.
+    m_confirmCard = new Card(content);
+    auto* confirmCard = m_confirmCard;
     confirmCard->body()->addWidget(new SectionHeader(
-        QStringLiteral("连接确认"), QStringLiteral("两端显示相同确认码时再允许连接"), nullptr,
+        QStringLiteral("核对确认码"), QStringLiteral("两端显示一致时点击允许"), nullptr,
         confirmCard));
-    confirmCard->body()->addWidget(new Divider(confirmCard));
     m_status = new Label({}, TextRole::kBody, confirmCard);
     m_status->setObjectName("nativeConnectionStatus");
     m_status->setWordWrap(true);
     confirmCard->body()->addWidget(m_status);
     m_code = new Label({}, TextRole::kTitle, confirmCard);
     m_code->setObjectName("nativeConfirmationCode");
+    QFont codeFont = theme.fontMono();
+    codeFont.setPointSizeF(codeFont.pointSizeF() * 1.6);
+    codeFont.setWeight(QFont::Bold);
+    codeFont.setLetterSpacing(QFont::AbsoluteSpacing, 3.0);
+    m_code->setFont(codeFont);
     m_code->setWordWrap(true);
     m_code->setAlignment(Qt::AlignCenter);
     m_code->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     confirmCard->body()->addWidget(m_code);
-    auto* confirmHint = new Label(QStringLiteral("两端一致后再允许；不同请拒绝。"),
-                                  TextRole::kCaption, confirmCard);
-    confirmHint->setWordWrap(true);
-    confirmCard->body()->addWidget(confirmHint);
     layout->addWidget(confirmCard);
 
+    // Step 3) Connected summary card.
+    m_connectedCard = new Card(content);
+    m_connectedCard->body()->addWidget(new SectionHeader(
+        QStringLiteral("已连接手机"), QString(), nullptr, m_connectedCard));
+    m_connectedSummary = new Label(
+        QStringLiteral("连接已就绪。现在可以直接关闭此窗口，在手机端发起「从电脑初始化」，或在「同步」页同步酒馆数据。"),
+        TextRole::kBody, m_connectedCard);
+    m_connectedSummary->setWordWrap(true);
+    m_connectedCard->body()->addWidget(m_connectedSummary);
+    layout->addWidget(m_connectedCard);
+
+    // Collapsible advanced manual file transfer section (kept intact for power users & tests).
+    m_transferToggle = new Button(QStringLiteral("单向文件传收（高级）"), content);
+    m_transferToggle->setVariant(Button::Variant::kGhost);
+    m_transferToggle->setCompact(true);
+    m_transferToggle->setCheckable(true);
+    layout->addWidget(m_transferToggle, 0, Qt::AlignLeft);
+
+    m_transferPanel = new QWidget(content);
+    auto* transferLayout = new QVBoxLayout(m_transferPanel);
+    transferLayout->setContentsMargins(0, 0, 0, 0);
+    transferLayout->setSpacing(theme.scaled(t.spaceMd));
+    m_transferPanel->hide();
+    connect(m_transferToggle, &QAbstractButton::toggled, m_transferPanel, &QWidget::setVisible);
+    layout->addWidget(m_transferPanel);
+
     // 3) Share this computer's folder with the paired phone (§14 serve side).
-    auto* shareCard = new Card(content);
+    auto* shareCard = new Card(m_transferPanel);
     shareCard->body()->addWidget(new SectionHeader(
         QStringLiteral("共享给手机"), QStringLiteral("按设备授权一个文件夹；撤销后立即失效"),
         nullptr, shareCard));
@@ -242,10 +274,10 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_remote_tasks_empty->setObjectName(QStringLiteral("nativeRemoteTasksEmpty"));
     m_remote_tasks_empty->setWordWrap(true);
     shareCard->body()->addWidget(m_remote_tasks_empty);
-    layout->addWidget(shareCard);
+    transferLayout->addWidget(shareCard);
 
     // 4) Receive side: the phone authorizes its own content for this computer.
-    auto* scopeCard = new Card(content);
+    auto* scopeCard = new Card(m_transferPanel);
     scopeCard->body()->addWidget(new SectionHeader(
         QStringLiteral("从手机接收"), QStringLiteral("由手机授权；接收文件先校验并暂存"), nullptr,
         scopeCard));
@@ -297,11 +329,11 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_file_status->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     files->addWidget(m_file_status);
     scopeCard->body()->addWidget(m_files);
-    layout->addWidget(scopeCard);
+    transferLayout->addWidget(scopeCard);
 
     // Verified receive tasks remain available after the phone disconnects.
     // This is the user-facing entry to the separate deployment gate.
-    m_staged_card = new Card(content);
+    m_staged_card = new Card(m_transferPanel);
     m_staged_card->setObjectName(QStringLiteral("nativeStagedTasksCard"));
     m_staged_card->body()->addWidget(new SectionHeader(
         QStringLiteral("电脑上的已接收资料"),
@@ -331,7 +363,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         deployment.exec();
         refresh();
     });
-    layout->addWidget(m_staged_card);
+    transferLayout->addWidget(m_staged_card);
 
     connect(choose, &QAbstractButton::clicked, this, [this] {
         if (m_receiveLeaseGeneration || operationBusy()) return;
@@ -386,8 +418,10 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_remove->setVariant(Button::Variant::kGhost);
     auto* advancedToggle = new Button(QStringLiteral("开发诊断"), content);
     advancedToggle->setObjectName("nativeDiagnosticsToggle");
+    advancedToggle->setVariant(Button::Variant::kGhost);
+    advancedToggle->setCompact(true);
     advancedToggle->setCheckable(true);
-    layout->addWidget(advancedToggle);
+    layout->addWidget(advancedToggle, 0, Qt::AlignLeft);
     m_advanced = new QWidget(content);
     m_advanced->setObjectName("nativeDiagnostics");
     auto* advanced = new QVBoxLayout(m_advanced);
@@ -1505,10 +1539,32 @@ void NativeConnectionDialog::refreshDisplay() {
     if (m_step_label != nullptr) {
         m_step_label->setText(
             authenticated()
-                ? QStringLiteral("第 3 步 / 共 3 步 · 选择共享内容与接收")
+                ? QStringLiteral("第 3 步 / 共 3 步 · 已连接")
                 : waiting ? QStringLiteral("第 2 步 / 共 3 步 · 两端核对确认码")
-                          : active ? QStringLiteral("第 2 步 / 共 3 步 · 建立连接…")
-                                   : QStringLiteral("第 1 步 / 共 3 步 · 选择设备"));
+                          : active ? QStringLiteral("第 2 步 / 共 3 步 · 正在连接手机…")
+                                   : QStringLiteral("第 1 步 / 共 3 步 · 选择手机"));
+    }
+    const bool isAuth = authenticated();
+    if (m_deviceCard != nullptr) {
+        m_deviceCard->setVisible(!active);
+    }
+    if (m_confirmCard != nullptr) {
+        m_confirmCard->setVisible(active && !isAuth);
+    }
+    if (m_connectedCard != nullptr) {
+        m_connectedCard->setVisible(isAuth);
+    }
+    if (m_connectedSummary != nullptr && isAuth) {
+        m_connectedSummary->setText(
+            QStringLiteral("已连接「%1」。可以直接关闭此窗口，在手机端发起「从电脑初始化」，或在「同步」页同步酒馆数据。")
+                .arg(device_name()));
+    }
+    const bool hasStagedTasks = m_staged_tasks != nullptr && m_staged_tasks->count() > 0;
+    if (m_transferToggle != nullptr) {
+        m_transferToggle->setVisible(isAuth || hasStagedTasks);
+    }
+    if (m_transferPanel != nullptr && !isAuth && !hasStagedTasks && !m_transferToggle->isChecked()) {
+        m_transferPanel->hide();
     }
     if (m_authorization != nullptr) {
         if (authenticated()) {

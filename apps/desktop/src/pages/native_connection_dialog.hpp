@@ -154,6 +154,13 @@ private:
     QProgressBar* m_receive_progress;
     QLabel* m_code;
     QLabel* m_diagnostics;
+    Card* m_deviceCard = nullptr;
+    QWidget* m_manualBox = nullptr;
+    Card* m_confirmCard = nullptr;
+    Card* m_connectedCard = nullptr;
+    QLabel* m_connectedSummary = nullptr;
+    Button* m_transferToggle = nullptr;
+    QWidget* m_transferPanel = nullptr;
 
     // §14 serve side: share records, the shared source and task records are
     // owned by the dialog and attached to the live session only.

@@ -113,49 +113,96 @@ fun ComputerInitializationContent(
             onToggleJobs = { showJobs = !showJobs },
         )
     } else {
-        SectionHeader("来源电脑")
+        val step1Done = connected
+        val step2Ready = connected && available && selected != null && !live.waitingDesktopStop
+        val step3Done = live.phase == "ready_for_import"
+
+        SectionHeader("初始化步骤")
         ListGroup {
             ListRow(
-                title = if (connected) node.peerName(status.connectedPeer) else "未连接电脑",
-                subtitle = selected?.label?.takeIf { it.isNotBlank() },
+                title = "1. 连接电脑",
+                subtitle = if (connected) {
+                    "已连接 ${node.peerName(status.connectedPeer)}"
+                } else {
+                    "点此开启局域网发现，然后在电脑端「连接手机」选择本机"
+                },
+                onClick = onOpenDevices,
                 trailing = {
                     StateChip(
-                        text = if (connected) "已连接" else "未连接",
-                        tone = if (connected) StatusTone.Connected else StatusTone.Idle,
+                        text = if (step1Done) "已完成" else "去连接",
+                        tone = if (step1Done) StatusTone.Connected else StatusTone.Idle,
                     )
                 },
             )
             RowDivider()
-            ListRow(
-                title = "管理电脑连接",
-                onClick = onOpenDevices,
-                trailing = { TrailingChevron() },
-            )
-            if (connected && selected == null) {
-                RowDivider()
-                ListRow(
-                    title = "重新读取电脑酒馆",
-                    onClick = if (available && !busy && submitted.isEmpty()) onRefreshSource else null,
-                    trailing = { TrailingChevron() },
-                )
+            val step2Subtitle = when {
+                !connected -> "连接电脑后自动检测电脑端酒馆"
+                !peerSupportsBootstrap -> "请先升级电脑端 ST-Sync"
+                !peerSupportsScope -> "请先在电脑端配置酒馆目录"
+                live.waitingDesktopStop -> "请先在电脑端「酒馆」页停止酒馆，再继续"
+                selected != null -> selected.label.ifBlank { "已检测到电脑端酒馆，可开始传输" }
+                else -> "未读取到电脑端酒馆，点此重新检测"
             }
+            val step2Tone = when {
+                step2Ready -> StatusTone.Connected
+                connected && (!peerSupportsBootstrap || !peerSupportsScope || live.waitingDesktopStop) -> StatusTone.Waiting
+                else -> StatusTone.Idle
+            }
+            val step2Chip = when {
+                step2Ready -> "已就绪"
+                live.waitingDesktopStop -> "需停止酒馆"
+                connected && (!peerSupportsBootstrap || !peerSupportsScope) -> "未就绪"
+                connected -> "重测"
+                else -> "等待中"
+            }
+            ListRow(
+                title = "2. 准备电脑端酒馆",
+                subtitle = step2Subtitle,
+                onClick = if (connected && selected == null && available && !busy && submitted.isEmpty()) onRefreshSource else null,
+                trailing = { StateChip(text = step2Chip, tone = step2Tone) },
+            )
+            RowDivider()
+            val step3Subtitle = when {
+                step3Done -> "文件已校验完成，点击下方按钮导入到手机酒馆"
+                live.waitingDesktopApproval -> "请在电脑弹出的确认框中点击「允许本次初始化」"
+                busy -> "正在从电脑复制酒馆文件，请保持双方网络畅通"
+                else -> "点击下方按钮发起请求，并在电脑端弹窗点「允许本次初始化」"
+            }
+            val step3Chip = when {
+                step3Done -> "待导入"
+                live.waitingDesktopApproval -> "待电脑允许"
+                busy -> "传输中"
+                else -> "未开始"
+            }
+            val step3Tone = when {
+                step3Done -> StatusTone.Connected
+                live.waitingDesktopApproval || busy -> StatusTone.Waiting
+                else -> StatusTone.Idle
+            }
+            ListRow(
+                title = "3. 电脑确认并传输",
+                subtitle = step3Subtitle,
+                trailing = { StateChip(text = step3Chip, tone = step3Tone) },
+            )
         }
 
-        when {
-            !connected -> SetupNotice("未连接电脑", "请先在「同步」页连接电脑。")
-            !peerSupportsBootstrap -> SetupNotice("电脑端需要更新", "请升级电脑端后重试。", warning = true)
-            !peerSupportsScope -> SetupNotice("电脑端未就绪", "请先在电脑端配置酒馆目录。", warning = true)
-            live.waitingDesktopStop -> SetupNotice("请先停止电脑端酒馆", "停止后点击开始。", warning = true)
-            live.waitingDesktopApproval -> SetupNotice("等待电脑端确认", "请在电脑上点击「允许本次初始化」。")
-            live.jobId.isEmpty() && live.phase == "failed" -> SetupNotice("未能开始", UserErrors.message(live.detail), warning = true)
+        if (live.jobId.isEmpty() && live.phase == "failed") {
+            SetupNotice("未能开始", UserErrors.message(live.detail), warning = true)
         }
 
-        GlassPrimaryButton(
-            text = "开始从电脑初始化",
-            onClick = { startSync() },
-            enabled = available && selected != null && !busy && submitted.isEmpty(),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (live.phase != "ready_for_import") {
+            GlassPrimaryButton(
+                text = when {
+                    !connected -> "先去连接电脑"
+                    live.waitingDesktopApproval -> "等待电脑端允许…"
+                    busy -> "正在接收酒馆文件…"
+                    else -> "开始从电脑初始化"
+                },
+                onClick = { if (!connected) onOpenDevices() else startSync() },
+                enabled = !connected || (available && selected != null && !busy && submitted.isEmpty()),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         if (live.jobId.isNotEmpty()) {
             val errorPhase = live.phase in setOf("failed", "interrupted", "cancelled", "persistence_failed",
