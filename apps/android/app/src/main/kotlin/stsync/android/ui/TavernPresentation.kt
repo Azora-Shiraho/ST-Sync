@@ -285,9 +285,13 @@ internal fun TavernHomeSummary(
                             strokeWidth = 2.dp,
                             color = if (enabled) palette.onAccent else palette.disabledText,
                         )
+                    } else if (running) {
+                        OpenExternalIcon(
+                            color = if (enabled) palette.onAccent else palette.disabledText,
+                        )
                     } else {
                         MorphPlayStopIcon(
-                            running = running,
+                            running = false,
                             color = if (enabled) palette.onAccent else palette.disabledText,
                         )
                     }
@@ -302,6 +306,28 @@ internal fun TavernHomeSummary(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun OpenExternalIcon(
+    color: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier.size(16.dp),
+) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.13f
+        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        // Open box (left, bottom, partial top & right)
+        drawLine(color, Offset(w * 0.46f, h * 0.22f), Offset(w * 0.20f, h * 0.22f), stroke, cap)
+        drawLine(color, Offset(w * 0.20f, h * 0.22f), Offset(w * 0.20f, h * 0.80f), stroke, cap)
+        drawLine(color, Offset(w * 0.20f, h * 0.80f), Offset(w * 0.78f, h * 0.80f), stroke, cap)
+        drawLine(color, Offset(w * 0.78f, h * 0.80f), Offset(w * 0.78f, h * 0.54f), stroke, cap)
+        // Diagonal arrow pointing top-right
+        drawLine(color, Offset(w * 0.46f, h * 0.54f), Offset(w * 0.82f, h * 0.18f), stroke, cap)
+        drawLine(color, Offset(w * 0.58f, h * 0.18f), Offset(w * 0.82f, h * 0.18f), stroke, cap)
+        drawLine(color, Offset(w * 0.82f, h * 0.18f), Offset(w * 0.82f, h * 0.42f), stroke, cap)
     }
 }
 

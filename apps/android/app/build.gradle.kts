@@ -108,6 +108,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField("boolean", "PAIRED_WHOLE_ENABLED", "true")
+        }
         create("betaQa") {
             initWith(getByName("debug"))
             buildConfigField("boolean", "ISOLATED_CONTINUITY_CANDIDATE", "true")
