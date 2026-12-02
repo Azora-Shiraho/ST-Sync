@@ -626,16 +626,28 @@ QString Theme::styleSheet() const {
                  .arg(hex(t.surfaceRaised), hex(t.textPrimary), hex(t.borderStrong), radius);
 
     // Text inputs and pickers.
-    const QString inputSelector = QStringLiteral(
-        "QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox");
+    const QStringList inputTypes = {
+        QStringLiteral("QLineEdit"),   QStringLiteral("QPlainTextEdit"),
+        QStringLiteral("QTextEdit"),   QStringLiteral("QSpinBox"),
+        QStringLiteral("QDoubleSpinBox"), QStringLiteral("QComboBox"),
+    };
+    const QString inputSelector = inputTypes.join(QStringLiteral(", "));
+    QStringList focusSelectors;
+    QStringList disabledSelectors;
+    for (const QString& type : inputTypes) {
+        focusSelectors.append(type + QStringLiteral(":focus"));
+        disabledSelectors.append(type + QStringLiteral(":disabled"));
+    }
     sheet += QStringLiteral("%1 { background: %2; color: %3; border: 1px solid %4;"
                             " border-radius: %5; padding: 5px 8px;"
                             " selection-background-color: %6; selection-color: %7; }\n")
                  .arg(inputSelector, hex(t.surface), hex(t.textPrimary), hex(t.border), radius,
                       hex(t.selection), hex(t.selectionText));
-    sheet += QStringLiteral("%1:focus { border: 1px solid %2; }\n").arg(inputSelector, hex(t.focus));
-    sheet += QStringLiteral("%1:disabled { color: %2; background: %3; }\n")
-                 .arg(inputSelector, hex(t.textDisabled), hex(t.surfaceSunken));
+    sheet += QStringLiteral("%1 { border: 1px solid %2; }\n")
+                 .arg(focusSelectors.join(QStringLiteral(", ")), hex(t.focus));
+    sheet += QStringLiteral("%1 { color: %2; background: %3; border: 1px solid %4; }\n")
+                 .arg(disabledSelectors.join(QStringLiteral(", ")), hex(t.textDisabled),
+                      hex(t.surfaceSunken), hex(t.border));
     sheet += QStringLiteral("QComboBox::drop-down { border: none; width: 20px; }\n");
     sheet += QStringLiteral("QComboBox QAbstractItemView { background: %1; color: %2;"
                             " border: 1px solid %3; border-radius: 10px; padding: 4px;"

@@ -871,14 +871,17 @@ QWidget* SyncPage::buildSecondaryView(const QString& title, Button** back) {
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(theme.scaled(t.spaceMd));
     auto* header = new QWidget(view);
-    auto* headerLayout = new FlowLayout(header);
-    headerLayout->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceLg),
+    auto* headerLayout = new QHBoxLayout(header);
+    headerLayout->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceMd),
                                      theme.scaled(t.contentMargin), 0);
     headerLayout->setSpacing(theme.scaled(t.spaceSm));
-    *back = new Button(QStringLiteral("返回设备与同步"), header);
+    *back = new Button(QStringLiteral("← 返回"), header);
     (*back)->setVariant(Button::Variant::kGhost);
-    headerLayout->addWidget(*back);
-    headerLayout->addWidget(new Label(title, TextRole::kSection, header));
+    (*back)->setCompact(true);
+    (*back)->setFocusPolicy(Qt::ClickFocus);
+    headerLayout->addWidget(*back, 0, Qt::AlignVCenter);
+    headerLayout->addWidget(new Label(title, TextRole::kSection, header), 0, Qt::AlignVCenter);
+    headerLayout->addStretch(1);
     layout->addWidget(header);
     return view;
 }
@@ -1654,9 +1657,11 @@ void SyncPage::setRecoveryNotes(const QStringList& notes) {
     if (m_recoveryCard == nullptr) {
         return;
     }
+    const bool actionable = !notes.isEmpty() &&
+        !(notes.size() == 1 && notes.first().contains(QStringLiteral("无需恢复")));
     m_recoveryText->setContent(notes.join(QLatin1Char('\n')));
     m_recoveryTitle->setText(QStringLiteral("启动事务恢复（%1 条）").arg(notes.size()));
-    m_recoveryCard->setVisible(!notes.isEmpty());
+    m_recoveryCard->setVisible(actionable);
     refreshColumnGeometry();
 }
 
