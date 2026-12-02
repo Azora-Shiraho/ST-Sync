@@ -111,7 +111,7 @@ fun EmbeddedSettingsPage(
             if (generation != operations.recoveryGeneration || operations.recoveryChecking) return
             setupHistoryLoaded = false
             sourceSwitchRecoveryNeeded = true
-            operations.notice = error.message ?: "无法确认安装任务和恢复记录，原文件已保留。"
+            operations.notice = error.message ?: "无法读取安装记录，请重试。"
         }
     }
 
@@ -151,7 +151,7 @@ fun EmbeddedSettingsPage(
         if (operations.busy || !operations.recoveryChecked) return null
         return try { create().also { launchTask(it) }.id }
         catch (error: Exception) {
-            operations.notice = error.message ?: "无法创建安装任务，原文件和记录已保留。"
+            operations.notice = error.message ?: "无法创建安装任务，请重试。"
             null
         }
     }
@@ -251,7 +251,7 @@ fun EmbeddedSettingsPage(
                 operations.recoveryError = "安装记录核对已中断，原文件保留。请重试。"
                 throw error
             } catch (error: Exception) {
-                operations.recoveryError = error.message?.takeIf { it.isNotBlank() } ?: "无法核对安装记录，原文件已保留。"
+                operations.recoveryError = error.message?.takeIf { it.isNotBlank() } ?: "无法读取安装记录。"
             } finally {
                 operations.recoveryGeneration++
                 operations.recoveryChecking = false
@@ -680,7 +680,7 @@ fun EmbeddedSettingsPage(
                             onClick = if (!operations.busy && operations.recoveryChecked) ({
                                 launchNewTask {
                                     manager.requestLocalChangeConfirmation(task.id)
-                                    requireNotNull(manager.store.get(task.id)) { "任务记录已失效，原文件已保留" }
+                                    requireNotNull(manager.store.get(task.id)) { "任务记录已失效，请重新开始" }
                                 }
                             }) else null,
                             trailing = { TrailingChevron() },
@@ -693,7 +693,7 @@ fun EmbeddedSettingsPage(
                             title = if (requiresSafReimport) "重新选择来源并导入" else "继续此任务",
                             onClick = if (!operations.busy && operations.recoveryChecked && (!requiresSafReimport || !sourceSwitchRecoveryNeeded)) ({
                                 if (requiresSafReimport) openFolderSource()
-                                else launchNewTask { requireNotNull(manager.resume(task.id, githubMirror, npmRegistry)) { "任务记录已失效，原文件已保留" } }
+                                else launchNewTask { requireNotNull(manager.resume(task.id, githubMirror, npmRegistry)) { "任务记录已失效，请重新开始" } }
                             }) else null,
                             trailing = { TrailingChevron() },
                         )
@@ -706,7 +706,7 @@ fun EmbeddedSettingsPage(
                                 operations.busy = true
                                 scope.launch {
                                     try { manager.restoreRecovery(task.recoveryPath); operations.notice = "已恢复更新前版本。" }
-                                    catch (error: Exception) { operations.notice = error.message ?: "恢复失败，当前文件已保留。" }
+                                    catch (error: Exception) { operations.notice = error.message ?: "恢复失败，请重试。" }
                                     finally { operations.busy = false; refreshSetupHistory() }
                                 }
                             }) else null,

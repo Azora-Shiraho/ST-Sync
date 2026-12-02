@@ -799,7 +799,7 @@ bool SetupDialog::importFromPhone() {
         }
         if (!entries.isEmpty()) {
             m_peerPathField->setError(
-                QStringLiteral("目标已有内容，现场已保留。请预览后选择空目录：%1")
+                QStringLiteral("目标目录不为空，请换一个空目录：%1")
                     .arg(preview.join(QStringLiteral("、"))));
             updateNavigation();
             return false;
@@ -1033,7 +1033,7 @@ bool SetupDialog::importVerifiedPhone(const QString& requested, const QString& r
     if (!scan.ok() || detection.candidates.empty()) {
         m_peerPill->setStatus(Icon::kAlert, QStringLiteral("接收内容尚未组成完整酒馆目录"),
                               StatusPill::Tone::kWarning);
-        m_peerPathField->setError(QStringLiteral("暂存内容缺少完整酒馆入口，目标未修改。"
+        m_peerPathField->setError(QStringLiteral("接收到的酒馆文件不完整，缺少入口文件。"
                                                  "返回连接窗口接收剩余文件后重试。"));
         updateNavigation();
         return false;
@@ -1045,7 +1045,7 @@ bool SetupDialog::importVerifiedPhone(const QString& requested, const QString& r
         const QFileInfoList entries = QDir(requested).entryInfoList(
             QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
         if (QFileInfo(requested).isSymLink() || !entries.isEmpty() || !QDir().rmdir(requested)) {
-            m_peerPathField->setError(QStringLiteral("导入期间目标出现了内容，现场已保留。请复查后选择空目录。"));
+            m_peerPathField->setError(QStringLiteral("目标目录不为空，请换一个空目录重试。"));
             updateNavigation();
             return false;
         }
@@ -1220,7 +1220,7 @@ void SetupDialog::applyDetectionResult() {
     if (scan.cancelled) {
         m_session = Session::kIdle;
         m_cancelled = true;
-        setProgressText(QStringLiteral("检测已取消，未写入任何档案。"));
+        setProgressText(QStringLiteral("已取消检测"));
         return;
     }
 
@@ -1507,10 +1507,9 @@ void SetupDialog::cancelDetection() {
     m_session = Session::kIdle;
     m_cancelled = true;
     m_pollTimer->stop();
-    setProgressText(QStringLiteral("检测已取消，未写入任何档案；可重新选择目录后再检测。"));
+    setProgressText(QStringLiteral("已取消检测，可重新选择目录。"));
     if (m_resultText != nullptr) {
-        m_resultText->setContent(
-            QStringLiteral("检测已取消。\n未修改任何目录内容，未写入任何档案。"));
+        m_resultText->setContent(QStringLiteral("已取消检测。"));
     }
     m_candidates.clear();
     m_detection = core::DetectionResult{};

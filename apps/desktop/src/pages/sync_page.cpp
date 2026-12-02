@@ -482,7 +482,7 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
                                            theme.scaled(t.contentMargin), theme.scaled(t.spaceMd));
     auto* legacyCard = new Card(legacyContent);
     legacyCard->setPadded(true);
-    auto* legacyNotice = new Label(QStringLiteral("仅从旧版客户端接收文件到暂存区，不会覆盖酒馆资料。"),
+    auto* legacyNotice = new Label(QStringLiteral("接收旧版客户端发来的文件。"),
                                    TextRole::kBody, legacyCard);
     legacyNotice->setWordWrap(true);
     legacyCard->body()->addWidget(legacyNotice);
@@ -1324,7 +1324,8 @@ void SyncPage::setController(SyncController* controller) {
     });
     connect(m_controller, &SyncController::executionStarted, this, [this, bound](const QString& taskId) {
         if (!bound || m_controller != bound.data()) return;
-        setProgress(QStringLiteral("正在执行前复核（任务 %1），尚未写入…").arg(taskId));
+        Q_UNUSED(taskId);
+        setProgress(QStringLiteral("正在核对同步内容…"));
     });
     connect(m_controller, &SyncController::executionVerificationProgress, this,
             [this, bound](int done, int total, const QString& path) {

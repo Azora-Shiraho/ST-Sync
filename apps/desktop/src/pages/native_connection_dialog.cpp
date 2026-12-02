@@ -337,7 +337,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_staged_card->setObjectName(QStringLiteral("nativeStagedTasksCard"));
     m_staged_card->body()->addWidget(new SectionHeader(
         QStringLiteral("电脑上的已接收资料"),
-        QStringLiteral("已校验暂存仍未写入酒馆"), nullptr, m_staged_card));
+        QStringLiteral("待导入酒馆"), nullptr, m_staged_card));
     m_staged_card->body()->addWidget(new Divider(m_staged_card));
     m_staged_status = new Label(QStringLiteral("暂无已校验暂存。"), TextRole::kBody,
                                 m_staged_card);
@@ -991,7 +991,7 @@ void NativeConnectionDialog::resumeAfterCancelledExit() {
     m_applicationClosing = false;
     const bool discoveryRestored = !m_discoveryBeforeExit || startDiscovery();
     m_report = m_connectionBeforeExit
-        ? QStringLiteral("已取消退出。原连接已断开，请选择设备重新连接；已取消的任务不会自动重启。")
+        ? QStringLiteral("连接已断开，可重新选择手机。")
         : QStringLiteral("已取消退出，可继续使用。");
     if (!discoveryRestored) m_report += QStringLiteral(" 自动恢复设备发现失败，可点击“查找附近设备”重试或手动连接。");
     m_discoveryBeforeExit = false;
@@ -1328,7 +1328,7 @@ void NativeConnectionDialog::refreshStagedTasks() {
         m_staged_tasks->hide();
     } else {
         m_staged_status->setText(
-            QStringLiteral("%1 项已校验暂存，尚未写入酒馆。选择一项后查看目标和保存条件。")
+            QStringLiteral("有 %1 项已接收内容，选择一项即可同步到酒馆。")
                 .arg(verified.size()));
         m_staged_tasks->show();
     }
@@ -1698,7 +1698,7 @@ void NativeConnectionDialog::refreshDisplay() {
             }
         }
         else if (!m_session->received_path().isEmpty())
-            m_file_status->setText(QStringLiteral("文件已校验并暂存。接收位置：%1\n文件尚未写入酒馆资料。").arg(m_destination));
+            m_file_status->setText(QStringLiteral("已接收到：%1").arg(m_destination));
         else if (m_batch_result.isEmpty())
             m_file_status->setText(m_destination.isEmpty() ? QStringLiteral("请先在手机上选择同步内容，再选择电脑接收位置。") :
                 QStringLiteral("接收位置：%1\n请选择要接收的文件。").arg(m_destination));

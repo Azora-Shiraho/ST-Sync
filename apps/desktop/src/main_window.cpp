@@ -730,9 +730,8 @@ void MainWindow::buildUi() {
             }
         }
         m_tasks->updateTask(id, TaskState::kCancelled, 0,
-                            QStringLiteral("已取消：清理自己创建的进程，未写入业务状态"),
-                            QStringLiteral("任务 %1 已取消。\n未修改任何目录内容；可恢复阶段已保留。")
-                                .arg(id));
+                            QStringLiteral("已取消"),
+                            QStringLiteral("任务 %1 已取消。").arg(id));
     });
     // Float TaskCenter as a bottom overlay over rightColumn so expanding/collapsing
     // never relayouts the page stack or scroll areas above it.

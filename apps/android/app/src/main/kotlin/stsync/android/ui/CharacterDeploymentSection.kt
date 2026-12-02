@@ -82,7 +82,7 @@ fun CharacterDeploymentSection(taskId: String) {
                             busy = true
                             runCatching { CharacterDeploymentCoordinator(context, host).preview(taskId, settingsResolutions = updated) }
                                 .onSuccess { preview = it; confirmed = false; message = "" }
-                                .onFailure { message = "预览失败，暂存已保留" }
+                                .onFailure { message = "预览失败，请重试" }
                             busy = false
                         }
                     },
@@ -97,7 +97,7 @@ fun CharacterDeploymentSection(taskId: String) {
                             busy = true
                             runCatching { CharacterDeploymentCoordinator(context, host).preview(taskId, settingsResolutions = updated) }
                                 .onSuccess { preview = it; confirmed = false; message = "" }
-                                .onFailure { message = "预览失败，暂存已保留" }
+                                .onFailure { message = "预览失败，请重试" }
                             busy = false
                         }
                     },
@@ -122,7 +122,7 @@ fun CharacterDeploymentSection(taskId: String) {
                         message = if (it.reloaded) "已写入并重新加载" else "已写入并核验"
                         preview = null
                         confirmed = false
-                    }.onFailure { message = "写入未完成，暂存与备份已保留" }
+                    }.onFailure { message = "导入失败，请重试" }
                     busy = false
                 }
             }

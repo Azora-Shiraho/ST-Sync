@@ -337,7 +337,7 @@ internal fun ComputerInitializationOverview(
     onToggleJobs: () -> Unit,
 ) {
     val palette = LocalGlassPalette.current
-    SetupNotice("完整初始化暂不可用", "当前手机的正式初始化尚未开放。连接电脑不会自动传输或安装，也不会使用旧版逐文件接收代替。",
+    SetupNotice("暂不支持初始化", "当前版本暂不支持从电脑初始化。",
         modifier = Modifier.testTag("computer-initialization-unavailable"))
     SetupFact("当前电脑连接", connection)
     Text(capabilityDetail, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
