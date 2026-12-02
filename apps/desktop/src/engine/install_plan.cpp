@@ -746,7 +746,14 @@ TavernDetection detect_tavern_directory(const fs::path& selected_directory) {
         return fs::is_regular_file(path / "server.js", ec) &&
                fs::is_regular_file(path / "package.json", ec);
     };
+    const auto lower = [](std::string text) {
+        for (char& c : text) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+        }
+        return text;
+    };
     for (const auto& candidate : {selected_directory, selected_directory / "SillyTavern",
+                                  selected_directory / "SillyTavern-Launcher" / "SillyTavern",
                                   selected_directory / "Launcher" / "SillyTavern"}) {
         if (valid(candidate)) {
             result.instance_directory = candidate;
@@ -755,23 +762,40 @@ TavernDetection detect_tavern_directory(const fs::path& selected_directory) {
     }
     std::error_code code;
     if (result.instance_directory.empty()) {
-        fs::directory_iterator it(selected_directory, code), end;
-        for (; !code && it != end; it.increment(code)) {
-            if (it->is_directory(code) && valid(it->path())) {
-                if (!result.instance_directory.empty()) return {};
-                result.instance_directory = it->path();
+        // Breadth-first scan up to 3 subdirectory levels so wrapper folders
+        // (e.g. DataSpace/SillyTavern-Launcher/SillyTavern) are found while
+        // keeping the user's selected folder as data_space_root.
+        const auto should_skip = [&](const fs::path& dir) {
+            const std::string name = lower(path_to_utf8(dir.filename()));
+            return name.empty() || name[0] == '.' || name == "node_modules" ||
+                   name == "backups" || name == "_sync-report" || name == "public" ||
+                   name == "data" || name == "plugins" || name == "src" || name == "tests";
+        };
+        std::vector<fs::path> frontier{selected_directory};
+        for (int depth = 1; depth <= 3 && result.instance_directory.empty() && !frontier.empty(); ++depth) {
+            std::vector<fs::path> next_frontier;
+            for (const fs::path& parent_dir : frontier) {
+                std::error_code it_ec;
+                fs::directory_iterator it(parent_dir, it_ec), end;
+                for (; !it_ec && it != end; it.increment(it_ec)) {
+                    std::error_code dir_ec;
+                    if (!it->is_directory(dir_ec) || dir_ec) continue;
+                    const fs::path child = it->path();
+                    if (should_skip(child)) continue;
+                    if (valid(child)) {
+                        if (!result.instance_directory.empty()) return {};
+                        result.instance_directory = child;
+                    } else if (depth < 3) {
+                        next_frontier.push_back(child);
+                    }
+                }
             }
+            frontier = std::move(next_frontier);
         }
-        if (code || result.instance_directory.empty()) return {};
+        if (result.instance_directory.empty()) return {};
     }
     result.valid = true;
     const auto parent = result.instance_directory.parent_path();
-    const auto lower = [](std::string text) {
-        for (char& c : text) {
-            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
-        }
-        return text;
-    };
     fs::directory_iterator it(parent, code), end;
     for (; !code && it != end; it.increment(code)) {
         const auto name = lower(path_to_utf8(it->path().filename()));
