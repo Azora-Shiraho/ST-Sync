@@ -25,6 +25,7 @@ struct TaskStageEntry {
     QString title;
     TaskState state = TaskState::kQueued;
     QString detail;
+    qint64 updatedAtMs = 0;
 };
 
 struct TaskEntry {
@@ -37,6 +38,9 @@ struct TaskEntry {
     QVector<TaskStageEntry> stages;
     QString errorStep;
     QString errorCode;
+    qint64 startedAtMs = 0;
+    qint64 finishedAtMs = 0;
+    QStringList eventLog;
 };
 
 // One row of the task area: status text, icon, progress and a result entry.

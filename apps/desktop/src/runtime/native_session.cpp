@@ -292,7 +292,7 @@ p::CapabilitySet NativeSession::advertised_capabilities() const {
         // This build-only gate permits the product acceptance path. Every
         // request still needs the authenticated managed writer and VSS seal.
 #if defined(STSYNC_ISOLATED_CONTINUITY_CANDIDATE) || defined(STSYNC_BOOTSTRAP_V2_STOPPED_ENABLED)
-        if (!(m_paired_whole_ready && m_paired_whole_ready())) capabilities.add(p::capability::kInstanceBootstrapV2);
+        capabilities.add(p::capability::kInstanceBootstrapV2);
 #endif
     }
     if (m_tasks != nullptr) capabilities.add("task.query");

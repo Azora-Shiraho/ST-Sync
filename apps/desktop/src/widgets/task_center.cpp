@@ -13,6 +13,7 @@
 #include <QProgressBar>
 #include <QScrollArea>
 #include <QShowEvent>
+#include <QSysInfo>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -362,28 +363,60 @@ private:
 
     QString buildDiagnosticText() const {
         QStringList lines;
-        lines.append(QStringLiteral("任务：%1 (%2)").arg(m_snapshot.title, m_snapshot.id));
-        lines.append(QStringLiteral("状态：%1").arg(visualFor(m_snapshot.state).text));
-        if (!m_snapshot.errorStep.isEmpty()) {
-            lines.append(QStringLiteral("出错步骤：%1").arg(m_snapshot.errorStep));
+        lines.append(QStringLiteral("=== ST-Sync 任务诊断报告 ==="));
+        lines.append(QStringLiteral("导出时间：%1").arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs)));
+        lines.append(QStringLiteral("应用版本：%1").arg(QStringLiteral(STSYNC_DESKTOP_VERSION)));
+        lines.append(QStringLiteral("运行环境：%1 / Qt %2 (%3)")
+                         .arg(QSysInfo::prettyProductName(), QString::fromLatin1(qVersion()),
+                              QSysInfo::currentCpuArchitecture()));
+        lines.append(QString());
+        lines.append(QStringLiteral("任务标题：%1").arg(m_snapshot.title));
+        lines.append(QStringLiteral("任务标识：%1").arg(m_snapshot.id));
+        lines.append(QStringLiteral("当前状态：%1（进度 %2%）")
+                         .arg(visualFor(m_snapshot.state).text)
+                         .arg(m_snapshot.progress < 0 ? QStringLiteral("不定")
+                                                      : QString::number(m_snapshot.progress)));
+        if (m_snapshot.startedAtMs > 0) {
+            const QDateTime startDt = QDateTime::fromMSecsSinceEpoch(m_snapshot.startedAtMs);
+            const qint64 endMs = m_snapshot.finishedAtMs > 0 ? m_snapshot.finishedAtMs
+                                                             : QDateTime::currentMSecsSinceEpoch();
+            const double elapsedSec = std::max(0.0, static_cast<double>(endMs - m_snapshot.startedAtMs) / 1000.0);
+            lines.append(QStringLiteral("开始时间：%1（耗时 %2 s）")
+                             .arg(startDt.toString(Qt::ISODateWithMs))
+                             .arg(elapsedSec, 0, 'f', 2));
         }
         const QString rawErr = !m_snapshot.resultText.isEmpty() ? m_snapshot.resultText : m_snapshot.detail;
         if (m_snapshot.state == TaskState::kFailed || !m_snapshot.errorCode.isEmpty()) {
             const auto classified = classify_user_error(rawErr);
             const QString code = !m_snapshot.errorCode.isEmpty() ? m_snapshot.errorCode : classified.code;
-            lines.append(QStringLiteral("故障代码：%1").arg(code));
-        }
-        if (!rawErr.isEmpty()) {
-            lines.append(QStringLiteral("详细信息：%1").arg(rawErr));
+            lines.append(QString());
+            lines.append(QStringLiteral("故障代码：%1（分类：%2）").arg(code, classified.rule));
+            if (!m_snapshot.errorStep.isEmpty()) {
+                lines.append(QStringLiteral("出错步骤：%1").arg(m_snapshot.errorStep));
+            }
+            if (!rawErr.isEmpty()) {
+                lines.append(QStringLiteral("原始错误：%1").arg(rawErr));
+            }
         }
         if (!m_snapshot.stages.isEmpty()) {
-            lines.append(QStringLiteral("执行步骤："));
+            lines.append(QString());
+            lines.append(QStringLiteral("步骤状态："));
             for (int i = 0; i < m_snapshot.stages.size(); ++i) {
                 const auto& s = m_snapshot.stages.at(i);
-                lines.append(QStringLiteral("  %1. [%2] %3 %4")
+                const QString ts = s.updatedAtMs > 0
+                                       ? QDateTime::fromMSecsSinceEpoch(s.updatedAtMs).toString(QStringLiteral("HH:mm:ss.zzz"))
+                                       : QStringLiteral("--:--:--.---");
+                lines.append(QStringLiteral("  %1. [%2] [%3] %4 (%5) %6")
                                  .arg(i + 1)
-                                 .arg(visualFor(s.state).text, s.title, s.detail)
+                                 .arg(ts, visualFor(s.state).text, s.title, s.id, s.detail)
                                  .trimmed());
+            }
+        }
+        if (!m_snapshot.eventLog.isEmpty()) {
+            lines.append(QString());
+            lines.append(QStringLiteral("事件时间线（最近 %1 条）：").arg(m_snapshot.eventLog.size()));
+            for (const QString& ev : m_snapshot.eventLog) {
+                lines.append(QStringLiteral("  ") + ev);
             }
         }
         return lines.join(QLatin1Char('\n'));
@@ -818,10 +851,17 @@ void TaskCenter::addTask(const TaskEntry& entry) {
         refreshSummary();
         return;
     }
-    auto* row = new TaskRow(entry, m_list);
+    TaskEntry storedEntry = entry;
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (storedEntry.startedAtMs == 0) storedEntry.startedAtMs = nowMs;
+    storedEntry.eventLog.append(
+        QStringLiteral("[%1] 创建任务：%2 (%3)")
+            .arg(QDateTime::fromMSecsSinceEpoch(nowMs).toString(QStringLiteral("HH:mm:ss.zzz")),
+                 storedEntry.title, storedEntry.detail));
+    auto* row = new TaskRow(storedEntry, m_list);
     m_listLayout->insertWidget(m_listLayout->count() - 1, row);
     m_rows.append(row);
-    m_entries.append(entry);
+    m_entries.append(storedEntry);
     connect(row->cancelButton(), &QAbstractButton::clicked, this,
             [this, id = entry.id] { emit cancelRequested(id); });
     connect(row->resultButton(), &QAbstractButton::clicked, this, [this, id = entry.id] {
@@ -839,6 +879,8 @@ void TaskCenter::updateTask(const QString& id, TaskState state, int progress, co
         if (stored.id != id) {
             continue;
         }
+        const bool stateChanged = stored.state != state;
+        const bool detailChanged = !detail.isEmpty() && stored.detail != detail;
         stored.state = state;
         stored.progress = progress;
         if (!detail.isEmpty()) {
@@ -846,6 +888,23 @@ void TaskCenter::updateTask(const QString& id, TaskState state, int progress, co
         }
         if (!resultText.isEmpty()) {
             stored.resultText = resultText;
+        }
+        const bool terminal = state == TaskState::kSucceeded || state == TaskState::kFailed ||
+                              state == TaskState::kCancelled || state == TaskState::kRetryNeeded;
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        if (terminal && stored.finishedAtMs == 0) {
+            stored.finishedAtMs = nowMs;
+        }
+        if (stateChanged || detailChanged) {
+            const QString line = QStringLiteral("[%1] 状态=%2 进度=%3 %4")
+                                     .arg(QDateTime::fromMSecsSinceEpoch(nowMs).toString(QStringLiteral("HH:mm:ss.zzz")),
+                                          visualFor(state).text)
+                                     .arg(progress)
+                                     .arg(!resultText.isEmpty() ? resultText : stored.detail);
+            if (stored.eventLog.isEmpty() || stored.eventLog.last() != line) {
+                stored.eventLog.append(line);
+                if (stored.eventLog.size() > 80) stored.eventLog.removeFirst();
+            }
         }
         if (row != nullptr) {
             row->setEntry(stored);
@@ -869,10 +928,14 @@ void TaskCenter::updateTaskStage(const QString& id, const QString& stageId, cons
                                  TaskState state, const QString& detail) {
     for (TaskEntry& stored : m_entries) {
         if (stored.id != id) continue;
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
         bool found = false;
         for (TaskStageEntry& s : stored.stages) {
             if (s.id == stageId) {
                 if (!stageTitle.isEmpty()) s.title = stageTitle;
+                if (s.state != state || (!detail.isEmpty() && s.detail != detail)) {
+                    s.updatedAtMs = nowMs;
+                }
                 s.state = state;
                 if (!detail.isEmpty()) s.detail = detail;
                 found = true;
@@ -885,6 +948,7 @@ void TaskCenter::updateTaskStage(const QString& id, const QString& stageId, cons
             added.title = stageTitle.isEmpty() ? stageId : stageTitle;
             added.state = state;
             added.detail = detail;
+            added.updatedAtMs = nowMs;
             stored.stages.append(added);
         }
         if (state == TaskState::kFailed) {
