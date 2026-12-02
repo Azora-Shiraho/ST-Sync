@@ -111,6 +111,78 @@ Icon icon_for_state(TaskStageState state) {
     return Icon::kClock;
 }
 
+struct ResolvedTakeoverPaths {
+    QString instanceDir;
+    QString dataSpaceRoot;
+    bool valid = false;
+};
+
+bool looks_like_tavern_dir(const QString& dirPath) {
+    if (dirPath.isEmpty()) return false;
+    const QDir dir(dirPath);
+    return dir.exists() &&
+           QFileInfo(dir.filePath(QStringLiteral("server.js"))).isFile() &&
+           QFileInfo(dir.filePath(QStringLiteral("package.json"))).isFile();
+}
+
+ResolvedTakeoverPaths resolve_takeover_paths(const QString& rawInput, const Profile& profile) {
+    ResolvedTakeoverPaths out;
+    const QString cleaned = QDir::cleanPath(rawInput.trimmed());
+    if (cleaned.isEmpty() || !QFileInfo(cleaned).isDir()) return out;
+
+    const QString profileRoot = QDir::cleanPath(text_from_utf8(profile.data_space_root));
+    auto withinRoot = [&](const QString& child, const QString& root) -> bool {
+        if (root.isEmpty()) return false;
+        return relative_inside(utf8_from_text(root), utf8_from_text(child)).has_value();
+    };
+
+    // 1. User selected the SillyTavern folder directly.
+    if (looks_like_tavern_dir(cleaned)) {
+        out.instanceDir = QDir::toNativeSeparators(cleaned);
+        out.dataSpaceRoot = QDir::toNativeSeparators(
+            withinRoot(cleaned, profileRoot) ? profileRoot : QFileInfo(cleaned).absolutePath());
+        out.valid = true;
+        return out;
+    }
+
+    // 2. User selected a workspace / launcher parent directory.
+    if (const auto* active = profile.active_instance(); active != nullptr && !profile.data_space_root.empty()) {
+        const QString activeDir = QDir::cleanPath(
+            text_from_utf8(resolve_relative(profile.data_space_root, active->relative_path)));
+        if (withinRoot(activeDir, cleaned) && looks_like_tavern_dir(activeDir)) {
+            out.instanceDir = QDir::toNativeSeparators(activeDir);
+            out.dataSpaceRoot = QDir::toNativeSeparators(cleaned);
+            out.valid = true;
+            return out;
+        }
+    }
+    for (const QString& sub : {QStringLiteral("SillyTavern"), QStringLiteral("Launcher/SillyTavern")}) {
+        const QString candidate = QDir(cleaned).filePath(sub);
+        if (looks_like_tavern_dir(candidate)) {
+            out.instanceDir = QDir::toNativeSeparators(QDir::cleanPath(candidate));
+            out.dataSpaceRoot = QDir::toNativeSeparators(cleaned);
+            out.valid = true;
+            return out;
+        }
+    }
+    const QFileInfoList subdirs =
+        QDir(cleaned).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    QString singleMatch;
+    int matchCount = 0;
+    for (const QFileInfo& sub : subdirs) {
+        if (looks_like_tavern_dir(sub.absoluteFilePath())) {
+            singleMatch = sub.absoluteFilePath();
+            ++matchCount;
+        }
+    }
+    if (matchCount == 1) {
+        out.instanceDir = QDir::toNativeSeparators(QDir::cleanPath(singleMatch));
+        out.dataSpaceRoot = QDir::toNativeSeparators(cleaned);
+        out.valid = true;
+    }
+    return out;
+}
+
 }  // namespace
 
 InstallPage::InstallPage(QWidget* parent) : Page(parent) {
@@ -246,7 +318,6 @@ void InstallPage::buildDetectionCard(QWidget* container, QVBoxLayout* content) {
     m_pathEdit = new QLineEdit(card);
     m_pathEdit->setPlaceholderText(QStringLiteral("酒馆目录路径"));
     m_pathEdit->setAccessibleName(QStringLiteral("酒馆目录"));
-    m_pathEdit->setText(AppSettings::instance().profilePath());
     connect(m_pathEdit, &QLineEdit::textEdited, this, [this] { refresh(); });
     auto* pathRow = new QWidget(card);
     auto* pathLayout = new QHBoxLayout(pathRow);
@@ -425,16 +496,9 @@ void InstallPage::updateSourceVisibility() {
     const bool occupies_directory =
         selectedSource() != InstallSource::kExistingDirectory;
     m_sourceCard->setVisible(hasInstallationContext() && occupies_directory);
-    m_modeField->setHint(selectedSource() == InstallSource::kExistingDirectory
-        ? QStringLiteral("保留已有源码，核对运行条件；缺少依赖时会按安装计划准备。")
-        : selectedSource() == InstallSource::kOfficialGit
-            ? QStringLiteral("获取官方源码并准备本机依赖；开始前请核对目录与来源。")
-            : QStringLiteral("Launcher 安装与自动更新脚本仍在验证，执行结果以真实阶段为准。"));
+    m_modeField->setHint(QString());
     m_commitEdit->setEnabled(occupies_directory);
-    m_commitField->setHint(
-        occupies_directory
-            ? QStringLiteral("固定版本部署时填写完整提交；已有检出会根据它执行检出。")
-            : QStringLiteral("接管已有目录不会改动工作区，因此不使用目标提交。"));
+    m_commitField->setHint(QString());
 }
 
 void InstallPage::chooseFolder() {
@@ -452,9 +516,14 @@ void InstallPage::chooseFolder() {
 void InstallPage::setProfile(const Profile& profile) {
     m_profile = profile;
     const TavernInstance* instance = m_profile.active_instance();
-    if (instance != nullptr && m_pathEdit->text().trimmed().isEmpty()) {
-        m_pathEdit->setText(QDir::toNativeSeparators(
-            text_from_utf8(resolve_relative(m_profile.data_space_root, instance->relative_path))));
+    if (!m_running && instance != nullptr && !m_profile.data_space_root.empty()) {
+        const QString current = QDir::cleanPath(m_pathEdit->text().trimmed());
+        const QString spaceRoot = QDir::cleanPath(text_from_utf8(m_profile.data_space_root));
+        const QString instanceDir = QDir::toNativeSeparators(
+            text_from_utf8(resolve_relative(m_profile.data_space_root, instance->relative_path)));
+        if (current.isEmpty() || QString::compare(current, spaceRoot, Qt::CaseInsensitive) == 0) {
+            m_pathEdit->setText(instanceDir);
+        }
     }
     refresh();
 }
@@ -815,9 +884,17 @@ void InstallPage::startInstall() {
     }
 
     if (request.source == InstallSource::kExistingDirectory) {
-        request.instance_directory = path_from_utf8(utf8_from_text(native_root));
-        request.data_space_root =
-            path_from_utf8(utf8_from_text(QDir::toNativeSeparators(info.absolutePath())));
+        const ResolvedTakeoverPaths resolved = resolve_takeover_paths(native_root, m_profile);
+        if (!resolved.valid) {
+            const QString msg = QStringLiteral("所选目录中未找到酒馆程序（缺少 server.js / package.json），请选择 SillyTavern 目录。");
+            m_pathField->setError(msg);
+            m_pathEdit->setFocus();
+            ToastHost::show(this, QStringLiteral("目录不是有效的酒馆程序"), msg, ToastTone::kWarning);
+            return;
+        }
+        m_pathEdit->setText(resolved.instanceDir);
+        request.instance_directory = path_from_utf8(utf8_from_text(resolved.instanceDir));
+        request.data_space_root = path_from_utf8(utf8_from_text(resolved.dataSpaceRoot));
         request.entry_relative_path = active != nullptr && !active->entry_relative_path.empty()
                                           ? active->entry_relative_path
                                           : std::string("server.js");
@@ -1217,10 +1294,17 @@ void InstallPage::refresh() {
     } else if (!QFileInfo::exists(path)) {
         m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("目录不存在"),
                                    StatusPill::Tone::kDanger);
-    } else if (selectedSource() == InstallSource::kExistingDirectory &&
-               !QFileInfo(path).isDir()) {
-        m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("不是目录"),
-                                   StatusPill::Tone::kDanger);
+    } else if (selectedSource() == InstallSource::kExistingDirectory) {
+        if (!QFileInfo(path).isDir()) {
+            m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("不是目录"),
+                                       StatusPill::Tone::kDanger);
+        } else if (resolve_takeover_paths(path, m_profile).valid) {
+            m_detectionPill->setStatus(Icon::kCheck, QStringLiteral("酒馆可用"),
+                                       StatusPill::Tone::kSuccess);
+        } else {
+            m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("未找到酒馆"),
+                                       StatusPill::Tone::kWarning);
+        }
     } else {
         m_detectionPill->setStatus(Icon::kCheck, QStringLiteral("目录存在"),
                                    StatusPill::Tone::kSuccess);

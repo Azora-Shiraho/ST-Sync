@@ -185,12 +185,27 @@ std::string stage_text(InstallStage stage) { return to_string(stage); }
 // Failure text of one command stage: the stage names itself, and the first
 // available reason is used so the interface can show something actionable.
 QString command_failure_text(const InstallStep& step, const CommandResult& command) {
+    const std::string diagnostic = command.failure + "\n" + command.standard_error + "\n" + command.standard_output;
+    const auto has = [&](const char* value) { return diagnostic.find(value) != std::string::npos; };
+    std::string reason;
+    if (command.timed_out || has("ETIMEDOUT") || has("ECONNRESET")) {
+        reason = "连接超时或中断，请检查网络、代理和下载源后重试。";
+    } else if (has("EPERM") || has("-4048") || has("EACCES") || has("EBUSY")) {
+        reason = "文件被占用或访问受限，请关闭正在使用该目录的酒馆进程，并检查目录权限后重试。";
+    } else if (has("ENOENT") || has("-4058")) {
+        reason = "所需文件或目录不存在，请检查酒馆目录中的 package.json、运行组件和依赖文件是否完整。";
+    } else if (has("EUSAGE") || has("in sync") || has("Missing:") || has("Invalid:")) {
+        reason = "依赖清单与锁定文件不一致，请核对 package.json 和 package-lock.json 是否来自同一版本后重试。";
+    }
     std::string text = step.title.empty() ? std::string("命令阶段") : step.title;
     text += "失败";
-    if (!command.failure.empty()) {
+    if (!reason.empty()) {
+        text += "：" + reason;
+    } else if (!command.failure.empty()) {
         text += "：" + command.failure;
-    } else if (!command.standard_error.empty()) {
-        text += "：" + trim(command.standard_error);
+    } else if (!command.standard_error.empty() || !command.standard_output.empty()) {
+        text += "：命令未能完成，请检查运行组件、目录权限和下载源（退出码 " +
+                std::to_string(command.exit_code) + "）。";
     } else if (command.timed_out) {
         text += "：命令执行超时。";
     } else if (!command.started) {
@@ -360,6 +375,9 @@ bool InstallController::start(const InstallRequest& request) {
 }
 
 void InstallController::execute() {
+    using RunnerFunction = CommandResult (*)(const InstallStep&, const std::function<bool()>&);
+    const auto runner_function = m_run_step.target<RunnerFunction>();
+    const bool real_process = runner_function && *runner_function == &run_install_step;
     InstallOutcome outcome;
     outcome.failed_stage = InstallStage::kDetectDirectory;
 
@@ -513,6 +531,11 @@ void InstallController::execute() {
                 return result;
             }
             case InstallStage::kPrepareDependencies: {
+                if (real_process && !fs::is_regular_file(m_request.instance_directory / "package.json", code)) {
+                    result.ok = false;
+                    result.error = QStringLiteral("酒馆目录缺少 package.json，请选择包含 server.js 和 package.json 的完整酒馆目录。");
+                    return result;
+                }
                 if (plan_step.kind == InstallStepKind::kInternal) {
                     // Without npm the stage is not skipped silently: the
                     // instance can still be recorded, but it cannot run.
@@ -523,7 +546,27 @@ void InstallController::execute() {
                 // lockfile, and an update may change the dependency set.
                 InstallStep dependency_step = plan_step;
                 dependency_step.arguments = dependency_arguments(has_package_lock(m_request.instance_directory));
-                if (m_request.source == InstallSource::kExistingDirectory && dependencies_present) {
+                // Takeover preserves the installed tree, including user extensions.
+                // Resolve the runtime entry without executing any dependency code.
+                if (real_process && m_request.source == InstallSource::kExistingDirectory) {
+                    if (dependencies_present && tools.node.ok()) {
+                        InstallStep probe = plan_step;
+                        probe.executable = tools.node.executable;
+                        probe.arguments = {"-e", "require.resolve('./node_modules/express')"};
+                        probe.timeout_ms = 10000;
+                        const auto checked = m_run_step(probe, wait_for_cancel);
+                        if (wait_for_cancel()) { result.cancelled = true; return result; }
+                        if (checked.ok()) {
+                            result.detail = QStringLiteral("已保留并核对现有运行依赖。");
+                            return result;
+                        }
+                        result.ok = false;
+                        result.error = QStringLiteral("现有依赖无法通过运行检查，已保留 node_modules。请在该酒馆目录修复运行依赖后重试。");
+                        return result;
+                    }
+                    dependency_step.arguments = {"install", "--omit=dev", "--no-audit", "--no-fund"};
+                }
+                if (!real_process && m_request.source == InstallSource::kExistingDirectory && dependencies_present) {
                     dependency_step.arguments = {"ls", "--depth=0"};
                 }
                 const bool check_dependencies = dependency_step.arguments.front() == "ls";
@@ -610,7 +653,7 @@ void InstallController::execute() {
                     result.error = QStringLiteral("尚未确定实例入口，无法校验。");
                     return result;
                 }
-                if (!fs::exists(entry, code)) {
+                if (!fs::is_regular_file(entry, code)) {
                     result.ok = false;
                     result.error = QStringLiteral("实例入口不存在：") +
                                    from_utf8(path_to_utf8(entry)) + QStringLiteral("。");

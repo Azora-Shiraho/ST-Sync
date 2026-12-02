@@ -288,31 +288,31 @@ std::filesystem::path managed_tool_root() {
 std::vector<std::filesystem::path> default_known_locations(ToolKind kind) {
     std::vector<fs::path> locations;
 #if defined(_WIN32)
-    const char* program_files = std::getenv("ProgramFiles");
-    const char* program_files_x86 = std::getenv("ProgramFiles(x86)");
-    const char* local_app_data = std::getenv("LOCALAPPDATA");
-    const char* app_data = std::getenv("APPDATA");
+    const wchar_t* program_files = _wgetenv(L"ProgramFiles");
+    const wchar_t* program_files_x86 = _wgetenv(L"ProgramFiles(x86)");
+    const wchar_t* local_app_data = _wgetenv(L"LOCALAPPDATA");
+    const wchar_t* app_data = _wgetenv(L"APPDATA");
 
     if (program_files != nullptr) {
         if (kind == ToolKind::kNode || kind == ToolKind::kNpm) {
-            locations.emplace_back(path_from_utf8(program_files) / "nodejs");
+            locations.emplace_back(fs::path(program_files) / "nodejs");
         }
         if (kind == ToolKind::kGit) {
-            locations.emplace_back(path_from_utf8(program_files) / "Git" / "cmd");
-            locations.emplace_back(path_from_utf8(program_files) / "Git" / "bin");
+            locations.emplace_back(fs::path(program_files) / "Git" / "cmd");
+            locations.emplace_back(fs::path(program_files) / "Git" / "bin");
         }
     }
     if (program_files_x86 != nullptr && kind == ToolKind::kGit) {
-        locations.emplace_back(path_from_utf8(program_files_x86) / "Git" / "cmd");
+        locations.emplace_back(fs::path(program_files_x86) / "Git" / "cmd");
     }
     if (local_app_data != nullptr && kind == ToolKind::kNpm) {
-        locations.emplace_back(path_from_utf8(local_app_data) / "Programs" / "nodejs");
+        locations.emplace_back(fs::path(local_app_data) / "Programs" / "nodejs");
     }
     if (app_data != nullptr) {
         if (kind == ToolKind::kNpm) {
-            locations.emplace_back(path_from_utf8(app_data) / "npm");
+            locations.emplace_back(fs::path(app_data) / "npm");
         } else if (kind == ToolKind::kGit) {
-            locations.emplace_back(path_from_utf8(app_data) / "npm");
+            locations.emplace_back(fs::path(app_data) / "npm");
         }
     }
     const auto managed = managed_tool_root();
@@ -338,6 +338,12 @@ CommandResult run_command_capture(const Command& command) {
     }
     if (command.executable.empty()) {
         result.failure = "未指定要运行的程序。";
+        return result;
+    }
+    std::error_code directory_error;
+    if (!command.working_directory.empty() &&
+        !fs::is_directory(command.working_directory, directory_error)) {
+        result.failure = "工作目录不存在或无法访问：" + path_to_utf8(command.working_directory) + "。";
         return result;
     }
 

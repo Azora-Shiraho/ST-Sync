@@ -202,7 +202,8 @@ bool write_npm_stub(const fs::path& instance_directory) {
     }
     // The marker shim is never executed: the production resolver selects this
     // adjacent CLI and the test host's Node, with no network or shell involved.
-    return write_text_file(tools / "npm.cmd", "@exit /b 99\r\n") &&
+    return write_text_file(instance_directory / "package.json", "{\"name\":\"fixture\"}") &&
+           write_text_file(tools / "npm.cmd", "@exit /b 99\r\n") &&
            write_text_file(tools / "node_modules/npm/bin/npm-cli.js",
                            "const fs = require('fs');\n"
                            "const path = require('path');\n"

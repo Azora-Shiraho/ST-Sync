@@ -563,6 +563,82 @@ STSYNC_TEST(install_worker_keeps_event_loop_live_and_cancels_exclusively) {
     STSYNC_CHECK(!tasks.busy());
 }
 
+STSYNC_TEST(install_real_runner_rejects_missing_manifest_before_npm) {
+    application();
+    QTemporaryDir temporary(QDir::currentPath() + "/install-missing-XXXXXX");
+    STSYNC_CHECK(temporary.isValid());
+    const auto request = request_at(path_from_utf8(temporary.path().toStdString()), false);
+    write(request.instance_directory / "server.js", "// fixture");
+    TaskController tasks;
+    InstallController controller(&tasks);
+    const auto outcome = execute(controller, request);
+    STSYNC_CHECK(!outcome.ok);
+    STSYNC_CHECK(outcome.failed_stage == InstallStage::kPrepareDependencies);
+    STSYNC_CHECK(outcome.error.contains(QStringLiteral("package.json")));
+    STSYNC_CHECK(!fs::exists(request.instance_directory / "node_modules"));
+}
+
+STSYNC_TEST(command_rejects_missing_working_directory_before_launch) {
+    application();
+    QTemporaryDir temporary(QDir::currentPath() + "/command-cwd-XXXXXX");
+    Command command;
+    command.executable = path_from_utf8(QCoreApplication::applicationFilePath().toStdString());
+    command.working_directory = path_from_utf8(temporary.path().toStdString()) / "missing";
+    const auto outcome = run_command_capture(command);
+    STSYNC_CHECK(!outcome.started);
+    STSYNC_CHECK(outcome.failure.find("工作目录") != std::string::npos);
+}
+
+STSYNC_TEST(install_real_takeover_preserves_extensions_and_partial_dependencies) {
+    application();
+    QTemporaryDir temporary(QDir::currentPath() + "/接管 空格-XXXXXX");
+    STSYNC_CHECK(temporary.isValid());
+    const auto request = request_at(path_from_utf8(temporary.path().toStdString()), false);
+    write(request.instance_directory / "server.js", "// fixture");
+    write(request.instance_directory / "package.json", "{\"devDependencies\":{\"missing-dev\":\"1.0.0\"}}");
+    write(request.instance_directory / "package-lock.json", "{}");
+    const auto extension = request.instance_directory / "node_modules/user-extension/keep";
+    write(extension, "preserved");
+    TaskController tasks;
+    InstallController controller(&tasks);
+    const auto incomplete = execute(controller, request);
+    STSYNC_CHECK(!incomplete.ok);
+    STSYNC_CHECK(incomplete.error.contains(QStringLiteral("已保留")));
+    STSYNC_CHECK(read(extension) == "preserved");
+    write(request.instance_directory / "node_modules/express/package.json", "{\"main\":\"index.js\"}");
+    write(request.instance_directory / "node_modules/express/index.js", "throw new Error('must not execute');");
+    STSYNC_CHECK(execute(controller, request).ok);
+    STSYNC_CHECK(read(extension) == "preserved");
+    STSYNC_CHECK(read(request.instance_directory / "package-lock.json") == "{}");
+}
+
+STSYNC_TEST(install_failure_summarizes_windows_merged_output) {
+    application();
+    QTemporaryDir temporary(QDir::currentPath() + "/install-errors-XXXXXX");
+    const auto request = request_at(path_from_utf8(temporary.path().toStdString()), false);
+    write(request.instance_directory / "server.js", "// fixture");
+    TaskController tasks;
+    InstallController controller(&tasks);
+    for (const auto& item : std::vector<std::pair<std::string, QString>>{
+            {"errno -4058 ENOENT", QStringLiteral("不存在")},
+            {"EPERM -4048", QStringLiteral("占用")},
+            {"EACCES", QStringLiteral("权限")},
+            {"EBUSY", QStringLiteral("占用")},
+            {"ETIMEDOUT", QStringLiteral("网络")},
+            {"ECONNRESET", QStringLiteral("网络")},
+            {"EUSAGE lock not in sync", QStringLiteral("锁定文件")}}) {
+        controller.set_step_runner([&](const InstallStep&, const std::function<bool()>&) {
+            auto result = success();
+            result.exit_code = 1;
+            result.standard_output = "npm error " + item.first + "\nprivate-stack-trace";
+            return result;
+        });
+        const auto outcome = execute(controller, request);
+        STSYNC_CHECK(!outcome.ok && outcome.error.contains(item.second));
+        STSYNC_CHECK(!outcome.error.contains(QStringLiteral("private-stack-trace")));
+    }
+}
+
 STSYNC_TEST(install_worker_destruction_joins_and_releases_task) {
     application();
     QTemporaryDir temporary;

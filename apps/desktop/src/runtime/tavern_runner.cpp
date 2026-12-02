@@ -1162,6 +1162,17 @@ QString TavernRunner::start(bool automatic) {
     }
 
     ProcessStartRequest request;
+    std::error_code launch_error;
+    if (!std::filesystem::is_directory(m_spec->instance_directory, launch_error)) {
+        const std::string detail = "酒馆工作目录不存在或无法访问，请检查实例目录后重试。";
+        apply_state(InstanceState::kFaulted, detail);
+        return to_qstring(detail);
+    }
+    if (!std::filesystem::is_regular_file(m_spec->executable, launch_error)) {
+        const std::string detail = "运行程序不存在或无法访问，请检查 Node.js 安装位置后重试。";
+        apply_state(InstanceState::kFaulted, detail);
+        return to_qstring(detail);
+    }
     request.executable = m_spec->executable;
     request.arguments = m_spec->arguments;
     if (!m_spec->data_directory.empty()) {
