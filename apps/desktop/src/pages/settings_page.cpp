@@ -244,8 +244,18 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     content->insertWidget(qMax(0, content->count() - 1), setupCard);
 
     buildAppearanceCard(container, content);
-    buildProfileCard(container, content);
     buildNetworkCard(container, content);
+    buildProfileCard(container, content);
+
+    auto* diagCard = new Card(container);
+    auto* openLogsBtn = new Button(QStringLiteral("查看"), diagCard);
+    openLogsBtn->setVariant(Button::Variant::kGhost);
+    openLogsBtn->setIcon(Icon::kArrowRight);
+    openLogsBtn->setCompact(true);
+    connect(openLogsBtn, &QAbstractButton::clicked, this, &SettingsPage::logsRequested);
+    diagCard->body()->addWidget(
+        settingRow(QStringLiteral("运行记录"), QString(), openLogsBtn, diagCard));
+    content->insertWidget(qMax(0, content->count() - 1), diagCard);
 
     connect(&AppSettings::instance(), &AppSettings::changed, this, [this] { syncFromSettings(); });
     syncFromSettings();

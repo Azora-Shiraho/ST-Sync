@@ -296,6 +296,7 @@ void SidebarNav::paintEvent(QPaintEvent* event) {
 
     const QColor sidebarTone = withAlpha(t.sidebar, t.materialAlpha);
     painter.fillRect(rect(), sidebarTone);
+    painter.fillRect(QRect(width() - 1, 0, 1, height()), t.border);
 
     // Subtle hairline separator between primary group (酒馆·同步·环境) and 设置.
     if (m_items.size() > 3) {

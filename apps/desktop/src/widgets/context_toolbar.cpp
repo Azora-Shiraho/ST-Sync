@@ -19,8 +19,8 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     m_root = new QVBoxLayout(this);
-    m_root->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceSm),
-                               theme.scaled(t.contentMargin), theme.scaled(t.spaceSm));
+    m_root->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(22.0),
+                               theme.scaled(t.contentMargin), theme.scaled(8.0));
     m_root->setSpacing(theme.scaled(t.spaceSm));
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
@@ -260,7 +260,6 @@ void ContextToolbar::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, false);
     painter.fillRect(rect(), t.window);
-    painter.fillRect(QRect(0, height() - 1, width(), 1), t.border);
 }
 
 }  // namespace stsync::desktop

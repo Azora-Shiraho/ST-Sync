@@ -18,6 +18,7 @@
 #include "app/theme.hpp"
 #include "sync/demo_data.hpp"
 #include "widgets/flow_layout.hpp"
+#include "widgets/toast_host.hpp"
 
 namespace stsync::desktop {
 LogsPage::LogsPage(QWidget* parent) : Page(parent) {
@@ -60,6 +61,7 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     connect(m_copyButton, &QAbstractButton::clicked, this, [this] {
         m_view->selectAll();
         m_view->copy();
+        ToastHost::show(this, QStringLiteral("已复制全部日志"), QString(), ToastTone::kSuccess);
     });
 
     m_exportButton = new Button(QStringLiteral("导出"), this);
@@ -73,18 +75,19 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
         }
         QSaveFile file(path);
         if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            ToastHost::show(this, QStringLiteral("导出失败"), path, ToastTone::kDanger);
             return;
         }
         QTextStream stream(&file);
         stream << m_view->toPlainText();
         file.commit();
+        ToastHost::show(this, QStringLiteral("日志已导出"), path, ToastTone::kSuccess);
     });
 
     auto* filterCard = new Card(container);
     filterCard->body()->addWidget(new SectionHeader(
         QStringLiteral("筛选"), QString(), m_countLabel = new Label(QString(), TextRole::kCaption, filterCard),
         filterCard));
-    filterCard->body()->addWidget(new Divider(filterCard));
 
     m_levelControl = new SegmentedControl(filterCard);
     m_levelControl->addSegment(QStringLiteral("全部"));

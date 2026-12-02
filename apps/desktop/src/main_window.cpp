@@ -667,7 +667,7 @@ void MainWindow::buildUi() {
 
     m_splitter = new QSplitter(Qt::Horizontal, this);
     m_splitter->setChildrenCollapsible(false);
-    m_splitter->setHandleWidth(theme.scaled(3.0));
+    m_splitter->setHandleWidth(1);
 
     m_sidebar = new SidebarNav(m_splitter);
     m_sidebar->addItem(Icon::kTavern, QStringLiteral("酒馆"));
@@ -715,6 +715,8 @@ void MainWindow::buildUi() {
     m_sync = new SyncPage(m_stack);
     connect(m_sync, &SyncPage::nativeConnectionChanged, this, &MainWindow::refreshConnectionStatus);
     m_settings = new SettingsPage(m_stack, m_profileFile);
+    connect(m_settings, &SettingsPage::logsRequested, this,
+            [this] { showPageByKey(QStringLiteral("logs")); });
     m_logs = new LogsPage(m_stack);
     registerPage(m_tavern);
     registerPage(m_install);
@@ -744,13 +746,20 @@ void MainWindow::buildUi() {
     setCentralWidget(m_splitter);
 
     m_toasts = new ToastHost(this);
-    m_toasts->setBottomOffset(theme.scaled(theme.tokens().taskCollapsedHeight + 16.0));
-    connect(m_tasks, &TaskCenter::expandedChanged, this, [this](bool expanded) {
+    auto syncToastBottom = [this] {
         if (m_toasts == nullptr) return;
         const Theme& th = Theme::instance();
-        const double h = expanded ? th.tokens().taskExpandedHeight : th.tokens().taskCollapsedHeight;
-        m_toasts->setBottomOffset(th.scaled(h + 16.0));
-    });
+        if (m_tasks == nullptr || !m_tasks->isVisible()) {
+            m_toasts->setBottomOffset(th.scaled(20.0));
+        } else {
+            const double h = m_tasks->isExpanded() ? th.tokens().taskExpandedHeight
+                                                   : th.tokens().taskCollapsedHeight;
+            m_toasts->setBottomOffset(th.scaled(h + 16.0));
+        }
+    };
+    m_tasks->hide();
+    syncToastBottom();
+    connect(m_tasks, &TaskCenter::expandedChanged, this, [syncToastBottom](bool) { syncToastBottom(); });
 
     m_pageFade = new SpringAnimator(this);
     m_pageFade->setObjectName(QStringLiteral("desktopPageFade"));
@@ -767,11 +776,13 @@ void MainWindow::buildUi() {
         }
     });
 
-    // Keyboard navigation: page shortcuts, task area, appearance and search.
-    for (int i = 0; i < m_pages.size(); ++i) {
+    // Keyboard navigation: Ctrl+1..4 match the visual sidebar order (酒馆·同步·环境·设置).
+    constexpr int kShortcutPageMap[4] = {0, 2, 1, 3};
+    for (int i = 0; i < 4; ++i) {
+        const int targetPage = kShortcutPageMap[i];
         auto* shortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+%1").arg(i + 1)), this);
-        connect(shortcut, &QShortcut::activated, this, [this, i] {
-            switchToPage(i, true);
+        connect(shortcut, &QShortcut::activated, this, [this, targetPage] {
+            switchToPage(targetPage, true);
             m_sidebar->setFocus(Qt::ShortcutFocusReason);
         });
     }
@@ -891,13 +902,7 @@ void MainWindow::applyPageContext(int index) {
         connect(btn, &QAbstractButton::clicked, this, [this, targetKey] { showPageByKey(targetKey); });
         return btn;
     };
-    if (page == m_tavern) {
-        secondary.append(ensureNavButton(QStringLiteral("navToInstallBtn"), QStringLiteral("安装与更新"), QStringLiteral("install")));
-    } else if (page == m_install) {
-        secondary.append(ensureNavButton(QStringLiteral("navBackTavernBtn"), QStringLiteral("返回酒馆"), QStringLiteral("tavern")));
-    } else if (page == m_settings) {
-        secondary.append(ensureNavButton(QStringLiteral("navToLogsBtn"), QStringLiteral("运行记录"), QStringLiteral("logs")));
-    } else if (page == m_logs) {
+    if (page == m_logs) {
         secondary.append(ensureNavButton(QStringLiteral("navBackSettingsBtn"), QStringLiteral("返回设置"), QStringLiteral("settings")));
     }
     m_toolbar->setContext(page->pageTitle(), page->pageSubtitle(),

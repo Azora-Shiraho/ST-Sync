@@ -388,6 +388,7 @@ int TaskCenter::activeCount() const {
 
 void TaskCenter::refreshSummary() {
     m_summary->setText(summaryText());
+    setVisible(!m_entries.isEmpty());
 }
 
 TaskRow* TaskCenter::rowFor(const QString& id) const {

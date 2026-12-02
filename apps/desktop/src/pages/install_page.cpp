@@ -18,6 +18,7 @@
 
 #include "app/settings.hpp"
 #include "app/theme.hpp"
+#include "widgets/toast_host.hpp"
 #include "engine/install_plan.hpp"
 #include "engine/git_mirror_policy.hpp"
 #include "engine/toolchain.hpp"
@@ -149,12 +150,87 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
     setupPrompt->body()->addWidget(setupAction, 0, Qt::AlignLeft);
     content->insertWidget(qMax(0, content->count() - 1), setupPrompt);
 
+    buildRuntimeCard(container, content);
     buildDetectionCard(container, content);
     buildSourceCard(container, content);
     buildStepsCard(container, content);
 
     connect(&AppSettings::instance(), &AppSettings::profileChanged, this, &InstallPage::refresh);
+    refreshRuntimeTools();
     refresh();
+}
+
+void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* card = new Card(container);
+    auto* refreshBtn = new Button(QStringLiteral("检测"), card);
+    refreshBtn->setVariant(Button::Variant::kGhost);
+    refreshBtn->setIcon(Icon::kRefresh);
+    refreshBtn->setCompact(true);
+    connect(refreshBtn, &QAbstractButton::clicked, this, [this] {
+        refreshRuntimeTools();
+        ToastHost::show(this, QStringLiteral("运行环境已刷新"), QString(), ToastTone::kInfo);
+    });
+    card->body()->addWidget(new SectionHeader(QStringLiteral("运行环境"), QString(), refreshBtn, card));
+
+    auto* grid = new QWidget(card);
+    auto* gridLayout = new QHBoxLayout(grid);
+    gridLayout->setContentsMargins(0, 0, 0, 0);
+    gridLayout->setSpacing(theme.scaled(t.spaceLg));
+
+    auto makeToolTile = [&](const QString& name, Label** detailOut, StatusPill** pillOut) {
+        auto* tile = new QWidget(grid);
+        auto* tileLayout = new QVBoxLayout(tile);
+        tileLayout->setContentsMargins(0, 0, 0, 0);
+        tileLayout->setSpacing(theme.scaled(6.0));
+        auto* topRow = new QHBoxLayout();
+        topRow->setContentsMargins(0, 0, 0, 0);
+        topRow->setSpacing(theme.scaled(t.spaceSm));
+        auto* titleLbl = new Label(name, TextRole::kBody, tile);
+        QFont f = theme.fontBody();
+        f.setWeight(QFont::DemiBold);
+        titleLbl->setFont(f);
+        topRow->addWidget(titleLbl);
+        topRow->addStretch(1);
+        *pillOut = new StatusPill(tile);
+        topRow->addWidget(*pillOut, 0, Qt::AlignVCenter);
+        tileLayout->addLayout(topRow);
+        *detailOut = new Label(QString(), TextRole::kCaption, tile);
+        (*detailOut)->setSelectable(true);
+        tileLayout->addWidget(*detailOut);
+        gridLayout->addWidget(tile, 1);
+    };
+    makeToolTile(QStringLiteral("Node.js"), &m_nodePath, &m_nodePill);
+    makeToolTile(QStringLiteral("Git"), &m_gitPath, &m_gitPill);
+    card->body()->addWidget(grid);
+
+    content->insertWidget(qMax(0, content->count() - 1), card);
+}
+
+void InstallPage::refreshRuntimeTools() {
+    auto updateTool = [](ToolKind kind, Label* detail, StatusPill* pill) {
+        ToolQuery query;
+        query.kind = kind;
+        const ToolInfo info = locate_tool(query);
+        if (info.ok()) {
+            const QString ver = text_from_utf8(info.version);
+            const QString exe = text_from_utf8(path_to_utf8(info.executable));
+            detail->setText(ver.isEmpty() ? exe : ver);
+            detail->setToolTip(exe);
+            pill->setStatus(Icon::kCheck, QStringLiteral("已就绪"), StatusPill::Tone::kSuccess);
+        } else {
+            detail->setText(QStringLiteral("未检测到"));
+            detail->setToolTip(QString());
+            pill->setStatus(Icon::kAlert, QStringLiteral("未安装"), StatusPill::Tone::kWarning);
+        }
+    };
+    if (m_nodePath != nullptr && m_nodePill != nullptr) {
+        updateTool(ToolKind::kNode, m_nodePath, m_nodePill);
+    }
+    if (m_gitPath != nullptr && m_gitPill != nullptr) {
+        updateTool(ToolKind::kGit, m_gitPath, m_gitPill);
+    }
 }
 
 void InstallPage::buildDetectionCard(QWidget* container, QVBoxLayout* content) {
@@ -1064,6 +1140,7 @@ void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, 
         const QString resumed = restoreServiceAfterMaintenance(true);
         if (!resumed.isEmpty()) result.append(resumed.trimmed());
         m_resultText->setText(result.join(QStringLiteral(" · ")));
+        ToastHost::show(this, QStringLiteral("安装或更新完成"), result.join(QStringLiteral(" · ")), ToastTone::kSuccess);
         if (can_record) {
             m_installAwaitingProfileSave = true;
             emit profileSaveRequested(m_profile);
@@ -1079,6 +1156,7 @@ void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, 
         m_resultText->setText(
             QStringLiteral("任务已取消：本任务启动的进程已结束，未完成的阶段可以安全重跑。\n") +
             restoreServiceAfterMaintenance(false));
+        ToastHost::show(this, QStringLiteral("安装已取消"), QString(), ToastTone::kWarning);
         refresh();
         return;
     }
@@ -1116,6 +1194,8 @@ void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, 
     }
     lines.append(restoreServiceAfterMaintenance(false));
     m_resultText->setText(lines.join(QLatin1Char('\n')));
+    ToastHost::show(this, QStringLiteral("安装未完成"),
+                    error.isEmpty() ? stage_title(failed_stage) : error, ToastTone::kDanger);
     refresh();
 }
 
@@ -1149,7 +1229,7 @@ void InstallPage::refresh() {
     m_modeField->setVisible(hasContext);
     if (!hasContext) m_installButton->hide();
     m_stepsCard->setVisible(m_running || m_firstInstallPending || m_recoveryRequest.has_value() ||
-                            !m_plan.steps.empty() || !m_resultText->text().isEmpty());
+                            !m_resultText->text().isEmpty());
     m_installButton->setEnabled(!m_running && hasContext);
     m_installButton->setToolTip(hasContext ? QString()
         : QStringLiteral("请先在我的酒馆完成设置；已移交或中断的安装可直接继续"));

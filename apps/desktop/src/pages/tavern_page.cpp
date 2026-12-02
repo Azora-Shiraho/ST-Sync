@@ -152,46 +152,15 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     detailsLayout->setContentsMargins(0, 0, 0, 0);
     detailsLayout->setSpacing(theme.scaled(t.spaceLg));
 
-    auto* profileCard = new Card(m_details);
-    auto* profileHeader = new QWidget(profileCard);
-    auto* profileHeaderLayout = new QHBoxLayout(profileHeader);
-    profileHeaderLayout->setContentsMargins(0, 0, 0, 0);
-    profileHeaderLayout->setSpacing(theme.scaled(t.spaceSm));
-    profileHeaderLayout->addWidget(new Label(QStringLiteral("实例信息"), TextRole::kSection, profileHeader));
-    profileHeaderLayout->addStretch(1);
-    m_profilePill = new StatusPill(profileHeader);
-    profileHeaderLayout->addWidget(m_profilePill, 0, Qt::AlignVCenter);
-    profileCard->body()->addWidget(profileHeader);
-
-    m_pathValue = new Label(QString(), TextRole::kPath, profileCard);
-    m_pathValue->setSelectable(true);
-    m_pathValue->setWordWrap(true);
-    m_versionValue = new Label(QString(), TextRole::kMono, profileCard);
-    m_versionValue->setSelectable(true);
-    m_versionValue->setWordWrap(true);
-
-    auto* infoGrid = new QWidget(profileCard);
-    auto* infoGridLayout = new QHBoxLayout(infoGrid);
-    infoGridLayout->setContentsMargins(0, 0, 0, 0);
-    infoGridLayout->setSpacing(theme.scaled(t.spaceXl));
-
-    auto* pathRow = new QWidget(infoGrid);
-    auto* pathLayout = new QHBoxLayout(pathRow);
-    pathLayout->setContentsMargins(0, 0, 0, 0);
-    pathLayout->setSpacing(theme.scaled(t.spaceSm));
-    pathLayout->addWidget(infoRow(QStringLiteral("实例目录"), m_pathValue, pathRow), 1);
-    pathLayout->addWidget(copyButton(pathRow, QStringLiteral("复制实例目录"), m_pathValue));
-    infoGridLayout->addWidget(pathRow, 3);
-    infoGridLayout->addWidget(infoRow(QStringLiteral("当前版本"), m_versionValue, infoGrid), 2);
-    profileCard->body()->addWidget(infoGrid);
+    m_profilePill = new StatusPill(m_details);
+    m_profilePill->hide();
 
     auto* processCard = new Card(m_details);
-    processCard->setElevated(true);
     auto* processHeader = new QWidget(processCard);
     auto* processHeaderLayout = new QHBoxLayout(processHeader);
     processHeaderLayout->setContentsMargins(0, 0, 0, 0);
     processHeaderLayout->setSpacing(theme.scaled(t.spaceSm));
-    processHeaderLayout->addWidget(new Label(QStringLiteral("酒馆运行状态"), TextRole::kTitle, processHeader));
+    processHeaderLayout->addWidget(new Label(QStringLiteral("本机酒馆"), TextRole::kTitle, processHeader));
     processHeaderLayout->addStretch(1);
     m_processPill = new StatusPill(processHeader);
     processHeaderLayout->addWidget(m_processPill, 0, Qt::AlignVCenter);
@@ -230,19 +199,44 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_managedStart->hide();
 #endif
     processCard->body()->addWidget(processActions);
+    processCard->body()->addWidget(new Divider(processCard));
 
+    // Unified 3-column horizontal stat strip inside the hero card.
     m_addressValue = new Label(QString(), TextRole::kPath, processCard);
     m_addressValue->setSelectable(true);
-    auto* addressRow = new QWidget(processCard);
+    m_versionValue = new Label(QString(), TextRole::kMono, processCard);
+    m_versionValue->setSelectable(true);
+    m_pathValue = new Label(QString(), TextRole::kPath, processCard);
+    m_pathValue->setSelectable(true);
+    m_pathValue->setWordWrap(true);
+
+    auto* metaGrid = new QWidget(processCard);
+    auto* metaLayout = new QHBoxLayout(metaGrid);
+    metaLayout->setContentsMargins(0, 0, 0, 0);
+    metaLayout->setSpacing(theme.scaled(t.spaceXl));
+
+    auto* addressRow = new QWidget(metaGrid);
     auto* addressLayout = new QHBoxLayout(addressRow);
     addressLayout->setContentsMargins(0, 0, 0, 0);
-    addressLayout->setSpacing(theme.scaled(t.spaceSm));
-    addressLayout->addWidget(infoRow(QStringLiteral("本机访问地址"), m_addressValue, addressRow), 1);
+    addressLayout->setSpacing(theme.scaled(t.spaceXs));
+    addressLayout->addWidget(infoRow(QStringLiteral("访问地址"), m_addressValue, addressRow), 1);
     addressLayout->addWidget(copyButton(addressRow, QStringLiteral("复制服务地址"), m_addressValue));
-    processCard->body()->addWidget(addressRow);
+    metaLayout->addWidget(addressRow, 2);
+
+    metaLayout->addWidget(infoRow(QStringLiteral("当前版本"), m_versionValue, metaGrid), 1);
+    processCard->body()->addWidget(metaGrid);
+
+    auto* pathCard = new Card(m_details);
+    auto* pathRow = new QWidget(pathCard);
+    auto* pathLayout = new QHBoxLayout(pathRow);
+    pathLayout->setContentsMargins(0, 0, 0, 0);
+    pathLayout->setSpacing(theme.scaled(t.spaceSm));
+    pathLayout->addWidget(infoRow(QStringLiteral("实例目录"), m_pathValue, pathRow), 1);
+    pathLayout->addWidget(copyButton(pathRow, QStringLiteral("复制实例目录"), m_pathValue));
+    pathCard->body()->addWidget(pathRow);
 
     detailsLayout->addWidget(processCard);
-    detailsLayout->addWidget(profileCard);
+    detailsLayout->addWidget(pathCard);
 
     m_errorLabel = new Label(QString(), TextRole::kDanger, m_details);
     m_errorLabel->setWordWrap(true);

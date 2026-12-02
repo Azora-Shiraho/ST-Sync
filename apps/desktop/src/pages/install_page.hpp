@@ -77,6 +77,8 @@ signals:
     void profileSaveRequested(const stsync::desktop::Profile& profile);
 
 private:
+    void buildRuntimeCard(QWidget* container, QVBoxLayout* content);
+    void refreshRuntimeTools();
     void buildDetectionCard(QWidget* container, QVBoxLayout* content);
     void buildSourceCard(QWidget* container, QVBoxLayout* content);
     void buildStepsCard(QWidget* container, QVBoxLayout* content);
@@ -113,6 +115,10 @@ private:
     FormField* m_mirrorField = nullptr;
     FormField* m_branchField = nullptr;
     FormField* m_commitField = nullptr;
+    StatusPill* m_nodePill = nullptr;
+    StatusPill* m_gitPill = nullptr;
+    Label* m_nodePath = nullptr;
+    Label* m_gitPath = nullptr;
     StatusPill* m_detectionPill = nullptr;
     StatusPill* m_planPill = nullptr;
     Label* m_planNote = nullptr;

@@ -60,6 +60,7 @@ public:
 
 signals:
     void profileSaveRequested(const stsync::desktop::Profile& profile);
+    void logsRequested();
 
 private:
     void buildAppearanceCard(QWidget* container, QVBoxLayout* content);
