@@ -246,17 +246,25 @@ fun DeviceDetailPage(
             onDismissRequest = { confirmRemove = false },
             title = { Text("移除此电脑？") },
             text = {
-                Text("移除「${node.peerName(peer)}」后，下次连接需要重新配对，手机本地文件不受影响。")
+                Text("移除后，「${node.peerName(peer)}」将无法再访问或同步你的酒馆数据。")
             },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmRemove = false
-                    node.revoke(peer)
-                    onBack()
-                }) { Text("移除") }
+                androidx.compose.material3.Button(
+                    onClick = {
+                        confirmRemove = false
+                        node.revoke(peer)
+                        onBack()
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = palette.danger,
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                    ),
+                ) { Text("移除") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmRemove = false }) { Text("取消") }
+                TextButton(onClick = { confirmRemove = false }) {
+                    Text("取消", color = palette.textSecondary)
+                }
             },
         )
     }

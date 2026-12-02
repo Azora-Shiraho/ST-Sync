@@ -238,15 +238,14 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
     connect(m_connections, &NativeConnectionCoordinator::bootstrapApprovalRequested, this,
             [this](const BootstrapApprovalRequest& req) {
                 QMessageBox box(this);
-                box.setWindowTitle(QStringLiteral("发送酒馆到手机？"));
+                box.setWindowTitle(QStringLiteral("发送酒馆数据到手机？"));
                 box.setIcon(QMessageBox::Question);
-                box.setText(QStringLiteral("「%1」请求复制本机酒馆「%2」到手机。")
+                box.setText(QStringLiteral("「%1」请求获取本机酒馆「%2」的全部数据。")
                                 .arg(req.peerName.isEmpty() ? req.peerId : req.peerName,
                                      req.instanceName.isEmpty() ? QStringLiteral("默认酒馆") : req.instanceName));
                 box.setInformativeText(
-                    QStringLiteral("仅读取并发送副本，不会改动电脑上的原文件。\n目录：%1")
-                        .arg(req.sourceDirectory));
-                auto* allowBtn = box.addButton(QStringLiteral("允许"), QMessageBox::AcceptRole);
+                    QStringLiteral("将包含聊天记录、角色卡与配置。请确认这是你自己的设备。"));
+                auto* allowBtn = box.addButton(QStringLiteral("允许发送"), QMessageBox::AcceptRole);
                 auto* rejectBtn = box.addButton(QStringLiteral("拒绝"), QMessageBox::RejectRole);
                 box.setDefaultButton(allowBtn);
                 box.exec();

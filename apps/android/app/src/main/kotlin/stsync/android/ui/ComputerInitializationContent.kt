@@ -260,28 +260,52 @@ fun ComputerInitializationContent(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val keepRecoveryPoint = !directOverwrite
-                    confirmImport = null
-                    if (canImport && live.jobId == expectedJob && live.phase == "ready_for_import") {
-                        onImport(expectedJob, currentInstancePresent, keepRecoveryPoint)
-                    } else error = "状态已变化，请重试。"
-                }) { Text(if (directOverwrite && currentInstancePresent) "确认覆盖" else "开始导入") }
+                val dangerAction = directOverwrite && currentInstancePresent
+                androidx.compose.material3.Button(
+                    onClick = {
+                        val keepRecoveryPoint = !directOverwrite
+                        confirmImport = null
+                        if (canImport && live.jobId == expectedJob && live.phase == "ready_for_import") {
+                            onImport(expectedJob, currentInstancePresent, keepRecoveryPoint)
+                        } else error = "状态已变化，请重试。"
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = if (dangerAction) palette.danger else palette.accent,
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                    ),
+                ) { Text(if (dangerAction) "确认覆盖" else "开始导入") }
             },
-            dismissButton = { TextButton(onClick = { confirmImport = null }) { Text("取消") } },
+            dismissButton = {
+                TextButton(onClick = { confirmImport = null }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
         )
     }
     confirmRecovery?.let { expected ->
         val job = expected.job
+        val palette = LocalGlassPalette.current
         AlertDialog(onDismissRequest = { confirmRecovery = null; recoveryJobId = null },
             title = { Text("继续上次的传输？") },
             text = { Text("来源电脑：${node.peerName(job.scope.peer)}\n共 ${job.entries} 项（${NativeInbox.formatBytes(job.bytes)}），将继续校验上次未完成的记录。") },
-            confirmButton = { TextButton(onClick = {
-                confirmRecovery = null; recoveryJobId = null
-                if (!canRecoverNow(expected)) error = "连接状态已变化，请重试。"
-                else { error = ""; submitted = job.scope.job; node.bootstrap.recoverCandidate(expected, scopeConfirmed = true) }
-            }) { Text("继续") } },
-            dismissButton = { TextButton(onClick = { confirmRecovery = null; recoveryJobId = null }) { Text("取消") } })
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        confirmRecovery = null; recoveryJobId = null
+                        if (!canRecoverNow(expected)) error = "连接状态已变化，请重试。"
+                        else { error = ""; submitted = job.scope.job; node.bootstrap.recoverCandidate(expected, scopeConfirmed = true) }
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                    ),
+                ) { Text("继续") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRecovery = null; recoveryJobId = null }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            })
     }
     if (recoveryJobId != null && confirmRecovery == null) SetupFact("候选核对", "正在读取原作业记录")
     if (!BootstrapProtocol.ENABLED && showJobs) BootstrapJobsSection(node, onSelectRecovery = { id ->

@@ -1,11 +1,14 @@
 #include "app/theme.hpp"
 
+#include <QAbstractButton>
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QMenu>
+#include <QMessageBox>
 #include <QSettings>
+#include <QStyle>
 #include <QStyleHints>
 #include <QWidget>
 #include <QtGlobal>
@@ -195,6 +198,35 @@ public:
                     if (isComboPopup) {
                         widget->setStyleSheet(QStringLiteral(
                             "QComboBoxPrivateContainer { background: transparent; border: none; }"));
+                    }
+                }
+                if (event->type() == QEvent::Show) {
+                    if (auto* box = qobject_cast<QMessageBox*>(widget)) {
+                        const bool warningIcon = box->icon() == QMessageBox::Warning ||
+                                                 box->icon() == QMessageBox::Critical;
+                        for (QAbstractButton* btn : box->buttons()) {
+                            const auto role = box->buttonRole(btn);
+                            const auto stdBtn = box->standardButton(btn);
+                            const bool isPrimary =
+                                role == QMessageBox::AcceptRole || role == QMessageBox::YesRole ||
+                                stdBtn == QMessageBox::Ok || stdBtn == QMessageBox::Yes;
+                            const QString text = btn->text();
+                            const bool isDanger =
+                                isPrimary &&
+                                (warningIcon || text.contains(QStringLiteral("移除")) ||
+                                 text.contains(QStringLiteral("删除")) ||
+                                 text.contains(QStringLiteral("覆盖")) ||
+                                 text.contains(QStringLiteral("退出")));
+                            const char* roleName =
+                                isDanger ? "danger" : (isPrimary ? "primary" : "secondary");
+                            if (btn->property("stsyncRole").toString() != QLatin1String(roleName)) {
+                                btn->setProperty("stsyncRole", QString::fromLatin1(roleName));
+                                if (btn->style() != nullptr) {
+                                    btn->style()->unpolish(btn);
+                                    btn->style()->polish(btn);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -701,6 +733,33 @@ QString Theme::styleSheet() const {
     sheet += QStringLiteral("QGroupBox::title { subcontrol-origin: margin; left: 10px;"
                             " padding: 0px 4px; }\n");
     sheet += QStringLiteral("QLabel { background: transparent; }\n");
+    sheet += QStringLiteral("QMessageBox { background: %1; }\n").arg(hex(t.surface));
+    sheet += QStringLiteral("QMessageBox QLabel#qt_msgbox_label { color: %1; font-size: %2px;"
+                            " font-weight: 600; }\n")
+                 .arg(hex(t.textPrimary))
+                 .arg(scaled(15.0));
+    sheet += QStringLiteral("QMessageBox QLabel#qt_msgbox_informativelabel { color: %1;"
+                            " font-size: %2px; font-weight: 400; }\n")
+                 .arg(hex(t.textSecondary))
+                 .arg(scaled(13.0));
+    sheet += QStringLiteral("QMessageBox QPushButton { background: %1; color: %2;"
+                            " border: 1px solid %3; border-radius: 10px;"
+                            " padding: 7px 16px; min-width: 72px; font-weight: 500; }\n")
+                 .arg(hex(t.surfaceSunken), hex(t.textPrimary), hex(t.borderStrong));
+    sheet += QStringLiteral("QMessageBox QPushButton:hover { background: %1; }\n")
+                 .arg(hex(t.hover));
+    sheet += QStringLiteral("QMessageBox QPushButton[stsyncRole=\"primary\"] { background: %1;"
+                            " color: %2; border: none; font-weight: 600; }\n")
+                 .arg(hex(t.accent), hex(t.textOnAccent));
+    sheet += QStringLiteral("QMessageBox QPushButton[stsyncRole=\"primary\"]:hover {"
+                            " background: %1; }\n")
+                 .arg(hex(t.accentHover));
+    sheet += QStringLiteral("QMessageBox QPushButton[stsyncRole=\"danger\"] { background: %1;"
+                            " color: #ffffff; border: none; font-weight: 600; }\n")
+                 .arg(hex(t.danger));
+    sheet += QStringLiteral("QMessageBox QPushButton[stsyncRole=\"danger\"]:hover {"
+                            " background: %1; }\n")
+                 .arg(hex(t.danger.darker(110)));
     sheet += QStringLiteral("QStatusBar { background: %1; color: %2; }\n")
                  .arg(hex(t.toolbar), hex(t.textSecondary));
     return sheet;
