@@ -924,7 +924,16 @@ bool NativeBootstrapSource::start_stopped_directory(const NativeShareMapping& ma
                     const auto bytes = file.read(256 * 1024);
                     if (bytes.isEmpty() || file.error() != QFile::NoError) return false;
                     total += bytes.size(); hash.addData(bytes);
-                    if (copying && !writer.bytes(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())))) return false;
+                    if (copying) {
+                        const char* ptr = bytes.constData();
+                        std::size_t left = static_cast<std::size_t>(bytes.size());
+                        while (left > 0) {
+                            const std::size_t chunk = (std::min)(left, std::size_t{16383});
+                            if (!writer.bytes(std::string_view(ptr, chunk))) return false;
+                            ptr += chunk;
+                            left -= chunk;
+                        }
+                    }
                 }
                 const QFileInfo after(absolute);
                 if (!safe_path(mapping.root_path, relative) || total != before.size() ||
