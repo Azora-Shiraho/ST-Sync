@@ -505,19 +505,20 @@ fun AppBottomNavigation(
         val inSettings = selected == "settings" || selected == "activity"
         val reducedMotion = LocalReducedMotion.current
         val activeItems = if (inSettings) items else listOf("tavern" to "酒馆", "devices" to "同步", "runtime" to "环境")
-        val selectedIndex = activeItems.indexOfFirst { (key, _) ->
+        val selectedIndex = items.indexOfFirst { (key, _) ->
             selected == key || (key == "settings" && selected == "activity")
-        }.coerceAtLeast(0)
+        }.coerceIn(0, activeItems.lastIndex)
 
         val mergeProgress by animateFloatAsState(
             targetValue = if (inSettings) 1f else 0f,
             animationSpec = if (reducedMotion) {
                 androidx.compose.animation.core.snap()
             } else {
-                spring(dampingRatio = 0.74f, stiffness = 360f)
+                spring(dampingRatio = 0.86f, stiffness = 340f)
             },
             label = "liquid-nav-merge",
         )
+        val clampedMerge = mergeProgress.coerceIn(0f, 1f)
 
         var isInteracting by remember { mutableStateOf(false) }
         var dragIndex by remember { mutableStateOf(selectedIndex.toFloat()) }
@@ -533,27 +534,29 @@ fun AppBottomNavigation(
             } else if (isInteracting) {
                 spring(dampingRatio = 0.85f, stiffness = 1200f)
             } else {
-                spring(dampingRatio = 0.68f, stiffness = 420f)
+                spring(dampingRatio = 0.76f, stiffness = 400f)
             },
             label = "liquid-tab-index",
         )
-        val lensScale by animateFloatAsState(
-            targetValue = if (isInteracting) 1.18f else 1.0f,
-            animationSpec = spring(dampingRatio = 0.62f, stiffness = 440f),
-            label = "liquid-tab-scale",
+        val lensProgress by animateFloatAsState(
+            targetValue = if (isInteracting) 1f else 0f,
+            animationSpec = if (reducedMotion) {
+                androidx.compose.animation.core.snap()
+            } else {
+                spring(dampingRatio = 0.78f, stiffness = 380f)
+            },
+            label = "liquid-lens-progress",
         )
-        val lensMagnification by animateFloatAsState(
-            targetValue = if (isInteracting) 0.18f else 0.0f,
-            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-            label = "liquid-tab-mag",
-        )
+        val clampedLens = lensProgress.coerceIn(0f, 1f)
+        val lensScale = 1f + 0.18f * clampedLens
+        val lensMagnification = 0.18f * clampedLens
         val barBackdrop = rememberLiquidBackdropState()
 
         val settingsInteraction = remember { MutableInteractionSource() }
         val settingsPressed by settingsInteraction.collectIsPressedAsState()
         val settingsScale by animateFloatAsState(
             targetValue = if (settingsPressed) 1.16f else 1.0f,
-            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+            animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
             label = "liquid-settings-scale",
         )
 
@@ -564,9 +567,9 @@ fun AppBottomNavigation(
         ) {
             val splitWidth = minOf(236.dp, (maxWidth - 72.dp).coerceAtLeast(180.dp))
             val mergedWidth = minOf(284.dp, maxWidth)
-            val pillWidth = androidx.compose.ui.unit.lerp(splitWidth, mergedWidth, mergeProgress)
+            val pillWidth = androidx.compose.ui.unit.lerp(splitWidth, mergedWidth, clampedMerge)
             val centerX = ((maxWidth - pillWidth) / 2f).coerceAtLeast(0.dp)
-            val pillX = androidx.compose.ui.unit.lerp(0.dp, centerX, mergeProgress)
+            val pillX = androidx.compose.ui.unit.lerp(0.dp, centerX, clampedMerge)
 
             // Primary pill: left-aligned (3 tabs) in 酒馆/同步/环境, smoothly glides to center (4 tabs) in 设置
             LiquidGlassContainer(
@@ -616,25 +619,48 @@ fun AppBottomNavigation(
                             }
                         },
                 ) {
-                    val slotWidth = maxWidth / activeItems.size
-                    val clampedIndex = animatedIndex.coerceIn(0f, (activeItems.size - 1).toFloat())
+                    val totalSlots = 3f + clampedMerge
+                    val slotWidth = maxWidth / totalSlots
+                    val clampedIndex = animatedIndex.coerceIn(0f, (totalSlots - 1f).coerceAtLeast(0f))
                     val indicatorOffsetX = slotWidth * clampedIndex
                     val activeIndex = kotlin.math.round(clampedIndex).toInt().coerceIn(0, activeItems.lastIndex)
 
-                    // Resting selection pill sits BEHIND icons & labels so they stay 100% razor-sharp
-                    if (!isInteracting) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .offset {
-                                    androidx.compose.ui.unit.IntOffset(indicatorOffsetX.roundToPx(), 0)
-                                }
-                                .width(slotWidth)
-                                .height(50.dp)
-                                .clip(CircleShape)
-                                .background(palette.accent.copy(alpha = if (palette.dark) 0.24f else 0.14f)),
-                        )
-                    }
+                    // Resting translucent glass capsule sits BEHIND icons & labels and smoothly hands off to the active lens
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .offset {
+                                androidx.compose.ui.unit.IntOffset(indicatorOffsetX.roundToPx(), 0)
+                            }
+                            .graphicsLayer {
+                                alpha = (1f - clampedLens * 0.65f).coerceIn(0.35f, 1f)
+                                scaleX = 1f + 0.08f * clampedLens
+                                scaleY = 1f + 0.08f * clampedLens
+                            }
+                            .width(slotWidth)
+                            .height(50.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.verticalGradient(
+                                    if (palette.dark) {
+                                        listOf(
+                                            Color.White.copy(alpha = 0.20f),
+                                            palette.accent.copy(alpha = 0.22f),
+                                        )
+                                    } else {
+                                        listOf(
+                                            Color.White.copy(alpha = 0.58f),
+                                            palette.accent.copy(alpha = 0.14f),
+                                        )
+                                    },
+                                ),
+                            )
+                            .border(
+                                width = 0.5.dp,
+                                color = Color.White.copy(alpha = if (palette.dark) 0.18f else 0.48f),
+                                shape = CircleShape,
+                            ),
+                    )
 
                     Row(
                         modifier = Modifier
@@ -642,10 +668,22 @@ fun AppBottomNavigation(
                             .liquidBackdropSource(barBackdrop),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        activeItems.forEachIndexed { idx, (key, label) ->
+                        items.forEachIndexed { idx, (key, label) ->
+                            val isSettingsSlot = idx == 3
+                            if (isSettingsSlot && clampedMerge <= 0.02f) return@forEachIndexed
+                            val slotWeight = if (isSettingsSlot) clampedMerge.coerceAtLeast(0.01f) else 1f
+                            val slotAlpha = if (isSettingsSlot) ((clampedMerge - 0.30f) / 0.70f).coerceIn(0f, 1f) else 1f
+                            val slotScale = if (isSettingsSlot) 0.68f + 0.32f * clampedMerge else 1f
                             val isSelected = idx == activeIndex
                             Box(
-                                modifier = Modifier.weight(1f).fillMaxSize(),
+                                modifier = Modifier
+                                    .weight(slotWeight)
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha = slotAlpha
+                                        scaleX = slotScale
+                                        scaleY = slotScale
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -662,6 +700,8 @@ fun AppBottomNavigation(
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         color = if (isSelected) palette.accent else palette.textSecondary,
                                     )
                                 }
@@ -669,16 +709,16 @@ fun AppBottomNavigation(
                         }
                     }
 
-                    // Crystal-clear zero-blur magnifying lens droplet ONLY while pressing/dragging
-                    if (isInteracting) {
+                    // Crystal-clear zero-blur magnifying lens droplet smoothly swells in on press/drag and melts back on release
+                    if (clampedLens > 0.01f) {
                         LiquidGlassContainer(
                             shape = CircleShape,
                             cornerRadius = 25.dp,
                             blurRadius = 0.dp,
-                            refractionHeight = 16.dp,
-                            refractionAmount = 34.dp,
+                            refractionHeight = (16f * clampedLens).dp,
+                            refractionAmount = (34f * clampedLens).dp,
                             magnification = lensMagnification,
-                            tintColor = Color.White.copy(alpha = if (palette.dark) 0.12f else 0.08f),
+                            tintColor = Color.White.copy(alpha = (if (palette.dark) 0.12f else 0.08f) * clampedLens),
                             elevation = 0.dp,
                             backdropOverride = barBackdrop,
                             modifier = Modifier
@@ -687,6 +727,7 @@ fun AppBottomNavigation(
                                     androidx.compose.ui.unit.IntOffset(indicatorOffsetX.roundToPx(), 0)
                                 }
                                 .graphicsLayer {
+                                    alpha = clampedLens
                                     scaleX = lensScale
                                     scaleY = lensScale
                                 }
@@ -697,11 +738,13 @@ fun AppBottomNavigation(
                 }
             }
 
-            // Detached right-edge Settings orb: smoothly melts into the main pill when entering Settings
-            val orbAlpha = (1f - mergeProgress * 1.4f).coerceIn(0f, 1f)
+            // Detached right-edge Settings orb: physically glides into/out of the 4th slot of the main pill
+            val orbAlpha = (1f - clampedMerge * 1.45f).coerceIn(0f, 1f)
             if (orbAlpha > 0.01f) {
-                val orbScale = settingsScale * (1f - mergeProgress * 0.35f)
-                val orbSlideX = with(LocalDensity.current) { (-36.dp * mergeProgress).toPx() }
+                val orbRestX = (maxWidth - 60.dp).coerceAtLeast(0.dp)
+                val orbMergedX = (pillX + pillWidth - 60.dp).coerceAtLeast(0.dp)
+                val orbX = androidx.compose.ui.unit.lerp(orbRestX, orbMergedX, clampedMerge)
+                val orbScale = settingsScale * (1f - clampedMerge * 0.18f)
                 LiquidGlassContainer(
                     shape = CircleShape,
                     cornerRadius = 30.dp,
@@ -711,11 +754,11 @@ fun AppBottomNavigation(
                     magnification = if (settingsPressed) 0.18f else 0.06f,
                     elevation = 14.dp,
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
+                        .align(Alignment.CenterStart)
+                        .offset { androidx.compose.ui.unit.IntOffset(orbX.roundToPx(), 0) }
                         .size(60.dp)
                         .graphicsLayer {
                             alpha = orbAlpha
-                            translationX = orbSlideX
                             scaleX = orbScale
                             scaleY = orbScale
                         },
