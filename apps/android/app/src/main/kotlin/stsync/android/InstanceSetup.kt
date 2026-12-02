@@ -405,13 +405,32 @@ class AndroidSetupManager(private val context: Context) {
                 "酒馆运行副本已准备；来源未提供内容快照证明，未知长度无法排除截断"
                 else "酒馆源码、依赖和运行位置已核验")
             finishCommittedSwitch(File(root, "recovery/$id"))
+            if (task.source == BOOTSTRAP_SOURCE) {
+                runCatching {
+                    // Release intermediate staging copies while preserving the active dataRoot.
+                    File(root, "bootstrap-runtime").deleteRecursively()
+                    val activeDataCanonical = dataRoot.canonicalFile
+                    File(root, "bootstrap-imports").listFiles()?.forEach { attemptDir ->
+                        if (activeDataCanonical.canonicalPath.startsWith(attemptDir.canonicalPath + File.separator)) {
+                            File(attemptDir, "source").deleteRecursively()
+                        } else {
+                            attemptDir.deleteRecursively()
+                        }
+                    }
+                    File(context.filesDir, "instance-bootstrap").listFiles()?.forEach { jobDir ->
+                        jobDir.deleteRecursively()
+                    }
+                }
+            }
             runtime.operation("tavern.install", "succeeded", id, "首次设置已完成")
         } catch (error: CancellationException) {
+            runCatching { File(root, "bootstrap-runtime").deleteRecursively() }
             recoverPendingSwitches()
-            update(id, "cancelled", "cancelled", "已取消；已完成的文件保留，可重新开始")
+            update(id, "cancelled", "cancelled", "已取消，可重新开始")
             runtime.operation("tavern.install", "cancelled", id, "初始化任务已取消")
             throw error
         } catch (error: Exception) {
+            runCatching { File(root, "bootstrap-runtime").deleteRecursively() }
             android.util.Log.e("STSync", "Setup task failed: id=$id", error)
             val traceSnippet = error.stackTraceToString().lineSequence().take(12).joinToString("\n")
             AppLogStore.record(context, "setup:$id", AppLogLevel.ERROR, "${error.javaClass.simpleName}: ${error.message}\n$traceSnippet")
