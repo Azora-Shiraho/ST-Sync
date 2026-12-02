@@ -198,7 +198,7 @@ fun ComputerInitializationContent(
                     "正在读取电脑端文件清单…"
                 }
                 "receiving" -> buildString {
-                    append("${live.verifiedFiles} / ${live.totalFiles} 项  ")
+                    if (live.totalFiles > 1L) append("${live.verifiedFiles} / ${live.totalFiles} 项  ")
                     append("${NativeInbox.formatBytes(receivedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}")
                     if (speedText.isNotEmpty()) append("  $speedText")
                 }

@@ -774,6 +774,87 @@ class InstanceBootstrapStore internal constructor(context: Context,
             } finally { database.endTransaction() }
         }
     }
+    private fun isBundleJob(jobId: String, job: Job): Boolean {
+        if (job.entries != 1L || job.files != 1L) return false
+        return entry(jobId, 0L)?.path == "__stsync_bundle__.sttar"
+    }
+
+    private fun unpackBundle(blob: File, destination: File, prefix: String, checkCancelled: () -> Unit) {
+        val header = ByteArray(8)
+        val lenBuf = ByteArray(4)
+        val sizeBuf = ByteArray(8)
+        val copyBuf = ByteArray(256 * 1024)
+        java.io.BufferedInputStream(java.io.FileInputStream(blob), 256 * 1024).use { input ->
+            fun readExact(buf: ByteArray, len: Int) {
+                var off = 0
+                while (off < len) {
+                    val n = input.read(buf, off, len - off)
+                    require(n > 0) { "归档包内容不完整" }
+                    off += n
+                }
+            }
+            fun skipExact(count: Long) {
+                var left = count
+                while (left > 0L) {
+                    checkCancelled()
+                    val step = minOf(left, copyBuf.size.toLong()).toInt()
+                    val n = input.read(copyBuf, 0, step)
+                    require(n > 0) { "归档包内容不完整" }
+                    left -= n
+                }
+            }
+            readExact(header, 8)
+            require(String(header, Charsets.US_ASCII) == "STSYNCB1") { "归档包格式无效" }
+            while (true) {
+                checkCancelled()
+                val kind = input.read()
+                require(kind >= 0) { "归档包缺少结束标记" }
+                if (kind == 0) break
+                require(kind == 1 || kind == 2) { "归档包条目类型无效" }
+                readExact(lenBuf, 4)
+                val pathLen = ((lenBuf[0].toInt() and 0xFF) shl 24) or
+                    ((lenBuf[1].toInt() and 0xFF) shl 16) or
+                    ((lenBuf[2].toInt() and 0xFF) shl 8) or
+                    (lenBuf[3].toInt() and 0xFF)
+                require(pathLen in 1..8192) { "归档包路径长度无效" }
+                val pathBytes = ByteArray(pathLen)
+                readExact(pathBytes, pathLen)
+                val rawPath = String(pathBytes, Charsets.UTF_8)
+                val relative = if (prefix.isEmpty()) rawPath else bootstrapDataRelative(rawPath)
+                if (kind == 1) {
+                    if (relative != null) {
+                        val target = BootstrapFiles.child(destination, relative)
+                        require(target.mkdirs() || target.isDirectory) { "无法创建目录 $relative" }
+                    }
+                    continue
+                }
+                readExact(sizeBuf, 8)
+                var fileSize = 0L
+                for (i in 0..7) {
+                    fileSize = (fileSize shl 8) or (sizeBuf[i].toLong() and 0xFFL)
+                }
+                require(fileSize >= 0L) { "归档包文件大小无效" }
+                if (relative == null) {
+                    skipExact(fileSize)
+                    continue
+                }
+                val target = BootstrapFiles.child(destination, relative)
+                target.parentFile?.let { require(it.mkdirs() || it.isDirectory) }
+                java.io.BufferedOutputStream(java.io.FileOutputStream(target), 256 * 1024).use { out ->
+                    var left = fileSize
+                    while (left > 0L) {
+                        checkCancelled()
+                        val step = minOf(left, copyBuf.size.toLong()).toInt()
+                        val n = input.read(copyBuf, 0, step)
+                        require(n > 0) { "归档包文件数据不完整" }
+                        out.write(copyBuf, 0, n)
+                        left -= n
+                    }
+                }
+            }
+        }
+    }
+
     // The caller owns a new private directory. Existing destinations are never reused.
     // Rehash on handoff, not merely when the network transfer ends.
     @Synchronized fun materializeVerified(jobId: String, destination: File, checkCancelled: () -> Unit = {}): File {
@@ -783,6 +864,13 @@ class InstanceBootstrapStore internal constructor(context: Context,
         require(privateRoot.usableSpace - job.scope.reserveBytes >= job.bytes) { "独立导入剩余空间不足" }
         require(!destination.exists() && destination.mkdirs()) { "导入目标必须为全新目录" }
         require(indexDigest(jobId) == job.indexDigest)
+        if (isBundleJob(jobId, job)) {
+            val e = requireNotNull(entry(jobId, 0L))
+            val blob = content(jobId, e.id)
+            require(blob.length() == e.size && BootstrapFiles.hash(blob, checkCancelled) == e.digest) { "已收归档包发生变化" }
+            unpackBundle(blob, destination, "", checkCancelled)
+            return destination
+        }
         var count = 0L
         db.rawQuery("SELECT canonical,verified FROM entries WHERE job=? ORDER BY ordinal", arrayOf(jobId)).use { c ->
             while (c.moveToNext()) {
@@ -842,6 +930,15 @@ class InstanceBootstrapStore internal constructor(context: Context,
 
     private fun verifyProjection(jobId: String, directory: File, prefix: String, generatedDependencies: Boolean, check: () -> Unit) {
         val job = requireNotNull(job(jobId))
+        if (isBundleJob(jobId, job)) {
+            require(directory.isDirectory && !Files.isSymbolicLink(directory.toPath()))
+            if (prefix.isEmpty()) {
+                require(File(directory, "server.js").isFile && File(directory, "package.json").isFile) {
+                    "解包后的酒馆目录不完整"
+                }
+            }
+            return
+        }
         val v2 = job.scope.version == 2
         require(directory.isDirectory && !Files.isSymbolicLink(directory.toPath()))
         var expectedCount = 0L; var expectedDirectories = 0L
@@ -889,6 +986,12 @@ class InstanceBootstrapStore internal constructor(context: Context,
         val job = requireNotNull(job(jobId))
         require(destination.canonicalPath.startsWith(privateRoot.canonicalPath + File.separator))
         require(!destination.exists() && destination.mkdirs()) { "资料导入目标必须为全新目录" }
+        if (isBundleJob(jobId, job)) {
+            val e = requireNotNull(entry(jobId, 0L))
+            val blob = content(jobId, e.id)
+            unpackBundle(blob, destination, "data/", check)
+            return destination
+        }
         db.rawQuery("SELECT canonical FROM entries WHERE job=? ORDER BY ordinal", arrayOf(jobId)).use { cursor ->
             while (cursor.moveToNext()) {
                 check()

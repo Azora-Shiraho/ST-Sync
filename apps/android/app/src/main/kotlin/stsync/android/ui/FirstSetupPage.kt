@@ -87,18 +87,32 @@ internal data class FirstSetupProgress(
 
 internal fun firstSetupStageLabel(stage: String): String = when (stage) {
     "queued" -> "等待开始"
-    "checking", "stopping", "stop" -> "检查运行状态"
-    "download", "download_source", "source", "downloading" -> "下载酒馆程序"
-    "scan", "copy", "copy_source", "import", "importing" -> "复制来源目录"
-    "dependencies", "npm", "npm_ci" -> "准备运行依赖"
-    "verify", "validate", "baseline" -> "校验运行副本"
-    "activate", "switch", "install" -> "切换运行副本"
-    "recovery" -> "等待恢复核对"
-    "extract" -> "解压程序"
+    "checking", "stopping", "stop" -> "检查当前状态"
+    "download", "download_source", "source", "downloading" -> "正在下载酒馆"
+    "scan", "copy", "copy_source", "import", "importing" -> "正在导入文件"
+    "dependencies", "npm", "npm_ci" -> "正在安装运行依赖"
+    "verify", "validate", "baseline" -> "正在校验文件"
+    "activate", "switch", "install" -> "正在启用酒馆"
+    "recovery" -> "正在恢复状态"
+    "extract" -> "正在解压文件"
     "version" -> "读取版本信息"
-    "data" -> "准备资料目录"
-    "complete" -> "准备完成"
-    else -> "准备运行副本"
+    "data" -> "准备数据目录"
+    "complete" -> "安装完成"
+    else -> "正在准备酒馆"
+}
+
+internal fun friendlySetupDetail(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    return trimmed
+        .replace("（原文件保留）", "")
+        .replace("，原文件保留", "")
+        .replace("，原实例保持不变", "")
+        .replace("；已有运行副本保留", "")
+        .replace("运行使用应用专属副本", "已授权读取")
+        .replace("正在准备运行副本", "正在准备酒馆")
+        .replace("完成前不会创建任务", "请稍候")
+        .trim()
 }
 
 @Composable
@@ -161,11 +175,18 @@ internal fun FirstSetupPage(
                         onClick = onStart,
                         modifier = Modifier.fillMaxWidth().testTag("setup-start"),
                     )
-                } else {
+                } else if (successful) {
                     GlassPrimaryButton(
-                        text = if (successful) "前往管理" else "查看安装记录",
-                        enabled = !successful || !busy,
-                        onClick = if (successful) onManage else onHistory,
+                        text = "前往管理",
+                        enabled = !busy,
+                        onClick = onManage,
+                        modifier = Modifier.fillMaxWidth().testTag("setup-result-action"),
+                    )
+                } else {
+                    GlassSecondaryButton(
+                        text = "查看安装记录",
+                        enabled = true,
+                        onClick = onHistory,
                         modifier = Modifier.fillMaxWidth().testTag("setup-result-action"),
                     )
                 }
@@ -217,11 +238,6 @@ internal fun FirstSetupPage(
                         ListRow(
                             title = "安装方式",
                             subtitle = if (state.source == FirstSetupSource.Network) "在线下载" else "导入本地目录",
-                        )
-                        RowDivider()
-                        ListRow(
-                            title = "运行位置",
-                            subtitle = "应用独立副本（原文件保留）",
                         )
                     }
 
@@ -297,7 +313,7 @@ internal fun FirstSetupPage(
                     }
                     SetupNotice(
                         title = title,
-                        detail = progress?.detail ?: "请到安装记录查看详情。",
+                        detail = friendlySetupDetail(progress?.detail ?: "").ifEmpty { "可在安装记录中查看详情。" },
                         warning = progress?.state in setOf("failed", "interrupted", "needs_confirmation"),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("setup-progress"),
                     )

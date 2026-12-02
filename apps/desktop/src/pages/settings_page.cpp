@@ -8,9 +8,15 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QPainter>
 #include <QPainterPath>
+#include <QTimer>
 #include <QToolTip>
+#include <QUrl>
 #include "runtime/app_state_paths.hpp"
 #include <QStringList>
 #include <QVBoxLayout>
@@ -1050,16 +1056,82 @@ bool SettingsPage::saveNetworkSettings() {
 }
 
 void SettingsPage::testConnection() {
-    const QString proxy = m_proxyEdit->text().trimmed();
-    if (!proxy.isEmpty() && !proxy.startsWith(QLatin1String("http://")) &&
-        !proxy.startsWith(QLatin1String("https://")) &&
-        !proxy.startsWith(QLatin1String("socks5://"))) {
+    const QString proxyText = m_proxyEdit->text().trimmed();
+    if (!proxyText.isEmpty() && !proxyText.startsWith(QLatin1String("http://")) &&
+        !proxyText.startsWith(QLatin1String("https://")) &&
+        !proxyText.startsWith(QLatin1String("socks5://"))) {
         m_proxyField->setError(QStringLiteral("代理需要以 http://、https:// 或 socks5:// 开头。"));
         return;
     }
     m_proxyField->clearError();
-    ToastHost::show(this, QStringLiteral("尚未连接手机"),
-                    QStringLiteral("请先前往「同步」页与手机配对连接。"), ToastTone::kInfo);
+
+    const int source = m_sourceBox->currentIndex();
+    QUrl targetUrl;
+    if (source == 1) {
+        targetUrl = QUrl(QStringLiteral("https://gitee.com"));
+    } else if (source == 2) {
+        const QString custom = m_gitAddressEdit->text().trimmed();
+        targetUrl = QUrl(custom);
+        if (!targetUrl.isValid() || (targetUrl.scheme() != QLatin1String("http") &&
+                                     targetUrl.scheme() != QLatin1String("https"))) {
+            ToastHost::show(this, QStringLiteral("下载源地址无效"),
+                            QStringLiteral("请填写以 http:// 或 https:// 开头的 Git 地址。"),
+                            ToastTone::kWarning);
+            return;
+        }
+    } else {
+        targetUrl = QUrl(QStringLiteral("https://github.com/SillyTavern/SillyTavern"));
+    }
+
+    auto* nam = new QNetworkAccessManager(this);
+    if (!proxyText.isEmpty()) {
+        const QUrl proxyUrl(proxyText);
+        if (!proxyUrl.isValid() || proxyUrl.host().isEmpty()) {
+            nam->deleteLater();
+            m_proxyField->setError(QStringLiteral("代理地址格式无效，请检查主机名与端口。"));
+            return;
+        }
+        const QNetworkProxy::ProxyType ptype =
+            proxyUrl.scheme() == QLatin1String("socks5") ? QNetworkProxy::Socks5Proxy
+                                                         : QNetworkProxy::HttpProxy;
+        QNetworkProxy np(ptype, proxyUrl.host(),
+                         static_cast<quint16>(proxyUrl.port(ptype == QNetworkProxy::Socks5Proxy ? 1080 : 7890)),
+                         proxyUrl.userName(), proxyUrl.password());
+        nam->setProxy(np);
+    }
+
+    m_testButton->setEnabled(false);
+    m_connectionPill->setStatus(Icon::kSync, QStringLiteral("测试中…"), StatusPill::Tone::kInfo);
+    m_connectionPill->show();
+
+    QNetworkRequest req(targetUrl);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("ST-Sync-Desktop"));
+    req.setTransferTimeout(6000);
+    auto elapsed = std::make_shared<QElapsedTimer>();
+    elapsed->start();
+    QNetworkReply* reply = nam->head(req);
+    connect(reply, &QNetworkReply::finished, this, [this, nam, reply, elapsed, targetUrl] {
+        const qint64 ms = elapsed->elapsed();
+        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool ok = reply->error() == QNetworkReply::NoError || (httpStatus >= 200 && httpStatus < 400);
+        const QString errStr = reply->errorString();
+        reply->deleteLater();
+        nam->deleteLater();
+        m_testButton->setEnabled(true);
+        if (ok) {
+            m_connectionPill->setStatus(Icon::kCheck, QStringLiteral("连接正常（%1 ms）").arg(ms),
+                                        StatusPill::Tone::kSuccess);
+            ToastHost::show(this, QStringLiteral("下载源连接正常"),
+                            QStringLiteral("%1 响应耗时 %2 ms").arg(targetUrl.host()).arg(ms),
+                            ToastTone::kSuccess);
+        } else {
+            m_connectionPill->setStatus(Icon::kAlert, QStringLiteral("连接失败"),
+                                        StatusPill::Tone::kDanger);
+            ToastHost::show(this, QStringLiteral("无法连接到下载源"),
+                            errStr.isEmpty() ? QStringLiteral("请检查网络或代理设置。") : errStr,
+                            ToastTone::kDanger);
+        }
+    });
 }
 
 }  // namespace stsync::desktop

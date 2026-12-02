@@ -428,13 +428,16 @@ fun EmbeddedSettingsPage(
         if (visiblePage == "home") {
             val isManaged = instance?.managed == true
             val isRunning = instance?.httpReady == true
+            val liveBootstrap by node.bootstrap.stateFlow.collectAsState()
+            val bootstrapBusy = liveBootstrap.phase in setOf("preparing", "indexing", "receiving", "verifying")
+            val installInProgress = operations.busy || bootstrapBusy || currentTask != null
             if (!isManaged) {
-                val readyForSetup = !operations.busy && instance != null && operations.recoveryChecked
+                val readyForSetup = !installInProgress && instance != null && operations.recoveryChecked
                 SetupChoice(
                     title = "从电脑迁移",
                     description = "",
                     glyph = SetupGlyph.Sync,
-                    enabled = readyForSetup,
+                    enabled = readyForSetup || bootstrapBusy,
                     onClick = { operations.notice = ""; page = "computer" },
                     recommended = true,
                 )
@@ -611,7 +614,10 @@ fun EmbeddedSettingsPage(
             currentTask?.let { task ->
                 SectionHeader("正在处理")
                 ListGroup {
-                    ListRow(title = task.detail, subtitle = task.stage)
+                    ListRow(
+                        title = firstSetupStageLabel(task.stage),
+                        subtitle = friendlySetupDetail(task.detail).ifEmpty { null },
+                    )
                     RowDivider()
                     ListRow(
                         title = "取消任务",

@@ -59,7 +59,7 @@ QString category(const QString& path) {
     if (p.startsWith("data/")) return QStringLiteral("user_data");
     if (p.startsWith("plugins/") || p.startsWith("public/scripts/extensions/third-party/")) return QStringLiteral("plugins");
     if (p == "config.yaml") return QStringLiteral("other");
-    if (p == "server.js" || p == "package.json" || p == "package-lock.json" || p.startsWith("src/") || p.startsWith("public/") || p.startsWith("default/")) return QStringLiteral("source");
+    if (p == "__stsync_bundle__.sttar" || p == "server.js" || p == "package.json" || p == "package-lock.json" || p.startsWith("src/") || p.startsWith("public/") || p.startsWith("default/")) return QStringLiteral("source");
     return QStringLiteral("other");
 }
 bool safe_path(const QString& root, const QString& relative) {
@@ -880,22 +880,32 @@ bool NativeBootstrapSource::start_stopped_directory(const NativeShareMapping& ma
     const auto current = [cancelled, stopped_current] { return !cancelled->load() && stopped_current(); };
     const auto resource_error = std::make_shared<QString>();
     const auto feed = [mapping, current, resource_error](const snapshot::copy_detail::ResourceEmit& emit_chunk) {
-        struct Stamp { QString path; qint64 size; QDateTime modified; QByteArray digest; };
-        QHash<QString, Stamp> stamps;
         QString active_path;
-        QStringList paths;
         snapshot::copy_detail::TreeResourceWriter writer(emit_chunk);
-        const auto scan = [&](bool copying) {
-            QStringList observed;
-            QStringList pending{mapping.root_path};
-            const auto rules = core::default_exclusion_rules();
-            while (!pending.isEmpty()) {
-                const auto directory = pending.takeLast();
-                active_path = QDir(mapping.root_path).relativeFilePath(directory);
-                if (!QFileInfo(directory).isReadable()) { *resource_error = active_path + QStringLiteral("：目录无法读取"); return false; }
-                QDirIterator iterator(directory, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-                while (iterator.hasNext()) {
-                if (!current()) { *resource_error = QStringLiteral("任务已取消或停止状态已失效"); return false; }
+        struct ItemMeta {
+            QString absolute;
+            QString relative;
+            std::string utf8_name;
+            bool is_dir = false;
+            qint64 size = 0;
+            QDateTime modified;
+        };
+        QVector<ItemMeta> items;
+        QStringList pending{mapping.root_path};
+        const auto rules = core::default_exclusion_rules();
+        while (!pending.isEmpty()) {
+            const auto directory = pending.takeLast();
+            active_path = QDir(mapping.root_path).relativeFilePath(directory);
+            if (!QFileInfo(directory).isReadable()) {
+                *resource_error = active_path + QStringLiteral("：目录无法读取");
+                return false;
+            }
+            QDirIterator iterator(directory, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+            while (iterator.hasNext()) {
+                if (!current()) {
+                    *resource_error = QStringLiteral("任务已取消或停止状态已失效");
+                    return false;
+                }
                 const auto absolute = iterator.next();
                 const auto relative = QDir(mapping.root_path).relativeFilePath(absolute);
                 active_path = relative;
@@ -903,55 +913,109 @@ bool NativeBootstrapSource::start_stopped_directory(const NativeShareMapping& ma
                 if (core::is_excluded(name, rules)) continue;
                 *resource_error = relative + QStringLiteral("：读取、写入失败或来源内容已变化");
                 if (iterator.fileInfo().isSymLink() || iterator.fileInfo().isJunction()) {
-                    *resource_error = relative + QStringLiteral("：不支持符号链接或目录联接"); return false;
+                    *resource_error = relative + QStringLiteral("：不支持符号链接或目录联接");
+                    return false;
                 }
                 if (!safe_path(mapping.root_path, relative)) return false;
-                observed.append(relative);
-                const QFileInfo before(absolute);
-                if (before.isDir()) {
+                const QFileInfo info(absolute);
+                if (info.isDir()) {
                     pending.append(absolute);
-                    if (copying && !writer.directory(name)) return false;
-                    continue;
-                }
-                if (!before.isFile()) { *resource_error = relative + QStringLiteral("：不支持的特殊文件"); return false; }
-                QFile file(absolute);
-                if (!file.open(QIODevice::ReadOnly)) { *resource_error = relative + QStringLiteral("：") + file.errorString(); return false; }
-                if (copying && !writer.file(name, static_cast<std::uint64_t>(before.size()))) return false;
-                QCryptographicHash hash(QCryptographicHash::Sha256);
-                qint64 total = 0;
-                while (!file.atEnd()) {
-                    if (!current()) return false;
-                    const auto bytes = file.read(256 * 1024);
-                    if (bytes.isEmpty() || file.error() != QFile::NoError) return false;
-                    total += bytes.size(); hash.addData(bytes);
-                    if (copying) {
-                        const char* ptr = bytes.constData();
-                        std::size_t left = static_cast<std::size_t>(bytes.size());
-                        while (left > 0) {
-                            const std::size_t chunk = (std::min)(left, std::size_t{16383});
-                            if (!writer.bytes(std::string_view(ptr, chunk))) return false;
-                            ptr += chunk;
-                            left -= chunk;
-                        }
-                    }
-                }
-                const QFileInfo after(absolute);
-                if (!safe_path(mapping.root_path, relative) || total != before.size() ||
-                    after.size() != before.size() || after.lastModified() != before.lastModified()) return false;
-                if (copying) {
-                    stamps.insert(relative, {relative, total, before.lastModified(), hash.result()});
-                    if (!writer.end_file()) return false;
+                    items.push_back({absolute, relative, name, true, 0, info.lastModified()});
+                } else if (info.isFile()) {
+                    items.push_back({absolute, relative, name, false, info.size(), info.lastModified()});
                 } else {
-                    const auto found = stamps.constFind(relative);
-                    if (found == stamps.cend() || found->size != total || found->modified != before.lastModified() || found->digest != hash.result()) return false;
+                    *resource_error = relative + QStringLiteral("：不支持的特殊文件");
+                    return false;
                 }
             }
+        }
+        std::sort(items.begin(), items.end(), [](const ItemMeta& a, const ItemMeta& b) {
+            return a.utf8_name < b.utf8_name;
+        });
+
+        // Compute exact sequential archive size:
+        // "STSYNCB1" (8) + entries (1 + 4 + name_len + [8 + file_size]) + end marker (1)
+        std::uint64_t bundle_size = 8 + 1;
+        for (const ItemMeta& item : items) {
+            bundle_size += 1 + 4 + static_cast<std::uint64_t>(item.utf8_name.size());
+            if (!item.is_dir) {
+                bundle_size += 8 + static_cast<std::uint64_t>(item.size);
             }
-            observed.sort();
-            if (copying) paths = observed;
-            return copying || paths == observed;
+        }
+
+        auto write_chunks = [&](const char* data, std::size_t len) -> bool {
+            while (len > 0) {
+                if (!current()) return false;
+                const std::size_t chunk = (std::min)(len, std::size_t{16383});
+                if (!writer.bytes(std::string_view(data, chunk))) return false;
+                data += chunk;
+                len -= chunk;
+            }
+            return true;
         };
-        return scan(true) && scan(false) && current() && writer.finish();
+        auto encode_u32_be = [](std::uint32_t v, char out[4]) {
+            out[0] = static_cast<char>((v >> 24) & 0xFF);
+            out[1] = static_cast<char>((v >> 16) & 0xFF);
+            out[2] = static_cast<char>((v >> 8) & 0xFF);
+            out[3] = static_cast<char>(v & 0xFF);
+        };
+        auto encode_u64_be = [](std::uint64_t v, char out[8]) {
+            for (int i = 7; i >= 0; --i) {
+                out[7 - i] = static_cast<char>((v >> (i * 8)) & 0xFF);
+            }
+        };
+
+        if (!writer.file("__stsync_bundle__.sttar", bundle_size)) return false;
+        if (!write_chunks("STSYNCB1", 8)) return false;
+
+        for (const ItemMeta& item : items) {
+            if (!current()) return false;
+            active_path = item.relative;
+            *resource_error = item.relative + QStringLiteral("：读取、写入失败或来源内容已变化");
+            char hdr[13];
+            hdr[0] = item.is_dir ? char{1} : char{2};
+            encode_u32_be(static_cast<std::uint32_t>(item.utf8_name.size()), hdr + 1);
+            if (!write_chunks(hdr, 5)) return false;
+            if (!write_chunks(item.utf8_name.data(), item.utf8_name.size())) return false;
+            if (item.is_dir) continue;
+
+            char size_buf[8];
+            encode_u64_be(static_cast<std::uint64_t>(item.size), size_buf);
+            if (!write_chunks(size_buf, 8)) return false;
+
+            QFile file(item.absolute);
+            if (!file.open(QIODevice::ReadOnly)) {
+                *resource_error = item.relative + QStringLiteral("：") + file.errorString();
+                return false;
+            }
+            qint64 total = 0;
+            while (!file.atEnd()) {
+                if (!current()) return false;
+                const auto bytes = file.read(256 * 1024);
+                if (bytes.isEmpty() || file.error() != QFile::NoError) return false;
+                total += bytes.size();
+                if (!write_chunks(bytes.constData(), static_cast<std::size_t>(bytes.size()))) return false;
+            }
+            const QFileInfo after(item.absolute);
+            if (total != item.size || after.size() != item.size || after.lastModified() != item.modified) {
+                return false;
+            }
+        }
+        const char end_marker = 0;
+        if (!write_chunks(&end_marker, 1)) return false;
+        if (!writer.end_file()) return false;
+
+        // Quick post-pack stability verification (size + mtime)
+        for (const ItemMeta& item : items) {
+            if (!current()) return false;
+            if (item.is_dir) continue;
+            const QFileInfo after(item.absolute);
+            if (!after.isFile() || after.size() != item.size || after.lastModified() != item.modified) {
+                *resource_error = item.relative + QStringLiteral("：读取、写入失败或来源内容已变化");
+                return false;
+            }
+        }
+        return current() && writer.finish();
     };
     return build_private_index(mapping, prepare, feed, error, false, cancelled, current, false, {}, {}, resource_error);
 }
@@ -1102,7 +1166,7 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
             QString path, blob_path;
             quint64 expected_size=0, written=0, metadata_bytes=0;
             const quint64 resource_byte_limit=std::min<quint64>(work->max_bytes,64ULL*1024*1024*1024);
-            const quint64 resource_file_limit=std::min<quint64>(work->max_file_bytes,4ULL*1024*1024*1024);
+            const quint64 resource_file_limit=std::min<quint64>(work->max_file_bytes,64ULL*1024*1024*1024);
             constexpr quint64 resource_entry_limit=100000, resource_metadata_limit=32ULL*1024*1024;
             core::Sha256 file_hash, transcript;
             bool ended=false, failed=false;
@@ -1169,7 +1233,7 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
                     auto data=record.substr(1);
                     if(!blob||data.empty()||data.size()>expected_size-written||!storage(QStringLiteral("payload"),data.size())||
                        blob->write(data.data(),static_cast<qint64>(data.size()))!=static_cast<qint64>(data.size()))return bad();
-                    file_hash.update(data.data(),data.size());written+=data.size();return true;
+                    file_hash.update(data.data(),data.size());written+=data.size();work->bytes+=data.size();return true;
                 }
                 if(record.front()=='E') {
                     if(!blob||written!=expected_size||record.size()!=65||record.substr(1)!=core::to_lower_hex(file_hash.finish()))return bad();
@@ -1186,7 +1250,7 @@ bool NativeBootstrapSource::build_private_index(const NativeShareMapping& mappin
                     const auto line=QJsonDocument(item).toJson(QJsonDocument::Compact)+'\n';if(line.size()>=32768||records.write(line)!=line.size())return bad();
                     auto cat=category(path);category_files[cat]=QString::number(category_files[cat].toString().toULongLong()+1);
                     category_bytes[cat]=QString::number(category_bytes[cat].toString().toULongLong()+written);
-                    ++work->entries;work->bytes+=written;blob.reset();keyfile.reset();return true;
+                    ++work->entries;blob.reset();keyfile.reset();return true;
                 }
                 return bad();
             };

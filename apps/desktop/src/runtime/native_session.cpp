@@ -1680,9 +1680,11 @@ void NativeSession::poll_bootstrap() {
             } else {
                 sizeText = QStringLiteral("%1 B").arg(scannedBytes);
             }
-            m_stopped_observer(QStringLiteral("capturing"), true,
-                QStringLiteral("正在准备资料：已扫描 %1 项，%2")
-                    .arg(page["scanned_entries"].toString(), sizeText), -1);
+            const QString scannedEntries = page["scanned_entries"].toString();
+            const QString captureText = scannedEntries == QStringLiteral("0")
+                ? QStringLiteral("正在打包酒馆资料：%1").arg(sizeText)
+                : QStringLiteral("正在准备资料：已扫描 %1 项，%2").arg(scannedEntries, sizeText);
+            m_stopped_observer(QStringLiteral("capturing"), true, captureText, -1);
         }
         return;
     }
@@ -1816,10 +1818,12 @@ void NativeSession::notify_bootstrap_transfer_progress(quint64 delta_bytes, bool
         pct = static_cast<int>(std::clamp<quint64>(
             (m_bootstrap_verified_files * 100ULL) / m_bootstrap_ready.total_files, 0ULL, 100ULL));
     }
-    QString text = QStringLiteral("已传输 %1 / %2 项  %3 / %4")
-                       .arg(m_bootstrap_verified_files)
-                       .arg(m_bootstrap_ready.total_files)
-                       .arg(format_bytes(transferred), format_bytes(m_bootstrap_ready.total_bytes));
+    QString text = m_bootstrap_ready.total_files <= 1
+        ? QStringLiteral("正在传输：%1 / %2").arg(format_bytes(transferred), format_bytes(m_bootstrap_ready.total_bytes))
+        : QStringLiteral("已传输 %1 / %2 项  %3 / %4")
+              .arg(m_bootstrap_verified_files)
+              .arg(m_bootstrap_ready.total_files)
+              .arg(format_bytes(transferred), format_bytes(m_bootstrap_ready.total_bytes));
     if (m_bootstrap_speed_bps >= 1.0) {
         text += QStringLiteral("  %1").arg(format_speed(m_bootstrap_speed_bps));
     }

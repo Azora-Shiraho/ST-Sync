@@ -410,6 +410,35 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onBack = { pop(settingsStack) },
                                             onDiagnostics = { settingsStack.add("diagnostics") },
+                                            onDeleteTavernInstance = {
+                                                runCatching { EmbeddedHost.stop(this@MainActivity) }
+                                                runCatching { EmbeddedHost.cancelTool(this@MainActivity) }
+                                                java.io.File(filesDir, "embedded").deleteRecursively()
+                                                java.io.File(filesDir, "setup").deleteRecursively()
+                                                runCatching {
+                                                    RuntimeStore(this@MainActivity, "embedded").update {
+                                                        it.copy(
+                                                            managed = false,
+                                                            httpReady = false,
+                                                            installPath = "",
+                                                            dataRoot = "",
+                                                            version = "",
+                                                            source = "",
+                                                            accessUri = "",
+                                                        )
+                                                    }
+                                                }
+                                                "已删除手机上的酒馆实例与数据。"
+                                            },
+                                            onDeleteAllSyncFiles = {
+                                                runCatching { node.bootstrap.cancel() }
+                                                java.io.File(filesDir, "instance-bootstrap").deleteRecursively()
+                                                java.io.File(filesDir, "native-inbox").deleteRecursively()
+                                                java.io.File(filesDir, "native-push").deleteRecursively()
+                                                java.io.File(filesDir, "paired-sync").deleteRecursively()
+                                                runCatching { deleteDatabase("instance-bootstrap.db") }
+                                                "已清除所有同步与迁移缓存文件。"
+                                            },
                                         )
                                         "diagnostics" -> DiagnosticsPage(node, onBack = { pop(settingsStack) })
                                         else -> SettingsHomePage(
