@@ -660,23 +660,32 @@ fun EmbeddedSettingsPage(
         }
         if (visiblePage == "history" && recent.isNotEmpty()) {
             SectionHeader("安装与更新")
-            ListGroup {
-                recent.forEachIndexed { index, task ->
-                    if (index > 0) RowDivider()
-                    val title = when (task.operation) {
-                        "update" -> "酒馆更新"
-                        "restore" -> "恢复版本"
-                        "recover_pending" -> "恢复未完成切换"
-                        else -> when (task.source) {
-                            "github" -> "在线安装"
-                            "computer" -> "电脑迁移"
-                            "folder" -> "目录导入"
-                            else -> "酒馆设置"
-                        }
+            recent.forEach { task ->
+                val title = when (task.operation) {
+                    "update" -> "酒馆更新"
+                    "restore" -> "恢复版本"
+                    "recover_pending" -> "恢复未完成切换"
+                    else -> when (task.source) {
+                        "github" -> "在线安装"
+                        "computer", "computer_bootstrap" -> "电脑迁移"
+                        "folder" -> "目录导入"
+                        else -> "酒馆安装"
                     }
+                }
+                val timeText = task.updatedAt.take(16).replace('T', ' ')
+                val detailText = buildString {
+                    val clean = friendlySetupDetail(task.detail)
+                    if (clean.isNotBlank()) append(clean)
+                    if (timeText.isNotBlank()) {
+                        if (isNotEmpty()) append("\n")
+                        append(timeText)
+                    }
+                }.ifBlank { null }
+                ListGroup {
                     ListRow(
                         title = title,
-                        subtitle = task.detail.ifBlank { null },
+                        subtitle = detailText,
+                        danger = task.state == "failed",
                         trailing = { StateChip(taskStateLabel(task.state), taskStateTone(task.state)) },
                     )
                     if (task.state == "needs_confirmation") {
@@ -696,7 +705,7 @@ fun EmbeddedSettingsPage(
                             setupSafStagingRequiresReimport(task.stagingPath, task.safEnumerationVersion)
                         RowDivider()
                         ListRow(
-                            title = if (requiresSafReimport) "重新选择来源并导入" else "继续此任务",
+                            title = if (requiresSafReimport) "重新选择来源" else "重试此任务",
                             onClick = if (!operations.busy && operations.recoveryChecked && (!requiresSafReimport || !sourceSwitchRecoveryNeeded)) ({
                                 if (requiresSafReimport) openFolderSource()
                                 else launchNewTask { requireNotNull(manager.resume(task.id, githubMirror, npmRegistry)) { "任务记录已失效，请重新开始" } }

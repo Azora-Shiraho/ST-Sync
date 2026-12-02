@@ -88,8 +88,8 @@ internal class BootstrapRuntimeProjection(context: Context) {
     fun create(adapter: BootstrapImportAdapter, job: String, attempt: String, check: () -> Unit): Attempt {
         val prepared = adapter.reopen(job, attempt, false, check)
         require(prepared.job.version == 2)
-        noLinks(root)
-        Files.createDirectories(root.toPath()); noLinks(root)
+        noLinks(root, root.parentFile)
+        Files.createDirectories(root.toPath()); noLinks(root, root.parentFile)
         val destination = File(root, UUID.randomUUID().toString())
         val result = Attempt.create(prepared, destination, check)
         val again = adapter.reopen(job, attempt, false, check)
@@ -99,40 +99,55 @@ internal class BootstrapRuntimeProjection(context: Context) {
     }
     companion object {
         private fun adaptable(name: String) = name == "node_modules" || name.startsWith("node_modules/") || name == ".stsync-dependencies-ready"
-        private fun noLinks(file: File) {
+        private fun noLinks(file: File, boundary: File? = null) {
+            val stop = boundary?.canonicalFile
             var next: File? = file.absoluteFile
-            while (next != null) { require(!Files.isSymbolicLink(next.toPath())); next = next.parentFile }
+            while (next != null) {
+                if (stop != null && next == stop) break
+                require(!Files.isSymbolicLink(next.toPath())) { "运行目录包含不支持的符号链接：${next.name}" }
+                next = next.parentFile
+            }
         }
         private fun scan(root: File, check: () -> Unit): Map<String, Item> {
-            noLinks(root)
-            require(Files.isDirectory(root.toPath(), NOFOLLOW_LINKS))
+            val canonicalRoot = root.canonicalFile
+            val rootPath = canonicalRoot.toPath()
+            noLinks(canonicalRoot, canonicalRoot.parentFile)
+            require(Files.isDirectory(rootPath, NOFOLLOW_LINKS)) { "导入目录不存在或不可读" }
             val entries = linkedMapOf<String, Item>(); val collisions = hashSetOf<String>(); var total = 0L
-            Files.walkFileTree(root.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+            Files.walkFileTree(rootPath, object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
                 private fun name(path: java.nio.file.Path): String {
-                    check(); require(entries.size < 500000)
-                    val name = BootstrapFiles.path(root.toPath().relativize(path).toString().replace(File.separatorChar, '/'))
-                    require(collisions.add(BootstrapFiles.collisionKey(name)))
-                    noLinks(path.toFile()); require(BootstrapFiles.child(root, name).toPath() == path)
+                    check(); require(entries.size < 500000) { "酒馆文件数量超出上限" }
+                    val name = BootstrapFiles.path(rootPath.relativize(path).toString().replace(File.separatorChar, '/'))
+                    require(collisions.add(BootstrapFiles.collisionKey(name))) { "存在大小写冲突的文件路径：$name" }
+                    noLinks(path.toFile(), canonicalRoot)
+                    require(BootstrapFiles.child(canonicalRoot, name).canonicalFile.toPath() == path.toFile().canonicalFile.toPath()) {
+                        "文件路径校验失败：$name"
+                    }
                     return name
                 }
                 override fun preVisitDirectory(path: java.nio.file.Path, attrs: BasicFileAttributes): java.nio.file.FileVisitResult {
-                    check(); require(attrs.isDirectory && !attrs.isSymbolicLink)
-                    if (path != root.toPath()) entries[name(path)] = Item(true, 0, "")
+                    check(); require(attrs.isDirectory && !attrs.isSymbolicLink) { "目录中包含不支持的符号链接" }
+                    if (path != rootPath) entries[name(path)] = Item(true, 0, "")
                     return java.nio.file.FileVisitResult.CONTINUE
                 }
                 override fun visitFile(path: java.nio.file.Path, attrs: BasicFileAttributes): java.nio.file.FileVisitResult {
-                    require(attrs.isRegularFile && !attrs.isSymbolicLink)
-                    val name = name(path); total = Math.addExact(total, attrs.size()); require(total <= 20L * 1024 * 1024 * 1024)
+                    require(attrs.isRegularFile && !attrs.isSymbolicLink) { "包含不支持的特殊文件或符号链接" }
+                    val name = name(path); total = Math.addExact(total, attrs.size())
+                    require(total <= 64L * 1024 * 1024 * 1024) { "酒馆总大小超出 64 GB 上限" }
                     val digest = MessageDigest.getInstance("SHA-256"); var count = 0L
                     Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
                         val buffer = ByteArray(65536)
                         while (true) { check(); val n = input.read(buffer); if (n < 0) break
-                            count = Math.addExact(count, n.toLong()); require(count <= attrs.size()); digest.update(buffer, 0, n)
+                            count = Math.addExact(count, n.toLong())
+                            require(count <= attrs.size()) { "文件在校验期间发生变化：$name" }
+                            digest.update(buffer, 0, n)
                         }
                     }
                     val after = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
                     require(count == attrs.size() && after.isRegularFile && attrs.fileKey() == after.fileKey() &&
-                        attrs.size() == after.size() && attrs.lastModifiedTime() == after.lastModifiedTime())
+                        attrs.size() == after.size() && attrs.lastModifiedTime() == after.lastModifiedTime()) {
+                        "文件在校验期间被修改：$name"
+                    }
                     entries[name] = Item(false, count, digest.digest().joinToString("") { "%02x".format(it) })
                     return java.nio.file.FileVisitResult.CONTINUE
                 }

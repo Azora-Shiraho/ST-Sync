@@ -410,13 +410,24 @@ class AndroidSetupManager(private val context: Context) {
             runtime.operation("tavern.install", "cancelled", id, "初始化任务已取消")
             throw error
         } catch (error: Exception) {
+            android.util.Log.e("STSync", "Setup task failed: id=$id", error)
             recoverPendingSwitches()
             val current = store.get(id)
-            if (current?.state !in setOf("needs_confirmation", "failed")) {
-                update(id, "failed", current?.stage ?: "failed", error.message ?: "任务未完成")
+            val raw = error.message?.trim().orEmpty()
+            val userDetail = when {
+                raw.isEmpty() || raw.equals("Failed requirement.", ignoreCase = true) ->
+                    "导入校验未通过（ST-E4002），请重新尝试迁移或查看诊断日志。"
+                raw.contains("ST-E") -> raw
+                else -> {
+                    val friendly = UserErrors.message(raw)
+                    if (friendly.contains(raw)) friendly else "$raw（$friendly）"
+                }
             }
-            runtime.operation("tavern.install", "failed", id, error.message.orEmpty().take(500))
-            throw error
+            if (current?.state !in setOf("needs_confirmation", "failed")) {
+                update(id, "failed", current?.stage ?: "failed", userDetail)
+            }
+            runtime.operation("tavern.install", "failed", id, userDetail.take(500))
+            throw IllegalStateException(userDetail, error)
         }
     }
 
