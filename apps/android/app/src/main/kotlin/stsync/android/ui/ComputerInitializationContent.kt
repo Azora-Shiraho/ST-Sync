@@ -93,8 +93,11 @@ fun ComputerInitializationContent(
                 withContext(Dispatchers.IO) {
                     InstanceBootstrapStore(context).use { store ->
                         store.readRecentJobsPreserving(8).firstOrNull { job ->
-                            job.state == "ready_for_import" &&
-                                java.io.File(context.filesDir, "instance-bootstrap/${job.jobId}").isDirectory
+                            val jobDir = java.io.File(
+                                context.filesDir,
+                                "instance-bootstrap/${stsync.android.BootstrapFiles.isolatedJobName(job.peerId, job.jobId)}",
+                            )
+                            job.state == "ready_for_import" && jobDir.isDirectory
                         }
                     }
                 }
