@@ -760,10 +760,9 @@ QWidget* SyncPage::buildHomeView() {
     QWidget* home = body->widget();
     QVBoxLayout* layout = body->content();
 
-    auto* deviceCard = new QWidget(home);
-    auto* deviceBody = new QVBoxLayout(deviceCard);
-    deviceBody->setContentsMargins(0, 0, 0, 0);
-    deviceBody->setSpacing(theme.scaled(t.spaceMd));
+    auto* deviceCard = new Card(home);
+    deviceCard->setElevated(true);
+    auto* deviceBody = deviceCard->body();
     m_homeDeviceCard = deviceCard;
     auto* row = new QWidget(deviceCard);
     auto* rowLayout = new QHBoxLayout(row);

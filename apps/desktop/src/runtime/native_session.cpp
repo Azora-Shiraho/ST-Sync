@@ -372,7 +372,10 @@ bool NativeSession::queue_control(p::MessageType type, const p::JsonValue& body,
         return false;
     }
     const auto payload = p::encode_control(type, body);
-    if (payload.empty() || m_socket.bytesToWrite() > static_cast<qint64>(p::kMaxControlPayload)) {
+    // Binary file bursts share the same TLS socket send buffer; allow up to 8 MiB
+    // of queued socket bytes before rejecting control frames for backpressure.
+    constexpr qint64 kMaxSocketQueuedBytes = 8 * 1024 * 1024;
+    if (payload.empty() || m_socket.bytesToWrite() > kMaxSocketQueuedBytes) {
         if (error) *error = QStringLiteral("原生控制发送队列超出上限");
         return false;
     }

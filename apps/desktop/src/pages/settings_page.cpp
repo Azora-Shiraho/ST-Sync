@@ -248,15 +248,12 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     content->insertWidget(qMax(0, content->count() - 1), setupCard);
 
     buildAppearanceCard(container, content);
-    content->insertWidget(qMax(0, content->count() - 1), new Divider(container));
     buildNetworkCard(container, content);
-    content->insertWidget(qMax(0, content->count() - 1), new Divider(container));
     buildProfileCard(container, content);
-    content->insertWidget(qMax(0, content->count() - 1), new Divider(container));
 
     auto* diagCard = new QWidget(container);
     auto* diagLayout = new QVBoxLayout(diagCard);
-    diagLayout->setContentsMargins(0, 0, 0, 0);
+    diagLayout->setContentsMargins(Theme::instance().scaled(4.0), 0, Theme::instance().scaled(4.0), 0);
     diagLayout->setSpacing(0);
     auto* openLogsBtn = new Button(QStringLiteral("查看"), diagCard);
     openLogsBtn->setVariant(Button::Variant::kGhost);
@@ -274,13 +271,10 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
 
 void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
-    const ThemeTokens& t = theme.tokens();
 
-    auto* card = new QWidget(container);
+    auto* card = new Card(container);
     card->setObjectName(QStringLiteral("appearanceCard"));
-    auto* body = new QVBoxLayout(card);
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(theme.scaled(t.spaceMd));
+    auto* body = card->body();
     body->addWidget(new SectionHeader(
         QStringLiteral("外观"),
         QString(),
@@ -388,11 +382,9 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
 
-    auto* card = new QWidget(container);
+    auto* card = new Card(container);
     card->setObjectName(QStringLiteral("profileCard"));
-    auto* body = new QVBoxLayout(card);
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(theme.scaled(t.spaceMd));
+    auto* body = card->body();
     m_profileCard = card;
     body->addWidget(new SectionHeader(
         QStringLiteral("目录档案"),
@@ -526,11 +518,9 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
 
-    auto* card = new QWidget(container);
+    auto* card = new Card(container);
     card->setObjectName(QStringLiteral("networkCard"));
-    auto* body = new QVBoxLayout(card);
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(theme.scaled(t.spaceMd));
+    auto* body = card->body();
     m_connectionPill = new StatusPill(card);
     m_connectionPill->hide();
     body->addWidget(new SectionHeader(

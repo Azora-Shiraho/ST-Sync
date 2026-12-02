@@ -526,15 +526,18 @@ void Button::changeEvent(QEvent* event) {
 // ---------------------------------------------------------------------------
 
 Card::Card(QWidget* parent) : QWidget(parent) {
+    const Theme& theme = Theme::instance();
+    const int hPad = theme.scaled(18.0);
+    const int vPad = theme.scaled(14.0);
     m_body = new QVBoxLayout(this);
-    m_body->setContentsMargins(Theme::instance().tokens().spaceLg, Theme::instance().tokens().spaceLg,
-                               Theme::instance().tokens().spaceLg, Theme::instance().tokens().spaceLg);
-    m_body->setSpacing(Theme::instance().tokens().spaceMd);
+    m_body->setContentsMargins(hPad, vPad, hPad, vPad + 2);
+    m_body->setSpacing(theme.scaled(theme.tokens().spaceMd));
     connect(&Theme::instance(), &Theme::changed, this, [this] {
-        const ThemeTokens& t = Theme::instance().tokens();
-        const int margin = Theme::instance().scaled(t.spaceLg);
-        m_body->setContentsMargins(margin, margin, margin, margin);
-        m_body->setSpacing(Theme::instance().scaled(t.spaceMd));
+        const Theme& current = Theme::instance();
+        const int h = m_padded ? current.scaled(18.0) : 0;
+        const int v = m_padded ? current.scaled(14.0) : 0;
+        m_body->setContentsMargins(h, v, h, v + (m_padded ? 2 : 0));
+        m_body->setSpacing(current.scaled(current.tokens().spaceMd));
         update();
     });
 }
@@ -542,8 +545,9 @@ Card::Card(QWidget* parent) : QWidget(parent) {
 void Card::setPadded(bool padded) {
     m_padded = padded;
     const Theme& theme = Theme::instance();
-    const int margin = padded ? theme.scaled(theme.tokens().spaceLg) : 0;
-    m_body->setContentsMargins(margin, margin, margin, margin);
+    const int h = padded ? theme.scaled(18.0) : 0;
+    const int v = padded ? theme.scaled(14.0) : 0;
+    m_body->setContentsMargins(h, v, h, v + (padded ? 2 : 0));
     update();
 }
 
@@ -553,16 +557,44 @@ void Card::setElevated(bool elevated) {
 }
 
 void Card::paintEvent(QPaintEvent*) {
-    const ThemeTokens& t = Theme::instance().tokens();
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+
+    const double radius = 10.0;
+    // Leave 2px at the bottom for a subtle contact shadow in light mode.
+    const QRectF cardRect = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -2.5);
+
+    if (!theme.isDark()) {
+        // Subtle two-layer ambient + contact shadow (Fluent / macOS paper feel)
+        painter.setPen(Qt::NoPen);
+        QColor ambient(0x18, 0x1E, 0x2C, m_elevated ? 12 : 7);
+        painter.setBrush(ambient);
+        painter.drawRoundedRect(cardRect.translated(0.0, 2.0), radius, radius);
+
+        QColor contact(0x18, 0x1E, 0x2C, m_elevated ? 16 : 10);
+        painter.setBrush(contact);
+        painter.drawRoundedRect(cardRect.translated(0.0, 1.0), radius, radius);
+    }
 
     painter.setBrush(withAlpha(m_elevated ? t.surfaceRaised : t.surface, t.materialAlpha));
-    QPen pen(t.border);
+    QColor hairline = t.border;
+    if (!theme.highContrast()) {
+        hairline.setAlpha(theme.isDark() ? 32 : 16);
+    }
+    QPen pen(hairline);
     pen.setWidthF(1.0);
     painter.setPen(pen);
-    painter.drawRoundedRect(r, t.radiusLayer, t.radiusLayer);
+    painter.drawRoundedRect(cardRect, radius, radius);
+
+    if (theme.isDark() && !theme.highContrast()) {
+        // Subtle top specular highlight on dark surfaces
+        QColor highlight(0xFF, 0xFF, 0xFF, m_elevated ? 20 : 12);
+        painter.setPen(QPen(highlight, 1.0));
+        painter.drawLine(QPointF(cardRect.left() + radius, cardRect.top() + 0.5),
+                         QPointF(cardRect.right() - radius, cardRect.top() + 0.5));
+    }
 }
 
 // ---------------------------------------------------------------------------

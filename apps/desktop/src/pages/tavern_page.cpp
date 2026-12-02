@@ -256,7 +256,9 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_profilePill = new StatusPill(m_details);
     m_profilePill->hide();
 
-    auto* processHeader = new QWidget(m_details);
+    auto* processCard = new Card(m_details);
+    processCard->setElevated(true);
+    auto* processHeader = new QWidget(processCard);
     auto* processHeaderLayout = new QHBoxLayout(processHeader);
     processHeaderLayout->setContentsMargins(0, 0, 0, 0);
     processHeaderLayout->setSpacing(theme.scaled(t.spaceSm));
@@ -264,23 +266,23 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     processHeaderLayout->addStretch(1);
     m_processPill = new StatusPill(processHeader);
     processHeaderLayout->addWidget(m_processPill, 0, Qt::AlignVCenter);
-    detailsLayout->addWidget(processHeader);
+    processCard->body()->addWidget(processHeader);
 
-    m_servicePill = new StatusPill(m_details);
+    m_servicePill = new StatusPill(processCard);
     m_servicePill->hide();
-    m_processDetail = new Label(QString(), TextRole::kSecondary, m_details);
+    m_processDetail = new Label(QString(), TextRole::kSecondary, processCard);
     m_processDetail->setWordWrap(true);
     m_processDetail->setSelectable(true);
     m_processDetail->hide();
-    detailsLayout->addWidget(m_processDetail);
+    processCard->body()->addWidget(m_processDetail);
 
-    m_identityDetail = new Label(QString(), TextRole::kCaption, m_details);
+    m_identityDetail = new Label(QString(), TextRole::kCaption, processCard);
     m_identityDetail->setWordWrap(true);
     m_identityDetail->setSelectable(true);
     m_identityDetail->hide();
-    detailsLayout->addWidget(m_identityDetail);
+    processCard->body()->addWidget(m_identityDetail);
 
-    auto* processActions = new QWidget(m_details);
+    auto* processActions = new QWidget(processCard);
     auto* processLayout = new FlowLayout(processActions);
     processLayout->setContentsMargins(0, 0, 0, 0);
     processLayout->setSpacing(theme.scaled(t.spaceMd));
@@ -300,19 +302,18 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
 #else
     m_managedStart->hide();
 #endif
-    detailsLayout->addWidget(processActions);
-    detailsLayout->addWidget(new Divider(m_details));
+    processCard->body()->addWidget(processActions);
+    processCard->body()->addWidget(new Divider(processCard));
 
-    // Flat metadata section separated by hairlines (no redundant card wrappers).
-    m_addressValue = new Label(QString(), TextRole::kPath, m_details);
+    m_addressValue = new Label(QString(), TextRole::kPath, processCard);
     m_addressValue->setSelectable(true);
-    m_versionValue = new Label(QString(), TextRole::kMono, m_details);
+    m_versionValue = new Label(QString(), TextRole::kMono, processCard);
     m_versionValue->setSelectable(true);
     m_pathValue = new Label(QString(), TextRole::kPath, m_details);
     m_pathValue->setSelectable(true);
     m_pathValue->setWordWrap(true);
 
-    auto* metaGrid = new QWidget(m_details);
+    auto* metaGrid = new QWidget(processCard);
     auto* metaLayout = new QHBoxLayout(metaGrid);
     metaLayout->setContentsMargins(0, 0, 0, 0);
     metaLayout->setSpacing(theme.scaled(t.spaceXl));
@@ -339,12 +340,13 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     connect(m_checkUpdateButton, &QAbstractButton::clicked, this, [this] { checkForUpdate(true); });
     versionLayout->addWidget(m_checkUpdateButton);
     metaLayout->addWidget(versionRow, 1);
-    detailsLayout->addWidget(metaGrid);
-    detailsLayout->addWidget(new Divider(m_details));
+    processCard->body()->addWidget(metaGrid);
+    detailsLayout->addWidget(processCard);
 
+    // Keep the single-line instance directory flat below the hero card instead of wrapping it in a stray box.
     auto* pathRow = new QWidget(m_details);
     auto* pathLayout = new QHBoxLayout(pathRow);
-    pathLayout->setContentsMargins(0, 0, 0, 0);
+    pathLayout->setContentsMargins(theme.scaled(4.0), 0, theme.scaled(4.0), 0);
     pathLayout->setSpacing(theme.scaled(t.spaceSm));
     pathLayout->addWidget(infoRow(QStringLiteral("实例目录"), m_pathValue, pathRow), 1);
     pathLayout->addWidget(copyButton(pathRow, QStringLiteral("复制实例目录"), m_pathValue));

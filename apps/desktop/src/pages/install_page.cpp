@@ -241,10 +241,8 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
 void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
-    auto* section = new QWidget(container);
-    auto* body = new QVBoxLayout(section);
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(theme.scaled(t.spaceSm));
+    auto* section = new Card(container);
+    auto* body = section->body();
     auto* refreshBtn = new Button(QStringLiteral("检测"), section);
     refreshBtn->setVariant(Button::Variant::kGhost);
     refreshBtn->setIcon(Icon::kRefresh);
@@ -287,7 +285,6 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
     body->addWidget(grid);
 
     content->insertWidget(qMax(0, content->count() - 1), section);
-    content->insertWidget(qMax(0, content->count() - 1), new Divider(container));
 }
 
 void InstallPage::refreshRuntimeTools() {
@@ -318,10 +315,8 @@ void InstallPage::refreshRuntimeTools() {
 void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
-    auto* card = new QWidget(container);
-    auto* body = new QVBoxLayout(card);
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(theme.scaled(t.spaceMd));
+    auto* card = new Card(container);
+    auto* body = card->body();
     m_lockedCard = card;
 
     m_lockedTypePill = new StatusPill(card);
@@ -393,10 +388,8 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
 void InstallPage::buildReconfigureCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
-    auto* card = new QWidget(container);
-    auto* body = new QVBoxLayout(card);
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(theme.scaled(t.spaceMd));
+    auto* card = new Card(container);
+    auto* body = card->body();
     m_reconfigureCard = card;
 
     auto* headerRow = new QWidget(card);
