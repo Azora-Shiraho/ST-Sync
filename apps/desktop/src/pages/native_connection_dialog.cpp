@@ -98,12 +98,11 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_authorization->setObjectName(QStringLiteral("nativeAuthorization"));
     m_authorization->setStatus(Icon::kLink, QStringLiteral("未授权"), StatusPill::Tone::kNeutral);
     headerLayout->addWidget(m_authorization, 0, Qt::AlignVCenter);
-    auto* close = new Button(QStringLiteral("关闭"), header);
+    auto* close = new Button(QStringLiteral("关闭"), this);
     m_closeButton = close;
     close->setObjectName(QStringLiteral("nativeConnectionClose"));
-    close->setVariant(Button::Variant::kGhost);
-    close->setCompact(true);
-    headerLayout->addWidget(close, 0, Qt::AlignVCenter);
+    close->setVariant(Button::Variant::kSecondary);
+    close->setFocusPolicy(Qt::ClickFocus);
     outer->addWidget(header);
 
     auto* scroll = new QScrollArea(this);
@@ -199,25 +198,41 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     confirmBody->addWidget(m_code);
     layout->addWidget(confirmCard);
 
-    // Step 3) Connected summary section.
-    auto [connectedCard, connectedBody] = makeSection(content);
+    // Step 3) Connected device highlight card (compact, clear focal point).
+    auto* connectedCard = new Card(content);
+    connectedCard->setElevated(true);
     m_connectedCard = connectedCard;
-    auto* renameBtn = new Button(QStringLiteral("修改备注"), m_connectedCard);
+    auto* connectedRow = new QWidget(connectedCard);
+    auto* connectedRowLayout = new QHBoxLayout(connectedRow);
+    connectedRowLayout->setContentsMargins(0, 0, 0, 0);
+    connectedRowLayout->setSpacing(theme.scaled(t.spaceSm));
+    auto* connectedInfo = new QVBoxLayout();
+    connectedInfo->setContentsMargins(0, 0, 0, 0);
+    connectedInfo->setSpacing(theme.scaled(2.0));
+    m_connectedSummary = new Label(QString(), TextRole::kSection, connectedRow);
+    m_connectedSummary->setWordWrap(true);
+    connectedInfo->addWidget(m_connectedSummary);
+    auto* connectedSub = new Label(QStringLiteral("局域网加密连接已就绪"), TextRole::kCaption, connectedRow);
+    connectedInfo->addWidget(connectedSub);
+    connectedRowLayout->addLayout(connectedInfo, 1);
+    auto* renameBtn = new Button(QStringLiteral("修改备注"), connectedRow);
     renameBtn->setVariant(Button::Variant::kGhost);
     renameBtn->setCompact(true);
+    renameBtn->setFocusPolicy(Qt::ClickFocus);
     connect(renameBtn, &QAbstractButton::clicked, this, &NativeConnectionDialog::rename_device);
-    connectedBody->addWidget(new SectionHeader(
-        QStringLiteral("已连接"), QString(), renameBtn, m_connectedCard));
-    m_connectedSummary = new Label(QString(), TextRole::kBody, m_connectedCard);
-    m_connectedSummary->setWordWrap(true);
-    connectedBody->addWidget(m_connectedSummary);
-    layout->addWidget(m_connectedCard);
+    connectedRowLayout->addWidget(renameBtn, 0, Qt::AlignVCenter);
+    connectedCard->body()->addWidget(connectedRow);
+    layout->addWidget(connectedCard);
+
+    layout->addWidget(new Divider(content));
 
     // Collapsible advanced manual file transfer section (kept intact for power users & tests).
     m_transferToggle = new Button(QStringLiteral("单向文件传收（高级）"), content);
     m_transferToggle->setVariant(Button::Variant::kGhost);
+    m_transferToggle->setIcon(Icon::kChevronRight);
     m_transferToggle->setCompact(true);
     m_transferToggle->setCheckable(true);
+    m_transferToggle->setFocusPolicy(Qt::ClickFocus);
     layout->addWidget(m_transferToggle, 0, Qt::AlignLeft);
 
     m_transferPanel = new QWidget(content);
@@ -225,7 +240,10 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     transferLayout->setContentsMargins(0, 0, 0, 0);
     transferLayout->setSpacing(theme.scaled(t.spaceLg));
     m_transferPanel->hide();
-    connect(m_transferToggle, &QAbstractButton::toggled, m_transferPanel, &QWidget::setVisible);
+    connect(m_transferToggle, &QAbstractButton::toggled, this, [this](bool checked) {
+        m_transferPanel->setVisible(checked);
+        m_transferToggle->setIcon(checked ? Icon::kChevronDown : Icon::kChevronRight);
+    });
     layout->addWidget(m_transferPanel);
 
     // 3) Share this computer's folder with the paired phone (§14 serve side).
@@ -450,17 +468,25 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     auto* advancedToggle = new Button(QStringLiteral("开发诊断"), content);
     advancedToggle->setObjectName("nativeDiagnosticsToggle");
     advancedToggle->setVariant(Button::Variant::kGhost);
+    advancedToggle->setIcon(Icon::kChevronRight);
     advancedToggle->setCompact(true);
     advancedToggle->setCheckable(true);
+    advancedToggle->setFocusPolicy(Qt::ClickFocus);
     layout->addWidget(advancedToggle, 0, Qt::AlignLeft);
     m_advanced = new QWidget(content);
     m_advanced->setObjectName("nativeDiagnostics");
+    m_advanced->setStyleSheet(
+        QStringLiteral("#nativeDiagnostics { background: %1; border-radius: 10px; }")
+            .arg(t.surfaceSunken.name(QColor::HexArgb)));
     auto* advanced = new QVBoxLayout(m_advanced);
-    m_local = new Label({}, TextRole::kBody, m_advanced);
+    advanced->setContentsMargins(theme.scaled(14.0), theme.scaled(12.0),
+                                 theme.scaled(14.0), theme.scaled(12.0));
+    advanced->setSpacing(theme.scaled(t.spaceSm));
+    m_local = new Label({}, TextRole::kCaption, m_advanced);
     m_local->setObjectName("nativeLocalIdentity");
-    m_peer = new Label({}, TextRole::kBody, m_advanced);
+    m_peer = new Label({}, TextRole::kCaption, m_advanced);
     m_peer->setObjectName("nativeVerifiedPeer");
-    m_diagnostics = new Label({}, TextRole::kBody, m_advanced);
+    m_diagnostics = new Label({}, TextRole::kCaption, m_advanced);
     for (auto* label : {m_local, m_peer, m_diagnostics}) {
         label->setWordWrap(true);
         label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
@@ -468,19 +494,28 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     }
     m_prepare = new Button(QStringLiteral("重试准备连接"), m_advanced);
     m_prepare->setObjectName("nativePrepareIdentity");
-    advanced->addWidget(m_prepare);
+    m_prepare->setVariant(Button::Variant::kSecondary);
+    m_prepare->setCompact(true);
+    m_prepare->setFocusPolicy(Qt::ClickFocus);
+    advanced->addWidget(m_prepare, 0, Qt::AlignLeft);
     auto* form = new QFormLayout();
+    form->setContentsMargins(0, 0, 0, 0);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     m_pin = new QLineEdit(m_advanced);
     m_pin->setObjectName("nativePeerFingerprint");
     m_pin->setAccessibleName(QStringLiteral("对端证书指纹"));
     m_pin->setMaxLength(64);
+    m_pin->setFocusPolicy(Qt::ClickFocus);
     m_pin->setPlaceholderText(QStringLiteral("留空使用双端确认码；兼容验证可填写完整指纹"));
     form->addRow(QStringLiteral("对端指纹"), m_pin);
     advanced->addLayout(form);
     layout->addWidget(m_advanced);
     m_advanced->hide();
-    connect(advancedToggle, &QAbstractButton::toggled, m_advanced, &QWidget::setVisible);
+    connect(advancedToggle, &QAbstractButton::toggled, this, [this, advancedToggle](bool checked) {
+        m_advanced->setVisible(checked);
+        advancedToggle->setIcon(checked ? Icon::kChevronDown : Icon::kChevronRight);
+    });
+    layout->addStretch(1);
     scroll->setWidget(content);
     outer->addWidget(scroll, 1);
 
@@ -494,9 +529,12 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     footerLayout->setSpacing(theme.scaled(t.spaceSm));
     for (Button* secondary : {m_disconnect, m_reject, m_remove}) {
         secondary->setParent(footer);
+        secondary->setFocusPolicy(Qt::ClickFocus);
         footerLayout->addWidget(secondary);
     }
     footerLayout->addStretch(1);
+    m_closeButton->setParent(footer);
+    footerLayout->addWidget(m_closeButton);
     m_confirm->setParent(footer);
     footerLayout->addWidget(m_confirm);
     m_connect->setParent(footer);
