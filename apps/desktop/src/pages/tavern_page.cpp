@@ -62,6 +62,8 @@ Button* copyButton(QWidget* parent, const QString& tooltip, Label* source) {
     button->setTooltipAndName(tooltip);
     QObject::connect(button, &QAbstractButton::clicked, button, [button, source] {
         QGuiApplication::clipboard()->setText(source->text());
+        button->setIcon(Icon::kCheck);
+        QTimer::singleShot(1200, button, [button] { button->setIcon(Icon::kCopy); });
         ToastHost::show(button, QStringLiteral("已复制"), source->text(), ToastTone::kSuccess);
     });
     return button;

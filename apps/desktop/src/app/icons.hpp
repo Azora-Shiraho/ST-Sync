@@ -3,7 +3,10 @@
 #include <QColor>
 #include <QIcon>
 #include <QPixmap>
+#include <QPointF>
 #include <QString>
+
+class QPainter;
 
 namespace stsync::desktop {
 
@@ -60,5 +63,12 @@ QIcon themedIcon(Icon icon, int size, const QColor& color);
 bool canMorphIcons(Icon from, Icon to);
 QPixmap morphIconPixmap(Icon from, Icon to, double progress, int size, const QColor& color,
                         double devicePixelRatio = 0.0);
+
+// Razor-sharp direct-vector icon painter with semantic hover/press micro-animations
+// around exact floating-point `center`, plus unified non-linear busy spinner.
+void paintAnimatedIcon(QPainter& painter, Icon icon, const QPointF& center, double size,
+                       const QColor& color, double hover, double press, bool reduceMotion);
+void paintVectorSpinner(QPainter& painter, const QPointF& center, double size,
+                        double elapsedSecs, const QColor& color);
 
 }  // namespace stsync::desktop

@@ -21,73 +21,6 @@
 namespace stsync::desktop {
 namespace {
 
-// Reusable pure-vector Material-style non-linear spinning arc centered at `center`.
-void paintVectorSpinner(QPainter& painter, const QPointF& center, double iconSize,
-                        double elapsedSecs, const QColor& color) {
-    painter.save();
-    painter.translate(center);
-    const double rad = iconSize * 0.38;
-    const QRectF arcRect(-rad, -rad, rad * 2.0, rad * 2.0);
-    const double strokeW = std::max(1.6, iconSize * 0.115);
-
-    QPen trackPen(withAlpha(color, 0.20), strokeW);
-    trackPen.setCapStyle(Qt::RoundCap);
-    painter.setPen(trackPen);
-    painter.setBrush(Qt::NoBrush);
-    painter.drawEllipse(arcRect);
-
-    constexpr double kPeriod = 1.35;
-    const double cycle = std::fmod(elapsedSecs, kPeriod) / kPeriod;
-    auto easeInOutCubic = [](double x) {
-        return x < 0.5 ? 4.0 * x * x * x : 1.0 - std::pow(-2.0 * x + 2.0, 3.0) / 2.0;
-    };
-    const double headT = std::clamp(cycle / 0.55, 0.0, 1.0);
-    const double tailT = std::clamp((cycle - 0.45) / 0.55, 0.0, 1.0);
-    const double headDeg = 270.0 * easeInOutCubic(headT);
-    const double tailDeg = 270.0 * easeInOutCubic(tailT);
-    const double sweepDeg = std::max(24.0, headDeg - tailDeg);
-    const double baseDeg = elapsedSecs * 210.0 + tailDeg;
-
-    QPen arcPen(color, strokeW);
-    arcPen.setCapStyle(Qt::RoundCap);
-    painter.setPen(arcPen);
-    const int start16 = static_cast<int>(std::lround((90.0 - baseDeg) * 16.0));
-    const int span16 = static_cast<int>(std::lround(-sweepDeg * 16.0));
-    painter.drawArc(arcRect, start16, span16);
-    painter.restore();
-}
-
-// Reusable pure-vector 180-deg centrosymmetric double-arrow sync/refresh icon.
-void paintVectorSyncIcon(QPainter& painter, const QPointF& center, double iconSize,
-                         double rotationDeg, const QColor& color) {
-    painter.save();
-    painter.translate(center);
-    if (std::abs(rotationDeg) > 0.01) {
-        painter.rotate(rotationDeg);
-    }
-    const double rad = iconSize * 0.36;
-    const double strokeW = std::max(1.4, iconSize * 0.105);
-    QPen pen(color, strokeW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    painter.setPen(pen);
-    painter.setBrush(Qt::NoBrush);
-    const QRectF arcRect(-rad, -rad, rad * 2.0, rad * 2.0);
-    for (int half = 0; half < 2; ++half) {
-        painter.save();
-        if (half == 1) painter.rotate(180.0);
-        painter.drawArc(arcRect, 175 * 16, -125 * 16);
-        constexpr double kRad50 = 50.0 * 3.14159265358979323846 / 180.0;
-        const QPointF tip(rad * std::cos(kRad50), -rad * std::sin(kRad50));
-        const double arm = rad * 0.38;
-        QPainterPath arrow;
-        arrow.moveTo(tip.x() - arm * 0.12, tip.y() - arm * 0.95);
-        arrow.lineTo(tip.x(), tip.y());
-        arrow.lineTo(tip.x() - arm * 0.96, tip.y() - arm * 0.05);
-        painter.drawPath(arrow);
-        painter.restore();
-    }
-    painter.restore();
-}
-
 QColor buttonBackground(const ThemeTokens& t, Button::Variant variant, double hover, double press) {
     switch (variant) {
         case Button::Variant::kPrimary: {
@@ -543,9 +476,7 @@ void Button::paintEvent(QPaintEvent*) {
     painter.scale(scale, scale);
     painter.translate(-center);
 
-    const bool useVectorRefresh =
-        m_hasIcon && (m_spinning || m_spinBlend > 0.001 || m_icon == Icon::kSync || m_icon == Icon::kRefresh);
-    if (useVectorRefresh) {
+    if (m_hasIcon && !(m_morphing && m_morphProgress < 0.995)) {
         const double iconSize = m_compact ? t.iconSm : t.iconMd;
         const QString label = m_iconOnly ? QString() : text();
         const QFont font = theme.fontBody();
@@ -559,14 +490,18 @@ void Button::paintEvent(QPaintEvent*) {
         const double p = std::clamp(m_spinBlend, 0.0, 1.0);
         const double eased = p < 0.5 ? 4.0 * p * p * p : 1.0 - std::pow(-2.0 * p + 2.0, 3.0) / 2.0;
 
-        // Smooth cross-scale + twist + fade between the centrosymmetric sync icon and the spinning arc.
+        // Smooth cross-scale + twist + fade between any animated vector icon and the busy spinner.
         if (eased < 0.995) {
             painter.save();
             painter.setOpacity(painter.opacity() * (1.0 - eased));
-            const double syncScale = 1.0 - 0.28 * eased;
-            const double hoverRot = !theme.reduceMotion() ? 45.0 * hover : 0.0;
-            const double twistRot = m_spinning ? (60.0 * eased) : (-45.0 * eased);
-            paintVectorSyncIcon(painter, iconCenter, iconSize * syncScale, hoverRot + twistRot, foreground);
+            const double iconScale = 1.0 - 0.28 * eased;
+            if (eased > 0.005) {
+                painter.translate(iconCenter);
+                painter.rotate(m_spinning ? (60.0 * eased) : (-45.0 * eased));
+                painter.translate(-iconCenter);
+            }
+            paintAnimatedIcon(painter, m_icon, iconCenter, iconSize * iconScale, foreground,
+                              hover, press, theme.reduceMotion());
             painter.restore();
         }
         if (eased > 0.005) {

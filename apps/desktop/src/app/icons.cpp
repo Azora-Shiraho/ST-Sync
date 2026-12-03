@@ -164,6 +164,144 @@ QIcon themedIcon(Icon icon, int size, const QColor& color) {
     return QIcon(iconPixmap(icon, size, color));
 }
 
+void paintVectorSpinner(QPainter& painter, const QPointF& center, double size,
+                        double elapsedSecs, const QColor& color) {
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.translate(center);
+    const double rad = size * 0.38;
+    const QRectF arcRect(-rad, -rad, rad * 2.0, rad * 2.0);
+    const double strokeW = std::max(1.6, size * 0.115);
+
+    QColor trackColor = color;
+    trackColor.setAlphaF(trackColor.alphaF() * 0.20f);
+    QPen trackPen(trackColor, strokeW);
+    trackPen.setCapStyle(Qt::RoundCap);
+    painter.setPen(trackPen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawEllipse(arcRect);
+
+    constexpr double kPeriod = 1.35;
+    const double cycle = std::fmod(elapsedSecs, kPeriod) / kPeriod;
+    auto easeInOutCubic = [](double x) {
+        return x < 0.5 ? 4.0 * x * x * x : 1.0 - std::pow(-2.0 * x + 2.0, 3.0) / 2.0;
+    };
+    const double headT = std::clamp(cycle / 0.55, 0.0, 1.0);
+    const double tailT = std::clamp((cycle - 0.45) / 0.55, 0.0, 1.0);
+    const double headDeg = 270.0 * easeInOutCubic(headT);
+    const double tailDeg = 270.0 * easeInOutCubic(tailT);
+    const double sweepDeg = std::max(24.0, headDeg - tailDeg);
+    const double baseDeg = elapsedSecs * 210.0 + tailDeg;
+
+    QPen arcPen(color, strokeW);
+    arcPen.setCapStyle(Qt::RoundCap);
+    painter.setPen(arcPen);
+    const int start16 = static_cast<int>(std::lround((90.0 - baseDeg) * 16.0));
+    const int span16 = static_cast<int>(std::lround(-sweepDeg * 16.0));
+    painter.drawArc(arcRect, start16, span16);
+    painter.restore();
+}
+
+void paintAnimatedIcon(QPainter& painter, Icon icon, const QPointF& center, double size,
+                       const QColor& color, double hover, double press, bool reduceMotion) {
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.translate(center);
+
+    const double h = reduceMotion ? 0.0 : std::clamp(hover, 0.0, 1.0);
+    const double p = reduceMotion ? 0.0 : std::clamp(press, 0.0, 1.0);
+    double dx = 0.0;
+    double dy = 0.0;
+    double rot = 0.0;
+    double sc = 1.0 - 0.05 * p;
+
+    switch (icon) {
+        case Icon::kSync:
+        case Icon::kRefresh:
+            rot = 45.0 * h;
+            break;
+        case Icon::kSettings:
+        case Icon::kNavigationSettings:
+            rot = 40.0 * h;
+            break;
+        case Icon::kClose:
+        case Icon::kPlus:
+            rot = 90.0 * h;
+            break;
+        case Icon::kExternal:
+            dx = 1.5 * h;
+            dy = -1.5 * h;
+            break;
+        case Icon::kArrowRight:
+        case Icon::kChevronRight:
+            dx = 1.8 * h;
+            break;
+        case Icon::kDownload:
+        case Icon::kInstall:
+        case Icon::kChevronDown:
+            dy = 1.5 * h;
+            break;
+        case Icon::kChevronUp:
+            dy = -1.5 * h;
+            break;
+        case Icon::kTrash:
+            rot = -10.0 * h;
+            dy = -0.8 * h;
+            break;
+        case Icon::kCopy:
+            rot = -5.0 * h;
+            sc *= (1.0 + 0.07 * h);
+            break;
+        case Icon::kPlay:
+            dx = 1.0 * h;
+            sc *= (1.0 + 0.08 * h);
+            break;
+        default:
+            sc *= (1.0 + 0.08 * h);
+            break;
+    }
+
+    if (std::abs(dx) > 0.005 || std::abs(dy) > 0.005) {
+        painter.translate(dx, dy);
+    }
+    if (std::abs(rot) > 0.01) {
+        painter.rotate(rot);
+    }
+    if (std::abs(sc - 1.0) > 0.001) {
+        painter.scale(sc, sc);
+    }
+
+    if (icon == Icon::kSync || icon == Icon::kRefresh) {
+        // Exact 180-deg centrosymmetric double-arrow vector icon.
+        const double rad = size * 0.36;
+        const double strokeW = std::max(1.4, size * 0.105);
+        QPen pen(color, strokeW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        const QRectF arcRect(-rad, -rad, rad * 2.0, rad * 2.0);
+        for (int half = 0; half < 2; ++half) {
+            painter.save();
+            if (half == 1) painter.rotate(180.0);
+            painter.drawArc(arcRect, 175 * 16, -125 * 16);
+            constexpr double kRad50 = 50.0 * 3.14159265358979323846 / 180.0;
+            const QPointF tip(rad * std::cos(kRad50), -rad * std::sin(kRad50));
+            const double arm = rad * 0.38;
+            QPainterPath arrow;
+            arrow.moveTo(tip.x() - arm * 0.12, tip.y() - arm * 0.95);
+            arrow.lineTo(tip.x(), tip.y());
+            arrow.lineTo(tip.x() - arm * 0.96, tip.y() - arm * 0.05);
+            painter.drawPath(arrow);
+            painter.restore();
+        }
+    } else {
+        // Render SVG directly to the live QPainter for razor-sharp vectors at any transform.
+        QSvgRenderer renderer(iconSvg(icon, color).toUtf8());
+        renderer.render(&painter, QRectF(-size / 2.0, -size / 2.0, size, size));
+    }
+
+    painter.restore();
+}
+
 bool canMorphIcons(Icon from, Icon to) {
     if (from == to) return false;
     auto isPair = [&](Icon a, Icon b) {
