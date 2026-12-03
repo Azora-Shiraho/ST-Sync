@@ -243,10 +243,15 @@ void NativeConnectionCoordinator::refreshWholeLease() {
     }
     const auto state=m_runner->status();
     const auto& spec=*m_runner->spec();
+    const auto effectiveDataDir = !spec.data_directory.empty()
+                                      ? spec.data_directory
+                                      : (spec.instance_directory / "data");
+    const auto currentRoot = QDir::toNativeSeparators(
+        QFileInfo(QString::fromStdString(path_to_utf8(effectiveDataDir))).canonicalFilePath());
     if (state.state!=InstanceState::kStopped || state.process_live || state.service_reachable ||
         state.generation!=m_wholeGeneration || state.intent_version!=m_wholeIntent ||
         QString::fromStdString(spec.instance_id)!=m_wholeInstance ||
-        QString::fromStdString(path_to_utf8(spec.data_directory))!=m_wholeRoot) {
+        currentRoot.compare(m_wholeRoot, Qt::CaseInsensitive)!=0) {
         m_wholeLease->store(false);m_wholeRelease=true;
     }
 #endif

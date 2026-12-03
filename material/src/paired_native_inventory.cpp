@@ -422,10 +422,11 @@ public:
                 if (reason) *reason = "unexpected_storage_entry:" + name;
                 return {};
             }
-            const auto datum = read("_storage/" + name,kMaxAccountRecord,true);
+            std::string readWhy;
+            const auto datum = read("_storage/" + name,kMaxAccountRecord,true,nullptr,{},&readWhy);
             if (!datum || datum->text.size() > kMaxAccountBytes - size ||
                 !core::utf8::is_well_formed(datum->text)) {
-                if (reason) *reason = "storage_read_failed:" + name;
+                if (reason) *reason = "storage_read_failed:" + name + "(" + readWhy + ")";
                 return {};
             }
             size += datum->text.size();
@@ -472,8 +473,10 @@ public:
 
     struct Read { core::ContentId id; std::string text; };
     std::optional<Read> read(std::string_view relative, std::uint64_t maximum, bool collect,
-                             Err* error = nullptr, const PairedNativeSink& sink = {}) const {
-        if (!valid_relative(relative) || !authorization_()) return {};
+                             Err* error = nullptr, const PairedNativeSink& sink = {},
+                             std::string* why = nullptr) const {
+        if (!valid_relative(relative)) { if (why) *why = "invalid_rel"; return {}; }
+        if (!authorization_()) { if (why) *why = "auth0"; return {}; }
         auto lineage=chain_;
         const auto path=native_path(relative);
         auto cursor=chain_.back().path;
@@ -481,37 +484,46 @@ public:
             cursor /= *it;
             if (std::next(it)==path.end()) break;
             auto next = open_node(cursor,&lineage.back(),true);
-            if (!next || next->stat.id.volume != chain_.back().stat.id.volume) return {};
+            if (!next || next->stat.id.volume != chain_.back().stat.id.volume) {
+                if (why) *why = "open_parent"; return {};
+            }
             lineage.push_back(std::move(*next));
         }
         auto f=open_node(cursor,&lineage.back(),false);
-        if (!f || f->stat.id.volume != chain_.back().stat.id.volume || !names_match(lineage)) return {};
-        if (f->stat.size > maximum) { if (error) *error=Err::kBound; return {}; }
+        if (!f || f->stat.id.volume != chain_.back().stat.id.volume || !names_match(lineage)) {
+            if (why) *why = !f ? "open_file" : "vol_or_lineage"; return {};
+        }
+        if (f->stat.size > maximum) { if (error) *error=Err::kBound; if (why) *why = "too_big"; return {}; }
         Read result;
         core::Sha256 sha;
         std::array<char,65536> block{};
         std::uint64_t total=0;
         for (unsigned beat=0;; ++beat) {
-            if (beat % 16 == 0 && !authorization_()) return {};
+            if (beat % 16 == 0 && !authorization_()) { if (why) *why = "auth_loop"; return {}; }
 #ifdef _WIN32
             DWORD count=0;
-            if (!ReadFile(f->handle->value,block.data(),static_cast<DWORD>(block.size()),&count,nullptr)) return {};
+            if (!ReadFile(f->handle->value,block.data(),static_cast<DWORD>(block.size()),&count,nullptr)) {
+                if (why) *why = "readfile"; return {};
+            }
 #else
             const auto count=::read(f->handle->value,block.data(),block.size());
             if (count < 0) { if (errno==EINTR) continue; return {}; }
 #endif
             if (!count) break;
             const auto bytes=static_cast<std::size_t>(count);
-            if (bytes > maximum - total) { if (error) *error=Err::kBound; return {}; }
+            if (bytes > maximum - total) { if (error) *error=Err::kBound; if (why) *why = "bound"; return {}; }
             sha.update(block.data(),bytes);
             if (collect) result.text.append(block.data(),bytes);
-            if (sink && !sink(std::string_view(block.data(),bytes))) return {};
+            if (sink && !sink(std::string_view(block.data(),bytes))) { if (why) *why = "sink"; return {}; }
             total+=bytes;
         }
         const auto end=observe(*f->handle);
         const auto visible=open_node(cursor,&lineage.back(),false);
         if (!authorization_() || !end || *end!=f->stat || !visible || visible->stat!=f->stat ||
-            total!=f->stat.size || !names_match(lineage) || !authorization_()) return {};
+            total!=f->stat.size || !names_match(lineage) || !authorization_()) {
+            if (why) *why = !end ? "end_obs" : (*end!=f->stat ? "end_stat" : (!visible ? "vis_open" : (visible->stat!=f->stat ? "vis_stat" : "post_check")));
+            return {};
+        }
         result.id={total,core::ContentDigest::from_hex(core::to_lower_hex(sha.finish())),f->stat.mtime};
         return result;
     }
