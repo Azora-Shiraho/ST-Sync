@@ -741,8 +741,17 @@ void SyncPage::refreshPairedSyncView() {
         default: break;
         }
     }
+    const bool isCancelled = (phase == Phase::kRetry || phase == Phase::kBlocked) &&
+        (status.contains(QStringLiteral("已取消")) || status.contains(QStringLiteral("ST-E2003")));
+    if (isCancelled) {
+        status = QStringLiteral("同步已取消，如需同步可重新开始。");
+    }
     auto applyPill = [&](StatusPill* pill) {
         if (pill == nullptr) return;
+        if (isCancelled) {
+            pill->setStatus(Icon::kInfo, QStringLiteral("已取消"), StatusPill::Tone::kNeutral);
+            return;
+        }
         switch (phase) {
         case Phase::kReady:
             pill->setStatus(Icon::kSync, QStringLiteral("就绪"), StatusPill::Tone::kSuccess); break;
@@ -771,7 +780,7 @@ void SyncPage::refreshPairedSyncView() {
         m_pairedSyncDialogStatus->setText(dialogMsg);
         m_pairedSyncDialogStatus->setVisible(!dialogMsg.isEmpty());
     }
-    const bool isError = phase == Phase::kBlocked || phase == Phase::kRetry;
+    const bool isError = !isCancelled && (phase == Phase::kBlocked || phase == Phase::kRetry);
     const bool isBusy = phase == Phase::kChecking || phase == Phase::kApplying;
     const bool isDone = phase == Phase::kCompleted;
     const QString calloutStyle = isError
@@ -790,7 +799,7 @@ void SyncPage::refreshPairedSyncView() {
     if (m_pairedSyncSteps != nullptr && m_pairedSyncStepLabels.size() == 4) {
         m_pairedSyncSteps->setVisible(true);
         int activeIdx = 0;
-        if (phase == Phase::kReady) {
+        if (phase == Phase::kReady || isCancelled) {
             activeIdx = -1;
         } else if (phase == Phase::kChecking) {
             activeIdx = status.contains(QStringLiteral("停止电脑")) ? 0 : 1;
