@@ -174,9 +174,19 @@ fun DevicePage(
                         onClick = onAddDevice,
                         modifier = Modifier.weight(1f),
                     )
+                } else if (connected) {
+                    GlassPrimaryButton(
+                        text = "授权与共享设置",
+                        onClick = { onOpenDetail(status.connectedPeer) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    GlassSecondaryButton(
+                        text = "断开连接",
+                        onClick = { node.close() },
+                    )
                 } else {
                     GlassSecondaryButton(
-                        text = if (connected) "断开连接" else "暂停发现",
+                        text = "暂停发现",
                         onClick = { node.close() },
                         modifier = Modifier.weight(1f),
                     )
@@ -202,31 +212,33 @@ fun DevicePage(
             }
         }
 
-        SectionHeader("电脑")
-        ListGroup {
-            if (status.peers.isEmpty()) {
-                EmptyState("未添加电脑")
-            } else {
-                status.peers.forEachIndexed { index, peer ->
-                    if (index > 0) RowDivider()
-                    val isConnected = status.connectedPeer == peer
-                    ListRow(
-                        title = node.peerName(peer),
-                        subtitle = if (isConnected) null else node.lastSeen(peer),
-                        onClick = { onOpenDetail(peer) },
-                        trailing = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                StateChip(
-                                    text = if (isConnected) "已连接" else "未连接",
-                                    tone = if (isConnected) StatusTone.Connected else StatusTone.Idle,
-                                )
-                                TrailingChevron()
-                            }
-                        },
-                    )
+        val otherPeers = if (connected) status.peers.filter { it != status.connectedPeer } else status.peers
+        if (!connected || otherPeers.isNotEmpty()) {
+            SectionHeader(if (connected) "其他已配对电脑（断开当前后可切换）" else "已配对电脑")
+            ListGroup {
+                if (otherPeers.isEmpty()) {
+                    EmptyState("暂无已配对电脑")
+                } else {
+                    otherPeers.forEachIndexed { index, peer ->
+                        if (index > 0) RowDivider()
+                        ListRow(
+                            title = node.peerName(peer),
+                            subtitle = node.lastSeen(peer),
+                            onClick = { onOpenDetail(peer) },
+                            trailing = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    StateChip(
+                                        text = "未连接",
+                                        tone = StatusTone.Idle,
+                                    )
+                                    TrailingChevron()
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }

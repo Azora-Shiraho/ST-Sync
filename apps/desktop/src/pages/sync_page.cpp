@@ -1247,7 +1247,7 @@ void SyncPage::refreshScopeLabels() {
         const bool connected = m_nativeDialog && m_nativeDialog->authenticated();
         const QString name = connected ? m_nativeDialog->device_name() : QString{};
         m_homeDeviceLabel->setText(name.isEmpty() ? QStringLiteral("手机") : name);
-        m_nativeButton->setText(connected ? QStringLiteral("管理设备") : QStringLiteral("连接手机"));
+        m_nativeButton->setText(connected ? QStringLiteral("连接设置") : QStringLiteral("连接手机"));
         const QString state = nativeConnectionSummary();
         const bool disconnected = state.isEmpty() || state == QStringLiteral("未连接");
         m_connectionPill->setStatus(Icon::kLink, disconnected ? QStringLiteral("未连接") : state,

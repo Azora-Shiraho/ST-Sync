@@ -1697,7 +1697,7 @@ void NativeConnectionDialog::refreshDisplay() {
     if (m_step_label != nullptr) {
         m_step_label->setText(
             authenticated()
-                ? QStringLiteral("第 3 步 / 共 3 步 · 已连接")
+                ? QStringLiteral("当前已连接一台手机（如需切换设备，请先断开连接）")
                 : waiting ? QStringLiteral("第 2 步 / 共 3 步 · 两端核对确认码")
                           : active ? QStringLiteral("第 2 步 / 共 3 步 · 正在连接手机…")
                                    : QStringLiteral("第 1 步 / 共 3 步 · 选择手机"));
