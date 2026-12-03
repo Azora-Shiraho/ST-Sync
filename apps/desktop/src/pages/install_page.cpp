@@ -13,6 +13,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QStringList>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <filesystem>
@@ -247,9 +248,15 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
     refreshBtn->setVariant(Button::Variant::kGhost);
     refreshBtn->setIcon(Icon::kRefresh);
     refreshBtn->setCompact(true);
-    connect(refreshBtn, &QAbstractButton::clicked, this, [this] {
+    connect(refreshBtn, &QAbstractButton::clicked, this, [this, refreshBtn] {
+        refreshBtn->setSpinning(true);
+        refreshBtn->setEnabled(false);
         refreshRuntimeTools();
-        ToastHost::show(this, QStringLiteral("运行依赖已刷新"), QString(), ToastTone::kInfo);
+        QTimer::singleShot(520, refreshBtn, [this, refreshBtn] {
+            refreshBtn->setSpinning(false);
+            refreshBtn->setEnabled(true);
+            ToastHost::show(this, QStringLiteral("运行依赖已刷新"), QString(), ToastTone::kInfo);
+        });
     });
     body->addWidget(new SectionHeader(QStringLiteral("运行依赖"), QString(), refreshBtn, section));
 
@@ -1224,6 +1231,7 @@ void InstallPage::refresh() {
 
         m_updateButton->setText(m_running ? QStringLiteral("更新中…") : QStringLiteral("更新酒馆"));
         m_updateButton->setEnabled(!m_running);
+        m_updateButton->setSpinning(m_running);
         m_reconfigureButton->setEnabled(!m_running);
         m_lockedCancelButton->setVisible(m_running);
     } else {

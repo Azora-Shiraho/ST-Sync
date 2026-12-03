@@ -21,6 +21,73 @@
 namespace stsync::desktop {
 namespace {
 
+// Reusable pure-vector Material-style non-linear spinning arc centered at `center`.
+void paintVectorSpinner(QPainter& painter, const QPointF& center, double iconSize,
+                        double elapsedSecs, const QColor& color) {
+    painter.save();
+    painter.translate(center);
+    const double rad = iconSize * 0.38;
+    const QRectF arcRect(-rad, -rad, rad * 2.0, rad * 2.0);
+    const double strokeW = std::max(1.6, iconSize * 0.115);
+
+    QPen trackPen(withAlpha(color, 0.20), strokeW);
+    trackPen.setCapStyle(Qt::RoundCap);
+    painter.setPen(trackPen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawEllipse(arcRect);
+
+    constexpr double kPeriod = 1.35;
+    const double cycle = std::fmod(elapsedSecs, kPeriod) / kPeriod;
+    auto easeInOutCubic = [](double x) {
+        return x < 0.5 ? 4.0 * x * x * x : 1.0 - std::pow(-2.0 * x + 2.0, 3.0) / 2.0;
+    };
+    const double headT = std::clamp(cycle / 0.55, 0.0, 1.0);
+    const double tailT = std::clamp((cycle - 0.45) / 0.55, 0.0, 1.0);
+    const double headDeg = 270.0 * easeInOutCubic(headT);
+    const double tailDeg = 270.0 * easeInOutCubic(tailT);
+    const double sweepDeg = std::max(24.0, headDeg - tailDeg);
+    const double baseDeg = elapsedSecs * 210.0 + tailDeg;
+
+    QPen arcPen(color, strokeW);
+    arcPen.setCapStyle(Qt::RoundCap);
+    painter.setPen(arcPen);
+    const int start16 = static_cast<int>(std::lround((90.0 - baseDeg) * 16.0));
+    const int span16 = static_cast<int>(std::lround(-sweepDeg * 16.0));
+    painter.drawArc(arcRect, start16, span16);
+    painter.restore();
+}
+
+// Reusable pure-vector 180-deg centrosymmetric double-arrow sync/refresh icon.
+void paintVectorSyncIcon(QPainter& painter, const QPointF& center, double iconSize,
+                         double rotationDeg, const QColor& color) {
+    painter.save();
+    painter.translate(center);
+    if (std::abs(rotationDeg) > 0.01) {
+        painter.rotate(rotationDeg);
+    }
+    const double rad = iconSize * 0.36;
+    const double strokeW = std::max(1.4, iconSize * 0.105);
+    QPen pen(color, strokeW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+    const QRectF arcRect(-rad, -rad, rad * 2.0, rad * 2.0);
+    for (int half = 0; half < 2; ++half) {
+        painter.save();
+        if (half == 1) painter.rotate(180.0);
+        painter.drawArc(arcRect, 175 * 16, -125 * 16);
+        constexpr double kRad50 = 50.0 * 3.14159265358979323846 / 180.0;
+        const QPointF tip(rad * std::cos(kRad50), -rad * std::sin(kRad50));
+        const double arm = rad * 0.38;
+        QPainterPath arrow;
+        arrow.moveTo(tip.x() - arm * 0.12, tip.y() - arm * 0.95);
+        arrow.lineTo(tip.x(), tip.y());
+        arrow.lineTo(tip.x() - arm * 0.96, tip.y() - arm * 0.05);
+        painter.drawPath(arrow);
+        painter.restore();
+    }
+    painter.restore();
+}
+
 QColor buttonBackground(const ThemeTokens& t, Button::Variant variant, double hover, double press) {
     switch (variant) {
         case Button::Variant::kPrimary: {
@@ -465,76 +532,41 @@ void Button::paintEvent(QPaintEvent*) {
     const double scale = 1.0 - 0.03 * press;
     painter.translate(center);
     painter.scale(scale, scale);
-
-    if (m_iconOnly && m_hasIcon && m_spinning) {
-        // Razor-sharp vector Material-style non-linear spinning arc around exact float center.
-        const double iconSize = m_compact ? t.iconSm : t.iconMd;
-        const double rad = iconSize * 0.38;
-        const QRectF arcRect(-rad, -rad, rad * 2.0, rad * 2.0);
-        const double strokeW = std::max(1.6, iconSize * 0.115);
-
-        QPen trackPen(withAlpha(t.accent, 0.16), strokeW);
-        trackPen.setCapStyle(Qt::RoundCap);
-        painter.setPen(trackPen);
-        painter.setBrush(Qt::NoBrush);
-        painter.drawEllipse(arcRect);
-
-        constexpr double kPeriod = 1.35;
-        const double cycle = std::fmod(m_spinAngle, kPeriod) / kPeriod;
-        auto easeInOutCubic = [](double x) {
-            return x < 0.5 ? 4.0 * x * x * x : 1.0 - std::pow(-2.0 * x + 2.0, 3.0) / 2.0;
-        };
-        const double headT = std::clamp(cycle / 0.55, 0.0, 1.0);
-        const double tailT = std::clamp((cycle - 0.45) / 0.55, 0.0, 1.0);
-        const double headDeg = 270.0 * easeInOutCubic(headT);
-        const double tailDeg = 270.0 * easeInOutCubic(tailT);
-        const double sweepDeg = std::max(24.0, headDeg - tailDeg);
-        const double baseDeg = m_spinAngle * 210.0 + tailDeg;
-
-        QPen arcPen(t.accent, strokeW);
-        arcPen.setCapStyle(Qt::RoundCap);
-        painter.setPen(arcPen);
-        // Qt drawArc uses counter-clockwise 1/16th degrees; negative span draws clockwise.
-        const int start16 = static_cast<int>(std::lround((90.0 - baseDeg) * 16.0));
-        const int span16 = static_cast<int>(std::lround(-sweepDeg * 16.0));
-        painter.drawArc(arcRect, start16, span16);
-        painter.restore();
-        return;
-    }
-
-    if (m_iconOnly && m_hasIcon && m_icon == Icon::kSync) {
-        // Razor-sharp vector 180-deg centrosymmetric double-arrow icon around exact float center.
-        const double iconSize = m_compact ? t.iconSm : t.iconMd;
-        const double rad = iconSize * 0.36;
-        const double strokeW = std::max(1.4, iconSize * 0.105);
-        if (!theme.reduceMotion() && hover > 0.005) {
-            painter.rotate(45.0 * hover);
-        }
-        QPen pen(foreground, strokeW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-        painter.setPen(pen);
-        painter.setBrush(Qt::NoBrush);
-        const QRectF arcRect(-rad, -rad, rad * 2.0, rad * 2.0);
-        // Draw two exact 180-deg symmetric 115-deg arcs + compact arrowheads.
-        for (int half = 0; half < 2; ++half) {
-            painter.save();
-            if (half == 1) painter.rotate(180.0);
-            painter.drawArc(arcRect, 175 * 16, -125 * 16);
-            // Arrowhead at the clockwise tip (50 deg in standard math coords: x=cos(50), y=-sin(50)).
-            constexpr double kRad50 = 50.0 * 3.14159265358979323846 / 180.0;
-            const QPointF tip(rad * std::cos(kRad50), -rad * std::sin(kRad50));
-            const double arm = rad * 0.38;
-            QPainterPath arrow;
-            arrow.moveTo(tip.x() - arm * 0.12, tip.y() - arm * 0.95);
-            arrow.lineTo(tip.x(), tip.y());
-            arrow.lineTo(tip.x() - arm * 0.96, tip.y() - arm * 0.05);
-            painter.drawPath(arrow);
-            painter.restore();
-        }
-        painter.restore();
-        return;
-    }
-
     painter.translate(-center);
+
+    const bool useVectorRefresh =
+        m_hasIcon && (m_spinning || m_icon == Icon::kSync || m_icon == Icon::kRefresh);
+    if (useVectorRefresh) {
+        const double iconSize = m_compact ? t.iconSm : t.iconMd;
+        const QString label = m_iconOnly ? QString() : text();
+        const QFont font = theme.fontBody();
+        const QFontMetricsF fm(font);
+        const double gap = theme.scaled(6);
+        const double textW = label.isEmpty() ? 0.0 : fm.horizontalAdvance(label);
+        const double totalW = label.isEmpty() ? iconSize : (iconSize + gap + textW);
+        const double startX = center.x() - totalW / 2.0;
+        const QPointF iconCenter(startX + iconSize / 2.0, center.y());
+
+        if (m_spinning) {
+            const QColor spinColor = (m_variant == Variant::kPrimary || m_variant == Variant::kDanger)
+                                         ? foreground
+                                         : t.accent;
+            paintVectorSpinner(painter, iconCenter, iconSize, m_spinAngle, spinColor);
+        } else {
+            const double hoverRot = !theme.reduceMotion() ? 45.0 * hover : 0.0;
+            paintVectorSyncIcon(painter, iconCenter, iconSize, hoverRot, foreground);
+        }
+        if (!label.isEmpty()) {
+            painter.setFont(font);
+            painter.setPen(foreground);
+            const QRectF textRect(startX + iconSize + gap, rect().top(),
+                                  std::max(0.0, rect().right() - (startX + iconSize + gap)),
+                                  rect().height());
+            painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, label);
+        }
+        painter.restore();
+        return;
+    }
 
     QPixmap icon;
     if (m_hasIcon) {
