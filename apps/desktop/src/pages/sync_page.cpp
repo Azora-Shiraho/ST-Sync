@@ -679,20 +679,47 @@ void SyncPage::refreshPairedSyncAction() {
                                 m_pairedSyncChoices.size() == paths.size();
     QString action;
     bool enabled = !m_pairedSyncDispatching;
-    if ((phase == Phase::kReady || (phase == Phase::kCompleted && m_pairedSyncState.canStart)) &&
-        m_pairedSyncHandlers.start) {
+    const bool isCompleted = phase == Phase::kCompleted;
+    const bool isBusy = phase == Phase::kChecking || phase == Phase::kApplying;
+    const bool isCancelled = (phase == Phase::kRetry || phase == Phase::kBlocked) &&
+        (m_pairedSyncState.message.contains(QStringLiteral("已取消")) ||
+         m_pairedSyncState.message.contains(QStringLiteral("ST-E2003")));
+    if (phase == Phase::kReady && m_pairedSyncHandlers.start) {
         action = QStringLiteral("确认并开始同步");
+    } else if (isCompleted && m_pairedSyncState.canStart && m_pairedSyncHandlers.start) {
+        action = QStringLiteral("再次同步");
     } else if (phase == Phase::kConflicts && m_pairedSyncHandlers.resolve) {
         action = QStringLiteral("继续同步");
         enabled = enabled && decisionsReady;
     } else if (phase == Phase::kRetry && m_pairedSyncHandlers.retry) {
-        action = QStringLiteral("重试同步");
+        action = isCancelled ? QStringLiteral("开始同步") : QStringLiteral("重试同步");
     } else if (phase == Phase::kBlocked && m_pairedSyncHandlers.start) {
-        action = QStringLiteral("重试同步");
+        action = isCancelled ? QStringLiteral("开始同步") : QStringLiteral("重试同步");
     }
     m_pairedSyncAction->setText(action);
     m_pairedSyncAction->setVisible(!action.isEmpty());
     m_pairedSyncAction->setEnabled(!action.isEmpty() && enabled);
+    m_pairedSyncAction->setVariant(isCompleted ? Button::Variant::kSecondary
+                                               : Button::Variant::kPrimary);
+    if (m_pairedSyncCloseButton != nullptr) {
+        m_pairedSyncCloseButton->setText(isCompleted ? QStringLiteral("完成")
+                                         : isBusy    ? QStringLiteral("后台运行")
+                                                     : QStringLiteral("关闭"));
+        m_pairedSyncCloseButton->setVariant(isCompleted ? Button::Variant::kPrimary
+                                                        : Button::Variant::kSecondary);
+        // When completed, place primary "完成" as the rightmost button and secondary "再次同步" to its left.
+        if (m_pairedSyncFooterLayout != nullptr) {
+            m_pairedSyncFooterLayout->removeWidget(m_pairedSyncCloseButton);
+            m_pairedSyncFooterLayout->removeWidget(m_pairedSyncAction);
+            if (isCompleted) {
+                m_pairedSyncFooterLayout->addWidget(m_pairedSyncAction);
+                m_pairedSyncFooterLayout->addWidget(m_pairedSyncCloseButton);
+            } else {
+                m_pairedSyncFooterLayout->addWidget(m_pairedSyncCloseButton);
+                m_pairedSyncFooterLayout->addWidget(m_pairedSyncAction);
+            }
+        }
+    }
     m_pairedSyncCancel->setVisible(m_pairedSyncState.canCancel && bool(m_pairedSyncHandlers.cancel));
     m_pairedSyncCancel->setEnabled(!m_pairedSyncDispatching);
     m_pairedSyncConflicts->setEnabled(!m_pairedSyncDispatching);
@@ -748,8 +775,13 @@ void SyncPage::refreshPairedSyncView() {
     QString status = m_pairedSyncState.message;
     using Phase = PairedSyncPhase;
     if (phase == Phase::kCompleted) {
-        const QString complete = QStringLiteral("已完成双向同步");
-        status = status.isEmpty() ? complete : complete + QStringLiteral("：") + status;
+        if (status.contains(QStringLiteral("部分资料保留"))) {
+            status = QStringLiteral("已完成双向同步。部分本机或系统保留文件未改动。");
+        } else if (status.isEmpty() || status == QStringLiteral("同步完成")) {
+            status = QStringLiteral("已完成双向同步，两端酒馆资料已保持一致。");
+        } else {
+            status = QStringLiteral("已完成双向同步：%1").arg(status);
+        }
     } else if (status.isEmpty()) {
         switch (phase) {
         case Phase::kUnavailable:
@@ -815,11 +847,11 @@ void SyncPage::refreshPairedSyncView() {
     const bool isBusy = phase == Phase::kChecking || phase == Phase::kApplying;
     const bool isDone = phase == Phase::kCompleted;
     const QString calloutStyle = isError
-        ? QStringLiteral("QLabel { background: rgba(220, 38, 38, 0.08); border: 1px solid rgba(220, 38, 38, 0.28); border-radius: 8px; padding: 10px 12px; color: #b91c1c; }")
+        ? QStringLiteral("QLabel { background: rgba(220, 38, 38, 0.08); border: 1px solid rgba(220, 38, 38, 0.25); border-radius: 8px; padding: 10px 12px; color: #b91c1c; }")
         : isDone
-        ? QStringLiteral("QLabel { background: rgba(22, 163, 74, 0.08); border: 1px solid rgba(22, 163, 74, 0.25); border-radius: 8px; padding: 10px 12px; color: #15803d; }")
+        ? QStringLiteral("QLabel { color: #15803d; font-weight: 500; }")
         : isBusy
-        ? QStringLiteral("QLabel { background: rgba(37, 99, 235, 0.07); border: 1px solid rgba(37, 99, 235, 0.22); border-radius: 8px; padding: 10px 12px; }")
+        ? QStringLiteral("QLabel { color: #2563eb; }")
         : QStringLiteral("QLabel { color: rgba(100, 116, 139, 0.95); }");
     m_pairedSyncStatus->setStyleSheet(isError ? QStringLiteral("QLabel { color: #b91c1c; }")
                                               : isDone ? QStringLiteral("QLabel { color: #15803d; }")
@@ -1069,6 +1101,7 @@ QWidget* SyncPage::buildHomeView() {
     dlgOuter->addWidget(new Divider(syncDialog));
     auto* dlgFooter = new QWidget(syncDialog);
     auto* dlgFooterLayout = new QHBoxLayout(dlgFooter);
+    m_pairedSyncFooterLayout = dlgFooterLayout;
     dlgFooterLayout->setContentsMargins(dlgMargin, theme.scaled(t.spaceSm), dlgMargin, theme.scaled(t.spaceMd));
     dlgFooterLayout->setSpacing(theme.scaled(t.spaceSm));
     m_pairedSyncCancel = new Button(QStringLiteral("取消同步"), dlgFooter);
@@ -1076,10 +1109,10 @@ QWidget* SyncPage::buildHomeView() {
     m_pairedSyncCancel->setVariant(Button::Variant::kGhost);
     dlgFooterLayout->addWidget(m_pairedSyncCancel);
     dlgFooterLayout->addStretch(1);
-    auto* dlgClose = new Button(QStringLiteral("关闭"), dlgFooter);
-    dlgClose->setVariant(Button::Variant::kSecondary);
-    connect(dlgClose, &QAbstractButton::clicked, syncDialog, &QDialog::hide);
-    dlgFooterLayout->addWidget(dlgClose);
+    m_pairedSyncCloseButton = new Button(QStringLiteral("关闭"), dlgFooter);
+    m_pairedSyncCloseButton->setVariant(Button::Variant::kSecondary);
+    connect(m_pairedSyncCloseButton, &QAbstractButton::clicked, syncDialog, &QDialog::hide);
+    dlgFooterLayout->addWidget(m_pairedSyncCloseButton);
     m_pairedSyncAction = new Button(QStringLiteral("确认并开始同步"), dlgFooter);
     m_pairedSyncAction->setObjectName(QStringLiteral("livePairedSyncAction"));
     m_pairedSyncAction->setVariant(Button::Variant::kPrimary);

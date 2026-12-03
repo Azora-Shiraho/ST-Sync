@@ -236,7 +236,9 @@ private:
     Label* m_pairedSyncStatus = nullptr;
     QWidget* m_pairedSyncConflicts = nullptr;
     Button* m_pairedSyncAction = nullptr;
+    Button* m_pairedSyncCloseButton = nullptr;
     Button* m_pairedSyncCancel = nullptr;
+    QHBoxLayout* m_pairedSyncFooterLayout = nullptr;
     PairedSyncViewState m_pairedSyncState;
     PairedSyncHandlers m_pairedSyncHandlers;
     QHash<QString, bool> m_pairedSyncChoices;
