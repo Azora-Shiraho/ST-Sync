@@ -509,15 +509,28 @@ class NativeNode(private val context: Context) : AutoCloseable {
     internal fun grantWholeTavernAfterConsent(expectedPeer: String): Boolean {
         val link = session ?: return false
         if (link.peerId != expectedPeer || !wholeAuthenticated(link)) return false
-        val epoch = wholeEpochs.getString(expectedPeer, null) ?: return false
+        var epoch = wholeEpochs.getString(expectedPeer, null)
+        if (epoch == null) {
+            epoch = java.util.UUID.randomUUID().toString()
+            if (!wholeEpochs.edit().putString(expectedPeer, epoch).commit()) return false
+        }
         return runCatching {
             wholeGrants.grantAfterLocalConsent(expectedPeer, link.peerPin, epoch,
                 wholeGrants.observeActiveScope()) { wholeAuthenticated(link) }
-            link.sendControl(5, "", JSONObject()
-                .put("revision", (++wholeCapabilityRevision).toString())
-                .put("capabilities", capabilityArray()).put("required_capabilities", JSONArray()))
+            val rev = (++wholeCapabilityRevision).toString()
+            val caps = capabilityArray()
+            Thread({
+                runCatching {
+                    link.sendControl(5, "", JSONObject()
+                        .put("revision", rev)
+                        .put("capabilities", caps)
+                        .put("required_capabilities", JSONArray()))
+                }
+            }, "stsync-grant-notify").start()
             state.value=state.value.copy(sharesRevision=state.value.sharesRevision+1)
             true
+        }.onFailure {
+            Log.w("STSYNC-NATIVE", "grantWholeTavernAfterConsent failed", it)
         }.getOrDefault(false)
     }
 

@@ -21,8 +21,9 @@ QString short_error(std::string_view why) {
     if (why=="quota_exceeded") return QStringLiteral("同步范围超出限制（ST-E4006）");
     if (why=="storage_unavailable") return QStringLiteral("存储暂不可用（ST-E4007）");
     if (why=="result_pending") return QStringLiteral("结果尚待核对（ST-E4004）");
-    if (why=="runtime_active") return QStringLiteral("请先保存并关闭酒馆");
-    return QStringLiteral("同步范围已变化");
+    if (why=="runtime_active") return QStringLiteral("请先保存并关闭酒馆（ST-E3005）");
+    if (why=="scope_changed") return QStringLiteral("手机端未开启同步授权或实例已更换，请在手机「设备 → 当前电脑」中开启「允许同步内置酒馆」后重试（ST-E2002）");
+    return QStringLiteral("同步范围已变化（ST-E4008）");
 }
 } // namespace
 
@@ -75,8 +76,8 @@ bool PairedWholeScan::begin(NativeSession& session,Request request,ScanResult do
         if (stop!=cancelled_ || stop->load() || phase_!=Phase::kRosterDisk) return;
         if (!*result || (*result)->handles.size()>p::kPairedWholeRosterLimit) {
             const QString detail = why->empty()
-                ? QStringLiteral("实例账号资料不可用")
-                : QStringLiteral("实例账号资料不可用（%1）").arg(QString::fromStdString(*why));
+                ? QStringLiteral("实例账号资料不可用（ST-E4008）")
+                : QStringLiteral("实例账号资料不可用（ST-E4008：%1）").arg(QString::fromStdString(*why));
             fail(detail); return;
         }
         roster_=std::move(**result);
