@@ -320,8 +320,8 @@ void Button::setSpinning(bool spinning) {
         return;
     }
     m_spinning = spinning;
+    m_spinCoasting = false;
     if (Theme::instance().reduceMotion()) {
-        m_spinCoasting = false;
         m_spinAngle = 0.0;
         if (m_spinTimer != nullptr) m_spinTimer->stop();
         update();
@@ -331,33 +331,21 @@ void Button::setSpinning(bool spinning) {
         m_spinTimer = new QTimer(this);
         m_spinTimer->setInterval(16);
         connect(m_spinTimer, &QTimer::timeout, this, [this] {
-            // Advance normalized cycle phase [0, 1) over ~850ms per 180-deg centrosymmetric turn.
-            const double delta = m_spinning ? (16.0 / 850.0) : (16.0 / 480.0);
-            m_spinAngle += delta;
-            if (!m_spinning && m_spinAngle >= 1.0) {
-                m_spinAngle = 0.0;
-                m_spinCoasting = false;
-                m_spinTimer->stop();
-            } else if (m_spinAngle >= 1.0) {
-                m_spinAngle -= 1.0;
+            // Track elapsed seconds for smooth continuous non-linear arc animation.
+            m_spinAngle += 0.016;
+            if (m_spinAngle > 3600.0) {
+                m_spinAngle = std::fmod(m_spinAngle, 1.35);
             }
             update();
         });
     }
     if (m_spinning) {
-        m_spinCoasting = false;
-        if (!m_spinTimer->isActive()) {
-            m_spinTimer->start();
-        }
-    } else if (m_spinAngle > 0.01) {
-        // Coast smoothly to complete the current eased half-turn before stopping.
-        m_spinCoasting = true;
+        m_spinAngle = 0.0;
         if (!m_spinTimer->isActive()) {
             m_spinTimer->start();
         }
     } else {
         m_spinAngle = 0.0;
-        m_spinCoasting = false;
         m_spinTimer->stop();
     }
     update();
@@ -473,25 +461,80 @@ void Button::paintEvent(QPaintEvent*) {
     }
 
     painter.save();
+    const QPointF center = QRectF(rect()).center();
     const double scale = 1.0 - 0.03 * press;
-    painter.translate(rect().center());
+    painter.translate(center);
     painter.scale(scale, scale);
-    double rotation = 0.0;
-    if (m_iconOnly && m_hasIcon) {
-        if (m_spinning || m_spinCoasting) {
-            const double p = std::clamp(m_spinAngle, 0.0, 1.0);
-            const double cubic = p < 0.5 ? 4.0 * p * p * p
-                                         : 1.0 - std::pow(-2.0 * p + 2.0, 3.0) / 2.0;
-            // Non-linear surge-and-glide rhythm over a 180-deg centrosymmetric turn.
-            rotation = 180.0 * (0.18 * p + 0.82 * cubic);
-        } else if ((m_icon == Icon::kSync || m_icon == Icon::kRefresh) && !theme.reduceMotion()) {
-            rotation = 45.0 * hover;
+
+    if (m_iconOnly && m_hasIcon && m_spinning) {
+        // Razor-sharp vector Material-style non-linear spinning arc around exact float center.
+        const double iconSize = m_compact ? t.iconSm : t.iconMd;
+        const double rad = iconSize * 0.38;
+        const QRectF arcRect(-rad, -rad, rad * 2.0, rad * 2.0);
+        const double strokeW = std::max(1.6, iconSize * 0.115);
+
+        QPen trackPen(withAlpha(t.accent, 0.16), strokeW);
+        trackPen.setCapStyle(Qt::RoundCap);
+        painter.setPen(trackPen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(arcRect);
+
+        constexpr double kPeriod = 1.35;
+        const double cycle = std::fmod(m_spinAngle, kPeriod) / kPeriod;
+        auto easeInOutCubic = [](double x) {
+            return x < 0.5 ? 4.0 * x * x * x : 1.0 - std::pow(-2.0 * x + 2.0, 3.0) / 2.0;
+        };
+        const double headT = std::clamp(cycle / 0.55, 0.0, 1.0);
+        const double tailT = std::clamp((cycle - 0.45) / 0.55, 0.0, 1.0);
+        const double headDeg = 270.0 * easeInOutCubic(headT);
+        const double tailDeg = 270.0 * easeInOutCubic(tailT);
+        const double sweepDeg = std::max(24.0, headDeg - tailDeg);
+        const double baseDeg = m_spinAngle * 210.0 + tailDeg;
+
+        QPen arcPen(t.accent, strokeW);
+        arcPen.setCapStyle(Qt::RoundCap);
+        painter.setPen(arcPen);
+        // Qt drawArc uses counter-clockwise 1/16th degrees; negative span draws clockwise.
+        const int start16 = static_cast<int>(std::lround((90.0 - baseDeg) * 16.0));
+        const int span16 = static_cast<int>(std::lround(-sweepDeg * 16.0));
+        painter.drawArc(arcRect, start16, span16);
+        painter.restore();
+        return;
+    }
+
+    if (m_iconOnly && m_hasIcon && m_icon == Icon::kSync) {
+        // Razor-sharp vector 180-deg centrosymmetric double-arrow icon around exact float center.
+        const double iconSize = m_compact ? t.iconSm : t.iconMd;
+        const double rad = iconSize * 0.36;
+        const double strokeW = std::max(1.4, iconSize * 0.105);
+        if (!theme.reduceMotion() && hover > 0.005) {
+            painter.rotate(45.0 * hover);
         }
+        QPen pen(foreground, strokeW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        const QRectF arcRect(-rad, -rad, rad * 2.0, rad * 2.0);
+        // Draw two exact 180-deg symmetric 115-deg arcs + compact arrowheads.
+        for (int half = 0; half < 2; ++half) {
+            painter.save();
+            if (half == 1) painter.rotate(180.0);
+            painter.drawArc(arcRect, 175 * 16, -125 * 16);
+            // Arrowhead at the clockwise tip (50 deg in standard math coords: x=cos(50), y=-sin(50)).
+            constexpr double kRad50 = 50.0 * 3.14159265358979323846 / 180.0;
+            const QPointF tip(rad * std::cos(kRad50), -rad * std::sin(kRad50));
+            const double arm = rad * 0.38;
+            QPainterPath arrow;
+            arrow.moveTo(tip.x() - arm * 0.12, tip.y() - arm * 0.95);
+            arrow.lineTo(tip.x(), tip.y());
+            arrow.lineTo(tip.x() - arm * 0.96, tip.y() - arm * 0.05);
+            painter.drawPath(arrow);
+            painter.restore();
+        }
+        painter.restore();
+        return;
     }
-    if (std::abs(rotation) > 0.01) {
-        painter.rotate(rotation);
-    }
-    painter.translate(-rect().center());
+
+    painter.translate(-center);
 
     QPixmap icon;
     if (m_hasIcon) {
