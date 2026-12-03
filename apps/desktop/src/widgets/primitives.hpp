@@ -24,6 +24,7 @@ class QMouseEvent;
 class QKeyEvent;
 class QPaintEvent;
 class QResizeEvent;
+class QTimer;
 
 namespace stsync::desktop {
 
@@ -85,6 +86,7 @@ public:
     void clearIcon();
     void setIconOnly(bool iconOnly);
     void setCompact(bool compact);
+    void setSpinning(bool spinning);
     void setTooltipAndName(const QString& text);
 
     QSize sizeHint() const override;
@@ -120,6 +122,10 @@ private:
     bool m_iconOnly = false;
     bool m_compact = false;
     bool m_pressVisual = false;
+    bool m_spinning = false;
+    bool m_spinCoasting = false;
+    double m_spinAngle = 0.0;
+    QTimer* m_spinTimer = nullptr;
     double m_hoverAmount = 0.0;
     double m_pressAmount = 0.0;
     double m_morphProgress = 1.0;

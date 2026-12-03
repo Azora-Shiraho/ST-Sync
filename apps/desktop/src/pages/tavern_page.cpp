@@ -330,7 +330,21 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     addressLayout->setContentsMargins(0, 0, 0, 0);
     addressLayout->setSpacing(theme.scaled(t.spaceXs));
     addressLayout->addWidget(infoRow(QStringLiteral("访问地址"), m_addressValue, addressRow), 1);
-    addressLayout->addWidget(copyButton(addressRow, QStringLiteral("复制服务地址"), m_addressValue));
+    m_addressOpenButton = new Button(QString(), addressRow);
+    m_addressOpenButton->setVariant(Button::Variant::kGhost);
+    m_addressOpenButton->setIcon(Icon::kExternal);
+    m_addressOpenButton->setIconOnly(true);
+    m_addressOpenButton->setCompact(true);
+    m_addressOpenButton->setTooltipAndName(QStringLiteral("在浏览器中打开酒馆"));
+    m_addressOpenButton->hide();
+    connect(m_addressOpenButton, &QAbstractButton::clicked, this, [this] {
+        if (!m_address.isEmpty()) {
+            emit openServiceRequested(m_address);
+        }
+    });
+    addressLayout->addWidget(m_addressOpenButton);
+    m_addressCopyButton = copyButton(addressRow, QStringLiteral("复制服务地址"), m_addressValue);
+    addressLayout->addWidget(m_addressCopyButton);
     metaLayout->addWidget(addressRow, 2);
 
     auto* versionRow = new QWidget(metaGrid);
@@ -442,6 +456,8 @@ void TavernPage::checkForUpdate(bool userInitiated) {
     m_checkingUpdate = true;
     if (m_checkUpdateButton != nullptr) {
         m_checkUpdateButton->setEnabled(false);
+        m_checkUpdateButton->setSpinning(true);
+        m_checkUpdateButton->setToolTip(QStringLiteral("正在检查更新…"));
     }
 
     apply_configured_proxy(m_net);
@@ -454,7 +470,9 @@ void TavernPage::checkForUpdate(bool userInitiated) {
     connect(reply, &QNetworkReply::finished, this, [this, reply, userInitiated] {
         m_checkingUpdate = false;
         if (m_checkUpdateButton != nullptr) {
+            m_checkUpdateButton->setSpinning(false);
             m_checkUpdateButton->setEnabled(m_profile.active_instance() != nullptr);
+            m_checkUpdateButton->setToolTip(QStringLiteral("检查酒馆更新"));
         }
         const auto error = reply->error();
         const QByteArray payload = reply->readAll();
@@ -713,7 +731,6 @@ void TavernPage::refresh() {
     }
     m_address = text_from_utf8(local_service_url(port));
     m_addressValue->setText(m_address);
-    m_openButton->setEnabled(!m_address.isEmpty());
 
     TavernStatus status;
     bool has_status = false;
@@ -727,6 +744,23 @@ void TavernPage::refresh() {
         }
         m_startPending = m_runner->start_pending();
         m_stopPending = m_runner->stop_pending();
+    }
+
+    const bool tavernRunning = (m_state == InstanceState::kRunning || m_serviceReachable) && !stoppingNow;
+    const bool addressActive = tavernRunning && !m_address.isEmpty();
+    m_openButton->setEnabled(addressActive);
+    m_openButton->setToolTip(addressActive ? QStringLiteral("在浏览器中打开酒馆")
+                                           : QStringLiteral("酒馆未启动"));
+    m_addressValue->setEnabled(addressActive);
+    m_addressValue->setToolTip(addressActive ? QString() : QStringLiteral("酒馆未启动，启动后可访问"));
+    if (m_addressCopyButton != nullptr) {
+        m_addressCopyButton->setEnabled(addressActive);
+        m_addressCopyButton->setToolTip(addressActive ? QStringLiteral("复制服务地址")
+                                                      : QStringLiteral("酒馆未启动"));
+    }
+    if (m_addressOpenButton != nullptr) {
+        m_addressOpenButton->setVisible(addressActive);
+        m_addressOpenButton->setEnabled(addressActive);
     }
 
     m_processPill->setStatus(icon_for_state(m_state), instance_state_label(m_state),

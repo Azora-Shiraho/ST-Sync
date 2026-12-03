@@ -315,6 +315,53 @@ void Button::setCompact(bool compact) {
     update();
 }
 
+void Button::setSpinning(bool spinning) {
+    if (m_spinning == spinning) {
+        return;
+    }
+    m_spinning = spinning;
+    if (Theme::instance().reduceMotion()) {
+        m_spinCoasting = false;
+        m_spinAngle = 0.0;
+        if (m_spinTimer != nullptr) m_spinTimer->stop();
+        update();
+        return;
+    }
+    if (m_spinTimer == nullptr) {
+        m_spinTimer = new QTimer(this);
+        m_spinTimer->setInterval(16);
+        connect(m_spinTimer, &QTimer::timeout, this, [this] {
+            const double step = m_spinning ? 6.0 : 9.0;
+            m_spinAngle += step;
+            if (!m_spinning && m_spinAngle >= 360.0) {
+                m_spinAngle = 0.0;
+                m_spinCoasting = false;
+                m_spinTimer->stop();
+            } else if (m_spinAngle >= 360.0) {
+                m_spinAngle -= 360.0;
+            }
+            update();
+        });
+    }
+    if (m_spinning) {
+        m_spinCoasting = false;
+        if (!m_spinTimer->isActive()) {
+            m_spinTimer->start();
+        }
+    } else if (m_spinAngle > 0.5) {
+        // Coast smoothly to complete the current rotation before stopping.
+        m_spinCoasting = true;
+        if (!m_spinTimer->isActive()) {
+            m_spinTimer->start();
+        }
+    } else {
+        m_spinAngle = 0.0;
+        m_spinCoasting = false;
+        m_spinTimer->stop();
+    }
+    update();
+}
+
 void Button::setTooltipAndName(const QString& text) {
     setToolTip(text);
     setAccessibleName(text);
@@ -389,7 +436,7 @@ void Button::paintEvent(QPaintEvent*) {
                             ? t.textOnAccent
                             : t.textPrimary;
     if (!enabled) {
-        foreground = t.textDisabled;
+        foreground = m_spinning ? t.accent : t.textDisabled;
     }
 
     const bool transparent = m_variant == Variant::kGhost && hover < 0.01 && press < 0.01;
@@ -428,6 +475,17 @@ void Button::paintEvent(QPaintEvent*) {
     const double scale = 1.0 - 0.03 * press;
     painter.translate(rect().center());
     painter.scale(scale, scale);
+    double rotation = 0.0;
+    if (m_iconOnly && m_hasIcon) {
+        if (m_spinning || m_spinCoasting) {
+            rotation = m_spinAngle;
+        } else if (m_icon == Icon::kRefresh && !theme.reduceMotion()) {
+            rotation = 35.0 * hover;
+        }
+    }
+    if (std::abs(rotation) > 0.01) {
+        painter.rotate(rotation);
+    }
     painter.translate(-rect().center());
 
     QPixmap icon;
