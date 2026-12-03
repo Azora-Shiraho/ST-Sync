@@ -12,6 +12,7 @@
 #include "sync/sync_detail_panel.hpp"
 
 class QComboBox;
+class QDialog;
 class QGridLayout;
 class QLabel;
 class QLineEdit;
@@ -253,6 +254,12 @@ private:
     QVector<QLabel*> m_pairedSyncStepLabels;
     StatusPill* m_pairedSyncPill = nullptr;
     QProgressBar* m_pairedSyncProgress = nullptr;
+    QDialog* m_pairedSyncDialog = nullptr;
+    Label* m_pairedSyncDialogSubtitle = nullptr;
+    StatusPill* m_pairedSyncDialogPill = nullptr;
+    Label* m_pairedSyncDialogStatus = nullptr;
+    Button* m_pairedSyncOpenButton = nullptr;
+    void openPairedSyncDialog();
 
     QWidget* m_issuesCard = nullptr;
     Label* m_issuesTitle = nullptr;

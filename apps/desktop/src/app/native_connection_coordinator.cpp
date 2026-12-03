@@ -369,20 +369,6 @@ void NativeConnectionCoordinator::startWhole() {
     const QPointer<NativeSession> same(session);
     const auto spec=*m_runner->spec();
     refreshWholeLease();
-    const bool needConfirm = !m_wholeJob||!m_wholeLease||!m_wholeLease->load();
-    if(needConfirm){
-        if(QMessageBox::question(&m_window,QStringLiteral("开始双向同步？"),
-           QStringLiteral("确认后将自动停止电脑和手机上正在运行的酒馆，待两端都停止后开始同步。\n\n请确保网页中未提交的对话已保存。"),
-           QMessageBox::Ok|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Ok) {
-            if (m_pairedSyncPage) {
-                PairedSyncViewState v;
-                v.phase = PairedSyncPhase::kReady;
-                v.canStart = true;
-                m_pairedSyncPage->setPairedSyncView(v);
-            }
-            return;
-        }
-    }
     if(!same||same!=m_dialog->authenticatedSession()) {
         denied(QStringLiteral("同步连接已变化（ST-E1001）"));
         return;

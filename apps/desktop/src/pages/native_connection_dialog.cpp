@@ -88,8 +88,9 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     auto* titleColumn = new QVBoxLayout();
     titleColumn->setContentsMargins(0, 0, 0, 0);
     titleColumn->setSpacing(theme.scaled(2.0));
-    titleColumn->addWidget(new Label(QStringLiteral("连接手机"), TextRole::kTitle, header));
-    m_step_label = new Label(QStringLiteral("第 1 步 / 共 3 步 · 选择设备"), TextRole::kCaption,
+    m_headerTitle = new Label(QStringLiteral("连接手机"), TextRole::kTitle, header);
+    titleColumn->addWidget(m_headerTitle);
+    m_step_label = new Label(QStringLiteral("在同一局域网下选择并信任你的手机"), TextRole::kCaption,
                              header);
     m_step_label->setObjectName(QStringLiteral("nativeStepLabel"));
     titleColumn->addWidget(m_step_label);
@@ -104,6 +105,31 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     close->setVariant(Button::Variant::kSecondary);
     close->setFocusPolicy(Qt::ClickFocus);
     outer->addWidget(header);
+
+    // Visual 3-step stepper bar matching PairedSyncDialog.
+    auto* stepperBar = new QWidget(this);
+    auto* stepperLayout = new QHBoxLayout(stepperBar);
+    stepperLayout->setContentsMargins(margin, theme.scaled(t.spaceXs), margin, theme.scaled(t.spaceSm));
+    stepperLayout->setSpacing(theme.scaled(t.spaceSm));
+    const QStringList connSteps = {
+        QStringLiteral("1 选择手机"),
+        QStringLiteral("2 核对确认码"),
+        QStringLiteral("3 已连接"),
+    };
+    m_stepPills.clear();
+    for (int i = 0; i < connSteps.size(); ++i) {
+        if (i > 0) {
+            auto* arrow = new QLabel(QStringLiteral("→"), stepperBar);
+            arrow->setStyleSheet(QStringLiteral("QLabel { color: rgba(120, 120, 128, 0.45); }"));
+            stepperLayout->addWidget(arrow);
+        }
+        auto* pill = new QLabel(connSteps[i], stepperBar);
+        m_stepPills.append(pill);
+        stepperLayout->addWidget(pill);
+    }
+    stepperLayout->addStretch(1);
+    outer->addWidget(stepperBar);
+    outer->addWidget(new Divider(this));
 
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
@@ -122,7 +148,9 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     };
 
     // Step 1) Select or enter the phone to connect to.
-    auto [deviceCard, deviceBody] = makeSection(content);
+    auto* deviceCard = new Card(content);
+    deviceCard->setElevated(true);
+    auto* deviceBody = deviceCard->body();
     m_deviceCard = deviceCard;
     m_discover = new Button(QStringLiteral("刷新设备"), deviceCard);
     m_discover->setObjectName("nativeDiscover");
@@ -175,11 +203,19 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     deviceBody->addWidget(m_manualBox);
     layout->addWidget(deviceCard);
 
-    // Step 2) Confirmation: focused flat section shown only while connecting or confirming code.
-    auto [confirmCard, confirmBody] = makeSection(content);
+    // Step 2) Confirmation: focused elevated card shown only while connecting or confirming code.
+    auto* confirmCard = new Card(content);
+    confirmCard->setElevated(true);
+    auto* confirmBody = confirmCard->body();
     m_confirmCard = confirmCard;
     confirmBody->addWidget(new SectionHeader(
         QStringLiteral("核对确认码"), QString(), nullptr, confirmCard));
+    m_connectProgress = new QProgressBar(confirmCard);
+    m_connectProgress->setRange(0, 0);
+    m_connectProgress->setFixedHeight(4);
+    m_connectProgress->setTextVisible(false);
+    m_connectProgress->hide();
+    confirmBody->addWidget(m_connectProgress);
     m_status = new Label({}, TextRole::kSecondary, confirmCard);
     m_status->setObjectName("nativeConnectionStatus");
     m_status->setWordWrap(true);
@@ -1017,6 +1053,13 @@ QString NativeConnectionDialog::connection_diagnostic() const {
         .arg(m_socket != nullptr ? m_socket->errorString() : QStringLiteral("no socket"));
 }
 
+void NativeConnectionDialog::setSwitchMode(bool switching) {
+    setWindowTitle(switching ? QStringLiteral("切换手机") : QStringLiteral("连接手机"));
+    if (m_headerTitle != nullptr) {
+        m_headerTitle->setText(switching ? QStringLiteral("切换手机") : QStringLiteral("连接手机"));
+    }
+}
+
 void NativeConnectionDialog::disconnect_node() {
     invalidateCaptureAuthorization();
     invalidateDisplaySnapshot();
@@ -1698,11 +1741,30 @@ void NativeConnectionDialog::refreshDisplay() {
         m_step_label->setText(
             authenticated()
                 ? QStringLiteral("当前已连接一台手机（如需切换设备，请先断开连接）")
-                : waiting ? QStringLiteral("第 2 步 / 共 3 步 · 两端核对确认码")
-                          : active ? QStringLiteral("第 2 步 / 共 3 步 · 正在连接手机…")
-                                   : QStringLiteral("第 1 步 / 共 3 步 · 选择手机"));
+                : waiting ? QStringLiteral("请核对手机与电脑上的确认码，确认一致后点击允许")
+                          : active ? QStringLiteral("正在与手机建立加密连接…")
+                                   : QStringLiteral("在同一局域网下选择并信任你的手机"));
     }
     const bool isAuth = authenticated();
+    if (m_stepPills.size() == 3) {
+        const int activeStep = isAuth ? 2 : (active ? 1 : 0);
+        for (int i = 0; i < 3; ++i) {
+            QString style;
+            if (i < activeStep) {
+                style = QStringLiteral("QLabel { color: #15803d; font-weight: 600; padding: 3px 8px; }");
+            } else if (i == activeStep) {
+                style = isAuth
+                    ? QStringLiteral("QLabel { background: rgba(22, 163, 74, 0.12); color: #15803d; font-weight: 600; border-radius: 6px; padding: 3px 10px; }")
+                    : QStringLiteral("QLabel { background: rgba(37, 99, 235, 0.12); color: #2563eb; font-weight: 600; border-radius: 6px; padding: 3px 10px; }");
+            } else {
+                style = QStringLiteral("QLabel { color: rgba(120, 120, 128, 0.72); padding: 3px 8px; }");
+            }
+            m_stepPills[i]->setStyleSheet(style);
+        }
+    }
+    if (m_connectProgress != nullptr) {
+        m_connectProgress->setVisible(active && !waiting && !isAuth);
+    }
     if (m_deviceCard != nullptr) {
         m_deviceCard->setVisible(!active);
     }
