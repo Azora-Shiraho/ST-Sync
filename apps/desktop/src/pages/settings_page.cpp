@@ -257,17 +257,15 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     buildNetworkCard(container, content);
     buildProfileCard(container, content);
 
-    auto* diagCard = new QWidget(container);
-    auto* diagLayout = new QVBoxLayout(diagCard);
-    diagLayout->setContentsMargins(Theme::instance().scaled(4.0), 0, Theme::instance().scaled(4.0), 0);
-    diagLayout->setSpacing(0);
+    auto* diagCard = new Card(container);
+    auto* diagBody = diagCard->body();
     auto* openLogsBtn = new Button(QStringLiteral("查看"), diagCard);
     openLogsBtn->setVariant(Button::Variant::kGhost);
     openLogsBtn->setIcon(Icon::kArrowRight);
     openLogsBtn->setCompact(true);
     connect(openLogsBtn, &QAbstractButton::clicked, this, &SettingsPage::logsRequested);
-    diagLayout->addWidget(
-        settingRow(QStringLiteral("运行记录"), QString(), openLogsBtn, diagCard));
+    diagBody->addWidget(
+        settingRow(QStringLiteral("运行记录"), QStringLiteral("查看本机任务日志与诊断信息"), openLogsBtn, diagCard));
     content->insertWidget(qMax(0, content->count() - 1), diagCard);
 
     connect(&AppSettings::instance(), &AppSettings::changed, this, [this] { syncFromSettings(); });
@@ -387,6 +385,7 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
 void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
+    const int controlWidth = theme.scaled(270.0);
 
     auto* card = new Card(container);
     card->setObjectName(QStringLiteral("profileCard"));
@@ -400,37 +399,78 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_profileNameEdit = new QLineEdit(card);
     m_profileNameEdit->setPlaceholderText(QStringLiteral("主资料空间"));
     m_profileNameEdit->setAccessibleName(QStringLiteral("档案名称"));
+    m_profileNameEdit->setFixedWidth(controlWidth);
     connect(m_profileNameEdit, &QLineEdit::textEdited, this, [this] { computeProfile(); });
-    body->addWidget(new FormField(QStringLiteral("档案名称"), m_profileNameEdit, card));
+    body->addWidget(settingRow(QStringLiteral("档案名称"), QString(), m_profileNameEdit, card));
 
+    // Keep hidden line edit for internal profile path state / self-check compatibility;
+    // render the read-only path honestly as selectable text rather than a fake input box.
     m_profilePathEdit = new QLineEdit(card);
     m_profilePathEdit->setReadOnly(true);
-    m_profilePathEdit->setPlaceholderText(QStringLiteral("根目录路径"));
-    m_profilePathEdit->setAccessibleName(QStringLiteral("资料空间根目录"));
+    m_profilePathEdit->hide();
+
     auto* pathRow = new QWidget(card);
-    auto* pathLayout = new QHBoxLayout(pathRow);
-    pathLayout->setContentsMargins(0, 0, 0, 0);
-    pathLayout->setSpacing(theme.scaled(t.spaceSm));
-    pathLayout->addWidget(m_profilePathEdit, 1);
+    auto* pathRowLayout = new QHBoxLayout(pathRow);
+    pathRowLayout->setContentsMargins(0, 0, 0, 0);
+    pathRowLayout->setSpacing(theme.scaled(t.spaceLg));
+    auto* pathTextCol = new QVBoxLayout();
+    pathTextCol->setContentsMargins(0, 0, 0, 0);
+    pathTextCol->setSpacing(theme.scaled(2.0));
+    pathTextCol->addWidget(new Label(QStringLiteral("资料目录"), TextRole::kBody, pathRow));
+    m_profilePathDisplay = new Label(QString(), TextRole::kCaption, pathRow);
+    m_profilePathDisplay->setSelectable(true);
+    m_profilePathDisplay->setWordWrap(true);
+    pathTextCol->addWidget(m_profilePathDisplay);
+    pathRowLayout->addLayout(pathTextCol, 1);
     auto* reconfigureBtn = new Button(QStringLiteral("更换或重装…"), pathRow);
     reconfigureBtn->setVariant(Button::Variant::kSecondary);
     reconfigureBtn->setIcon(Icon::kFolder);
+    reconfigureBtn->setCompact(true);
     connect(reconfigureBtn, &QAbstractButton::clicked, this,
             &SettingsPage::reconfigureTavernRequested);
-    pathLayout->addWidget(reconfigureBtn);
-    m_profilePathField = new FormField(QStringLiteral("当前目录"), pathRow, card);
-    m_profilePathField->setErrorTarget(m_profilePathEdit);
-    body->addWidget(m_profilePathField);
+    pathRowLayout->addWidget(reconfigureBtn, 0, Qt::AlignVCenter);
+    body->addWidget(pathRow);
 
-    m_activeInstanceBox = new QComboBox(card);
+    m_profilePathError = new Label(QString(), TextRole::kDanger, card);
+    m_profilePathError->setWordWrap(true);
+    m_profilePathError->setSelectable(true);
+    m_profilePathError->hide();
+    body->addWidget(m_profilePathError);
+
+    auto* instRow = new QWidget(card);
+    auto* instLayout = new QHBoxLayout(instRow);
+    instLayout->setContentsMargins(0, 0, 0, 0);
+    instLayout->setSpacing(theme.scaled(t.spaceLg));
+    auto* instTextCol = new QVBoxLayout();
+    instTextCol->setContentsMargins(0, 0, 0, 0);
+    instTextCol->setSpacing(theme.scaled(2.0));
+    instTextCol->addWidget(new Label(QStringLiteral("活动实例"), TextRole::kBody, instRow));
+    m_activeInstanceHint = new Label(QStringLiteral("启动、停止与版本核对以此为准"), TextRole::kCaption, instRow);
+    m_activeInstanceHint->setWordWrap(true);
+    instTextCol->addWidget(m_activeInstanceHint);
+    instLayout->addLayout(instTextCol, 1);
+    m_activeInstanceBox = new QComboBox(instRow);
     m_activeInstanceBox->setAccessibleName(QStringLiteral("活动实例"));
+    m_activeInstanceBox->setFixedWidth(controlWidth);
     connect(m_activeInstanceBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) { computeProfile(); });
-    m_activeInstanceField =
-        new FormField(QStringLiteral("活动实例"), m_activeInstanceBox, card);
-    body->addWidget(m_activeInstanceField);
+    instLayout->addWidget(m_activeInstanceBox, 0, Qt::AlignVCenter);
+    body->addWidget(instRow);
 
-    m_scopeControl = new SegmentedControl(card);
+    auto* advancedToggle = new Button(QStringLiteral("高级目录映射"), card);
+    advancedToggle->setVariant(Button::Variant::kGhost);
+    advancedToggle->setIcon(Icon::kChevronDown);
+    advancedToggle->setCompact(true);
+    advancedToggle->setCheckable(true);
+    body->addWidget(advancedToggle, 0, Qt::AlignLeft);
+
+    auto* advancedBox = new QWidget(card);
+    advancedBox->hide();
+    auto* advLayout = new QVBoxLayout(advancedBox);
+    advLayout->setContentsMargins(0, theme.scaled(4.0), 0, 0);
+    advLayout->setSpacing(theme.scaled(t.spaceMd));
+
+    m_scopeControl = new SegmentedControl(advancedBox);
     m_scopeControl->addSegment(QStringLiteral("仅酒馆"));
     m_scopeControl->addSegment(QStringLiteral("酒馆与附加目录"));
     m_scopeControl->addSegment(QStringLiteral("整个资料空间"));
@@ -441,10 +481,9 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
         applyScopeVisibility();
         computeProfile();
     });
-    auto* scopeField = new FormField(QStringLiteral("同步范围"), m_scopeControl, card);
-    body->addWidget(scopeField);
+    advLayout->addWidget(settingRow(QStringLiteral("同步范围"), QString(), m_scopeControl, advancedBox));
 
-    m_extrasBox = new QWidget(card);
+    m_extrasBox = new QWidget(advancedBox);
     m_extrasLayout = new QVBoxLayout(m_extrasBox);
     m_extrasLayout->setContentsMargins(0, 0, 0, 0);
     m_extrasLayout->setSpacing(theme.scaled(t.spaceSm));
@@ -455,6 +494,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     auto* addExtra = new Button(QStringLiteral("添加附加目录"), extraActions);
     addExtra->setVariant(Button::Variant::kSecondary);
     addExtra->setIcon(Icon::kPlus);
+    addExtra->setCompact(true);
     connect(addExtra, &QAbstractButton::clicked, this, [this] {
         addExtraRow(QString());
         computeProfile();
@@ -462,13 +502,10 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     extraActionLayout->addWidget(addExtra);
     extraActionLayout->addStretch(1);
     m_extrasLayout->addWidget(extraActions);
-    body->addWidget(m_extrasBox);
+    advLayout->addWidget(m_extrasBox);
 
-    body->addWidget(new SectionHeader(
-        QStringLiteral("映射列表"),
-        QString(), nullptr, card));
-
-    m_mappingsBox = new QWidget(card);
+    advLayout->addWidget(new Label(QStringLiteral("映射列表"), TextRole::kSecondary, advancedBox));
+    m_mappingsBox = new QWidget(advancedBox);
     m_mappingsLayout = new QVBoxLayout(m_mappingsBox);
     m_mappingsLayout->setContentsMargins(0, 0, 0, 0);
     m_mappingsLayout->setSpacing(theme.scaled(t.spaceMd));
@@ -479,6 +516,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     auto* addMapping = new Button(QStringLiteral("添加映射"), mappingActions);
     addMapping->setVariant(Button::Variant::kSecondary);
     addMapping->setIcon(Icon::kPlus);
+    addMapping->setCompact(true);
     connect(addMapping, &QAbstractButton::clicked, this, [this] {
         addMappingRow(ProfileMapping{});
         computeProfile();
@@ -486,16 +524,24 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     mappingActionLayout->addWidget(addMapping);
     mappingActionLayout->addStretch(1);
     m_mappingsLayout->addWidget(mappingActions);
-    body->addWidget(m_mappingsBox);
+    advLayout->addWidget(m_mappingsBox);
+
+    connect(advancedToggle, &QAbstractButton::toggled, this, [advancedToggle, advancedBox](bool checked) {
+        advancedBox->setVisible(checked);
+        advancedToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
+    });
+    body->addWidget(advancedBox);
 
     m_validationBlocking = new Label(QString(), TextRole::kDanger, card);
     m_validationBlocking->setWordWrap(true);
     m_validationBlocking->setSelectable(true);
+    m_validationBlocking->hide();
     body->addWidget(m_validationBlocking);
 
     m_validationAdvisory = new Label(QString(), TextRole::kWarning, card);
     m_validationAdvisory->setWordWrap(true);
     m_validationAdvisory->setSelectable(true);
+    m_validationAdvisory->hide();
     body->addWidget(m_validationAdvisory);
 
     m_saveStatus = new Label(QString(), TextRole::kCaption, card);
@@ -504,6 +550,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_saveStatus->hide();
     body->addWidget(m_saveStatus);
 
+    body->addWidget(new Divider(card));
     auto* profileActions = new QWidget(card);
     auto* profileActionLayout = new QHBoxLayout(profileActions);
     profileActionLayout->setContentsMargins(0, 0, 0, 0);
@@ -523,6 +570,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
 void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
+    const int controlWidth = theme.scaled(270.0);
 
     auto* card = new Card(container);
     card->setObjectName(QStringLiteral("networkCard"));
@@ -536,21 +584,30 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     m_sourceBox->addItem(QStringLiteral("官方源"));
     m_sourceBox->addItem(QStringLiteral("Gitee 镜像"));
     m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"));
-    body->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, card));
+    m_sourceBox->setFixedWidth(controlWidth);
+    body->addWidget(settingRow(QStringLiteral("下载源"), QString(), m_sourceBox, card));
+
     m_gitAddressEdit = new QLineEdit(card);
     m_gitAddressEdit->setAccessibleName(QStringLiteral("自定义 Git 仓库地址"));
     m_gitAddressEdit->setPlaceholderText(QStringLiteral("Git 仓库地址"));
-    m_gitAddressField = new FormField(QStringLiteral("Git 地址"), m_gitAddressEdit, card);
-    body->addWidget(m_gitAddressField);
+    m_gitAddressEdit->setFixedWidth(controlWidth);
+    m_gitAddressRow = settingRow(QStringLiteral("Git 地址"), QString(), m_gitAddressEdit, card);
+    body->addWidget(m_gitAddressRow);
     connect(m_sourceBox, &QComboBox::currentIndexChanged, this,
             [this](int) { updateSourceVisibility(); });
 
     m_proxyEdit = new QLineEdit(card);
     m_proxyEdit->setPlaceholderText(QStringLiteral("http://127.0.0.1:7890"));
     m_proxyEdit->setAccessibleName(QStringLiteral("代理"));
-    m_proxyField = new FormField(QStringLiteral("代理"), m_proxyEdit, card);
-    body->addWidget(m_proxyField);
+    m_proxyEdit->setFixedWidth(controlWidth);
+    body->addWidget(settingRow(QStringLiteral("代理地址"), QString(), m_proxyEdit, card));
 
+    m_networkError = new Label(QString(), TextRole::kDanger, card);
+    m_networkError->setWordWrap(true);
+    m_networkError->hide();
+    body->addWidget(m_networkError);
+
+    body->addWidget(new Divider(card));
     auto* networkActions = new QWidget(card);
     auto* networkLayout = new QHBoxLayout(networkActions);
     networkLayout->setContentsMargins(0, 0, 0, 0);
@@ -584,8 +641,11 @@ void SettingsPage::setOnboardingReady(bool ready) {
 void SettingsPage::updateSourceVisibility() {
     // Hiding a field must not destroy its unsaved draft.
     const bool custom = m_sourceBox->currentIndex() == 2;
-    m_gitAddressField->setVisible(custom);
-    if (!custom) m_gitAddressField->clearError();
+    m_gitAddressRow->setVisible(custom);
+    if (!custom && m_networkError != nullptr) {
+        m_networkError->clear();
+        m_networkError->hide();
+    }
 }
 
 void SettingsPage::activate() {
@@ -628,10 +688,13 @@ void SettingsPage::setProfileSaveError(const QString& message) {
     m_setupError->setVisible(!m_onboardingReady && !m_profileSaveError.isEmpty());
     if (message.trimmed().isEmpty()) {
         m_saveStatus->setText(QStringLiteral("档案已保存。"));
+        m_profilePathError->clear();
+        m_profilePathError->hide();
         return;
     }
     m_saveStatus->setText(QStringLiteral("档案未保存：%1").arg(message.trimmed()));
-    m_profilePathField->setError(message.trimmed());
+    m_profilePathError->setText(message.trimmed());
+    m_profilePathError->show();
     ToastHost::show(this, QStringLiteral("配置未保存"), message.trimmed(), ToastTone::kDanger);
 }
 
@@ -652,19 +715,25 @@ void SettingsPage::loadStoredProfile() {
 
 void SettingsPage::refreshProfileEditors() {
     m_updating = true;
+    const QString nativePath = QDir::toNativeSeparators(text_from_utf8(m_profile.data_space_root));
     m_profileNameEdit->setText(text_from_utf8(m_profile.display_name));
-    m_profilePathEdit->setText(QDir::toNativeSeparators(text_from_utf8(m_profile.data_space_root)));
-    m_profilePathField->clearError();
+    m_profilePathEdit->setText(nativePath);
+    if (m_profilePathDisplay != nullptr) {
+        m_profilePathDisplay->setText(nativePath.isEmpty() ? QStringLiteral("未设置目录") : nativePath);
+    }
+    if (m_profilePathError != nullptr) {
+        m_profilePathError->clear();
+        m_profilePathError->hide();
+    }
 
     m_activeInstanceBox->clear();
     int active = -1;
     for (std::size_t index = 0; index < m_profile.instances.size(); ++index) {
         const TavernInstance& instance = m_profile.instances[index];
+        const QString relPath = text_from_utf8(instance.relative_path);
+        const QString ver = text_from_utf8(instance.version_hint);
         m_activeInstanceBox->addItem(
-            QStringLiteral("%1 · 版本 %2")
-                .arg(text_from_utf8(instance.relative_path),
-                     instance.version_hint.empty() ? QStringLiteral("未记录")
-                                                   : text_from_utf8(instance.version_hint)));
+            ver.isEmpty() ? relPath : QStringLiteral("%1（%2）").arg(relPath, ver));
         if (instance.active) {
             active = static_cast<int>(index);
         }
@@ -673,10 +742,12 @@ void SettingsPage::refreshProfileEditors() {
         m_activeInstanceBox->setCurrentIndex(active);
     }
     m_activeInstanceBox->setEnabled(!m_profile.instances.empty());
-    m_activeInstanceField->setHint(
-        m_profile.instances.empty()
-            ? QStringLiteral("档案还没有实例，请先在首次设置中接管目录。")
-            : QStringLiteral("启动、停止与版本核对都以活动实例为准。"));
+    if (m_activeInstanceHint != nullptr) {
+        m_activeInstanceHint->setText(
+            m_profile.instances.empty()
+                ? QStringLiteral("档案还没有实例，请先在首次设置中接管目录")
+                : QStringLiteral("启动、停止与版本核对以此为准"));
+    }
 
     m_scopeControl->setCurrentIndex(
         qBound(0, static_cast<int>(m_profile.scope.kind),
@@ -935,15 +1006,19 @@ void SettingsPage::showValidation() {
         blocking.isEmpty()
             ? QString()
             : QStringLiteral("阻塞项（修正后才能保存）：\n%1").arg(blocking.join(QLatin1Char('\n'))));
+    m_validationBlocking->setVisible(!blocking.isEmpty());
     m_validationAdvisory->setText(advisory.isEmpty()
                                       ? QString()
                                       : QStringLiteral("提示项：\n%1")
                                             .arg(advisory.join(QLatin1Char('\n'))));
+    m_validationAdvisory->setVisible(!advisory.isEmpty());
 }
 
 void SettingsPage::clearValidation() {
     m_validationBlocking->setText(QString());
+    m_validationBlocking->hide();
     m_validationAdvisory->setText(QString());
+    m_validationAdvisory->hide();
     m_validationText.clear();
     m_blockingCount = 0;
     m_advisoryCount = 0;
@@ -991,19 +1066,23 @@ void SettingsPage::saveProfile() {
 
     const QString path = m_profilePathEdit->text().trimmed();
     if (path.isEmpty()) {
-        m_profilePathField->setError(QStringLiteral("请选择资料空间根目录。"));
+        m_profilePathError->setText(QStringLiteral("请选择资料空间根目录。"));
+        m_profilePathError->show();
         return;
     }
     if (!QFileInfo(path).isAbsolute()) {
-        m_profilePathField->setError(QStringLiteral("根目录必须是绝对路径：%1").arg(path));
+        m_profilePathError->setText(QStringLiteral("根目录必须是绝对路径：%1").arg(path));
+        m_profilePathError->show();
         return;
     }
     if (!QFileInfo::exists(path)) {
-        m_profilePathField->setError(
+        m_profilePathError->setText(
             QStringLiteral("目录不存在或不可访问：%1（可重新指定，或先在首次设置中接管）").arg(path));
+        m_profilePathError->show();
         return;
     }
-    m_profilePathField->clearError();
+    m_profilePathError->clear();
+    m_profilePathError->hide();
 
     if (!saveNetworkSettings()) return;
 
@@ -1026,19 +1105,21 @@ bool SettingsPage::saveNetworkSettings() {
     const int source = m_sourceBox->currentIndex();
     const QString gitAddress = m_gitAddressEdit->text().trimmed();
     if (source == 2 && gitAddress.isEmpty()) {
-        m_gitAddressField->setError(QStringLiteral("请输入自定义 Git 仓库地址。"));
+        m_networkError->setText(QStringLiteral("请输入自定义 Git 仓库地址。"));
+        m_networkError->show();
         m_gitAddressEdit->setFocus();
         return false;
     }
-    m_gitAddressField->clearError();
     const QString proxy = m_proxyEdit->text().trimmed();
     if (!proxy.isEmpty() && !proxy.startsWith(QLatin1String("http://")) &&
         !proxy.startsWith(QLatin1String("https://")) &&
         !proxy.startsWith(QLatin1String("socks5://"))) {
-        m_proxyField->setError(QStringLiteral("代理需要以 http://、https:// 或 socks5:// 开头。"));
+        m_networkError->setText(QStringLiteral("代理需要以 http://、https:// 或 socks5:// 开头。"));
+        m_networkError->show();
         return false;
     }
-    m_proxyField->clearError();
+    m_networkError->clear();
+    m_networkError->hide();
 
     AppSettings& settings = AppSettings::instance();
     settings.setDownloadSource(source == 1   ? QStringLiteral("mirror")
@@ -1060,10 +1141,12 @@ void SettingsPage::testConnection() {
     if (!proxyText.isEmpty() && !proxyText.startsWith(QLatin1String("http://")) &&
         !proxyText.startsWith(QLatin1String("https://")) &&
         !proxyText.startsWith(QLatin1String("socks5://"))) {
-        m_proxyField->setError(QStringLiteral("代理需要以 http://、https:// 或 socks5:// 开头。"));
+        m_networkError->setText(QStringLiteral("代理需要以 http://、https:// 或 socks5:// 开头。"));
+        m_networkError->show();
         return;
     }
-    m_proxyField->clearError();
+    m_networkError->clear();
+    m_networkError->hide();
 
     const int source = m_sourceBox->currentIndex();
     QUrl targetUrl;
@@ -1088,7 +1171,8 @@ void SettingsPage::testConnection() {
         const QUrl proxyUrl(proxyText);
         if (!proxyUrl.isValid() || proxyUrl.host().isEmpty()) {
             nam->deleteLater();
-            m_proxyField->setError(QStringLiteral("代理地址格式无效，请检查主机名与端口。"));
+            m_networkError->setText(QStringLiteral("代理地址格式无效，请检查主机名与端口。"));
+            m_networkError->show();
             return;
         }
         const QNetworkProxy::ProxyType ptype =

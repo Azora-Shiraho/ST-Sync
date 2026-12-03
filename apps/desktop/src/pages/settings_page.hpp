@@ -99,14 +99,16 @@ private:
     Button* m_setupButton = nullptr;
     Button* m_networkSaveButton = nullptr;
     QLineEdit* m_gitAddressEdit = nullptr;
-    FormField* m_gitAddressField = nullptr;
+    QWidget* m_gitAddressRow = nullptr;
+    Label* m_networkError = nullptr;
 
     // Directory profile.
     QLineEdit* m_profileNameEdit = nullptr;
     QLineEdit* m_profilePathEdit = nullptr;
-    FormField* m_profilePathField = nullptr;
+    Label* m_profilePathDisplay = nullptr;
+    Label* m_profilePathError = nullptr;
     QComboBox* m_activeInstanceBox = nullptr;
-    FormField* m_activeInstanceField = nullptr;
+    Label* m_activeInstanceHint = nullptr;
     SegmentedControl* m_scopeControl = nullptr;
     QWidget* m_extrasBox = nullptr;
     QVBoxLayout* m_extrasLayout = nullptr;
@@ -129,7 +131,6 @@ private:
 
     QComboBox* m_sourceBox = nullptr;
     QLineEdit* m_proxyEdit = nullptr;
-    FormField* m_proxyField = nullptr;
     StatusPill* m_connectionPill = nullptr;
     Button* m_saveButton = nullptr;
     Button* m_testButton = nullptr;
