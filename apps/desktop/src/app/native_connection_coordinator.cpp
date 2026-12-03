@@ -1,4 +1,5 @@
 #include "app/native_connection_coordinator.hpp"
+#include "app/settings.hpp"
 #include "runtime/native_session.hpp"
 #include <QUuid>
 #include "pages/native_connection_dialog.hpp"
@@ -343,7 +344,12 @@ void NativeConnectionCoordinator::startWhole() {
                         case PairedSyncPhase::kChecking: phaseStr = QStringLiteral("checking"); break;
                         case PairedSyncPhase::kConflicts: phaseStr = QStringLiteral("conflicts"); break;
                         case PairedSyncPhase::kApplying: phaseStr = QStringLiteral("applying"); break;
-                        case PairedSyncPhase::kCompleted: phaseStr = QStringLiteral("complete"); done = true; ok = true; break;
+                        case PairedSyncPhase::kCompleted:
+                            phaseStr = QStringLiteral("complete");
+                            done = true;
+                            ok = true;
+                            AppSettings::instance().setLastSyncEpochSecs(QDateTime::currentSecsSinceEpoch());
+                            break;
                         case PairedSyncPhase::kRetry:
                         case PairedSyncPhase::kBlocked:
                             phaseStr = QStringLiteral("failed");

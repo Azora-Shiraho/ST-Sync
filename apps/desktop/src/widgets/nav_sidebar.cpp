@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
+#include <QPushButton>
 #include <QVBoxLayout>
 
 #include "widgets/flow_layout.hpp"
@@ -88,50 +89,24 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     m_primaryGroup->setAttribute(Qt::WA_TransparentForMouseEvents);
     m_preferencesGroup->setAttribute(Qt::WA_TransparentForMouseEvents);
 
-    // The footer carries one compact information block (material space name and
-    // path, the path only when one exists) and one status row with a labeled
-    // action. Nothing that is already visible elsewhere is repeated here.
+    // Quiet footer: shows the last sync timestamp as a subtle clickable link to the Sync page.
     m_footer = new QWidget(this);
     auto* footerLayout = new QVBoxLayout(m_footer);
     footerLayout->setContentsMargins(theme.scaled(theme.tokens().spaceMd), 0,
                                      theme.scaled(theme.tokens().spaceMd),
                                      theme.scaled(theme.tokens().spaceMd));
-    footerLayout->setSpacing(theme.scaled(theme.tokens().spaceSm));
-    footerLayout->addWidget(new Divider(m_footer));
+    footerLayout->setSpacing(0);
 
-    auto* profileRow = new QHBoxLayout();
-    profileRow->setContentsMargins(0, 0, 0, 0);
-    profileRow->setSpacing(theme.scaled(theme.tokens().spaceSm));
-    profileRow->addWidget(new IconView(Icon::kFolder, 16, m_footer), 0, Qt::AlignTop);
-    auto* profileColumn = new QVBoxLayout();
-    profileColumn->setContentsMargins(0, 0, 0, 0);
-    profileColumn->setSpacing(theme.scaled(2.0));
-    m_profileName = new Label(QStringLiteral("未选择目录"), TextRole::kBody, m_footer);
-    m_profilePath = new Label(QString(), TextRole::kPath, m_footer);
-    m_profilePath->setSelectable(true);
-    m_profilePath->hide();
-    profileColumn->addWidget(m_profileName);
-    profileColumn->addWidget(m_profilePath);
-    profileRow->addLayout(profileColumn, 1);
-    footerLayout->addLayout(profileRow);
-
-    // A wrapping row: a narrow sidebar stacks the status and its action instead
-    // of squeezing the labeled button below its own text.
-    auto* connectionRow = new FlowLayout();
-    connectionRow->setContentsMargins(0, 0, 0, 0);
-    connectionRow->setSpacing(theme.scaled(theme.tokens().spaceSm));
-    m_connection = new StatusPill(m_footer);
-    m_connection->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
-    connectionRow->addWidget(m_connection);
-    auto* checkButton = new Button(QStringLiteral("检测"), m_footer);
-    checkButton->setVariant(Button::Variant::kGhost);
-    checkButton->setIcon(Icon::kRefresh);
-    checkButton->setCompact(true);
-    checkButton->setTooltipAndName(QStringLiteral("重新检测连接"));
-    connect(checkButton, &QAbstractButton::clicked, this, &SidebarNav::connectionCheckRequested);
-    connectionRow->addWidget(checkButton);
-    footerLayout->addLayout(connectionRow);
+    auto* lastSyncBtn = new QPushButton(QStringLiteral("尚未同步"), m_footer);
+    lastSyncBtn->setFlat(true);
+    lastSyncBtn->setCursor(Qt::PointingHandCursor);
+    lastSyncBtn->setToolTip(QStringLiteral("点击前往「同步」页"));
+    lastSyncBtn->setAccessibleName(QStringLiteral("上次同步时间"));
+    connect(lastSyncBtn, &QAbstractButton::clicked, this, &SidebarNav::lastSyncClicked);
+    m_lastSyncButton = lastSyncBtn;
+    footerLayout->addWidget(lastSyncBtn);
     layout->addWidget(m_footer);
+    updateProfileElide();
 
     m_indicator.setResponse(theme.tokens().motionNavIndicator);
     m_indicator.setDampingRatio(theme.tokens().dampingDefault);
@@ -216,22 +191,33 @@ void SidebarNav::setCurrentIndex(int index) {
     emit currentChanged(m_current);
 }
 
-void SidebarNav::setProfile(const QString& name, const QString& path) {
-    m_profileNameFull = name;
-    m_profilePathFull = path;
-    m_profileName->setText(name.isEmpty() ? QStringLiteral("未选择目录") : name);
-    updateProfileElide();
+void SidebarNav::setProfile(const QString&, const QString&) {
 }
 
-void SidebarNav::setConnection(const QString& text, StatusPill::Tone tone) {
-    m_connection->setStatus(tone == StatusPill::Tone::kSuccess ? Icon::kLink : Icon::kClose, text,
-                            tone);
+void SidebarNav::setConnection(const QString&, StatusPill::Tone) {
+}
+
+void SidebarNav::setLastSyncText(const QString& text) {
+    if (m_lastSyncButton != nullptr) {
+        m_lastSyncButton->setText(text.isEmpty() ? QStringLiteral("尚未同步") : text);
+    }
 }
 
 void SidebarNav::updateProfileElide() {
-    m_profilePath->clear();
-    m_profilePath->hide();
-    m_profileName->setToolTip(m_profilePathFull);
+    if (m_lastSyncButton == nullptr) return;
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    m_lastSyncButton->setFont(theme.fontCaption());
+    const int padL = theme.scaled(t.spaceMd);
+    const int padV = theme.scaled(4.0);
+    m_lastSyncButton->setStyleSheet(
+        QStringLiteral("QPushButton { text-align: left; border: none; background: transparent; "
+                       "color: %1; padding: %3px %4px; }"
+                       "QPushButton:hover { color: %2; }")
+            .arg(t.textSecondary.name(QColor::HexArgb),
+                 t.textPrimary.name(QColor::HexArgb))
+            .arg(padV)
+            .arg(padL));
 }
 
 void SidebarNav::relayoutItems() {
@@ -242,20 +228,20 @@ void SidebarNav::relayoutItems() {
                                                                       : height();
     double top = headerBottom + theme.scaled(theme.tokens().spaceSm);
     const double itemHeight = theme.scaled(theme.tokens().navItemHeight);
-    const double maxTop = footerTop - theme.scaled(theme.tokens().spaceSm);
     m_primaryGroup->hide();
     m_preferencesGroup->hide();
     const double firstTop = top;
     for (int index = 0; index < m_items.size(); ++index) {
         Item& item = m_items[index];
         if (index == 3) {
-            top += theme.scaled(theme.tokens().spaceLg);
+            const double bottomAnchor = footerTop - itemHeight - theme.scaled(theme.tokens().spaceXs);
+            top = qMax(top + theme.scaled(theme.tokens().spaceLg), bottomAnchor);
         }
         item.rect = QRectF(margin, top, qMax(0, width() - 2 * margin), itemHeight - 4.0);
         top += itemHeight;
     }
     m_itemArea = QRectF(margin, firstTop,
-                        qMax(0, width() - 2 * margin), qMax(0.0, maxTop - top));
+                        qMax(0, width() - 2 * margin), qMax(0.0, static_cast<double>(footerTop) - firstTop));
 }
 
 double SidebarNav::itemTop(int index) const {
@@ -298,9 +284,9 @@ void SidebarNav::paintEvent(QPaintEvent* event) {
     painter.fillRect(rect(), sidebarTone);
     painter.fillRect(QRect(width() - 1, 0, 1, height()), t.border);
 
-    // Subtle hairline separator between primary group (酒馆·同步·环境) and 设置.
+    // Subtle hairline separator above bottom-anchored 设置.
     if (m_items.size() > 3) {
-        const double sepY = m_items[3].rect.top() - theme.scaled(theme.tokens().spaceLg) * 0.5;
+        const double sepY = m_items[3].rect.top() - theme.scaled(theme.tokens().spaceSm);
         painter.fillRect(QRectF(m_itemArea.left() + 6.0, sepY, qMax(0.0, m_itemArea.width() - 12.0), 1.0),
                          t.border);
     }

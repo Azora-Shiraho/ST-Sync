@@ -38,11 +38,13 @@ public:
 
     void setProfile(const QString& name, const QString& path);
     void setConnection(const QString& text, StatusPill::Tone tone);
+    void setLastSyncText(const QString& text);
     void refreshTheme();
 
 signals:
     void currentChanged(int index);
     void connectionCheckRequested();
+    void lastSyncClicked();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -82,11 +84,7 @@ private:
     QWidget* m_footer = nullptr;
     Label* m_primaryGroup = nullptr;
     Label* m_preferencesGroup = nullptr;
-    Label* m_profileName = nullptr;
-    Label* m_profilePath = nullptr;
-    QString m_profileNameFull;
-    QString m_profilePathFull;
-    StatusPill* m_connection = nullptr;
+    QAbstractButton* m_lastSyncButton = nullptr;
     QRectF m_itemArea;
 };
 

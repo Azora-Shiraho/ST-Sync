@@ -70,6 +70,10 @@ public:
     QString connectionState() const;
     void setConnectionState(const QString& value);
 
+    // Unix timestamp (seconds) of the last completed paired sync; 0 if never synced.
+    qint64 lastSyncEpochSecs() const;
+    void setLastSyncEpochSecs(qint64 epochSecs);
+
     // Applies every appearance value to the Theme singleton.
     void applyAppearance();
 

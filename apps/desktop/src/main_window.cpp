@@ -814,10 +814,29 @@ void MainWindow::buildUi() {
         }
         switchToPage(targetPage, true);
     });
-    connect(m_sidebar, &SidebarNav::connectionCheckRequested, this, [this] {
-        m_sidebar->setConnection(QStringLiteral("检测中…"), StatusPill::Tone::kInfo);
-        QTimer::singleShot(600, this, [this] { refreshConnectionStatus(); });
+    connect(m_sidebar, &SidebarNav::lastSyncClicked, this, [this] {
+        showPageByKey(QStringLiteral("sync"));
     });
+    auto updateLastSyncFooter = [this] {
+        const qint64 epoch = AppSettings::instance().lastSyncEpochSecs();
+        if (epoch <= 0) {
+            m_sidebar->setLastSyncText(QStringLiteral("尚未同步"));
+            return;
+        }
+        const QDateTime dt = QDateTime::fromSecsSinceEpoch(epoch);
+        const QDate today = QDate::currentDate();
+        QString label;
+        if (dt.date() == today) {
+            label = QStringLiteral("上次同步：今天 %1").arg(dt.toString(QStringLiteral("HH:mm")));
+        } else if (dt.date() == today.addDays(-1)) {
+            label = QStringLiteral("上次同步：昨天 %1").arg(dt.toString(QStringLiteral("HH:mm")));
+        } else {
+            label = QStringLiteral("上次同步：%1").arg(dt.toString(QStringLiteral("MM-dd HH:mm")));
+        }
+        m_sidebar->setLastSyncText(label);
+    };
+    connect(&AppSettings::instance(), &AppSettings::changed, this, updateLastSyncFooter);
+    updateLastSyncFooter();
     m_splitter->addWidget(m_sidebar);
 
     auto* rightColumn = new QWidget(m_splitter);

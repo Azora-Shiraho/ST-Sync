@@ -248,6 +248,16 @@ void AppSettings::setConnectionState(const QString& value) {
     emit changed();
 }
 
+qint64 AppSettings::lastSyncEpochSecs() const {
+    return m_store.value(QStringLiteral("sync/lastCompletedEpochSecs"), 0).toLongLong();
+}
+
+void AppSettings::setLastSyncEpochSecs(qint64 epochSecs) {
+    if (lastSyncEpochSecs() == epochSecs) return;
+    m_store.setValue(QStringLiteral("sync/lastCompletedEpochSecs"), epochSecs);
+    emit changed();
+}
+
 void AppSettings::applyAppearance() {
     Theme& theme = Theme::instance();
     theme.setColorPreset(colorPreset());
