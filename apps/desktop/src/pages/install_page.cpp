@@ -252,37 +252,34 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
         ToastHost::show(this, QStringLiteral("运行环境已刷新"), QString(), ToastTone::kInfo);
     });
     body->addWidget(new SectionHeader(QStringLiteral("运行环境"), QString(), refreshBtn, section));
+    body->addWidget(new Divider(section));
 
-    auto* grid = new QWidget(section);
-    auto* gridLayout = new QHBoxLayout(grid);
-    gridLayout->setContentsMargins(0, 0, 0, 0);
-    gridLayout->setSpacing(theme.scaled(t.spaceLg));
+    auto addToolRow = [&](const QString& name, Label** detailOut, StatusPill** pillOut) {
+        auto* row = new QWidget(section);
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, theme.scaled(4.0), 0, theme.scaled(4.0));
+        rowLayout->setSpacing(theme.scaled(t.spaceMd));
 
-    auto makeToolTile = [&](const QString& name, Label** detailOut, StatusPill** pillOut) {
-        auto* tile = new QWidget(grid);
-        auto* tileLayout = new QVBoxLayout(tile);
-        tileLayout->setContentsMargins(0, 0, 0, 0);
-        tileLayout->setSpacing(theme.scaled(6.0));
-        auto* topRow = new QHBoxLayout();
-        topRow->setContentsMargins(0, 0, 0, 0);
-        topRow->setSpacing(theme.scaled(t.spaceSm));
-        auto* titleLbl = new Label(name, TextRole::kBody, tile);
+        auto* leftCol = new QVBoxLayout();
+        leftCol->setContentsMargins(0, 0, 0, 0);
+        leftCol->setSpacing(theme.scaled(2.0));
+        auto* titleLbl = new Label(name, TextRole::kBody, row);
         QFont f = theme.fontBody();
         f.setWeight(QFont::DemiBold);
         titleLbl->setFont(f);
-        topRow->addWidget(titleLbl);
-        topRow->addStretch(1);
-        *pillOut = new StatusPill(tile);
-        topRow->addWidget(*pillOut, 0, Qt::AlignVCenter);
-        tileLayout->addLayout(topRow);
-        *detailOut = new Label(QString(), TextRole::kCaption, tile);
+        leftCol->addWidget(titleLbl);
+        *detailOut = new Label(QString(), TextRole::kCaption, row);
         (*detailOut)->setSelectable(true);
-        tileLayout->addWidget(*detailOut);
-        gridLayout->addWidget(tile, 1);
+        leftCol->addWidget(*detailOut);
+        rowLayout->addLayout(leftCol, 1);
+
+        *pillOut = new StatusPill(row);
+        rowLayout->addWidget(*pillOut, 0, Qt::AlignVCenter);
+        body->addWidget(row);
     };
-    makeToolTile(QStringLiteral("Node.js"), &m_nodePath, &m_nodePill);
-    makeToolTile(QStringLiteral("Git"), &m_gitPath, &m_gitPill);
-    body->addWidget(grid);
+    addToolRow(QStringLiteral("Node.js"), &m_nodePath, &m_nodePill);
+    body->addWidget(new Divider(section));
+    addToolRow(QStringLiteral("Git"), &m_gitPath, &m_gitPill);
 
     content->insertWidget(qMax(0, content->count() - 1), section);
 }
@@ -321,38 +318,53 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
 
     m_lockedTypePill = new StatusPill(card);
     body->addWidget(new SectionHeader(QStringLiteral("当前酒馆"), QString(), m_lockedTypePill, card));
+    body->addWidget(new Divider(card));
 
-    m_lockedPathValue = new Label(QString(), TextRole::kPath, card);
+    const int labelWidth = theme.scaled(104.0);
+    auto addKvRow = [&](const QString& key, QWidget* valueWidget, QWidget* trailing = nullptr) {
+        auto* row = new QWidget(card);
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, theme.scaled(4.0), 0, theme.scaled(4.0));
+        rowLayout->setSpacing(theme.scaled(t.spaceMd));
+        auto* keyLbl = new Label(key, TextRole::kSecondary, row);
+        keyLbl->setFixedWidth(labelWidth);
+        rowLayout->addWidget(keyLbl, 0, Qt::AlignTop);
+        valueWidget->setParent(row);
+        rowLayout->addWidget(valueWidget, 1, Qt::AlignVCenter);
+        if (trailing != nullptr) {
+            trailing->setParent(row);
+            rowLayout->addWidget(trailing, 0, Qt::AlignVCenter);
+        }
+        body->addWidget(row);
+    };
+
+    m_lockedPathValue = new Label(QString(), TextRole::kBody, card);
     m_lockedPathValue->setSelectable(true);
     m_lockedPathValue->setWordWrap(true);
-    body->addWidget(infoRow(QStringLiteral("实例目录"), m_lockedPathValue, card));
+    addKvRow(QStringLiteral("实例目录"), m_lockedPathValue);
+    body->addWidget(new Divider(card));
 
-    auto* metaGrid = new QWidget(card);
-    auto* metaLayout = new QHBoxLayout(metaGrid);
-    metaLayout->setContentsMargins(0, 0, 0, 0);
-    metaLayout->setSpacing(theme.scaled(t.spaceXl));
-
-    m_lockedVersionValue = new Label(QString(), TextRole::kMono, metaGrid);
+    m_lockedVersionValue = new Label(QString(), TextRole::kBody, card);
+    {
+        QFont vf = theme.fontBody();
+        vf.setWeight(QFont::DemiBold);
+        m_lockedVersionValue->setFont(vf);
+    }
     m_lockedVersionValue->setSelectable(true);
-    m_lockedStrategyValue = new Label(QString(), TextRole::kBody, metaGrid);
+    addKvRow(QStringLiteral("当前版本"), m_lockedVersionValue);
+    body->addWidget(new Divider(card));
 
-    metaLayout->addWidget(infoRow(QStringLiteral("当前版本"), m_lockedVersionValue, metaGrid), 1);
-    metaLayout->addWidget(infoRow(QStringLiteral("更新方式"), m_lockedStrategyValue, metaGrid), 2);
-    body->addWidget(metaGrid);
+    m_lockedStrategyValue = new Label(QString(), TextRole::kBody, card);
+    addKvRow(QStringLiteral("更新方式"), m_lockedStrategyValue);
+    body->addWidget(new Divider(card));
 
-    auto* netRow = new QWidget(card);
-    auto* netLayout = new QHBoxLayout(netRow);
-    netLayout->setContentsMargins(0, 0, 0, 0);
-    netLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_lockedNetworkValue = new Label(QString(), TextRole::kSecondary, netRow);
-    netLayout->addWidget(infoRow(QStringLiteral("下载源与代理"), m_lockedNetworkValue, netRow), 1);
-    auto* netBtn = new Button(QStringLiteral("网络设置"), netRow);
+    m_lockedNetworkValue = new Label(QString(), TextRole::kBody, card);
+    auto* netBtn = new Button(QStringLiteral("网络设置"), card);
     netBtn->setVariant(Button::Variant::kGhost);
     netBtn->setIcon(Icon::kArrowRight);
     netBtn->setCompact(true);
     connect(netBtn, &QAbstractButton::clicked, this, &InstallPage::networkSettingsRequested);
-    netLayout->addWidget(netBtn, 0, Qt::AlignBottom);
-    body->addWidget(netRow);
+    addKvRow(QStringLiteral("下载源与代理"), m_lockedNetworkValue, netBtn);
 
     body->addWidget(new Divider(card));
 
