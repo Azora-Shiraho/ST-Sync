@@ -331,14 +331,15 @@ void Button::setSpinning(bool spinning) {
         m_spinTimer = new QTimer(this);
         m_spinTimer->setInterval(16);
         connect(m_spinTimer, &QTimer::timeout, this, [this] {
-            const double step = m_spinning ? 6.0 : 9.0;
-            m_spinAngle += step;
-            if (!m_spinning && m_spinAngle >= 360.0) {
+            // Advance normalized cycle phase [0, 1) over ~850ms per 180-deg centrosymmetric turn.
+            const double delta = m_spinning ? (16.0 / 850.0) : (16.0 / 480.0);
+            m_spinAngle += delta;
+            if (!m_spinning && m_spinAngle >= 1.0) {
                 m_spinAngle = 0.0;
                 m_spinCoasting = false;
                 m_spinTimer->stop();
-            } else if (m_spinAngle >= 360.0) {
-                m_spinAngle -= 360.0;
+            } else if (m_spinAngle >= 1.0) {
+                m_spinAngle -= 1.0;
             }
             update();
         });
@@ -348,8 +349,8 @@ void Button::setSpinning(bool spinning) {
         if (!m_spinTimer->isActive()) {
             m_spinTimer->start();
         }
-    } else if (m_spinAngle > 0.5) {
-        // Coast smoothly to complete the current rotation before stopping.
+    } else if (m_spinAngle > 0.01) {
+        // Coast smoothly to complete the current eased half-turn before stopping.
         m_spinCoasting = true;
         if (!m_spinTimer->isActive()) {
             m_spinTimer->start();
@@ -478,9 +479,13 @@ void Button::paintEvent(QPaintEvent*) {
     double rotation = 0.0;
     if (m_iconOnly && m_hasIcon) {
         if (m_spinning || m_spinCoasting) {
-            rotation = m_spinAngle;
-        } else if (m_icon == Icon::kRefresh && !theme.reduceMotion()) {
-            rotation = 35.0 * hover;
+            const double p = std::clamp(m_spinAngle, 0.0, 1.0);
+            const double cubic = p < 0.5 ? 4.0 * p * p * p
+                                         : 1.0 - std::pow(-2.0 * p + 2.0, 3.0) / 2.0;
+            // Non-linear surge-and-glide rhythm over a 180-deg centrosymmetric turn.
+            rotation = 180.0 * (0.18 * p + 0.82 * cubic);
+        } else if ((m_icon == Icon::kSync || m_icon == Icon::kRefresh) && !theme.reduceMotion()) {
+            rotation = 45.0 * hover;
         }
     }
     if (std::abs(rotation) > 0.01) {

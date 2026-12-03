@@ -354,7 +354,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     versionLayout->addWidget(infoRow(QStringLiteral("当前版本"), m_versionValue, versionRow), 1);
     m_checkUpdateButton = new Button(QString(), versionRow);
     m_checkUpdateButton->setVariant(Button::Variant::kGhost);
-    m_checkUpdateButton->setIcon(Icon::kRefresh);
+    m_checkUpdateButton->setIcon(Icon::kSync);
     m_checkUpdateButton->setIconOnly(true);
     m_checkUpdateButton->setCompact(true);
     m_checkUpdateButton->setTooltipAndName(QStringLiteral("检查酒馆更新"));
