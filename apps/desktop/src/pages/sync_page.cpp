@@ -665,7 +665,7 @@ void SyncPage::refreshPairedSyncAction() {
     bool enabled = !m_pairedSyncDispatching;
     if ((phase == Phase::kReady || (phase == Phase::kCompleted && m_pairedSyncState.canStart)) &&
         m_pairedSyncHandlers.start) {
-        action = QStringLiteral("同步");
+        action = QStringLiteral("开始同步");
     } else if (phase == Phase::kConflicts && m_pairedSyncHandlers.resolve) {
         action = QStringLiteral("继续同步");
         enabled = enabled && decisionsReady;
@@ -695,16 +695,35 @@ void SyncPage::refreshPairedSyncView() {
     QString status = m_pairedSyncState.message;
     using Phase = PairedSyncPhase;
     if (phase == Phase::kCompleted) {
-        const QString complete = QStringLiteral("已同步");
+        const QString complete = QStringLiteral("已完成双向同步");
         status = status.isEmpty() ? complete : complete + QStringLiteral("：") + status;
     } else if (status.isEmpty()) {
         switch (phase) {
+        case Phase::kReady: status = QStringLiteral("同步电脑与手机的酒馆资料，确认后会自动停止两端酒馆。"); break;
         case Phase::kChecking: status = QStringLiteral("正在检查文件…"); break;
         case Phase::kConflicts: status = QStringLiteral("选择每个冲突文件要保留的一侧"); break;
         case Phase::kApplying: status = QStringLiteral("正在同步…"); break;
         case Phase::kRetry: status = QStringLiteral("同步中断"); break;
         case Phase::kBlocked: status = QStringLiteral("暂时无法同步"); break;
         default: break;
+        }
+    }
+    if (m_pairedSyncPill != nullptr) {
+        switch (phase) {
+        case Phase::kReady:
+            m_pairedSyncPill->setStatus(Icon::kSync, QStringLiteral("就绪"), StatusPill::Tone::kSuccess); break;
+        case Phase::kChecking:
+        case Phase::kApplying:
+            m_pairedSyncPill->setStatus(Icon::kRefresh, QStringLiteral("同步中"), StatusPill::Tone::kInfo); break;
+        case Phase::kConflicts:
+            m_pairedSyncPill->setStatus(Icon::kAlert, QStringLiteral("待处理冲突"), StatusPill::Tone::kWarning); break;
+        case Phase::kCompleted:
+            m_pairedSyncPill->setStatus(Icon::kCheck, QStringLiteral("已同步"), StatusPill::Tone::kSuccess); break;
+        case Phase::kRetry:
+        case Phase::kBlocked:
+            m_pairedSyncPill->setStatus(Icon::kAlert, QStringLiteral("未完成"), StatusPill::Tone::kDanger); break;
+        default:
+            m_pairedSyncPill->setStatus(Icon::kInfo, QStringLiteral("未就绪"), StatusPill::Tone::kNeutral); break;
         }
     }
     m_pairedSyncStatus->setText(status);
@@ -725,7 +744,7 @@ void SyncPage::refreshPairedSyncView() {
             "QLabel { background: rgba(37, 99, 235, 0.07); border: 1px solid rgba(37, 99, 235, 0.22);"
             " border-radius: 8px; padding: 10px 12px; }"));
     } else {
-        m_pairedSyncStatus->setStyleSheet(QString());
+        m_pairedSyncStatus->setStyleSheet(QStringLiteral("QLabel { color: rgba(100, 116, 139, 0.95); }"));
     }
     if (m_pairedSyncSteps != nullptr && m_pairedSyncStepLabels.size() == 4) {
         const bool showSteps = isBusy || isDone || isError || phase == Phase::kConflicts;
@@ -825,28 +844,35 @@ QWidget* SyncPage::buildHomeView() {
     rowLayout->setSpacing(theme.scaled(t.spaceSm));
     m_homeDeviceLabel = new Label(QStringLiteral("手机同步"), TextRole::kTitle, row);
     rowLayout->addWidget(m_homeDeviceLabel);
-    rowLayout->addStretch(1);
     m_connectionPill = new StatusPill(row);
     m_connectionPill->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
     rowLayout->addWidget(m_connectionPill, 0, Qt::AlignVCenter);
+    rowLayout->addStretch(1);
+    m_nativeButton->setParent(row);
+    rowLayout->addWidget(m_nativeButton, 0, Qt::AlignVCenter);
     deviceBody->addWidget(row);
+    layout->insertWidget(qMax(0, layout->count() - 1), deviceCard);
 
-    auto* connectRow = new QWidget(deviceCard);
-    auto* connectLayout = new FlowLayout(connectRow);
-    connectLayout->setContentsMargins(0, 0, 0, 0);
-    connectLayout->setSpacing(theme.scaled(t.spaceSm));
-    connectLayout->addWidget(m_nativeButton);
-    deviceBody->addWidget(connectRow);
+    auto* pairedCard = new Card(home);
+    pairedCard->setElevated(true);
+    m_livePairedSyncView = pairedCard;
+    pairedCard->setObjectName(QStringLiteral("livePairedSyncView"));
+    auto* pairedLayout = pairedCard->body();
 
-    auto* paired = new QWidget(deviceCard);
-    m_livePairedSyncView = paired;
-    paired->setObjectName(QStringLiteral("livePairedSyncView"));
-    auto* pairedLayout = new QVBoxLayout(paired);
-    pairedLayout->setContentsMargins(0, 0, 0, 0);
-    pairedLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_pairedSyncSteps = new QWidget(paired);
+    auto* pairedHeader = new QWidget(pairedCard);
+    auto* pairedHeaderLayout = new QHBoxLayout(pairedHeader);
+    pairedHeaderLayout->setContentsMargins(0, 0, 0, 0);
+    pairedHeaderLayout->setSpacing(theme.scaled(t.spaceSm));
+    pairedHeaderLayout->addWidget(new Label(QStringLiteral("双向同步"), TextRole::kTitle, pairedHeader));
+    pairedHeaderLayout->addStretch(1);
+    m_pairedSyncPill = new StatusPill(pairedHeader);
+    m_pairedSyncPill->setStatus(Icon::kSync, QStringLiteral("就绪"), StatusPill::Tone::kSuccess);
+    pairedHeaderLayout->addWidget(m_pairedSyncPill, 0, Qt::AlignVCenter);
+    pairedLayout->addWidget(pairedHeader);
+
+    m_pairedSyncSteps = new QWidget(pairedCard);
     auto* stepsLayout = new QHBoxLayout(m_pairedSyncSteps);
-    stepsLayout->setContentsMargins(0, 2, 0, 2);
+    stepsLayout->setContentsMargins(0, 4, 0, 4);
     stepsLayout->setSpacing(theme.scaled(t.spaceSm));
     const QStringList stepTitles = {
         QStringLiteral("1 停止酒馆"),
@@ -858,7 +884,7 @@ QWidget* SyncPage::buildHomeView() {
     for (int i = 0; i < stepTitles.size(); ++i) {
         if (i > 0) {
             auto* arrow = new QLabel(QStringLiteral("→"), m_pairedSyncSteps);
-            arrow->setStyleSheet(QStringLiteral("QLabel { color: rgba(120, 120, 128, 0.5); }"));
+            arrow->setStyleSheet(QStringLiteral("QLabel { color: rgba(120, 120, 128, 0.45); }"));
             stepsLayout->addWidget(arrow);
         }
         auto* stepLbl = new QLabel(stepTitles[i], m_pairedSyncSteps);
@@ -868,28 +894,32 @@ QWidget* SyncPage::buildHomeView() {
     stepsLayout->addStretch(1);
     m_pairedSyncSteps->hide();
     pairedLayout->addWidget(m_pairedSyncSteps);
-    m_pairedSyncStatus = new Label(QString(), TextRole::kBody, paired);
+
+    m_pairedSyncStatus = new Label(QString(), TextRole::kBody, pairedCard);
     m_pairedSyncStatus->setObjectName(QStringLiteral("livePairedSyncStatus"));
     m_pairedSyncStatus->setTextFormat(Qt::PlainText);
     m_pairedSyncStatus->setWordWrap(true);
     pairedLayout->addWidget(m_pairedSyncStatus);
-    m_pairedSyncProgress = new QProgressBar(paired);
+
+    m_pairedSyncProgress = new QProgressBar(pairedCard);
     m_pairedSyncProgress->setRange(0, 0);
     m_pairedSyncProgress->setFixedHeight(4);
     m_pairedSyncProgress->setTextVisible(false);
     m_pairedSyncProgress->hide();
     pairedLayout->addWidget(m_pairedSyncProgress);
-    m_pairedSyncConflicts = new QWidget(paired);
+
+    m_pairedSyncConflicts = new QWidget(pairedCard);
     m_pairedSyncConflicts->setObjectName(QStringLiteral("livePairedSyncConflicts"));
     auto* conflictLayout = new QVBoxLayout(m_pairedSyncConflicts);
     conflictLayout->setContentsMargins(0, 0, 0, 0);
     conflictLayout->setSpacing(theme.scaled(t.spaceMd));
     pairedLayout->addWidget(m_pairedSyncConflicts);
-    auto* pairedActions = new QWidget(paired);
+
+    auto* pairedActions = new QWidget(pairedCard);
     auto* actionsLayout = new FlowLayout(pairedActions);
     actionsLayout->setContentsMargins(0, 0, 0, 0);
     actionsLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_pairedSyncAction = new Button(QStringLiteral("同步"), pairedActions);
+    m_pairedSyncAction = new Button(QStringLiteral("开始同步"), pairedActions);
     m_pairedSyncAction->setObjectName(QStringLiteral("livePairedSyncAction"));
     m_pairedSyncAction->setVariant(Button::Variant::kPrimary);
     actionsLayout->addWidget(m_pairedSyncAction);
@@ -898,6 +928,7 @@ QWidget* SyncPage::buildHomeView() {
     m_pairedSyncCancel->setVariant(Button::Variant::kGhost);
     actionsLayout->addWidget(m_pairedSyncCancel);
     pairedLayout->addWidget(pairedActions);
+
     connect(m_pairedSyncAction, &QAbstractButton::clicked, this, &SyncPage::dispatchPairedSyncAction);
     connect(m_pairedSyncCancel, &QAbstractButton::clicked, this, [this] {
         if (verification::is_offline() || m_offlinePairedSyncPreview || m_pairedSyncDispatching ||
@@ -908,9 +939,8 @@ QWidget* SyncPage::buildHomeView() {
         refreshPairedSyncAction();
         cancel();
     });
-    deviceBody->addWidget(paired);
-    paired->hide();
-    layout->insertWidget(qMax(0, layout->count() - 1), deviceCard);
+    pairedCard->hide();
+    layout->insertWidget(qMax(0, layout->count() - 1), pairedCard);
 
     m_setupButton = new Button(QStringLiteral("先完成酒馆设置"), home);
     m_setupButton->setVariant(Button::Variant::kSecondary);
