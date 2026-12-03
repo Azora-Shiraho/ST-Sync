@@ -465,25 +465,49 @@ fun EmbeddedSettingsPage(
                     },
                 )
             } else {
-                val isStarting = instance?.state == "starting"
-                val isStopping = instance?.state == "stopping"
+                var pendingTransition by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(instance?.state) {
+                    val cur = instance?.state
+                    if ((pendingTransition == "starting" && cur in setOf("ready", "waiting_recovery")) ||
+                        (pendingTransition == "stopping" && cur == "stopped")) {
+                        pendingTransition = null
+                    }
+                }
+                LaunchedEffect(pendingTransition) {
+                    val target = pendingTransition ?: return@LaunchedEffect
+                    repeat(60) {
+                        kotlinx.coroutines.delay(350L)
+                        val snap = runCatching { withContext(Dispatchers.IO) { EmbeddedHost.snapshot(context) } }.getOrNull()
+                        if (snap != null) {
+                            instance = snap
+                            if ((target == "starting" && snap.state in setOf("ready", "waiting_recovery")) ||
+                                (target == "stopping" && snap.state == "stopped")) {
+                                pendingTransition = null
+                                return@LaunchedEffect
+                            }
+                        }
+                    }
+                    pendingTransition = null
+                }
+                val isStarting = instance?.state == "starting" || pendingTransition == "starting"
+                val isStopping = instance?.state == "stopping" || pendingTransition == "stopping"
                 val isTransitioning = isStarting || isStopping || operations.busy
                 TavernHomeSummary(
                     status = when {
-                        isRunning -> "酒馆运行中"
-                        isStarting -> "正在启动酒馆"
                         isStopping -> "正在停止酒馆"
+                        isStarting -> "正在启动酒馆"
+                        isRunning -> "酒馆运行中"
                         else -> status
                     },
                     managed = true,
-                    running = isRunning,
+                    running = isRunning && !isStopping,
                     transitioning = isTransitioning,
                     version = instance?.version.orEmpty(),
                     source = displaySource,
                     port = instance?.port ?: 18884,
                     action = when {
-                        isStarting -> "正在启动…"
                         isStopping -> "正在停止…"
+                        isStarting -> "正在启动…"
                         isRunning -> "打开酒馆"
                         else -> "启动酒馆"
                     },
@@ -492,21 +516,29 @@ fun EmbeddedSettingsPage(
                         if (isRunning) {
                             activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
                         } else {
+                            pendingTransition = "starting"
                             operations.busy = true
                             scope.launch {
                                 try { withContext(Dispatchers.IO) { EmbeddedHost.start(context) } }
-                                catch (error: Exception) { operations.notice = error.message ?: "启动未完成，可重试。" }
+                                catch (error: Exception) {
+                                    pendingTransition = null
+                                    operations.notice = error.message ?: "启动未完成，可重试。"
+                                }
                                 finally { operations.busy = false }
                             }
                         }
                     },
-                    secondaryAction = if (isRunning) "停止" else null,
+                    secondaryAction = if (isRunning || isStopping) (if (isStopping) "停止中…" else "停止") else null,
                     secondaryEnabled = !isTransitioning,
-                    onSecondaryAction = if (isRunning) ({
+                    onSecondaryAction = if (isRunning || isStopping) ({
+                        pendingTransition = "stopping"
                         operations.busy = true
                         scope.launch {
                             try { withContext(Dispatchers.IO) { EmbeddedHost.stop(context) } }
-                            catch (error: Exception) { operations.notice = error.message ?: "停止未完成。" }
+                            catch (error: Exception) {
+                                pendingTransition = null
+                                operations.notice = error.message ?: "停止未完成。"
+                            }
                             finally { operations.busy = false }
                         }
                     }) else null,

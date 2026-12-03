@@ -592,7 +592,12 @@ class NativeNode(private val context: Context) : AutoCloseable {
                         host.processId == null && !host.httpReady
                 }
                 if (body.getString("op") != "result_query") {
-                    val host = EmbeddedHost.snapshot(context)
+                    var host = EmbeddedHost.snapshot(context)
+                    if (!fileMessage && body.optString("op") == "open" &&
+                        (!stoppedNow() || EmbeddedHost.ready(host.port))) {
+                        runCatching { EmbeddedHost.pauseForDeployment(context) }
+                        host = EmbeddedHost.snapshot(context)
+                    }
                     if (!stoppedNow() || EmbeddedHost.ready(host.port)) {
                         send(reject("runtime_active")); return@Thread
                     }

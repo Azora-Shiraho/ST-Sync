@@ -195,7 +195,8 @@ std::optional<Node> open_node(const fs::path& path, const Node* parent, bool dir
 std::optional<std::vector<Node>> root_chain(std::string_view root) {
     if (root.empty() || root.size() > 4096 || !core::utf8::is_well_formed(root) ||
         root.find('\0') != root.npos) return std::nullopt;
-    const auto absolute = native_path(root);
+    auto absolute = native_path(root);
+    absolute.make_preferred();
     if (!absolute.is_absolute() || absolute == absolute.root_path() || absolute.lexically_normal() != absolute)
         return std::nullopt;
     std::vector<Node> chain;

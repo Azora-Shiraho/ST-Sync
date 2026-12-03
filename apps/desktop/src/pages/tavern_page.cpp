@@ -13,6 +13,7 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QProgressBar>
 #include <QRegularExpression>
 #include <QShowEvent>
 #include <QStringList>
@@ -303,6 +304,12 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_managedStart->hide();
 #endif
     processCard->body()->addWidget(processActions);
+    m_activityProgress = new QProgressBar(processCard);
+    m_activityProgress->setRange(0, 0);
+    m_activityProgress->setFixedHeight(4);
+    m_activityProgress->setTextVisible(false);
+    m_activityProgress->hide();
+    processCard->body()->addWidget(m_activityProgress);
     processCard->body()->addWidget(new Divider(processCard));
 
     m_addressValue = new Label(QString(), TextRole::kPath, processCard);
@@ -626,15 +633,22 @@ void TavernPage::refresh() {
     // instance cannot be started again, even between probes: keep this action
     // disabled instead of flashing between enabled and disabled colors.
     const bool processLive = m_runner && m_runner->status().process_live;
-    m_startButton->setEnabled(configured && !processLive &&
+    const bool startingNow = m_startPending || m_state == InstanceState::kStarting || m_state == InstanceState::kPreparing;
+    const bool stoppingNow = m_stopPending || m_state == InstanceState::kStopping;
+    m_startButton->setText(startingNow ? QStringLiteral("正在启动…") : QStringLiteral("启动"));
+    m_stopButton->setText(stoppingNow ? QStringLiteral("正在停止…") : QStringLiteral("停止"));
+    m_startButton->setEnabled(configured && !processLive && !startingNow && !stoppingNow &&
         !(m_runner && (m_runner->busy() || m_runner->maintenance())));
     m_managedStart->setEnabled(configured && m_prepareLaunch && m_runner &&
-        !m_runner->busy() && !m_runner->maintenance() && !processLive);
+        !m_runner->busy() && !m_runner->maintenance() && !processLive && !startingNow && !stoppingNow);
     m_startButton->setToolTip(processLive ? QStringLiteral("酒馆已运行，无需重复启动")
                                          : configured ? QStringLiteral("启动本机酒馆进程")
                                          : QStringLiteral("请先在首次设置中接管酒馆目录"));
-    m_stopButton->setEnabled(configured);
-    m_openButton->setEnabled(configured && !m_address.isEmpty());
+    m_stopButton->setEnabled(configured && !stoppingNow);
+    m_openButton->setEnabled(configured && !m_address.isEmpty() && !stoppingNow);
+    if (m_activityProgress != nullptr) {
+        m_activityProgress->setVisible(configured && (startingNow || stoppingNow));
+    }
 
     if (!configured) {
         m_profilePill->setStatus(Icon::kFolder, QStringLiteral("未配置"), StatusPill::Tone::kNeutral);

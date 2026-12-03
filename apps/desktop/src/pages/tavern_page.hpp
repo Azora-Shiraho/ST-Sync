@@ -11,6 +11,7 @@
 class QLabel;
 class QHideEvent;
 class QNetworkAccessManager;
+class QProgressBar;
 class QShowEvent;
 class QTimer;
 
@@ -98,6 +99,7 @@ private:
     Button* m_openButton = nullptr;
     Button* m_checkUpdateButton = nullptr;
     Button* m_updateAvailableButton = nullptr;
+    QProgressBar* m_activityProgress = nullptr;
 
     QNetworkAccessManager* m_net = nullptr;
     QString m_currentVersion;

@@ -1,5 +1,6 @@
 package stsync.android.ui
 
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -224,6 +225,16 @@ internal fun TavernHomeSummary(
             .testTag("tavern-home-summary"),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        val pulseTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "tavern-pulse")
+        val pulseAlpha by pulseTransition.animateFloat(
+            initialValue = if (palette.dark) 0.16f else 0.08f,
+            targetValue = if (palette.dark) 0.36f else 0.22f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = androidx.compose.animation.core.tween(900),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+            ),
+            label = "tavern-pulse-alpha",
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -233,7 +244,11 @@ internal fun TavernHomeSummary(
                 Modifier
                     .size(52.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(palette.accent.copy(alpha = if (palette.dark) 0.22f else 0.10f)),
+                    .background(
+                        palette.accent.copy(
+                            alpha = if (transitioning) pulseAlpha else if (palette.dark) 0.22f else 0.10f,
+                        ),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 SetupLineIcon(SetupGlyph.Tavern, Modifier.size(28.dp))
@@ -264,11 +279,36 @@ internal fun TavernHomeSummary(
             StateChip(badgeText, badgeTone)
         }
         if (transitioning) {
-            androidx.compose.material3.LinearProgressIndicator(
-                color = palette.accent,
-                trackColor = palette.hairline,
-                modifier = Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(2.dp)),
-            )
+            val activeLabel = if (status.contains("停止")) "正在停止酒馆服务，请稍候…" else "正在启动酒馆服务，请稍候…"
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.accent.copy(alpha = if (palette.dark) 0.16f else 0.08f))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.2.dp,
+                        color = palette.accent,
+                    )
+                    Text(
+                        text = activeLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textPrimary,
+                    )
+                }
+                androidx.compose.material3.LinearProgressIndicator(
+                    color = palette.accent,
+                    trackColor = palette.accent.copy(alpha = 0.18f),
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                )
+            }
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -283,7 +323,7 @@ internal fun TavernHomeSummary(
                         androidx.compose.material3.CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = if (enabled) palette.onAccent else palette.disabledText,
+                            color = palette.accent,
                         )
                     } else if (running) {
                         OpenExternalIcon(

@@ -19,6 +19,7 @@
 #include <QMessageBox>
 #include <QPair>
 #include <QPointer>
+#include <QProgressBar>
 #include <QRadioButton>
 #include <QSet>
 #include <QStackedWidget>
@@ -706,6 +707,9 @@ void SyncPage::refreshPairedSyncView() {
     }
     m_pairedSyncStatus->setText(status);
     m_pairedSyncStatus->setVisible(!status.isEmpty());
+    if (m_pairedSyncProgress != nullptr) {
+        m_pairedSyncProgress->setVisible(phase == Phase::kChecking || phase == Phase::kApplying);
+    }
     m_pairedSyncConflicts->setVisible(phase == Phase::kConflicts &&
                                       !m_pairedSyncState.conflictPaths.isEmpty());
     refreshPairedSyncAction();
@@ -794,6 +798,12 @@ QWidget* SyncPage::buildHomeView() {
     m_pairedSyncStatus->setTextFormat(Qt::PlainText);
     m_pairedSyncStatus->setWordWrap(true);
     pairedLayout->addWidget(m_pairedSyncStatus);
+    m_pairedSyncProgress = new QProgressBar(paired);
+    m_pairedSyncProgress->setRange(0, 0);
+    m_pairedSyncProgress->setFixedHeight(4);
+    m_pairedSyncProgress->setTextVisible(false);
+    m_pairedSyncProgress->hide();
+    pairedLayout->addWidget(m_pairedSyncProgress);
     m_pairedSyncConflicts = new QWidget(paired);
     m_pairedSyncConflicts->setObjectName(QStringLiteral("livePairedSyncConflicts"));
     auto* conflictLayout = new QVBoxLayout(m_pairedSyncConflicts);

@@ -267,63 +267,111 @@ void NativeConnectionCoordinator::startWhole() {
         auto state=m_runner->status(); return state.state==InstanceState::kStopped&&
             !state.process_live&&!state.service_reachable&&m_runner->spec()->port!=0;
     };
-    if(!stopped()){denied(QStringLiteral("请先保存并关闭酒馆"));return;}
-    refreshWholeLease();
-    if(!m_wholeJob||!m_wholeLease||!m_wholeLease->load()){
-        if(!m_runner->can_reconfigure()){
-            denied(QStringLiteral("请先保存并关闭酒馆"));return;
+    const auto showChecking=[this](QString message) {
+        if(m_pairedSyncPage){
+            PairedSyncViewState v;
+            v.phase=PairedSyncPhase::kChecking;
+            v.message=std::move(message);
+            v.canCancel=true;
+            m_pairedSyncPage->setPairedSyncView(v);
         }
-        const QPointer<NativeSession> same(session);
-        const auto spec=*m_runner->spec();
-        const auto initial=m_runner->status();
-        if(QMessageBox::question(&m_window,QStringLiteral("开始同步？"),
-           QStringLiteral("同步前请先关闭两端正在打开的酒馆网页，避免数据冲突。"),
+    };
+    const auto launchAfterStopped=[this,denied,showChecking,stopped](QPointer<NativeSession> same, const auto& expectedSpec) {
+        if(!same||same!=m_dialog->authenticatedSession()||m_shuttingDown||m_generation||!m_runner||!m_runner->spec()) {
+            denied(QStringLiteral("同步连接已变化，请重试")); return;
+        }
+        if(!stopped()||!m_runner->can_reconfigure()||
+           m_runner->spec()->instance_id!=expectedSpec.instance_id||
+           m_runner->spec()->data_directory!=expectedSpec.data_directory) {
+            denied(QStringLiteral("酒馆尚未完全停止，请稍后重试")); return;
+        }
+        refreshWholeLease();
+        if(!m_wholeJob||!m_wholeLease||!m_wholeLease->load()){
+            const auto now=m_runner->status();
+            const auto effectiveDataDir = !expectedSpec.data_directory.empty()
+                                              ? expectedSpec.data_directory
+                                              : (expectedSpec.instance_directory / "data");
+            const auto root = QDir::toNativeSeparators(
+                QFileInfo(QString::fromStdString(path_to_utf8(effectiveDataDir))).canonicalFilePath());
+            const auto instance=QString::fromStdString(expectedSpec.instance_id);
+            const auto privateRoot=QDir(QFileInfo(m_identityPath).absolutePath()).filePath(QStringLiteral("whole-sync"));
+            PairedWholeScopeStore grants(privateRoot);
+            QString error;
+            auto saved=grants.resolve(same->peer_id(),instance,root,&error);
+            if(!saved&&grants.grant(same->peer_id(),instance,root,&error))
+                saved=grants.resolve(same->peer_id(),instance,root,&error);
+            if(!saved){
+                denied(error.isEmpty()
+                           ? QStringLiteral("同步范围不可用")
+                           : QStringLiteral("同步范围不可用：%1").arg(error));
+                return;
+            }
+            m_wholeMaintenance=m_runner->acquire_maintenance_owner();
+            if(m_wholeMaintenance.isEmpty()){denied(QStringLiteral("酒馆正在处理操作"));return;}
+            m_wholeRunner=m_runner;
+            if(m_wholeLease)m_wholeLease->store(false);
+            m_wholeLease=std::make_shared<std::atomic_bool>(true);
+            m_wholeGeneration=now.generation;m_wholeIntent=now.intent_version;
+            m_wholeInstance=instance;m_wholeRoot=root;m_wholeSession=same;
+            auto flag=m_wholeLease;auto pin=saved->pinnedRoot;
+            const auto rooted=path_from_utf8(root.toStdString()).lexically_normal();
+            if(!m_wholeJob)m_wholeJob=std::make_unique<PairedWholeJob>();
+            if(!m_wholeJob->attach(*same,{saved->mappingId.toStdString(),saved->rootId.toStdString(),
+                root.toStdString(),QDir(privateRoot).filePath(saved->mappingId),
+                [flag,pin,rooted]{return flag->load()&&pin&&pin->matches(rooted);}},[this](const auto& view){
+                    if(m_dialog)m_dialog->holdPairedSyncStage(view.phase==PairedSyncPhase::kChecking||
+                        view.phase==PairedSyncPhase::kApplying||view.phase==PairedSyncPhase::kConflicts);
+                    if(view.phase==PairedSyncPhase::kChecking||view.phase==PairedSyncPhase::kApplying||
+                       view.phase==PairedSyncPhase::kConflicts)m_wholeRelease=false;
+                    else if(view.phase==PairedSyncPhase::kCompleted||view.phase==PairedSyncPhase::kBlocked||
+                            view.phase==PairedSyncPhase::kRetry)m_wholeRelease=true;
+                    if(m_pairedSyncPage)m_pairedSyncPage->setPairedSyncView(view);
+                })){m_wholeRelease=true; denied(QStringLiteral("同步范围已变化"));return;}
+        }
+        m_wholeRelease=false;
+        showChecking(QStringLiteral("正在停止手机酒馆并检查同步内容…"));
+        if(!m_wholeJob->retry()&&!m_wholeJob->start())m_wholeRelease=true;
+    };
+
+    const QPointer<NativeSession> same(session);
+    const auto spec=*m_runner->spec();
+    refreshWholeLease();
+    const bool needConfirm = !m_wholeJob||!m_wholeLease||!m_wholeLease->load();
+    if(needConfirm){
+        if(QMessageBox::question(&m_window,QStringLiteral("开始双向同步？"),
+           QStringLiteral("确认后将自动停止电脑和手机上正在运行的酒馆，待两端都停止后开始同步。\n\n请确保网页中未提交的对话已保存。"),
            QMessageBox::Ok|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Ok)return;
-        if(!same||same!=m_dialog->authenticatedSession()||!stopped()||!m_runner->can_reconfigure()||
-           m_runner->spec()->instance_id!=spec.instance_id||m_runner->spec()->data_directory!=spec.data_directory)return;
-        auto now=m_runner->status();
-        if(now.generation!=initial.generation||now.intent_version!=initial.intent_version)return;
-        const auto effectiveDataDir = !spec.data_directory.empty()
-                                          ? spec.data_directory
-                                          : (spec.instance_directory / "data");
-        const auto root=QFileInfo(QString::fromStdString(path_to_utf8(effectiveDataDir))).canonicalFilePath();
-        const auto instance=QString::fromStdString(spec.instance_id);
-        const auto privateRoot=QDir(QFileInfo(m_identityPath).absolutePath()).filePath(QStringLiteral("whole-sync"));
-        PairedWholeScopeStore grants(privateRoot);
-        QString error;
-        auto saved=grants.resolve(session->peer_id(),instance,root,&error);
-        if(!saved&&grants.grant(session->peer_id(),instance,root,&error))
-            saved=grants.resolve(session->peer_id(),instance,root,&error);
-        if(!saved){
-            denied(error.isEmpty()
-                       ? QStringLiteral("同步范围不可用")
-                       : QStringLiteral("同步范围不可用：%1").arg(error));
+    }
+    if(!same||same!=m_dialog->authenticatedSession()) return;
+    if(stopped() && m_runner->can_reconfigure()){
+        launchAfterStopped(same, spec);
+        return;
+    }
+    showChecking(QStringLiteral("正在自动停止电脑酒馆…"));
+    if(!m_runner->stop_pending()) {
+        m_runner->request_stop(true, 8000);
+    }
+    auto* waitTimer = new QTimer(this);
+    waitTimer->setInterval(250);
+    auto ticks = std::make_shared<int>(0);
+    connect(waitTimer, &QTimer::timeout, this, [this, waitTimer, ticks, same, spec, stopped, denied, launchAfterStopped]() {
+        ++(*ticks);
+        if(!same || same != (m_dialog ? m_dialog->authenticatedSession() : nullptr) || m_shuttingDown) {
+            waitTimer->stop(); waitTimer->deleteLater();
+            denied(QStringLiteral("同步连接已断开"));
             return;
         }
-        m_wholeMaintenance=m_runner->acquire_maintenance_owner();
-        if(m_wholeMaintenance.isEmpty()){denied(QStringLiteral("酒馆正在处理操作"));return;}
-        m_wholeRunner=m_runner;
-        if(m_wholeLease)m_wholeLease->store(false);
-        m_wholeLease=std::make_shared<std::atomic_bool>(true);
-        m_wholeGeneration=now.generation;m_wholeIntent=now.intent_version;
-        m_wholeInstance=instance;m_wholeRoot=root;m_wholeSession=session;
-        auto flag=m_wholeLease;auto pin=saved->pinnedRoot;
-        const auto rooted=path_from_utf8(root.toStdString()).lexically_normal();
-        if(!m_wholeJob)m_wholeJob=std::make_unique<PairedWholeJob>();
-        if(!m_wholeJob->attach(*session,{saved->mappingId.toStdString(),saved->rootId.toStdString(),
-            root.toStdString(),QDir(privateRoot).filePath(saved->mappingId),
-            [flag,pin,rooted]{return flag->load()&&pin&&pin->matches(rooted);}},[this](const auto& view){
-                if(m_dialog)m_dialog->holdPairedSyncStage(view.phase==PairedSyncPhase::kChecking||
-                    view.phase==PairedSyncPhase::kApplying||view.phase==PairedSyncPhase::kConflicts);
-                if(view.phase==PairedSyncPhase::kChecking||view.phase==PairedSyncPhase::kApplying||
-                   view.phase==PairedSyncPhase::kConflicts)m_wholeRelease=false;
-                else if(view.phase==PairedSyncPhase::kCompleted||view.phase==PairedSyncPhase::kBlocked||
-                        view.phase==PairedSyncPhase::kRetry)m_wholeRelease=true;
-                if(m_pairedSyncPage)m_pairedSyncPage->setPairedSyncView(view);
-            })){m_wholeRelease=true; denied(QStringLiteral("同步范围已变化"));return;}
-    }
-    m_wholeRelease=false;
-    if(!m_wholeJob->retry()&&!m_wholeJob->start())m_wholeRelease=true;
+        if(stopped() && m_runner && m_runner->can_reconfigure()) {
+            waitTimer->stop(); waitTimer->deleteLater();
+            launchAfterStopped(same, spec);
+            return;
+        }
+        if(*ticks >= 120) {
+            waitTimer->stop(); waitTimer->deleteLater();
+            denied(QStringLiteral("等待电脑酒馆停止超时，请手动停止后重试"));
+        }
+    });
+    waitTimer->start();
 #endif
 }
 

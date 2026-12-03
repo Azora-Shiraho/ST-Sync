@@ -15,6 +15,7 @@ class QComboBox;
 class QGridLayout;
 class QLabel;
 class QLineEdit;
+class QProgressBar;
 class QScrollArea;
 class QStackedWidget;
 class QTableView;
@@ -248,6 +249,7 @@ private:
     QWidget* m_progressRow = nullptr;
     Label* m_progressLabel = nullptr;
     Button* m_progressCancel = nullptr;
+    QProgressBar* m_pairedSyncProgress = nullptr;
 
     QWidget* m_issuesCard = nullptr;
     Label* m_issuesTitle = nullptr;
