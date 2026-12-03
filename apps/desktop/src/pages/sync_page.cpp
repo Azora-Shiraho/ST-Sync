@@ -670,7 +670,9 @@ void SyncPage::refreshPairedSyncAction() {
         action = QStringLiteral("继续同步");
         enabled = enabled && decisionsReady;
     } else if (phase == Phase::kRetry && m_pairedSyncHandlers.retry) {
-        action = QStringLiteral("重试");
+        action = QStringLiteral("重试同步");
+    } else if (phase == Phase::kBlocked && m_pairedSyncHandlers.start) {
+        action = QStringLiteral("重试同步");
     }
     m_pairedSyncAction->setText(action);
     m_pairedSyncAction->setVisible(!action.isEmpty());
@@ -707,8 +709,57 @@ void SyncPage::refreshPairedSyncView() {
     }
     m_pairedSyncStatus->setText(status);
     m_pairedSyncStatus->setVisible(!status.isEmpty());
+    const bool isError = phase == Phase::kBlocked || phase == Phase::kRetry;
+    const bool isBusy = phase == Phase::kChecking || phase == Phase::kApplying;
+    const bool isDone = phase == Phase::kCompleted;
+    if (isError) {
+        m_pairedSyncStatus->setStyleSheet(QStringLiteral(
+            "QLabel { background: rgba(220, 38, 38, 0.08); border: 1px solid rgba(220, 38, 38, 0.28);"
+            " border-radius: 8px; padding: 10px 12px; color: #b91c1c; }"));
+    } else if (isDone) {
+        m_pairedSyncStatus->setStyleSheet(QStringLiteral(
+            "QLabel { background: rgba(22, 163, 74, 0.08); border: 1px solid rgba(22, 163, 74, 0.25);"
+            " border-radius: 8px; padding: 10px 12px; color: #15803d; }"));
+    } else if (isBusy) {
+        m_pairedSyncStatus->setStyleSheet(QStringLiteral(
+            "QLabel { background: rgba(37, 99, 235, 0.07); border: 1px solid rgba(37, 99, 235, 0.22);"
+            " border-radius: 8px; padding: 10px 12px; }"));
+    } else {
+        m_pairedSyncStatus->setStyleSheet(QString());
+    }
+    if (m_pairedSyncSteps != nullptr && m_pairedSyncStepLabels.size() == 4) {
+        const bool showSteps = isBusy || isDone || isError || phase == Phase::kConflicts;
+        m_pairedSyncSteps->setVisible(showSteps);
+        if (showSteps) {
+            int activeIdx = 0;
+            if (phase == Phase::kChecking) {
+                activeIdx = status.contains(QStringLiteral("停止电脑")) ? 0 : 1;
+            } else if (phase == Phase::kConflicts) {
+                activeIdx = 1;
+            } else if (phase == Phase::kApplying) {
+                activeIdx = 2;
+            } else if (isDone) {
+                activeIdx = 4;
+            } else if (isError) {
+                activeIdx = status.contains(QStringLiteral("停止")) ? 0 : 1;
+            }
+            for (int i = 0; i < 4; ++i) {
+                QString style;
+                if (i < activeIdx) {
+                    style = QStringLiteral("QLabel { color: #15803d; font-weight: 600; }");
+                } else if (i == activeIdx && isError) {
+                    style = QStringLiteral("QLabel { color: #b91c1c; font-weight: 600; }");
+                } else if (i == activeIdx) {
+                    style = QStringLiteral("QLabel { color: #2563eb; font-weight: 600; }");
+                } else {
+                    style = QStringLiteral("QLabel { color: rgba(120, 120, 128, 0.75); }");
+                }
+                m_pairedSyncStepLabels[i]->setStyleSheet(style);
+            }
+        }
+    }
     if (m_pairedSyncProgress != nullptr) {
-        m_pairedSyncProgress->setVisible(phase == Phase::kChecking || phase == Phase::kApplying);
+        m_pairedSyncProgress->setVisible(isBusy);
     }
     m_pairedSyncConflicts->setVisible(phase == Phase::kConflicts &&
                                       !m_pairedSyncState.conflictPaths.isEmpty());
@@ -731,7 +782,7 @@ void SyncPage::dispatchPairedSyncAction() {
         m_pairedSyncDispatching = true;
         refreshPairedSyncAction();
         resolve(operationId, choices);
-    } else if (handler && (phase == Phase::kReady || phase == Phase::kRetry ||
+    } else if (handler && (phase == Phase::kReady || phase == Phase::kRetry || phase == Phase::kBlocked ||
                            (phase == Phase::kCompleted && m_pairedSyncState.canStart))) {
         m_pairedSyncDispatching = true;
         refreshPairedSyncAction();
@@ -793,6 +844,30 @@ QWidget* SyncPage::buildHomeView() {
     auto* pairedLayout = new QVBoxLayout(paired);
     pairedLayout->setContentsMargins(0, 0, 0, 0);
     pairedLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_pairedSyncSteps = new QWidget(paired);
+    auto* stepsLayout = new QHBoxLayout(m_pairedSyncSteps);
+    stepsLayout->setContentsMargins(0, 2, 0, 2);
+    stepsLayout->setSpacing(theme.scaled(t.spaceSm));
+    const QStringList stepTitles = {
+        QStringLiteral("1 停止酒馆"),
+        QStringLiteral("2 比对变更"),
+        QStringLiteral("3 同步文件"),
+        QStringLiteral("4 完成校验"),
+    };
+    m_pairedSyncStepLabels.clear();
+    for (int i = 0; i < stepTitles.size(); ++i) {
+        if (i > 0) {
+            auto* arrow = new QLabel(QStringLiteral("→"), m_pairedSyncSteps);
+            arrow->setStyleSheet(QStringLiteral("QLabel { color: rgba(120, 120, 128, 0.5); }"));
+            stepsLayout->addWidget(arrow);
+        }
+        auto* stepLbl = new QLabel(stepTitles[i], m_pairedSyncSteps);
+        m_pairedSyncStepLabels.append(stepLbl);
+        stepsLayout->addWidget(stepLbl);
+    }
+    stepsLayout->addStretch(1);
+    m_pairedSyncSteps->hide();
+    pairedLayout->addWidget(m_pairedSyncSteps);
     m_pairedSyncStatus = new Label(QString(), TextRole::kBody, paired);
     m_pairedSyncStatus->setObjectName(QStringLiteral("livePairedSyncStatus"));
     m_pairedSyncStatus->setTextFormat(Qt::PlainText);

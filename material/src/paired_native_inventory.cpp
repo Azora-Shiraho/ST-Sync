@@ -390,10 +390,12 @@ private:
 
 class Tree {
 public:
-    static std::optional<Tree> open(std::string_view root, const PairedNativeCurrent& current) {
-        if (!current || !current()) return std::nullopt;
+    static std::optional<Tree> open(std::string_view root, const PairedNativeCurrent& current, std::string* reason = nullptr) {
+        if (!current || !current()) { if (reason) *reason = "auth_invalid"; return std::nullopt; }
         auto chain = root_chain(root);
-        if (!chain || !names_match(*chain) || !current()) return std::nullopt;
+        if (!chain) { if (reason) *reason = "root_chain_failed:" + std::string(root); return std::nullopt; }
+        if (!names_match(*chain)) { if (reason) *reason = "names_match_failed"; return std::nullopt; }
+        if (!current()) { if (reason) *reason = "auth_changed"; return std::nullopt; }
         return Tree{std::move(*chain), current};
     }
 
@@ -401,47 +403,70 @@ public:
         return authorization_() && names_match(chain_) && authorization_();
     }
 
-    std::optional<PairedAccountRoster> roster() const {
-        if (!current()) return {};
+    std::optional<PairedAccountRoster> roster(std::string* reason = nullptr) const {
+        if (!current()) { if (reason) *reason = "roster_auth_invalid"; return {}; }
         auto registry = open_node(chain_.back().path / "_storage",&chain_.back(),true);
-        if (!registry || registry->stat.id.volume != chain_.back().stat.id.volume) return {};
+        if (!registry || registry->stat.id.volume != chain_.back().stat.id.volume) {
+            if (reason) *reason = "storage_dir_missing_or_invalid";
+            return {};
+        }
         bool limit = false;
         const auto items = children(*registry,kMaxAccountRows,limit);
-        if (!items) return {};
+        if (!items) { if (reason) *reason = limit ? "storage_limit" : "storage_list_failed"; return {}; }
         std::size_t size = 0;
         std::set<std::string> handles;
         for (const auto& [name,dir] : *items) {
             if (dir || name.size() != 64 || !std::all_of(name.begin(),name.end(),[](char ch) {
                 return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-            })) return {};
+            })) {
+                if (reason) *reason = "unexpected_storage_entry:" + name;
+                return {};
+            }
             const auto datum = read("_storage/" + name,kMaxAccountRecord,true);
             if (!datum || datum->text.size() > kMaxAccountBytes - size ||
-                !core::utf8::is_well_formed(datum->text)) return {};
+                !core::utf8::is_well_formed(datum->text)) {
+                if (reason) *reason = "storage_read_failed:" + name;
+                return {};
+            }
             size += datum->text.size();
             auto row = j::parse_json(datum->text,nullptr,{kMaxAccountRecord,32,kMaxAccountRecord});
-            if (!row || !row->is_object()) return {};
+            if (!row || !row->is_object()) { if (reason) *reason = "storage_json_invalid:" + name; return {}; }
             std::set<std::string_view> fields;
             for (const auto& [key,unused] : row->as_object())
-                if (!fields.insert(key).second) return {};
+                if (!fields.insert(key).second) { if (reason) *reason = "storage_dup_key"; return {}; }
             const auto* key = row->find("key");
-            if (!key || !key->is_string() || core::sha256_hex(key->as_string()) != name) return {};
+            if (!key || !key->is_string() || core::sha256_hex(key->as_string()) != name) {
+                if (reason) *reason = "storage_key_hash_mismatch:" + name;
+                return {};
+            }
             if (!key->as_string().starts_with("user:")) continue;
             const auto* ttl = row->find("ttl");
             const auto* value = row->find("value");
-            if ((ttl && !(ttl->is_bool() && !ttl->as_bool())) || !value || !value->is_object())
+            if ((ttl && !(ttl->is_bool() && !ttl->as_bool())) || !value || !value->is_object()) {
+                if (reason) *reason = "storage_value_invalid";
                 return {};
+            }
             const auto owner = key->as_string().substr(5);
             std::size_t matches=0;
             for (const auto& [field,item] : value->as_object()) {
                 if (field != "handle") continue;
-                if (!item.is_string() || item.as_string() != owner) return {};
+                if (!item.is_string() || item.as_string() != owner) {
+                    if (reason) *reason = "storage_handle_mismatch";
+                    return {};
+                }
                 ++matches;
             }
-            if (matches != 1 || !paired_account_handle(owner) || !handles.emplace(owner).second) return {};
+            if (matches != 1 || !paired_account_handle(owner) || !handles.emplace(owner).second) {
+                if (reason) *reason = "storage_handle_invalid:" + std::string(owner);
+                return {};
+            }
         }
         const auto then = observe(*registry->handle);
         const auto now = open_node(registry->path,&chain_.back(),true);
-        if (!then || *then != registry->stat || !now || now->stat != registry->stat || handles.empty() || !current()) return {};
+        if (!then || *then != registry->stat || !now || now->stat != registry->stat || handles.empty() || !current()) {
+            if (reason) *reason = handles.empty() ? "no_user_accounts" : "storage_changed_during_scan";
+            return {};
+        }
         return PairedAccountRoster{std::vector<std::string>(handles.begin(),handles.end())};
     }
 
@@ -555,9 +580,9 @@ std::optional<PairedPreferenceKind> preference(Route route) {
 } // namespace
 
 std::optional<PairedAccountRoster> native_paired_roster(
-    std::string_view root,const PairedNativeCurrent& current) {
-    const auto tree=Tree::open(root,current);
-    return tree?tree->roster():std::nullopt;
+    std::string_view root,const PairedNativeCurrent& current,std::string* reason) {
+    const auto tree=Tree::open(root,current,reason);
+    return tree?tree->roster(reason):std::nullopt;
 }
 
 PairedInventoryResult native_paired_inventory(std::string_view root,

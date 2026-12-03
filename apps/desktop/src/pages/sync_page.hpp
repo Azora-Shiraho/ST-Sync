@@ -249,6 +249,8 @@ private:
     QWidget* m_progressRow = nullptr;
     Label* m_progressLabel = nullptr;
     Button* m_progressCancel = nullptr;
+    QWidget* m_pairedSyncSteps = nullptr;
+    QVector<QLabel*> m_pairedSyncStepLabels;
     QProgressBar* m_pairedSyncProgress = nullptr;
 
     QWidget* m_issuesCard = nullptr;

@@ -353,6 +353,64 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
                                      message, tone);
                 }
             });
+    connect(m_connections, &NativeConnectionCoordinator::pairedSyncTaskUpdated, this,
+            [this](const QString& taskId, const QString& phase, const QString& message,
+                   bool finished, bool ok, bool cancelled) {
+                if (taskId.isEmpty()) return;
+                if (m_tasks->findEntry(taskId) == nullptr) {
+                    TaskEntry entry;
+                    entry.id = taskId;
+                    entry.title = QStringLiteral("与手机双向同步");
+                    entry.detail = message.isEmpty() ? QStringLiteral("正在准备同步…") : message;
+                    entry.state = TaskState::kRunning;
+                    entry.progress = -1;
+                    entry.stages = {
+                        {QStringLiteral("stopping"), QStringLiteral("停止双端酒馆"), TaskState::kQueued, {}, 0},
+                        {QStringLiteral("checking"), QStringLiteral("扫描与比对变更"), TaskState::kQueued, {}, 0},
+                        {QStringLiteral("applying"), QStringLiteral("同步与写入文件"), TaskState::kQueued, {}, 0},
+                        {QStringLiteral("complete"), QStringLiteral("完成校验与保存基线"), TaskState::kQueued, {}, 0},
+                    };
+                    m_tasks->addTask(entry);
+                }
+                if (phase == QStringLiteral("stopping")) {
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("stopping"), {}, TaskState::kRunning, message);
+                    m_tasks->updateTask(taskId, TaskState::kRunning, -1, message);
+                } else if (phase == QStringLiteral("checking")) {
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("stopping"), {}, TaskState::kSucceeded, QStringLiteral("已停止"));
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("checking"), {}, TaskState::kRunning, message);
+                    m_tasks->updateTask(taskId, TaskState::kRunning, -1, message);
+                } else if (phase == QStringLiteral("conflicts")) {
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("checking"), {}, TaskState::kSucceeded, QStringLiteral("发现需要确认的冲突"));
+                    m_tasks->updateTask(taskId, TaskState::kRunning, 50, message.isEmpty() ? QStringLiteral("等待确认冲突处理方式") : message);
+                } else if (phase == QStringLiteral("applying")) {
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("stopping"), {}, TaskState::kSucceeded, QStringLiteral("已停止"));
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("checking"), {}, TaskState::kSucceeded, QStringLiteral("比对完成"));
+                    m_tasks->updateTaskStage(taskId, QStringLiteral("applying"), {}, TaskState::kRunning, message);
+                    m_tasks->updateTask(taskId, TaskState::kRunning, -1, message.isEmpty() ? QStringLiteral("正在同步文件…") : message);
+                } else if (finished) {
+                    const TaskState st = ok ? TaskState::kSucceeded
+                                            : (cancelled ? TaskState::kCancelled : TaskState::kFailed);
+                    if (ok) {
+                        m_tasks->updateTaskStage(taskId, QStringLiteral("stopping"), {}, TaskState::kSucceeded, {});
+                        m_tasks->updateTaskStage(taskId, QStringLiteral("checking"), {}, TaskState::kSucceeded, {});
+                        m_tasks->updateTaskStage(taskId, QStringLiteral("applying"), {}, TaskState::kSucceeded, {});
+                        m_tasks->updateTaskStage(taskId, QStringLiteral("complete"), {}, TaskState::kSucceeded, message);
+                    } else if (!cancelled) {
+                        QString failedStep = QStringLiteral("扫描与比对变更");
+                        if (const TaskEntry* cur = m_tasks->findEntry(taskId)) {
+                            for (const TaskStageEntry& s : cur->stages) {
+                                if (s.state == TaskState::kRunning || s.state == TaskState::kFailed) {
+                                    failedStep = s.title;
+                                    m_tasks->updateTaskStage(taskId, s.id, {}, TaskState::kFailed, message);
+                                    break;
+                                }
+                            }
+                        }
+                        m_tasks->setTaskError(taskId, failedStep, QStringLiteral("ST-E4200"), message);
+                    }
+                    m_tasks->updateTask(taskId, st, ok ? 100 : -1, message, message);
+                }
+            });
     wireTaskController();
     wireInstallController();
     // Always start collapsed so the bottom task bar stays unobtrusive by default.

@@ -81,6 +81,8 @@ signals:
     void bootstrapApprovalRequested(const BootstrapApprovalRequest& request);
     void bootstrapStateChanged(const BootstrapRunState& state);
     void bootstrapFinished(const QString& jobId, bool ok, const QString& errorCode, const QString& message);
+    void pairedSyncTaskUpdated(const QString& taskId, const QString& phase, const QString& message,
+                               bool finished, bool ok, bool cancelled);
     void connectionStateChanged(const QString& summary);
 
 private:
@@ -105,7 +107,7 @@ private:
     QPointer<NativeSession> m_wholeSession;
     std::shared_ptr<std::atomic_bool> m_wholeLease;
     quint64 m_wholeGeneration{}, m_wholeIntent{};
-    QString m_wholeRoot, m_wholeInstance, m_wholeMaintenance;
+    QString m_wholeRoot, m_wholeInstance, m_wholeMaintenance, m_wholeTaskId;
     QPointer<TavernRunner> m_wholeRunner;
     bool m_wholeRelease = false;
     QString m_identityPath;

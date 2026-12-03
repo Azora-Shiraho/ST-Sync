@@ -20,7 +20,7 @@ struct PairedAccountRoster {
 };
 
 std::optional<PairedAccountRoster> native_paired_roster(
-    std::string_view absoluteDir, const PairedNativeCurrent& current);
+    std::string_view absoluteDir, const PairedNativeCurrent& current, std::string* reason = nullptr);
 PairedInventoryResult native_paired_inventory(
     std::string_view absoluteDir, const PairedAccountRoster& expectedRoster,
     const std::vector<std::string>& matched, const PairedNativeCurrent& current);

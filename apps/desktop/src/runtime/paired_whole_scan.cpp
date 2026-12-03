@@ -66,14 +66,18 @@ bool PairedWholeScan::begin(NativeSession& session,Request request,ScanResult do
     cancelled_=std::make_shared<std::atomic_bool>(false); phase_=Phase::kRosterDisk;
     auto root=request_.absoluteDataRoot; auto guard=request_.current; auto stop=cancelled_;
     auto result=std::make_shared<std::optional<m::PairedAccountRoster>>();
-    auto* worker=QThread::create([root,guard,stop,result] {
-        *result=m::native_paired_roster(root,[&]{return !stop->load()&&guard();});
+    auto why=std::make_shared<std::string>();
+    auto* worker=QThread::create([root,guard,stop,result,why] {
+        *result=m::native_paired_roster(root,[&]{return !stop->load()&&guard();},why.get());
     });
     connect(worker,&QThread::finished,worker,&QObject::deleteLater);
-    connect(worker,&QThread::finished,this,[this,stop,result] {
+    connect(worker,&QThread::finished,this,[this,stop,result,why] {
         if (stop!=cancelled_ || stop->load() || phase_!=Phase::kRosterDisk) return;
         if (!*result || (*result)->handles.size()>p::kPairedWholeRosterLimit) {
-            fail(QStringLiteral("实例账号资料不可用")); return;
+            const QString detail = why->empty()
+                ? QStringLiteral("实例账号资料不可用")
+                : QStringLiteral("实例账号资料不可用（%1）").arg(QString::fromStdString(*why));
+            fail(detail); return;
         }
         roster_=std::move(**result);
         auto request=message(p::PairedWholeOp::kOpen); request.accounts=roster_.handles;

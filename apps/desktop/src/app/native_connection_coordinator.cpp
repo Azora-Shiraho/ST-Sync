@@ -255,6 +255,9 @@ void NativeConnectionCoordinator::startWhole() {
 #if defined(STSYNC_ENABLE_PAIRED_WHOLE)
     auto* session=m_dialog?m_dialog->authenticatedSession():nullptr;
     const auto denied=[this](QString message) {
+        if(!m_wholeTaskId.isEmpty()) {
+            emit pairedSyncTaskUpdated(m_wholeTaskId, QStringLiteral("failed"), message, true, false, false);
+        }
         if(m_pairedSyncPage){PairedSyncViewState v;v.phase=PairedSyncPhase::kBlocked;
             v.message=std::move(message);m_pairedSyncPage->setPairedSyncView(v);}
     };
@@ -267,7 +270,10 @@ void NativeConnectionCoordinator::startWhole() {
         auto state=m_runner->status(); return state.state==InstanceState::kStopped&&
             !state.process_live&&!state.service_reachable&&m_runner->spec()->port!=0;
     };
-    const auto showChecking=[this](QString message) {
+    const auto showChecking=[this](QString phase, QString message) {
+        if(!m_wholeTaskId.isEmpty()) {
+            emit pairedSyncTaskUpdated(m_wholeTaskId, phase, message, false, false, false);
+        }
         if(m_pairedSyncPage){
             PairedSyncViewState v;
             v.phase=PairedSyncPhase::kChecking;
@@ -325,11 +331,33 @@ void NativeConnectionCoordinator::startWhole() {
                        view.phase==PairedSyncPhase::kConflicts)m_wholeRelease=false;
                     else if(view.phase==PairedSyncPhase::kCompleted||view.phase==PairedSyncPhase::kBlocked||
                             view.phase==PairedSyncPhase::kRetry)m_wholeRelease=true;
+                    if(!m_wholeTaskId.isEmpty()) {
+                        QString phaseStr;
+                        bool done = false, ok = false, cancelled = false;
+                        switch (view.phase) {
+                        case PairedSyncPhase::kChecking: phaseStr = QStringLiteral("checking"); break;
+                        case PairedSyncPhase::kConflicts: phaseStr = QStringLiteral("conflicts"); break;
+                        case PairedSyncPhase::kApplying: phaseStr = QStringLiteral("applying"); break;
+                        case PairedSyncPhase::kCompleted: phaseStr = QStringLiteral("complete"); done = true; ok = true; break;
+                        case PairedSyncPhase::kRetry:
+                        case PairedSyncPhase::kBlocked:
+                            phaseStr = QStringLiteral("failed");
+                            done = true;
+                            cancelled = view.message.contains(QStringLiteral("已取消"));
+                            break;
+                        default: break;
+                        }
+                        if (!phaseStr.isEmpty()) {
+                            const QString msg = !view.message.isEmpty() ? view.message
+                                : (ok ? QStringLiteral("双向同步已完成") : QString());
+                            emit pairedSyncTaskUpdated(m_wholeTaskId, phaseStr, msg, done, ok, cancelled);
+                        }
+                    }
                     if(m_pairedSyncPage)m_pairedSyncPage->setPairedSyncView(view);
                 })){m_wholeRelease=true; denied(QStringLiteral("同步范围已变化"));return;}
         }
         m_wholeRelease=false;
-        showChecking(QStringLiteral("正在停止手机酒馆并检查同步内容…"));
+        showChecking(QStringLiteral("checking"), QStringLiteral("正在停止手机酒馆并检查同步内容…"));
         if(!m_wholeJob->retry()&&!m_wholeJob->start())m_wholeRelease=true;
     };
 
@@ -343,11 +371,12 @@ void NativeConnectionCoordinator::startWhole() {
            QMessageBox::Ok|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Ok)return;
     }
     if(!same||same!=m_dialog->authenticatedSession()) return;
+    m_wholeTaskId = QStringLiteral("paired-sync:%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces).left(8));
     if(stopped() && m_runner->can_reconfigure()){
         launchAfterStopped(same, spec);
         return;
     }
-    showChecking(QStringLiteral("正在自动停止电脑酒馆…"));
+    showChecking(QStringLiteral("stopping"), QStringLiteral("正在自动停止电脑酒馆…"));
     if(!m_runner->stop_pending()) {
         m_runner->request_stop(true, 8000);
     }
