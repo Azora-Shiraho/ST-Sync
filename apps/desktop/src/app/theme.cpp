@@ -622,8 +622,9 @@ QString Theme::styleSheet() const {
     QString sheet;
     sheet += QStringLiteral("QMainWindow, QDialog { background: %1; }\n").arg(hex(t.window));
     sheet += QStringLiteral("QToolTip { background: %1; color: %2; border: 1px solid %3;"
-                            " padding: 4px 6px; border-radius: %4; }\n")
-                 .arg(hex(t.surfaceRaised), hex(t.textPrimary), hex(t.borderStrong), radius);
+                            " padding: 3px 7px; border-radius: 0px; font-size: %4px; }\n")
+                 .arg(hex(t.surfaceRaised), hex(t.textPrimary), hex(t.borderStrong))
+                 .arg(scaled(12.0));
 
     // Text inputs and pickers.
     const QStringList inputTypes = {
