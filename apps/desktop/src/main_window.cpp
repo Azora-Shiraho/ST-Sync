@@ -818,7 +818,22 @@ void MainWindow::buildUi() {
         showPageByKey(QStringLiteral("sync"));
     });
     auto updateLastSyncFooter = [this] {
-        const qint64 epoch = AppSettings::instance().lastSyncEpochSecs();
+        qint64 epoch = AppSettings::instance().lastSyncEpochSecs();
+        // Also scan real persisted sync baselines on disk so previous syncs are reflected immediately.
+        const QDir wholeRoot(QDir(app_state_directory(QStandardPaths::AppLocalDataLocation))
+                                 .filePath(QStringLiteral("native/whole-sync")));
+        if (wholeRoot.exists()) {
+            const QFileInfoList mappings = wholeRoot.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+            for (const QFileInfo& mappingDir : mappings) {
+                const QDir baselinesDir(QDir(mappingDir.absoluteFilePath())
+                                            .filePath(QStringLiteral(".stsync/baselines")));
+                if (!baselinesDir.exists()) continue;
+                const QFileInfoList files = baselinesDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
+                for (const QFileInfo& f : files) {
+                    epoch = qMax(epoch, f.lastModified().toSecsSinceEpoch());
+                }
+            }
+        }
         if (epoch <= 0) {
             m_sidebar->setLastSyncText(QStringLiteral("尚未同步"));
             return;

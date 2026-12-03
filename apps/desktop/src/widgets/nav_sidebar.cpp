@@ -89,13 +89,18 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     m_primaryGroup->setAttribute(Qt::WA_TransparentForMouseEvents);
     m_preferencesGroup->setAttribute(Qt::WA_TransparentForMouseEvents);
 
-    // Quiet footer: shows the last sync timestamp as a subtle clickable link to the Sync page.
+    // Single-row compact footer: quiet last-sync shortcut on the left, compact Settings gear button on the right.
     m_footer = new QWidget(this);
-    auto* footerLayout = new QVBoxLayout(m_footer);
-    footerLayout->setContentsMargins(theme.scaled(theme.tokens().spaceMd), 0,
-                                     theme.scaled(theme.tokens().spaceMd),
-                                     theme.scaled(theme.tokens().spaceMd));
-    footerLayout->setSpacing(0);
+    auto* footerOuter = new QVBoxLayout(m_footer);
+    footerOuter->setContentsMargins(theme.scaled(theme.tokens().spaceMd), 0,
+                                    theme.scaled(theme.tokens().spaceMd),
+                                    theme.scaled(theme.tokens().spaceSm));
+    footerOuter->setSpacing(theme.scaled(theme.tokens().spaceXs));
+    footerOuter->addWidget(new Divider(m_footer));
+
+    auto* footerRow = new QHBoxLayout();
+    footerRow->setContentsMargins(0, 0, 0, 0);
+    footerRow->setSpacing(theme.scaled(theme.tokens().spaceXs));
 
     auto* lastSyncBtn = new QPushButton(QStringLiteral("尚未同步"), m_footer);
     lastSyncBtn->setFlat(true);
@@ -104,7 +109,21 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     lastSyncBtn->setAccessibleName(QStringLiteral("上次同步时间"));
     connect(lastSyncBtn, &QAbstractButton::clicked, this, &SidebarNav::lastSyncClicked);
     m_lastSyncButton = lastSyncBtn;
-    footerLayout->addWidget(lastSyncBtn);
+    footerRow->addWidget(lastSyncBtn, 1, Qt::AlignVCenter);
+
+    m_settingsButton = new Button(QString(), m_footer);
+    m_settingsButton->setVariant(Button::Variant::kGhost);
+    m_settingsButton->setIcon(Icon::kNavigationSettings);
+    m_settingsButton->setIconOnly(true);
+    m_settingsButton->setCompact(true);
+    m_settingsButton->setTooltipAndName(QStringLiteral("设置"));
+    connect(m_settingsButton, &QAbstractButton::clicked, this, [this] {
+        if (m_items.size() > 3) {
+            setCurrentIndex(3);
+        }
+    });
+    footerRow->addWidget(m_settingsButton, 0, Qt::AlignVCenter);
+    footerOuter->addLayout(footerRow);
     layout->addWidget(m_footer);
     updateProfileElide();
 
@@ -185,8 +204,14 @@ void SidebarNav::setCurrentIndex(int index) {
         return;
     }
     m_current = clamped;
-    m_indicator.setImmediate(Theme::instance().reduceMotion());
-    m_indicator.animateTo(static_cast<double>(m_current));
+    if (m_current < 3) {
+        m_indicator.setImmediate(Theme::instance().reduceMotion());
+        m_indicator.animateTo(static_cast<double>(m_current));
+    }
+    if (m_settingsButton != nullptr) {
+        m_settingsButton->setVariant(m_current == 3 ? Button::Variant::kSubtle
+                                                    : Button::Variant::kGhost);
+    }
     update();
     emit currentChanged(m_current);
 }
@@ -208,7 +233,7 @@ void SidebarNav::updateProfileElide() {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     m_lastSyncButton->setFont(theme.fontCaption());
-    const int padL = theme.scaled(t.spaceMd);
+    const int padL = theme.scaled(6.0);
     const int padV = theme.scaled(4.0);
     m_lastSyncButton->setStyleSheet(
         QStringLiteral("QPushButton { text-align: left; border: none; background: transparent; "
@@ -225,26 +250,24 @@ void SidebarNav::relayoutItems() {
     const ThemeTokens& t = theme.tokens();
     const int margin = theme.scaled(t.spaceMd);
     const int headerH = m_header != nullptr ? qMax(m_header->height(), m_header->sizeHint().height()) : 0;
-    const int footerH = (m_footer != nullptr && m_footer->isVisible())
-                            ? qMax(m_footer->height(), m_footer->sizeHint().height())
-                            : 0;
-    const int footerTop = height() - footerH;
     double top = headerH + theme.scaled(t.spaceSm);
     const double itemHeight = theme.scaled(t.navItemHeight);
     m_primaryGroup->hide();
     m_preferencesGroup->hide();
     const double firstTop = top;
+    const int topCount = qMin(3, static_cast<int>(m_items.size()));
     for (int index = 0; index < m_items.size(); ++index) {
         Item& item = m_items[index];
-        if (index == 3) {
-            const double bottomAnchor = footerTop - itemHeight - theme.scaled(t.spaceXs);
-            top = qMax(top + theme.scaled(t.spaceLg), bottomAnchor);
+        if (index < topCount) {
+            item.rect = QRectF(margin, top, qMax(0, width() - 2 * margin), itemHeight - 4.0);
+            top += itemHeight;
+        } else {
+            // Index 3 (设置) is rendered as the compact gear icon button in m_footer.
+            item.rect = QRectF();
         }
-        item.rect = QRectF(margin, top, qMax(0, width() - 2 * margin), itemHeight - 4.0);
-        top += itemHeight;
     }
     m_itemArea = QRectF(margin, firstTop,
-                        qMax(0, width() - 2 * margin), qMax(0.0, static_cast<double>(footerTop) - firstTop));
+                        qMax(0, width() - 2 * margin), qMax(0.0, top - firstTop));
 }
 
 double SidebarNav::itemTop(int index) const {
@@ -287,24 +310,18 @@ void SidebarNav::paintEvent(QPaintEvent* event) {
     painter.fillRect(rect(), sidebarTone);
     painter.fillRect(QRect(width() - 1, 0, 1, height()), t.border);
 
-    // Subtle hairline separator above bottom-anchored 设置.
-    if (m_items.size() > 3) {
-        const double sepY = m_items[3].rect.top() - theme.scaled(theme.tokens().spaceSm);
-        painter.fillRect(QRectF(m_itemArea.left() + 6.0, sepY, qMax(0.0, m_itemArea.width() - 12.0), 1.0),
-                         t.border);
-    }
-
-    // Selection indicator: one spring-driven tinted pill.
-    if (!m_items.isEmpty()) {
+    // Selection indicator: one spring-driven tinted pill for the top workspace items.
+    const int topCount = qMin(3, static_cast<int>(m_items.size()));
+    if (topCount > 0 && m_current < topCount) {
         const double itemHeight = theme.scaled(t.navItemHeight);
-        const double y = indicatorTop(m_indicatorIndex);
+        const double y = indicatorTop(qMin(m_indicatorIndex, static_cast<double>(topCount - 1)));
         const QRectF indicator(m_itemArea.left(), y, m_itemArea.width(), itemHeight - 4.0);
         painter.setPen(Qt::NoPen);
         painter.setBrush(t.accentSoft);
         painter.drawRoundedRect(indicator, t.radiusControl, t.radiusControl);
     }
 
-    for (int i = 0; i < m_items.size(); ++i) {
+    for (int i = 0; i < topCount; ++i) {
         const Item& item = m_items[i];
         if (!event->region().intersects(item.rect.toAlignedRect().adjusted(-2, -2, 2, 2))) continue;
         const bool selected = i == m_current;

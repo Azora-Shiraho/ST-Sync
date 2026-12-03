@@ -85,6 +85,7 @@ private:
     Label* m_primaryGroup = nullptr;
     Label* m_preferencesGroup = nullptr;
     QAbstractButton* m_lastSyncButton = nullptr;
+    Button* m_settingsButton = nullptr;
     QRectF m_itemArea;
 };
 
