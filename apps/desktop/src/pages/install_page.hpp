@@ -106,9 +106,9 @@ private:
     QString restoreServiceAfterMaintenance(bool updateSucceeded);
 
     QWidget* m_lockedCard = nullptr;
-    StatusPill* m_lockedTypePill = nullptr;
+    Label* m_lockedTitle = nullptr;
+    Label* m_lockedSubtitle = nullptr;
     Label* m_lockedPathValue = nullptr;
-    Label* m_lockedVersionValue = nullptr;
     Label* m_lockedNetworkValue = nullptr;
     Button* m_updateButton = nullptr;
     Button* m_reconfigureButton = nullptr;
@@ -128,8 +128,6 @@ private:
     FormField* m_pathField = nullptr;
     FormField* m_modeField = nullptr;
     FormField* m_branchField = nullptr;
-    StatusPill* m_nodePill = nullptr;
-    StatusPill* m_gitPill = nullptr;
     Label* m_nodePath = nullptr;
     Label* m_gitPath = nullptr;
     StatusPill* m_detectionPill = nullptr;

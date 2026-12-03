@@ -216,9 +216,9 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
         m_steps.append(entry);
     }
 
-    buildRuntimeCard(container, content);
     buildLockedCard(container, content);
     buildReconfigureCard(container, content);
+    buildRuntimeCard(container, content);
 
     m_blockers = new Label(QString(), TextRole::kDanger, container);
     m_blockers->setWordWrap(true);
@@ -243,69 +243,70 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
     const ThemeTokens& t = theme.tokens();
     auto* section = new Card(container);
     auto* body = section->body();
-    auto* refreshBtn = new Button(QStringLiteral("检测"), section);
+    auto* refreshBtn = new Button(QStringLiteral("重新检测"), section);
     refreshBtn->setVariant(Button::Variant::kGhost);
     refreshBtn->setIcon(Icon::kRefresh);
     refreshBtn->setCompact(true);
     connect(refreshBtn, &QAbstractButton::clicked, this, [this] {
         refreshRuntimeTools();
-        ToastHost::show(this, QStringLiteral("运行环境已刷新"), QString(), ToastTone::kInfo);
+        ToastHost::show(this, QStringLiteral("运行依赖已刷新"), QString(), ToastTone::kInfo);
     });
-    body->addWidget(new SectionHeader(QStringLiteral("运行环境"), QString(), refreshBtn, section));
-    body->addWidget(new Divider(section));
+    body->addWidget(new SectionHeader(QStringLiteral("运行依赖"), QString(), refreshBtn, section));
 
-    auto addToolRow = [&](const QString& name, Label** detailOut, StatusPill** pillOut) {
-        auto* row = new QWidget(section);
+    const int labelWidth = theme.scaled(96.0);
+    auto* rowsBox = new QWidget(section);
+    auto* rowsLayout = new QVBoxLayout(rowsBox);
+    rowsLayout->setContentsMargins(0, theme.scaled(4.0), 0, 0);
+    rowsLayout->setSpacing(theme.scaled(10.0));
+
+    auto addToolRow = [&](const QString& name, Label** detailOut) {
+        auto* row = new QWidget(rowsBox);
         auto* rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(0, theme.scaled(4.0), 0, theme.scaled(4.0));
+        rowLayout->setContentsMargins(0, 0, 0, 0);
         rowLayout->setSpacing(theme.scaled(t.spaceMd));
 
-        auto* leftCol = new QVBoxLayout();
-        leftCol->setContentsMargins(0, 0, 0, 0);
-        leftCol->setSpacing(theme.scaled(2.0));
         auto* titleLbl = new Label(name, TextRole::kBody, row);
         QFont f = theme.fontBody();
-        f.setWeight(QFont::DemiBold);
+        f.setWeight(QFont::Medium);
         titleLbl->setFont(f);
-        leftCol->addWidget(titleLbl);
-        *detailOut = new Label(QString(), TextRole::kCaption, row);
-        (*detailOut)->setSelectable(true);
-        leftCol->addWidget(*detailOut);
-        rowLayout->addLayout(leftCol, 1);
+        titleLbl->setFixedWidth(labelWidth);
+        rowLayout->addWidget(titleLbl, 0, Qt::AlignVCenter);
 
-        *pillOut = new StatusPill(row);
-        rowLayout->addWidget(*pillOut, 0, Qt::AlignVCenter);
-        body->addWidget(row);
+        *detailOut = new Label(QString(), TextRole::kSecondary, row);
+        (*detailOut)->setSelectable(true);
+        (*detailOut)->setWordWrap(true);
+        rowLayout->addWidget(*detailOut, 1, Qt::AlignVCenter);
+        rowsLayout->addWidget(row);
     };
-    addToolRow(QStringLiteral("Node.js"), &m_nodePath, &m_nodePill);
-    body->addWidget(new Divider(section));
-    addToolRow(QStringLiteral("Git"), &m_gitPath, &m_gitPill);
+    addToolRow(QStringLiteral("Node.js"), &m_nodePath);
+    addToolRow(QStringLiteral("Git"), &m_gitPath);
+    body->addWidget(rowsBox);
 
     content->insertWidget(qMax(0, content->count() - 1), section);
 }
 
 void InstallPage::refreshRuntimeTools() {
-    auto updateTool = [](ToolKind kind, Label* detail, StatusPill* pill) {
+    auto updateTool = [](ToolKind kind, Label* detail) {
         ToolQuery query;
         query.kind = kind;
         const ToolInfo info = locate_tool(query);
         if (info.ok()) {
             const QString ver = text_from_utf8(info.version);
             const QString exe = text_from_utf8(path_to_utf8(info.executable));
+            detail->setRole(TextRole::kSecondary);
             detail->setText(ver.isEmpty() ? exe : ver);
             detail->setToolTip(exe);
-            pill->setStatus(Icon::kCheck, QStringLiteral("已就绪"), StatusPill::Tone::kSuccess);
         } else {
-            detail->setText(QStringLiteral("未检测到"));
+            detail->setRole(TextRole::kWarning);
+            detail->setText(QStringLiteral("未检测到，请先安装后再继续"));
             detail->setToolTip(QString());
-            pill->setStatus(Icon::kAlert, QStringLiteral("未安装"), StatusPill::Tone::kWarning);
         }
     };
-    if (m_nodePath != nullptr && m_nodePill != nullptr) {
-        updateTool(ToolKind::kNode, m_nodePath, m_nodePill);
+    if (m_nodePath != nullptr) {
+        updateTool(ToolKind::kNode, m_nodePath);
     }
-    if (m_gitPath != nullptr && m_gitPill != nullptr) {
-        updateTool(ToolKind::kGit, m_gitPath, m_gitPill);
+    if (m_gitPath != nullptr) {
+        updateTool(ToolKind::kGit, m_gitPath);
     }
 }
 
@@ -316,15 +317,26 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     auto* body = card->body();
     m_lockedCard = card;
 
-    m_lockedTypePill = new StatusPill(card);
-    body->addWidget(new SectionHeader(QStringLiteral("当前酒馆"), QString(), m_lockedTypePill, card));
-    body->addWidget(new Divider(card));
+    auto* headerBox = new QWidget(card);
+    auto* headerLayout = new QVBoxLayout(headerBox);
+    headerLayout->setContentsMargins(0, 0, 0, 0);
+    headerLayout->setSpacing(theme.scaled(3.0));
+    m_lockedTitle = new Label(QStringLiteral("SillyTavern"), TextRole::kSection, headerBox);
+    m_lockedSubtitle = new Label(QString(), TextRole::kSecondary, headerBox);
+    headerLayout->addWidget(m_lockedTitle);
+    headerLayout->addWidget(m_lockedSubtitle);
+    body->addWidget(headerBox);
 
-    const int labelWidth = theme.scaled(104.0);
+    const int labelWidth = theme.scaled(96.0);
+    auto* metaBox = new QWidget(card);
+    auto* metaLayout = new QVBoxLayout(metaBox);
+    metaLayout->setContentsMargins(0, theme.scaled(4.0), 0, theme.scaled(4.0));
+    metaLayout->setSpacing(theme.scaled(10.0));
+
     auto addKvRow = [&](const QString& key, QWidget* valueWidget, QWidget* trailing = nullptr) {
-        auto* row = new QWidget(card);
+        auto* row = new QWidget(metaBox);
         auto* rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(0, theme.scaled(4.0), 0, theme.scaled(4.0));
+        rowLayout->setContentsMargins(0, 0, 0, 0);
         rowLayout->setSpacing(theme.scaled(t.spaceMd));
         auto* keyLbl = new Label(key, TextRole::kSecondary, row);
         keyLbl->setFixedWidth(labelWidth);
@@ -335,33 +347,23 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
             trailing->setParent(row);
             rowLayout->addWidget(trailing, 0, Qt::AlignVCenter);
         }
-        body->addWidget(row);
+        metaLayout->addWidget(row);
     };
 
-    m_lockedPathValue = new Label(QString(), TextRole::kBody, card);
+    m_lockedPathValue = new Label(QString(), TextRole::kBody, metaBox);
     m_lockedPathValue->setSelectable(true);
     m_lockedPathValue->setWordWrap(true);
-    addKvRow(QStringLiteral("实例目录"), m_lockedPathValue);
-    body->addWidget(new Divider(card));
+    addKvRow(QStringLiteral("安装目录"), m_lockedPathValue);
 
-    m_lockedVersionValue = new Label(QString(), TextRole::kBody, card);
-    {
-        QFont vf = theme.fontBody();
-        vf.setWeight(QFont::DemiBold);
-        m_lockedVersionValue->setFont(vf);
-    }
-    m_lockedVersionValue->setSelectable(true);
-    addKvRow(QStringLiteral("当前版本"), m_lockedVersionValue);
-    body->addWidget(new Divider(card));
-
-    m_lockedNetworkValue = new Label(QString(), TextRole::kBody, card);
-    auto* netBtn = new Button(QStringLiteral("网络设置"), card);
+    m_lockedNetworkValue = new Label(QString(), TextRole::kBody, metaBox);
+    auto* netBtn = new Button(QStringLiteral("网络设置"), metaBox);
     netBtn->setVariant(Button::Variant::kGhost);
     netBtn->setIcon(Icon::kArrowRight);
     netBtn->setCompact(true);
     connect(netBtn, &QAbstractButton::clicked, this, &InstallPage::networkSettingsRequested);
     addKvRow(QStringLiteral("下载源与代理"), m_lockedNetworkValue, netBtn);
 
+    body->addWidget(metaBox);
     body->addWidget(new Divider(card));
 
     auto* actions = new QWidget(card);
@@ -1207,16 +1209,17 @@ void InstallPage::refresh() {
 
     if (locked) {
         const ActiveInstanceInfo info = inspect_active_instance(m_profile);
-        m_lockedTypePill->setStatus(
-            info.isLauncherManaged ? Icon::kFolder : Icon::kCheck,
+        const bool hasVersion = !info.version.isEmpty() && info.version != QStringLiteral("未知");
+        m_lockedTitle->setText(
+            hasVersion ? QStringLiteral("SillyTavern %1").arg(info.version)
+                       : QStringLiteral("SillyTavern"));
+        m_lockedSubtitle->setText(
             info.isLauncherManaged
                 ? QStringLiteral("ST-Launcher 托管")
                 : (info.branch.isEmpty()
-                       ? QStringLiteral("标准 SillyTavern")
-                       : QStringLiteral("标准 SillyTavern · %1").arg(info.branch)),
-            info.isLauncherManaged ? StatusPill::Tone::kInfo : StatusPill::Tone::kSuccess);
+                       ? QStringLiteral("标准安装")
+                       : QStringLiteral("标准安装（%1 分支）").arg(info.branch)));
         m_lockedPathValue->setText(info.instanceDir);
-        m_lockedVersionValue->setText(info.version);
         m_lockedNetworkValue->setText(networkSummary);
 
         m_updateButton->setText(m_running ? QStringLiteral("更新中…") : QStringLiteral("更新酒馆"));
