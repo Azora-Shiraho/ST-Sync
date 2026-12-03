@@ -222,20 +222,23 @@ void SidebarNav::updateProfileElide() {
 
 void SidebarNav::relayoutItems() {
     const Theme& theme = Theme::instance();
-    const int margin = theme.scaled(theme.tokens().spaceMd);
-    const int headerBottom = m_header != nullptr ? m_header->geometry().bottom() : 0;
-    const int footerTop = m_footer != nullptr && m_footer->isVisible() ? m_footer->geometry().top()
-                                                                      : height();
-    double top = headerBottom + theme.scaled(theme.tokens().spaceSm);
-    const double itemHeight = theme.scaled(theme.tokens().navItemHeight);
+    const ThemeTokens& t = theme.tokens();
+    const int margin = theme.scaled(t.spaceMd);
+    const int headerH = m_header != nullptr ? qMax(m_header->height(), m_header->sizeHint().height()) : 0;
+    const int footerH = (m_footer != nullptr && m_footer->isVisible())
+                            ? qMax(m_footer->height(), m_footer->sizeHint().height())
+                            : 0;
+    const int footerTop = height() - footerH;
+    double top = headerH + theme.scaled(t.spaceSm);
+    const double itemHeight = theme.scaled(t.navItemHeight);
     m_primaryGroup->hide();
     m_preferencesGroup->hide();
     const double firstTop = top;
     for (int index = 0; index < m_items.size(); ++index) {
         Item& item = m_items[index];
         if (index == 3) {
-            const double bottomAnchor = footerTop - itemHeight - theme.scaled(theme.tokens().spaceXs);
-            top = qMax(top + theme.scaled(theme.tokens().spaceLg), bottomAnchor);
+            const double bottomAnchor = footerTop - itemHeight - theme.scaled(t.spaceXs);
+            top = qMax(top + theme.scaled(t.spaceLg), bottomAnchor);
         }
         item.rect = QRectF(margin, top, qMax(0, width() - 2 * margin), itemHeight - 4.0);
         top += itemHeight;
