@@ -390,6 +390,7 @@ void Button::setSpinning(bool spinning) {
     m_spinCoasting = false;
     if (Theme::instance().reduceMotion()) {
         m_spinAngle = 0.0;
+        m_spinBlend = m_spinning ? 1.0 : 0.0;
         if (m_spinTimer != nullptr) m_spinTimer->stop();
         update();
         return;
@@ -398,22 +399,30 @@ void Button::setSpinning(bool spinning) {
         m_spinTimer = new QTimer(this);
         m_spinTimer->setInterval(16);
         connect(m_spinTimer, &QTimer::timeout, this, [this] {
-            // Track elapsed seconds for smooth continuous non-linear arc animation.
+            // Advance elapsed time for the spinning arc and smoothly blend 0 <-> 1 over ~220ms.
             m_spinAngle += 0.016;
             if (m_spinAngle > 3600.0) {
                 m_spinAngle = std::fmod(m_spinAngle, 1.35);
             }
+            const double blendStep = 16.0 / 220.0;
+            if (m_spinning) {
+                m_spinBlend = std::min(1.0, m_spinBlend + blendStep);
+            } else {
+                m_spinBlend = std::max(0.0, m_spinBlend - blendStep);
+                if (m_spinBlend <= 0.001) {
+                    m_spinBlend = 0.0;
+                    m_spinAngle = 0.0;
+                    m_spinTimer->stop();
+                }
+            }
             update();
         });
     }
-    if (m_spinning) {
+    if (m_spinning && m_spinBlend <= 0.001) {
         m_spinAngle = 0.0;
-        if (!m_spinTimer->isActive()) {
-            m_spinTimer->start();
-        }
-    } else {
-        m_spinAngle = 0.0;
-        m_spinTimer->stop();
+    }
+    if (!m_spinTimer->isActive()) {
+        m_spinTimer->start();
     }
     update();
 }
@@ -535,7 +544,7 @@ void Button::paintEvent(QPaintEvent*) {
     painter.translate(-center);
 
     const bool useVectorRefresh =
-        m_hasIcon && (m_spinning || m_icon == Icon::kSync || m_icon == Icon::kRefresh);
+        m_hasIcon && (m_spinning || m_spinBlend > 0.001 || m_icon == Icon::kSync || m_icon == Icon::kRefresh);
     if (useVectorRefresh) {
         const double iconSize = m_compact ? t.iconSm : t.iconMd;
         const QString label = m_iconOnly ? QString() : text();
@@ -547,14 +556,28 @@ void Button::paintEvent(QPaintEvent*) {
         const double startX = center.x() - totalW / 2.0;
         const QPointF iconCenter(startX + iconSize / 2.0, center.y());
 
-        if (m_spinning) {
+        const double p = std::clamp(m_spinBlend, 0.0, 1.0);
+        const double eased = p < 0.5 ? 4.0 * p * p * p : 1.0 - std::pow(-2.0 * p + 2.0, 3.0) / 2.0;
+
+        // Smooth cross-scale + twist + fade between the centrosymmetric sync icon and the spinning arc.
+        if (eased < 0.995) {
+            painter.save();
+            painter.setOpacity(painter.opacity() * (1.0 - eased));
+            const double syncScale = 1.0 - 0.28 * eased;
+            const double hoverRot = !theme.reduceMotion() ? 45.0 * hover : 0.0;
+            const double twistRot = m_spinning ? (60.0 * eased) : (-45.0 * eased);
+            paintVectorSyncIcon(painter, iconCenter, iconSize * syncScale, hoverRot + twistRot, foreground);
+            painter.restore();
+        }
+        if (eased > 0.005) {
+            painter.save();
+            painter.setOpacity(painter.opacity() * eased);
+            const double spinScale = 0.72 + 0.28 * eased;
             const QColor spinColor = (m_variant == Variant::kPrimary || m_variant == Variant::kDanger)
                                          ? foreground
                                          : t.accent;
-            paintVectorSpinner(painter, iconCenter, iconSize, m_spinAngle, spinColor);
-        } else {
-            const double hoverRot = !theme.reduceMotion() ? 45.0 * hover : 0.0;
-            paintVectorSyncIcon(painter, iconCenter, iconSize, hoverRot, foreground);
+            paintVectorSpinner(painter, iconCenter, iconSize * spinScale, m_spinAngle, spinColor);
+            painter.restore();
         }
         if (!label.isEmpty()) {
             painter.setFont(font);

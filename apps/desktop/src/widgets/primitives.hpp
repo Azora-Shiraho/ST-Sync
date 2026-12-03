@@ -125,6 +125,7 @@ private:
     bool m_spinning = false;
     bool m_spinCoasting = false;
     double m_spinAngle = 0.0;
+    double m_spinBlend = 0.0;
     QTimer* m_spinTimer = nullptr;
     double m_hoverAmount = 0.0;
     double m_pressAmount = 0.0;
