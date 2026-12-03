@@ -260,6 +260,7 @@ private:
     Label* m_pairedSyncDialogSubtitle = nullptr;
     StatusPill* m_pairedSyncDialogPill = nullptr;
     Label* m_pairedSyncDialogStatus = nullptr;
+    QWidget* m_pairedSyncDialogHelp = nullptr;
     Button* m_pairedSyncOpenButton = nullptr;
     void openPairedSyncDialog();
 

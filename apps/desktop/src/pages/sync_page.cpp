@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPair>
+#include <QPainter>
 #include <QPointer>
 #include <QProgressBar>
 #include <QRadioButton>
@@ -843,6 +844,20 @@ void SyncPage::refreshPairedSyncView() {
         m_pairedSyncDialogStatus->setText(dialogMsg);
         m_pairedSyncDialogStatus->setVisible(!dialogMsg.isEmpty());
     }
+    if (m_pairedSyncDialogHelp != nullptr) {
+        const bool showHelp = phase == Phase::kCompleted;
+        m_pairedSyncDialogHelp->setVisible(showHelp);
+        if (showHelp) {
+            const bool hasHeld = m_pairedSyncState.message.contains(QStringLiteral("部分资料保留"));
+            m_pairedSyncDialogHelp->setToolTip(
+                hasHeld
+                    ? QStringLiteral("以下内容未纳入本次同步，保留在各自本机：\n"
+                                     "• 缓存与运行产物：backups、vectors、thumbnails、_storage、node_modules、隐藏文件\n"
+                                     "• 当前尚未纳入白名单的扩展或非标准子目录")
+                    : QStringLiteral("已自动跳过本机缓存与运行产物：\n"
+                                     "backups、vectors、thumbnails、_storage、node_modules、隐藏文件"));
+        }
+    }
     const bool isError = !isCancelled && (phase == Phase::kBlocked || phase == Phase::kRetry);
     const bool isBusy = phase == Phase::kChecking || phase == Phase::kApplying;
     const bool isDone = phase == Phase::kCompleted;
@@ -1075,10 +1090,44 @@ QWidget* SyncPage::buildHomeView() {
     auto* dlgCard = new Card(dlgContent);
     dlgCard->setElevated(true);
     auto* dlgCardBody = dlgCard->body();
-    m_pairedSyncDialogStatus = new Label(QString(), TextRole::kBody, dlgCard);
+    auto* dlgStatusRow = new QWidget(dlgCard);
+    auto* dlgStatusLayout = new QHBoxLayout(dlgStatusRow);
+    dlgStatusLayout->setContentsMargins(0, 0, 0, 0);
+    dlgStatusLayout->setSpacing(theme.scaled(6.0));
+    m_pairedSyncDialogStatus = new Label(QString(), TextRole::kBody, dlgStatusRow);
     m_pairedSyncDialogStatus->setTextFormat(Qt::PlainText);
     m_pairedSyncDialogStatus->setWordWrap(true);
-    dlgCardBody->addWidget(m_pairedSyncDialogStatus);
+    dlgStatusLayout->addWidget(m_pairedSyncDialogStatus, 1);
+
+    // Static circle '?' help icon (intentionally zero hover animation) showing skipped items on hover.
+    class StaticHelpIcon final : public QWidget {
+    public:
+        explicit StaticHelpIcon(QWidget* parent = nullptr) : QWidget(parent) {
+            const int sz = Theme::instance().scaled(18.0);
+            setFixedSize(sz, sz);
+            setAttribute(Qt::WA_AlwaysShowToolTips, true);
+        }
+    protected:
+        void paintEvent(QPaintEvent*) override {
+            const ThemeTokens& t = Theme::instance().tokens();
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            const QRectF r = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
+            QPen pen(t.textSecondary, 1.4);
+            painter.setPen(pen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawEllipse(r);
+            QFont f = Theme::instance().fontCaption();
+            f.setWeight(QFont::DemiBold);
+            painter.setFont(f);
+            painter.setPen(t.textSecondary);
+            painter.drawText(r, Qt::AlignCenter, QStringLiteral("?"));
+        }
+    };
+    m_pairedSyncDialogHelp = new StaticHelpIcon(dlgStatusRow);
+    m_pairedSyncDialogHelp->hide();
+    dlgStatusLayout->addWidget(m_pairedSyncDialogHelp, 0, Qt::AlignVCenter);
+    dlgCardBody->addWidget(dlgStatusRow);
 
     m_pairedSyncProgress = new QProgressBar(dlgCard);
     m_pairedSyncProgress->setRange(0, 0);
