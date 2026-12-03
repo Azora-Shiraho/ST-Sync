@@ -392,44 +392,17 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     auto* body = card->body();
     m_profileCard = card;
     body->addWidget(new SectionHeader(
-        QStringLiteral("目录档案"),
+        QStringLiteral("同步范围"),
         QString(),
         nullptr, card));
 
+    // Keep hidden fields for profile name/root state & self-check compatibility;
+    // directory management lives on the Environment page and desktop uses a single profile.
     m_profileNameEdit = new QLineEdit(card);
-    m_profileNameEdit->setPlaceholderText(QStringLiteral("主资料空间"));
-    m_profileNameEdit->setAccessibleName(QStringLiteral("档案名称"));
-    m_profileNameEdit->setFixedWidth(controlWidth);
-    connect(m_profileNameEdit, &QLineEdit::textEdited, this, [this] { computeProfile(); });
-    body->addWidget(settingRow(QStringLiteral("档案名称"), QString(), m_profileNameEdit, card));
-
-    // Keep hidden line edit for internal profile path state / self-check compatibility;
-    // render the read-only path honestly as selectable text rather than a fake input box.
+    m_profileNameEdit->hide();
     m_profilePathEdit = new QLineEdit(card);
     m_profilePathEdit->setReadOnly(true);
     m_profilePathEdit->hide();
-
-    auto* pathRow = new QWidget(card);
-    auto* pathRowLayout = new QHBoxLayout(pathRow);
-    pathRowLayout->setContentsMargins(0, 0, 0, 0);
-    pathRowLayout->setSpacing(theme.scaled(t.spaceLg));
-    auto* pathTextCol = new QVBoxLayout();
-    pathTextCol->setContentsMargins(0, 0, 0, 0);
-    pathTextCol->setSpacing(theme.scaled(2.0));
-    pathTextCol->addWidget(new Label(QStringLiteral("资料目录"), TextRole::kBody, pathRow));
-    m_profilePathDisplay = new Label(QString(), TextRole::kCaption, pathRow);
-    m_profilePathDisplay->setSelectable(true);
-    m_profilePathDisplay->setWordWrap(true);
-    pathTextCol->addWidget(m_profilePathDisplay);
-    pathRowLayout->addLayout(pathTextCol, 1);
-    auto* reconfigureBtn = new Button(QStringLiteral("更换或重装…"), pathRow);
-    reconfigureBtn->setVariant(Button::Variant::kSecondary);
-    reconfigureBtn->setIcon(Icon::kFolder);
-    reconfigureBtn->setCompact(true);
-    connect(reconfigureBtn, &QAbstractButton::clicked, this,
-            &SettingsPage::reconfigureTavernRequested);
-    pathRowLayout->addWidget(reconfigureBtn, 0, Qt::AlignVCenter);
-    body->addWidget(pathRow);
 
     m_profilePathError = new Label(QString(), TextRole::kDanger, card);
     m_profilePathError->setWordWrap(true);
@@ -437,7 +410,9 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_profilePathError->hide();
     body->addWidget(m_profilePathError);
 
+    // Only shown when the data space contains 2+ SillyTavern instances.
     auto* instRow = new QWidget(card);
+    m_activeInstanceRow = instRow;
     auto* instLayout = new QHBoxLayout(instRow);
     instLayout->setContentsMargins(0, 0, 0, 0);
     instLayout->setSpacing(theme.scaled(t.spaceLg));
@@ -445,7 +420,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     instTextCol->setContentsMargins(0, 0, 0, 0);
     instTextCol->setSpacing(theme.scaled(2.0));
     instTextCol->addWidget(new Label(QStringLiteral("活动实例"), TextRole::kBody, instRow));
-    m_activeInstanceHint = new Label(QStringLiteral("启动、停止与版本核对以此为准"), TextRole::kCaption, instRow);
+    m_activeInstanceHint = new Label(QStringLiteral("启动、停止与同步以此实例为准"), TextRole::kCaption, instRow);
     m_activeInstanceHint->setWordWrap(true);
     instTextCol->addWidget(m_activeInstanceHint);
     instLayout->addLayout(instTextCol, 1);
@@ -455,22 +430,10 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     connect(m_activeInstanceBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) { computeProfile(); });
     instLayout->addWidget(m_activeInstanceBox, 0, Qt::AlignVCenter);
+    instRow->hide();
     body->addWidget(instRow);
 
-    auto* advancedToggle = new Button(QStringLiteral("高级目录映射"), card);
-    advancedToggle->setVariant(Button::Variant::kGhost);
-    advancedToggle->setIcon(Icon::kChevronDown);
-    advancedToggle->setCompact(true);
-    advancedToggle->setCheckable(true);
-    body->addWidget(advancedToggle, 0, Qt::AlignLeft);
-
-    auto* advancedBox = new QWidget(card);
-    advancedBox->hide();
-    auto* advLayout = new QVBoxLayout(advancedBox);
-    advLayout->setContentsMargins(0, theme.scaled(4.0), 0, 0);
-    advLayout->setSpacing(theme.scaled(t.spaceMd));
-
-    m_scopeControl = new SegmentedControl(advancedBox);
+    m_scopeControl = new SegmentedControl(card);
     m_scopeControl->addSegment(QStringLiteral("仅酒馆"));
     m_scopeControl->addSegment(QStringLiteral("酒馆与附加目录"));
     m_scopeControl->addSegment(QStringLiteral("整个资料空间"));
@@ -481,9 +444,9 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
         applyScopeVisibility();
         computeProfile();
     });
-    advLayout->addWidget(settingRow(QStringLiteral("同步范围"), QString(), m_scopeControl, advancedBox));
+    body->addWidget(settingRow(QStringLiteral("范围模式"), QString(), m_scopeControl, card));
 
-    m_extrasBox = new QWidget(advancedBox);
+    m_extrasBox = new QWidget(card);
     m_extrasLayout = new QVBoxLayout(m_extrasBox);
     m_extrasLayout->setContentsMargins(0, 0, 0, 0);
     m_extrasLayout->setSpacing(theme.scaled(t.spaceSm));
@@ -502,12 +465,19 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     extraActionLayout->addWidget(addExtra);
     extraActionLayout->addStretch(1);
     m_extrasLayout->addWidget(extraActions);
-    advLayout->addWidget(m_extrasBox);
+    body->addWidget(m_extrasBox);
 
-    advLayout->addWidget(new Label(QStringLiteral("映射列表"), TextRole::kSecondary, advancedBox));
-    m_mappingsBox = new QWidget(advancedBox);
+    auto* mappingToggle = new Button(QStringLiteral("本机目录比较映射（旧工具）"), card);
+    mappingToggle->setVariant(Button::Variant::kGhost);
+    mappingToggle->setIcon(Icon::kChevronDown);
+    mappingToggle->setCompact(true);
+    mappingToggle->setCheckable(true);
+    body->addWidget(mappingToggle, 0, Qt::AlignLeft);
+
+    m_mappingsBox = new QWidget(card);
+    m_mappingsBox->hide();
     m_mappingsLayout = new QVBoxLayout(m_mappingsBox);
-    m_mappingsLayout->setContentsMargins(0, 0, 0, 0);
+    m_mappingsLayout->setContentsMargins(0, theme.scaled(4.0), 0, 0);
     m_mappingsLayout->setSpacing(theme.scaled(t.spaceMd));
     auto* mappingActions = new QWidget(m_mappingsBox);
     auto* mappingActionLayout = new QHBoxLayout(mappingActions);
@@ -524,13 +494,12 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     mappingActionLayout->addWidget(addMapping);
     mappingActionLayout->addStretch(1);
     m_mappingsLayout->addWidget(mappingActions);
-    advLayout->addWidget(m_mappingsBox);
+    body->addWidget(m_mappingsBox);
 
-    connect(advancedToggle, &QAbstractButton::toggled, this, [advancedToggle, advancedBox](bool checked) {
-        advancedBox->setVisible(checked);
-        advancedToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
+    connect(mappingToggle, &QAbstractButton::toggled, this, [this, mappingToggle](bool checked) {
+        m_mappingsBox->setVisible(checked);
+        mappingToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
     });
-    body->addWidget(advancedBox);
 
     m_validationBlocking = new Label(QString(), TextRole::kDanger, card);
     m_validationBlocking->setWordWrap(true);
@@ -556,7 +525,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     profileActionLayout->setContentsMargins(0, 0, 0, 0);
     profileActionLayout->setSpacing(theme.scaled(t.spaceSm));
     m_saveButton->setParent(profileActions);
-    m_saveButton->setText(QStringLiteral("保存档案设置"));
+    m_saveButton->setText(QStringLiteral("保存同步设置"));
     profileActionLayout->addWidget(m_saveButton);
     profileActionLayout->addStretch(1);
     body->addWidget(profileActions);
@@ -718,9 +687,6 @@ void SettingsPage::refreshProfileEditors() {
     const QString nativePath = QDir::toNativeSeparators(text_from_utf8(m_profile.data_space_root));
     m_profileNameEdit->setText(text_from_utf8(m_profile.display_name));
     m_profilePathEdit->setText(nativePath);
-    if (m_profilePathDisplay != nullptr) {
-        m_profilePathDisplay->setText(nativePath.isEmpty() ? QStringLiteral("未设置目录") : nativePath);
-    }
     if (m_profilePathError != nullptr) {
         m_profilePathError->clear();
         m_profilePathError->hide();
@@ -742,11 +708,8 @@ void SettingsPage::refreshProfileEditors() {
         m_activeInstanceBox->setCurrentIndex(active);
     }
     m_activeInstanceBox->setEnabled(!m_profile.instances.empty());
-    if (m_activeInstanceHint != nullptr) {
-        m_activeInstanceHint->setText(
-            m_profile.instances.empty()
-                ? QStringLiteral("档案还没有实例，请先在首次设置中接管目录")
-                : QStringLiteral("启动、停止与版本核对以此为准"));
+    if (m_activeInstanceRow != nullptr) {
+        m_activeInstanceRow->setVisible(m_profile.instances.size() >= 2);
     }
 
     m_scopeControl->setCurrentIndex(

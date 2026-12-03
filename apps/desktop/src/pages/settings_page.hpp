@@ -105,8 +105,8 @@ private:
     // Directory profile.
     QLineEdit* m_profileNameEdit = nullptr;
     QLineEdit* m_profilePathEdit = nullptr;
-    Label* m_profilePathDisplay = nullptr;
     Label* m_profilePathError = nullptr;
+    QWidget* m_activeInstanceRow = nullptr;
     QComboBox* m_activeInstanceBox = nullptr;
     Label* m_activeInstanceHint = nullptr;
     SegmentedControl* m_scopeControl = nullptr;
