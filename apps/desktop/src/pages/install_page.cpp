@@ -328,7 +328,7 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
         rowLayout->setSpacing(theme.scaled(t.spaceMd));
         auto* keyLbl = new Label(key, TextRole::kSecondary, row);
         keyLbl->setFixedWidth(labelWidth);
-        rowLayout->addWidget(keyLbl, 0, Qt::AlignTop);
+        rowLayout->addWidget(keyLbl, 0, Qt::AlignVCenter);
         valueWidget->setParent(row);
         rowLayout->addWidget(valueWidget, 1, Qt::AlignVCenter);
         if (trailing != nullptr) {
@@ -352,10 +352,6 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     }
     m_lockedVersionValue->setSelectable(true);
     addKvRow(QStringLiteral("当前版本"), m_lockedVersionValue);
-    body->addWidget(new Divider(card));
-
-    m_lockedStrategyValue = new Label(QString(), TextRole::kBody, card);
-    addKvRow(QStringLiteral("更新方式"), m_lockedStrategyValue);
     body->addWidget(new Divider(card));
 
     m_lockedNetworkValue = new Label(QString(), TextRole::kBody, card);
@@ -1213,15 +1209,14 @@ void InstallPage::refresh() {
         const ActiveInstanceInfo info = inspect_active_instance(m_profile);
         m_lockedTypePill->setStatus(
             info.isLauncherManaged ? Icon::kFolder : Icon::kCheck,
-            info.isLauncherManaged ? QStringLiteral("ST-Launcher 托管")
-                                   : QStringLiteral("标准 SillyTavern"),
+            info.isLauncherManaged
+                ? QStringLiteral("ST-Launcher 托管")
+                : (info.branch.isEmpty()
+                       ? QStringLiteral("标准 SillyTavern")
+                       : QStringLiteral("标准 SillyTavern · %1").arg(info.branch)),
             info.isLauncherManaged ? StatusPill::Tone::kInfo : StatusPill::Tone::kSuccess);
         m_lockedPathValue->setText(info.instanceDir);
         m_lockedVersionValue->setText(info.version);
-        m_lockedStrategyValue->setText(
-            info.isLauncherManaged
-                ? QStringLiteral("通过 ST-Launcher 方式原地更新")
-                : QStringLiteral("直接更新官方 SillyTavern（%1）").arg(info.branch));
         m_lockedNetworkValue->setText(networkSummary);
 
         m_updateButton->setText(m_running ? QStringLiteral("更新中…") : QStringLiteral("更新酒馆"));

@@ -653,19 +653,15 @@ void StatusPill::setStatus(Icon icon, const QString& text, Tone tone) {
 
 QSize StatusPill::sizeHint() const {
     const Theme& theme = Theme::instance();
-    const ThemeTokens& t = theme.tokens();
-    const QFontMetricsF metrics(theme.fontCaption());
+    QFont font = theme.fontCaption();
+    font.setWeight(QFont::Medium);
+    const QFontMetricsF metrics(font);
     const int height = theme.scaled(24.0);
-    const int pad = theme.scaled(t.spaceSm);
-    const int iconSize = t.iconSm;
-    const int gap = theme.scaled(5);
-    // The hint must cover what the paint actually needs: the icon, the gap, the
-    // full text advance and one pixel of slack, otherwise the paint elides the
-    // last character even at the hinted width.
+    const int padX = theme.scaled(10.0);
     const int textWidth = m_text.isEmpty()
                               ? 0
-                              : gap + static_cast<int>(std::ceil(metrics.horizontalAdvance(m_text))) + 1;
-    const int width = 2 * pad + iconSize + textWidth;
+                              : static_cast<int>(std::ceil(metrics.horizontalAdvance(m_text))) + 2;
+    const int width = 2 * padX + textWidth;
     return QSize(width, height);
 }
 
@@ -703,20 +699,17 @@ void StatusPill::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
     const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    Q_UNUSED(soft);
+    const double radius = theme.scaled(8.0);
 
-    const double dotSize = theme.scaled(8.0);
-    const double leftPad = theme.scaled(4.0);
-    const QRectF dotRect(r.left() + leftPad, r.center().y() - dotSize / 2.0, dotSize, dotSize);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(tone);
-    painter.drawEllipse(dotRect);
+    painter.setBrush(soft);
+    painter.drawRoundedRect(r, radius, radius);
 
-    const QRectF textRect(dotRect.right() + theme.scaled(6.0), r.top(),
-                          qMax(0.0, r.right() - dotRect.right() - theme.scaled(6.0)), r.height());
-    painter.setFont(theme.fontCaption());
+    QFont font = theme.fontCaption();
+    font.setWeight(QFont::Medium);
+    painter.setFont(font);
     painter.setPen(tone);
-    painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, m_text);
+    painter.drawText(r, Qt::AlignCenter, m_text);
 }
 
 // ---------------------------------------------------------------------------

@@ -190,32 +190,33 @@ protected:
         painter.setPen(borderPen);
         painter.drawRoundedRect(r, radius, radius);
 
-        // Tone dot
-        QColor dotColor = t.info;
+        // Tone accent bar
+        QColor barColor = t.info;
         switch (m_tone) {
             case ToastTone::kSuccess:
-                dotColor = t.success;
+                barColor = t.success;
                 break;
             case ToastTone::kWarning:
-                dotColor = t.warning;
+                barColor = t.warning;
                 break;
             case ToastTone::kDanger:
-                dotColor = t.danger;
+                barColor = t.danger;
                 break;
             case ToastTone::kInfo:
             default:
-                dotColor = t.info;
+                barColor = t.info;
                 break;
         }
-        const double dotSize = theme.scaled(8.0);
-        const double dotX = r.left() + theme.scaled(16.0);
-        const double dotY = r.top() + theme.scaled(19.0);
+        const double barW = theme.scaled(3.5);
+        const double barX = r.left() + theme.scaled(12.0);
+        const double barInsetY = theme.scaled(12.0);
+        const double barH = qMax(static_cast<double>(theme.scaled(16.0)), r.height() - 2.0 * barInsetY);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(dotColor);
-        painter.drawEllipse(QRectF(dotX, dotY, dotSize, dotSize));
+        painter.setBrush(barColor);
+        painter.drawRoundedRect(QRectF(barX, r.top() + barInsetY, barW, barH), barW / 2.0, barW / 2.0);
 
         // Title & detail text
-        const int padLeft = theme.scaled(36.0);
+        const int padLeft = theme.scaled(26.0);
         const int padRight = theme.scaled(36.0);
         const int padTop = theme.scaled(14.0);
         const int textW = qMax(80, width() - padLeft - padRight);

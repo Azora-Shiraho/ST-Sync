@@ -235,25 +235,27 @@ enum class StatusTone { Connected, Waiting, Idle, Error }
 @Composable
 fun StatusPill(text: String, tone: StatusTone) {
     val palette = LocalGlassPalette.current
-    val color = when (tone) {
+    val fg = when (tone) {
         StatusTone.Connected -> palette.success
         StatusTone.Waiting -> palette.warning
         StatusTone.Idle -> palette.textSecondary
         StatusTone.Error -> palette.danger
     }
+    val bg = when (tone) {
+        StatusTone.Idle -> palette.textSecondary.copy(alpha = 0.12f)
+        else -> fg.copy(alpha = 0.14f)
+    }
     Surface(
-        shape = CircleShape,
-        color = if (LocalUiMaterial.current == UiMaterial.Classic) palette.solidSurface else palette.pillBackground,
-        border = androidx.compose.foundation.BorderStroke(1.dp, palette.hairline),
+        shape = RoundedCornerShape(8.dp),
+        color = bg,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(8.dp).background(color, CircleShape))
-            Spacer(Modifier.width(7.dp))
-            Text(text, style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
-        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -1010,26 +1012,12 @@ fun TrailingChevron() {
 }
 
 @Composable
-fun StatusDot(tone: StatusTone, size: Dp = 10.dp) {
-    val palette = LocalGlassPalette.current
-    val color = when (tone) {
-        StatusTone.Connected -> palette.success
-        StatusTone.Waiting -> palette.warning
-        StatusTone.Idle -> palette.textSecondary
-        StatusTone.Error -> palette.danger
-    }
-    Box(Modifier.size(size).background(color, CircleShape))
-}
-
-@Composable
 fun EmptyState(text: String, actionText: String? = null, onAction: (() -> Unit)? = null) {
     val palette = LocalGlassPalette.current
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StatusDot(StatusTone.Idle, 8.dp)
-        Spacer(Modifier.width(10.dp))
         Text(
             text = text,
             style = MaterialTheme.typography.bodySmall,
@@ -1185,26 +1173,26 @@ fun GlassTextButton(
 @Composable
 fun StateChip(text: String, tone: StatusTone) {
     val palette = LocalGlassPalette.current
-    val color = when (tone) {
+    val fg = when (tone) {
         StatusTone.Connected -> palette.success
         StatusTone.Waiting -> palette.warning
         StatusTone.Idle -> palette.textSecondary
         StatusTone.Error -> palette.danger
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    val bg = when (tone) {
+        StatusTone.Idle -> palette.textSecondary.copy(alpha = 0.12f)
+        else -> fg.copy(alpha = 0.14f)
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = bg,
     ) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(color),
-        )
         Text(
-            text,
+            text = text,
             style = MaterialTheme.typography.labelMedium,
-            color = if (tone == StatusTone.Idle) palette.textSecondary else color,
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
         )
     }
 }

@@ -109,7 +109,6 @@ private:
     StatusPill* m_lockedTypePill = nullptr;
     Label* m_lockedPathValue = nullptr;
     Label* m_lockedVersionValue = nullptr;
-    Label* m_lockedStrategyValue = nullptr;
     Label* m_lockedNetworkValue = nullptr;
     Button* m_updateButton = nullptr;
     Button* m_reconfigureButton = nullptr;
