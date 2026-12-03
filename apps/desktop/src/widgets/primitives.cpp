@@ -243,6 +243,7 @@ Button::Button(const QString& text, QWidget* parent) : QAbstractButton(parent) {
     setFocusPolicy(Qt::StrongFocus);
     setCursor(Qt::PointingHandCursor);
     setAttribute(Qt::WA_Hover, true);
+    setAttribute(Qt::WA_AlwaysShowToolTips, true);
     setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
 
     m_hover.setCatchUp(true);

@@ -697,30 +697,50 @@ void SyncPage::refreshPairedSyncAction() {
     m_pairedSyncCancel->setEnabled(!m_pairedSyncDispatching);
     m_pairedSyncConflicts->setEnabled(!m_pairedSyncDispatching);
     if (m_pairedSyncOpenButton != nullptr) {
-        QString openText;
+        QString openText = QStringLiteral("开始同步");
+        bool openEnabled = true;
+        QString disabledTip;
         switch (phase) {
         case Phase::kChecking:
         case Phase::kApplying: openText = QStringLiteral("查看同步进度"); break;
         case Phase::kConflicts: openText = QStringLiteral("处理冲突"); break;
         case Phase::kRetry:
-        case Phase::kBlocked: openText = QStringLiteral("重试同步"); break;
+        case Phase::kBlocked: {
+            const bool cancelled = m_pairedSyncState.message.contains(QStringLiteral("已取消")) ||
+                                   m_pairedSyncState.message.contains(QStringLiteral("ST-E2003"));
+            openText = cancelled ? QStringLiteral("开始同步") : QStringLiteral("重试同步");
+            break;
+        }
         case Phase::kCompleted: openText = QStringLiteral("再次同步"); break;
         case Phase::kReady: openText = QStringLiteral("开始同步"); break;
-        default: break;
+        case Phase::kUnavailable:
+        default: {
+            openText = QStringLiteral("开始同步");
+            openEnabled = false;
+            const bool connected = m_nativeDialog && m_nativeDialog->authenticated();
+            if (!m_pairedSyncState.message.isEmpty()) {
+                disabledTip = QStringLiteral("未就绪：%1").arg(m_pairedSyncState.message);
+            } else if (!connected) {
+                disabledTip = QStringLiteral("未就绪：请先连接手机设备");
+            } else {
+                disabledTip = QStringLiteral("未就绪：当前暂不可开始双向同步");
+            }
+            break;
+        }
         }
         m_pairedSyncOpenButton->setText(openText);
-        m_pairedSyncOpenButton->setVisible(!openText.isEmpty());
+        m_pairedSyncOpenButton->setVisible(true);
+        m_pairedSyncOpenButton->setEnabled(openEnabled);
+        m_pairedSyncOpenButton->setToolTip(disabledTip);
     }
-    m_nativeButton->setVariant(action.isEmpty() && (!m_pairedSyncOpenButton || !m_pairedSyncOpenButton->isVisible())
-                                   ? Button::Variant::kPrimary
-                                   : Button::Variant::kSecondary);
+    const bool connected = m_nativeDialog && m_nativeDialog->authenticated();
+    m_nativeButton->setVariant(connected ? Button::Variant::kSecondary : Button::Variant::kPrimary);
 }
 
 void SyncPage::refreshPairedSyncView() {
     if (!m_livePairedSyncView) return;
     const auto phase = m_pairedSyncState.phase;
-    if (verification::is_offline() || m_offlinePairedSyncPreview ||
-        (phase == PairedSyncPhase::kUnavailable && m_pairedSyncState.message.isEmpty())) {
+    if (verification::is_offline() || m_offlinePairedSyncPreview) {
         m_livePairedSyncView->hide();
         m_nativeButton->setVariant(Button::Variant::kPrimary);
         return;
@@ -732,6 +752,7 @@ void SyncPage::refreshPairedSyncView() {
         status = status.isEmpty() ? complete : complete + QStringLiteral("：") + status;
     } else if (status.isEmpty()) {
         switch (phase) {
+        case Phase::kUnavailable:
         case Phase::kReady: status = QStringLiteral("同步电脑与手机的酒馆资料，确认后会自动停止两端酒馆。"); break;
         case Phase::kChecking: status = QStringLiteral("正在检查文件…"); break;
         case Phase::kConflicts: status = QStringLiteral("选择每个冲突文件要保留的一侧"); break;
@@ -750,23 +771,33 @@ void SyncPage::refreshPairedSyncView() {
         if (pill == nullptr) return;
         if (isCancelled) {
             pill->setStatus(Icon::kInfo, QStringLiteral("已取消"), StatusPill::Tone::kNeutral);
+            pill->show();
             return;
         }
         switch (phase) {
-        case Phase::kReady:
-            pill->setStatus(Icon::kSync, QStringLiteral("就绪"), StatusPill::Tone::kSuccess); break;
         case Phase::kChecking:
         case Phase::kApplying:
-            pill->setStatus(Icon::kRefresh, QStringLiteral("同步中"), StatusPill::Tone::kInfo); break;
+            pill->setStatus(Icon::kRefresh, QStringLiteral("同步中"), StatusPill::Tone::kInfo);
+            pill->show();
+            break;
         case Phase::kConflicts:
-            pill->setStatus(Icon::kAlert, QStringLiteral("待处理冲突"), StatusPill::Tone::kWarning); break;
+            pill->setStatus(Icon::kAlert, QStringLiteral("待处理冲突"), StatusPill::Tone::kWarning);
+            pill->show();
+            break;
         case Phase::kCompleted:
-            pill->setStatus(Icon::kCheck, QStringLiteral("已同步"), StatusPill::Tone::kSuccess); break;
+            pill->setStatus(Icon::kCheck, QStringLiteral("已同步"), StatusPill::Tone::kSuccess);
+            pill->show();
+            break;
         case Phase::kRetry:
         case Phase::kBlocked:
-            pill->setStatus(Icon::kAlert, QStringLiteral("未完成"), StatusPill::Tone::kDanger); break;
+            pill->setStatus(Icon::kAlert, QStringLiteral("未完成"), StatusPill::Tone::kDanger);
+            pill->show();
+            break;
+        case Phase::kReady:
+        case Phase::kUnavailable:
         default:
-            pill->setStatus(Icon::kInfo, QStringLiteral("未就绪"), StatusPill::Tone::kNeutral); break;
+            pill->hide();
+            break;
         }
     };
     applyPill(m_pairedSyncPill);
@@ -929,7 +960,7 @@ QWidget* SyncPage::buildHomeView() {
     pairedHeaderLayout->addWidget(new Label(QStringLiteral("双向同步"), TextRole::kTitle, pairedHeader));
     pairedHeaderLayout->addStretch(1);
     m_pairedSyncPill = new StatusPill(pairedHeader);
-    m_pairedSyncPill->setStatus(Icon::kSync, QStringLiteral("就绪"), StatusPill::Tone::kSuccess);
+    m_pairedSyncPill->hide();
     pairedHeaderLayout->addWidget(m_pairedSyncPill, 0, Qt::AlignVCenter);
     pairedLayout->addWidget(pairedHeader);
 
@@ -972,7 +1003,7 @@ QWidget* SyncPage::buildHomeView() {
     dlgTitleCol->addWidget(m_pairedSyncDialogSubtitle);
     dlgHeaderLayout->addLayout(dlgTitleCol, 1);
     m_pairedSyncDialogPill = new StatusPill(dlgHeader);
-    m_pairedSyncDialogPill->setStatus(Icon::kSync, QStringLiteral("就绪"), StatusPill::Tone::kSuccess);
+    m_pairedSyncDialogPill->hide();
     dlgHeaderLayout->addWidget(m_pairedSyncDialogPill, 0, Qt::AlignVCenter);
     dlgOuter->addWidget(dlgHeader);
 
