@@ -86,8 +86,14 @@ bool PairedWholeJob::attach(NativeSession& session,Scope scope,View report) {
         !QDir::isAbsolutePath(scope.privateDirectory)||!QDir().mkpath(scope.privateDirectory)||
         QFileInfo(scope.privateDirectory).isSymLink())return false;
     if(!job_.empty()&&(scope.mapping!=scope_.mapping||scope.root!=scope_.root||session.peer_id()!=peer_))return false;
+    const bool scopeChanged = scope.privateDirectory != scope_.privateDirectory ||
+                              scope.mapping != scope_.mapping ||
+                              scope.root != scope_.root ||
+                              session.peer_id() != peer_;
     session_=&session;scope_=std::move(scope);view_=std::move(report);peer_=session.peer_id();
-    if(!journal_)journal_=std::make_unique<PairedSyncJournal>(scope_.privateDirectory);
+    if(!journal_ || scopeChanged) {
+        journal_ = std::make_unique<PairedSyncJournal>(scope_.privateDirectory);
+    }
     QPointer<PairedWholeJob> self(this);
     session.set_paired_file_endpoint([self](const auto& frame){if(self)self->transfer_.onControl(frame);});
     session.set_paired_whole_endpoint([self]{return self&&!self->peer_.isEmpty();},

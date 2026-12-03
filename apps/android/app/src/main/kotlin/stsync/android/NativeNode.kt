@@ -627,11 +627,27 @@ class NativeNode(private val context: Context) : AutoCloseable {
                     commitAuthorized = persistAuthorized,
                     cleanFinishAllowed = { job, partial -> wholeFiles.permitsSeal(scope, job, partial) })
                 send(message)
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                val opName = body.optString("op", field)
+                val scopeKey = "paired-sync:${body.optString("job_id").ifBlank { link.peerId.take(8) }}"
+                Log.w("STSYNC-NATIVE", "answerPairedWhole failed op=$opName", error)
+                AppLogStore.record(
+                    context,
+                    scopeKey,
+                    AppLogLevel.ERROR,
+                    "[paired_whole] op=$opName 异常：${error.javaClass.simpleName}: ${error.message}",
+                )
                 if(!released) runCatching { send(reject("storage_unavailable")) }
             } finally { if(!released) wholeBusy.set(false) }
         }, "stsync-whole-sync").apply { isDaemon = true }
-        try { worker.start() } catch (_: Exception) {
+        try { worker.start() } catch (error: Exception) {
+            Log.w("STSYNC-NATIVE", "answerPairedWhole worker start failed", error)
+            AppLogStore.record(
+                context,
+                "paired-sync:${link.peerId.take(8)}",
+                AppLogLevel.ERROR,
+                "[paired_whole] 无法启动同步工作线程：${error.javaClass.simpleName}: ${error.message}",
+            )
             wholeBusy.set(false); answer(reject("service_busy"))
         }
     }

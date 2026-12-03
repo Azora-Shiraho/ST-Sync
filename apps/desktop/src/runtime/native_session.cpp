@@ -423,11 +423,11 @@ bool NativeSession::queue_binary(quint32 stream, quint32 sequence, const QByteAr
     const auto encoded = p::encode_header(header);
     QByteArray bytes(reinterpret_cast<const char*>(encoded.data()), static_cast<qsizetype>(encoded.size()));
     bytes.append(payload);
-    if (!queue_bytes(bytes, error)) return false;
-    if (m_socket.bytesToWrite() > static_cast<qint64>(p::kMaxInflightBytes)) {
+    if (m_socket.bytesToWrite() + bytes.size() > static_cast<qint64>(p::kMaxInflightBytes)) {
         if (error) *error = QStringLiteral("原生文件发送队列超出上限");
         return false;
     }
+    if (!queue_bytes(bytes, error)) return false;
     return true;
 }
 

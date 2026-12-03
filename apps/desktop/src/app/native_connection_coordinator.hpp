@@ -102,11 +102,14 @@ private:
     void updatePairedSyncView();
     void refreshWholeLease();
     void startWhole();
+    void cancelWhole();
     QWidget& m_window;
     std::unique_ptr<PairedWholeJob> m_wholeJob;
     QPointer<NativeSession> m_wholeSession;
     std::shared_ptr<std::atomic_bool> m_wholeLease;
     quint64 m_wholeGeneration{}, m_wholeIntent{};
+    quint64 m_wholeStopGeneration{0};
+    QPointer<QTimer> m_wholeStopTimer;
     QString m_wholeRoot, m_wholeInstance, m_wholeMaintenance, m_wholeTaskId;
     QPointer<TavernRunner> m_wholeRunner;
     bool m_wholeRelease = false;

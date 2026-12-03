@@ -98,7 +98,7 @@ void PairedWholeScan::scan() {
     phase_=Phase::kScanning;
     local_.reset(); remote_.clear(); remoteIdentity_.clear(); remoteComplete_=false;
     total_=held_=0; observation_.reset();
-    if (!send(message(p::PairedWholeOp::kScan))) {fail(QStringLiteral("同步连接已断开"));return;}
+    if (!send(message(p::PairedWholeOp::kScan))) {fail(QStringLiteral("同步连接已断开（ST-E1001）"));return;}
     auto root=request_.absoluteDataRoot; auto guard=request_.current; auto stop=cancelled_;
     auto localRoster=roster_; auto accounts=matched_;
     auto result=std::make_shared<m::PairedInventoryResult>();
@@ -109,7 +109,18 @@ void PairedWholeScan::scan() {
     connect(worker,&QThread::finished,this,[this,stop,result] {
         if (stop!=cancelled_ || stop->load() || phase_!=Phase::kScanning) return;
         if (!result->inventory) {
-            fail(short_error(result->error==m::PairedInventoryError::kBound?"quota_exceeded":"scope_changed"));
+            QString localErr;
+            switch (result->error) {
+            case m::PairedInventoryError::kBound:
+                localErr = QStringLiteral("电脑端待同步内容超出限制（ST-E4006）"); break;
+            case m::PairedInventoryError::kUnsafeName:
+                localErr = QStringLiteral("电脑端酒馆目录包含不支持的特殊文件名（ST-E4007）"); break;
+            case m::PairedInventoryError::kChanged:
+                localErr = QStringLiteral("扫描期间电脑端酒馆目录发生变化，请确认酒馆已停止后重试（ST-E3005）"); break;
+            default:
+                localErr = QStringLiteral("电脑端酒馆目录扫描未完成，请检查目录权限与文件完整性（ST-E4008）"); break;
+            }
+            fail(localErr);
             return;
         }
         local_=std::move(*result);
@@ -120,7 +131,7 @@ void PairedWholeScan::scan() {
 
 void PairedWholeScan::finishScanIfReady() {
     if (!local_ || !remoteComplete_ || phase_!=Phase::kScanning) return;
-    if (!session_ || !request_.current()) {fail(QStringLiteral("同步范围已变化"));return;}
+    if (!session_ || !request_.current()) {fail(QStringLiteral("同步范围已变化（ST-E4008）"));return;}
     const auto peer=peer_.toStdString();
     const PairedSyncRoots roots{binding_.pcMapping,binding_.pcRoot,binding_.pcRoot,
         binding_.phoneMapping,binding_.phoneRoot,binding_.phoneRoot};
@@ -131,7 +142,7 @@ void PairedWholeScan::finishScanIfReady() {
     phone.portablePolicy=kPairedPortablePolicy; phone.heldItems=held_;
     for (const auto& row:remote_) phone.entries.push_back({row.path,true,row.size,row.digest,0});
     const auto digest=p::paired_whole_inventory_id(binding_,false,matched_,rows(pc),static_cast<std::uint32_t>(pc.heldItems));
-    if (scope.empty() || digest.empty()) {fail(QStringLiteral("同步清单未通过复核"));return;}
+    if (scope.empty() || digest.empty()) {fail(QStringLiteral("同步清单未通过复核（ST-E4002）"));return;}
     observation_=Observation{binding_,scope,matched_,std::move(pc),std::move(phone),digest,remoteIdentity_};
     timeout_.stop();phase_=Phase::kReady;expected_.clear();
     auto done=std::move(scanDone_);

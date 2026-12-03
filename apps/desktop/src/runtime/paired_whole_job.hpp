@@ -31,6 +31,8 @@ public:
     void detach();
     void connectionLost();
     bool localWriterBusy() const { return writer_!=nullptr; }
+    PairedSyncPhase phase() const { return phase_; }
+    QString currentJobId() const { return QString::fromStdString(job_); }
 private:
     using Observation=PairedWholeScan::Observation;
     struct File {

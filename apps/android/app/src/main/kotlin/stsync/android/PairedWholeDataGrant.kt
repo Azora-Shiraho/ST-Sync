@@ -78,6 +78,8 @@ internal class PairedWholeDataGrant(private val context: Context) {
                     value.getString("data_identity") != current.dataIdentity) return@synchronized null
                 require(stillPaired(peer, certificatePin) && authenticatedNow())
                 Grant(peer, value.getString("mapping"), value.getString("root"), current)
+            }.onFailure { err ->
+                android.util.Log.w("STSYNC-GRANT", "PairedWholeDataGrant.current rejected peer=${peer.take(12)}: ${err.javaClass.simpleName}: ${err.message}")
             }.getOrNull()
         }
 

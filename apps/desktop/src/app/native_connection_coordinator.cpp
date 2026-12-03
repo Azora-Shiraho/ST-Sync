@@ -201,7 +201,7 @@ void NativeConnectionCoordinator::setPairedSyncPage(SyncPage* page) {
     m_pairedSyncPage = page;
 #if defined(STSYNC_ENABLE_PAIRED_WHOLE)
     if (page && !verification::is_offline()) page->setPairedSyncHandlers({
-        [this]{startWhole();}, [this]{if(m_wholeJob)m_wholeJob->cancel();}, [this]{startWhole();},
+        [this]{startWhole();}, [this]{cancelWhole();}, [this]{startWhole();},
         [this](const auto& task,const auto& choices){if(m_wholeJob)m_wholeJob->choose(task,choices);}
     });
 #endif
@@ -348,7 +348,7 @@ void NativeConnectionCoordinator::startWhole() {
                         case PairedSyncPhase::kBlocked:
                             phaseStr = QStringLiteral("failed");
                             done = true;
-                            cancelled = view.message.contains(QStringLiteral("已取消"));
+                            cancelled = view.message.contains(QStringLiteral("ST-E2003"));
                             break;
                         default: break;
                         }
@@ -373,10 +373,30 @@ void NativeConnectionCoordinator::startWhole() {
     if(needConfirm){
         if(QMessageBox::question(&m_window,QStringLiteral("开始双向同步？"),
            QStringLiteral("确认后将自动停止电脑和手机上正在运行的酒馆，待两端都停止后开始同步。\n\n请确保网页中未提交的对话已保存。"),
-           QMessageBox::Ok|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Ok)return;
+           QMessageBox::Ok|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Ok) {
+            if (m_pairedSyncPage) {
+                PairedSyncViewState v;
+                v.phase = PairedSyncPhase::kReady;
+                v.canStart = true;
+                m_pairedSyncPage->setPairedSyncView(v);
+            }
+            return;
+        }
     }
-    if(!same||same!=m_dialog->authenticatedSession()) return;
-    m_wholeTaskId = QStringLiteral("paired-sync:%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces).left(8));
+    if(!same||same!=m_dialog->authenticatedSession()) {
+        denied(QStringLiteral("同步连接已变化（ST-E1001）"));
+        return;
+    }
+    ++m_wholeStopGeneration;
+    if (m_wholeStopTimer) {
+        m_wholeStopTimer->stop();
+        m_wholeStopTimer->deleteLater();
+        m_wholeStopTimer.clear();
+    }
+    if (m_wholeTaskId.isEmpty() || !m_wholeJob || m_wholeJob->phase() == PairedSyncPhase::kCompleted ||
+        m_wholeJob->phase() == PairedSyncPhase::kReady || m_wholeJob->phase() == PairedSyncPhase::kUnavailable) {
+        m_wholeTaskId = QStringLiteral("paired-sync:%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces).left(8));
+    }
     if(stopped() && m_runner->can_reconfigure()){
         launchAfterStopped(same, spec);
         return;
@@ -385,27 +405,62 @@ void NativeConnectionCoordinator::startWhole() {
     if(!m_runner->stop_pending()) {
         m_runner->request_stop(true, 8000);
     }
+    const quint64 stopGen = m_wholeStopGeneration;
     auto* waitTimer = new QTimer(this);
+    m_wholeStopTimer = waitTimer;
     waitTimer->setInterval(250);
     auto ticks = std::make_shared<int>(0);
-    connect(waitTimer, &QTimer::timeout, this, [this, waitTimer, ticks, same, spec, stopped, denied, launchAfterStopped]() {
+    connect(waitTimer, &QTimer::timeout, this, [this, waitTimer, stopGen, ticks, same, spec, stopped, denied, launchAfterStopped]() {
+        if (stopGen != m_wholeStopGeneration) {
+            waitTimer->stop(); waitTimer->deleteLater();
+            return;
+        }
         ++(*ticks);
         if(!same || same != (m_dialog ? m_dialog->authenticatedSession() : nullptr) || m_shuttingDown) {
             waitTimer->stop(); waitTimer->deleteLater();
-            denied(QStringLiteral("同步连接已断开"));
+            if (m_wholeStopTimer == waitTimer) m_wholeStopTimer.clear();
+            denied(QStringLiteral("同步连接已断开（ST-E1001）"));
             return;
         }
         if(stopped() && m_runner && m_runner->can_reconfigure()) {
             waitTimer->stop(); waitTimer->deleteLater();
+            if (m_wholeStopTimer == waitTimer) m_wholeStopTimer.clear();
             launchAfterStopped(same, spec);
             return;
         }
         if(*ticks >= 120) {
             waitTimer->stop(); waitTimer->deleteLater();
-            denied(QStringLiteral("等待电脑酒馆停止超时，请手动停止后重试"));
+            if (m_wholeStopTimer == waitTimer) m_wholeStopTimer.clear();
+            denied(QStringLiteral("等待电脑酒馆停止超时，请手动停止后重试（ST-E1002）"));
         }
     });
     waitTimer->start();
+#endif
+}
+
+void NativeConnectionCoordinator::cancelWhole() {
+#if defined(STSYNC_ENABLE_PAIRED_WHOLE)
+    const bool wasWaitingStop = m_wholeStopTimer != nullptr;
+    ++m_wholeStopGeneration;
+    if (m_wholeStopTimer) {
+        m_wholeStopTimer->stop();
+        m_wholeStopTimer->deleteLater();
+        m_wholeStopTimer.clear();
+    }
+    if (wasWaitingStop) {
+        const QString msg = QStringLiteral("操作已取消（ST-E2003）");
+        if (!m_wholeTaskId.isEmpty()) {
+            emit pairedSyncTaskUpdated(m_wholeTaskId, QStringLiteral("cancelled"), msg, true, false, true);
+        }
+        if (m_pairedSyncPage) {
+            PairedSyncViewState v;
+            v.phase = PairedSyncPhase::kRetry;
+            v.message = msg;
+            m_pairedSyncPage->setPairedSyncView(v);
+        }
+        return;
+    }
+    if (m_wholeJob) m_wholeJob->cancel();
 #endif
 }
 

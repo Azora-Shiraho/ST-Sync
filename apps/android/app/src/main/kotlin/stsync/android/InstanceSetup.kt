@@ -410,19 +410,44 @@ class AndroidSetupManager(private val context: Context) {
             finishCommittedSwitch(File(root, "recovery/$id"))
             if (task.source == BOOTSTRAP_SOURCE) {
                 runCatching {
-                    // Release intermediate staging copies while preserving the active dataRoot.
+                    // Release intermediate staging copies while preserving the active dataRoot
+                    // and any dataRoot still referenced by saved recovery points.
                     File(root, "bootstrap-runtime").deleteRecursively()
-                    val activeDataCanonical = dataRoot.canonicalFile
+                    val protectedRoots = buildSet {
+                        add(dataRoot.canonicalFile.canonicalPath)
+                        File(root, "recovery").listFiles()?.forEach { recDir ->
+                            val meta = File(recDir, "runtime.json")
+                            if (meta.isFile) {
+                                val ref = runCatching { JSONObject(meta.readText()).optString("dataRoot") }.getOrDefault("")
+                                if (ref.isNotBlank()) runCatching { add(File(ref).canonicalFile.canonicalPath) }
+                            }
+                        }
+                    }
                     File(root, "bootstrap-imports").listFiles()?.forEach { attemptDir ->
-                        if (activeDataCanonical.canonicalPath.startsWith(attemptDir.canonicalPath + File.separator)) {
+                        val prefix = attemptDir.canonicalPath + File.separator
+                        if (protectedRoots.any { it.startsWith(prefix) }) {
                             File(attemptDir, "source").deleteRecursively()
                         } else {
                             attemptDir.deleteRecursively()
                         }
                     }
-                    File(context.filesDir, "instance-bootstrap").listFiles()?.forEach { jobDir ->
-                        jobDir.deleteRecursively()
+                    val currentJobId = store.get(id)?.bootstrapJobId.orEmpty().ifBlank { task.bootstrapJobId }
+                    if (currentJobId.isNotBlank()) {
+                        val jobPeer = runCatching {
+                            InstanceBootstrapStore(context.applicationContext).use { bs ->
+                                bs.readRecentJobsPreserving(32).firstOrNull { it.jobId == currentJobId }?.peerId
+                            }
+                        }.getOrNull()
+                        if (!jobPeer.isNullOrBlank()) {
+                            val jobDir = File(
+                                File(context.filesDir, "instance-bootstrap"),
+                                BootstrapFiles.isolatedJobName(jobPeer, currentJobId),
+                            )
+                            if (jobDir.isDirectory) jobDir.deleteRecursively()
+                        }
                     }
+                }.onFailure { err ->
+                    AppLogStore.record(context, "setup:$id", AppLogLevel.WARNING, "[cleanup] 清理暂存目录未完全成功：${err.message}")
                 }
             }
             runtime.operation("tavern.install", "succeeded", id, "首次设置已完成")

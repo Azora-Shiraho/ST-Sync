@@ -593,7 +593,9 @@ class InstanceBootstrapReceiver internal constructor(
         runCatching { closeOutput() }; hasher = null; current = null; streamOwner = 0; pagePending = false
         if (active && jobId.isNotEmpty()) {
             try {
-                runCatching { flushVerified() }
+                runCatching { flushVerified() }.onFailure { flushErr ->
+                    logBootstrap(AppLogLevel.ERROR, "[$phase] 刷新已校验批次失败：${flushErr.javaClass.simpleName}: ${flushErr.message}")
+                }
                 store.state(jobId, phase)
                 state.value = if (!closeUncertain) failureState(phase, detail)
                 else failureState("persistence_failed", "接收已停止，但文件关闭结果未知；本进程保留作业隔离。")
