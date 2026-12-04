@@ -155,38 +155,21 @@ fun DevicePage(
                         .background(iconBg),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (waitingForConnection && !LocalReducedMotion.current) {
-                        val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "lan-radar-pulse")
-                        val p1 by pulse.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 1f,
-                            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                                animation = androidx.compose.animation.core.tween(1800, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                                repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
-                            ),
-                            label = "lan-ring-1",
+                    when {
+                        connected -> SharedIcon(
+                            id = SharedIconId.Sync,
+                            tint = iconTint,
+                            size = 24.dp,
                         )
-                        val p2 = (p1 + 0.5f) % 1f
-                        androidx.compose.foundation.Canvas(Modifier.size(48.dp)) {
-                            val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
-                            val maxR = size.minDimension * 0.48f
-                            listOf(p1, p2).forEach { p ->
-                                val r = size.minDimension * 0.16f + (maxR - size.minDimension * 0.16f) * p
-                                val alpha = (1f - p) * (1f - p) * 0.42f
-                                drawCircle(
-                                    color = palette.accent.copy(alpha = alpha),
-                                    radius = r,
-                                    center = center,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6.dp.toPx()),
-                                )
-                            }
+                        waitingForConnection && !LocalReducedMotion.current -> {
+                            LanCastWaitingIcon(tint = iconTint, size = 24.dp)
                         }
+                        else -> SharedIcon(
+                            id = SharedIconId.LanRadar,
+                            tint = iconTint,
+                            size = 24.dp,
+                        )
                     }
-                    SharedIcon(
-                        id = if (connected) SharedIconId.Sync else SharedIconId.LanRadar,
-                        tint = iconTint,
-                        size = 24.dp,
-                    )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -344,4 +327,104 @@ private fun rememberConnectionAddresses(port: Int): List<String> {
         }
     }
     return addresses
+}
+
+@Composable
+private fun LanCastWaitingIcon(
+    tint: androidx.compose.ui.graphics.Color,
+    size: androidx.compose.ui.unit.Dp = 24.dp,
+) {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "lan-cast-wave")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 1600,
+                easing = androidx.compose.animation.core.LinearEasing,
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
+        ),
+        label = "lan-cast-phase",
+    )
+
+    fun pulseAlpha(offset: Float): Float {
+        val p = ((phase - offset) % 1f + 1f) % 1f
+        val wave = if (p < 0.6f) {
+            kotlin.math.sin((p / 0.6f) * kotlin.math.PI).toFloat()
+        } else {
+            0f
+        }
+        return 0.24f + 0.76f * wave
+    }
+
+    val dotAlpha = pulseAlpha(0.0f)
+    val innerAlpha = pulseAlpha(0.18f)
+    val outerAlpha = pulseAlpha(0.36f)
+
+    androidx.compose.foundation.Canvas(modifier = Modifier.size(size)) {
+        val s = this.size.minDimension / 24f
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.8f * s,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+
+        // Device frame: M4 9 V7 a2 2 0 0 1 2-2 h12 a2 2 0 0 1 2 2 v10 a2 2 0 0 1-2 2 h-4
+        val framePath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(4f * s, 9f * s)
+            lineTo(4f * s, 7f * s)
+            arcTo(
+                rect = androidx.compose.ui.geometry.Rect(4f * s, 5f * s, 8f * s, 9f * s),
+                startAngleDegrees = 180f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+            lineTo(18f * s, 5f * s)
+            arcTo(
+                rect = androidx.compose.ui.geometry.Rect(16f * s, 5f * s, 20f * s, 9f * s),
+                startAngleDegrees = 270f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+            lineTo(20f * s, 17f * s)
+            arcTo(
+                rect = androidx.compose.ui.geometry.Rect(16f * s, 15f * s, 20f * s, 19f * s),
+                startAngleDegrees = 0f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+            lineTo(14f * s, 19f * s)
+        }
+        drawPath(path = framePath, color = tint, style = stroke)
+
+        // Outer quarter-circle wave: center (4, 19), radius 6
+        drawArc(
+            color = tint.copy(alpha = outerAlpha),
+            startAngle = -90f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = androidx.compose.ui.geometry.Offset(-2f * s, 13f * s),
+            size = androidx.compose.ui.geometry.Size(12f * s, 12f * s),
+            style = stroke,
+        )
+
+        // Inner quarter-circle wave: center (4, 19), radius 2.8
+        drawArc(
+            color = tint.copy(alpha = innerAlpha),
+            startAngle = -90f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = androidx.compose.ui.geometry.Offset(1.2f * s, 16.2f * s),
+            size = androidx.compose.ui.geometry.Size(5.6f * s, 5.6f * s),
+            style = stroke,
+        )
+
+        // Corner origin dot
+        drawCircle(
+            color = tint.copy(alpha = dotAlpha),
+            radius = 1.05f * s,
+            center = androidx.compose.ui.geometry.Offset(4.4f * s, 18.6f * s),
+        )
+    }
 }

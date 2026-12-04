@@ -33,11 +33,10 @@ private fun sharedIconPathData(id: SharedIconId): List<String> = when (id) {
             "M12 14.8h4.4",
         )
         SharedIconId.LanRadar -> listOf(
-            "M12 12a1.4 1.4 0 1 0 0.01 0",
-            "M8.4 15.6a5.1 5.1 0 0 1 0-7.2",
-            "M15.6 8.4a5.1 5.1 0 0 1 0 7.2",
-            "M5.6 18.4a9.1 9.1 0 0 1 0-12.8",
-            "M18.4 5.6a9.1 9.1 0 0 1 0 12.8",
+            "M4 9V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4",
+            "M4 13a6 6 0 0 1 6 6",
+            "M4 16.2a2.8 2.8 0 0 1 2.8 2.8",
+            "M4.4 18.6h.01",
         )
         SharedIconId.Download -> listOf(
             "M12 4v9",
