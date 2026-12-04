@@ -100,7 +100,6 @@ fun SettingsHomePage(
             RowDivider()
             ListRow(
                 title = "无排除完整同步",
-                subtitle = "包含缓存、缩略图与隐藏文件（仅本机作为同步主机时生效）",
                 onClick = {
                     fullUnfilteredSync = !fullUnfilteredSync
                     preferences.fullUnfilteredSync = fullUnfilteredSync
@@ -112,6 +111,7 @@ fun SettingsHomePage(
                             fullUnfilteredSync = enabled
                             preferences.fullUnfilteredSync = enabled
                         },
+                        colors = SwitchDefaults.colors(checkedTrackColor = palette.accent),
                     )
                 },
             )
@@ -133,7 +133,6 @@ fun SettingsHomePage(
             RowDivider()
             ListRow(
                 title = "记录日志",
-                subtitle = if (loggingEnabled) "已开启，可在记录详情中查看与导出" else "已关闭，新任务不会记录日志",
                 trailing = {
                     Switch(
                         checked = loggingEnabled,
@@ -496,12 +495,12 @@ fun HelpSettingsPage(
             ListGroup {
                 ListRow(
                     title = "严格限制仅局域网",
-                    subtitle = "默认仅接受局域网私网连接；关闭后允许 VPN 或外部地址",
                     onClick = { onStrictLanOnlyChange(!strictLanOnly) },
                     trailing = {
                         androidx.compose.material3.Switch(
                             checked = strictLanOnly,
                             onCheckedChange = onStrictLanOnlyChange,
+                            colors = SwitchDefaults.colors(checkedTrackColor = palette.accent),
                         )
                     },
                 )

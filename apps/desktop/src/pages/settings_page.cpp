@@ -278,7 +278,7 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     openLogsBtn->setCompact(true);
     connect(openLogsBtn, &QAbstractButton::clicked, this, &SettingsPage::logsRequested);
     diagBody->addWidget(
-        settingRow(QStringLiteral("运行记录"), QStringLiteral("查看本机任务日志与诊断信息"), openLogsBtn, diagCard));
+        settingRow(QStringLiteral("运行记录"), QString(), openLogsBtn, diagCard));
 
     auto* devToggle = new Button(QStringLiteral("开发者选项"), diagCard);
     devToggle->setVariant(Button::Variant::kGhost);
@@ -299,10 +299,9 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
         if (m_updating) return;
         AppSettings::instance().setStrictLanOnly(checked);
     });
-    devLayout->addWidget(settingRow(
-        QStringLiteral("严格限制仅局域网"),
-        QStringLiteral("默认仅允许连接局域网私网地址；关闭后可连接 VPN 或自定义地址"),
-        m_strictLanSwitch, devBox));
+    auto* strictLanRow = settingRow(QStringLiteral("严格限制仅局域网"), QString(), m_strictLanSwitch, devBox);
+    strictLanRow->setToolTip(QStringLiteral("默认仅允许连接局域网私网地址；关闭后可连接 VPN 或自定义地址"));
+    devLayout->addWidget(strictLanRow);
     connect(devToggle, &QAbstractButton::toggled, this, [devToggle, devBox](bool checked) {
         devBox->setVisible(checked);
         devToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
@@ -494,10 +493,11 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
         if (m_updating) return;
         AppSettings::instance().setFullUnfilteredSync(checked);
     });
-    body->addWidget(settingRow(
-        QStringLiteral("无排除完整同步"),
-        QStringLiteral("同步包含缓存、缩略图与隐藏文件在内的全部内容（仅本机作为同步主机时生效）"),
-        m_fullUnfilteredSyncSwitch, card));
+    auto* fullUnfilteredRow = settingRow(
+        QStringLiteral("无排除完整同步"), QString(), m_fullUnfilteredSyncSwitch, card);
+    fullUnfilteredRow->setToolTip(
+        QStringLiteral("同步包含缓存、缩略图与隐藏文件在内的全部内容（仅本机作为同步主机时生效）"));
+    body->addWidget(fullUnfilteredRow);
 
     m_extrasBox = new QWidget(card);
     m_extrasLayout = new QVBoxLayout(m_extrasBox);
