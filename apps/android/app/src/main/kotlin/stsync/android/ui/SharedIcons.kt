@@ -18,7 +18,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-enum class SharedIconId { Tavern, Install, LanRadar, Download, Sync, Refresh, NavigationSettings, Device, Folder, External, Play, Stop, Copy, Check, Clock, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, ArrowRight, Close, Plus, Trash, Link, Logs, Search, Filter, Phone, Task, Alert, Info, Shield, Settings, Pause, Github, More }
+enum class SharedIconId { Tavern, Install, LanRadar, Download, Sync, Refresh, NavigationSettings, Device, Folder, External, Play, Stop, Copy, Check, Clock, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, ArrowRight, Close, Plus, Trash, Link, Logs, Search, Filter, Phone, Task, Alert, Info, Shield, Settings, Pause, Github, More, Package }
 
 private fun sharedIconPathData(id: SharedIconId): List<String> = when (id) {
         SharedIconId.Tavern -> listOf(
@@ -182,6 +182,12 @@ private fun sharedIconPathData(id: SharedIconId): List<String> = when (id) {
             "M7.3 12a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0",
             "M13.3 12a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0",
             "M19.3 12a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0",
+        )
+        SharedIconId.Package -> listOf(
+            "M12 3.2 4.5 7.4v9.2L12 20.8l7.5-4.2V7.4L12 3.2z",
+            "M4.5 7.4 12 11.6l7.5-4.2",
+            "M12 11.6v9.2",
+            "M8.3 5.3 15.8 9.5",
         )
 }
 

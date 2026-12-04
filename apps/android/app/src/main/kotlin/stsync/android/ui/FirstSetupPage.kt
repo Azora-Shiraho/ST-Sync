@@ -223,7 +223,7 @@ internal fun FirstSetupPage(
                         SetupChoice(
                             title = "使用随包酒馆",
                             description = "",
-                            glyph = SetupGlyph.Download,
+                            glyph = SetupGlyph.Package,
                             enabled = enabled,
                             onClick = onPrepareBundled,
                         )

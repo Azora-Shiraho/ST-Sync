@@ -40,7 +40,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-internal enum class SetupGlyph { Download, Folder, Tavern, Sync, History }
+internal enum class SetupGlyph { Download, Folder, Tavern, Sync, History, Package }
 
 /** A small, decorative line icon backed by the shared cross-platform icon library. */
 @Composable
@@ -52,6 +52,7 @@ internal fun SetupLineIcon(glyph: SetupGlyph, modifier: Modifier = Modifier, tin
         SetupGlyph.Tavern -> SharedIconId.Tavern
         SetupGlyph.Sync -> SharedIconId.Sync
         SetupGlyph.History -> SharedIconId.Clock
+        SetupGlyph.Package -> SharedIconId.Package
     }
     SharedIcon(id = iconId, tint = color, modifier = modifier, size = 24.dp)
 }
