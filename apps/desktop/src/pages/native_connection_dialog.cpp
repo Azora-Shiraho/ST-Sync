@@ -33,6 +33,7 @@
 #include <QSpinBox>
 #include <QThread>
 #include <QVBoxLayout>
+#include "app/icons.hpp"
 #include "app/theme.hpp"
 #include "pages/native_deployment_dialog.hpp"
 #include "runtime/tavern_runner.hpp"
@@ -54,6 +55,50 @@ QString format_byte_size(std::uint64_t bytes) {
     return QStringLiteral("%1 B").arg(bytes);
 }
 
+QWidget* makeCandidateRowWidget(const QString& title,
+                                const QString& subtitle,
+                                bool trusted,
+                                QWidget* parent) {
+    const auto& theme = Theme::instance();
+    const auto& t = theme.tokens();
+    auto* row = new QWidget(parent);
+    row->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    row->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto* h = new QHBoxLayout(row);
+    h->setContentsMargins(theme.scaled(12.0), theme.scaled(8.0),
+                          theme.scaled(12.0), theme.scaled(8.0));
+    h->setSpacing(theme.scaled(12.0));
+
+    auto* badge = new QLabel(row);
+    const int badgeSize = theme.scaled(34.0);
+    badge->setFixedSize(badgeSize, badgeSize);
+    badge->setAlignment(Qt::AlignCenter);
+    const QColor badgeBg = trusted ? t.accentSoft : t.surfaceSunken;
+    const QColor iconColor = trusted ? t.accent : t.textSecondary;
+    badge->setStyleSheet(QStringLiteral("background: %1; border-radius: %2px;")
+                             .arg(badgeBg.name(QColor::HexArgb))
+                             .arg(theme.scaled(9.0)));
+    badge->setPixmap(iconPixmap(Icon::kPhone, theme.scaled(18.0), iconColor));
+    h->addWidget(badge, 0, Qt::AlignVCenter);
+
+    auto* textCol = new QVBoxLayout();
+    textCol->setContentsMargins(0, 0, 0, 0);
+    textCol->setSpacing(theme.scaled(2.0));
+    auto* titleLabel = new Label(title, TextRole::kBody, row);
+    QFont tf = titleLabel->font();
+    tf.setWeight(QFont::DemiBold);
+    titleLabel->setFont(tf);
+    auto* subLabel = new Label(subtitle, TextRole::kCaption, row);
+    textCol->addWidget(titleLabel);
+    textCol->addWidget(subLabel);
+    h->addLayout(textCol, 1);
+
+    auto* chevron = new QLabel(row);
+    chevron->setPixmap(iconPixmap(Icon::kChevronRight, theme.scaled(14.0), t.textSecondary));
+    h->addWidget(chevron, 0, Qt::AlignVCenter);
+    return row;
+}
+
 }  // namespace
 
 NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* parent)
@@ -62,7 +107,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     setWindowTitle(QStringLiteral("连接手机"));
     const auto& theme = Theme::instance();
     const auto& t = theme.tokens();
-    resize(qMax(540, theme.scaled(500.0)), qMax(460, theme.scaled(430.0)));
+    resize(qMax(540, theme.scaled(520.0)), qMax(480, theme.scaled(460.0)));
     const int margin = theme.scaled(t.spaceLg);
     applyDialogChromeStyle();
     connect(&Theme::instance(), &Theme::changed, this, [this] { applyDialogChromeStyle(); });
@@ -103,7 +148,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_closeButton = close;
     close->setObjectName(QStringLiteral("nativeConnectionClose"));
     close->setVariant(Button::Variant::kSecondary);
-    close->setFocusPolicy(Qt::ClickFocus);
+    close->setFocusPolicy(Qt::NoFocus);
     outer->addWidget(header);
 
     // Visual 3-step stepper bar matching PairedSyncDialog.
@@ -152,34 +197,39 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     deviceCard->setElevated(true);
     auto* deviceBody = deviceCard->body();
     m_deviceCard = deviceCard;
-    m_discover = new Button(QStringLiteral("刷新设备"), deviceCard);
+    m_discover = new Button(QStringLiteral("刷新"), deviceCard);
     m_discover->setObjectName("nativeDiscover");
     m_discover->setVariant(Button::Variant::kGhost);
     m_discover->setIcon(Icon::kRefresh);
     m_discover->setCompact(true);
+    m_discover->setFocusPolicy(Qt::ClickFocus);
     m_discover->setVisible(!m_loopbackOnly);
     deviceBody->addWidget(new SectionHeader(
-        QStringLiteral("选择手机"),
-        m_loopbackOnly
-            ? QStringLiteral("仅本机手动连接（127.0.0.1 / ::1）")
-            : QStringLiteral("在同一 Wi-Fi 下打开手机 ST-Sync「同步」页"),
+        m_loopbackOnly ? QStringLiteral("本机手动连接") : QStringLiteral("可用设备"),
+        m_loopbackOnly ? QStringLiteral("仅允许 127.0.0.1 / ::1") : QString(),
         m_loopbackOnly ? nullptr : m_discover, deviceCard));
     m_device_info = new Label(QStringLiteral("尚未选择设备"), TextRole::kCaption, deviceCard);
     m_device_info->setObjectName(QStringLiteral("nativeDeviceSummary"));
+    m_device_info->hide();
     deviceBody->addWidget(m_device_info);
     m_candidates = new QListWidget(deviceCard);
     m_candidates->setObjectName("nativeCandidates");
     m_candidates->setVisible(!m_loopbackOnly);
     m_candidates->setAccessibleName(QStringLiteral("选择手机"));
-    m_candidates->setMinimumHeight(theme.scaled(120));
-    m_candidates->setMaximumHeight(theme.scaled(180));
+    m_candidates->setFrameShape(QFrame::NoFrame);
+    m_candidates->setSpacing(theme.scaled(6.0));
+    m_candidates->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_candidates->setFocusPolicy(Qt::NoFocus);
+    m_candidates->setFixedHeight(theme.scaled(74.0));
     deviceBody->addWidget(m_candidates);
 
     auto* manualToggle = new Button(QStringLiteral("手动输入地址"), deviceCard);
     manualToggle->setVariant(Button::Variant::kGhost);
+    manualToggle->setIcon(m_loopbackOnly ? Icon::kChevronDown : Icon::kChevronRight);
     manualToggle->setCompact(true);
     manualToggle->setCheckable(true);
     manualToggle->setChecked(m_loopbackOnly);
+    manualToggle->setFocusPolicy(Qt::ClickFocus);
     deviceBody->addWidget(manualToggle, 0, Qt::AlignLeft);
 
     m_manualBox = new QWidget(deviceCard);
@@ -199,7 +249,10 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     manualForm->addRow(QStringLiteral("设备地址"), m_host);
     manualForm->addRow(QStringLiteral("端口"), m_port);
     m_manualBox->setVisible(m_loopbackOnly);
-    connect(manualToggle, &QAbstractButton::toggled, m_manualBox, &QWidget::setVisible);
+    connect(manualToggle, &QAbstractButton::toggled, this, [this, manualToggle](bool checked) {
+        m_manualBox->setVisible(checked);
+        manualToggle->setIcon(checked ? Icon::kChevronDown : Icon::kChevronRight);
+    });
     deviceBody->addWidget(m_manualBox);
     layout->addWidget(deviceCard);
 
@@ -259,8 +312,6 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     connectedRowLayout->addWidget(renameBtn, 0, Qt::AlignVCenter);
     connectedCard->body()->addWidget(connectedRow);
     layout->addWidget(connectedCard);
-
-    layout->addWidget(new Divider(content));
 
     // Collapsible advanced manual file transfer section (kept intact for power users & tests).
     m_transferToggle = new Button(QStringLiteral("单向文件传收（高级）"), content);
@@ -498,7 +549,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_reject = new Button(QStringLiteral("拒绝连接"), content);
     m_disconnect = new Button(QStringLiteral("取消连接"), content);
     m_disconnect->setObjectName("nativeDisconnect");
-    m_remove = new Button(QStringLiteral("移除设备…"), content);
+    m_remove = new Button(QStringLiteral("移除设备"), content);
     m_remove->setObjectName("nativeRemoveDevice");
     m_remove->setVariant(Button::Variant::kGhost);
     auto* advancedToggle = new Button(QStringLiteral("开发诊断"), content);
@@ -632,15 +683,22 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         refresh();
     });
     connect(&m_discovery, &NativeDiscovery::changed, this, [this] {
+        const auto& theme = Theme::instance();
+        const int rowH = theme.scaled(58.0);
         m_candidates->clear();
         QSet<QString> savedServices;
         for (auto it = m_identity.peers.cbegin(); it != m_identity.peers.cend(); ++it) {
             QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
             const auto service = settings.value(it.key() + "/service").toString();
             if (!service.isEmpty()) savedServices.insert(service);
-            const auto name = settings.value(it.key() + "/name", QStringLiteral("已保存的手机")).toString();
-            auto* item = new QListWidgetItem(name + QStringLiteral(" · 已允许连接"), m_candidates);
+            const auto alias = settings.value(it.key() + "/alias").toString().trimmed();
+            const auto rawName = settings.value(it.key() + "/name", QStringLiteral("已保存的手机")).toString();
+            const auto name = alias.isEmpty() ? rawName : alias;
+            auto* item = new QListWidgetItem(m_candidates);
+            item->setSizeHint(QSize(0, rowH));
             item->setData(Qt::UserRole + 2, it.key());
+            m_candidates->setItemWidget(
+                item, makeCandidateRowWidget(name, QStringLiteral("已信任设备"), true, m_candidates));
         }
         auto candidates = m_discovery.candidates();
         std::stable_sort(candidates.begin(), candidates.end(), [](const NativeCandidate& a, const NativeCandidate& b) {
@@ -656,17 +714,39 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
             }
             if (savedServices.contains(candidate.service)) continue;
             const auto name = candidate.service.section("._stsync", 0, 0);
-            auto* item = new QListWidgetItem(name + QStringLiteral(" · 附近设备"), m_candidates);
+            auto* item = new QListWidgetItem(m_candidates);
+            item->setSizeHint(QSize(0, rowH));
             item->setData(Qt::UserRole, candidate.address.toString());
             item->setData(Qt::UserRole + 1, candidate.port);
             item->setData(Qt::UserRole + 3, candidate.service);
+            m_candidates->setItemWidget(
+                item, makeCandidateRowWidget(
+                          name,
+                          QStringLiteral("局域网设备  %1").arg(candidate.address.toString()),
+                          false, m_candidates));
         }
         if (m_candidates->count() == 0) {
-            auto* empty = new QListWidgetItem(
-                QStringLiteral("尚未发现设备，可重新查找或输入手机地址连接。"),
-                m_candidates);
+            auto* empty = new QListWidgetItem(m_candidates);
             empty->setFlags(Qt::NoItemFlags);
+            empty->setSizeHint(QSize(0, theme.scaled(64.0)));
+            auto* emptyWidget = new QWidget(m_candidates);
+            emptyWidget->setStyleSheet(QStringLiteral("background: transparent;"));
+            auto* ev = new QVBoxLayout(emptyWidget);
+            ev->setContentsMargins(theme.scaled(12.0), theme.scaled(10.0),
+                                   theme.scaled(12.0), theme.scaled(10.0));
+            ev->setSpacing(theme.scaled(2.0));
+            auto* l1 = new Label(QStringLiteral("暂未发现附近手机"), TextRole::kSecondary, emptyWidget);
+            l1->setAlignment(Qt::AlignCenter);
+            auto* l2 = new Label(QStringLiteral("请确认手机已打开「同步」页，或点击下方手动输入地址"),
+                                 TextRole::kCaption, emptyWidget);
+            l2->setAlignment(Qt::AlignCenter);
+            ev->addWidget(l1);
+            ev->addWidget(l2);
+            m_candidates->setItemWidget(empty, emptyWidget);
         }
+        const int visibleRows = std::clamp(m_candidates->count(), 1, 3);
+        const int gap = m_candidates->spacing();
+        m_candidates->setFixedHeight(visibleRows * rowH + (visibleRows + 1) * gap + theme.scaled(4.0));
     });
     connect(m_candidates, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         if (!item->data(Qt::UserRole + 2).toString().isEmpty()) {
@@ -1266,7 +1346,7 @@ void NativeConnectionDialog::applyRemoteTasks() {
             size = QStringLiteral("%1 字节").arg(record.size_bytes);
         }
         auto* item = new QListWidgetItem(
-            QStringLiteral("%1 · %2 · %3").arg(record.path, state, size), m_remote_tasks);
+            QStringLiteral("%1  %2  %3").arg(record.path, state, size), m_remote_tasks);
         item->setToolTip(QStringLiteral("task=%1\nmapping=%2\nroot=%3\n摘要=%4")
                              .arg(record.task_id, record.mapping_id, record.root_id,
                                   record.digest));
@@ -1426,6 +1506,18 @@ void NativeConnectionDialog::applyDialogChromeStyle() {
         "QDialog#nativeConnectionDialog QListWidget::item:selected {"
         "  background: %6; color: %7;"
         "}"
+        "QDialog#nativeConnectionDialog QListWidget#nativeCandidates {"
+        "  background: transparent; border: none; padding: 0px; outline: none;"
+        "}"
+        "QDialog#nativeConnectionDialog QListWidget#nativeCandidates::item {"
+        "  background: %8; border: 1px solid %3; border-radius: 10px; padding: 0px;"
+        "}"
+        "QDialog#nativeConnectionDialog QListWidget#nativeCandidates::item:hover {"
+        "  background: %5; border: 1px solid %3;"
+        "}"
+        "QDialog#nativeConnectionDialog QListWidget#nativeCandidates::item:selected {"
+        "  background: %6; border: 1px solid %7;"
+        "}"
         "QLabel#nativeConfirmationCode {"
         "  background: %2; border: 1px solid %3; border-radius: 14px; padding: 14px 20px; color: %4;"
         "}")
@@ -1435,7 +1527,8 @@ void NativeConnectionDialog::applyDialogChromeStyle() {
              t.textPrimary.name(QColor::HexArgb),
              t.hover.name(QColor::HexArgb),
              t.accentSoft.name(QColor::HexArgb),
-             t.accent.name(QColor::HexArgb));
+             t.accent.name(QColor::HexArgb),
+             t.surface.name(QColor::HexArgb));
     setStyleSheet(qss);
 }
 
@@ -1585,6 +1678,7 @@ void NativeConnectionDialog::refreshShareSection(const NativeShareMapping& mappi
 
 void NativeConnectionDialog::showEvent(QShowEvent* event) {
     QDialog::showEvent(event);
+    setFocus();
     invalidateDisplaySnapshot();
     m_displayTimer.start();
     refresh();
@@ -1734,7 +1828,9 @@ void NativeConnectionDialog::refreshDisplay() {
     m_reject->setEnabled(waiting);
     m_disconnect->setEnabled(active || m_retry_at != 0);
     m_disconnect->setText(authenticated() ? QStringLiteral("断开连接") : QStringLiteral("取消连接"));
-    m_remove->setEnabled(!m_target_peer.isEmpty() && m_identity.peers.contains(m_target_peer));
+    const bool canRemove = !m_target_peer.isEmpty() && m_identity.peers.contains(m_target_peer);
+    m_remove->setEnabled(canRemove);
+    m_remove->setVisible(canRemove);
     // Grouped status: step, device and authorization are visible without opening
     // the diagnostics, and each state shows only the action that applies.
     if (m_step_label != nullptr) {
@@ -1743,7 +1839,7 @@ void NativeConnectionDialog::refreshDisplay() {
                 ? QStringLiteral("当前已连接一台手机（如需切换设备，请先断开连接）")
                 : waiting ? QStringLiteral("请核对手机与电脑上的确认码，确认一致后点击允许")
                           : active ? QStringLiteral("正在与手机建立加密连接…")
-                                   : QStringLiteral("在同一局域网下选择并信任你的手机"));
+                                   : QStringLiteral("在同一 Wi-Fi 下打开手机 ST-Sync「同步」页"));
     }
     const bool isAuth = authenticated();
     if (m_stepPills.size() == 3) {
@@ -1785,18 +1881,16 @@ void NativeConnectionDialog::refreshDisplay() {
         m_transferPanel->hide();
     }
     if (m_authorization != nullptr) {
-        if (authenticated()) {
-            m_authorization->setStatus(Icon::kCheck, QStringLiteral("已允许连接"),
-                                       StatusPill::Tone::kSuccess);
-        } else if (waiting) {
+        if (waiting) {
             m_authorization->setStatus(Icon::kAlert, QStringLiteral("等待手机允许"),
                                        StatusPill::Tone::kWarning);
-        } else if (active) {
+            m_authorization->setVisible(true);
+        } else if (active && !authenticated()) {
             m_authorization->setStatus(Icon::kRefresh, QStringLiteral("正在连接"),
                                        StatusPill::Tone::kInfo);
+            m_authorization->setVisible(true);
         } else {
-            m_authorization->setStatus(Icon::kLink, QStringLiteral("未授权"),
-                                       StatusPill::Tone::kNeutral);
+            m_authorization->setVisible(false);
         }
     }
     if (m_device_info != nullptr) {
@@ -1806,7 +1900,7 @@ void NativeConnectionDialog::refreshDisplay() {
                                     : m_service.section(QStringLiteral("._stsync"), 0, 0))
                              : device_name();
         if (authenticated()) {
-            device += QStringLiteral(" · 共享内容由手机授权");
+            device += QStringLiteral("（共享内容由手机授权）");
         }
         m_device_info->setText(QStringLiteral("设备：%1").arg(device));
     }
