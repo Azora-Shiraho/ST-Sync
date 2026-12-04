@@ -295,6 +295,7 @@ object EmbeddedHost {
             ?: File(context.filesDir, "embedded/data")
         require(!Files.isSymbolicLink(dataRoot.toPath())) { "资料目录无法安全使用" }
         require(dataRoot.isDirectory || dataRoot.mkdirs()) { "无法准备酒馆资料目录" }
+        NoMediaGuard.ensureInDirectory(dataRoot.parentFile)
         val privateRoot = context.filesDir.canonicalFile.toPath()
         val canonicalDataRoot = dataRoot.canonicalFile.toPath()
         require(canonicalDataRoot.startsWith(privateRoot) && canonicalDataRoot != privateRoot) {

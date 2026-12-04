@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import org.json.JSONObject
+import stsync.android.NoMediaGuard
 import java.util.UUID
 
 data class SafTargetGrant(val identity: String, val treeUri: String, val displayName: String)
@@ -28,6 +29,7 @@ class SafTargetGrantStore(private val context: Context) {
         }
         val proposed = SafTargetGrant(UUID.randomUUID().toString(), uri.toString(), inspectDirectory(uri))
         requirePersistentPermission(uri)
+        NoMediaGuard.ensureInSafTree(context, uri)
         val encoded = JSONObject().put("schema", 1).put("identity", proposed.identity)
             .put("treeUri", proposed.treeUri).put("displayName", proposed.displayName).toString()
         check(prefs.edit().putString(proposed.identity, encoded).commit())

@@ -77,6 +77,7 @@ class NativeShares(private val context: Context) {
         require(!Files.isSymbolicLink(root.toPath()))
         if (create && !root.exists()) require(root.mkdirs() || root.isDirectory)
         require(root.isDirectory)
+        NoMediaGuard.ensureInDirectory(root.parentFile)
         return root
     }
 
