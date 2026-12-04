@@ -316,6 +316,14 @@ void Button::setCompact(bool compact) {
 }
 
 void Button::setSpinning(bool spinning) {
+    if (spinning && (m_feedbackActive || m_feedbackBlend > 0.001)) {
+        m_feedbackActive = false;
+        m_feedbackHolding = false;
+        m_feedbackBlend = 0.0;
+        m_feedbackElapsed = 0.0;
+        if (m_feedbackTimer != nullptr) m_feedbackTimer->stop();
+        if (m_feedbackHoldTimer != nullptr) m_feedbackHoldTimer->stop();
+    }
     if (m_spinning == spinning) {
         return;
     }
@@ -356,6 +364,67 @@ void Button::setSpinning(bool spinning) {
     }
     if (!m_spinTimer->isActive()) {
         m_spinTimer->start();
+    }
+    update();
+}
+
+void Button::flashFeedback(Icon icon, FeedbackTone tone, int holdMs) {
+    m_feedbackIcon = icon;
+    m_feedbackTone = tone;
+    m_feedbackActive = true;
+    m_feedbackHolding = true;
+    m_feedbackElapsed = 0.0;
+
+    if (m_feedbackHoldTimer == nullptr) {
+        m_feedbackHoldTimer = new QTimer(this);
+        m_feedbackHoldTimer->setSingleShot(true);
+        connect(m_feedbackHoldTimer, &QTimer::timeout, this, [this] {
+            m_feedbackHolding = false;
+            if (Theme::instance().reduceMotion()) {
+                m_feedbackActive = false;
+                m_feedbackBlend = 0.0;
+                update();
+            } else if (m_feedbackTimer != nullptr && !m_feedbackTimer->isActive()) {
+                m_feedbackTimer->start();
+            }
+        });
+    }
+    m_feedbackHoldTimer->start(std::max(300, holdMs));
+
+    if (Theme::instance().reduceMotion()) {
+        m_feedbackBlend = 1.0;
+        if (m_feedbackTimer != nullptr) m_feedbackTimer->stop();
+        update();
+        return;
+    }
+
+    if (m_feedbackTimer == nullptr) {
+        m_feedbackTimer = new QTimer(this);
+        m_feedbackTimer->setInterval(16);
+        connect(m_feedbackTimer, &QTimer::timeout, this, [this] {
+            m_feedbackElapsed += 0.016;
+            const double blendStep = 16.0 / 200.0;
+            if (m_feedbackHolding) {
+                m_feedbackBlend = std::min(1.0, m_feedbackBlend + blendStep);
+                // Keep ticking during the 450ms entrance micro-motion, then rest until hold ends.
+                if (m_feedbackBlend >= 0.999 && m_feedbackElapsed >= 0.48) {
+                    m_feedbackBlend = 1.0;
+                    m_feedbackTimer->stop();
+                }
+            } else {
+                m_feedbackBlend = std::max(0.0, m_feedbackBlend - blendStep);
+                if (m_feedbackBlend <= 0.001) {
+                    m_feedbackBlend = 0.0;
+                    m_feedbackActive = false;
+                    m_feedbackElapsed = 0.0;
+                    m_feedbackTimer->stop();
+                }
+            }
+            update();
+        });
+    }
+    if (!m_feedbackTimer->isActive()) {
+        m_feedbackTimer->start();
     }
     update();
 }
@@ -496,12 +565,16 @@ void Button::paintEvent(QPaintEvent*) {
 
         const double p = std::clamp(m_spinBlend, 0.0, 1.0);
         const double eased = p < 0.5 ? 4.0 * p * p * p : 1.0 - std::pow(-2.0 * p + 2.0, 3.0) / 2.0;
+        const double fbP = std::clamp(m_feedbackBlend, 0.0, 1.0);
+        const double easedFb = fbP < 0.5 ? 4.0 * fbP * fbP * fbP : 1.0 - std::pow(-2.0 * fbP + 2.0, 3.0) / 2.0;
 
-        // Smooth cross-scale + twist + fade between any animated vector icon and the busy spinner.
-        if (eased < 0.995) {
+        // Smooth cross-scale + twist + fade between any animated vector icon, busy spinner, and transient feedback.
+        const double baseAlpha = (1.0 - eased) * (1.0 - easedFb);
+        if (baseAlpha > 0.005) {
             painter.save();
-            painter.setOpacity(painter.opacity() * (1.0 - eased));
-            const double iconScale = 1.0 - 0.28 * eased;
+            painter.setOpacity(painter.opacity() * baseAlpha);
+            const double hiddenFactor = 1.0 - baseAlpha;
+            const double iconScale = 1.0 - 0.28 * hiddenFactor;
             if (eased > 0.005) {
                 painter.translate(iconCenter);
                 painter.rotate(m_spinning ? (60.0 * eased) : (-45.0 * eased));
@@ -519,6 +592,40 @@ void Button::paintEvent(QPaintEvent*) {
                                          ? foreground
                                          : t.accent;
             paintVectorSpinner(painter, iconCenter, iconSize * spinScale, m_spinAngle, spinColor);
+            painter.restore();
+        }
+        if (easedFb > 0.005) {
+            painter.save();
+            painter.setOpacity(painter.opacity() * easedFb * (1.0 - eased * 0.65));
+            QColor fbColor = foreground;
+            if (m_variant != Variant::kPrimary && m_variant != Variant::kDanger) {
+                switch (m_feedbackTone) {
+                    case FeedbackTone::kSuccess:
+                        fbColor = t.success;
+                        break;
+                    case FeedbackTone::kWarning:
+                        fbColor = t.warning;
+                        break;
+                    case FeedbackTone::kDanger:
+                        fbColor = t.danger;
+                        break;
+                }
+            }
+            double fbScale = 0.76 + 0.24 * easedFb;
+            double fbDx = 0.0;
+            if (!theme.reduceMotion() && m_feedbackHolding) {
+                const double sec = m_feedbackElapsed;
+                if (m_feedbackTone == FeedbackTone::kWarning || m_feedbackTone == FeedbackTone::kDanger) {
+                    // Crisp damped horizontal shake for failure / warning attention.
+                    fbDx = std::sin(sec * 28.0) * std::exp(-sec * 7.5) * theme.scaled(3.0);
+                } else {
+                    // Gentle spring pop for success confirmation.
+                    fbScale += 0.14 * std::sin(std::min(sec, 0.32) * 9.817) * std::exp(-sec * 5.0);
+                }
+            }
+            const QPointF fbCenter(iconCenter.x() + fbDx, iconCenter.y());
+            paintAnimatedIcon(painter, m_feedbackIcon, fbCenter, iconSize * fbScale, fbColor,
+                              0.0, 0.0, true, 0.0);
             painter.restore();
         }
         if (!label.isEmpty()) {

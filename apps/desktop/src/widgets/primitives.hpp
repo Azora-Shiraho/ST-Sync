@@ -77,6 +77,7 @@ class Button : public QAbstractButton {
 
 public:
     enum class Variant { kPrimary, kSecondary, kGhost, kSubtle, kDanger };
+    enum class FeedbackTone { kSuccess, kWarning, kDanger };
 
     explicit Button(const QString& text = QString(), QWidget* parent = nullptr);
 
@@ -87,6 +88,7 @@ public:
     void setIconOnly(bool iconOnly);
     void setCompact(bool compact);
     void setSpinning(bool spinning);
+    void flashFeedback(Icon icon, FeedbackTone tone, int holdMs = 1500);
     void setTooltipAndName(const QString& text);
 
     QSize sizeHint() const override;
@@ -127,6 +129,14 @@ private:
     double m_spinAngle = 0.0;
     double m_spinBlend = 0.0;
     QTimer* m_spinTimer = nullptr;
+    bool m_feedbackActive = false;
+    bool m_feedbackHolding = false;
+    Icon m_feedbackIcon = Icon::kCheck;
+    FeedbackTone m_feedbackTone = FeedbackTone::kSuccess;
+    double m_feedbackBlend = 0.0;
+    double m_feedbackElapsed = 0.0;
+    QTimer* m_feedbackTimer = nullptr;
+    QTimer* m_feedbackHoldTimer = nullptr;
     double m_burstProgress = 0.0;
     QTimer* m_burstTimer = nullptr;
     double m_hoverAmount = 0.0;

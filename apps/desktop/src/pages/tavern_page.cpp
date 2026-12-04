@@ -560,6 +560,9 @@ void TavernPage::checkForUpdate(bool userInitiated) {
 
         if (error != QNetworkReply::NoError) {
             if (userInitiated) {
+                if (m_checkUpdateButton != nullptr) {
+                    m_checkUpdateButton->flashFeedback(Icon::kAlert, Button::FeedbackTone::kWarning, 1600);
+                }
                 ToastHost::show(this, QStringLiteral("检查更新失败"),
                                 QStringLiteral("无法连接 GitHub，请检查网络或代理设置后重试。"),
                                 ToastTone::kWarning);
@@ -573,6 +576,9 @@ void TavernPage::checkForUpdate(bool userInitiated) {
                                     : QString();
         if (tagName.isEmpty()) {
             if (userInitiated) {
+                if (m_checkUpdateButton != nullptr) {
+                    m_checkUpdateButton->flashFeedback(Icon::kAlert, Button::FeedbackTone::kWarning, 1600);
+                }
                 ToastHost::show(this, QStringLiteral("检查更新失败"),
                                 QStringLiteral("未获取到有效的版本信息。"),
                                 ToastTone::kWarning);
@@ -585,11 +591,17 @@ void TavernPage::checkForUpdate(bool userInitiated) {
 
         if (is_remote_version_newer(m_currentVersion, m_latestVersion)) {
             if (userInitiated) {
+                if (m_checkUpdateButton != nullptr) {
+                    m_checkUpdateButton->flashFeedback(Icon::kCheck, Button::FeedbackTone::kSuccess, 1400);
+                }
                 ToastHost::show(this, QStringLiteral("发现新版本 v%1").arg(m_latestVersion),
                                 QStringLiteral("点击「更新到 v%1」即可前往环境页原地更新。").arg(m_latestVersion),
                                 ToastTone::kInfo);
             }
         } else if (userInitiated) {
+            if (m_checkUpdateButton != nullptr) {
+                m_checkUpdateButton->flashFeedback(Icon::kCheck, Button::FeedbackTone::kSuccess, 1400);
+            }
             const QString currentLabel = m_currentVersion.isEmpty()
                                              ? QStringLiteral("最新正式版 v%1").arg(m_latestVersion)
                                              : QStringLiteral("当前 v%1 已是最新版本").arg(m_currentVersion);
