@@ -22,10 +22,10 @@ enum class SharedIconId { Tavern, Install, LanRadar, Download, Sync, Refresh, Na
 
 private fun sharedIconPathData(id: SharedIconId): List<String> = when (id) {
         SharedIconId.Tavern -> listOf(
-            "M5 6.5h10v9a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3z",
-            "M15 9h2.2a2.4 2.4 0 0 1 0 4.8H15",
-            "M8 3.6v1.6",
-            "M11.2 3.2v2",
+            "M5.8 4.2h3.2a1.6 1.6 0 0 1 1.6 1.6v3.2a1.6 1.6 0 0 1-1.6 1.6H5.8a1.6 1.6 0 0 1-1.6-1.6V5.8a1.6 1.6 0 0 1 1.6-1.6z",
+            "M15 4.2h3.2a1.6 1.6 0 0 1 1.6 1.6v3.2a1.6 1.6 0 0 1-1.6 1.6H15a1.6 1.6 0 0 1-1.6-1.6V5.8a1.6 1.6 0 0 1 1.6-1.6z",
+            "M5.8 13.4h3.2a1.6 1.6 0 0 1 1.6 1.6v3.2a1.6 1.6 0 0 1-1.6 1.6H5.8a1.6 1.6 0 0 1-1.6-1.6V15a1.6 1.6 0 0 1 1.6-1.6z",
+            "M15 13.4h3.2a1.6 1.6 0 0 1 1.6 1.6v3.2a1.6 1.6 0 0 1-1.6 1.6H15a1.6 1.6 0 0 1-1.6-1.6V15a1.6 1.6 0 0 1 1.6-1.6z",
         )
         SharedIconId.Install -> listOf(
             "M5.4 4.3h13.2a2.2 2.2 0 0 1 2.2 2.2v11a2.2 2.2 0 0 1-2.2 2.2H5.4a2.2 2.2 0 0 1-2.2-2.2v-11a2.2 2.2 0 0 1 2.2-2.2z",

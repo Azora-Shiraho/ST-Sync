@@ -803,7 +803,7 @@ void MainWindow::buildUi() {
     m_splitter->setHandleWidth(1);
 
     m_sidebar = new SidebarNav(m_splitter);
-    m_sidebar->addItem(Icon::kTavern, QStringLiteral("酒馆"));
+    m_sidebar->addItem(Icon::kTavern, QStringLiteral("主页"));
     m_sidebar->addItem(Icon::kSync, QStringLiteral("同步"));
     m_sidebar->addItem(Icon::kInstall, QStringLiteral("环境"));
     m_sidebar->addItem(Icon::kNavigationSettings, QStringLiteral("设置"));

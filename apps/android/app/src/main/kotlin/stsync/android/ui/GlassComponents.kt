@@ -501,12 +501,12 @@ fun AppBottomNavigation(
 ) {
     val palette = LocalGlassPalette.current
     val material = LocalUiMaterial.current
-    val items = listOf("tavern" to "酒馆", "devices" to "同步", "runtime" to "环境", "settings" to "设置")
+    val items = listOf("tavern" to "主页", "devices" to "同步", "runtime" to "环境", "settings" to "设置")
 
     if (material == UiMaterial.Glass) {
         val inSettings = selected == "settings" || selected == "activity"
         val reducedMotion = LocalReducedMotion.current
-        val activeItems = if (inSettings) items else listOf("tavern" to "酒馆", "devices" to "同步", "runtime" to "环境")
+        val activeItems = if (inSettings) items else listOf("tavern" to "主页", "devices" to "同步", "runtime" to "环境")
         val selectedIndex = items.indexOfFirst { (key, _) ->
             selected == key || (key == "settings" && selected == "activity")
         }.coerceIn(0, activeItems.lastIndex)

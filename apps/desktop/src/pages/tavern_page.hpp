@@ -31,7 +31,7 @@ class TavernPage : public Page {
 public:
     explicit TavernPage(QWidget* parent = nullptr);
 
-    QString pageTitle() const override { return QStringLiteral("酒馆"); }
+    QString pageTitle() const override { return QStringLiteral("主页"); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("tavern"); }
     QWidget* primaryAction() override { return m_onboardingReady ? m_startButton : m_setupButton; }
