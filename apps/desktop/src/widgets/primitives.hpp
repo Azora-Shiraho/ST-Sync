@@ -127,6 +127,8 @@ private:
     double m_spinAngle = 0.0;
     double m_spinBlend = 0.0;
     QTimer* m_spinTimer = nullptr;
+    double m_burstProgress = 0.0;
+    QTimer* m_burstTimer = nullptr;
     double m_hoverAmount = 0.0;
     double m_pressAmount = 0.0;
     double m_morphProgress = 1.0;

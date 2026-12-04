@@ -206,17 +206,19 @@ void paintVectorSpinner(QPainter& painter, const QPointF& center, double size,
 }
 
 void paintAnimatedIcon(QPainter& painter, Icon icon, const QPointF& center, double size,
-                       const QColor& color, double hover, double press, bool reduceMotion) {
+                       const QColor& color, double hover, double press, bool reduceMotion,
+                       double burst) {
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.translate(center);
 
     const double h = reduceMotion ? 0.0 : std::clamp(hover, 0.0, 1.0);
     const double p = reduceMotion ? 0.0 : std::clamp(press, 0.0, 1.0);
+    const double b = reduceMotion ? 0.0 : std::clamp(burst, 0.0, 1.0);
     double dx = 0.0;
     double dy = 0.0;
     double rot = 0.0;
-    double sc = 1.0 - 0.05 * p;
+    double sc = (icon == Icon::kTrash) ? 1.0 : (1.0 - 0.05 * p);
 
     switch (icon) {
         case Icon::kSync:
@@ -248,8 +250,7 @@ void paintAnimatedIcon(QPainter& painter, Icon icon, const QPointF& center, doub
             dy = -1.5 * h;
             break;
         case Icon::kTrash:
-            rot = -10.0 * h;
-            dy = -0.8 * h;
+            // Dedicated multi-part hinged-lid + snap-shut sparkle animation below.
             break;
         case Icon::kCopy:
             rot = -5.0 * h;
@@ -295,6 +296,137 @@ void paintAnimatedIcon(QPainter& painter, Icon icon, const QPointF& center, doub
             arrow.lineTo(tip.x() - arm * 0.96, tip.y() - arm * 0.05);
             painter.drawPath(arrow);
             painter.restore();
+        }
+    } else if (icon == Icon::kTrash) {
+        // Multi-part pure-vector Trash micro-interaction:
+        // - Hover: lid lifts & swings open on its right hinge while body counter-tilts slightly
+        // - Press: lid opens wider with subtle Disney squash-and-stretch
+        // - Release burst (0..1): crumb drops in -> lid snaps shut with overshoot -> 3 crisp sparkle ticks pop out
+        const double s = size / 24.0;
+        auto pt = [s](double x, double y) { return QPointF((x - 12.0) * s, (y - 12.0) * s); };
+        const double strokeW = std::max(1.35, 1.8 * s);
+        QPen pen(color, strokeW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+
+        const bool bursting = b > 0.001 && b < 0.999;
+        double lidDeg = 24.0 * h + 14.0 * p;
+        double lidLift = -1.6 * h - 0.8 * p;
+        double bodyRot = -4.0 * h;
+        double bodyScaleX = 1.0 + 0.06 * p;
+        double bodyScaleY = 1.0 - 0.08 * p;
+
+        if (bursting) {
+            constexpr double kPi = 3.14159265358979323846;
+            if (b < 0.34) {
+                const double t = b / 0.34;
+                const double ease = t * t * t;
+                lidDeg = 34.0 * (1.0 - ease) - 5.0 * ease;
+                lidLift = -2.0 * (1.0 - ease);
+                bodyRot = -3.0 * (1.0 - ease);
+            } else if (b < 0.68) {
+                const double t = (b - 0.34) / 0.34;
+                const double damp = std::exp(-3.2 * t) * std::cos(t * kPi * 1.5);
+                lidDeg = -5.0 * damp;
+                lidLift = 0.0;
+                bodyRot = 0.0;
+            } else {
+                const double t = (b - 0.68) / 0.32;
+                const double smooth = t * t * (3.0 - 2.0 * t);
+                lidDeg = 24.0 * h * smooth;
+                lidLift = -1.6 * h * smooth;
+                bodyRot = -4.0 * h * smooth;
+            }
+            if (b >= 0.30 && b <= 0.72) {
+                const double t = (b - 0.30) / 0.42;
+                const double impact = std::sin(t * kPi) * (1.0 - t * 0.65);
+                bodyScaleX = 1.0 + 0.13 * impact;
+                bodyScaleY = 1.0 - 0.11 * impact;
+            }
+        }
+
+        // 1) Falling tiny crumb dropping into the open can right before the lid snaps shut.
+        if (bursting && b > 0.02 && b < 0.33) {
+            const double t = (b - 0.02) / 0.31;
+            const double fall = t * t;
+            const double crumbAlpha = std::sin(t * 3.14159265358979323846);
+            QColor crumbColor = color;
+            crumbColor.setAlphaF(color.alphaF() * std::clamp(crumbAlpha, 0.0, 1.0));
+            painter.save();
+            painter.translate(pt(10.6 + 1.2 * t, 2.4 + 7.2 * fall));
+            painter.rotate(45.0 + 90.0 * t);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(crumbColor);
+            const double half = 1.25 * s;
+            painter.drawRoundedRect(QRectF(-half, -half, half * 2.0, half * 2.0), 0.5 * s, 0.5 * s);
+            painter.restore();
+        }
+
+        // 2) Can body (pivoted at bottom-center for crisp squash-and-stretch).
+        painter.save();
+        const QPointF bodyPivot = pt(12.0, 19.0);
+        painter.translate(bodyPivot);
+        if (std::abs(bodyRot) > 0.01) painter.rotate(bodyRot);
+        if (std::abs(bodyScaleX - 1.0) > 0.001 || std::abs(bodyScaleY - 1.0) > 0.001) {
+            painter.scale(bodyScaleX, bodyScaleY);
+        }
+        painter.translate(-bodyPivot);
+
+        QPainterPath canPath;
+        canPath.moveTo(pt(7.2, 7.6));
+        canPath.lineTo(pt(8.2, 19.0));
+        canPath.lineTo(pt(15.8, 19.0));
+        canPath.lineTo(pt(16.8, 7.6));
+        painter.drawPath(canPath);
+
+        // Subtle inner ribs for extra visual depth.
+        QPen ribPen = pen;
+        QColor ribColor = color;
+        ribColor.setAlphaF(color.alphaF() * 0.72);
+        ribPen.setColor(ribColor);
+        ribPen.setWidthF(std::max(1.1, 1.4 * s));
+        painter.setPen(ribPen);
+        painter.drawLine(pt(10.3, 10.8), pt(10.6, 16.0));
+        painter.drawLine(pt(13.7, 10.8), pt(13.4, 16.0));
+        painter.restore();
+
+        // 3) Hinged lid rotating smoothly around right hinge (18.4, 7.6).
+        painter.save();
+        painter.setPen(pen);
+        const QPointF hinge = pt(18.4, 7.6);
+        painter.translate(0.0, lidLift * s);
+        painter.translate(hinge);
+        if (std::abs(lidDeg) > 0.01) painter.rotate(lidDeg);
+        painter.translate(-hinge);
+        painter.drawLine(pt(5.6, 7.6), pt(18.4, 7.6));
+        QPainterPath handle;
+        handle.moveTo(pt(9.6, 7.6));
+        handle.lineTo(pt(9.6, 5.9));
+        handle.lineTo(pt(14.4, 5.9));
+        handle.lineTo(pt(14.4, 7.6));
+        painter.drawPath(handle);
+        painter.restore();
+
+        // 4) Crisp 3-ray sparkle / dust puff popping out from the top rim on lid impact.
+        if (bursting && b > 0.32 && b < 0.94) {
+            const double t = (b - 0.32) / 0.62;
+            const double easeOut = 1.0 - (1.0 - t) * (1.0 - t);
+            const double alpha = (1.0 - t) * (1.0 - t) * 0.95;
+            QColor sparkColor = color;
+            sparkColor.setAlphaF(color.alphaF() * std::clamp(alpha, 0.0, 1.0));
+            QPen sparkPen(sparkColor, std::max(1.15, 1.5 * s), Qt::SolidLine, Qt::RoundCap);
+            painter.setPen(sparkPen);
+            const QPointF origin = pt(12.0, 5.4);
+            constexpr double kAngles[3] = {-132.0, -90.0, -48.0};
+            constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+            const double r0 = (1.6 + 3.4 * easeOut) * s;
+            const double r1 = (3.4 + 4.2 * easeOut) * s;
+            for (double deg : kAngles) {
+                const double rad = deg * kDegToRad;
+                const QPointF p0(origin.x() + r0 * std::cos(rad), origin.y() + r0 * std::sin(rad));
+                const QPointF p1(origin.x() + r1 * std::cos(rad), origin.y() + r1 * std::sin(rad));
+                painter.drawLine(p0, p1);
+            }
         }
     } else {
         // Render SVG directly to the live QPainter for razor-sharp vectors at any transform.

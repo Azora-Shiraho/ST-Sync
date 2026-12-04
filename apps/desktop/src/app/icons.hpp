@@ -67,7 +67,8 @@ QPixmap morphIconPixmap(Icon from, Icon to, double progress, int size, const QCo
 // Razor-sharp direct-vector icon painter with semantic hover/press micro-animations
 // around exact floating-point `center`, plus unified non-linear busy spinner.
 void paintAnimatedIcon(QPainter& painter, Icon icon, const QPointF& center, double size,
-                       const QColor& color, double hover, double press, bool reduceMotion);
+                       const QColor& color, double hover, double press, bool reduceMotion,
+                       double burst = 0.0);
 void paintVectorSpinner(QPainter& painter, const QPointF& center, double size,
                         double elapsedSecs, const QColor& color);
 

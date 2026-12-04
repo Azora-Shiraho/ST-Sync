@@ -430,16 +430,23 @@ void Button::paintEvent(QPaintEvent*) {
     const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     const double radius = t.radiusControl;
 
+    const bool isDangerGhost =
+        m_hasIcon && m_icon == Icon::kTrash && m_variant == Variant::kGhost && enabled;
     QColor foreground = (m_variant == Variant::kPrimary || m_variant == Variant::kDanger)
                             ? t.textOnAccent
                             : t.textPrimary;
+    if (isDangerGhost) {
+        foreground = blend(t.textSecondary, t.danger, std::max(hover, press));
+    }
     if (!enabled) {
         foreground = m_spinning ? t.accent : t.textDisabled;
     }
 
     const bool transparent = m_variant == Variant::kGhost && hover < 0.01 && press < 0.01;
     if (!transparent) {
-        QColor background = buttonBackground(t, m_variant, hover, press);
+        QColor background = isDangerGhost
+                                ? withAlpha(t.danger, 0.10 * hover + 0.08 * press)
+                                : buttonBackground(t, m_variant, hover, press);
         if (!enabled) {
             background = blend(t.surface, t.neutralSoft, 0.8);
         }
@@ -501,7 +508,7 @@ void Button::paintEvent(QPaintEvent*) {
                 painter.translate(-iconCenter);
             }
             paintAnimatedIcon(painter, m_icon, iconCenter, iconSize * iconScale, foreground,
-                              hover, press, theme.reduceMotion());
+                              hover, press, theme.reduceMotion(), m_burstProgress);
             painter.restore();
         }
         if (eased > 0.005) {
@@ -578,6 +585,27 @@ void Button::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void Button::mouseReleaseEvent(QMouseEvent* event) {
+    const bool triggerTrashBurst = m_hasIcon && m_icon == Icon::kTrash && isEnabled() &&
+                                   !Theme::instance().reduceMotion() &&
+                                   event->button() == Qt::LeftButton &&
+                                   rect().contains(event->position().toPoint());
+    if (triggerTrashBurst) {
+        if (m_burstTimer == nullptr) {
+            m_burstTimer = new QTimer(this);
+            m_burstTimer->setInterval(16);
+            connect(m_burstTimer, &QTimer::timeout, this, [this] {
+                m_burstProgress += 16.0 / 420.0;
+                if (m_burstProgress >= 1.0) {
+                    m_burstProgress = 0.0;
+                    m_burstTimer->stop();
+                }
+                update();
+            });
+        }
+        m_burstProgress = 0.01;
+        m_burstTimer->start();
+        update();
+    }
     QAbstractButton::mouseReleaseEvent(event);
     setPressVisual(false);
 }
