@@ -328,6 +328,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     metaLayout->setSpacing(theme.scaled(t.spaceXl));
 
     auto* addressRow = new QWidget(metaGrid);
+    m_addressRow = addressRow;
     auto* addressLayout = new QHBoxLayout(addressRow);
     addressLayout->setContentsMargins(0, 0, 0, 0);
     addressLayout->setSpacing(theme.scaled(t.spaceXs));
@@ -642,8 +643,10 @@ void TavernPage::refresh() {
     const bool processLive = m_runner && m_runner->status().process_live;
     const bool startingNow = m_startPending || m_state == InstanceState::kStarting || m_state == InstanceState::kPreparing;
     const bool stoppingNow = m_stopPending || m_state == InstanceState::kStopping;
-    m_startButton->setText(startingNow ? QStringLiteral("正在启动…") : QStringLiteral("启动"));
+    m_startButton->setText(startingNow ? QStringLiteral("正在启动…") : QStringLiteral("启动酒馆"));
+    m_startButton->setSpinning(startingNow);
     m_stopButton->setText(stoppingNow ? QStringLiteral("正在停止…") : QStringLiteral("停止"));
+    m_stopButton->setSpinning(stoppingNow);
     m_startButton->setEnabled(configured && !processLive && !startingNow && !stoppingNow &&
         !(m_runner && (m_runner->lifecycle_busy() || m_runner->maintenance())));
     m_managedStart->setEnabled(configured && m_prepareLaunch && m_runner &&
@@ -658,6 +661,10 @@ void TavernPage::refresh() {
     }
 
     if (!configured) {
+        m_startButton->setVisible(true);
+        m_openButton->setVisible(false);
+        m_stopButton->setVisible(false);
+        if (m_addressRow != nullptr) m_addressRow->setVisible(false);
         m_profilePill->setStatus(Icon::kFolder, QStringLiteral("未配置"), StatusPill::Tone::kNeutral);
         m_processPill->setStatus(Icon::kStop, QStringLiteral("未运行"), StatusPill::Tone::kNeutral);
         m_servicePill->setStatus(Icon::kInfo, QStringLiteral("服务未探测"),
@@ -737,9 +744,19 @@ void TavernPage::refresh() {
 
     const bool tavernRunning = (m_state == InstanceState::kRunning || m_serviceReachable) && !stoppingNow;
     const bool addressActive = tavernRunning && !m_address.isEmpty();
+
+    // State-driven action bar: show only actions that apply to the current state.
+    m_startButton->setVisible(!tavernRunning && !stoppingNow);
+    m_openButton->setVisible(tavernRunning);
+    m_openButton->setVariant(tavernRunning ? Button::Variant::kPrimary : Button::Variant::kSecondary);
     m_openButton->setEnabled(addressActive);
     m_openButton->setToolTip(addressActive ? QStringLiteral("在浏览器中打开酒馆")
                                            : QStringLiteral("酒馆未启动"));
+    m_stopButton->setVisible(tavernRunning || stoppingNow || (processLive && !startingNow));
+
+    if (m_addressRow != nullptr) {
+        m_addressRow->setVisible(addressActive);
+    }
     m_addressValue->setEnabled(addressActive);
     m_addressValue->setToolTip(addressActive ? QString() : QStringLiteral("酒馆未启动，启动后可访问"));
     if (m_addressCopyButton != nullptr) {

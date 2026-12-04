@@ -97,6 +97,7 @@ private:
     std::function<QString(bool)> m_prepareLaunch;
     Button* m_stopButton = nullptr;
     Button* m_openButton = nullptr;
+    QWidget* m_addressRow = nullptr;
     Button* m_addressCopyButton = nullptr;
     Button* m_checkUpdateButton = nullptr;
     Button* m_updateAvailableButton = nullptr;
