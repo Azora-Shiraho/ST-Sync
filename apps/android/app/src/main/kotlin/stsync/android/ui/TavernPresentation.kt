@@ -270,13 +270,15 @@ internal fun TavernHomeSummary(
                         version.takeIf { it.isNotBlank() }?.let { "v$it" },
                         if (running) "端口 $port" else null,
                         source.takeIf { it.isNotBlank() },
-                    ).joinToString(" · ")
+                    ).joinToString("  ")
                 } else {
                     "选择从电脑迁移、网络下载或本地目录导入"
                 }
                 Text(meta, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
             }
-            StateChip(badgeText, badgeTone)
+            if (transitioning || running || !managed) {
+                StateChip(badgeText, badgeTone)
+            }
         }
         if (transitioning) {
             val activeLabel = if (status.contains("停止")) "正在停止酒馆服务，请稍候…" else "正在启动酒馆服务，请稍候…"

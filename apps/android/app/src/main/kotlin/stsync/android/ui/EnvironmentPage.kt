@@ -80,30 +80,29 @@ fun EnvironmentHomePage(
             RowDivider()
             ListRow(
                 title = "Shizuku",
-                trailing = { StateChip("即将支持", StatusTone.Idle) },
+                trailing = { Text("即将支持", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary) },
             )
             RowDivider()
             ListRow(
                 title = "Root",
-                trailing = { StateChip("即将支持", StatusTone.Idle) },
+                trailing = { Text("即将支持", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary) },
             )
         }
 
-        SectionHeader("运行环境")
+        SectionHeader("运行依赖")
         ListGroup {
             ListRow(
                 title = "Node.js",
                 subtitle = if (termuxProxyStatus.ready && termuxProxyStatus.runtime.isNotBlank()) {
-                    "内置引擎 · Termux ${termuxProxyStatus.runtime}"
+                    "内置引擎（Termux ${termuxProxyStatus.runtime}）"
                 } else {
                     "内置引擎"
                 },
-                trailing = { StateChip("已就绪", StatusTone.Connected) },
             )
             RowDivider()
             ListRow(
                 title = "Git",
-                trailing = { StateChip("即将支持", StatusTone.Idle) },
+                trailing = { Text("即将支持", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary) },
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -203,7 +202,7 @@ fun TermuxModePage(
                             append("Termux ${status.versionName}")
                         }
                         if (tavernStatus.version.isNotBlank()) {
-                            if (isNotEmpty()) append(" · ")
+                            if (isNotEmpty()) append("  ")
                             append("v${tavernStatus.version}")
                         }
                     }
@@ -215,7 +214,9 @@ fun TermuxModePage(
                         )
                     }
                 }
-                StateChip(heroChipText, heroChipTone)
+                if (heroChipText != "已就绪") {
+                    StateChip(heroChipText, heroChipTone)
+                }
             }
 
             Row(

@@ -1097,9 +1097,17 @@ fun GlassPrimaryButton(
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalGlassPalette.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "primary-btn-scale",
+    )
     Button(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interaction,
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = palette.accent,
@@ -1108,7 +1116,9 @@ fun GlassPrimaryButton(
             disabledContentColor = palette.disabledText,
         ),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-        modifier = modifier.defaultMinSize(minHeight = 48.dp),
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         if (leadingIcon != null) {
             leadingIcon()
@@ -1126,9 +1136,17 @@ fun GlassSecondaryButton(
     enabled: Boolean = true,
 ) {
     val palette = LocalGlassPalette.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "secondary-btn-scale",
+    )
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interaction,
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = palette.accent,
@@ -1137,7 +1155,9 @@ fun GlassSecondaryButton(
         ),
         border = androidx.compose.foundation.BorderStroke(1.dp, palette.hairline),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-        modifier = modifier.defaultMinSize(minHeight = 48.dp),
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         Text(text, style = MaterialTheme.typography.labelLarge)
     }
