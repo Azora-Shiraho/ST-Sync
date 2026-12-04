@@ -202,17 +202,16 @@ internal fun TavernHomeSummary(
     val palette = LocalGlassPalette.current
     val shape = RoundedCornerShape(26.dp)
     val badgeTone = when {
-        transitioning -> StatusTone.Waiting
         running -> StatusTone.Connected
-        managed -> StatusTone.Idle
-        else -> StatusTone.Waiting
+        !managed -> StatusTone.Waiting
+        else -> StatusTone.Idle
     }
     val badgeText = when {
-        transitioning -> if (status.contains("停止")) "停止中" else "启动中"
         running -> "运行中"
-        managed -> "已就绪"
-        else -> "待配置"
+        !managed -> "待配置"
+        else -> ""
     }
+    val cardTitle = if (managed) "SillyTavern" else status
     val material = LocalUiMaterial.current
     val cardColor = if (material == UiMaterial.Classic) palette.solidSurface else palette.contentTint
     Column(
@@ -225,16 +224,6 @@ internal fun TavernHomeSummary(
             .testTag("tavern-home-summary"),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        val pulseTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "tavern-pulse")
-        val pulseAlpha by pulseTransition.animateFloat(
-            initialValue = if (palette.dark) 0.16f else 0.08f,
-            targetValue = if (palette.dark) 0.36f else 0.22f,
-            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                animation = androidx.compose.animation.core.tween(900),
-                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
-            ),
-            label = "tavern-pulse-alpha",
-        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -244,31 +233,22 @@ internal fun TavernHomeSummary(
                 Modifier
                     .size(52.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        palette.accent.copy(
-                            alpha = if (transitioning) pulseAlpha else if (palette.dark) 0.22f else 0.10f,
-                        ),
-                    ),
+                    .background(palette.accent.copy(alpha = if (palette.dark) 0.22f else 0.10f)),
                 contentAlignment = Alignment.Center,
             ) {
                 SetupLineIcon(SetupGlyph.Tavern, Modifier.size(28.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        status,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = palette.textPrimary,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                }
+                Text(
+                    cardTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = palette.textPrimary,
+                    modifier = Modifier.semantics { heading() },
+                )
                 val meta = if (managed) {
                     listOfNotNull(
                         version.takeIf { it.isNotBlank() }?.let { "v$it" },
-                        if (running) "端口 $port" else null,
+                        if (running && !transitioning) "端口 $port" else null,
                         source.takeIf { it.isNotBlank() },
                     ).joinToString("  ")
                 } else {
@@ -276,40 +256,8 @@ internal fun TavernHomeSummary(
                 }
                 Text(meta, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
             }
-            if (transitioning || running || !managed) {
+            if (!transitioning && badgeText.isNotEmpty()) {
                 StateChip(badgeText, badgeTone)
-            }
-        }
-        if (transitioning) {
-            val activeLabel = if (status.contains("停止")) "正在停止酒馆服务，请稍候…" else "正在启动酒馆服务，请稍候…"
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.accent.copy(alpha = if (palette.dark) 0.16f else 0.08f))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.2.dp,
-                        color = palette.accent,
-                    )
-                    Text(
-                        text = activeLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textPrimary,
-                    )
-                }
-                androidx.compose.material3.LinearProgressIndicator(
-                    color = palette.accent,
-                    trackColor = palette.accent.copy(alpha = 0.18f),
-                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                )
             }
         }
         Row(
