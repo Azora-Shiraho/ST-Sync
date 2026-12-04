@@ -436,6 +436,7 @@ fun HelpSettingsPage(
     var versionTapCount by remember { mutableIntStateOf(0) }
     val remaining = (7 - versionTapCount).coerceAtLeast(0)
     var confirmAction by remember { mutableStateOf<String?>(null) }
+    var showStrictLanWarning by remember { mutableStateOf(false) }
     var actionNotice by remember { mutableStateOf("") }
 
     GlassScaffold(title = "关于", onBack = onBack) {
@@ -495,11 +496,17 @@ fun HelpSettingsPage(
             ListGroup {
                 ListRow(
                     title = "严格限制仅局域网",
-                    onClick = { onStrictLanOnlyChange(!strictLanOnly) },
+                    onClick = {
+                        if (strictLanOnly) showStrictLanWarning = true
+                        else onStrictLanOnlyChange(true)
+                    },
                     trailing = {
                         androidx.compose.material3.Switch(
                             checked = strictLanOnly,
-                            onCheckedChange = onStrictLanOnlyChange,
+                            onCheckedChange = { enabled ->
+                                if (!enabled && strictLanOnly) showStrictLanWarning = true
+                                else onStrictLanOnlyChange(enabled)
+                            },
                             colors = SwitchDefaults.colors(checkedTrackColor = palette.accent),
                         )
                     },
@@ -520,6 +527,36 @@ fun HelpSettingsPage(
                 )
             }
         }
+    }
+
+    if (showStrictLanWarning) {
+        AlertDialog(
+            onDismissRequest = { showStrictLanWarning = false },
+            title = { Text("关闭严格局域网限制？") },
+            text = {
+                Text(
+                    "关闭后手机端将允许接受来自非局域网地址（如 VPN 或公网）的同步连接。虽然通道仍受 TLS 证书指纹与配对保护，请仅在信任当前网络环境时关闭此防护。",
+                    color = palette.textSecondary,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        showStrictLanWarning = false
+                        onStrictLanOnlyChange(false)
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = palette.danger,
+                        contentColor = Color.White,
+                    ),
+                ) { Text("仍然关闭") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStrictLanWarning = false }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
+        )
     }
 
     confirmAction?.let { action ->

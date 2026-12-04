@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
@@ -14,6 +15,7 @@
 #include <QNetworkRequest>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
 #include <QTimer>
 #include <QToolTip>
 #include <QUrl>
@@ -297,7 +299,36 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     m_strictLanSwitch->setObjectName(QStringLiteral("strictLanOnlySwitch"));
     connect(m_strictLanSwitch, &QAbstractButton::toggled, this, [this](bool checked) {
         if (m_updating) return;
-        AppSettings::instance().setStrictLanOnly(checked);
+        if (checked) {
+            AppSettings::instance().setStrictLanOnly(true);
+            return;
+        }
+        // Revert visually until user confirms disabling LAN-only protection.
+        m_updating = true;
+        m_strictLanSwitch->setChecked(true);
+        m_updating = false;
+
+        auto* box = new QMessageBox(
+            QMessageBox::Warning,
+            QStringLiteral("关闭严格局域网限制？"),
+            QStringLiteral("关闭后将允许连接非局域网地址（如 VPN、公网 IP 或域名）。"),
+            QMessageBox::NoButton, this);
+        box->setInformativeText(
+            QStringLiteral("同步通道仍受 TLS 证书指纹与配对保护，但请仅在信任目标网络环境时关闭此防护。"));
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        auto* cancelBtn = box->addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+        auto* confirmBtn = box->addButton(QStringLiteral("仍然关闭"), QMessageBox::AcceptRole);
+        box->setDefaultButton(cancelBtn);
+        box->setEscapeButton(cancelBtn);
+        connect(box, &QMessageBox::finished, this, [this, box, confirmBtn](int) {
+            if (box->clickedButton() == confirmBtn) {
+                AppSettings::instance().setStrictLanOnly(false);
+                m_updating = true;
+                m_strictLanSwitch->setChecked(false);
+                m_updating = false;
+            }
+        });
+        box->open();
     });
     auto* strictLanRow = settingRow(QStringLiteral("严格限制仅局域网"), QString(), m_strictLanSwitch, devBox);
     strictLanRow->setToolTip(QStringLiteral("默认仅允许连接局域网私网地址；关闭后可连接 VPN 或自定义地址"));
