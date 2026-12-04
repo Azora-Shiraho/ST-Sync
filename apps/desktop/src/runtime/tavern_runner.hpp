@@ -134,6 +134,9 @@ public:
     void request_refresh();
     bool request_recover();
     bool busy() const { return m_asyncBusy; }
+    // True only when a real lifecycle operation (start/stop/recover/private-live) is running;
+    // read-only background status refresh does not block user buttons.
+    bool lifecycle_busy() const { return m_asyncBusy && !m_refreshing; }
     // The installer holds this gate across stop, file writes and profile save.
     // Legacy callers cannot acquire or release an owned source-pause lease.
     bool set_maintenance(bool active);
@@ -208,6 +211,9 @@ private:
                            std::optional<StoredRunState> stop_guard = std::nullopt);
     QThread* m_worker = nullptr;
     bool m_asyncBusy = false;
+    bool m_refreshing = false;
+    bool m_queuedStart = false;
+    bool m_queuedStartAuto = false;
     bool m_maintenance = false;
     QString m_maintenanceOwner;
     bool m_releaseMaintenanceWhenIdle = false;

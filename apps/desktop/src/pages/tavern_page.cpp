@@ -658,9 +658,9 @@ void TavernPage::refresh() {
     m_startButton->setText(startingNow ? QStringLiteral("正在启动…") : QStringLiteral("启动"));
     m_stopButton->setText(stoppingNow ? QStringLiteral("正在停止…") : QStringLiteral("停止"));
     m_startButton->setEnabled(configured && !processLive && !startingNow && !stoppingNow &&
-        !(m_runner && (m_runner->busy() || m_runner->maintenance())));
+        !(m_runner && (m_runner->lifecycle_busy() || m_runner->maintenance())));
     m_managedStart->setEnabled(configured && m_prepareLaunch && m_runner &&
-        !m_runner->busy() && !m_runner->maintenance() && !processLive && !startingNow && !stoppingNow);
+        !m_runner->lifecycle_busy() && !m_runner->maintenance() && !processLive && !startingNow && !stoppingNow);
     m_startButton->setToolTip(processLive ? QStringLiteral("酒馆已运行，无需重复启动")
                                          : configured ? QStringLiteral("启动本机酒馆进程")
                                          : QStringLiteral("请先在首次设置中接管酒馆目录"));

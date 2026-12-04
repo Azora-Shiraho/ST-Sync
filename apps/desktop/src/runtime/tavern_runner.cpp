@@ -316,6 +316,13 @@ void TavernRunner::release_drained_maintenance() {
 
 bool TavernRunner::request_start(bool automatic) {
     if (maintenance()) return false;
+    if (m_asyncBusy && m_refreshing) {
+        m_queuedStartAuto = m_queuedStart ? (m_queuedStartAuto && automatic) : automatic;
+        m_queuedStart = true;
+        m_starting = true;
+        emit state_changed(status());
+        return true;
+    }
     return request_operation(QStringLiteral("start"), automatic);
 }
 
@@ -350,6 +357,7 @@ bool TavernRunner::request_operation(const QString& operation, bool flag, std::u
     m_cachedStatus = status();
     ++m_operationRevision;
     m_asyncBusy = true;
+    m_refreshing = (operation == QStringLiteral("refresh"));
     m_starting = operation == QStringLiteral("start") || operation == QStringLiteral("recover");
     m_stopping = operation == QStringLiteral("stop");
     m_cancel = std::make_shared<std::atomic_bool>(false);
@@ -424,13 +432,18 @@ bool TavernRunner::request_operation(const QString& operation, bool flag, std::u
             m_cachedStatus.reset();
             m_cancel.reset();
             m_asyncBusy = false;
+            m_refreshing = false;
             m_starting = false;
             m_stopping = false;
             const bool stopNext = m_queuedStop;
             const bool manual = m_queuedStopManual;
             const auto timeout = m_queuedStopTimeout;
+            const bool startNext = !stopNext && m_queuedStart;
+            const bool autoStart = m_queuedStartAuto;
             m_queuedStop = m_queuedStopManual = false;
+            m_queuedStart = m_queuedStartAuto = false;
             if (stopNext) request_stop(manual, timeout);
+            else if (startNext) request_start(autoStart);
             release_drained_maintenance();
             emit state_changed(status());
             if (!error.isEmpty()) emit attention_required(error);
@@ -1013,6 +1026,27 @@ TavernStatus TavernRunner::refresh() {
     observation.service_available = service.reachable;
     observation.detail = port.detail;
 
+    if (!observation.recorded_process_live) {
+        const std::uint32_t excludePid = m_record ? m_record->process.pid : 0;
+        const ExternalTavernProbe external =
+            probe_external_tavern_in_directory(m_spec->instance_directory, excludePid);
+        if (external.detected) {
+            std::string extDetail;
+            if (port.state == PortState::kInUse) {
+                extDetail = "检测到当前目录的酒馆已由外部程序启动（PID " +
+                            std::to_string(external.pid) + "），正在使用端口 " +
+                            std::to_string(m_spec->port) +
+                            "。如需由 ST-Sync 管理或同步，请先在外部程序中停止。";
+            } else {
+                extDetail = "检测到当前目录的酒馆已由外部程序启动（PID " +
+                            std::to_string(external.pid) +
+                            "）。为避免数据冲突，请先在外部程序中停止后再启动或同步。";
+            }
+            apply_state(InstanceState::kFaulted, extDetail);
+            return status();
+        }
+    }
+
     const ReconciledRun reconciled = reconcile_run(m_intent, m_record, observation);
     std::string detail = reconciled.detail;
     switch (reconciled.action) {
@@ -1025,7 +1059,9 @@ TavernStatus TavernRunner::refresh() {
             apply_state(InstanceState::kStopped, "实例未在运行，可以启动。");
             break;
         case RunReconcileAction::kExternalLive:
-            apply_state(InstanceState::kFaulted, detail);
+            apply_state(InstanceState::kFaulted,
+                        "端口 " + std::to_string(m_spec->port) +
+                            " 已被其它程序占用，请在设置中更换端口或关闭占用程序。");
             break;
         case RunReconcileAction::kStopStale:
             apply_state(InstanceState::kFaulted, detail);
@@ -1127,12 +1163,25 @@ QString TavernRunner::start(bool automatic) {
         }
     }
 
+    // Ensure no external SillyTavern is already running from this exact instance directory.
+    const ExternalTavernProbe external =
+        probe_external_tavern_in_directory(m_spec->instance_directory);
+    if (external.detected) {
+        const std::string detail =
+            "检测到当前目录的酒馆已由外部程序启动（PID " + std::to_string(external.pid) +
+            "），请先在外部程序中停止后再启动。";
+        apply_state(InstanceState::kFaulted, detail);
+        emit attention_required(to_qstring(detail));
+        return to_qstring(detail);
+    }
+
     // A new process requires a confirmed free port. Timeout or an unavailable
     // probe cannot establish that an unmanaged listener is absent.
     const PortProbe port = probe_port(m_spec->port);
     if (port.state == PortState::kInUse) {
         // An unmanaged process holds the port: it is reported and left alone.
-        const std::string detail = "端口已被其它程序占用，未启动实例。";
+        const std::string detail =
+            "端口 " + std::to_string(m_spec->port) + " 已被其它程序占用，未启动实例。";
         apply_state(InstanceState::kFaulted, detail);
         emit attention_required(to_qstring(detail));
         return to_qstring(detail);

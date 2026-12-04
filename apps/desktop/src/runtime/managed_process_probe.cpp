@@ -12,6 +12,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <tlhelp32.h>
+#include <winternl.h>
+#include <algorithm>
+#include <cwctype>
+#include <string>
 #elif defined(__linux__)
 #include <array>
 #include <cerrno>
@@ -154,6 +159,145 @@ ManagedProcessState probe_managed_process(const RunRecordIdentity& identity) {
 #else
     (void)identity;
     return ManagedProcessState::Unknown;
+#endif
+}
+
+namespace {
+#if defined(_WIN32)
+std::wstring normalize_win_path_lower(std::wstring text) {
+    for (wchar_t& ch : text) {
+        if (ch == L'/') ch = L'\\';
+        ch = static_cast<wchar_t>(std::towlower(ch));
+    }
+    if (text.rfind(L"\\\\?\\", 0) == 0) {
+        text.erase(0, 4);
+    }
+    while (text.size() > 3 && text.back() == L'\\') {
+        text.pop_back();
+    }
+    return text;
+}
+
+bool read_remote_unicode_string(HANDLE process, const UNICODE_STRING& ustr, std::wstring* out) {
+    if (ustr.Length == 0 || ustr.Buffer == nullptr || ustr.Length > 32768) {
+        return false;
+    }
+    std::wstring buf(ustr.Length / sizeof(wchar_t), L'\0');
+    SIZE_T bytesRead = 0;
+    if (!ReadProcessMemory(process, ustr.Buffer, buf.data(), ustr.Length, &bytesRead) ||
+        bytesRead != ustr.Length) {
+        return false;
+    }
+    *out = std::move(buf);
+    return true;
+}
+
+// On 64-bit Windows, RTL_USER_PROCESS_PARAMETERS holds CurrentDirectory.DosPath at offset 0x38
+// and CommandLine at offset 0x70 (stable across Windows 7..11 x64).
+struct Win64PebPartial {
+    BYTE reserved1[0x20];
+    PVOID processParameters;
+};
+
+struct Win64ProcessParamsPartial {
+    BYTE reserved1[0x38];
+    UNICODE_STRING currentDirectoryDosPath;
+    PVOID currentDirectoryHandle;
+    UNICODE_STRING dllPath;
+    UNICODE_STRING imagePathName;
+    UNICODE_STRING commandLine;
+};
+#endif
+}  // namespace
+
+ExternalTavernProbe probe_external_tavern_in_directory(
+    const std::filesystem::path& instance_directory,
+    std::uint32_t exclude_pid) {
+    ExternalTavernProbe result;
+    if (instance_directory.empty()) {
+        return result;
+    }
+#if defined(_WIN32) && defined(_WIN64)
+    std::error_code ec;
+    const auto canonical = std::filesystem::weakly_canonical(instance_directory, ec);
+    const std::wstring targetDir = normalize_win_path_lower(
+        (ec ? instance_directory : canonical).wstring());
+    if (targetDir.empty()) {
+        return result;
+    }
+
+    using NtQueryInfoFn = NTSTATUS(NTAPI*)(HANDLE, PROCESSINFOCLASS, PVOID, ULONG, PULONG);
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (ntdll == nullptr) {
+        return result;
+    }
+    const auto ntQuery =
+        reinterpret_cast<NtQueryInfoFn>(GetProcAddress(ntdll, "NtQueryInformationProcess"));
+    if (ntQuery == nullptr) {
+        return result;
+    }
+
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return result;
+    }
+
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (entry.th32ProcessID == 0 || entry.th32ProcessID == exclude_pid) {
+                continue;
+            }
+            if (_wcsicmp(entry.szExeFile, L"node.exe") != 0) {
+                continue;
+            }
+            HANDLE proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE,
+                                      entry.th32ProcessID);
+            if (proc == nullptr) {
+                continue;
+            }
+            PROCESS_BASIC_INFORMATION pbi{};
+            ULONG retLen = 0;
+            const NTSTATUS st =
+                ntQuery(proc, ProcessBasicInformation, &pbi, sizeof(pbi), &retLen);
+            if (st == 0 && pbi.PebBaseAddress != nullptr) {
+                Win64PebPartial peb{};
+                SIZE_T readBytes = 0;
+                if (ReadProcessMemory(proc, pbi.PebBaseAddress, &peb, sizeof(peb), &readBytes) &&
+                    readBytes == sizeof(peb) && peb.processParameters != nullptr) {
+                    Win64ProcessParamsPartial params{};
+                    if (ReadProcessMemory(proc, peb.processParameters, &params, sizeof(params),
+                                          &readBytes) &&
+                        readBytes == sizeof(params)) {
+                        std::wstring cwd;
+                        std::wstring cmd;
+                        read_remote_unicode_string(proc, params.currentDirectoryDosPath, &cwd);
+                        read_remote_unicode_string(proc, params.commandLine, &cmd);
+                        const std::wstring cwdNorm = normalize_win_path_lower(cwd);
+                        const std::wstring cmdNorm = normalize_win_path_lower(cmd);
+                        const bool isServerJs = cmdNorm.find(L"server.js") != std::wstring::npos;
+                        const bool dirMatches =
+                            (!cwdNorm.empty() && cwdNorm == targetDir) ||
+                            (!cmdNorm.empty() && cmdNorm.find(targetDir) != std::wstring::npos);
+                        if (isServerJs && dirMatches) {
+                            CloseHandle(proc);
+                            CloseHandle(snapshot);
+                            result.detected = true;
+                            result.pid = static_cast<std::uint32_t>(entry.th32ProcessID);
+                            return result;
+                        }
+                    }
+                }
+            }
+            CloseHandle(proc);
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return result;
+#else
+    (void)exclude_pid;
+    return result;
 #endif
 }
 
