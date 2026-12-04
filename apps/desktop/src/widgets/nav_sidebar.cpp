@@ -160,34 +160,36 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
             const QRectF r = QRectF(rect());
             const double padL = theme.scaled(6.0);
             const double iconSz = theme.scaled(12.0);
-            double textLeft = padL;
-
-            if (m_phase == 1) {
-                const QPointF c(padL + iconSz / 2.0, r.center().y());
-                paintVectorSpinner(painter, c, iconSz, m_elapsed, t.accent);
-                textLeft += iconSz + theme.scaled(6.0);
-            } else if (m_phase == 2) {
-                const double fadeIn = std::clamp(m_elapsed / 0.18, 0.0, 1.0);
-                const double fadeOut = std::clamp((0.85 - m_elapsed) / 0.25, 0.0, 1.0);
-                const double alpha = std::min(fadeIn, fadeOut);
-                const double popScale = 0.78 + 0.22 * fadeIn;
-                painter.save();
-                painter.setOpacity(alpha);
-                const QPointF c(padL + iconSz / 2.0, r.center().y());
-                paintAnimatedIcon(painter, Icon::kCheck, c, iconSz * popScale, t.success, 0.0, 0.0, true);
-                painter.restore();
-                textLeft += iconSz + theme.scaled(6.0);
-            }
+            const double gap = theme.scaled(6.0);
 
             painter.setFont(theme.fontCaption());
+            const QFontMetricsF fm(theme.fontCaption());
             const QColor fg = (m_phase == 1) ? t.accent
                             : (m_phase == 2) ? t.success
                             : m_hovered      ? t.textPrimary
                                              : t.textSecondary;
             painter.setPen(fg);
             const QString display = (m_phase == 1) ? QStringLiteral("刷新中…") : text();
-            const QRectF textRect(textLeft, r.top(), qMax(0.0, r.right() - textLeft), r.height());
-            painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, display);
+            const double maxTextW = qMax(0.0, r.right() - padL - iconSz - gap);
+            const QString elided = fm.elidedText(display, Qt::ElideRight, maxTextW);
+            const QRectF textRect(padL, r.top(), maxTextW, r.height());
+            painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, elided);
+
+            // Place the spinner / completion check on the RIGHT of the text so the label never jumps horizontally.
+            const double iconX = padL + fm.horizontalAdvance(elided) + gap + iconSz / 2.0;
+            const QPointF iconCenter(iconX, r.center().y());
+            if (m_phase == 1) {
+                paintVectorSpinner(painter, iconCenter, iconSz, m_elapsed, t.accent);
+            } else if (m_phase == 2) {
+                const double fadeIn = std::clamp(m_elapsed / 0.18, 0.0, 1.0);
+                const double fadeOut = std::clamp((0.85 - m_elapsed) / 0.28, 0.0, 1.0);
+                const double alpha = std::min(fadeIn, fadeOut);
+                const double popScale = 0.78 + 0.22 * fadeIn;
+                painter.save();
+                painter.setOpacity(alpha);
+                paintAnimatedIcon(painter, Icon::kCheck, iconCenter, iconSz * popScale, t.success, 0.0, 0.0, true);
+                painter.restore();
+            }
         }
 
     private:
