@@ -332,19 +332,6 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     addressLayout->setContentsMargins(0, 0, 0, 0);
     addressLayout->setSpacing(theme.scaled(t.spaceXs));
     addressLayout->addWidget(infoRow(QStringLiteral("访问地址"), m_addressValue, addressRow), 1);
-    m_addressOpenButton = new Button(QString(), addressRow);
-    m_addressOpenButton->setVariant(Button::Variant::kGhost);
-    m_addressOpenButton->setIcon(Icon::kExternal);
-    m_addressOpenButton->setIconOnly(true);
-    m_addressOpenButton->setCompact(true);
-    m_addressOpenButton->setTooltipAndName(QStringLiteral("在浏览器中打开酒馆"));
-    m_addressOpenButton->hide();
-    connect(m_addressOpenButton, &QAbstractButton::clicked, this, [this] {
-        if (!m_address.isEmpty()) {
-            emit openServiceRequested(m_address);
-        }
-    });
-    addressLayout->addWidget(m_addressOpenButton);
     m_addressCopyButton = copyButton(addressRow, QStringLiteral("复制服务地址"), m_addressValue);
     addressLayout->addWidget(m_addressCopyButton);
     metaLayout->addWidget(addressRow, 2);
@@ -759,10 +746,6 @@ void TavernPage::refresh() {
         m_addressCopyButton->setEnabled(addressActive);
         m_addressCopyButton->setToolTip(addressActive ? QStringLiteral("复制服务地址")
                                                       : QStringLiteral("酒馆未启动"));
-    }
-    if (m_addressOpenButton != nullptr) {
-        m_addressOpenButton->setVisible(addressActive);
-        m_addressOpenButton->setEnabled(addressActive);
     }
 
     m_processPill->setStatus(icon_for_state(m_state), instance_state_label(m_state),
