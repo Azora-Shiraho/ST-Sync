@@ -85,6 +85,9 @@ public:
     // Applies every appearance value to the Theme singleton.
     void applyAppearance();
 
+    // Clears all persisted ST-Sync preferences (never touches SillyTavern user data).
+    void clearAll();
+
 signals:
     void changed();
     void profileChanged();

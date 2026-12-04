@@ -1,6 +1,7 @@
 #include "pages/settings_page.hpp"
 
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileDialog>
@@ -338,6 +339,76 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
         devToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
     });
     diagBody->addWidget(devBox);
+    diagBody->addWidget(new Divider(diagCard));
+
+    auto* clearDataBtn = new Button(QStringLiteral("清除数据"), diagCard);
+    clearDataBtn->setVariant(Button::Variant::kDanger);
+    clearDataBtn->setIcon(Icon::kTrash);
+    clearDataBtn->setCompact(true);
+    clearDataBtn->setToolTip(QStringLiteral("仅清除 ST-Sync 自身配置、配对信息与日志，不会删除您安装的酒馆及酒馆数据"));
+    connect(clearDataBtn, &QAbstractButton::clicked, this, [this] {
+        auto* box = new QMessageBox(
+            QMessageBox::Warning,
+            QStringLiteral("清除所有 ST-Sync 用户数据？"),
+            QStringLiteral("将清除 ST-Sync 的全部本地配置、配对证书、同步记录与偏好设置，并恢复到首次启动状态。"),
+            QMessageBox::NoButton, this);
+        box->setInformativeText(QStringLiteral(
+            "注意：此操作仅清除 ST-Sync 自身数据，不会删除您安装的酒馆（SillyTavern）程序以及酒馆内的角色卡、聊天记录等任何酒馆用户数据。"));
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        auto* cancelBtn = box->addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+        auto* confirmBtn = box->addButton(QStringLiteral("确认清除"), QMessageBox::AcceptRole);
+        box->setDefaultButton(cancelBtn);
+        box->setEscapeButton(cancelBtn);
+        connect(box, &QMessageBox::finished, this, [this, box, confirmBtn](int) {
+            if (box->clickedButton() != confirmBtn) return;
+
+            auto removeContentsSafely = [](const QString& dirPath, auto&& self) -> void {
+                if (dirPath.isEmpty()) return;
+                QDir dir(dirPath);
+                if (!dir.exists()) return;
+                const QFileInfoList entries = dir.entryInfoList(
+                    QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden | QDir::System);
+                for (const QFileInfo& entry : entries) {
+                    const QString path = entry.absoluteFilePath();
+                    if (entry.isSymLink() || entry.isSymbolicLink()) {
+                        QFile::remove(path);
+                    } else if (entry.isDir()) {
+                        self(path, self);
+                        dir.rmdir(entry.fileName());
+                    } else {
+                        QFile::remove(path);
+                    }
+                }
+            };
+
+            // Only clear ST-Sync's own app-state roots; never touch SillyTavern's install or data directories.
+            QStringList roots;
+            const QString roaming = QDir::cleanPath(app_state_directory(QStandardPaths::AppDataLocation));
+            const QString local = QDir::cleanPath(app_state_directory(QStandardPaths::AppLocalDataLocation));
+            if (!roaming.isEmpty()) roots.append(roaming);
+            if (!local.isEmpty() && !roots.contains(local, Qt::CaseInsensitive)) roots.append(local);
+            for (const QString& root : roots) {
+                removeContentsSafely(root, removeContentsSafely);
+            }
+            AppSettings::instance().clearAll();
+
+            auto* done = new QMessageBox(
+                QMessageBox::Information,
+                QStringLiteral("已清除 ST-Sync 用户数据"),
+                QStringLiteral("所有 ST-Sync 配置、配对信息与日志已清除。您安装的酒馆程序与酒馆数据均完整保留。\n\nST-Sync 即将退出，下次打开将进入初始引导。"),
+                QMessageBox::Ok, this);
+            done->setAttribute(Qt::WA_DeleteOnClose);
+            connect(done, &QMessageBox::finished, this, [](int) {
+                QCoreApplication::quit();
+            });
+            done->open();
+        });
+        box->open();
+    });
+    auto* clearDataRow = settingRow(QStringLiteral("清除所有 ST-Sync 数据"), QString(), clearDataBtn, diagCard);
+    clearDataRow->setToolTip(QStringLiteral("仅清除 ST-Sync 自身数据，不会删除您安装的酒馆程序与酒馆数据"));
+    diagBody->addWidget(clearDataRow);
+
     content->insertWidget(qMax(0, content->count() - 1), diagCard);
 
     connect(&AppSettings::instance(), &AppSettings::changed, this, [this] { syncFromSettings(); });

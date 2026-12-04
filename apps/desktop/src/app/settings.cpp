@@ -2,6 +2,7 @@
 #include "runtime/app_state_paths.hpp"
 
 #include <QCoreApplication>
+#include <QFile>
 
 #include <algorithm>
 
@@ -283,6 +284,15 @@ void AppSettings::applyAppearance() {
     theme.setColorPreset(colorPreset());
     theme.setHighContrastMode(highContrastMode());
     theme.apply(themeMode(), motionOverride(), transparencyOverride(), textScale());
+}
+
+void AppSettings::clearAll() {
+    const QString iniPath = m_store.fileName();
+    m_store.clear();
+    m_store.sync();
+    if (!iniPath.isEmpty()) {
+        QFile::remove(iniPath);
+    }
 }
 
 }  // namespace stsync::desktop
