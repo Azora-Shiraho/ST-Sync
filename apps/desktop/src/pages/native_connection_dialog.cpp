@@ -35,6 +35,7 @@
 #include <QThread>
 #include <QVBoxLayout>
 #include "app/icons.hpp"
+#include "app/settings.hpp"
 #include "app/theme.hpp"
 #include "pages/native_deployment_dialog.hpp"
 #include "runtime/tavern_runner.hpp"
@@ -1062,6 +1063,32 @@ bool NativeConnectionDialog::prepare_identity() {
     return true;
 }
 
+namespace {
+bool isStrictLanHost(const QString& host) {
+    QHostAddress addr;
+    if (!addr.setAddress(host)) return false;
+    if (addr.isLoopback()) return true;
+    bool ok = false;
+    const quint32 v4 = addr.toIPv4Address(&ok);
+    if (ok) {
+        const quint8 a = static_cast<quint8>((v4 >> 24) & 0xFF);
+        const quint8 b = static_cast<quint8>((v4 >> 16) & 0xFF);
+        // RFC1918 private LAN + link-local + loopback
+        return a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) ||
+               (a == 169 && b == 254) || a == 127;
+    }
+    if (addr.protocol() == QAbstractSocket::IPv6Protocol) {
+        const Q_IPV6ADDR v6 = addr.toIPv6Address();
+        // Link-local fe80::/10 or ULA fc00::/7
+        const bool linkLocal = (v6[0] == 0xFE) && ((v6[1] & 0xC0) == 0x80);
+        const bool uniqueLocal = (v6[0] & 0xFE) == 0xFC;
+        return linkLocal || uniqueLocal;
+    }
+    return false;
+}
+
+}  // namespace
+
 bool NativeConnectionDialog::startDiscovery() {
     // All entry points (initial open, manual scan, retries and exit recovery)
     // share this guard. Do not create an mDNS socket in loopback-only mode.
@@ -1071,12 +1098,20 @@ bool NativeConnectionDialog::startDiscovery() {
 bool NativeConnectionDialog::connectionTargetAllowed() const {
     const auto host = m_host->text().trimmed();
     // Exact literals only: no DNS, aliases, mapped addresses or scoped IPv6.
-    return !m_loopbackOnly || host == QStringLiteral("127.0.0.1") || host == QStringLiteral("::1");
+    if (m_loopbackOnly) {
+        return host == QStringLiteral("127.0.0.1") || host == QStringLiteral("::1");
+    }
+    if (AppSettings::instance().strictLanOnly()) {
+        return isStrictLanHost(host);
+    }
+    return !host.isEmpty();
 }
 
 bool NativeConnectionDialog::connect_node() {
     if (!connectionTargetAllowed()) {
-        m_report = QStringLiteral("仅本机模式拒绝此地址。");
+        m_report = m_loopbackOnly
+            ? QStringLiteral("仅本机模式拒绝此地址。")
+            : QStringLiteral("已启用严格局域网防护：仅允许连接局域网私网地址。如需通过 VPN 或外部地址连接，请在设置「开发者选项」中关闭「严格限制仅局域网」。");
         refresh(); return false;
     }
     if (m_applicationClosing || m_receiveLeaseFinishing || !verification::network_allowed()) return false;
@@ -1096,7 +1131,9 @@ void NativeConnectionDialog::begin_connection() {
     // Recheck at the actual connection boundary, including delayed retries.
     if (!connectionTargetAllowed()) {
         m_reconnect = false; m_retry_at = 0;
-        m_report = QStringLiteral("仅本机模式拒绝此地址。");
+        m_report = m_loopbackOnly
+            ? QStringLiteral("仅本机模式拒绝此地址。")
+            : QStringLiteral("已启用严格局域网防护：仅允许连接局域网私网地址。如需通过 VPN 或外部地址连接，请在设置「开发者选项」中关闭「严格限制仅局域网」。");
         refresh(); return;
     }
     invalidateDisplaySnapshot();

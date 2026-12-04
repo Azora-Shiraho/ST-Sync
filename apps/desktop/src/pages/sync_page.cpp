@@ -852,10 +852,10 @@ void SyncPage::refreshPairedSyncView() {
             m_pairedSyncDialogHelp->setToolTip(
                 hasHeld
                     ? QStringLiteral("以下内容未纳入本次同步，保留在各自本机：\n"
-                                     "• 缓存与运行产物：backups、vectors、thumbnails、_storage、node_modules、隐藏文件\n"
-                                     "• 当前尚未纳入白名单的扩展或非标准子目录")
+                                     "1. 缓存与运行产物：backups、vectors、thumbnails、_storage、node_modules、隐藏文件（.*）\n"
+                                     "2. 仅单端存在的账号目录或受保护的本机会话文件")
                     : QStringLiteral("已自动跳过本机缓存与运行产物：\n"
-                                     "backups、vectors、thumbnails、_storage、node_modules、隐藏文件"));
+                                     "backups、vectors、thumbnails、_storage、node_modules、隐藏文件（.*）"));
         }
     }
     const bool isError = !isCancelled && (phase == Phase::kBlocked || phase == Phase::kRetry);

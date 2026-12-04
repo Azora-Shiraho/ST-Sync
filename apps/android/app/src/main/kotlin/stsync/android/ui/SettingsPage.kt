@@ -407,6 +407,8 @@ fun AppearanceSettingsPage(
 fun HelpSettingsPage(
     developerModeEnabled: Boolean,
     onDeveloperModeChange: (Boolean) -> Unit,
+    strictLanOnly: Boolean = true,
+    onStrictLanOnlyChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onDiagnostics: () -> Unit,
     onDeleteTavernInstance: (() -> String)? = null,
@@ -473,6 +475,18 @@ fun HelpSettingsPage(
         if (developerModeEnabled) {
             SectionHeader("开发者选项")
             ListGroup {
+                ListRow(
+                    title = "严格限制仅局域网",
+                    subtitle = "默认仅接受局域网私网连接；关闭后允许 VPN 或外部地址",
+                    onClick = { onStrictLanOnlyChange(!strictLanOnly) },
+                    trailing = {
+                        androidx.compose.material3.Switch(
+                            checked = strictLanOnly,
+                            onCheckedChange = onStrictLanOnlyChange,
+                        )
+                    },
+                )
+                RowDivider()
                 ListRow(
                     title = "开发诊断",
                     onClick = onDiagnostics,

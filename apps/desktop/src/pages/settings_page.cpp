@@ -279,6 +279,35 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     connect(openLogsBtn, &QAbstractButton::clicked, this, &SettingsPage::logsRequested);
     diagBody->addWidget(
         settingRow(QStringLiteral("运行记录"), QStringLiteral("查看本机任务日志与诊断信息"), openLogsBtn, diagCard));
+
+    auto* devToggle = new Button(QStringLiteral("开发者选项"), diagCard);
+    devToggle->setVariant(Button::Variant::kGhost);
+    devToggle->setIcon(Icon::kChevronDown);
+    devToggle->setCompact(true);
+    devToggle->setCheckable(true);
+    devToggle->setFocusPolicy(Qt::NoFocus);
+    diagBody->addWidget(devToggle, 0, Qt::AlignLeft);
+
+    auto* devBox = new QWidget(diagCard);
+    devBox->hide();
+    auto* devLayout = new QVBoxLayout(devBox);
+    devLayout->setContentsMargins(0, 0, 0, 0);
+    devLayout->setSpacing(Theme::instance().scaled(Theme::instance().tokens().spaceSm));
+    m_strictLanSwitch = new Switch(devBox);
+    m_strictLanSwitch->setObjectName(QStringLiteral("strictLanOnlySwitch"));
+    connect(m_strictLanSwitch, &QAbstractButton::toggled, this, [this](bool checked) {
+        if (m_updating) return;
+        AppSettings::instance().setStrictLanOnly(checked);
+    });
+    devLayout->addWidget(settingRow(
+        QStringLiteral("严格限制仅局域网"),
+        QStringLiteral("默认仅允许连接局域网私网地址；关闭后可连接 VPN 或自定义地址"),
+        m_strictLanSwitch, devBox));
+    connect(devToggle, &QAbstractButton::toggled, this, [devToggle, devBox](bool checked) {
+        devBox->setVisible(checked);
+        devToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
+    });
+    diagBody->addWidget(devBox);
     content->insertWidget(qMax(0, content->count() - 1), diagCard);
 
     connect(&AppSettings::instance(), &AppSettings::changed, this, [this] { syncFromSettings(); });
@@ -1024,6 +1053,9 @@ void SettingsPage::syncFromSettings() {
     }
     m_textScaleControl->setCurrentIndex(scaleIndex);
     m_contrastControl->setCurrentIndex(static_cast<int>(settings.highContrastMode()));
+    if (m_strictLanSwitch != nullptr) {
+        m_strictLanSwitch->setChecked(settings.strictLanOnly());
+    }
     m_sourceBox->setCurrentIndex(settings.downloadSource() == QLatin1String("mirror")   ? 1
                                  : settings.downloadSource() == QLatin1String("custom") ? 2
                                                                                         : 0);

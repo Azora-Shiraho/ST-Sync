@@ -258,6 +258,16 @@ void AppSettings::setLastSyncEpochSecs(qint64 epochSecs) {
     emit changed();
 }
 
+bool AppSettings::strictLanOnly() const {
+    return m_store.value(QStringLiteral("security/strictLanOnly"), true).toBool();
+}
+
+void AppSettings::setStrictLanOnly(bool enabled) {
+    if (strictLanOnly() == enabled) return;
+    m_store.setValue(QStringLiteral("security/strictLanOnly"), enabled);
+    emit changed();
+}
+
 void AppSettings::applyAppearance() {
     Theme& theme = Theme::instance();
     theme.setColorPreset(colorPreset());

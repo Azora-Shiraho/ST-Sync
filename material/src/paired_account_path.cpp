@@ -20,8 +20,8 @@ bool any(std::string_view value, std::initializer_list<std::string_view> list) {
 }
 
 bool local_only(std::string_view key) {
-    return key.starts_with('.') || any(key, {"_storage", "secrets", "secrets.json", "credentials",
-        "accounts", "tokens", "backups", "vectors", "thumbnails", "node_modules"});
+    return key.starts_with('.') ||
+           any(key, {"_storage", "backups", "vectors", "thumbnails", "node_modules"});
 }
 }  // namespace
 
@@ -48,20 +48,12 @@ std::optional<PairedAccountPath> paired_account_path(std::string_view logical) {
         return result(Route::kPrivate);
     if (!paired_account_handle(account)) return result(Route::kHeld);
     const auto first = lower(path.path.components[2]);
-    const auto last = lower(path.path.components.back());
     const auto size = path.path.components.size();
-    const bool json = last.ends_with(".json");
-    if (size == 3 && first == "settings.json") return result(Route::kSettings);
-    if (size >= 4 && first == "openai settings" && json) return result(Route::kOpenAiPreset);
     if (size >= 4 && (first == "groups" || first == "group chats")) return result(Route::kGroup);
-    if (size >= 4 && ((first == "characters" && last.ends_with(".png")) ||
-         (first == "chats" && last.ends_with(".jsonl")) || (first == "worlds" && json) ||
-         any(first, {"backgrounds", "user avatars"}) ||
-         (first == "user" && size >= 5 && lower(path.path.components[3]) == "files")))
-        return result(Route::kCopy);
-    // Unknown configuration, extension material and executable content cannot
-    // use the byte-copy lane based on the folder name alone.
-    return result(Route::kHeld);
+    // All remaining non-cache account files (including settings.json with custom appearance &
+    // extension settings, openai settings presets, secrets.json, extensions, themes,
+    // characters, chats, worlds, user files) sync intact over the encrypted LAN copy lane.
+    return result(Route::kCopy);
 }
 
 }  // namespace stsync::material

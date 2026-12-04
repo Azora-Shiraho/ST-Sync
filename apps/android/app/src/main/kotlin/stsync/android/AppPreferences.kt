@@ -32,6 +32,12 @@ class AppPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_DEVELOPER_MODE, value).apply()
         }
 
+    var strictLanOnly: Boolean
+        get() = prefs.getBoolean(KEY_STRICT_LAN_ONLY, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_STRICT_LAN_ONLY, value).apply()
+        }
+
     var githubMirror: String
         get() = prefs.getString(KEY_GITHUB_MIRROR, "").orEmpty()
         set(value) { prefs.edit().putString(KEY_GITHUB_MIRROR, value.trim()).apply() }
@@ -84,6 +90,7 @@ class AppPreferences(context: Context) {
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark"
         const val KEY_DEVELOPER_MODE = "dev.enabled"
+        const val KEY_STRICT_LAN_ONLY = "dev.strictLanOnly"
         const val KEY_GITHUB_MIRROR = "install.githubMirror"
         const val KEY_NPM_REGISTRY = "install.npmRegistry"
         const val KEY_RUNTIME_MODE = "runtime.mode"

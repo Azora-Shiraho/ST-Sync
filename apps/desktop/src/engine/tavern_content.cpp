@@ -142,9 +142,7 @@ bool is_supported_tavern_deployment_path(std::string_view relative_path) {
     for (const std::string& part : parts) {
         const std::string folded = lower_ascii(part);
         if (folded.starts_with('.') || folded == "backups" || folded == "thumbnails" ||
-            folded == "vectors" || folded == "_storage" || folded == "secrets" ||
-            folded == "credentials" || folded == "accounts" || folded == "tokens" ||
-            folded == ".git" || folded == ".stsync") {
+            folded == "vectors" || folded == "_storage" || folded == "node_modules") {
             return false;
         }
     }

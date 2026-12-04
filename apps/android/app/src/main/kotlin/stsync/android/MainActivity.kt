@@ -147,6 +147,9 @@ class MainActivity : ComponentActivity() {
             var developerModeEnabled by remember {
                 mutableStateOf(preferences.developerModeEnabled)
             }
+            var strictLanOnly by remember {
+                mutableStateOf(preferences.strictLanOnly)
+            }
             var runtimeMode by remember {
                 mutableStateOf(preferences.runtimeMode)
             }
@@ -439,6 +442,11 @@ class MainActivity : ComponentActivity() {
                                             onDeveloperModeChange = { enabled ->
                                                 developerModeEnabled = enabled
                                                 preferences.developerModeEnabled = enabled
+                                            },
+                                            strictLanOnly = strictLanOnly,
+                                            onStrictLanOnlyChange = { enabled ->
+                                                strictLanOnly = enabled
+                                                preferences.strictLanOnly = enabled
                                             },
                                             onBack = { pop(settingsStack) },
                                             onDiagnostics = { settingsStack.add("diagnostics") },

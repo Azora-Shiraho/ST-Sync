@@ -74,6 +74,10 @@ public:
     qint64 lastSyncEpochSecs() const;
     void setLastSyncEpochSecs(qint64 epochSecs);
 
+    // Strict LAN-only guard (default true); can be relaxed in Developer Options.
+    bool strictLanOnly() const;
+    void setStrictLanOnly(bool enabled);
+
     // Applies every appearance value to the Theme singleton.
     void applyAppearance();
 

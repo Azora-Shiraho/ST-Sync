@@ -69,10 +69,8 @@ bool valid_relative(std::string_view path) {
 
 bool private_name(std::string_view name) {
     const auto folded = core::fold_for_comparison(name, core::PathRules::windows());
-    return folded.starts_with('.') || folded == "_storage" || folded == "secrets" ||
-        folded == "secrets.json" || folded == "credentials" || folded == "accounts" ||
-        folded == "tokens" || folded == "backups" || folded == "vectors" ||
-        folded == "thumbnails" || folded == "node_modules";
+    return folded.starts_with('.') || folded == "_storage" || folded == "backups" ||
+           folded == "vectors" || folded == "thumbnails" || folded == "node_modules";
 }
 
 #ifdef _WIN32

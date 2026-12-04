@@ -240,6 +240,21 @@ class NativeNode(private val context: Context) : AutoCloseable {
                 publish(listener.localPort)
                 while (!listener.isClosed) {
                     val socket = listener.accept() as SSLSocket
+                    val remoteAddr = socket.inetAddress
+                    if (AppPreferences(context).strictLanOnly && !isStrictLanAddress(remoteAddr)) {
+                        val hostStr = remoteAddr?.hostAddress ?: "unknown"
+                        AppLogStore.record(
+                            context,
+                            "native-node",
+                            AppLogLevel.WARNING,
+                            "Strict LAN guard rejected non-LAN peer: $hostStr",
+                        )
+                        runCatching { socket.close() }
+                        state.value = state.value.copy(
+                            detail = "已拒绝非局域网地址连接（$hostStr），如需放行请在「设置 → 开发者选项」关闭严格局域网限制",
+                        )
+                        continue
+                    }
                     val current = Session(socket, certificate, deviceId(certificate))
                     synchronized(this) {
                         if (stopped) { current.close(); return@Thread }
@@ -1347,5 +1362,17 @@ class NativeNode(private val context: Context) : AutoCloseable {
             val instant = java.time.Instant.parse(isoUtc)
             (instant.epochSecond * 1_000_000_000L + instant.nano).toString()
         }.getOrDefault("0")
+
+        private fun isStrictLanAddress(addr: java.net.InetAddress?): Boolean {
+            if (addr == null) return false
+            if (addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress) return true
+            val raw = addr.address
+            if (raw.size == 16) {
+                val first = raw[0].toInt() and 0xFF
+                // IPv6 ULA fc00::/7
+                if ((first and 0xFE) == 0xFC) return true
+            }
+            return false
+        }
     }
 }

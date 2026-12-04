@@ -16,10 +16,8 @@ bool private_path(std::string_view p) {
     while (!p.empty()) {
         const auto index = p.find('/');
         const auto part = fold(p.substr(0, index));
-        if (part.starts_with('.') || part == "_storage" || part == "secrets" ||
-            part == "secrets.json" || part == "credentials" || part == "accounts" ||
-            part == "tokens" || part == "backups" || part == "vectors" ||
-            part == "thumbnails" || part == "node_modules") return true;
+        if (part.starts_with('.') || part == "_storage" || part == "backups" ||
+            part == "vectors" || part == "thumbnails" || part == "node_modules") return true;
         if (index == p.npos) break;
         p.remove_prefix(index + 1);
     }

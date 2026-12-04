@@ -17,8 +17,7 @@ enum class TavernMaterialKind(val label: String) {
 
 object TavernMaterial {
     private val excludedNames = setOf(
-        ".git", ".stsync", "backups", "thumbnails", "vectors", "_storage",
-        "secrets", "credentials", "accounts", "tokens",
+        ".git", ".stsync", "backups", "thumbnails", "vectors", "_storage", "node_modules",
     )
     private val presets = setOf(
         "context", "instruct", "sysprompt", "reasoning", "quickreplies", "presets",
@@ -60,28 +59,10 @@ object TavernMaterial {
     fun isShareable(relativePath: String): Boolean {
         val path = normalize(relativePath) ?: return false
         val parts = path.split('/')
-        if (parts.any { it.startsWith('.') || it.lowercase(Locale.ROOT) in excludedNames }) return false
-        val first = parts.first().lowercase(Locale.ROOT)
-        if (first == "user" && (parts.size == 1 || parts.getOrNull(1)?.equals("files", true) == true)) return true
-        return when (kind(path)) {
-            TavernMaterialKind.CHARACTER,
-            TavernMaterialKind.CHAT,
-            TavernMaterialKind.GROUP,
-            TavernMaterialKind.WORLDBOOK,
-            TavernMaterialKind.PRESET,
-            TavernMaterialKind.SETTINGS,
-            TavernMaterialKind.USER_FILE,
-            TavernMaterialKind.MEDIA -> true
-            TavernMaterialKind.EXTENSION,
-            TavernMaterialKind.OTHER -> false
-        }
+        return parts.none { it.startsWith('.') || it.lowercase(Locale.ROOT) in excludedNames }
     }
 
-    fun deploymentBlockReason(relativePath: String): String? = when (kind(relativePath)) {
-        TavernMaterialKind.EXTENSION -> "扩展资料需要核对版本与引用，暂存已保留。"
-        TavernMaterialKind.OTHER -> "此资料类型尚未适配，暂存已保留。"
-        else -> null
-    }
+    fun deploymentBlockReason(relativePath: String): String? = null
 
     fun canFork(relativePath: String): Boolean = when (kind(relativePath)) {
         TavernMaterialKind.CHARACTER, TavernMaterialKind.CHAT, TavernMaterialKind.MEDIA,
