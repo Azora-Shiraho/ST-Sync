@@ -42,46 +42,18 @@ import androidx.compose.ui.unit.dp
 
 internal enum class SetupGlyph { Download, Folder, Tavern, Sync, History }
 
-/** A small, decorative line icon. The adjacent label owns the accessible name. */
+/** A small, decorative line icon backed by the shared cross-platform icon library. */
 @Composable
 internal fun SetupLineIcon(glyph: SetupGlyph, modifier: Modifier = Modifier, tint: androidx.compose.ui.graphics.Color? = null) {
     val color = tint ?: LocalGlassPalette.current.accent
-    Canvas(modifier.size(24.dp)) {
-        val u = size.minDimension
-        val stroke = u * .08f
-        when (glyph) {
-            SetupGlyph.Download -> {
-                drawLine(color, Offset(u * .5f, u * .16f), Offset(u * .5f, u * .65f), stroke)
-                drawLine(color, Offset(u * .29f, u * .45f), Offset(u * .5f, u * .66f), stroke)
-                drawLine(color, Offset(u * .71f, u * .45f), Offset(u * .5f, u * .66f), stroke)
-                drawLine(color, Offset(u * .18f, u * .73f), Offset(u * .18f, u * .86f), stroke)
-                drawLine(color, Offset(u * .18f, u * .86f), Offset(u * .82f, u * .86f), stroke)
-                drawLine(color, Offset(u * .82f, u * .73f), Offset(u * .82f, u * .86f), stroke)
-            }
-            SetupGlyph.Folder -> {
-                drawRoundRect(color, Offset(u * .12f, u * .32f), Size(u * .76f, u * .49f), CornerRadius(u * .08f), style = Stroke(stroke))
-                drawLine(color, Offset(u * .14f, u * .32f), Offset(u * .14f, u * .2f), stroke)
-                drawLine(color, Offset(u * .14f, u * .2f), Offset(u * .42f, u * .2f), stroke)
-                drawLine(color, Offset(u * .42f, u * .2f), Offset(u * .55f, u * .32f), stroke)
-            }
-            SetupGlyph.Tavern -> {
-                drawRoundRect(color, Offset(u * .18f, u * .18f), Size(u * .64f, u * .65f), CornerRadius(u * .10f), style = Stroke(stroke))
-                drawLine(color, Offset(u * .18f, u * .4f), Offset(u * .82f, u * .4f), stroke)
-                drawLine(color, Offset(u * .5f, u * .4f), Offset(u * .5f, u * .83f), stroke)
-            }
-            SetupGlyph.Sync -> {
-                drawArc(color, 210f, 140f, false, Offset(u * .18f, u * .18f), Size(u * .64f, u * .64f), style = Stroke(stroke))
-                drawArc(color, 30f, 140f, false, Offset(u * .18f, u * .18f), Size(u * .64f, u * .64f), style = Stroke(stroke))
-                drawLine(color, Offset(u * .76f, u * .26f), Offset(u * .82f, u * .42f), stroke)
-                drawLine(color, Offset(u * .24f, u * .74f), Offset(u * .18f, u * .58f), stroke)
-            }
-            SetupGlyph.History -> {
-                drawCircle(color, u * .34f, Offset(u * .5f, u * .5f), style = Stroke(stroke))
-                drawLine(color, Offset(u * .5f, u * .30f), Offset(u * .5f, u * .52f), stroke)
-                drawLine(color, Offset(u * .5f, u * .52f), Offset(u * .66f, u * .60f), stroke)
-            }
-        }
+    val iconId = when (glyph) {
+        SetupGlyph.Download -> SharedIconId.Download
+        SetupGlyph.Folder -> SharedIconId.Folder
+        SetupGlyph.Tavern -> SharedIconId.Tavern
+        SetupGlyph.Sync -> SharedIconId.Sync
+        SetupGlyph.History -> SharedIconId.Clock
     }
+    SharedIcon(id = iconId, tint = color, modifier = modifier, size = 24.dp)
 }
 
 @Composable
@@ -304,21 +276,7 @@ private fun OpenExternalIcon(
     color: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier.size(16.dp),
 ) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = w * 0.13f
-        val cap = androidx.compose.ui.graphics.StrokeCap.Round
-        // Open box (left, bottom, partial top & right)
-        drawLine(color, Offset(w * 0.46f, h * 0.22f), Offset(w * 0.20f, h * 0.22f), stroke, cap)
-        drawLine(color, Offset(w * 0.20f, h * 0.22f), Offset(w * 0.20f, h * 0.80f), stroke, cap)
-        drawLine(color, Offset(w * 0.20f, h * 0.80f), Offset(w * 0.78f, h * 0.80f), stroke, cap)
-        drawLine(color, Offset(w * 0.78f, h * 0.80f), Offset(w * 0.78f, h * 0.54f), stroke, cap)
-        // Diagonal arrow pointing top-right
-        drawLine(color, Offset(w * 0.46f, h * 0.54f), Offset(w * 0.82f, h * 0.18f), stroke, cap)
-        drawLine(color, Offset(w * 0.58f, h * 0.18f), Offset(w * 0.82f, h * 0.18f), stroke, cap)
-        drawLine(color, Offset(w * 0.82f, h * 0.18f), Offset(w * 0.82f, h * 0.42f), stroke, cap)
-    }
+    SharedIcon(id = SharedIconId.External, tint = color, modifier = modifier, size = 16.dp)
 }
 
 @Composable

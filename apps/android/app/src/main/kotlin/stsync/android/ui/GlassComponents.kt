@@ -432,7 +432,7 @@ fun GlassTopAppBar(
                             .semantics { contentDescription = "返回" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Canvas(Modifier.size(22.dp)) { drawChevron(palette.textPrimary, forward = false) }
+                        SharedIcon(SharedIconId.ChevronLeft, palette.textPrimary, size = 22.dp)
                     }
                 }
             }
@@ -463,7 +463,7 @@ fun GlassTopAppBar(
                     .semantics { contentDescription = "返回" },
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(Modifier.size(22.dp)) { drawChevron(palette.textPrimary, forward = false) }
+                SharedIcon(SharedIconId.ChevronLeft, palette.textPrimary, size = 22.dp)
             }
         }
         Text(
@@ -488,7 +488,7 @@ fun SettingsAction(onClick: () -> Unit) {
             .semantics { contentDescription = "设置" },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(24.dp)) { drawSettingsGlyph(palette.textPrimary) }
+        SharedIcon(SharedIconId.NavigationSettings, palette.textPrimary, size = 24.dp)
     }
 }
 
@@ -815,61 +815,13 @@ fun AppBottomNavigation(
 private fun TabGlyph(section: String, selected: Boolean) {
     val palette = LocalGlassPalette.current
     val color = if (selected) palette.accent else palette.textSecondary
-    Canvas(Modifier.size(24.dp)) {
-        when (section) {
-            "devices" -> {
-                val stroke = size.minDimension * 0.09f
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(size.width * 0.16f, size.height * 0.14f),
-                    size = Size(size.width * 0.68f, size.height * 0.57f),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension * 0.08f),
-                    style = Stroke(stroke),
-                )
-                drawLine(color, Offset(size.width * 0.5f, size.height * 0.72f), Offset(size.width * 0.5f, size.height * 0.84f), stroke)
-                drawLine(color, Offset(size.width * 0.32f, size.height * 0.87f), Offset(size.width * 0.68f, size.height * 0.87f), stroke)
-            }
-            "activity" -> {
-                val points = listOf(
-                    Offset(size.width * 0.10f, size.height * 0.56f),
-                    Offset(size.width * 0.31f, size.height * 0.56f),
-                    Offset(size.width * 0.43f, size.height * 0.28f),
-                    Offset(size.width * 0.58f, size.height * 0.75f),
-                    Offset(size.width * 0.72f, size.height * 0.43f),
-                    Offset(size.width * 0.90f, size.height * 0.43f),
-                )
-                points.zipWithNext().forEach { (from, to) ->
-                    drawLine(color, from, to, strokeWidth = size.minDimension * 0.10f)
-                }
-            }
-            "tavern" -> {
-                val stroke = size.minDimension * 0.09f
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(size.width * 0.18f, size.height * 0.24f),
-                    size = Size(size.width * 0.64f, size.height * 0.61f),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension * 0.08f),
-                    style = Stroke(stroke),
-                )
-                drawLine(color, Offset(size.width * 0.18f, size.height * 0.45f), Offset(size.width * 0.82f, size.height * 0.45f), stroke)
-                drawLine(color, Offset(size.width * 0.5f, size.height * 0.45f), Offset(size.width * 0.5f, size.height * 0.85f), stroke)
-            }
-            "runtime" -> {
-                val stroke = size.minDimension * 0.09f
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(size.width * 0.16f, size.height * 0.18f),
-                    size = Size(size.width * 0.68f, size.height * 0.64f),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension * 0.10f),
-                    style = Stroke(stroke),
-                )
-                drawLine(color, Offset(size.width * 0.30f, size.height * 0.38f), Offset(size.width * 0.44f, size.height * 0.50f), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                drawLine(color, Offset(size.width * 0.44f, size.height * 0.50f), Offset(size.width * 0.30f, size.height * 0.62f), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                drawLine(color, Offset(size.width * 0.50f, size.height * 0.62f), Offset(size.width * 0.68f, size.height * 0.62f), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            }
-            else -> drawSettingsGlyph(color)
-        }
+    val iconId = when (section) {
+        "devices" -> SharedIconId.Device
+        "tavern" -> SharedIconId.Tavern
+        "runtime" -> SharedIconId.Install
+        else -> SharedIconId.NavigationSettings
     }
+    SharedIcon(id = iconId, tint = color, size = 24.dp)
 }
 
 @Composable
@@ -1008,7 +960,7 @@ fun ListRow(
 @Composable
 fun TrailingChevron() {
     val palette = LocalGlassPalette.current
-    Canvas(Modifier.size(16.dp)) { drawChevron(palette.textSecondary, forward = true) }
+    SharedIcon(SharedIconId.ChevronRight, palette.textSecondary, size = 16.dp)
 }
 
 @Composable
