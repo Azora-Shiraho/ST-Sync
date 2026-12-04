@@ -29,6 +29,7 @@ fun ActivityPage(
     node: NativeNode,
     onOpenTask: (String) -> Unit,
     onRefresh: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     val push by node.push.stateFlow.collectAsState()
     val status by node.status.collectAsState()
@@ -41,7 +42,8 @@ fun ActivityPage(
     val other = entries.filterNot { it in active || it in needsAttention || it in recent }
 
     GlassScaffold(
-        title = "活动",
+        title = "传输记录",
+        onBack = onBack,
         actions = { GlassTextButton(text = "刷新", onClick = onRefresh) },
     ) {
         if (entries.isEmpty()) {
@@ -88,10 +90,10 @@ private fun ActivityGroup(
                 title = task.path.substringAfterLast('/'),
                 subtitle = buildString {
                     append(task.peerName.ifEmpty { "未知电脑" })
-                    append(" · ")
+                    append("  ")
                     append(entry.origin)
                     if (progress != null) {
-                        append(" · ")
+                        append("  ")
                         append(NativeInbox.formatBytes(push.currentTransferred))
                         append(" / ")
                         append(NativeInbox.formatBytes(task.sizeBytes))

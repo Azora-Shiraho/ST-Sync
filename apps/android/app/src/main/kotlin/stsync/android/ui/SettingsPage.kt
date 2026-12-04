@@ -51,6 +51,7 @@ fun SettingsHomePage(
     val palette = LocalGlassPalette.current
     val preferences = remember(context) { AppPreferences(context.applicationContext) }
     var showNetworkDialog by remember { mutableStateOf(false) }
+    var githubMirror by remember { mutableStateOf(preferences.githubMirror) }
     var mirrorDraft by remember { mutableStateOf(preferences.githubMirror) }
     var npmDraft by remember { mutableStateOf(preferences.npmRegistry) }
     var showTransferLimitDialog by remember { mutableStateOf(false) }
@@ -79,9 +80,10 @@ fun SettingsHomePage(
             RowDivider()
             ListRow(
                 title = "下载源与镜像",
-                subtitle = if (preferences.githubMirror.isBlank()) "官方源" else preferences.githubMirror,
+                subtitle = if (githubMirror.isBlank()) "官方源" else githubMirror,
                 onClick = {
-                    mirrorDraft = preferences.githubMirror
+                    githubMirror = preferences.githubMirror
+                    mirrorDraft = githubMirror
                     npmDraft = preferences.npmRegistry
                     showNetworkDialog = true
                 },
@@ -133,6 +135,10 @@ fun SettingsHomePage(
             RowDivider()
             ListRow(
                 title = "记录日志",
+                onClick = {
+                    loggingEnabled = !loggingEnabled
+                    preferences.loggingEnabled = loggingEnabled
+                },
                 trailing = {
                     Switch(
                         checked = loggingEnabled,
@@ -146,9 +152,14 @@ fun SettingsHomePage(
             )
             if (loggingEnabled) {
                 RowDivider()
+                val logLevelLabel = when (logLevel) {
+                    AppPreferences.LOG_LEVEL_WARNING -> "警告与错误"
+                    AppPreferences.LOG_LEVEL_INFO -> "全部运行信息"
+                    else -> "仅错误"
+                }
                 ListRow(
                     title = "日志级别",
-                    subtitle = logLevel,
+                    subtitle = logLevelLabel,
                     onClick = { showLogLevelDialog = true },
                     trailing = { TrailingChevron() },
                 )
@@ -189,10 +200,10 @@ fun SettingsHomePage(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf(
-                        AppPreferences.LOG_LEVEL_ERROR to "仅记录错误（默认）",
-                        AppPreferences.LOG_LEVEL_WARNING to "记录警告与错误",
-                        AppPreferences.LOG_LEVEL_INFO to "记录全部运行信息",
-                    ).forEach { (level, desc) ->
+                        Triple(AppPreferences.LOG_LEVEL_ERROR, "仅错误（默认）", "只记录异常和失败信息"),
+                        Triple(AppPreferences.LOG_LEVEL_WARNING, "警告与错误", "额外记录需要注意的警告"),
+                        Triple(AppPreferences.LOG_LEVEL_INFO, "全部运行信息", "记录完整的运行与同步过程"),
+                    ).forEach { (level, title, desc) ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -214,7 +225,7 @@ fun SettingsHomePage(
                                 colors = RadioButtonDefaults.colors(selectedColor = palette.accent),
                             )
                             Column(modifier = Modifier.padding(start = 8.dp)) {
-                                Text(level, style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
+                                Text(title, style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
                                 Text(desc, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                             }
                         }
@@ -302,11 +313,18 @@ fun SettingsHomePage(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    preferences.githubMirror = mirrorDraft
-                    preferences.npmRegistry = npmDraft.ifBlank { "https://registry.npmjs.org" }
-                    showNetworkDialog = false
-                }) { Text("保存") }
+                androidx.compose.material3.Button(
+                    onClick = {
+                        githubMirror = mirrorDraft.trim()
+                        preferences.githubMirror = githubMirror
+                        preferences.npmRegistry = npmDraft.trim()
+                        showNetworkDialog = false
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = Color.White,
+                    ),
+                ) { Text("保存") }
             },
             dismissButton = {
                 TextButton(onClick = { showNetworkDialog = false }) { Text("取消") }

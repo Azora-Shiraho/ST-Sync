@@ -88,8 +88,6 @@ class MainActivity : ComponentActivity() {
             description = "正在读取本机 Termux 能力。",
         ),
     )
-    private var termuxCommandText by mutableStateOf("尚未提交测试命令")
-    private var termuxCommandJob: Job? = null
     private var termuxProxyState by mutableStateOf(TermuxProxyStatus(false, false, "代理尚未检查。"))
     private var termuxBusinessTasks by mutableStateOf<List<TermuxBusinessTask>>(emptyList())
     private var termuxTavernState by mutableStateOf(TermuxTavernStatus())
@@ -170,9 +168,6 @@ class MainActivity : ComponentActivity() {
                 val runtimeStack = rememberSaveable(saver = routeStackSaver()) {
                     mutableStateListOf("runtime")
                 }
-                val activityStack = rememberSaveable(saver = routeStackSaver()) {
-                    mutableStateListOf("activity")
-                }
                 val settingsStack = rememberSaveable(saver = routeStackSaver()) {
                     mutableStateListOf<String>().apply {
                         add("settings")
@@ -184,7 +179,6 @@ class MainActivity : ComponentActivity() {
 
                 val currentStack = when (section) {
                     "runtime" -> runtimeStack
-                    "activity" -> activityStack
                     "settings" -> settingsStack
                     else -> deviceStack
                 }
@@ -199,6 +193,17 @@ class MainActivity : ComponentActivity() {
                 ) {
                 AuroraBackground {
                     val isGlass = uiMaterial == UiMaterial.Glass
+                    val tasks = push.localTasks + push.remoteTasks
+                    val pendingAttention = tasks
+                        .distinctBy { it.taskId.ifEmpty { it.path + it.updatedUtc } }
+                        .count { it.state == "failed" || it.state == "interrupted" }
+                    val atRoot = when (section) {
+                        "tavern" -> !tavernWizardVisible
+                        "devices" -> deviceStack.size <= 1
+                        "runtime" -> runtimeStack.size <= 1
+                        "settings" -> settingsStack.size <= 1
+                        else -> false
+                    }
                     Box(Modifier.fillMaxSize()) {
                         Column(
                             Modifier
@@ -208,7 +213,6 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             val currentRoute = if (section == "tavern") "tavern" else currentStack.lastOrNull() ?: when (section) {
                                 "runtime" -> "runtime"
-                                "activity" -> "activity"
                                 "settings" -> "settings"
                                 else -> "devices"
                             }
@@ -231,10 +235,9 @@ class MainActivity : ComponentActivity() {
                                             peer = parsed.second,
                                             onReceive = { deviceStack.add(route("receive", parsed.second)) },
                                             onOpenTask = { taskId ->
-                                                if (taskId.isNotEmpty()) activityStack.add(route("task", taskId))
-                                                section = "activity"
+                                                if (taskId.isNotEmpty()) deviceStack.add(route("task", taskId))
                                             },
-                                            onOpenActivity = { section = "activity" },
+                                            onOpenActivity = { deviceStack.add("activity") },
                                             onBack = { pop(deviceStack) },
                                             onOpenComputerInit = { deviceStack.add(route("computer-init", parsed.second)) },
                                         )
@@ -250,8 +253,27 @@ class MainActivity : ComponentActivity() {
                                             sourcePeer = parsed.second,
                                             onBack = { pop(deviceStack) },
                                             onOpenTask = { taskId ->
-                                                if (taskId.isNotEmpty()) activityStack.add(route("task", taskId))
-                                                section = "activity"
+                                                if (taskId.isNotEmpty()) deviceStack.add(route("task", taskId))
+                                            },
+                                        )
+                                        "activity" -> ActivityPage(
+                                            node = node,
+                                            onOpenTask = { taskId -> deviceStack.add(route("task", taskId)) },
+                                            onRefresh = {
+                                                node.push.loadLocalTasks()
+                                                node.push.queryRemoteTasks()
+                                            },
+                                            onBack = { pop(deviceStack) },
+                                        )
+                                        "task" -> TaskDetailPage(
+                                            node = node,
+                                            taskId = parsed.second,
+                                            onBack = { pop(deviceStack) },
+                                            onOpenDevice = { peer ->
+                                                if (peer.isNotEmpty()) {
+                                                    val target = route("device-detail", peer)
+                                                    if (deviceStack.lastOrNull() != target) deviceStack.add(target)
+                                                }
                                             },
                                         )
                                         else -> DevicePage(
@@ -259,8 +281,7 @@ class MainActivity : ComponentActivity() {
                                             onAddDevice = { node.start() },
                                             onOpenDetail = { peer -> deviceStack.add(route("device-detail", peer)) },
                                             onOpenTask = { taskId ->
-                                                if (taskId.isNotEmpty()) activityStack.add(route("task", taskId))
-                                                section = "activity"
+                                                if (taskId.isNotEmpty()) deviceStack.add(route("task", taskId))
                                             },
                                         )
                                     }
@@ -360,25 +381,6 @@ class MainActivity : ComponentActivity() {
                                             onOpenTermux = { runtimeStack.add("termux") },
                                         )
                                     }
-                                    "activity" -> when (parsed.first) {
-                                        "task" -> TaskDetailPage(
-                                            node = node,
-                                            taskId = parsed.second,
-                                            onBack = { pop(activityStack) },
-                                            onOpenDevice = { peer ->
-                                                if (peer.isNotEmpty()) deviceStack.add(route("device-detail", peer))
-                                                section = "devices"
-                                            },
-                                        )
-                                        else -> ActivityPage(
-                                            node = node,
-                                            onOpenTask = { taskId -> activityStack.add(route("task", taskId)) },
-                                            onRefresh = {
-                                                node.push.loadLocalTasks()
-                                                node.push.queryRemoteTasks()
-                                            },
-                                        )
-                                    }
                                     else -> when (parsed.first) {
                                         "appearance" -> AppearanceSettingsPage(
                                             colorPreset = colorPreset,
@@ -397,23 +399,6 @@ class MainActivity : ComponentActivity() {
                                                 preferences.material = if (enabled) AppPreferences.MATERIAL_GLASS else AppPreferences.MATERIAL_CLASSIC
                                             },
                                             onBack = { pop(settingsStack) },
-                                        )
-                                        "embedded" -> stsync.android.ui.EmbeddedSettingsPage(
-                                            node = node,
-                                            operations = tavernOperations,
-                                            onOpenDevices = { section = "devices" },
-                                            onBack = { pop(settingsStack) },
-                                        )
-                                        "activity" -> ActivityPage(
-                                            node = node,
-                                            onOpenTask = { taskId ->
-                                                activityStack.add(route("task", taskId))
-                                                section = "activity"
-                                            },
-                                            onRefresh = {
-                                                node.push.loadLocalTasks()
-                                                node.push.queryRemoteTasks()
-                                            },
                                         )
                                         "install_history" -> stsync.android.ui.InstallHistoryPage(
                                             node = node,
@@ -509,17 +494,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         }
-                        val tasks = push.localTasks + push.remoteTasks
-                        val pendingAttention = tasks
-                            .distinctBy { it.taskId.ifEmpty { it.path + it.updatedUtc } }
-                            .count { it.state == "failed" || it.state == "interrupted" }
-                        val atRoot = when (section) {
-                            "tavern" -> !tavernWizardVisible
-                            "devices" -> deviceStack.size <= 1
-                            "runtime" -> runtimeStack.size <= 1
-                            "settings" -> settingsStack.size <= 1
-                            else -> false
-                        }
                         if (!isGlass) {
                             if (atRoot) AppBottomNavigation(
                                 selected = section,
@@ -528,17 +502,6 @@ class MainActivity : ComponentActivity() {
                             )
                             else Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
                         }
-                        }
-                        val tasks = push.localTasks + push.remoteTasks
-                        val pendingAttention = tasks
-                            .distinctBy { it.taskId.ifEmpty { it.path + it.updatedUtc } }
-                            .count { it.state == "failed" || it.state == "interrupted" }
-                        val atRoot = when (section) {
-                            "tavern" -> !tavernWizardVisible
-                            "devices" -> deviceStack.size <= 1
-                            "runtime" -> runtimeStack.size <= 1
-                            "settings" -> settingsStack.size <= 1
-                            else -> false
                         }
                         if (isGlass && atRoot) {
                             AppBottomNavigation(

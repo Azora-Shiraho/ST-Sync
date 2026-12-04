@@ -349,7 +349,7 @@ fun TermuxModePage(
                     businessTasks.takeLast(6).asReversed().forEachIndexed { index, task ->
                         if (index > 0) RowDivider()
                         ListRow(
-                            title = "${termuxTaskStateLabel(task.state)} · ${taskOperationLabel(task.operation)}",
+                            title = "${taskOperationLabel(task.operation)}（${termuxTaskStateLabel(task.state)}）",
                             subtitle = task.detail.ifBlank { null },
                             trailing = if (task.state == "submitted" || task.state == "running") ({
                                 GlassTextButton(text = "取消", danger = true, onClick = { onCancelBusinessTask(task.id) })

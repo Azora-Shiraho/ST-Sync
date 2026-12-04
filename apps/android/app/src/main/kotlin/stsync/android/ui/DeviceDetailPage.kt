@@ -134,15 +134,9 @@ fun DeviceDetailPage(
                         color = palette.textSecondary,
                     )
                 }
-                if (connected) {
-                    StateChip(
-                        text = "已连接",
-                        tone = StatusTone.Connected,
-                    )
-                }
             }
             GlassPrimaryButton(
-                text = "从这台电脑初始化酒馆",
+                text = "从电脑迁移",
                 onClick = onOpenComputerInit,
                 modifier = Modifier.fillMaxWidth(),
             )

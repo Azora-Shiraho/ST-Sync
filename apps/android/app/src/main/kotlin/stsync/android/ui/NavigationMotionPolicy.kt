@@ -7,7 +7,7 @@ data class NavigationMotionSpec(val direction: Int, val durationMillis: Int)
 
 fun navigationMotion(from: NavigationLocation, to: NavigationLocation, reducedMotion: Boolean): NavigationMotionSpec {
     if (from == to || reducedMotion) return NavigationMotionSpec(0, 0)
-    val order = listOf("tavern", "devices", "activity", "settings")
+    val order = listOf("tavern", "devices", "runtime", "settings")
     val direction = if (from.section != to.section) {
         order.indexOf(to.section).compareTo(order.indexOf(from.section))
     } else {

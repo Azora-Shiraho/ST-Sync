@@ -185,7 +185,9 @@ fun DevicePage(
                         )
                     }
                 }
-                StateChip(statusText, statusTone)
+                if (connected) {
+                    StateChip(statusText, statusTone)
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -248,18 +250,7 @@ fun DevicePage(
                             title = node.peerName(peer),
                             subtitle = node.lastSeen(peer),
                             onClick = { onOpenDetail(peer) },
-                            trailing = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    StateChip(
-                                        text = "未连接",
-                                        tone = StatusTone.Idle,
-                                    )
-                                    TrailingChevron()
-                                }
-                            },
+                            trailing = { TrailingChevron() },
                         )
                     }
                 }
@@ -274,7 +265,7 @@ fun DevicePage(
                 } else 0.0
                 ListRow(
                     title = push.currentPath.substringAfterLast('/'),
-                    subtitle = push.peerName.ifEmpty { "电脑" } + " · 接收中 · " + (fraction * 100).toInt() + "%",
+                    subtitle = "${push.peerName.ifEmpty { "电脑" }}  接收中 ${(fraction * 100).toInt()}%",
                     onClick = { onOpenTask(push.currentTaskId) },
                     trailing = { TrailingChevron() },
                 )

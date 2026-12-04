@@ -1,6 +1,5 @@
 package stsync.android.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LinearProgressIndicator
@@ -13,7 +12,6 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -135,27 +133,20 @@ internal fun FirstSetupPage(
     onStart: () -> Unit,
     onCancel: () -> Unit,
     onBack: () -> Unit,
-    onHistory: () -> Unit,
-    onManage: () -> Unit,
+    onFinish: () -> Unit,
     onDownloadSettings: () -> Unit,
     onComputerInfo: () -> Unit,
     contextRecovery: (@Composable () -> Unit)? = null,
 ) {
-    BackHandler(onBack = onBack)
     val palette = LocalGlassPalette.current
     val successful = progress?.state == "succeeded"
     val running = busy && progress?.state in setOf("queued", "running", "downloading", "importing", "dependencies", "switching")
-    val stepLabel = when (state.step) {
-        FirstSetupStep.Source -> "第 1/3 步 · 选择来源"
-        FirstSetupStep.Confirm -> "第 2/3 步 · 确认安装"
-        FirstSetupStep.Progress -> "第 3/3 步 · 安装进度"
-    }
 
-    key(state.step) {
+    key(state.step, state.source) {
         GlassScaffold(
             title = when (state.step) {
-                FirstSetupStep.Source -> "添加酒馆"
-                FirstSetupStep.Confirm -> "确认安装"
+                FirstSetupStep.Source -> if (replacingInstance) "更换酒馆来源" else "添加酒馆"
+                FirstSetupStep.Confirm -> if (state.source == FirstSetupSource.Network) "在线下载" else "导入本地目录"
                 FirstSetupStep.Progress -> if (progress?.state in setOf("succeeded", "failed", "cancelled", "interrupted", "needs_confirmation")) "安装结果" else "安装进度"
             },
             onBack = onBack,
@@ -177,9 +168,9 @@ internal fun FirstSetupPage(
                     )
                 } else if (successful) {
                     GlassPrimaryButton(
-                        text = "前往管理",
+                        text = "完成",
                         enabled = !busy,
-                        onClick = onManage,
+                        onClick = onFinish,
                         modifier = Modifier.fillMaxWidth().testTag("setup-result-action"),
                     )
                 } else {
@@ -192,12 +183,6 @@ internal fun FirstSetupPage(
                 }
             }),
         ) {
-            Text(
-                text = stepLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.textSecondary,
-                modifier = Modifier.padding(horizontal = 4.dp).testTag("setup-step").semantics { heading() },
-            )
             if (!contextReady) {
                 if (contextRecovery != null) contextRecovery()
                 else SectionCaption("正在核对本机实例与记录…")
@@ -234,17 +219,32 @@ internal fun FirstSetupPage(
                 }
 
                 FirstSetupStep.Confirm -> {
-                    ListGroup {
-                        ListRow(
-                            title = "安装方式",
-                            subtitle = if (state.source == FirstSetupSource.Network) "在线下载" else "导入本地目录",
-                        )
-                    }
-
-                    if (state.source == FirstSetupSource.Folder) {
+                    if (state.source == FirstSetupSource.Network) {
+                        SectionHeader("下载配置")
+                        ListGroup {
+                            ListRow(
+                                title = "程序源",
+                                subtitle = downloadSource,
+                                onClick = if (!busy) onDownloadSettings else null,
+                                trailing = { TrailingChevron() },
+                            )
+                            RowDivider()
+                            ListRow(
+                                title = "依赖源",
+                                subtitle = dependencySource,
+                                onClick = if (!busy) onDownloadSettings else null,
+                                trailing = { TrailingChevron() },
+                            )
+                            RowDivider()
+                            ListRow(
+                                title = "安装目录",
+                                subtitle = installPath,
+                            )
+                        }
+                    } else {
                         SectionHeader(
-                            title = if (scanning) "正在扫描目录" else "选择酒馆目录",
-                            actionText = if (scanning) "重选" else "更换目录",
+                            title = if (scanning) "正在扫描目录" else "来源目录",
+                            actionText = if (candidates.isNotEmpty() || scanning) "更换目录" else null,
                             onAction = if (!busy || scanning) onChooseFolder else null,
                         )
                         if (scanning && !LocalReducedMotion.current) {
@@ -252,9 +252,11 @@ internal fun FirstSetupPage(
                         }
                         if (candidates.isEmpty()) {
                             ListGroup {
-                                EmptyState(
-                                    if (scanning) "正在检查所选目录…"
-                                    else "未找到包含 server.js 的酒馆目录，请重新选择。",
+                                ListRow(
+                                    title = if (scanning) "正在检查所选目录…" else "选择酒馆目录",
+                                    subtitle = if (scanning) null else "请选择包含 server.js 的文件夹",
+                                    onClick = if (!busy && !scanning) onChooseFolder else null,
+                                    trailing = if (!scanning) ({ TrailingChevron() }) else null,
                                 )
                             }
                         } else {
@@ -272,29 +274,10 @@ internal fun FirstSetupPage(
                                 }
                             }
                         }
-                    }
 
-                    SetupDetails("路径与下载源") {
+                        SectionHeader("安装位置")
                         ListGroup {
-                            ListRow(title = "运行目录", subtitle = installPath)
-                            if (state.source == FirstSetupSource.Network) {
-                                RowDivider()
-                                ListRow(title = "程序源", subtitle = downloadSource)
-                                RowDivider()
-                                ListRow(title = "依赖源", subtitle = dependencySource)
-                                RowDivider()
-                                ListRow(
-                                    title = "修改下载源与镜像",
-                                    onClick = if (!busy) onDownloadSettings else null,
-                                    trailing = { TrailingChevron() },
-                                )
-                            } else {
-                                RowDivider()
-                                ListRow(
-                                    title = "来源目录",
-                                    subtitle = state.candidatePath?.ifEmpty { "所选目录" } ?: "未选择",
-                                )
-                            }
+                            ListRow(title = "安装目录", subtitle = installPath)
                         }
                     }
                 }
@@ -329,15 +312,20 @@ internal fun FirstSetupPage(
                         )
                     }
                     if (successful) {
-                        SetupDetails("运行位置") {
-                            ListGroup {
-                                ListRow(title = "运行目录", subtitle = installPath)
-                            }
+                        SectionHeader("安装位置")
+                        ListGroup {
+                            ListRow(title = "安装目录", subtitle = installPath)
                         }
                     }
                 }
             }
-            if (notice.isNotBlank()) {
+
+            // Avoid showing redundant "unselected folder" warning when the folder selector card already states it.
+            val suppressRedundantFolderNotice = state.step == FirstSetupStep.Confirm &&
+                state.source == FirstSetupSource.Folder &&
+                candidates.isEmpty() &&
+                notice.contains("未选择来源文件夹")
+            if (notice.isNotBlank() && !suppressRedundantFolderNotice) {
                 SetupNotice("提示", notice, warning = true)
             }
         }

@@ -56,16 +56,28 @@ fun EmbeddedSettingsPage(
     val manager = remember(context) { AndroidSetupManager(context.applicationContext) }
     val access = LocalEmbeddedSetupAccess.current ?: remember(context, manager) { EmbeddedSetupAccess(context, manager) }
     val preferences = remember(context) { AppPreferences(context) }
-    var page by rememberSaveable(initialPage) { mutableStateOf(initialPage) }
-    SideEffect { onWizardVisibilityChanged(initialPage == "home" && page != "home") }
+    val pageStack = rememberSaveable(
+        initialPage,
+        saver = androidx.compose.runtime.saveable.listSaver(
+            save = { it.toList() },
+            restore = { saved -> androidx.compose.runtime.mutableStateListOf<String>().apply { addAll(saved.ifEmpty { listOf(initialPage) }) } },
+        ),
+    ) { androidx.compose.runtime.mutableStateListOf(initialPage) }
+    val page = pageStack.lastOrNull() ?: initialPage
+    var enteredConfirmFromSource by rememberSaveable { mutableStateOf(false) }
+    fun pushPage(target: String) {
+        if (pageStack.lastOrNull() != target) pageStack.add(target)
+    }
+    fun resetToRoot() {
+        while (pageStack.size > 1) pageStack.removeAt(pageStack.lastIndex)
+        if (pageStack.isEmpty()) pageStack.add(initialPage)
+        enteredConfirmFromSource = false
+    }
+    SideEffect { onWizardVisibilityChanged(initialPage == "home" && pageStack.size > 1) }
     DisposableEffect(Unit) { onDispose { onWizardVisibilityChanged(false) } }
     var setupFlow by rememberSaveable(stateSaver = FirstSetupState.Saver) { mutableStateOf(FirstSetupState()) }
     val hasBundledTavern = remember(context) { EmbeddedHost.hasBundledTavern(context) }
     fun returnToParent() {
-        if (page == initialPage && onBack != null) {
-            onBack()
-            return
-        }
         if (page == "setup" && setupFlow.step == FirstSetupStep.Confirm) {
             val scanning = operations.safSelection.scanning
             operations.safScanJob?.cancel()
@@ -73,10 +85,21 @@ fun EmbeddedSettingsPage(
             operations.safSelection = operations.safSelection.clear()
             if (scanning) operations.busy = false
             operations.notice = ""
-            setupFlow = FirstSetupState()
-        } else page = "home"
+            if (enteredConfirmFromSource) {
+                enteredConfirmFromSource = false
+                setupFlow = FirstSetupState()
+                return
+            }
+        }
+        if (pageStack.size > 1) {
+            pageStack.removeAt(pageStack.lastIndex)
+            enteredConfirmFromSource = false
+            operations.notice = ""
+        } else if (onBack != null) {
+            onBack()
+        }
     }
-    BackHandler(enabled = page != initialPage, onBack = ::returnToParent)
+    BackHandler(enabled = pageStack.size > 1 || (page == "setup" && setupFlow.step == FirstSetupStep.Confirm && enteredConfirmFromSource), onBack = ::returnToParent)
     var status by remember { mutableStateOf("正在检查") }
     var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
     var runtimeTasks by remember { mutableStateOf(emptyList<RuntimeTask>()) }
@@ -86,11 +109,17 @@ fun EmbeddedSettingsPage(
     var sourceReadPermissionValid by remember { mutableStateOf<Boolean?>(null) }
     var observationError by remember { mutableStateOf("") }
     var showDownloadSettings by rememberSaveable { mutableStateOf(false) }
-    var githubMirror by rememberSaveable { mutableStateOf(preferences.githubMirror) }
-    var npmRegistry by rememberSaveable { mutableStateOf(preferences.npmRegistry) }
+    var githubMirror by remember { mutableStateOf(preferences.githubMirror) }
+    var npmRegistry by remember { mutableStateOf(preferences.npmRegistry) }
+    LaunchedEffect(page) {
+        githubMirror = preferences.githubMirror
+        npmRegistry = preferences.npmRegistry
+    }
     var downloadMirrorDraft by rememberSaveable { mutableStateOf("") }
     var dependencyRegistryDraft by rememberSaveable { mutableStateOf("") }
     fun openDownloadSettings() {
+        githubMirror = preferences.githubMirror
+        npmRegistry = preferences.npmRegistry
         downloadMirrorDraft = githubMirror
         dependencyRegistryDraft = npmRegistry
         showDownloadSettings = true
@@ -220,7 +249,7 @@ fun EmbeddedSettingsPage(
         if (scanning) operations.busy = false
         operations.notice = ""
         setupFlow = setupFlow.choose(FirstSetupSource.Folder)
-        page = "setup"
+        pushPage("setup")
         folderPicker.launch(null)
     }
 
@@ -328,12 +357,8 @@ fun EmbeddedSettingsPage(
     val pageStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val setupTask = setupTasks.firstOrNull { it.id == setupFlow.taskId }
     val route = if (page == "setup") "setup:${setupFlow.step.name}" else page
-    NavigationMotion(NavigationLocation("tavern", route, when {
-        page == "home" -> 0
-        page == "computer" -> 2
-        page == "setup" -> setupFlow.step.ordinal + 1
-        else -> 1
-    })) {
+    val depth = pageStack.size - 1 + if (page == "setup" && enteredConfirmFromSource && setupFlow.step == FirstSetupStep.Confirm) 1 else 0
+    NavigationMotion(NavigationLocation("tavern", route, depth)) {
     val visiblePage = page
     pageStateHolder.SaveableStateProvider(visiblePage) {
     if (visiblePage == "setup") {
@@ -352,7 +377,13 @@ fun EmbeddedSettingsPage(
             replacingInstance = instance?.managed == true,
             downloadSource = githubMirror.ifBlank { "GitHub 官方源（应用已验证的版本）" },
             dependencySource = npmRegistry.ifBlank { "npm 官方源" },
-            onStateChange = { setupFlow = it; operations.notice = "" },
+            onStateChange = { next ->
+                if (setupFlow.step == FirstSetupStep.Source && next.step == FirstSetupStep.Confirm) {
+                    enteredConfirmFromSource = true
+                }
+                setupFlow = next
+                operations.notice = ""
+            },
             onChooseFolder = ::openFolderSource,
             onStart = {
                 val currentSelection = operations.safSelection
@@ -390,10 +421,15 @@ fun EmbeddedSettingsPage(
                 }
             },
             onBack = ::returnToParent,
-            onHistory = { page = "history" },
-            onManage = { page = "manage" },
+            onFinish = {
+                operations.notice = ""
+                resetToRoot()
+            },
             onDownloadSettings = ::openDownloadSettings,
-            onComputerInfo = { page = "computer" },
+            onComputerInfo = {
+                operations.notice = ""
+                pushPage("computer")
+            },
             contextRecovery = {
                 if (!operations.recoveryChecked) StartupRecoveryNotice(operations, ::retryStartupRecovery)
                 else SectionCaption("正在读取本机实例与安装记录，完成前不会创建任务。")
@@ -402,15 +438,13 @@ fun EmbeddedSettingsPage(
     } else {
     GlassScaffold(
         title = when (visiblePage) {
-            "setup" -> "添加酒馆"
-            "computer" -> "从电脑初始化"
+            "computer" -> "从电脑迁移"
             "manage" -> "运行与更新"
-            "history" -> "安装与运行记录"
             else -> "我的酒馆"
         },
-        onBack = if (visiblePage == "home") onBack else (::returnToParent),
+        onBack = if (pageStack.size <= 1 && onBack == null) null else (::returnToParent),
         actions = {
-            if (visiblePage == "setup" || visiblePage == "manage") {
+            if (visiblePage == "manage") {
                 GlassTextButton(text = "下载设置", onClick = ::openDownloadSettings)
             }
         },
@@ -451,7 +485,7 @@ fun EmbeddedSettingsPage(
                     description = "",
                     glyph = SetupGlyph.Sync,
                     enabled = readyForSetup || bootstrapBusy,
-                    onClick = { operations.notice = ""; page = "computer" },
+                    onClick = { operations.notice = ""; pushPage("computer") },
                     recommended = true,
                 )
                 SetupChoice(
@@ -460,9 +494,10 @@ fun EmbeddedSettingsPage(
                     glyph = SetupGlyph.Download,
                     enabled = readyForSetup,
                     onClick = {
+                        enteredConfirmFromSource = false
                         setupFlow = FirstSetupState().choose(FirstSetupSource.Network)
                         operations.notice = ""
-                        page = "setup"
+                        pushPage("setup")
                     },
                 )
                 SetupChoice(
@@ -471,9 +506,10 @@ fun EmbeddedSettingsPage(
                     glyph = SetupGlyph.Folder,
                     enabled = readyForSetup,
                     onClick = {
+                        enteredConfirmFromSource = false
                         setupFlow = FirstSetupState().choose(FirstSetupSource.Folder)
                         operations.notice = ""
-                        page = "setup"
+                        pushPage("setup")
                         folderPicker.launch(null)
                     },
                 )
@@ -540,7 +576,7 @@ fun EmbeddedSettingsPage(
                 ListGroup {
                     ListRow(
                         title = "版本更新与目录",
-                        onClick = { page = "manage" },
+                        onClick = { pushPage("manage") },
                         trailing = { TrailingChevron() },
                     )
                 }
@@ -548,7 +584,7 @@ fun EmbeddedSettingsPage(
             if (setupFlow.taskId.isNotEmpty()) {
                 GlassSecondaryButton(text = "查看本次安装进度与结果", onClick = {
                     setupFlow = setupFlow.copy(step = FirstSetupStep.Progress)
-                    page = "setup"
+                    pushPage("setup")
                 }, modifier = Modifier.fillMaxWidth())
             }
         }
@@ -569,7 +605,7 @@ fun EmbeddedSettingsPage(
                                 val task = manager.createBootstrapImport(jobId, replaceConfirmed, keepRecoveryPoint)
                                 operations.busy = false
                                 setupFlow = FirstSetupState(step = FirstSetupStep.Progress, taskId = task.id)
-                                page = "setup"
+                                pushPage("setup")
                                 launchTask(task)
                             } catch (error: CancellationException) {
                                 operations.busy = false
@@ -583,11 +619,10 @@ fun EmbeddedSettingsPage(
                     }
                 },
             )
-            if (operations.notice.isNotBlank()) SetupNotice("准备情况", operations.notice)
         }
         if (visiblePage == "home" && instance?.managed != true) {
             if (hasBundledTavern) {
-            SetupDetails("其他安装方式 · 随包版本") {
+            SetupDetails("随包版本") {
             ListGroup {
                 ListRow(
                     title = "准备随包酒馆",
@@ -625,9 +660,10 @@ fun EmbeddedSettingsPage(
                     title = "更换酒馆来源",
                     onClick = if (operations.busy || !operations.recoveryChecked || !setupHistoryLoaded || sourceSwitchRecoveryNeeded) null else ({
                         if (!operations.busy && operations.recoveryChecked && setupHistoryLoaded && !sourceSwitchRecoveryNeeded) {
+                            enteredConfirmFromSource = false
                             setupFlow = FirstSetupState()
                             operations.notice = ""
-                            page = "setup"
+                            pushPage("setup")
                         }
                     }),
                     trailing = { TrailingChevron() },
@@ -661,135 +697,6 @@ fun EmbeddedSettingsPage(
         if (displayNotice.isNotEmpty()) {
             SetupNotice("状态", displayNotice)
         }
-
-        if (visiblePage == "history" && sourceSwitchRecoveryNeeded) {
-            SetupNotice("上次版本切换待核对", "将先核对记录并恢复，原资料保持不变。", warning = true)
-            GlassPrimaryButton(
-                text = "核对并恢复切换",
-                enabled = !operations.busy && operations.recoveryChecked,
-                onClick = { launchNewTask { manager.createSourceSwitchRecovery() } },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        val recent = setupTasks.take(5)
-        val olderSafReimportNeeded = setupTasks.drop(5).any { task ->
-            task.source == "folder" && task.state in setOf("failed", "interrupted", "cancelled") &&
-                setupSafStagingRequiresReimport(task.stagingPath, task.safEnumerationVersion)
-        }
-        if (visiblePage == "history" && olderSafReimportNeeded) {
-            GlassSecondaryButton(
-                text = "重新选择旧导入来源",
-                enabled = !operations.busy && operations.recoveryChecked && !sourceSwitchRecoveryNeeded,
-                onClick = ::openFolderSource,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        if (visiblePage == "history" && recent.isEmpty()) {
-            ListGroup {
-                EmptyState("暂无安装与恢复记录。")
-            }
-        }
-        if (visiblePage == "history" && recent.isNotEmpty()) {
-            SectionHeader("安装与更新")
-            recent.forEach { task ->
-                val title = when (task.operation) {
-                    "update" -> "酒馆更新"
-                    "restore" -> "恢复版本"
-                    "recover_pending" -> "恢复未完成切换"
-                    else -> when (task.source) {
-                        "github" -> "在线安装"
-                        "computer", "computer_bootstrap" -> "电脑迁移"
-                        "folder" -> "目录导入"
-                        else -> "酒馆安装"
-                    }
-                }
-                val timeText = task.updatedAt.take(16).replace('T', ' ')
-                val detailText = buildString {
-                    val clean = friendlySetupDetail(task.detail)
-                    if (clean.isNotBlank()) append(clean)
-                    if (timeText.isNotBlank()) {
-                        if (isNotEmpty()) append("\n")
-                        append(timeText)
-                    }
-                }.ifBlank { null }
-                ListGroup {
-                    ListRow(
-                        title = title,
-                        subtitle = detailText,
-                        danger = task.state == "failed",
-                        trailing = { StateChip(taskStateLabel(task.state), taskStateTone(task.state)) },
-                    )
-                    if (task.state == "needs_confirmation") {
-                        RowDivider()
-                        ListRow(
-                            title = "保存恢复点并继续更新",
-                            onClick = if (!operations.busy && operations.recoveryChecked) ({
-                                launchNewTask {
-                                    manager.requestLocalChangeConfirmation(task.id)
-                                    requireNotNull(manager.store.get(task.id)) { "任务记录已失效，请重新开始" }
-                                }
-                            }) else null,
-                            trailing = { TrailingChevron() },
-                        )
-                    } else if (task.state in setOf("failed", "interrupted", "cancelled")) {
-                        val requiresSafReimport = task.source == "folder" &&
-                            setupSafStagingRequiresReimport(task.stagingPath, task.safEnumerationVersion)
-                        RowDivider()
-                        ListRow(
-                            title = if (requiresSafReimport) "重新选择来源" else "重试此任务",
-                            onClick = if (!operations.busy && operations.recoveryChecked && (!requiresSafReimport || !sourceSwitchRecoveryNeeded)) ({
-                                if (requiresSafReimport) openFolderSource()
-                                else launchNewTask { requireNotNull(manager.resume(task.id, githubMirror, npmRegistry)) { "任务记录已失效，请重新开始" } }
-                            }) else null,
-                            trailing = { TrailingChevron() },
-                        )
-                    }
-                    if (task.recoveryPath.isNotBlank()) {
-                        RowDivider()
-                        ListRow(
-                            title = "恢复更新前版本",
-                            onClick = if (!operations.busy && operations.recoveryChecked) ({
-                                operations.busy = true
-                                scope.launch {
-                                    try { manager.restoreRecovery(task.recoveryPath); operations.notice = "已恢复更新前版本。" }
-                                    catch (error: Exception) { operations.notice = error.message ?: "恢复失败，请重试。" }
-                                    finally { operations.busy = false; refreshSetupHistory() }
-                                }
-                            }) else null,
-                            trailing = { TrailingChevron() },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (visiblePage == "history") {
-            BootstrapJobsSection(node)
-        }
-        if (visiblePage == "history" && recent.isEmpty() && runtimeTasks.isEmpty()) {
-            ListGroup { EmptyState("还没有安装或运行记录。添加酒馆后，任务进度和恢复操作会显示在这里。") }
-        }
-        if (visiblePage == "history" && runtimeTasks.isNotEmpty()) {
-            SectionHeader("运行记录")
-            ListGroup {
-                runtimeTasks.takeLast(3).asReversed().forEachIndexed { index, task ->
-                    if (index > 0) RowDivider()
-                    ListRow(
-                        title = when (task.operation) {
-                            "tavern.prepare" -> "准备随包组件"
-                            "tavern.start" -> "启动酒馆"
-                            "tavern.stop" -> "停止酒馆"
-                            "tavern.install" -> "初始化酒馆"
-                            "material.write" -> "写入酒馆资料"
-                            "material.recover" -> "核对资料写入"
-                            "tavern.reload" -> "重新加载酒馆"
-                            else -> "酒馆任务"
-                        },
-                        subtitle = task.detail.ifEmpty { task.state },
-                    )
-                }
-            }
-        }
     }
     }
 
@@ -818,13 +725,19 @@ fun EmbeddedSettingsPage(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    githubMirror = downloadMirrorDraft
-                    npmRegistry = dependencyRegistryDraft
-                    preferences.githubMirror = githubMirror
-                    preferences.npmRegistry = npmRegistry
-                    showDownloadSettings = false
-                }) { Text("保存") }
+                androidx.compose.material3.Button(
+                    onClick = {
+                        githubMirror = downloadMirrorDraft.trim()
+                        npmRegistry = dependencyRegistryDraft.trim()
+                        preferences.githubMirror = githubMirror
+                        preferences.npmRegistry = npmRegistry
+                        showDownloadSettings = false
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = LocalGlassPalette.current.accent,
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                    ),
+                ) { Text("保存") }
             },
             dismissButton = { TextButton(onClick = { showDownloadSettings = false }) { Text("取消") } },
         )

@@ -154,7 +154,7 @@ fun ReceivePage(
                     val enabled = file.state != "verified" && received.currentPath.isEmpty()
                     ListRow(
                         title = file.path,
-                        subtitle = NativeInbox.formatBytes(file.sizeBytes) + " · " + taskStateLabel(file.state),
+                        subtitle = "${NativeInbox.formatBytes(file.sizeBytes)}  ${taskStateLabel(file.state)}",
                         onClick = if (enabled) {
                             { selectedPaths = if (checked) selectedPaths - file.path else selectedPaths + file.path }
                         } else null,

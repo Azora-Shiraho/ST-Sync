@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -319,6 +320,7 @@ fun GlassScaffold(
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .statusBarsPadding()
+                        .then(if (onBack != null) Modifier.navigationBarsPadding() else Modifier)
                         .padding(start = 20.dp, end = 20.dp, top = 76.dp, bottom = if (onBack == null) 104.dp else 20.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {

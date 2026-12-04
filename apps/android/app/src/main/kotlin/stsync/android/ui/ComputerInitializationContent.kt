@@ -153,7 +153,6 @@ fun ComputerInitializationContent(
                 ListRow(
                     title = "来源电脑",
                     subtitle = node.peerName(ready.peerId),
-                    trailing = { StateChip("已校验", StatusTone.Connected) },
                 )
                 RowDivider()
                 ListRow(
@@ -200,18 +199,17 @@ fun ComputerInitializationContent(
                     !peerSupportsBootstrap -> "需升级电脑端"
                     !peerSupportsScope -> "未配置"
                     live.waitingDesktopStop -> "需先停止"
-                    selected != null -> "就绪"
+                    selected != null -> null
                     else -> "刷新"
                 }
                 val tavernTone = when {
-                    selected != null && !live.waitingDesktopStop -> StatusTone.Connected
                     !peerSupportsBootstrap || !peerSupportsScope || live.waitingDesktopStop -> StatusTone.Waiting
                     else -> StatusTone.Idle
                 }
                 ListRow(
                     title = selected?.label?.ifBlank { "电脑酒馆" } ?: "电脑酒馆",
                     onClick = if (selected == null && available && !busy && submitted.isEmpty()) onRefreshSource else null,
-                    trailing = { StateChip(text = tavernChip, tone = tavernTone) },
+                    trailing = tavernChip?.let { chip -> ({ StateChip(text = chip, tone = tavernTone) }) },
                 )
             }
         }
@@ -365,7 +363,9 @@ fun ComputerInitializationContent(
                     onClick = {
                         val keepRecoveryPoint = !directOverwrite
                         confirmImport = null
-                        if (canImport && live.jobId == expectedJob && live.phase == "ready_for_import") {
+                        val matchesLive = live.jobId == expectedJob && live.phase == "ready_for_import"
+                        val matchesPersisted = persistedReadyJob?.jobId == expectedJob
+                        if (canImport && (matchesLive || matchesPersisted)) {
                             onImport(expectedJob, currentInstancePresent, keepRecoveryPoint)
                         } else error = "状态已变化，请重试。"
                     },

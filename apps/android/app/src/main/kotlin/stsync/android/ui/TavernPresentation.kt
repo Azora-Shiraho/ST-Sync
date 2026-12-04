@@ -66,10 +66,11 @@ internal fun SetupChoice(
     recommended: Boolean = false,
 ) {
     val palette = LocalGlassPalette.current
+    val isGlass = LocalUiMaterial.current == UiMaterial.Glass
     val shape = RoundedCornerShape(18.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape)
-            .background(palette.solidSurface)
+            .background(if (isGlass) palette.contentTint else palette.solidSurface)
             .border(1.dp, if (recommended) palette.accent.copy(alpha = .35f) else palette.hairline, shape)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = title, onClick = onClick)
             .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 14.dp),
