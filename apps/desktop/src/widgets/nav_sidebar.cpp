@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include "widgets/flow_layout.hpp"
@@ -89,24 +90,126 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     m_primaryGroup->setAttribute(Qt::WA_TransparentForMouseEvents);
     m_preferencesGroup->setAttribute(Qt::WA_TransparentForMouseEvents);
 
-    // Single-row compact footer: quiet last-sync shortcut on the left, compact Settings gear button on the right.
+    // Compact clickable last-sync status widget with short refreshing spinner + completion check animation.
+    class LastSyncStatusButton final : public QAbstractButton {
+    public:
+        explicit LastSyncStatusButton(QWidget* parent = nullptr) : QAbstractButton(parent) {
+            setCursor(Qt::PointingHandCursor);
+            setAttribute(Qt::WA_Hover, true);
+            setToolTip(QStringLiteral("点击刷新上次同步时间"));
+            setAccessibleName(QStringLiteral("上次同步时间"));
+            setText(QStringLiteral("尚未同步"));
+            setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            m_timer = new QTimer(this);
+            m_timer->setInterval(16);
+            connect(m_timer, &QTimer::timeout, this, [this] {
+                if (m_phase == 1) {
+                    m_elapsed += 0.016;
+                    if (m_elapsed >= 0.48) {
+                        m_phase = 2;
+                        m_elapsed = 0.0;
+                    }
+                } else if (m_phase == 2) {
+                    m_elapsed += 0.016;
+                    if (m_elapsed >= 0.85) {
+                        m_phase = 0;
+                        m_elapsed = 0.0;
+                        m_timer->stop();
+                    }
+                }
+                update();
+            });
+            connect(this, &QAbstractButton::clicked, this, [this] {
+                if (Theme::instance().reduceMotion()) {
+                    return;
+                }
+                m_phase = 1;
+                m_elapsed = 0.0;
+                if (!m_timer->isActive()) m_timer->start();
+                update();
+            });
+            connect(&Theme::instance(), &Theme::changed, this, [this] {
+                updateGeometry();
+                update();
+            });
+        }
+
+        QSize sizeHint() const override {
+            const Theme& theme = Theme::instance();
+            const QFontMetricsF fm(theme.fontCaption());
+            return QSize(static_cast<int>(std::ceil(fm.horizontalAdvance(text()))) + theme.scaled(24.0),
+                         qMax(theme.scaled(26.0), static_cast<int>(std::ceil(fm.height())) + theme.scaled(8.0)));
+        }
+
+    protected:
+        void enterEvent(QEnterEvent* event) override {
+            QAbstractButton::enterEvent(event);
+            m_hovered = true;
+            update();
+        }
+        void leaveEvent(QEvent* event) override {
+            QAbstractButton::leaveEvent(event);
+            m_hovered = false;
+            update();
+        }
+        void paintEvent(QPaintEvent*) override {
+            const Theme& theme = Theme::instance();
+            const ThemeTokens& t = theme.tokens();
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            const QRectF r = QRectF(rect());
+            const double padL = theme.scaled(6.0);
+            const double iconSz = theme.scaled(12.0);
+            double textLeft = padL;
+
+            if (m_phase == 1) {
+                const QPointF c(padL + iconSz / 2.0, r.center().y());
+                paintVectorSpinner(painter, c, iconSz, m_elapsed, t.accent);
+                textLeft += iconSz + theme.scaled(6.0);
+            } else if (m_phase == 2) {
+                const double fadeIn = std::clamp(m_elapsed / 0.18, 0.0, 1.0);
+                const double fadeOut = std::clamp((0.85 - m_elapsed) / 0.25, 0.0, 1.0);
+                const double alpha = std::min(fadeIn, fadeOut);
+                const double popScale = 0.78 + 0.22 * fadeIn;
+                painter.save();
+                painter.setOpacity(alpha);
+                const QPointF c(padL + iconSz / 2.0, r.center().y());
+                paintAnimatedIcon(painter, Icon::kCheck, c, iconSz * popScale, t.success, 0.0, 0.0, true);
+                painter.restore();
+                textLeft += iconSz + theme.scaled(6.0);
+            }
+
+            painter.setFont(theme.fontCaption());
+            const QColor fg = (m_phase == 1) ? t.accent
+                            : (m_phase == 2) ? t.success
+                            : m_hovered      ? t.textPrimary
+                                             : t.textSecondary;
+            painter.setPen(fg);
+            const QString display = (m_phase == 1) ? QStringLiteral("刷新中…") : text();
+            const QRectF textRect(textLeft, r.top(), qMax(0.0, r.right() - textLeft), r.height());
+            painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, display);
+        }
+
+    private:
+        QTimer* m_timer = nullptr;
+        int m_phase = 0;  // 0=idle, 1=refreshing spinner, 2=done check
+        double m_elapsed = 0.0;
+        bool m_hovered = false;
+    };
+
+    // Single-row compact footer (no top divider): clickable last-sync refresh on left, Settings gear on right.
     m_footer = new QWidget(this);
     auto* footerOuter = new QVBoxLayout(m_footer);
     footerOuter->setContentsMargins(theme.scaled(theme.tokens().spaceMd), 0,
                                     theme.scaled(theme.tokens().spaceMd),
                                     theme.scaled(theme.tokens().spaceSm));
-    footerOuter->setSpacing(theme.scaled(theme.tokens().spaceXs));
-    footerOuter->addWidget(new Divider(m_footer));
+    footerOuter->setSpacing(0);
 
     auto* footerRow = new QHBoxLayout();
     footerRow->setContentsMargins(0, 0, 0, 0);
     footerRow->setSpacing(theme.scaled(theme.tokens().spaceXs));
 
-    auto* lastSyncBtn = new QPushButton(QStringLiteral("尚未同步"), m_footer);
-    lastSyncBtn->setFlat(true);
-    lastSyncBtn->setCursor(Qt::PointingHandCursor);
-    lastSyncBtn->setToolTip(QStringLiteral("点击前往「同步」页"));
-    lastSyncBtn->setAccessibleName(QStringLiteral("上次同步时间"));
+    auto* lastSyncBtn = new LastSyncStatusButton(m_footer);
     connect(lastSyncBtn, &QAbstractButton::clicked, this, &SidebarNav::lastSyncClicked);
     m_lastSyncButton = lastSyncBtn;
     footerRow->addWidget(lastSyncBtn, 1, Qt::AlignVCenter);
@@ -229,20 +332,10 @@ void SidebarNav::setLastSyncText(const QString& text) {
 }
 
 void SidebarNav::updateProfileElide() {
-    if (m_lastSyncButton == nullptr) return;
-    const Theme& theme = Theme::instance();
-    const ThemeTokens& t = theme.tokens();
-    m_lastSyncButton->setFont(theme.fontCaption());
-    const int padL = theme.scaled(6.0);
-    const int padV = theme.scaled(4.0);
-    m_lastSyncButton->setStyleSheet(
-        QStringLiteral("QPushButton { text-align: left; border: none; background: transparent; "
-                       "color: %1; padding: %3px %4px; }"
-                       "QPushButton:hover { color: %2; }")
-            .arg(t.textSecondary.name(QColor::HexArgb),
-                 t.textPrimary.name(QColor::HexArgb))
-            .arg(padV)
-            .arg(padL));
+    if (m_lastSyncButton != nullptr) {
+        m_lastSyncButton->updateGeometry();
+        m_lastSyncButton->update();
+    }
 }
 
 void SidebarNav::relayoutItems() {

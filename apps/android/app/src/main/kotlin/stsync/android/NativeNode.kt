@@ -1035,7 +1035,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                 2, "",
                 JSONObject()
                     .put("device_id", ownId)
-                    .put("device_name", "ST-Sync Android")
+                    .put("device_name", friendlyDeviceName())
                     .put("app_version", APP_VERSION)
                     .put("platform", "android")
                     .put("accepted_nonce", hello.getString("nonce"))
@@ -1221,12 +1221,29 @@ class NativeNode(private val context: Context) : AutoCloseable {
         registration = listener
         nsd.registerService(
             NsdServiceInfo().apply {
-                serviceName = android.os.Build.MODEL.take(32) + " · ST-Sync"
+                serviceName = friendlyDeviceName().take(36)
                 serviceType = "_stsync._tcp."
                 this.port = port
             },
             NsdManager.PROTOCOL_DNS_SD, listener,
         )
+    }
+
+    private fun friendlyDeviceName(): String {
+        val resolver = context.contentResolver
+        val candidates = listOf(
+            runCatching { android.provider.Settings.Global.getString(resolver, "device_name") }.getOrNull(),
+            runCatching { android.provider.Settings.Secure.getString(resolver, "bluetooth_name") }.getOrNull(),
+        )
+        candidates.firstOrNull { !it.isNullOrBlank() }?.trim()?.let { return it.take(48) }
+        val brand = android.os.Build.BRAND.orEmpty().trim()
+        val model = android.os.Build.MODEL.orEmpty().trim()
+        val combined = when {
+            brand.isEmpty() -> model
+            model.startsWith(brand, ignoreCase = true) -> model
+            else -> "${brand.replaceFirstChar { it.uppercaseChar() }} $model"
+        }
+        return combined.ifBlank { "Android 手机" }.take(48)
     }
 
     @Synchronized

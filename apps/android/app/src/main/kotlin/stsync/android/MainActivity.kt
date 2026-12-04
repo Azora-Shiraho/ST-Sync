@@ -98,6 +98,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1001)
+        }
         if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa") && intent.getBooleanExtra("stsync.embeddedCheck", false)) {
             lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { EmbeddedHostCheck.run(applicationContext) }
         }

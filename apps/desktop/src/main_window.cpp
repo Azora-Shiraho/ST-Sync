@@ -814,9 +814,6 @@ void MainWindow::buildUi() {
         }
         switchToPage(targetPage, true);
     });
-    connect(m_sidebar, &SidebarNav::lastSyncClicked, this, [this] {
-        showPageByKey(QStringLiteral("sync"));
-    });
     auto updateLastSyncFooter = [this] {
         qint64 epoch = AppSettings::instance().lastSyncEpochSecs();
         // Also scan real persisted sync baselines on disk so previous syncs are reflected immediately.
@@ -850,6 +847,7 @@ void MainWindow::buildUi() {
         }
         m_sidebar->setLastSyncText(label);
     };
+    connect(m_sidebar, &SidebarNav::lastSyncClicked, this, updateLastSyncFooter);
     connect(&AppSettings::instance(), &AppSettings::changed, this, updateLastSyncFooter);
     updateLastSyncFooter();
     m_splitter->addWidget(m_sidebar);

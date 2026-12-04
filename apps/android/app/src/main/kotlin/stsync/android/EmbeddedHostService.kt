@@ -100,9 +100,17 @@ class EmbeddedHostService : Service() {
             }, "embedded-npm").start()
             return START_NOT_STICKY
         }
-        startForeground(18884, android.app.Notification.Builder(this, "tavern")
-            .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("酒馆运行中")
-            .setContentIntent(open).setOngoing(true).build())
+        val notificationBuilder = android.app.Notification.Builder(this, "tavern")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("SillyTavern 运行中")
+            .setContentText("本机酒馆服务运行中，点击打开管理")
+            .setContentIntent(open)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            notificationBuilder.setForegroundServiceBehavior(android.app.Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        startForeground(18884, notificationBuilder.build())
         if (!started.compareAndSet(false, true)) return START_NOT_STICKY
         val root = File(filesDir, "embedded").apply { mkdirs() }
         val entry = File(root, "host.js")

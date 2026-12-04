@@ -11,6 +11,7 @@ import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import java.net.Inet4Address
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -139,14 +140,53 @@ fun DevicePage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                val iconTint = when {
+                    connected || waitingForConnection -> palette.accent
+                    else -> palette.textSecondary
+                }
+                val iconBg = when {
+                    connected || waitingForConnection -> palette.accent.copy(alpha = if (palette.dark) 0.22f else 0.10f)
+                    else -> palette.textSecondary.copy(alpha = if (palette.dark) 0.16f else 0.08f)
+                }
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(15.dp))
-                        .background(palette.accent.copy(alpha = if (palette.dark) 0.22f else 0.10f)),
+                        .background(iconBg),
                     contentAlignment = Alignment.Center,
                 ) {
-                    SetupLineIcon(SetupGlyph.Sync, Modifier.size(24.dp))
+                    if (waitingForConnection && !LocalReducedMotion.current) {
+                        val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "lan-radar-pulse")
+                        val p1 by pulse.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 1f,
+                            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                                animation = androidx.compose.animation.core.tween(1800, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
+                            ),
+                            label = "lan-ring-1",
+                        )
+                        val p2 = (p1 + 0.5f) % 1f
+                        androidx.compose.foundation.Canvas(Modifier.size(48.dp)) {
+                            val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+                            val maxR = size.minDimension * 0.48f
+                            listOf(p1, p2).forEach { p ->
+                                val r = size.minDimension * 0.16f + (maxR - size.minDimension * 0.16f) * p
+                                val alpha = (1f - p) * (1f - p) * 0.42f
+                                drawCircle(
+                                    color = palette.accent.copy(alpha = alpha),
+                                    radius = r,
+                                    center = center,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6.dp.toPx()),
+                                )
+                            }
+                        }
+                    }
+                    SharedIcon(
+                        id = if (connected) SharedIconId.Sync else SharedIconId.LanRadar,
+                        tint = iconTint,
+                        size = 24.dp,
+                    )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(

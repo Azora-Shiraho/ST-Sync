@@ -22,6 +22,8 @@ const char* pathData(Icon icon) {
                    "<path d=\"M15 9h2.2a2.4 2.4 0 0 1 0 4.8H15\"/>"
                    "<path d=\"M8 3.6v1.6M11.2 3.2v2\"/>";
         case Icon::kInstall:
+            return "<rect x=\"3.2\" y=\"4.3\" width=\"17.6\" height=\"15.4\" rx=\"2.2\"/>"
+                   "<path d=\"M7.4 9.2 10.6 12 7.4 14.8\"/><path d=\"M12 14.8h4.4\"/>";
         case Icon::kDownload:
             return "<path d=\"M12 4v9\"/><path d=\"M8.4 9.6 12 13.2l3.6-3.6\"/>"
                    "<path d=\"M5 16.4v1.4A2.2 2.2 0 0 0 7.2 20h9.6a2.2 2.2 0 0 0 2.2-2.2v-1.4\"/>";

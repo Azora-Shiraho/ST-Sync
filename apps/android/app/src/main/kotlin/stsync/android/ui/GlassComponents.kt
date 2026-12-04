@@ -816,7 +816,7 @@ private fun TabGlyph(section: String, selected: Boolean) {
     val palette = LocalGlassPalette.current
     val color = if (selected) palette.accent else palette.textSecondary
     val iconId = when (section) {
-        "devices" -> SharedIconId.Device
+        "devices" -> SharedIconId.Sync
         "tavern" -> SharedIconId.Tavern
         "runtime" -> SharedIconId.Install
         else -> SharedIconId.NavigationSettings

@@ -16,6 +16,7 @@
 #include <QNetworkProxy>
 #include <QPointer>
 #include <QSignalBlocker>
+#include <QSysInfo>
 #include <QUuid>
 #include <algorithm>
 #include <exception>
@@ -337,7 +338,8 @@ void NativeSession::encrypted() {
         p::HelloMessage hello;
         hello.envelope = m_envelope;
         hello.device_id = m_identity.device_id().toStdString();
-        hello.device_name = "ST-Sync";
+        const QString hostName = QSysInfo::machineHostName().trimmed();
+        hello.device_name = (hostName.isEmpty() ? QStringLiteral("Windows 电脑") : hostName).toStdString();
         hello.platform = "windows";
         hello.app_version = "0.1.0";
         hello.nonce = m_nonce;
@@ -568,7 +570,8 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
             p::HelloAckMessage ack;
             ack.envelope = m_envelope;
             ack.device_id = m_identity.device_id().toStdString();
-            ack.device_name = "ST-Sync";
+            const QString hostName = QSysInfo::machineHostName().trimmed();
+            ack.device_name = (hostName.isEmpty() ? QStringLiteral("Windows 电脑") : hostName).toStdString();
             ack.app_version = "0.1.0";
             ack.platform = "windows";
             ack.accepted_nonce = hello.nonce;
