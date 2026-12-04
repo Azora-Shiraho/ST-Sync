@@ -35,6 +35,7 @@ struct PairedWholeMessage {
     std::vector<PairedWholeRow> entries;
     std::string pcFinal, phoneFinal; // independent final manifests
     std::string outcome, reason;
+    bool includeCache{false}; // host-controlled unfiltered full sync flag on kScan
 };
 
 // These are nested task-control extensions, not a fallback form of the old

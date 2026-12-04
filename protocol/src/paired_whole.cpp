@@ -134,6 +134,8 @@ JsonValue paired_whole_to_json(const PairedWholeMessage& m) {
         body.emplace_back("accounts",roster(m.accounts));
     if (m.op==PairedWholeOp::kScan || m.op==PairedWholeOp::kPage)
         set_int64(body,"offset",m.offset);
+    if (m.op==PairedWholeOp::kScan && m.includeCache)
+        body.emplace_back("include_cache", JsonValue::boolean(true));
     if (m.op==PairedWholeOp::kPage) {
         set_int64(body,"total",m.total);set_int64(body,"held",m.held);
         body.emplace_back("entries",rows(m.entries));
@@ -169,6 +171,12 @@ bool paired_whole_from_json(const JsonValue& outer, MessageType frame, PairedWho
         const auto n=decimal(body->find("offset"));
         if (n<0||n>4096) return false;
         m.offset=static_cast<std::uint32_t>(n);
+        if (m.op==PairedWholeOp::kScan) {
+            if (const auto* ic = body->find("include_cache")) {
+                if (!ic->is_bool()) return false;
+                m.includeCache = ic->as_bool();
+            }
+        }
     }
     if (m.op==PairedWholeOp::kOpen||m.op==PairedWholeOp::kRoster) {
         const auto* a=body->find("accounts");

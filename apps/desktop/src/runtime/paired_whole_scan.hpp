@@ -19,6 +19,7 @@ public:
         std::string job;
         std::uint64_t generation;
         std::string pcMapping, pcRoot, absoluteDataRoot;
+        bool includeCache{false};
         material::PairedNativeCurrent current; // thread-safe, stopped/root/authorization
     };
     struct Observation {

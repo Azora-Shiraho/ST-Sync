@@ -38,6 +38,13 @@ class AppPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_STRICT_LAN_ONLY, value).apply()
         }
 
+    // Host-only setting: when this device acts as sync host, include caches & hidden files.
+    var fullUnfilteredSync: Boolean
+        get() = prefs.getBoolean(KEY_FULL_UNFILTERED_SYNC, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_FULL_UNFILTERED_SYNC, value).apply()
+        }
+
     var githubMirror: String
         get() = prefs.getString(KEY_GITHUB_MIRROR, "").orEmpty()
         set(value) { prefs.edit().putString(KEY_GITHUB_MIRROR, value.trim()).apply() }
@@ -91,6 +98,7 @@ class AppPreferences(context: Context) {
         const val THEME_DARK = "dark"
         const val KEY_DEVELOPER_MODE = "dev.enabled"
         const val KEY_STRICT_LAN_ONLY = "dev.strictLanOnly"
+        const val KEY_FULL_UNFILTERED_SYNC = "sync.fullUnfilteredSync"
         const val KEY_GITHUB_MIRROR = "install.githubMirror"
         const val KEY_NPM_REGISTRY = "install.npmRegistry"
         const val KEY_RUNTIME_MODE = "runtime.mode"

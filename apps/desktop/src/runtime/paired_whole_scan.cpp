@@ -98,12 +98,14 @@ void PairedWholeScan::scan() {
     phase_=Phase::kScanning;
     local_.reset(); remote_.clear(); remoteIdentity_.clear(); remoteComplete_=false;
     total_=held_=0; observation_.reset();
-    if (!send(message(p::PairedWholeOp::kScan))) {fail(QStringLiteral("同步连接已断开（ST-E1001）"));return;}
+    auto scanMsg = message(p::PairedWholeOp::kScan);
+    scanMsg.includeCache = request_.includeCache;
+    if (!send(std::move(scanMsg))) {fail(QStringLiteral("同步连接已断开（ST-E1001）"));return;}
     auto root=request_.absoluteDataRoot; auto guard=request_.current; auto stop=cancelled_;
-    auto localRoster=roster_; auto accounts=matched_;
+    auto localRoster=roster_; auto accounts=matched_; const bool includeCache = request_.includeCache;
     auto result=std::make_shared<m::PairedInventoryResult>();
-    auto* worker=QThread::create([root,guard,stop,localRoster,accounts,result] {
-        *result=m::native_paired_inventory(root,localRoster,accounts,[&]{return !stop->load()&&guard();});
+    auto* worker=QThread::create([root,guard,stop,localRoster,accounts,includeCache,result] {
+        *result=m::native_paired_inventory(root,localRoster,accounts,[&]{return !stop->load()&&guard();},includeCache);
     });
     connect(worker,&QThread::finished,worker,&QObject::deleteLater);
     connect(worker,&QThread::finished,this,[this,stop,result] {

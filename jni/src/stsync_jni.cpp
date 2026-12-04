@@ -1285,13 +1285,13 @@ extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_nativePaire
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_stsync_bridge_StsyncBridge_nativePairedInventory(
-    JNIEnv* env,jclass,jstring data_root,jstring roster,jstring matched,jobject authorized) {
+    JNIEnv* env,jclass,jstring data_root,jstring roster,jstring matched,jobject authorized,jboolean include_cache) {
     return guarded<jstring>([&]() -> jstring {
         std::string root;
         const auto current=current_function(env,authorized);
         auto expected=local_roster(env,roster), same=local_roster(env,matched);
         if (!current || !expected || !same || !read_jstring(env,data_root,root)) return nullptr;
-        const auto result=material::native_paired_inventory(root,{std::move(*expected)},*same,current);
+        const auto result=material::native_paired_inventory(root,{std::move(*expected)},*same,current,include_cache==JNI_TRUE);
         if (!result.inventory) {
             set_failure(jni::BridgeStatus::kInvalidArgument,
                 result.error==material::PairedInventoryError::kBound?"quota_exceeded":"scope_changed");

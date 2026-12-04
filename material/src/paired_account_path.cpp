@@ -19,7 +19,10 @@ bool any(std::string_view value, std::initializer_list<std::string_view> list) {
     return std::find(list.begin(), list.end(), value) != list.end();
 }
 
-bool local_only(std::string_view key) {
+bool local_only(std::string_view key, bool include_cache) {
+    if (include_cache) {
+        return key == ".stsync";
+    }
     return key.starts_with('.') ||
            any(key, {"_storage", "backups", "vectors", "thumbnails", "node_modules"});
 }
@@ -30,10 +33,10 @@ bool paired_account_handle(std::string_view handle) {
     // legacy form as held, not as proof of an account or an anonymous root.
     return !handle.empty() && handle.size() <= 255 && ascii_alnum(handle.front()) &&
         ascii_alnum(handle.back()) && std::all_of(handle.begin(), handle.end(),
-            [](char ch) { return ascii_alnum(ch) || ch == '-'; }) && !local_only(handle);
+            [](char ch) { return ascii_alnum(ch) || ch == '-'; }) && !local_only(handle, false);
 }
 
-std::optional<PairedAccountPath> paired_account_path(std::string_view logical) {
+std::optional<PairedAccountPath> paired_account_path(std::string_view logical, bool include_cache) {
     if (!logical.starts_with("data/")) return std::nullopt;
     const auto path = core::normalize_relative_path(logical, core::PathRules::windows());
     if (!path.ok() || path.path.value != logical || path.path.components.size() < 3) return std::nullopt;
@@ -44,7 +47,7 @@ std::optional<PairedAccountPath> paired_account_path(std::string_view logical) {
     using Route = PairedMaterialRoute;
     const auto result = [&](Route route) { return PairedAccountPath{logical, account, relative, route}; };
     if (std::any_of(path.path.components.begin() + 1, path.path.components.end(),
-                    [](const auto& component) { return local_only(lower(component)); }))
+                    [include_cache](const auto& component) { return local_only(lower(component), include_cache); }))
         return result(Route::kPrivate);
     if (!paired_account_handle(account)) return result(Route::kHeld);
     const auto first = lower(path.path.components[2]);

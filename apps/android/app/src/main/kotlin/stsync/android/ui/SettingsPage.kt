@@ -57,6 +57,7 @@ fun SettingsHomePage(
     var transferLimitGb by remember { mutableStateOf(preferences.bootstrapMaxGb) }
     var transferLimitInput by remember { mutableStateOf(if (transferLimitGb > 0) transferLimitGb.toString() else "") }
     var loggingEnabled by remember { mutableStateOf(preferences.loggingEnabled) }
+    var fullUnfilteredSync by remember { mutableStateOf(preferences.fullUnfilteredSync) }
     var logLevel by remember { mutableStateOf(preferences.logLevel) }
     var showLogLevelDialog by remember { mutableStateOf(false) }
 
@@ -95,6 +96,24 @@ fun SettingsHomePage(
                     showTransferLimitDialog = true
                 },
                 trailing = { TrailingChevron() },
+            )
+            RowDivider()
+            ListRow(
+                title = "无排除完整同步",
+                subtitle = "包含缓存、缩略图与隐藏文件（仅本机作为同步主机时生效）",
+                onClick = {
+                    fullUnfilteredSync = !fullUnfilteredSync
+                    preferences.fullUnfilteredSync = fullUnfilteredSync
+                },
+                trailing = {
+                    Switch(
+                        checked = fullUnfilteredSync,
+                        onCheckedChange = { enabled ->
+                            fullUnfilteredSync = enabled
+                            preferences.fullUnfilteredSync = enabled
+                        },
+                    )
+                },
             )
         }
 

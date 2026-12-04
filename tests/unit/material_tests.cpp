@@ -214,4 +214,9 @@ STSYNC_TEST(paired_inventory_includes_secrets_and_appearance_skips_cache) {
     STSYNC_CHECK(res.inventory.has_value());
     STSYNC_CHECK_EQ(res.inventory->held, 0u);
     STSYNC_CHECK_EQ(res.inventory->entries.size(), 4u);
+
+    const auto fullRes = stsync::material::assemble_paired_inventory(true, {"default-user"}, observations, readers, true);
+    STSYNC_CHECK(fullRes.inventory.has_value());
+    STSYNC_CHECK_EQ(fullRes.inventory->held, 0u);
+    STSYNC_CHECK_EQ(fullRes.inventory->entries.size(), 9u);
 }

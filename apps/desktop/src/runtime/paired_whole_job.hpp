@@ -18,6 +18,7 @@ public:
     struct Scope {
         std::string mapping, root, absoluteDataRoot;
         QString privateDirectory;
+        bool includeCache{false};
         material::PairedNativeCurrent current;
     };
     using View=std::function<void(const PairedSyncViewState&)>;

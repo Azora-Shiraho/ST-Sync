@@ -23,7 +23,8 @@ std::optional<PairedAccountRoster> native_paired_roster(
     std::string_view absoluteDir, const PairedNativeCurrent& current, std::string* reason = nullptr);
 PairedInventoryResult native_paired_inventory(
     std::string_view absoluteDir, const PairedAccountRoster& expectedRoster,
-    const std::vector<std::string>& matched, const PairedNativeCurrent& current);
+    const std::vector<std::string>& matched, const PairedNativeCurrent& current,
+    bool include_cache = false);
 
 // Read or hash the same account-qualified native file after revalidating the
 // anchored root. Portable documents are returned in projected form only.

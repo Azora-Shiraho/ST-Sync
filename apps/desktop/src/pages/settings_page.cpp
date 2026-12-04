@@ -488,6 +488,17 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     });
     body->addWidget(settingRow(QStringLiteral("范围模式"), QString(), m_scopeControl, card));
 
+    m_fullUnfilteredSyncSwitch = new Switch(card);
+    m_fullUnfilteredSyncSwitch->setObjectName(QStringLiteral("fullUnfilteredSyncSwitch"));
+    connect(m_fullUnfilteredSyncSwitch, &QAbstractButton::toggled, this, [this](bool checked) {
+        if (m_updating) return;
+        AppSettings::instance().setFullUnfilteredSync(checked);
+    });
+    body->addWidget(settingRow(
+        QStringLiteral("无排除完整同步"),
+        QStringLiteral("同步包含缓存、缩略图与隐藏文件在内的全部内容（仅本机作为同步主机时生效）"),
+        m_fullUnfilteredSyncSwitch, card));
+
     m_extrasBox = new QWidget(card);
     m_extrasLayout = new QVBoxLayout(m_extrasBox);
     m_extrasLayout->setContentsMargins(0, 0, 0, 0);
@@ -1055,6 +1066,9 @@ void SettingsPage::syncFromSettings() {
     m_contrastControl->setCurrentIndex(static_cast<int>(settings.highContrastMode()));
     if (m_strictLanSwitch != nullptr) {
         m_strictLanSwitch->setChecked(settings.strictLanOnly());
+    }
+    if (m_fullUnfilteredSyncSwitch != nullptr) {
+        m_fullUnfilteredSyncSwitch->setChecked(settings.fullUnfilteredSync());
     }
     m_sourceBox->setCurrentIndex(settings.downloadSource() == QLatin1String("mirror")   ? 1
                                  : settings.downloadSource() == QLatin1String("custom") ? 2

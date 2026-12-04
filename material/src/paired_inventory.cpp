@@ -12,12 +12,16 @@ namespace {
 std::string fold(std::string_view p) {
     return core::fold_for_comparison(p, core::PathRules::windows());
 }
-bool private_path(std::string_view p) {
+bool private_path(std::string_view p, bool include_cache) {
     while (!p.empty()) {
         const auto index = p.find('/');
         const auto part = fold(p.substr(0, index));
-        if (part.starts_with('.') || part == "_storage" || part == "backups" ||
-            part == "vectors" || part == "thumbnails" || part == "node_modules") return true;
+        if (include_cache) {
+            if (part == ".stsync") return true;
+        } else {
+            if (part.starts_with('.') || part == "_storage" || part == "backups" ||
+                part == "vectors" || part == "thumbnails" || part == "node_modules") return true;
+        }
         if (index == p.npos) break;
         p.remove_prefix(index + 1);
     }
@@ -28,7 +32,8 @@ bool private_path(std::string_view p) {
 PairedInventoryResult assemble_paired_inventory(
     bool complete, const std::vector<std::string>& matchedAccounts,
     const std::vector<PairedInventoryObservation>& observations,
-    const PairedInventoryReaders& readers) {
+    const PairedInventoryReaders& readers,
+    bool include_cache) {
     using E = PairedInventoryError;
     using R = PairedMaterialRoute;
     if (!complete || !readers.readContentId || !readers.readPrivateDocument || !readers.stillCurrent)
@@ -49,7 +54,7 @@ PairedInventoryResult assemble_paired_inventory(
         const auto normalized = core::normalize_relative_path(observation.rootRelativePath, core::PathRules::windows());
         if (!normalized.ok() || normalized.path.value != observation.rootRelativePath ||
             normalized.path.value.size() > 4091) return {{}, E::kUnsafeName};
-        if (private_path(observation.rootRelativePath)) continue;
+        if (private_path(observation.rootRelativePath, include_cache)) continue;
         const auto& components = normalized.path.components;
         const bool regular = observation.kind == PairedInventoryObservation::Kind::kRegular;
         std::string prefix;
@@ -64,9 +69,9 @@ PairedInventoryResult assemble_paired_inventory(
         }
         if (!regular) continue;  // scan attests directories, not redirects/special files
         // SillyTavern stores its session-signing key at the data root. Keep it device-local.
-        if (observation.rootRelativePath == "cookie-secret.txt") continue;
+        if (!include_cache && observation.rootRelativePath == "cookie-secret.txt") continue;
         const auto path = "data/" + observation.rootRelativePath;
-        const auto route = paired_account_path(path);
+        const auto route = paired_account_path(path, include_cache);
         if (!route || route->route == R::kHeld || !accounts.contains(route->account)) {
             ++result.held;
             continue;

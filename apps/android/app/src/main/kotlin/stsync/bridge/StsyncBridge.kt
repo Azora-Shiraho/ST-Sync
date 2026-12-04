@@ -122,7 +122,8 @@ object StsyncBridge {
 
     @JvmStatic
     external fun nativePairedInventory(dataRoot: String, roster: String, matched: String,
-                                       authorized: java.util.function.BooleanSupplier): String?
+                                       authorized: java.util.function.BooleanSupplier,
+                                       includeCache: Boolean = false): String?
 
     @JvmStatic
     external fun nativePairedInventoryId(pcMapping: String, pcRoot: String, phoneMapping: String, phoneRoot: String,

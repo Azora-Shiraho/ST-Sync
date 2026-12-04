@@ -67,8 +67,11 @@ bool valid_relative(std::string_view path) {
     return checked.ok() && checked.path.value == path;
 }
 
-bool private_name(std::string_view name) {
+bool private_name(std::string_view name, bool include_cache = false) {
     const auto folded = core::fold_for_comparison(name, core::PathRules::windows());
+    if (include_cache) {
+        return folded == ".stsync";
+    }
     return folded.starts_with('.') || folded == "_storage" || folded == "backups" ||
            folded == "vectors" || folded == "thumbnails" || folded == "node_modules";
 }
@@ -549,22 +552,22 @@ public:
         return chain;
     }
 
-    bool enumerate(std::vector<Obs>& output, Err& error) const {
-        return walk(chain_.back(),{},output, error,0) && current();
+    bool enumerate(std::vector<Obs>& output, Err& error, bool include_cache = false) const {
+        return walk(chain_.back(),{},output, error,0, include_cache) && current();
     }
 
 private:
     Tree(std::vector<Node> chain, PairedNativeCurrent current)
         :chain_(std::move(chain)),authorization_(std::move(current)) {}
     bool walk(const Node& directory, const std::string& prefix, std::vector<Obs>& output, Err& error,
-              unsigned depth) const {
+              unsigned depth, bool include_cache) const {
         if (depth > 32 || output.size() > 50'000) { error=Err::kBound;return false; }
         if (!authorization_()) return false;
         bool exceeds=false;
         auto items=children(directory,50'000-output.size(),exceeds);
         if (!items) { if (exceeds) error=Err::kBound; return false; }
         for (const auto& [name,dir] : *items) {
-            if (private_name(name)) continue;
+            if (private_name(name, include_cache)) continue;
             auto relative=prefix.empty()?name:prefix+"/"+name;
             if (!valid_relative(relative)) { error=Err::kUnsafeName; return false; }
             if (output.size() == 50'000) { error=Err::kBound;return false; }
@@ -572,7 +575,7 @@ private:
             if (dir) {
                 auto next=open_node(directory.path/native_path(name),&directory,true);
                 if (!next || next->stat.id.volume!=chain_.back().stat.id.volume ||
-                    !walk(*next,relative,output,error,depth+1)) return false;
+                    !walk(*next,relative,output,error,depth+1, include_cache)) return false;
             }
         }
         const auto confirmed=observe(*directory.handle);
@@ -597,7 +600,7 @@ std::optional<PairedAccountRoster> native_paired_roster(
 
 PairedInventoryResult native_paired_inventory(std::string_view root,
     const PairedAccountRoster& expected,const std::vector<std::string>& matched,
-    const PairedNativeCurrent& current) {
+    const PairedNativeCurrent& current, bool include_cache) {
     const auto tree=Tree::open(root,current);
     if (!tree || tree->roster()!=expected ||
         !std::all_of(matched.begin(),matched.end(),[&](const std::string& h) {
@@ -605,7 +608,7 @@ PairedInventoryResult native_paired_inventory(std::string_view root,
         })) return {{},Err::kChanged};
     std::vector<Obs> observed;
     Err failure=Err::kChanged;
-    if (!tree->enumerate(observed,failure)) return {{},failure};
+    if (!tree->enumerate(observed,failure,include_cache)) return {{},failure};
     std::uint64_t budget=0;
     auto result=assemble_paired_inventory(true,matched,observed,{
         [&](const PairedAccountPath& item)->std::optional<core::ContentId> {
@@ -616,11 +619,11 @@ PairedInventoryResult native_paired_inventory(std::string_view root,
         }, [&](const PairedAccountPath& item)->std::optional<std::string> {
             const auto file=tree->read(item.logical.substr(5),kMaxConfig,true,&failure);
             return file?std::optional{file->text}:std::nullopt;
-        },current});
+        },current}, include_cache);
     if (!result.inventory && failure==Err::kBound) return {{},failure};
     if (!result.inventory) return result;
     std::vector<Obs> post;
-    if (!tree->enumerate(post,failure) || post.size()!=observed.size() ||
+    if (!tree->enumerate(post,failure,include_cache) || post.size()!=observed.size() ||
         !std::equal(post.begin(),post.end(),observed.begin(),[](const Obs& a,const Obs& b) {
             return a.kind==b.kind && a.rootRelativePath==b.rootRelativePath;
         }) || tree->roster()!=expected) return {{},failure};
@@ -629,7 +632,7 @@ PairedInventoryResult native_paired_inventory(std::string_view root,
 
 std::optional<core::ContentId> native_paired_identity(
     std::string_view root,std::string_view logical,const PairedNativeCurrent& current) {
-    const auto path=paired_account_path(logical);
+    const auto path=paired_account_path(logical, true);
     if (!path) return {};
     if (preference(path->route)) {
         const auto data=native_paired_projected_document(root,logical,current);
@@ -667,7 +670,7 @@ std::optional<PairedLocalPreference> native_paired_local_preference(
 
 bool native_paired_stream(std::string_view root,std::string_view logical,
     const core::ContentId& expected,const PairedNativeCurrent& current,const PairedNativeSink& sink) {
-    const auto path=paired_account_path(logical);
+    const auto path=paired_account_path(logical, true);
     if (!path || !sink || !current || !expected.has_identity() || !current()) return false;
     if (preference(path->route)) {
         const auto data=native_paired_projected_document(root,logical,current);
@@ -696,7 +699,7 @@ bool native_paired_target_names(const std::vector<std::string>& logicalPaths) {
     };
     std::map<std::wstring,std::wstring,Ordinal> nodes;
     for(const auto& logical:logicalPaths){
-        if(!paired_account_path(logical))return false;
+        if(!paired_account_path(logical, true))return false;
         fs::path at;
         for(const auto& piece:native_path(logical)){
             at/=piece;
@@ -706,7 +709,7 @@ bool native_paired_target_names(const std::vector<std::string>& logicalPaths) {
         }
     }
 #else
-    for(const auto& logical:logicalPaths)if(!paired_account_path(logical))return false;
+    for(const auto& logical:logicalPaths)if(!paired_account_path(logical, true))return false;
 #endif
     return true;
 }
@@ -726,7 +729,7 @@ bool native_paired_read_stage(std::string_view absolute,std::uint64_t limit,
 
 std::optional<core::ContentId> native_paired_raw_identity(std::string_view root,
     std::string_view logical,const PairedNativeCurrent& current) {
-    const auto path=paired_account_path(logical);
+    const auto path=paired_account_path(logical, true);
     if(!path||path->route==Route::kPrivate||path->route==Route::kHeld)return {};
     const auto tree=Tree::open(root,current);
     const auto bytes=tree?tree->read(logical.substr(5),kMaxFile,false):std::nullopt;
@@ -736,7 +739,7 @@ std::optional<core::ContentId> native_paired_raw_identity(std::string_view root,
 PairedCommitStatus native_paired_commit(const PairedNativeWrite& request,
     const PairedNativeCurrent& current,const PairedNativeProducer& produce,const PairedArm& arm) {
     using Status=PairedCommitStatus;
-    const auto route=paired_account_path(request.path);
+    const auto route=paired_account_path(request.path, true);
     if (!route||!current||!produce||!arm||!permitted_operation(request.operationId)||
         !request.incomingPortable.has_identity()||request.incomingPortable.size_bytes>kMaxFile||
         (request.expectedPortable && !request.expectedPortable->has_identity())) return Status::kHeld;

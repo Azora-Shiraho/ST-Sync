@@ -268,6 +268,16 @@ void AppSettings::setStrictLanOnly(bool enabled) {
     emit changed();
 }
 
+bool AppSettings::fullUnfilteredSync() const {
+    return m_store.value(QStringLiteral("sync/fullUnfilteredSync"), false).toBool();
+}
+
+void AppSettings::setFullUnfilteredSync(bool enabled) {
+    if (fullUnfilteredSync() == enabled) return;
+    m_store.setValue(QStringLiteral("sync/fullUnfilteredSync"), enabled);
+    emit changed();
+}
+
 void AppSettings::applyAppearance() {
     Theme& theme = Theme::instance();
     theme.setColorPreset(colorPreset());

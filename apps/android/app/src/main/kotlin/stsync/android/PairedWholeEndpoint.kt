@@ -23,6 +23,7 @@ internal class PairedWholeEndpoint(private val context: Context) {
     private var scopeHeld: Scope? = null
     private var job: Job? = null
     private var snapshot: Snapshot? = null
+    private var scanIncludeCache: Boolean = false
 
     fun resolve(outer: JSONObject, scope: Scope, current: () -> Boolean, stopped: () -> Boolean,
                 commitAuthorized: ((() -> Unit) -> Unit), cleanFinishAllowed: (Job, Boolean) -> Boolean): JSONObject {
@@ -81,6 +82,7 @@ internal class PairedWholeEndpoint(private val context: Context) {
             scopeHeld = scope
             job = created
             snapshot = null
+            scanIncludeCache = false
         }
         return putBinding(base, created).put("op", "roster").put("accounts", JSONArray(local))
     }
@@ -93,7 +95,9 @@ internal class PairedWholeEndpoint(private val context: Context) {
         val offset = wire.getString("offset").toInt()
         val state = if (starting) {
             require(offset == 0)
-            observe(scope, bound, current, stopped).also { snapshot = it }
+            val includeCache = wire.optBoolean("include_cache", false)
+            scanIncludeCache = includeCache
+            observe(scope, bound, includeCache, current, stopped).also { snapshot = it }
         } else snapshot?.takeIf { it.identity == wire.getString("snapshot") }
             ?: throw Refused("scope_changed")
         require(offset in 0..state.rows.length())
@@ -121,7 +125,7 @@ internal class PairedWholeEndpoint(private val context: Context) {
             return answer(base, result)
         }
         if (!stopped() || !cleanFinishAllowed(bound, result.outcome == "partial")) throw Refused("result_pending")
-        val checked = observe(scope, bound, current, stopped)
+        val checked = observe(scope, bound, scanIncludeCache, current, stopped)
         if (checked.identity != result.phoneFinal ||
             (checked.held != 0 && result.outcome == "complete")) throw Refused("result_changed")
         val row = answer(JSONObject(), result)
@@ -157,10 +161,10 @@ internal class PairedWholeEndpoint(private val context: Context) {
         return currentJob
     }
 
-    private fun observe(scope: Scope, bound: Job, current: () -> Boolean, stopped: () -> Boolean): Snapshot {
+    private fun observe(scope: Scope, bound: Job, includeCache: Boolean, current: () -> Boolean, stopped: () -> Boolean): Snapshot {
         val matched = JSONArray(bound.matched).toString()
         val data = StsyncBridge.nativePairedInventory(scope.grant.scope.data.absolutePath,
-            JSONArray(bound.local).toString(), matched, BooleanSupplier { current() && stopped() })
+            JSONArray(bound.local).toString(), matched, BooleanSupplier { current() && stopped() }, includeCache)
             ?: throw Refused(if (StsyncBridge.lastErrorDetail() == "quota_exceeded") "quota_exceeded" else "scope_changed")
         val parsed = JSONObject(data)
         val rows = parsed.getJSONArray("entries")

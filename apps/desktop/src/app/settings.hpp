@@ -78,6 +78,10 @@ public:
     bool strictLanOnly() const;
     void setStrictLanOnly(bool enabled);
 
+    // Unfiltered full sync including caches & hidden files (default false; effective when this device is the sync host).
+    bool fullUnfilteredSync() const;
+    void setFullUnfilteredSync(bool enabled);
+
     // Applies every appearance value to the Theme singleton.
     void applyAppearance();
 

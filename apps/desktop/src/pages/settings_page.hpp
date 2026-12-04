@@ -91,6 +91,7 @@ private:
     SegmentedControl* m_textScaleControl = nullptr;
     SegmentedControl* m_contrastControl = nullptr;
     Switch* m_strictLanSwitch = nullptr;
+    Switch* m_fullUnfilteredSyncSwitch = nullptr;
 
     bool m_onboardingReady = false;
     QWidget* m_profileCard = nullptr;

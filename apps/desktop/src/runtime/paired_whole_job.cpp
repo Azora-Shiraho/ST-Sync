@@ -136,7 +136,7 @@ bool PairedWholeJob::start() {
     partial_=applying_=queried_=sealing_=groupsPublished_=false;
     intendedHistory_.reset();
     if(!scanner_.begin(*session_,{job_,generation_,scope_.mapping,scope_.root,scope_.absoluteDataRoot,
-       [stopped,authorization]{return !stopped->load()&&authorization();}},
+       scope_.includeCache,[stopped,authorization]{return !stopped->load()&&authorization();}},
        [this](auto observed,auto failure){readInitial(std::move(observed),std::move(failure));})) {
         const QString reason = (!session_ || !session_->can_paired_whole())
                                    ? QStringLiteral("会话未就绪或对端未授权")
@@ -564,7 +564,7 @@ bool PairedWholeJob::retry() {
     queried_=false;
     const auto authorization=scope_.current;stop_=std::make_shared<std::atomic_bool>(false);const auto stop=stop_;
     const PairedWholeScan::Request request{job_,generation_,scope_.mapping,scope_.root,scope_.absoluteDataRoot,
-        [authorization,stop]{return !stop->load()&&authorization();}};
+        scope_.includeCache,[authorization,stop]{return !stop->load()&&authorization();}};
     view(PairedSyncPhase::kApplying);
     if(sealing_&&final_) {
         if(scanner_.query(*session_,request,start_->binding,[this,request](auto result,auto error){

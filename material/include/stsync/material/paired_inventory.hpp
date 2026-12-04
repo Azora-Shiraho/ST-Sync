@@ -47,6 +47,7 @@ struct PairedInventoryResult {
 PairedInventoryResult assemble_paired_inventory(
     bool complete, const std::vector<std::string>& matchedAccounts,
     const std::vector<PairedInventoryObservation>& observations,
-    const PairedInventoryReaders& readers);
+    const PairedInventoryReaders& readers,
+    bool include_cache = false);
 
 }  // namespace stsync::material

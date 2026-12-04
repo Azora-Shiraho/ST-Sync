@@ -325,6 +325,7 @@ void NativeConnectionCoordinator::startWhole() {
             if(!m_wholeJob)m_wholeJob=std::make_unique<PairedWholeJob>();
             if(!m_wholeJob->attach(*same,{saved->mappingId.toStdString(),saved->rootId.toStdString(),
                 root.toStdString(),QDir(privateRoot).filePath(saved->mappingId),
+                AppSettings::instance().fullUnfilteredSync(),
                 [flag,pin,rooted]{return flag->load()&&pin&&pin->matches(rooted);}},[this](const auto& view){
                     if(m_dialog)m_dialog->holdPairedSyncStage(view.phase==PairedSyncPhase::kChecking||
                         view.phase==PairedSyncPhase::kApplying||view.phase==PairedSyncPhase::kConflicts);
