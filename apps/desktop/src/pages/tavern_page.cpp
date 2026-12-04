@@ -219,15 +219,15 @@ void fadeInControl(QWidget* widget) {
     anim->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
-void animateHorizontalReveal(QWidget* widget, bool show) {
+void animateVerticalReveal(QWidget* widget, bool show) {
     if (widget == nullptr) return;
     if (Theme::instance().reduceMotion()) {
         widget->setGraphicsEffect(nullptr);
-        widget->setMaximumWidth(QWIDGETSIZE_MAX);
+        widget->setMaximumHeight(QWIDGETSIZE_MAX);
         widget->setVisible(show);
         return;
     }
-    const int targetW = qMax(widget->sizeHint().width(), Theme::instance().scaled(220.0));
+    const int targetH = qMax(widget->sizeHint().height(), Theme::instance().scaled(44.0));
     auto* effect = new QGraphicsOpacityEffect(widget);
     effect->setOpacity(show ? 0.0 : 1.0);
     widget->setGraphicsEffect(effect);
@@ -239,28 +239,28 @@ void animateHorizontalReveal(QWidget* widget, bool show) {
     opAnim->setEndValue(show ? 1.0 : 0.0);
     opAnim->setEasingCurve(QEasingCurve::OutCubic);
 
-    auto* wAnim = new QPropertyAnimation(widget, "maximumWidth", group);
-    wAnim->setDuration(240);
+    auto* hAnim = new QPropertyAnimation(widget, "maximumHeight", group);
+    hAnim->setDuration(240);
     if (show) {
-        widget->setMaximumWidth(0);
+        widget->setMaximumHeight(0);
         widget->setVisible(true);
-        wAnim->setStartValue(0);
-        wAnim->setEndValue(targetW);
+        hAnim->setStartValue(0);
+        hAnim->setEndValue(targetH);
     } else {
-        const int curW = qMax(1, widget->width());
-        widget->setMaximumWidth(curW);
-        wAnim->setStartValue(curW);
-        wAnim->setEndValue(0);
+        const int curH = qMax(1, widget->height());
+        widget->setMaximumHeight(curH);
+        hAnim->setStartValue(curH);
+        hAnim->setEndValue(0);
     }
-    wAnim->setEasingCurve(QEasingCurve::OutCubic);
+    hAnim->setEasingCurve(QEasingCurve::OutCubic);
 
     group->addAnimation(opAnim);
-    group->addAnimation(wAnim);
+    group->addAnimation(hAnim);
     QObject::connect(group, &QParallelAnimationGroup::finished, widget, [widget, effect, show] {
         if (widget->graphicsEffect() == effect) {
             widget->setGraphicsEffect(nullptr);
         }
-        widget->setMaximumWidth(QWIDGETSIZE_MAX);
+        widget->setMaximumHeight(QWIDGETSIZE_MAX);
         widget->setVisible(show);
     });
     group->start(QAbstractAnimation::DeleteWhenStopped);
@@ -335,14 +335,34 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
 
     auto* processCard = new Card(m_details);
     processCard->setElevated(true);
+
+    // Header row: Left title + version caption; Right status pill + update check.
     auto* processHeader = new QWidget(processCard);
     auto* processHeaderLayout = new QHBoxLayout(processHeader);
     processHeaderLayout->setContentsMargins(0, 0, 0, 0);
     processHeaderLayout->setSpacing(theme.scaled(t.spaceSm));
-    processHeaderLayout->addWidget(new Label(QStringLiteral("本机酒馆"), TextRole::kTitle, processHeader));
-    processHeaderLayout->addStretch(1);
+
+    auto* titleCol = new QVBoxLayout();
+    titleCol->setContentsMargins(0, 0, 0, 0);
+    titleCol->setSpacing(theme.scaled(2.0));
+    titleCol->addWidget(new Label(QStringLiteral("本机酒馆"), TextRole::kTitle, processHeader));
+    m_versionValue = new Label(QString(), TextRole::kCaption, processHeader);
+    m_versionValue->setSelectable(true);
+    titleCol->addWidget(m_versionValue);
+    processHeaderLayout->addLayout(titleCol, 1);
+
     m_processPill = new StatusPill(processHeader);
     processHeaderLayout->addWidget(m_processPill, 0, Qt::AlignVCenter);
+    m_updateAvailableButton->setParent(processHeader);
+    m_updateAvailableButton->setCompact(true);
+    processHeaderLayout->addWidget(m_updateAvailableButton, 0, Qt::AlignVCenter);
+    m_checkUpdateButton = new Button(QStringLiteral("检查更新"), processHeader);
+    m_checkUpdateButton->setVariant(Button::Variant::kGhost);
+    m_checkUpdateButton->setIcon(Icon::kSync);
+    m_checkUpdateButton->setCompact(true);
+    m_checkUpdateButton->setTooltipAndName(QStringLiteral("检查酒馆更新"));
+    connect(m_checkUpdateButton, &QAbstractButton::clicked, this, [this] { checkForUpdate(true); });
+    processHeaderLayout->addWidget(m_checkUpdateButton, 0, Qt::AlignVCenter);
     processCard->body()->addWidget(processHeader);
 
     m_servicePill = new StatusPill(processCard);
@@ -359,20 +379,24 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_identityDetail->hide();
     processCard->body()->addWidget(m_identityDetail);
 
+    // Full-width primary action bar (Proposal 3): single wide Start button when stopped;
+    // wide Open Tavern + right-side Stop button when running.
     auto* processActions = new QWidget(processCard);
-    auto* processLayout = new FlowLayout(processActions);
-    processLayout->setContentsMargins(0, 0, 0, 0);
-    processLayout->setSpacing(theme.scaled(t.spaceMd));
-    m_stopButton->setParent(processActions);
+    auto* processLayout = new QHBoxLayout(processActions);
+    processLayout->setContentsMargins(0, theme.scaled(4.0), 0, 0);
+    processLayout->setSpacing(theme.scaled(10.0));
+    m_startButton->setParent(processActions);
     m_openButton->setParent(processActions);
-    m_updateAvailableButton->setParent(processActions);
-    processLayout->addWidget(m_startButton);
-    processLayout->addWidget(m_openButton);
-    processLayout->addWidget(m_stopButton);
-    processLayout->addWidget(m_updateAvailableButton);
+    m_stopButton->setParent(processActions);
+    m_startButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_openButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_stopButton->setMinimumWidth(theme.scaled(96.0));
+    processLayout->addWidget(m_startButton, 1);
+    processLayout->addWidget(m_openButton, 1);
+    processLayout->addWidget(m_stopButton, 0);
 #ifdef STSYNC_ISOLATED_CONTINUITY_CANDIDATE
     if (qEnvironmentVariable("STSYNC_UI_PREVIEW") == QStringLiteral("1")) {
-        processLayout->addWidget(m_managedStart);
+        processLayout->addWidget(m_managedStart, 0);
     } else {
         m_managedStart->hide();
     }
@@ -380,52 +404,44 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_managedStart->hide();
 #endif
     processCard->body()->addWidget(processActions);
+
     m_activityProgress = new QProgressBar(processCard);
     m_activityProgress->setRange(0, 0);
     m_activityProgress->setFixedHeight(4);
     m_activityProgress->setTextVisible(false);
     m_activityProgress->hide();
     processCard->body()->addWidget(m_activityProgress);
-    processCard->body()->addWidget(new Divider(processCard));
 
-    m_addressValue = new Label(QString(), TextRole::kPath, processCard);
+    // Smooth vertical address drawer shown only while SillyTavern is running.
+    m_addressValue = new Label(QString(), TextRole::kMono, processCard);
     m_addressValue->setSelectable(true);
-    m_versionValue = new Label(QString(), TextRole::kMono, processCard);
-    m_versionValue->setSelectable(true);
+    auto* addressRow = new QWidget(processCard);
+    addressRow->setObjectName(QStringLiteral("tavernAddressDrawer"));
+    m_addressRow = addressRow;
+    auto* addressLayout = new QHBoxLayout(addressRow);
+    addressLayout->setContentsMargins(theme.scaled(14.0), theme.scaled(8.0),
+                                      theme.scaled(10.0), theme.scaled(8.0));
+    addressLayout->setSpacing(theme.scaled(t.spaceSm));
+    addressLayout->addWidget(m_addressValue, 1);
+    m_addressCopyButton = copyButton(addressRow, QStringLiteral("复制服务地址"), m_addressValue);
+    addressLayout->addWidget(m_addressCopyButton, 0, Qt::AlignVCenter);
+    auto styleAddressDrawer = [addressRow, this] {
+        const auto& tk = Theme::instance().tokens();
+        addressRow->setStyleSheet(
+            QStringLiteral("QWidget#tavernAddressDrawer { background: %1; border-radius: 10px; }")
+                .arg(tk.accentSoft.name(QColor::HexArgb)));
+        m_addressValue->setStyleSheet(
+            QStringLiteral("QLabel { color: %1; font-weight: 600; background: transparent; }")
+                .arg(tk.accent.name(QColor::HexArgb)));
+    };
+    styleAddressDrawer();
+    connect(&Theme::instance(), &Theme::changed, this, styleAddressDrawer);
+    addressRow->hide();
+    processCard->body()->addWidget(addressRow);
+
     m_pathValue = new Label(QString(), TextRole::kPath, m_details);
     m_pathValue->setSelectable(true);
     m_pathValue->setWordWrap(true);
-
-    auto* metaGrid = new QWidget(processCard);
-    auto* metaLayout = new QHBoxLayout(metaGrid);
-    metaLayout->setContentsMargins(0, 0, 0, 0);
-    metaLayout->setSpacing(theme.scaled(t.spaceXl));
-
-    auto* addressRow = new QWidget(metaGrid);
-    m_addressRow = addressRow;
-    auto* addressLayout = new QHBoxLayout(addressRow);
-    addressLayout->setContentsMargins(0, 0, 0, 0);
-    addressLayout->setSpacing(theme.scaled(t.spaceXs));
-    addressLayout->addWidget(infoRow(QStringLiteral("访问地址"), m_addressValue, addressRow), 1);
-    m_addressCopyButton = copyButton(addressRow, QStringLiteral("复制服务地址"), m_addressValue);
-    addressLayout->addWidget(m_addressCopyButton);
-    metaLayout->addWidget(addressRow, 2);
-
-    auto* versionRow = new QWidget(metaGrid);
-    auto* versionLayout = new QHBoxLayout(versionRow);
-    versionLayout->setContentsMargins(0, 0, 0, 0);
-    versionLayout->setSpacing(theme.scaled(t.spaceXs));
-    versionLayout->addWidget(infoRow(QStringLiteral("当前版本"), m_versionValue, versionRow), 1);
-    m_checkUpdateButton = new Button(QString(), versionRow);
-    m_checkUpdateButton->setVariant(Button::Variant::kGhost);
-    m_checkUpdateButton->setIcon(Icon::kSync);
-    m_checkUpdateButton->setIconOnly(true);
-    m_checkUpdateButton->setCompact(true);
-    m_checkUpdateButton->setTooltipAndName(QStringLiteral("检查酒馆更新"));
-    connect(m_checkUpdateButton, &QAbstractButton::clicked, this, [this] { checkForUpdate(true); });
-    versionLayout->addWidget(m_checkUpdateButton);
-    metaLayout->addWidget(versionRow, 1);
-    processCard->body()->addWidget(metaGrid);
     detailsLayout->addWidget(processCard);
 
     // Keep the single-line instance directory flat below the hero card instead of wrapping it in a stray box.
@@ -786,7 +802,9 @@ void TavernPage::refresh() {
         version += QStringLiteral(" · 资料根 %1").arg(text_from_utf8(instance->data_relative_path));
     }
     m_versionDetails = version;
-    m_versionValue->setText(m_currentVersion.isEmpty() ? QStringLiteral("未记录版本") : m_currentVersion);
+    m_versionValue->setText(m_currentVersion.isEmpty()
+                                ? QStringLiteral("未记录版本")
+                                : QStringLiteral("版本 %1").arg(m_currentVersion));
     if (m_checkUpdateButton != nullptr) {
         m_checkUpdateButton->setEnabled(!m_checkingUpdate);
     }
@@ -854,7 +872,7 @@ void TavernPage::refresh() {
 
     if (m_addressRow != nullptr) {
         if (addressChanged) {
-            animateHorizontalReveal(m_addressRow, addressActive);
+            animateVerticalReveal(m_addressRow, addressActive);
         } else {
             m_addressRow->setVisible(addressActive);
         }
@@ -869,6 +887,8 @@ void TavernPage::refresh() {
 
     m_processPill->setStatus(icon_for_state(m_state), instance_state_label(m_state),
                              tone_for_state(m_state));
+    m_processPill->setVisible(m_state != InstanceState::kStopped &&
+                              m_state != InstanceState::kUnconfigured);
     if (m_serviceReachable) {
         m_servicePill->setStatus(Icon::kCheck, QStringLiteral("服务可用"),
                                  StatusPill::Tone::kSuccess);
