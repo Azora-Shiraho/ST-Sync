@@ -289,10 +289,49 @@ ProfileReport validate_profile(const Profile& profile, const core::PathRules& ta
         }
     }
 
+    std::error_code root_ec;
+    const std::filesystem::path canonical_root =
+        !profile.data_space_root.empty() && std::filesystem::exists(profile.data_space_root, root_ec)
+            ? std::filesystem::weakly_canonical(profile.data_space_root, root_ec)
+            : std::filesystem::path{};
+
     for (const std::string& extra : profile.scope.extras) {
         if (!is_safe_relative_path(extra)) {
             report.blocking.push_back(
                 {ProfileIssueKind::kInvalidInstancePath, extra, "附加目录路径非法。"});
+            continue;
+        }
+        if (!canonical_root.empty()) {
+            const std::filesystem::path resolved = resolve_relative(profile.data_space_root, extra);
+            // Walk every component under data_space_root to reject symlinks/junctions and root escapes.
+            std::filesystem::path cursor = profile.data_space_root;
+            bool has_symlink = false;
+            const auto rel_norm = core::normalize_relative_path(extra, core::PathRules::windows());
+            for (const std::string& comp : rel_norm.path.components) {
+                cursor /= path_from_utf8(comp);
+                std::error_code st_ec;
+                const auto st = std::filesystem::symlink_status(cursor, st_ec);
+                if (!st_ec && std::filesystem::is_symlink(st)) {
+                    has_symlink = true;
+                    break;
+                }
+            }
+            if (has_symlink) {
+                report.blocking.push_back({ProfileIssueKind::kInvalidInstancePath, extra,
+                                           "附加目录包含符号链接，已拒绝以防越界。"});
+                continue;
+            }
+            std::error_code canon_ec;
+            const auto canon_extra = std::filesystem::weakly_canonical(resolved, canon_ec);
+            if (!canon_ec) {
+                const auto rel_back = canon_extra.lexically_relative(canonical_root);
+                const bool escapes = rel_back.empty() || rel_back.is_absolute() ||
+                                     (*rel_back.begin() == std::filesystem::path(".."));
+                if (escapes) {
+                    report.blocking.push_back({ProfileIssueKind::kInvalidInstancePath, extra,
+                                               "附加目录实际路径越出资料空间根目录。"});
+                }
+            }
         }
     }
 

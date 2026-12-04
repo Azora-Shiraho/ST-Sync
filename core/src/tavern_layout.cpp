@@ -401,6 +401,10 @@ std::vector<ExclusionRule> default_exclusion_rules() {
         ExclusionRule{"__pycache__", ExclusionReason::kRebuildableCache},
         ExclusionRule{".cache", ExclusionReason::kRebuildableCache},
         ExclusionRule{"node_modules", ExclusionReason::kDependencyTree},
+        ExclusionRule{"backups", ExclusionReason::kRebuildableCache},
+        ExclusionRule{"vectors", ExclusionReason::kRebuildableCache},
+        ExclusionRule{"thumbnails", ExclusionReason::kRebuildableCache},
+        ExclusionRule{"_storage", ExclusionReason::kRebuildableCache},
     };
 }
 

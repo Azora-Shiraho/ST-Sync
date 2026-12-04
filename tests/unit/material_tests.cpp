@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "stsync/material/group_bundle.hpp"
+#include "stsync/material/paired_account_path.hpp"
+#include "stsync/material/paired_inventory.hpp"
 #include "stsync/material/settings_merge.hpp"
 
 namespace {
@@ -158,4 +160,58 @@ STSYNC_TEST(group_bundle_rejects_ambiguous_duplicate_fields) {
         {}, {});
     STSYNC_CHECK(!result.valid);
     STSYNC_CHECK(!result.error.empty());
+}
+
+STSYNC_TEST(paired_account_path_syncs_secrets_settings_extensions_and_skips_cache) {
+    using Route = stsync::material::PairedMaterialRoute;
+    const auto secrets = stsync::material::paired_account_path("data/default-user/secrets.json");
+    STSYNC_CHECK(secrets.has_value() && secrets->route == Route::kCopy);
+    const auto settings = stsync::material::paired_account_path("data/default-user/settings.json");
+    STSYNC_CHECK(settings.has_value() && settings->route == Route::kCopy);
+    const auto preset = stsync::material::paired_account_path("data/default-user/openai settings/my.json");
+    STSYNC_CHECK(preset.has_value() && preset->route == Route::kCopy);
+    const auto ext = stsync::material::paired_account_path("data/default-user/extensions/third-party/foo/index.js");
+    STSYNC_CHECK(ext.has_value() && ext->route == Route::kCopy);
+    const auto theme = stsync::material::paired_account_path("data/default-user/themes/custom.json");
+    STSYNC_CHECK(theme.has_value() && theme->route == Route::kCopy);
+
+    for (const char* excluded : {
+             "data/default-user/backups/b1.json",
+             "data/default-user/vectors/v1.bin",
+             "data/default-user/thumbnails/t1.png",
+             "data/default-user/_storage/cache.db",
+             "data/default-user/extensions/node_modules/pkg/a.js",
+             "data/default-user/.hidden/secret.txt",
+         }) {
+        const auto route = stsync::material::paired_account_path(excluded);
+        STSYNC_CHECK(route.has_value() && route->route == Route::kPrivate);
+    }
+}
+
+STSYNC_TEST(paired_inventory_includes_secrets_and_appearance_skips_cache) {
+    using Obs = stsync::material::PairedInventoryObservation;
+    const std::vector<Obs> observations = {
+        {"default-user/secrets.json", Obs::Kind::kRegular},
+        {"default-user/settings.json", Obs::Kind::kRegular},
+        {"default-user/themes/dark.json", Obs::Kind::kRegular},
+        {"default-user/extensions/my-ext/manifest.json", Obs::Kind::kRegular},
+        {"default-user/backups/old.json", Obs::Kind::kRegular},
+        {"default-user/thumbnails/a.png", Obs::Kind::kRegular},
+        {"default-user/vectors/v.idx", Obs::Kind::kRegular},
+        {"default-user/_storage/s.db", Obs::Kind::kRegular},
+        {"default-user/.DS_Store", Obs::Kind::kRegular},
+    };
+    stsync::material::PairedInventoryReaders readers;
+    readers.stillCurrent = [] { return true; };
+    readers.readContentId = [](const stsync::material::PairedAccountPath& p) {
+        return stsync::core::ContentId{
+            p.logical.size(), stsync::core::ContentDigest::from_bytes(p.logical), 0};
+    };
+    readers.readPrivateDocument = [](const stsync::material::PairedAccountPath&) {
+        return std::string("{}");
+    };
+    const auto res = stsync::material::assemble_paired_inventory(true, {"default-user"}, observations, readers);
+    STSYNC_CHECK(res.inventory.has_value());
+    STSYNC_CHECK_EQ(res.inventory->held, 0u);
+    STSYNC_CHECK_EQ(res.inventory->entries.size(), 4u);
 }
