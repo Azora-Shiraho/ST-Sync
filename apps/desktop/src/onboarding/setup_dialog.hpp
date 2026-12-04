@@ -17,6 +17,7 @@
 #include "engine/profile.hpp"
 #include "widgets/primitives.hpp"
 
+class QAbstractButton;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -126,12 +127,13 @@ private:
     void resetSummary();
 
     QStackedWidget* m_stack = nullptr;
-    QLabel* m_stepLabel = nullptr;
+    Label* m_titleLabel = nullptr;
+    QWidget* m_stepIndicator = nullptr;
     Button* m_backButton = nullptr;
     Button* m_nextButton = nullptr;
 
     int m_branch = kExisting;
-    QVector<Button*> m_branchCards;
+    QVector<QAbstractButton*> m_branchCards;
 
     // Existing folder branch.
     QLineEdit* m_existingPath = nullptr;

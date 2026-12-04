@@ -1,5 +1,6 @@
 #include "onboarding/setup_dialog.hpp"
 
+#include <QAbstractButton>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
@@ -9,6 +10,8 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QProgressBar>
 #include <QSaveFile>
 #include <QSet>
@@ -180,22 +183,163 @@ std::string instance_relative_path(const core::TavernCandidate& candidate, const
     return utf8_from_text(leaf);
 }
 
+class StepProgressBar final : public QWidget {
+public:
+    explicit StepProgressBar(QWidget* parent = nullptr) : QWidget(parent) {
+        setFixedHeight(Theme::instance().scaled(5.0));
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    void setStep(int step) {
+        const int clamped = qBound(0, step, 3);
+        if (m_step == clamped) return;
+        m_step = clamped;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(Qt::NoPen);
+
+        constexpr int kSteps = 4;
+        const double gap = theme.scaled(8.0);
+        const double totalGap = gap * (kSteps - 1);
+        const double segW = std::max(8.0, (width() - totalGap) / kSteps);
+        const double h = height();
+        const double r = h / 2.0;
+
+        for (int i = 0; i < kSteps; ++i) {
+            const double x = i * (segW + gap);
+            QColor color = (i <= m_step) ? t.accent : t.border;
+            if (i < m_step) {
+                color.setAlphaF(0.45f);
+            }
+            painter.setBrush(color);
+            painter.drawRoundedRect(QRectF(x, 0.0, segW, h), r, r);
+        }
+    }
+
+private:
+    int m_step = 0;
+};
+
+class SourceOptionCard final : public QAbstractButton {
+public:
+    SourceOptionCard(Icon icon, const QString& title, QWidget* parent = nullptr)
+        : QAbstractButton(parent), m_icon(icon) {
+        setText(title);
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover, true);
+        setFocusPolicy(Qt::StrongFocus);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setFixedHeight(Theme::instance().scaled(64.0));
+        connect(&Theme::instance(), &Theme::changed, this, [this] {
+            setFixedHeight(Theme::instance().scaled(64.0));
+            update();
+        });
+    }
+
+    std::function<void()> onDoubleActivated;
+
+protected:
+    void enterEvent(QEnterEvent* event) override {
+        m_hovered = true;
+        update();
+        QAbstractButton::enterEvent(event);
+    }
+    void leaveEvent(QEvent* event) override {
+        m_hovered = false;
+        update();
+        QAbstractButton::leaveEvent(event);
+    }
+    void mouseDoubleClickEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton && onDoubleActivated) {
+            onDoubleActivated();
+            return;
+        }
+        QAbstractButton::mouseDoubleClickEvent(event);
+    }
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const bool selected = isChecked();
+        const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
+        const double radius = theme.scaled(14.0);
+
+        const bool isDark = theme.isDark();
+        QColor bg = t.surface;
+        if (selected) {
+            QColor tint = t.accent;
+            tint.setAlphaF(isDark ? 0.14f : 0.06f);
+            bg = tint;
+        } else if (m_hovered) {
+            bg = t.neutralSoft;
+        }
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(bg);
+        painter.drawRoundedRect(r, radius, radius);
+
+        QPen borderPen(selected ? t.accent : (m_hovered ? t.borderStrong : t.border));
+        borderPen.setWidthF(selected ? 1.5 : 1.0);
+        painter.setPen(borderPen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(r, radius, radius);
+
+        const double padX = theme.scaled(16.0);
+        const double badgeSize = theme.scaled(38.0);
+        const QRectF badgeRect(r.left() + padX, r.center().y() - badgeSize / 2.0, badgeSize, badgeSize);
+        QColor badgeBg = t.accent;
+        badgeBg.setAlphaF(selected ? (isDark ? 0.24f : 0.14f) : (isDark ? 0.14f : 0.08f));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(badgeBg);
+        painter.drawRoundedRect(badgeRect, theme.scaled(10.0), theme.scaled(10.0));
+
+        paintAnimatedIcon(painter, m_icon, badgeRect.center(), theme.scaled(20.0), t.accent,
+                          m_hovered ? 1.0 : 0.0, isDown() ? 1.0 : 0.0, theme.reduceMotion(), 0.0);
+
+        const double rightIconSize = theme.scaled(16.0);
+        const QPointF rightCenter(r.right() - padX - rightIconSize / 2.0, r.center().y());
+        paintAnimatedIcon(painter, selected ? Icon::kCheck : Icon::kChevronRight, rightCenter,
+                          rightIconSize, selected ? t.accent : t.textSecondary, 0.0, 0.0, true, 0.0);
+
+        const double textLeft = badgeRect.right() + theme.scaled(14.0);
+        const double textRight = rightCenter.x() - rightIconSize / 2.0 - theme.scaled(10.0);
+        QFont titleFont = theme.fontSection();
+        painter.setFont(titleFont);
+        painter.setPen(t.textPrimary);
+        painter.drawText(QRectF(textLeft, r.top(), std::max(0.0, textRight - textLeft), r.height()),
+                         Qt::AlignLeft | Qt::AlignVCenter, text());
+    }
+
+private:
+    Icon m_icon;
+    bool m_hovered = false;
+};
+
 }  // namespace
 
 SetupDialog::SetupDialog(QWidget* parent) : QDialog(parent) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     setWindowTitle(QStringLiteral("首次设置"));
-    resize(theme.scaled(760.0), theme.scaled(600.0));
+    resize(theme.scaled(620.0), theme.scaled(460.0));
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(theme.scaled(t.spaceXl), theme.scaled(t.spaceXl),
-                               theme.scaled(t.spaceXl), theme.scaled(t.spaceXl));
-    layout->setSpacing(theme.scaled(t.spaceLg));
+                               theme.scaled(t.spaceXl), theme.scaled(t.spaceLg));
+    layout->setSpacing(theme.scaled(t.spaceMd));
 
-    m_stepLabel = new Label(QStringLiteral("第 1 步 / 共 4 步 · 选择来源"), TextRole::kCaption, this);
-    layout->addWidget(new Label(QStringLiteral("首次设置"), TextRole::kTitle, this));
-    layout->addWidget(m_stepLabel);
+    m_titleLabel = new Label(QStringLiteral("选择来源"), TextRole::kTitle, this);
+    layout->addWidget(m_titleLabel);
+    m_stepIndicator = new StepProgressBar(this);
+    layout->addWidget(m_stepIndicator);
 
     m_stack = new QStackedWidget(this);
     buildSourceStep();
@@ -289,48 +433,33 @@ void SetupDialog::buildSourceStep() {
     const ThemeTokens& t = theme.tokens();
     auto* page = new QWidget(this);
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(0, theme.scaled(t.spaceSm), 0, 0);
     layout->setSpacing(theme.scaled(t.spaceMd));
-    layout->addWidget(new Label(QStringLiteral("选择本机资料空间的来源"), TextRole::kSection, page));
 
-    auto* columns = new QHBoxLayout();
-    columns->setSpacing(theme.scaled(t.spaceMd));
-    const QVector<QPair<Branch, QPair<QString, QString>>> branches{
-        {kExisting,
-         {QStringLiteral("已有文件夹"),
-          QStringLiteral("接管已存在的酒馆目录：按入口文件与官方软件包声明做真实检测，"
-                         "识别到多个酒馆时列出候选。")}},
-        {kGithub,
-         {QStringLiteral("GitHub 下载"),
-          QStringLiteral("记录安装位置与下载源，随后在安装页执行真实安装与依赖准备。")}},
-        {kPeer,
-         {QStringLiteral("从手机接收"),
-          QStringLiteral("从已授权手机接收酒馆目录。")}},
+    struct BranchSpec {
+        Branch branch;
+        Icon icon;
+        QString title;
+    };
+    const QVector<BranchSpec> branches{
+        {kExisting, Icon::kFolder, QStringLiteral("已有文件夹")},
+        {kGithub, Icon::kDownload, QStringLiteral("在线下载")},
+        {kPeer, Icon::kPhone, QStringLiteral("从手机接收")},
     };
     for (const auto& entry : branches) {
-        const bool available = true;
-        auto* choose = new Button(QStringLiteral("选择"), page);
-        choose->setVariant(entry.first == kExisting ? Button::Variant::kPrimary
-                                                    : Button::Variant::kSecondary);
-        choose->setEnabled(available);
-        choose->setVisible(available);
-        connect(choose, &QAbstractButton::clicked, this, [this, branch = entry.first] {
+        auto* card = new SourceOptionCard(entry.icon, entry.title, page);
+        card->setChecked(entry.branch == m_branch);
+        connect(card, &QAbstractButton::clicked, this, [this, branch = entry.branch] {
+            selectBranch(branch);
+        });
+        card->onDoubleActivated = [this, branch = entry.branch] {
             selectBranch(branch);
             m_stack->setCurrentIndex(1);
             updateNavigation();
-        });
-        m_branchCards.append(choose);
-        auto* card = new Card(page);
-        card->body()->addWidget(new Label(entry.second.first, TextRole::kSection, card));
-        auto* text = new Label(entry.second.second, TextRole::kSecondary, card);
-        text->setWordWrap(true);
-        card->body()->addWidget(text);
-        card->body()->addStretch(1);
-        choose->setParent(card);
-        card->body()->addWidget(choose, 0, Qt::AlignLeft);
-        columns->addWidget(card, 1);
+        };
+        m_branchCards.append(card);
+        layout->addWidget(card);
     }
-    layout->addLayout(columns);
     layout->addStretch(1);
     m_stack->addWidget(page);
 }
@@ -340,9 +469,8 @@ void SetupDialog::buildConfigStep() {
     const ThemeTokens& t = theme.tokens();
     auto* page = new QWidget(this);
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(0, theme.scaled(t.spaceSm), 0, 0);
     layout->setSpacing(theme.scaled(t.spaceMd));
-    layout->addWidget(new Label(QStringLiteral("配置"), TextRole::kSection, page));
 
     auto* branchStack = new QStackedWidget(page);
     branchStack->setObjectName(QStringLiteral("branchStack"));
@@ -352,10 +480,12 @@ void SetupDialog::buildConfigStep() {
     auto* existingLayout = new QVBoxLayout(existing);
     existingLayout->setContentsMargins(0, 0, 0, 0);
     existingLayout->setSpacing(theme.scaled(t.spaceMd));
-    m_existingPath = new QLineEdit(existing);
+    auto* existingCard = new Card(existing);
+    auto* existingBody = existingCard->body();
+    m_existingPath = new QLineEdit(existingCard);
     m_existingPath->setPlaceholderText(QStringLiteral("例如 D:/Documents/酒馆资料"));
     m_existingPath->setAccessibleName(QStringLiteral("酒馆目录"));
-    auto* existingRow = new QWidget(existing);
+    auto* existingRow = new QWidget(existingCard);
     auto* existingRowLayout = new QHBoxLayout(existingRow);
     existingRowLayout->setContentsMargins(0, 0, 0, 0);
     existingRowLayout->setSpacing(theme.scaled(t.spaceSm));
@@ -372,36 +502,27 @@ void SetupDialog::buildConfigStep() {
         }
     });
     existingRowLayout->addWidget(browse);
-    m_existingField = new FormField(QStringLiteral("酒馆目录"), existingRow, existing);
+    m_existingField = new FormField(QStringLiteral("酒馆目录"), existingRow, existingCard);
     m_existingField->setErrorTarget(m_existingPath);
-    m_existingField->setHint(QStringLiteral("可以选酒馆目录本身，也可以选包含多个酒馆的资料空间；"
-                                            "检测不依赖目录名。"));
-    existingLayout->addWidget(m_existingField);
-    auto* wholeRow = new QWidget(existing);
+    existingBody->addWidget(m_existingField);
+    existingBody->addWidget(new Divider(existingCard));
+    auto* wholeRow = new QWidget(existingCard);
+    wholeRow->setToolTip(QStringLiteral("关闭时仅同步活动酒馆；开启时同步整个资料空间"));
     auto* wholeLayout = new QHBoxLayout(wholeRow);
     wholeLayout->setContentsMargins(0, 0, 0, 0);
     wholeLayout->setSpacing(theme.scaled(t.spaceMd));
-    auto* wholeText = new QVBoxLayout();
-    wholeText->setContentsMargins(0, 0, 0, 0);
-    wholeText->setSpacing(theme.scaled(2.0));
-    wholeText->addWidget(new Label(QStringLiteral("同步整个资料空间"), TextRole::kBody, wholeRow));
-    auto* wholeHint = new Label(
-        QStringLiteral("关闭时只同步活动酒馆；开启时同步资料空间内除默认排除项以外的内容。"),
-        TextRole::kCaption, wholeRow);
-    wholeHint->setWordWrap(true);
-    wholeText->addWidget(wholeHint);
-    wholeLayout->addLayout(wholeText, 1);
+    wholeLayout->addWidget(new Label(QStringLiteral("同步整个资料空间"), TextRole::kBody, wholeRow), 1);
     m_wholeSpace = new Switch(wholeRow);
     m_wholeSpace->setAccessibleName(QStringLiteral("同步整个资料空间"));
     connect(m_wholeSpace, &QAbstractButton::toggled, this, [this](bool) {
-        // The scope is part of the profile that is validated and written.
         if (m_branch == kExisting && !m_candidates.empty()) {
             buildProfile();
             refreshCandidateView();
         }
     });
     wholeLayout->addWidget(m_wholeSpace, 0, Qt::AlignVCenter);
-    existingLayout->addWidget(wholeRow);
+    existingBody->addWidget(wholeRow);
+    existingLayout->addWidget(existingCard);
     existingLayout->addStretch(1);
     branchStack->addWidget(existing);
 
@@ -411,10 +532,12 @@ void SetupDialog::buildConfigStep() {
     auto* githubLayout = new QVBoxLayout(github);
     githubLayout->setContentsMargins(0, 0, 0, 0);
     githubLayout->setSpacing(theme.scaled(t.spaceMd));
-    m_githubPath = new QLineEdit(github);
-    m_githubPath->setPlaceholderText(QStringLiteral("安装位置，例如 D:/Documents/酒馆资料"));
+    auto* githubCard = new Card(github);
+    auto* githubBody = githubCard->body();
+    m_githubPath = new QLineEdit(githubCard);
+    m_githubPath->setPlaceholderText(QStringLiteral("例如 D:/Documents/酒馆资料"));
     m_githubPath->setAccessibleName(QStringLiteral("安装位置"));
-    auto* githubRow = new QWidget(github);
+    auto* githubRow = new QWidget(githubCard);
     auto* githubRowLayout = new QHBoxLayout(githubRow);
     githubRowLayout->setContentsMargins(0, 0, 0, 0);
     githubRowLayout->setSpacing(theme.scaled(t.spaceSm));
@@ -431,19 +554,12 @@ void SetupDialog::buildConfigStep() {
         }
     });
     githubRowLayout->addWidget(githubBrowse);
-    m_githubField = new FormField(QStringLiteral("安装位置"), githubRow, github);
+    m_githubField = new FormField(QStringLiteral("安装位置"), githubRow, githubCard);
     m_githubField->setErrorTarget(m_githubPath);
-    m_githubField->setHint(QStringLiteral("目录必须可写；真实下载、分支与目标提交在安装页执行。"));
-    githubLayout->addWidget(m_githubField);
-    m_sourceBox = new QComboBox(github);
+    githubBody->addWidget(m_githubField);
+    m_sourceBox = new QComboBox(githubCard);
     m_sourceBox->addItem(QStringLiteral("官方源"));
-    m_sourceBox->addItem(QStringLiteral("Gitee 第三方镜像"));
-    const QString mirrorHelp = QStringLiteral(
-        "第三方 Gitee：https://gitee.com/mirrors/sillytavern.git\n"
-        "每日同步，版本可能滞后；未验证实际克隆。仅镜像官方酒馆源码。\n"
-        "若需要下载启动器，请选官方源；不切换 Node.js、Git 组件或 npm 依赖。");
-    m_sourceBox->setItemData(1, mirrorHelp, Qt::ToolTipRole);
-    m_sourceBox->setToolTip(mirrorHelp);
+    m_sourceBox->addItem(QStringLiteral("Gitee 镜像"));
     m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"));
     m_sourceBox->setCurrentIndex(AppSettings::instance().downloadSource() == QLatin1String("mirror") ? 1
         : AppSettings::instance().downloadSource() == QLatin1String("custom") ? 2 : 0);
@@ -454,8 +570,8 @@ void SetupDialog::buildConfigStep() {
         }
         updateNavigation();
     });
-    githubLayout->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, github));
-    m_githubMirror = new QLineEdit(github);
+    githubBody->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, githubCard));
+    m_githubMirror = new QLineEdit(githubCard);
     m_githubMirror->setText(AppSettings::instance().gitMirror());
     m_githubMirror->setPlaceholderText(QStringLiteral("填写完整的 Git 仓库地址"));
     m_githubMirror->setAccessibleName(QStringLiteral("自定义 Git 仓库地址"));
@@ -463,9 +579,10 @@ void SetupDialog::buildConfigStep() {
         m_githubMirrorField->clearError();
         updateNavigation();
     });
-    m_githubMirrorField = new FormField(QStringLiteral("Git 仓库地址"), m_githubMirror, github);
+    m_githubMirrorField = new FormField(QStringLiteral("Git 仓库地址"), m_githubMirror, githubCard);
     m_githubMirrorField->setVisible(m_sourceBox->currentIndex() == 2);
-    githubLayout->addWidget(m_githubMirrorField);
+    githubBody->addWidget(m_githubMirrorField);
+    githubLayout->addWidget(githubCard);
     githubLayout->addStretch(1);
     branchStack->addWidget(github);
 
@@ -474,15 +591,16 @@ void SetupDialog::buildConfigStep() {
     auto* peerLayout = new QVBoxLayout(peer);
     peerLayout->setContentsMargins(0, 0, 0, 0);
     peerLayout->setSpacing(theme.scaled(t.spaceMd));
-    m_peerPill = new StatusPill(peer);
-    m_peerPill->setStatus(Icon::kInfo, QStringLiteral("接收内容会先校验，再导入所选目录"),
-                          StatusPill::Tone::kInfo);
-    peerLayout->addWidget(m_peerPill, 0, Qt::AlignLeft);
-    auto* peerRow = new QWidget(peer);
+    auto* peerCard = new Card(peer);
+    auto* peerBody = peerCard->body();
+    m_peerPill = new StatusPill(peerCard);
+    m_peerPill->hide();
+    peerBody->addWidget(m_peerPill, 0, Qt::AlignLeft);
+    auto* peerRow = new QWidget(peerCard);
     auto* peerRowLayout = new QHBoxLayout(peerRow);
     peerRowLayout->setContentsMargins(0, 0, 0, 0);
     peerRowLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_peerPath = new QLineEdit(peer);
+    m_peerPath = new QLineEdit(peerRow);
     m_peerPath->setPlaceholderText(QStringLiteral("选择空的酒馆目录"));
     m_peerPath->setAccessibleName(QStringLiteral("酒馆目录"));
     peerRowLayout->addWidget(m_peerPath, 1);
@@ -498,14 +616,10 @@ void SetupDialog::buildConfigStep() {
         }
     });
     peerRowLayout->addWidget(peerBrowse);
-    m_peerPathField = new FormField(QStringLiteral("酒馆目录"), peerRow, peer);
+    m_peerPathField = new FormField(QStringLiteral("酒馆目录"), peerRow, peerCard);
     m_peerPathField->setErrorTarget(m_peerPath);
-    peerLayout->addWidget(m_peerPathField);
-    auto* peerNote = new Label(
-        QStringLiteral("下一步会连接手机并接收共享文件。"),
-        TextRole::kCaption, peer);
-    peerNote->setWordWrap(true);
-    peerLayout->addWidget(peerNote);
+    peerBody->addWidget(m_peerPathField);
+    peerLayout->addWidget(peerCard);
     peerLayout->addStretch(1);
     branchStack->addWidget(peer);
 
@@ -519,21 +633,23 @@ void SetupDialog::buildProgressStep() {
     const ThemeTokens& t = theme.tokens();
     auto* page = new QWidget(this);
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(0, theme.scaled(t.spaceSm), 0, 0);
     layout->setSpacing(theme.scaled(t.spaceMd));
-    layout->addWidget(new Label(QStringLiteral("读取目录"), TextRole::kSection, page));
-    m_progressLabel = new Label(QStringLiteral("等待开始"), TextRole::kBody, page);
+    auto* card = new Card(page);
+    auto* body = card->body();
+    m_progressLabel = new Label(QStringLiteral("等待开始"), TextRole::kBody, card);
     m_progressLabel->setWordWrap(true);
-    layout->addWidget(m_progressLabel);
-    m_progressBar = new QProgressBar(page);
+    body->addWidget(m_progressLabel);
+    m_progressBar = new QProgressBar(card);
     m_progressBar->setTextVisible(false);
     m_progressBar->setFixedHeight(theme.scaled(6.0));
-    layout->addWidget(m_progressBar);
-    m_cancelButton = new Button(QStringLiteral("取消检测"), page);
+    body->addWidget(m_progressBar);
+    m_cancelButton = new Button(QStringLiteral("取消检测"), card);
     m_cancelButton->setVariant(Button::Variant::kSecondary);
     m_cancelButton->setIcon(Icon::kClose);
     connect(m_cancelButton, &QAbstractButton::clicked, this, &SetupDialog::cancelDetection);
-    layout->addWidget(m_cancelButton, 0, Qt::AlignLeft);
+    body->addWidget(m_cancelButton, 0, Qt::AlignLeft);
+    layout->addWidget(card);
     layout->addStretch(1);
     m_stack->addWidget(page);
 }
@@ -543,9 +659,8 @@ void SetupDialog::buildResultStep() {
     const ThemeTokens& t = theme.tokens();
     auto* page = new QWidget(this);
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(0, theme.scaled(t.spaceSm), 0, 0);
     layout->setSpacing(theme.scaled(t.spaceMd));
-    layout->addWidget(new Label(QStringLiteral("检测结果"), TextRole::kSection, page));
 
     m_candidateBox = new QComboBox(page);
     m_candidateBox->setAccessibleName(QStringLiteral("活动实例"));
@@ -555,19 +670,16 @@ void SetupDialog::buildResultStep() {
         refreshCandidateView();
     });
     m_candidateField = new FormField(QStringLiteral("活动实例"), m_candidateBox, page);
-    m_candidateField->setHint(QStringLiteral("多个候选时在这里选择要接管的实例。"));
     layout->addWidget(m_candidateField);
 
     m_resultText = new SelectableText(page);
-    m_resultText->setMinimumHeight(theme.scaled(200.0));
+    m_resultText->setMinimumHeight(theme.scaled(160.0));
     layout->addWidget(m_resultText, 1);
 
     m_resultError = new Label(QString(), TextRole::kDanger, page);
     m_resultError->setWordWrap(true);
     m_resultError->setSelectable(true);
     layout->addWidget(m_resultError);
-    layout->addWidget(new Label(QStringLiteral("路径与错误信息可以选择并复制。"), TextRole::kCaption,
-                                page));
     m_stack->addWidget(page);
 }
 
@@ -575,32 +687,37 @@ void SetupDialog::updateNavigation() {
     const int step = m_stack->currentIndex();
     const bool detecting = detectionRunning();
     m_backButton->setEnabled(step != 0 && step != 2);
+    if (auto* bar = static_cast<StepProgressBar*>(m_stepIndicator)) {
+        bar->setStep(step);
+    }
     switch (step) {
         case 0:
-            m_stepLabel->setText(QStringLiteral("第 1 步 / 共 4 步 · 选择来源"));
+            m_titleLabel->setText(QStringLiteral("选择来源"));
             m_nextButton->setText(QStringLiteral("下一步"));
             m_nextButton->setEnabled(true);
             break;
         case 1:
-            m_stepLabel->setText(QStringLiteral("第 2 步 / 共 4 步 · 配置"));
+            m_titleLabel->setText(m_branch == kExisting ? QStringLiteral("已有文件夹")
+                                    : m_branch == kPeer ? QStringLiteral("从手机接收")
+                                                        : QStringLiteral("在线下载"));
             m_nextButton->setText(m_branch == kExisting ? QStringLiteral("开始检测")
                                       : m_branch == kPeer ? QStringLiteral("连接并接收")
                                                          : QStringLiteral("确认配置"));
             m_nextButton->setEnabled(true);
             break;
         case 2:
-            m_stepLabel->setText(QStringLiteral("第 3 步 / 共 4 步 · 检测"));
+            m_titleLabel->setText(QStringLiteral("正在检测"));
             m_nextButton->setText(detecting ? QStringLiteral("检测中…") : QStringLiteral("继续"));
             m_nextButton->setEnabled(!detecting);
             break;
         default: {
-            m_stepLabel->setText(QStringLiteral("第 4 步 / 共 4 步 · 完成"));
+            m_titleLabel->setText(QStringLiteral("完成设置"));
             const bool existing = m_branch == kExisting;
             const bool ready = existing ? (!m_candidates.empty() && m_profileError.isEmpty())
                                         : (m_branch == kGithub && m_detectionError.isEmpty() &&
                                            (m_sourceBox->currentIndex() != 2 ||
                                             !m_githubMirror->text().trimmed().isEmpty()));
-            m_nextButton->setText(existing ? QStringLiteral("完成并保存档案")
+            m_nextButton->setText(existing ? QStringLiteral("完成")
                                            : QStringLiteral("继续安装"));
             m_nextButton->setEnabled(ready);
             break;
@@ -614,10 +731,8 @@ void SetupDialog::selectBranch(int branch) {
         branchStack->setCurrentIndex(m_branch);
     }
     for (int i = 0; i < m_branchCards.size(); ++i) {
-        const bool available = true;
-        m_branchCards[i]->setVariant(i == m_branch ? Button::Variant::kPrimary
-                                                   : Button::Variant::kSecondary);
-        m_branchCards[i]->setEnabled(available);
+        m_branchCards[i]->setChecked(i == m_branch);
+        m_branchCards[i]->update();
     }
     updateNavigation();
 }
@@ -839,6 +954,7 @@ bool SetupDialog::importFromPhone() {
             m_receiveGeneration = 0;
             if (cancelled) {
                 m_peerPill->setStatus(Icon::kInfo, QStringLiteral("接收已取消，目标目录保持原样"), StatusPill::Tone::kNeutral);
+                m_peerPill->show();
                 updateNavigation();
                 return;
             }
@@ -1033,6 +1149,7 @@ bool SetupDialog::importVerifiedPhone(const QString& requested, const QString& r
     if (!scan.ok() || detection.candidates.empty()) {
         m_peerPill->setStatus(Icon::kAlert, QStringLiteral("接收内容尚未组成完整酒馆目录"),
                               StatusPill::Tone::kWarning);
+        m_peerPill->show();
         m_peerPathField->setError(QStringLiteral("接收到的酒馆文件不完整，缺少入口文件。"
                                                  "返回连接窗口接收剩余文件后重试。"));
         updateNavigation();
@@ -1065,6 +1182,7 @@ bool SetupDialog::importVerifiedPhone(const QString& requested, const QString& r
     m_peerPill->setStatus(Icon::kCheck,
                           QStringLiteral("已导入并校验 %1 项文件").arg(seenPaths.size()),
                           StatusPill::Tone::kSuccess);
+    m_peerPill->show();
     startDetection(requested);
     return true;
 }
