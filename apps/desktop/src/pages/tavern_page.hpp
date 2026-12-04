@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <functional>
+#include <optional>
 #include <QVector>
 
 #include "engine/profile.hpp"
@@ -115,6 +116,8 @@ private:
     bool m_startPending = false;
     bool m_stopPending = false;
     bool m_serviceReachable = false;
+    std::optional<bool> m_lastRunningVisual;
+    std::optional<bool> m_lastAddressVisual;
     QString m_address;
     QString m_instanceDirectory;
     QString m_processDetailText;

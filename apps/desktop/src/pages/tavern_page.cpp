@@ -5,7 +5,10 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
+#include <QParallelAnimationGroup>
+#include <QPropertyAnimation>
 #include <QHideEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -190,6 +193,77 @@ Icon icon_for_state(InstanceState state) {
             return Icon::kStop;
     }
     return Icon::kStop;
+}
+
+void fadeInControl(QWidget* widget) {
+    if (widget == nullptr) return;
+    if (Theme::instance().reduceMotion()) {
+        widget->setGraphicsEffect(nullptr);
+        widget->setVisible(true);
+        return;
+    }
+    auto* effect = new QGraphicsOpacityEffect(widget);
+    effect->setOpacity(0.0);
+    widget->setGraphicsEffect(effect);
+    widget->setVisible(true);
+    auto* anim = new QPropertyAnimation(effect, "opacity", widget);
+    anim->setDuration(220);
+    anim->setStartValue(0.0);
+    anim->setEndValue(1.0);
+    anim->setEasingCurve(QEasingCurve::OutCubic);
+    QObject::connect(anim, &QPropertyAnimation::finished, widget, [widget, effect] {
+        if (widget->graphicsEffect() == effect) {
+            widget->setGraphicsEffect(nullptr);
+        }
+    });
+    anim->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void animateHorizontalReveal(QWidget* widget, bool show) {
+    if (widget == nullptr) return;
+    if (Theme::instance().reduceMotion()) {
+        widget->setGraphicsEffect(nullptr);
+        widget->setMaximumWidth(QWIDGETSIZE_MAX);
+        widget->setVisible(show);
+        return;
+    }
+    const int targetW = qMax(widget->sizeHint().width(), Theme::instance().scaled(220.0));
+    auto* effect = new QGraphicsOpacityEffect(widget);
+    effect->setOpacity(show ? 0.0 : 1.0);
+    widget->setGraphicsEffect(effect);
+
+    auto* group = new QParallelAnimationGroup(widget);
+    auto* opAnim = new QPropertyAnimation(effect, "opacity", group);
+    opAnim->setDuration(240);
+    opAnim->setStartValue(show ? 0.0 : 1.0);
+    opAnim->setEndValue(show ? 1.0 : 0.0);
+    opAnim->setEasingCurve(QEasingCurve::OutCubic);
+
+    auto* wAnim = new QPropertyAnimation(widget, "maximumWidth", group);
+    wAnim->setDuration(240);
+    if (show) {
+        widget->setMaximumWidth(0);
+        widget->setVisible(true);
+        wAnim->setStartValue(0);
+        wAnim->setEndValue(targetW);
+    } else {
+        const int curW = qMax(1, widget->width());
+        widget->setMaximumWidth(curW);
+        wAnim->setStartValue(curW);
+        wAnim->setEndValue(0);
+    }
+    wAnim->setEasingCurve(QEasingCurve::OutCubic);
+
+    group->addAnimation(opAnim);
+    group->addAnimation(wAnim);
+    QObject::connect(group, &QParallelAnimationGroup::finished, widget, [widget, effect, show] {
+        if (widget->graphicsEffect() == effect) {
+            widget->setGraphicsEffect(nullptr);
+        }
+        widget->setMaximumWidth(QWIDGETSIZE_MAX);
+        widget->setVisible(show);
+    });
+    group->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 }  // namespace
@@ -744,18 +818,46 @@ void TavernPage::refresh() {
 
     const bool tavernRunning = (m_state == InstanceState::kRunning || m_serviceReachable) && !stoppingNow;
     const bool addressActive = tavernRunning && !m_address.isEmpty();
+    const bool runningChanged = m_lastRunningVisual.has_value() && (*m_lastRunningVisual != tavernRunning);
+    const bool addressChanged = m_lastAddressVisual.has_value() && (*m_lastAddressVisual != addressActive);
+    m_lastRunningVisual = tavernRunning;
+    m_lastAddressVisual = addressActive;
 
-    // State-driven action bar: show only actions that apply to the current state.
-    m_startButton->setVisible(!tavernRunning && !stoppingNow);
-    m_openButton->setVisible(tavernRunning);
+    // State-driven action bar with smooth fade transitions when state changes.
+    const bool showStart = !tavernRunning && !stoppingNow;
+    const bool showStop = tavernRunning || stoppingNow || (processLive && !startingNow);
     m_openButton->setVariant(tavernRunning ? Button::Variant::kPrimary : Button::Variant::kSecondary);
     m_openButton->setEnabled(addressActive);
     m_openButton->setToolTip(addressActive ? QStringLiteral("在浏览器中打开酒馆")
                                            : QStringLiteral("酒馆未启动"));
-    m_stopButton->setVisible(tavernRunning || stoppingNow || (processLive && !startingNow));
+    if (runningChanged) {
+        if (showStart) {
+            fadeInControl(m_startButton);
+        } else {
+            m_startButton->setVisible(false);
+        }
+        if (tavernRunning) {
+            fadeInControl(m_openButton);
+        } else {
+            m_openButton->setVisible(false);
+        }
+        if (showStop && !m_stopButton->isVisible()) {
+            fadeInControl(m_stopButton);
+        } else {
+            m_stopButton->setVisible(showStop);
+        }
+    } else {
+        m_startButton->setVisible(showStart);
+        m_openButton->setVisible(tavernRunning);
+        m_stopButton->setVisible(showStop);
+    }
 
     if (m_addressRow != nullptr) {
-        m_addressRow->setVisible(addressActive);
+        if (addressChanged) {
+            animateHorizontalReveal(m_addressRow, addressActive);
+        } else {
+            m_addressRow->setVisible(addressActive);
+        }
     }
     m_addressValue->setEnabled(addressActive);
     m_addressValue->setToolTip(addressActive ? QString() : QStringLiteral("酒馆未启动，启动后可访问"));
