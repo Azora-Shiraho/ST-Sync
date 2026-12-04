@@ -32,6 +32,7 @@
 #include "app/install_verification.hpp"
 #include "app/single_instance.hpp"
 #include "app/desktop_lifecycle.hpp"
+#include "app/icons.hpp"
 #include "app/run_verification.hpp"
 #include "app/self_check.hpp"
 #include "app/navigation_profile.hpp"
@@ -407,6 +408,20 @@ int main(int argc, char* argv[]) {
     // Select the explicit profile before the constructor performs its first load.
     MainWindow window(nullptr, initialProfileFile);
     stsync::desktop::DesktopLifecycle lifecycle(window);
+    auto syncTrayAppearance = [&window, &lifecycle] {
+        const auto* runner = window.tavernRunner();
+        const bool running =
+            runner != nullptr && runner->status().state == stsync::desktop::InstanceState::kRunning;
+        lifecycle.setTrayState(
+            running,
+            running ? stsync::desktop::trayRunningIcon(Theme::instance().colorPreset()) : QIcon());
+    };
+    if (auto* runner = window.tavernRunner()) {
+        QObject::connect(runner, &stsync::desktop::TavernRunner::state_changed, &lifecycle,
+                         syncTrayAppearance);
+    }
+    QObject::connect(&Theme::instance(), &Theme::changed, &lifecycle, syncTrayAppearance);
+    syncTrayAppearance();
     app.setQuitOnLastWindowClosed(false);
     if (instance) QObject::connect(instance.get(), &stsync::desktop::SingleInstance::activationRequested,
                                    &lifecycle, &stsync::desktop::DesktopLifecycle::showWindow);

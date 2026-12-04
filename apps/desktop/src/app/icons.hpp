@@ -6,6 +6,8 @@
 #include <QPointF>
 #include <QString>
 
+#include "app/theme.hpp"
+
 class QPainter;
 
 namespace stsync::desktop {
@@ -73,5 +75,8 @@ void paintAnimatedIcon(QPainter& painter, Icon icon, const QPointF& center, doub
                        double burst = 0.0);
 void paintVectorSpinner(QPainter& painter, const QPointF& center, double size,
                         double elapsedSecs, const QColor& color);
+
+// Mode-invariant vector tray icon rendered with the active color preset when SillyTavern is running.
+QIcon trayRunningIcon(ColorPreset preset);
 
 }  // namespace stsync::desktop

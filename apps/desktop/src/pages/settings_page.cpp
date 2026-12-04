@@ -117,17 +117,24 @@ public:
     QSize sizeHint() const override {
         const int d = Theme::instance().scaled(28.0);
         const int gap = Theme::instance().scaled(10.0);
-        return QSize(5 * d + 4 * gap + 4, d + 4);
+        return QSize(5 * d + 4 * gap + 8, d + 8);
     }
 
 protected:
     void paintEvent(QPaintEvent*) override {
         const Theme& theme = Theme::instance();
         const bool dark = theme.isDark();
-        const QColor swatches[5] = {
-            dark ? QColor(0x6B, 0x9B, 0xFF) : QColor(0x2B, 0x5C, 0xE6),
-            dark ? QColor(0x8C, 0x96, 0xFF) : QColor(0x5B, 0x65, 0xDC),
-            dark ? QColor(0x65, 0xC4, 0xA8) : QColor(0x2F, 0x7D, 0x6D),
+        const QColor bgSwatches[5] = {
+            dark ? QColor(0x0F, 0x13, 0x1C) : QColor(0xF2, 0xF2, 0xF7),
+            dark ? QColor(0x10, 0x13, 0x1C) : QColor(0xF6, 0xF3, 0xEC),
+            dark ? QColor(0x0D, 0x14, 0x12) : QColor(0xF3, 0xF6, 0xF4),
+            dark ? QColor(0x16, 0x11, 0x10) : QColor(0xF7, 0xF2, 0xEC),
+            dark ? QColor(0x11, 0x12, 0x14) : QColor(0xF4, 0xF4, 0xF6),
+        };
+        const QColor accentSwatches[5] = {
+            dark ? QColor(0x6B, 0x9B, 0xFF) : QColor(0x00, 0x7A, 0xFF),
+            dark ? QColor(0x7E, 0xA0, 0xE8) : QColor(0x3A, 0x56, 0x99),
+            dark ? QColor(0x5A, 0xC8, 0xA8) : QColor(0x23, 0x6B, 0x58),
             dark ? QColor(0xEC, 0x8B, 0x6F) : QColor(0xB8, 0x50, 0x35),
             dark ? QColor(0xE4, 0xE6, 0xEB) : QColor(0x22, 0x25, 0x2A),
         };
@@ -135,29 +142,35 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (int i = 0; i < 5; ++i) {
             const QRectF r = swatchRect(i);
+            // Split circle: left half shows the theme's window background, right half shows its accent.
+            painter.save();
+            QPainterPath clip;
+            clip.addEllipse(r);
+            painter.setClipPath(clip);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(swatches[i]);
+            painter.setBrush(bgSwatches[i]);
+            painter.drawRect(QRectF(r.left(), r.top(), r.width() / 2.0, r.height()));
+            painter.setBrush(accentSwatches[i]);
+            painter.drawRect(QRectF(r.center().x(), r.top(), r.width() / 2.0, r.height()));
+            painter.restore();
+
+            QPen outline(theme.tokens().borderStrong);
+            outline.setWidthF(1.0);
+            painter.setPen(outline);
+            painter.setBrush(Qt::NoBrush);
             painter.drawEllipse(r);
+
             if (i == m_hover && i != m_current) {
                 QPen ring(theme.tokens().borderStrong);
-                ring.setWidthF(1.5);
+                ring.setWidthF(1.6);
                 painter.setPen(ring);
-                painter.setBrush(Qt::NoBrush);
-                painter.drawEllipse(r.adjusted(-1.0, -1.0, 1.0, 1.0));
+                painter.drawEllipse(r.adjusted(-2.0, -2.0, 2.0, 2.0));
             }
             if (i == m_current) {
-                const bool lightFill = swatches[i].lightnessF() > 0.62;
-                QPen checkPen(lightFill ? QColor(0x14, 0x16, 0x1A) : QColor(0xFF, 0xFF, 0xFF));
-                checkPen.setWidthF(2.2);
-                checkPen.setCapStyle(Qt::RoundCap);
-                checkPen.setJoinStyle(Qt::RoundJoin);
-                painter.setPen(checkPen);
-                painter.setBrush(Qt::NoBrush);
-                QPainterPath path;
-                path.moveTo(r.left() + r.width() * 0.27, r.top() + r.height() * 0.52);
-                path.lineTo(r.left() + r.width() * 0.44, r.top() + r.height() * 0.69);
-                path.lineTo(r.left() + r.width() * 0.74, r.top() + r.height() * 0.34);
-                painter.drawPath(path);
+                QPen activeRing(accentSwatches[i]);
+                activeRing.setWidthF(2.2);
+                painter.setPen(activeRing);
+                painter.drawEllipse(r.adjusted(-2.2, -2.2, 2.2, 2.2));
             }
         }
     }
@@ -194,7 +207,7 @@ private:
     QRectF swatchRect(int index) const {
         const double d = Theme::instance().scaled(28.0);
         const double gap = Theme::instance().scaled(10.0);
-        return QRectF(2.0 + index * (d + gap), (height() - d) / 2.0, d, d);
+        return QRectF(4.0 + index * (d + gap), (height() - d) / 2.0, d, d);
     }
 
     int indexAt(const QPointF& pos) const {

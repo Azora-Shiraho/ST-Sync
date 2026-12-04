@@ -15,7 +15,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = Path("assets/branding/ST-Sync-02-Relay.svg")
+SOURCE = Path("design/branding/ST-Sync-02-Relay.svg")
 DESKTOP = Path("apps/desktop/resources/icons")
 ANDROID = Path("apps/android/app/src/main/res")
 SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512)

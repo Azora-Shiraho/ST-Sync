@@ -429,4 +429,64 @@ QPixmap morphIconPixmap(Icon from, Icon to, double progress, int size, const QCo
     return pixmap;
 }
 
+QIcon trayRunningIcon(ColorPreset preset) {
+    struct Palette {
+        const char* bgTop;
+        const char* bgBottom;
+        const char* fg;
+        const char* border;
+    };
+    Palette p{"#248BFF", "#007AFF", "#FFFFFF", ""};
+    switch (preset) {
+        case ColorPreset::kDefault:
+            p = {"#248BFF", "#007AFF", "#FFFFFF", ""};
+            break;
+        case ColorPreset::kIndigo:
+            p = {"#4A69B5", "#3A5699", "#FFFFFF", "#6A87CC"};
+            break;
+        case ColorPreset::kSage:
+            p = {"#2E856E", "#236B58", "#FFFFFF", "#4BA38B"};
+            break;
+        case ColorPreset::kTerracotta:
+            p = {"#CC5F42", "#B85035", "#FFF9F5", ""};
+            break;
+        case ColorPreset::kGraphite:
+            // Solution B: deep graphite tile with emerald green mark for unmistakable running status.
+            p = {"#1F242D", "#1F242D", "#34D399", "#475569"};
+            break;
+    }
+
+    const QString borderAttr =
+        (p.border != nullptr && p.border[0] != '\0')
+            ? QStringLiteral(" stroke=\"%1\" stroke-width=\"20\"").arg(QLatin1String(p.border))
+            : QString();
+    const QString svg = QStringLiteral(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">"
+        "<defs><linearGradient id=\"g\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"100%\">"
+        "<stop offset=\"0%\" stop-color=\"%1\"/><stop offset=\"100%\" stop-color=\"%2\"/>"
+        "</linearGradient></defs>"
+        "<rect x=\"10\" y=\"10\" width=\"492\" height=\"492\" rx=\"112\" fill=\"url(#g)\"%3/>"
+        "<g fill=\"%4\">"
+        "<path d=\"M300 112H216C154 112 112 154 112 216V256C112 291 137 316 172 316H224V260H184"
+        "C174 260 168 254 168 244V216C168 186 186 168 216 168H300Z\"/>"
+        "<path transform=\"rotate(180 256 256)\" d=\"M300 112H216C154 112 112 154 112 216V256"
+        "C112 291 137 316 172 316H224V260H184C174 260 168 254 168 244V216C168 186 186 168 216 168H300Z\"/>"
+        "</g></svg>")
+                            .arg(QLatin1String(p.bgTop), QLatin1String(p.bgBottom),
+                                 borderAttr, QLatin1String(p.fg));
+
+    QSvgRenderer renderer(svg.toUtf8());
+    QIcon icon;
+    for (const int size : {16, 20, 24, 32, 48, 64}) {
+        QPixmap pm(size, size);
+        pm.fill(Qt::transparent);
+        QPainter painter(&pm);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        renderer.render(&painter, QRectF(0, 0, size, size));
+        painter.end();
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
 }  // namespace stsync::desktop

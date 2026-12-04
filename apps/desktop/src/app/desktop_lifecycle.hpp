@@ -26,6 +26,7 @@ public:
     void requestExit();
     void exitRejected();
     void exitFinished();
+    void setTrayState(bool tavernRunning, const QIcon& activeIcon = QIcon());
 
 signals:
     void shutdownRequested();
@@ -45,6 +46,8 @@ private:
     bool m_exitFinished = false;
     bool m_windowWasEnabled = true;
     bool m_hintShown = false;
+    bool m_tavernRunning = false;
+    QIcon m_defaultIcon;
 };
 
 }  // namespace stsync::desktop

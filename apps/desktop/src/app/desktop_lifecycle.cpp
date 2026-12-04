@@ -33,11 +33,11 @@ DesktopLifecycle::DesktopLifecycle(QWidget& window, QObject* parent,
         if (!m_window.isVisible() && !m_exitPending && !m_trayAvailable()) showWindow();
     });
     availability->start();
-    const QIcon icon = applicationIcon();
-    QApplication::setWindowIcon(icon);
-    m_window.setWindowIcon(icon);
-    m_tray.setIcon(icon);
-    m_tray.setToolTip(QStringLiteral("ST-Sync · 关闭窗口后继续运行"));
+    m_defaultIcon = applicationIcon();
+    QApplication::setWindowIcon(m_defaultIcon);
+    m_window.setWindowIcon(m_defaultIcon);
+    m_tray.setIcon(m_defaultIcon);
+    m_tray.setToolTip(QStringLiteral("ST-Sync（酒馆未运行）"));
     auto* show = m_menu->addAction(QStringLiteral("显示 ST-Sync"));
     show->setObjectName(QStringLiteral("trayShowWindow"));
     connect(show, &QAction::triggered, this, &DesktopLifecycle::showWindow);
@@ -136,7 +136,7 @@ void DesktopLifecycle::requestExit() {
         m_windowWasEnabled = m_window.isEnabled();
         m_window.setEnabled(false);
         m_exitAction->setEnabled(false);
-        m_tray.setToolTip(QStringLiteral("ST-Sync · 正在安全退出"));
+        m_tray.setToolTip(QStringLiteral("ST-Sync（正在安全退出）"));
         // Let the confirmation close before controllers inspect modal state.
         QTimer::singleShot(0, this, [this] { emit shutdownRequested(); });
     });
@@ -147,8 +147,18 @@ void DesktopLifecycle::exitRejected() {
     m_exitPending = false;
     m_window.setEnabled(m_windowWasEnabled);
     m_exitAction->setEnabled(true);
-    m_tray.setToolTip(QStringLiteral("ST-Sync · 关闭窗口后继续运行"));
+    m_tray.setToolTip(m_tavernRunning ? QStringLiteral("ST-Sync（酒馆运行中）")
+                                      : QStringLiteral("ST-Sync（酒馆未运行）"));
     showWindow();
+}
+
+void DesktopLifecycle::setTrayState(bool tavernRunning, const QIcon& activeIcon) {
+    m_tavernRunning = tavernRunning;
+    m_tray.setIcon((tavernRunning && !activeIcon.isNull()) ? activeIcon : m_defaultIcon);
+    if (!m_exitPending) {
+        m_tray.setToolTip(tavernRunning ? QStringLiteral("ST-Sync（酒馆运行中）")
+                                        : QStringLiteral("ST-Sync（酒馆未运行）"));
+    }
 }
 
 void DesktopLifecycle::exitFinished() {
