@@ -337,4 +337,32 @@ val verifyCandidateAssets by tasks.registering {
         }
     }
 }
-tasks.named("preBuild").configure { dependsOn(verifyCandidateAssets) }
+val generateSharedIcons by tasks.registering {
+    val iconManifest = rootProject.file("../../design/icons/icons.json")
+    val genScript = rootProject.file("../../tools/scripts/gen_icons.py")
+    val generatedKt = layout.projectDirectory.file("src/main/kotlin/stsync/android/ui/SharedIcons.kt")
+    inputs.files(iconManifest, genScript)
+    outputs.file(generatedKt)
+    doLast {
+        if (!iconManifest.isFile || !genScript.isFile) return@doLast
+        val candidates = listOf("python", "python3", "py")
+        val cmd = candidates.firstOrNull { bin ->
+            try {
+                ProcessBuilder(bin, "--version").start().waitFor() == 0
+            } catch (_: Exception) {
+                false
+            }
+        }
+        if (cmd != null) {
+            val proc = ProcessBuilder(cmd, genScript.absolutePath, "--android")
+                .directory(rootProject.file("../.."))
+                .inheritIO()
+                .start()
+            val code = proc.waitFor()
+            if (code != 0) {
+                throw GradleException("gen_icons.py --android failed with exit code $code")
+            }
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(verifyCandidateAssets, generateSharedIcons) }

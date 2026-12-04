@@ -26,6 +26,7 @@ enum class Icon {
     kChevronDown,
     kChevronUp,
     kChevronRight,
+    kChevronLeft,
     kCheck,
     kClose,
     kAlert,
@@ -47,6 +48,7 @@ enum class Icon {
     kLink,
     kArrowRight,
     kNavigationSettings,
+    kLanRadar,
 };
 
 // SVG document for one icon and color; exposed for tests and for evidence.

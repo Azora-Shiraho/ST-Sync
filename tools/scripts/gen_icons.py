@@ -1,19 +1,61 @@
 #!/usr/bin/env python3
-"""Generate Android Jetpack Compose SharedIcons.kt from design/icons/icons.json.
+"""Generate Desktop C++ and Android Jetpack Compose icon tables from design/icons/icons.json.
 
 Single Source of Truth: design/icons/icons.json
 Run from repository root:
-    python tools/scripts/gen_icons.py
+    python tools/scripts/gen_icons.py           # regenerate both Desktop and Android
+    python tools/scripts/gen_icons.py --desktop # Desktop only (CMake pre-build)
+    python tools/scripts/gen_icons.py --android # Android only (Gradle pre-build)
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "design" / "icons" / "icons.json"
-ANDROID_OUT = ROOT / "apps" / "android" / "app" / "src" / "main" / "kotlin" / "stsync" / "android" / "ui" / "SharedIcons.kt"
+DESKTOP_OUT = ROOT / "apps" / "desktop" / "src" / "app" / "generated_icon_paths.hpp"
+ANDROID_OUT = (
+    ROOT / "apps" / "android" / "app" / "src" / "main" / "kotlin" / "stsync" / "android" / "ui" / "SharedIcons.kt"
+)
+
+
+def write_if_changed(path: Path, content: str) -> bool:
+    if path.exists() and path.read_text(encoding="utf-8") == content:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8", newline="\n")
+    return True
+
+
+def generate_desktop(data: dict) -> str:
+    icons = data["icons"]
+    cases = []
+    for item in icons:
+        svg_markup = "".join(f'<path d="{p}"/>' for p in item["paths"])
+        escaped = svg_markup.replace("\\", "\\\\").replace('"', '\\"')
+        cases.append(f'        case Icon::k{item["id"]}:\n            return "{escaped}";')
+    cases_body = "\n".join(cases)
+    return f"""// GENERATED FILE - DO NOT EDIT BY HAND.
+// Source of truth: design/icons/icons.json
+// Regenerate via: python tools/scripts/gen_icons.py --desktop
+#pragma once
+
+#include "app/icons.hpp"
+
+namespace stsync::desktop {{
+
+inline const char* generatedIconSvgMarkup(Icon icon) {{
+    switch (icon) {{
+{cases_body}
+    }}
+    return "";
+}}
+
+}}  // namespace stsync::desktop
+"""
 
 
 def generate_android(data: dict) -> str:
@@ -32,7 +74,7 @@ def generate_android(data: dict) -> str:
 
     return f"""// GENERATED FILE - DO NOT EDIT BY HAND.
 // Source of truth: design/icons/icons.json
-// Regenerate via: python tools/scripts/gen_icons.py
+// Regenerate via: python tools/scripts/gen_icons.py --android
 package stsync.android.ui
 
 import androidx.compose.foundation.Canvas
@@ -86,9 +128,24 @@ fun SharedIcon(
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate cross-platform icons from design/icons/icons.json")
+    parser.add_argument("--desktop", action="store_true", help="Generate Desktop C++ icon paths header")
+    parser.add_argument("--android", action="store_true", help="Generate Android SharedIcons.kt")
+    args = parser.parse_args()
+
+    run_desktop = args.desktop or (not args.desktop and not args.android)
+    run_android = args.android or (not args.desktop and not args.android)
+
     data = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    ANDROID_OUT.write_text(generate_android(data), encoding="utf-8")
-    print(f"Generated {ANDROID_OUT} ({len(data['icons'])} icons)")
+    count = len(data["icons"])
+    if run_desktop:
+        changed = write_if_changed(DESKTOP_OUT, generate_desktop(data))
+        status = "updated" if changed else "up-to-date"
+        print(f"[desktop] {DESKTOP_OUT} ({count} icons, {status})")
+    if run_android:
+        changed = write_if_changed(ANDROID_OUT, generate_android(data))
+        status = "updated" if changed else "up-to-date"
+        print(f"[android] {ANDROID_OUT} ({count} icons, {status})")
 
 
 if __name__ == "__main__":

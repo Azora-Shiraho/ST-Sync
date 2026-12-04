@@ -321,9 +321,26 @@ set(STSYNC_DESKTOP_SOURCES
     src/main_window.hpp
     src/main_window.cpp)
 
+# Auto-sync desktop icon header from single source of truth design/icons/icons.json before build.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+    set(STSYNC_ICON_MANIFEST "${CMAKE_SOURCE_DIR}/design/icons/icons.json")
+    set(STSYNC_ICON_GEN_SCRIPT "${CMAKE_SOURCE_DIR}/tools/scripts/gen_icons.py")
+    set(STSYNC_ICON_GENERATED "${CMAKE_CURRENT_SOURCE_DIR}/src/app/generated_icon_paths.hpp")
+    add_custom_target(stsync_generate_icons
+        COMMAND "${Python3_EXECUTABLE}" "${STSYNC_ICON_GEN_SCRIPT}" --desktop
+        BYPRODUCTS "${STSYNC_ICON_GENERATED}"
+        DEPENDS "${STSYNC_ICON_MANIFEST}" "${STSYNC_ICON_GEN_SCRIPT}"
+        COMMENT "Syncing Desktop icons from design/icons/icons.json"
+        VERBATIM)
+endif()
+
 # MANUAL_FINALIZATION: the finalization call at the end of this file is the only
 # one, which avoids the double finalization warning from qt_add_executable.
 qt_add_executable(stsync_desktop WIN32 MANUAL_FINALIZATION ${STSYNC_DESKTOP_SOURCES})
+if(TARGET stsync_generate_icons)
+    add_dependencies(stsync_desktop stsync_generate_icons)
+endif()
 if(WIN32)
     enable_language(RC)
     target_sources(stsync_desktop PRIVATE resources/application_icon.rc)

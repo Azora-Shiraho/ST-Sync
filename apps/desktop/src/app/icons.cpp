@@ -10,109 +10,14 @@
 #include <algorithm>
 #include <cmath>
 
+#include "app/generated_icon_paths.hpp"
 #include "app/theme.hpp"
 
 namespace stsync::desktop {
 namespace {
 
 const char* pathData(Icon icon) {
-    switch (icon) {
-        case Icon::kTavern:
-            return "<rect x=\"4.2\" y=\"4.2\" width=\"6.4\" height=\"6.4\" rx=\"1.6\"/>"
-                   "<rect x=\"13.4\" y=\"4.2\" width=\"6.4\" height=\"6.4\" rx=\"1.6\"/>"
-                   "<rect x=\"4.2\" y=\"13.4\" width=\"6.4\" height=\"6.4\" rx=\"1.6\"/>"
-                   "<rect x=\"13.4\" y=\"13.4\" width=\"6.4\" height=\"6.4\" rx=\"1.6\"/>";
-        case Icon::kInstall:
-            return "<rect x=\"3.2\" y=\"4.3\" width=\"17.6\" height=\"15.4\" rx=\"2.2\"/>"
-                   "<path d=\"M7.4 9.2 10.6 12 7.4 14.8\"/><path d=\"M12 14.8h4.4\"/>";
-        case Icon::kDownload:
-            return "<path d=\"M12 4v9\"/><path d=\"M8.4 9.6 12 13.2l3.6-3.6\"/>"
-                   "<path d=\"M5 16.4v1.4A2.2 2.2 0 0 0 7.2 20h9.6a2.2 2.2 0 0 0 2.2-2.2v-1.4\"/>";
-        case Icon::kSync:
-            return "<path d=\"M4.6 12a7.4 7.4 0 0 1 12.4-5.4\"/><path d=\"M17.6 4.4v3.4h-3.4\"/>"
-                   "<path d=\"M19.4 12a7.4 7.4 0 0 1-12.4 5.4\"/><path d=\"M6.4 19.6v-3.4h3.4\"/>";
-        case Icon::kSettings:
-            return "<circle cx=\"12\" cy=\"12\" r=\"3.1\"/>"
-                   "<path d=\"M12 3.4v2.4M12 18.2v2.4M4.7 7.7l2 1.2M17.3 15.1l2 1.2"
-                   "M4.7 16.3l2-1.2M17.3 8.9l2-1.2\"/>";
-        case Icon::kNavigationSettings:
-            return "<path d=\"M10 3.5h4l.5 2.4 1.3.8 2.3-.8 2 3.4-1.8 1.6v1.6l1.8 1.6-2 3.4-2.3-.8-1.3.8-.5 2.4h-4l-.5-2.4-1.3-.8-2.3.8-2-3.4 1.8-1.6v-1.6L3.9 9.3l2-3.4 2.3.8 1.3-.8z\"/>"
-                   "<circle cx=\"12\" cy=\"11.5\" r=\"3\"/>";
-        case Icon::kLogs:
-            return "<path d=\"M5 7h14M5 12h14M5 17h9\"/>";
-        case Icon::kPlay:
-            return "<path d=\"M8.4 5.4 18 12l-9.6 6.6z\"/>";
-        case Icon::kStop:
-            return "<rect x=\"7\" y=\"7\" width=\"10\" height=\"10\" rx=\"1.6\"/>";
-        case Icon::kPause:
-            return "<path d=\"M9.6 6.4v11.2M14.4 6.4v11.2\"/>";
-        case Icon::kFolder:
-            return "<path d=\"M4 7.6A1.6 1.6 0 0 1 5.6 6h3.1l1.8 2h7.9A1.6 1.6 0 0 1 20 9.6v6.8"
-                   "A1.6 1.6 0 0 1 18.4 18H5.6A1.6 1.6 0 0 1 4 16.4z\"/>";
-        case Icon::kSearch:
-            return "<circle cx=\"11\" cy=\"11\" r=\"5.6\"/><path d=\"M15.3 15.3 20 20\"/>";
-        case Icon::kChevronDown:
-            return "<path d=\"M7 10.4 12 15l5-4.6\"/>";
-        case Icon::kChevronUp:
-            return "<path d=\"M7 13.6 12 9l5 4.6\"/>";
-        case Icon::kChevronRight:
-            return "<path d=\"M10 7l5 5-5 5\"/>";
-        case Icon::kCheck:
-            return "<path d=\"M5.4 12.6 10 17.2 18.6 8\"/>";
-        case Icon::kClose:
-            return "<path d=\"M6.6 6.6 17.4 17.4M17.4 6.6 6.6 17.4\"/>";
-        case Icon::kAlert:
-            return "<path d=\"M12 4.4 20.2 19H3.8z\"/><path d=\"M12 9.6v4.2M12 16.4v.2\"/>";
-        case Icon::kInfo:
-            return "<circle cx=\"12\" cy=\"12\" r=\"7.6\"/><path d=\"M12 11.2v5M12 8.2v.2\"/>";
-        case Icon::kRefresh:
-            return "<path d=\"M19 12a7 7 0 1 1-2.4-5.3\"/><path d=\"M19.2 4.4V9h-4.6\"/>";
-        case Icon::kCopy:
-            return "<rect x=\"9\" y=\"9\" width=\"10\" height=\"11\" rx=\"2\"/>"
-                   "<path d=\"M15 6.6A2.6 2.6 0 0 0 12.4 4H6.6A2.6 2.6 0 0 0 4 6.6v6.8"
-                   "A2.6 2.6 0 0 0 6.6 16\"/>";
-        case Icon::kFilter:
-            return "<path d=\"M5 7h14l-5.6 6.4V19l-2.8-1.6v-4z\"/>";
-        case Icon::kGithub:
-            return "<path d=\"M9.2 19.4c-3.8 1-3.8-1.9-5.2-2.3\"/>"
-                   "<path d=\"M15 21.2v-3.3c0-1 .3-1.6-.4-2.3 2.7-.3 4.9-1.5 4.9-5.8"
-                   "a4.5 4.5 0 0 0-1.2-3.1 4.2 4.2 0 0 0-.1-3.1s-1.3-.4-4 1.6"
-                   "a10.2 10.2 0 0 0-5.1 0c-2.7-2-4-1.6-4-1.6a4.2 4.2 0 0 0-.1 3.1"
-                   "A4.5 4.5 0 0 0 3.7 9.8c0 4.3 2.2 5.5 4.9 5.8-.5.6-.6 1.2-.4 2.3v3.3\"/>";
-        case Icon::kPhone:
-            return "<rect x=\"7.4\" y=\"3\" width=\"9.2\" height=\"18\" rx=\"2\"/>"
-                   "<path d=\"M11 18.4h2\"/>";
-        case Icon::kDevice:
-            return "<rect x=\"3.4\" y=\"5\" width=\"11.6\" height=\"8.6\" rx=\"1.5\"/>"
-                   "<path d=\"M7.6 18h3.4M9.2 13.6V18\"/>"
-                   "<rect x=\"16.8\" y=\"9.4\" width=\"4\" height=\"9.6\" rx=\"1.2\"/>";
-        case Icon::kPlus:
-            return "<path d=\"M12 6v12M6 12h12\"/>";
-        case Icon::kTask:
-            return "<path d=\"M4.6 7.4 6.6 9.4 9.6 6\"/><path d=\"M4.6 17.4 6.6 19.4 9.6 16\"/>"
-                   "<path d=\"M12.4 8h7M12.4 18h7\"/>";
-        case Icon::kClock:
-            return "<circle cx=\"12\" cy=\"12\" r=\"7.6\"/><path d=\"M12 7.8v4.6l3 1.8\"/>";
-        case Icon::kMore:
-            return "<circle cx=\"6\" cy=\"12\" r=\"1.3\"/><circle cx=\"12\" cy=\"12\" r=\"1.3\"/>"
-                   "<circle cx=\"18\" cy=\"12\" r=\"1.3\"/>";
-        case Icon::kExternal:
-            return "<path d=\"M14 5h5v5\"/><path d=\"M19 5l-8 8\"/>"
-                   "<path d=\"M18 14.2v3.2A1.6 1.6 0 0 1 16.4 19H6.6A1.6 1.6 0 0 1 5 17.4V7.6"
-                   "A1.6 1.6 0 0 1 6.6 6h3.2\"/>";
-        case Icon::kTrash:
-            return "<path d=\"M5.6 7.6h12.8\"/><path d=\"M9.6 7.6V5.9h4.8v1.7\"/>"
-                   "<path d=\"M7.2 7.6 8.2 19h7.6l1-11.4\"/>";
-        case Icon::kShield:
-            return "<path d=\"M12 4 18.4 6.4v4.9c0 4-2.5 7.1-6.4 8.4-3.9-1.3-6.4-4.4-6.4-8.4V6.4z\"/>"
-                   "<path d=\"M9.4 12.2 11.4 14.2 14.8 10\"/>";
-        case Icon::kLink:
-            return "<path d=\"M10.2 13.8a3.4 3.4 0 0 0 4.8 0l2.9-3a3.4 3.4 0 0 0-4.8-4.8l-1 1\"/>"
-                   "<path d=\"M13.8 10.2a3.4 3.4 0 0 0-4.8 0l-2.9 3a3.4 3.4 0 0 0 4.8 4.8l1-1\"/>";
-        case Icon::kArrowRight:
-            return "<path d=\"M5 12h13\"/><path d=\"M13 7l5 5-5 5\"/>";
-    }
-    return "";
+    return generatedIconSvgMarkup(icon);
 }
 
 double screenDpr() {

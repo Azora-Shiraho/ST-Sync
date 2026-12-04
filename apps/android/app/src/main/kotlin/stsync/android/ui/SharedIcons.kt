@@ -1,6 +1,6 @@
 // GENERATED FILE - DO NOT EDIT BY HAND.
 // Source of truth: design/icons/icons.json
-// Regenerate via: python tools/scripts/gen_icons.py
+// Regenerate via: python tools/scripts/gen_icons.py --android
 package stsync.android.ui
 
 import androidx.compose.foundation.Canvas
@@ -18,7 +18,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-enum class SharedIconId { Tavern, Install, LanRadar, Download, Sync, Refresh, NavigationSettings, Device, Folder, External, Play, Stop, Copy, Check, Clock, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, ArrowRight, Close, Plus, Trash, Link, Logs, Search, Filter, Phone, Task, Alert, Info, Shield }
+enum class SharedIconId { Tavern, Install, LanRadar, Download, Sync, Refresh, NavigationSettings, Device, Folder, External, Play, Stop, Copy, Check, Clock, ChevronDown, ChevronUp, ChevronRight, ChevronLeft, ArrowRight, Close, Plus, Trash, Link, Logs, Search, Filter, Phone, Task, Alert, Info, Shield, Settings, Pause, Github, More }
 
 private fun sharedIconPathData(id: SharedIconId): List<String> = when (id) {
         SharedIconId.Tavern -> listOf(
@@ -118,6 +118,8 @@ private fun sharedIconPathData(id: SharedIconId): List<String> = when (id) {
             "M5.6 7.6h12.8",
             "M9.6 7.6V5.9h4.8v1.7",
             "M7.2 7.6 8.2 19h7.6l1-11.4",
+            "M10.3 10.8l.3 5.2",
+            "M13.7 10.8l-.3 5.2",
         )
         SharedIconId.Link -> listOf(
             "M10.2 13.8a3.4 3.4 0 0 0 4.8 0l2.9-3a3.4 3.4 0 0 0-4.8-4.8l-1 1",
@@ -158,6 +160,28 @@ private fun sharedIconPathData(id: SharedIconId): List<String> = when (id) {
         SharedIconId.Shield -> listOf(
             "M12 4 18.4 6.4v4.9c0 4-2.5 7.1-6.4 8.4-3.9-1.3-6.4-4.4-6.4-8.4V6.4z",
             "M9.4 12.2 11.4 14.2 14.8 10",
+        )
+        SharedIconId.Settings -> listOf(
+            "M15.1 12a3.1 3.1 0 1 1-6.2 0a3.1 3.1 0 1 1 6.2 0",
+            "M12 3.4v2.4",
+            "M12 18.2v2.4",
+            "M4.7 7.7l2 1.2",
+            "M17.3 15.1l2 1.2",
+            "M4.7 16.3l2-1.2",
+            "M17.3 8.9l2-1.2",
+        )
+        SharedIconId.Pause -> listOf(
+            "M9.6 6.4v11.2",
+            "M14.4 6.4v11.2",
+        )
+        SharedIconId.Github -> listOf(
+            "M9.2 19.4c-3.8 1-3.8-1.9-5.2-2.3",
+            "M15 21.2v-3.3c0-1 .3-1.6-.4-2.3 2.7-.3 4.9-1.5 4.9-5.8a4.5 4.5 0 0 0-1.2-3.1 4.2 4.2 0 0 0-.1-3.1s-1.3-.4-4 1.6a10.2 10.2 0 0 0-5.1 0c-2.7-2-4-1.6-4-1.6a4.2 4.2 0 0 0-.1 3.1A4.5 4.5 0 0 0 3.7 9.8c0 4.3 2.2 5.5 4.9 5.8-.5.6-.6 1.2-.4 2.3v3.3",
+        )
+        SharedIconId.More -> listOf(
+            "M7.3 12a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0",
+            "M13.3 12a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0",
+            "M19.3 12a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0",
         )
 }
 
