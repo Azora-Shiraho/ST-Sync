@@ -24,6 +24,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMouseEvent>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QScrollArea>
@@ -55,49 +56,84 @@ QString format_byte_size(std::uint64_t bytes) {
     return QStringLiteral("%1 B").arg(bytes);
 }
 
-QWidget* makeCandidateRowWidget(const QString& title,
-                                const QString& subtitle,
-                                bool trusted,
-                                QWidget* parent) {
-    const auto& theme = Theme::instance();
-    const auto& t = theme.tokens();
-    auto* row = new QWidget(parent);
-    row->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    row->setStyleSheet(QStringLiteral("background: transparent;"));
-    auto* h = new QHBoxLayout(row);
-    h->setContentsMargins(theme.scaled(12.0), theme.scaled(8.0),
-                          theme.scaled(12.0), theme.scaled(8.0));
-    h->setSpacing(theme.scaled(12.0));
+class CandidateRowWidget : public QWidget {
+public:
+    CandidateRowWidget(const QString& title,
+                       const QString& subtitle,
+                       bool trusted,
+                       std::function<void()> onClick,
+                       std::function<void()> onRemove,
+                       QWidget* parent)
+        : QWidget(parent), m_onClick(std::move(onClick)) {
+        const auto& theme = Theme::instance();
+        const auto& t = theme.tokens();
+        setStyleSheet(QStringLiteral("background: transparent;"));
+        setCursor(Qt::PointingHandCursor);
+        auto* h = new QHBoxLayout(this);
+        h->setContentsMargins(theme.scaled(12.0), theme.scaled(8.0),
+                              theme.scaled(10.0), theme.scaled(8.0));
+        h->setSpacing(theme.scaled(12.0));
 
-    auto* badge = new QLabel(row);
-    const int badgeSize = theme.scaled(34.0);
-    badge->setFixedSize(badgeSize, badgeSize);
-    badge->setAlignment(Qt::AlignCenter);
-    const QColor badgeBg = trusted ? t.accentSoft : t.surfaceSunken;
-    const QColor iconColor = trusted ? t.accent : t.textSecondary;
-    badge->setStyleSheet(QStringLiteral("background: %1; border-radius: %2px;")
-                             .arg(badgeBg.name(QColor::HexArgb))
-                             .arg(theme.scaled(9.0)));
-    badge->setPixmap(iconPixmap(Icon::kPhone, theme.scaled(18.0), iconColor));
-    h->addWidget(badge, 0, Qt::AlignVCenter);
+        auto* badge = new QLabel(this);
+        const int badgeSize = theme.scaled(34.0);
+        badge->setFixedSize(badgeSize, badgeSize);
+        badge->setAlignment(Qt::AlignCenter);
+        const QColor badgeBg = trusted ? t.accentSoft : t.surfaceSunken;
+        const QColor iconColor = trusted ? t.accent : t.textSecondary;
+        badge->setStyleSheet(QStringLiteral("background: %1; border-radius: %2px;")
+                                 .arg(badgeBg.name(QColor::HexArgb))
+                                 .arg(theme.scaled(9.0)));
+        badge->setPixmap(iconPixmap(Icon::kPhone, theme.scaled(18.0), iconColor));
+        badge->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        h->addWidget(badge, 0, Qt::AlignVCenter);
 
-    auto* textCol = new QVBoxLayout();
-    textCol->setContentsMargins(0, 0, 0, 0);
-    textCol->setSpacing(theme.scaled(2.0));
-    auto* titleLabel = new Label(title, TextRole::kBody, row);
-    QFont tf = titleLabel->font();
-    tf.setWeight(QFont::DemiBold);
-    titleLabel->setFont(tf);
-    auto* subLabel = new Label(subtitle, TextRole::kCaption, row);
-    textCol->addWidget(titleLabel);
-    textCol->addWidget(subLabel);
-    h->addLayout(textCol, 1);
+        auto* textCol = new QVBoxLayout();
+        textCol->setContentsMargins(0, 0, 0, 0);
+        textCol->setSpacing(theme.scaled(2.0));
+        auto* titleLabel = new Label(title, TextRole::kBody, this);
+        QFont tf = titleLabel->font();
+        tf.setWeight(QFont::DemiBold);
+        titleLabel->setFont(tf);
+        titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        auto* subLabel = new Label(subtitle, TextRole::kCaption, this);
+        subLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        textCol->addWidget(titleLabel);
+        textCol->addWidget(subLabel);
+        h->addLayout(textCol, 1);
 
-    auto* chevron = new QLabel(row);
-    chevron->setPixmap(iconPixmap(Icon::kChevronRight, theme.scaled(14.0), t.textSecondary));
-    h->addWidget(chevron, 0, Qt::AlignVCenter);
-    return row;
-}
+        if (trusted && onRemove) {
+            auto* removeBtn = new Button(QString(), this);
+            removeBtn->setVariant(Button::Variant::kGhost);
+            removeBtn->setIcon(Icon::kTrash);
+            removeBtn->setCompact(true);
+            removeBtn->setFocusPolicy(Qt::NoFocus);
+            removeBtn->setToolTip(QStringLiteral("移除此信任设备"));
+            removeBtn->setAccessibleName(QStringLiteral("移除 %1").arg(title));
+            removeBtn->setCursor(Qt::PointingHandCursor);
+            QObject::connect(removeBtn, &QAbstractButton::clicked, this,
+                             [fn = std::move(onRemove)]() { fn(); });
+            h->addWidget(removeBtn, 0, Qt::AlignVCenter);
+        }
+
+        auto* chevron = new QLabel(this);
+        chevron->setPixmap(iconPixmap(Icon::kChevronRight, theme.scaled(14.0), t.textSecondary));
+        chevron->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        h->addWidget(chevron, 0, Qt::AlignVCenter);
+    }
+
+protected:
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton && rect().contains(event->pos()) && m_onClick) {
+            m_onClick();
+            event->accept();
+            return;
+        }
+        QWidget::mouseReleaseEvent(event);
+    }
+
+private:
+    std::function<void()> m_onClick;
+};
 
 }  // namespace
 
@@ -202,7 +238,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_discover->setVariant(Button::Variant::kGhost);
     m_discover->setIcon(Icon::kRefresh);
     m_discover->setCompact(true);
-    m_discover->setFocusPolicy(Qt::ClickFocus);
+    m_discover->setFocusPolicy(Qt::NoFocus);
     m_discover->setVisible(!m_loopbackOnly);
     deviceBody->addWidget(new SectionHeader(
         m_loopbackOnly ? QStringLiteral("本机手动连接") : QStringLiteral("可用设备"),
@@ -229,7 +265,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     manualToggle->setCompact(true);
     manualToggle->setCheckable(true);
     manualToggle->setChecked(m_loopbackOnly);
-    manualToggle->setFocusPolicy(Qt::ClickFocus);
+    manualToggle->setFocusPolicy(Qt::NoFocus);
     deviceBody->addWidget(manualToggle, 0, Qt::AlignLeft);
 
     m_manualBox = new QWidget(deviceCard);
@@ -319,7 +355,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_transferToggle->setIcon(Icon::kChevronRight);
     m_transferToggle->setCompact(true);
     m_transferToggle->setCheckable(true);
-    m_transferToggle->setFocusPolicy(Qt::ClickFocus);
+    m_transferToggle->setFocusPolicy(Qt::NoFocus);
     layout->addWidget(m_transferToggle, 0, Qt::AlignLeft);
 
     m_transferPanel = new QWidget(content);
@@ -549,7 +585,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_reject = new Button(QStringLiteral("拒绝连接"), content);
     m_disconnect = new Button(QStringLiteral("取消连接"), content);
     m_disconnect->setObjectName("nativeDisconnect");
-    m_remove = new Button(QStringLiteral("移除设备"), content);
+    m_remove = new Button(QStringLiteral("移除当前设备"), content);
     m_remove->setObjectName("nativeRemoveDevice");
     m_remove->setVariant(Button::Variant::kGhost);
     auto* advancedToggle = new Button(QStringLiteral("开发诊断"), content);
@@ -558,43 +594,48 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     advancedToggle->setIcon(Icon::kChevronRight);
     advancedToggle->setCompact(true);
     advancedToggle->setCheckable(true);
-    advancedToggle->setFocusPolicy(Qt::ClickFocus);
+    advancedToggle->setFocusPolicy(Qt::NoFocus);
     layout->addWidget(advancedToggle, 0, Qt::AlignLeft);
     m_advanced = new QWidget(content);
     m_advanced->setObjectName("nativeDiagnostics");
-    m_advanced->setStyleSheet(
-        QStringLiteral("#nativeDiagnostics { background: %1; border-radius: 10px; }")
-            .arg(t.surfaceSunken.name(QColor::HexArgb)));
     auto* advanced = new QVBoxLayout(m_advanced);
     advanced->setContentsMargins(theme.scaled(14.0), theme.scaled(12.0),
                                  theme.scaled(14.0), theme.scaled(12.0));
-    advanced->setSpacing(theme.scaled(t.spaceSm));
+    advanced->setSpacing(theme.scaled(6.0));
+    QFont diagMono = theme.fontMono();
+    diagMono.setPointSizeF(std::max(9.0, diagMono.pointSizeF() - 0.5));
     m_local = new Label({}, TextRole::kCaption, m_advanced);
     m_local->setObjectName("nativeLocalIdentity");
     m_peer = new Label({}, TextRole::kCaption, m_advanced);
     m_peer->setObjectName("nativeVerifiedPeer");
     m_diagnostics = new Label({}, TextRole::kCaption, m_advanced);
     for (auto* label : {m_local, m_peer, m_diagnostics}) {
+        label->setFont(diagMono);
         label->setWordWrap(true);
         label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         advanced->addWidget(label);
     }
+    m_peer->hide();
     m_prepare = new Button(QStringLiteral("重试准备连接"), m_advanced);
     m_prepare->setObjectName("nativePrepareIdentity");
     m_prepare->setVariant(Button::Variant::kSecondary);
     m_prepare->setCompact(true);
-    m_prepare->setFocusPolicy(Qt::ClickFocus);
+    m_prepare->setFocusPolicy(Qt::NoFocus);
+    m_prepare->hide();
     advanced->addWidget(m_prepare, 0, Qt::AlignLeft);
     auto* form = new QFormLayout();
-    form->setContentsMargins(0, 0, 0, 0);
+    form->setContentsMargins(0, theme.scaled(4.0), 0, 0);
+    form->setHorizontalSpacing(theme.scaled(10.0));
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     m_pin = new QLineEdit(m_advanced);
     m_pin->setObjectName("nativePeerFingerprint");
     m_pin->setAccessibleName(QStringLiteral("对端证书指纹"));
+    m_pin->setFont(diagMono);
     m_pin->setMaxLength(64);
     m_pin->setFocusPolicy(Qt::ClickFocus);
-    m_pin->setPlaceholderText(QStringLiteral("留空使用双端确认码；兼容验证可填写完整指纹"));
-    form->addRow(QStringLiteral("对端指纹"), m_pin);
+    m_pin->setPlaceholderText(QStringLiteral("留空使用确认码；兼容验证可填完整指纹"));
+    auto* pinLabel = new Label(QStringLiteral("对端指纹"), TextRole::kCaption, m_advanced);
+    form->addRow(pinLabel, m_pin);
     advanced->addLayout(form);
     layout->addWidget(m_advanced);
     m_advanced->hide();
@@ -616,7 +657,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     footerLayout->setSpacing(theme.scaled(t.spaceSm));
     for (Button* secondary : {m_disconnect, m_reject, m_remove}) {
         secondary->setParent(footer);
-        secondary->setFocusPolicy(Qt::ClickFocus);
+        secondary->setFocusPolicy(Qt::NoFocus);
         footerLayout->addWidget(secondary);
     }
     footerLayout->addStretch(1);
@@ -641,29 +682,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     });
     connect(m_disconnect, &QAbstractButton::clicked, this, &NativeConnectionDialog::disconnect_node);
     connect(m_remove, &QAbstractButton::clicked, this, [this] {
-        const auto id = m_target_peer;
-        // Removing a device revokes its credentials and shared authorization, so
-        // the destructive action is confirmed instead of firing on one click.
-        if (QMessageBox::question(this, QStringLiteral("移除设备？"),
-                                  QStringLiteral("移除后，该设备将无法再访问或同步你的酒馆数据。"),
-                                  QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes) {
-            return;
-        }
-        disconnect_node();
-        QString error;
-        if (!forget_native_peer(m_path, id, &error)) {
-            m_diagnostic = error;
-            m_report = QStringLiteral("移除失败，请重试或查看开发诊断。");
-        } else {
-            QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
-            settings.remove(id);
-            if (settings.value("last").toString() == id) settings.remove("last");
-            load_native_identity(m_path, &m_identity, &error);
-            m_target_peer.clear(); m_pin->clear();
-            startDiscovery();
-            m_report = QStringLiteral("设备已移除。再次连接时需要重新允许。");
-        }
-        refresh();
+        remove_peer(m_target_peer, device_name());
     });
     connect(close, &QAbstractButton::clicked, this, [this] {
         if (m_receiveLeaseGeneration) finishReceiveLease(m_receiveLeaseGeneration, false);
@@ -694,11 +713,20 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
             const auto alias = settings.value(it.key() + "/alias").toString().trimmed();
             const auto rawName = settings.value(it.key() + "/name", QStringLiteral("已保存的手机")).toString();
             const auto name = alias.isEmpty() ? rawName : alias;
+            const QString peerId = it.key();
             auto* item = new QListWidgetItem(m_candidates);
             item->setSizeHint(QSize(0, rowH));
-            item->setData(Qt::UserRole + 2, it.key());
+            item->setData(Qt::UserRole + 2, peerId);
             m_candidates->setItemWidget(
-                item, makeCandidateRowWidget(name, QStringLiteral("已信任设备"), true, m_candidates));
+                item,
+                new CandidateRowWidget(
+                    name, QStringLiteral("已信任设备"), true,
+                    [this, peerId]() {
+                        select_saved_peer(peerId);
+                        connect_node();
+                    },
+                    [this, peerId, name]() { remove_peer(peerId, name); },
+                    m_candidates));
         }
         auto candidates = m_discovery.candidates();
         std::stable_sort(candidates.begin(), candidates.end(), [](const NativeCandidate& a, const NativeCandidate& b) {
@@ -714,16 +742,30 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
             }
             if (savedServices.contains(candidate.service)) continue;
             const auto name = candidate.service.section("._stsync", 0, 0);
+            const QString hostStr = candidate.address.toString();
+            const int portVal = candidate.port;
+            const QString svcStr = candidate.service;
             auto* item = new QListWidgetItem(m_candidates);
             item->setSizeHint(QSize(0, rowH));
-            item->setData(Qt::UserRole, candidate.address.toString());
-            item->setData(Qt::UserRole + 1, candidate.port);
-            item->setData(Qt::UserRole + 3, candidate.service);
+            item->setData(Qt::UserRole, hostStr);
+            item->setData(Qt::UserRole + 1, portVal);
+            item->setData(Qt::UserRole + 3, svcStr);
             m_candidates->setItemWidget(
-                item, makeCandidateRowWidget(
-                          name,
-                          QStringLiteral("局域网设备  %1").arg(candidate.address.toString()),
-                          false, m_candidates));
+                item,
+                new CandidateRowWidget(
+                    name,
+                    QStringLiteral("局域网设备  %1").arg(hostStr),
+                    false,
+                    [this, hostStr, portVal, svcStr]() {
+                        m_target_peer.clear();
+                        m_service = svcStr;
+                        m_host->setText(hostStr);
+                        m_port->setValue(portVal);
+                        m_pin->clear();
+                        connect_node();
+                    },
+                    {},
+                    m_candidates));
         }
         if (m_candidates->count() == 0) {
             auto* empty = new QListWidgetItem(m_candidates);
@@ -1520,6 +1562,12 @@ void NativeConnectionDialog::applyDialogChromeStyle() {
         "}"
         "QLabel#nativeConfirmationCode {"
         "  background: %2; border: 1px solid %3; border-radius: 14px; padding: 14px 20px; color: %4;"
+        "}"
+        "QWidget#nativeDiagnostics {"
+        "  background: %8; border: 1px solid %3; border-radius: 10px;"
+        "}"
+        "QLineEdit#nativePeerFingerprint {"
+        "  background: %2; border: 1px solid %3; border-radius: 7px; padding: 5px 9px; color: %4;"
         "}")
         .arg(t.window.name(QColor::HexArgb),
              t.surfaceSunken.name(QColor::HexArgb),
@@ -1676,6 +1724,37 @@ void NativeConnectionDialog::refreshShareSection(const NativeShareMapping& mappi
     m_query_was_pending = pending;
 }
 
+void NativeConnectionDialog::remove_peer(const QString& id, const QString& displayName) {
+    if (id.isEmpty()) return;
+    const QString label = displayName.isEmpty() ? QStringLiteral("该设备") : displayName;
+    if (QMessageBox::question(
+            this, QStringLiteral("移除设备？"),
+            QStringLiteral("确定要移除「%1」吗？移除后，该设备将无法再访问或同步你的酒馆数据。").arg(label),
+            QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes) {
+        return;
+    }
+    if (m_target_peer == id) {
+        disconnect_node();
+    }
+    QString error;
+    if (!forget_native_peer(m_path, id, &error)) {
+        m_diagnostic = error;
+        m_report = QStringLiteral("移除失败，请重试或查看开发诊断。");
+    } else {
+        QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
+        settings.remove(id);
+        if (settings.value("last").toString() == id) settings.remove("last");
+        load_native_identity(m_path, &m_identity, &error);
+        if (m_target_peer == id) {
+            m_target_peer.clear();
+            m_pin->clear();
+        }
+        startDiscovery();
+        m_report = QStringLiteral("已移除「%1」，再次连接时需要重新允许。").arg(label);
+    }
+    refresh();
+}
+
 void NativeConnectionDialog::showEvent(QShowEvent* event) {
     QDialog::showEvent(event);
     setFocus();
@@ -1819,7 +1898,9 @@ void NativeConnectionDialog::refreshDisplay() {
     const bool active = m_session && m_session->state() != State::Failed && m_session->state() != State::Closed;
     const bool waiting = active && m_session->state() == State::AwaitingConfirmation;
     m_chooseDestination->setEnabled(!m_receiveLeaseGeneration && !operationBusy());
-    m_prepare->setEnabled(!m_worker && m_identity.certificate.isNull());
+    const bool needsPrepare = !m_worker && m_identity.certificate.isNull();
+    m_prepare->setEnabled(needsPrepare);
+    m_prepare->setVisible(needsPrepare);
     m_discover->setEnabled(!active && !m_worker);
     m_connect->setEnabled(!m_disconnect_pending && !m_worker && !m_identity.certificate.isNull() && !active);
     m_host->setEnabled(!active); m_port->setEnabled(!active); m_pin->setReadOnly(active);
@@ -1828,7 +1909,7 @@ void NativeConnectionDialog::refreshDisplay() {
     m_reject->setEnabled(waiting);
     m_disconnect->setEnabled(active || m_retry_at != 0);
     m_disconnect->setText(authenticated() ? QStringLiteral("断开连接") : QStringLiteral("取消连接"));
-    const bool canRemove = !m_target_peer.isEmpty() && m_identity.peers.contains(m_target_peer);
+    const bool canRemove = authenticated() && !m_target_peer.isEmpty() && m_identity.peers.contains(m_target_peer);
     m_remove->setEnabled(canRemove);
     m_remove->setVisible(canRemove);
     // Grouped status: step, device and authorization are visible without opening
@@ -1975,35 +2056,37 @@ void NativeConnectionDialog::refreshDisplay() {
     }
     if (!m_batch_receiving && !m_batch_result.isEmpty()) m_file_status->setText(m_batch_result);
     refreshStagedTasks();
-    m_local->setText(QStringLiteral("本机证书指纹：%1").arg(native_fingerprint(m_identity.certificate)));
-    m_peer->setText(m_socket ? QStringLiteral("对端证书指纹：%1").arg(native_fingerprint(m_socket->peerCertificate())) : QString{});
+    m_local->setText(QStringLiteral("本机指纹：%1").arg(native_fingerprint(m_identity.certificate)));
+    const QString peerFp = m_socket ? native_fingerprint(m_socket->peerCertificate()) : QString{};
+    m_peer->setVisible(!peerFp.isEmpty());
+    m_peer->setText(peerFp.isEmpty() ? QString{} : QStringLiteral("对端指纹：%1").arg(peerFp));
     m_code->setVisible(waiting);
     if (waiting) m_code->setText(m_session->confirmation_code().isEmpty() ?
         QStringLiteral("请在开发诊断中核对两端完整身份信息。") : m_session->confirmation_code());
     m_status->setText(m_statusText);
     // Technical details stay in the development diagnostics: full mapping/root
     // identities and the persisted store locations.
-    QString diagnostics = m_diagnostic;
+    QStringList diagLines;
+    if (!m_diagnostic.trimmed().isEmpty()) {
+        diagLines << m_diagnostic.trimmed();
+    }
     if (m_shares != nullptr) {
-        diagnostics += QStringLiteral("\n共享记录：%1").arg(m_shares->record_path());
-        if (authenticated()) {
-            if (granted) {
-                diagnostics += QStringLiteral("\n共享映射：%1").arg(mapping.mapping_id);
-                diagnostics += QStringLiteral("\n共享根：%1（%2）")
-                                   .arg(mapping.root_id, mapping.root_path);
-            }
+        diagLines << QStringLiteral("共享记录：%1").arg(m_shares->record_path());
+        if (authenticated() && granted) {
+            diagLines << QStringLiteral("共享映射：%1").arg(mapping.mapping_id);
+            diagLines << QStringLiteral("共享目录：%1（%2）").arg(mapping.root_id, mapping.root_path);
         }
     }
     if (m_tasks != nullptr) {
-        diagnostics += QStringLiteral("\n任务记录：%1（%2 条）")
-                           .arg(m_tasks->record_path())
-                           .arg(m_displaySnapshot.tasks.available
-                                ? QString::number(m_displaySnapshot.tasks.total_records)
-                                : QStringLiteral("待刷新"));
-        if (!m_displaySnapshot.tasks.error.isEmpty())
-            diagnostics += QStringLiteral("\n%1").arg(m_displaySnapshot.tasks.error);
+        const QString countText = m_displaySnapshot.tasks.available
+                                      ? QStringLiteral("%1 条").arg(m_displaySnapshot.tasks.total_records)
+                                      : QStringLiteral("待刷新");
+        diagLines << QStringLiteral("任务记录（%1）：%2").arg(countText, m_tasks->record_path());
+        if (!m_displaySnapshot.tasks.error.isEmpty()) {
+            diagLines << m_displaySnapshot.tasks.error;
+        }
     }
-    m_diagnostics->setText(diagnostics.trimmed());
+    m_diagnostics->setText(diagLines.join(QStringLiteral("\n")));
     refreshShareSection(mapping, granted);
 }
 
