@@ -77,6 +77,21 @@ fun EmbeddedSettingsPage(
     DisposableEffect(Unit) { onDispose { onWizardVisibilityChanged(false) } }
     var setupFlow by rememberSaveable(stateSaver = FirstSetupState.Saver) { mutableStateOf(FirstSetupState()) }
     val hasBundledTavern = remember(context) { EmbeddedHost.hasBundledTavern(context) }
+    fun prepareBundledTavern() {
+        if (operations.busy || !operations.recoveryChecked) return
+        operations.busy = true
+        operations.notice = ""
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { EmbeddedHost.prepare(context) }
+                resetToRoot()
+            } catch (error: Exception) {
+                operations.notice = error.message ?: "准备随包酒馆失败，请重试。"
+            } finally {
+                operations.busy = false
+            }
+        }
+    }
     fun returnToParent() {
         if (page == "setup" && setupFlow.step == FirstSetupStep.Confirm) {
             val scanning = operations.safSelection.scanning
@@ -430,6 +445,12 @@ fun EmbeddedSettingsPage(
                 operations.notice = ""
                 pushPage("computer")
             },
+            hasBundledTavern = hasBundledTavern,
+            onPrepareBundled = ::prepareBundledTavern,
+            onDismissNotice = {
+                observationError = ""
+                operations.notice = ""
+            },
             contextRecovery = {
                 if (!operations.recoveryChecked) StartupRecoveryNotice(operations, ::retryStartupRecovery)
                 else SectionCaption("正在读取本机实例与安装记录，完成前不会创建任务。")
@@ -513,6 +534,15 @@ fun EmbeddedSettingsPage(
                         folderPicker.launch(null)
                     },
                 )
+                if (hasBundledTavern) {
+                    SetupChoice(
+                        title = "使用随包酒馆",
+                        description = "",
+                        glyph = SetupGlyph.Download,
+                        enabled = readyForSetup,
+                        onClick = ::prepareBundledTavern,
+                    )
+                }
             } else {
                 val isStarting = instance?.state == "starting" || pendingTransition == "starting"
                 val isStopping = instance?.state == "stopping" || pendingTransition == "stopping"
@@ -620,30 +650,6 @@ fun EmbeddedSettingsPage(
                 },
             )
         }
-        if (visiblePage == "home" && instance?.managed != true) {
-            if (hasBundledTavern) {
-            SetupDetails("随包版本") {
-            ListGroup {
-                ListRow(
-                    title = "准备随包酒馆",
-                    subtitle = "使用 APK 内的固定版本，之后可从 GitHub 更新",
-                    onClick = if (operations.busy || !operations.recoveryChecked) null else ({
-                        operations.busy = true
-                        status = "正在准备随包版本"
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) { EmbeddedHost.prepare(context) }
-                                operations.notice = "随包酒馆已准备，可以启动。"
-                            } catch (error: Exception) {
-                                operations.notice = error.message ?: "准备失败，可重试。"
-                            } finally { operations.busy = false }
-                        }
-                    }),
-                )
-            }
-            }
-            }
-        }
         if (visiblePage == "manage" && instance?.managed == true) {
             SectionHeader("版本与来源")
             ListGroup {
@@ -695,7 +701,15 @@ fun EmbeddedSettingsPage(
             }
         }
         if (displayNotice.isNotEmpty()) {
-            SetupNotice("状态", displayNotice)
+            SetupNotice(
+                title = "提示",
+                detail = displayNotice,
+                warning = observationError.isNotBlank() || displayNotice.contains("失败") || displayNotice.contains("无法"),
+                onDismiss = {
+                    observationError = ""
+                    operations.notice = ""
+                },
+            )
         }
     }
     }

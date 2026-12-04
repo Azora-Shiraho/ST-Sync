@@ -99,15 +99,45 @@ internal fun SetupFact(label: String, value: String, modifier: Modifier = Modifi
 }
 
 @Composable
-internal fun SetupNotice(title: String, detail: String, warning: Boolean = false, modifier: Modifier = Modifier) {
+internal fun SetupNotice(
+    title: String,
+    detail: String,
+    warning: Boolean = false,
+    modifier: Modifier = Modifier,
+    onDismiss: (() -> Unit)? = null,
+) {
     val palette = LocalGlassPalette.current
     val tint = if (warning) palette.warning else palette.textSecondary
-    Column(
-        modifier.fillMaxWidth().background(tint.copy(alpha = .06f), RoundedCornerShape(12.dp)).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(tint.copy(alpha = if (warning) .10f else .06f))
+            .border(1.dp, tint.copy(alpha = if (warning) .22f else .10f), shape)
+            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = if (onDismiss != null) 8.dp else 14.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.labelLarge, color = if (warning) palette.warning else palette.textPrimary)
-        Text(detail, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+        Column(
+            Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = if (warning) palette.warning else palette.textPrimary)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+        }
+        if (onDismiss != null) {
+            androidx.compose.material3.IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(32.dp),
+            ) {
+                SharedIcon(
+                    id = SharedIconId.Close,
+                    tint = palette.textSecondary,
+                    size = 16.dp,
+                )
+            }
+        }
     }
 }
 

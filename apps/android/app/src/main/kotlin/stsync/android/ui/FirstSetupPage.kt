@@ -136,6 +136,9 @@ internal fun FirstSetupPage(
     onFinish: () -> Unit,
     onDownloadSettings: () -> Unit,
     onComputerInfo: () -> Unit,
+    hasBundledTavern: Boolean = false,
+    onPrepareBundled: (() -> Unit)? = null,
+    onDismissNotice: (() -> Unit)? = null,
     contextRecovery: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalGlassPalette.current
@@ -216,6 +219,15 @@ internal fun FirstSetupPage(
                             onChooseFolder()
                         },
                     )
+                    if (hasBundledTavern && onPrepareBundled != null) {
+                        SetupChoice(
+                            title = "使用随包酒馆",
+                            description = "",
+                            glyph = SetupGlyph.Download,
+                            enabled = enabled,
+                            onClick = onPrepareBundled,
+                        )
+                    }
                 }
 
                 FirstSetupStep.Confirm -> {
@@ -326,7 +338,7 @@ internal fun FirstSetupPage(
                 candidates.isEmpty() &&
                 notice.contains("未选择来源文件夹")
             if (notice.isNotBlank() && !suppressRedundantFolderNotice) {
-                SetupNotice("提示", notice, warning = true)
+                SetupNotice("提示", notice, warning = true, onDismiss = onDismissNotice)
             }
         }
     }
