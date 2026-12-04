@@ -662,24 +662,60 @@ void SetupDialog::buildResultStep() {
     layout->setContentsMargins(0, theme.scaled(t.spaceSm), 0, 0);
     layout->setSpacing(theme.scaled(t.spaceMd));
 
-    m_candidateBox = new QComboBox(page);
+    auto* summaryCard = new Card(page);
+    auto* body = summaryCard->body();
+
+    m_resultHeadline = new Label(QStringLiteral("准备就绪"), TextRole::kSection, summaryCard);
+    body->addWidget(m_resultHeadline);
+
+    m_candidateBox = new QComboBox(summaryCard);
     m_candidateBox->setAccessibleName(QStringLiteral("活动实例"));
     connect(m_candidateBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         m_selected_candidate = m_candidateBox->currentIndex();
         buildProfile();
         refreshCandidateView();
     });
-    m_candidateField = new FormField(QStringLiteral("活动实例"), m_candidateBox, page);
-    layout->addWidget(m_candidateField);
+    m_candidateField = new FormField(QStringLiteral("酒馆实例"), m_candidateBox, summaryCard);
+    m_candidateField->hide();
+    body->addWidget(m_candidateField);
 
-    m_resultText = new SelectableText(page);
-    m_resultText->setMinimumHeight(theme.scaled(160.0));
-    layout->addWidget(m_resultText, 1);
+    m_resultPathValue = new Label(QString(), TextRole::kPath, summaryCard);
+    m_resultPathValue->setWordWrap(true);
+    m_resultPathValue->setSelectable(true);
+    body->addWidget(m_resultPathValue);
 
-    m_resultError = new Label(QString(), TextRole::kDanger, page);
+    m_resultMetaValue = new Label(QString(), TextRole::kSecondary, summaryCard);
+    m_resultMetaValue->setWordWrap(true);
+    body->addWidget(m_resultMetaValue);
+
+    m_resultError = new Label(QString(), TextRole::kDanger, summaryCard);
     m_resultError->setWordWrap(true);
     m_resultError->setSelectable(true);
-    layout->addWidget(m_resultError);
+    m_resultError->hide();
+    body->addWidget(m_resultError);
+
+    layout->addWidget(summaryCard);
+
+    m_resultDetailsToggle = new Button(QStringLiteral("查看扫描详情"), page);
+    m_resultDetailsToggle->setVariant(Button::Variant::kGhost);
+    m_resultDetailsToggle->setIcon(Icon::kChevronDown);
+    m_resultDetailsToggle->setCompact(true);
+    m_resultDetailsToggle->setCheckable(true);
+    m_resultDetailsToggle->setFocusPolicy(Qt::NoFocus);
+    layout->addWidget(m_resultDetailsToggle, 0, Qt::AlignLeft);
+
+    m_resultText = new SelectableText(page);
+    m_resultText->setFocusPolicy(Qt::ClickFocus);
+    m_resultText->setMinimumHeight(theme.scaled(120.0));
+    m_resultText->hide();
+    connect(m_resultDetailsToggle, &QAbstractButton::toggled, this, [this](bool checked) {
+        m_resultText->setVisible(checked);
+        m_resultDetailsToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
+        m_resultDetailsToggle->setText(checked ? QStringLiteral("收起扫描详情")
+                                               : QStringLiteral("查看扫描详情"));
+    });
+    layout->addWidget(m_resultText, 1);
+    layout->addStretch(1);
     m_stack->addWidget(page);
 }
 
@@ -770,7 +806,16 @@ void SetupDialog::nextStep() {
 }
 
 void SetupDialog::previousStep() {
-    m_stack->setCurrentIndex(qMax(0, m_stack->currentIndex() - 1));
+    const int current = m_stack->currentIndex();
+    if (current == 3) {
+        m_session = Session::kIdle;
+        if (m_resultDetailsToggle != nullptr) {
+            m_resultDetailsToggle->setChecked(false);
+        }
+        m_stack->setCurrentIndex(1);
+    } else {
+        m_stack->setCurrentIndex(qMax(0, current - 1));
+    }
     updateNavigation();
 }
 
@@ -878,9 +923,7 @@ void SetupDialog::validateAndDetect() {
                         .arg(QDir::toNativeSeparators(canonical_directory(path)),
                              m_sourceBox->currentText());
         m_candidateField->setVisible(false);
-        if (m_resultText != nullptr) {
-            m_resultText->setContent(m_summary);
-        }
+        refreshCandidateView();
         m_stack->setCurrentIndex(3);
         updateNavigation();
         return;
@@ -1473,12 +1516,58 @@ void SetupDialog::refreshCandidateView() {
         }
         m_resultText->setContent(text);
     }
+
+    const QString errorText = !m_profileError.isEmpty() ? m_profileError : m_detectionError;
     if (m_resultError != nullptr) {
-        m_resultError->setText(m_profileError);
+        m_resultError->setText(errorText);
+        m_resultError->setVisible(!errorText.isEmpty());
     }
 
     const bool has_candidates = !m_candidates.empty();
-    m_candidateField->setVisible(has_candidates);
+    const bool multi_candidates = m_candidates.size() > 1;
+    m_candidateField->setVisible(multi_candidates);
+
+    if (m_branch == kExisting) {
+        if (has_candidates && errorText.isEmpty()) {
+            const int idx = qBound(0, m_selected_candidate, static_cast<int>(m_candidates.size()) - 1);
+            const core::TavernCandidate& chosen = m_candidates[static_cast<std::size_t>(idx)];
+            const QString version = chosen.version.empty()
+                                        ? QString()
+                                        : QStringLiteral("  版本 %1").arg(text_from_utf8(chosen.version));
+            m_resultHeadline->setText(QStringLiteral("已识别酒馆") + version);
+            const QString rootPath = m_existingPath->text().trimmed();
+            const QString rel = text_from_utf8(chosen.relative_path);
+            const QString displayPath = rel.isEmpty()
+                                            ? QDir::toNativeSeparators(rootPath)
+                                            : QDir::toNativeSeparators(QDir(rootPath).filePath(rel));
+            m_resultPathValue->setText(displayPath);
+            m_resultPathValue->show();
+            const QString scopeText = m_wholeSpace->isChecked() ? QStringLiteral("同步范围：整个资料空间")
+                                                                : QStringLiteral("同步范围：仅酒馆");
+            m_resultMetaValue->setText(scopeText);
+            m_resultMetaValue->show();
+        } else {
+            m_resultHeadline->setText(QStringLiteral("未找到可用酒馆"));
+            m_resultPathValue->setText(QDir::toNativeSeparators(m_existingPath->text().trimmed()));
+            m_resultPathValue->setVisible(!m_existingPath->text().trimmed().isEmpty());
+            m_resultMetaValue->hide();
+        }
+        if (m_resultDetailsToggle != nullptr) {
+            m_resultDetailsToggle->setVisible(!m_summary.isEmpty());
+        }
+    } else if (m_branch == kGithub) {
+        m_resultHeadline->setText(errorText.isEmpty() ? QStringLiteral("下载配置已就绪")
+                                                      : QStringLiteral("配置未就绪"));
+        m_resultPathValue->setText(QDir::toNativeSeparators(m_githubPath->text().trimmed()));
+        m_resultPathValue->setVisible(!m_githubPath->text().trimmed().isEmpty());
+        m_resultMetaValue->setText(QStringLiteral("下载源：%1").arg(m_sourceBox->currentText()));
+        m_resultMetaValue->show();
+        if (m_resultDetailsToggle != nullptr) {
+            m_resultDetailsToggle->setVisible(false);
+            m_resultDetailsToggle->setChecked(false);
+        }
+    }
+
     if (!has_candidates) {
         m_candidateBox->clear();
         return;
@@ -1487,12 +1576,11 @@ void SetupDialog::refreshCandidateView() {
     m_candidateBox->blockSignals(true);
     m_candidateBox->clear();
     for (const core::TavernCandidate& candidate : m_candidates) {
-        m_candidateBox->addItem(QStringLiteral("%1 · 置信度 %2 · %3")
-                                    .arg(describe_relative(candidate.relative_path))
-                                    .arg(candidate.confidence)
-                                    .arg(candidate.kind == core::LayoutKind::kTavernInLauncher
-                                        ? QStringLiteral("SillyTavern 本体（上层有启动脚本）")
-                                        : QStringLiteral("SillyTavern 本体")));
+        QString label = describe_relative(candidate.relative_path);
+        if (!candidate.version.empty()) {
+            label += QStringLiteral(" (%1)").arg(text_from_utf8(candidate.version));
+        }
+        m_candidateBox->addItem(label);
     }
     m_selected_candidate = qBound(0, previous, static_cast<int>(m_candidates.size()) - 1);
     m_candidateBox->setCurrentIndex(m_selected_candidate);
@@ -1634,6 +1722,9 @@ void SetupDialog::cancelDetection() {
     m_profileError.clear();
     if (m_resultError != nullptr) {
         m_resultError->setText(QString());
+    }
+    if (m_stack->currentIndex() == 2) {
+        m_stack->setCurrentIndex(1);
     }
     updateNavigation();
 }

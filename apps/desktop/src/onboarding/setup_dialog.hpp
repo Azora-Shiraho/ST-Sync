@@ -180,6 +180,10 @@ private:
 
     QComboBox* m_candidateBox = nullptr;
     FormField* m_candidateField = nullptr;
+    Label* m_resultHeadline = nullptr;
+    Label* m_resultPathValue = nullptr;
+    Label* m_resultMetaValue = nullptr;
+    Button* m_resultDetailsToggle = nullptr;
     SelectableText* m_resultText = nullptr;
     Label* m_resultError = nullptr;
     Profile m_profile;
