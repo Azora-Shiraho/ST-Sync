@@ -30,12 +30,7 @@ QString grant_key(const QString& peer, const QString& instance) {
 std::shared_ptr<const LiveSourceDirectory> checked_tavern_root(const QString& dataRoot) {
     const QFileInfo info(dataRoot);
     if (!QDir::isAbsolutePath(dataRoot) || !info.isDir() || info.isSymLink()) return {};
-#ifdef _WIN32
-    if (QDir::cleanPath(dataRoot).compare(QDir::cleanPath(info.canonicalFilePath()), Qt::CaseInsensitive) != 0)
-        return {};
-#else
-    if (QDir::cleanPath(dataRoot) != QDir::cleanPath(info.canonicalFilePath())) return {};
-#endif
+    if (!sameWholeScopePath(dataRoot, info.canonicalFilePath())) return {};
     const fs::path absolute = path_from_utf8(dataRoot.toStdString()).lexically_normal();
     if (!absolute.is_absolute() || absolute == absolute.root_path()) return {};
     // New expected scope is the app's explicit data root; the leaf passed in
@@ -88,6 +83,21 @@ bool fail(QString* error, const QString& msg) {
     return false;
 }
 }  // namespace
+
+QString canonicalWholeDataRoot(const std::filesystem::path& instanceDirectory,
+                               const std::filesystem::path& dataDirectory) {
+    const auto effective = !dataDirectory.empty() ? dataDirectory : (instanceDirectory / "data");
+    return QDir::toNativeSeparators(
+        QFileInfo(QString::fromStdString(path_to_utf8(effective))).canonicalFilePath());
+}
+
+bool sameWholeScopePath(const QString& a, const QString& b) {
+#ifdef _WIN32
+    return QDir::cleanPath(a).compare(QDir::cleanPath(b), Qt::CaseInsensitive) == 0;
+#else
+    return QDir::cleanPath(a) == QDir::cleanPath(b);
+#endif
+}
 
 PairedWholeScopeStore::PairedWholeScopeStore(QString root)
     : m_root(QDir(root).filePath(QStringLiteral("paired-whole-scope-v1"))),

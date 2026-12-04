@@ -30,6 +30,11 @@ private:
     std::shared_ptr<NativeShareStore> m_grants;
 };
 
+// Centralized cross-platform path helpers for whole-instance data roots.
+QString canonicalWholeDataRoot(const std::filesystem::path& instanceDirectory,
+                               const std::filesystem::path& dataDirectory);
+bool sameWholeScopePath(const QString& a, const QString& b);
+
 // Canonical transfer namespace. Only an independently attested complete scope
 // may use this namespace; prefixing a legacy filtered list proves nothing.
 std::optional<std::string> fromWholeDataWirePath(std::string_view wire);

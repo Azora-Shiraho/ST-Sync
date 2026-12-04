@@ -67,6 +67,10 @@ class EmbeddedHostService : Service() {
         if (diagnosticMode) return START_NOT_STICKY
         if (intent?.action == EmbeddedHost.ACTION_CANCEL_TOOL) {
             runCatching { EmbeddedNode.requestStop() }
+            Handler(Looper.getMainLooper()).postDelayed({
+                stopSelf()
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }, 3000)
             stopSelf()
             return START_NOT_STICKY
         }

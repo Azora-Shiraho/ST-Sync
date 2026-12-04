@@ -205,8 +205,9 @@ object EmbeddedHost {
         val startedAt = android.os.SystemClock.elapsedRealtime()
         repeat(14_400) {
             val task = SetupTaskStore(context).get(taskId)
-            if (task?.cancelRequested == true) {
+            if (task?.cancelRequested == true || Thread.currentThread().isInterrupted) {
                 cancelTool(context)
+                waitForToolExit(context, 5_000L)
                 throw kotlinx.coroutines.CancellationException("依赖准备已取消")
             }
             if (resultFile.isFile) {
@@ -223,14 +224,39 @@ object EmbeddedHost {
                 }
                 if (!alive) error("依赖准备工具进程已退出，未生成完成回执")
             }
-            Thread.sleep(250)
+            try {
+                Thread.sleep(250)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                cancelTool(context)
+                waitForToolExit(context, 5_000L)
+                throw kotlinx.coroutines.CancellationException("依赖准备已取消")
+            }
         }
         cancelTool(context)
+        waitForToolExit(context, 5_000L)
         error("依赖准备超时，已停止相关任务")
     }
 
     fun cancelTool(context: Context) {
-        runCatching { context.startService(Intent(context, EmbeddedHostService::class.java).setAction(ACTION_CANCEL_TOOL)) }
+        runCatching {
+            context.startService(Intent(context, EmbeddedHostService::class.java).setAction(ACTION_CANCEL_TOOL))
+        }.onFailure { err ->
+            AppLogStore.record(context, "EmbeddedHost", AppLogLevel.WARNING, "cancelTool 启动取消服务失败: ${err.message}")
+        }
+    }
+
+    private fun waitForToolExit(context: Context, timeoutMs: Long) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            val manager = context.getSystemService(android.app.ActivityManager::class.java)
+            val alive = manager.runningAppProcesses.orEmpty().any {
+                it.processName == "${context.packageName}:tavern"
+            }
+            if (!alive) return
+            try { Thread.sleep(150) } catch (_: InterruptedException) { break }
+        }
+        AppLogStore.record(context, "EmbeddedHost", AppLogLevel.WARNING, "等待依赖工具进程退出超时（${timeoutMs}ms）")
     }
 
     private fun writeBaseline(context: Context, source: File, commit: String) {
@@ -321,6 +347,8 @@ object EmbeddedHost {
     fun snapshot(context: Context): RuntimeInstance {
         val store = RuntimeStore(context, "embedded")
         val previous = store.instance()
+        val expectedIntent = previous.intentVersion
+        val expectedGeneration = previous.generation
         val root = File(context.filesDir, "embedded")
         val desired = File(root, "desired-state").let { if (it.isFile) it.readText() else "stopped" }
         val process = context.getSystemService(android.app.ActivityManager::class.java).runningAppProcesses.orEmpty()
@@ -361,8 +389,25 @@ object EmbeddedHost {
             store.tasks().filter { it.operation == (if (http) "tavern.start" else "tavern.stop") && it.state in listOf("submitted", "running") }
                 .forEach { store.operation(it.operation, "succeeded", it.id) }
         }
-        store.update { it.copy(state = phase, httpReady = http,
-            processId = if (identity) pid else null, processStartTicks = if (identity) verifiedTicks else "") }
+        // Optimistic lock: skip writeback if a newer start/stop intent advanced intentVersion or generation
+        // while this observation was probing HTTP/process state.
+        var committed = false
+        store.update { current ->
+            if (current.intentVersion != expectedIntent || current.generation != expectedGeneration) {
+                current
+            } else {
+                committed = true
+                current.copy(
+                    state = phase,
+                    httpReady = http,
+                    processId = if (identity) pid else null,
+                    processStartTicks = if (identity) verifiedTicks else "",
+                )
+            }
+        }
+        if (!committed) {
+            return store.instance()
+        }
         return previous.copy(managed = File(root, "host.js").isFile, state = phase, desiredState = desired,
             processId = if (identity) pid else null, processStartTicks = if (identity) verifiedTicks else "", httpReady = http, host = "embedded", port = port)
     }

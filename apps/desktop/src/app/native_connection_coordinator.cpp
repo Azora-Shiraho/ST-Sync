@@ -27,7 +27,8 @@ NativeConnectionCoordinator::NativeConnectionCoordinator(QWidget& window, QObjec
     : QObject(parent), m_window(window), m_identityPath(identityPath.isEmpty()
         ? defaultIdentityPath() : std::move(identityPath)) {
     auto* timer = new QTimer(this);
-    timer->setInterval(100);
+    // Lease revocation is event-driven via runner/dialog/context signals; keep this timer as a lightweight fallback.
+    timer->setInterval(500);
     connect(timer, &QTimer::timeout, this, &NativeConnectionCoordinator::applyPendingContext);
     connect(timer, &QTimer::timeout, this, &NativeConnectionCoordinator::refreshWholeLease);
     connect(timer, &QTimer::timeout, this, [this] {
@@ -182,6 +183,8 @@ NativeConnectionDialog* NativeConnectionCoordinator::dialog() {
                 this, &NativeConnectionCoordinator::connectionStateChanged);
         connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
                 this, &NativeConnectionCoordinator::updatePairedSyncView);
+        connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
+                this, &NativeConnectionCoordinator::refreshWholeLease);
         connect(m_dialog, &NativeConnectionDialog::receiveLeaseFinished, this,
             [this](quint64 generation, const QVector<NativeTaskRecord>& records, bool cancelled) {
                 if (generation == 0 || generation != m_generation) return;
@@ -244,15 +247,11 @@ void NativeConnectionCoordinator::refreshWholeLease() {
     }
     const auto state=m_runner->status();
     const auto& spec=*m_runner->spec();
-    const auto effectiveDataDir = !spec.data_directory.empty()
-                                      ? spec.data_directory
-                                      : (spec.instance_directory / "data");
-    const auto currentRoot = QDir::toNativeSeparators(
-        QFileInfo(QString::fromStdString(path_to_utf8(effectiveDataDir))).canonicalFilePath());
+    const auto currentRoot = canonicalWholeDataRoot(spec.instance_directory, spec.data_directory);
     if (state.state!=InstanceState::kStopped || state.process_live || state.service_reachable ||
         state.generation!=m_wholeGeneration || state.intent_version!=m_wholeIntent ||
         QString::fromStdString(spec.instance_id)!=m_wholeInstance ||
-        currentRoot.compare(m_wholeRoot, Qt::CaseInsensitive)!=0) {
+        !sameWholeScopePath(currentRoot, m_wholeRoot)) {
         m_wholeLease->store(false);m_wholeRelease=true;
     }
 #endif
@@ -300,11 +299,7 @@ void NativeConnectionCoordinator::startWhole() {
         refreshWholeLease();
         if(!m_wholeJob||!m_wholeLease||!m_wholeLease->load()){
             const auto now=m_runner->status();
-            const auto effectiveDataDir = !expectedSpec.data_directory.empty()
-                                              ? expectedSpec.data_directory
-                                              : (expectedSpec.instance_directory / "data");
-            const auto root = QDir::toNativeSeparators(
-                QFileInfo(QString::fromStdString(path_to_utf8(effectiveDataDir))).canonicalFilePath());
+            const auto root = canonicalWholeDataRoot(expectedSpec.instance_directory, expectedSpec.data_directory);
             const auto instance=QString::fromStdString(expectedSpec.instance_id);
             const auto privateRoot=QDir(QFileInfo(m_identityPath).absolutePath()).filePath(QStringLiteral("whole-sync"));
             PairedWholeScopeStore grants(privateRoot);
@@ -549,7 +544,19 @@ void NativeConnectionCoordinator::setDeploymentContext(const Profile& profile, T
     if(m_wholeLease)m_wholeLease->store(false);
     if(m_wholeRunner)m_wholeRelease=true;
     if(m_dialog)m_dialog->invalidateCaptureAuthorization();
+    if (m_runner && m_runner != runner) {
+        disconnect(m_runner, &TavernRunner::state_changed, this, nullptr);
+        disconnect(m_runner, &TavernRunner::operation_finished, this, nullptr);
+    }
+    const bool runnerChanged = (m_runner != runner);
     m_profile = profile; m_runner = runner; m_contextPending = true;
+    if (runnerChanged && m_runner) {
+        connect(m_runner, &TavernRunner::state_changed, this,
+                &NativeConnectionCoordinator::refreshWholeLease);
+        connect(m_runner, &TavernRunner::operation_finished, this,
+                &NativeConnectionCoordinator::refreshWholeLease);
+    }
+    refreshWholeLease();
     applyPendingContext();
 }
 void NativeConnectionCoordinator::applyPendingContext() {

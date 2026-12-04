@@ -85,7 +85,7 @@ class InstanceBootstrapReceiver internal constructor(
     private var attempt: BootstrapAuthority.Attempt? = null
     private var jobId = ""
     private var current: BootstrapProtocol.Entry? = null
-    private var output: FileOutputStream? = null
+    private var output: java.io.BufferedOutputStream? = null
     private var hasher: MessageDigest? = null
     private var written = 0L
     private var sequence = 0
@@ -499,7 +499,7 @@ class InstanceBootstrapReceiver internal constructor(
         current = entry; written = 0; sequence = 0
         val partial = store.content(jobId, entry.id, true)
         require(root.usableSpace - job.scope.reserveBytes > entry.size) { "暂存剩余空间不足" }
-        output = FileOutputStream(partial, false); hasher = MessageDigest.getInstance("SHA-256")
+        output = java.io.BufferedOutputStream(FileOutputStream(partial, false), 64 * 1024); hasher = MessageDigest.getInstance("SHA-256")
         streamCounter = streamCounter % 4096 + 1; streamOwner = streamCounter
         val now = System.currentTimeMillis()
         if (state.value.phase != "receiving" || now - lastUiUpdateMs >= 150L) {

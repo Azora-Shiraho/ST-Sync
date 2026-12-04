@@ -560,34 +560,43 @@ class AndroidSetupManager(private val context: Context) {
             task.mirror.trimEnd('/') + "/" + official
         }
         val archive = File(context.cacheDir, "stsync-$id.zip")
-        update(id, "downloading", "download", "正在从 ${if (task.mirror.isBlank()) "GitHub" else "镜像"}获取酒馆源码")
-        download(id, url, archive)
-        checkCancelled(id)
-        run {
-            update(id, "downloading", "verify", "正在核对固定版本源码摘要")
-            require(sha256(archive).equals(manifest.getString("sourceDigest"), true)) {
-                "源码摘要不匹配，未启用下载内容。请更换镜像或重试。"
+        val stage = File(root, "prepare-$id")
+        try {
+            update(id, "downloading", "download", "正在从 ${if (task.mirror.isBlank()) "GitHub" else "镜像"}获取酒馆源码")
+            download(id, url, archive)
+            checkCancelled(id)
+            run {
+                update(id, "downloading", "verify", "正在核对固定版本源码摘要")
+                require(sha256(archive).equals(manifest.getString("sourceDigest"), true)) {
+                    "源码摘要不匹配，未启用下载内容。请更换镜像或重试。"
+                }
             }
+            stage.apply { deleteRecursively(); mkdirs() }
+            update(id, "importing", "extract", "正在校验并解压源码")
+            extractArchive(id, archive, stage)
+            archive.delete()
+            val selected = findSourceRoot(stage)
+            require(sha256(File(selected, "package-lock.json")).equals(manifest.getString("lockDigest"), true)) {
+                "源码依赖锁文件校验失败，未修改现有实例"
+            }
+            CandidateRuntimeAssets.load(context).applyToStaging(selected)
+            if (selected != stage) {
+                val normalized = File(root, "source-$id")
+                if (normalized.exists()) normalized.deleteRecursively()
+                require(selected.renameTo(normalized)) { "无法准备源码目录" }
+                stage.deleteRecursively()
+                store.update(id) { it.copy(stagingPath = normalized.absolutePath, commit = commit, verifiedSourceDigest = manifest.getString("sourceDigest")) }
+                return normalized
+            }
+            store.update(id) { it.copy(stagingPath = stage.absolutePath, commit = commit, verifiedSourceDigest = manifest.getString("sourceDigest")) }
+            return stage
+        } catch (err: Throwable) {
+            runCatching { archive.delete() }
+            runCatching { stage.deleteRecursively() }
+            throw err
+        } finally {
+            runCatching { if (archive.exists()) archive.delete() }
         }
-        val stage = File(root, "prepare-$id").apply { deleteRecursively(); mkdirs() }
-        update(id, "importing", "extract", "正在校验并解压源码")
-        extractArchive(id, archive, stage)
-        archive.delete()
-        val selected = findSourceRoot(stage)
-        require(sha256(File(selected, "package-lock.json")).equals(manifest.getString("lockDigest"), true)) {
-            "源码依赖锁文件校验失败，未修改现有实例"
-        }
-        CandidateRuntimeAssets.load(context).applyToStaging(selected)
-        if (selected != stage) {
-            val normalized = File(root, "source-$id")
-            if (normalized.exists()) normalized.deleteRecursively()
-            require(selected.renameTo(normalized)) { "无法准备源码目录" }
-            stage.deleteRecursively()
-            store.update(id) { it.copy(stagingPath = normalized.absolutePath, commit = commit, verifiedSourceDigest = manifest.getString("sourceDigest")) }
-            return normalized
-        }
-        store.update(id) { it.copy(stagingPath = stage.absolutePath, commit = commit, verifiedSourceDigest = manifest.getString("sourceDigest")) }
-        return stage
     }
 
     private fun canReuseVerifiedSource(task: SetupTask): Boolean {
@@ -887,6 +896,19 @@ class AndroidSetupManager(private val context: Context) {
         val npmHome = File(context.cacheDir, "npm-home").apply { mkdirs() }
         val npmCache = File(context.cacheDir, "npm-cache").apply { mkdirs() }
         val npmTmp = File(context.cacheDir, "npm-tmp").apply { mkdirs() }
+        // Enforce a 256 MiB cache quota so repeated npm installs cannot bloat app cache indefinitely.
+        runCatching {
+            val maxBytes = 256L * 1024L * 1024L
+            val currentBytes = npmCache.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            if (currentBytes > maxBytes) {
+                AppLogStore.record(context, "setup:$id", AppLogLevel.INFO,
+                    "[dependencies] npm-cache 超过配额（${currentBytes / (1024 * 1024)} MiB > 256 MiB），自动清理后重建")
+                npmCache.listFiles()?.forEach { it.deleteRecursively() }
+            }
+            npmTmp.listFiles()?.forEach { it.deleteRecursively() }
+        }.onFailure { err ->
+            AppLogStore.record(context, "setup:$id", AppLogLevel.WARNING, "[dependencies] 清理 npm 缓存失败: ${err.message}")
+        }
         val wrapper = File(setupRoot, "npm-runner.cjs")
         wrapper.writeText("""
             const fs=require('node:fs'),path=require('node:path');

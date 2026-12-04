@@ -260,6 +260,8 @@ fun EmbeddedSettingsPage(
         }
     }
 
+    var pendingTransition by remember { mutableStateOf<String?>(null) }
+    var pendingTransitionSince by remember { mutableStateOf(0L) }
     LaunchedEffect(operations.busy) {
         // Initial work waits for an idle operation gate. Failure is retried only
         // through the visible action, never by the ordinary observation poll.
@@ -267,6 +269,8 @@ fun EmbeddedSettingsPage(
             retryStartupRecovery()
         }
     }
+    // Single unified observation loop: adapts to 350ms during start/stop transitions and 1000ms at rest,
+    // avoiding competing probes overwriting fresh transition state.
     LaunchedEffect(Unit) {
         while (true) {
             if (!operations.recoveryChecking) {
@@ -279,7 +283,14 @@ fun EmbeddedSettingsPage(
                         runtimeTasks = observed.runtimeTasks
                         sourceReadPermissionValid = observed.sourceReadPermission
                         refreshSetupHistory()
-                        if (!operations.busy) status = when (observed.instance.state) {
+                        val cur = observed.instance.state
+                        val target = pendingTransition
+                        if ((target == "starting" && cur in setOf("ready", "waiting_recovery")) ||
+                            (target == "stopping" && cur == "stopped") ||
+                            (target != null && System.currentTimeMillis() - pendingTransitionSince > 22_000L)) {
+                            pendingTransition = null
+                        }
+                        if (!operations.busy) status = when (cur) {
                             "ready" -> "正在运行"
                             "stopped" -> if (observed.instance.managed) "已停止" else "尚未设置"
                             "not_prepared" -> "尚未准备"
@@ -298,7 +309,9 @@ fun EmbeddedSettingsPage(
                     }
                 }
             }
-            delay(1000)
+            val fastPoll = pendingTransition != null || operations.busy ||
+                instance?.state in setOf("starting", "stopping")
+            delay(if (fastPoll) 350L else 1000L)
         }
     }
 
@@ -465,30 +478,6 @@ fun EmbeddedSettingsPage(
                     },
                 )
             } else {
-                var pendingTransition by remember { mutableStateOf<String?>(null) }
-                LaunchedEffect(instance?.state) {
-                    val cur = instance?.state
-                    if ((pendingTransition == "starting" && cur in setOf("ready", "waiting_recovery")) ||
-                        (pendingTransition == "stopping" && cur == "stopped")) {
-                        pendingTransition = null
-                    }
-                }
-                LaunchedEffect(pendingTransition) {
-                    val target = pendingTransition ?: return@LaunchedEffect
-                    repeat(60) {
-                        kotlinx.coroutines.delay(350L)
-                        val snap = runCatching { withContext(Dispatchers.IO) { EmbeddedHost.snapshot(context) } }.getOrNull()
-                        if (snap != null) {
-                            instance = snap
-                            if ((target == "starting" && snap.state in setOf("ready", "waiting_recovery")) ||
-                                (target == "stopping" && snap.state == "stopped")) {
-                                pendingTransition = null
-                                return@LaunchedEffect
-                            }
-                        }
-                    }
-                    pendingTransition = null
-                }
                 val isStarting = instance?.state == "starting" || pendingTransition == "starting"
                 val isStopping = instance?.state == "stopping" || pendingTransition == "stopping"
                 val isTransitioning = isStarting || isStopping || operations.busy
@@ -517,6 +506,7 @@ fun EmbeddedSettingsPage(
                             activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
                         } else {
                             pendingTransition = "starting"
+                            pendingTransitionSince = System.currentTimeMillis()
                             operations.busy = true
                             scope.launch {
                                 try { withContext(Dispatchers.IO) { EmbeddedHost.start(context) } }
@@ -532,6 +522,7 @@ fun EmbeddedSettingsPage(
                     secondaryEnabled = !isTransitioning,
                     onSecondaryAction = if (isRunning || isStopping) ({
                         pendingTransition = "stopping"
+                        pendingTransitionSince = System.currentTimeMillis()
                         operations.busy = true
                         scope.launch {
                             try { withContext(Dispatchers.IO) { EmbeddedHost.stop(context) } }

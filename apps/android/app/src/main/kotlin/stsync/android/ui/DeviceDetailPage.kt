@@ -29,9 +29,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import stsync.android.NativeNode
 import stsync.android.NativePush
 
@@ -48,17 +52,36 @@ fun DeviceDetailPage(
     val status by node.status.collectAsState()
     val push by node.push.stateFlow.collectAsState()
     val palette = LocalGlassPalette.current
+    val scope = rememberCoroutineScope()
     val connected = status.connectedPeer == peer
     var confirmRemove by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     var aliasDraft by remember { mutableStateOf("") }
     var shareError by remember { mutableStateOf<String?>(null) }
+    var shareBusy by remember { mutableStateOf(false) }
     val displayName = remember(status.sharesRevision, peer) { node.peerName(peer) }
+
+    fun runShareIo(fallbackError: String?, block: () -> Boolean) {
+        if (shareBusy) return
+        shareBusy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { block() }
+            }
+            shareError = when {
+                result.isFailure -> fallbackError ?: "操作失败，请稍后重试。"
+                result.getOrDefault(false) -> null
+                else -> fallbackError
+            }
+            shareBusy = false
+        }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
-            shareError = runCatching { node.shareFolder(peer, uri) }.exceptionOrNull()?.let {
-                "无法访问此文件夹。请选择手机本地存储中的文件夹，并允许读取。"
+            runShareIo("无法访问此文件夹。请选择手机本地存储中的文件夹，并允许读取。") {
+                node.shareFolder(peer, uri)
+                true
             }
         }
     }
@@ -111,10 +134,12 @@ fun DeviceDetailPage(
                         color = palette.textSecondary,
                     )
                 }
-                StateChip(
-                    text = if (connected) "已连接" else "已断开",
-                    tone = if (connected) StatusTone.Connected else StatusTone.Idle,
-                )
+                if (connected) {
+                    StateChip(
+                        text = "已连接",
+                        tone = StatusTone.Connected,
+                    )
+                }
             }
             GlassPrimaryButton(
                 text = "从这台电脑初始化酒馆",
@@ -130,21 +155,20 @@ fun DeviceDetailPage(
                     title = "允许双向同步",
                     onClick = {
                         if (permitted) {
-                            node.revokeWholeTavern(peer)
-                            shareError = null
+                            runShareIo(null) { node.revokeWholeTavern(peer); true }
                         } else {
-                            shareError = if (node.grantWholeTavernAfterConsent(peer)) null else "请先连接电脑并准备本机酒馆"
+                            runShareIo("请先连接电脑并准备本机酒馆") { node.grantWholeTavernAfterConsent(peer) }
                         }
                     },
                     trailing = {
                         Switch(
                             checked = permitted,
+                            enabled = !shareBusy,
                             onCheckedChange = { enable ->
                                 if (!enable) {
-                                    node.revokeWholeTavern(peer)
-                                    shareError = null
+                                    runShareIo(null) { node.revokeWholeTavern(peer); true }
                                 } else {
-                                    shareError = if (node.grantWholeTavernAfterConsent(peer)) null else "请先连接电脑并准备本机酒馆"
+                                    runShareIo("请先连接电脑并准备本机酒馆") { node.grantWholeTavernAfterConsent(peer) }
                                 }
                             },
                             colors = SwitchDefaults.colors(
@@ -190,14 +214,14 @@ fun DeviceDetailPage(
                 ListRow(
                     title = "共享内置酒馆资料",
                     onClick = {
-                        shareError = runCatching { node.shareEmbeddedData(peer) }.exceptionOrNull()?.let { "请先准备本机酒馆" }
+                        runShareIo("请先准备本机酒馆") { node.shareEmbeddedData(peer); true }
                     },
                 )
                 RowDivider()
                 ListRow(
                     title = "作为电脑初始化来源",
                     onClick = {
-                        shareError = runCatching { node.shareEmbeddedSetup(peer) }.exceptionOrNull()?.let { "请先准备本机酒馆" }
+                        runShareIo("请先准备本机酒馆") { node.shareEmbeddedSetup(peer); true }
                     },
                 )
                 RowDivider()
@@ -214,7 +238,7 @@ fun DeviceDetailPage(
                     ListRow(
                         title = "停止共享",
                         onClick = {
-                            shareError = runCatching { node.removeShare(peer) }.exceptionOrNull()?.let { "未能停止共享" }
+                            runShareIo("未能停止共享") { node.removeShare(peer); true }
                         },
                         danger = true,
                     )
