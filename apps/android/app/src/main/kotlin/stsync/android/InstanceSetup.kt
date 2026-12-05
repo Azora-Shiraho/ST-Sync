@@ -415,9 +415,14 @@ class AndroidSetupManager(private val context: Context) {
                 )
             }
             EmbeddedHost.configure(context, browserStateStage)
-            update(id, "succeeded", "complete", if (task.source == "folder")
-                "酒馆运行副本已准备；来源未提供内容快照证明，未知长度无法排除截断"
-                else "酒馆源码、依赖和运行位置已核验")
+            val completionDetail = when {
+                task.operation == "update" -> "酒馆已更新完成"
+                task.source == "folder" -> "本地酒馆已导入完成"
+                task.source == BOOTSTRAP_SOURCE -> "电脑酒馆已导入完成"
+                task.source == "bundled" -> "随包酒馆已准备完成"
+                else -> "酒馆已安装完成"
+            }
+            update(id, "succeeded", "complete", completionDetail)
             finishCommittedSwitch(File(root, "recovery/$id"))
             if (task.source == BOOTSTRAP_SOURCE) {
                 runCatching {

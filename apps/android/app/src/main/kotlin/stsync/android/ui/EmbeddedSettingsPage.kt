@@ -94,7 +94,7 @@ fun EmbeddedSettingsPage(
         }
     }
     fun returnToParent() {
-        if (page == "setup" && setupFlow.step == FirstSetupStep.Confirm) {
+        if (page == "setup" && (setupFlow.step == FirstSetupStep.Confirm || setupFlow.step == FirstSetupStep.Guide)) {
             val scanning = operations.safSelection.scanning
             operations.safScanJob?.cancel()
             operations.safScanJob = null
@@ -115,7 +115,10 @@ fun EmbeddedSettingsPage(
             onBack()
         }
     }
-    BackHandler(enabled = pageStack.size > 1 || (page == "setup" && setupFlow.step == FirstSetupStep.Confirm && enteredConfirmFromSource), onBack = ::returnToParent)
+    BackHandler(
+        enabled = pageStack.size > 1 || (page == "setup" && (setupFlow.step == FirstSetupStep.Confirm || setupFlow.step == FirstSetupStep.Guide) && enteredConfirmFromSource),
+        onBack = ::returnToParent,
+    )
     var status by remember { mutableStateOf("正在检查") }
     var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
     var runtimeTasks by remember { mutableStateOf(emptyList<RuntimeTask>()) }
@@ -394,7 +397,8 @@ fun EmbeddedSettingsPage(
             downloadSource = githubMirror.ifBlank { "GitHub 官方源（应用已验证的版本）" },
             dependencySource = npmRegistry.ifBlank { "npm 官方源" },
             onStateChange = { next ->
-                if (setupFlow.step == FirstSetupStep.Source && next.step == FirstSetupStep.Confirm) {
+                if (setupFlow.step == FirstSetupStep.Source &&
+                    (next.step == FirstSetupStep.Guide || next.step == FirstSetupStep.Confirm)) {
                     enteredConfirmFromSource = true
                 }
                 setupFlow = next
@@ -448,7 +452,11 @@ fun EmbeddedSettingsPage(
             onDownloadSettings = ::openDownloadSettings,
             onComputerInfo = {
                 operations.notice = ""
-                pushPage("computer")
+                if (SetupGuideStore.isDismissed(context.applicationContext, "computer")) {
+                    pushPage("computer")
+                } else {
+                    pushPage("computer_guide")
+                }
             },
             hasBundledTavern = hasBundledTavern,
             onPrepareBundled = ::prepareBundledTavern,
@@ -460,6 +468,19 @@ fun EmbeddedSettingsPage(
                 if (!operations.recoveryChecked) StartupRecoveryNotice(operations, ::retryStartupRecovery)
                 else SectionCaption("正在读取酒馆状态，请稍候…")
             },
+        )
+    } else if (visiblePage == "computer_guide") {
+        SetupGuidePage(
+            guideKey = "computer",
+            replacingInstance = instance?.managed == true,
+            onContinue = {
+                if (pageStack.isNotEmpty() && pageStack.last() == "computer_guide") {
+                    pageStack[pageStack.lastIndex] = "computer"
+                } else {
+                    pushPage("computer")
+                }
+            },
+            onBack = ::returnToParent,
         )
     } else {
     GlassScaffold(
@@ -511,7 +532,14 @@ fun EmbeddedSettingsPage(
                     description = "",
                     glyph = SetupGlyph.Sync,
                     enabled = readyForSetup || bootstrapBusy,
-                    onClick = { operations.notice = ""; pushPage("computer") },
+                    onClick = {
+                        operations.notice = ""
+                        if (bootstrapBusy || SetupGuideStore.isDismissed(context.applicationContext, "computer")) {
+                            pushPage("computer")
+                        } else {
+                            pushPage("computer_guide")
+                        }
+                    },
                     recommended = true,
                 )
                 SetupChoice(
@@ -521,7 +549,8 @@ fun EmbeddedSettingsPage(
                     enabled = readyForSetup,
                     onClick = {
                         enteredConfirmFromSource = false
-                        setupFlow = FirstSetupState().choose(FirstSetupSource.Network)
+                        val showGuide = !SetupGuideStore.isDismissed(context.applicationContext, FirstSetupSource.Network.guideKey)
+                        setupFlow = FirstSetupState().choose(FirstSetupSource.Network, showGuide = showGuide)
                         operations.notice = ""
                         pushPage("setup")
                     },
@@ -533,7 +562,8 @@ fun EmbeddedSettingsPage(
                     enabled = readyForSetup,
                     onClick = {
                         enteredConfirmFromSource = false
-                        setupFlow = FirstSetupState().choose(FirstSetupSource.Folder)
+                        val showGuide = !SetupGuideStore.isDismissed(context.applicationContext, FirstSetupSource.Folder.guideKey)
+                        setupFlow = FirstSetupState().choose(FirstSetupSource.Folder, showGuide = showGuide)
                         operations.notice = ""
                         pushPage("setup")
                     },
@@ -546,7 +576,8 @@ fun EmbeddedSettingsPage(
                         enabled = readyForSetup,
                         onClick = {
                             enteredConfirmFromSource = false
-                            setupFlow = FirstSetupState().choose(FirstSetupSource.Bundled)
+                            val showGuide = !SetupGuideStore.isDismissed(context.applicationContext, FirstSetupSource.Bundled.guideKey)
+                            setupFlow = FirstSetupState().choose(FirstSetupSource.Bundled, showGuide = showGuide)
                             operations.notice = ""
                             pushPage("setup")
                         },
