@@ -252,12 +252,19 @@ public:
                                 lay->setSpacing(theme.scaled(14.0));
                             }
                             if (auto* mainLabel = box->findChild<QLabel*>(QStringLiteral("qt_msgbox_label"))) {
-                                mainLabel->setMinimumWidth(theme.scaled(280.0));
                                 mainLabel->setWordWrap(true);
+                                mainLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
                             }
                             if (auto* infoLabel = box->findChild<QLabel*>(QStringLiteral("qt_msgbox_informativelabel"))) {
                                 infoLabel->setWordWrap(true);
+                                infoLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
                             }
+                            box->setMinimumWidth(theme.scaled(380.0));
+                            if (QLayout* lay = box->layout()) {
+                                lay->invalidate();
+                                lay->activate();
+                            }
+                            box->adjustSize();
                         }
 
                         for (QAbstractButton* btn : box->buttons()) {
@@ -836,15 +843,21 @@ QString Theme::styleSheet() const {
                  .arg(scaled(13.0));
     sheet += QStringLiteral("QMessageBox QPushButton:hover { background: %1; border-color: %2; }\n")
                  .arg(hex(t.hover), hex(t.borderStrong));
-    sheet += QStringLiteral("QMessageBox QPushButton:focus { outline: none; }\n");
-    sheet += QStringLiteral("QMessageBox QPushButton[stsyncRole=\"primary\"] { background: %1;"
-                            " color: %2; border: none; font-weight: 600; }\n")
+    sheet += QStringLiteral("QMessageBox QPushButton:default, QMessageBox QPushButton:focus {"
+                            " border: 1px solid %1; outline: none; }\n")
+                 .arg(hex(t.border));
+    sheet += QStringLiteral("QMessageBox QPushButton[stsyncRole=\"primary\"],"
+                            " QMessageBox QPushButton[stsyncRole=\"primary\"]:default,"
+                            " QMessageBox QPushButton[stsyncRole=\"primary\"]:focus { background: %1;"
+                            " color: %2; border: none; font-weight: 600; outline: none; }\n")
                  .arg(hex(t.accent), hex(t.textOnAccent));
     sheet += QStringLiteral("QMessageBox QPushButton[stsyncRole=\"primary\"]:hover {"
                             " background: %1; }\n")
                  .arg(hex(t.accentHover));
-    sheet += QStringLiteral("QMessageBox QPushButton[stsyncRole=\"danger\"] { background: %1;"
-                            " color: #ffffff; border: none; font-weight: 600; }\n")
+    sheet += QStringLiteral("QMessageBox QPushButton[stsyncRole=\"danger\"],"
+                            " QMessageBox QPushButton[stsyncRole=\"danger\"]:default,"
+                            " QMessageBox QPushButton[stsyncRole=\"danger\"]:focus { background: %1;"
+                            " color: #ffffff; border: none; font-weight: 600; outline: none; }\n")
                  .arg(hex(t.danger));
     sheet += QStringLiteral("QMessageBox QPushButton[stsyncRole=\"danger\"]:hover {"
                             " background: %1; }\n")
