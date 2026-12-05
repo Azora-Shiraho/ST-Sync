@@ -15,7 +15,8 @@ enum class ColorPreset(
     Indigo("indigo", "月白靛蓝", Color(0xFF3A5699), Color(0xFF7EA0E8)),
     Sage("sage", "青瓷苔绿", Color(0xFF236B58), Color(0xFF5AC8A8)),
     Terracotta("terracotta", "陶土琥珀", Color(0xFFB85035), Color(0xFFEC8B6F)),
-    Graphite("graphite", "极简石墨", Color(0xFF22252A), Color(0xFFE4E6EB));
+    Graphite("graphite", "极简石墨", Color(0xFF22252A), Color(0xFFE4E6EB)),
+    ClaudeCode("claude-code", "Claude Code", Color(0xFFD97757), Color(0xFFDE7356));
 
     companion object {
         fun fromKey(key: String): ColorPreset = entries.firstOrNull { it.key == key } ?: Default
@@ -179,5 +180,42 @@ fun paletteForPreset(preset: ColorPreset, dark: Boolean): GlassPalette = when (p
         switchOnTrack = Color(0xFFE4E6EB),
         switchOffTrack = Color(0xFF353940),
         switchThumb = Color(0xFF14161A),
+    )
+    ColorPreset.ClaudeCode -> if (!dark) GlassPalette.Light.copy(
+        backgroundTop = Color(0xFFFAF9F5),
+        backgroundBottom = Color(0xFFFAF9F5),
+        solidBackground = Color(0xFFFAF9F5),
+        solidSurface = Color(0xFFFFFFFF),
+        hairline = Color(0x1F141413),
+        textPrimary = Color(0xFF141413),
+        textSecondary = Color(0xFF5E5D59),
+        accent = Color(0xFFD97757),
+        onAccent = Color(0xFFFFFFFF),
+        success = Color(0xFF2F7D57),
+        warning = Color(0xFFC47B1B),
+        danger = Color(0xFFC8433A),
+        disabledBg = Color(0xFFEEECE5),
+        disabledText = Color(0xFFA6A49D),
+        switchOnTrack = Color(0xFFD97757),
+        switchOffTrack = Color(0xFFDEDBD2),
+        switchThumb = Color(0xFFFFFFFF),
+    ) else GlassPalette.Dark.copy(
+        backgroundTop = Color(0xFF191918),
+        backgroundBottom = Color(0xFF191918),
+        solidBackground = Color(0xFF191918),
+        solidSurface = Color(0xFF242422),
+        hairline = Color(0x1FF0EFEA),
+        textPrimary = Color(0xFFF0EFEA),
+        textSecondary = Color(0xFF9E9C94),
+        accent = Color(0xFFDE7356),
+        onAccent = Color(0xFF191412),
+        success = Color(0xFF62C48C),
+        warning = Color(0xFFE6AC4E),
+        danger = Color(0xFFF06A63),
+        disabledBg = Color(0xFF2A2A27),
+        disabledText = Color(0xFF6B6A64),
+        switchOnTrack = Color(0xFFDE7356),
+        switchOffTrack = Color(0xFF3A3A36),
+        switchThumb = Color(0xFF191412),
     )
 }

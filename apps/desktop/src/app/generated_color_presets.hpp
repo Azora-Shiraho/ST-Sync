@@ -17,9 +17,10 @@ enum class ColorPreset {
     kSage,
     kTerracotta,
     kGraphite,
+    kClaudeCode,
 };
 
-inline constexpr int kColorPresetCount = 5;
+inline constexpr int kColorPresetCount = 6;
 
 struct ColorPresetMeta {
     ColorPreset preset;
@@ -42,6 +43,7 @@ inline const std::array<ColorPresetMeta, kColorPresetCount>& colorPresetCatalog(
         {ColorPreset::kSage, "sage", "青瓷苔绿", QColor(0xF3, 0xF6, 0xF4), QColor(0x0D, 0x14, 0x12), QColor(0x23, 0x6B, 0x58), QColor(0x5A, 0xC8, 0xA8), "#2E856E", "#236B58", "#FFFFFF", "#4BA38B"},
         {ColorPreset::kTerracotta, "terracotta", "陶土琥珀", QColor(0xF7, 0xF2, 0xEC), QColor(0x16, 0x11, 0x10), QColor(0xB8, 0x50, 0x35), QColor(0xEC, 0x8B, 0x6F), "#CC5F42", "#B85035", "#FFF9F5", ""},
         {ColorPreset::kGraphite, "graphite", "极简石墨", QColor(0xF4, 0xF4, 0xF6), QColor(0x11, 0x12, 0x14), QColor(0x22, 0x25, 0x2A), QColor(0xE4, 0xE6, 0xEB), "#1F242D", "#1F242D", "#34D399", "#475569"},
+        {ColorPreset::kClaudeCode, "claude-code", "Claude Code", QColor(0xFA, 0xF9, 0xF5), QColor(0x19, 0x19, 0x18), QColor(0xD9, 0x77, 0x57), QColor(0xDE, 0x73, 0x56), "#E28263", "#D97757", "#FAF9F5", ""},
     }};
     return kCatalog;
 }
@@ -226,6 +228,55 @@ inline void applyGeneratedPresetColors(ThemeTokens& t, ColorPreset preset, bool 
                 t.success = QColor(0x47, 0xCE, 0x96);
                 t.warning = QColor(0xF0, 0xB4, 0x4C);
                 t.danger = QColor(0xFF, 0x6D, 0x72);
+                t.focus = t.accent;
+            }
+            break;
+        case ColorPreset::kClaudeCode:
+            if (!dark) {
+                t.window = QColor(0xFA, 0xF9, 0xF5);
+                t.sidebar = QColor(0xF2, 0xEF, 0xE9);
+                t.toolbar = QColor(0xFA, 0xF9, 0xF5);
+                t.surface = QColor(0xFF, 0xFF, 0xFF);
+                t.surfaceRaised = QColor(0xFF, 0xFF, 0xFF);
+                t.surfaceSunken = QColor(0xEC, 0xE9, 0xE1);
+                t.border = QColor(0x14, 0x14, 0x13, 31);
+                t.borderStrong = QColor(0x14, 0x14, 0x13, 56);
+                t.textPrimary = QColor(0x14, 0x14, 0x13);
+                t.textSecondary = QColor(0x5E, 0x5D, 0x59);
+                t.textDisabled = QColor(0xA6, 0xA4, 0x9D);
+                t.textOnAccent = QColor(0xFF, 0xFF, 0xFF);
+                t.accent = QColor(0xD9, 0x77, 0x57);
+                t.accentHover = QColor(0xC8, 0x66, 0x46);
+                t.accentPressed = QColor(0xB4, 0x55, 0x37);
+                t.accentSoft = QColor(0xD9, 0x77, 0x57, 31);
+                t.selection = QColor(0xD9, 0x77, 0x57, 41);
+                t.success = QColor(0x2F, 0x7D, 0x57);
+                t.warning = QColor(0xC4, 0x7B, 0x1B);
+                t.danger = QColor(0xC8, 0x43, 0x3A);
+                t.info = QColor(0xD9, 0x77, 0x57);
+                t.focus = t.accent;
+            } else {
+                t.window = QColor(0x19, 0x19, 0x18);
+                t.sidebar = QColor(0x14, 0x14, 0x13);
+                t.toolbar = QColor(0x1E, 0x1E, 0x1C);
+                t.surface = QColor(0x24, 0x24, 0x22);
+                t.surfaceRaised = QColor(0x2C, 0x2C, 0x29);
+                t.surfaceSunken = QColor(0x14, 0x14, 0x13);
+                t.border = QColor(0xF0, 0xEF, 0xEA, 31);
+                t.borderStrong = QColor(0xF0, 0xEF, 0xEA, 56);
+                t.textPrimary = QColor(0xF0, 0xEF, 0xEA);
+                t.textSecondary = QColor(0x9E, 0x9C, 0x94);
+                t.textDisabled = QColor(0x66, 0x65, 0x5F);
+                t.textOnAccent = QColor(0x19, 0x14, 0x12);
+                t.accent = QColor(0xDE, 0x73, 0x56);
+                t.accentHover = QColor(0xE8, 0x88, 0x6E);
+                t.accentPressed = QColor(0xC9, 0x60, 0x44);
+                t.accentSoft = QColor(0xDE, 0x73, 0x56, 46);
+                t.selection = QColor(0xDE, 0x73, 0x56, 61);
+                t.success = QColor(0x62, 0xC4, 0x8C);
+                t.warning = QColor(0xE6, 0xAC, 0x4E);
+                t.danger = QColor(0xF0, 0x6A, 0x63);
+                t.info = QColor(0xDE, 0x73, 0x56);
                 t.focus = t.accent;
             }
             break;

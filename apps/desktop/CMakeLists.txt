@@ -336,12 +336,14 @@ if(Python3_FOUND)
     set(STSYNC_THEME_MANIFEST "${CMAKE_SOURCE_DIR}/design/themes/presets.json")
     set(STSYNC_THEME_GEN_SCRIPT "${CMAKE_SOURCE_DIR}/tools/scripts/gen_themes.py")
     set(STSYNC_THEME_GENERATED "${CMAKE_CURRENT_SOURCE_DIR}/src/app/generated_color_presets.hpp")
-    add_custom_target(stsync_generate_themes
+    add_custom_command(
+        OUTPUT "${STSYNC_THEME_GENERATED}"
         COMMAND "${Python3_EXECUTABLE}" "${STSYNC_THEME_GEN_SCRIPT}" --desktop
-        BYPRODUCTS "${STSYNC_THEME_GENERATED}"
         DEPENDS "${STSYNC_THEME_MANIFEST}" "${STSYNC_THEME_GEN_SCRIPT}"
         COMMENT "Syncing Desktop color presets from design/themes/presets.json"
         VERBATIM)
+    add_custom_target(stsync_generate_themes
+        DEPENDS "${STSYNC_THEME_GENERATED}")
 endif()
 
 # MANUAL_FINALIZATION: the finalization call at the end of this file is the only

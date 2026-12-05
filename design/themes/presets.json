@@ -276,6 +276,73 @@
         "switchOffTrack": "#353940",
         "switchThumb": "#14161A"
       }
+    },
+    {
+      "id": "ClaudeCode",
+      "key": "claude-code",
+      "label": "Claude Code",
+      "tray": {
+        "bgTop": "#E28263",
+        "bgBottom": "#D97757",
+        "fg": "#FAF9F5",
+        "border": ""
+      },
+      "light": {
+        "window": "#FAF9F5",
+        "sidebar": "#F2EFE9",
+        "toolbar": "#FAF9F5",
+        "surface": "#FFFFFF",
+        "surfaceRaised": "#FFFFFF",
+        "surfaceSunken": "#ECE9E1",
+        "border": "#1F141413",
+        "borderStrong": "#38141413",
+        "textPrimary": "#141413",
+        "textSecondary": "#5E5D59",
+        "textDisabled": "#A6A49D",
+        "textOnAccent": "#FFFFFF",
+        "accent": "#D97757",
+        "accentHover": "#C86646",
+        "accentPressed": "#B45537",
+        "accentSoft": "#1FD97757",
+        "selection": "#29D97757",
+        "success": "#2F7D57",
+        "warning": "#C47B1B",
+        "danger": "#C8433A",
+        "info": "#D97757",
+        "disabledBg": "#EEECE5",
+        "disabledText": "#A6A49D",
+        "switchOnTrack": "#D97757",
+        "switchOffTrack": "#DEDBD2",
+        "switchThumb": "#FFFFFF"
+      },
+      "dark": {
+        "window": "#191918",
+        "sidebar": "#141413",
+        "toolbar": "#1E1E1C",
+        "surface": "#242422",
+        "surfaceRaised": "#2C2C29",
+        "surfaceSunken": "#141413",
+        "border": "#1FF0EFEA",
+        "borderStrong": "#38F0EFEA",
+        "textPrimary": "#F0EFEA",
+        "textSecondary": "#9E9C94",
+        "textDisabled": "#66655F",
+        "textOnAccent": "#191412",
+        "accent": "#DE7356",
+        "accentHover": "#E8886E",
+        "accentPressed": "#C96044",
+        "accentSoft": "#2EDE7356",
+        "selection": "#3DDE7356",
+        "success": "#62C48C",
+        "warning": "#E6AC4E",
+        "danger": "#F06A63",
+        "info": "#DE7356",
+        "disabledBg": "#2A2A27",
+        "disabledText": "#6B6A64",
+        "switchOnTrack": "#DE7356",
+        "switchOffTrack": "#3A3A36",
+        "switchThumb": "#191412"
+      }
     }
   ]
 }
