@@ -375,6 +375,7 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     m_nativeButton = new Button(QStringLiteral("连接手机"), this);
     m_nativeButton->setObjectName("nativeConnectionEntry");
     m_nativeButton->setVariant(Button::Variant::kPrimary);
+    m_nativeButton->setIcon(Icon::kPhone);
     m_nativeButton->setEnabled(false);
     connect(m_nativeButton, &QAbstractButton::clicked, this, [this] {
         if (m_controller && m_controller->busy()) return;
@@ -786,7 +787,7 @@ void SyncPage::refreshPairedSyncView() {
     } else if (status.isEmpty()) {
         switch (phase) {
         case Phase::kUnavailable:
-        case Phase::kReady: status = QStringLiteral("同步电脑与手机的酒馆资料，确认后会自动停止两端酒馆。"); break;
+        case Phase::kReady: status.clear(); break;
         case Phase::kChecking: status = QStringLiteral("正在检查文件…"); break;
         case Phase::kConflicts: status = QStringLiteral("选择每个冲突文件要保留的一侧"); break;
         case Phase::kApplying: status = QStringLiteral("正在同步…"); break;
@@ -983,49 +984,50 @@ QWidget* SyncPage::buildHomeView() {
     auto* rowLayout = new QHBoxLayout(row);
     rowLayout->setContentsMargins(0, 0, 0, 0);
     rowLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_homeDeviceLabel = new Label(QStringLiteral("手机同步"), TextRole::kTitle, row);
+    m_homeDeviceLabel = new Label(QStringLiteral("未连接手机"), TextRole::kSection, row);
     rowLayout->addWidget(m_homeDeviceLabel);
     m_connectionPill = new StatusPill(row);
-    m_connectionPill->setStatus(Icon::kLink, QStringLiteral("未连接"), StatusPill::Tone::kNeutral);
+    m_connectionPill->hide();
     rowLayout->addWidget(m_connectionPill, 0, Qt::AlignVCenter);
     rowLayout->addStretch(1);
     m_nativeButton->setParent(row);
     rowLayout->addWidget(m_nativeButton, 0, Qt::AlignVCenter);
     deviceBody->addWidget(row);
-    layout->insertWidget(qMax(0, layout->count() - 1), deviceCard);
 
-    auto* pairedCard = new Card(home);
-    pairedCard->setElevated(true);
-    m_livePairedSyncView = pairedCard;
-    pairedCard->setObjectName(QStringLiteral("livePairedSyncView"));
-    auto* pairedLayout = pairedCard->body();
+    auto* pairedSection = new QWidget(deviceCard);
+    m_livePairedSyncView = pairedSection;
+    pairedSection->setObjectName(QStringLiteral("livePairedSyncView"));
+    auto* pairedLayout = new QVBoxLayout(pairedSection);
+    pairedLayout->setContentsMargins(0, 0, 0, 0);
+    pairedLayout->setSpacing(theme.scaled(t.spaceMd));
+    pairedLayout->addWidget(new Divider(pairedSection));
 
-    auto* pairedHeader = new QWidget(pairedCard);
+    auto* pairedHeader = new QWidget(pairedSection);
     auto* pairedHeaderLayout = new QHBoxLayout(pairedHeader);
     pairedHeaderLayout->setContentsMargins(0, 0, 0, 0);
     pairedHeaderLayout->setSpacing(theme.scaled(t.spaceSm));
-    pairedHeaderLayout->addWidget(new Label(QStringLiteral("双向同步"), TextRole::kTitle, pairedHeader));
+    pairedHeaderLayout->addWidget(new Label(QStringLiteral("双向同步"), TextRole::kSection, pairedHeader));
     pairedHeaderLayout->addStretch(1);
     m_pairedSyncPill = new StatusPill(pairedHeader);
     m_pairedSyncPill->hide();
     pairedHeaderLayout->addWidget(m_pairedSyncPill, 0, Qt::AlignVCenter);
     pairedLayout->addWidget(pairedHeader);
 
-    m_pairedSyncStatus = new Label(QString(), TextRole::kBody, pairedCard);
+    m_pairedSyncStatus = new Label(QString(), TextRole::kBody, pairedSection);
     m_pairedSyncStatus->setObjectName(QStringLiteral("livePairedSyncStatus"));
     m_pairedSyncStatus->setTextFormat(Qt::PlainText);
     m_pairedSyncStatus->setWordWrap(true);
+    m_pairedSyncStatus->hide();
     pairedLayout->addWidget(m_pairedSyncStatus);
 
-    auto* homeSyncActions = new QWidget(pairedCard);
-    auto* homeSyncActionsLayout = new FlowLayout(homeSyncActions);
-    homeSyncActionsLayout->setContentsMargins(0, 0, 0, 0);
-    homeSyncActionsLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_pairedSyncOpenButton = new Button(QStringLiteral("开始同步"), homeSyncActions);
+    m_pairedSyncOpenButton = new Button(QStringLiteral("开始同步"), pairedSection);
     m_pairedSyncOpenButton->setVariant(Button::Variant::kPrimary);
+    m_pairedSyncOpenButton->setIcon(Icon::kSync);
+    m_pairedSyncOpenButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     connect(m_pairedSyncOpenButton, &QAbstractButton::clicked, this, &SyncPage::openPairedSyncDialog);
-    homeSyncActionsLayout->addWidget(m_pairedSyncOpenButton);
-    pairedLayout->addWidget(homeSyncActions);
+    pairedLayout->addWidget(m_pairedSyncOpenButton);
+    deviceBody->addWidget(pairedSection);
+    layout->insertWidget(qMax(0, layout->count() - 1), deviceCard);
 
     // Dedicated PairedSyncDialog for the 4-step sync workflow, conflict resolution, and status details.
     auto* syncDialog = new QDialog(this);
@@ -1178,8 +1180,7 @@ QWidget* SyncPage::buildHomeView() {
         refreshPairedSyncAction();
         cancel();
     });
-    pairedCard->hide();
-    layout->insertWidget(qMax(0, layout->count() - 1), pairedCard);
+    pairedSection->hide();
 
     m_setupButton = new Button(QStringLiteral("先完成酒馆设置"), home);
     m_setupButton->setVariant(Button::Variant::kSecondary);
@@ -1485,13 +1486,17 @@ void SyncPage::refreshScopeLabels() {
     if (m_homeDeviceLabel && m_nativeButton) {
         const bool connected = m_nativeDialog && m_nativeDialog->authenticated();
         const QString name = connected ? m_nativeDialog->device_name() : QString{};
-        m_homeDeviceLabel->setText(name.isEmpty() ? QStringLiteral("手机") : name);
+        m_homeDeviceLabel->setText(connected ? (name.isEmpty() ? QStringLiteral("已连接手机") : name)
+                                             : QStringLiteral("未连接手机"));
         m_nativeButton->setText(connected ? QStringLiteral("切换设备") : QStringLiteral("连接手机"));
         const QString state = nativeConnectionSummary();
-        const bool disconnected = state.isEmpty() || state == QStringLiteral("未连接");
-        m_connectionPill->setStatus(Icon::kLink, disconnected ? QStringLiteral("未连接") : state,
-                                    connected ? StatusPill::Tone::kSuccess :
-                                    disconnected ? StatusPill::Tone::kNeutral : StatusPill::Tone::kInfo);
+        const bool transientState = !connected && !state.isEmpty() && state != QStringLiteral("未连接");
+        if (transientState) {
+            m_connectionPill->setStatus(Icon::kLink, state, StatusPill::Tone::kInfo);
+            m_connectionPill->show();
+        } else {
+            m_connectionPill->hide();
+        }
     }
     const ProfileMapping* mapping = currentMapping();
     if (mapping == nullptr) {
