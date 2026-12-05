@@ -29,7 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
-internal enum class FirstSetupStep { Source, Guide, Confirm, Progress }
+internal enum class FirstSetupStep { Source, Confirm, Progress }
 internal enum class FirstSetupSource(val guideKey: String) {
     Network("network"),
     Folder("folder"),
@@ -45,8 +45,8 @@ internal data class FirstSetupState(
     val candidateGeneration: Long = -1,
     val taskId: String = "",
 ) {
-    fun choose(source: FirstSetupSource, showGuide: Boolean = false) = copy(
-        step = if (showGuide) FirstSetupStep.Guide else FirstSetupStep.Confirm,
+    fun choose(source: FirstSetupSource) = copy(
+        step = FirstSetupStep.Confirm,
         source = source,
         candidatePath = null,
         candidateGeneration = -1,
@@ -162,26 +162,14 @@ internal fun FirstSetupPage(
     onDismissNotice: (() -> Unit)? = null,
     contextRecovery: (@Composable () -> Unit)? = null,
 ) {
-    val context = LocalContext.current
     val palette = LocalGlassPalette.current
     val successful = progress?.state == "succeeded"
     val running = busy && progress?.state in setOf("queued", "running", "downloading", "importing", "dependencies", "switching")
-
-    if (state.step == FirstSetupStep.Guide) {
-        SetupGuidePage(
-            guideKey = state.source.guideKey,
-            replacingInstance = replacingInstance,
-            onContinue = { onStateChange(state.copy(step = FirstSetupStep.Confirm)) },
-            onBack = onBack,
-        )
-        return
-    }
 
     key(state.step, state.source) {
         GlassScaffold(
             title = when (state.step) {
                 FirstSetupStep.Source -> if (replacingInstance) "更换酒馆" else "添加酒馆"
-                FirstSetupStep.Guide -> "使用说明"
                 FirstSetupStep.Confirm -> when (state.source) {
                     FirstSetupSource.Network -> "在线下载"
                     FirstSetupSource.Folder -> "导入本地目录"
@@ -235,8 +223,7 @@ internal fun FirstSetupPage(
                 FirstSetupStep.Source -> {
                     val enabled = !busy && !recoveryNeeded && contextReady
                     fun selectSource(src: FirstSetupSource) {
-                        val showGuide = !SetupGuideStore.isDismissed(context.applicationContext, src.guideKey)
-                        onStateChange(state.choose(src, showGuide = showGuide))
+                        onStateChange(state.choose(src))
                     }
                     if (replacingInstance) {
                         SectionHeader("仅更换程序")
@@ -305,8 +292,6 @@ internal fun FirstSetupPage(
                         }
                     }
                 }
-
-                FirstSetupStep.Guide -> Unit
 
                 FirstSetupStep.Confirm -> {
                     when (state.source) {

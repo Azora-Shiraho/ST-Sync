@@ -1,46 +1,75 @@
 package stsync.android.ui
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * Modular setup guide model loaded from `assets/setup_guides.json`.
- * - Update `assets/setup_guides.json` to revise guide copy/steps without editing Kotlin.
- * - Enhance [SetupGuidePage] here (e.g. add images, Lottie, or video clips) without
- *   touching [FirstSetupPage] or [EmbeddedSettingsPage].
+ * Modular Apple "What's New"-style onboarding sheet loaded from `assets/setup_guides.json`.
+ * - Edit `assets/setup_guides.json` to update copy or feature items without touching Kotlin.
+ * - Add rich media (images, Lottie animations, demo clips) inside [SetupGuideSheet]'s
+ *   scrollable content area without changing any caller or breaking the pinned footer layout.
  */
+data class SetupGuideItem(
+    val icon: String,
+    val title: String,
+    val detail: String,
+)
+
 data class SetupGuideSpec(
     val key: String,
     val title: String,
-    val summary: String,
-    val steps: List<String>,
+    val subtitle: String,
+    val items: List<SetupGuideItem>,
     val replaceNote: String,
 )
 
@@ -59,12 +88,22 @@ object SetupGuideStore {
                 while (keys.hasNext()) {
                     val key = keys.next()
                     val obj = root.optJSONObject(key) ?: continue
-                    val stepsArr = obj.optJSONArray("steps")
-                    val steps = buildList {
-                        if (stepsArr != null) {
-                            for (i in 0 until stepsArr.length()) {
-                                val text = stepsArr.optString(i).trim()
-                                if (text.isNotEmpty()) add(text)
+                    val itemsArr = obj.optJSONArray("items")
+                    val items = buildList {
+                        if (itemsArr != null) {
+                            for (i in 0 until itemsArr.length()) {
+                                val itemObj = itemsArr.optJSONObject(i) ?: continue
+                                val title = itemObj.optString("title").trim()
+                                val detail = itemObj.optString("detail").trim()
+                                if (title.isNotEmpty()) {
+                                    add(
+                                        SetupGuideItem(
+                                            icon = itemObj.optString("icon"),
+                                            title = title,
+                                            detail = detail,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }
@@ -73,8 +112,8 @@ object SetupGuideStore {
                         SetupGuideSpec(
                             key = key,
                             title = obj.optString("title"),
-                            summary = obj.optString("summary"),
-                            steps = steps,
+                            subtitle = obj.optString("subtitle"),
+                            items = items,
                             replaceNote = obj.optString("replaceNote"),
                         ),
                     )
@@ -97,164 +136,248 @@ object SetupGuideStore {
     }
 }
 
-private fun guideHeroIcon(guideKey: String): SharedIconId = when (guideKey) {
-    "network" -> SharedIconId.Download
+private fun resolveGuideIcon(name: String): SharedIconId = when (name) {
+    "download" -> SharedIconId.Download
+    "refresh" -> SharedIconId.Refresh
     "folder" -> SharedIconId.Folder
-    "bundled" -> SharedIconId.Package
-    "computer" -> SharedIconId.Sync
+    "copy" -> SharedIconId.Copy
+    "package" -> SharedIconId.Package
+    "link" -> SharedIconId.Link
+    "sync" -> SharedIconId.Sync
+    "check" -> SharedIconId.Check
     else -> SharedIconId.Info
 }
 
 /**
- * Standalone tutorial page shown before a setup method's confirmation page until
- * the user explicitly chooses "不再显示" for this specific [guideKey].
+ * Full-height Apple "What's New"-style bottom sheet that slides up over the target page.
+ * No back button: can only be dismissed via the pinned bottom "继续" button.
+ * Scrollable body + sticky footer ensures future illustrations, animations, or long
+ * tutorials never overflow or break the layout.
  */
 @Composable
-fun SetupGuidePage(
+fun SetupGuideSheet(
     guideKey: String,
     replacingInstance: Boolean,
-    onContinue: () -> Unit,
-    onBack: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val palette = LocalGlassPalette.current
+    val reducedMotion = LocalReducedMotion.current
+    val scope = rememberCoroutineScope()
     val guide = remember(guideKey) { SetupGuideStore.load(context.applicationContext)[guideKey] }
+    if (guide == null) {
+        LaunchedEffect(guideKey) { onDismiss() }
+        return
+    }
+
+    var visible by remember(guideKey) { mutableStateOf(false) }
+    var closing by remember(guideKey) { mutableStateOf(false) }
     var dontShowAgain by remember(guideKey) { mutableStateOf(false) }
 
-    GlassScaffold(
-        title = guide?.title?.ifBlank { "使用说明" } ?: "使用说明",
-        onBack = onBack,
-        pageActions = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+    LaunchedEffect(guideKey) {
+        visible = true
+    }
+
+    fun closeWithContinue() {
+        if (closing) return
+        closing = true
+        if (dontShowAgain) {
+            SetupGuideStore.setDismissed(context.applicationContext, guideKey, true)
+        }
+        if (reducedMotion) {
+            onDismiss()
+        } else {
+            visible = false
+            scope.launch {
+                delay(240)
+                onDismiss()
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { /* Dismissible only via the Continue button */ },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(animationSpec = tween(if (reducedMotion) 0 else 220)),
+                exit = fadeOut(animationSpec = tween(if (reducedMotion) 0 else 200)),
             ) {
-                Row(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { dontShowAgain = !dontShowAgain }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
-                        checked = dontShowAgain,
-                        onCheckedChange = { dontShowAgain = it },
-                        colors = CheckboxDefaults.colors(checkedColor = palette.accent),
-                    )
-                    Text(
-                        text = "不再显示此页",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textSecondary,
-                    )
-                }
-                GlassPrimaryButton(
-                    text = "继续",
-                    onClick = {
-                        if (dontShowAgain) {
-                            SetupGuideStore.setDismissed(context.applicationContext, guideKey, true)
-                        }
-                        onContinue()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.36f)),
                 )
             }
-        },
-    ) {
-        if (guide != null) {
-            // Hero / visual slot — future images, Lottie animations, or demo clips plug in here.
-            ListGroup(modifier = Modifier.fillMaxWidth()) {
+
+            AnimatedVisibility(
+                visible = visible,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically(
+                    initialOffsetY = { it },
+                    animationSpec = if (reducedMotion) tween(0) else spring(
+                        dampingRatio = 0.88f,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                ),
+                exit = slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = tween(if (reducedMotion) 0 else 220),
+                ),
+            ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .padding(top = 28.dp)
+                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                        .background(palette.solidSurface),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(palette.accent.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        SharedIcon(
-                            id = guideHeroIcon(guideKey),
-                            tint = palette.accent,
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                    Text(
-                        text = guide.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary,
-                        textAlign = TextAlign.Center,
-                    )
-                    if (guide.summary.isNotBlank()) {
-                        Text(
-                            text = guide.summary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textSecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-            }
-
-            if (guide.steps.isNotEmpty()) {
-                SectionHeader("操作步骤")
-                ListGroup(modifier = Modifier.fillMaxWidth()) {
+                    // Scrollable editorial body: supports arbitrary future media & sections cleanly.
                     Column(
                         modifier = Modifier
+                            .weight(1f)
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        guide.steps.forEachIndexed { index, step ->
-                            Row(
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(top = 1.dp)
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(palette.accent.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center,
+                        Spacer(Modifier.height(44.dp))
+                        Text(
+                            text = guide.title,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 28.sp,
+                                lineHeight = 36.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = palette.textPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (guide.subtitle.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = guide.subtitle,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 15.sp,
+                                    lineHeight = 22.sp,
+                                ),
+                                color = palette.textSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+
+                        Spacer(Modifier.height(36.dp))
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(24.dp),
+                        ) {
+                            guide.items.forEach { item ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                                 ) {
-                                    Text(
-                                        text = "${index + 1}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = palette.accent,
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 2.dp)
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(palette.accent.copy(alpha = 0.12f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        SharedIcon(
+                                            id = resolveGuideIcon(item.icon),
+                                            tint = palette.accent,
+                                            modifier = Modifier.size(21.dp),
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = item.title,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                            color = palette.textPrimary,
+                                        )
+                                        if (item.detail.isNotBlank()) {
+                                            Text(
+                                                text = item.detail,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontSize = 14.sp,
+                                                    lineHeight = 20.sp,
+                                                ),
+                                                color = palette.textSecondary,
+                                            )
+                                        }
+                                    }
                                 }
+                            }
+                        }
+
+                        if (replacingInstance && guide.replaceNote.isNotBlank()) {
+                            Spacer(Modifier.height(28.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.warning.copy(alpha = 0.09f))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                            ) {
                                 Text(
-                                    text = step,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.textPrimary,
-                                    modifier = Modifier.weight(1f),
+                                    text = guide.replaceNote,
+                                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                    color = palette.warning,
                                 )
                             }
                         }
-                    }
-                }
-            }
 
-            if (replacingInstance && guide.replaceNote.isNotBlank()) {
-                ListGroup(modifier = Modifier.fillMaxWidth()) {
-                    Box(
+                        Spacer(Modifier.height(28.dp))
+                    }
+
+                    // Pinned sticky footer — always anchored cleanly at the bottom.
+                    HorizontalDivider(color = palette.hairline, thickness = 0.5.dp)
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(palette.warning.copy(alpha = 0.08f))
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            text = guide.replaceNote,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.warning,
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { dontShowAgain = !dontShowAgain }
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = dontShowAgain,
+                                onCheckedChange = { dontShowAgain = it },
+                                colors = CheckboxDefaults.colors(checkedColor = palette.accent),
+                            )
+                            Text(
+                                text = "不再显示此页",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textSecondary,
+                            )
+                        }
+                        GlassPrimaryButton(
+                            text = "继续",
+                            onClick = ::closeWithContinue,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
