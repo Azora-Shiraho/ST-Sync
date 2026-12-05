@@ -97,6 +97,9 @@ private:
     void refresh();
     void maintainConnection();
     void refreshDisplay();
+    enum class ViewStage { kNone, kDeviceList, kConfirmCode, kConnected };
+    void transitionToStage(ViewStage nextStage);
+    void updateCandidateRowStates(bool connecting, bool retrying);
     void requestDisplaySnapshot();
     void invalidateDisplaySnapshot();
     void syncDisplayContext();
@@ -163,11 +166,17 @@ private:
     QLabel* m_diagnostics;
     QWidget* m_deviceCard = nullptr;
     QWidget* m_manualBox = nullptr;
+    QWidget* m_inlineStatusRow = nullptr;
+    QLabel* m_inlineStatusLabel = nullptr;
     QWidget* m_confirmCard = nullptr;
     QWidget* m_connectedCard = nullptr;
     QLabel* m_connectedSummary = nullptr;
     Button* m_transferToggle = nullptr;
     QWidget* m_transferPanel = nullptr;
+    ViewStage m_viewStage = ViewStage::kNone;
+    QString m_activeCandidateKey;
+    QString m_failedCandidateKey;
+    QString m_failedCandidateMessage;
 
     // §14 serve side: share records, the shared source and task records are
     // owned by the dialog and attached to the live session only.

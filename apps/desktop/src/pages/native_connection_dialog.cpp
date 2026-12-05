@@ -17,6 +17,10 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <cmath>
+#include <QElapsedTimer>
+#include <QGraphicsOpacityEffect>
+#include <QPropertyAnimation>
 #include <QHBoxLayout>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -58,22 +62,74 @@ QString format_byte_size(std::uint64_t bytes) {
     return QStringLiteral("%1 B").arg(bytes);
 }
 
+class InlineConnectSpinner final : public QWidget {
+public:
+    explicit InlineConnectSpinner(QWidget* parent = nullptr) : QWidget(parent) {
+        const int sz = Theme::instance().scaled(18.0);
+        setFixedSize(sz, sz);
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        m_timer.setInterval(16);
+        connect(&m_timer, &QTimer::timeout, this, [this] { update(); });
+    }
+
+    void setActive(bool active) {
+        setVisible(active);
+        if (active) {
+            if (!m_clock.isValid()) m_clock.start();
+            if (!Theme::instance().reduceMotion() && !m_timer.isActive()) m_timer.start();
+            update();
+        } else {
+            m_timer.stop();
+        }
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const double stroke = std::max(1.8, static_cast<double>(theme.scaled(2.0)));
+        const QRectF r = QRectF(rect()).adjusted(stroke, stroke, -stroke, -stroke);
+        QColor track = t.accent;
+        track.setAlphaF(0.18f);
+        painter.setPen(QPen(track, stroke, Qt::SolidLine, Qt::RoundCap));
+        painter.drawEllipse(r);
+
+        const double sec = m_clock.isValid() ? static_cast<double>(m_clock.elapsed()) / 1000.0 : 0.0;
+        const double angleDeg = theme.reduceMotion() ? 45.0 : std::fmod(sec * 300.0, 360.0);
+        const double spanDeg = theme.reduceMotion() ? 110.0 : (90.0 + 70.0 * (0.5 + 0.5 * std::sin(sec * 3.8)));
+        painter.setPen(QPen(t.accent, stroke, Qt::SolidLine, Qt::RoundCap));
+        painter.drawArc(r, static_cast<int>(-angleDeg * 16.0), static_cast<int>(-spanDeg * 16.0));
+    }
+
+private:
+    QElapsedTimer m_clock;
+    QTimer m_timer;
+};
+
 class CandidateRowWidget : public QWidget {
 public:
-    CandidateRowWidget(const QString& title,
+    enum class RowState { kIdle, kConnecting, kFailed };
+
+    CandidateRowWidget(QString rowKey,
+                       const QString& title,
                        const QString& subtitle,
                        bool trusted,
                        std::function<void()> onClick,
                        std::function<void()> onRemove,
                        QWidget* parent)
-        : QWidget(parent), m_onClick(std::move(onClick)) {
+        : QWidget(parent),
+          m_rowKey(std::move(rowKey)),
+          m_baseSubtitle(subtitle),
+          m_onClick(std::move(onClick)) {
         const auto& theme = Theme::instance();
         const auto& t = theme.tokens();
         setStyleSheet(QStringLiteral("background: transparent;"));
         setCursor(Qt::PointingHandCursor);
         auto* h = new QHBoxLayout(this);
         h->setContentsMargins(theme.scaled(12.0), theme.scaled(8.0),
-                              theme.scaled(10.0), theme.scaled(8.0));
+                              theme.scaled(12.0), theme.scaled(8.0));
         h->setSpacing(theme.scaled(12.0));
 
         auto* badge = new QLabel(this);
@@ -97,35 +153,90 @@ public:
         tf.setWeight(QFont::DemiBold);
         titleLabel->setFont(tf);
         titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        auto* subLabel = new Label(subtitle, TextRole::kCaption, this);
-        subLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        m_subLabel = new Label(subtitle, TextRole::kCaption, this);
+        m_subLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         textCol->addWidget(titleLabel);
-        textCol->addWidget(subLabel);
+        textCol->addWidget(m_subLabel);
         h->addLayout(textCol, 1);
 
         if (trusted && onRemove) {
-            auto* removeBtn = new Button(QString(), this);
-            removeBtn->setVariant(Button::Variant::kGhost);
-            removeBtn->setIcon(Icon::kTrash);
-            removeBtn->setCompact(true);
-            removeBtn->setFocusPolicy(Qt::NoFocus);
-            removeBtn->setToolTip(QStringLiteral("移除此信任设备"));
-            removeBtn->setAccessibleName(QStringLiteral("移除 %1").arg(title));
-            removeBtn->setCursor(Qt::PointingHandCursor);
-            QObject::connect(removeBtn, &QAbstractButton::clicked, this,
+            m_removeBtn = new Button(QString(), this);
+            m_removeBtn->setVariant(Button::Variant::kGhost);
+            m_removeBtn->setIcon(Icon::kTrash);
+            m_removeBtn->setCompact(true);
+            m_removeBtn->setFocusPolicy(Qt::NoFocus);
+            m_removeBtn->setToolTip(QStringLiteral("移除此信任设备"));
+            m_removeBtn->setAccessibleName(QStringLiteral("移除 %1").arg(title));
+            m_removeBtn->setCursor(Qt::PointingHandCursor);
+            QObject::connect(m_removeBtn, &QAbstractButton::clicked, this,
                              [fn = std::move(onRemove)]() { fn(); });
-            h->addWidget(removeBtn, 0, Qt::AlignVCenter);
+            h->addWidget(m_removeBtn, 0, Qt::AlignVCenter);
         }
 
-        auto* chevron = new QLabel(this);
-        chevron->setPixmap(iconPixmap(Icon::kChevronRight, theme.scaled(14.0), t.textSecondary));
-        chevron->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        h->addWidget(chevron, 0, Qt::AlignVCenter);
+        m_spinner = new InlineConnectSpinner(this);
+        m_spinner->setActive(false);
+        h->addWidget(m_spinner, 0, Qt::AlignVCenter);
+
+        m_chevron = new QLabel(this);
+        m_chevron->setPixmap(iconPixmap(Icon::kChevronRight, theme.scaled(14.0), t.textSecondary));
+        m_chevron->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        h->addWidget(m_chevron, 0, Qt::AlignVCenter);
+    }
+
+    const QString& rowKey() const { return m_rowKey; }
+
+    void setConnectionState(RowState state, const QString& statusOverride = QString()) {
+        if (m_state == state && m_overrideText == statusOverride) return;
+        m_state = state;
+        m_overrideText = statusOverride;
+        const auto& t = Theme::instance().tokens();
+        if (state == RowState::kConnecting) {
+            m_subLabel->setText(statusOverride.isEmpty() ? QStringLiteral("正在连接…") : statusOverride);
+            m_subLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent;")
+                                          .arg(t.accent.name(QColor::HexArgb)));
+            m_spinner->setActive(true);
+            m_chevron->hide();
+            if (m_removeBtn != nullptr) m_removeBtn->hide();
+            setCursor(Qt::ArrowCursor);
+        } else if (state == RowState::kFailed) {
+            m_subLabel->setText(statusOverride.isEmpty() ? m_baseSubtitle : statusOverride);
+            m_subLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent;")
+                                          .arg(t.danger.name(QColor::HexArgb)));
+            m_spinner->setActive(false);
+            m_chevron->show();
+            if (m_removeBtn != nullptr) m_removeBtn->show();
+            setCursor(Qt::PointingHandCursor);
+        } else {
+            m_subLabel->setText(m_baseSubtitle);
+            m_subLabel->setStyleSheet(QStringLiteral("background: transparent;"));
+            m_spinner->setActive(false);
+            m_chevron->show();
+            if (m_removeBtn != nullptr) m_removeBtn->show();
+            setCursor(Qt::PointingHandCursor);
+        }
+        update();
     }
 
 protected:
+    void paintEvent(QPaintEvent* event) override {
+        if (m_state == RowState::kConnecting) {
+            const auto& theme = Theme::instance();
+            const auto& t = theme.tokens();
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            QColor bg = t.accent;
+            bg.setAlphaF(theme.isDark() ? 0.14f : 0.08f);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(bg);
+            painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0),
+                                    theme.scaled(10.0), theme.scaled(10.0));
+        }
+        QWidget::paintEvent(event);
+    }
+
     void mouseReleaseEvent(QMouseEvent* event) override {
-        if (event->button() == Qt::LeftButton && rect().contains(event->pos()) && m_onClick) {
+        if (m_state != RowState::kConnecting && event->button() == Qt::LeftButton &&
+            rect().contains(event->pos()) && m_onClick) {
             m_onClick();
             event->accept();
             return;
@@ -134,6 +245,14 @@ protected:
     }
 
 private:
+    QString m_rowKey;
+    QString m_baseSubtitle;
+    RowState m_state = RowState::kIdle;
+    QString m_overrideText;
+    Label* m_subLabel = nullptr;
+    Button* m_removeBtn = nullptr;
+    InlineConnectSpinner* m_spinner = nullptr;
+    QLabel* m_chevron = nullptr;
     std::function<void()> m_onClick;
 };
 
@@ -266,8 +385,19 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     connect(manualToggle, &QAbstractButton::toggled, this, [this, manualToggle](bool checked) {
         m_manualBox->setVisible(checked);
         manualToggle->setIcon(checked ? Icon::kChevronDown : Icon::kChevronRight);
+        refreshDisplay();
     });
     deviceBody->addWidget(m_manualBox);
+
+    m_inlineStatusRow = new QWidget(deviceCard);
+    auto* inlineStatusLayout = new QHBoxLayout(m_inlineStatusRow);
+    inlineStatusLayout->setContentsMargins(0, theme.scaled(t.spaceXs), 0, 0);
+    inlineStatusLayout->setSpacing(theme.scaled(8.0));
+    m_inlineStatusLabel = new Label(QString(), TextRole::kCaption, m_inlineStatusRow);
+    m_inlineStatusLabel->setWordWrap(true);
+    inlineStatusLayout->addWidget(m_inlineStatusLabel, 1);
+    m_inlineStatusRow->hide();
+    deviceBody->addWidget(m_inlineStatusRow);
     layout->addWidget(deviceCard);
 
     // Step 2) Confirmation: focused elevated card shown only while connecting or confirming code.
@@ -663,7 +793,16 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     footerLayout->addWidget(m_connect);
     outer->addWidget(footer);
     connect(m_prepare, &QAbstractButton::clicked, this, [this] { prepare_identity(); });
-    connect(m_connect, &QAbstractButton::clicked, this, [this] { connect_node(); });
+    connect(m_connect, &QAbstractButton::clicked, this, [this] {
+        m_failedCandidateKey.clear();
+        m_failedCandidateMessage.clear();
+        if (m_activeCandidateKey.isEmpty()) {
+            m_activeCandidateKey = m_target_peer.isEmpty()
+                                       ? QStringLiteral("manual")
+                                       : QStringLiteral("peer:%1").arg(m_target_peer);
+        }
+        connect_node();
+    });
     connect(m_confirm, &QAbstractButton::clicked, this, [this] {
         if (m_session) m_session->confirm_pairing(true);
         m_confirmed = true;
@@ -684,6 +823,8 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         else hide();
     });
     connect(m_discover, &QAbstractButton::clicked, this, [this] {
+        m_failedCandidateKey.clear();
+        m_failedCandidateMessage.clear();
         m_report = startDiscovery() ? QStringLiteral("正在查找手机，请保持手机应用打开。") : QStringLiteral("暂时找不到设备，请检查 Wi-Fi 或使用手动连接。");
         refresh();
     });
@@ -714,8 +855,12 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
             m_candidates->setItemWidget(
                 item,
                 new CandidateRowWidget(
+                    QStringLiteral("peer:%1").arg(peerId),
                     name, QStringLiteral("已信任设备"), true,
                     [this, peerId]() {
+                        m_failedCandidateKey.clear();
+                        m_failedCandidateMessage.clear();
+                        m_activeCandidateKey = QStringLiteral("peer:%1").arg(peerId);
                         select_saved_peer(peerId);
                         connect_node();
                     },
@@ -747,10 +892,14 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
             m_candidates->setItemWidget(
                 item,
                 new CandidateRowWidget(
+                    QStringLiteral("svc:%1").arg(svcStr),
                     name,
                     QStringLiteral("局域网设备  %1").arg(hostStr),
                     false,
                     [this, hostStr, portVal, svcStr]() {
+                        m_failedCandidateKey.clear();
+                        m_failedCandidateMessage.clear();
+                        m_activeCandidateKey = QStringLiteral("svc:%1").arg(svcStr);
                         m_target_peer.clear();
                         m_service = svcStr;
                         m_host->setText(hostStr);
@@ -783,12 +932,21 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         const int visibleRows = std::clamp(m_candidates->count(), 1, 3);
         const int gap = m_candidates->spacing();
         m_candidates->setFixedHeight(visibleRows * rowH + (visibleRows + 1) * gap + theme.scaled(4.0));
+        using State = NativeSession::State;
+        const bool active = m_session && m_session->state() != State::Failed && m_session->state() != State::Closed;
+        const bool retrying = m_retry_at != 0 || (m_retries > 0 && active);
+        updateCandidateRowStates((active && !authenticated()) || m_retry_at != 0, retrying);
     });
     connect(m_candidates, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        m_failedCandidateKey.clear();
+        m_failedCandidateMessage.clear();
         if (!item->data(Qt::UserRole + 2).toString().isEmpty()) {
-            select_saved_peer(item->data(Qt::UserRole + 2).toString());
+            const QString peerId = item->data(Qt::UserRole + 2).toString();
+            m_activeCandidateKey = QStringLiteral("peer:%1").arg(peerId);
+            select_saved_peer(peerId);
         } else {
             m_target_peer.clear(); m_service = item->data(Qt::UserRole + 3).toString();
+            m_activeCandidateKey = QStringLiteral("svc:%1").arg(m_service);
             m_host->setText(item->data(Qt::UserRole).toString());
             m_port->setValue(item->data(Qt::UserRole + 1).toInt());
             m_pin->clear();
@@ -826,7 +984,11 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         startDiscovery();
         QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
         const auto id = settings.value("last").toString();
-        if (!m_loopbackOnly && m_identity.peers.contains(id)) { select_saved_peer(id); connect_node(); }
+        if (!m_loopbackOnly && m_identity.peers.contains(id)) {
+            m_activeCandidateKey = QStringLiteral("peer:%1").arg(id);
+            select_saved_peer(id);
+            connect_node();
+        }
     });
     refresh();
 }
@@ -1124,6 +1286,9 @@ void NativeConnectionDialog::begin_connection() {
     // Recheck at the actual connection boundary, including delayed retries.
     if (!connectionTargetAllowed()) {
         m_reconnect = false; m_retry_at = 0;
+    m_activeCandidateKey.clear();
+    m_failedCandidateKey.clear();
+    m_failedCandidateMessage.clear();
         m_report = m_loopbackOnly
             ? QStringLiteral("仅本机模式拒绝此地址。")
             : QStringLiteral("已启用严格局域网防护：仅允许连接局域网私网地址。如需通过 VPN 或外部地址连接，请在设置「开发者选项」中关闭「严格限制仅局域网」。");
@@ -1216,6 +1381,9 @@ void NativeConnectionDialog::disconnect_node() {
     invalidateCaptureAuthorization();
     invalidateDisplaySnapshot();
     m_reconnect = false; m_retry_at = 0;
+    m_activeCandidateKey.clear();
+    m_failedCandidateKey.clear();
+    m_failedCandidateMessage.clear();
     if (m_batch_receiving) m_batch_incomplete = true;
     m_receive_queue.clear();
     m_batch_receiving = false;
@@ -1882,6 +2050,9 @@ void NativeConnectionDialog::maintainConnection() {
         if (waiting) m_statusText = m_confirmed || m_session->trusted_peer() ? QStringLiteral("等待手机允许连接…") :
             QStringLiteral("请核对手机上的确认码。两端一致后允许连接；不同请拒绝。");
         else if (authenticated()) {
+            m_activeCandidateKey.clear();
+            m_failedCandidateKey.clear();
+            m_failedCandidateMessage.clear();
             if (!m_saved) {
                 QString ignored;
                 load_native_identity(m_path, &m_identity, &ignored);
@@ -1905,14 +2076,104 @@ void NativeConnectionDialog::maintainConnection() {
                 QStringLiteral("已连接。可在“共享给手机”授权文件夹，或选择手机的共享内容。");
         } else if (ended) {
             m_diagnostic = error;
+            if (m_retry_at == 0 && !m_activeCandidateKey.isEmpty()) {
+                m_failedCandidateKey = m_activeCandidateKey;
+                m_failedCandidateMessage = retryable
+                    ? QStringLiteral("设备未在线，请确认手机已打开「同步」页")
+                    : QStringLiteral("未能确认连接，请检查设备后重试");
+                m_activeCandidateKey.clear();
+            }
             m_statusText = m_retry_at != 0 ? QStringLiteral("正在重新连接，请保持手机应用打开…") :
-                (retryable ? QStringLiteral("暂时无法连接。请检查两端 Wi-Fi，点击连接手机重试。") :
+                (retryable ? QStringLiteral("暂时无法连接。请检查两端 Wi-Fi，点击设备重试。") :
                 QStringLiteral("未能确认连接。请在两端重新检查设备，必要时移除设备后重试。"));
         } else m_statusText = m_retries > 0 ? QStringLiteral("正在重新连接…") : QStringLiteral("正在连接手机…");
     } else m_statusText = QStringLiteral("请选择手机。");
     const auto summary = authenticated() ? QStringLiteral("已连接") : (m_retry_at != 0 || (m_retries > 0 && active)) ?
         QStringLiteral("正在重新连接") : active ? QStringLiteral("正在连接") : QStringLiteral("未连接");
     if (summary != m_summary) { m_summary = summary; emit connectionStateChanged(summary); }
+}
+
+void NativeConnectionDialog::transitionToStage(ViewStage nextStage) {
+    if (nextStage == m_viewStage) return;
+    const bool animate = (m_viewStage != ViewStage::kNone) && !Theme::instance().reduceMotion();
+    m_viewStage = nextStage;
+
+    QWidget* incoming = nullptr;
+    if (m_deviceCard != nullptr) {
+        const bool show = (nextStage == ViewStage::kDeviceList);
+        m_deviceCard->setVisible(show);
+        if (show) incoming = m_deviceCard;
+    }
+    if (m_confirmCard != nullptr) {
+        const bool show = (nextStage == ViewStage::kConfirmCode);
+        m_confirmCard->setVisible(show);
+        if (show) incoming = m_confirmCard;
+    }
+    if (m_connectedCard != nullptr) {
+        const bool show = (nextStage == ViewStage::kConnected);
+        m_connectedCard->setVisible(show);
+        if (show) incoming = m_connectedCard;
+    }
+
+    if (animate && incoming != nullptr) {
+        auto* effect = new QGraphicsOpacityEffect(incoming);
+        effect->setOpacity(0.0);
+        incoming->setGraphicsEffect(effect);
+        auto* anim = new QPropertyAnimation(effect, "opacity", incoming);
+        anim->setDuration(220);
+        anim->setStartValue(0.0);
+        anim->setEndValue(1.0);
+        anim->setEasingCurve(QEasingCurve::OutCubic);
+        QPointer<QWidget> target(incoming);
+        connect(anim, &QPropertyAnimation::finished, incoming, [target]() {
+            if (target) target->setGraphicsEffect(nullptr);
+        });
+        anim->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+}
+
+void NativeConnectionDialog::updateCandidateRowStates(bool connecting, bool retrying) {
+    bool matchedRow = false;
+    for (int i = 0; i < m_candidates->count(); ++i) {
+        QListWidgetItem* item = m_candidates->item(i);
+        auto* row = dynamic_cast<CandidateRowWidget*>(m_candidates->itemWidget(item));
+        if (row == nullptr) continue;
+        if (connecting && !m_activeCandidateKey.isEmpty() && row->rowKey() == m_activeCandidateKey) {
+            row->setConnectionState(
+                CandidateRowWidget::RowState::kConnecting,
+                retrying ? QStringLiteral("设备未响应，正在重试…") : QStringLiteral("正在连接…"));
+            matchedRow = true;
+        } else if (!connecting && !m_failedCandidateKey.isEmpty() && row->rowKey() == m_failedCandidateKey) {
+            row->setConnectionState(CandidateRowWidget::RowState::kFailed, m_failedCandidateMessage);
+            matchedRow = true;
+        } else {
+            row->setConnectionState(CandidateRowWidget::RowState::kIdle);
+        }
+    }
+
+    if (m_inlineStatusRow != nullptr && m_inlineStatusLabel != nullptr) {
+        const auto& t = Theme::instance().tokens();
+        QString inlineText;
+        QColor inlineColor = t.textSecondary;
+        if (!matchedRow && connecting) {
+            inlineText = retrying ? QStringLiteral("设备未响应，正在重试…") : QStringLiteral("正在连接手机…");
+            inlineColor = t.accent;
+        } else if (!matchedRow && !m_failedCandidateMessage.isEmpty()) {
+            inlineText = m_failedCandidateMessage;
+            inlineColor = t.danger;
+        } else if (!connecting && !m_report.isEmpty() &&
+                   (m_report.contains(QStringLiteral("拒绝")) || m_report.contains(QStringLiteral("检查")) ||
+                    m_report.contains(QStringLiteral("无法")))) {
+            inlineText = m_report;
+            inlineColor = t.danger;
+        }
+        m_inlineStatusRow->setVisible(!inlineText.isEmpty());
+        if (!inlineText.isEmpty()) {
+            m_inlineStatusLabel->setText(inlineText);
+            m_inlineStatusLabel->setStyleSheet(
+                QStringLiteral("color: %1; background: transparent;").arg(inlineColor.name(QColor::HexArgb)));
+        }
+    }
 }
 
 void NativeConnectionDialog::refreshDisplay() {
@@ -1927,22 +2188,24 @@ void NativeConnectionDialog::refreshDisplay() {
     using State = NativeSession::State;
     const bool active = m_session && m_session->state() != State::Failed && m_session->state() != State::Closed;
     const bool waiting = active && m_session->state() == State::AwaitingConfirmation;
+    const bool isAuth = authenticated();
+    const bool inProgress = (active && !isAuth) || m_retry_at != 0;
+    const bool retrying = m_retry_at != 0 || (m_retries > 0 && active && !isAuth);
     m_chooseDestination->setEnabled(!m_receiveLeaseGeneration && !operationBusy());
     const bool needsPrepare = !m_worker && m_identity.certificate.isNull();
     m_prepare->setEnabled(needsPrepare);
     m_prepare->setVisible(needsPrepare);
-    m_discover->setEnabled(!active && !m_worker);
-    m_connect->setEnabled(!m_disconnect_pending && !m_worker && !m_identity.certificate.isNull() && !active);
-    m_host->setEnabled(!active); m_port->setEnabled(!active); m_pin->setReadOnly(active);
-    m_candidates->setEnabled(!m_disconnect_pending && !active && m_retry_at == 0);
+    m_discover->setEnabled(!inProgress && !isAuth && !m_worker);
+    m_connect->setEnabled(!m_disconnect_pending && !m_worker && !m_identity.certificate.isNull() && !inProgress && !isAuth);
+    m_host->setEnabled(!inProgress && !isAuth); m_port->setEnabled(!inProgress && !isAuth); m_pin->setReadOnly(inProgress || isAuth);
+    m_candidates->setEnabled(!m_disconnect_pending && !inProgress && !isAuth);
     m_confirm->setEnabled(waiting && !m_confirmed && !m_session->trusted_peer());
     m_reject->setEnabled(waiting);
-    m_disconnect->setEnabled(active || m_retry_at != 0);
-    m_disconnect->setText(authenticated() ? QStringLiteral("断开连接") : QStringLiteral("取消连接"));
-    const bool canRemove = authenticated() && !m_target_peer.isEmpty() && m_identity.peers.contains(m_target_peer);
+    m_disconnect->setEnabled(isAuth || inProgress);
+    m_disconnect->setText(isAuth ? QStringLiteral("断开连接") : QStringLiteral("取消连接"));
+    const bool canRemove = isAuth && !m_target_peer.isEmpty() && m_identity.peers.contains(m_target_peer);
     m_remove->setEnabled(canRemove);
     m_remove->setVisible(canRemove);
-    const bool isAuth = authenticated();
     if (m_headerTitle != nullptr) {
         m_headerTitle->setText(isAuth ? QStringLiteral("已连接设备") : windowTitle());
     }
@@ -1951,21 +2214,21 @@ void NativeConnectionDialog::refreshDisplay() {
         if (!isAuth) {
             m_step_label->setText(
                 waiting ? QStringLiteral("请核对手机与电脑上的确认码，确认一致后点击允许")
-                        : active ? QStringLiteral("正在与手机建立加密连接…")
-                                 : QStringLiteral("在同一 Wi-Fi 下打开手机 ST-Sync「同步」页"));
+                        : QStringLiteral("在同一 Wi-Fi 下打开手机 ST-Sync「同步」页"));
         }
     }
     if (m_connectProgress != nullptr) {
-        m_connectProgress->setVisible(active && !waiting && !isAuth);
+        m_connectProgress->setVisible(false);
     }
-    if (m_deviceCard != nullptr) {
-        m_deviceCard->setVisible(!active);
-    }
-    if (m_confirmCard != nullptr) {
-        m_confirmCard->setVisible(active && !isAuth);
-    }
-    if (m_connectedCard != nullptr) {
-        m_connectedCard->setVisible(isAuth);
+    // iOS Bluetooth-style stages: stay on the device list with inline spinner while
+    // connecting or retrying; smoothly transition only when pairing confirmation is
+    // needed or when connected (hiding other devices until disconnected).
+    const ViewStage targetStage = isAuth   ? ViewStage::kConnected
+                                : waiting  ? ViewStage::kConfirmCode
+                                           : ViewStage::kDeviceList;
+    transitionToStage(targetStage);
+    if (targetStage == ViewStage::kDeviceList) {
+        updateCandidateRowStates(inProgress, retrying);
     }
     if (m_connectedSummary != nullptr && isAuth) {
         m_connectedSummary->setText(QStringLiteral("%1").arg(device_name()));
@@ -1981,10 +2244,6 @@ void NativeConnectionDialog::refreshDisplay() {
         if (waiting) {
             m_authorization->setStatus(Icon::kAlert, QStringLiteral("等待手机允许"),
                                        StatusPill::Tone::kWarning);
-            m_authorization->setVisible(true);
-        } else if (active && !authenticated()) {
-            m_authorization->setStatus(Icon::kRefresh, QStringLiteral("正在连接"),
-                                       StatusPill::Tone::kInfo);
             m_authorization->setVisible(true);
         } else {
             m_authorization->setVisible(false);
@@ -2024,13 +2283,13 @@ void NativeConnectionDialog::refreshDisplay() {
         m_confirm->setVisible(waiting);
     }
     if (m_connect != nullptr) {
-        m_connect->setVisible(!active);
+        m_connect->setVisible(!isAuth && !inProgress && (m_loopbackOnly || (m_manualBox != nullptr && m_manualBox->isVisible())));
     }
     if (m_reject != nullptr) {
         m_reject->setVisible(waiting);
     }
     if (m_disconnect != nullptr) {
-        m_disconnect->setVisible(active || m_retry_at != 0);
+        m_disconnect->setVisible(isAuth || inProgress);
     }
     m_files->setVisible(authenticated());
     m_read_files->setEnabled(authenticated() && m_session->can_read_files() && !m_session->file_busy());
