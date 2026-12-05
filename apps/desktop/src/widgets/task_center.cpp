@@ -346,6 +346,11 @@ private:
         m_title->setText(entry->title);
         const StateVisual visual = visualFor(entry->state);
         m_statusPill->setStatus(visual.icon, visual.text, visual.tone);
+        const bool showPill = entry->state == TaskState::kFailed ||
+                              entry->state == TaskState::kRetryNeeded ||
+                              entry->state == TaskState::kCancelled ||
+                              entry->state == TaskState::kQueued;
+        m_statusPill->setVisible(showPill);
         m_currentDetail->setText(entry->detail);
         m_currentDetail->setVisible(!entry->detail.isEmpty());
 
@@ -428,7 +433,11 @@ private:
                 stepTitle->setFont(f);
             }
             textCol->addWidget(stepTitle);
-            if (!st.detail.isEmpty() && st.detail != st.title) {
+            const bool redundantOkNote = st.state == TaskState::kSucceeded &&
+                (st.detail == QStringLiteral("命令已成功执行。") ||
+                 st.detail == QStringLiteral("目录可用。") ||
+                 st.detail == QStringLiteral("已核对可用组件。"));
+            if (!st.detail.isEmpty() && st.detail != st.title && !redundantOkNote) {
                 auto* stepDetail = new Label(st.detail, TextRole::kCaption, row);
                 stepDetail->setWordWrap(true);
                 stepDetail->setSelectable(true);

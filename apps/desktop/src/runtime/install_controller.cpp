@@ -718,7 +718,7 @@ void InstallController::execute() {
     };
 
     const TaskController::Outcome task_outcome =
-        m_tasks->run(task_id, QStringLiteral("安装酒馆实例"), stages, step);
+        m_tasks->run(task_id, QStringLiteral("安装酒馆"), stages, step);
 
     outcome.ok = task_outcome.ok;
     outcome.cancelled = task_outcome.cancelled;
