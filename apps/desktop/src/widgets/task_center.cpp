@@ -703,8 +703,11 @@ TaskCenter::TaskCenter(QWidget* parent) : QWidget(parent) {
     m_toggle->setVariant(Button::Variant::kGhost);
     m_toggle->setCompact(true);
     m_toggle->setIcon(Icon::kChevronUp);
+    m_toggle->setFocusPolicy(Qt::NoFocus);
+    m_toggle->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_toggle->setTooltipAndName(QStringLiteral("展开或收起任务区（Ctrl+T）"));
     connect(m_toggle, &QAbstractButton::clicked, this, &TaskCenter::toggleExpanded);
+    headerLayout->addStretch(1);
     headerLayout->addWidget(m_toggle, 0, Qt::AlignVCenter);
     layout->addWidget(m_header);
 
