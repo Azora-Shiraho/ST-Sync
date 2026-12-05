@@ -19,41 +19,6 @@
 #include "app/theme.hpp"
 
 namespace stsync::desktop {
-namespace {
-
-// Paints one themed icon and follows theme changes; no signals, so no Q_OBJECT.
-class IconView : public QWidget {
-public:
-    IconView(Icon icon, int size, QWidget* parent) : QWidget(parent), m_icon(icon), m_size(size) {
-        setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        connect(&Theme::instance(), &Theme::changed, this, [this] {
-            updateGeometry();
-            update();
-        });
-    }
-
-    QSize sizeHint() const override {
-        const int side = Theme::instance().scaled(m_size);
-        return QSize(side, side);
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override {
-        const QPixmap pixmap =
-            iconPixmap(m_icon, Theme::instance().scaled(m_size), Theme::instance().tokens().accent, devicePixelRatioF());
-        QPainter painter(this);
-        const double drawW = pixmap.width() / pixmap.devicePixelRatio();
-        const double drawH = pixmap.height() / pixmap.devicePixelRatio();
-        painter.drawPixmap(QRectF((width() - drawW) / 2.0, (height() - drawH) / 2.0, drawW, drawH),
-                           pixmap, QRectF(0, 0, pixmap.width(), pixmap.height()));
-    }
-
-private:
-    Icon m_icon;
-    int m_size = 16;
-};
-
-}  // namespace
 
 SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     setAccessibleName(QStringLiteral("主导航"));
@@ -62,28 +27,12 @@ SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);
     setAttribute(Qt::WA_Hover, true);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    setMinimumWidth(Theme::instance().sidebarMinWidth());
+    const Theme& theme = Theme::instance();
+    setMinimumWidth(theme.sidebarMinWidth());
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-
-    m_header = new QWidget(this);
-    auto* headerLayout = new QHBoxLayout(m_header);
-    const Theme& theme = Theme::instance();
-    headerLayout->setContentsMargins(theme.scaled(theme.tokens().spaceLg),
-                                     theme.scaled(theme.tokens().spaceLg),
-                                     theme.scaled(theme.tokens().spaceMd),
-                                     theme.scaled(theme.tokens().spaceSm));
-    headerLayout->setSpacing(theme.scaled(theme.tokens().spaceSm));
-    headerLayout->addWidget(new IconView(Icon::kSync, 22, m_header));
-    auto* titleColumn = new QVBoxLayout();
-    titleColumn->setContentsMargins(0, 0, 0, 0);
-    titleColumn->setSpacing(theme.scaled(2.0));
-    auto* appTitle = new Label(QStringLiteral("ST-Sync"), TextRole::kSection, m_header);
-    titleColumn->addWidget(appTitle);
-    headerLayout->addLayout(titleColumn, 1);
-    layout->addWidget(m_header);
     layout->addStretch(1);
     m_primaryGroup = new Label(QStringLiteral("导航"), TextRole::kCaption, this);
     m_preferencesGroup = new Label(QStringLiteral("更多"), TextRole::kCaption, this);
@@ -345,7 +294,7 @@ void SidebarNav::relayoutItems() {
     const ThemeTokens& t = theme.tokens();
     const int margin = theme.scaled(t.spaceMd);
     const int headerH = m_header != nullptr ? qMax(m_header->height(), m_header->sizeHint().height()) : 0;
-    double top = headerH + theme.scaled(t.spaceSm);
+    double top = headerH > 0 ? headerH + theme.scaled(t.spaceSm) : theme.scaled(t.spaceMd);
     const double itemHeight = theme.scaled(t.navItemHeight);
     m_primaryGroup->hide();
     m_preferencesGroup->hide();
@@ -446,7 +395,7 @@ void SidebarNav::paintEvent(QPaintEvent* event) {
                       true);
     }
 
-    if (hasFocus() && !m_items.isEmpty() && m_current < m_items.size()) {
+    if (hasFocus() && m_keyboardFocus && !m_items.isEmpty() && m_current < topCount) {
         QPen pen(t.focus);
         pen.setWidthF(t.focusRingWidth);
         painter.setPen(pen);
@@ -461,6 +410,7 @@ void SidebarNav::mousePressEvent(QMouseEvent* event) {
         return;
     }
     m_pressed = index;
+    m_keyboardFocus = false;
     m_press.jumpTo(1.0);  // immediate feedback on press
     setFocus(Qt::MouseFocusReason);
     update();
@@ -536,11 +486,15 @@ void SidebarNav::keyPressEvent(QKeyEvent* event) {
 
 void SidebarNav::focusInEvent(QFocusEvent* event) {
     QWidget::focusInEvent(event);
+    const auto reason = event->reason();
+    m_keyboardFocus = (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason ||
+                       reason == Qt::ShortcutFocusReason);
     update();
 }
 
 void SidebarNav::focusOutEvent(QFocusEvent* event) {
     QWidget::focusOutEvent(event);
+    m_keyboardFocus = false;
     update();
 }
 

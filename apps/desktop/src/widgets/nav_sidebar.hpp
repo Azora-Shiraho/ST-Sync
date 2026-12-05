@@ -76,6 +76,7 @@ private:
     int m_current = 0;
     int m_hover = -1;
     int m_pressed = -1;
+    bool m_keyboardFocus = false;
     double m_indicatorIndex = 0.0;
     double m_pressAmount = 0.0;
     SpringAnimator m_indicator;

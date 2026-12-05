@@ -82,6 +82,38 @@ bool platformHighContrast() {
     return false;
 }
 
+void applyPlatformWindowChrome(QWidget* widget, const Theme& theme) {
+#ifdef Q_OS_WIN
+    if (widget == nullptr || !widget->isWindow()) return;
+    if (widget->windowFlags() & Qt::FramelessWindowHint) return;
+    if (widget->windowType() == Qt::Popup || widget->windowType() == Qt::ToolTip) return;
+    const auto hwnd = reinterpret_cast<HWND>(widget->winId());
+    if (hwnd == nullptr) return;
+
+    using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    static DwmSetWindowAttributeFn setAttr = []() -> DwmSetWindowAttributeFn {
+        HMODULE mod = ::GetModuleHandleW(L"dwmapi.dll");
+        if (mod == nullptr) mod = ::LoadLibraryW(L"dwmapi.dll");
+        return mod != nullptr
+                   ? reinterpret_cast<DwmSetWindowAttributeFn>(
+                         ::GetProcAddress(mod, "DwmSetWindowAttribute"))
+                   : nullptr;
+    }();
+    if (setAttr == nullptr) return;
+
+    const BOOL darkMode = theme.isDark() ? TRUE : FALSE;
+    setAttr(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &darkMode, sizeof(darkMode));
+    const ThemeTokens& t = theme.tokens();
+    const COLORREF captionColor = RGB(t.window.red(), t.window.green(), t.window.blue());
+    const COLORREF textColor = RGB(t.textPrimary.red(), t.textPrimary.green(), t.textPrimary.blue());
+    setAttr(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &captionColor, sizeof(captionColor));
+    setAttr(hwnd, 36 /* DWMWA_TEXT_COLOR */, &textColor, sizeof(textColor));
+#else
+    Q_UNUSED(widget);
+    Q_UNUSED(theme);
+#endif
+}
+
 // Watches WM_SETTINGCHANGE so an operating-system switch to reduced motion,
 // high contrast or the transparency preference is picked up immediately.
 class PlatformSettingsFilter final : public QAbstractNativeEventFilter {
@@ -247,6 +279,7 @@ public:
                     }
                 }
                 if (event->type() == QEvent::Show) {
+                    applyPlatformWindowChrome(widget, Theme::instance());
                     if (auto* box = qobject_cast<QMessageBox*>(widget)) {
                         const Theme& theme = Theme::instance();
                         const ThemeTokens& t = theme.tokens();
@@ -892,6 +925,11 @@ void Theme::publish() {
     app->setPalette(palette);
     app->setFont(fontBody());
     app->setStyleSheet(styleSheet());
+    for (QWidget* w : app->topLevelWidgets()) {
+        if (w != nullptr && w->isVisible()) {
+            applyPlatformWindowChrome(w, *this);
+        }
+    }
 }
 
 }  // namespace stsync::desktop
