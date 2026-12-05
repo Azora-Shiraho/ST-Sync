@@ -111,7 +111,7 @@ public:
     }
 
     void setCurrentIndex(int index) {
-        const int clamped = qBound(0, index, 4);
+        const int clamped = qBound(0, index, kColorPresetCount - 1);
         if (m_current == clamped) return;
         m_current = clamped;
         update();
@@ -120,30 +120,20 @@ public:
     QSize sizeHint() const override {
         const int d = Theme::instance().scaled(28.0);
         const int gap = Theme::instance().scaled(10.0);
-        return QSize(5 * d + 4 * gap + 8, d + 8);
+        return QSize(kColorPresetCount * d + (kColorPresetCount - 1) * gap + 8, d + 8);
     }
 
 protected:
     void paintEvent(QPaintEvent*) override {
         const Theme& theme = Theme::instance();
         const bool dark = theme.isDark();
-        const QColor bgSwatches[5] = {
-            dark ? QColor(0x0F, 0x13, 0x1C) : QColor(0xF2, 0xF2, 0xF7),
-            dark ? QColor(0x10, 0x13, 0x1C) : QColor(0xF6, 0xF3, 0xEC),
-            dark ? QColor(0x0D, 0x14, 0x12) : QColor(0xF3, 0xF6, 0xF4),
-            dark ? QColor(0x16, 0x11, 0x10) : QColor(0xF7, 0xF2, 0xEC),
-            dark ? QColor(0x11, 0x12, 0x14) : QColor(0xF4, 0xF4, 0xF6),
-        };
-        const QColor accentSwatches[5] = {
-            dark ? QColor(0x6B, 0x9B, 0xFF) : QColor(0x00, 0x7A, 0xFF),
-            dark ? QColor(0x7E, 0xA0, 0xE8) : QColor(0x3A, 0x56, 0x99),
-            dark ? QColor(0x5A, 0xC8, 0xA8) : QColor(0x23, 0x6B, 0x58),
-            dark ? QColor(0xEC, 0x8B, 0x6F) : QColor(0xB8, 0x50, 0x35),
-            dark ? QColor(0xE4, 0xE6, 0xEB) : QColor(0x22, 0x25, 0x2A),
-        };
+        const auto& catalog = colorPresetCatalog();
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < kColorPresetCount; ++i) {
+            const auto& meta = catalog[static_cast<std::size_t>(i)];
+            const QColor bgSwatch = dark ? meta.swatchBgDark : meta.swatchBgLight;
+            const QColor accentSwatch = dark ? meta.swatchAccentDark : meta.swatchAccentLight;
             const QRectF r = swatchRect(i);
             // Split circle: left half shows the theme's window background, right half shows its accent.
             painter.save();
@@ -151,9 +141,9 @@ protected:
             clip.addEllipse(r);
             painter.setClipPath(clip);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(bgSwatches[i]);
+            painter.setBrush(bgSwatch);
             painter.drawRect(QRectF(r.left(), r.top(), r.width() / 2.0, r.height()));
-            painter.setBrush(accentSwatches[i]);
+            painter.setBrush(accentSwatch);
             painter.drawRect(QRectF(r.center().x(), r.top(), r.width() / 2.0, r.height()));
             painter.restore();
 
@@ -170,7 +160,7 @@ protected:
                 painter.drawEllipse(r.adjusted(-2.0, -2.0, 2.0, 2.0));
             }
             if (i == m_current) {
-                QPen activeRing(accentSwatches[i]);
+                QPen activeRing(accentSwatch);
                 activeRing.setWidthF(2.2);
                 painter.setPen(activeRing);
                 painter.drawEllipse(r.adjusted(-2.2, -2.2, 2.2, 2.2));
@@ -182,8 +172,8 @@ protected:
         const int idx = indexAt(event->position());
         if (idx != m_hover) {
             m_hover = idx;
-            static const char* kNames[5] = {"默认方案", "月白靛蓝", "青瓷苔绿", "陶土琥珀", "极简石墨"};
-            setToolTip(idx >= 0 ? QString::fromUtf8(kNames[idx]) : QString());
+            const auto& catalog = colorPresetCatalog();
+            setToolTip(idx >= 0 ? QString::fromUtf8(catalog[static_cast<std::size_t>(idx)].label) : QString());
             update();
         }
     }
@@ -214,7 +204,7 @@ private:
     }
 
     int indexAt(const QPointF& pos) const {
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < kColorPresetCount; ++i) {
             if (swatchRect(i).adjusted(-3.0, -3.0, 3.0, 3.0).contains(pos)) return i;
         }
         return -1;

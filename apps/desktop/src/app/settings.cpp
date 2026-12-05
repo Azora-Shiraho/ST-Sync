@@ -69,7 +69,7 @@ void AppSettings::setThemeMode(ThemeMode mode) {
 }
 
 ColorPreset AppSettings::colorPreset() const {
-    return readEnum(m_store, kKeyColorPreset, ColorPreset::kDefault, 4);
+    return readEnum(m_store, kKeyColorPreset, ColorPreset::kDefault, kColorPresetCount - 1);
 }
 
 void AppSettings::setColorPreset(ColorPreset preset) {

@@ -6,13 +6,13 @@
 #include <QPalette>
 #include <QString>
 
+#include "app/generated_color_presets.hpp"
 #include "app/tokens.hpp"
 
 namespace stsync::desktop {
 
 // Theme choice stored by the user.
 enum class ThemeMode { kSystem, kLight, kDark };
-enum class ColorPreset { kDefault, kIndigo, kSage, kTerracotta, kGraphite };
 
 // Overrides that normally follow the operating system.
 enum class MotionOverride { kSystem, kOn, kOff };

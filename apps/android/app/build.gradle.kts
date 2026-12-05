@@ -365,4 +365,32 @@ val generateSharedIcons by tasks.registering {
         }
     }
 }
-tasks.named("preBuild").configure { dependsOn(verifyCandidateAssets, generateSharedIcons) }
+val generateSharedThemes by tasks.registering {
+    val themeManifest = rootProject.file("../../design/themes/presets.json")
+    val genScript = rootProject.file("../../tools/scripts/gen_themes.py")
+    val generatedKt = layout.projectDirectory.file("src/main/kotlin/stsync/android/ui/GeneratedColorPresets.kt")
+    inputs.files(themeManifest, genScript)
+    outputs.file(generatedKt)
+    doLast {
+        if (!themeManifest.isFile || !genScript.isFile) return@doLast
+        val candidates = listOf("python", "python3", "py")
+        val cmd = candidates.firstOrNull { bin ->
+            try {
+                ProcessBuilder(bin, "--version").start().waitFor() == 0
+            } catch (_: Exception) {
+                false
+            }
+        }
+        if (cmd != null) {
+            val proc = ProcessBuilder(cmd, genScript.absolutePath, "--android")
+                .directory(rootProject.file("../.."))
+                .inheritIO()
+                .start()
+            val code = proc.waitFor()
+            if (code != 0) {
+                throw GradleException("gen_themes.py --android failed with exit code $code")
+            }
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(verifyCandidateAssets, generateSharedIcons, generateSharedThemes) }

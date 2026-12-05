@@ -430,31 +430,14 @@ QPixmap morphIconPixmap(Icon from, Icon to, double progress, int size, const QCo
 }
 
 QIcon trayRunningIcon(ColorPreset preset) {
+    const auto& meta = colorPresetMeta(preset);
     struct Palette {
         const char* bgTop;
         const char* bgBottom;
         const char* fg;
         const char* border;
     };
-    Palette p{"#248BFF", "#007AFF", "#FFFFFF", ""};
-    switch (preset) {
-        case ColorPreset::kDefault:
-            p = {"#248BFF", "#007AFF", "#FFFFFF", ""};
-            break;
-        case ColorPreset::kIndigo:
-            p = {"#4A69B5", "#3A5699", "#FFFFFF", "#6A87CC"};
-            break;
-        case ColorPreset::kSage:
-            p = {"#2E856E", "#236B58", "#FFFFFF", "#4BA38B"};
-            break;
-        case ColorPreset::kTerracotta:
-            p = {"#CC5F42", "#B85035", "#FFF9F5", ""};
-            break;
-        case ColorPreset::kGraphite:
-            // Solution B: deep graphite tile with emerald green mark for unmistakable running status.
-            p = {"#1F242D", "#1F242D", "#34D399", "#475569"};
-            break;
-    }
+    const Palette p{meta.trayBgTop, meta.trayBgBottom, meta.trayFg, meta.trayBorder};
 
     const QString borderAttr =
         (p.border != nullptr && p.border[0] != '\0')

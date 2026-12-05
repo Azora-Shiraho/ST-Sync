@@ -333,6 +333,15 @@ if(Python3_FOUND)
         DEPENDS "${STSYNC_ICON_MANIFEST}" "${STSYNC_ICON_GEN_SCRIPT}"
         COMMENT "Syncing Desktop icons from design/icons/icons.json"
         VERBATIM)
+    set(STSYNC_THEME_MANIFEST "${CMAKE_SOURCE_DIR}/design/themes/presets.json")
+    set(STSYNC_THEME_GEN_SCRIPT "${CMAKE_SOURCE_DIR}/tools/scripts/gen_themes.py")
+    set(STSYNC_THEME_GENERATED "${CMAKE_CURRENT_SOURCE_DIR}/src/app/generated_color_presets.hpp")
+    add_custom_target(stsync_generate_themes
+        COMMAND "${Python3_EXECUTABLE}" "${STSYNC_THEME_GEN_SCRIPT}" --desktop
+        BYPRODUCTS "${STSYNC_THEME_GENERATED}"
+        DEPENDS "${STSYNC_THEME_MANIFEST}" "${STSYNC_THEME_GEN_SCRIPT}"
+        COMMENT "Syncing Desktop color presets from design/themes/presets.json"
+        VERBATIM)
 endif()
 
 # MANUAL_FINALIZATION: the finalization call at the end of this file is the only
@@ -340,6 +349,9 @@ endif()
 qt_add_executable(stsync_desktop WIN32 MANUAL_FINALIZATION ${STSYNC_DESKTOP_SOURCES})
 if(TARGET stsync_generate_icons)
     add_dependencies(stsync_desktop stsync_generate_icons)
+endif()
+if(TARGET stsync_generate_themes)
+    add_dependencies(stsync_desktop stsync_generate_themes)
 endif()
 if(WIN32)
     enable_language(RC)
