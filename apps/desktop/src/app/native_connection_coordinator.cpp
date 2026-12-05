@@ -80,7 +80,8 @@ void NativeConnectionCoordinator::refreshStoppedBootstrap() {
                         ? (phase == QStringLiteral("transferring") ? QStringLiteral("正在向手机传输资料")
                            : phase == QStringLiteral("complete") ? QStringLiteral("初始化完成") : detail)
                         : detail;
-                    const int resolvedProgress = phase == QStringLiteral("complete") ? 100 : progress;
+                    const int resolvedProgress = phase == QStringLiteral("complete") ? 100
+                        : (phase == QStringLiteral("capturing") && progress <= 0) ? -1 : progress;
                     emit bootstrapStateChanged({job, phase, message, resolvedProgress});
                     if (!ok || phase == QStringLiteral("complete")) {
                         m_stoppedJob.clear(); m_stoppedLease.reset();
@@ -128,7 +129,7 @@ void NativeConnectionCoordinator::approveBootstrap(const QString& requestId) {
     m_bootstrapApproval = {};
     m_bootstrapApprovalCurrent = {};
     m_bootstrapCancelled = {};
-    emit bootstrapStateChanged({job, QStringLiteral("capturing"), QStringLiteral("正在扫描并准备资料"), 0});
+    emit bootstrapStateChanged({job, QStringLiteral("capturing"), QStringLiteral("正在扫描并准备资料"), -1});
     if (approved) approved();
 }
 void NativeConnectionCoordinator::rejectBootstrap(const QString& requestId) {

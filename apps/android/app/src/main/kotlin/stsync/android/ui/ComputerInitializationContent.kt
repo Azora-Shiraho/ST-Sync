@@ -256,6 +256,7 @@ fun ComputerInitializationContent(
                 else -> ""
             }
             val progressSubtitle = when (live.phase) {
+                "preparing" -> "电脑端正在扫描与打包酒馆资料…"
                 "indexing" -> if (live.totalEntries > 0L) {
                     "已读取 ${live.indexedEntries} / ${live.totalEntries} 项"
                 } else {
