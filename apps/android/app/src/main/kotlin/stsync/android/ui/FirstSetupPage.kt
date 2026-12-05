@@ -1,7 +1,15 @@
 package stsync.android.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -9,11 +17,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 internal enum class FirstSetupStep { Source, Confirm, Progress }
@@ -295,9 +307,10 @@ internal fun FirstSetupPage(
                 }
 
                 FirstSetupStep.Progress -> {
+                    val isWarning = progress?.state in setOf("failed", "interrupted", "needs_confirmation")
                     val title = when {
                         progress == null -> if (contextReady) "未找到安装记录" else "正在读取记录"
-                        successful -> "准备完成"
+                        successful -> "安装完成"
                         progress.cancelRequested && running -> "正在取消"
                         running -> firstSetupStageLabel(progress.stage)
                         progress.state == "failed" -> "安装未完成"
@@ -306,15 +319,74 @@ internal fun FirstSetupPage(
                         progress.state == "needs_confirmation" -> "需要确认"
                         else -> "请核对状态"
                     }
-                    SetupNotice(
-                        title = title,
-                        detail = friendlySetupDetail(progress?.detail ?: "").ifEmpty { "可在安装记录中查看详情。" },
-                        warning = progress?.state in setOf("failed", "interrupted", "needs_confirmation"),
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("setup-progress"),
-                    )
-                    if (running && !LocalReducedMotion.current) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth().testTag("setup-animation"))
+                    val detailText = when {
+                        successful -> "酒馆已准备就绪，点击完成即可开始使用"
+                        else -> friendlySetupDetail(progress?.detail ?: "").ifEmpty { "可在安装记录中查看详情。" }
                     }
+                    val badgeColor = when {
+                        successful -> palette.success
+                        isWarning -> palette.warning
+                        else -> palette.accent
+                    }
+                    val badgeIcon = when {
+                        successful -> SharedIconId.Check
+                        isWarning -> SharedIconId.Alert
+                        running -> SharedIconId.Download
+                        else -> SharedIconId.Info
+                    }
+
+                    ListGroup(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("setup-progress"),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(badgeColor.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                SharedIcon(
+                                    id = badgeIcon,
+                                    tint = badgeColor,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = detailText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (running && !LocalReducedMotion.current) {
+                                Spacer(Modifier.height(4.dp))
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("setup-animation"),
+                                    color = palette.accent,
+                                    trackColor = palette.accent.copy(alpha = 0.16f),
+                                )
+                            }
+                        }
+                    }
+
                     if (running) {
                         GlassSecondaryButton(
                             text = if (progress?.cancelRequested == true) "正在取消…" else "取消安装",
@@ -323,21 +395,17 @@ internal fun FirstSetupPage(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    if (successful) {
-                        SectionHeader("安装位置")
-                        ListGroup {
-                            ListRow(title = "安装目录", subtitle = installPath)
-                        }
-                    }
                 }
             }
 
-            // Avoid showing redundant "unselected folder" warning when the folder selector card already states it.
-            val suppressRedundantFolderNotice = state.step == FirstSetupStep.Confirm &&
+            // Avoid showing redundant notices on Progress/Result or unselected folder state.
+            val suppressRedundantNotice = state.step == FirstSetupStep.Progress || (
+                state.step == FirstSetupStep.Confirm &&
                 state.source == FirstSetupSource.Folder &&
                 candidates.isEmpty() &&
                 notice.contains("未选择来源文件夹")
-            if (notice.isNotBlank() && !suppressRedundantFolderNotice) {
+            )
+            if (notice.isNotBlank() && !suppressRedundantNotice) {
                 SetupNotice("提示", notice, warning = true, onDismiss = onDismissNotice)
             }
         }
