@@ -155,7 +155,6 @@ private:
     Button* m_remove;
     QLabel* m_step_label;
     QLabel* m_headerTitle = nullptr;
-    QVector<QLabel*> m_stepPills;
     QProgressBar* m_connectProgress = nullptr;
     QLabel* m_device_info;
     StatusPill* m_authorization;

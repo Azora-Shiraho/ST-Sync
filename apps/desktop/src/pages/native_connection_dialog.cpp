@@ -26,6 +26,7 @@
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QMessageBox>
+#include <QPainter>
 #include <QProgressBar>
 #include <QScrollArea>
 #include <QSettings>
@@ -187,30 +188,6 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     close->setVariant(Button::Variant::kSecondary);
     close->setFocusPolicy(Qt::NoFocus);
     outer->addWidget(header);
-
-    // Visual 3-step stepper bar matching PairedSyncDialog.
-    auto* stepperBar = new QWidget(this);
-    auto* stepperLayout = new QHBoxLayout(stepperBar);
-    stepperLayout->setContentsMargins(margin, theme.scaled(t.spaceXs), margin, theme.scaled(t.spaceSm));
-    stepperLayout->setSpacing(theme.scaled(t.spaceSm));
-    const QStringList connSteps = {
-        QStringLiteral("1 选择手机"),
-        QStringLiteral("2 核对确认码"),
-        QStringLiteral("3 已连接"),
-    };
-    m_stepPills.clear();
-    for (int i = 0; i < connSteps.size(); ++i) {
-        if (i > 0) {
-            auto* arrow = new QLabel(QStringLiteral("→"), stepperBar);
-            arrow->setStyleSheet(QStringLiteral("QLabel { color: rgba(120, 120, 128, 0.45); }"));
-            stepperLayout->addWidget(arrow);
-        }
-        auto* pill = new QLabel(connSteps[i], stepperBar);
-        m_stepPills.append(pill);
-        stepperLayout->addWidget(pill);
-    }
-    stepperLayout->addStretch(1);
-    outer->addWidget(stepperBar);
     outer->addWidget(new Divider(this));
 
     auto* scroll = new QScrollArea(this);
@@ -325,24 +302,40 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     layout->addWidget(confirmCard);
 
     // Step 3) Connected device highlight card (compact, clear focal point).
+    class PhoneIconBadge final : public QWidget {
+    public:
+        explicit PhoneIconBadge(QWidget* parent = nullptr) : QWidget(parent) {
+            const int sz = Theme::instance().scaled(40.0);
+            setFixedSize(sz, sz);
+        }
+    protected:
+        void paintEvent(QPaintEvent*) override {
+            const Theme& theme = Theme::instance();
+            const ThemeTokens& t = theme.tokens();
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            QColor bg = t.accent;
+            bg.setAlphaF(theme.isDark() ? 0.18f : 0.10f);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(bg);
+            painter.drawRoundedRect(QRectF(rect()), theme.scaled(11.0), theme.scaled(11.0));
+            paintAnimatedIcon(painter, Icon::kPhone, QRectF(rect()).center(), theme.scaled(20.0),
+                              t.accent, 0.0, 0.0, true, 0.0);
+        }
+    };
     auto* connectedCard = new Card(content);
     connectedCard->setElevated(true);
     m_connectedCard = connectedCard;
     auto* connectedRow = new QWidget(connectedCard);
     auto* connectedRowLayout = new QHBoxLayout(connectedRow);
     connectedRowLayout->setContentsMargins(0, 0, 0, 0);
-    connectedRowLayout->setSpacing(theme.scaled(t.spaceSm));
-    auto* connectedInfo = new QVBoxLayout();
-    connectedInfo->setContentsMargins(0, 0, 0, 0);
-    connectedInfo->setSpacing(theme.scaled(2.0));
+    connectedRowLayout->setSpacing(theme.scaled(t.spaceMd));
+    connectedRowLayout->addWidget(new PhoneIconBadge(connectedRow), 0, Qt::AlignVCenter);
     m_connectedSummary = new Label(QString(), TextRole::kSection, connectedRow);
     m_connectedSummary->setWordWrap(true);
-    connectedInfo->addWidget(m_connectedSummary);
-    auto* connectedSub = new Label(QStringLiteral("局域网加密连接已就绪"), TextRole::kCaption, connectedRow);
-    connectedInfo->addWidget(connectedSub);
-    connectedRowLayout->addLayout(connectedInfo, 1);
+    connectedRowLayout->addWidget(m_connectedSummary, 1, Qt::AlignVCenter);
     auto* renameBtn = new Button(QStringLiteral("修改备注"), connectedRow);
-    renameBtn->setVariant(Button::Variant::kGhost);
+    renameBtn->setVariant(Button::Variant::kSecondary);
     renameBtn->setCompact(true);
     renameBtn->setFocusPolicy(Qt::ClickFocus);
     connect(renameBtn, &QAbstractButton::clicked, this, &NativeConnectionDialog::rename_device);
@@ -351,7 +344,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     layout->addWidget(connectedCard);
 
     // Collapsible advanced manual file transfer section (kept intact for power users & tests).
-    m_transferToggle = new Button(QStringLiteral("单向文件传收（高级）"), content);
+    m_transferToggle = new Button(QStringLiteral("单向文件传收"), content);
     m_transferToggle->setVariant(Button::Variant::kGhost);
     m_transferToggle->setIcon(Icon::kChevronRight);
     m_transferToggle->setCompact(true);
@@ -1949,31 +1942,17 @@ void NativeConnectionDialog::refreshDisplay() {
     const bool canRemove = authenticated() && !m_target_peer.isEmpty() && m_identity.peers.contains(m_target_peer);
     m_remove->setEnabled(canRemove);
     m_remove->setVisible(canRemove);
-    // Grouped status: step, device and authorization are visible without opening
-    // the diagnostics, and each state shows only the action that applies.
-    if (m_step_label != nullptr) {
-        m_step_label->setText(
-            authenticated()
-                ? QStringLiteral("当前已连接一台手机（如需切换设备，请先断开连接）")
-                : waiting ? QStringLiteral("请核对手机与电脑上的确认码，确认一致后点击允许")
-                          : active ? QStringLiteral("正在与手机建立加密连接…")
-                                   : QStringLiteral("在同一 Wi-Fi 下打开手机 ST-Sync「同步」页"));
-    }
     const bool isAuth = authenticated();
-    if (m_stepPills.size() == 3) {
-        const int activeStep = isAuth ? 2 : (active ? 1 : 0);
-        for (int i = 0; i < 3; ++i) {
-            QString style;
-            if (i < activeStep) {
-                style = QStringLiteral("QLabel { color: #15803d; font-weight: 600; padding: 3px 8px; }");
-            } else if (i == activeStep) {
-                style = isAuth
-                    ? QStringLiteral("QLabel { background: rgba(22, 163, 74, 0.12); color: #15803d; font-weight: 600; border-radius: 6px; padding: 3px 10px; }")
-                    : QStringLiteral("QLabel { background: rgba(37, 99, 235, 0.12); color: #2563eb; font-weight: 600; border-radius: 6px; padding: 3px 10px; }");
-            } else {
-                style = QStringLiteral("QLabel { color: rgba(120, 120, 128, 0.72); padding: 3px 8px; }");
-            }
-            m_stepPills[i]->setStyleSheet(style);
+    if (m_headerTitle != nullptr) {
+        m_headerTitle->setText(isAuth ? QStringLiteral("已连接设备") : windowTitle());
+    }
+    if (m_step_label != nullptr) {
+        m_step_label->setVisible(!isAuth);
+        if (!isAuth) {
+            m_step_label->setText(
+                waiting ? QStringLiteral("请核对手机与电脑上的确认码，确认一致后点击允许")
+                        : active ? QStringLiteral("正在与手机建立加密连接…")
+                                 : QStringLiteral("在同一 Wi-Fi 下打开手机 ST-Sync「同步」页"));
         }
     }
     if (m_connectProgress != nullptr) {
