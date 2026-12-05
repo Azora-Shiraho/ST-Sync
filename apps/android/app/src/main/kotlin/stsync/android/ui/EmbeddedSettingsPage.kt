@@ -669,10 +669,19 @@ fun EmbeddedSettingsPage(
                     ListRow(
                         title = "检查更新",
                         onClick = if (operations.busy || !operations.recoveryChecked) null else ({
-                            val id = launchNewTask { manager.createGithubUpdate(githubMirror, npmRegistry) }
-                            if (id != null) {
-                                setupFlow = FirstSetupState(step = FirstSetupStep.Progress, taskId = id)
-                                pushPage("setup")
+                            if (manager.isAlreadyAtVerifiedRelease(instance)) {
+                                val ver = instance?.version?.takeIf { it.isNotBlank() }
+                                operations.notice = if (ver != null) {
+                                    "当前已是最新版本（$ver），无需更新。"
+                                } else {
+                                    "当前已是最新版本，无需更新。"
+                                }
+                            } else {
+                                val id = launchNewTask { manager.createGithubUpdate(githubMirror, npmRegistry) }
+                                if (id != null) {
+                                    setupFlow = FirstSetupState(step = FirstSetupStep.Progress, taskId = id)
+                                    pushPage("setup")
+                                }
                             }
                         }),
                         trailing = { TrailingChevron() },

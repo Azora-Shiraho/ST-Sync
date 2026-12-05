@@ -230,6 +230,17 @@ class AndroidSetupManager(private val context: Context) {
         }
     }
 
+    fun isAlreadyAtVerifiedRelease(current: RuntimeInstance?): Boolean {
+        if (current == null || !current.managed) return false
+        val manifest = runCatching {
+            JSONObject(context.assets.open("embedded-components.json").bufferedReader().use {
+                it.readText().removePrefix("\uFEFF")
+            })
+        }.getOrNull() ?: return false
+        val pinnedCommit = manifest.optString("sourceCommit").trim()
+        return pinnedCommit.isNotEmpty() && current.commit.trim().equals(pinnedCommit, ignoreCase = true)
+    }
+
     fun createGithubUpdate(mirror: String, npmRegistry: String, allowLocalChanges: Boolean = false) = create(
         source = "github", operation = "update", mirror = mirror.trim(), npmRegistry = npmRegistry.trim(),
         allowLocalChanges = allowLocalChanges,
@@ -1248,7 +1259,7 @@ class AndroidSetupManager(private val context: Context) {
         private val setupMutex = Mutex()
         private const val MAX_IMPORT_FILES = 100_000
         private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024 * 1024
-        val UPDATEABLE_SOURCES = setOf("github", "bundled", "computer", "folder")
+        val UPDATEABLE_SOURCES = setOf("github", "computer", "folder")
         private val SKIP_DIRECTORIES = setOf(".git", "node_modules", ".stsync", "logs", ".cache", "npm-cache")
         private val SNAPSHOT_IGNORES = SKIP_DIRECTORIES + setOf("data", "backups", "runtime.log", ".npm", ".stsync-dependencies-ready")
     }
