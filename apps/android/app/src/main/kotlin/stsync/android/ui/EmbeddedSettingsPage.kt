@@ -119,14 +119,14 @@ fun EmbeddedSettingsPage(
         enabled = pageStack.size > 1 || (page == "setup" && setupFlow.step == FirstSetupStep.Confirm && enteredConfirmFromSource),
         onBack = ::returnToParent,
     )
-    var activeGuideKey by remember { mutableStateOf<String?>(null) }
-    fun maybeShowGuide(guideKey: String) {
-        if (!SetupGuideStore.isDismissed(context.applicationContext, guideKey)) {
-            activeGuideKey = guideKey
-        }
-    }
     var status by remember { mutableStateOf("正在检查") }
     var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
+    val guideHost = LocalSetupGuideHost.current
+    fun maybeShowGuide(guideKey: String) {
+        if (!SetupGuideStore.isDismissed(context.applicationContext, guideKey)) {
+            guideHost?.show(guideKey, replacing = instance?.managed == true)
+        }
+    }
     var runtimeTasks by remember { mutableStateOf(emptyList<RuntimeTask>()) }
     var setupTasks by remember { mutableStateOf(emptyList<SetupTask>()) }
     var sourceSwitchRecoveryNeeded by remember { mutableStateOf(false) }
@@ -763,13 +763,6 @@ fun EmbeddedSettingsPage(
     }
 
     }
-    }
-    activeGuideKey?.let { key ->
-        SetupGuideSheet(
-            guideKey = key,
-            replacingInstance = instance?.managed == true,
-            onDismiss = { activeGuideKey = null },
-        )
     }
     if (showDownloadSettings) {
         AlertDialog(

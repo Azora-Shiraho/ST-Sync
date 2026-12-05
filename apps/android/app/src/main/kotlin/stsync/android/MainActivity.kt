@@ -51,8 +51,12 @@ import stsync.android.ui.ReceivePage
 import stsync.android.ui.SettingsHomePage
 import stsync.android.ui.TaskDetailPage
 import stsync.android.ui.TermuxModePage
+import androidx.compose.runtime.CompositionLocalProvider
 import stsync.android.ui.AppPermissionsPage
 import stsync.android.ui.HelpSettingsPage
+import stsync.android.ui.LocalSetupGuideHost
+import stsync.android.ui.SetupGuideHostState
+import stsync.android.ui.SetupGuideOverlay
 import stsync.android.ui.StorageManagementPage
 import stsync.android.ui.UiMaterial
 import kotlinx.coroutines.launch
@@ -155,6 +159,9 @@ class MainActivity : ComponentActivity() {
             }
             val node = nodeModel.node
             GlassTheme(material = uiMaterial, colorPreset = colorPreset, themeMode = themeMode) {
+                val guideHostState = remember { SetupGuideHostState() }
+                CompositionLocalProvider(LocalSetupGuideHost provides guideHostState) {
+                Box(modifier = Modifier.fillMaxSize()) {
                 var section by rememberSaveable {
                     mutableStateOf(if (diagnosticStart) "settings" else "tavern")
                 }
@@ -516,6 +523,9 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(node) {
                     node.push.loadLocalTasks()
                     if (!diagnosticStart) node.start()
+                }
+                SetupGuideOverlay(guideHostState)
+                }
                 }
             }
         }

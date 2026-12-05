@@ -1,7 +1,7 @@
 package stsync.android.ui
 
 import android.content.Context
-import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,26 +35,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -153,8 +149,40 @@ private fun resolveGuideIcon(name: String): SharedIconId = when (name) {
     else -> SharedIconId.Info
 }
 
+class SetupGuideHostState {
+    var activeGuideKey by mutableStateOf<String?>(null)
+        private set
+    var replacingInstance by mutableStateOf(false)
+        private set
+
+    fun show(guideKey: String, replacing: Boolean) {
+        replacingInstance = replacing
+        activeGuideKey = guideKey
+    }
+
+    fun dismiss() {
+        activeGuideKey = null
+    }
+}
+
+val LocalSetupGuideHost = staticCompositionLocalOf<SetupGuideHostState?> { null }
+
 /**
- * Full-height Apple "What's New"-style bottom sheet that slides up over the target page.
+ * Full-screen root overlay rendered directly inside the Activity's edge-to-edge root Box
+ * so status-bar and navigation-bar insets are always 100% accurate across all OEMs.
+ */
+@Composable
+fun SetupGuideOverlay(hostState: SetupGuideHostState) {
+    val guideKey = hostState.activeGuideKey ?: return
+    SetupGuideSheet(
+        guideKey = guideKey,
+        replacingInstance = hostState.replacingInstance,
+        onDismiss = { hostState.dismiss() },
+    )
+}
+
+/**
+ * Full-height Apple "What's New"-style bottom sheet that slides up over the entire Activity.
  * No back button: can only be dismissed via the pinned bottom "继续" button.
  * Scrollable body + sticky footer ensures future illustrations, animations, or long
  * tutorials never overflow or break the layout.
@@ -183,6 +211,9 @@ fun SetupGuideSheet(
         visible = true
     }
 
+    // Dismissible strictly via the Continue button.
+    BackHandler(enabled = true) { }
+
     fun closeWithContinue() {
         if (closing) return
         closing = true
@@ -200,199 +231,191 @@ fun SetupGuideSheet(
         }
     }
 
-    Dialog(
-        onDismissRequest = { /* Dismissible only via the Continue button */ },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            dialogWindow?.let { w ->
-                WindowCompat.setDecorFitsSystemWindows(w, false)
-                w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-                w.setDimAmount(0f)
-            }
-        }
-        Box(modifier = Modifier.fillMaxSize()) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = fadeIn(animationSpec = tween(if (reducedMotion) 0 else 220)),
-                exit = fadeOut(animationSpec = tween(if (reducedMotion) 0 else 200)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.36f)),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = visible,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                enter = slideInVertically(
-                    initialOffsetY = { it },
-                    animationSpec = if (reducedMotion) tween(0) else spring(
-                        dampingRatio = 0.88f,
-                        stiffness = Spring.StiffnessMediumLow,
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = tween(if (reducedMotion) 0 else 220)),
+            exit = fadeOut(animationSpec = tween(if (reducedMotion) 0 else 200)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.36f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
                     ),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = if (reducedMotion) tween(0) else spring(
+                    dampingRatio = 0.88f,
+                    stiffness = Spring.StiffnessMediumLow,
                 ),
-                exit = slideOutVertically(
-                    targetOffsetY = { it },
-                    animationSpec = tween(if (reducedMotion) 0 else 220),
-                ),
+            ),
+            exit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(if (reducedMotion) 0 else 220),
+            ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 540.dp)
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(top = 20.dp)
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(palette.solidSurface)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
             ) {
+                // Scrollable editorial body: supports arbitrary future media & sections cleanly.
                 Column(
                     modifier = Modifier
-                        .widthIn(max = 540.dp)
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .padding(top = 20.dp)
-                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                        .background(palette.solidSurface),
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Scrollable editorial body: supports arbitrary future media & sections cleanly.
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Spacer(Modifier.height(44.dp))
+                    Spacer(Modifier.height(40.dp))
+                    Text(
+                        text = guide.title,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 28.sp,
+                            lineHeight = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = palette.textPrimary,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (guide.subtitle.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
                         Text(
-                            text = guide.title,
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = 28.sp,
-                                lineHeight = 36.sp,
-                                fontWeight = FontWeight.Bold,
+                            text = guide.subtitle,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 15.sp,
+                                lineHeight = 22.sp,
                             ),
-                            color = palette.textPrimary,
+                            color = palette.textSecondary,
                             textAlign = TextAlign.Center,
                         )
-                        if (guide.subtitle.isNotBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = guide.subtitle,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 15.sp,
-                                    lineHeight = 22.sp,
-                                ),
-                                color = palette.textSecondary,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
+                    }
 
-                        Spacer(Modifier.height(36.dp))
+                    Spacer(Modifier.height(34.dp))
 
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(24.dp),
-                        ) {
-                            guide.items.forEach { item ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(24.dp),
+                    ) {
+                        guide.items.forEach { item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(palette.accent.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(top = 2.dp)
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(palette.accent.copy(alpha = 0.12f)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        SharedIcon(
-                                            id = resolveGuideIcon(item.icon),
-                                            tint = palette.accent,
-                                            modifier = Modifier.size(21.dp),
-                                        )
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                                    ) {
+                                    SharedIcon(
+                                        id = resolveGuideIcon(item.icon),
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = palette.textPrimary,
+                                    )
+                                    if (item.detail.isNotBlank()) {
                                         Text(
-                                            text = item.title,
-                                            style = MaterialTheme.typography.titleSmall.copy(
-                                                fontSize = 16.sp,
-                                                fontWeight = FontWeight.SemiBold,
+                                            text = item.detail,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = 14.sp,
+                                                lineHeight = 20.sp,
                                             ),
-                                            color = palette.textPrimary,
+                                            color = palette.textSecondary,
                                         )
-                                        if (item.detail.isNotBlank()) {
-                                            Text(
-                                                text = item.detail,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontSize = 14.sp,
-                                                    lineHeight = 20.sp,
-                                                ),
-                                                color = palette.textSecondary,
-                                            )
-                                        }
                                     }
                                 }
                             }
                         }
-
-                        if (replacingInstance && guide.replaceNote.isNotBlank()) {
-                            Spacer(Modifier.height(28.dp))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(palette.warning.copy(alpha = 0.09f))
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                            ) {
-                                Text(
-                                    text = guide.replaceNote,
-                                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                                    color = palette.warning,
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(28.dp))
                     }
 
-                    // Pinned sticky footer — always anchored cleanly above the navigation bar.
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
+                    if (replacingInstance && guide.replaceNote.isNotBlank()) {
+                        Spacer(Modifier.height(28.dp))
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { dontShowAgain = !dontShowAgain }
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.warning.copy(alpha = 0.09f))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                         ) {
-                            Checkbox(
-                                checked = dontShowAgain,
-                                onCheckedChange = { dontShowAgain = it },
-                                colors = CheckboxDefaults.colors(checkedColor = palette.accent),
-                            )
                             Text(
-                                text = "不再显示此页",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.textSecondary,
+                                text = guide.replaceNote,
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                color = palette.warning,
                             )
                         }
-                        GlassPrimaryButton(
-                            text = "继续",
-                            onClick = ::closeWithContinue,
-                            modifier = Modifier.fillMaxWidth(),
+                    }
+
+                    Spacer(Modifier.height(24.dp))
+                }
+
+                // Pinned sticky footer — always anchored cleanly above the navigation bar.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { dontShowAgain = !dontShowAgain }
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = dontShowAgain,
+                            onCheckedChange = { dontShowAgain = it },
+                            colors = CheckboxDefaults.colors(checkedColor = palette.accent),
+                        )
+                        Text(
+                            text = "不再显示此页",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary,
                         )
                     }
+                    GlassPrimaryButton(
+                        text = "继续",
+                        onClick = ::closeWithContinue,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
