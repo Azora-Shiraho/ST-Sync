@@ -400,6 +400,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_port = new QSpinBox(m_manualBox);
     m_port->setObjectName("nativePort");
     m_port->setAccessibleName(QStringLiteral("设备端口"));
+    m_port->setButtonSymbols(QAbstractSpinBox::NoButtons);
     m_port->setRange(1, 65535);
     m_port->setValue(8443);
     manualForm->addRow(QStringLiteral("设备地址"), m_host);
