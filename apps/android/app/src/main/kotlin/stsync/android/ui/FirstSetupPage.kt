@@ -163,7 +163,7 @@ internal fun FirstSetupPage(
     key(state.step, state.source) {
         GlassScaffold(
             title = when (state.step) {
-                FirstSetupStep.Source -> if (replacingInstance) "更换酒馆来源" else "添加酒馆"
+                FirstSetupStep.Source -> if (replacingInstance) "更换酒馆" else "添加酒馆"
                 FirstSetupStep.Confirm -> if (state.source == FirstSetupSource.Network) "在线下载" else "导入本地目录"
                 FirstSetupStep.Progress -> if (progress?.state in setOf("succeeded", "failed", "cancelled", "interrupted", "needs_confirmation")) "安装结果" else "安装进度"
             },
@@ -216,39 +216,77 @@ internal fun FirstSetupPage(
             when (state.step) {
                 FirstSetupStep.Source -> {
                     val enabled = !busy && !recoveryNeeded && contextReady
-                    SetupChoice(
-                        title = "从电脑迁移",
-                        description = "",
-                        glyph = SetupGlyph.Sync,
-                        enabled = enabled,
-                        onClick = onComputerInfo,
-                        recommended = true,
-                    )
-                    SetupChoice(
-                        title = "在线下载",
-                        description = "",
-                        glyph = SetupGlyph.Download,
-                        enabled = enabled,
-                        onClick = { onStateChange(state.choose(FirstSetupSource.Network)) },
-                    )
-                    SetupChoice(
-                        title = "导入本地目录",
-                        description = "",
-                        glyph = SetupGlyph.Folder,
-                        enabled = enabled,
-                        onClick = {
-                            onStateChange(state.choose(FirstSetupSource.Folder))
-                            onChooseFolder()
-                        },
-                    )
-                    if (hasBundledTavern && onPrepareBundled != null) {
+                    if (replacingInstance) {
+                        SectionHeader("仅更换程序")
                         SetupChoice(
-                            title = "使用随包酒馆",
+                            title = "在线下载",
                             description = "",
-                            glyph = SetupGlyph.Package,
+                            glyph = SetupGlyph.Download,
                             enabled = enabled,
-                            onClick = onPrepareBundled,
+                            onClick = { onStateChange(state.choose(FirstSetupSource.Network)) },
                         )
+                        SectionHeader("替换完整酒馆")
+                        SetupChoice(
+                            title = "从电脑迁移",
+                            description = "",
+                            glyph = SetupGlyph.Sync,
+                            enabled = enabled,
+                            onClick = onComputerInfo,
+                        )
+                        SetupChoice(
+                            title = "导入本地目录",
+                            description = "",
+                            glyph = SetupGlyph.Folder,
+                            enabled = enabled,
+                            onClick = {
+                                onStateChange(state.choose(FirstSetupSource.Folder))
+                                onChooseFolder()
+                            },
+                        )
+                        if (hasBundledTavern && onPrepareBundled != null) {
+                            SetupChoice(
+                                title = "使用随包酒馆",
+                                description = "",
+                                glyph = SetupGlyph.Package,
+                                enabled = enabled,
+                                onClick = onPrepareBundled,
+                            )
+                        }
+                    } else {
+                        SetupChoice(
+                            title = "从电脑迁移",
+                            description = "",
+                            glyph = SetupGlyph.Sync,
+                            enabled = enabled,
+                            onClick = onComputerInfo,
+                            recommended = true,
+                        )
+                        SetupChoice(
+                            title = "在线下载",
+                            description = "",
+                            glyph = SetupGlyph.Download,
+                            enabled = enabled,
+                            onClick = { onStateChange(state.choose(FirstSetupSource.Network)) },
+                        )
+                        SetupChoice(
+                            title = "导入本地目录",
+                            description = "",
+                            glyph = SetupGlyph.Folder,
+                            enabled = enabled,
+                            onClick = {
+                                onStateChange(state.choose(FirstSetupSource.Folder))
+                                onChooseFolder()
+                            },
+                        )
+                        if (hasBundledTavern && onPrepareBundled != null) {
+                            SetupChoice(
+                                title = "使用随包酒馆",
+                                description = "",
+                                glyph = SetupGlyph.Package,
+                                enabled = enabled,
+                                onClick = onPrepareBundled,
+                            )
+                        }
                     }
                 }
 

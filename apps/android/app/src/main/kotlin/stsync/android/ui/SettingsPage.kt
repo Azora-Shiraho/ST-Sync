@@ -44,8 +44,6 @@ fun SettingsHomePage(
     themeMode: ThemeMode,
     liquidGlassEnabled: Boolean,
     onOpen: (String) -> Unit,
-    onOpenSystemPermissions: () -> Unit = {},
-    onOpenSystemAccessibility: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val palette = LocalGlassPalette.current
@@ -166,17 +164,11 @@ fun SettingsHomePage(
             }
         }
 
-        SectionHeader("系统")
+        SectionHeader("存储")
         ListGroup {
             ListRow(
-                title = "应用权限",
-                onClick = onOpenSystemPermissions,
-                trailing = { TrailingChevron() },
-            )
-            RowDivider()
-            ListRow(
-                title = "辅助功能",
-                onClick = onOpenSystemAccessibility,
+                title = "数据与存储管理",
+                onClick = { onOpen("storage") },
                 trailing = { TrailingChevron() },
             )
         }
@@ -446,16 +438,13 @@ fun HelpSettingsPage(
     strictLanOnly: Boolean = true,
     onStrictLanOnlyChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
+    onOpenPermissions: () -> Unit = {},
     onDiagnostics: () -> Unit,
-    onDeleteTavernInstance: (() -> String)? = null,
-    onDeleteAllSyncFiles: (() -> String)? = null,
 ) {
     val palette = LocalGlassPalette.current
     var versionTapCount by remember { mutableIntStateOf(0) }
     val remaining = (7 - versionTapCount).coerceAtLeast(0)
-    var confirmAction by remember { mutableStateOf<String?>(null) }
     var showStrictLanWarning by remember { mutableStateOf(false) }
-    var actionNotice by remember { mutableStateOf("") }
 
     GlassScaffold(title = "关于", onBack = onBack) {
         ListGroup {
@@ -478,35 +467,12 @@ fun HelpSettingsPage(
                     }
                 },
             )
-        }
-
-        if (onDeleteTavernInstance != null || onDeleteAllSyncFiles != null) {
-            SectionHeader("数据管理")
-            ListGroup {
-                if (onDeleteTavernInstance != null) {
-                    ListRow(
-                        title = "删除手机酒馆",
-                        subtitle = "移除手机上的酒馆程序与本地资料",
-                        danger = true,
-                        onClick = { confirmAction = "tavern" },
-                    )
-                }
-                if (onDeleteTavernInstance != null && onDeleteAllSyncFiles != null) {
-                    RowDivider()
-                }
-                if (onDeleteAllSyncFiles != null) {
-                    ListRow(
-                        title = "清除所有同步文件",
-                        subtitle = "删除迁移暂存包、同步缓存与历史记录",
-                        danger = true,
-                        onClick = { confirmAction = "sync" },
-                    )
-                }
-            }
-        }
-
-        if (actionNotice.isNotBlank()) {
-            SetupNotice("已完成", actionNotice)
+            RowDivider()
+            ListRow(
+                title = "应用权限",
+                onClick = onOpenPermissions,
+                trailing = { TrailingChevron() },
+            )
         }
 
         if (developerModeEnabled) {
@@ -571,42 +537,6 @@ fun HelpSettingsPage(
             },
             dismissButton = {
                 TextButton(onClick = { showStrictLanWarning = false }) {
-                    Text("取消", color = palette.textSecondary)
-                }
-            },
-        )
-    }
-
-    confirmAction?.let { action ->
-        val isTavern = action == "tavern"
-        AlertDialog(
-            onDismissRequest = { confirmAction = null },
-            title = { Text(if (isTavern) "删除手机酒馆？" else "清除所有同步文件？") },
-            text = {
-                Text(
-                    if (isTavern) "将停止运行中的酒馆并永久删除手机上的酒馆程序、角色卡与配置，无法恢复。"
-                    else "将永久删除手机上所有未导入的迁移文件、同步暂存与传输记录，无法恢复。",
-                    color = palette.textSecondary,
-                )
-            },
-            confirmButton = {
-                androidx.compose.material3.Button(
-                    onClick = {
-                        confirmAction = null
-                        actionNotice = if (isTavern) {
-                            onDeleteTavernInstance?.invoke().orEmpty()
-                        } else {
-                            onDeleteAllSyncFiles?.invoke().orEmpty()
-                        }
-                    },
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = palette.danger,
-                        contentColor = Color.White,
-                    ),
-                ) { Text("确认删除") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmAction = null }) {
                     Text("取消", color = palette.textSecondary)
                 }
             },

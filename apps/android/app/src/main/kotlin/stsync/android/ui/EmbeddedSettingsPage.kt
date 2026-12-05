@@ -651,35 +651,64 @@ fun EmbeddedSettingsPage(
             )
         }
         if (visiblePage == "manage" && instance?.managed == true) {
-            SectionHeader("版本与来源")
+            val canManageSource = !operations.busy && operations.recoveryChecked && setupHistoryLoaded && !sourceSwitchRecoveryNeeded
+            val isUpdateable = instance?.source in AndroidSetupManager.UPDATEABLE_SOURCES
+            val sourceLabel = when (instance?.source) {
+                "github" -> "在线版"
+                "bootstrap", "computer" -> "电脑迁移"
+                "folder" -> "本地导入"
+                "bundled" -> "内置版"
+                else -> ""
+            }
+            var showStoragePaths by remember { mutableStateOf(false) }
+
+            SectionHeader("更新与重装")
             ListGroup {
-                ListRow(
-                    title = "更新酒馆",
-                    subtitle = if (instance?.source in AndroidSetupManager.UPDATEABLE_SOURCES) "检查并更新版本" else "当前来源暂不支持在线更新",
-                    onClick = if (operations.busy || !operations.recoveryChecked || instance?.source !in AndroidSetupManager.UPDATEABLE_SOURCES) null else ({
-                        launchNewTask { manager.createGithubUpdate(githubMirror, npmRegistry) }
-                    }),
-                    trailing = { TrailingChevron() },
-                )
-                RowDivider()
-                ListRow(
-                    title = "更换酒馆来源",
-                    onClick = if (operations.busy || !operations.recoveryChecked || !setupHistoryLoaded || sourceSwitchRecoveryNeeded) null else ({
-                        if (!operations.busy && operations.recoveryChecked && setupHistoryLoaded && !sourceSwitchRecoveryNeeded) {
+                if (isUpdateable) {
+                    ListRow(
+                        title = "更新酒馆",
+                        onClick = if (operations.busy || !operations.recoveryChecked) null else ({
+                            launchNewTask { manager.createGithubUpdate(githubMirror, npmRegistry) }
+                        }),
+                        trailing = { TrailingChevron() },
+                    )
+                } else {
+                    ListRow(
+                        title = "切换为在线版",
+                        subtitle = if (sourceLabel.isNotEmpty()) "当前为$sourceLabel" else null,
+                        onClick = if (!canManageSource) null else ({
                             enteredConfirmFromSource = false
-                            setupFlow = FirstSetupState()
+                            setupFlow = FirstSetupState().choose(FirstSetupSource.Network)
                             operations.notice = ""
                             pushPage("setup")
-                        }
+                        }),
+                        trailing = { TrailingChevron() },
+                    )
+                }
+                RowDivider()
+                ListRow(
+                    title = "更换酒馆",
+                    onClick = if (!canManageSource) null else ({
+                        enteredConfirmFromSource = false
+                        setupFlow = FirstSetupState()
+                        operations.notice = ""
+                        pushPage("setup")
                     }),
                     trailing = { TrailingChevron() },
                 )
             }
-            SectionHeader("目录位置")
             ListGroup {
-                ListRow(title = "运行目录", subtitle = instance?.installPath?.ifBlank { "尚未建立" })
-                RowDivider()
-                ListRow(title = "资料目录", subtitle = instance?.dataRoot?.ifBlank { "尚未建立" })
+                ListRow(
+                    title = "存储路径",
+                    onClick = { showStoragePaths = !showStoragePaths },
+                    trailing = { TrailingChevron() },
+                )
+                if (showStoragePaths) {
+                    RowDivider()
+                    ListRow(title = "运行目录", subtitle = instance?.installPath?.ifBlank { "尚未建立" })
+                    RowDivider()
+                    ListRow(title = "资料目录", subtitle = instance?.dataRoot?.ifBlank { "尚未建立" })
+                }
             }
         }
         if (operations.busy && !operations.recoveryChecking) {

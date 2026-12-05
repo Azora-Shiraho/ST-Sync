@@ -51,7 +51,9 @@ import stsync.android.ui.ReceivePage
 import stsync.android.ui.SettingsHomePage
 import stsync.android.ui.TaskDetailPage
 import stsync.android.ui.TermuxModePage
+import stsync.android.ui.AppPermissionsPage
 import stsync.android.ui.HelpSettingsPage
+import stsync.android.ui.StorageManagementPage
 import stsync.android.ui.UiMaterial
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -99,11 +101,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             NoMediaGuard.ensureForAppRoots(applicationContext)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-                android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1001)
-        }
+        // Notifications are optional; do not force-prompt on launch. Users can manage
+        // notification permission anytime in Settings -> About -> App Permissions.
         if (BuildConfig.APPLICATION_ID.endsWith(".layoutqa") && intent.getBooleanExtra("stsync.embeddedCheck", false)) {
             lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { EmbeddedHostCheck.run(applicationContext) }
         }
@@ -437,7 +436,14 @@ class MainActivity : ComponentActivity() {
                                                 preferences.strictLanOnly = enabled
                                             },
                                             onBack = { pop(settingsStack) },
+                                            onOpenPermissions = { settingsStack.add("permissions") },
                                             onDiagnostics = { settingsStack.add("diagnostics") },
+                                        )
+                                        "permissions" -> AppPermissionsPage(
+                                            onBack = { pop(settingsStack) },
+                                        )
+                                        "storage" -> StorageManagementPage(
+                                            onBack = { pop(settingsStack) },
                                             onDeleteTavernInstance = {
                                                 runCatching { EmbeddedHost.stop(this@MainActivity) }
                                                 runCatching { EmbeddedHost.cancelTool(this@MainActivity) }
@@ -477,16 +483,6 @@ class MainActivity : ComponentActivity() {
                                                 if (destination == "install_history") installHistoryEpoch++
                                                 if (destination == "runtime_history") runtimeHistoryEpoch++
                                                 settingsStack.add(destination)
-                                            },
-                                            onOpenSystemPermissions = {
-                                                startActivity(
-                                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                                        data = Uri.fromParts("package", packageName, null)
-                                                    },
-                                                )
-                                            },
-                                            onOpenSystemAccessibility = {
-                                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                                             },
                                         )
                                     }
