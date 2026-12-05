@@ -15,12 +15,11 @@ enum class ColorPreset {
     kDefault,
     kIndigo,
     kSage,
-    kTerracotta,
-    kGraphite,
     kClaudeCode,
+    kGraphite,
 };
 
-inline constexpr int kColorPresetCount = 6;
+inline constexpr int kColorPresetCount = 5;
 
 struct ColorPresetMeta {
     ColorPreset preset;
@@ -41,9 +40,8 @@ inline const std::array<ColorPresetMeta, kColorPresetCount>& colorPresetCatalog(
         {ColorPreset::kDefault, "default", "默认方案", QColor(0xF2, 0xF2, 0xF7), QColor(0x0F, 0x13, 0x1C), QColor(0x00, 0x7A, 0xFF), QColor(0x6B, 0x9B, 0xFF), "#248BFF", "#007AFF", "#FFFFFF", ""},
         {ColorPreset::kIndigo, "indigo", "月白靛蓝", QColor(0xF6, 0xF3, 0xEC), QColor(0x10, 0x13, 0x1C), QColor(0x3A, 0x56, 0x99), QColor(0x7E, 0xA0, 0xE8), "#4A69B5", "#3A5699", "#FFFFFF", "#6A87CC"},
         {ColorPreset::kSage, "sage", "青瓷苔绿", QColor(0xF3, 0xF6, 0xF4), QColor(0x0D, 0x14, 0x12), QColor(0x23, 0x6B, 0x58), QColor(0x5A, 0xC8, 0xA8), "#2E856E", "#236B58", "#FFFFFF", "#4BA38B"},
-        {ColorPreset::kTerracotta, "terracotta", "陶土琥珀", QColor(0xF7, 0xF2, 0xEC), QColor(0x16, 0x11, 0x10), QColor(0xB8, 0x50, 0x35), QColor(0xEC, 0x8B, 0x6F), "#CC5F42", "#B85035", "#FFF9F5", ""},
-        {ColorPreset::kGraphite, "graphite", "极简石墨", QColor(0xF4, 0xF4, 0xF6), QColor(0x11, 0x12, 0x14), QColor(0x22, 0x25, 0x2A), QColor(0xE4, 0xE6, 0xEB), "#1F242D", "#1F242D", "#34D399", "#475569"},
         {ColorPreset::kClaudeCode, "claude-code", "Claude Code", QColor(0xFA, 0xF9, 0xF5), QColor(0x19, 0x19, 0x18), QColor(0xD9, 0x77, 0x57), QColor(0xDE, 0x73, 0x56), "#E28263", "#D97757", "#FAF9F5", ""},
+        {ColorPreset::kGraphite, "graphite", "极简石墨", QColor(0xF4, 0xF4, 0xF6), QColor(0x11, 0x12, 0x14), QColor(0x22, 0x25, 0x2A), QColor(0xE4, 0xE6, 0xEB), "#1F242D", "#1F242D", "#34D399", "#475569"},
     }};
     return kCatalog;
 }
@@ -173,64 +171,6 @@ inline void applyGeneratedPresetColors(ThemeTokens& t, ColorPreset preset, bool 
                 t.focus = t.accent;
             }
             break;
-        case ColorPreset::kTerracotta:
-            if (!dark) {
-                t.window = QColor(0xF7, 0xF2, 0xEC);
-                t.sidebar = QColor(0xF0, 0xE8, 0xDF);
-                t.textOnAccent = QColor(0xFF, 0xFF, 0xFF);
-                t.accent = QColor(0xB8, 0x50, 0x35);
-                t.accentHover = QColor(0x9E, 0x41, 0x29);
-                t.accentPressed = QColor(0x84, 0x35, 0x20);
-                t.accentSoft = QColor(0xB8, 0x50, 0x35, 28);
-                t.selection = QColor(0xB8, 0x50, 0x35, 36);
-                t.success = QColor(0x2D, 0x7A, 0x56);
-                t.warning = QColor(0xC0, 0x76, 0x18);
-                t.danger = QColor(0xC4, 0x2B, 0x3B);
-                t.focus = t.accent;
-            } else {
-                t.window = QColor(0x16, 0x11, 0x10);
-                t.sidebar = QColor(0x1C, 0x16, 0x14);
-                t.surface = QColor(0x23, 0x1B, 0x19);
-                t.textOnAccent = QColor(0x28, 0x10, 0x09);
-                t.accent = QColor(0xEC, 0x8B, 0x6F);
-                t.accentHover = QColor(0xF3, 0xA1, 0x89);
-                t.accentPressed = QColor(0xDA, 0x75, 0x58);
-                t.accentSoft = QColor(0xEC, 0x8B, 0x6F, 44);
-                t.success = QColor(0x58, 0xC9, 0x91);
-                t.warning = QColor(0xF0, 0xB4, 0x54);
-                t.danger = QColor(0xFF, 0x6E, 0x7A);
-                t.focus = t.accent;
-            }
-            break;
-        case ColorPreset::kGraphite:
-            if (!dark) {
-                t.window = QColor(0xF4, 0xF4, 0xF6);
-                t.sidebar = QColor(0xEC, 0xEC, 0xEF);
-                t.textOnAccent = QColor(0xFF, 0xFF, 0xFF);
-                t.accent = QColor(0x22, 0x25, 0x2A);
-                t.accentHover = QColor(0x34, 0x38, 0x40);
-                t.accentPressed = QColor(0x15, 0x17, 0x1B);
-                t.accentSoft = QColor(0x22, 0x25, 0x2A, 22);
-                t.selection = QColor(0x22, 0x25, 0x2A, 32);
-                t.success = QColor(0x19, 0x80, 0x55);
-                t.warning = QColor(0xB6, 0x6D, 0x0E);
-                t.danger = QColor(0xD1, 0x38, 0x3D);
-                t.focus = t.accent;
-            } else {
-                t.window = QColor(0x11, 0x12, 0x14);
-                t.sidebar = QColor(0x16, 0x18, 0x1B);
-                t.surface = QColor(0x1B, 0x1D, 0x21);
-                t.textOnAccent = QColor(0x14, 0x16, 0x1A);
-                t.accent = QColor(0xE4, 0xE6, 0xEB);
-                t.accentHover = QColor(0xF2, 0xF4, 0xF7);
-                t.accentPressed = QColor(0xCC, 0xD0, 0xD8);
-                t.accentSoft = QColor(0xE4, 0xE6, 0xEB, 36);
-                t.success = QColor(0x47, 0xCE, 0x96);
-                t.warning = QColor(0xF0, 0xB4, 0x4C);
-                t.danger = QColor(0xFF, 0x6D, 0x72);
-                t.focus = t.accent;
-            }
-            break;
         case ColorPreset::kClaudeCode:
             if (!dark) {
                 t.window = QColor(0xFA, 0xF9, 0xF5);
@@ -277,6 +217,35 @@ inline void applyGeneratedPresetColors(ThemeTokens& t, ColorPreset preset, bool 
                 t.warning = QColor(0xE6, 0xAC, 0x4E);
                 t.danger = QColor(0xF0, 0x6A, 0x63);
                 t.info = QColor(0xDE, 0x73, 0x56);
+                t.focus = t.accent;
+            }
+            break;
+        case ColorPreset::kGraphite:
+            if (!dark) {
+                t.window = QColor(0xF4, 0xF4, 0xF6);
+                t.sidebar = QColor(0xEC, 0xEC, 0xEF);
+                t.textOnAccent = QColor(0xFF, 0xFF, 0xFF);
+                t.accent = QColor(0x22, 0x25, 0x2A);
+                t.accentHover = QColor(0x34, 0x38, 0x40);
+                t.accentPressed = QColor(0x15, 0x17, 0x1B);
+                t.accentSoft = QColor(0x22, 0x25, 0x2A, 22);
+                t.selection = QColor(0x22, 0x25, 0x2A, 32);
+                t.success = QColor(0x19, 0x80, 0x55);
+                t.warning = QColor(0xB6, 0x6D, 0x0E);
+                t.danger = QColor(0xD1, 0x38, 0x3D);
+                t.focus = t.accent;
+            } else {
+                t.window = QColor(0x11, 0x12, 0x14);
+                t.sidebar = QColor(0x16, 0x18, 0x1B);
+                t.surface = QColor(0x1B, 0x1D, 0x21);
+                t.textOnAccent = QColor(0x14, 0x16, 0x1A);
+                t.accent = QColor(0xE4, 0xE6, 0xEB);
+                t.accentHover = QColor(0xF2, 0xF4, 0xF7);
+                t.accentPressed = QColor(0xCC, 0xD0, 0xD8);
+                t.accentSoft = QColor(0xE4, 0xE6, 0xEB, 36);
+                t.success = QColor(0x47, 0xCE, 0x96);
+                t.warning = QColor(0xF0, 0xB4, 0x4C);
+                t.danger = QColor(0xFF, 0x6D, 0x72);
                 t.focus = t.accent;
             }
             break;

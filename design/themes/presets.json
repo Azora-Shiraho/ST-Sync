@@ -184,100 +184,6 @@
       }
     },
     {
-      "id": "Terracotta",
-      "key": "terracotta",
-      "label": "陶土琥珀",
-      "tray": {
-        "bgTop": "#CC5F42",
-        "bgBottom": "#B85035",
-        "fg": "#FFF9F5",
-        "border": ""
-      },
-      "light": {
-        "window": "#F7F2EC",
-        "sidebar": "#F0E8DF",
-        "accent": "#B85035",
-        "accentHover": "#9E4129",
-        "accentPressed": "#843520",
-        "accentSoft": "#1CB85035",
-        "selection": "#24B85035",
-        "textOnAccent": "#FFFFFF",
-        "success": "#2D7A56",
-        "warning": "#C07618",
-        "danger": "#C42B3B",
-        "disabledBg": "#EFE7DF",
-        "disabledText": "#B5A59D",
-        "switchOnTrack": "#B85035",
-        "switchOffTrack": "#E2D6CC",
-        "switchThumb": "#FFFFFF"
-      },
-      "dark": {
-        "window": "#161110",
-        "sidebar": "#1C1614",
-        "surface": "#231B19",
-        "accent": "#EC8B6F",
-        "accentHover": "#F3A189",
-        "accentPressed": "#DA7558",
-        "accentSoft": "#2CEC8B6F",
-        "textOnAccent": "#281009",
-        "success": "#58C991",
-        "warning": "#F0B454",
-        "danger": "#FF6E7A",
-        "disabledBg": "#2E2421",
-        "disabledText": "#75645E",
-        "switchOnTrack": "#EC8B6F",
-        "switchOffTrack": "#3F322E",
-        "switchThumb": "#281009"
-      }
-    },
-    {
-      "id": "Graphite",
-      "key": "graphite",
-      "label": "极简石墨",
-      "tray": {
-        "bgTop": "#1F242D",
-        "bgBottom": "#1F242D",
-        "fg": "#34D399",
-        "border": "#475569"
-      },
-      "light": {
-        "window": "#F4F4F6",
-        "sidebar": "#ECECEF",
-        "accent": "#22252A",
-        "accentHover": "#343840",
-        "accentPressed": "#15171B",
-        "accentSoft": "#1622252A",
-        "selection": "#2022252A",
-        "textOnAccent": "#FFFFFF",
-        "success": "#198055",
-        "warning": "#B66D0E",
-        "danger": "#D1383D",
-        "disabledBg": "#ECEEF0",
-        "disabledText": "#A8ADB6",
-        "switchOnTrack": "#22252A",
-        "switchOffTrack": "#D9DCE1",
-        "switchThumb": "#FFFFFF"
-      },
-      "dark": {
-        "window": "#111214",
-        "sidebar": "#16181B",
-        "surface": "#1B1D21",
-        "accent": "#E4E6EB",
-        "accentHover": "#F2F4F7",
-        "accentPressed": "#CCD0D8",
-        "accentSoft": "#24E4E6EB",
-        "textOnAccent": "#14161A",
-        "success": "#47CE96",
-        "warning": "#F0B44C",
-        "danger": "#FF6D72",
-        "disabledBg": "#24272C",
-        "disabledText": "#626770",
-        "switchOnTrack": "#E4E6EB",
-        "switchOffTrack": "#353940",
-        "switchThumb": "#14161A"
-      }
-    },
-    {
       "id": "ClaudeCode",
       "key": "claude-code",
       "label": "Claude Code",
@@ -342,6 +248,53 @@
         "switchOnTrack": "#DE7356",
         "switchOffTrack": "#3A3A36",
         "switchThumb": "#191412"
+      }
+    },
+    {
+      "id": "Graphite",
+      "key": "graphite",
+      "label": "极简石墨",
+      "tray": {
+        "bgTop": "#1F242D",
+        "bgBottom": "#1F242D",
+        "fg": "#34D399",
+        "border": "#475569"
+      },
+      "light": {
+        "window": "#F4F4F6",
+        "sidebar": "#ECECEF",
+        "accent": "#22252A",
+        "accentHover": "#343840",
+        "accentPressed": "#15171B",
+        "accentSoft": "#1622252A",
+        "selection": "#2022252A",
+        "textOnAccent": "#FFFFFF",
+        "success": "#198055",
+        "warning": "#B66D0E",
+        "danger": "#D1383D",
+        "disabledBg": "#ECEEF0",
+        "disabledText": "#A8ADB6",
+        "switchOnTrack": "#22252A",
+        "switchOffTrack": "#D9DCE1",
+        "switchThumb": "#FFFFFF"
+      },
+      "dark": {
+        "window": "#111214",
+        "sidebar": "#16181B",
+        "surface": "#1B1D21",
+        "accent": "#E4E6EB",
+        "accentHover": "#F2F4F7",
+        "accentPressed": "#CCD0D8",
+        "accentSoft": "#24E4E6EB",
+        "textOnAccent": "#14161A",
+        "success": "#47CE96",
+        "warning": "#F0B44C",
+        "danger": "#FF6D72",
+        "disabledBg": "#24272C",
+        "disabledText": "#626770",
+        "switchOnTrack": "#E4E6EB",
+        "switchOffTrack": "#353940",
+        "switchThumb": "#14161A"
       }
     }
   ]

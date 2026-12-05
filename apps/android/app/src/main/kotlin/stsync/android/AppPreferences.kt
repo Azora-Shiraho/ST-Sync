@@ -90,7 +90,7 @@ class AppPreferences(context: Context) {
         const val PRESET_DEFAULT = "default"
         const val PRESET_INDIGO = "indigo"
         const val PRESET_SAGE = "sage"
-        const val PRESET_TERRACOTTA = "terracotta"
+        const val PRESET_CLAUDE_CODE = "claude-code"
         const val PRESET_GRAPHITE = "graphite"
         const val KEY_THEME_MODE = "ui.themeMode"
         const val THEME_SYSTEM = "system"
