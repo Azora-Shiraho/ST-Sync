@@ -113,6 +113,9 @@ internal fun firstSetupStageLabel(stage: String): String = when (stage) {
 
 internal fun friendlySetupDetail(raw: String): String {
     val trimmed = raw.trim()
+    if (trimmed.contains("初始化快照") || trimmed.contains("独立副本")) {
+        return "正在校验并准备酒馆文件…"
+    }
     if (trimmed.isEmpty()) return ""
     return trimmed
         .replace("（原文件保留）", "")
@@ -186,6 +189,13 @@ internal fun FirstSetupPage(
                         text = "完成",
                         enabled = !busy,
                         onClick = onFinish,
+                        modifier = Modifier.fillMaxWidth().testTag("setup-result-action"),
+                    )
+                } else if (running) {
+                    GlassSecondaryButton(
+                        text = if (progress?.cancelRequested == true) "正在取消…" else "取消安装",
+                        enabled = progress?.cancelRequested != true,
+                        onClick = onCancel,
                         modifier = Modifier.fillMaxWidth().testTag("setup-result-action"),
                     )
                 } else {
@@ -385,15 +395,6 @@ internal fun FirstSetupPage(
                                 )
                             }
                         }
-                    }
-
-                    if (running) {
-                        GlassSecondaryButton(
-                            text = if (progress?.cancelRequested == true) "正在取消…" else "取消安装",
-                            onClick = onCancel,
-                            enabled = progress?.cancelRequested != true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
                 }
             }

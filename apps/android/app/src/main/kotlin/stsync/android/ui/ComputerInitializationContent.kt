@@ -2,12 +2,25 @@ package stsync.android.ui
 
 import stsync.android.UserErrors
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -145,20 +158,81 @@ fun ComputerInitializationContent(
         )
     } else {
         val showPersistedReady = live.jobId.isEmpty() && persistedReadyJob != null
+        val palette = LocalGlassPalette.current
+
+        SectionHeader("来源电脑")
+        ListGroup {
+            val tavernSubtitle = when {
+                !connected -> "点击连接电脑"
+                !peerSupportsBootstrap -> "需升级电脑端"
+                !peerSupportsScope -> "电脑端未配置酒馆"
+                live.waitingDesktopStop -> "请先在电脑端停止酒馆"
+                selected != null -> selected.label.ifBlank { "电脑酒馆" }
+                else -> "正在读取电脑酒馆…"
+            }
+            val needsAttention = connected && (!peerSupportsBootstrap || !peerSupportsScope || live.waitingDesktopStop)
+            ListRow(
+                title = if (connected) node.peerName(status.connectedPeer) else "尚未连接电脑",
+                subtitle = tavernSubtitle,
+                onClick = if (connected && selected == null && available && !busy && submitted.isEmpty()) onRefreshSource else onOpenDevices,
+                trailing = {
+                    androidx.compose.foundation.layout.Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (needsAttention) {
+                            StateChip(
+                                text = when {
+                                    !peerSupportsBootstrap -> "需升级"
+                                    live.waitingDesktopStop -> "需先停止"
+                                    else -> "未配置"
+                                },
+                                tone = StatusTone.Waiting,
+                            )
+                        }
+                        TrailingChevron()
+                    }
+                },
+            )
+        }
 
         if (showPersistedReady) {
             val ready = persistedReadyJob!!
-            SectionHeader("已接收的酒馆资料")
-            ListGroup {
-                ListRow(
-                    title = "来源电脑",
-                    subtitle = node.peerName(ready.peerId),
-                )
-                RowDivider()
-                ListRow(
-                    title = "资料大小",
-                    subtitle = NativeInbox.formatBytes(ready.totalBytes),
-                )
+            ListGroup(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(palette.success.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SharedIcon(
+                            id = SharedIconId.Check,
+                            tint = palette.success,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    Text(
+                        text = "接收完成",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = "已接收 ${NativeInbox.formatBytes(ready.totalBytes)}，可以导入到手机酒馆",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
             GlassPrimaryButton(
                 text = "导入到手机酒馆",
@@ -169,47 +243,12 @@ fun ComputerInitializationContent(
                 enabled = canImport,
                 modifier = Modifier.fillMaxWidth(),
             )
-            androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
-            SectionHeader("或重新从电脑获取")
-        } else {
-            SectionHeader("电脑连接")
-        }
-
-        ListGroup {
-            ListRow(
-                title = if (connected) node.peerName(status.connectedPeer) else "电脑",
-                subtitle = if (!connected && showPersistedReady) "前往设备页连接电脑" else null,
-                onClick = onOpenDevices,
-                trailing = {
-                    androidx.compose.foundation.layout.Row(
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
-                    ) {
-                        StateChip(
-                            text = if (connected) "已连接" else "未连接",
-                            tone = if (connected) StatusTone.Connected else StatusTone.Idle,
-                        )
-                        TrailingChevron()
-                    }
-                },
-            )
             if (connected) {
-                RowDivider()
-                val tavernChip = when {
-                    !peerSupportsBootstrap -> "需升级电脑端"
-                    !peerSupportsScope -> "未配置"
-                    live.waitingDesktopStop -> "需先停止"
-                    selected != null -> null
-                    else -> "刷新"
-                }
-                val tavernTone = when {
-                    !peerSupportsBootstrap || !peerSupportsScope || live.waitingDesktopStop -> StatusTone.Waiting
-                    else -> StatusTone.Idle
-                }
-                ListRow(
-                    title = selected?.label?.ifBlank { "电脑酒馆" } ?: "电脑酒馆",
-                    onClick = if (selected == null && available && !busy && submitted.isEmpty()) onRefreshSource else null,
-                    trailing = tavernChip?.let { chip -> ({ StateChip(text = chip, tone = tavernTone) }) },
+                GlassSecondaryButton(
+                    text = "重新从电脑接收",
+                    onClick = { startSync() },
+                    enabled = available && selected != null && !busy && submitted.isEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -220,16 +259,7 @@ fun ComputerInitializationContent(
             SetupNotice("无法开始", UserErrors.message(live.detail), warning = true)
         }
 
-        if (showPersistedReady) {
-            if (connected) {
-                GlassSecondaryButton(
-                    text = "重新从电脑接收",
-                    onClick = { startSync() },
-                    enabled = available && selected != null && !busy && submitted.isEmpty(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        } else if (live.phase != "ready_for_import") {
+        if (!showPersistedReady && live.phase != "ready_for_import") {
             GlassPrimaryButton(
                 text = when {
                     !connected -> "连接电脑"
@@ -269,53 +299,44 @@ fun ComputerInitializationContent(
                 }
                 else -> "${live.verifiedFiles} / ${live.totalFiles} 项  ${NativeInbox.formatBytes(live.verifiedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}"
             }
-            ListGroup {
-                ListRow(
-                    title = if (errorPhase) UserErrors.message(live.detail.ifBlank { live.phase })
-                    else live.detail.ifBlank { live.phase },
-                    subtitle = progressSubtitle,
-                    danger = errorPhase,
-                )
-                if (busy) {
-                    val palette = LocalGlassPalette.current
-                    val fraction = when {
-                        live.phase == "indexing" && live.totalEntries > 0L ->
-                            (live.indexedEntries.toFloat() / live.totalEntries.toFloat()).coerceIn(0f, 1f)
-                        live.phase == "receiving" && live.totalBytes > 0L ->
-                            (receivedBytes.toFloat() / live.totalBytes.toFloat()).coerceIn(0f, 1f)
-                        live.phase == "receiving" && live.totalFiles > 0L ->
-                            (live.verifiedFiles.toFloat() / live.totalFiles.toFloat()).coerceIn(0f, 1f)
-                        else -> null
-                    }
-                    if (fraction != null) {
-                        androidx.compose.material3.LinearProgressIndicator(
-                            progress = { fraction },
-                            color = palette.accent,
-                            trackColor = palette.hairline,
-                            modifier = Modifier.fillMaxWidth().height(3.dp),
+            if (live.phase == "ready_for_import") {
+                val totalSize = NativeInbox.formatBytes(if (live.totalBytes > 0L) live.totalBytes else live.verifiedBytes)
+                ListGroup(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .background(palette.success.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SharedIcon(
+                                id = SharedIconId.Check,
+                                tint = palette.success,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        Text(
+                            text = "接收完成",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                            textAlign = TextAlign.Center,
                         )
-                    } else {
-                        androidx.compose.material3.LinearProgressIndicator(
-                            color = palette.accent,
-                            trackColor = palette.hairline,
-                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                        Text(
+                            text = "已接收 $totalSize，可以导入到手机酒馆",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
-            }
-            if (busy) {
-                GlassSecondaryButton("取消接收", onClick = { node.bootstrap.cancel() }, modifier = Modifier.fillMaxWidth())
-            }
-            if (!busy && live.phase in setOf("interrupted", "cancelled", "failed")) {
-                GlassSecondaryButton(
-                    text = "重新核对并继续",
-                    onClick = { node.bootstrap.resume(live.jobId) },
-                    enabled = available && submitted.isEmpty(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (live.phase == "ready_for_import") {
-                SetupNotice("接收完成", "文件已全部校验通过，可以导入为手机酒馆。")
                 GlassPrimaryButton(
                     text = "导入到手机酒馆",
                     onClick = {
@@ -325,6 +346,51 @@ fun ComputerInitializationContent(
                     enabled = canImport,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            } else {
+                ListGroup {
+                    ListRow(
+                        title = if (errorPhase) UserErrors.message(live.detail.ifBlank { live.phase })
+                        else live.detail.ifBlank { live.phase },
+                        subtitle = progressSubtitle,
+                        danger = errorPhase,
+                    )
+                    if (busy) {
+                        val fraction = when {
+                            live.phase == "indexing" && live.totalEntries > 0L ->
+                                (live.indexedEntries.toFloat() / live.totalEntries.toFloat()).coerceIn(0f, 1f)
+                            live.phase == "receiving" && live.totalBytes > 0L ->
+                                (receivedBytes.toFloat() / live.totalBytes.toFloat()).coerceIn(0f, 1f)
+                            live.phase == "receiving" && live.totalFiles > 0L ->
+                                (live.verifiedFiles.toFloat() / live.totalFiles.toFloat()).coerceIn(0f, 1f)
+                            else -> null
+                        }
+                        if (fraction != null) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { fraction },
+                                color = palette.accent,
+                                trackColor = palette.hairline,
+                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                            )
+                        } else {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                color = palette.accent,
+                                trackColor = palette.hairline,
+                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                            )
+                        }
+                    }
+                }
+                if (busy) {
+                    GlassSecondaryButton("取消接收", onClick = { node.bootstrap.cancel() }, modifier = Modifier.fillMaxWidth())
+                }
+                if (!busy && live.phase in setOf("interrupted", "cancelled", "failed")) {
+                    GlassSecondaryButton(
+                        text = "重新核对并继续",
+                        onClick = { node.bootstrap.resume(live.jobId) },
+                        enabled = available && submitted.isEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
