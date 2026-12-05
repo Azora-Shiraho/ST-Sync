@@ -14,7 +14,7 @@ enum class ColorPreset(
     Default("default", "默认方案", Color(0xFF007AFF), Color(0xFF0A84FF)),
     Indigo("indigo", "月白靛蓝", Color(0xFF3A5699), Color(0xFF7EA0E8)),
     Sage("sage", "青瓷苔绿", Color(0xFF236B58), Color(0xFF5AC8A8)),
-    ClaudeCode("claude-code", "Claude Code", Color(0xFFD97757), Color(0xFFDE7356)),
+    ClaudeCode("claude-code", "克洛珊瑚", Color(0xFFD97757), Color(0xFFDE7356)),
     Graphite("graphite", "极简石墨", Color(0xFF22252A), Color(0xFFE4E6EB));
 
     companion object {
