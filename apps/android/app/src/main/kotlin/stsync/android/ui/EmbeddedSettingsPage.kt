@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
@@ -668,7 +669,11 @@ fun EmbeddedSettingsPage(
                     ListRow(
                         title = "检查更新",
                         onClick = if (operations.busy || !operations.recoveryChecked) null else ({
-                            launchNewTask { manager.createGithubUpdate(githubMirror, npmRegistry) }
+                            val id = launchNewTask { manager.createGithubUpdate(githubMirror, npmRegistry) }
+                            if (id != null) {
+                                setupFlow = FirstSetupState(step = FirstSetupStep.Progress, taskId = id)
+                                pushPage("setup")
+                            }
                         }),
                         trailing = { TrailingChevron() },
                     )
@@ -687,14 +692,26 @@ fun EmbeddedSettingsPage(
             }
         }
         if (operations.busy && !operations.recoveryChecking) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
             currentTask?.let { task ->
+                val palette = LocalGlassPalette.current
                 SectionHeader("正在处理")
                 ListGroup {
                     ListRow(
                         title = firstSetupStageLabel(task.stage),
                         subtitle = friendlySetupDetail(task.detail).ifEmpty { null },
+                        onClick = {
+                            setupFlow = FirstSetupState(step = FirstSetupStep.Progress, taskId = task.id)
+                            pushPage("setup")
+                        },
+                        trailing = { TrailingChevron() },
                     )
+                    if (!LocalReducedMotion.current) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                            color = palette.accent,
+                            trackColor = palette.accent.copy(alpha = 0.16f),
+                        )
+                    }
                     RowDivider()
                     ListRow(
                         title = "取消任务",
