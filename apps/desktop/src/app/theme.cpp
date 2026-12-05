@@ -1,12 +1,17 @@
 #include "app/theme.hpp"
+#include "app/icons.hpp"
 
 #include <QAbstractButton>
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPixmap>
 #include <QSettings>
 #include <QStyle>
 #include <QStyleHints>
@@ -202,11 +207,78 @@ public:
                 }
                 if (event->type() == QEvent::Show) {
                     if (auto* box = qobject_cast<QMessageBox*>(widget)) {
-                        const bool warningIcon = box->icon() == QMessageBox::Warning ||
-                                                 box->icon() == QMessageBox::Critical;
+                        const Theme& theme = Theme::instance();
+                        const ThemeTokens& t = theme.tokens();
+                        const auto iconKind = box->icon();
+                        const bool warningIcon = iconKind == QMessageBox::Warning ||
+                                                 iconKind == QMessageBox::Critical;
+
+                        // Replace legacy Windows system pixmap with a clean vector rounded badge.
+                        if (!box->property("stsyncStyled").toBool()) {
+                            box->setProperty("stsyncStyled", true);
+                            if (iconKind != QMessageBox::NoIcon) {
+                                const double dpr = std::max(1.0, box->devicePixelRatioF());
+                                const int logical = theme.scaled(40.0);
+                                QPixmap pm(qRound(logical * dpr), qRound(logical * dpr));
+                                pm.setDevicePixelRatio(dpr);
+                                pm.fill(Qt::transparent);
+                                QPainter painter(&pm);
+                                painter.setRenderHint(QPainter::Antialiasing, true);
+                                QColor fg = t.accent;
+                                Icon glyph = Icon::kInfo;
+                                if (iconKind == QMessageBox::Critical) {
+                                    fg = t.danger;
+                                    glyph = Icon::kAlert;
+                                } else if (iconKind == QMessageBox::Warning) {
+                                    fg = t.warning;
+                                    glyph = Icon::kAlert;
+                                }
+                                QColor bg = fg;
+                                bg.setAlphaF(theme.isDark() ? 0.18f : 0.11f);
+                                painter.setPen(Qt::NoPen);
+                                painter.setBrush(bg);
+                                const QRectF rect(0.0, 0.0, logical, logical);
+                                painter.drawRoundedRect(rect, theme.scaled(11.0), theme.scaled(11.0));
+                                paintAnimatedIcon(painter, glyph, rect.center(), theme.scaled(20.0),
+                                                  fg, 0.0, 0.0, true, 0.0);
+                                painter.end();
+                                box->setIconPixmap(pm);
+                            }
+                            if (QLayout* lay = box->layout()) {
+                                const int padH = theme.scaled(22.0);
+                                const int padTop = theme.scaled(20.0);
+                                const int padBot = theme.scaled(18.0);
+                                lay->setContentsMargins(padH, padTop, padH, padBot);
+                                lay->setSpacing(theme.scaled(14.0));
+                            }
+                            if (auto* mainLabel = box->findChild<QLabel*>(QStringLiteral("qt_msgbox_label"))) {
+                                mainLabel->setMinimumWidth(theme.scaled(280.0));
+                                mainLabel->setWordWrap(true);
+                            }
+                            if (auto* infoLabel = box->findChild<QLabel*>(QStringLiteral("qt_msgbox_informativelabel"))) {
+                                infoLabel->setWordWrap(true);
+                            }
+                        }
+
                         for (QAbstractButton* btn : box->buttons()) {
                             const auto role = box->buttonRole(btn);
                             const auto stdBtn = box->standardButton(btn);
+                            // Localize default English Qt standard buttons cleanly.
+                            const QString rawText = btn->text().remove(QLatin1Char('&')).trimmed();
+                            if (stdBtn == QMessageBox::Ok && (rawText == QLatin1String("OK") || rawText == QLatin1String("Ok"))) {
+                                btn->setText(QStringLiteral("确定"));
+                            } else if (stdBtn == QMessageBox::Cancel && rawText == QLatin1String("Cancel")) {
+                                btn->setText(QStringLiteral("取消"));
+                            } else if (stdBtn == QMessageBox::Yes && rawText == QLatin1String("Yes")) {
+                                btn->setText(QStringLiteral("确定"));
+                            } else if (stdBtn == QMessageBox::No && rawText == QLatin1String("No")) {
+                                btn->setText(QStringLiteral("取消"));
+                            } else if (stdBtn == QMessageBox::Close && rawText == QLatin1String("Close")) {
+                                btn->setText(QStringLiteral("关闭"));
+                            }
+
+                            btn->setCursor(Qt::PointingHandCursor);
+                            btn->setFocusPolicy(Qt::ClickFocus);
                             const bool isPrimary =
                                 role == QMessageBox::AcceptRole || role == QMessageBox::YesRole ||
                                 stdBtn == QMessageBox::Ok || stdBtn == QMessageBox::Yes;
@@ -216,6 +288,7 @@ public:
                                 (warningIcon || text.contains(QStringLiteral("移除")) ||
                                  text.contains(QStringLiteral("删除")) ||
                                  text.contains(QStringLiteral("覆盖")) ||
+                                 text.contains(QStringLiteral("清除")) ||
                                  text.contains(QStringLiteral("退出")));
                             const char* roleName =
                                 isDanger ? "danger" : (isPrimary ? "primary" : "secondary");
@@ -748,19 +821,22 @@ QString Theme::styleSheet() const {
     sheet += QStringLiteral("QLabel { background: transparent; }\n");
     sheet += QStringLiteral("QMessageBox { background: %1; }\n").arg(hex(t.surface));
     sheet += QStringLiteral("QMessageBox QLabel#qt_msgbox_label { color: %1; font-size: %2px;"
-                            " font-weight: 600; }\n")
+                            " font-weight: 500; }\n")
                  .arg(hex(t.textPrimary))
-                 .arg(scaled(15.0));
+                 .arg(scaled(14.0));
     sheet += QStringLiteral("QMessageBox QLabel#qt_msgbox_informativelabel { color: %1;"
                             " font-size: %2px; font-weight: 400; }\n")
                  .arg(hex(t.textSecondary))
                  .arg(scaled(13.0));
     sheet += QStringLiteral("QMessageBox QPushButton { background: %1; color: %2;"
                             " border: 1px solid %3; border-radius: 10px;"
-                            " padding: 7px 16px; min-width: 72px; font-weight: 500; }\n")
-                 .arg(hex(t.surfaceSunken), hex(t.textPrimary), hex(t.borderStrong));
-    sheet += QStringLiteral("QMessageBox QPushButton:hover { background: %1; }\n")
-                 .arg(hex(t.hover));
+                            " padding: 7px 18px; min-width: 76px; font-size: %4px; font-weight: 500;"
+                            " outline: none; }\n")
+                 .arg(hex(t.surface), hex(t.textPrimary), hex(t.border))
+                 .arg(scaled(13.0));
+    sheet += QStringLiteral("QMessageBox QPushButton:hover { background: %1; border-color: %2; }\n")
+                 .arg(hex(t.hover), hex(t.borderStrong));
+    sheet += QStringLiteral("QMessageBox QPushButton:focus { outline: none; }\n");
     sheet += QStringLiteral("QMessageBox QPushButton[stsyncRole=\"primary\"] { background: %1;"
                             " color: %2; border: none; font-weight: 600; }\n")
                  .arg(hex(t.accent), hex(t.textOnAccent));
