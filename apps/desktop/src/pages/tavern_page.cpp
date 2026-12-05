@@ -286,11 +286,11 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_startButton = new Button(QStringLiteral("启动酒馆"), this);
     m_startButton->setVariant(Button::Variant::kPrimary);
     m_startButton->setIcon(Icon::kPlay);
-    m_startButton->setTooltipAndName(QStringLiteral("启动本机酒馆进程"));
+    m_startButton->setTooltipAndName(QStringLiteral("启动本机酒馆"));
     connect(m_startButton, &QAbstractButton::clicked, this, [this]{startProcess(false);});
-    m_managedStart=new Button(QStringLiteral("测试：受管启动"),this);
+    m_managedStart=new Button(QStringLiteral("安全启动"),this);
     m_managedStart->setVariant(Button::Variant::kSecondary);
-    m_managedStart->setTooltipAndName(QStringLiteral("仅对已停止、完整源码核验通过的候选启用本次私有控制；不代表完整接续已开放"));
+    m_managedStart->setTooltipAndName(QStringLiteral("使用受保护模式启动已停止的酒馆"));
     connect(m_managedStart,&QAbstractButton::clicked,this,[this]{startProcess(true);});
 
     m_stopButton = new Button(QStringLiteral("停止"), this);
@@ -682,15 +682,15 @@ void TavernPage::startProcess(bool managed) {
         m_userError->clear();
     }
     if (m_runner == nullptr) {
-        showError(QStringLiteral("运行层尚未接入，无法启动；请重新打开应用后再试。"));
+        showError(QStringLiteral("服务尚未就绪，请重启应用后再试。"));
         return;
     }
-    if(managed && !m_prepareLaunch) {showError(QStringLiteral("受管候选验证入口未接入。"));return;}
+    if(managed && !m_prepareLaunch) {showError(QStringLiteral("当前不支持此启动方式。"));return;}
     if(m_prepareLaunch) {
         const auto problem=m_prepareLaunch(managed);
         if(!problem.isEmpty()){showError(problem);return;}
     }
-    const QString error = m_runner->request_start(false) ? QString() : QStringLiteral("实例操作进行中，请稍候。");
+    const QString error = m_runner->request_start(false) ? QString() : QStringLiteral("酒馆正在处理中，请稍候。");
     if (!error.isEmpty()) {
         showError(error);
     }
@@ -705,7 +705,7 @@ void TavernPage::stopProcess() {
         m_userError->clear();
     }
     if (m_runner == nullptr) {
-        showError(QStringLiteral("运行层尚未接入，无法停止。"));
+        showError(QStringLiteral("服务尚未就绪，请重启应用后再试。"));
         return;
     }
     // A manual stop advances the intent version inside the runner; the runner
@@ -754,8 +754,8 @@ void TavernPage::refresh() {
     m_managedStart->setEnabled(configured && m_prepareLaunch && m_runner &&
         !m_runner->lifecycle_busy() && !m_runner->maintenance() && !processLive && !startingNow && !stoppingNow);
     m_startButton->setToolTip(processLive ? QStringLiteral("酒馆已运行，无需重复启动")
-                                         : configured ? QStringLiteral("启动本机酒馆进程")
-                                         : QStringLiteral("请先在首次设置中接管酒馆目录"));
+                                         : configured ? QStringLiteral("启动本机酒馆")
+                                         : QStringLiteral("请先在首次设置中添加酒馆目录"));
     m_stopButton->setEnabled(configured && !stoppingNow);
     m_openButton->setEnabled(configured && !m_address.isEmpty() && !stoppingNow);
     if (m_activityProgress != nullptr) {
@@ -769,7 +769,7 @@ void TavernPage::refresh() {
         if (m_addressRow != nullptr) m_addressRow->setVisible(false);
         m_profilePill->setStatus(Icon::kFolder, QStringLiteral("未配置"), StatusPill::Tone::kNeutral);
         m_processPill->setStatus(Icon::kStop, QStringLiteral("未运行"), StatusPill::Tone::kNeutral);
-        m_servicePill->setStatus(Icon::kInfo, QStringLiteral("服务未探测"),
+        m_servicePill->setStatus(Icon::kInfo, QStringLiteral("未检测"),
                                  StatusPill::Tone::kNeutral);
         m_instanceDirectory.clear();
         m_currentVersion.clear();
@@ -784,7 +784,7 @@ void TavernPage::refresh() {
 
     m_profilePill->setStatus(
         Icon::kFolder,
-        instance->branch.empty() ? QStringLiteral("已接管") : text_from_utf8(instance->branch),
+        instance->branch.empty() ? QStringLiteral("已配置") : text_from_utf8(instance->branch),
         StatusPill::Tone::kInfo);
 
     // The instance directory is the material space root plus the stored relative
@@ -908,7 +908,7 @@ void TavernPage::refresh() {
         m_servicePill->setStatus(Icon::kRefresh, QStringLiteral("服务未就绪"),
                                  StatusPill::Tone::kWarning);
     } else {
-        m_servicePill->setStatus(Icon::kInfo, QStringLiteral("服务未探测"),
+        m_servicePill->setStatus(Icon::kInfo, QStringLiteral("未检测"),
                                  StatusPill::Tone::kNeutral);
     }
 

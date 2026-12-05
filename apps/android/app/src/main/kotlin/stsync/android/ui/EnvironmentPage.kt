@@ -336,7 +336,7 @@ fun TermuxModePage(
         if (activeTask != null) {
             ListGroup {
                 ListRow(
-                    title = "停止等待回执",
+                    title = "取消等待",
                     onClick = onStopWaiting,
                     danger = true,
                 )

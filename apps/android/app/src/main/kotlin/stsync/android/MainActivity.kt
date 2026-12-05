@@ -85,10 +85,10 @@ class MainActivity : ComponentActivity() {
             commandPermissionGranted = false,
             versionName = null,
             title = "正在检查",
-            description = "正在读取本机 Termux 能力。",
+            description = "正在检查 Termux 环境…",
         ),
     )
-    private var termuxProxyState by mutableStateOf(TermuxProxyStatus(false, false, "代理尚未检查。"))
+    private var termuxProxyState by mutableStateOf(TermuxProxyStatus(false, false, "管理服务尚未检查。"))
     private var termuxBusinessTasks by mutableStateOf<List<TermuxBusinessTask>>(emptyList())
     private var termuxTavernState by mutableStateOf(TermuxTavernStatus())
     private var termuxTavernLogs by mutableStateOf<List<String>>(emptyList())
@@ -456,7 +456,7 @@ class MainActivity : ComponentActivity() {
                                                         )
                                                     }
                                                 }
-                                                "已删除手机上的酒馆实例与数据。"
+                                                "已删除手机上的酒馆及数据。"
                                             },
                                             onDeleteAllSyncFiles = {
                                                 runCatching { node.bootstrap.cancel() }

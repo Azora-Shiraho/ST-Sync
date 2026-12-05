@@ -138,7 +138,7 @@ QString inspect_activation_root(const std::filesystem::path& root) {
         const auto record = read_tx_journal(path);
         if (!record || record->header.task_id.empty() || record->corrupted ||
             record->truncated_tail_bytes || !record->finished)
-            return QStringLiteral("事务 %1 尚未完成或记录损坏，未激活资料空间。自动恢复尚未具备独占保护，未修改任何事务或资料；请保留日志和备份，完成专项恢复后重试。")
+            return QStringLiteral("上次同步记录异常（%1），暂未加载酒馆目录。请先保留备份并检查目录权限后重试。")
                 .arg(QString::fromStdString(path_to_utf8(path.filename())));
     }
     if (error) return QStringLiteral("事务目录枚举中断，未激活资料空间。请保留记录并检查目录权限。");
@@ -660,7 +660,7 @@ bool MainWindow::activateProfile(const Profile& requested, bool save, const QStr
         const auto processState = stored.record ? probe_managed_process(stored.record->process)
                                                : ManagedProcessState::ProvenGone;
         if (stored.record && processState == ManagedProcessState::Unknown)
-            return refuse(QStringLiteral("候选实例进程是否退出无法证明，未激活档案。请保留运行回执并核对原实例。"));
+            return refuse(QStringLiteral("原酒馆似乎仍在运行，暂未切换配置。请先停止原酒馆后重试。"));
         const bool mayRun = (stored.intent_present && stored.intent.wants_running()) ||
             processState == ManagedProcessState::MatchingLive;
         if (!mayRun) continue;
@@ -674,7 +674,7 @@ bool MainWindow::activateProfile(const Profile& requested, bool save, const QStr
         const auto expected = std::filesystem::weakly_canonical(
             root / path_from_utf8(instance.relative_path), recordError);
         if (recordError || !stored.record || stored.record->entry_relative_path != instance.entry_relative_path)
-            return refuse(QStringLiteral("候选实例仍有运行意图，但目录身份无法证明，未激活档案。请核对原实例运行记录。"));
+            return refuse(QStringLiteral("检测到原酒馆运行记录异常，暂未切换配置。请先确认原酒馆已停止。"));
         const auto recorded = std::filesystem::weakly_canonical(
             path_from_utf8(stored.record->working_directory), recordError);
         if (recordError || recorded != expected)
@@ -1343,12 +1343,7 @@ void MainWindow::enqueuePreviewTask(const QString& id, const QString& title, con
             m_tasks->updateTask(
                 id, TaskState::kSucceeded, 100,
                 QStringLiteral("完成：结果已保留，可在任务区查看"),
-                QStringLiteral("任务 %1 完成（样机）。\n\n结果入口示例：\n"
-                               "  目标：data/default-user/characters/白鹭与旧书店/白鹭与旧书店.png\n"
-                               "  暂存：build/evidence/desktop/staging\n"
-                               "  说明：真实任务在 P2/P3 接入后由平台适配器返回结果。\n"
-                               "  路径与错误信息可以选择并复制。")
-                    .arg(id));
+                QStringLiteral("演示任务 %1 已完成。").arg(id));
             return;
         }
         m_tasks->updateTask(id, TaskState::kRunning, value,

@@ -292,7 +292,7 @@ fun EmbeddedSettingsPage(
                 setupHistoryLoaded = true
                 operations.recoveryChecked = true
             } catch (error: CancellationException) {
-                operations.recoveryError = "安装记录核对已中断，原文件保留。请重试。"
+                operations.recoveryError = "安装记录核对已中断，请重试。"
                 throw error
             } catch (error: Exception) {
                 operations.recoveryError = error.message?.takeIf { it.isNotBlank() } ?: "无法读取安装记录。"
@@ -453,7 +453,7 @@ fun EmbeddedSettingsPage(
             },
             contextRecovery = {
                 if (!operations.recoveryChecked) StartupRecoveryNotice(operations, ::retryStartupRecovery)
-                else SectionCaption("正在读取本机实例与安装记录，完成前不会创建任务。")
+                else SectionCaption("正在读取酒馆状态，请稍候…")
             },
         )
     } else {
@@ -643,7 +643,7 @@ fun EmbeddedSettingsPage(
                                 throw error
                             } catch (error: Exception) {
                                 operations.busy = false
-                                operations.notice = error.message ?: "无法导入手机酒馆，原实例保持不变。"
+                                operations.notice = error.message ?: "无法导入手机酒馆，请重试。"
                             }
                         }
                     }
@@ -768,9 +768,9 @@ private fun StartupRecoveryNotice(operations: TavernOperationModel, onRetry: () 
             operations.recoveryError.isNotBlank() -> "安装记录核对失败"
             else -> "安装记录尚未核对"
         }, subtitle = when {
-            operations.recoveryChecking -> "只核对中断任务与当前记录，不会下载、导入或采用未核验暂存。"
-            operations.recoveryError.isNotBlank() -> "${operations.recoveryError}\n原文件和资料保留。请重试核对，成功前不会创建新安装任务。"
-            else -> "当前任务结束后才能核对记录。不会把正在执行的任务标记为中断。"
+            operations.recoveryChecking -> "正在检查上次未完成的安装记录，请稍候。"
+            operations.recoveryError.isNotBlank() -> "${operations.recoveryError}\n请重试核对后再继续。"
+            else -> "请等待当前任务结束后再核对安装记录。"
         })
     }
     if (!operations.recoveryChecking) {

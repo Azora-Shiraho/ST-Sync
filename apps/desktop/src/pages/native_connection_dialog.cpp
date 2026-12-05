@@ -630,7 +630,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     m_pin = new QLineEdit(m_advanced);
     m_pin->setObjectName("nativePeerFingerprint");
-    m_pin->setAccessibleName(QStringLiteral("对端证书指纹"));
+    m_pin->setAccessibleName(QStringLiteral("对方设备指纹"));
     m_pin->setFont(diagMono);
     m_pin->setMaxLength(64);
     m_pin->setFocusPolicy(Qt::ClickFocus);
@@ -947,7 +947,7 @@ QString NativeConnectionDialog::ordinaryReceiveDestination(const QString& authen
 
 void NativeConnectionDialog::setReceiveDestination(const QString& path) {
     if (m_applicationClosing || m_receiveLeaseGeneration || operationBusy()) {
-        m_report = QStringLiteral("当前操作尚未结束，接收位置保持不变。");
+        m_report = QStringLiteral("当前操作尚未结束，请稍后再更改接收目录。");
         refresh();
         return;
     }
@@ -1327,7 +1327,7 @@ bool NativeConnectionDialog::grant_share(const QString& path) {
     m_share_event.clear();
     m_share_completed = false;
     if (!m_session->report_capabilities()) {
-        m_share_error = QStringLiteral("共享已保存，但能力发布失败：%1").arg(m_session->error());
+        m_share_error = QStringLiteral("共享已保存，但未能通知手机：%1").arg(m_session->error());
     } else {
         m_share_event = QStringLiteral("已授权共享：%1").arg(QFileInfo(path).fileName());
     }

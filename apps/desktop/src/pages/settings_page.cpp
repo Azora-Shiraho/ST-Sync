@@ -257,7 +257,7 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
                             TextRole::kSecondary, setupCard);
     m_setupHint->setWordWrap(true);
     setupLayout->addWidget(m_setupHint);
-    m_setupButton = new Button(QStringLiteral("前往我的酒馆完成设置"), setupCard);
+    m_setupButton = new Button(QStringLiteral("前往主页完成设置"), setupCard);
     m_setupButton->setVariant(Button::Variant::kSecondary);
     connect(m_setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
     setupLayout->addWidget(m_setupButton, 0, Qt::AlignLeft);
@@ -562,8 +562,8 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     auto* instTextCol = new QVBoxLayout();
     instTextCol->setContentsMargins(0, 0, 0, 0);
     instTextCol->setSpacing(theme.scaled(2.0));
-    instTextCol->addWidget(new Label(QStringLiteral("活动实例"), TextRole::kBody, instRow));
-    m_activeInstanceHint = new Label(QStringLiteral("启动、停止与同步以此实例为准"), TextRole::kCaption, instRow);
+    instTextCol->addWidget(new Label(QStringLiteral("当前酒馆"), TextRole::kBody, instRow));
+    m_activeInstanceHint = new Label(QStringLiteral("启动、停止和同步均以此酒馆为准"), TextRole::kCaption, instRow);
     m_activeInstanceHint->setWordWrap(true);
     instTextCol->addWidget(m_activeInstanceHint);
     instLayout->addLayout(instTextCol, 1);
@@ -579,7 +579,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_scopeControl = new SegmentedControl(card);
     m_scopeControl->addSegment(QStringLiteral("仅酒馆"));
     m_scopeControl->addSegment(QStringLiteral("酒馆与附加目录"));
-    m_scopeControl->addSegment(QStringLiteral("整个资料空间"));
+    m_scopeControl->addSegment(QStringLiteral("整个酒馆文件夹"));
     connect(m_scopeControl, &SegmentedControl::currentChanged, this, [this](int) {
         if (m_updating) {
             return;
@@ -622,7 +622,7 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_extrasLayout->addWidget(extraActions);
     body->addWidget(m_extrasBox);
 
-    auto* mappingToggle = new Button(QStringLiteral("本机目录比较映射（旧工具）"), card);
+    auto* mappingToggle = new Button(QStringLiteral("本地文件夹对比（旧版工具）"), card);
     mappingToggle->setVariant(Button::Variant::kGhost);
     mappingToggle->setIcon(Icon::kChevronDown);
     mappingToggle->setCompact(true);
@@ -832,7 +832,7 @@ void SettingsPage::loadStoredProfile() {
     } else {
         m_profile = Profile{};
         m_saveStatus->setText(
-            QStringLiteral("尚未创建目录档案；完成首次设置或安装后这里会显示真实档案。"));
+            QStringLiteral("尚未配置酒馆，完成首次设置后会显示在这里。"));
     }
     refreshProfileEditors();
 }

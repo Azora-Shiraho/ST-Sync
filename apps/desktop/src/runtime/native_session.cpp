@@ -158,7 +158,7 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     m_receive_timer.setInterval(100);
     QObject::connect(&m_receive_timer, &QTimer::timeout, this, [this] { poll_receive(); });
     if (!verification::network_allowed()) {
-        fail(QStringLiteral("离线自检禁止原生会话。"));
+        fail(QStringLiteral("离线模式下无法建立设备连接。"));
         return;
     }
     // Native peer traffic uses local interfaces independently of download proxies.
@@ -166,7 +166,7 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     if (!load_native_identity(m_path, &m_identity, &m_error) ||
         (!m_expected.isEmpty() && (m_expected.size() != 64 ||
         QByteArray::fromHex(m_expected.toLatin1()).toHex() != m_expected.toLatin1()))) {
-        fail(QStringLiteral("原生身份或待核对指纹无效"));
+        fail(QStringLiteral("设备凭证或指纹无效"));
         return;
     }
     m_socket.setLocalCertificate(m_identity.certificate);
@@ -209,7 +209,7 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     QObject::connect(&m_socket, &QSslSocket::disconnected, this, [this] { handle_disconnected(); });
     QObject::connect(&m_socket, &QSslSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
         if (m_state != State::Closed && m_state != State::Failed)
-            fail(QStringLiteral("原生连接中断：%1").arg(m_socket.errorString()));
+            fail(QStringLiteral("连接中断：%1").arg(m_socket.errorString()));
     });
     m_scan_timer.setInterval(100);
     QObject::connect(&m_scan_timer, &QTimer::timeout, this, [this] { poll_shared_manifest(); });
@@ -218,7 +218,7 @@ NativeSession::NativeSession(QSslSocket& socket, const QString& identity_path,
     m_bootstrap_timer.setInterval(100);
     QObject::connect(&m_bootstrap_timer, &QTimer::timeout, this, [this] { poll_bootstrap(); });
     m_timer.setSingleShot(true);
-    QObject::connect(&m_timer, &QTimer::timeout, this, [this] { fail(QStringLiteral("原生会话等待超时")); });
+    QObject::connect(&m_timer, &QTimer::timeout, this, [this] { fail(QStringLiteral("连接等待超时")); });
     m_timer.start(static_cast<int>(p::kAckTimeoutMs));
     // §14.4/§14.7: chunk acknowledgement, terminal receipt and task query all use
     // the public fifteen second reply bound, independent of session inactivity.
@@ -356,7 +356,7 @@ bool NativeSession::queue_bytes(const QByteArray& bytes, QString* error) {
     const auto written = m_socket.write(bytes);
     if (written != bytes.size() || m_socket.state() != QAbstractSocket::ConnectedState ||
         !m_socket.isEncrypted()) {
-        if (error) *error = QStringLiteral("原生发送失败或连接已断开");
+        if (error) *error = QStringLiteral("发送失败或连接已断开");
         return false;
     }
     // A TLS backend may also make incoming data readable during write(). A
@@ -370,7 +370,7 @@ bool NativeSession::queue_bytes(const QByteArray& bytes, QString* error) {
 bool NativeSession::queue_control(p::MessageType type, const p::JsonValue& body, QString* error) {
     if (!bootstrap_control_publication_allowed(type, body, error)) return false;
     if (m_state == State::Failed || !m_socket.isEncrypted()) {
-        if (error) *error = QStringLiteral("原生控制发送状态无效");
+        if (error) *error = QStringLiteral("当前连接状态无法发送消息");
         return false;
     }
     const auto payload = p::encode_control(type, body);
@@ -378,7 +378,7 @@ bool NativeSession::queue_control(p::MessageType type, const p::JsonValue& body,
     // of queued socket bytes before rejecting control frames for backpressure.
     constexpr qint64 kMaxSocketQueuedBytes = 8 * 1024 * 1024;
     if (payload.empty() || m_socket.bytesToWrite() > kMaxSocketQueuedBytes) {
-        if (error) *error = QStringLiteral("原生控制发送队列超出上限");
+        if (error) *error = QStringLiteral("发送队列已满，请稍后重试");
         return false;
     }
     p::FrameHeader header;
@@ -411,7 +411,7 @@ bool NativeSession::queue_binary(quint32 stream, quint32 sequence, const QByteAr
     if (!bootstrap_binary_publication_allowed(stream, error)) return false;
     if (m_state != State::Ready || !m_socket.isEncrypted() || payload.isEmpty() ||
         static_cast<std::size_t>(payload.size()) > p::kMaxFileChunkPayload) {
-        if (error) *error = QStringLiteral("原生文件块发送状态无效");
+        if (error) *error = QStringLiteral("当前连接状态无法发送文件");
         return false;
     }
     p::FrameHeader header;
@@ -426,7 +426,7 @@ bool NativeSession::queue_binary(quint32 stream, quint32 sequence, const QByteAr
     QByteArray bytes(reinterpret_cast<const char*>(encoded.data()), static_cast<qsizetype>(encoded.size()));
     bytes.append(payload);
     if (m_socket.bytesToWrite() + bytes.size() > static_cast<qint64>(p::kMaxInflightBytes)) {
-        if (error) *error = QStringLiteral("原生文件发送队列超出上限");
+        if (error) *error = QStringLiteral("文件发送队列已满，请稍后重试");
         return false;
     }
     if (!queue_bytes(bytes, error)) return false;
@@ -487,19 +487,19 @@ void NativeSession::read() {
         p::FrameHeader header;
         if (p::decode_header(reinterpret_cast<const std::uint8_t*>(m_buffer.constData()),
                 static_cast<std::size_t>(m_buffer.size()), header) != p::FrameError::kOk) {
-            fail(QStringLiteral("原生控制帧头无效")); return;
+            fail(QStringLiteral("收到无效的消息头")); return;
         }
         const bool binary = header.type == p::MessageType::kFileChunk;
         if (binary) {
             if (m_state != State::Ready || header.payload_length == 0 ||
                 header.payload_length > p::kMaxFileChunkPayload ||
                 header.flags != static_cast<std::uint16_t>(p::MessageFlag::kBinaryPayload)) {
-                fail(QStringLiteral("原生文件流无效")); return;
+                fail(QStringLiteral("文件传输流无效")); return;
             }
         } else if (header.payload_length > p::kMaxControlPayload || header.stream_id != 0 ||
                    header.sequence != m_received ||
                    header.flags != static_cast<std::uint16_t>(p::MessageFlag::kControlJson)) {
-            fail(QStringLiteral("原生控制流无效")); return;
+            fail(QStringLiteral("控制消息流无效")); return;
         }
         const auto size = static_cast<qsizetype>(p::kHeaderSize + header.payload_length);
         if (m_buffer.size() < size) {
@@ -511,7 +511,7 @@ void NativeSession::read() {
             static_cast<qsizetype>(header.payload_length));
         if (p::validate_payload(header, reinterpret_cast<const std::uint8_t*>(payload.constData()),
                 static_cast<std::size_t>(payload.size())) != p::FrameError::kOk) {
-            fail(QStringLiteral("原生控制内容校验失败")); return;
+            fail(QStringLiteral("消息内容校验失败")); return;
         }
         if (binary) {
             m_buffer.remove(0, size);
@@ -521,7 +521,7 @@ void NativeSession::read() {
                 continue;
             }
             if (header.sequence != m_chunk_sequence) {
-                fail(QStringLiteral("原生文件块序号不符，请重新接收。")); return;
+                fail(QStringLiteral("文件块序号不符，请重新接收。")); return;
             }
             if (m_chunk_sequence != m_receive_acked_chunks) {
                 fail(QStringLiteral("接收方尚未确认上一块，请重新接收。")); return;
@@ -540,7 +540,7 @@ void NativeSession::read() {
         p::ControlEnvelope envelope;
         if (!body || !p::from_json(*body, envelope) || !p::is_compatible(envelope.version) ||
             envelope.session_id.empty() || envelope.request_id.empty()) {
-            fail(QStringLiteral("原生控制消息无效")); return;
+            fail(QStringLiteral("收到无效的控制消息")); return;
         }
         m_buffer.remove(0, size);
         ++m_received;
@@ -561,7 +561,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
             p::HelloMessage hello;
             if (!p::from_json(body, hello) || hello.device_id != peer_id().toStdString() ||
                 hello.nonce.empty() || !hello.capabilities.has("protocol.native")) {
-                fail(QStringLiteral("原生设备声明与 TLS 身份不符")); return;
+                fail(QStringLiteral("设备身份与加密证书不符")); return;
             }
             m_envelope = hello.envelope;
             m_nonce = hello.nonce;
@@ -586,15 +586,15 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
                 ack.envelope.request_id != m_envelope.request_id ||
                 !ack.capabilities.has("protocol.native") ||
                 !ack.required_capabilities.unknown_names().empty()) {
-                fail(QStringLiteral("原生握手应答不符")); return;
+                fail(QStringLiteral("连接握手应答不符")); return;
             }
             for (const auto& required : ack.required_capabilities.names)
                 if (required != "protocol.native" && required != "identity.compare.v1") {
-                    fail(QStringLiteral("原生必需能力不可用")); return;
+                    fail(QStringLiteral("对方设备不支持所需的同步能力，请更新应用")); return;
                 }
             m_compare = ack.capabilities.has("identity.compare.v1");
             m_remote_capabilities = ack.capabilities;
-        } else { fail(QStringLiteral("原生会话需要先完成握手")); return; }
+        } else { fail(QStringLiteral("连接尚未完成握手")); return; }
         if (m_expected.isEmpty() && !m_local_confirmed && !m_compare) {
             fail(QStringLiteral("对方版本不支持连接确认，请更新对方应用")); return;
         }
@@ -606,7 +606,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
     p::ControlEnvelope envelope;
     if (!p::from_json(body, envelope) || envelope.session_id != m_envelope.session_id ||
         envelope.request_id != m_envelope.request_id) {
-        fail(QStringLiteral("原生会话身份不符")); return;
+        fail(QStringLiteral("对方设备身份不符")); return;
     }
     // A cancelled stream can still have its final control frame in flight.
     // Match the retired task and stream, not just the current receive state.
@@ -675,7 +675,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         p::CapabilityReportMessage report;
         if (!p::from_json(body, report) ||
             !report.required_capabilities.unknown_names().empty()) {
-            fail(QStringLiteral("原生能力报告无效")); return;
+            fail(QStringLiteral("对方设备能力信息无效")); return;
         }
         const bool revised = m_remote_capability_revision != report.revision;
         m_remote_capabilities = report.capabilities;
@@ -738,7 +738,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         serve_file(envelope, body);
     } else if (type == p::MessageType::kTaskStatus && m_state == State::Ready) {
         p::TaskStatusMessage status;
-        if (!p::from_json(body, status)) { fail(QStringLiteral("原生任务状态消息无效")); return; }
+        if (!p::from_json(body, status)) { fail(QStringLiteral("任务状态消息无效")); return; }
         if (status.request == "query") {
             answer_query(envelope, status);
         } else {
@@ -746,7 +746,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         }
     } else if (type == p::MessageType::kTaskResult && m_state == State::Ready) {
         p::TaskResultMessage result;
-        if (!p::from_json(body, result)) { fail(QStringLiteral("原生任务结果消息无效")); return; }
+        if (!p::from_json(body, result)) { fail(QStringLiteral("任务结果消息无效")); return; }
         if (!result.query_id.empty() && m_query_pending &&
             from_std(result.query_id) == m_query_id) {
             m_query_pending = false;
@@ -773,7 +773,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         } else if (serving()) {
             handle_result(result);
         } else {
-            fail(QStringLiteral("原生会话状态或操作能力不符"));
+            fail(QStringLiteral("当前连接状态不支持此操作"));
         }
     } else if (type == p::MessageType::kTaskCancel && m_state == State::Ready) {
         const std::string task_id = field_string(body, "task_id");
@@ -830,7 +830,7 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         m_state = State::Closed;
         stop_receive();
         m_socket.disconnectFromHost();
-    } else { fail(QStringLiteral("原生会话状态或操作能力不符")); }
+    } else { fail(QStringLiteral("当前连接状态不支持此操作")); }
 }
 
 void NativeSession::confirm_pairing(bool accepted) {
@@ -2439,7 +2439,7 @@ void NativeSession::continue_serve() {
 }
 
 void NativeSession::handle_ack(const p::TaskStatusMessage& message) {
-    if (!serving()) { fail(QStringLiteral("原生会话状态或操作能力不符")); return; }
+    if (!serving()) { fail(QStringLiteral("当前连接状态不支持此操作")); return; }
     if (!m_serve->awaiting_ack) { fail(QStringLiteral("文件块确认状态不符")); return; }
     if (from_std(message.envelope.task_id) != m_serve->task_id ||
         from_std(message.mapping_id) != m_serve->mapping_id ||

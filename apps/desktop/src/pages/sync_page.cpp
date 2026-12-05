@@ -352,7 +352,7 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     m_scanButton = new Button(QStringLiteral("扫描差异"), this);
     m_scanButton->setVariant(Button::Variant::kPrimary);
     m_scanButton->setIcon(Icon::kSync);
-    m_scanButton->setTooltipAndName(QStringLiteral("扫描本端与对端并生成预览"));
+    m_scanButton->setTooltipAndName(QStringLiteral("扫描电脑和手机的差异并预览"));
     connect(m_scanButton, &QAbstractButton::clicked, this, &SyncPage::startScan);
 
     m_executeButton = new Button(QStringLiteral("执行目录同步"), this);
@@ -403,7 +403,7 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     m_homeView = buildHomeView();
     m_views->addWidget(m_homeView);
 
-    m_comparisonView = buildSecondaryView(QStringLiteral("本机目录比较"), &m_comparisonBack);
+    m_comparisonView = buildSecondaryView(QStringLiteral("本地文件夹对比"), &m_comparisonBack);
     m_views->addWidget(m_comparisonView);
     m_comparisonBack->setObjectName(QStringLiteral("syncComparisonBack"));
     connect(m_comparisonEntry, &QAbstractButton::clicked, this, &SyncPage::showDirectoryComparison);
@@ -491,7 +491,7 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     static_cast<QVBoxLayout*>(m_comparisonView->layout())->addWidget(content, 1);
 
     Button* legacyBack = nullptr;
-    m_legacyView = buildSecondaryView(QStringLiteral("兼容客户端接收"), &legacyBack);
+    m_legacyView = buildSecondaryView(QStringLiteral("旧版客户端接收"), &legacyBack);
     m_views->addWidget(m_legacyView);
     legacyBack->setObjectName(QStringLiteral("syncLegacyBack"));
     auto* legacyLayout = static_cast<QVBoxLayout*>(m_legacyView->layout());
@@ -1199,12 +1199,12 @@ QWidget* SyncPage::buildHomeView() {
     auto* toolsLayout = new FlowLayout(tools);
     toolsLayout->setContentsMargins(0, 0, 0, 0);
     toolsLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_comparisonEntry = new Button(QStringLiteral("本机目录比较"), tools);
+    m_comparisonEntry = new Button(QStringLiteral("本地文件夹对比"), tools);
     m_comparisonEntry->setObjectName(QStringLiteral("syncOpenComparison"));
     m_comparisonEntry->setVariant(Button::Variant::kSecondary);
     m_comparisonEntry->setIcon(Icon::kArrowRight);
     toolsLayout->addWidget(m_comparisonEntry);
-    m_legacyEntry = new Button(QStringLiteral("兼容客户端接收"), tools);
+    m_legacyEntry = new Button(QStringLiteral("旧版客户端接收"), tools);
     m_legacyEntry->setObjectName(QStringLiteral("syncOpenLegacy"));
     m_legacyEntry->setVariant(Button::Variant::kSecondary);
     m_legacyEntry->setIcon(Icon::kArrowRight);
@@ -2378,7 +2378,7 @@ bool SyncPage::canExecute() const {
 bool SyncPage::requestPreview() {
     if (m_controller == nullptr) {
         emit taskRequested(QStringLiteral("scan-diff"), QStringLiteral("扫描差异"),
-                           QStringLiteral("同步控制器未就绪，无法执行真实扫描。"));
+                           QStringLiteral("同步服务尚未就绪，请稍后重试。"));
         return false;
     }
     if (m_controller->busy()) {
@@ -2689,7 +2689,7 @@ void SyncPage::refreshSummary() {
     // The scan button stays pressable without a mapping: a press answers with the
     // reason instead of doing nothing.
     m_scanButton->setToolTip(canPreview()
-                                 ? QStringLiteral("扫描本端与对端并生成预览")
+                                 ? QStringLiteral("扫描电脑和手机的差异并预览")
                                  : QStringLiteral("尚未选定可扫描的映射与对端目录；按下会说明原因"));
     m_executeButton->setEnabled(canExecute());
     m_executeButton->setToolTip(

@@ -64,7 +64,7 @@ fun BootstrapJobsSection(node: NativeNode, onSelectRecovery: ((String) -> Unit)?
             }
         }
     }
-    SectionHeader("初始化作业与恢复核对")
+    SectionHeader("迁移记录")
     if (readFailed) {
         val presentation = bootstrapReadFailurePresentation(observation.issue)
         ListGroup {
@@ -73,7 +73,7 @@ fun BootstrapJobsSection(node: NativeNode, onSelectRecovery: ((String) -> Unit)?
             ListRow(title = "下一步", subtitle = presentation.nextStep)
         }
     } else if (jobs.isEmpty() && live.jobId.isEmpty()) {
-        ListGroup { ListRow(title = if (loading) "正在读取作业" else "还没有初始化作业", subtitle = "这里只显示作业状态，不会启动接收、恢复、授权或导入。") }
+        ListGroup { ListRow(title = if (loading) "正在加载记录" else "暂无迁移记录") }
     }
     jobs.forEach { job ->
         val active = live.jobId == job.jobId
@@ -98,7 +98,7 @@ fun BootstrapJobsSection(node: NativeNode, onSelectRecovery: ((String) -> Unit)?
             ListRow(title = "下一步", subtitle = if (onSelectRecovery != null && job.state in setOf("completion_pending", "ready_for_import")) "选择下方候选，确认原作业来源和范围；核对通过后，在当前作业准备手机运行副本。" else presentation.nextStep)
         }
         if (onSelectRecovery != null && job.state in setOf("completion_pending", "ready_for_import")) {
-            GlassSecondaryButton("核对并恢复此完成候选", onClick = { onSelectRecovery(job.jobId) },
+            GlassSecondaryButton("核对并继续导入", onClick = { onSelectRecovery(job.jobId) },
                 enabled = recoveryEnabled && !loading && !readFailed, modifier = Modifier.fillMaxWidth())
         }
     }
@@ -114,7 +114,7 @@ fun BootstrapJobsSection(node: NativeNode, onSelectRecovery: ((String) -> Unit)?
             ListRow(title = "下一步", subtitle = presentation.nextStep)
         }
     }
-    GlassSecondaryButton(text = if (loading) "正在读取" else "重新读取作业", enabled = !loading,
+    GlassSecondaryButton(text = if (loading) "正在读取" else "刷新记录", enabled = !loading,
         onClick = { refresh++ }, modifier = Modifier.fillMaxWidth())
-    ListGroup { ListRow(title = "恢复与导入仍受保护", subtitle = "显示最近最多16个作业。只读入口不创建、迁移或删除数据库，也不补发许可、重传文件或改写作业状态；候选选择不等于许可，必须另行确认原范围并通过恢复核对才能导入。") }
+    ListGroup { ListRow(title = "仅保留最近 16 条记录", subtitle = "继续导入前会再次核对文件完整性。") }
 }

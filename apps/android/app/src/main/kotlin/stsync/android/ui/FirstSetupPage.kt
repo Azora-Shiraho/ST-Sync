@@ -188,7 +188,7 @@ internal fun FirstSetupPage(
         ) {
             if (!contextReady) {
                 if (contextRecovery != null) contextRecovery()
-                else SectionCaption("正在核对本机实例与记录…")
+                else SectionCaption("正在检查酒馆状态…")
             }
 
             when (state.step) {

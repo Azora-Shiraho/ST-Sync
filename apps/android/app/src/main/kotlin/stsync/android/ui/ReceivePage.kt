@@ -59,7 +59,7 @@ fun ReceivePage(
         ListGroup {
             ListRow(
                 title = sourceName,
-                subtitle = "接收至应用暂存区",
+                subtitle = "接收后保存在应用内",
                 trailing = {
                     StateChip(
                         text = if (connected) "已连接" else "已断开",
@@ -160,7 +160,7 @@ fun ReceivePage(
                         } else null,
                         trailing = {
                             if (file.state == "verified") {
-                                StateChip("已暂存", StatusTone.Connected)
+                                StateChip("已接收", StatusTone.Connected)
                             } else {
                                 Checkbox(
                                     checked = checked,
@@ -179,7 +179,7 @@ fun ReceivePage(
         if (received.lastError.isNotEmpty() && !received.manifestState.startsWith("获取清单失败")) {
             SetupNotice("接收异常", received.message.ifEmpty { "接收失败" }, warning = true)
         } else if (received.stagedCount > 0 && received.currentPath.isEmpty()) {
-            SectionHeader("已暂存")
+            SectionHeader("已接收")
             ListGroup {
                 ListRow(
                     title = "已校验 ${received.stagedCount} 项",

@@ -175,7 +175,7 @@ internal fun ReceiveSelectionActions(
     val palette = LocalGlassPalette.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("已选 $selectedCount 项", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-        Text(if (stagedCount > 0) "已校验暂存 $stagedCount 项" else "选择要接收的文件",
+        Text(if (stagedCount > 0) "已接收 $stagedCount 项" else "选择要接收的文件",
             style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
         GlassPrimaryButton(
             text = when { receiving -> "正在接收"; canRetry -> "重试失败项"; else -> "接收" },
@@ -367,12 +367,12 @@ internal fun ComputerInitializationOverview(
     Text(capabilityDetail, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
     GlassTextButton("管理电脑连接", onOpenDevices)
     SetupFact("当前运行位置", "手机应用专属目录")
-    Text("自选外部运行目录尚不支持。文件夹授权不能替代运行权限，普通文件接收也不能完成实例初始化。",
+    Text("暂不支持直接使用外部文件夹运行酒馆，需先导入到应用内目录。",
         style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
     SetupDetails("了解迁移范围") {
         SetupFact("程序与依赖", "应识别完整酒馆实例，再为手机准备依赖；电脑端依赖不能直接复用。")
         SetupFact("资料与扩展", "角色、聊天、世界书、预设及关联文件需整体核对，插件另行检查手机兼容性。")
-        SetupFact("确认范围", "开放后需先展示实例、容量和迁移内容；真实覆盖风险、无法识别的资料或不确定冲突才请求确认。当前不会提交任务。")
+        SetupFact("确认范围", "迁移前会展示酒馆信息和文件大小，有覆盖或冲突时会先请您确认。")
     }
     GlassSecondaryButton(if (showJobs) "收起作业核对" else "查看已有作业与恢复状态", onToggleJobs,
         modifier = Modifier.fillMaxWidth())

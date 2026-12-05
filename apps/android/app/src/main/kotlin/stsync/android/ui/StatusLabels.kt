@@ -3,7 +3,7 @@ package stsync.android.ui
 // User-facing labels for protocol task states. English protocol state names stay
 // available in the development diagnostics screen.
 fun taskStateLabel(state: String): String = when (state) {
-    "verified" -> "已校验暂存"
+    "verified" -> "已接收"
     "complete" -> "已完成"
     "succeeded" -> "已完成"
     "pending", "queued" -> "等待中"

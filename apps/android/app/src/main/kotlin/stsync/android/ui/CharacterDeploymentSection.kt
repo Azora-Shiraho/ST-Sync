@@ -23,7 +23,7 @@ fun CharacterDeploymentSection(taskId: String) {
     val cancelRequested = remember(taskId) { java.util.concurrent.atomic.AtomicBoolean(false) }
     DisposableEffect(taskId) { onDispose { cancelRequested.set(true) } }
     LaunchedEffect(taskId, host) {
-        if (CharacterDeploymentCoordinator(context, host).verified(taskId)) message = "已写入并核验"
+        if (CharacterDeploymentCoordinator(context, host).verified(taskId)) message = "已导入并校验"
     }
 
     SectionHeader("写入酒馆资料")
@@ -71,7 +71,7 @@ fun CharacterDeploymentSection(taskId: String) {
             }
             current.conflicts.filter { it.resolution == null }.forEach { conflict ->
                 RowDivider()
-                ListRow(title = "字段冲突：${conflict.path}")
+                ListRow(title = "设置冲突：${conflict.path}")
                 RowDivider()
                 ListRow(
                     title = "保留本机",
@@ -119,7 +119,7 @@ fun CharacterDeploymentSection(taskId: String) {
                     runCatching {
                         CharacterDeploymentCoordinator(context, host).deploy(current, confirmed, overwrite, openBrowser = false) { cancelRequested.get() }
                     }.onSuccess {
-                        message = if (it.reloaded) "已写入并重新加载" else "已写入并核验"
+                        message = if (it.reloaded) "已写入并重新加载" else "已导入并校验"
                         preview = null
                         confirmed = false
                     }.onFailure { message = "导入失败，请重试" }

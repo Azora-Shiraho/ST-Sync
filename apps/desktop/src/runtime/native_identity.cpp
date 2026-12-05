@@ -41,7 +41,7 @@ bool protect(const QByteArray& input, QByteArray* output, bool encrypt, QString*
     Q_UNUSED(input);
     Q_UNUSED(output);
     Q_UNUSED(encrypt);
-    return fail(error, QStringLiteral("当前平台尚未接入原生凭据保护"));
+    return fail(error, QStringLiteral("当前平台暂不支持系统凭据加密保护"));
 #endif
 }
 
@@ -57,7 +57,7 @@ bool save(const QString& path, const NativeIdentity& identity, QString* error) {
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly) || file.write(encrypted) != encrypted.size() || !file.commit())
-        return fail(error, QStringLiteral("原生身份原子保存失败"));
+        return fail(error, QStringLiteral("设备凭证保存失败"));
     return true;
 }
 }
@@ -80,28 +80,28 @@ bool create_native_identity(const QString& path, const QSslCertificate& certific
         certificate.publicKey().algorithm() != QSsl::Rsa || key.algorithm() != QSsl::Rsa ||
         key.type() != QSsl::PrivateKey || certificate.expiryDate() <= QDateTime::currentDateTimeUtc() ||
         certificate.effectiveDate() > QDateTime::currentDateTimeUtc())
-        return fail(error, QStringLiteral("原生身份路径、证书或私钥无效"));
+        return fail(error, QStringLiteral("设备凭证路径、证书或私钥无效"));
     if (!QDir().mkpath(QFileInfo(path).absolutePath()))
-        return fail(error, QStringLiteral("原生身份目录不可用"));
+        return fail(error, QStringLiteral("设备凭证目录不可用"));
     QLockFile lock(path + ".lock");
     lock.setStaleLockTime(0);
-    if (!lock.tryLock(0)) return fail(error, QStringLiteral("原生身份正被其它进程使用"));
-    if (QFile::exists(path)) return fail(error, QStringLiteral("原生身份已存在，请读取或显式处理身份变更"));
+    if (!lock.tryLock(0)) return fail(error, QStringLiteral("设备凭证正被其他进程使用"));
+    if (QFile::exists(path)) return fail(error, QStringLiteral("设备凭证已存在"));
     return save(path, NativeIdentity{certificate, key, {}}, error);
 }
 
 bool load_native_identity(const QString& path, NativeIdentity* identity, QString* error) {
-    if (!identity || !QFileInfo(path).isAbsolute()) return fail(error, QStringLiteral("原生身份参数无效"));
+    if (!identity || !QFileInfo(path).isAbsolute()) return fail(error, QStringLiteral("设备凭证参数无效"));
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024)
-        return fail(error, QStringLiteral("原生身份不存在或超出上限"));
+        return fail(error, QStringLiteral("设备凭证不存在或文件过大"));
     QByteArray plain;
     if (!protect(file.readAll(), &plain, false, error)) return false;
     const auto object = QJsonDocument::fromJson(plain).object();
     const QSslCertificate cert(object.value("certificate").toString().toLatin1());
     const QSslKey key(object.value("private_key").toString().toLatin1(), cert.publicKey().algorithm());
     if (object.value("version").toInt() != 1 || cert.isNull() || key.isNull() ||
-        !object.value("peers").isArray()) return fail(error, QStringLiteral("原生身份记录损坏"));
+        !object.value("peers").isArray()) return fail(error, QStringLiteral("设备凭证记录已损坏"));
     NativeIdentity loaded{cert, key, {}};
     const auto validHash = [](const QString& value) {
         return value.size() == 64 && QByteArray::fromHex(value.toLatin1()).toHex() == value.toLatin1();
@@ -123,7 +123,7 @@ bool remember_native_peer(const QString& path, const QSslCertificate& peer,
         return fail(error, QStringLiteral("配对需要双方确认身份指纹"));
     QLockFile lock(path + ".lock");
     lock.setStaleLockTime(0);
-    if (!lock.tryLock(0)) return fail(error, QStringLiteral("原生身份正被其它进程使用"));
+    if (!lock.tryLock(0)) return fail(error, QStringLiteral("设备凭证正被其他进程使用"));
     NativeIdentity identity;
     if (!load_native_identity(path, &identity, error)) return false;
     const auto id = native_device_id(peer);
@@ -138,7 +138,7 @@ bool remember_native_peer(const QString& path, const QSslCertificate& peer,
 bool forget_native_peer(const QString& path, const QString& device_id, QString* error) {
     QLockFile lock(path + ".lock");
     lock.setStaleLockTime(0);
-    if (!lock.tryLock(0)) return fail(error, QStringLiteral("原生身份正被其它进程使用"));
+    if (!lock.tryLock(0)) return fail(error, QStringLiteral("设备凭证正被其他进程使用"));
     NativeIdentity identity;
     if (!load_native_identity(path, &identity, error)) return false;
     identity.peers.remove(device_id);

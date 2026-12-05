@@ -423,7 +423,7 @@ void InstallPage::buildReconfigureCard(QWidget* container, QVBoxLayout* content)
     // Only two clear choices: take over an existing folder (auto-detecting
     // ST-Launcher vs standard SillyTavern) or fresh install from official ST.
     m_modeBox = new QComboBox(card);
-    m_modeBox->addItem(QStringLiteral("接管已有目录"));
+    m_modeBox->addItem(QStringLiteral("导入已有目录"));
     m_modeBox->addItem(QStringLiteral("全新安装官方 ST"));
     connect(m_modeBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         updateSourceVisibility();
@@ -795,7 +795,7 @@ void InstallPage::startLockedUpdate() {
     }
 
     if (m_install == nullptr) {
-        ToastHost::show(this, QStringLiteral("无法更新"), QStringLiteral("运行层尚未接入。"),
+        ToastHost::show(this, QStringLiteral("无法更新"), QStringLiteral("服务尚未就绪，请重启应用后再试。"),
                         ToastTone::kWarning);
         return;
     }
@@ -989,7 +989,7 @@ void InstallPage::startInstall() {
     }
 
     if (m_install == nullptr) {
-        ToastHost::show(this, QStringLiteral("无法执行"), QStringLiteral("运行层尚未接入。"),
+        ToastHost::show(this, QStringLiteral("无法执行"), QStringLiteral("服务尚未就绪，请重启应用后再试。"),
                         ToastTone::kWarning);
         return;
     }

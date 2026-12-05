@@ -1042,10 +1042,10 @@ class NativeNode(private val context: Context) : AutoCloseable {
             require(sessionId.isNotEmpty() && requestId.isNotEmpty() && hello.getString("nonce").isNotEmpty())
             require(hello.getString("device_id") == peerId) { "hello 身份与证书不一致" }
             peerCapabilities = parseCapabilities(hello.optJSONArray("capabilities"))
-            require(peerCapabilities.contains(CAPABILITY_PROTOCOL_NATIVE)) { "对端缺少原生协议能力" }
+            require(peerCapabilities.contains(CAPABILITY_PROTOCOL_NATIVE)) { "对方设备不支持同步协议，请更新应用" }
             peerName = hello.optString("device_name", "电脑").take(80)
             val previousPin = prefs.getString(peerId, null)
-            require(previousPin == null || previousPin == peerPin) { "对端证书与已保存身份不一致" }
+            require(previousPin == null || previousPin == peerPin) { "对方设备证书与已保存的配对记录不一致" }
             sendControl(
                 2, "",
                 JSONObject()

@@ -66,7 +66,7 @@ QString describeDecision(DecisionChoice choice) {
             return QStringLiteral("跳过");
         case DecisionChoice::kUnresolved:
         default:
-            return QStringLiteral("待裁决");
+            return QStringLiteral("待选择");
     }
 }
 
@@ -74,14 +74,14 @@ QString decisionText(const DiffRecord& record) {
     // Only rows that ask for a decision may be described as pending; everything
     // else shows a placeholder, so this text agrees with the conflict and
     // pending counters in the summary wherever it is shown.
-    if (record.decision == DecisionChoice::kSkip) return QStringLiteral("暂缓，不推进共识");
+    if (record.decision == DecisionChoice::kSkip) return QStringLiteral("暂不处理");
     const auto action = record_effective_action(record);
     if (action == SyncAction::kPropagateDeleteToLocal) return QStringLiteral("将删除本机副本（先回收）");
     if (action == SyncAction::kPropagateDeleteToRemote) return QStringLiteral("将删除另一端副本（先回收）");
     if (record.decision != DecisionChoice::kUnresolved) {
         return describeDecision(record.decision);
     }
-    return record.requiresDecision ? QStringLiteral("待裁决") : QStringLiteral("—");
+    return record.requiresDecision ? QStringLiteral("待选择") : QStringLiteral("—");
 }
 
 QString describeChange(ChangeKind change) {

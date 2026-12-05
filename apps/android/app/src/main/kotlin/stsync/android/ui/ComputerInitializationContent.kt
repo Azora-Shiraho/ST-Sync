@@ -75,10 +75,10 @@ fun ComputerInitializationContent(
                 InstanceBootstrapStore(context).use { it.inspectRecovery(id) }
             }
             if (canRecoverNow(record)) confirmRecovery = record
-            else { error = "原作业来源与当前连接或能力不一致，未开始恢复。"; recoveryJobId = null }
+            else { error = "当前连接的电脑与上次记录不一致，无法继续恢复。"; recoveryJobId = null }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
-            error = "无法读取原完成候选，未开始恢复：${failure.message ?: "记录不可用"}"
+            error = "无法读取上次的接收记录：${failure.message ?: "记录不可用"}"
             recoveryJobId = null
         }
     }
@@ -138,7 +138,7 @@ fun ComputerInitializationContent(
     if (!BootstrapProtocol.ENABLED) {
         ComputerInitializationOverview(
             connection = if (connected) node.peerName(status.connectedPeer) else "尚未连接电脑",
-            capabilityDetail = if (peerSupportsBootstrap) "电脑支持完整目录协议。" else "需要双方支持完整目录 v2 协议。",
+            capabilityDetail = if (peerSupportsBootstrap) "电脑端支持完整迁移。" else "请将电脑端和手机端更新到最新版本。",
             showJobs = showJobs,
             onOpenDevices = onOpenDevices,
             onToggleJobs = { showJobs = !showJobs },

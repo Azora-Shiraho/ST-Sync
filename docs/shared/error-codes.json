@@ -80,7 +80,7 @@
     },
     {
       "code": "ST-E3001",
-      "summary": "快照提权已取消",
+      "summary": "已取消管理员授权",
       "rule": "elevation-cancelled",
       "contains": [
         "snapshot-elevation-cancelled",
@@ -89,7 +89,7 @@
     },
     {
       "code": "ST-E3002",
-      "summary": "快照提权失败",
+      "summary": "管理员授权失败",
       "rule": "elevation",
       "contains": [
         "snapshot-elevation",
@@ -99,7 +99,7 @@
     },
     {
       "code": "ST-E3003",
-      "summary": "辅助程序准备失败",
+      "summary": "备份组件启动失败",
       "rule": "helper-start",
       "contains": [
         "helper-arm",
@@ -112,7 +112,7 @@
     },
     {
       "code": "ST-E3006",
-      "summary": "源实例恢复失败",
+      "summary": "原酒馆恢复失败",
       "rule": "source-restore",
       "contains": [
         "未执行自动恢复",
@@ -122,7 +122,7 @@
     },
     {
       "code": "ST-E3005",
-      "summary": "源实例状态已变化",
+      "summary": "原酒馆状态已变化",
       "rule": "source-changed",
       "contains": [
         "holder revoked",
@@ -137,7 +137,7 @@
     },
     {
       "code": "ST-E3004",
-      "summary": "快照捕获失败",
+      "summary": "读取酒馆文件失败",
       "rule": "capture",
       "contains": [
         "完整快照捕获失败",

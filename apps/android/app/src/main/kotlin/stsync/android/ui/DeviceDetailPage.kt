@@ -189,7 +189,7 @@ fun DeviceDetailPage(
         SetupDetails("高级共享与单文件接收") {
             ListGroup {
                 ListRow(
-                    title = "按文件选择并暂存",
+                    title = "选择单个文件接收",
                     subtitle = when {
                         !connected -> "电脑未连接"
                         !push.manifestAvailable -> "电脑未共享目录"

@@ -507,13 +507,13 @@ void SetupDialog::buildConfigStep() {
     existingBody->addWidget(m_existingField);
     existingBody->addWidget(new Divider(existingCard));
     auto* wholeRow = new QWidget(existingCard);
-    wholeRow->setToolTip(QStringLiteral("关闭时仅同步活动酒馆；开启时同步整个资料空间"));
+    wholeRow->setToolTip(QStringLiteral("关闭时仅同步当前酒馆；开启时同步整个文件夹"));
     auto* wholeLayout = new QHBoxLayout(wholeRow);
     wholeLayout->setContentsMargins(0, 0, 0, 0);
     wholeLayout->setSpacing(theme.scaled(t.spaceMd));
-    wholeLayout->addWidget(new Label(QStringLiteral("同步整个资料空间"), TextRole::kBody, wholeRow), 1);
+    wholeLayout->addWidget(new Label(QStringLiteral("同步整个酒馆文件夹"), TextRole::kBody, wholeRow), 1);
     m_wholeSpace = new Switch(wholeRow);
-    m_wholeSpace->setAccessibleName(QStringLiteral("同步整个资料空间"));
+    m_wholeSpace->setAccessibleName(QStringLiteral("同步整个酒馆文件夹"));
     connect(m_wholeSpace, &QAbstractButton::toggled, this, [this](bool) {
         if (m_branch == kExisting && !m_candidates.empty()) {
             buildProfile();
@@ -917,9 +917,7 @@ void SetupDialog::validateAndDetect() {
         m_detectionError.clear();
         m_candidates.clear();
         m_detection = core::DetectionResult{};
-        m_summary = QStringLiteral(
-                        "安装位置：%1\n下载源：%2\n\n配置已确认。真实源码获取、依赖准备与版本对齐"
-                        "将在安装页获取源码、准备依赖并验证运行条件；任务成功后写入档案。")
+        m_summary = QStringLiteral("安装位置：%1\n下载源：%2\n\n确认后将前往「环境」页下载酒馆程序并安装依赖。")
                         .arg(QDir::toNativeSeparators(canonical_directory(path)),
                              m_sourceBox->currentText());
         m_candidateField->setVisible(false);
@@ -996,7 +994,7 @@ bool SetupDialog::importFromPhone() {
             if (generation != m_receiveGeneration) return;
             m_receiveGeneration = 0;
             if (cancelled) {
-                m_peerPill->setStatus(Icon::kInfo, QStringLiteral("接收已取消，目标目录保持原样"), StatusPill::Tone::kNeutral);
+                m_peerPill->setStatus(Icon::kInfo, QStringLiteral("已取消接收"), StatusPill::Tone::kNeutral);
                 m_peerPill->show();
                 updateNavigation();
                 return;
@@ -1018,7 +1016,7 @@ bool SetupDialog::importVerifiedPhone(const QString& requested, const QString& r
     const QFileInfo parentInfo(parent);
     if (targetInfo.isSymLink() || (targetInfo.exists() && !targetInfo.isDir()) ||
         !parentInfo.isDir() || parentInfo.isSymLink() || !parentInfo.isWritable()) {
-        m_peerPathField->setError(QStringLiteral("接收期间目标位置已变化，目标保持原样。请重新核对目录。"));
+        m_peerPathField->setError(QStringLiteral("接收期间目标目录已变化，请重新核对目录。"));
         updateNavigation();
         return false;
     }
@@ -1077,7 +1075,7 @@ bool SetupDialog::importVerifiedPhone(const QString& requested, const QString& r
         const QString key = relativeText.toCaseFolded();
         if (seenPaths.contains(key)) {
             if (seenPaths.value(key) != record.digest) {
-                m_peerPathField->setError(QStringLiteral("接收清单含有重名冲突，目标目录保持原样。"));
+                m_peerPathField->setError(QStringLiteral("接收的文件存在重名冲突，请检查后重试。"));
                 updateNavigation();
                 return false;
             }
@@ -1133,7 +1131,7 @@ bool SetupDialog::importVerifiedPhone(const QString& requested, const QString& r
         const QString actual = QString::fromStdString(core::to_lower_hex(hash.finish()));
         if (input.error() != QFileDevice::NoError || output.error() != QFileDevice::NoError ||
             copied != record.size_bytes || actual != digest || !output.commit()) {
-            m_peerPathField->setError(QStringLiteral("接收文件复验失败，目标目录保持原样。"));
+            m_peerPathField->setError(QStringLiteral("接收文件校验失败，请重新接收。"));
             updateNavigation();
             return false;
         }
@@ -1214,7 +1212,7 @@ bool SetupDialog::importVerifiedPhone(const QString& requested, const QString& r
     const QString targetName = QFileInfo(requested).fileName();
     if (targetName.isEmpty() || !QDir(parent).rename(stageName, targetName)) {
         if (targetInfo.exists()) QDir().mkpath(requested);
-        m_peerPathField->setError(QStringLiteral("导入未完成，目标内容保持原样。请检查磁盘空间和权限。"));
+        m_peerPathField->setError(QStringLiteral("导入未完成，请检查磁盘空间和权限。"));
         updateNavigation();
         return false;
     }
@@ -1412,11 +1410,9 @@ void SetupDialog::applyDetectionResult() {
         m_detectionError = QStringLiteral("所选目录无法读取，请检查路径与权限。");
         m_progressLabel->setText(QStringLiteral("目录不可读"));
     } else if (m_candidates.empty()) {
-        lines.append(QStringLiteral("结论：未发现酒馆实例。判定依据是入口文件与官方软件包声明，"
-                                    "不依据目录名；请确认所选目录包含 SillyTavern 的 server.js "
-                                    "与 package.json。"));
-        m_detectionError = QStringLiteral("未在该目录中识别到酒馆实例，请选择包含酒馆的目录。");
-        m_progressLabel->setText(QStringLiteral("未发现酒馆实例"));
+        lines.append(QStringLiteral("结论：未检测到酒馆，请确认所选目录包含 SillyTavern 的 server.js 与 package.json。"));
+        m_detectionError = QStringLiteral("未在该目录中检测到酒馆，请选择包含酒馆的文件夹。");
+        m_progressLabel->setText(QStringLiteral("未检测到酒馆"));
     } else {
         m_detectionError.clear();
         m_progressLabel->setText(
@@ -1542,7 +1538,7 @@ void SetupDialog::refreshCandidateView() {
                                             : QDir::toNativeSeparators(QDir(rootPath).filePath(rel));
             m_resultPathValue->setText(displayPath);
             m_resultPathValue->show();
-            const QString scopeText = m_wholeSpace->isChecked() ? QStringLiteral("同步范围：整个资料空间")
+            const QString scopeText = m_wholeSpace->isChecked() ? QStringLiteral("同步范围：整个酒馆文件夹")
                                                                 : QStringLiteral("同步范围：仅酒馆");
             m_resultMetaValue->setText(scopeText);
             m_resultMetaValue->show();

@@ -74,13 +74,13 @@ ContextToolbar::ContextToolbar(QWidget* parent) : QWidget(parent) {
     m_demoButton->setVariant(Button::Variant::kGhost);
     m_demoButton->setIcon(Icon::kInfo);
     m_demoButton->setCompact(true);
-    m_demoButton->setTooltipAndName(QStringLiteral("载入或清空预览数据（不写入业务状态）"));
+    m_demoButton->setTooltipAndName(QStringLiteral("载入或清空预览数据（不影响真实数据）"));
     auto* demoMenu = new SpringMenu(m_demoButton);
     m_demoMenu = demoMenu;
     QAction* loadAction = demoMenu->addAction(QStringLiteral("载入预览数据（32000 条模拟差异）"));
     QAction* clearAction = demoMenu->addAction(QStringLiteral("清空预览数据"));
     demoMenu->addSeparator();
-    demoMenu->addAction(QStringLiteral("（预览数据不写入业务状态）"))->setEnabled(false);
+    demoMenu->addAction(QStringLiteral("仅用于界面预览，不影响本地数据"))->setEnabled(false);
     // Button is not a QToolButton, so the menu is opened from the click handler
     // and follows the instant press feedback of every other button.
     connect(m_demoButton, &QAbstractButton::clicked, this, &ContextToolbar::popupDemoMenu);
@@ -176,7 +176,7 @@ void ContextToolbar::setDemoActive(bool active) {
                                  : QStringLiteral("预览数据"));
     m_demoButton->setTooltipAndName(
         active ? QStringLiteral("预览数据已载入；从菜单清空，不影响业务状态")
-               : QStringLiteral("载入或清空预览数据（不写入业务状态）"));
+               : QStringLiteral("载入或清空预览数据（不影响本地数据）"));
 }
 
 bool ContextToolbar::globalToolsVisible() const {
