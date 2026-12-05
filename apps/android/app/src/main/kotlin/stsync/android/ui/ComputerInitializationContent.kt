@@ -160,6 +160,10 @@ fun ComputerInitializationContent(
         val showPersistedReady = live.jobId.isEmpty() && persistedReadyJob != null
         val palette = LocalGlassPalette.current
 
+        if (!showPersistedReady && live.jobId.isEmpty() && !busy) {
+            SetupGuideCard(guideKey = "computer", replacingInstance = currentInstancePresent)
+        }
+
         SectionHeader("来源电脑")
         ListGroup {
             val tavernSubtitle = when {

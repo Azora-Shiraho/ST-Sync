@@ -29,7 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 internal enum class FirstSetupStep { Source, Confirm, Progress }
-internal enum class FirstSetupSource { Network, Folder }
+internal enum class FirstSetupSource { Network, Folder, Bundled }
 
 /** UI choices are saveable, but restored SAF choices never replace a live scan. */
 @Immutable
@@ -59,6 +59,7 @@ internal data class FirstSetupState(
         !busy &&
         !recoveryNeeded &&
         (source == FirstSetupSource.Network ||
+            source == FirstSetupSource.Bundled ||
             (candidateGeneration == generation && candidatePath != null && candidatePath in candidates))
 
     companion object {
@@ -164,22 +165,22 @@ internal fun FirstSetupPage(
         GlassScaffold(
             title = when (state.step) {
                 FirstSetupStep.Source -> if (replacingInstance) "更换酒馆" else "添加酒馆"
-                FirstSetupStep.Confirm -> if (state.source == FirstSetupSource.Network) "在线下载" else "导入本地目录"
+                FirstSetupStep.Confirm -> when (state.source) {
+                    FirstSetupSource.Network -> "在线下载"
+                    FirstSetupSource.Folder -> "导入本地目录"
+                    FirstSetupSource.Bundled -> "使用随包酒馆"
+                }
                 FirstSetupStep.Progress -> if (progress?.state in setOf("succeeded", "failed", "cancelled", "interrupted", "needs_confirmation")) "安装结果" else "安装进度"
             },
             onBack = onBack,
             pageActions = if (state.step == FirstSetupStep.Source) null else ({
                 if (state.step == FirstSetupStep.Confirm) {
-                    if (replacingInstance && contextReady) {
-                        Text(
-                            text = "将保留旧资料并创建恢复点后切换。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.warning,
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("setup-replace-warning"),
-                        )
-                    }
                     GlassPrimaryButton(
-                        text = if (state.source == FirstSetupSource.Network) "开始下载" else "开始导入",
+                        text = when (state.source) {
+                            FirstSetupSource.Network -> "开始下载"
+                            FirstSetupSource.Folder -> "开始导入"
+                            FirstSetupSource.Bundled -> if (replacingInstance) "开始替换" else "开始准备"
+                        },
                         enabled = state.canStart(busy, recoveryNeeded, selectionGeneration, candidates, contextReady),
                         onClick = onStart,
                         modifier = Modifier.fillMaxWidth().testTag("setup-start"),
@@ -238,10 +239,7 @@ internal fun FirstSetupPage(
                             description = "",
                             glyph = SetupGlyph.Folder,
                             enabled = enabled,
-                            onClick = {
-                                onStateChange(state.choose(FirstSetupSource.Folder))
-                                onChooseFolder()
-                            },
+                            onClick = { onStateChange(state.choose(FirstSetupSource.Folder)) },
                         )
                         if (hasBundledTavern && onPrepareBundled != null) {
                             SetupChoice(
@@ -249,7 +247,7 @@ internal fun FirstSetupPage(
                                 description = "",
                                 glyph = SetupGlyph.Package,
                                 enabled = enabled,
-                                onClick = onPrepareBundled,
+                                onClick = { onStateChange(state.choose(FirstSetupSource.Bundled)) },
                             )
                         }
                     } else {
@@ -273,10 +271,7 @@ internal fun FirstSetupPage(
                             description = "",
                             glyph = SetupGlyph.Folder,
                             enabled = enabled,
-                            onClick = {
-                                onStateChange(state.choose(FirstSetupSource.Folder))
-                                onChooseFolder()
-                            },
+                            onClick = { onStateChange(state.choose(FirstSetupSource.Folder)) },
                         )
                         if (hasBundledTavern && onPrepareBundled != null) {
                             SetupChoice(
@@ -284,72 +279,86 @@ internal fun FirstSetupPage(
                                 description = "",
                                 glyph = SetupGlyph.Package,
                                 enabled = enabled,
-                                onClick = onPrepareBundled,
+                                onClick = { onStateChange(state.choose(FirstSetupSource.Bundled)) },
                             )
                         }
                     }
                 }
 
                 FirstSetupStep.Confirm -> {
-                    if (state.source == FirstSetupSource.Network) {
-                        SectionHeader("下载配置")
-                        ListGroup {
-                            ListRow(
-                                title = "程序源",
-                                subtitle = downloadSource,
-                                onClick = if (!busy) onDownloadSettings else null,
-                                trailing = { TrailingChevron() },
-                            )
-                            RowDivider()
-                            ListRow(
-                                title = "依赖源",
-                                subtitle = dependencySource,
-                                onClick = if (!busy) onDownloadSettings else null,
-                                trailing = { TrailingChevron() },
-                            )
-                            RowDivider()
-                            ListRow(
-                                title = "安装目录",
-                                subtitle = installPath,
-                            )
-                        }
-                    } else {
-                        SectionHeader(
-                            title = if (scanning) "正在扫描目录" else "来源目录",
-                            actionText = if (candidates.isNotEmpty() || scanning) "更换目录" else null,
-                            onAction = if (!busy || scanning) onChooseFolder else null,
-                        )
-                        if (scanning && !LocalReducedMotion.current) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                        }
-                        if (candidates.isEmpty()) {
+                    val guideKey = when (state.source) {
+                        FirstSetupSource.Network -> "network"
+                        FirstSetupSource.Folder -> "folder"
+                        FirstSetupSource.Bundled -> "bundled"
+                    }
+                    SetupGuideCard(guideKey = guideKey, replacingInstance = replacingInstance)
+
+                    when (state.source) {
+                        FirstSetupSource.Network -> {
+                            SectionHeader("下载配置")
                             ListGroup {
                                 ListRow(
-                                    title = if (scanning) "正在检查所选目录…" else "选择酒馆目录",
-                                    subtitle = if (scanning) null else "请选择包含 server.js 的文件夹",
-                                    onClick = if (!busy && !scanning) onChooseFolder else null,
-                                    trailing = if (!scanning) ({ TrailingChevron() }) else null,
+                                    title = "程序源",
+                                    subtitle = downloadSource,
+                                    onClick = if (!busy) onDownloadSettings else null,
+                                    trailing = { TrailingChevron() },
+                                )
+                                RowDivider()
+                                ListRow(
+                                    title = "依赖源",
+                                    subtitle = dependencySource,
+                                    onClick = if (!busy) onDownloadSettings else null,
+                                    trailing = { TrailingChevron() },
                                 )
                             }
-                        } else {
-                            ListGroup {
-                                candidates.forEachIndexed { index, path ->
-                                    if (index > 0) RowDivider()
-                                    val selected = state.candidateGeneration == selectionGeneration && state.candidatePath == path
+                        }
+                        FirstSetupSource.Folder -> {
+                            SectionHeader(
+                                title = if (scanning) "正在扫描目录" else "来源目录",
+                                actionText = if (candidates.isNotEmpty() || scanning) "更换目录" else null,
+                                onAction = if (!busy || scanning) onChooseFolder else null,
+                            )
+                            if (scanning && !LocalReducedMotion.current) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                            }
+                            if (candidates.isEmpty()) {
+                                ListGroup {
                                     ListRow(
-                                        title = path.ifEmpty { "所选目录" },
-                                        onClick = if (!busy) ({
-                                            onStateChange(state.copy(candidatePath = path, candidateGeneration = selectionGeneration))
-                                        }) else null,
-                                        trailing = if (selected) ({ SelectionCheckmark(palette.accent) }) else null,
+                                        title = if (scanning) "正在检查所选目录…" else "选择酒馆目录",
+                                        subtitle = if (scanning) null else "请选择包含 server.js 的文件夹",
+                                        onClick = if (!busy && !scanning) onChooseFolder else null,
+                                        trailing = if (!scanning) ({ TrailingChevron() }) else null,
                                     )
+                                }
+                            } else {
+                                ListGroup {
+                                    candidates.forEachIndexed { index, path ->
+                                        if (index > 0) RowDivider()
+                                        val selected = state.candidateGeneration == selectionGeneration && state.candidatePath == path
+                                        ListRow(
+                                            title = path.ifEmpty { "所选目录" },
+                                            onClick = if (!busy) ({
+                                                onStateChange(state.copy(candidatePath = path, candidateGeneration = selectionGeneration))
+                                            }) else null,
+                                            trailing = if (selected) ({ SelectionCheckmark(palette.accent) }) else null,
+                                        )
+                                    }
                                 }
                             }
                         }
-
-                        SectionHeader("安装位置")
-                        ListGroup {
-                            ListRow(title = "安装目录", subtitle = installPath)
+                        FirstSetupSource.Bundled -> {
+                            SectionHeader("内置酒馆")
+                            ListGroup {
+                                ListRow(
+                                    title = "安装来源",
+                                    subtitle = "安装包内置 SillyTavern",
+                                )
+                                RowDivider()
+                                ListRow(
+                                    title = "安装方式",
+                                    subtitle = "离线解压并准备运行环境",
+                                )
+                            }
                         }
                     }
                 }

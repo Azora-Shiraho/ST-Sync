@@ -405,6 +405,10 @@ fun EmbeddedSettingsPage(
                 if (setupFlow.canStart(operations.busy, sourceSwitchRecoveryNeeded,
                         currentSelection.generation, currentSelection.candidates.map { it.relativePath },
                         instance != null && setupHistoryLoaded && operations.recoveryChecked)) {
+                    if (setupFlow.source == FirstSetupSource.Bundled) {
+                        prepareBundledTavern()
+                        return@FirstSetupPage
+                    }
                     val id = if (setupFlow.source == FirstSetupSource.Network) {
                         launchNewTask { manager.createGithubInstall(githubMirror, npmRegistry) }
                     } else {
@@ -531,7 +535,6 @@ fun EmbeddedSettingsPage(
                         setupFlow = FirstSetupState().choose(FirstSetupSource.Folder)
                         operations.notice = ""
                         pushPage("setup")
-                        folderPicker.launch(null)
                     },
                 )
                 if (hasBundledTavern) {
@@ -540,7 +543,12 @@ fun EmbeddedSettingsPage(
                         description = "",
                         glyph = SetupGlyph.Package,
                         enabled = readyForSetup,
-                        onClick = ::prepareBundledTavern,
+                        onClick = {
+                            enteredConfirmFromSource = false
+                            setupFlow = FirstSetupState().choose(FirstSetupSource.Bundled)
+                            operations.notice = ""
+                            pushPage("setup")
+                        },
                     )
                 }
             } else {
