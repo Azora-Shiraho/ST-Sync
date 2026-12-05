@@ -592,6 +592,13 @@ void TaskRow::setEntry(const TaskEntry& entry) {
     m_detail->setToolTip(entry.detail);
     const StateVisual visual = visualFor(entry.state);
     m_status->setStatus(visual.icon, visual.text, visual.tone);
+    // Running is already communicated by the live spinner + animated progress bar;
+    // Succeeded is communicated quietly by the green check icon. Only surface the
+    // pill for states that need explicit text attention (failed, cancelled, queued).
+    const bool showPill = entry.state == TaskState::kFailed ||
+                          entry.state == TaskState::kCancelled ||
+                          entry.state == TaskState::kQueued;
+    m_status->setVisible(showPill);
 
     if (QProgressBar* progress = findChild<QProgressBar*>(QStringLiteral("taskProgress"))) {
         if (entry.progress < 0) {
