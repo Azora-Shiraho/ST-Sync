@@ -63,7 +63,9 @@ void NativeConnectionCoordinator::refreshStoppedBootstrap() {
         const auto job = QString::fromStdString(prepare.job_id);
         BootstrapApprovalRequest request;
         request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        request.jobId = job; request.peerId = session->peer_id(); request.peerName = request.peerId;
+        request.jobId = job; request.peerId = session->peer_id();
+        const QString friendlyName = m_dialog ? m_dialog->device_name().trimmed() : QString();
+        request.peerName = friendlyName.isEmpty() ? QStringLiteral("已配对手机") : friendlyName;
         request.instanceName = m_instanceName(); request.sourceDirectory = QString::fromStdString(path_to_utf8(root));
         const bool accepted = requestBootstrapApproval(request,
             [this, session, root, job] { return session && session->bootstrap_request_pending(job) &&
