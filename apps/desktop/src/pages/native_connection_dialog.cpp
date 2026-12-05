@@ -847,12 +847,27 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         else hide();
     });
     connect(m_discover, &QAbstractButton::clicked, this, [this] {
+        if (m_discover->property("stsyncManualRefresh").toBool()) return;
         m_failedCandidateKey.clear();
         m_failedCandidateMessage.clear();
-        m_report = startDiscovery() ? QStringLiteral("正在查找手机，请保持手机应用打开。") : QStringLiteral("暂时找不到设备，请检查 Wi-Fi 或使用手动连接。");
+        if (startDiscovery()) {
+            m_discover->setProperty("stsyncManualRefresh", true);
+            m_discover->setText(QStringLiteral("刷新中"));
+            m_discover->setSpinning(true);
+            m_report = QStringLiteral("正在查找手机，请保持手机应用打开。");
+        } else {
+            m_discover->flashFeedback(Icon::kAlert, Button::FeedbackTone::kDanger, 1500);
+            m_report = QStringLiteral("暂时找不到设备，请检查 Wi-Fi 或使用手动连接。");
+        }
         refresh();
     });
     connect(&m_discovery, &NativeDiscovery::finished, this, [this] {
+        if (m_discover->property("stsyncManualRefresh").toBool()) {
+            m_discover->setProperty("stsyncManualRefresh", false);
+            m_discover->setSpinning(false);
+            m_discover->setText(QStringLiteral("刷新"));
+            m_discover->flashFeedback(Icon::kCheck, Button::FeedbackTone::kSuccess, 1200);
+        }
         if(m_session && m_session->state()!=NativeSession::State::Failed &&
            m_session->state()!=NativeSession::State::Closed)return;
         m_report=m_discovery.candidates().isEmpty()
