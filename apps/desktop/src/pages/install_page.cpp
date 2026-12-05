@@ -73,7 +73,7 @@ QString stage_title(InstallStage stage) {
         case InstallStage::kValidate:
             return QStringLiteral("校验与记录");
         case InstallStage::kRecordProfile:
-            return QStringLiteral("写入目录档案");
+            return QStringLiteral("保存配置");
     }
     return QStringLiteral("未知阶段");
 }

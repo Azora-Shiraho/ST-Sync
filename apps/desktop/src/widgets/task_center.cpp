@@ -433,11 +433,7 @@ private:
                 stepTitle->setFont(f);
             }
             textCol->addWidget(stepTitle);
-            const bool redundantOkNote = st.state == TaskState::kSucceeded &&
-                (st.detail == QStringLiteral("命令已成功执行。") ||
-                 st.detail == QStringLiteral("目录可用。") ||
-                 st.detail == QStringLiteral("已核对可用组件。"));
-            if (!st.detail.isEmpty() && st.detail != st.title && !redundantOkNote) {
+            if (st.state != TaskState::kSucceeded && !st.detail.isEmpty() && st.detail != st.title) {
                 auto* stepDetail = new Label(st.detail, TextRole::kCaption, row);
                 stepDetail->setWordWrap(true);
                 stepDetail->setSelectable(true);

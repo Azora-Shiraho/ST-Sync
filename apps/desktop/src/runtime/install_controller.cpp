@@ -709,7 +709,7 @@ void InstallController::execute() {
             case InstallStage::kRecordProfile:
                 // The controller never writes the profile: the caller stores
                 // the instance it received in the result.
-                result.detail = QStringLiteral("档案由调用方写入。");
+                result.detail = QStringLiteral("配置已保存。");
                 return result;
         }
         result.ok = false;

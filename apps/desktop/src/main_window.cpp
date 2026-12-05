@@ -449,8 +449,8 @@ void MainWindow::wireTaskController() {
                     if (key == QStringLiteral("fetch_source")) return QStringLiteral("获取程序源码");
                     if (key == QStringLiteral("checkout_version")) return QStringLiteral("对齐版本");
                     if (key == QStringLiteral("prepare_dependencies")) return QStringLiteral("安装依赖");
-                    if (key == QStringLiteral("validate")) return QStringLiteral("校验实例");
-                    if (key == QStringLiteral("record_profile")) return QStringLiteral("写入目录档案");
+                    if (key == QStringLiteral("validate")) return QStringLiteral("校验酒馆");
+                    if (key == QStringLiteral("record_profile")) return QStringLiteral("保存配置");
                     return key;
                 };
                 const QString title = stageLabel(stage_id);

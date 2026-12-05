@@ -26,7 +26,7 @@ constexpr StageName kStages[] = {
     {InstallStage::kCheckoutVersion, "checkout_version", "对齐版本"},
     {InstallStage::kPrepareDependencies, "prepare_dependencies", "安装依赖"},
     {InstallStage::kValidate, "validate", "校验与记录"},
-    {InstallStage::kRecordProfile, "record_profile", "写入目录档案"},
+    {InstallStage::kRecordProfile, "record_profile", "保存配置"},
 };
 
 // Environment that points git at a mirror without losing the official repository
@@ -1030,7 +1030,7 @@ InstallPlan plan_install(const InstallRequest& request, const InstallTools& tool
     plan.steps.push_back(std::move(dependencies));
 
     plan.steps.push_back(internal_step(InstallStage::kValidate, "校验入口与依赖", false));
-    plan.steps.push_back(internal_step(InstallStage::kRecordProfile, "写入目录档案", false));
+    plan.steps.push_back(internal_step(InstallStage::kRecordProfile, "保存配置", false));
 
     if (!directory_exists && request.source == InstallSource::kExistingDirectory) {
         plan.blockers.push_back({"instance_directory", ToolRequirement::kRequired,
