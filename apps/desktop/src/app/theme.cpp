@@ -5,16 +5,22 @@
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QLabel>
 #include <QLayout>
+#include <QLinearGradient>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
+#include <QPointer>
+#include <QProgressBar>
 #include <QSettings>
 #include <QStyle>
 #include <QStyleHints>
+#include <QTimer>
 #include <QWidget>
 #include <QtGlobal>
 
@@ -188,10 +194,45 @@ PaletteSet darkSet() {
 // sit inside an ugly opaque square window frame.
 class PopupSurfaceFilter final : public QObject {
 public:
-    explicit PopupSurfaceFilter(QObject* parent = nullptr) : QObject(parent) {}
+    explicit PopupSurfaceFilter(QObject* parent = nullptr) : QObject(parent) {
+        m_clock.start();
+        m_progressTimer.setInterval(16);
+        connect(&m_progressTimer, &QTimer::timeout, this, [this] {
+            bool anyActive = false;
+            for (int i = m_animatedBars.size() - 1; i >= 0; --i) {
+                QProgressBar* bar = m_animatedBars[i].data();
+                if (bar == nullptr) {
+                    m_animatedBars.removeAt(i);
+                    continue;
+                }
+                const bool indeterminate = bar->minimum() == 0 && bar->maximum() == 0;
+                const bool partial = bar->maximum() > bar->minimum() &&
+                                     bar->value() > bar->minimum() &&
+                                     bar->value() < bar->maximum();
+                if (bar->isVisible() && (indeterminate || partial) && !Theme::instance().reduceMotion()) {
+                    bar->update();
+                    anyActive = true;
+                } else if (!bar->isVisible()) {
+                    m_animatedBars.removeAt(i);
+                }
+            }
+            if (!anyActive) {
+                m_progressTimer.stop();
+            }
+        });
+    }
 
     bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Paint) {
+            if (auto* bar = qobject_cast<QProgressBar*>(watched)) {
+                paintSleekProgressBar(bar);
+                return true;
+            }
+        }
         if (event->type() == QEvent::Polish || event->type() == QEvent::Show) {
+            if (auto* bar = qobject_cast<QProgressBar*>(watched)) {
+                trackProgressBar(bar);
+            }
             if (auto* widget = qobject_cast<QWidget*>(watched)) {
                 const bool isMenu = qobject_cast<QMenu*>(widget) != nullptr;
                 const bool isComboPopup =
@@ -313,6 +354,125 @@ public:
         }
         return QObject::eventFilter(watched, event);
     }
+
+private:
+    void trackProgressBar(QProgressBar* bar) {
+        if (bar == nullptr) return;
+        for (const auto& existing : m_animatedBars) {
+            if (existing.data() == bar) {
+                if (!Theme::instance().reduceMotion() && !m_progressTimer.isActive()) {
+                    m_progressTimer.start();
+                }
+                return;
+            }
+        }
+        m_animatedBars.append(bar);
+        if (!Theme::instance().reduceMotion() && !m_progressTimer.isActive()) {
+            m_progressTimer.start();
+        }
+    }
+
+    void paintSleekProgressBar(QProgressBar* bar) {
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        const bool indeterminate = bar->minimum() == 0 && bar->maximum() == 0;
+        const bool partial = bar->maximum() > bar->minimum() &&
+                             bar->value() > bar->minimum() &&
+                             bar->value() < bar->maximum();
+        if ((indeterminate || partial) && bar->isVisible() && !theme.reduceMotion()) {
+            trackProgressBar(bar);
+        }
+
+        QPainter painter(bar);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF bounds = QRectF(bar->rect());
+        if (bounds.width() <= 1.0 || bounds.height() <= 1.0) return;
+        const double h = bounds.height();
+        const double r = h / 2.0;
+
+        QPainterPath trackClip;
+        trackClip.addRoundedRect(bounds, r, r);
+        painter.setClipPath(trackClip);
+
+        // Soft translucent pill track.
+        QColor trackColor = t.accent;
+        trackColor.setAlphaF(theme.isDark() ? 0.16f : 0.12f);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(trackColor);
+        painter.drawRoundedRect(bounds, r, r);
+
+        const double sec = static_cast<double>(m_clock.elapsed()) / 1000.0;
+        const QColor accentHead = theme.isDark() ? t.accent.lighter(124) : t.accent.lighter(116);
+
+        auto drawCapsule = [&](double startFrac, double endFrac) {
+            const double x0 = bounds.left() + bounds.width() * std::clamp(startFrac, 0.0, 1.0);
+            const double x1 = bounds.left() + bounds.width() * std::clamp(endFrac, 0.0, 1.0);
+            const double w = x1 - x0;
+            if (w <= 1.0) return;
+            const QRectF seg(x0, bounds.top(), w, h);
+            QLinearGradient grad(seg.left(), seg.top(), seg.right(), seg.top());
+            QColor tailColor = t.accent;
+            tailColor.setAlphaF(0.72f);
+            grad.setColorAt(0.0, tailColor);
+            grad.setColorAt(0.65, t.accent);
+            grad.setColorAt(1.0, accentHead);
+            painter.setBrush(grad);
+            painter.drawRoundedRect(seg, r, r);
+        };
+
+        if (indeterminate) {
+            if (theme.reduceMotion()) {
+                drawCapsule(0.31, 0.69);
+                return;
+            }
+            // Dual-wave non-linear Material 3 / Linear indeterminate sweep (1.85s cycle).
+            const double u = std::fmod(sec, 1.85) / 1.85;
+            const double head1 = std::pow(std::clamp(u / 0.62, 0.0, 1.0), 0.72);
+            const double tail1 = std::pow(std::clamp((u - 0.20) / 0.66, 0.0, 1.0), 1.85);
+            if (head1 > tail1 + 0.005) {
+                drawCapsule(tail1, head1);
+            }
+            const double head2 = std::pow(std::clamp((u - 0.50) / 0.44, 0.0, 1.0), 0.78);
+            const double tail2 = std::pow(std::clamp((u - 0.66) / 0.34, 0.0, 1.0), 1.55);
+            if (head2 > tail2 + 0.005) {
+                drawCapsule(tail2, head2);
+            }
+        } else if (bar->maximum() > bar->minimum()) {
+            const double span = static_cast<double>(bar->maximum() - bar->minimum());
+            const double frac = std::clamp(static_cast<double>(bar->value() - bar->minimum()) / span, 0.0, 1.0);
+            if (frac > 0.001) {
+                const QRectF fill(bounds.left(), bounds.top(), std::max(h, bounds.width() * frac), h);
+                QLinearGradient grad(fill.left(), fill.top(), fill.right(), fill.top());
+                grad.setColorAt(0.0, t.accent);
+                grad.setColorAt(1.0, accentHead);
+                painter.setBrush(grad);
+                painter.drawRoundedRect(fill, r, r);
+
+                // Subtle moving sheen across active determinate fill.
+                if (frac < 0.999 && !theme.reduceMotion()) {
+                    const double s = std::fmod(sec, 2.2) / 2.2;
+                    const double sheenW = std::max(24.0, bounds.width() * 0.22);
+                    const double cx = fill.left() - sheenW + (fill.width() + sheenW * 2.0) * s;
+                    QLinearGradient sheen(cx - sheenW / 2.0, fill.top(), cx + sheenW / 2.0, fill.top());
+                    sheen.setColorAt(0.0, QColor(255, 255, 255, 0));
+                    sheen.setColorAt(0.5, QColor(255, 255, 255, theme.isDark() ? 55 : 70));
+                    sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+                    painter.save();
+                    QPainterPath fillClip;
+                    fillClip.addRoundedRect(fill, r, r);
+                    painter.setClipPath(fillClip, Qt::IntersectClip);
+                    painter.setBrush(sheen);
+                    painter.drawRect(QRectF(cx - sheenW / 2.0, fill.top(), sheenW, h));
+                    painter.restore();
+                }
+            }
+        }
+    }
+
+    QElapsedTimer m_clock;
+    QTimer m_progressTimer;
+    QVector<QPointer<QProgressBar>> m_animatedBars;
 };
 
 }  // namespace
