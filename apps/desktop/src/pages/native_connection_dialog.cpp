@@ -185,10 +185,11 @@ public:
 
     const QString& rowKey() const { return m_rowKey; }
 
-    void setConnectionState(RowState state, const QString& statusOverride = QString()) {
-        if (m_state == state && m_overrideText == statusOverride) return;
+    void setConnectionState(RowState state, const QString& statusOverride = QString(), bool busyLocked = false) {
+        if (m_state == state && m_overrideText == statusOverride && m_busyLocked == busyLocked) return;
         m_state = state;
         m_overrideText = statusOverride;
+        m_busyLocked = busyLocked;
         const auto& t = Theme::instance().tokens();
         if (state == RowState::kConnecting) {
             m_subLabel->setText(statusOverride.isEmpty() ? QStringLiteral("正在连接…") : statusOverride);
@@ -204,15 +205,15 @@ public:
                                           .arg(t.danger.name(QColor::HexArgb)));
             m_spinner->setActive(false);
             m_chevron->show();
-            if (m_removeBtn != nullptr) m_removeBtn->show();
-            setCursor(Qt::PointingHandCursor);
+            if (m_removeBtn != nullptr) m_removeBtn->setVisible(!busyLocked);
+            setCursor(busyLocked ? Qt::ArrowCursor : Qt::PointingHandCursor);
         } else {
             m_subLabel->setText(m_baseSubtitle);
             m_subLabel->setStyleSheet(QStringLiteral("background: transparent;"));
             m_spinner->setActive(false);
             m_chevron->show();
-            if (m_removeBtn != nullptr) m_removeBtn->show();
-            setCursor(Qt::PointingHandCursor);
+            if (m_removeBtn != nullptr) m_removeBtn->setVisible(!busyLocked);
+            setCursor(busyLocked ? Qt::ArrowCursor : Qt::PointingHandCursor);
         }
         update();
     }
@@ -226,16 +227,18 @@ protected:
             painter.setRenderHint(QPainter::Antialiasing, true);
             QColor bg = t.accent;
             bg.setAlphaF(theme.isDark() ? 0.14f : 0.08f);
-            painter.setPen(Qt::NoPen);
+            QColor border = t.accent;
+            border.setAlphaF(theme.isDark() ? 0.42f : 0.30f);
+            painter.setPen(QPen(border, 1.0));
             painter.setBrush(bg);
-            painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0),
+            painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
                                     theme.scaled(10.0), theme.scaled(10.0));
         }
         QWidget::paintEvent(event);
     }
 
     void mouseReleaseEvent(QMouseEvent* event) override {
-        if (m_state != RowState::kConnecting && event->button() == Qt::LeftButton &&
+        if (!m_busyLocked && m_state != RowState::kConnecting && event->button() == Qt::LeftButton &&
             rect().contains(event->pos()) && m_onClick) {
             m_onClick();
             event->accept();
@@ -248,6 +251,7 @@ private:
     QString m_rowKey;
     QString m_baseSubtitle;
     RowState m_state = RowState::kIdle;
+    bool m_busyLocked = false;
     QString m_overrideText;
     Label* m_subLabel = nullptr;
     Button* m_removeBtn = nullptr;
@@ -938,6 +942,9 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
         updateCandidateRowStates((active && !authenticated()) || m_retry_at != 0, retrying);
     });
     connect(m_candidates, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        using State = NativeSession::State;
+        const bool active = m_session && m_session->state() != State::Failed && m_session->state() != State::Closed;
+        if (m_disconnect_pending || active || m_retry_at != 0) return;
         m_failedCandidateKey.clear();
         m_failedCandidateMessage.clear();
         if (!item->data(Qt::UserRole + 2).toString().isEmpty()) {
@@ -1279,6 +1286,7 @@ bool NativeConnectionDialog::connect_node() {
     }
     m_retries = 0; m_reconnect = !m_target_peer.isEmpty(); m_retry_at = 0;
     begin_connection();
+    refreshDisplay();
     return true;
 }
 
@@ -2042,7 +2050,8 @@ void NativeConnectionDialog::maintainConnection() {
         if (m_retry_at == 0) { m_retry_at = now + (2000LL << m_retries); startDiscovery(); }
         if (now >= m_retry_at) { ++m_retries; m_retry_at = 0; begin_connection(); }
     }
-    const bool active = m_session && m_session->state() != State::Failed && m_session->state() != State::Closed;
+    const bool endedNow = m_session && (m_session->state() == State::Failed || m_session->state() == State::Closed);
+    const bool active = m_session && !endedNow;
     const bool waiting = active && m_session->state() == State::AwaitingConfirmation;
     advance_batch_receive();
     if (!m_report.isEmpty()) m_statusText = m_report;
@@ -2074,13 +2083,21 @@ void NativeConnectionDialog::maintainConnection() {
             if (now - m_last_ping >= 15000) { m_session->ping(); m_last_ping = now; }
             m_statusText =
                 QStringLiteral("已连接。可在“共享给手机”授权文件夹，或选择手机的共享内容。");
-        } else if (ended) {
+        } else if (endedNow) {
             m_diagnostic = error;
-            if (m_retry_at == 0 && !m_activeCandidateKey.isEmpty()) {
-                m_failedCandidateKey = m_activeCandidateKey;
-                m_failedCandidateMessage = retryable
-                    ? QStringLiteral("设备未在线，请确认手机已打开「同步」页")
-                    : QStringLiteral("未能确认连接，请检查设备后重试");
+            if (m_retry_at == 0) {
+                QString failedKey = m_activeCandidateKey;
+                if (failedKey.isEmpty() && !m_target_peer.isEmpty()) {
+                    failedKey = QStringLiteral("peer:%1").arg(m_target_peer);
+                } else if (failedKey.isEmpty() && !m_service.isEmpty()) {
+                    failedKey = QStringLiteral("svc:%1").arg(m_service);
+                }
+                if (!failedKey.isEmpty()) {
+                    m_failedCandidateKey = failedKey;
+                    m_failedCandidateMessage = retryable
+                        ? QStringLiteral("设备未在线，请确认手机已打开「同步」页")
+                        : QStringLiteral("未能确认连接，请检查设备后重试");
+                }
                 m_activeCandidateKey.clear();
             }
             m_statusText = m_retry_at != 0 ? QStringLiteral("正在重新连接，请保持手机应用打开…") :
@@ -2133,21 +2150,30 @@ void NativeConnectionDialog::transitionToStage(ViewStage nextStage) {
 }
 
 void NativeConnectionDialog::updateCandidateRowStates(bool connecting, bool retrying) {
+    QString activeKey = m_activeCandidateKey;
+    if (connecting && activeKey.isEmpty()) {
+        if (!m_target_peer.isEmpty()) {
+            activeKey = QStringLiteral("peer:%1").arg(m_target_peer);
+        } else if (!m_service.isEmpty()) {
+            activeKey = QStringLiteral("svc:%1").arg(m_service);
+        }
+    }
     bool matchedRow = false;
     for (int i = 0; i < m_candidates->count(); ++i) {
         QListWidgetItem* item = m_candidates->item(i);
         auto* row = dynamic_cast<CandidateRowWidget*>(m_candidates->itemWidget(item));
         if (row == nullptr) continue;
-        if (connecting && !m_activeCandidateKey.isEmpty() && row->rowKey() == m_activeCandidateKey) {
+        if (connecting && !activeKey.isEmpty() && row->rowKey() == activeKey) {
             row->setConnectionState(
                 CandidateRowWidget::RowState::kConnecting,
-                retrying ? QStringLiteral("设备未响应，正在重试…") : QStringLiteral("正在连接…"));
+                retrying ? QStringLiteral("正在重试连接…") : QStringLiteral("正在连接…"),
+                true);
             matchedRow = true;
         } else if (!connecting && !m_failedCandidateKey.isEmpty() && row->rowKey() == m_failedCandidateKey) {
-            row->setConnectionState(CandidateRowWidget::RowState::kFailed, m_failedCandidateMessage);
+            row->setConnectionState(CandidateRowWidget::RowState::kFailed, m_failedCandidateMessage, false);
             matchedRow = true;
         } else {
-            row->setConnectionState(CandidateRowWidget::RowState::kIdle);
+            row->setConnectionState(CandidateRowWidget::RowState::kIdle, QString(), connecting);
         }
     }
 
@@ -2198,7 +2224,7 @@ void NativeConnectionDialog::refreshDisplay() {
     m_discover->setEnabled(!inProgress && !isAuth && !m_worker);
     m_connect->setEnabled(!m_disconnect_pending && !m_worker && !m_identity.certificate.isNull() && !inProgress && !isAuth);
     m_host->setEnabled(!inProgress && !isAuth); m_port->setEnabled(!inProgress && !isAuth); m_pin->setReadOnly(inProgress || isAuth);
-    m_candidates->setEnabled(!m_disconnect_pending && !inProgress && !isAuth);
+    m_candidates->setEnabled(!m_disconnect_pending && !isAuth);
     m_confirm->setEnabled(waiting && !m_confirmed && !m_session->trusted_peer());
     m_reject->setEnabled(waiting);
     m_disconnect->setEnabled(isAuth || inProgress);
