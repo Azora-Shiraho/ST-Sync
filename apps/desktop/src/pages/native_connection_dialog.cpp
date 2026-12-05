@@ -19,6 +19,7 @@
 #include <QFileInfo>
 #include <cmath>
 #include <QElapsedTimer>
+#include <QEnterEvent>
 #include <QGraphicsOpacityEffect>
 #include <QPropertyAnimation>
 #include <QHBoxLayout>
@@ -220,21 +221,37 @@ public:
 
 protected:
     void paintEvent(QPaintEvent* event) override {
+        const auto& theme = Theme::instance();
+        const auto& t = theme.tokens();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        QColor bg = t.surface;
+        QColor border = t.border;
         if (m_state == RowState::kConnecting) {
-            const auto& theme = Theme::instance();
-            const auto& t = theme.tokens();
-            QPainter painter(this);
-            painter.setRenderHint(QPainter::Antialiasing, true);
-            QColor bg = t.accent;
-            bg.setAlphaF(theme.isDark() ? 0.14f : 0.08f);
-            QColor border = t.accent;
-            border.setAlphaF(theme.isDark() ? 0.42f : 0.30f);
-            painter.setPen(QPen(border, 1.0));
-            painter.setBrush(bg);
-            painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
-                                    theme.scaled(10.0), theme.scaled(10.0));
+            bg = blend(t.surface, t.accent, theme.isDark() ? 0.14 : 0.06);
+            border = t.accent;
+            border.setAlphaF(theme.isDark() ? 0.45f : 0.32f);
+        } else if (m_hovered && !m_busyLocked) {
+            bg = blend(t.surface, t.hover, 0.7);
+            border = t.borderStrong;
         }
+        painter.setPen(QPen(border, 1.0));
+        painter.setBrush(bg);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+                                theme.scaled(10.0), theme.scaled(10.0));
         QWidget::paintEvent(event);
+    }
+
+    void enterEvent(QEnterEvent* event) override {
+        m_hovered = true;
+        update();
+        QWidget::enterEvent(event);
+    }
+
+    void leaveEvent(QEvent* event) override {
+        m_hovered = false;
+        update();
+        QWidget::leaveEvent(event);
     }
 
     void mouseReleaseEvent(QMouseEvent* event) override {
@@ -252,6 +269,7 @@ private:
     QString m_baseSubtitle;
     RowState m_state = RowState::kIdle;
     bool m_busyLocked = false;
+    bool m_hovered = false;
     QString m_overrideText;
     Label* m_subLabel = nullptr;
     Button* m_removeBtn = nullptr;
@@ -356,6 +374,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     m_candidates->setFrameShape(QFrame::NoFrame);
     m_candidates->setSpacing(theme.scaled(6.0));
     m_candidates->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_candidates->setSelectionMode(QAbstractItemView::NoSelection);
     m_candidates->setFocusPolicy(Qt::NoFocus);
     m_candidates->setFixedHeight(theme.scaled(74.0));
     deviceBody->addWidget(m_candidates);
@@ -843,33 +862,28 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
     connect(&m_discovery, &NativeDiscovery::changed, this, [this] {
         const auto& theme = Theme::instance();
         const int rowH = theme.scaled(58.0);
-        m_candidates->clear();
+        struct RowSpec {
+            QString key;
+            QString title;
+            QString subtitle;
+            bool trusted = false;
+            QString peerId;
+            QString host;
+            int port = 0;
+            QString service;
+        };
+        QVector<RowSpec> specs;
         QSet<QString> savedServices;
+        QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
         for (auto it = m_identity.peers.cbegin(); it != m_identity.peers.cend(); ++it) {
-            QSettings settings(m_path + ".connections.ini", QSettings::IniFormat);
             const auto service = settings.value(it.key() + "/service").toString();
             if (!service.isEmpty()) savedServices.insert(service);
             const auto alias = settings.value(it.key() + "/alias").toString().trimmed();
             const auto rawName = settings.value(it.key() + "/name", QStringLiteral("已保存的手机")).toString();
             const auto name = alias.isEmpty() ? rawName : alias;
             const QString peerId = it.key();
-            auto* item = new QListWidgetItem(m_candidates);
-            item->setSizeHint(QSize(0, rowH));
-            item->setData(Qt::UserRole + 2, peerId);
-            m_candidates->setItemWidget(
-                item,
-                new CandidateRowWidget(
-                    QStringLiteral("peer:%1").arg(peerId),
-                    name, QStringLiteral("已信任设备"), true,
-                    [this, peerId]() {
-                        m_failedCandidateKey.clear();
-                        m_failedCandidateMessage.clear();
-                        m_activeCandidateKey = QStringLiteral("peer:%1").arg(peerId);
-                        select_saved_peer(peerId);
-                        connect_node();
-                    },
-                    [this, peerId, name]() { remove_peer(peerId, name); },
-                    m_candidates));
+            specs.push_back({QStringLiteral("peer:%1").arg(peerId), name, QStringLiteral("已信任设备"),
+                             true, peerId, QString(), 0, service});
         }
         auto candidates = m_discovery.candidates();
         std::stable_sort(candidates.begin(), candidates.end(), [](const NativeCandidate& a, const NativeCandidate& b) {
@@ -886,33 +900,67 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
             if (savedServices.contains(candidate.service)) continue;
             const auto name = candidate.service.section("._stsync", 0, 0);
             const QString hostStr = candidate.address.toString();
-            const int portVal = candidate.port;
-            const QString svcStr = candidate.service;
+            specs.push_back({QStringLiteral("svc:%1").arg(candidate.service), name,
+                             QStringLiteral("局域网设备  %1").arg(hostStr), false, QString(),
+                             hostStr, candidate.port, candidate.service});
+        }
+
+        // Preserve existing row widgets (and any active spinner animation) when the roster is unchanged.
+        QStringList nextKeys;
+        nextKeys.reserve(specs.size());
+        for (const auto& s : specs) {
+            nextKeys.push_back(s.key + QLatin1Char('|') + s.title + QLatin1Char('|') + s.subtitle);
+        }
+        const QString fingerprint = nextKeys.isEmpty() ? QStringLiteral("<empty>") : nextKeys.join(QLatin1Char('\n'));
+        if (m_candidates->property("stsyncRosterFp").toString() == fingerprint) {
+            using State = NativeSession::State;
+            const bool active = m_session && m_session->state() != State::Failed && m_session->state() != State::Closed;
+            const bool retrying = m_retry_at != 0 || (m_retries > 0 && active);
+            updateCandidateRowStates((active && !authenticated()) || m_retry_at != 0, retrying);
+            return;
+        }
+        m_candidates->setProperty("stsyncRosterFp", fingerprint);
+        m_candidates->clear();
+        for (const auto& s : specs) {
             auto* item = new QListWidgetItem(m_candidates);
             item->setSizeHint(QSize(0, rowH));
-            item->setData(Qt::UserRole, hostStr);
-            item->setData(Qt::UserRole + 1, portVal);
-            item->setData(Qt::UserRole + 3, svcStr);
-            m_candidates->setItemWidget(
-                item,
-                new CandidateRowWidget(
-                    QStringLiteral("svc:%1").arg(svcStr),
-                    name,
-                    QStringLiteral("局域网设备  %1").arg(hostStr),
-                    false,
-                    [this, hostStr, portVal, svcStr]() {
-                        m_failedCandidateKey.clear();
-                        m_failedCandidateMessage.clear();
-                        m_activeCandidateKey = QStringLiteral("svc:%1").arg(svcStr);
-                        m_target_peer.clear();
-                        m_service = svcStr;
-                        m_host->setText(hostStr);
-                        m_port->setValue(portVal);
-                        m_pin->clear();
-                        connect_node();
-                    },
-                    {},
-                    m_candidates));
+            if (s.trusted) {
+                item->setData(Qt::UserRole + 2, s.peerId);
+                m_candidates->setItemWidget(
+                    item,
+                    new CandidateRowWidget(
+                        s.key, s.title, s.subtitle, true,
+                        [this, peerId = s.peerId]() {
+                            m_failedCandidateKey.clear();
+                            m_failedCandidateMessage.clear();
+                            m_activeCandidateKey = QStringLiteral("peer:%1").arg(peerId);
+                            select_saved_peer(peerId);
+                            connect_node();
+                        },
+                        [this, peerId = s.peerId, name = s.title]() { remove_peer(peerId, name); },
+                        m_candidates));
+            } else {
+                item->setData(Qt::UserRole, s.host);
+                item->setData(Qt::UserRole + 1, s.port);
+                item->setData(Qt::UserRole + 3, s.service);
+                m_candidates->setItemWidget(
+                    item,
+                    new CandidateRowWidget(
+                        s.key, s.title, s.subtitle, false,
+                        [this, hostStr = s.host, portVal = s.port, svcStr = s.service]() {
+                            m_failedCandidateKey.clear();
+                            m_failedCandidateMessage.clear();
+                            m_activeCandidateKey = QStringLiteral("svc:%1").arg(svcStr);
+                            m_target_peer.clear();
+                            m_service = svcStr;
+                            m_host->setText(hostStr);
+                            m_port->setValue(portVal);
+                            m_pin->clear();
+                            connect_node();
+                        },
+                        {},
+                        m_candidates));
+            }
         }
         if (m_candidates->count() == 0) {
             auto* empty = new QListWidgetItem(m_candidates);
@@ -1758,13 +1806,11 @@ void NativeConnectionDialog::applyDialogChromeStyle() {
         "  background: transparent; border: none; padding: 0px; outline: none;"
         "}"
         "QDialog#nativeConnectionDialog QListWidget#nativeCandidates::item {"
-        "  background: %8; border: 1px solid %3; border-radius: 10px; padding: 0px;"
+        "  background: transparent; border: none; padding: 0px;"
         "}"
-        "QDialog#nativeConnectionDialog QListWidget#nativeCandidates::item:hover {"
-        "  background: %5; border: 1px solid %3;"
-        "}"
+        "QDialog#nativeConnectionDialog QListWidget#nativeCandidates::item:hover,"
         "QDialog#nativeConnectionDialog QListWidget#nativeCandidates::item:selected {"
-        "  background: %6; border: 1px solid %7;"
+        "  background: transparent; border: none;"
         "}"
         "QLabel#nativeConfirmationCode {"
         "  background: %2; border: 1px solid %3; border-radius: 14px; padding: 14px 20px; color: %4;"
@@ -2166,7 +2212,7 @@ void NativeConnectionDialog::updateCandidateRowStates(bool connecting, bool retr
         if (connecting && !activeKey.isEmpty() && row->rowKey() == activeKey) {
             row->setConnectionState(
                 CandidateRowWidget::RowState::kConnecting,
-                retrying ? QStringLiteral("正在重试连接…") : QStringLiteral("正在连接…"),
+                QStringLiteral("正在连接…"),
                 true);
             matchedRow = true;
         } else if (!connecting && !m_failedCandidateKey.isEmpty() && row->rowKey() == m_failedCandidateKey) {
