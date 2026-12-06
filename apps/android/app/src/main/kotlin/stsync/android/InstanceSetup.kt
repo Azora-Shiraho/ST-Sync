@@ -516,6 +516,134 @@ class AndroidSetupManager(private val context: Context) {
         store.get(task.id) ?: task
     }
 
+    suspend fun importArchivePackage(
+        uri: Uri,
+        keepRecoveryPoint: Boolean = true,
+        onProgress: (String) -> Unit = {},
+    ): String = setupMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val id = UUID.randomUUID().toString()
+            val staging = File(root, "staging/archive-$id")
+            try {
+                onProgress("正在停止运行中的酒馆…")
+                stopRuntime(id)
+                onProgress("正在解压备份包…")
+                val manifest = ArchivePackageManager.unpackContentToDirectory(
+                    context = context,
+                    uri = uri,
+                    destination = staging,
+                ) { progress ->
+                    onProgress(progress.label)
+                }
+
+                if (manifest.layout == ArchivePackageManager.LAYOUT_DATA_ONLY) {
+                    require(activeSource.isDirectory && File(activeSource, "server.js").isFile) {
+                        "当前手机尚未安装酒馆程序，请先安装酒馆或导入完整备份包"
+                    }
+                    RuntimeLease.exclusive(context) {
+                        val previous = runtime.instance()
+                        if (keepRecoveryPoint) {
+                            onProgress("正在保存当前酒馆还原点…")
+                            val recoveryDir = File(root, "recovery/$id").apply { mkdirs() }
+                            val recTavern = File(recoveryDir, "tavern")
+                            val recData = File(recoveryDir, "data")
+                            activeSource.copyRecursively(recTavern, overwrite = true)
+                            val prevData = previous.dataRoot.takeIf { it.isNotBlank() }?.let(::File)
+                            if (prevData != null && prevData.isDirectory) {
+                                prevData.copyRecursively(recData, overwrite = true)
+                            }
+                            File(recoveryDir, "runtime.json").writeText(
+                                JSONObject()
+                                    .put("source", previous.source)
+                                    .put("commit", previous.commit)
+                                    .put("version", previous.version)
+                                    .put("dataRoot", recData.absolutePath)
+                                    .put("fullBackup", true)
+                                    .put("accessUri", previous.accessUri)
+                                    .put("installPath", previous.installPath)
+                                    .toString(),
+                            )
+                        }
+                        onProgress("正在导入用户资料…")
+                        val dest = File(root, "data-imports/$id")
+                        if (dest.exists()) dest.deleteRecursively()
+                        dest.parentFile?.mkdirs()
+                        if (!staging.renameTo(dest)) {
+                            staging.copyRecursively(dest, overwrite = true)
+                            staging.deleteRecursively()
+                            require(dest.isDirectory) { "无法写入用户资料目录" }
+                        }
+                        File(dest, ".stsync-import-complete").writeText(id)
+                        runtime.update {
+                            it.copy(
+                                state = "stopped",
+                                desiredState = "stopped",
+                                dataRoot = dest.absolutePath,
+                                httpReady = false,
+                                processId = null,
+                                processStartTicks = "",
+                                detail = "已导入备份包中的用户资料",
+                            )
+                        }
+                        EmbeddedHost.configure(context)
+                    }
+                    "已导入备份包中的用户资料。"
+                } else {
+                    val sourceDir = when {
+                        File(staging, "server.js").isFile -> staging
+                        else -> staging.listFiles()?.singleOrNull { it.isDirectory && File(it, "server.js").isFile }
+                    } ?: error("备份包缺少完整的酒馆程序（未找到 server.js）")
+
+                    val version = manifest.tavernVersion.ifBlank { readVersion(sourceDir) }
+                    if (!hasDependencyTree(sourceDir) && File(sourceDir, "package-lock.json").isFile) {
+                        onProgress("正在为手机准备酒馆依赖…")
+                        prepareNpm(id, sourceDir, "", noBinLinks = false)
+                    }
+                    onProgress("正在导入用户资料…")
+                    val dataRoot = importDataIfPresent(id, sourceDir)
+                    onProgress("正在切换酒馆并保存还原点…")
+                    val syntheticTask = SetupTask(
+                        id = id,
+                        source = "archive",
+                        operation = "install",
+                        state = "running",
+                        stage = "switching",
+                        detail = "正在从备份包导入完整酒馆",
+                        keepRecoveryPoint = keepRecoveryPoint,
+                    )
+                    switchSource(id, sourceDir, version, syntheticTask)
+                    val port = EmbeddedHost.reserveFreshPort(context, runtime.instance().port)
+                    runtime.update {
+                        it.copy(
+                            managed = true,
+                            state = "stopped",
+                            desiredState = "stopped",
+                            version = version,
+                            installPath = activeSource.absolutePath,
+                            dataRoot = dataRoot.absolutePath,
+                            logPath = File(root, "runtime.log").absolutePath,
+                            port = port,
+                            httpReady = false,
+                            processId = null,
+                            processStartTicks = "",
+                            host = "embedded",
+                            source = "archive",
+                            commit = "",
+                            recoveryPath = if (keepRecoveryPoint) File(root, "recovery/$id/tavern").absolutePath else "",
+                            accessUri = uri.toString(),
+                            detail = "已从备份包导入完整酒馆",
+                        )
+                    }
+                    EmbeddedHost.configure(context)
+                    finishCommittedSwitch(File(root, "recovery/$id"))
+                    "已从备份包导入完整酒馆（$version）。"
+                }
+            } finally {
+                runCatching { if (staging.exists()) staging.deleteRecursively() }
+            }
+        }
+    }
+
     private suspend fun recoverSourceSwitchOnly(id: String, task: SetupTask) {
         try {
             require(task.source == "recovery") { "恢复任务来源无效" }
