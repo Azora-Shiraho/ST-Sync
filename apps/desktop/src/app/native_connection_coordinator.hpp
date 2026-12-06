@@ -21,6 +21,7 @@ class TaskController;
 class SyncPage;
 class NativeSession;
 class PairedWholeJob;
+class AttachedExtrasSync;
 
 struct BootstrapApprovalRequest {
     QString requestId, peerId, peerName, instanceName, sourceDirectory, jobId, blockingReason;
@@ -105,6 +106,7 @@ private:
     void cancelWhole();
     QWidget& m_window;
     std::unique_ptr<PairedWholeJob> m_wholeJob;
+    std::unique_ptr<AttachedExtrasSync> m_extrasSync;
     QPointer<NativeSession> m_wholeSession;
     std::shared_ptr<std::atomic_bool> m_wholeLease;
     quint64 m_wholeGeneration{}, m_wholeIntent{};

@@ -6,6 +6,8 @@
 #include "pages/sync_page.hpp"
 #include "runtime/verification_policy.hpp"
 #include "runtime/paired_whole_job.hpp"
+#include "runtime/attached_extras_sync.hpp"
+#include "widgets/toast_host.hpp"
 #include "runtime/paired_sync_whole_scope.hpp"
 #include "runtime/tavern_runner.hpp"
 #include "engine/toolchain.hpp"
@@ -348,6 +350,25 @@ void NativeConnectionCoordinator::startWhole() {
                             done = true;
                             ok = true;
                             AppSettings::instance().setLastSyncEpochSecs(QDateTime::currentSecsSinceEpoch());
+                            if (m_wholeSession && m_profile.scope.kind != core::ScopeKind::kTavernOnly) {
+                                if (!m_extrasSync) {
+                                    m_extrasSync = std::make_unique<AttachedExtrasSync>(this);
+                                }
+                                m_extrasSync->start(*m_wholeSession, m_profile,
+                                                    [this](int uploaded, int downloaded, const QString& err) {
+                                                        if (!err.isEmpty()) {
+                                                            qWarning("AttachedExtrasSync warning: %s", qPrintable(err));
+                                                        } else if ((uploaded > 0 || downloaded > 0)) {
+                                                            if (auto* host = qobject_cast<QWidget*>(parent())) {
+                                                                ToastHost::show(
+                                                                    host,
+                                                                    QStringLiteral("附加目录已同步"),
+                                                                    QStringLiteral("上传 %1 个文件，下载 %2 个文件").arg(uploaded).arg(downloaded),
+                                                                    ToastTone::kSuccess);
+                                                            }
+                                                        }
+                                                    });
+                            }
                             break;
                         case PairedSyncPhase::kRetry:
                         case PairedSyncPhase::kBlocked:

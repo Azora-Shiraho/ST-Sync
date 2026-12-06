@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.AtomicFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -1146,7 +1147,37 @@ class AndroidSetupManager(private val context: Context) {
         ) + if (noBinLinks) listOf("--no-bin-links") else emptyList<String>()).toString())
         val npmStart = System.currentTimeMillis()
         AppLogStore.record(context, "setup:$id", AppLogLevel.INFO, "[dependencies] 启动 npm ci：cpu=$cpu noBinLinks=$noBinLinks registry=$resolvedRegistry")
-        val outcome = EmbeddedHost.runTool(context, id, source, wrapper)
+        val registryHost = runCatching { java.net.URI(resolvedRegistry).host }.getOrNull().orEmpty().ifBlank { resolvedRegistry }
+        val nodeModulesDir = File(source, "node_modules")
+        val progressMonitor = kotlinx.coroutines.CoroutineScope(coroutineContext).launch(Dispatchers.IO) {
+            while (true) {
+                kotlinx.coroutines.delay(1_200L)
+                val elapsedSec = ((System.currentTimeMillis() - npmStart) / 1000L).coerceAtLeast(1L)
+                val pkgCount = runCatching {
+                    if (!nodeModulesDir.isDirectory) 0
+                    else nodeModulesDir.listFiles()?.sumOf { entry ->
+                        if (entry.isDirectory && entry.name.startsWith("@")) {
+                            entry.listFiles()?.count { it.isDirectory } ?: 0
+                        } else if (entry.isDirectory && !entry.name.startsWith(".")) 1 else 0
+                    } ?: 0
+                }.getOrDefault(0)
+                val liveMsg = if (pkgCount > 0) {
+                    "正在解压并安装依赖（已安装 $pkgCount 个包，已用 ${elapsedSec} 秒）"
+                } else {
+                    "正在从 $registryHost 下载依赖包（已用 ${elapsedSec} 秒）"
+                }
+                store.update(id) { old ->
+                    if (old.stage == "dependencies" && old.state == "dependencies" && !old.cancelRequested) {
+                        old.copy(detail = liveMsg)
+                    } else old
+                }
+            }
+        }
+        val outcome = try {
+            EmbeddedHost.runTool(context, id, source, wrapper)
+        } finally {
+            progressMonitor.cancel()
+        }
         val npmElapsed = System.currentTimeMillis() - npmStart
         val treeOk = hasDependencyTree(source)
         val npmFailureSummary = if (outcome != 0 || !treeOk) {

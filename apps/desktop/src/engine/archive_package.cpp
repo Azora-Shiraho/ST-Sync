@@ -1,0 +1,344 @@
+#include "engine/archive_package.hpp"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QRegularExpression>
+#include <QSysInfo>
+#include <QTemporaryDir>
+
+#include "stsync/core/utf8.hpp"
+
+namespace stsync::desktop {
+namespace {
+
+QString text_from_utf8_local(const std::string& value) {
+    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+}
+
+QString read_tavern_version(const QString& tavernDir) {
+    QFile pkg(QDir(tavernDir).filePath(QStringLiteral("package.json")));
+    if (!pkg.open(QIODevice::ReadOnly)) return {};
+    const QJsonDocument doc = QJsonDocument::fromJson(pkg.readAll());
+    return doc.object().value(QStringLiteral("version")).toString().trimmed();
+}
+
+bool run_powershell(const QString& script, const QProcessEnvironment& env, QByteArray* stdOut,
+                    QString* error) {
+    QProcess proc;
+    proc.setProcessEnvironment(env);
+    proc.start(QStringLiteral("powershell.exe"),
+               {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+                QStringLiteral("-Command"), script});
+    if (!proc.waitForStarted(10000)) {
+        if (error != nullptr) *error = QStringLiteral("无法启动 PowerShell 压缩组件。");
+        return false;
+    }
+    if (!proc.waitForFinished(30 * 60 * 1000)) {
+        proc.kill();
+        if (error != nullptr) *error = QStringLiteral("归档操作超时。");
+        return false;
+    }
+    if (stdOut != nullptr) *stdOut = proc.readAllStandardOutput();
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        const QString stderrText = QString::fromLocal8Bit(proc.readAllStandardError()).trimmed();
+        if (error != nullptr) {
+            *error = stderrText.isEmpty() ? QStringLiteral("归档处理失败。") : stderrText;
+        }
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+QString suggested_archive_filename(const QString& kind, const QString& layout,
+                                   const QString& tavernVersion) {
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmm"));
+    const QString layoutTag = layout == QLatin1String("full") ? QStringLiteral("full") : QStringLiteral("data");
+    QString verTag = tavernVersion.trimmed();
+    verTag.remove(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]")));
+    if (!verTag.isEmpty()) verTag.prepend(QLatin1Char('-'));
+    return QStringLiteral("stsync-%1-%2%3-%4.stsync.zip").arg(kind, layoutTag, verTag, stamp);
+}
+
+bool export_stsync_archive(const Profile& profile, const ArchiveExportOptions& options,
+                           QString* error) {
+    const TavernInstance* active = profile.active_instance();
+    if (active == nullptr || profile.data_space_root.empty()) {
+        if (error != nullptr) *error = QStringLiteral("当前未配置有效的酒馆实例。");
+        return false;
+    }
+    const QString rootDir = QDir::cleanPath(text_from_utf8_local(profile.data_space_root));
+    const QString tavernRel = text_from_utf8_local(active->relative_path).replace(QLatin1Char('\\'), QLatin1Char('/'));
+    const QString tavernDir = QDir::cleanPath(QDir(rootDir).filePath(tavernRel));
+    if (!QFileInfo::exists(QDir(tavernDir).filePath(QStringLiteral("server.js")))) {
+        if (error != nullptr) *error = QStringLiteral("未找到酒馆运行目录（缺少 server.js）。");
+        return false;
+    }
+
+    const QString dataRel = active->data_relative_path.empty()
+                                ? (tavernRel + QStringLiteral("/data"))
+                                : text_from_utf8_local(active->data_relative_path).replace(QLatin1Char('\\'), QLatin1Char('/'));
+    const QString dataDir = QDir::cleanPath(QDir(rootDir).filePath(dataRel));
+    const QString version = read_tavern_version(tavernDir);
+    const bool isFull = options.layout == QLatin1String("full");
+    const bool isLauncher = !active->launcher_relative_path.empty() ||
+                            tavernRel.contains(QStringLiteral("Launcher"), Qt::CaseInsensitive);
+
+    QJsonArray sources;
+    QString tavernSubpath;
+
+    if (!isFull) {
+        if (!QFileInfo(dataDir).isDir()) {
+            if (error != nullptr) *error = QStringLiteral("未找到用户资料目录（data/）。");
+            return false;
+        }
+        sources.append(QJsonObject{
+            {QStringLiteral("src"), dataDir},
+            {QStringLiteral("prefix"), QStringLiteral("content")},
+        });
+    } else {
+        QStringList extraRels;
+        if (profile.scope.kind == core::ScopeKind::kWholeMaterialSpace) {
+            const QString topAncestor = tavernRel.section(QLatin1Char('/'), 0, 0);
+            const QDir root(rootDir);
+            for (const QFileInfo& info : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+                const QString name = info.fileName();
+                if (name == topAncestor || name == QLatin1String(".git") || name == QLatin1String(".stsync") ||
+                    name == QLatin1String("_sync-report") || name == QLatin1String("node_modules")) {
+                    continue;
+                }
+                extraRels.append(name);
+            }
+        } else if (profile.scope.kind == core::ScopeKind::kTavernWithExtras) {
+            for (const std::string& extra : profile.scope.extras) {
+                const QString rel = text_from_utf8_local(extra).trimmed().replace(QLatin1Char('\\'), QLatin1Char('/'));
+                if (!rel.isEmpty() && QFileInfo::exists(QDir(rootDir).filePath(rel))) {
+                    extraRels.append(rel);
+                }
+            }
+        }
+
+        const bool keepNested = isLauncher || !extraRels.isEmpty();
+        if (keepNested) {
+            tavernSubpath = tavernRel;
+            const QString launcherParent = tavernRel.contains(QLatin1Char('/'))
+                                               ? tavernRel.section(QLatin1Char('/'), 0, -2)
+                                               : QString();
+            if (isLauncher && !launcherParent.isEmpty()) {
+                sources.append(QJsonObject{
+                    {QStringLiteral("src"), QDir(rootDir).filePath(launcherParent)},
+                    {QStringLiteral("prefix"), QStringLiteral("content/") + launcherParent},
+                });
+            } else {
+                sources.append(QJsonObject{
+                    {QStringLiteral("src"), tavernDir},
+                    {QStringLiteral("prefix"), QStringLiteral("content/") + tavernSubpath},
+                });
+            }
+            for (const QString& rel : extraRels) {
+                sources.append(QJsonObject{
+                    {QStringLiteral("src"), QDir(rootDir).filePath(rel)},
+                    {QStringLiteral("prefix"), QStringLiteral("content/") + rel},
+                });
+            }
+        } else {
+            sources.append(QJsonObject{
+                {QStringLiteral("src"), tavernDir},
+                {QStringLiteral("prefix"), QStringLiteral("content")},
+            });
+        }
+    }
+
+    QJsonObject extraMeta;
+    extraMeta.insert(QStringLiteral("managedBy"), isLauncher ? QStringLiteral("launcher") : QStringLiteral("direct"));
+
+    QJsonObject manifest;
+    manifest.insert(QStringLiteral("format"), QStringLiteral("stsync-package"));
+    manifest.insert(QStringLiteral("version"), 1);
+    manifest.insert(QStringLiteral("kind"), options.kind.isEmpty() ? QStringLiteral("backup") : options.kind);
+    manifest.insert(QStringLiteral("layout"), isFull ? QStringLiteral("full") : QStringLiteral("data-only"));
+    manifest.insert(QStringLiteral("createdAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    manifest.insert(QStringLiteral("sourceDevice"), QSysInfo::machineHostName());
+    manifest.insert(QStringLiteral("platform"), QStringLiteral("windows"));
+    if (!version.isEmpty()) manifest.insert(QStringLiteral("tavernVersion"), version);
+    if (!tavernSubpath.isEmpty()) manifest.insert(QStringLiteral("tavernSubpath"), tavernSubpath);
+    manifest.insert(QStringLiteral("extra"), extraMeta);
+
+    QTemporaryDir tempDir;
+    if (!tempDir.isValid()) {
+        if (error != nullptr) *error = QStringLiteral("无法创建临时工作目录。");
+        return false;
+    }
+    const QString manifestFile = tempDir.filePath(QStringLiteral("stsync.json"));
+    const QString planFile = tempDir.filePath(QStringLiteral("plan.json"));
+    {
+        QFile f(manifestFile);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            if (error != nullptr) *error = QStringLiteral("无法写入清单文件。");
+            return false;
+        }
+        f.write(QJsonDocument(manifest).toJson(QJsonDocument::Indented));
+    }
+    {
+        QFile f(planFile);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            if (error != nullptr) *error = QStringLiteral("无法写入打包计划。");
+            return false;
+        }
+        f.write(QJsonDocument(sources).toJson(QJsonDocument::Compact));
+    }
+
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("STSYNC_OUT"), QDir::toNativeSeparators(options.outputPath));
+    env.insert(QStringLiteral("STSYNC_MANIFEST"), QDir::toNativeSeparators(manifestFile));
+    env.insert(QStringLiteral("STSYNC_PLAN"), QDir::toNativeSeparators(planFile));
+
+    const QString script = QStringLiteral(R"(
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$outPath = $env:STSYNC_OUT
+$tmpOut = "$outPath.part"
+if (Test-Path -LiteralPath $tmpOut) { Remove-Item -LiteralPath $tmpOut -Force }
+$skipDirs = @('.git', 'node_modules', '.stsync', '_sync-report', 'logs', '.cache', 'npm-cache', '.github', '.vscode')
+$storeExts = @('.png','.jpg','.jpeg','.webp','.gif','.bmp','.ico','.mp3','.mp4','.ogg','.m4a','.webm','.wav','.flac','.zip','.gz','.tgz','.7z','.rar','.woff2')
+$plan = Get-Content -LiteralPath $env:STSYNC_PLAN -Raw -Encoding UTF8 | ConvertFrom-Json
+$zip = [IO.Compression.ZipFile]::Open($tmpOut, [IO.Compression.ZipArchiveMode]::Create)
+try {
+    [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $env:STSYNC_MANIFEST, 'stsync.json', [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    foreach ($item in $plan) {
+        $srcRoot = [IO.Path]::GetFullPath($item.src)
+        $prefix = $item.prefix.TrimEnd('/')
+        if (-not (Test-Path -LiteralPath $srcRoot)) { continue }
+        $stack = New-Object System.Collections.Generic.Stack[string]
+        $stack.Push($srcRoot)
+        while ($stack.Count -gt 0) {
+            $dir = $stack.Pop()
+            foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($dir)) {
+                $attr = [IO.File]::GetAttributes($entry)
+                if (($attr -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                $name = [IO.Path]::GetFileName($entry)
+                if (($attr -band [IO.FileAttributes]::Directory) -ne 0) {
+                    if ($skipDirs -contains $name) { continue }
+                    $stack.Push($entry)
+                } else {
+                    if ($name -eq '.DS_Store' -or $name -eq '.nomedia') { continue }
+                    $rel = $entry.Substring($srcRoot.Length).TrimStart('\','/').Replace('\','/')
+                    $zipPath = "$prefix/$rel"
+                    $ext = [IO.Path]::GetExtension($entry).ToLowerInvariant()
+                    $level = if ($storeExts -contains $ext) { [IO.Compression.CompressionLevel]::NoCompression } else { [IO.Compression.CompressionLevel]::Optimal }
+                    [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $entry, $zipPath, $level) | Out-Null
+                }
+            }
+        }
+    }
+} finally {
+    $zip.Dispose()
+}
+if (Test-Path -LiteralPath $outPath) { Remove-Item -LiteralPath $outPath -Force }
+Move-Item -LiteralPath $tmpOut -Destination $outPath -Force
+)");
+
+    return run_powershell(script, env, nullptr, error);
+}
+
+ArchiveManifestInfo inspect_stsync_archive(const QString& archivePath) {
+    ArchiveManifestInfo info;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("STSYNC_ARCHIVE"), QDir::toNativeSeparators(archivePath));
+    const QString script = QStringLiteral(R"(
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [IO.Compression.ZipFile]::OpenRead($env:STSYNC_ARCHIVE)
+try {
+    $entry = $zip.GetEntry('stsync.json')
+    if ($null -eq $entry) { throw '缺少 stsync.json，不是标准的 ST-Sync 备份包' }
+    $reader = New-Object IO.StreamReader($entry.Open(), [Text.Encoding]::UTF8)
+    try {
+        [Console]::OutputEncoding = [Text.Encoding]::UTF8
+        Write-Output $reader.ReadToEnd()
+    } finally { $reader.Dispose() }
+} finally { $zip.Dispose() }
+)");
+
+    QByteArray out;
+    QString err;
+    if (!run_powershell(script, env, &out, &err)) {
+        info.error = err;
+        return info;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(out);
+    if (!doc.isObject()) {
+        info.error = QStringLiteral("stsync.json 格式无效。");
+        return info;
+    }
+    const QJsonObject obj = doc.object();
+    info.format = obj.value(QStringLiteral("format")).toString();
+    info.version = obj.value(QStringLiteral("version")).toInt(-1);
+    info.kind = obj.value(QStringLiteral("kind")).toString();
+    info.layout = obj.value(QStringLiteral("layout")).toString();
+    info.createdAt = obj.value(QStringLiteral("createdAt")).toString();
+    info.sourceDevice = obj.value(QStringLiteral("sourceDevice")).toString();
+    info.platform = obj.value(QStringLiteral("platform")).toString();
+    info.tavernVersion = obj.value(QStringLiteral("tavernVersion")).toString();
+    info.tavernSubpath = obj.value(QStringLiteral("tavernSubpath")).toString();
+    if (info.format != QLatin1String("stsync-package") || info.version != 1) {
+        info.error = QStringLiteral("不支持的备份包格式或协议版本。");
+        return info;
+    }
+    info.valid = true;
+    return info;
+}
+
+bool import_stsync_archive(const QString& archivePath, const QString& targetDirectory,
+                           ArchiveManifestInfo* outManifest, QString* error) {
+    const ArchiveManifestInfo info = inspect_stsync_archive(archivePath);
+    if (!info.valid) {
+        if (error != nullptr) *error = info.error.isEmpty() ? QStringLiteral("备份包校验失败。") : info.error;
+        return false;
+    }
+    if (outManifest != nullptr) *outManifest = info;
+
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("STSYNC_ARCHIVE"), QDir::toNativeSeparators(archivePath));
+    env.insert(QStringLiteral("STSYNC_TARGET"), QDir::toNativeSeparators(targetDirectory));
+    const QString script = QStringLiteral(R"(
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$destRoot = [IO.Path]::GetFullPath($env:STSYNC_TARGET)
+[IO.Directory]::CreateDirectory($destRoot) | Out-Null
+$destPrefix = $destRoot.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+$zip = [IO.Compression.ZipFile]::OpenRead($env:STSYNC_ARCHIVE)
+try {
+    foreach ($entry in $zip.Entries) {
+        $norm = $entry.FullName.Replace('\','/')
+        if (-not $norm.StartsWith('content/')) { continue }
+        $rel = $norm.Substring(8).TrimStart('/')
+        if ([string]::IsNullOrEmpty($rel)) { continue }
+        if ($rel.Contains('..')) { throw "非法路径：$norm" }
+        $target = [IO.Path]::GetFullPath((Join-Path $destRoot $rel))
+        if (-not $target.StartsWith($destPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "路径越界：$norm" }
+        if ($norm.EndsWith('/')) {
+            [IO.Directory]::CreateDirectory($target) | Out-Null
+        } else {
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
+        }
+    }
+} finally { $zip.Dispose() }
+)");
+    return run_powershell(script, env, nullptr, error);
+}
+
+}  // namespace stsync::desktop

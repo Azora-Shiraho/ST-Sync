@@ -61,8 +61,11 @@ object MirrorPresets {
 
     private val REMOTE_URLS = listOf(
         "https://raw.githubusercontent.com/Azora-Shiraho/ST-Sync/main/config/mirrors.json",
+        "https://raw.githubusercontent.com/Azora-Shiraho/ST-Sync/develop/config/mirrors.json",
         "https://cdn.jsdelivr.net/gh/Azora-Shiraho/ST-Sync@main/config/mirrors.json",
+        "https://cdn.jsdelivr.net/gh/Azora-Shiraho/ST-Sync@develop/config/mirrors.json",
         "https://ghfast.top/https://raw.githubusercontent.com/Azora-Shiraho/ST-Sync/main/config/mirrors.json",
+        "https://ghfast.top/https://raw.githubusercontent.com/Azora-Shiraho/ST-Sync/develop/config/mirrors.json",
     )
 
     val DEFAULT_GITHUB_OPTIONS = listOf(

@@ -24,6 +24,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QThread>
 #include <QTimer>
 #include <QToolTip>
 #include <QUrl>
@@ -33,6 +34,7 @@
 
 #include "app/settings.hpp"
 #include "app/theme.hpp"
+#include "engine/archive_package.hpp"
 #include "engine/profile_store.hpp"
 #include "engine/scope_names.hpp"
 #include "engine/toolchain.hpp"
@@ -268,6 +270,7 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
 
     buildAppearanceCard(container, content);
     buildNetworkCard(container, content);
+    buildArchiveCard(container, content);
     buildProfileCard(container, content);
 
     auto* diagCard = new Card(container);
@@ -1641,8 +1644,11 @@ void SettingsPage::refreshMirrorsOnline() {
     if (m_refreshMirrorsButton == nullptr) return;
     static const QStringList kUrls = {
         QStringLiteral("https://raw.githubusercontent.com/Azora-Shiraho/ST-Sync/main/config/mirrors.json"),
+        QStringLiteral("https://raw.githubusercontent.com/Azora-Shiraho/ST-Sync/develop/config/mirrors.json"),
         QStringLiteral("https://cdn.jsdelivr.net/gh/Azora-Shiraho/ST-Sync@main/config/mirrors.json"),
+        QStringLiteral("https://cdn.jsdelivr.net/gh/Azora-Shiraho/ST-Sync@develop/config/mirrors.json"),
         QStringLiteral("https://ghfast.top/https://raw.githubusercontent.com/Azora-Shiraho/ST-Sync/main/config/mirrors.json"),
+        QStringLiteral("https://ghfast.top/https://raw.githubusercontent.com/Azora-Shiraho/ST-Sync/develop/config/mirrors.json"),
     };
 
     auto* nam = new QNetworkAccessManager(this);
@@ -1710,6 +1716,170 @@ void SettingsPage::refreshMirrorsOnline() {
         });
     };
     (*tryNext)(0);
+}
+
+void SettingsPage::buildArchiveCard(QWidget* container, QVBoxLayout* content) {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+
+    auto* card = new Card(container);
+    card->setObjectName(QStringLiteral("archiveCard"));
+    auto* body = card->body();
+    body->addWidget(new SectionHeader(
+        QStringLiteral("备份包（.stsync.zip）"),
+        QStringLiteral("标准跨平台归档格式，可直接传给手机导入或归档留存。"),
+        nullptr, card));
+
+    auto* actions = new QWidget(card);
+    auto* layout = new QHBoxLayout(actions);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(theme.scaled(t.spaceSm));
+
+    m_exportArchiveButton = new Button(QStringLiteral("导出备份包"), actions);
+    m_exportArchiveButton->setVariant(Button::Variant::kSecondary);
+    m_exportArchiveButton->setIcon(Icon::kPackage);
+    connect(m_exportArchiveButton, &QAbstractButton::clicked, this,
+            [this] { exportArchiveInteractive(); });
+    layout->addWidget(m_exportArchiveButton);
+
+    m_importArchiveButton = new Button(QStringLiteral("从备份包导入"), actions);
+    m_importArchiveButton->setVariant(Button::Variant::kGhost);
+    m_importArchiveButton->setIcon(Icon::kFolder);
+    connect(m_importArchiveButton, &QAbstractButton::clicked, this,
+            [this] { importArchiveInteractive(); });
+    layout->addWidget(m_importArchiveButton);
+
+    layout->addStretch(1);
+    body->addWidget(actions);
+    content->insertWidget(qMax(0, content->count() - 1), card);
+}
+
+void SettingsPage::exportArchiveInteractive() {
+    if (m_exportArchiveButton == nullptr) return;
+    computeProfile();
+    const TavernInstance* active = m_profile.active_instance();
+    if (active == nullptr || m_profile.data_space_root.empty()) {
+        ToastHost::show(this, QStringLiteral("尚未配置酒馆"),
+                        QStringLiteral("请先配置并保存电脑端酒馆目录后再导出备份包。"),
+                        ToastTone::kWarning);
+        return;
+    }
+
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("选择导出内容"));
+    box.setText(QStringLiteral("选择要打包进 .stsync.zip 的内容范围："));
+    auto* fullBtn = box.addButton(QStringLiteral("完整备份（酒馆与附加目录）"), QMessageBox::AcceptRole);
+    auto* dataBtn = box.addButton(QStringLiteral("仅用户资料（data）"), QMessageBox::ActionRole);
+    box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+    box.exec();
+    QString layoutChoice;
+    if (box.clickedButton() == fullBtn) {
+        layoutChoice = QStringLiteral("full");
+    } else if (box.clickedButton() == dataBtn) {
+        layoutChoice = QStringLiteral("data-only");
+    } else {
+        return;
+    }
+
+    const QString defaultName = suggested_archive_filename(QStringLiteral("backup"), layoutChoice, QString());
+    const QString saveDir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString outPath = QFileDialog::getSaveFileName(
+        this, QStringLiteral("保存 ST-Sync 备份包"),
+        QDir(saveDir).filePath(defaultName),
+        QStringLiteral("ST-Sync 备份包 (*.stsync.zip);;ZIP 压缩包 (*.zip)"));
+    if (outPath.isEmpty()) return;
+
+    const Profile snapshot = m_profile;
+    ArchiveExportOptions opts;
+    opts.layout = layoutChoice;
+    opts.kind = QStringLiteral("backup");
+    opts.outputPath = outPath;
+
+    m_exportArchiveButton->setEnabled(false);
+    m_exportArchiveButton->setSpinning(true);
+    auto* thread = QThread::create([this, snapshot, opts] {
+        QString err;
+        const bool ok = export_stsync_archive(snapshot, opts, &err);
+        QMetaObject::invokeMethod(this, [this, ok, err, outPath = opts.outputPath] {
+            if (m_exportArchiveButton != nullptr) {
+                m_exportArchiveButton->setSpinning(false);
+                m_exportArchiveButton->setEnabled(true);
+                m_exportArchiveButton->flashFeedback(
+                    ok ? Icon::kCheck : Icon::kAlert,
+                    ok ? Button::FeedbackTone::kSuccess : Button::FeedbackTone::kDanger, 1800);
+            }
+            if (ok) {
+                ToastHost::show(this, QStringLiteral("备份包已导出"),
+                                QFileInfo(outPath).fileName(), ToastTone::kSuccess);
+            } else {
+                ToastHost::show(this, QStringLiteral("导出备份包失败"), err, ToastTone::kDanger);
+            }
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start();
+}
+
+void SettingsPage::importArchiveInteractive() {
+    if (m_importArchiveButton == nullptr) return;
+    const QString archivePath = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择 ST-Sync 备份包"),
+        QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
+        QStringLiteral("ST-Sync 备份包 (*.stsync.zip *.zip);;所有文件 (*)"));
+    if (archivePath.isEmpty()) return;
+
+    const ArchiveManifestInfo info = inspect_stsync_archive(archivePath);
+    if (!info.valid) {
+        ToastHost::show(this, QStringLiteral("无法识别备份包"),
+                        info.error.isEmpty() ? QStringLiteral("请确认选择了标准的 .stsync.zip 文件。") : info.error,
+                        ToastTone::kWarning);
+        return;
+    }
+
+    const QString layoutLabel = info.layout == QLatin1String("data-only")
+                                    ? QStringLiteral("仅用户资料（data）")
+                                    : QStringLiteral("完整备份（酒馆与附加目录）");
+    const QString detail = QStringLiteral(
+                               "文件：%1\n内容：%2\n来源设备：%3\n酒馆版本：%4\n创建时间：%5\n\n确认后请选择要解包到的目标文件夹。")
+                               .arg(QFileInfo(archivePath).fileName(),
+                                    layoutLabel,
+                                    info.sourceDevice.isEmpty() ? QStringLiteral("未知") : info.sourceDevice,
+                                    info.tavernVersion.isEmpty() ? QStringLiteral("未知") : info.tavernVersion,
+                                    info.createdAt.isEmpty() ? QStringLiteral("未知") : info.createdAt);
+    if (QMessageBox::question(this, QStringLiteral("确认导入备份包"), detail,
+                              QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes) {
+        return;
+    }
+
+    const QString targetDir = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择解包目标目录"),
+        m_profilePathEdit != nullptr ? m_profilePathEdit->text().trimmed() : QString());
+    if (targetDir.isEmpty()) return;
+
+    m_importArchiveButton->setEnabled(false);
+    m_importArchiveButton->setSpinning(true);
+    auto* thread = QThread::create([this, archivePath, targetDir] {
+        ArchiveManifestInfo outInfo;
+        QString err;
+        const bool ok = import_stsync_archive(archivePath, targetDir, &outInfo, &err);
+        QMetaObject::invokeMethod(this, [this, ok, err, targetDir] {
+            if (m_importArchiveButton != nullptr) {
+                m_importArchiveButton->setSpinning(false);
+                m_importArchiveButton->setEnabled(true);
+                m_importArchiveButton->flashFeedback(
+                    ok ? Icon::kCheck : Icon::kAlert,
+                    ok ? Button::FeedbackTone::kSuccess : Button::FeedbackTone::kDanger, 1800);
+            }
+            if (ok) {
+                ToastHost::show(this, QStringLiteral("备份包已解包导入"),
+                                QDir::toNativeSeparators(targetDir), ToastTone::kSuccess);
+            } else {
+                ToastHost::show(this, QStringLiteral("导入备份包失败"), err, ToastTone::kDanger);
+            }
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start();
 }
 
 }  // namespace stsync::desktop

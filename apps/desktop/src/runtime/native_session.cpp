@@ -640,6 +640,16 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         handler(message);
         return;
     }
+    if (body.find("attached_extras")) {
+        if (m_state != State::Ready || !authorize_pairing()) return;
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(p::write_canonical(body)));
+        const QJsonObject payload = doc.object().value(QStringLiteral("attached_extras")).toObject();
+        if (m_attached_extras_handler && !payload.isEmpty()) {
+            const auto handler = m_attached_extras_handler;
+            handler(payload);
+        }
+        return;
+    }
     if (body.find("paired_sync")) {
         if (m_state != State::Ready || body.find("bootstrap")) {
             fail(QStringLiteral("同步消息状态无效。"));
@@ -1114,6 +1124,20 @@ bool NativeSession::can_paired_whole() const {
         !m_bootstrap_pending && !m_local_capture && !m_local_capture_waiting && m_paired_whole_ready &&
         m_paired_whole_handler && m_paired_file_handler && m_paired_whole_ready() &&
         p::operation_available(m_remote_capabilities,p::capability::kPairedWhole);
+}
+
+bool NativeSession::send_attached_extras(const QJsonObject& payload) {
+    if (m_state != State::Ready || !m_local_confirmed || !authorize_pairing()) return false;
+    QJsonObject outer;
+    outer.insert(QStringLiteral("request_id"), QString::fromStdString(m_envelope.request_id));
+    outer.insert(QStringLiteral("task_id"), payload.value(QStringLiteral("id")).toString());
+    outer.insert(QStringLiteral("attached_extras"), payload);
+    const std::string raw = QJsonDocument(outer).toJson(QJsonDocument::Compact).toStdString();
+    const auto parsed = p::parse_json(raw);
+    if (!parsed) return false;
+    QPointer<NativeSession> guard(this);
+    send(p::MessageType::kTaskStatus, *parsed);
+    return guard && m_state == State::Ready;
 }
 
 bool NativeSession::send_paired_whole(p::PairedWholeMessage message) {

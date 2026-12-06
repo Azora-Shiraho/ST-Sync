@@ -68,6 +68,9 @@ private:
     void buildAppearanceCard(QWidget* container, QVBoxLayout* content);
     void buildProfileCard(QWidget* container, QVBoxLayout* content);
     void buildNetworkCard(QWidget* container, QVBoxLayout* content);
+    void buildArchiveCard(QWidget* container, QVBoxLayout* content);
+    void exportArchiveInteractive();
+    void importArchiveInteractive();
     void saveProfile();
     bool saveNetworkSettings();
     void updateSourceVisibility();
@@ -104,6 +107,8 @@ private:
     Button* m_setupButton = nullptr;
     Button* m_networkSaveButton = nullptr;
     Button* m_refreshMirrorsButton = nullptr;
+    Button* m_exportArchiveButton = nullptr;
+    Button* m_importArchiveButton = nullptr;
     QLineEdit* m_gitAddressEdit = nullptr;
     QWidget* m_gitAddressRow = nullptr;
     QComboBox* m_npmBox = nullptr;

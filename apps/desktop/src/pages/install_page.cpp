@@ -128,6 +128,10 @@ void apply_global_network_settings(InstallRequest* request, bool allowBuiltinMir
     }
     const AppSettings& s = AppSettings::instance();
     request->proxy = utf8_from_text(s.proxy().trimmed());
+    const QString npmReg = s.npmRegistry().trimmed();
+    if (!npmReg.isEmpty()) {
+        request->npm_registry = utf8_from_text(npmReg);
+    }
     const QString src = s.downloadSource();
     if (src == QLatin1String("mirror") && allowBuiltinMirror) {
         request->mirror_url = std::string(kBuiltinGitMirror);
@@ -925,6 +929,10 @@ void InstallPage::startInstall() {
         }
         request.repository_url = "https://github.com/SillyTavern/SillyTavern";
         request.proxy = utf8_from_text(AppSettings::instance().proxy().trimmed());
+        const QString npmReg = AppSettings::instance().npmRegistry().trimmed();
+        if (!npmReg.isEmpty()) {
+            request.npm_registry = utf8_from_text(npmReg);
+        }
         m_pathEdit->setText(
             QDir::toNativeSeparators(text_from_utf8(path_to_utf8(detected.instance_directory))));
     } else {

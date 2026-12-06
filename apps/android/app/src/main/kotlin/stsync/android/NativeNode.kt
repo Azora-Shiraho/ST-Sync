@@ -567,6 +567,30 @@ class NativeNode(private val context: Context) : AutoCloseable {
             prefs.getString(link.peerId, null) == link.peerPin
     }
 
+    private fun answerAttachedExtras(link: Session, outer: JSONObject) {
+        val req = outer.optJSONObject("attached_extras") ?: return
+        if (outer.optString("request_id") != link.requestId || !wholeAuthenticated(link)) {
+            link.sendError(5, "authorization_denied", false, "附加目录同步授权不可用")
+            return
+        }
+        val reqId = req.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
+        Thread({
+            val replyPayload = runCatching {
+                AttachedExtrasSyncHandler.handle(context, req)
+            }.getOrElse { err ->
+                JSONObject()
+                    .put("op", "error")
+                    .put("ok", false)
+                    .put("error", err.message ?: "attached_extras_failed")
+            }.put("id", reqId)
+            if (wholeAuthenticated(link)) {
+                runCatching {
+                    link.sendControlEnvelope(13, reqId, JSONObject().put("attached_extras", replyPayload), link.requestId)
+                }
+            }
+        }, "stsync-attached-extras").start()
+    }
+
     private fun answerPairedWhole(link: Session, outer: JSONObject) {
         val fileMessage = outer.has("paired_file")
         val field = if (fileMessage) "paired_file" else "paired_whole"
@@ -1180,6 +1204,7 @@ class NativeNode(private val context: Context) : AutoCloseable {
                         "task_status" -> when {
                             body.has("paired_whole") || body.has("paired_file") -> answerPairedWhole(this, body)
                             body.has("paired_sync") -> answerPairedSync(this, body)
+                            body.has("attached_extras") -> answerAttachedExtras(this, body)
                             body.optString("request") == "query" -> answerTaskQuery(this, body)
                         }
                         "error" -> push.onError(body)

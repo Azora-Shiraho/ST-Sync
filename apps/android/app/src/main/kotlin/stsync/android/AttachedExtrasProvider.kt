@@ -302,3 +302,148 @@ class AttachedExtrasProvider : DocumentsProvider() {
         row.add(DocumentsContract.Document.COLUMN_FLAGS, flags)
     }
 }
+
+/**
+ * Handles bidirectional LAN sync messages ("attached_extras") for sibling extra folders
+ * stored under AttachedExtrasStore.rootDir(context).
+ */
+object AttachedExtrasSyncHandler {
+    private const val CHUNK_BYTES = 96 * 1024
+
+    private fun safeTarget(context: Context, rawPath: String): File {
+        val norm = rawPath.replace('\\', '/').trimStart('/')
+        require(norm.isNotEmpty() && !norm.contains("..") && !norm.startsWith("/")) {
+            "非法附加目录路径：$rawPath"
+        }
+        val root = AttachedExtrasStore.rootDir(context)
+        val rootCanonical = root.canonicalPath
+        val target = File(root, norm)
+        val targetCanonical = target.canonicalPath
+        require(targetCanonical.startsWith(rootCanonical + File.separator)) {
+            "附加目录路径越界：$rawPath"
+        }
+        return target
+    }
+
+    private fun sha256Hex(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun handle(context: Context, request: org.json.JSONObject): org.json.JSONObject {
+        val op = request.optString("op")
+        return when (op) {
+            "manifest" -> {
+                val root = AttachedExtrasStore.rootDir(context)
+                val baseCanonical = root.canonicalPath
+                val filesArr = org.json.JSONArray()
+                val stack = ArrayDeque<File>()
+                stack.add(root)
+                while (stack.isNotEmpty()) {
+                    val dir = stack.removeLast()
+                    dir.listFiles()?.sortedBy { it.name }?.forEach { child ->
+                        if (java.nio.file.Files.isSymbolicLink(child.toPath())) return@forEach
+                        if (child.name.startsWith(".stsync") || child.name == ".nomedia" || child.name.endsWith(".stsync-part")) {
+                            return@forEach
+                        }
+                        if (child.isDirectory) {
+                            stack.add(child)
+                        } else if (child.isFile) {
+                            val rel = child.canonicalPath
+                                .removePrefix(baseCanonical + File.separator)
+                                .replace(File.separatorChar, '/')
+                            filesArr.put(
+                                org.json.JSONObject()
+                                    .put("path", rel)
+                                    .put("size", child.length())
+                                    .put("mtime", child.lastModified())
+                                    .put("sha256", sha256Hex(child)),
+                            )
+                        }
+                    }
+                }
+                org.json.JSONObject()
+                    .put("op", "manifest_ack")
+                    .put("files", filesArr)
+            }
+
+            "put" -> {
+                val relPath = request.getString("path")
+                val offset = request.optLong("offset", 0L)
+                val eof = request.optBoolean("eof", true)
+                val mtime = request.optLong("mtime", System.currentTimeMillis())
+                val dataB64 = request.optString("data_b64")
+                val bytes = if (dataB64.isEmpty()) ByteArray(0)
+                else android.util.Base64.decode(dataB64, android.util.Base64.DEFAULT)
+
+                val target = safeTarget(context, relPath)
+                target.parentFile?.mkdirs()
+                val part = File(target.parentFile, "${target.name}.stsync-part")
+                if (offset == 0L && part.exists()) part.delete()
+                java.io.FileOutputStream(part, offset > 0L).use { fos ->
+                    if (bytes.isNotEmpty()) fos.write(bytes)
+                }
+                if (eof) {
+                    if (target.exists()) target.delete()
+                    if (!part.renameTo(target)) {
+                        part.copyTo(target, overwrite = true)
+                        part.delete()
+                    }
+                    if (mtime > 0L) target.setLastModified(mtime)
+                }
+                org.json.JSONObject()
+                    .put("op", "put_ack")
+                    .put("path", relPath)
+                    .put("offset", offset + bytes.size)
+                    .put("eof", eof)
+                    .put("ok", true)
+            }
+
+            "get" -> {
+                val relPath = request.getString("path")
+                val offset = request.optLong("offset", 0L)
+                val target = safeTarget(context, relPath)
+                if (!target.isFile) {
+                    return org.json.JSONObject()
+                        .put("op", "get_ack")
+                        .put("path", relPath)
+                        .put("ok", false)
+                        .put("error", "not_found")
+                }
+                val totalLen = target.length()
+                val toRead = (totalLen - offset).coerceIn(0L, CHUNK_BYTES.toLong()).toInt()
+                val buf = ByteArray(toRead)
+                if (toRead > 0) {
+                    java.io.RandomAccessFile(target, "r").use { raf ->
+                        raf.seek(offset)
+                        raf.readFully(buf)
+                    }
+                }
+                val nextOffset = offset + toRead
+                val eof = nextOffset >= totalLen
+                org.json.JSONObject()
+                    .put("op", "get_ack")
+                    .put("path", relPath)
+                    .put("offset", offset)
+                    .put("next_offset", nextOffset)
+                    .put("eof", eof)
+                    .put("mtime", target.lastModified())
+                    .put("data_b64", android.util.Base64.encodeToString(buf, android.util.Base64.NO_WRAP))
+                    .put("ok", true)
+            }
+
+            else -> org.json.JSONObject()
+                .put("op", "error")
+                .put("ok", false)
+                .put("error", "unsupported_op")
+        }
+    }
+}

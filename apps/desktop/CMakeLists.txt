@@ -28,6 +28,7 @@ endif()
 set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/profile.hpp
     src/engine/profile.cpp
+    src/engine/archive_package.cpp
     src/engine/profile_store.hpp
     src/engine/profile_store.cpp
     src/engine/scope_names.hpp
@@ -132,6 +133,7 @@ list(APPEND STSYNC_DESKTOP_RUNTIME_SOURCES
     src/runtime/paired_whole_scan.cpp
     src/runtime/paired_whole_transfer.cpp
     src/runtime/paired_whole_job.cpp
+    src/runtime/attached_extras_sync.cpp
     src/runtime/paired_sync_whole_scope.hpp
     src/runtime/paired_sync_whole_scope.cpp)
 
@@ -655,6 +657,7 @@ if(STSYNC_BUILD_TESTS)
     # them is complete. Same sources, same assertions, no window and no controller.
     set(STSYNC_SYNC_TEST_ENGINE_SOURCES
         src/engine/profile.cpp
+    src/engine/archive_package.cpp
         src/engine/scope_names.cpp
         src/engine/toolchain.cpp
         src/engine/manifest.cpp
