@@ -468,7 +468,6 @@ fun StorageManagementPage(
                 ListGroup {
                     ListRow(
                         title = "导出当前酒馆备份",
-                        subtitle = "打包为 .stsync.zip，可分享或保存到手机",
                         onClick = if (busy) null else ({
                             exportLayout = ArchivePackageManager.LAYOUT_FULL
                             exportDialogTarget = ArchiveExportTarget.CurrentTavern
@@ -486,29 +485,62 @@ fun StorageManagementPage(
                     val extrasTotal = attachedExtras.sumOf { it.sizeBytes }
                     ListRow(
                         title = "附加目录",
-                        subtitle = if (loading) "正在统计…"
-                        else if (attachedExtras.isEmpty()) "暂无附加目录"
-                        else "${attachedExtras.size} 项  ${NativeInbox.formatBytes(extrasTotal)}",
                         onClick = { routeStack.add(StorageRoute.ExtrasList) },
-                        trailing = { TrailingChevron() },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (!loading && attachedExtras.isNotEmpty()) {
+                                    Text(
+                                        text = NativeInbox.formatBytes(extrasTotal),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                                TrailingChevron()
+                            }
+                        },
                     )
                     RowDivider()
                     ListRow(
                         title = "酒馆还原点",
-                        subtitle = if (loading) "正在统计…"
-                        else if (recoveryPoints.isEmpty()) "暂无还原点"
-                        else "${recoveryPoints.size} 个  ${NativeInbox.formatBytes(recoveryTotal)}",
                         onClick = { routeStack.add(StorageRoute.RecoveryList) },
-                        trailing = { TrailingChevron() },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (!loading && recoveryPoints.isNotEmpty()) {
+                                    Text(
+                                        text = NativeInbox.formatBytes(recoveryTotal),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                                TrailingChevron()
+                            }
+                        },
                     )
                     RowDivider()
                     ListRow(
                         title = "电脑传输的文件",
-                        subtitle = if (loading) "正在统计…"
-                        else if (transferItems.isEmpty()) "暂无传输文件"
-                        else "${transferItems.size} 项  ${NativeInbox.formatBytes(transferTotal)}",
                         onClick = { routeStack.add(StorageRoute.TransferList) },
-                        trailing = { TrailingChevron() },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (!loading && transferItems.isNotEmpty()) {
+                                    Text(
+                                        text = NativeInbox.formatBytes(transferTotal),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                                TrailingChevron()
+                            }
+                        },
                     )
                 }
 
@@ -517,7 +549,6 @@ fun StorageManagementPage(
                     ListGroup {
                         ListRow(
                             title = "删除手机酒馆",
-                            subtitle = "移除手机上的酒馆程序与本地资料",
                             danger = true,
                             onClick = if (busy) null else ({
                                 askConfirm(
@@ -819,7 +850,6 @@ fun StorageManagementPage(
                 ListGroup {
                     ListRow(
                         title = "导出或分享备份包",
-                        subtitle = "将此还原点打包为 .stsync.zip 分享或保存",
                         onClick = if (busy || point.hasPendingSwitch) null else ({
                             exportLayout = ArchivePackageManager.LAYOUT_FULL
                             exportDialogTarget = ArchiveExportTarget.RecoveryPoint(point)
