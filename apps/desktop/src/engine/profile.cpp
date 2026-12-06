@@ -206,7 +206,7 @@ ProfileReport validate_profile(const Profile& profile, const core::PathRules& ta
         report.blocking.push_back({ProfileIssueKind::kEmptyRoot, {},
                                    "档案没有记录资料空间根目录，请先选择目录。"});
     } else {
-        const fs::path root(profile.data_space_root);
+        const fs::path root = path_from_utf8(profile.data_space_root);
         if (!root.is_absolute()) {
             report.blocking.push_back({ProfileIssueKind::kRootNotAbsolute, profile.data_space_root,
                                        "资料空间根目录必须是绝对路径。"});
@@ -290,9 +290,11 @@ ProfileReport validate_profile(const Profile& profile, const core::PathRules& ta
     }
 
     std::error_code root_ec;
+    const std::filesystem::path root_path =
+        !profile.data_space_root.empty() ? path_from_utf8(profile.data_space_root) : std::filesystem::path{};
     const std::filesystem::path canonical_root =
-        !profile.data_space_root.empty() && std::filesystem::exists(profile.data_space_root, root_ec)
-            ? std::filesystem::weakly_canonical(profile.data_space_root, root_ec)
+        !root_path.empty() && std::filesystem::exists(root_path, root_ec)
+            ? std::filesystem::weakly_canonical(root_path, root_ec)
             : std::filesystem::path{};
 
     for (const std::string& extra : profile.scope.extras) {
@@ -302,9 +304,9 @@ ProfileReport validate_profile(const Profile& profile, const core::PathRules& ta
             continue;
         }
         if (!canonical_root.empty()) {
-            const std::filesystem::path resolved = resolve_relative(profile.data_space_root, extra);
+            const std::filesystem::path resolved = path_from_utf8(resolve_relative(profile.data_space_root, extra));
             // Walk every component under data_space_root to reject symlinks/junctions and root escapes.
-            std::filesystem::path cursor = profile.data_space_root;
+            std::filesystem::path cursor = root_path;
             bool has_symlink = false;
             const auto rel_norm = core::normalize_relative_path(extra, core::PathRules::windows());
             for (const std::string& comp : rel_norm.path.components) {

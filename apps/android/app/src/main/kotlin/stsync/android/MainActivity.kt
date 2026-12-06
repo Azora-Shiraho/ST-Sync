@@ -391,6 +391,9 @@ class MainActivity : ComponentActivity() {
                                         "network" -> stsync.android.ui.NetworkSettingsPage(
                                             onBack = { pop(settingsStack) },
                                         )
+                                        "advanced" -> stsync.android.ui.AdvancedSettingsPage(
+                                            onBack = { pop(settingsStack) },
+                                        )
                                         "appearance" -> AppearanceSettingsPage(
                                             colorPreset = colorPreset,
                                             onColorPresetChange = { chosen ->

@@ -46,15 +46,7 @@ fun SettingsHomePage(
     onOpen: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val palette = LocalGlassPalette.current
     val preferences = remember(context) { AppPreferences(context.applicationContext) }
-    var showTransferLimitDialog by remember { mutableStateOf(false) }
-    var transferLimitGb by remember { mutableStateOf(preferences.bootstrapMaxGb) }
-    var transferLimitInput by remember { mutableStateOf(if (transferLimitGb > 0) transferLimitGb.toString() else "") }
-    var loggingEnabled by remember { mutableStateOf(preferences.loggingEnabled) }
-    var fullUnfilteredSync by remember { mutableStateOf(preferences.fullUnfilteredSync) }
-    var logLevel by remember { mutableStateOf(preferences.logLevel) }
-    var showLogLevelDialog by remember { mutableStateOf(false) }
 
     val appearanceSummary = buildString {
         append(colorPreset.label)
@@ -80,6 +72,66 @@ fun SettingsHomePage(
             )
             RowDivider()
             ListRow(
+                title = "数据与存储管理",
+                onClick = { onOpen("storage") },
+                trailing = { TrailingChevron() },
+            )
+        }
+
+        SectionHeader("记录")
+        ListGroup {
+            ListRow(
+                title = "安装记录",
+                onClick = { onOpen("install_history") },
+                trailing = { TrailingChevron() },
+            )
+            RowDivider()
+            ListRow(
+                title = "运行记录",
+                onClick = { onOpen("runtime_history") },
+                trailing = { TrailingChevron() },
+            )
+        }
+
+        SectionHeader("更多")
+        ListGroup {
+            ListRow(
+                title = "高级设置",
+                subtitle = "传输上限、完整同步与日志选项",
+                onClick = { onOpen("advanced") },
+                trailing = { TrailingChevron() },
+            )
+            RowDivider()
+            ListRow(
+                title = "关于 ST-Sync",
+                subtitle = BuildConfig.VERSION_NAME,
+                onClick = { onOpen("help") },
+                trailing = { TrailingChevron() },
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+fun AdvancedSettingsPage(
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val palette = LocalGlassPalette.current
+    val preferences = remember(context) { AppPreferences(context.applicationContext) }
+    var showTransferLimitDialog by remember { mutableStateOf(false) }
+    var transferLimitGb by remember { mutableStateOf(preferences.bootstrapMaxGb) }
+    var transferLimitInput by remember { mutableStateOf(if (transferLimitGb > 0) transferLimitGb.toString() else "") }
+    var fullUnfilteredSync by remember { mutableStateOf(preferences.fullUnfilteredSync) }
+    var loggingEnabled by remember { mutableStateOf(preferences.loggingEnabled) }
+    var logLevel by remember { mutableStateOf(preferences.logLevel) }
+    var showLogLevelDialog by remember { mutableStateOf(false) }
+
+    GlassScaffold(title = "高级设置", onBack = onBack) {
+        SectionHeader("传输与同步")
+        ListGroup {
+            ListRow(
                 title = "传输上限",
                 subtitle = if (transferLimitGb <= 0) "自动（按手机可用空间）" else "$transferLimitGb GB",
                 onClick = {
@@ -91,6 +143,7 @@ fun SettingsHomePage(
             RowDivider()
             ListRow(
                 title = "无排除完整同步",
+                subtitle = "同步缓存、缩略图与隐藏文件（仅作同步主机时生效）",
                 onClick = {
                     fullUnfilteredSync = !fullUnfilteredSync
                     preferences.fullUnfilteredSync = fullUnfilteredSync
@@ -114,20 +167,8 @@ fun SettingsHomePage(
             )
         }
 
-        SectionHeader("记录与日志")
+        SectionHeader("日志")
         ListGroup {
-            ListRow(
-                title = "安装记录",
-                onClick = { onOpen("install_history") },
-                trailing = { TrailingChevron() },
-            )
-            RowDivider()
-            ListRow(
-                title = "运行记录",
-                onClick = { onOpen("runtime_history") },
-                trailing = { TrailingChevron() },
-            )
-            RowDivider()
             ListRow(
                 title = "记录日志",
                 onClick = {
@@ -165,25 +206,6 @@ fun SettingsHomePage(
                     trailing = { TrailingChevron() },
                 )
             }
-        }
-
-        SectionHeader("存储")
-        ListGroup {
-            ListRow(
-                title = "数据与存储管理",
-                onClick = { onOpen("storage") },
-                trailing = { TrailingChevron() },
-            )
-        }
-
-        SectionHeader("关于")
-        ListGroup {
-            ListRow(
-                title = "关于 ST-Sync",
-                subtitle = BuildConfig.VERSION_NAME,
-                onClick = { onOpen("help") },
-                trailing = { TrailingChevron() },
-            )
         }
         Spacer(Modifier.height(8.dp))
     }
