@@ -163,7 +163,7 @@ fun ComputerInitializationContent(
         SectionHeader("来源电脑")
         ListGroup {
             val tavernSubtitle = when {
-                !connected -> "点击连接电脑"
+                !connected -> null
                 !peerSupportsBootstrap -> "需升级电脑端"
                 !peerSupportsScope -> "电脑端未配置酒馆"
                 live.waitingDesktopStop -> "请先在电脑端停止酒馆"
@@ -174,25 +174,17 @@ fun ComputerInitializationContent(
             ListRow(
                 title = if (connected) node.peerName(status.connectedPeer) else "尚未连接电脑",
                 subtitle = tavernSubtitle,
-                onClick = if (connected && selected == null && available && !busy && submitted.isEmpty()) onRefreshSource else onOpenDevices,
-                trailing = {
-                    androidx.compose.foundation.layout.Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (needsAttention) {
-                            StateChip(
-                                text = when {
-                                    !peerSupportsBootstrap -> "需升级"
-                                    live.waitingDesktopStop -> "需先停止"
-                                    else -> "未配置"
-                                },
-                                tone = StatusTone.Waiting,
-                            )
-                        }
-                        TrailingChevron()
-                    }
-                },
+                onClick = if (connected && selected == null && available && !busy && submitted.isEmpty()) onRefreshSource else null,
+                trailing = if (needsAttention) ({
+                    StateChip(
+                        text = when {
+                            !peerSupportsBootstrap -> "需升级"
+                            live.waitingDesktopStop -> "需先停止"
+                            else -> "未配置"
+                        },
+                        tone = StatusTone.Waiting,
+                    )
+                }) else null,
             )
         }
 

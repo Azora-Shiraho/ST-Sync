@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf(if (diagnosticStart) "settings" else "tavern")
                 }
                 var tavernWizardVisible by rememberSaveable { mutableStateOf(false) }
+                var showConnectSheet by remember { mutableStateOf(false) }
                 var installHistoryEpoch by remember { mutableStateOf(0) }
                 var runtimeHistoryEpoch by remember { mutableStateOf(0) }
                 val deviceStack = rememberSaveable(saver = routeStackSaver()) {
@@ -231,7 +232,7 @@ class MainActivity : ComponentActivity() {
                                     "tavern" -> stsync.android.ui.EmbeddedSettingsPage(
                                         node = node,
                                         operations = tavernOperations,
-                                        onOpenDevices = { section = "devices" },
+                                        onOpenDevices = { showConnectSheet = true },
                                         onBack = null,
                                         onWizardVisibilityChanged = { tavernWizardVisible = it },
                                     )
@@ -574,6 +575,11 @@ class MainActivity : ComponentActivity() {
                     if (!diagnosticStart) node.start()
                 }
                 SetupGuideOverlay(guideHostState)
+                stsync.android.ui.ConnectComputerSheetOverlay(
+                    visible = showConnectSheet,
+                    node = node,
+                    onDismiss = { showConnectSheet = false },
+                )
                 }
                 }
             }

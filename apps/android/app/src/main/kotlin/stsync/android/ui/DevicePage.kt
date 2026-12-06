@@ -11,22 +11,40 @@ import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import java.net.Inet4Address
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.delay
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,6 +72,8 @@ fun DevicePage(
     onAddDevice: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onOpenTask: (String) -> Unit,
+    title: String = "同步",
+    onClose: (() -> Unit)? = null,
 ) {
     val status by node.status.collectAsState()
     val push by node.push.stateFlow.collectAsState()
@@ -74,7 +94,12 @@ fun DevicePage(
     }
 
     GlassScaffold(
-        title = "同步",
+        title = title,
+        actions = {
+            if (onClose != null) {
+                GlassTextButton(text = "完成", onClick = onClose)
+            }
+        },
     ) {
         if (confirming) {
             SectionHeader("连接请求")
@@ -417,5 +442,97 @@ private fun LanCastWaitingIcon(
             radius = 1.05f * s,
             center = androidx.compose.ui.geometry.Offset(4.4f * s, 18.6f * s),
         )
+    }
+}
+
+@Composable
+fun ConnectComputerSheetOverlay(
+    visible: Boolean,
+    node: NativeNode,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalGlassPalette.current
+    val status by node.status.collectAsState()
+    var openedDisconnected by remember { mutableStateOf(false) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            openedDisconnected = status.connectedPeer.isEmpty()
+        }
+    }
+    LaunchedEffect(visible, status.connectedPeer) {
+        if (visible && openedDisconnected && status.connectedPeer.isNotEmpty()) {
+            delay(450)
+            onDismiss()
+        }
+    }
+
+    BackHandler(enabled = visible) { onDismiss() }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(200)),
+        exit = fadeOut(tween(180)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.42f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                    initialOffsetY = { it },
+                ),
+                exit = slideOutVertically(
+                    animationSpec = tween(220),
+                    targetOffsetY = { it },
+                ),
+            ) {
+                val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.9f)
+                        .statusBarsPadding()
+                        .clip(sheetShape)
+                        .background(palette.solidSurface)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        )
+                        .navigationBarsPadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(palette.hairline),
+                    )
+                    DevicePage(
+                        node = node,
+                        onAddDevice = {},
+                        onOpenDetail = {},
+                        onOpenTask = {},
+                        title = "连接电脑",
+                        onClose = onDismiss,
+                    )
+                }
+            }
+        }
     }
 }
