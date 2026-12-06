@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -251,16 +252,11 @@ fun ComputerInitializationContent(
             SetupNotice("无法开始", UserErrors.message(live.detail), warning = true)
         }
 
-        if (!showPersistedReady && live.phase != "ready_for_import") {
+        if (!showPersistedReady && !busy && live.phase != "ready_for_import") {
             GlassPrimaryButton(
-                text = when {
-                    !connected -> "连接电脑"
-                    live.waitingDesktopApproval -> "等待电脑允许…"
-                    busy -> "接收中…"
-                    else -> "从电脑初始化"
-                },
+                text = if (!connected) "连接电脑" else "从电脑初始化",
                 onClick = { if (!connected) onOpenDevices() else startSync() },
-                enabled = !connected || (available && selected != null && !busy && submitted.isEmpty()),
+                enabled = !connected || (available && selected != null && submitted.isEmpty()),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -339,36 +335,92 @@ fun ComputerInitializationContent(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
-                ListGroup {
-                    ListRow(
-                        title = if (errorPhase) UserErrors.message(live.detail.ifBlank { live.phase })
-                        else live.detail.ifBlank { live.phase },
-                        subtitle = progressSubtitle,
-                        danger = errorPhase,
-                    )
-                    if (busy) {
-                        val fraction = when {
-                            live.phase == "indexing" && live.totalEntries > 0L ->
-                                (live.indexedEntries.toFloat() / live.totalEntries.toFloat()).coerceIn(0f, 1f)
-                            live.phase == "receiving" && live.totalBytes > 0L ->
-                                (receivedBytes.toFloat() / live.totalBytes.toFloat()).coerceIn(0f, 1f)
-                            live.phase == "receiving" && live.totalFiles > 0L ->
-                                (live.verifiedFiles.toFloat() / live.totalFiles.toFloat()).coerceIn(0f, 1f)
-                            else -> null
+                val friendlyTitle = when {
+                    errorPhase -> UserErrors.message(live.detail.ifBlank { live.phase })
+                    live.waitingDesktopApproval -> "等待电脑允许"
+                    live.phase == "preparing" -> "正在准备酒馆资料"
+                    live.phase == "indexing" -> "正在读取文件清单"
+                    live.phase == "receiving" -> "正在接收酒馆文件"
+                    live.phase == "verifying" -> "正在校验文件"
+                    live.phase in setOf("recovery_checking", "recovery_waiting") -> "正在恢复上次接收"
+                    else -> "正在接收酒馆"
+                }
+                ListGroup(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (errorPhase) palette.danger.copy(alpha = 0.14f)
+                                    else palette.accent.copy(alpha = 0.12f),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (errorPhase) {
+                                SharedIcon(
+                                    id = SharedIconId.Alert,
+                                    tint = palette.danger,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            } else {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = palette.accent,
+                                )
+                            }
                         }
-                        if (fraction != null) {
-                            androidx.compose.material3.LinearProgressIndicator(
-                                progress = { fraction },
-                                color = palette.accent,
-                                trackColor = palette.hairline,
-                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                        Text(
+                            text = friendlyTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (errorPhase) palette.danger else palette.textPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (progressSubtitle.isNotBlank()) {
+                            Text(
+                                text = progressSubtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textSecondary,
+                                textAlign = TextAlign.Center,
                             )
-                        } else {
-                            androidx.compose.material3.LinearProgressIndicator(
-                                color = palette.accent,
-                                trackColor = palette.hairline,
-                                modifier = Modifier.fillMaxWidth().height(3.dp),
-                            )
+                        }
+                        if (busy) {
+                            val fraction = when {
+                                live.phase == "indexing" && live.totalEntries > 0L ->
+                                    (live.indexedEntries.toFloat() / live.totalEntries.toFloat()).coerceIn(0f, 1f)
+                                live.phase == "receiving" && live.totalBytes > 0L ->
+                                    (receivedBytes.toFloat() / live.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                live.phase == "receiving" && live.totalFiles > 0L ->
+                                    (live.verifiedFiles.toFloat() / live.totalFiles.toFloat()).coerceIn(0f, 1f)
+                                else -> null
+                            }
+                            val barModifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                            if (fraction != null) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { fraction },
+                                    color = palette.accent,
+                                    trackColor = palette.hairline,
+                                    modifier = barModifier,
+                                )
+                            } else {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    color = palette.accent,
+                                    trackColor = palette.hairline,
+                                    modifier = barModifier,
+                                )
+                            }
                         }
                     }
                 }
