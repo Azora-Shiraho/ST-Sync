@@ -48,10 +48,6 @@ fun SettingsHomePage(
     val context = LocalContext.current
     val palette = LocalGlassPalette.current
     val preferences = remember(context) { AppPreferences(context.applicationContext) }
-    var showNetworkDialog by remember { mutableStateOf(false) }
-    var githubMirror by remember { mutableStateOf(preferences.githubMirror) }
-    var mirrorDraft by remember { mutableStateOf(preferences.githubMirror) }
-    var npmDraft by remember { mutableStateOf(preferences.npmRegistry) }
     var showTransferLimitDialog by remember { mutableStateOf(false) }
     var transferLimitGb by remember { mutableStateOf(preferences.bootstrapMaxGb) }
     var transferLimitInput by remember { mutableStateOf(if (transferLimitGb > 0) transferLimitGb.toString() else "") }
@@ -77,14 +73,9 @@ fun SettingsHomePage(
             )
             RowDivider()
             ListRow(
-                title = "下载源与镜像",
-                subtitle = if (githubMirror.isBlank()) "官方源" else githubMirror,
-                onClick = {
-                    githubMirror = preferences.githubMirror
-                    mirrorDraft = githubMirror
-                    npmDraft = preferences.npmRegistry
-                    showNetworkDialog = true
-                },
+                title = "网络与镜像设置",
+                subtitle = MirrorPresets.summary(preferences.githubMirror, preferences.npmRegistry),
+                onClick = { onOpen("network") },
                 trailing = { TrailingChevron() },
             )
             RowDivider()
@@ -288,50 +279,6 @@ fun SettingsHomePage(
             },
             dismissButton = {
                 TextButton(onClick = { showTransferLimitDialog = false }) {
-                    Text("取消", color = palette.textSecondary)
-                }
-            },
-        )
-    }
-
-    if (showNetworkDialog) {
-        AlertDialog(
-            onDismissRequest = { showNetworkDialog = false },
-            title = { Text("下载源与镜像") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = mirrorDraft,
-                        onValueChange = { mirrorDraft = it },
-                        label = { Text("GitHub 镜像（留空用官方源）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = npmDraft,
-                        onValueChange = { npmDraft = it },
-                        label = { Text("npm 源") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.Button(
-                    onClick = {
-                        githubMirror = mirrorDraft.trim()
-                        preferences.githubMirror = githubMirror
-                        preferences.npmRegistry = npmDraft.trim()
-                        showNetworkDialog = false
-                    },
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = palette.onAccent,
-                    ),
-                ) { Text("保存") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNetworkDialog = false }) {
                     Text("取消", color = palette.textSecondary)
                 }
             },

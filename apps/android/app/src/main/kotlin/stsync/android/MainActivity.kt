@@ -388,6 +388,9 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                     else -> when (parsed.first) {
+                                        "network" -> stsync.android.ui.NetworkSettingsPage(
+                                            onBack = { pop(settingsStack) },
+                                        )
                                         "appearance" -> AppearanceSettingsPage(
                                             colorPreset = colorPreset,
                                             onColorPresetChange = { chosen ->

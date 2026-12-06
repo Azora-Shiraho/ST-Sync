@@ -82,6 +82,10 @@ public:
     bool fullUnfilteredSync() const;
     void setFullUnfilteredSync(bool enabled);
 
+    // npm registry mirror URL (empty means official https://registry.npmjs.org).
+    QString npmRegistry() const;
+    void setNpmRegistry(const QString& value);
+
     // Applies every appearance value to the Theme singleton.
     void applyAppearance();
 

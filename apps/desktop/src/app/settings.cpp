@@ -279,6 +279,17 @@ void AppSettings::setFullUnfilteredSync(bool enabled) {
     emit changed();
 }
 
+QString AppSettings::npmRegistry() const {
+    return m_store.value(QStringLiteral("network/npmRegistry"), QString()).toString();
+}
+
+void AppSettings::setNpmRegistry(const QString& value) {
+    const QString trimmed = value.trimmed();
+    if (npmRegistry() == trimmed) return;
+    m_store.setValue(QStringLiteral("network/npmRegistry"), trimmed);
+    emit changed();
+}
+
 void AppSettings::applyAppearance() {
     Theme& theme = Theme::instance();
     theme.setColorPreset(colorPreset());

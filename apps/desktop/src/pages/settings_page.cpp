@@ -721,6 +721,24 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     connect(m_sourceBox, &QComboBox::currentIndexChanged, this,
             [this](int) { updateSourceVisibility(); });
 
+    m_npmBox = new QComboBox(card);
+    m_npmBox->addItem(QStringLiteral("npm 官方源"), QString());
+    m_npmBox->addItem(QStringLiteral("阿里云 npmmirror（推荐）"), QStringLiteral("https://registry.npmmirror.com"));
+    m_npmBox->addItem(QStringLiteral("腾讯云镜像"), QStringLiteral("https://mirrors.cloud.tencent.com/npm/"));
+    m_npmBox->addItem(QStringLiteral("华为云镜像"), QStringLiteral("https://repo.huaweicloud.com/repository/npm/"));
+    m_npmBox->addItem(QStringLiteral("自定义 npm 地址"), QStringLiteral("__custom__"));
+    m_npmBox->setFixedWidth(controlWidth);
+    body->addWidget(settingRow(QStringLiteral("npm 镜像源"), QString(), m_npmBox, card));
+
+    m_npmAddressEdit = new QLineEdit(card);
+    m_npmAddressEdit->setAccessibleName(QStringLiteral("自定义 npm 镜像地址"));
+    m_npmAddressEdit->setPlaceholderText(QStringLiteral("https://registry.npmmirror.com"));
+    m_npmAddressEdit->setFixedWidth(controlWidth);
+    m_npmAddressRow = settingRow(QStringLiteral("npm 地址"), QString(), m_npmAddressEdit, card);
+    body->addWidget(m_npmAddressRow);
+    connect(m_npmBox, &QComboBox::currentIndexChanged, this,
+            [this](int) { updateSourceVisibility(); });
+
     m_proxyEdit = new QLineEdit(card);
     m_proxyEdit->setPlaceholderText(QStringLiteral("http://127.0.0.1:7890"));
     m_proxyEdit->setAccessibleName(QStringLiteral("代理"));
@@ -767,7 +785,11 @@ void SettingsPage::updateSourceVisibility() {
     // Hiding a field must not destroy its unsaved draft.
     const bool custom = m_sourceBox->currentIndex() == 2;
     m_gitAddressRow->setVisible(custom);
-    if (!custom && m_networkError != nullptr) {
+    const bool customNpm = m_npmBox != nullptr && m_npmBox->currentData().toString() == QLatin1String("__custom__");
+    if (m_npmAddressRow != nullptr) {
+        m_npmAddressRow->setVisible(customNpm);
+    }
+    if (!custom && !customNpm && m_networkError != nullptr) {
         m_networkError->clear();
         m_networkError->hide();
     }
@@ -1278,6 +1300,25 @@ void SettingsPage::syncFromSettings() {
                                                                                         : 0);
     m_proxyEdit->setText(settings.proxy());
     if (!m_gitAddressEdit->isModified()) m_gitAddressEdit->setText(settings.gitMirror());
+    if (m_npmBox != nullptr) {
+        const QString savedNpm = settings.npmRegistry().trimmed();
+        int matched = -1;
+        for (int i = 0; i < m_npmBox->count(); ++i) {
+            const QString itemValue = m_npmBox->itemData(i).toString();
+            if (itemValue != QLatin1String("__custom__") && itemValue.compare(savedNpm, Qt::CaseInsensitive) == 0) {
+                matched = i;
+                break;
+            }
+        }
+        if (matched >= 0) {
+            m_npmBox->setCurrentIndex(matched);
+        } else {
+            m_npmBox->setCurrentIndex(m_npmBox->count() - 1);
+            if (m_npmAddressEdit != nullptr && !m_npmAddressEdit->isModified()) {
+                m_npmAddressEdit->setText(savedNpm);
+            }
+        }
+    }
     updateSourceVisibility();
     m_updating = previous;
 }
@@ -1335,6 +1376,16 @@ bool SettingsPage::saveNetworkSettings() {
         m_gitAddressEdit->setFocus();
         return false;
     }
+    const bool customNpm = m_npmBox != nullptr && m_npmBox->currentData().toString() == QLatin1String("__custom__");
+    const QString npmValue = customNpm
+        ? (m_npmAddressEdit != nullptr ? m_npmAddressEdit->text().trimmed() : QString())
+        : (m_npmBox != nullptr ? m_npmBox->currentData().toString() : QString());
+    if (customNpm && !npmValue.startsWith(QLatin1String("http://")) && !npmValue.startsWith(QLatin1String("https://"))) {
+        m_networkError->setText(QStringLiteral("自定义 npm 镜像地址需要以 http:// 或 https:// 开头。"));
+        m_networkError->show();
+        if (m_npmAddressEdit != nullptr) m_npmAddressEdit->setFocus();
+        return false;
+    }
     const QString proxy = m_proxyEdit->text().trimmed();
     if (!proxy.isEmpty() && !proxy.startsWith(QLatin1String("http://")) &&
         !proxy.startsWith(QLatin1String("https://")) &&
@@ -1351,6 +1402,11 @@ bool SettingsPage::saveNetworkSettings() {
                                : source == 2 ? QStringLiteral("custom")
                                                                   : QStringLiteral("official"));
     settings.setProxy(proxy);
+    settings.setNpmRegistry(npmValue);
+    if (customNpm && m_npmAddressEdit != nullptr) {
+        m_npmAddressEdit->setText(npmValue);
+        m_npmAddressEdit->setModified(false);
+    }
     if (source == 2) {
         settings.setGitMirror(gitAddress);
         m_gitAddressEdit->setText(gitAddress);

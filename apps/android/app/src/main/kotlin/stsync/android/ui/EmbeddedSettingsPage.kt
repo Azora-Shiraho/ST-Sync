@@ -179,21 +179,14 @@ fun EmbeddedSettingsPage(
     var setupHistoryLoaded by remember { mutableStateOf(false) }
     var sourceReadPermissionValid by remember { mutableStateOf<Boolean?>(null) }
     var observationError by remember { mutableStateOf("") }
-    var showDownloadSettings by rememberSaveable { mutableStateOf(false) }
     var githubMirror by remember { mutableStateOf(preferences.githubMirror) }
     var npmRegistry by remember { mutableStateOf(preferences.npmRegistry) }
     LaunchedEffect(page) {
         githubMirror = preferences.githubMirror
         npmRegistry = preferences.npmRegistry
     }
-    var downloadMirrorDraft by rememberSaveable { mutableStateOf("") }
-    var dependencyRegistryDraft by rememberSaveable { mutableStateOf("") }
     fun openDownloadSettings() {
-        githubMirror = preferences.githubMirror
-        npmRegistry = preferences.npmRegistry
-        downloadMirrorDraft = githubMirror
-        dependencyRegistryDraft = npmRegistry
-        showDownloadSettings = true
+        pushPage("network")
     }
 
     suspend fun refreshSetupHistory() {
@@ -475,8 +468,8 @@ fun EmbeddedSettingsPage(
             notice = displayNotice,
             installPath = instance?.installPath?.takeIf { it.isNotBlank() } ?: "${context.filesDir.absolutePath}/embedded/tavern",
             replacingInstance = instance?.managed == true,
-            downloadSource = githubMirror.ifBlank { "GitHub 官方源（应用已验证的版本）" },
-            dependencySource = npmRegistry.ifBlank { "npm 官方源" },
+            downloadSource = MirrorPresets.githubLabel(githubMirror),
+            dependencySource = MirrorPresets.npmLabel(npmRegistry),
             onStateChange = { next ->
                 if (setupFlow.step == FirstSetupStep.Source && next.step == FirstSetupStep.Confirm) {
                     enteredConfirmFromSource = true
@@ -562,6 +555,14 @@ fun EmbeddedSettingsPage(
                 else SectionCaption("正在读取酒馆状态，请稍候…")
             },
         )
+    } else if (visiblePage == "network") {
+        NetworkSettingsPage(
+            onBack = {
+                githubMirror = preferences.githubMirror
+                npmRegistry = preferences.npmRegistry
+                returnToParent()
+            },
+        )
     } else {
     GlassScaffold(
         title = when (visiblePage) {
@@ -572,7 +573,7 @@ fun EmbeddedSettingsPage(
         onBack = if (pageStack.size <= 1 && onBack == null) null else (::returnToParent),
         actions = {
             if (visiblePage == "manage") {
-                GlassTextButton(text = "下载设置", onClick = ::openDownloadSettings)
+                GlassTextButton(text = "网络设置", onClick = ::openDownloadSettings)
             }
         },
     ) {
@@ -853,50 +854,6 @@ fun EmbeddedSettingsPage(
     }
 
     }
-    }
-    if (showDownloadSettings) {
-        AlertDialog(
-            onDismissRequest = { showDownloadSettings = false },
-            title = { Text("下载设置") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = downloadMirrorDraft,
-                        onValueChange = { downloadMirrorDraft = it },
-                        label = { Text("GitHub 镜像") },
-                        placeholder = { Text("留空使用官方源") },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = dependencyRegistryDraft,
-                        onValueChange = { dependencyRegistryDraft = it },
-                        label = { Text("npm 源") },
-                        singleLine = true,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.Button(
-                    onClick = {
-                        githubMirror = downloadMirrorDraft.trim()
-                        npmRegistry = dependencyRegistryDraft.trim()
-                        preferences.githubMirror = githubMirror
-                        preferences.npmRegistry = npmRegistry
-                        showDownloadSettings = false
-                    },
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = LocalGlassPalette.current.accent,
-                        contentColor = LocalGlassPalette.current.onAccent,
-                    ),
-                ) { Text("保存") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDownloadSettings = false }) {
-                    Text("取消", color = LocalGlassPalette.current.textSecondary)
-                }
-            },
-        )
     }
 
     val archiveUri = pendingArchiveUri

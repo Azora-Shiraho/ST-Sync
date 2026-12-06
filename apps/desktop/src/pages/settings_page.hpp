@@ -103,6 +103,9 @@ private:
     Button* m_networkSaveButton = nullptr;
     QLineEdit* m_gitAddressEdit = nullptr;
     QWidget* m_gitAddressRow = nullptr;
+    QComboBox* m_npmBox = nullptr;
+    QLineEdit* m_npmAddressEdit = nullptr;
+    QWidget* m_npmAddressRow = nullptr;
     Label* m_networkError = nullptr;
 
     // Directory profile.

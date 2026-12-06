@@ -99,11 +99,6 @@ fun EnvironmentHomePage(
                     "内置引擎"
                 },
             )
-            RowDivider()
-            ListRow(
-                title = "Git",
-                trailing = { Text("即将支持", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary) },
-            )
         }
         Spacer(Modifier.height(8.dp))
     }
