@@ -76,20 +76,59 @@ fun EmbeddedSettingsPage(
     }
     SideEffect { onWizardVisibilityChanged(initialPage == "home" && pageStack.size > 1) }
     DisposableEffect(Unit) { onDispose { onWizardVisibilityChanged(false) } }
+    var status by remember { mutableStateOf("正在检查") }
+    var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
     var setupFlow by rememberSaveable(stateSaver = FirstSetupState.Saver) { mutableStateOf(FirstSetupState()) }
+    var bundledProgress by remember { mutableStateOf<FirstSetupProgress?>(null) }
+    var bundledJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val hasBundledTavern = remember(context) { EmbeddedHost.hasBundledTavern(context) }
     fun prepareBundledTavern() {
         if (operations.busy || !operations.recoveryChecked) return
         operations.busy = true
         operations.notice = ""
-        scope.launch {
+        bundledProgress = FirstSetupProgress(
+            state = "running",
+            stage = "bundled",
+            detail = "正在解压并准备随包酒馆…",
+        )
+        setupFlow = setupFlow.copy(
+            step = FirstSetupStep.Progress,
+            source = FirstSetupSource.Bundled,
+            taskId = "",
+        )
+        if (page != "setup") pushPage("setup")
+        bundledJob = scope.launch {
             try {
                 withContext(Dispatchers.IO) { EmbeddedHost.prepare(context) }
-                resetToRoot()
+                bundledProgress = FirstSetupProgress(
+                    state = "succeeded",
+                    stage = "complete",
+                    detail = "酒馆已准备就绪，点击完成即可开始使用",
+                )
+                try {
+                    instance = withContext(Dispatchers.IO) { access.readInstance() }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                }
+            } catch (error: CancellationException) {
+                bundledProgress = FirstSetupProgress(
+                    state = "cancelled",
+                    stage = "bundled",
+                    detail = "已取消准备随包酒馆。",
+                )
+                throw error
             } catch (error: Exception) {
-                operations.notice = error.message ?: "准备随包酒馆失败，请重试。"
+                val msg = error.message?.takeIf { it.isNotBlank() } ?: "准备随包酒馆失败，请重试。"
+                bundledProgress = FirstSetupProgress(
+                    state = "failed",
+                    stage = "bundled",
+                    detail = msg,
+                )
+                operations.notice = msg
             } finally {
                 operations.busy = false
+                bundledJob = null
             }
         }
     }
@@ -119,8 +158,6 @@ fun EmbeddedSettingsPage(
         enabled = pageStack.size > 1 || (page == "setup" && setupFlow.step == FirstSetupStep.Confirm && enteredConfirmFromSource),
         onBack = ::returnToParent,
     )
-    var status by remember { mutableStateOf("正在检查") }
-    var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
     val guideHost = LocalSetupGuideHost.current
     fun maybeShowGuide(guideKey: String) {
         if (!SetupGuideStore.isDismissed(context.applicationContext, guideKey)) {
@@ -394,7 +431,11 @@ fun EmbeddedSettingsPage(
             scanning = selection.scanning,
             candidates = selection.candidates.map { it.relativePath },
             selectionGeneration = selection.generation,
-            progress = setupTask?.let { FirstSetupProgress(it.state, it.stage, it.detail, it.cancelRequested) },
+            progress = if (setupFlow.source == FirstSetupSource.Bundled && setupFlow.taskId.isEmpty()) {
+                bundledProgress
+            } else {
+                setupTask?.let { FirstSetupProgress(it.state, it.stage, it.detail, it.cancelRequested) }
+            },
             recoveryNeeded = sourceSwitchRecoveryNeeded,
             contextReady = instance != null && setupHistoryLoaded && operations.recoveryChecked,
             notice = displayNotice,
@@ -407,6 +448,7 @@ fun EmbeddedSettingsPage(
                     enteredConfirmFromSource = true
                     maybeShowGuide(next.source.guideKey)
                 }
+                if (next.step != FirstSetupStep.Progress) bundledProgress = null
                 setupFlow = next
                 operations.notice = ""
             },
@@ -439,6 +481,14 @@ fun EmbeddedSettingsPage(
                 }
             },
             onCancel = {
+                if (setupFlow.source == FirstSetupSource.Bundled && setupFlow.taskId.isEmpty()) {
+                    val job = bundledJob
+                    if (job != null && job.isActive) {
+                        bundledProgress = bundledProgress?.copy(cancelRequested = true, detail = "正在取消")
+                        job.cancel()
+                    }
+                    return@FirstSetupPage
+                }
                 val task = setupTask
                 if (task != null && operations.activeTaskId == task.id && operations.busy && !task.cancelRequested) {
                     try {
@@ -453,6 +503,7 @@ fun EmbeddedSettingsPage(
             onBack = ::returnToParent,
             onFinish = {
                 operations.notice = ""
+                bundledProgress = null
                 resetToRoot()
             },
             onDownloadSettings = ::openDownloadSettings,
@@ -797,11 +848,15 @@ fun EmbeddedSettingsPage(
                     },
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                         containerColor = LocalGlassPalette.current.accent,
-                        contentColor = androidx.compose.ui.graphics.Color.White,
+                        contentColor = LocalGlassPalette.current.onAccent,
                     ),
                 ) { Text("保存") }
             },
-            dismissButton = { TextButton(onClick = { showDownloadSettings = false }) { Text("取消") } },
+            dismissButton = {
+                TextButton(onClick = { showDownloadSettings = false }) {
+                    Text("取消", color = LocalGlassPalette.current.textSecondary)
+                }
+            },
         )
     }
 

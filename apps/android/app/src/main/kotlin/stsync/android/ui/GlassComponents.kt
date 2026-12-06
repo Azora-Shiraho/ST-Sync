@@ -313,40 +313,57 @@ fun GlassScaffold(
     val isGlass = LocalUiMaterial.current == UiMaterial.Glass
     if (isGlass) {
         val scaffoldBackdrop = rememberLiquidBackdropState()
-        Box(Modifier.fillMaxSize().semantics { paneTitle = title }) {
-            AuroraBackground(Modifier.fillMaxSize().liquidBackdropSource(scaffoldBackdrop)) {
-                Column(
-                    modifier = Modifier
+        val palette = LocalGlassPalette.current
+        val density = LocalDensity.current
+        BoxWithConstraints(Modifier.fillMaxSize().semantics { paneTitle = title }) {
+            val auroraSize = with(density) { Size(maxWidth.toPx(), maxHeight.toPx()) }
+            CompositionLocalProvider(LocalAuroraSize provides auroraSize) {
+                Box(
+                    Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .statusBarsPadding()
-                        .then(if (onBack != null) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(start = 20.dp, end = 20.dp, top = 76.dp, bottom = if (onBack == null) 104.dp else 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                        .liquidBackdropSource(scaffoldBackdrop)
+                        .background(Brush.verticalGradient(listOf(palette.backgroundTop, palette.backgroundBottom))),
                 ) {
-                    content()
-                    if (pageActions != null) {
-                        Column(
-                            Modifier.fillMaxWidth().imePadding(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            pageActions()
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
+                    Canvas(Modifier.fillMaxSize()) { drawAuroraGlow(auroraSize, palette) }
                 }
-            }
-            CompositionLocalProvider(LocalLiquidBackdrop provides scaffoldBackdrop) {
-                GlassTopAppBar(
-                    title = title,
-                    onBack = onBack,
-                    actions = actions,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .zIndex(2f),
-                )
+                Column(Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(LocalLiquidBackdrop provides scaffoldBackdrop) {
+                        GlassTopAppBar(
+                            title = title,
+                            onBack = onBack,
+                            actions = actions,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .zIndex(2f),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .then(if (onBack != null) Modifier.navigationBarsPadding() else Modifier)
+                            .padding(
+                                start = 20.dp,
+                                end = 20.dp,
+                                top = 12.dp,
+                                bottom = if (onBack == null) 104.dp else 20.dp,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
+                        content()
+                        if (pageActions != null) {
+                            Column(
+                                Modifier.fillMaxWidth().imePadding(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                pageActions()
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
             }
         }
         return
@@ -366,6 +383,7 @@ fun GlassScaffold(
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
+                    .then(if (onBack != null) Modifier.navigationBarsPadding() else Modifier)
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {

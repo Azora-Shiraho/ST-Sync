@@ -452,33 +452,75 @@ class MainActivity : ComponentActivity() {
                                         "storage" -> StorageManagementPage(
                                             onBack = { pop(settingsStack) },
                                             onDeleteTavernInstance = {
-                                                runCatching { EmbeddedHost.stop(this@MainActivity) }
-                                                runCatching { EmbeddedHost.cancelTool(this@MainActivity) }
-                                                java.io.File(filesDir, "embedded").deleteRecursively()
-                                                java.io.File(filesDir, "setup").deleteRecursively()
-                                                runCatching {
-                                                    RuntimeStore(this@MainActivity, "embedded").update {
-                                                        it.copy(
-                                                            managed = false,
-                                                            httpReady = false,
-                                                            installPath = "",
-                                                            dataRoot = "",
-                                                            version = "",
-                                                            source = "",
-                                                            accessUri = "",
-                                                        )
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                    runCatching { EmbeddedHost.stop(this@MainActivity) }
+                                                    runCatching { EmbeddedHost.cancelTool(this@MainActivity) }
+                                                    val deadline = android.os.SystemClock.elapsedRealtime() + 8_000L
+                                                    val am = getSystemService(android.app.ActivityManager::class.java)
+                                                    while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                                                        val alive = am?.runningAppProcesses.orEmpty().any {
+                                                            it.uid == android.os.Process.myUid() &&
+                                                                it.processName == "${packageName}:tavern"
+                                                        }
+                                                        if (!alive) break
+                                                        kotlinx.coroutines.delay(150L)
                                                     }
+                                                    val stillAlive = am?.runningAppProcesses.orEmpty().any {
+                                                        it.uid == android.os.Process.myUid() &&
+                                                            it.processName == "${packageName}:tavern"
+                                                    }
+                                                    if (stillAlive) {
+                                                        return@withContext "酒馆仍在停止中，未能删除文件，请稍后重试。"
+                                                    }
+                                                    val deleted = runCatching {
+                                                        RuntimeLease.exclusive(this@MainActivity) {
+                                                            java.io.File(filesDir, "embedded").deleteRecursively()
+                                                            java.io.File(filesDir, "setup").deleteRecursively()
+                                                        }
+                                                    }
+                                                    if (deleted.isFailure) {
+                                                        return@withContext "酒馆仍在运行或部署中，未能删除文件，请稍后重试。"
+                                                    }
+                                                    runCatching {
+                                                        RuntimeStore(this@MainActivity, "embedded").update {
+                                                            it.copy(
+                                                                managed = false,
+                                                                state = "not_prepared",
+                                                                desiredState = "stopped",
+                                                                httpReady = false,
+                                                                processId = null,
+                                                                processStartTicks = "",
+                                                                installPath = "",
+                                                                dataRoot = "",
+                                                                version = "",
+                                                                source = "",
+                                                                commit = "",
+                                                                recoveryPath = "",
+                                                                accessUri = "",
+                                                            )
+                                                        }
+                                                    }
+                                                    "已删除手机上的酒馆及数据。"
                                                 }
-                                                "已删除手机上的酒馆及数据。"
                                             },
                                             onDeleteAllSyncFiles = {
-                                                runCatching { node.bootstrap.cancel() }
-                                                java.io.File(filesDir, "instance-bootstrap").deleteRecursively()
-                                                java.io.File(filesDir, "native-inbox").deleteRecursively()
-                                                java.io.File(filesDir, "native-push").deleteRecursively()
-                                                java.io.File(filesDir, "paired-sync").deleteRecursively()
-                                                runCatching { deleteDatabase("instance-bootstrap.db") }
-                                                "已清除所有同步与迁移缓存文件。"
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                    runCatching { node.bootstrap.cancel() }
+                                                    val bootstrapIdle = runCatching {
+                                                        node.bootstrap.awaitIdle(5_000L)
+                                                    }.getOrDefault(false) && !node.bootstrap.isActive()
+                                                    java.io.File(filesDir, "receive").deleteRecursively()
+                                                    java.io.File(filesDir, "receive-manifests").deleteRecursively()
+                                                    java.io.File(filesDir, "paired-whole-files-v1").deleteRecursively()
+                                                    java.io.File(filesDir, "paired-sync-journal").deleteRecursively()
+                                                    java.io.File(filesDir, "instance-bootstrap").deleteRecursively()
+                                                    if (bootstrapIdle) {
+                                                        runCatching { deleteDatabase("instance-bootstrap.db") }
+                                                        "已清除所有同步与迁移缓存文件。"
+                                                    } else {
+                                                        "已清除同步缓存目录，但仍有迁移任务正在停止，数据库暂未删除，请稍后重试。"
+                                                    }
+                                                }
                                             },
                                         )
                                         "diagnostics" -> DiagnosticsPage(node, onBack = { pop(settingsStack) })

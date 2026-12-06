@@ -1339,7 +1339,7 @@ void SetupDialog::pollDetection() {
     }
     QString text = QStringLiteral("已读取 %1 个目录").arg(scanned);
     if (!current.empty()) {
-        text += QStringLiteral(" · 当前：%1").arg(text_from_utf8(current));
+        text += QStringLiteral("，当前：%1").arg(text_from_utf8(current));
     }
     setProgressText(text);
     if (m_run->done.load(std::memory_order_acquire)) {
@@ -1446,7 +1446,7 @@ void SetupDialog::applyDetectionResult() {
         const std::size_t shown = std::min<std::size_t>(m_candidates.size(), 20);
         for (std::size_t index = 0; index < shown; ++index) {
             const core::TavernCandidate& candidate = m_candidates[index];
-            lines.append(QStringLiteral("%1. %2 · 置信度 %3 · 版本 %4 · 标记 %5")
+            lines.append(QStringLiteral("%1. %2（置信度 %3，版本 %4，标记 %5）")
                              .arg(index + 1)
                              .arg(describe_relative(candidate.relative_path))
                              .arg(candidate.confidence)
@@ -1461,7 +1461,7 @@ void SetupDialog::applyDetectionResult() {
                 }
                 lines.append(QStringLiteral("   入口：%1").arg(text_from_utf8(entry)));
             }
-            lines.append(QStringLiteral("   用户资料目录数：%1 · 资料根：%2")
+            lines.append(QStringLiteral("   用户资料目录数：%1，资料根：%2")
                              .arg(candidate.user_directory_count)
                              .arg(candidate.has_data_root ? QStringLiteral("存在")
                                                           : QStringLiteral("未发现")));

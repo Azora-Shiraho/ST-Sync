@@ -96,7 +96,7 @@ QWidget* settingRow(const QString& label, const QString& hint, QWidget* control,
 }
 
 // Circular color swatch row matching Android's AppearanceSettingsPage:
-// 5 crisp circles with a checkmark inside the selected swatch (zero double-circle clutter).
+// split circles (background + accent) with an active outer ring around the selected swatch.
 class ColorSwatchPicker final : public QWidget {
 public:
     explicit ColorSwatchPicker(std::function<void(int)> onSelected, QWidget* parent = nullptr)

@@ -10,6 +10,20 @@
 
 #include "engine/toolchain.hpp"
 
+#if defined(_WIN32)
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#else
+#  include <cerrno>
+#  include <fcntl.h>
+#  include <unistd.h>
+#endif
+
 namespace stsync::desktop {
 namespace {
 
@@ -208,18 +222,70 @@ std::string tx_finish_to_json(const TxHeader& header, bool cancelled, const std:
 bool append_tx_line(const std::filesystem::path& journal, const std::string& line) {
     std::error_code code;
     fs::create_directories(journal.parent_path(), code);
-    std::ofstream stream(journal, std::ios::binary | std::ios::app);
-    if (!stream) {
+    std::string payload = line;
+    if (!payload.empty() && payload.back() != '\n') {
+        payload.push_back('\n');
+    }
+#if defined(_WIN32)
+    HANDLE handle = ::CreateFileW(
+        journal.c_str(),
+        FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
         return false;
     }
-    stream << line;
-    if (!line.empty() && line.back() != '\n') {
-        stream << '\n';
+    bool ok = true;
+    const char* ptr = payload.data();
+    std::size_t remaining = payload.size();
+    while (remaining > 0) {
+        const DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(remaining, 1u << 20));
+        DWORD written = 0;
+        if (!::WriteFile(handle, ptr, chunk, &written, nullptr) || written == 0) {
+            ok = false;
+            break;
+        }
+        ptr += written;
+        remaining -= written;
     }
-    stream.flush();
-    const bool ok = static_cast<bool>(stream);
-    stream.close();
+    if (ok) {
+        ok = ::FlushFileBuffers(handle) != 0;
+    }
+    ::CloseHandle(handle);
     return ok;
+#else
+    const int fd = ::open(journal.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) {
+        return false;
+    }
+    bool ok = true;
+    const char* ptr = payload.data();
+    std::size_t remaining = payload.size();
+    while (remaining > 0) {
+        const ssize_t written = ::write(fd, ptr, remaining);
+        if (written < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            ok = false;
+            break;
+        }
+        if (written == 0) {
+            ok = false;
+            break;
+        }
+        ptr += written;
+        remaining -= static_cast<std::size_t>(written);
+    }
+    if (ok) {
+        ok = ::fsync(fd) == 0;
+    }
+    ::close(fd);
+    return ok;
+#endif
 }
 
 bool append_tx_header(const std::filesystem::path& journal, const TxHeader& header) {

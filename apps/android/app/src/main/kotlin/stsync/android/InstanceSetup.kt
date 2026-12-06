@@ -468,17 +468,29 @@ class AndroidSetupManager(private val context: Context) {
             }
             runtime.operation("tavern.install", "succeeded", id, "首次设置已完成")
         } catch (error: CancellationException) {
-            runCatching { File(root, "bootstrap-runtime").deleteRecursively() }
-            recoverPendingSwitches()
+            val recovered = runCatching { recoverPendingSwitches() }
+                .onFailure { err ->
+                    android.util.Log.e("STSync", "recoverPendingSwitches failed on cancel: id=$id", err)
+                    AppLogStore.record(context, "setup:$id", AppLogLevel.ERROR, "取消后回滚未完成切换失败：${err.message}")
+                }
+            if (recovered.isSuccess) {
+                runCatching { File(root, "bootstrap-runtime").deleteRecursively() }
+            }
             update(id, "cancelled", "cancelled", "已取消，可重新开始")
             runtime.operation("tavern.install", "cancelled", id, "初始化任务已取消")
             throw error
         } catch (error: Exception) {
-            runCatching { File(root, "bootstrap-runtime").deleteRecursively() }
             android.util.Log.e("STSync", "Setup task failed: id=$id", error)
             val traceSnippet = error.stackTraceToString().lineSequence().take(12).joinToString("\n")
             AppLogStore.record(context, "setup:$id", AppLogLevel.ERROR, "${error.javaClass.simpleName}: ${error.message}\n$traceSnippet")
-            recoverPendingSwitches()
+            val recovered = runCatching { recoverPendingSwitches() }
+                .onFailure { err ->
+                    android.util.Log.e("STSync", "recoverPendingSwitches failed on error: id=$id", err)
+                    AppLogStore.record(context, "setup:$id", AppLogLevel.ERROR, "失败后回滚未完成切换失败：${err.message}")
+                }
+            if (recovered.isSuccess) {
+                runCatching { File(root, "bootstrap-runtime").deleteRecursively() }
+            }
             val current = store.get(id)
             val raw = error.message?.trim().orEmpty()
             val userDetail = when {

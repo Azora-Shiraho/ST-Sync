@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -7,6 +8,14 @@
 
 namespace {
 using namespace stsync::protocol;
+
+std::filesystem::path fixture_path(const char* relative) {
+    // The repository path may contain non-ASCII characters, so the UTF-8
+    // compile-time value must be converted explicitly on Windows.
+    const std::string full = std::string(STSYNC_FIXTURE_DIR) + "/" + relative;
+    const std::u8string utf8(full.begin(), full.end());
+    return std::filesystem::path(utf8);
+}
 BootstrapMessage prepare() {
     BootstrapMessage m; m.op = "prepare"; m.job_id = "job"; m.mapping_id = "mapping"; m.root_id = "root";
     m.envelope.request_id = "request"; m.envelope.session_id = "session"; m.envelope.task_id = m.job_id;
@@ -121,7 +130,7 @@ STSYNC_TEST(bootstrap_5000_files_use_bounded_pages_without_legacy_quota_changes)
 }
 
 STSYNC_TEST(bootstrap_fixed_fixture_roundtrips_and_hashes_match) {
-    std::ifstream input(std::string(STSYNC_FIXTURE_DIR) + "/bootstrap/v1.json"); std::ostringstream text; text << input.rdbuf();
+    std::ifstream input(fixture_path("bootstrap/v1.json"), std::ios::binary); std::ostringstream text; text << input.rdbuf();
     const auto fixture = parse_json(text.str()); STSYNC_CHECK(fixture.has_value()); if (!fixture) return;
     BootstrapMessage p,r,pg,f,c;
     STSYNC_CHECK(bootstrap_from_json(*fixture->find("prepare"),MessageType::kTaskSubmit,p));
@@ -172,7 +181,7 @@ STSYNC_TEST(bootstrap_v2_negotiation_and_policy_do_not_weaken_v1) {
  f.version=2;f.tree_policy=std::string(kBootstrapTreePolicyV2);STSYNC_CHECK(validate_bootstrap(f));f.entry.path=".stsync/a";STSYNC_CHECK(!validate_bootstrap(f));
 }
 STSYNC_TEST(bootstrap_v2_shared_golden_and_directory_completion) {
- std::ifstream input(std::string(STSYNC_FIXTURE_DIR)+"/bootstrap/v2-codec.json");std::ostringstream text;text<<input.rdbuf();auto fixture=parse_json(text.str());STSYNC_CHECK(fixture.has_value());
+ std::ifstream input(fixture_path("bootstrap/v2-codec.json"), std::ios::binary);std::ostringstream text;text<<input.rdbuf();auto fixture=parse_json(text.str());STSYNC_CHECK(fixture.has_value());if(!fixture)return;
  auto p=prepare();p.version=2;p.tree_policy=std::string(kBootstrapTreePolicyV2);p.categories={"source","other"};
  STSYNC_CHECK_EQ(bootstrap_scope_digest(p),fixture->find("scope_digest")->as_string());
  BootstrapEntry d0{0,".git","other","","",0,"directory"},d1{1,"node_modules","other","","",0,"directory"};

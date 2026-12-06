@@ -111,7 +111,13 @@ fun SettingsHomePage(
                             fullUnfilteredSync = enabled
                             preferences.fullUnfilteredSync = enabled
                         },
-                        colors = SwitchDefaults.colors(checkedTrackColor = palette.accent),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = palette.switchThumb,
+                            checkedTrackColor = palette.switchOnTrack,
+                            uncheckedThumbColor = palette.switchThumb,
+                            uncheckedTrackColor = palette.switchOffTrack,
+                            uncheckedBorderColor = Color.Transparent,
+                        ),
                     )
                 },
             )
@@ -144,7 +150,13 @@ fun SettingsHomePage(
                             loggingEnabled = enabled
                             preferences.loggingEnabled = enabled
                         },
-                        colors = SwitchDefaults.colors(checkedTrackColor = palette.accent),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = palette.switchThumb,
+                            checkedTrackColor = palette.switchOnTrack,
+                            uncheckedThumbColor = palette.switchThumb,
+                            uncheckedTrackColor = palette.switchOffTrack,
+                            uncheckedBorderColor = Color.Transparent,
+                        ),
                     )
                 },
             )
@@ -270,7 +282,7 @@ fun SettingsHomePage(
                     },
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                         containerColor = palette.accent,
-                        contentColor = androidx.compose.ui.graphics.Color.White,
+                        contentColor = palette.onAccent,
                     ),
                 ) { Text("保存") }
             },
@@ -314,12 +326,14 @@ fun SettingsHomePage(
                     },
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                         containerColor = palette.accent,
-                        contentColor = Color.White,
+                        contentColor = palette.onAccent,
                     ),
                 ) { Text("保存") }
             },
             dismissButton = {
-                TextButton(onClick = { showNetworkDialog = false }) { Text("取消") }
+                TextButton(onClick = { showNetworkDialog = false }) {
+                    Text("取消", color = palette.textSecondary)
+                }
             },
         )
     }
@@ -491,7 +505,13 @@ fun HelpSettingsPage(
                                 if (!enabled && strictLanOnly) showStrictLanWarning = true
                                 else onStrictLanOnlyChange(enabled)
                             },
-                            colors = SwitchDefaults.colors(checkedTrackColor = palette.accent),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = palette.switchThumb,
+                                checkedTrackColor = palette.switchOnTrack,
+                                uncheckedThumbColor = palette.switchThumb,
+                                uncheckedTrackColor = palette.switchOffTrack,
+                                uncheckedBorderColor = Color.Transparent,
+                            ),
                         )
                     },
                 )

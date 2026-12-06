@@ -569,6 +569,7 @@ class InstanceBootstrapStore internal constructor(context: Context,
         if (partial) receiving(job)
         val directory = File(root, BootstrapFiles.isolatedJobName(job.scope.peer, id))
         require(directory.mkdirs() || directory.isDirectory)
+        NoMediaGuard.ensureInDirectory(root)
         return BootstrapFiles.child(directory, "$ordinal.${if (partial) "partial" else "blob"}")
     }
     private fun attempt(value: String) {

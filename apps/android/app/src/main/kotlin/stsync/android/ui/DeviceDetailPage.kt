@@ -129,7 +129,7 @@ fun DeviceDetailPage(
                         color = palette.textPrimary,
                     )
                     Text(
-                        text = "最近连接：${node.lastSeen(peer)}",
+                        text = node.lastSeen(peer),
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary,
                     )
@@ -292,7 +292,7 @@ fun DeviceDetailPage(
                     },
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                         containerColor = palette.accent,
-                        contentColor = androidx.compose.ui.graphics.Color.White,
+                        contentColor = palette.onAccent,
                     ),
                 ) { Text("保存") }
             },

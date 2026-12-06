@@ -320,6 +320,10 @@ public:
         m_badgeTimer = new QTimer(this);
         m_badgeTimer->setInterval(16);
         connect(m_badgeTimer, &QTimer::timeout, this, [this] {
+            if (Theme::instance().reduceMotion()) {
+                m_badgeTimer->stop();
+                return;
+            }
             m_badgePhase = std::fmod(m_badgePhase + 0.022, 1.0);
             for (StepBadgeWidget* b : m_runningBadges) {
                 if (b != nullptr) {
@@ -328,15 +332,38 @@ public:
             }
         });
 
+        connect(&Theme::instance(), &Theme::changed, this, [this] { applyTheme(); });
         connect(m_center, &TaskCenter::taskUpdated, this, [this](const QString& updatedId) {
             if (updatedId == m_taskId) {
                 refreshFromEntry();
             }
         });
+        applyTheme();
         refreshFromEntry();
     }
 
 private:
+    void applyTheme() {
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        setStyleSheet(QStringLiteral("QDialog { background: %1; }")
+                          .arg(t.window.name(QColor::HexArgb)));
+        if (m_errorCard != nullptr) {
+            m_errorCard->setStyleSheet(
+                QStringLiteral("#taskErrorBanner { background: %1; border-radius: 10px; }")
+                    .arg(t.dangerSoft.name(QColor::HexArgb)));
+        }
+        if (m_badgeTimer != nullptr) {
+            if (!m_runningBadges.isEmpty() && !theme.reduceMotion()) {
+                if (!m_badgeTimer->isActive()) {
+                    m_badgeTimer->start();
+                }
+            } else {
+                m_badgeTimer->stop();
+            }
+        }
+        update();
+    }
     void refreshFromEntry() {
         const TaskEntry* entry = m_center != nullptr ? m_center->findEntry(m_taskId) : nullptr;
         if (entry == nullptr) {
@@ -599,8 +626,9 @@ void TaskRow::setEntry(const TaskEntry& entry) {
     m_status->setStatus(visual.icon, visual.text, visual.tone);
     // Running is already communicated by the live spinner + animated progress bar;
     // Succeeded is communicated quietly by the green check icon. Only surface the
-    // pill for states that need explicit text attention (failed, cancelled, queued).
+    // pill for states that need explicit text attention (failed, retry needed, cancelled, queued).
     const bool showPill = entry.state == TaskState::kFailed ||
+                          entry.state == TaskState::kRetryNeeded ||
                           entry.state == TaskState::kCancelled ||
                           entry.state == TaskState::kQueued;
     m_status->setVisible(showPill);
@@ -670,7 +698,6 @@ void TaskRow::leaveEvent(QEvent* event) {
 // ---------------------------------------------------------------------------
 
 TaskCenter::TaskCenter(QWidget* parent) : QWidget(parent) {
-    if (parent != nullptr) parent->installEventFilter(this);
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);

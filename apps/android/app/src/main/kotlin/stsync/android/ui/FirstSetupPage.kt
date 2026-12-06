@@ -113,6 +113,7 @@ internal fun firstSetupStageLabel(stage: String): String = when (stage) {
     "extract" -> "正在解压文件"
     "version" -> "读取版本信息"
     "data" -> "准备数据目录"
+    "bundled" -> "正在准备随包酒馆"
     "complete" -> "安装完成"
     else -> "正在准备酒馆"
 }

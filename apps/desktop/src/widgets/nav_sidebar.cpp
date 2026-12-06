@@ -395,12 +395,21 @@ void SidebarNav::paintEvent(QPaintEvent* event) {
                       true);
     }
 
-    if (hasFocus() && m_keyboardFocus && !m_items.isEmpty() && m_current < topCount) {
-        QPen pen(t.focus);
-        pen.setWidthF(t.focusRingWidth);
-        painter.setPen(pen);
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRoundedRect(m_items[m_current].rect, t.radiusControl, t.radiusControl);
+    if (hasFocus() && m_keyboardFocus && !m_items.isEmpty()) {
+        QRectF focusRect;
+        if (m_current < topCount) {
+            focusRect = m_items[m_current].rect;
+        } else if (m_current == 3 && m_settingsButton != nullptr && m_settingsButton->isVisible()) {
+            const QPoint topLeft = m_settingsButton->mapTo(this, QPoint(0, 0));
+            focusRect = QRectF(topLeft, m_settingsButton->size()).adjusted(-1.5, -1.5, 1.5, 1.5);
+        }
+        if (focusRect.isValid()) {
+            QPen pen(t.focus);
+            pen.setWidthF(t.focusRingWidth);
+            painter.setPen(pen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(focusRect, t.radiusControl, t.radiusControl);
+        }
     }
 }
 

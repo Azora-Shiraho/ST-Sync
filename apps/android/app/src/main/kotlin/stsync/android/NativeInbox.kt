@@ -230,6 +230,7 @@ class NativeInbox(private val context: Context) {
         require(entry.sizeBytes in 0..MAX_FILE_BYTES) { "remote file size rejected" }
         val directory = directoryFor(peerId, mappingId, rootId, entry.path)
         require(directory.isDirectory || directory.mkdirs()) { "staging directory unavailable" }
+        NoMediaGuard.ensureInDirectory(root)
         val existing = readRecord(directory)?.takeIf {
             it.peerId == peerId && it.mappingId == mappingId && it.rootId == rootId && it.path == entry.path
         }
@@ -340,7 +341,10 @@ class NativeInbox(private val context: Context) {
     }
 
     private fun writeRecord(directory: File, record: Record) {
-        if (!directory.isDirectory) require(directory.mkdirs()) { "staging directory unavailable" }
+        if (!directory.isDirectory) {
+            require(directory.mkdirs()) { "staging directory unavailable" }
+            NoMediaGuard.ensureInDirectory(root)
+        }
         val target = File(directory, "task.json")
         val temporary = File(directory, "task.json.tmp")
         val bytes = recordJson(record).toByteArray(Charsets.UTF_8)

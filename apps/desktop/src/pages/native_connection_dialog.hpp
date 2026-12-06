@@ -115,7 +115,7 @@ private:
     void advance_batch_receive();
     void begin_connection();
     void select_saved_peer(const QString& id);
-    void remove_peer(const QString& id, const QString& displayName);
+    void remove_peer(QString id, QString displayName);
     quint64 m_receiveLeaseGeneration{0};
     bool m_receiveLeaseFinishing{false};
     bool m_receiveLeaseCancelled{false};

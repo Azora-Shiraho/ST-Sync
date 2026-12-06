@@ -23,6 +23,8 @@ PairedWholeTransfer::PairedWholeTransfer(QObject* parent):QObject(parent) {
 }
 PairedWholeTransfer::~PairedWholeTransfer() {
     if(cancellation_)cancellation_->store(true);
+    upload_.reset();
+    if(task_.mode==Mode::kPush&&!file_.isEmpty()) QFile::remove(file_);
 }
 bool PairedWholeTransfer::start(NativeSession& session,Task task,Finished done) {
     if(active()||!done||!task.file.content||!task.current||!task.current()||!session.can_paired_whole())return false;
@@ -146,6 +148,8 @@ void PairedWholeTransfer::finish(Result result) {
     timeout_.stop();
     if(cancellation_)cancellation_->store(true);
     session_.clear(); request_.clear();upload_.reset();download_.reset();
+    if(task_.mode==Mode::kPush&&!file_.isEmpty()) QFile::remove(file_);
+    file_.clear();
     auto callback=std::move(finished_);
     if(callback) callback(std::move(result));
 }

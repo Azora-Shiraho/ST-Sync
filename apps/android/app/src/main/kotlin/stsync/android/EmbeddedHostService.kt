@@ -35,7 +35,7 @@ class EmbeddedHostService : Service() {
             return@Handler true
         }
         if (it.what == 1) {
-            File(filesDir, "embedded/desired-state").writeText("stopped")
+            File(filesDir, "embedded/desired-state").apply { parentFile?.mkdirs(); writeText("stopped") }
             runCatching { EmbeddedNode.requestStop() }
             Handler(Looper.getMainLooper()).postDelayed({
                 stopSelf()
@@ -43,6 +43,10 @@ class EmbeddedHostService : Service() {
             }, 8000)
         } else if (it.what == 2) {
             runCatching { EmbeddedNode.requestStop() }
+            Handler(Looper.getMainLooper()).postDelayed({
+                stopSelf()
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }, 3000)
         }
         true
     })
@@ -71,7 +75,6 @@ class EmbeddedHostService : Service() {
                 stopSelf()
                 android.os.Process.killProcess(android.os.Process.myPid())
             }, 3000)
-            stopSelf()
             return START_NOT_STICKY
         }
         if (intent?.action == EmbeddedHost.ACTION_TOOL) {
@@ -114,7 +117,7 @@ class EmbeddedHostService : Service() {
         if (!started.compareAndSet(false, true)) return START_NOT_STICKY
         val root = File(filesDir, "embedded").apply { mkdirs() }
         val entry = File(root, "host.js")
-        if (!entry.isFile || File(root, "desired-state").readText() != "running") { stopSelf(); return START_NOT_STICKY }
+        if (!entry.isFile || File(root, "desired-state").takeIf { it.isFile }?.readText() != "running") { stopSelf(); return START_NOT_STICKY }
         val store = RuntimeStore(this, "embedded")
         val task = intent?.getStringExtra("task") ?: store.operation("tavern.start", "submitted")
         store.update { it.copy(generation = it.generation + 1, state = "starting", processId = android.os.Process.myPid().toLong(),

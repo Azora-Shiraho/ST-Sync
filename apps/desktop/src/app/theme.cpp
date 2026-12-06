@@ -692,6 +692,7 @@ void Theme::setColorPreset(ColorPreset preset) {
     m_colorPreset = preset;
     recompute();
     publish();
+    emit changed();
 }
 
 void Theme::recompute() {

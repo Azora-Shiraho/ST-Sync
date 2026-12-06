@@ -381,6 +381,7 @@ internal class PairedWholeFiles(private val context: Context) {
     private fun operationFolder(a: Authorization,b: Binding): File {
         check(a.safe())
         privateDirectory(area)
+        NoMediaGuard.ensureInDirectory(area)
         val job = jobFolder(a.scope, a.job).also(::privateDirectory)
         return File(job, b.id).also(::privateDirectory)
     }

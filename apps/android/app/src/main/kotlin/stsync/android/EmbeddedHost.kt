@@ -55,26 +55,32 @@ object EmbeddedHost {
         }
         require(hasher.digest().joinToString("") { "%02x".format(it) }.equals(manifest.getString("bundleDigest"), true)) { "component checksum mismatch" }
         val source = File(root, "prepare-${java.util.UUID.randomUUID()}").apply { mkdirs() }
-        ZipInputStream(context.assets.open("embedded-tavern.zip")).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                if (entry.name == "./" || entry.name == ".") continue
-                val target = File(source, entry.name)
-                require(target.canonicalPath.startsWith(source.canonicalPath + File.separator))
-                if (entry.isDirectory) target.mkdirs() else {
-                    target.parentFile?.mkdirs()
-                    target.outputStream().use { zip.copyTo(it) }
+        try {
+            ZipInputStream(context.assets.open("embedded-tavern.zip")).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    if (entry.name == "./" || entry.name == ".") continue
+                    val target = File(source, entry.name)
+                    require(target.canonicalPath.startsWith(source.canonicalPath + File.separator))
+                    if (entry.isDirectory) target.mkdirs() else {
+                        target.parentFile?.mkdirs()
+                        target.outputStream().use { zip.copyTo(it) }
+                    }
                 }
             }
-        }
-        require(File(source, "server.js").isFile && File(source, "package-lock.json").isFile) { "incomplete runtime components" }
-        CandidateRuntimeAssets.load(context).applyToStaging(source)
-        val active = File(root, "tavern")
-        val previous = File(root, "previous-${java.util.UUID.randomUUID()}")
-        if (active.exists()) require(active.renameTo(previous)) { "cannot preserve existing components" }
-        if (!source.renameTo(active)) {
-            if (previous.exists()) previous.renameTo(active)
-            error("cannot activate prepared components")
+            require(File(source, "server.js").isFile && File(source, "package-lock.json").isFile) { "incomplete runtime components" }
+            CandidateRuntimeAssets.load(context).applyToStaging(source)
+            val active = File(root, "tavern")
+            val previous = File(root, "previous-${java.util.UUID.randomUUID()}")
+            if (active.exists()) require(active.renameTo(previous)) { "cannot preserve existing components" }
+            if (!source.renameTo(active)) {
+                if (previous.exists()) previous.renameTo(active)
+                error("cannot activate prepared components")
+            }
+            runCatching { if (previous.exists()) previous.deleteRecursively() }
+        } catch (error: Throwable) {
+            runCatching { if (source.exists()) source.deleteRecursively() }
+            throw error
         }
     }
 
@@ -238,11 +244,68 @@ object EmbeddedHost {
         error("依赖准备超时，已停止相关任务")
     }
 
+    private fun sendControlMessage(context: Context, what: Int, timeoutMs: Long = 3_000L): Boolean {
+        val appContext = context.applicationContext
+        val unbound = java.util.concurrent.atomic.AtomicBoolean(false)
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        lateinit var connection: ServiceConnection
+        val timeout = Runnable {
+            if (unbound.compareAndSet(false, true)) {
+                runCatching { appContext.unbindService(connection) }
+            }
+        }
+        connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                mainHandler.removeCallbacks(timeout)
+                try {
+                    android.os.Messenger(binder).send(android.os.Message.obtain(null, what))
+                } catch (_: Exception) {
+                } finally {
+                    if (unbound.compareAndSet(false, true)) {
+                        runCatching { appContext.unbindService(this) }
+                    }
+                }
+            }
+            override fun onServiceDisconnected(name: ComponentName) {
+                mainHandler.removeCallbacks(timeout)
+                if (unbound.compareAndSet(false, true)) {
+                    runCatching { appContext.unbindService(this) }
+                }
+            }
+            override fun onNullBinding(name: ComponentName) {
+                mainHandler.removeCallbacks(timeout)
+                if (unbound.compareAndSet(false, true)) {
+                    runCatching { appContext.unbindService(this) }
+                }
+            }
+            override fun onBindingDied(name: ComponentName) {
+                mainHandler.removeCallbacks(timeout)
+                if (unbound.compareAndSet(false, true)) {
+                    runCatching { appContext.unbindService(this) }
+                }
+            }
+        }
+        val bound = runCatching {
+            appContext.bindService(Intent(appContext, EmbeddedHostService::class.java), connection, 0)
+        }.getOrDefault(false)
+        if (!bound) {
+            if (unbound.compareAndSet(false, true)) {
+                runCatching { appContext.unbindService(connection) }
+            }
+            return false
+        }
+        mainHandler.postDelayed(timeout, timeoutMs)
+        return true
+    }
+
     fun cancelTool(context: Context) {
-        runCatching {
-            context.startService(Intent(context, EmbeddedHostService::class.java).setAction(ACTION_CANCEL_TOOL))
-        }.onFailure { err ->
-            AppLogStore.record(context, "EmbeddedHost", AppLogLevel.WARNING, "cancelTool 启动取消服务失败: ${err.message}")
+        val manager = context.getSystemService(android.app.ActivityManager::class.java)
+        val alive = manager?.runningAppProcesses.orEmpty().any {
+            it.uid == android.os.Process.myUid() && it.processName == "${context.packageName}:tavern"
+        }
+        if (!alive) return
+        if (!sendControlMessage(context, 2)) {
+            AppLogStore.record(context, "EmbeddedHost", AppLogLevel.WARNING, "cancelTool 绑定取消服务失败")
         }
     }
 
@@ -435,14 +498,7 @@ object EmbeddedHost {
             store.update { it.copy(state = "stopped", processId = null, processStartTicks = "", httpReady = false) }
             return
         }
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                try { android.os.Messenger(binder).send(android.os.Message.obtain(null, 1)) }
-                finally { context.unbindService(this) }
-            }
-            override fun onServiceDisconnected(name: ComponentName) = Unit
-        }
-        context.bindService(Intent(context, EmbeddedHostService::class.java), connection, 0)
+        sendControlMessage(context, 1)
     }
 
     fun pauseForDeployment(context: Context) {

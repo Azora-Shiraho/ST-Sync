@@ -1880,7 +1880,7 @@ void NativeConnectionDialog::refreshStagedTasks() {
                           ? QStringLiteral("%1 KB").arg(size / 1024.0, 0, 'f', 1)
                           : QStringLiteral("%1 字节").arg(record.size_bytes);
             auto* item = new QListWidgetItem(
-                QStringLiteral("%1 · %2 · 已校验").arg(record.path, size_text), m_staged_tasks);
+                QStringLiteral("%1（%2，已校验）").arg(record.path, size_text), m_staged_tasks);
             item->setData(Qt::UserRole, record.task_id);
         }
     }
@@ -1933,7 +1933,7 @@ void NativeConnectionDialog::refreshShareSection(const NativeShareMapping& mappi
     if (granted) {
         m_share_status->setText(
             QStringLiteral("共享已开启：%1").arg(QFileInfo(mapping.root_path).fileName()));
-        m_share_detail->setText(QStringLiteral("授权设备：%1 · 映射 %2 · 根 %3")
+        m_share_detail->setText(QStringLiteral("授权设备：%1，映射 %2，根 %3")
                                     .arg(device_name(), mapping.mapping_id.left(8),
                                          mapping.root_id.left(8)));
     } else {
@@ -1946,11 +1946,11 @@ void NativeConnectionDialog::refreshShareSection(const NativeShareMapping& mappi
     if (serving) {
         m_share_progress->setRange(0, 0);
         m_share_progress_label->setText(
-            QStringLiteral("手机接收中：任务 %1 · 已确认 %2 块%3")
+            QStringLiteral("手机接收中：任务 %1，已确认 %2 块%3")
                 .arg(m_session->serving_task_id().left(8))
                 .arg(m_session->serve_chunks_acked())
                 .arg(m_share_event.isEmpty() ? QString()
-                                             : QStringLiteral(" · ") + m_share_event));
+                                             : QStringLiteral("，") + m_share_event));
     } else {
         m_share_progress_label->clear();
     }
@@ -1992,15 +1992,17 @@ void NativeConnectionDialog::refreshShareSection(const NativeShareMapping& mappi
     m_query_was_pending = pending;
 }
 
-void NativeConnectionDialog::remove_peer(const QString& id, const QString& displayName) {
+void NativeConnectionDialog::remove_peer(QString id, QString displayName) {
     if (id.isEmpty()) return;
     const QString label = displayName.isEmpty() ? QStringLiteral("该设备") : displayName;
+    QPointer<NativeConnectionDialog> guard(this);
     if (QMessageBox::question(
             this, QStringLiteral("移除设备？"),
             QStringLiteral("确定要移除「%1」吗？移除后，该设备将无法再访问或同步你的酒馆数据。").arg(label),
             QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes) {
         return;
     }
+    if (!guard) return;
     if (m_target_peer == id) {
         disconnect_node();
     }
@@ -2204,8 +2206,11 @@ void NativeConnectionDialog::transitionToStage(ViewStage nextStage) {
         anim->setEndValue(1.0);
         anim->setEasingCurve(QEasingCurve::OutCubic);
         QPointer<QWidget> target(incoming);
-        connect(anim, &QPropertyAnimation::finished, incoming, [target]() {
-            if (target) target->setGraphicsEffect(nullptr);
+        QPointer<QGraphicsOpacityEffect> effectGuard(effect);
+        connect(anim, &QPropertyAnimation::finished, incoming, [target, effectGuard]() {
+            if (target && effectGuard && target->graphicsEffect() == effectGuard) {
+                target->setGraphicsEffect(nullptr);
+            }
         });
         anim->start(QAbstractAnimation::DeleteWhenStopped);
     }
