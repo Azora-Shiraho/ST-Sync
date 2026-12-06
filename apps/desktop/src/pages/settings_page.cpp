@@ -776,6 +776,7 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     networkLayout->addWidget(m_networkSaveButton);
     m_refreshMirrorsButton = new Button(QStringLiteral("更新镜像列表"), networkActions);
     m_refreshMirrorsButton->setVariant(Button::Variant::kGhost);
+    m_refreshMirrorsButton->setIcon(Icon::kRefresh);
     connect(m_refreshMirrorsButton, &QAbstractButton::clicked, this,
             [this] { refreshMirrorsOnline(); });
     networkLayout->addWidget(m_refreshMirrorsButton);
@@ -1630,11 +1631,16 @@ void SettingsPage::refreshMirrorsOnline() {
     }
 
     m_refreshMirrorsButton->setEnabled(false);
+    m_refreshMirrorsButton->setSpinning(true);
     auto tryNext = std::make_shared<std::function<void(int)>>();
     *tryNext = [this, nam, tryNext](int index) {
         if (index >= kUrls.size()) {
             nam->deleteLater();
-            if (m_refreshMirrorsButton != nullptr) m_refreshMirrorsButton->setEnabled(true);
+            if (m_refreshMirrorsButton != nullptr) {
+                m_refreshMirrorsButton->setSpinning(false);
+                m_refreshMirrorsButton->setEnabled(true);
+                m_refreshMirrorsButton->flashFeedback(Icon::kAlert, Button::FeedbackTone::kDanger, 1800);
+            }
             ToastHost::show(this, QStringLiteral("更新镜像列表失败"),
                             QStringLiteral("无法连接到在线镜像清单，请检查网络或代理设置。"),
                             ToastTone::kWarning);
@@ -1660,7 +1666,11 @@ void SettingsPage::refreshMirrorsOnline() {
                     }
                 }
                 nam->deleteLater();
-                if (m_refreshMirrorsButton != nullptr) m_refreshMirrorsButton->setEnabled(true);
+                if (m_refreshMirrorsButton != nullptr) {
+                    m_refreshMirrorsButton->setSpinning(false);
+                    m_refreshMirrorsButton->setEnabled(true);
+                    m_refreshMirrorsButton->flashFeedback(Icon::kCheck, Button::FeedbackTone::kSuccess, 1800);
+                }
                 ToastHost::show(this, QStringLiteral("镜像列表已更新"),
                                 QStringLiteral("已同步最新的 GitHub 与 npm 镜像源列表。"),
                                 ToastTone::kSuccess);

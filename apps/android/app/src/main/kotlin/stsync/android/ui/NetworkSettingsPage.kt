@@ -1,11 +1,25 @@
 package stsync.android.ui
 
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -15,10 +29,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -161,16 +178,19 @@ object MirrorPresets {
         "${githubLabel(githubUrl)}  ${npmLabel(npmUrl)}"
 }
 
+private enum class MirrorRefreshState { Idle, Loading, Success, Error }
+
 @Composable
 fun NetworkSettingsPage(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val palette = LocalGlassPalette.current
     val scope = rememberCoroutineScope()
     val preferences = remember(context) { AppPreferences(context.applicationContext) }
 
     var catalog by remember { mutableStateOf(MirrorPresets.loadCatalog(context)) }
-    var refreshing by remember { mutableStateOf(false) }
+    var refreshState by remember { mutableStateOf(MirrorRefreshState.Idle) }
     var notice by remember { mutableStateOf("") }
 
     var selectedGithub by remember { mutableStateOf(preferences.githubMirror.trim()) }
@@ -199,28 +219,88 @@ fun NetworkSettingsPage(
         title = "网络与镜像设置",
         onBack = onBack,
         actions = {
-            GlassTextButton(
-                text = if (refreshing) "更新中…" else "更新列表",
-                enabled = !refreshing,
-                onClick = {
-                    refreshing = true
-                    notice = ""
-                    scope.launch {
-                        val result = runCatching {
-                            withContext(Dispatchers.IO) {
-                                MirrorPresets.fetchAndCacheRemote(context.applicationContext)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = refreshState != MirrorRefreshState.Loading) {
+                        refreshState = MirrorRefreshState.Loading
+                        notice = ""
+                        scope.launch {
+                            val result = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    MirrorPresets.fetchAndCacheRemote(context.applicationContext)
+                                }
+                            }
+                            result.onSuccess { updated ->
+                                catalog = updated
+                                refreshState = MirrorRefreshState.Success
+                                notice = "已从在线清单更新镜像列表（版本 ${updated.updatedAt}）。"
+                                delay(1800)
+                                if (refreshState == MirrorRefreshState.Success) {
+                                    refreshState = MirrorRefreshState.Idle
+                                }
+                            }.onFailure { err ->
+                                refreshState = MirrorRefreshState.Error
+                                notice = err.message ?: "更新镜像列表失败，请稍后重试。"
+                                delay(2000)
+                                if (refreshState == MirrorRefreshState.Error) {
+                                    refreshState = MirrorRefreshState.Idle
+                                }
                             }
                         }
-                        refreshing = false
-                        result.onSuccess { updated ->
-                            catalog = updated
-                            notice = "已从在线清单更新镜像列表（版本 ${updated.updatedAt}）。"
-                        }.onFailure { err ->
-                            notice = err.message ?: "更新镜像列表失败，请稍后重试。"
-                        }
                     }
-                },
-            )
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AnimatedContent(
+                    targetState = refreshState,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.72f)) togetherWith
+                            (fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.72f))
+                    },
+                    label = "mirror-refresh-icon",
+                ) { state ->
+                    when (state) {
+                        MirrorRefreshState.Idle -> SharedIcon(
+                            SharedIconId.Refresh,
+                            palette.accent,
+                            size = 16.dp,
+                        )
+                        MirrorRefreshState.Loading -> CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.accent,
+                        )
+                        MirrorRefreshState.Success -> SharedIcon(
+                            SharedIconId.Check,
+                            palette.success,
+                            size = 16.dp,
+                        )
+                        MirrorRefreshState.Error -> SharedIcon(
+                            SharedIconId.Alert,
+                            palette.danger,
+                            size = 16.dp,
+                        )
+                    }
+                }
+                val actionColor = when (refreshState) {
+                    MirrorRefreshState.Success -> palette.success
+                    MirrorRefreshState.Error -> palette.danger
+                    else -> palette.accent
+                }
+                val actionText = when (refreshState) {
+                    MirrorRefreshState.Idle -> "更新列表"
+                    MirrorRefreshState.Loading -> "更新中"
+                    MirrorRefreshState.Success -> "已更新"
+                    MirrorRefreshState.Error -> "失败"
+                }
+                Text(
+                    text = actionText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = actionColor,
+                )
+            }
         },
     ) {
         if (notice.isNotBlank()) {
