@@ -1704,9 +1704,12 @@ void NativeSession::poll_bootstrap() {
                 sizeText = QStringLiteral("%1 B").arg(scannedBytes);
             }
             const QString scannedEntries = page["scanned_entries"].toString();
-            const QString captureText = scannedEntries == QStringLiteral("0")
-                ? QStringLiteral("正在打包酒馆资料：%1").arg(sizeText)
-                : QStringLiteral("正在准备资料：已扫描 %1 项，%2").arg(scannedEntries, sizeText);
+            const bool noEntriesYet = scannedEntries.isEmpty() || scannedEntries == QStringLiteral("0");
+            const QString captureText = (noEntriesYet && scannedBytes == 0)
+                ? QStringLiteral("正在扫描酒馆目录…")
+                : noEntriesYet
+                    ? QStringLiteral("正在打包酒馆资料：%1").arg(sizeText)
+                    : QStringLiteral("正在准备资料：已扫描 %1 项，%2").arg(scannedEntries, sizeText);
             m_stopped_observer(QStringLiteral("capturing"), true, captureText, -1);
 
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
