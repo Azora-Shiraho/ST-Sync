@@ -243,7 +243,7 @@ class AndroidSetupManager(private val context: Context) {
 
     fun createGithubUpdate(mirror: String, npmRegistry: String, allowLocalChanges: Boolean = false) = create(
         source = "github", operation = "update", mirror = mirror.trim(), npmRegistry = npmRegistry.trim(),
-        allowLocalChanges = allowLocalChanges,
+        allowLocalChanges = allowLocalChanges, keepRecoveryPoint = false,
     )
 
     private fun create(
@@ -257,11 +257,12 @@ class AndroidSetupManager(private val context: Context) {
         mirror: String = "",
         npmRegistry: String = "",
         allowLocalChanges: Boolean = false,
+        keepRecoveryPoint: Boolean = true,
     ): SetupTask = store.create(SetupTask(
         id = UUID.randomUUID().toString(), source = source, operation = operation, state = "queued",
         stage = "queued", detail = "等待开始", sourceUri = sourceUri, sourcePath = sourcePath,
         peerId = peerId, mappingId = mappingId, rootId = rootId, mirror = mirror, npmRegistry = npmRegistry,
-        allowLocalChanges = allowLocalChanges,
+        allowLocalChanges = allowLocalChanges, keepRecoveryPoint = keepRecoveryPoint,
     ))
 
     fun cancel(id: String) { store.update(id) { it.copy(cancelRequested = true, detail = "正在取消") } }
@@ -1470,7 +1471,7 @@ class AndroidSetupManager(private val context: Context) {
         private val setupMutex = Mutex()
         private const val MAX_IMPORT_FILES = 100_000
         private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024 * 1024
-        val UPDATEABLE_SOURCES = setOf("github", "computer", "folder", "archive")
+        val UPDATEABLE_SOURCES = setOf("github", "bundled", "folder", "archive")
         private val SKIP_DIRECTORIES = setOf(".git", "node_modules", ".stsync", "logs", ".cache", "npm-cache")
         private val SNAPSHOT_IGNORES = SKIP_DIRECTORIES + setOf("data", "backups", "runtime.log", ".npm", ".stsync-dependencies-ready")
     }

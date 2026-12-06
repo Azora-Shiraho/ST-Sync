@@ -377,7 +377,7 @@ internal fun FirstSetupPage(
                                 RowDivider()
                                 ListRow(
                                     title = "安装方式",
-                                    subtitle = "离线解压并准备运行环境",
+                                    subtitle = "纯离线解压安装包内置酒馆，无需联网",
                                 )
                             }
                         }

@@ -71,13 +71,39 @@ object EmbeddedHost {
             require(File(source, "server.js").isFile && File(source, "package-lock.json").isFile) { "incomplete runtime components" }
             CandidateRuntimeAssets.load(context).applyToStaging(source)
             val active = File(root, "tavern")
-            val previous = File(root, "previous-${java.util.UUID.randomUUID()}")
-            if (active.exists()) require(active.renameTo(previous)) { "cannot preserve existing components" }
+            val prevInstance = RuntimeStore(context, "embedded").instance()
+            val recoveryId = java.util.UUID.randomUUID().toString()
+            val recoveryDir = File(root, "recovery/$recoveryId")
+            val previousTavern = File(recoveryDir, "tavern")
+            var savedRecovery = false
+            if (active.exists()) {
+                require(recoveryDir.mkdirs() || recoveryDir.isDirectory) { "cannot create recovery directory" }
+                val prevData = prevInstance.dataRoot.takeIf { it.isNotBlank() }?.let(::File)
+                val recoveryData = File(recoveryDir, "data")
+                if (prevData != null && prevData.isDirectory) {
+                    runCatching { prevData.copyRecursively(recoveryData, overwrite = true) }
+                }
+                File(recoveryDir, "runtime.json").writeText(
+                    org.json.JSONObject()
+                        .put("source", prevInstance.source)
+                        .put("commit", prevInstance.commit)
+                        .put("version", prevInstance.version)
+                        .put("dataRoot", recoveryData.absolutePath)
+                        .put("fullBackup", true)
+                        .put("accessUri", prevInstance.accessUri)
+                        .put("installPath", prevInstance.installPath)
+                        .toString(),
+                )
+                require(active.renameTo(previousTavern)) { "cannot preserve existing components" }
+                savedRecovery = true
+            }
             if (!source.renameTo(active)) {
-                if (previous.exists()) previous.renameTo(active)
+                if (savedRecovery && previousTavern.exists()) {
+                    previousTavern.renameTo(active)
+                    runCatching { recoveryDir.deleteRecursively() }
+                }
                 error("cannot activate prepared components")
             }
-            runCatching { if (previous.exists()) previous.deleteRecursively() }
         } catch (error: Throwable) {
             runCatching { if (source.exists()) source.deleteRecursively() }
             throw error
