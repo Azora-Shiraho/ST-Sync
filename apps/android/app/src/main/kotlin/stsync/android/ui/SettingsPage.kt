@@ -162,7 +162,6 @@ fun AdvancedSettingsPage(
                 },
             )
         }
-        SectionCaption("开启「无排除完整同步」后，作为同步主机时会包含缓存、缩略图与隐藏文件。")
 
         SectionHeader("日志")
         ListGroup {
