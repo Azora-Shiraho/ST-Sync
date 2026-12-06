@@ -706,9 +706,13 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
         QStringLiteral("网络与下载源"), QString(), nullptr, card));
 
     m_sourceBox = new QComboBox(card);
-    m_sourceBox->addItem(QStringLiteral("官方源"));
-    m_sourceBox->addItem(QStringLiteral("Gitee 镜像"));
-    m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"));
+    m_sourceBox->addItem(QStringLiteral("GitHub 官方源"), QStringLiteral("official"));
+    m_sourceBox->addItem(QStringLiteral("Gitee 镜像"), QStringLiteral("mirror"));
+    m_sourceBox->addItem(QStringLiteral("GHFast 镜像加速"),
+                         QStringLiteral("https://ghfast.top/https://github.com/SillyTavern/SillyTavern.git"));
+    m_sourceBox->addItem(QStringLiteral("GH-Proxy 镜像加速"),
+                         QStringLiteral("https://gh-proxy.com/https://github.com/SillyTavern/SillyTavern.git"));
+    m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"), QStringLiteral("__custom__"));
     m_sourceBox->setFixedWidth(controlWidth);
     body->addWidget(settingRow(QStringLiteral("下载源"), QString(), m_sourceBox, card));
 
@@ -783,7 +787,7 @@ void SettingsPage::setOnboardingReady(bool ready) {
 
 void SettingsPage::updateSourceVisibility() {
     // Hiding a field must not destroy its unsaved draft.
-    const bool custom = m_sourceBox->currentIndex() == 2;
+    const bool custom = m_sourceBox->currentData().toString() == QLatin1String("__custom__");
     m_gitAddressRow->setVisible(custom);
     const bool customNpm = m_npmBox != nullptr && m_npmBox->currentData().toString() == QLatin1String("__custom__");
     if (m_npmAddressRow != nullptr) {
@@ -1295,11 +1299,29 @@ void SettingsPage::syncFromSettings() {
     if (m_fullUnfilteredSyncSwitch != nullptr) {
         m_fullUnfilteredSyncSwitch->setChecked(settings.fullUnfilteredSync());
     }
-    m_sourceBox->setCurrentIndex(settings.downloadSource() == QLatin1String("mirror")   ? 1
-                                 : settings.downloadSource() == QLatin1String("custom") ? 2
-                                                                                        : 0);
+    const QString savedSource = settings.downloadSource();
+    const QString savedGitMirror = settings.gitMirror().trimmed();
+    if (savedSource == QLatin1String("mirror")) {
+        m_sourceBox->setCurrentIndex(1);
+    } else if (savedSource == QLatin1String("custom")) {
+        int matchedSource = -1;
+        for (int i = 0; i < m_sourceBox->count(); ++i) {
+            const QString val = m_sourceBox->itemData(i).toString();
+            if (val.startsWith(QLatin1String("http")) && val.compare(savedGitMirror, Qt::CaseInsensitive) == 0) {
+                matchedSource = i;
+                break;
+            }
+        }
+        if (matchedSource >= 0) {
+            m_sourceBox->setCurrentIndex(matchedSource);
+        } else {
+            m_sourceBox->setCurrentIndex(m_sourceBox->count() - 1);
+        }
+    } else {
+        m_sourceBox->setCurrentIndex(0);
+    }
     m_proxyEdit->setText(settings.proxy());
-    if (!m_gitAddressEdit->isModified()) m_gitAddressEdit->setText(settings.gitMirror());
+    if (!m_gitAddressEdit->isModified()) m_gitAddressEdit->setText(savedGitMirror);
     if (m_npmBox != nullptr) {
         const QString savedNpm = settings.npmRegistry().trimmed();
         int matched = -1;
@@ -1368,9 +1390,12 @@ void SettingsPage::saveProfile() {
 }
 
 bool SettingsPage::saveNetworkSettings() {
-    const int source = m_sourceBox->currentIndex();
-    const QString gitAddress = m_gitAddressEdit->text().trimmed();
-    if (source == 2 && gitAddress.isEmpty()) {
+    const QString sourceData = m_sourceBox->currentData().toString();
+    const bool customGit = sourceData == QLatin1String("__custom__");
+    const bool presetUrlMirror = sourceData.startsWith(QLatin1String("http"));
+    const QString gitAddress = customGit ? m_gitAddressEdit->text().trimmed()
+                                         : (presetUrlMirror ? sourceData : QString());
+    if (customGit && gitAddress.isEmpty()) {
         m_networkError->setText(QStringLiteral("请输入自定义 Git 仓库地址。"));
         m_networkError->show();
         m_gitAddressEdit->setFocus();
@@ -1398,16 +1423,16 @@ bool SettingsPage::saveNetworkSettings() {
     m_networkError->hide();
 
     AppSettings& settings = AppSettings::instance();
-    settings.setDownloadSource(source == 1   ? QStringLiteral("mirror")
-                               : source == 2 ? QStringLiteral("custom")
-                                                                  : QStringLiteral("official"));
+    settings.setDownloadSource(sourceData == QLatin1String("mirror")    ? QStringLiteral("mirror")
+                               : (customGit || presetUrlMirror)          ? QStringLiteral("custom")
+                                                                         : QStringLiteral("official"));
     settings.setProxy(proxy);
     settings.setNpmRegistry(npmValue);
     if (customNpm && m_npmAddressEdit != nullptr) {
         m_npmAddressEdit->setText(npmValue);
         m_npmAddressEdit->setModified(false);
     }
-    if (source == 2) {
+    if (customGit || presetUrlMirror) {
         settings.setGitMirror(gitAddress);
         m_gitAddressEdit->setText(gitAddress);
         m_gitAddressEdit->setModified(false);
@@ -1429,11 +1454,13 @@ void SettingsPage::testConnection() {
     m_networkError->clear();
     m_networkError->hide();
 
-    const int source = m_sourceBox->currentIndex();
+    const QString sourceData = m_sourceBox->currentData().toString();
     QUrl targetUrl;
-    if (source == 1) {
+    if (sourceData == QLatin1String("mirror")) {
         targetUrl = QUrl(QStringLiteral("https://gitee.com"));
-    } else if (source == 2) {
+    } else if (sourceData.startsWith(QLatin1String("http"))) {
+        targetUrl = QUrl(sourceData);
+    } else if (sourceData == QLatin1String("__custom__")) {
         const QString custom = m_gitAddressEdit->text().trimmed();
         targetUrl = QUrl(custom);
         if (!targetUrl.isValid() || (targetUrl.scheme() != QLatin1String("http") &&
