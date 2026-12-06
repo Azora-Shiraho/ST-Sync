@@ -450,6 +450,7 @@ class MainActivity : ComponentActivity() {
                                             onBack = { pop(settingsStack) },
                                         )
                                         "storage" -> StorageManagementPage(
+                                            node = node,
                                             onBack = { pop(settingsStack) },
                                             onDeleteTavernInstance = {
                                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

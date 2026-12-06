@@ -1,25 +1,40 @@
 package stsync.android.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import stsync.android.AndroidSetupManager
+import stsync.android.InstanceBootstrapStore
 import stsync.android.NativeInbox
+import stsync.android.NativeNode
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -28,29 +43,76 @@ import java.util.Locale
 private data class TavernRecoveryPoint(
     val id: String,
     val directory: File,
+    val tavernDir: File,
     val version: String,
+    val source: String,
+    val dataRoot: String,
     val modifiedAt: Long,
     val sizeBytes: Long,
     val hasPendingSwitch: Boolean,
 )
 
-private fun hasPendingSwitchMarker(dir: File): Boolean =
-    dir.listFiles()?.any { it.name.startsWith("pending.json") } == true
+private data class ManagedTransferItem(
+    val id: String,
+    val title: String,
+    val category: String,
+    val sourceDevice: String,
+    val statusText: String,
+    val file: File,
+    val modifiedAt: Long,
+    val fileCount: Int,
+    val sizeBytes: Long,
+)
 
-private fun directorySizeBytes(file: File): Long {
-    if (!file.exists()) return 0L
-    if (file.isFile) return file.length()
+private data class ManagedLogItem(
+    val id: String,
+    val title: String,
+    val category: String,
+    val file: File,
+    val modifiedAt: Long,
+    val sizeBytes: Long,
+)
+
+private sealed interface StorageRoute {
+    data object Overview : StorageRoute
+    data object RecoveryList : StorageRoute
+    data class RecoveryDetail(val point: TavernRecoveryPoint) : StorageRoute
+    data object TransferList : StorageRoute
+    data class TransferDetail(val item: ManagedTransferItem) : StorageRoute
+    data object LogsList : StorageRoute
+    data class LogDetail(val item: ManagedLogItem) : StorageRoute
+}
+
+private fun hasPendingSwitchMarker(directory: File): Boolean =
+    directory.listFiles()?.any { it.name.startsWith("pending.json") } == true
+
+private fun dirStats(file: File): Pair<Int, Long> {
+    if (!file.exists()) return 0 to 0L
+    if (file.isFile) return 1 to file.length()
+    var count = 0
     var total = 0L
     val stack = ArrayDeque<File>()
     stack.add(file)
     while (stack.isNotEmpty()) {
         val current = stack.removeLast()
         current.listFiles()?.forEach { child ->
-            if (child.isFile) total += child.length()
-            else if (child.isDirectory) stack.add(child)
+            if (child.isFile) {
+                count++
+                total += child.length()
+            } else if (child.isDirectory) {
+                stack.add(child)
+            }
         }
     }
-    return total
+    return count to total
+}
+
+private fun friendlySourceName(source: String): String = when (source) {
+    "github" -> "在线下载"
+    "bootstrap", "computer" -> "电脑迁移"
+    "folder" -> "本地目录导入"
+    "bundled" -> "随包内置"
+    else -> if (source.isBlank()) "本地酒馆" else source
 }
 
 private fun loadRecoveryPoints(filesDir: File): List<TavernRecoveryPoint> {
@@ -59,16 +121,20 @@ private fun loadRecoveryPoints(filesDir: File): List<TavernRecoveryPoint> {
     return recoveryRoot.listFiles()
         ?.filter { it.isDirectory && (File(it, "tavern").exists() || File(it, "runtime.json").isFile) }
         ?.map { dir ->
-            val version = runCatching {
+            val metaObj = runCatching {
                 val metaFile = File(dir, "runtime.json")
-                if (metaFile.isFile) JSONObject(metaFile.readText()).optString("version") else ""
-            }.getOrDefault("")
+                if (metaFile.isFile) JSONObject(metaFile.readText()) else JSONObject()
+            }.getOrDefault(JSONObject())
+            val (_, bytes) = dirStats(dir)
             TavernRecoveryPoint(
                 id = dir.name,
                 directory = dir,
-                version = version,
+                tavernDir = File(dir, "tavern"),
+                version = metaObj.optString("version"),
+                source = metaObj.optString("source"),
+                dataRoot = metaObj.optString("dataRoot"),
                 modifiedAt = dir.lastModified(),
-                sizeBytes = directorySizeBytes(dir),
+                sizeBytes = bytes,
                 hasPendingSwitch = hasPendingSwitchMarker(dir),
             )
         }
@@ -76,8 +142,145 @@ private fun loadRecoveryPoints(filesDir: File): List<TavernRecoveryPoint> {
         .orEmpty()
 }
 
+private fun loadTransferItems(context: android.content.Context, node: NativeNode?): List<ManagedTransferItem> {
+    val filesDir = context.filesDir
+    val results = mutableListOf<ManagedTransferItem>()
+
+    // 1) Instance bootstrap packages (every dir under instance-bootstrap/, never hidden)
+    val summariesByKey = runCatching {
+        InstanceBootstrapStore(context).use { store ->
+            store.readRecentJobsPreserving(128).associateBy { job ->
+                stsync.android.BootstrapFiles.isolatedJobName(job.peerId, job.jobId)
+            }
+        }
+    }.getOrDefault(emptyMap())
+
+    val bootstrapRoot = File(filesDir, "instance-bootstrap")
+    if (bootstrapRoot.isDirectory) {
+        bootstrapRoot.listFiles()
+            ?.filter { it.name != ".nomedia" }
+            ?.forEach { entry ->
+                val summary = summariesByKey[entry.name]
+                val (count, bytes) = dirStats(entry)
+                val peerName = summary?.peerId?.takeIf { it.isNotBlank() }?.let { pid ->
+                    node?.peerName(pid) ?: pid.take(12)
+                } ?: "未知电脑"
+                val statusLabel = when (summary?.state) {
+                    "ready_for_import" -> "已校验，可导入"
+                    "imported", "completed" -> "已导入"
+                    "failed" -> "未完成"
+                    "cancelled" -> "已取消"
+                    "interrupted" -> "已中断"
+                    else -> "电脑迁移包"
+                }
+                results += ManagedTransferItem(
+                    id = "bootstrap:${entry.name}",
+                    title = if (summary != null) "电脑迁移包" else entry.name,
+                    category = "电脑整包迁移",
+                    sourceDevice = peerName,
+                    statusText = statusLabel,
+                    file = entry,
+                    modifiedAt = entry.lastModified(),
+                    fileCount = count,
+                    sizeBytes = bytes,
+                )
+            }
+    }
+
+    // 2) Direct received files under receive/
+    val receiveRoot = File(filesDir, "receive")
+    if (receiveRoot.isDirectory) {
+        receiveRoot.listFiles()
+            ?.filter { it.name != ".nomedia" }
+            ?.forEach { entry ->
+                val (count, bytes) = dirStats(entry)
+                results += ManagedTransferItem(
+                    id = "receive:${entry.name}",
+                    title = entry.name,
+                    category = "单向接收文件",
+                    sourceDevice = "已配对电脑",
+                    statusText = "已接收",
+                    file = entry,
+                    modifiedAt = entry.lastModified(),
+                    fileCount = count,
+                    sizeBytes = bytes,
+                )
+            }
+    }
+
+    // 3) Paired whole-files sync staging under paired-whole-files-v1/
+    val pairedRoot = File(filesDir, "paired-whole-files-v1")
+    if (pairedRoot.isDirectory) {
+        pairedRoot.listFiles()
+            ?.filter { it.name != ".nomedia" }
+            ?.forEach { entry ->
+                val (count, bytes) = dirStats(entry)
+                results += ManagedTransferItem(
+                    id = "paired:${entry.name}",
+                    title = entry.name,
+                    category = "双向同步暂存",
+                    sourceDevice = "已配对电脑",
+                    statusText = "同步缓存",
+                    file = entry,
+                    modifiedAt = entry.lastModified(),
+                    fileCount = count,
+                    sizeBytes = bytes,
+                )
+            }
+    }
+
+    return results.sortedByDescending { it.modifiedAt }
+}
+
+private fun loadLogItems(filesDir: File): List<ManagedLogItem> {
+    val items = mutableListOf<ManagedLogItem>()
+    val candidates = listOf(
+        Triple(File(filesDir, "embedded/runtime.log"), "酒馆运行日志", "运行日志"),
+        Triple(File(filesDir, "setup/tasks.json"), "安装与更新记录", "安装记录"),
+        Triple(File(filesDir, "embedded/runtime-tasks.json"), "运行状态记录", "运行记录"),
+    )
+    candidates.forEach { (file, title, category) ->
+        if (file.isFile) {
+            items += ManagedLogItem(
+                id = file.absolutePath,
+                title = title,
+                category = category,
+                file = file,
+                modifiedAt = file.lastModified(),
+                sizeBytes = file.length(),
+            )
+        }
+    }
+    val logsDir = File(filesDir, "logs")
+    if (logsDir.isDirectory) {
+        logsDir.listFiles()?.filter { it.isFile }?.forEach { file ->
+            items += ManagedLogItem(
+                id = file.absolutePath,
+                title = file.name,
+                category = "应用日志",
+                file = file,
+                modifiedAt = file.lastModified(),
+                sizeBytes = file.length(),
+            )
+        }
+    }
+    return items.sortedByDescending { it.modifiedAt }
+}
+
+private fun readLogPreview(file: File, maxBytes: Int = 4096): String = runCatching {
+    if (!file.isFile) return ""
+    val len = file.length()
+    if (len <= 0L) return "（文件为空）"
+    file.inputStream().use { input ->
+        if (len > maxBytes) input.skip(len - maxBytes)
+        val text = input.readBytes().toString(Charsets.UTF_8).trim()
+        if (len > maxBytes) "…（仅显示末尾内容）\n\n$text" else text
+    }
+}.getOrDefault("无法读取日志内容")
+
 @Composable
 fun StorageManagementPage(
+    node: NativeNode? = null,
     onBack: () -> Unit,
     onDeleteTavernInstance: (suspend () -> String)? = null,
     onDeleteAllSyncFiles: (suspend () -> String)? = null,
@@ -85,188 +288,549 @@ fun StorageManagementPage(
     val context = LocalContext.current
     val palette = LocalGlassPalette.current
     val scope = rememberCoroutineScope()
+    val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+
+    val routeStack = remember { mutableStateListOf<StorageRoute>(StorageRoute.Overview) }
+    val currentRoute = routeStack.lastOrNull() ?: StorageRoute.Overview
+
     var reloadEpoch by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var recoveryPoints by remember { mutableStateOf<List<TavernRecoveryPoint>>(emptyList()) }
-    var confirmAction by remember { mutableStateOf<String?>(null) }
-    var confirmDeletePoint by remember { mutableStateOf<TavernRecoveryPoint?>(null) }
-    var actionNoticeTitle by remember { mutableStateOf("已完成") }
+    var transferItems by remember { mutableStateOf<List<ManagedTransferItem>>(emptyList()) }
+    var logItems by remember { mutableStateOf<List<ManagedLogItem>>(emptyList()) }
     var actionNotice by remember { mutableStateOf("") }
+
+    var confirmDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var confirmDanger by remember { mutableStateOf(true) }
+    var confirmActionLabel by remember { mutableStateOf("确认删除") }
+    var pendingConfirmBlock by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun popRoute() {
+        actionNotice = ""
+        if (routeStack.size > 1) {
+            routeStack.removeAt(routeStack.lastIndex)
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler(enabled = routeStack.size > 1) { popRoute() }
 
     LaunchedEffect(reloadEpoch) {
         loading = true
-        recoveryPoints = withContext(Dispatchers.IO) {
-            loadRecoveryPoints(context.filesDir)
+        val (rec, transfers, logs) = withContext(Dispatchers.IO) {
+            Triple(
+                loadRecoveryPoints(context.filesDir),
+                loadTransferItems(context.applicationContext, node),
+                loadLogItems(context.filesDir),
+            )
         }
+        recoveryPoints = rec
+        transferItems = transfers
+        logItems = logs
         loading = false
     }
 
-    val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+    fun askConfirm(
+        title: String,
+        message: String,
+        actionLabel: String = "确认删除",
+        danger: Boolean = true,
+        onConfirm: () -> Unit,
+    ) {
+        confirmDialog = title to message
+        confirmActionLabel = actionLabel
+        confirmDanger = danger
+        pendingConfirmBlock = onConfirm
+    }
 
-    GlassScaffold(title = "数据与存储管理", onBack = onBack) {
-        SectionHeader("酒馆还原点")
-        ListGroup {
-            if (loading) {
-                ListRow(
-                    title = "正在扫描还原点…",
-                    subtitle = "正在读取本地备份与占用空间",
-                )
-            } else if (recoveryPoints.isEmpty()) {
-                ListRow(
-                    title = "暂无还原点",
-                    subtitle = "更换或更新酒馆时会自动在此保留旧版备份",
-                )
-            } else {
-                recoveryPoints.forEachIndexed { index, point ->
-                    if (index > 0) RowDivider()
-                    val title = if (point.version.isNotBlank()) "酒馆 ${point.version}" else "旧版备份"
-                    val timeStr = if (point.modifiedAt > 0L) dateFormat.format(Date(point.modifiedAt)) else ""
-                    val sizeStr = NativeInbox.formatBytes(point.sizeBytes)
-                    val baseSubtitle = if (timeStr.isNotEmpty()) "$timeStr  $sizeStr" else sizeStr
-                    val subtitle = if (point.hasPendingSwitch) "$baseSubtitle（未完成切换保护中）" else baseSubtitle
+    when (val route = currentRoute) {
+        StorageRoute.Overview -> {
+            val recoveryTotal = recoveryPoints.sumOf { it.sizeBytes }
+            val transferTotal = transferItems.sumOf { it.sizeBytes }
+            val logTotal = logItems.sumOf { it.sizeBytes }
+
+            GlassScaffold(title = "数据与存储管理", onBack = onBack) {
+                SectionHeader("分类管理")
+                ListGroup {
                     ListRow(
-                        title = title,
-                        subtitle = subtitle,
-                        danger = !point.hasPendingSwitch,
-                        onClick = if (busy) null else ({
-                            if (point.hasPendingSwitch) {
-                                actionNoticeTitle = "无法删除"
-                                actionNotice = "该还原点关联未完成的版本切换，请先在安装任务中完成恢复后再删除。"
-                            } else {
-                                confirmDeletePoint = point
+                        title = "酒馆还原点",
+                        subtitle = if (loading) "正在统计…"
+                        else if (recoveryPoints.isEmpty()) "暂无还原点"
+                        else "${recoveryPoints.size} 个  ${NativeInbox.formatBytes(recoveryTotal)}",
+                        onClick = { routeStack.add(StorageRoute.RecoveryList) },
+                        trailing = { TrailingChevron() },
+                    )
+                    RowDivider()
+                    ListRow(
+                        title = "电脑传输的文件",
+                        subtitle = if (loading) "正在统计…"
+                        else if (transferItems.isEmpty()) "暂无传输文件"
+                        else "${transferItems.size} 项  ${NativeInbox.formatBytes(transferTotal)}",
+                        onClick = { routeStack.add(StorageRoute.TransferList) },
+                        trailing = { TrailingChevron() },
+                    )
+                    RowDivider()
+                    ListRow(
+                        title = "运行与安装日志",
+                        subtitle = if (loading) "正在统计…"
+                        else if (logItems.isEmpty()) "暂无日志文件"
+                        else "${logItems.size} 项  ${NativeInbox.formatBytes(logTotal)}",
+                        onClick = { routeStack.add(StorageRoute.LogsList) },
+                        trailing = { TrailingChevron() },
+                    )
+                }
+
+                if (onDeleteTavernInstance != null) {
+                    SectionHeader("高危操作")
+                    ListGroup {
+                        ListRow(
+                            title = "删除手机酒馆",
+                            subtitle = "移除手机上的酒馆程序与本地资料",
+                            danger = true,
+                            onClick = if (busy) null else ({
+                                askConfirm(
+                                    title = "删除手机酒馆？",
+                                    message = "将停止运行中的酒馆并永久删除手机上的酒馆程序、角色卡与配置，无法恢复。",
+                                ) {
+                                    busy = true
+                                    scope.launch {
+                                        val msg = runCatching {
+                                            withContext(Dispatchers.IO) { onDeleteTavernInstance.invoke() }
+                                        }.getOrElse { it.message ?: "删除失败，请重试。" }
+                                        busy = false
+                                        actionNotice = msg
+                                        reloadEpoch++
+                                    }
+                                }
+                            }),
+                        )
+                    }
+                }
+
+                if (actionNotice.isNotBlank()) {
+                    SetupNotice("提示", actionNotice, onDismiss = { actionNotice = "" })
+                }
+            }
+        }
+
+        StorageRoute.RecoveryList -> {
+            GlassScaffold(title = "酒馆还原点", onBack = ::popRoute) {
+                SectionHeader("已保存的还原点")
+                ListGroup {
+                    if (loading) {
+                        ListRow(title = "正在加载还原点…")
+                    } else if (recoveryPoints.isEmpty()) {
+                        ListRow(title = "暂无还原点")
+                    } else {
+                        recoveryPoints.forEachIndexed { index, point ->
+                            if (index > 0) RowDivider()
+                            val title = if (point.version.isNotBlank()) "酒馆 ${point.version}" else "旧版酒馆"
+                            val timeStr = if (point.modifiedAt > 0L) dateFormat.format(Date(point.modifiedAt)) else ""
+                            val sizeStr = NativeInbox.formatBytes(point.sizeBytes)
+                            ListRow(
+                                title = title,
+                                subtitle = if (timeStr.isNotEmpty()) "$timeStr  $sizeStr" else sizeStr,
+                                onClick = { routeStack.add(StorageRoute.RecoveryDetail(point)) },
+                                trailing = { TrailingChevron() },
+                            )
+                        }
+                    }
+                }
+
+                if (actionNotice.isNotBlank()) {
+                    SetupNotice("提示", actionNotice, onDismiss = { actionNotice = "" })
+                }
+
+                if (recoveryPoints.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    ListGroup {
+                        ListRow(
+                            title = "删除全部还原点",
+                            danger = true,
+                            onClick = if (busy) null else ({
+                                val totalBytes = recoveryPoints.sumOf { it.sizeBytes }
+                                askConfirm(
+                                    title = "删除全部还原点？",
+                                    message = "将永久删除全部 ${recoveryPoints.size} 个旧版酒馆还原点（释放约 ${NativeInbox.formatBytes(totalBytes)}），删除后无法再通过还原点回退。",
+                                ) {
+                                    busy = true
+                                    scope.launch {
+                                        val (deleted, skipped) = withContext(Dispatchers.IO) {
+                                            var del = 0
+                                            var skip = 0
+                                            recoveryPoints.forEach { p ->
+                                                if (hasPendingSwitchMarker(p.directory)) {
+                                                    skip++
+                                                } else if (runCatching { p.directory.deleteRecursively() }.getOrDefault(false)) {
+                                                    del++
+                                                }
+                                            }
+                                            del to skip
+                                        }
+                                        busy = false
+                                        actionNotice = if (skipped > 0) {
+                                            "已删除 $deleted 个还原点，保留了 $skipped 个切换中的保护记录。"
+                                        } else {
+                                            "已删除全部 $deleted 个还原点。"
+                                        }
+                                        reloadEpoch++
+                                    }
+                                }
+                            }),
+                        )
+                    }
+                }
+            }
+        }
+
+        is StorageRoute.RecoveryDetail -> {
+            val point = route.point
+            val canRestore = !busy && !point.hasPendingSwitch && File(point.tavernDir, "server.js").isFile
+            GlassScaffold(title = "还原点详情", onBack = ::popRoute) {
+                SectionHeader("详细信息")
+                ListGroup {
+                    ListRow(
+                        title = "酒馆版本",
+                        subtitle = point.version.ifBlank { "未知版本" },
+                    )
+                    RowDivider()
+                    ListRow(
+                        title = "原安装来源",
+                        subtitle = friendlySourceName(point.source),
+                    )
+                    RowDivider()
+                    ListRow(
+                        title = "创建时间",
+                        subtitle = if (point.modifiedAt > 0L) dateFormat.format(Date(point.modifiedAt)) else "未知",
+                    )
+                    RowDivider()
+                    ListRow(
+                        title = "还原点体积",
+                        subtitle = NativeInbox.formatBytes(point.sizeBytes),
+                    )
+                    if (point.hasPendingSwitch) {
+                        RowDivider()
+                        ListRow(
+                            title = "状态",
+                            subtitle = "切换恢复保护中，暂不可操作",
+                        )
+                    }
+                }
+
+                GlassPrimaryButton(
+                    text = if (busy) "正在还原…" else "还原到此版本",
+                    enabled = canRestore,
+                    onClick = {
+                        askConfirm(
+                            title = "还原到此版本？",
+                            message = "将停止当前酒馆并切换回「${point.version.ifBlank { "此旧版酒馆" }}」，当前版本会自动保存为新的还原点。",
+                            actionLabel = "确认还原",
+                            danger = false,
+                        ) {
+                            busy = true
+                            scope.launch {
+                                val result = runCatching {
+                                    AndroidSetupManager(context.applicationContext)
+                                        .restoreRecovery(point.tavernDir.absolutePath)
+                                }
+                                busy = false
+                                result.onSuccess { task ->
+                                    actionNotice = if (task.state == "succeeded") {
+                                        "已成功还原到所选酒馆版本。"
+                                    } else {
+                                        task.detail.ifBlank { "还原未完成，请稍后重试。" }
+                                    }
+                                    reloadEpoch++
+                                }.onFailure { err ->
+                                    actionNotice = err.message ?: "无法还原此版本，请重试。"
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                ListGroup {
+                    ListRow(
+                        title = "删除此还原点",
+                        danger = true,
+                        onClick = if (busy || point.hasPendingSwitch) null else ({
+                            askConfirm(
+                                title = "删除此还原点？",
+                                message = "将永久删除这份旧版酒馆备份并释放 ${NativeInbox.formatBytes(point.sizeBytes)} 空间，无法恢复。",
+                            ) {
+                                busy = true
+                                scope.launch {
+                                    val msg = withContext(Dispatchers.IO) {
+                                        if (hasPendingSwitchMarker(point.directory)) {
+                                            "此还原点包含未完成的切换记录，暂不可删除。"
+                                        } else if (runCatching { point.directory.deleteRecursively() }.getOrDefault(false)) {
+                                            "已删除所选还原点。"
+                                        } else {
+                                            "未能删除还原点，请稍后重试。"
+                                        }
+                                    }
+                                    busy = false
+                                    reloadEpoch++
+                                    popRoute()
+                                    actionNotice = msg
+                                }
                             }
                         }),
-                        trailing = {
-                            Text(
-                                text = if (point.hasPendingSwitch) "保护中" else "删除",
-                                color = if (point.hasPendingSwitch || busy) palette.textSecondary else palette.danger,
+                    )
+                }
+
+                if (actionNotice.isNotBlank()) {
+                    SetupNotice("提示", actionNotice, onDismiss = { actionNotice = "" })
+                }
+            }
+        }
+
+        StorageRoute.TransferList -> {
+            GlassScaffold(title = "电脑传输的文件", onBack = ::popRoute) {
+                SectionHeader("本地已接收文件")
+                ListGroup {
+                    if (loading) {
+                        ListRow(title = "正在加载文件列表…")
+                    } else if (transferItems.isEmpty()) {
+                        ListRow(title = "暂无电脑传输的文件")
+                    } else {
+                        transferItems.forEachIndexed { index, item ->
+                            if (index > 0) RowDivider()
+                            val timeStr = if (item.modifiedAt > 0L) dateFormat.format(Date(item.modifiedAt)) else ""
+                            val sizeStr = NativeInbox.formatBytes(item.sizeBytes)
+                            ListRow(
+                                title = item.title,
+                                subtitle = "${item.sourceDevice}  $timeStr  $sizeStr",
+                                onClick = { routeStack.add(StorageRoute.TransferDetail(item)) },
+                                trailing = { TrailingChevron() },
                             )
-                        },
-                    )
+                        }
+                    }
+                }
+
+                if (actionNotice.isNotBlank()) {
+                    SetupNotice("提示", actionNotice, onDismiss = { actionNotice = "" })
+                }
+
+                if (transferItems.isNotEmpty() && onDeleteAllSyncFiles != null) {
+                    Spacer(Modifier.height(12.dp))
+                    ListGroup {
+                        ListRow(
+                            title = "删除全部传输文件",
+                            danger = true,
+                            onClick = if (busy) null else ({
+                                val totalBytes = transferItems.sumOf { it.sizeBytes }
+                                askConfirm(
+                                    title = "删除全部传输文件？",
+                                    message = "将永久删除全部 ${transferItems.size} 项电脑传输包、接收文件与同步缓存（释放约 ${NativeInbox.formatBytes(totalBytes)}），无法恢复。",
+                                ) {
+                                    busy = true
+                                    scope.launch {
+                                        val msg = runCatching {
+                                            withContext(Dispatchers.IO) { onDeleteAllSyncFiles.invoke() }
+                                        }.getOrElse { it.message ?: "清除失败，请重试。" }
+                                        busy = false
+                                        actionNotice = msg
+                                        reloadEpoch++
+                                    }
+                                }
+                            }),
+                        )
+                    }
                 }
             }
         }
 
-        if (onDeleteTavernInstance != null || onDeleteAllSyncFiles != null) {
-            SectionHeader("清理数据")
-            ListGroup {
-                if (onDeleteAllSyncFiles != null) {
-                    ListRow(
-                        title = "清除所有同步文件",
-                        subtitle = if (busy) "正在清理，请稍候…" else "删除迁移暂存包、同步缓存与传输记录",
-                        danger = true,
-                        onClick = if (busy) null else ({ confirmAction = "sync" }),
-                    )
-                }
-                if (onDeleteTavernInstance != null && onDeleteAllSyncFiles != null) {
+        is StorageRoute.TransferDetail -> {
+            val item = route.item
+            GlassScaffold(title = "传输文件详情", onBack = ::popRoute) {
+                SectionHeader("详细信息")
+                ListGroup {
+                    ListRow(title = "文件类型", subtitle = item.category)
                     RowDivider()
-                }
-                if (onDeleteTavernInstance != null) {
+                    ListRow(title = "来源设备", subtitle = item.sourceDevice)
+                    RowDivider()
+                    ListRow(title = "当前状态", subtitle = item.statusText)
+                    RowDivider()
                     ListRow(
-                        title = "删除手机酒馆",
-                        subtitle = if (busy) "正在清理，请稍候…" else "移除手机上的酒馆程序与本地资料",
+                        title = "接收时间",
+                        subtitle = if (item.modifiedAt > 0L) dateFormat.format(Date(item.modifiedAt)) else "未知",
+                    )
+                    RowDivider()
+                    ListRow(
+                        title = "占用空间",
+                        subtitle = "${NativeInbox.formatBytes(item.sizeBytes)}（共 ${item.fileCount} 个文件）",
+                    )
+                }
+
+                ListGroup {
+                    ListRow(
+                        title = "删除此文件",
                         danger = true,
-                        onClick = if (busy) null else ({ confirmAction = "tavern" }),
+                        onClick = if (busy) null else ({
+                            askConfirm(
+                                title = "删除此传输文件？",
+                                message = "将永久删除「${item.title}」并释放 ${NativeInbox.formatBytes(item.sizeBytes)} 空间，无法恢复。",
+                            ) {
+                                busy = true
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        runCatching { item.file.deleteRecursively() }.getOrDefault(false)
+                                    }
+                                    busy = false
+                                    reloadEpoch++
+                                    popRoute()
+                                    actionNotice = if (ok) "已删除所选传输文件。" else "未能删除该文件，请稍后重试。"
+                                }
+                            }
+                        }),
                     )
                 }
             }
         }
 
-        if (actionNotice.isNotBlank()) {
-            SetupNotice(actionNoticeTitle, actionNotice, onDismiss = { actionNotice = "" })
+        StorageRoute.LogsList -> {
+            GlassScaffold(title = "运行与安装日志", onBack = ::popRoute) {
+                SectionHeader("日志文件")
+                ListGroup {
+                    if (loading) {
+                        ListRow(title = "正在加载日志…")
+                    } else if (logItems.isEmpty()) {
+                        ListRow(title = "暂无日志文件")
+                    } else {
+                        logItems.forEachIndexed { index, item ->
+                            if (index > 0) RowDivider()
+                            val timeStr = if (item.modifiedAt > 0L) dateFormat.format(Date(item.modifiedAt)) else ""
+                            ListRow(
+                                title = item.title,
+                                subtitle = "$timeStr  ${NativeInbox.formatBytes(item.sizeBytes)}",
+                                onClick = { routeStack.add(StorageRoute.LogDetail(item)) },
+                                trailing = { TrailingChevron() },
+                            )
+                        }
+                    }
+                }
+
+                if (actionNotice.isNotBlank()) {
+                    SetupNotice("提示", actionNotice, onDismiss = { actionNotice = "" })
+                }
+
+                if (logItems.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    ListGroup {
+                        ListRow(
+                            title = "清空全部日志",
+                            danger = true,
+                            onClick = if (busy) null else ({
+                                askConfirm(
+                                    title = "清空全部日志？",
+                                    message = "将永久删除全部 ${logItems.size} 份运行日志与安装记录文件，无法恢复。",
+                                ) {
+                                    busy = true
+                                    scope.launch {
+                                        val deleted = withContext(Dispatchers.IO) {
+                                            var count = 0
+                                            logItems.forEach { log ->
+                                                if (runCatching { log.file.delete() }.getOrDefault(false)) count++
+                                            }
+                                            count
+                                        }
+                                        busy = false
+                                        actionNotice = "已清空 $deleted 份日志文件。"
+                                        reloadEpoch++
+                                    }
+                                }
+                            }),
+                        )
+                    }
+                }
+            }
+        }
+
+        is StorageRoute.LogDetail -> {
+            val item = route.item
+            var preview by remember(item.id) { mutableStateOf("正在读取…") }
+            LaunchedEffect(item.id) {
+                preview = withContext(Dispatchers.IO) { readLogPreview(item.file) }
+            }
+            GlassScaffold(title = item.title, onBack = ::popRoute) {
+                SectionHeader("文件信息")
+                ListGroup {
+                    ListRow(title = "分类", subtitle = item.category)
+                    RowDivider()
+                    ListRow(
+                        title = "更新时间",
+                        subtitle = if (item.modifiedAt > 0L) dateFormat.format(Date(item.modifiedAt)) else "未知",
+                    )
+                    RowDivider()
+                    ListRow(title = "文件大小", subtitle = NativeInbox.formatBytes(item.sizeBytes))
+                }
+
+                SectionHeader("内容预览")
+                ListGroup {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = preview,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = palette.textSecondary,
+                        )
+                    }
+                }
+
+                ListGroup {
+                    ListRow(
+                        title = "删除此日志",
+                        danger = true,
+                        onClick = if (busy) null else ({
+                            askConfirm(
+                                title = "删除此日志？",
+                                message = "将永久删除「${item.title}」，无法恢复。",
+                            ) {
+                                busy = true
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        runCatching { item.file.delete() }.getOrDefault(false)
+                                    }
+                                    busy = false
+                                    reloadEpoch++
+                                    popRoute()
+                                    actionNotice = if (ok) "已删除所选日志。" else "未能删除该日志，请稍后重试。"
+                                }
+                            }
+                        }),
+                    )
+                }
+            }
         }
     }
 
-    confirmDeletePoint?.let { point ->
+    confirmDialog?.let { (title, message) ->
         AlertDialog(
-            onDismissRequest = { if (!busy) confirmDeletePoint = null },
-            title = { Text("删除此还原点？") },
-            text = {
-                Text(
-                    "将删除这份旧版酒馆备份并释放 ${NativeInbox.formatBytes(point.sizeBytes)} 空间，无法恢复。",
-                    color = palette.textSecondary,
-                )
-            },
+            onDismissRequest = { confirmDialog = null },
+            title = { Text(title) },
+            text = { Text(message, color = palette.textSecondary) },
             confirmButton = {
                 Button(
-                    enabled = !busy,
                     onClick = {
-                        if (busy) return@Button
-                        confirmDeletePoint = null
-                        busy = true
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                if (hasPendingSwitchMarker(point.directory)) {
-                                    "无法删除" to "该还原点关联未完成的版本切换，请先在安装任务中完成恢复后再删除。"
-                                } else {
-                                    val deleted = runCatching { point.directory.deleteRecursively() }.getOrDefault(false)
-                                    if (deleted || !point.directory.exists()) "已完成" to "已删除所选还原点。"
-                                    else "清理未完成" to "部分文件未能删除，请稍后重试。"
-                                }
-                            }
-                            actionNoticeTitle = result.first
-                            actionNotice = result.second
-                            busy = false
-                            reloadEpoch++
-                        }
+                        confirmDialog = null
+                        pendingConfirmBlock?.invoke()
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.danger,
-                        contentColor = Color.White,
+                        containerColor = if (confirmDanger) palette.danger else palette.accent,
+                        contentColor = if (confirmDanger) Color.White else palette.onAccent,
                     ),
-                ) { Text("确认删除") }
+                ) { Text(confirmActionLabel) }
             },
             dismissButton = {
-                TextButton(enabled = !busy, onClick = { confirmDeletePoint = null }) {
-                    Text("取消", color = palette.textSecondary)
-                }
-            },
-        )
-    }
-
-    confirmAction?.let { action ->
-        val isTavern = action == "tavern"
-        AlertDialog(
-            onDismissRequest = { if (!busy) confirmAction = null },
-            title = { Text(if (isTavern) "删除手机酒馆？" else "清除所有同步文件？") },
-            text = {
-                Text(
-                    if (isTavern) "将停止运行中的酒馆并永久删除手机上的酒馆程序、角色卡与配置，无法恢复。"
-                    else "将永久删除手机上所有未导入的迁移文件、同步暂存与传输记录，无法恢复。",
-                    color = palette.textSecondary,
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = !busy,
-                    onClick = {
-                        if (busy) return@Button
-                        confirmAction = null
-                        busy = true
-                        scope.launch {
-                            val notice = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    if (isTavern) onDeleteTavernInstance?.invoke().orEmpty()
-                                    else onDeleteAllSyncFiles?.invoke().orEmpty()
-                                }.getOrElse { err ->
-                                    "清理失败：${err.message ?: "请稍后重试"}"
-                                }
-                            }
-                            actionNoticeTitle = if (notice.contains("未能") || notice.contains("失败") || notice.contains("暂未")) "提示" else "已完成"
-                            actionNotice = notice
-                            busy = false
-                            reloadEpoch++
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.danger,
-                        contentColor = Color.White,
-                    ),
-                ) { Text("确认删除") }
-            },
-            dismissButton = {
-                TextButton(enabled = !busy, onClick = { confirmAction = null }) {
+                TextButton(onClick = { confirmDialog = null }) {
                     Text("取消", color = palette.textSecondary)
                 }
             },
