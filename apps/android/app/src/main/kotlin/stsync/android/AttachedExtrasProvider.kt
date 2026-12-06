@@ -24,9 +24,22 @@ data class AttachedExtraEntry(
 
 object AttachedExtrasStore {
     private const val DIR_NAME = "attached-extras"
+    private const val LAUNCHER_SHELL_DIR = "launcher-shell"
     private const val META_FILE = ".stsync-tavern-subpath"
 
     fun rootDir(context: Context): File = File(context.filesDir, DIR_NAME).apply { mkdirs() }
+
+    fun launcherShellDir(context: Context): File = File(context.filesDir, LAUNCHER_SHELL_DIR)
+
+    fun hasLauncherShell(context: Context): Boolean {
+        val dir = launcherShellDir(context)
+        return dir.isDirectory && (dir.listFiles()?.isNotEmpty() == true)
+    }
+
+    fun clearLauncherShell(context: Context) {
+        val dir = launcherShellDir(context)
+        if (dir.exists()) runCatching { dir.deleteRecursively() }
+    }
 
     fun providerAuthority(context: Context): String = "${context.packageName}.documents"
 

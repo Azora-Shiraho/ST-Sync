@@ -73,7 +73,8 @@
 
 ### 3.3 嵌套目录与附加目录处理约定
 - 若 `layout` 为 `"full"` 且存在 `tavernSubpath`（或解压后递归扫描发现 `server.js` 位于子目录），该子目录作为**酒馆本体**导入运行；`content/` 中其余平级用户目录（如 `酒馆卡/`、`预设/`、`世界书/` 等）作为**附加目录**保留（跳过 `.git`、`node_modules`、`.stsync`、`_sync-report` 等受管目录）。
-- 手机端导出完整备份时，若本地存在「附加目录」，会连同酒馆本体一起按原结构打包回 `content/`，实现电脑与手机往返不丢文件。
+- 若酒馆位于启动器外壳目录内（例如 `SillyTavern-Launcher/SillyTavern`，含 `Launcher.bat` / `launcher.sh`），客户端应在 `extra.managedBy` 中记为 `"launcher"`，并在导入/导出往返时**完整保留启动器外壳文件**（如 `Launcher.bat`、`launcher.sh`、`bin/` 等），以便在电脑端或 Termux 环境中继续通过 `st-launcher` 更新和管理。
+- 手机端导出完整备份时，若本地存在「附加目录」或保留的启动器外壳，会连同酒馆本体一起按原结构打包回 `content/`，实现电脑与手机往返不丢文件。
 
 ---
 

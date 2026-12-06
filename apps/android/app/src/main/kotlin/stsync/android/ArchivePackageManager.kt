@@ -172,6 +172,34 @@ object ArchivePackageManager {
         return null
     }
 
+    fun collectLauncherShellFiles(stagingDir: File, tavernRoot: File): Pair<String, List<File>>? {
+        val parent = tavernRoot.parentFile ?: return null
+        val baseCanonical = stagingDir.canonicalPath
+        val parentCanonical = parent.canonicalPath
+        if (parentCanonical == baseCanonical || !parentCanonical.startsWith(baseCanonical + File.separator)) {
+            return null
+        }
+        val hasLauncherScript = File(parent, "Launcher.bat").isFile ||
+            File(parent, "launcher.sh").isFile ||
+            File(parent, "installer.bat").isFile ||
+            File(parent, "install.sh").isFile
+        if (!hasLauncherScript) return null
+        val parentRel = parentCanonical
+            .removePrefix(baseCanonical + File.separator)
+            .replace(File.separatorChar, '/')
+        val tavernCanonical = tavernRoot.canonicalPath
+        val shellFiles = parent.listFiles()
+            ?.filter { child ->
+                child.canonicalPath != tavernCanonical &&
+                    child.name !in SCAN_SKIP_DIRS &&
+                    child.name !in SKIP_FILE_NAMES &&
+                    !java.nio.file.Files.isSymbolicLink(child.toPath())
+            }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        return parentRel to shellFiles
+    }
+
     fun collectSiblingExtras(stagingDir: File, tavernRoot: File): List<File> {
         val baseCanonical = stagingDir.canonicalPath
         val tavernCanonical = tavernRoot.canonicalPath
@@ -231,8 +259,16 @@ object ArchivePackageManager {
             require(dataDir.isDirectory) { "当前没有可导出的用户资料目录" }
         }
         val attachedExtras = if (layout == LAYOUT_FULL) AttachedExtrasStore.listEntries(context) else emptyList()
-        val savedSubpath = if (attachedExtras.isNotEmpty()) {
-            AttachedExtrasStore.savedTavernSubpath(context).ifBlank { "SillyTavern" }
+        val hasLauncherShell = layout == LAYOUT_FULL && AttachedExtrasStore.hasLauncherShell(context)
+        val savedSubpath = if (attachedExtras.isNotEmpty() || hasLauncherShell) {
+            AttachedExtrasStore.savedTavernSubpath(context).ifBlank {
+                if (hasLauncherShell) "SillyTavern-Launcher/SillyTavern" else "SillyTavern"
+            }
+        } else {
+            ""
+        }
+        val launcherParentSubpath = if (hasLauncherShell && savedSubpath.contains('/')) {
+            savedSubpath.substringBeforeLast('/')
         } else {
             ""
         }
@@ -248,7 +284,9 @@ object ArchivePackageManager {
             tavernSubpath = savedSubpath,
             extra = JSONObject().apply {
                 if (runtime.source.isNotBlank()) put("sourceType", runtime.source)
-                if (savedSubpath.contains("Launcher", ignoreCase = true)) put("managedBy", "launcher")
+                if (hasLauncherShell || savedSubpath.contains("Launcher", ignoreCase = true)) {
+                    put("managedBy", "launcher")
+                }
             },
         )
         writePackage(
@@ -256,6 +294,8 @@ object ArchivePackageManager {
             tavernDir = if (layout == LAYOUT_FULL) tavernDir else null,
             dataDir = dataDir.takeIf { it.isDirectory },
             attachedExtras = attachedExtras.map { it.file },
+            launcherShellDir = if (hasLauncherShell) AttachedExtrasStore.launcherShellDir(context) else null,
+            launcherParentSubpath = launcherParentSubpath,
             output = output,
             onProgress = onProgress,
         )
@@ -447,6 +487,8 @@ object ArchivePackageManager {
         tavernDir: File?,
         dataDir: File?,
         attachedExtras: List<File> = emptyList(),
+        launcherShellDir: File? = null,
+        launcherParentSubpath: String = "",
         output: OutputStream,
         onProgress: (ArchiveProgress) -> Unit,
     ) {
@@ -469,6 +511,14 @@ object ArchivePackageManager {
                 collectFiles(
                     rootDir = dataDir,
                     zipPrefix = "${tavernPrefix}data/",
+                    skipTopLevelDir = null,
+                    out = items,
+                )
+            }
+            if (launcherShellDir != null && launcherShellDir.isDirectory && launcherParentSubpath.isNotBlank()) {
+                collectFiles(
+                    rootDir = launcherShellDir,
+                    zipPrefix = "$CONTENT_PREFIX${launcherParentSubpath.trim('/')}/",
                     skipTopLevelDir = null,
                     out = items,
                 )

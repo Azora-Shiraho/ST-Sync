@@ -592,6 +592,7 @@ class AndroidSetupManager(private val context: Context) {
                     val sourceDir = ArchivePackageManager.findTavernRoot(staging, manifest.tavernSubpath)
                         ?: error("备份包缺少完整的酒馆程序（未找到 server.js）")
                     val siblingExtras = ArchivePackageManager.collectSiblingExtras(staging, sourceDir)
+                    val launcherShell = ArchivePackageManager.collectLauncherShellFiles(staging, sourceDir)
                     val relativeTavernSubpath = if (sourceDir.canonicalPath != staging.canonicalPath) {
                         sourceDir.canonicalPath
                             .removePrefix(staging.canonicalPath + File.separator)
@@ -621,6 +622,23 @@ class AndroidSetupManager(private val context: Context) {
                             }
                             importedExtraCount++
                         }
+                    }
+                    if (launcherShell != null && launcherShell.second.isNotEmpty()) {
+                        onProgress("正在保留 SillyTavern-Launcher 外壳…")
+                        AttachedExtrasStore.clearLauncherShell(context)
+                        val shellDir = AttachedExtrasStore.launcherShellDir(context).apply { mkdirs() }
+                        launcherShell.second.forEach { item ->
+                            val target = File(shellDir, item.name)
+                            if (item.isDirectory) {
+                                item.copyRecursively(target, overwrite = true)
+                            } else {
+                                item.copyTo(target, overwrite = true)
+                            }
+                        }
+                    } else {
+                        AttachedExtrasStore.clearLauncherShell(context)
+                    }
+                    if (relativeTavernSubpath.isNotEmpty() && (siblingExtras.isNotEmpty() || launcherShell != null)) {
                         AttachedExtrasStore.saveTavernSubpath(context, relativeTavernSubpath)
                     }
                     onProgress("正在切换酒馆并保存还原点…")
