@@ -469,69 +469,71 @@ fun ConnectComputerSheetOverlay(
 
     BackHandler(enabled = visible) { onDismiss() }
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(200)),
-        exit = fadeOut(tween(180)),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-            contentAlignment = Alignment.BottomCenter,
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(180)),
         ) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = slideInVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow,
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
                     ),
-                    initialOffsetY = { it },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
                 ),
-                exit = slideOutVertically(
-                    animationSpec = tween(220),
-                    targetOffsetY = { it },
-                ),
+                initialOffsetY = { it },
+            ) + fadeIn(tween(160)),
+            exit = slideOutVertically(
+                animationSpec = tween(220),
+                targetOffsetY = { it },
+            ) + fadeOut(tween(180)),
+        ) {
+            val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.9f)
+                    .statusBarsPadding()
+                    .clip(sheetShape)
+                    .background(palette.backgroundTop)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .navigationBarsPadding(),
             ) {
-                val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                Column(
+                DevicePage(
+                    node = node,
+                    onAddDevice = {},
+                    onOpenDetail = {},
+                    onOpenTask = {},
+                    title = "连接电脑",
+                    onClose = onDismiss,
+                )
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.9f)
-                        .statusBarsPadding()
-                        .clip(sheetShape)
-                        .background(palette.solidSurface)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        )
-                        .navigationBarsPadding(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Spacer(Modifier.height(10.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(36.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(palette.hairline),
-                    )
-                    DevicePage(
-                        node = node,
-                        onAddDevice = {},
-                        onOpenDetail = {},
-                        onOpenTask = {},
-                        title = "连接电脑",
-                        onClose = onDismiss,
-                    )
-                }
+                        .align(Alignment.TopCenter)
+                        .padding(top = 10.dp)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(palette.hairline),
+                )
             }
         }
     }
