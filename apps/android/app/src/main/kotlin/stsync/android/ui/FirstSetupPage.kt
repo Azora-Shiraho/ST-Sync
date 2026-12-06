@@ -160,6 +160,7 @@ internal fun FirstSetupPage(
     onComputerInfo: () -> Unit,
     hasBundledTavern: Boolean = false,
     onPrepareBundled: (() -> Unit)? = null,
+    onImportArchive: (() -> Unit)? = null,
     onDismissNotice: (() -> Unit)? = null,
     contextRecovery: (@Composable () -> Unit)? = null,
 ) {
@@ -250,6 +251,15 @@ internal fun FirstSetupPage(
                             enabled = enabled,
                             onClick = { selectSource(FirstSetupSource.Folder) },
                         )
+                        if (onImportArchive != null) {
+                            SetupChoice(
+                                title = "从备份包导入",
+                                description = "",
+                                glyph = SetupGlyph.Package,
+                                enabled = enabled,
+                                onClick = onImportArchive,
+                            )
+                        }
                         if (hasBundledTavern && onPrepareBundled != null) {
                             SetupChoice(
                                 title = "使用随包酒馆",
@@ -282,6 +292,15 @@ internal fun FirstSetupPage(
                             enabled = enabled,
                             onClick = { selectSource(FirstSetupSource.Folder) },
                         )
+                        if (onImportArchive != null) {
+                            SetupChoice(
+                                title = "从备份包导入",
+                                description = "",
+                                glyph = SetupGlyph.Package,
+                                enabled = enabled,
+                                onClick = onImportArchive,
+                            )
+                        }
                         if (hasBundledTavern && onPrepareBundled != null) {
                             SetupChoice(
                                 title = "使用随包酒馆",

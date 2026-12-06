@@ -589,10 +589,16 @@ class AndroidSetupManager(private val context: Context) {
                     }
                     "已导入备份包中的用户资料。"
                 } else {
-                    val sourceDir = when {
-                        File(staging, "server.js").isFile -> staging
-                        else -> staging.listFiles()?.singleOrNull { it.isDirectory && File(it, "server.js").isFile }
-                    } ?: error("备份包缺少完整的酒馆程序（未找到 server.js）")
+                    val sourceDir = ArchivePackageManager.findTavernRoot(staging, manifest.tavernSubpath)
+                        ?: error("备份包缺少完整的酒馆程序（未找到 server.js）")
+                    val siblingExtras = ArchivePackageManager.collectSiblingExtras(staging, sourceDir)
+                    val relativeTavernSubpath = if (sourceDir.canonicalPath != staging.canonicalPath) {
+                        sourceDir.canonicalPath
+                            .removePrefix(staging.canonicalPath + File.separator)
+                            .replace(File.separatorChar, '/')
+                    } else {
+                        ""
+                    }
 
                     val version = manifest.tavernVersion.ifBlank { readVersion(sourceDir) }
                     if (!hasDependencyTree(sourceDir) && File(sourceDir, "package-lock.json").isFile) {
@@ -601,6 +607,22 @@ class AndroidSetupManager(private val context: Context) {
                     }
                     onProgress("正在导入用户资料…")
                     val dataRoot = importDataIfPresent(id, sourceDir)
+                    var importedExtraCount = 0
+                    if (siblingExtras.isNotEmpty()) {
+                        onProgress("正在保存 ${siblingExtras.size} 个附加目录…")
+                        val extrasRoot = AttachedExtrasStore.rootDir(context)
+                        siblingExtras.forEach { extra ->
+                            val target = File(extrasRoot, extra.name)
+                            if (target.exists()) target.deleteRecursively()
+                            if (extra.isDirectory) {
+                                extra.copyRecursively(target, overwrite = true)
+                            } else {
+                                extra.copyTo(target, overwrite = true)
+                            }
+                            importedExtraCount++
+                        }
+                        AttachedExtrasStore.saveTavernSubpath(context, relativeTavernSubpath)
+                    }
                     onProgress("正在切换酒馆并保存还原点…")
                     val syntheticTask = SetupTask(
                         id = id,
@@ -636,7 +658,11 @@ class AndroidSetupManager(private val context: Context) {
                     }
                     EmbeddedHost.configure(context)
                     finishCommittedSwitch(File(root, "recovery/$id"))
-                    "已从备份包导入完整酒馆（$version）。"
+                    if (importedExtraCount > 0) {
+                        "已从备份包导入完整酒馆（$version），并保存了 $importedExtraCount 项附加目录。"
+                    } else {
+                        "已从备份包导入完整酒馆（$version）。"
+                    }
                 }
             } finally {
                 runCatching { if (staging.exists()) staging.deleteRecursively() }
@@ -1426,7 +1452,7 @@ class AndroidSetupManager(private val context: Context) {
         private val setupMutex = Mutex()
         private const val MAX_IMPORT_FILES = 100_000
         private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024 * 1024
-        val UPDATEABLE_SOURCES = setOf("github", "computer", "folder")
+        val UPDATEABLE_SOURCES = setOf("github", "computer", "folder", "archive")
         private val SKIP_DIRECTORIES = setOf(".git", "node_modules", ".stsync", "logs", ".cache", "npm-cache")
         private val SNAPSHOT_IGNORES = SKIP_DIRECTORIES + setOf("data", "backups", "runtime.log", ".npm", ".stsync-dependencies-ready")
     }

@@ -8,6 +8,7 @@
 #include "pages/page.hpp"
 
 class QComboBox;
+class QCheckBox;
 class QLineEdit;
 class QVBoxLayout;
 
@@ -112,8 +113,12 @@ private:
     QComboBox* m_activeInstanceBox = nullptr;
     Label* m_activeInstanceHint = nullptr;
     SegmentedControl* m_scopeControl = nullptr;
+    Label* m_scopeDescription = nullptr;
     QWidget* m_extrasBox = nullptr;
     QVBoxLayout* m_extrasLayout = nullptr;
+    QWidget* m_detectedExtrasBox = nullptr;
+    QVBoxLayout* m_detectedExtrasLayout = nullptr;
+    QVector<QCheckBox*> m_detectedExtraChecks;
     QWidget* m_mappingsBox = nullptr;
     QVBoxLayout* m_mappingsLayout = nullptr;
     Label* m_validationBlocking = nullptr;

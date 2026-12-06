@@ -31,6 +31,7 @@ data class ArchiveManifest(
     val sourceDevice: String,
     val platform: String,
     val tavernVersion: String,
+    val tavernSubpath: String = "",
     val extra: JSONObject = JSONObject(),
 ) {
     fun kindDisplayName(): String = when (kind) {
@@ -55,6 +56,7 @@ data class ArchiveManifest(
         if (sourceDevice.isNotBlank()) put("sourceDevice", sourceDevice)
         if (platform.isNotBlank()) put("platform", platform)
         if (tavernVersion.isNotBlank()) put("tavernVersion", tavernVersion)
+        if (tavernSubpath.isNotBlank()) put("tavernSubpath", tavernSubpath)
         if (extra.length() > 0) put("extra", extra)
     }
 
@@ -89,6 +91,7 @@ data class ArchiveManifest(
                 sourceDevice = json.optString("sourceDevice"),
                 platform = json.optString("platform"),
                 tavernVersion = json.optString("tavernVersion"),
+                tavernSubpath = json.optString("tavernSubpath").trim().trim('/'),
                 extra = json.optJSONObject("extra") ?: JSONObject(),
             )
         }
@@ -129,7 +132,62 @@ object ArchivePackageManager {
     private val SKIP_FILE_NAMES = setOf(
         ".stsync-import-complete",
         ".nomedia",
+        ".stsync-tavern-subpath",
+        ".DS_Store",
     )
+
+    private val SCAN_SKIP_DIRS = setOf(
+        ".git", "node_modules", ".stsync", "_sync-report",
+        "data", "backups", "logs", ".cache", "npm-cache", ".github", ".vscode",
+    )
+
+    fun findTavernRoot(stagingDir: File, preferredSubpath: String = ""): File? {
+        val cleanPref = preferredSubpath.replace('\\', '/').trim().trim('/')
+        if (cleanPref.isNotEmpty()) {
+            val preferred = File(stagingDir, cleanPref)
+            if (preferred.isDirectory && File(preferred, "server.js").isFile) {
+                val baseCanonical = stagingDir.canonicalPath
+                val prefCanonical = preferred.canonicalPath
+                if (prefCanonical == baseCanonical || prefCanonical.startsWith(baseCanonical + File.separator)) {
+                    return preferred
+                }
+            }
+        }
+        if (File(stagingDir, "server.js").isFile) return stagingDir
+
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.add(stagingDir to 0)
+        while (queue.isNotEmpty()) {
+            val (dir, depth) = queue.removeFirst()
+            if (depth >= 4) continue
+            val children = dir.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: continue
+            for (child in children) {
+                if (child.name in SCAN_SKIP_DIRS) continue
+                if (File(child, "server.js").isFile && File(child, "package.json").isFile) {
+                    return child
+                }
+                queue.add(child to (depth + 1))
+            }
+        }
+        return null
+    }
+
+    fun collectSiblingExtras(stagingDir: File, tavernRoot: File): List<File> {
+        val baseCanonical = stagingDir.canonicalPath
+        val tavernCanonical = tavernRoot.canonicalPath
+        if (baseCanonical == tavernCanonical) return emptyList()
+        val rel = tavernCanonical.removePrefix(baseCanonical + File.separator).replace(File.separatorChar, '/')
+        val topAncestor = rel.substringBefore('/')
+        return stagingDir.listFiles()
+            ?.filter { child ->
+                child.name != topAncestor &&
+                    child.name !in SCAN_SKIP_DIRS &&
+                    child.name !in SKIP_FILE_NAMES &&
+                    !java.nio.file.Files.isSymbolicLink(child.toPath())
+            }
+            ?.sortedBy { it.name }
+            .orEmpty()
+    }
 
     fun deviceDisplayName(): String {
         val manufacturer = Build.MANUFACTURER.orEmpty().trim()
@@ -172,6 +230,12 @@ object ArchivePackageManager {
         } else {
             require(dataDir.isDirectory) { "当前没有可导出的用户资料目录" }
         }
+        val attachedExtras = if (layout == LAYOUT_FULL) AttachedExtrasStore.listEntries(context) else emptyList()
+        val savedSubpath = if (attachedExtras.isNotEmpty()) {
+            AttachedExtrasStore.savedTavernSubpath(context).ifBlank { "SillyTavern" }
+        } else {
+            ""
+        }
         val manifest = ArchiveManifest(
             format = FORMAT_MAGIC,
             version = PROTOCOL_VERSION,
@@ -181,14 +245,17 @@ object ArchivePackageManager {
             sourceDevice = deviceDisplayName(),
             platform = "android",
             tavernVersion = runtime.version,
+            tavernSubpath = savedSubpath,
             extra = JSONObject().apply {
                 if (runtime.source.isNotBlank()) put("sourceType", runtime.source)
+                if (savedSubpath.contains("Launcher", ignoreCase = true)) put("managedBy", "launcher")
             },
         )
         writePackage(
             manifest = manifest,
             tavernDir = if (layout == LAYOUT_FULL) tavernDir else null,
             dataDir = dataDir.takeIf { it.isDirectory },
+            attachedExtras = attachedExtras.map { it.file },
             output = output,
             onProgress = onProgress,
         )
@@ -379,26 +446,44 @@ object ArchivePackageManager {
         manifest: ArchiveManifest,
         tavernDir: File?,
         dataDir: File?,
+        attachedExtras: List<File> = emptyList(),
         output: OutputStream,
         onProgress: (ArchiveProgress) -> Unit,
     ) {
         val items = mutableListOf<Pair<String, File>>()
         if (manifest.layout == LAYOUT_FULL && tavernDir != null) {
+            val tavernPrefix = if (manifest.tavernSubpath.isNotBlank()) {
+                "$CONTENT_PREFIX${manifest.tavernSubpath.trim('/')}/"
+            } else {
+                CONTENT_PREFIX
+            }
             val hasExternalData = dataDir != null && dataDir.isDirectory &&
                 runCatching { dataDir.canonicalPath != File(tavernDir, "data").canonicalPath }.getOrDefault(true)
             collectFiles(
                 rootDir = tavernDir,
-                zipPrefix = CONTENT_PREFIX,
+                zipPrefix = tavernPrefix,
                 skipTopLevelDir = if (hasExternalData) "data" else null,
                 out = items,
             )
             if (hasExternalData && dataDir != null) {
                 collectFiles(
                     rootDir = dataDir,
-                    zipPrefix = "${CONTENT_PREFIX}data/",
+                    zipPrefix = "${tavernPrefix}data/",
                     skipTopLevelDir = null,
                     out = items,
                 )
+            }
+            for (extra in attachedExtras) {
+                if (extra.isDirectory) {
+                    collectFiles(
+                        rootDir = extra,
+                        zipPrefix = "$CONTENT_PREFIX${extra.name}/",
+                        skipTopLevelDir = null,
+                        out = items,
+                    )
+                } else if (extra.isFile && extra.name !in SKIP_FILE_NAMES) {
+                    items += ("$CONTENT_PREFIX${extra.name}" to extra)
+                }
             }
         } else if (manifest.layout == LAYOUT_DATA_ONLY && dataDir != null) {
             collectFiles(

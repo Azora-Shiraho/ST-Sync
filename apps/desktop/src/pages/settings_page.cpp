@@ -1,8 +1,10 @@
 #include "pages/settings_page.hpp"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
+#include <QSet>
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -567,9 +569,9 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     body->addWidget(instRow);
 
     m_scopeControl = new SegmentedControl(card);
-    m_scopeControl->addSegment(QStringLiteral("仅酒馆"));
-    m_scopeControl->addSegment(QStringLiteral("酒馆与附加目录"));
-    m_scopeControl->addSegment(QStringLiteral("整个酒馆文件夹"));
+    m_scopeControl->addSegment(QStringLiteral("仅酒馆本体"));
+    m_scopeControl->addSegment(QStringLiteral("酒馆与选定目录"));
+    m_scopeControl->addSegment(QStringLiteral("整个总目录"));
     connect(m_scopeControl, &SegmentedControl::currentChanged, this, [this](int) {
         if (m_updating) {
             return;
@@ -578,6 +580,10 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
         computeProfile();
     });
     body->addWidget(settingRow(QStringLiteral("范围模式"), QString(), m_scopeControl, card));
+
+    m_scopeDescription = new Label(QString(), TextRole::kCaption, card);
+    m_scopeDescription->setWordWrap(true);
+    body->addWidget(m_scopeDescription);
 
     m_fullUnfilteredSyncSwitch = new Switch(card);
     m_fullUnfilteredSyncSwitch->setObjectName(QStringLiteral("fullUnfilteredSyncSwitch"));
@@ -595,11 +601,16 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_extrasLayout = new QVBoxLayout(m_extrasBox);
     m_extrasLayout->setContentsMargins(0, 0, 0, 0);
     m_extrasLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_detectedExtrasBox = new QWidget(m_extrasBox);
+    m_detectedExtrasLayout = new QVBoxLayout(m_detectedExtrasBox);
+    m_detectedExtrasLayout->setContentsMargins(0, 0, 0, 0);
+    m_detectedExtrasLayout->setSpacing(theme.scaled(4.0));
+    m_extrasLayout->addWidget(m_detectedExtrasBox);
     auto* extraActions = new QWidget(m_extrasBox);
     auto* extraActionLayout = new QHBoxLayout(extraActions);
     extraActionLayout->setContentsMargins(0, 0, 0, 0);
     extraActionLayout->setSpacing(theme.scaled(t.spaceSm));
-    auto* addExtra = new Button(QStringLiteral("添加附加目录"), extraActions);
+    auto* addExtra = new Button(QStringLiteral("添加自定义相对目录"), extraActions);
     addExtra->setVariant(Button::Variant::kSecondary);
     addExtra->setIcon(Icon::kPlus);
     addExtra->setCompact(true);
@@ -868,20 +879,109 @@ void SettingsPage::refreshProfileEditors() {
 }
 
 void SettingsPage::applyScopeVisibility() {
-    const bool with_extras =
-        m_scopeControl->currentIndex() == static_cast<int>(core::ScopeKind::kTavernWithExtras);
+    const int idx = m_scopeControl->currentIndex();
+    const bool with_extras = idx == static_cast<int>(core::ScopeKind::kTavernWithExtras);
     m_extrasBox->setVisible(with_extras);
+    if (m_scopeDescription != nullptr) {
+        if (idx == static_cast<int>(core::ScopeKind::kTavernOnly)) {
+            m_scopeDescription->setText(QStringLiteral("仅同步识别到的酒馆目录本身，不包含外围同级文件夹。"));
+        } else if (idx == static_cast<int>(core::ScopeKind::kTavernWithExtras)) {
+            m_scopeDescription->setText(QStringLiteral("同步酒馆本体，并额外同步下方勾选的同级目录或自定义相对目录。"));
+        } else {
+            m_scopeDescription->setText(QStringLiteral("同步所选总目录下的全部用户文件夹（自动跳过系统与缓存目录）。"));
+        }
+    }
 }
 
 void SettingsPage::rebuildExtraRows() {
+    for (QCheckBox* check : m_detectedExtraChecks) {
+        if (m_detectedExtrasLayout != nullptr) {
+            m_detectedExtrasLayout->removeWidget(check);
+        }
+        check->hide();
+        check->deleteLater();
+    }
+    m_detectedExtraChecks.clear();
+    if (m_detectedExtrasLayout != nullptr) {
+        while (QLayoutItem* item = m_detectedExtrasLayout->takeAt(0)) {
+            if (QWidget* w = item->widget()) {
+                w->hide();
+                w->deleteLater();
+            }
+            delete item;
+        }
+    }
+
     for (QWidget* row : m_extraRows) {
         m_extrasLayout->removeWidget(row);
         row->hide();
         row->deleteLater();
     }
     m_extraRows.clear();
+
+    QSet<QString> selectedExtras;
     for (const std::string& extra : m_profile.scope.extras) {
-        addExtraRow(text_from_utf8(extra));
+        const QString clean = text_from_utf8(extra).trimmed();
+        if (!clean.isEmpty()) {
+            selectedExtras.insert(clean);
+        }
+    }
+
+    // Discover sibling user directories under the selected root folder.
+    QSet<QString> detectedNames;
+    const QString rootText = m_profilePathEdit != nullptr ? m_profilePathEdit->text().trimmed() : QString();
+    const QDir rootDir(rootText);
+    if (!rootText.isEmpty() && rootDir.exists()) {
+        QString tavernTopAncestor;
+        if (const TavernInstance* active = m_profile.active_instance()) {
+            const QString rel = text_from_utf8(active->relative_path).replace(QLatin1Char('\\'), QLatin1Char('/'));
+            tavernTopAncestor = rel.section(QLatin1Char('/'), 0, 0);
+        }
+        static const QSet<QString> kIgnoredDirs = {
+            QStringLiteral(".git"),
+            QStringLiteral(".stsync"),
+            QStringLiteral("_sync-report"),
+            QStringLiteral("node_modules"),
+            QStringLiteral(".github"),
+            QStringLiteral(".vscode"),
+        };
+        const QFileInfoList entries = rootDir.entryInfoList(
+            QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase);
+        QStringList candidates;
+        for (const QFileInfo& info : entries) {
+            const QString name = info.fileName();
+            if (name == tavernTopAncestor || kIgnoredDirs.contains(name)) {
+                continue;
+            }
+            candidates.append(name);
+            detectedNames.insert(name);
+        }
+        if (!candidates.isEmpty() && m_detectedExtrasLayout != nullptr) {
+            auto* hint = new Label(QStringLiteral("总目录下检测到的同级文件夹（勾选即加入同步）："),
+                                   TextRole::kCaption, m_detectedExtrasBox);
+            m_detectedExtrasLayout->addWidget(hint);
+            for (const QString& name : candidates) {
+                auto* check = new QCheckBox(name, m_detectedExtrasBox);
+                check->setChecked(selectedExtras.contains(name));
+                connect(check, &QCheckBox::toggled, this, [this](bool) {
+                    if (!m_updating) {
+                        computeProfile();
+                    }
+                });
+                m_detectedExtrasLayout->addWidget(check);
+                m_detectedExtraChecks.append(check);
+            }
+        }
+    }
+    if (m_detectedExtrasBox != nullptr) {
+        m_detectedExtrasBox->setVisible(!m_detectedExtraChecks.isEmpty());
+    }
+
+    for (const std::string& extra : m_profile.scope.extras) {
+        const QString text = text_from_utf8(extra).trimmed();
+        if (!text.isEmpty() && !detectedNames.contains(text)) {
+            addExtraRow(text);
+        }
     }
 }
 
@@ -1019,11 +1119,22 @@ void SettingsPage::computeProfile() {
                static_cast<int>(core::ScopeKind::kWholeMaterialSpace));
     profile.scope.kind = static_cast<core::ScopeKind>(scope_index);
     profile.scope.extras.clear();
+    QSet<QString> seenExtras;
+    for (QCheckBox* check : m_detectedExtraChecks) {
+        if (check != nullptr && check->isChecked()) {
+            const QString value = check->text().trimmed();
+            if (!value.isEmpty() && !seenExtras.contains(value)) {
+                seenExtras.insert(value);
+                profile.scope.extras.push_back(utf8_from_text(value));
+            }
+        }
+    }
     for (QWidget* row : m_extraRows) {
         const QLineEdit* edit = row->findChild<QLineEdit*>();
         if (edit != nullptr) {
             const QString value = edit->text().trimmed();
-            if (!value.isEmpty()) {
+            if (!value.isEmpty() && !seenExtras.contains(value)) {
+                seenExtras.insert(value);
                 profile.scope.extras.push_back(utf8_from_text(value));
             }
         }

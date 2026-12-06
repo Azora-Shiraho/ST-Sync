@@ -5,16 +5,22 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
@@ -35,7 +41,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import stsync.android.AndroidSetupManager
 import stsync.android.AppPreferences
+import stsync.android.ArchiveInspection
+import stsync.android.ArchivePackageManager
 import stsync.android.EmbeddedHost
+import stsync.android.NativeInbox
 import stsync.android.NativeNode
 import stsync.android.RuntimeInstance
 import stsync.android.RuntimeTask
@@ -244,6 +253,31 @@ fun EmbeddedSettingsPage(
         catch (error: Exception) {
             operations.notice = error.message ?: "无法创建安装任务，请重试。"
             null
+        }
+    }
+
+    var pendingArchiveUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingArchiveInfo by remember { mutableStateOf<ArchiveInspection?>(null) }
+    var archiveKeepRecovery by remember { mutableStateOf(true) }
+
+    val archivePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (operations.busy) return@rememberLauncherForActivityResult
+        operations.busy = true
+        operations.notice = "正在读取备份包信息…"
+        scope.launch {
+            val inspected = runCatching {
+                withContext(Dispatchers.IO) { ArchivePackageManager.inspectUri(context, uri) }
+            }
+            operations.busy = false
+            inspected.onSuccess { info ->
+                operations.notice = ""
+                pendingArchiveUri = uri
+                pendingArchiveInfo = info
+                archiveKeepRecovery = instance?.managed == true
+            }.onFailure { err ->
+                operations.notice = err.message ?: "无法识别所选文件，请确认它是 ST-Sync 备份包（.stsync.zip）。"
+            }
         }
     }
 
@@ -514,6 +548,11 @@ fun EmbeddedSettingsPage(
             },
             hasBundledTavern = hasBundledTavern,
             onPrepareBundled = ::prepareBundledTavern,
+            onImportArchive = {
+                if (!operations.busy && operations.recoveryChecked) {
+                    archivePicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                }
+            },
             onDismissNotice = {
                 observationError = ""
                 operations.notice = ""
@@ -855,6 +894,96 @@ fun EmbeddedSettingsPage(
             dismissButton = {
                 TextButton(onClick = { showDownloadSettings = false }) {
                     Text("取消", color = LocalGlassPalette.current.textSecondary)
+                }
+            },
+        )
+    }
+
+    val archiveUri = pendingArchiveUri
+    val archiveInfo = pendingArchiveInfo
+    if (archiveUri != null && archiveInfo != null) {
+        val m = archiveInfo.manifest
+        val palette = LocalGlassPalette.current
+        AlertDialog(
+            onDismissRequest = {
+                pendingArchiveUri = null
+                pendingArchiveInfo = null
+            },
+            title = { Text("确认从备份包导入") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("文件：${archiveInfo.displayName}", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+                    if (archiveInfo.fileSizeBytes > 0L) {
+                        Text("大小：${NativeInbox.formatBytes(archiveInfo.fileSizeBytes)}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    }
+                    Text("用途：${m.kindDisplayName()}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Text("内容：${m.layoutDisplayName()}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    if (m.sourceDevice.isNotBlank()) {
+                        Text("来源设备：${m.sourceDevice}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    }
+                    if (m.tavernVersion.isNotBlank()) {
+                        Text("酒馆版本：${m.tavernVersion}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    }
+                    if (instance?.managed == true) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { archiveKeepRecovery = !archiveKeepRecovery },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = archiveKeepRecovery,
+                                onCheckedChange = { archiveKeepRecovery = it },
+                            )
+                            Text(
+                                text = "导入前将当前酒馆保存为还原点",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textPrimary,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        val uriToImport = archiveUri
+                        val keepRec = archiveKeepRecovery && instance?.managed == true
+                        pendingArchiveUri = null
+                        pendingArchiveInfo = null
+                        operations.busy = true
+                        operations.notice = "正在准备导入备份包…"
+                        scope.launch {
+                            val result = runCatching {
+                                manager.importArchivePackage(uriToImport, keepRec) { stepMsg ->
+                                    operations.notice = stepMsg
+                                }
+                            }
+                            operations.busy = false
+                            result.onSuccess { msg ->
+                                operations.notice = msg
+                                instance = withContext(Dispatchers.IO) { access.readInstance() }
+                                resetToRoot()
+                            }.onFailure { err ->
+                                operations.notice = err.message ?: "导入备份包失败，请重试。"
+                            }
+                        }
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent,
+                    ),
+                ) { Text("开始导入") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingArchiveUri = null
+                        pendingArchiveInfo = null
+                    },
+                ) {
+                    Text("取消", color = palette.textSecondary)
                 }
             },
         )

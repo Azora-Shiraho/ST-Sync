@@ -43,6 +43,8 @@ import org.json.JSONObject
 import stsync.android.AndroidSetupManager
 import stsync.android.ArchiveInspection
 import stsync.android.ArchivePackageManager
+import stsync.android.AttachedExtraEntry
+import stsync.android.AttachedExtrasStore
 import stsync.android.InstanceBootstrapStore
 import stsync.android.NativeInbox
 import stsync.android.NativeNode
@@ -86,6 +88,8 @@ private data class ManagedLogItem(
 
 private sealed interface StorageRoute {
     data object Overview : StorageRoute
+    data object ExtrasList : StorageRoute
+    data class ExtraDetail(val entry: AttachedExtraEntry) : StorageRoute
     data object RecoveryList : StorageRoute
     data class RecoveryDetail(val point: TavernRecoveryPoint) : StorageRoute
     data object TransferList : StorageRoute
@@ -316,6 +320,7 @@ fun StorageManagementPage(
     var recoveryPoints by remember { mutableStateOf<List<TavernRecoveryPoint>>(emptyList()) }
     var transferItems by remember { mutableStateOf<List<ManagedTransferItem>>(emptyList()) }
     var logItems by remember { mutableStateOf<List<ManagedLogItem>>(emptyList()) }
+    var attachedExtras by remember { mutableStateOf<List<AttachedExtraEntry>>(emptyList()) }
     var actionNotice by remember { mutableStateOf("") }
     var progressNotice by remember { mutableStateOf("") }
 
@@ -458,16 +463,22 @@ fun StorageManagementPage(
 
     LaunchedEffect(reloadEpoch) {
         loading = true
-        val (rec, transfers, logs) = withContext(Dispatchers.IO) {
-            Triple(
+        val (rec, transfers, logs, extras) = withContext(Dispatchers.IO) {
+            listOf(
                 loadRecoveryPoints(context.filesDir),
                 loadTransferItems(context.applicationContext, node),
                 loadLogItems(context.filesDir),
+                AttachedExtrasStore.listEntries(context.applicationContext),
             )
         }
-        recoveryPoints = rec
-        transferItems = transfers
-        logItems = logs
+        @Suppress("UNCHECKED_CAST")
+        recoveryPoints = rec as List<TavernRecoveryPoint>
+        @Suppress("UNCHECKED_CAST")
+        transferItems = transfers as List<ManagedTransferItem>
+        @Suppress("UNCHECKED_CAST")
+        logItems = logs as List<ManagedLogItem>
+        @Suppress("UNCHECKED_CAST")
+        attachedExtras = extras as List<AttachedExtraEntry>
         loading = false
     }
 
@@ -519,6 +530,16 @@ fun StorageManagementPage(
 
                 SectionHeader("分类管理")
                 ListGroup {
+                    val extrasTotal = attachedExtras.sumOf { it.sizeBytes }
+                    ListRow(
+                        title = "附加目录",
+                        subtitle = if (loading) "正在统计…"
+                        else if (attachedExtras.isEmpty()) "暂无附加目录"
+                        else "${attachedExtras.size} 项  ${NativeInbox.formatBytes(extrasTotal)}",
+                        onClick = { routeStack.add(StorageRoute.ExtrasList) },
+                        trailing = { TrailingChevron() },
+                    )
+                    RowDivider()
                     ListRow(
                         title = "酒馆还原点",
                         subtitle = if (loading) "正在统计…"
@@ -572,6 +593,135 @@ fun StorageManagementPage(
                             }),
                         )
                     }
+                }
+
+                if (actionNotice.isNotBlank()) {
+                    SetupNotice("提示", actionNotice, onDismiss = { actionNotice = "" })
+                }
+            }
+        }
+
+        StorageRoute.ExtrasList -> {
+            GlassScaffold(title = "附加目录", onBack = ::popRoute) {
+                GlassPrimaryButton(
+                    text = "在文件管理器中查看",
+                    enabled = !busy,
+                    onClick = {
+                        val opened = AttachedExtrasStore.openInFileManager(context)
+                        if (!opened) {
+                            actionNotice = "请在系统「文件」或 MT 管理器的侧边栏中选择「ST-Sync 附加目录」查看。"
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                SectionHeader("已保存的附加文件夹")
+                ListGroup {
+                    if (loading) {
+                        ListRow(title = "正在加载附加目录…")
+                    } else if (attachedExtras.isEmpty()) {
+                        ListRow(
+                            title = "暂无附加目录",
+                            subtitle = "导入包含外围素材（如角色卡、预设、世界书）的备份包后，会保存在这里。",
+                        )
+                    } else {
+                        attachedExtras.forEachIndexed { index, entry ->
+                            if (index > 0) RowDivider()
+                            val countText = if (entry.isDirectory) "${entry.fileCount} 个文件" else "文件"
+                            ListRow(
+                                title = entry.name,
+                                subtitle = "$countText  ${NativeInbox.formatBytes(entry.sizeBytes)}",
+                                onClick = { routeStack.add(StorageRoute.ExtraDetail(entry)) },
+                                trailing = { TrailingChevron() },
+                            )
+                        }
+                    }
+                }
+
+                if (actionNotice.isNotBlank()) {
+                    SetupNotice("提示", actionNotice, onDismiss = { actionNotice = "" })
+                }
+
+                if (attachedExtras.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    ListGroup {
+                        ListRow(
+                            title = "清空全部附加目录",
+                            danger = true,
+                            onClick = if (busy) null else ({
+                                val totalBytes = attachedExtras.sumOf { it.sizeBytes }
+                                askConfirm(
+                                    title = "清空全部附加目录？",
+                                    message = "将永久删除全部 ${attachedExtras.size} 项附加目录与文件（释放约 ${NativeInbox.formatBytes(totalBytes)}），不影响当前酒馆运行，但无法恢复。",
+                                ) {
+                                    busy = true
+                                    scope.launch {
+                                        val deleted = withContext(Dispatchers.IO) {
+                                            AttachedExtrasStore.clearAll(context.applicationContext)
+                                        }
+                                        busy = false
+                                        actionNotice = "已清空 $deleted 项附加目录。"
+                                        reloadEpoch++
+                                    }
+                                }
+                            }),
+                        )
+                    }
+                }
+            }
+        }
+
+        is StorageRoute.ExtraDetail -> {
+            val entry = route.entry
+            GlassScaffold(title = entry.name, onBack = ::popRoute) {
+                SectionHeader("详细信息")
+                ListGroup {
+                    ListRow(title = "类型", subtitle = if (entry.isDirectory) "文件夹" else "文件")
+                    RowDivider()
+                    ListRow(title = "包含文件", subtitle = "${entry.fileCount} 个")
+                    RowDivider()
+                    ListRow(title = "占用空间", subtitle = NativeInbox.formatBytes(entry.sizeBytes))
+                    RowDivider()
+                    ListRow(
+                        title = "更新时间",
+                        subtitle = if (entry.modifiedAt > 0L) dateFormat.format(Date(entry.modifiedAt)) else "未知",
+                    )
+                }
+
+                GlassSecondaryButton(
+                    text = "在文件管理器中查看",
+                    enabled = !busy,
+                    onClick = {
+                        val opened = AttachedExtrasStore.openInFileManager(context)
+                        if (!opened) {
+                            actionNotice = "请在系统「文件」或 MT 管理器的侧边栏中选择「ST-Sync 附加目录」查看。"
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                ListGroup {
+                    ListRow(
+                        title = "删除此项",
+                        danger = true,
+                        onClick = if (busy) null else ({
+                            askConfirm(
+                                title = "删除「${entry.name}」？",
+                                message = "将永久删除此附加目录并释放 ${NativeInbox.formatBytes(entry.sizeBytes)} 空间，无法恢复。",
+                            ) {
+                                busy = true
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        runCatching { entry.file.deleteRecursively() }.getOrDefault(false)
+                                    }
+                                    busy = false
+                                    reloadEpoch++
+                                    popRoute()
+                                    actionNotice = if (ok) "已删除「${entry.name}」。" else "未能删除该项，请稍后重试。"
+                                }
+                            }
+                        }),
+                    )
                 }
 
                 if (actionNotice.isNotBlank()) {

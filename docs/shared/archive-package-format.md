@@ -47,7 +47,8 @@
 | `sourceDevice` | `string` | 否 | 来源设备名称（如 `"Shiraho-no-Laptop"`、`"Redmi Note 12 Turbo"`）。 |
 | `platform` | `string` | 否 | 生成端平台：`"windows"` / `"android"` / `"macos"` / `"linux"`。 |
 | `tavernVersion` | `string` | 否 | 酒馆版本号（如 `"1.19.1"`）。 |
-| `extra` | `object` | 否 | 可选扩展区（见第 4 节），存放未来新增的非破坏性字段。 |
+| `tavernSubpath` | `string` | 否 | 当 `content/` 为整套外层文件夹（含外围附加目录或 Launcher 外壳）时，酒馆本体相对 `content/` 的路径（如 `"SillyTavern-Launcher/SillyTavern"`）；扁平包时省略。 |
+| `extra` | `object` | 否 | 可选扩展区（见第 4 节），如 `managedBy`（`"launcher"` / `"direct"`）、`sourceType`、`note` 等。 |
 
 ### 3.2 示例
 
@@ -61,12 +62,18 @@
   "sourceDevice": "Shiraho-no-Laptop",
   "platform": "windows",
   "tavernVersion": "1.19.1",
+  "tavernSubpath": "SillyTavern-Launcher/SillyTavern",
   "extra": {
+    "managedBy": "launcher",
     "sourceType": "github",
     "note": "切换来源前自动创建"
   }
 }
 ```
+
+### 3.3 嵌套目录与附加目录处理约定
+- 若 `layout` 为 `"full"` 且存在 `tavernSubpath`（或解压后递归扫描发现 `server.js` 位于子目录），该子目录作为**酒馆本体**导入运行；`content/` 中其余平级用户目录（如 `酒馆卡/`、`预设/`、`世界书/` 等）作为**附加目录**保留（跳过 `.git`、`node_modules`、`.stsync`、`_sync-report` 等受管目录）。
+- 手机端导出完整备份时，若本地存在「附加目录」，会连同酒馆本体一起按原结构打包回 `content/`，实现电脑与手机往返不丢文件。
 
 ---
 
