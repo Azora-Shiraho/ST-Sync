@@ -8,7 +8,6 @@
 #include "pages/page.hpp"
 
 class QComboBox;
-class QCheckBox;
 class QLineEdit;
 class QVBoxLayout;
 
@@ -125,7 +124,7 @@ private:
     QVBoxLayout* m_extrasLayout = nullptr;
     QWidget* m_detectedExtrasBox = nullptr;
     QVBoxLayout* m_detectedExtrasLayout = nullptr;
-    QVector<QCheckBox*> m_detectedExtraChecks;
+    QVector<QPair<QString, Switch*>> m_detectedExtraSwitches;
     QWidget* m_mappingsBox = nullptr;
     QVBoxLayout* m_mappingsLayout = nullptr;
     Label* m_validationBlocking = nullptr;

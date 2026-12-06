@@ -1,9 +1,9 @@
 #include "pages/settings_page.hpp"
 
-#include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
+#include <QGridLayout>
 #include <QSet>
 #include <QElapsedTimer>
 #include <QFile>
@@ -932,14 +932,7 @@ void SettingsPage::applyScopeVisibility() {
 }
 
 void SettingsPage::rebuildExtraRows() {
-    for (QCheckBox* check : m_detectedExtraChecks) {
-        if (m_detectedExtrasLayout != nullptr) {
-            m_detectedExtrasLayout->removeWidget(check);
-        }
-        check->hide();
-        check->deleteLater();
-    }
-    m_detectedExtraChecks.clear();
+    m_detectedExtraSwitches.clear();
     if (m_detectedExtrasLayout != nullptr) {
         while (QLayoutItem* item = m_detectedExtrasLayout->takeAt(0)) {
             if (QWidget* w = item->widget()) {
@@ -995,24 +988,61 @@ void SettingsPage::rebuildExtraRows() {
             detectedNames.insert(name);
         }
         if (!candidates.isEmpty() && m_detectedExtrasLayout != nullptr) {
-            auto* hint = new Label(QStringLiteral("总目录下检测到的同级文件夹（勾选即加入同步）："),
-                                   TextRole::kCaption, m_detectedExtrasBox);
+            const Theme& theme = Theme::instance();
+            const ThemeTokens& t = theme.tokens();
+            auto* hint = new Label(QStringLiteral("总目录下的同级文件夹"), TextRole::kCaption, m_detectedExtrasBox);
             m_detectedExtrasLayout->addWidget(hint);
-            for (const QString& name : candidates) {
-                auto* check = new QCheckBox(name, m_detectedExtrasBox);
-                check->setChecked(selectedExtras.contains(name));
-                connect(check, &QCheckBox::toggled, this, [this](bool) {
+
+            auto* gridHost = new QWidget(m_detectedExtrasBox);
+            auto* grid = new QGridLayout(gridHost);
+            grid->setContentsMargins(0, theme.scaled(4.0), 0, theme.scaled(4.0));
+            grid->setHorizontalSpacing(theme.scaled(t.spaceSm));
+            grid->setVerticalSpacing(theme.scaled(t.spaceSm));
+
+            const QString tileStyle = QStringLiteral(
+                "QWidget#extraFolderTile {"
+                "  background-color: %1;"
+                "  border: 1px solid %2;"
+                "  border-radius: %3px;"
+                "}")
+                .arg(t.surfaceSunken.name(QColor::HexArgb),
+                     t.border.name(QColor::HexArgb))
+                .arg(theme.scaled(10.0));
+
+            for (int i = 0; i < candidates.size(); ++i) {
+                const QString& name = candidates[i];
+                auto* tile = new QWidget(gridHost);
+                tile->setObjectName(QStringLiteral("extraFolderTile"));
+                tile->setStyleSheet(tileStyle);
+                auto* tileLayout = new QHBoxLayout(tile);
+                tileLayout->setContentsMargins(theme.scaled(12.0), theme.scaled(8.0),
+                                               theme.scaled(10.0), theme.scaled(8.0));
+                tileLayout->setSpacing(theme.scaled(8.0));
+
+                auto* nameLabel = new Label(name, TextRole::kBody, tile);
+                nameLabel->setWordWrap(false);
+                tileLayout->addWidget(nameLabel, 1, Qt::AlignVCenter);
+
+                auto* sw = new Switch(tile);
+                sw->setAccessibleName(name);
+                sw->setChecked(selectedExtras.contains(name));
+                connect(sw, &QAbstractButton::toggled, this, [this](bool) {
                     if (!m_updating) {
                         computeProfile();
                     }
                 });
-                m_detectedExtrasLayout->addWidget(check);
-                m_detectedExtraChecks.append(check);
+                tileLayout->addWidget(sw, 0, Qt::AlignVCenter);
+
+                grid->addWidget(tile, i / 2, i % 2);
+                m_detectedExtraSwitches.append({name, sw});
             }
+            grid->setColumnStretch(0, 1);
+            grid->setColumnStretch(1, 1);
+            m_detectedExtrasLayout->addWidget(gridHost);
         }
     }
     if (m_detectedExtrasBox != nullptr) {
-        m_detectedExtrasBox->setVisible(!m_detectedExtraChecks.isEmpty());
+        m_detectedExtrasBox->setVisible(!m_detectedExtraSwitches.isEmpty());
     }
 
     for (const std::string& extra : m_profile.scope.extras) {
@@ -1158,9 +1188,9 @@ void SettingsPage::computeProfile() {
     profile.scope.kind = static_cast<core::ScopeKind>(scope_index);
     profile.scope.extras.clear();
     QSet<QString> seenExtras;
-    for (QCheckBox* check : m_detectedExtraChecks) {
-        if (check != nullptr && check->isChecked()) {
-            const QString value = check->text().trimmed();
+    for (const auto& pair : m_detectedExtraSwitches) {
+        if (pair.second != nullptr && pair.second->isChecked()) {
+            const QString value = pair.first.trimmed();
             if (!value.isEmpty() && !seenExtras.contains(value)) {
                 seenExtras.insert(value);
                 profile.scope.extras.push_back(utf8_from_text(value));
