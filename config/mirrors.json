@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-06",
+  "githubMirrors": [
+    {
+      "id": "official",
+      "label": "GitHub 官方源",
+      "subtitle": "直接从 github.com 获取已验证版本",
+      "url": "",
+      "gitUrl": ""
+    },
+    {
+      "id": "gitee",
+      "label": "Gitee 镜像",
+      "subtitle": "gitee.com/mirrors/sillytavern",
+      "url": "https://gitee.com/mirrors/sillytavern",
+      "gitUrl": "https://gitee.com/mirrors/sillytavern.git"
+    },
+    {
+      "id": "ghfast",
+      "label": "GHFast 镜像加速",
+      "subtitle": "ghfast.top 加速节点",
+      "url": "https://ghfast.top/https://github.com",
+      "gitUrl": "https://ghfast.top/https://github.com/SillyTavern/SillyTavern.git"
+    },
+    {
+      "id": "ghproxy",
+      "label": "GH-Proxy 镜像加速",
+      "subtitle": "gh-proxy.com 加速节点",
+      "url": "https://gh-proxy.com/https://github.com",
+      "gitUrl": "https://gh-proxy.com/https://github.com/SillyTavern/SillyTavern.git"
+    }
+  ],
+  "npmRegistries": [
+    {
+      "id": "official",
+      "label": "npm 官方源",
+      "subtitle": "registry.npmjs.org",
+      "url": ""
+    },
+    {
+      "id": "npmmirror",
+      "label": "阿里云 npmmirror（推荐）",
+      "subtitle": "registry.npmmirror.com",
+      "url": "https://registry.npmmirror.com"
+    },
+    {
+      "id": "tencent",
+      "label": "腾讯云镜像",
+      "subtitle": "mirrors.cloud.tencent.com/npm/",
+      "url": "https://mirrors.cloud.tencent.com/npm/"
+    },
+    {
+      "id": "huawei",
+      "label": "华为云镜像",
+      "subtitle": "repo.huaweicloud.com/repository/npm/",
+      "url": "https://repo.huaweicloud.com/repository/npm/"
+    }
+  ]
+}

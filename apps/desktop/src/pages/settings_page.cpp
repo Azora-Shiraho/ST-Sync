@@ -6,10 +6,15 @@
 #include <QDir>
 #include <QSet>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLineEdit>
+#include <QStandardPaths>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QNetworkAccessManager>
@@ -769,10 +774,16 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
         }
     });
     networkLayout->addWidget(m_networkSaveButton);
+    m_refreshMirrorsButton = new Button(QStringLiteral("更新镜像列表"), networkActions);
+    m_refreshMirrorsButton->setVariant(Button::Variant::kGhost);
+    connect(m_refreshMirrorsButton, &QAbstractButton::clicked, this,
+            [this] { refreshMirrorsOnline(); });
+    networkLayout->addWidget(m_refreshMirrorsButton);
     networkLayout->addWidget(m_connectionPill);
     networkLayout->addStretch(1);
     body->addWidget(networkActions);
     content->insertWidget(qMax(0, content->count() - 1), card);
+    loadCachedMirrors();
 }
 
 void SettingsPage::setOnboardingReady(bool ready) {
@@ -1524,6 +1535,141 @@ void SettingsPage::testConnection() {
                             ToastTone::kDanger);
         }
     });
+}
+
+void SettingsPage::loadCachedMirrors() {
+    const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (cacheDir.isEmpty()) return;
+    QFile file(QDir(cacheDir).filePath(QStringLiteral("mirrors-cache.json")));
+    if (!file.open(QIODevice::ReadOnly)) return;
+    applyMirrorsJson(file.readAll());
+}
+
+bool SettingsPage::applyMirrorsJson(const QByteArray& raw) {
+    QJsonParseError err{};
+    const QJsonDocument doc = QJsonDocument::fromJson(raw, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) return false;
+    const QJsonObject root = doc.object();
+    if (root.value(QStringLiteral("schemaVersion")).toInt(-1) != 1) return false;
+
+    const QJsonArray ghArr = root.value(QStringLiteral("githubMirrors")).toArray();
+    const QJsonArray npmArr = root.value(QStringLiteral("npmRegistries")).toArray();
+    if (ghArr.isEmpty() || npmArr.isEmpty()) return false;
+
+    QVector<QPair<QString, QString>> ghItems;
+    for (const QJsonValue& val : ghArr) {
+        const QJsonObject obj = val.toObject();
+        const QString id = obj.value(QStringLiteral("id")).toString().trimmed();
+        const QString label = obj.value(QStringLiteral("label")).toString().trimmed();
+        const QString gitUrl = obj.value(QStringLiteral("gitUrl")).toString().trimmed();
+        if (label.isEmpty()) continue;
+        if (id == QLatin1String("official") || gitUrl.isEmpty()) {
+            ghItems.append({label, QStringLiteral("official")});
+        } else if (id == QLatin1String("gitee")) {
+            ghItems.append({label, QStringLiteral("mirror")});
+        } else if (gitUrl.startsWith(QLatin1String("http://")) || gitUrl.startsWith(QLatin1String("https://"))) {
+            ghItems.append({label, gitUrl});
+        }
+    }
+
+    QVector<QPair<QString, QString>> npmItems;
+    for (const QJsonValue& val : npmArr) {
+        const QJsonObject obj = val.toObject();
+        const QString label = obj.value(QStringLiteral("label")).toString().trimmed();
+        const QString url = obj.value(QStringLiteral("url")).toString().trimmed();
+        if (label.isEmpty()) continue;
+        if (!url.isEmpty() && !url.startsWith(QLatin1String("http://")) && !url.startsWith(QLatin1String("https://"))) {
+            continue;
+        }
+        npmItems.append({label, url});
+    }
+    if (ghItems.isEmpty() || npmItems.isEmpty()) return false;
+
+    const bool prev = m_updating;
+    m_updating = true;
+    if (m_sourceBox != nullptr) {
+        m_sourceBox->clear();
+        for (const auto& item : ghItems) {
+            m_sourceBox->addItem(item.first, item.second);
+        }
+        m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"), QStringLiteral("__custom__"));
+    }
+    if (m_npmBox != nullptr) {
+        m_npmBox->clear();
+        for (const auto& item : npmItems) {
+            m_npmBox->addItem(item.first, item.second);
+        }
+        m_npmBox->addItem(QStringLiteral("自定义 npm 地址"), QStringLiteral("__custom__"));
+    }
+    m_updating = prev;
+    syncFromSettings();
+    return true;
+}
+
+void SettingsPage::refreshMirrorsOnline() {
+    if (m_refreshMirrorsButton == nullptr) return;
+    static const QStringList kUrls = {
+        QStringLiteral("https://raw.githubusercontent.com/Azora-Shiraho/ST-Sync/main/config/mirrors.json"),
+        QStringLiteral("https://cdn.jsdelivr.net/gh/Azora-Shiraho/ST-Sync@main/config/mirrors.json"),
+        QStringLiteral("https://ghfast.top/https://raw.githubusercontent.com/Azora-Shiraho/ST-Sync/main/config/mirrors.json"),
+    };
+
+    auto* nam = new QNetworkAccessManager(this);
+    const QString proxyText = m_proxyEdit != nullptr ? m_proxyEdit->text().trimmed() : QString();
+    if (!proxyText.isEmpty()) {
+        const QUrl proxyUrl(proxyText);
+        if (proxyUrl.isValid() && !proxyUrl.host().isEmpty()) {
+            const QNetworkProxy::ProxyType ptype = proxyUrl.scheme() == QLatin1String("socks5")
+                                                       ? QNetworkProxy::Socks5Proxy
+                                                       : QNetworkProxy::HttpProxy;
+            nam->setProxy(QNetworkProxy(
+                ptype, proxyUrl.host(),
+                static_cast<quint16>(proxyUrl.port(ptype == QNetworkProxy::Socks5Proxy ? 1080 : 7890)),
+                proxyUrl.userName(), proxyUrl.password()));
+        }
+    }
+
+    m_refreshMirrorsButton->setEnabled(false);
+    auto tryNext = std::make_shared<std::function<void(int)>>();
+    *tryNext = [this, nam, tryNext](int index) {
+        if (index >= kUrls.size()) {
+            nam->deleteLater();
+            if (m_refreshMirrorsButton != nullptr) m_refreshMirrorsButton->setEnabled(true);
+            ToastHost::show(this, QStringLiteral("更新镜像列表失败"),
+                            QStringLiteral("无法连接到在线镜像清单，请检查网络或代理设置。"),
+                            ToastTone::kWarning);
+            return;
+        }
+        const QUrl url(kUrls.at(index));
+        QNetworkRequest req(url);
+        req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("ST-Sync-Desktop"));
+        req.setTransferTimeout(8000);
+        QNetworkReply* reply = nam->get(req);
+        connect(reply, &QNetworkReply::finished, this, [this, nam, reply, index, tryNext] {
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const QByteArray payload = reply->readAll();
+            const bool ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+            reply->deleteLater();
+            if (ok && applyMirrorsJson(payload)) {
+                const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+                if (!cacheDir.isEmpty()) {
+                    QDir().mkpath(cacheDir);
+                    QFile out(QDir(cacheDir).filePath(QStringLiteral("mirrors-cache.json")));
+                    if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                        out.write(payload);
+                    }
+                }
+                nam->deleteLater();
+                if (m_refreshMirrorsButton != nullptr) m_refreshMirrorsButton->setEnabled(true);
+                ToastHost::show(this, QStringLiteral("镜像列表已更新"),
+                                QStringLiteral("已同步最新的 GitHub 与 npm 镜像源列表。"),
+                                ToastTone::kSuccess);
+            } else {
+                (*tryNext)(index + 1);
+            }
+        });
+    };
+    (*tryNext)(0);
 }
 
 }  // namespace stsync::desktop

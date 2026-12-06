@@ -73,6 +73,9 @@ private:
     bool saveNetworkSettings();
     void updateSourceVisibility();
     void testConnection();
+    void loadCachedMirrors();
+    bool applyMirrorsJson(const QByteArray& raw);
+    void refreshMirrorsOnline();
     void syncFromSettings();
     void loadStoredProfile();
     void refreshProfileEditors();
@@ -101,6 +104,7 @@ private:
     Label* m_setupError = nullptr;
     Button* m_setupButton = nullptr;
     Button* m_networkSaveButton = nullptr;
+    Button* m_refreshMirrorsButton = nullptr;
     QLineEdit* m_gitAddressEdit = nullptr;
     QWidget* m_gitAddressRow = nullptr;
     QComboBox* m_npmBox = nullptr;
