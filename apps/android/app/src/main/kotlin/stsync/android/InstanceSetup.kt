@@ -1051,9 +1051,22 @@ class AndroidSetupManager(private val context: Context) {
         var movedOld = false
         if (activeSource.exists()) {
             val local = File(recovery, "tavern")
+            val prevDataDir = previous.dataRoot.takeIf { it.isNotBlank() }?.let(::File)
+            var savedDataRoot = previous.dataRoot
+            var fullBackup = false
+            if (task.keepRecoveryPoint && prevDataDir != null && prevDataDir.isDirectory) {
+                val snapshotData = File(recovery, "data")
+                runCatching {
+                    if (snapshotData.exists()) snapshotData.deleteRecursively()
+                    prevDataDir.copyRecursively(snapshotData, overwrite = true)
+                    savedDataRoot = snapshotData.absolutePath
+                    fullBackup = true
+                }
+            }
             File(recovery, "runtime.json").writeText(JSONObject()
                 .put("source", previous.source).put("commit", previous.commit).put("version", previous.version)
-                .put("dataRoot", previous.dataRoot).put("accessUri", previous.accessUri)
+                .put("dataRoot", savedDataRoot).put("fullBackup", fullBackup)
+                .put("accessUri", previous.accessUri)
                 .put("installPath", previous.installPath).toString())
             require(activeSource.renameTo(local)) { "无法保存当前酒馆恢复点" }
             movedOld = true
@@ -1170,6 +1183,15 @@ class AndroidSetupManager(private val context: Context) {
         val info = JSONObject(File(backup.parentFile, "runtime.json").takeIf { it.isFile }?.readText() ?: "{}")
         val version = info.optString("version", readVersion(backup))
         store.update(task.id) { it.copy(commit = info.optString("commit")) }
+        val backupData = File(backup.parentFile, "data")
+        val restoredDataRoot = if (backupData.isDirectory) {
+            val dest = File(root, "data-imports/${task.id}")
+            if (dest.exists()) dest.deleteRecursively()
+            backupData.copyRecursively(dest, overwrite = true)
+            dest.absolutePath
+        } else {
+            info.optString("dataRoot", File(root, "data").absolutePath)
+        }
         switchSource(task.id, backup, version, task.copy(source = info.optString("source")))
         val displaced = File(root, "recovery/${task.id}/tavern")
         val port = EmbeddedHost.reserveFreshPort(context, runtime.instance().port)
@@ -1177,7 +1199,7 @@ class AndroidSetupManager(private val context: Context) {
             managed = true, state = "stopped", desiredState = "stopped", version = info.optString("version", readVersion(activeSource)),
             installPath = activeSource.absolutePath, httpReady = false, processId = null, processStartTicks = "",
             detail = "已恢复保存的酒馆版本", source = info.optString("source"), commit = info.optString("commit"),
-            dataRoot = info.optString("dataRoot", File(root, "data").absolutePath),
+            dataRoot = restoredDataRoot,
             recoveryPath = displaced.absolutePath, accessUri = info.optString("accessUri"), port = port,
         ) }
         EmbeddedHost.configure(context)

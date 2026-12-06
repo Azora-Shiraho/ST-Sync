@@ -507,6 +507,11 @@ fun StorageManagementPage(
                     )
                     RowDivider()
                     ListRow(
+                        title = "备份内容",
+                        subtitle = if (File(point.directory, "data").isDirectory) "完整备份（程序与用户资料）" else "程序备份（旧版格式）",
+                    )
+                    RowDivider()
+                    ListRow(
                         title = "还原点体积",
                         subtitle = NativeInbox.formatBytes(point.sizeBytes),
                     )
