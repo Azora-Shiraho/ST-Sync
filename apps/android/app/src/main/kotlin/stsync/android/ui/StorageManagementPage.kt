@@ -94,8 +94,6 @@ private sealed interface StorageRoute {
     data class RecoveryDetail(val point: TavernRecoveryPoint) : StorageRoute
     data object TransferList : StorageRoute
     data class TransferDetail(val item: ManagedTransferItem) : StorageRoute
-    data object LogsList : StorageRoute
-    data class LogDetail(val item: ManagedLogItem) : StorageRoute
 }
 
 private fun hasPendingSwitchMarker(directory: File): Boolean =
@@ -319,7 +317,6 @@ fun StorageManagementPage(
     var busy by remember { mutableStateOf(false) }
     var recoveryPoints by remember { mutableStateOf<List<TavernRecoveryPoint>>(emptyList()) }
     var transferItems by remember { mutableStateOf<List<ManagedTransferItem>>(emptyList()) }
-    var logItems by remember { mutableStateOf<List<ManagedLogItem>>(emptyList()) }
     var attachedExtras by remember { mutableStateOf<List<AttachedExtraEntry>>(emptyList()) }
     var actionNotice by remember { mutableStateOf("") }
     var progressNotice by remember { mutableStateOf("") }
@@ -327,10 +324,6 @@ fun StorageManagementPage(
     var exportDialogTarget by remember { mutableStateOf<ArchiveExportTarget?>(null) }
     var exportLayout by remember { mutableStateOf(ArchivePackageManager.LAYOUT_FULL) }
     var pendingSaveRequest by remember { mutableStateOf<Pair<ArchiveExportTarget, String>?>(null) }
-
-    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingImportInfo by remember { mutableStateOf<ArchiveInspection?>(null) }
-    var importKeepRecovery by remember { mutableStateOf(true) }
 
     var confirmDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var confirmDanger by remember { mutableStateOf(true) }
@@ -369,30 +362,6 @@ fun StorageManagementPage(
                 onSuccess = { "备份文件已保存到所选位置。" },
                 onFailure = { it.message ?: "导出备份失败，请重试。" },
             )
-        }
-    }
-
-    val openArchiveLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        busy = true
-        progressNotice = "正在读取备份包信息…"
-        scope.launch {
-            val inspected = runCatching {
-                withContext(Dispatchers.IO) {
-                    ArchivePackageManager.inspectUri(context.applicationContext, uri)
-                }
-            }
-            busy = false
-            progressNotice = ""
-            inspected.onSuccess { info ->
-                pendingImportUri = uri
-                pendingImportInfo = info
-                importKeepRecovery = true
-            }.onFailure { err ->
-                actionNotice = err.message ?: "无法识别所选文件，请确认它是 ST-Sync 备份包（.stsync.zip）。"
-            }
         }
     }
 
@@ -463,22 +432,16 @@ fun StorageManagementPage(
 
     LaunchedEffect(reloadEpoch) {
         loading = true
-        val (rec, transfers, logs, extras) = withContext(Dispatchers.IO) {
-            listOf(
+        val (rec, transfers, extras) = withContext(Dispatchers.IO) {
+            Triple(
                 loadRecoveryPoints(context.filesDir),
                 loadTransferItems(context.applicationContext, node),
-                loadLogItems(context.filesDir),
                 AttachedExtrasStore.listEntries(context.applicationContext),
             )
         }
-        @Suppress("UNCHECKED_CAST")
-        recoveryPoints = rec as List<TavernRecoveryPoint>
-        @Suppress("UNCHECKED_CAST")
-        transferItems = transfers as List<ManagedTransferItem>
-        @Suppress("UNCHECKED_CAST")
-        logItems = logs as List<ManagedLogItem>
-        @Suppress("UNCHECKED_CAST")
-        attachedExtras = extras as List<AttachedExtraEntry>
+        recoveryPoints = rec
+        transferItems = transfers
+        attachedExtras = extras
         loading = false
     }
 
@@ -499,10 +462,9 @@ fun StorageManagementPage(
         StorageRoute.Overview -> {
             val recoveryTotal = recoveryPoints.sumOf { it.sizeBytes }
             val transferTotal = transferItems.sumOf { it.sizeBytes }
-            val logTotal = logItems.sumOf { it.sizeBytes }
 
             GlassScaffold(title = "数据与存储管理", onBack = onBack) {
-                SectionHeader("备份与导入")
+                SectionHeader("备份")
                 ListGroup {
                     ListRow(
                         title = "导出当前酒馆备份",
@@ -510,15 +472,6 @@ fun StorageManagementPage(
                         onClick = if (busy) null else ({
                             exportLayout = ArchivePackageManager.LAYOUT_FULL
                             exportDialogTarget = ArchiveExportTarget.CurrentTavern
-                        }),
-                        trailing = { TrailingChevron() },
-                    )
-                    RowDivider()
-                    ListRow(
-                        title = "从备份包导入",
-                        subtitle = "选择 .stsync.zip 恢复酒馆或用户资料",
-                        onClick = if (busy) null else ({
-                            openArchiveLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
                         }),
                         trailing = { TrailingChevron() },
                     )
@@ -555,15 +508,6 @@ fun StorageManagementPage(
                         else if (transferItems.isEmpty()) "暂无传输文件"
                         else "${transferItems.size} 项  ${NativeInbox.formatBytes(transferTotal)}",
                         onClick = { routeStack.add(StorageRoute.TransferList) },
-                        trailing = { TrailingChevron() },
-                    )
-                    RowDivider()
-                    ListRow(
-                        title = "运行与安装日志",
-                        subtitle = if (loading) "正在统计…"
-                        else if (logItems.isEmpty()) "暂无日志文件"
-                        else "${logItems.size} 项  ${NativeInbox.formatBytes(logTotal)}",
-                        onClick = { routeStack.add(StorageRoute.LogsList) },
                         trailing = { TrailingChevron() },
                     )
                 }
@@ -1024,125 +968,6 @@ fun StorageManagementPage(
                 }
             }
         }
-
-        StorageRoute.LogsList -> {
-            GlassScaffold(title = "运行与安装日志", onBack = ::popRoute) {
-                SectionHeader("日志文件")
-                ListGroup {
-                    if (loading) {
-                        ListRow(title = "正在加载日志…")
-                    } else if (logItems.isEmpty()) {
-                        ListRow(title = "暂无日志文件")
-                    } else {
-                        logItems.forEachIndexed { index, item ->
-                            if (index > 0) RowDivider()
-                            val timeStr = if (item.modifiedAt > 0L) dateFormat.format(Date(item.modifiedAt)) else ""
-                            ListRow(
-                                title = item.title,
-                                subtitle = "$timeStr  ${NativeInbox.formatBytes(item.sizeBytes)}",
-                                onClick = { routeStack.add(StorageRoute.LogDetail(item)) },
-                                trailing = { TrailingChevron() },
-                            )
-                        }
-                    }
-                }
-
-                if (actionNotice.isNotBlank()) {
-                    SetupNotice("提示", actionNotice, onDismiss = { actionNotice = "" })
-                }
-
-                if (logItems.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    ListGroup {
-                        ListRow(
-                            title = "清空全部日志",
-                            danger = true,
-                            onClick = if (busy) null else ({
-                                askConfirm(
-                                    title = "清空全部日志？",
-                                    message = "将永久删除全部 ${logItems.size} 份运行日志与安装记录文件，无法恢复。",
-                                ) {
-                                    busy = true
-                                    scope.launch {
-                                        val deleted = withContext(Dispatchers.IO) {
-                                            var count = 0
-                                            logItems.forEach { log ->
-                                                if (runCatching { log.file.delete() }.getOrDefault(false)) count++
-                                            }
-                                            count
-                                        }
-                                        busy = false
-                                        actionNotice = "已清空 $deleted 份日志文件。"
-                                        reloadEpoch++
-                                    }
-                                }
-                            }),
-                        )
-                    }
-                }
-            }
-        }
-
-        is StorageRoute.LogDetail -> {
-            val item = route.item
-            var preview by remember(item.id) { mutableStateOf("正在读取…") }
-            LaunchedEffect(item.id) {
-                preview = withContext(Dispatchers.IO) { readLogPreview(item.file) }
-            }
-            GlassScaffold(title = item.title, onBack = ::popRoute) {
-                SectionHeader("文件信息")
-                ListGroup {
-                    ListRow(title = "分类", subtitle = item.category)
-                    RowDivider()
-                    ListRow(
-                        title = "更新时间",
-                        subtitle = if (item.modifiedAt > 0L) dateFormat.format(Date(item.modifiedAt)) else "未知",
-                    )
-                    RowDivider()
-                    ListRow(title = "文件大小", subtitle = NativeInbox.formatBytes(item.sizeBytes))
-                }
-
-                SectionHeader("内容预览")
-                ListGroup {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = preview,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = palette.textSecondary,
-                        )
-                    }
-                }
-
-                ListGroup {
-                    ListRow(
-                        title = "删除此日志",
-                        danger = true,
-                        onClick = if (busy) null else ({
-                            askConfirm(
-                                title = "删除此日志？",
-                                message = "将永久删除「${item.title}」，无法恢复。",
-                            ) {
-                                busy = true
-                                scope.launch {
-                                    val ok = withContext(Dispatchers.IO) {
-                                        runCatching { item.file.delete() }.getOrDefault(false)
-                                    }
-                                    busy = false
-                                    reloadEpoch++
-                                    popRoute()
-                                    actionNotice = if (ok) "已删除所选日志。" else "未能删除该日志，请稍后重试。"
-                                }
-                            }
-                        }),
-                    )
-                }
-            }
-        }
     }
 
     exportDialogTarget?.let { target ->
@@ -1228,98 +1053,6 @@ fun StorageManagementPage(
             },
             dismissButton = {
                 TextButton(onClick = { exportDialogTarget = null }) {
-                    Text("取消", color = palette.textSecondary)
-                }
-            },
-        )
-    }
-
-    val importUri = pendingImportUri
-    val importInfo = pendingImportInfo
-    if (importUri != null && importInfo != null) {
-        val m = importInfo.manifest
-        AlertDialog(
-            onDismissRequest = {
-                pendingImportUri = null
-                pendingImportInfo = null
-            },
-            title = { Text("确认导入备份包") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("文件：${importInfo.displayName}", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
-                    if (importInfo.fileSizeBytes > 0L) {
-                        Text("大小：${NativeInbox.formatBytes(importInfo.fileSizeBytes)}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                    }
-                    Text("用途：${m.kindDisplayName()}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                    Text("内容：${m.layoutDisplayName()}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                    if (m.sourceDevice.isNotBlank()) {
-                        Text("来源设备：${m.sourceDevice}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                    }
-                    if (m.tavernVersion.isNotBlank()) {
-                        Text("酒馆版本：${m.tavernVersion}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                    }
-                    if (m.createdAt.isNotBlank()) {
-                        Text("创建时间：${m.createdAt}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { importKeepRecovery = !importKeepRecovery },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = importKeepRecovery,
-                            onCheckedChange = { importKeepRecovery = it },
-                        )
-                        Text(
-                            text = "导入前将当前酒馆保存为还原点",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textPrimary,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val uriToImport = importUri
-                        val keepRec = importKeepRecovery
-                        pendingImportUri = null
-                        pendingImportInfo = null
-                        busy = true
-                        progressNotice = "正在准备导入备份包…"
-                        scope.launch {
-                            val result = runCatching {
-                                AndroidSetupManager(context.applicationContext).importArchivePackage(
-                                    uri = uriToImport,
-                                    keepRecoveryPoint = keepRec,
-                                ) { stepMsg ->
-                                    progressNotice = stepMsg
-                                }
-                            }
-                            busy = false
-                            progressNotice = ""
-                            actionNotice = result.fold(
-                                onSuccess = { it },
-                                onFailure = { it.message ?: "导入备份包失败，请重试。" },
-                            )
-                            reloadEpoch++
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = palette.onAccent,
-                    ),
-                ) { Text("开始导入") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        pendingImportUri = null
-                        pendingImportInfo = null
-                    },
-                ) {
                     Text("取消", color = palette.textSecondary)
                 }
             },

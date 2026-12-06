@@ -75,6 +75,18 @@ class RuntimeStore(context: Context, private val host: String) {
         } }
     }
     fun tasks(): List<RuntimeTask> = access { decodeTasks(it) }
+    fun deleteTask(id: String): Boolean = access(true) { value ->
+        val previous = decodeTasks(value)
+        val filtered = previous.filterNot { it.id == id }
+        if (filtered.size == previous.size) return@access false
+        encodeTasks(value, filtered)
+        true
+    }
+    fun clearTasks(): Int = access(true) { value ->
+        val previous = decodeTasks(value)
+        encodeTasks(value, emptyList())
+        previous.size
+    }
     private fun encodeTasks(value: JSONObject, tasks: List<RuntimeTask>) {
         value.put("tasks", JSONArray().apply { tasks.takeLast(128).forEach { task -> put(JSONObject()
             .put("id", task.id).put("operation", task.operation).put("state", task.state).put("detail", task.detail)

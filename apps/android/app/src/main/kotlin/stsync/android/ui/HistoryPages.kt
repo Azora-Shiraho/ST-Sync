@@ -13,14 +13,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,6 +106,8 @@ fun InstallHistoryPage(
     var bootstrapJobs by remember { mutableStateOf(HistoryMemoryCache.bootstrapJobs) }
     var refreshing by remember { mutableStateOf(false) }
     var dataRevision by remember { mutableIntStateOf(0) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
 
     fun triggerRefresh(epochToMark: Int? = null) {
         if (refreshing) return
@@ -127,7 +135,7 @@ fun InstallHistoryPage(
         }
     }
 
-    LaunchedEffect(refreshEpoch) {
+    LaunchedEffect(refreshEpoch, HistoryMemoryCache.installEpochLoaded) {
         if (HistoryMemoryCache.installEpochLoaded != refreshEpoch) {
             triggerRefresh(refreshEpoch)
         }
@@ -223,9 +231,53 @@ fun InstallHistoryPage(
                             }
                         }
                     }
+
+                    if (notice.isNotBlank()) {
+                        SetupNotice("提示", notice, onDismiss = { notice = "" })
+                    }
+
+                    if (recent.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        ListGroup {
+                            ListRow(
+                                title = "清空全部安装记录",
+                                danger = true,
+                                onClick = if (refreshing) null else ({ showClearConfirm = true }),
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("清空全部安装记录？") },
+            text = { Text("将永久删除全部安装与更新记录（进行中的切换保护记录除外），无法恢复。", color = palette.textSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirm = false
+                        scope.launch {
+                            val removed = runCatching {
+                                withContext(Dispatchers.IO) { manager.store.clearAll() }
+                            }.getOrDefault(0)
+                            HistoryMemoryCache.installEpochLoaded = -1
+                            notice = "已清空 $removed 条安装记录。"
+                            triggerRefresh(refreshEpoch)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White),
+                ) { Text("确认清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
+        )
     }
 }
 
@@ -240,6 +292,8 @@ fun BootstrapRecordDetailPage(
     var summary by remember { mutableStateOf<InstanceBootstrapStore.Summary?>(null) }
     var logSnapshot by remember { mutableStateOf<TaskLogSnapshot?>(null) }
     var notice by remember { mutableStateOf("") }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val palette = LocalGlassPalette.current
 
     LaunchedEffect(jobId) {
         summary = runCatching {
@@ -330,6 +384,8 @@ fun RuntimeHistoryPage(
     var runtimeTasks by remember { mutableStateOf(HistoryMemoryCache.runtimeTasks) }
     var refreshing by remember { mutableStateOf(false) }
     var dataRevision by remember { mutableIntStateOf(0) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
 
     fun triggerRefresh(epochToMark: Int? = null) {
         if (refreshing) return
@@ -351,7 +407,7 @@ fun RuntimeHistoryPage(
         }
     }
 
-    LaunchedEffect(refreshEpoch) {
+    LaunchedEffect(refreshEpoch, HistoryMemoryCache.runtimeEpochLoaded) {
         if (HistoryMemoryCache.runtimeEpochLoaded != refreshEpoch) {
             triggerRefresh(refreshEpoch)
         }
@@ -389,27 +445,69 @@ fun RuntimeHistoryPage(
                     EmptyState(if (refreshing) "正在加载运行记录…" else "暂无运行记录。")
                 }
             } else {
-                ListGroup {
-                    runtimeTasks.take(30).forEachIndexed { index, task ->
-                        if (index > 0) RowDivider()
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ListGroup {
+                        runtimeTasks.take(30).forEachIndexed { index, task ->
+                            if (index > 0) RowDivider()
+                            ListRow(
+                                title = runtimeTaskTitle(task),
+                                subtitle = formatRecordTime(task.updatedAt),
+                                onClick = { onOpenDetail(task.id) },
+                                trailing = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        RecordStatusTag(taskStateLabel(task.state), taskStateTone(task.state))
+                                        TrailingChevron()
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    if (notice.isNotBlank()) {
+                        SetupNotice("提示", notice, onDismiss = { notice = "" })
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    ListGroup {
                         ListRow(
-                            title = runtimeTaskTitle(task),
-                            subtitle = formatRecordTime(task.updatedAt),
-                            onClick = { onOpenDetail(task.id) },
-                            trailing = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    RecordStatusTag(taskStateLabel(task.state), taskStateTone(task.state))
-                                    TrailingChevron()
-                                }
-                            },
+                            title = "清空全部运行记录",
+                            danger = true,
+                            onClick = if (refreshing) null else ({ showClearConfirm = true }),
                         )
                     }
                 }
             }
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("清空全部运行记录？") },
+            text = { Text("将永久删除全部 ${runtimeTasks.size} 条酒馆运行记录，无法恢复。", color = palette.textSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirm = false
+                        scope.launch {
+                            val removed = runCatching {
+                                withContext(Dispatchers.IO) { RuntimeStore(context.applicationContext, "embedded").clearTasks() }
+                            }.getOrDefault(0)
+                            HistoryMemoryCache.runtimeEpochLoaded = -1
+                            notice = "已清空 $removed 条运行记录。"
+                            triggerRefresh(refreshEpoch)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White),
+                ) { Text("确认清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
+        )
     }
 }
 
@@ -428,6 +526,7 @@ fun InstallRecordDetailPage(
     var logSnapshot by remember { mutableStateOf<TaskLogSnapshot?>(null) }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     suspend fun refreshOnce(targetId: String = activeTaskId) {
         val loadedTask = runCatching { withContext(Dispatchers.IO) { manager.store.get(targetId) } }.getOrNull()
@@ -591,6 +690,46 @@ fun InstallRecordDetailPage(
             snapshot = logSnapshot,
             onExport = { exportLauncher.launch("stsync-install-${current.id.take(8)}.txt") },
         )
+
+        ListGroup {
+            ListRow(
+                title = "删除此记录",
+                danger = true,
+                onClick = if (busy) null else ({ showDeleteConfirm = true }),
+            )
+        }
+    }
+
+    if (showDeleteConfirm && current != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("删除此安装记录？") },
+            text = { Text("将永久删除这条安装记录，无法恢复。", color = palette.textSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        scope.launch {
+                            val ok = runCatching {
+                                withContext(Dispatchers.IO) { manager.store.delete(current.id) }
+                            }.getOrDefault(false)
+                            if (ok) {
+                                HistoryMemoryCache.installEpochLoaded = -1
+                                onBack()
+                            } else {
+                                notice = "此记录正在关联未完成的切换，暂不可删除。"
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White),
+                ) { Text("确认删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
+        )
     }
 }
 
@@ -604,6 +743,8 @@ fun RuntimeRecordDetailPage(
     var task by remember { mutableStateOf<RuntimeTask?>(null) }
     var logSnapshot by remember { mutableStateOf<TaskLogSnapshot?>(null) }
     var notice by remember { mutableStateOf("") }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val palette = LocalGlassPalette.current
 
     LaunchedEffect(taskId) {
         task = runCatching {
@@ -676,6 +817,48 @@ fun RuntimeRecordDetailPage(
         LogDetailSection(
             snapshot = logSnapshot,
             onExport = { exportLauncher.launch("stsync-runtime-${current.id.take(8)}.txt") },
+        )
+
+        ListGroup {
+            ListRow(
+                title = "删除此记录",
+                danger = true,
+                onClick = { showDeleteConfirm = true },
+            )
+        }
+    }
+
+    if (showDeleteConfirm && current != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("删除此运行记录？") },
+            text = { Text("将永久删除这条酒馆运行记录，无法恢复。", color = palette.textSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        scope.launch {
+                            val ok = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    RuntimeStore(context.applicationContext, "embedded").deleteTask(current.id)
+                                }
+                            }.getOrDefault(false)
+                            if (ok) {
+                                HistoryMemoryCache.runtimeEpochLoaded = -1
+                                onBack()
+                            } else {
+                                notice = "未能删除该记录，请稍后重试。"
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White),
+                ) { Text("确认删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
         )
     }
 }

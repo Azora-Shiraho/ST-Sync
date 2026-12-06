@@ -84,6 +84,18 @@ class SetupTaskStore(context: Context) {
         if (index < 0) null else transform(rows[index]).copy(updatedAt = Instant.now().toString()).also { rows[index] = it }
     }
 
+    fun delete(id: String): Boolean = mutate { rows ->
+        if (id in pendingSetupTaskIds(instanceRoot)) return@mutate false
+        rows.removeAll { it.id == id }
+    }
+
+    fun clearAll(): Int = mutate { rows ->
+        val protectedIds = pendingSetupTaskIds(instanceRoot)
+        val before = rows.size
+        rows.removeAll { it.id !in protectedIds }
+        before - rows.size
+    }
+
     fun recoverInterrupted() {
         mutate { rows ->
             rows.indices.forEach { index ->
