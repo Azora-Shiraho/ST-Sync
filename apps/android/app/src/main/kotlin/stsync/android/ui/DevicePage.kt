@@ -28,7 +28,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,14 +96,7 @@ fun DevicePage(
         else -> Triple("等待连接", StatusTone.Waiting, "在电脑端「连接手机」中选择本机")
     }
 
-    GlassScaffold(
-        title = title,
-        actions = {
-            if (onClose != null) {
-                GlassTextButton(text = "完成", onClick = onClose)
-            }
-        },
-    ) {
+    val body: @Composable ColumnScope.() -> Unit = body@{
         if (confirming) {
             SectionHeader("连接请求")
             ListGroup {
@@ -145,7 +141,7 @@ fun DevicePage(
                     )
                 }
             }
-            return@GlassScaffold
+            return@body
         }
 
         val heroShape = RoundedCornerShape(22.dp)
@@ -296,6 +292,36 @@ fun DevicePage(
                 )
             }
         }
+    }
+
+    if (onClose != null) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 12.dp, top = 22.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = palette.textPrimary,
+                )
+                GlassTextButton(text = "完成", onClick = onClose)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = body,
+            )
+        }
+    } else {
+        GlassScaffold(title = title, content = body)
     }
 }
 
@@ -509,7 +535,7 @@ fun ConnectComputerSheetOverlay(
                     .fillMaxHeight(0.9f)
                     .statusBarsPadding()
                     .clip(sheetShape)
-                    .background(palette.backgroundTop)
+                    .background(palette.solidSurface)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
