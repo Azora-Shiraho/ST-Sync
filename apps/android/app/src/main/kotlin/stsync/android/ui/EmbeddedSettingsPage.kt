@@ -646,6 +646,16 @@ fun EmbeddedSettingsPage(
                         maybeShowGuide(FirstSetupSource.Folder.guideKey)
                     },
                 )
+                SetupChoice(
+                    title = "从备份包导入",
+                    description = "",
+                    glyph = SetupGlyph.Package,
+                    enabled = readyForSetup,
+                    onClick = {
+                        operations.notice = ""
+                        archivePicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                    },
+                )
                 if (hasBundledTavern) {
                     SetupChoice(
                         title = "使用随包酒馆",
