@@ -59,14 +59,12 @@ fun SettingsHomePage(
         ListGroup {
             ListRow(
                 title = "外观",
-                subtitle = appearanceSummary,
                 onClick = { onOpen("appearance") },
                 trailing = { TrailingChevron() },
             )
             RowDivider()
             ListRow(
                 title = "网络与镜像设置",
-                subtitle = MirrorPresets.summary(preferences.githubMirror, preferences.npmRegistry),
                 onClick = { onOpen("network") },
                 trailing = { TrailingChevron() },
             )
@@ -97,7 +95,6 @@ fun SettingsHomePage(
         ListGroup {
             ListRow(
                 title = "高级设置",
-                subtitle = "传输上限、完整同步与日志选项",
                 onClick = { onOpen("advanced") },
                 trailing = { TrailingChevron() },
             )
@@ -143,7 +140,6 @@ fun AdvancedSettingsPage(
             RowDivider()
             ListRow(
                 title = "无排除完整同步",
-                subtitle = "同步缓存、缩略图与隐藏文件（仅作同步主机时生效）",
                 onClick = {
                     fullUnfilteredSync = !fullUnfilteredSync
                     preferences.fullUnfilteredSync = fullUnfilteredSync
@@ -166,6 +162,7 @@ fun AdvancedSettingsPage(
                 },
             )
         }
+        SectionCaption("开启「无排除完整同步」后，作为同步主机时会包含缓存、缩略图与隐藏文件。")
 
         SectionHeader("日志")
         ListGroup {
