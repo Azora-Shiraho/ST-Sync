@@ -627,12 +627,12 @@ private fun NetworkStepBody(
         )
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val options = listOf(
-            Triple(false, "GitHub 官方源", "直连 github.com 与 npm 官方仓库，适合国际网络通畅的环境"),
-            Triple(true, "国内镜像加速（推荐）", "使用 GHFast 源码加速与阿里云 npmmirror，大幅降低下载超时风险"),
+            false to "GitHub 官方源",
+            true to "中国大陆镜像加速",
         )
-        options.forEach { (china, title, desc) ->
+        options.forEach { (china, title) ->
             val selected = useChinaMirror == china
             val cardShape = RoundedCornerShape(18.dp)
             Row(
@@ -653,22 +653,13 @@ private fun NetworkStepBody(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(
+                Text(
+                    text = title,
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (selected) palette.accent else palette.textPrimary,
-                    )
-                    Text(
-                        text = desc,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                    )
-                }
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (selected) palette.accent else palette.textPrimary,
+                )
                 if (selected) {
                     SelectionCheckmark(palette.accent)
                 }

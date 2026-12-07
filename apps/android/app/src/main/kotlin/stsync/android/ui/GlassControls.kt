@@ -118,7 +118,7 @@ fun GlassSwitch(
     )
 
     val thumbWidth by animateDpAsState(
-        targetValue = if (isPressed && !reducedMotion) 38.dp else restThumbW,
+        targetValue = if (isPressed && !reducedMotion) 44.dp else restThumbW,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium,
@@ -126,7 +126,7 @@ fun GlassSwitch(
         label = "glassSwitchThumbW",
     )
     val thumbHeight by animateDpAsState(
-        targetValue = if (isPressed && !reducedMotion) 30.dp else restThumbH,
+        targetValue = if (isPressed && !reducedMotion) 36.dp else restThumbH,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium,
@@ -151,7 +151,8 @@ fun GlassSwitch(
 
     Box(
         modifier = modifier
-            .size(width = trackWidth + 8.dp, height = trackHeight + 6.dp)
+            .size(width = trackWidth, height = trackHeight)
+            .graphicsLayer { clip = false }
             .pointerInput(enabled, travelPx) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -218,8 +219,8 @@ fun GlassSwitch(
                 ),
         )
 
-        // Layer 2: Draggable Liquid Glass thumb (real AGSL refractive droplet when pressed/dragging)
-        val restStartX = with(density) { (4.dp + pad).toPx() }
+        // Layer 2: Draggable Liquid Glass thumb (bulges outside track bounds when pressed/dragging)
+        val restStartX = with(density) { pad.toPx() }
         val thumbCenterX = restStartX + with(density) { (restThumbW / 2).toPx() } + visualFraction * travelPx
         val thumbWpx = with(density) { thumbWidth.toPx() }
         val offsetX = (thumbCenterX - thumbWpx / 2f).roundToInt()
@@ -228,32 +229,33 @@ fun GlassSwitch(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .offset { IntOffset(offsetX, 0) }
-                .size(width = thumbWidth, height = thumbHeight),
+                .size(width = thumbWidth, height = thumbHeight)
+                .graphicsLayer { clip = false },
         ) {
             if (isPressed && !reducedMotion) {
                 LiquidGlassContainer(
                     shape = thumbShape,
                     cornerRadius = thumbHeight / 2,
                     blurRadius = 0.dp,
-                    refractionHeight = 12.dp,
-                    refractionAmount = 18.dp,
-                    magnification = 0.14f,
-                    tintColor = Color.White.copy(alpha = if (palette.dark) 0.16f else 0.18f),
+                    refractionHeight = 14.dp,
+                    refractionAmount = 22.dp,
+                    magnification = 0.16f,
+                    tintColor = Color.White.copy(alpha = if (palette.dark) 0.10f else 0.16f),
                     backdropOverride = trackBackdrop,
                     modifier = Modifier
                         .fillMaxSize()
                         .shadow(
-                            elevation = 6.dp,
+                            elevation = 8.dp,
                             shape = thumbShape,
-                            ambientColor = Color.Black.copy(alpha = 0.14f),
-                            spotColor = Color.Black.copy(alpha = 0.18f),
+                            ambientColor = Color.Black.copy(alpha = 0.16f),
+                            spotColor = Color.Black.copy(alpha = 0.22f),
                         )
                         .border(
                             width = 1.dp,
                             brush = Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = 0.92f),
-                                    Color.White.copy(alpha = 0.25f),
+                                    Color.White.copy(alpha = if (palette.dark) 0.48f else 0.92f),
+                                    Color.White.copy(alpha = if (palette.dark) 0.12f else 0.25f),
                                 ),
                             ),
                             shape = thumbShape,
@@ -393,7 +395,7 @@ fun GlassSegmentedControl(
         label = "glassSegSlot",
     )
     val dropletScaleX by animateFloatAsState(
-        targetValue = if (isPressed && !reducedMotion) 1.07f else 1f,
+        targetValue = if (isPressed && !reducedMotion) 1.08f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium,
@@ -401,7 +403,7 @@ fun GlassSegmentedControl(
         label = "glassSegScaleX",
     )
     val dropletScaleY by animateFloatAsState(
-        targetValue = if (isPressed && !reducedMotion) 1.16f else 1f,
+        targetValue = if (isPressed && !reducedMotion) 1.24f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium,
@@ -419,6 +421,7 @@ fun GlassSegmentedControl(
         modifier = modifier
             .fillMaxWidth()
             .height(46.dp)
+            .graphicsLayer { clip = false }
             .pointerInput(options.size) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -466,19 +469,21 @@ fun GlassSegmentedControl(
                 .liquidBackdropSource(segBackdrop)
                 .clip(outerShape)
                 .background(
-                    Brush.verticalGradient(
-                        colors = if (palette.dark) {
-                            listOf(Color.White.copy(alpha = 0.11f), Color.White.copy(alpha = 0.06f))
-                        } else {
-                            listOf(Color(0xFF787880).copy(alpha = 0.12f), Color(0xFF787880).copy(alpha = 0.08f))
-                        },
-                    ),
+                    if (palette.dark) {
+                        Brush.verticalGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.04f)),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF787880).copy(alpha = 0.12f), Color(0xFF787880).copy(alpha = 0.08f)),
+                        )
+                    },
                 )
                 .border(
-                    width = 0.9.dp,
+                    width = 0.75.dp,
                     brush = Brush.verticalGradient(
                         colors = if (palette.dark) {
-                            listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.06f))
+                            listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.04f))
                         } else {
                             listOf(Color.Black.copy(alpha = 0.06f), Color.White.copy(alpha = 0.72f))
                         },
@@ -495,26 +500,26 @@ fun GlassSegmentedControl(
                         .width(segmentWidth)
                         .fillMaxHeight()
                         .shadow(
-                            elevation = 4.dp,
+                            elevation = if (palette.dark) 2.dp else 4.dp,
                             shape = thumbShape,
-                            ambientColor = Color.Black.copy(alpha = 0.10f),
-                            spotColor = Color.Black.copy(alpha = 0.14f),
+                            ambientColor = Color.Black.copy(alpha = if (palette.dark) 0.24f else 0.10f),
+                            spotColor = Color.Black.copy(alpha = if (palette.dark) 0.30f else 0.14f),
                         )
                         .clip(thumbShape)
                         .background(
                             Brush.verticalGradient(
                                 colors = if (palette.dark) {
-                                    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.13f))
+                                    listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.10f))
                                 } else {
                                     listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.78f))
                                 },
                             ),
                         )
                         .border(
-                            width = 1.dp,
+                            width = 0.8.dp,
                             brush = Brush.verticalGradient(
                                 colors = if (palette.dark) {
-                                    listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.12f))
+                                    listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.05f))
                                 } else {
                                     listOf(Color.White.copy(alpha = 0.96f), Color.White.copy(alpha = 0.35f))
                                 },
@@ -534,8 +539,9 @@ fun GlassSegmentedControl(
             ) {
                 options.forEachIndexed { index, label ->
                     val selected = index == activeHighlightIndex
+                    val selectedColor = if (palette.dark) palette.textPrimary else palette.accent
                     val textColor by animateColorAsState(
-                        targetValue = if (selected) palette.accent else palette.textSecondary,
+                        targetValue = if (selected) selectedColor else palette.textSecondary,
                         animationSpec = tween(160),
                         label = "glassSegLabel$index",
                     )
@@ -567,7 +573,7 @@ fun GlassSegmentedControl(
                 refractionHeight = 14.dp,
                 refractionAmount = 22.dp,
                 magnification = 0.12f,
-                tintColor = Color.White.copy(alpha = if (palette.dark) 0.12f else 0.14f),
+                tintColor = Color.White.copy(alpha = if (palette.dark) 0.08f else 0.14f),
                 backdropOverride = segBackdrop,
                 modifier = Modifier
                     .offset(x = thumbOffsetX)
@@ -577,19 +583,20 @@ fun GlassSegmentedControl(
                     .graphicsLayer {
                         scaleX = dropletScaleX
                         scaleY = dropletScaleY
+                        clip = false
                     }
                     .shadow(
                         elevation = 8.dp,
                         shape = thumbShape,
-                        ambientColor = Color.Black.copy(alpha = 0.12f),
-                        spotColor = Color.Black.copy(alpha = 0.16f),
+                        ambientColor = Color.Black.copy(alpha = 0.14f),
+                        spotColor = Color.Black.copy(alpha = 0.18f),
                     )
                     .border(
-                        width = 1.1.dp,
+                        width = 0.9.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.92f),
-                                Color.White.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = if (palette.dark) 0.34f else 0.92f),
+                                Color.White.copy(alpha = if (palette.dark) 0.08f else 0.22f),
                             ),
                         ),
                         shape = thumbShape,

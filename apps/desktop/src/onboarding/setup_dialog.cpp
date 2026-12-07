@@ -706,7 +706,7 @@ void SetupDialog::buildPreferencesStep() {
     mirrorLayout->addWidget(new Label(QStringLiteral("镜像预设"), TextRole::kBody, mirrorRow), 1);
     m_prefMirrorControl = new SegmentedControl(mirrorRow);
     m_prefMirrorControl->addSegment(QStringLiteral("GitHub 官方源"));
-    m_prefMirrorControl->addSegment(QStringLiteral("国内镜像加速"));
+    m_prefMirrorControl->addSegment(QStringLiteral("中国大陆镜像加速"));
     const bool usingMirror = AppSettings::instance().downloadSource() == QLatin1String("mirror");
     m_prefMirrorControl->setCurrentIndex(usingMirror ? 1 : 0);
     connect(m_prefMirrorControl, &SegmentedControl::currentChanged, this, [this](int idx) {
