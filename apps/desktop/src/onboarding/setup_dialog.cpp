@@ -724,11 +724,6 @@ void SetupDialog::buildPreferencesStep() {
     });
     mirrorLayout->addWidget(m_prefMirrorControl, 0, Qt::AlignVCenter);
     mBody->addWidget(mirrorRow);
-    auto* mirrorHint = new Label(
-        QStringLiteral("国内镜像加速将自动启用 Gitee 源码镜像与阿里云 npmmirror 依赖源，后续可在设置中随时修改。"),
-        TextRole::kCaption, mirrorCard);
-    mirrorHint->setWordWrap(true);
-    mBody->addWidget(mirrorHint);
     layout->addWidget(mirrorCard);
 
     layout->addStretch(1);

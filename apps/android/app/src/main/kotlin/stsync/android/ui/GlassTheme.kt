@@ -6,6 +6,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -254,7 +257,7 @@ fun GlassTheme(
             }
         }
     }
-    val palette = paletteForPreset(colorPreset, dark)
+    val targetPalette = paletteForPreset(colorPreset, dark)
     fun readReducedMotion(): Boolean = runCatching {
         !ValueAnimator.areAnimatorsEnabled() ||
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f ||
@@ -271,6 +274,36 @@ fun GlassTheme(
         reducedMotion = readReducedMotion()
         onDispose { resolver.unregisterContentObserver(observer) }
     }
+
+    val colorAnimSpec = tween<Color>(
+        durationMillis = if (reducedMotion) 0 else 260,
+        easing = FastOutSlowInEasing,
+    )
+    val animSolidBg by animateColorAsState(targetPalette.solidBackground, colorAnimSpec, label = "themeSolidBg")
+    val animSolidSurface by animateColorAsState(targetPalette.solidSurface, colorAnimSpec, label = "themeSolidSurface")
+    val animContentTint by animateColorAsState(targetPalette.contentTint, colorAnimSpec, label = "themeContentTint")
+    val animFloatingTint by animateColorAsState(targetPalette.floatingTint, colorAnimSpec, label = "themeFloatingTint")
+    val animTextPrimary by animateColorAsState(targetPalette.textPrimary, colorAnimSpec, label = "themeTextPrimary")
+    val animTextSecondary by animateColorAsState(targetPalette.textSecondary, colorAnimSpec, label = "themeTextSecondary")
+    val animAccent by animateColorAsState(targetPalette.accent, colorAnimSpec, label = "themeAccent")
+    val animOnAccent by animateColorAsState(targetPalette.onAccent, colorAnimSpec, label = "themeOnAccent")
+    val animHairline by animateColorAsState(targetPalette.hairline, colorAnimSpec, label = "themeHairline")
+    val animSwitchOn by animateColorAsState(targetPalette.switchOnTrack, colorAnimSpec, label = "themeSwitchOn")
+    val animSwitchOff by animateColorAsState(targetPalette.switchOffTrack, colorAnimSpec, label = "themeSwitchOff")
+
+    val palette = targetPalette.copy(
+        solidBackground = animSolidBg,
+        solidSurface = animSolidSurface,
+        contentTint = animContentTint,
+        floatingTint = animFloatingTint,
+        textPrimary = animTextPrimary,
+        textSecondary = animTextSecondary,
+        accent = animAccent,
+        onAccent = animOnAccent,
+        hairline = animHairline,
+        switchOnTrack = animSwitchOn,
+        switchOffTrack = animSwitchOff,
+    )
     val blurSupported = Build.VERSION.SDK_INT >= 31
     val colors = if (dark) {
         darkColorScheme(

@@ -114,6 +114,62 @@ void applyPlatformWindowChrome(QWidget* widget, const Theme& theme) {
 #endif
 }
 
+// Lightweight top-level snapshot crossfade overlay for smooth Light <-> Dark
+// and color-preset transitions without widget layout flicker.
+class ThemeCrossfadeOverlay final : public QWidget {
+public:
+    ThemeCrossfadeOverlay(const QPixmap& snapshot, QWidget* parent)
+        : QWidget(parent), m_snapshot(snapshot) {
+        setObjectName(QStringLiteral("stsyncThemeCrossfadeOverlay"));
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setGeometry(parent->rect());
+        raise();
+        show();
+
+        m_timer = new QTimer(this);
+        m_timer->setInterval(16);
+        m_elapsed.start();
+        connect(m_timer, &QTimer::timeout, this, [this] {
+            const double progress = std::clamp(static_cast<double>(m_elapsed.elapsed()) / 220.0, 0.0, 1.0);
+            // Smooth cubic ease-out fade from 1.0 -> 0.0
+            const double inv = 1.0 - progress;
+            m_opacity = inv * inv * inv;
+            if (progress >= 1.0) {
+                m_timer->stop();
+                hide();
+                deleteLater();
+                return;
+            }
+            if (parentWidget() != nullptr && geometry() != parentWidget()->rect()) {
+                setGeometry(parentWidget()->rect());
+            }
+            update();
+        });
+    }
+
+    void startFade() {
+        m_elapsed.restart();
+        raise();
+        m_timer->start();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        if (m_snapshot.isNull() || m_opacity <= 0.001) return;
+        QPainter painter(this);
+        painter.setOpacity(m_opacity);
+        painter.drawPixmap(0, 0, m_snapshot);
+    }
+
+private:
+    QPixmap m_snapshot;
+    QTimer* m_timer = nullptr;
+    QElapsedTimer m_elapsed;
+    double m_opacity = 1.0;
+};
+
 // Watches WM_SETTINGCHANGE so an operating-system switch to reduced motion,
 // high contrast or the transparency preference is picked up immediately.
 class PlatformSettingsFilter final : public QAbstractNativeEventFilter {
@@ -898,6 +954,27 @@ void Theme::publish() {
         return;
     }
 
+    static bool s_hasPublishedOnce = false;
+    QVector<QPointer<ThemeCrossfadeOverlay>> overlays;
+    if (s_hasPublishedOnce && !reduceMotion()) {
+        for (QWidget* w : app->topLevelWidgets()) {
+            if (w == nullptr || !w->isVisible() || w->isMinimized()) continue;
+            if (w->windowType() == Qt::Popup || w->windowType() == Qt::ToolTip) continue;
+            if (w->width() < 120 || w->height() < 120) continue;
+            // Remove any in-flight overlay before grabbing a fresh snapshot.
+            for (QWidget* old : w->findChildren<QWidget*>(
+                     QStringLiteral("stsyncThemeCrossfadeOverlay"), Qt::FindDirectChildrenOnly)) {
+                old->hide();
+                old->deleteLater();
+            }
+            const QPixmap snap = w->grab();
+            if (!snap.isNull()) {
+                overlays.append(new ThemeCrossfadeOverlay(snap, w));
+            }
+        }
+    }
+    s_hasPublishedOnce = true;
+
     const ThemeTokens& t = m_tokens;
     QPalette palette;
     palette.setColor(QPalette::Window, t.window);
@@ -929,6 +1006,11 @@ void Theme::publish() {
     for (QWidget* w : app->topLevelWidgets()) {
         if (w != nullptr && w->isVisible()) {
             applyPlatformWindowChrome(w, *this);
+        }
+    }
+    for (const QPointer<ThemeCrossfadeOverlay>& overlay : overlays) {
+        if (overlay != nullptr) {
+            overlay->startFade();
         }
     }
 }
