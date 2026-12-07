@@ -282,7 +282,8 @@ fun OnboardingSheetOverlay(
                         }
                     }
 
-                    // Pinned bottom action bar
+                    // Pinned bottom action bar with fixed secondary slot height so
+                    // the page indicator and primary button never jump between steps.
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -296,11 +297,17 @@ fun OnboardingSheetOverlay(
                                     onClick = { step = 1 },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                GlassTextButton(
-                                    text = "先逛逛（跳过）",
-                                    onClick = onDismiss,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    GlassTextButton(
+                                        text = "先逛逛（跳过）",
+                                        onClick = onDismiss,
+                                    )
+                                }
                             }
                             1, 2 -> {
                                 GlassPrimaryButton(
@@ -308,13 +315,21 @@ fun OnboardingSheetOverlay(
                                     onClick = { step++ },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
+                                Spacer(Modifier.height(44.dp))
                             }
                             else -> {
-                                GlassTextButton(
-                                    text = "稍后在主页配置",
-                                    onClick = onDismiss,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                                Spacer(Modifier.height(50.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    GlassTextButton(
+                                        text = "稍后在主页配置",
+                                        onClick = onDismiss,
+                                    )
+                                }
                             }
                         }
                     }
@@ -349,20 +364,14 @@ private fun WelcomeStepBody() {
             modifier = Modifier
                 .size(76.dp)
                 .shadow(
-                    elevation = 10.dp,
+                    elevation = 8.dp,
                     shape = logoShape,
-                    ambientColor = palette.accent.copy(alpha = 0.22f),
-                    spotColor = palette.accent.copy(alpha = 0.28f),
+                    ambientColor = Color.Black.copy(alpha = 0.10f),
+                    spotColor = Color.Black.copy(alpha = 0.14f),
                 )
                 .clip(logoShape)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            palette.accent,
-                            palette.accent.copy(alpha = 0.78f),
-                        ),
-                    ),
-                ),
+                .background(Color(0xFFF4EFE6))
+                .border(1.dp, palette.hairline, logoShape),
             contentAlignment = Alignment.Center,
         ) {
             Image(
@@ -381,7 +390,7 @@ private fun WelcomeStepBody() {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "把你的 SillyTavern 装进口袋，与电脑随时接力",
+            text = "把你的 SillyTavern 装进口袋，双端随时接力",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.textSecondary,
             textAlign = TextAlign.Center,

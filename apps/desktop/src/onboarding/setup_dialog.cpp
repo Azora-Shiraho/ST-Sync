@@ -584,13 +584,13 @@ void SetupDialog::buildWelcomeStep() {
         logoLbl->setPixmap(iconPixmap(Icon::kTavern, theme.scaled(32.0), t.accent, devicePixelRatioF()));
     }
     headerLayout->addWidget(logoLbl, 0, Qt::AlignHCenter);
-    headerLayout->addSpacing(theme.scaled(4.0));
+    headerLayout->addSpacing(theme.scaled(12.0));
 
     auto* welcomeTitle = new Label(QStringLiteral("欢迎使用 ST-Sync"), TextRole::kTitle, headerBox);
     welcomeTitle->setAlignment(Qt::AlignCenter);
     headerLayout->addWidget(welcomeTitle);
 
-    auto* intro = new Label(QStringLiteral("把你的 SillyTavern 装进口袋，电脑手机随时接力"),
+    auto* intro = new Label(QStringLiteral("把你的 SillyTavern 装进口袋，双端随时接力"),
                             TextRole::kSecondary, headerBox);
     intro->setWordWrap(true);
     intro->setAlignment(Qt::AlignCenter);
