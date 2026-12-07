@@ -812,14 +812,10 @@ void SetupDialog::buildSourceStep() {
         QString subtitle;
     };
     const QVector<BranchSpec> branches{
-        {kExisting, Icon::kFolder, QStringLiteral("已有文件夹"),
-         QStringLiteral("接管本机已安装的 SillyTavern 目录，不改动原有数据")},
-        {kGithub, Icon::kDownload, QStringLiteral("在线下载"),
-         QStringLiteral("从官方仓库或镜像源全新下载并安装 SillyTavern")},
-        {kPeer, Icon::kPhone, QStringLiteral("从手机接收"),
-         QStringLiteral("通过局域网从已配对手机接收酒馆程序与用户资料")},
-        {kArchive, Icon::kPackage, QStringLiteral("从备份包导入"),
-         QStringLiteral("从 .stsync.zip 备份包一键还原酒馆与聊天数据")},
+        {kExisting, Icon::kFolder, QStringLiteral("已有文件夹"), QString()},
+        {kGithub, Icon::kDownload, QStringLiteral("在线下载"), QString()},
+        {kPeer, Icon::kPhone, QStringLiteral("从手机接收"), QString()},
+        {kArchive, Icon::kPackage, QStringLiteral("从备份包导入"), QString()},
     };
     for (const auto& entry : branches) {
         auto* card = new SourceOptionCard(entry.icon, entry.title, entry.subtitle, page);

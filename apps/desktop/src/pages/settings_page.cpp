@@ -310,24 +310,32 @@ protected:
 
         QFont titleFont = theme.fontBody();
         titleFont.setWeight(QFont::DemiBold);
-        const QFont subFont = theme.fontCaption();
         const QFontMetricsF titleFm(titleFont);
-        const QFontMetricsF subFm(subFont);
-        const double lineGap = theme.scaled(2.0);
-        const double totalH = titleFm.height() + lineGap + subFm.height();
-        const double textTop = r.center().y() - totalH / 2.0;
+        if (m_caption.isEmpty()) {
+            painter.setFont(titleFont);
+            painter.setPen(t.textPrimary);
+            painter.drawText(QRectF(textLeft, r.top(), textW, r.height()),
+                             Qt::AlignLeft | Qt::AlignVCenter,
+                             titleFm.elidedText(text(), Qt::ElideRight, textW));
+        } else {
+            const QFont subFont = theme.fontCaption();
+            const QFontMetricsF subFm(subFont);
+            const double lineGap = theme.scaled(2.0);
+            const double totalH = titleFm.height() + lineGap + subFm.height();
+            const double textTop = r.center().y() - totalH / 2.0;
 
-        painter.setFont(titleFont);
-        painter.setPen(t.textPrimary);
-        painter.drawText(QRectF(textLeft, textTop, textW, titleFm.height()),
-                         Qt::AlignLeft | Qt::AlignVCenter,
-                         titleFm.elidedText(text(), Qt::ElideRight, textW));
+            painter.setFont(titleFont);
+            painter.setPen(t.textPrimary);
+            painter.drawText(QRectF(textLeft, textTop, textW, titleFm.height()),
+                             Qt::AlignLeft | Qt::AlignVCenter,
+                             titleFm.elidedText(text(), Qt::ElideRight, textW));
 
-        painter.setFont(subFont);
-        painter.setPen(t.textSecondary);
-        painter.drawText(QRectF(textLeft, textTop + titleFm.height() + lineGap, textW, subFm.height()),
-                         Qt::AlignLeft | Qt::AlignVCenter,
-                         subFm.elidedText(m_caption, Qt::ElideRight, textW));
+            painter.setFont(subFont);
+            painter.setPen(t.textSecondary);
+            painter.drawText(QRectF(textLeft, textTop + titleFm.height() + lineGap, textW, subFm.height()),
+                             Qt::AlignLeft | Qt::AlignVCenter,
+                             subFm.elidedText(m_caption, Qt::ElideRight, textW));
+        }
     }
 
 private:
@@ -336,10 +344,15 @@ private:
         QFont titleFont = theme.fontBody();
         titleFont.setWeight(QFont::DemiBold);
         const QFontMetricsF titleFm(titleFont);
-        const QFontMetricsF subFm(theme.fontCaption());
-        const int h = std::max(theme.scaled(64.0),
-                               static_cast<int>(titleFm.height() + subFm.height()) + theme.scaled(24.0));
-        setFixedHeight(h);
+        if (m_caption.isEmpty()) {
+            const int h = std::max(theme.scaled(54.0), static_cast<int>(titleFm.height()) + theme.scaled(26.0));
+            setFixedHeight(h);
+        } else {
+            const QFontMetricsF subFm(theme.fontCaption());
+            const int h = std::max(theme.scaled(64.0),
+                                   static_cast<int>(titleFm.height() + subFm.height()) + theme.scaled(24.0));
+            setFixedHeight(h);
+        }
         updateGeometry();
     }
 
@@ -379,33 +392,30 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     QWidget* rootContainer = rootBody->widget();
     QVBoxLayout* rootContent = rootBody->content();
 
+    // Root category list page (Apple Music / WinUI 3 style: big title + clean rows).
+    auto* rootTitle = new Label(QStringLiteral("设置"), TextRole::kTitle, rootContainer);
+    rootContent->insertWidget(qMax(0, rootContent->count() - 1), rootTitle);
+
     auto* listHost = new QWidget(rootContainer);
     auto* listLayout = new QVBoxLayout(listHost);
-    listLayout->setContentsMargins(0, theme.scaled(t.spaceXs), 0, 0);
-    listLayout->setSpacing(theme.scaled(t.spaceSm));
+    listLayout->setContentsMargins(0, theme.scaled(4.0), 0, 0);
+    listLayout->setSpacing(theme.scaled(8.0));
 
     struct CategorySpec {
         QString key;
         Icon icon;
         QString title;
-        QString caption;
     };
     const QVector<CategorySpec> categories{
-        {QStringLiteral("appearance"), Icon::kSettings, QStringLiteral("外观"),
-         QStringLiteral("深浅模式、配色方案、文字大小与视觉辅助")},
-        {QStringLiteral("network"), Icon::kLanRadar, QStringLiteral("网络与镜像设置"),
-         QStringLiteral("酒馆源码源、依赖镜像源、代理地址与连接测试")},
-        {QStringLiteral("storage"), Icon::kFolder, QStringLiteral("数据与存储管理"),
-         QStringLiteral("同步范围与附加目录、备份包导出导入与清除应用数据")},
-        {QStringLiteral("logs"), Icon::kLogs, QStringLiteral("运行记录"),
-         QStringLiteral("按级别或关键词筛选日志，定位错误与导出诊断记录")},
-        {QStringLiteral("advanced"), Icon::kShield, QStringLiteral("高级设置"),
-         QStringLiteral("无排除完整同步与开发者局域网安全选项")},
-        {QStringLiteral("about"), Icon::kInfo, QStringLiteral("关于 ST-Sync"),
-         QStringLiteral("软件版本、同步协议与第三方开源许可说明")},
+        {QStringLiteral("appearance"), Icon::kSettings, QStringLiteral("外观")},
+        {QStringLiteral("network"), Icon::kLanRadar, QStringLiteral("网络与镜像设置")},
+        {QStringLiteral("storage"), Icon::kFolder, QStringLiteral("数据与存储管理")},
+        {QStringLiteral("logs"), Icon::kLogs, QStringLiteral("运行记录")},
+        {QStringLiteral("advanced"), Icon::kShield, QStringLiteral("高级设置")},
+        {QStringLiteral("about"), Icon::kInfo, QStringLiteral("关于 ST-Sync")},
     };
     for (const CategorySpec& spec : categories) {
-        auto* row = new SettingsCategoryRow(spec.icon, spec.title, spec.caption, listHost);
+        auto* row = new SettingsCategoryRow(spec.icon, spec.title, QString(), listHost);
         row->setObjectName(QStringLiteral("settingsCategory_%1").arg(spec.key));
         connect(row, &QAbstractButton::clicked, this, [this, key = spec.key] {
             openCategory(key);
@@ -497,25 +507,67 @@ QWidget* SettingsPage::createSubpage(const QString& key, const QString& title,
     QWidget* container = body->widget();
     QVBoxLayout* content = body->content();
 
-    // Apple Music / WinUI 3 clickable breadcrumb header: "设置  ›  <分类名>"
+    // Authentic Apple Music / WinUI 3 large bold borderless breadcrumb: "设置  ›  <分类名>"
+    class BreadcrumbBackLink final : public QAbstractButton {
+    public:
+        explicit BreadcrumbBackLink(const QString& label, QWidget* parent = nullptr)
+            : QAbstractButton(parent) {
+            setText(label);
+            setCursor(Qt::PointingHandCursor);
+            setAttribute(Qt::WA_Hover, true);
+            setFocusPolicy(Qt::TabFocus);
+            setAccessibleName(QStringLiteral("返回设置目录"));
+            updateSize();
+            connect(&Theme::instance(), &Theme::changed, this, [this] {
+                updateSize();
+                update();
+            });
+        }
+        QSize sizeHint() const override {
+            const QFontMetrics fm(Theme::instance().fontTitle());
+            return QSize(fm.horizontalAdvance(text()) + 4, fm.height() + 4);
+        }
+
+    protected:
+        void enterEvent(QEnterEvent* event) override {
+            m_hovered = true;
+            update();
+            QAbstractButton::enterEvent(event);
+        }
+        void leaveEvent(QEvent* event) override {
+            m_hovered = false;
+            update();
+            QAbstractButton::leaveEvent(event);
+        }
+        void paintEvent(QPaintEvent*) override {
+            const Theme& th = Theme::instance();
+            QPainter p(this);
+            p.setRenderHint(QPainter::TextAntialiasing, true);
+            p.setFont(th.fontTitle());
+            p.setPen(m_hovered ? th.tokens().textPrimary : th.tokens().textSecondary);
+            p.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter, text());
+        }
+
+    private:
+        void updateSize() { setFixedSize(sizeHint()); }
+        bool m_hovered = false;
+    };
+
     auto* breadcrumb = new QWidget(container);
     breadcrumb->setObjectName(QStringLiteral("settingsBreadcrumb"));
     auto* bcLayout = new QHBoxLayout(breadcrumb);
-    bcLayout->setContentsMargins(0, 0, 0, theme.scaled(t.spaceXs));
-    bcLayout->setSpacing(theme.scaled(6.0));
+    bcLayout->setContentsMargins(0, 0, 0, theme.scaled(t.spaceSm));
+    bcLayout->setSpacing(theme.scaled(10.0));
 
-    auto* backBtn = new Button(QStringLiteral("设置"), breadcrumb);
-    backBtn->setVariant(Button::Variant::kGhost);
-    backBtn->setIcon(Icon::kChevronLeft);
-    backBtn->setCompact(true);
-    backBtn->setTooltipAndName(QStringLiteral("返回设置目录"));
-    connect(backBtn, &QAbstractButton::clicked, this, &SettingsPage::showRoot);
-    bcLayout->addWidget(backBtn, 0, Qt::AlignVCenter);
+    auto* backLink = new BreadcrumbBackLink(QStringLiteral("设置"), breadcrumb);
+    connect(backLink, &QAbstractButton::clicked, this, &SettingsPage::showRoot);
+    bcLayout->addWidget(backLink, 0, Qt::AlignVCenter);
 
     auto* sep = new Label(QStringLiteral("›"), TextRole::kSecondary, breadcrumb);
+    sep->setFont(theme.fontTitle());
     bcLayout->addWidget(sep, 0, Qt::AlignVCenter);
 
-    auto* currentTitle = new Label(title, TextRole::kSection, breadcrumb);
+    auto* currentTitle = new Label(title, TextRole::kTitle, breadcrumb);
     bcLayout->addWidget(currentTitle, 0, Qt::AlignVCenter);
     bcLayout->addStretch(1);
 
@@ -549,38 +601,51 @@ void SettingsPage::showRoot() {
 }
 
 void SettingsPage::buildAdvancedCard(QWidget* container, QVBoxLayout* content) {
-    auto* card = new Card(container);
-    card->setObjectName(QStringLiteral("advancedCard"));
-    auto* body = card->body();
-    body->addWidget(new SectionHeader(QStringLiteral("高级设置"), QString(), nullptr, card));
+    const Theme& theme = Theme::instance();
 
-    m_fullUnfilteredSyncSwitch = new Switch(card);
+    // WinUI 3 single-row card: 无排除完整同步
+    auto* syncCard = new Card(container);
+    syncCard->setObjectName(QStringLiteral("advancedCard"));
+    m_fullUnfilteredSyncSwitch = new Switch(syncCard);
     m_fullUnfilteredSyncSwitch->setObjectName(QStringLiteral("fullUnfilteredSyncSwitch"));
     connect(m_fullUnfilteredSyncSwitch, &QAbstractButton::toggled, this, [this](bool checked) {
         if (m_updating) return;
         AppSettings::instance().setFullUnfilteredSync(checked);
     });
     auto* fullUnfilteredRow = settingRow(
-        QStringLiteral("无排除完整同步"), QString(), m_fullUnfilteredSyncSwitch, card);
+        QStringLiteral("无排除完整同步"), QString(), m_fullUnfilteredSyncSwitch, syncCard);
     fullUnfilteredRow->setToolTip(
         QStringLiteral("同步包含缓存、缩略图与隐藏文件在内的全部内容"));
-    body->addWidget(fullUnfilteredRow);
+    syncCard->body()->addWidget(fullUnfilteredRow);
+    content->insertWidget(qMax(0, content->count() - 1), syncCard);
 
-    body->addWidget(new Divider(card));
-
-    auto* devToggle = new Button(QStringLiteral("开发者选项"), card);
+    // WinUI 3 collapsible expander card: 开发者选项 (chevron on the right)
+    auto* devCard = new Card(container);
+    auto* devCardBody = devCard->body();
+    auto* devHeader = new QWidget(devCard);
+    auto* devHeaderLayout = new QHBoxLayout(devHeader);
+    devHeaderLayout->setContentsMargins(0, 0, 0, 0);
+    auto* devTitle = new Label(QStringLiteral("开发者选项"), TextRole::kBody, devHeader);
+    QFont df = theme.fontBody();
+    df.setWeight(QFont::Medium);
+    devTitle->setFont(df);
+    devHeaderLayout->addWidget(devTitle, 1, Qt::AlignVCenter);
+    auto* devToggle = new Button(QString(), devHeader);
     devToggle->setVariant(Button::Variant::kGhost);
     devToggle->setIcon(Icon::kChevronDown);
+    devToggle->setIconOnly(true);
     devToggle->setCompact(true);
     devToggle->setCheckable(true);
     devToggle->setFocusPolicy(Qt::NoFocus);
-    body->addWidget(devToggle, 0, Qt::AlignLeft);
+    devHeaderLayout->addWidget(devToggle, 0, Qt::AlignVCenter);
+    devCardBody->addWidget(devHeader);
 
-    auto* devBox = new QWidget(card);
+    auto* devBox = new QWidget(devCard);
     devBox->hide();
     auto* devLayout = new QVBoxLayout(devBox);
-    devLayout->setContentsMargins(0, 0, 0, 0);
-    devLayout->setSpacing(Theme::instance().scaled(Theme::instance().tokens().spaceSm));
+    devLayout->setContentsMargins(0, theme.scaled(8.0), 0, 0);
+    devLayout->setSpacing(theme.scaled(theme.tokens().spaceSm));
+    devLayout->addWidget(new Divider(devBox));
     m_strictLanSwitch = new Switch(devBox);
     m_strictLanSwitch->setObjectName(QStringLiteral("strictLanOnlySwitch"));
     connect(m_strictLanSwitch, &QAbstractButton::toggled, this, [this](bool checked) {
@@ -623,9 +688,9 @@ void SettingsPage::buildAdvancedCard(QWidget* container, QVBoxLayout* content) {
         devBox->setVisible(checked);
         devToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
     });
-    body->addWidget(devBox);
+    devCardBody->addWidget(devBox);
 
-    content->insertWidget(qMax(0, content->count() - 1), card);
+    content->insertWidget(qMax(0, content->count() - 1), devCard);
 }
 
 void SettingsPage::buildClearDataCard(QWidget* container, QVBoxLayout* content) {
@@ -707,77 +772,80 @@ void SettingsPage::buildClearDataCard(QWidget* container, QVBoxLayout* content) 
 void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content) {
     const Theme& theme = Theme::instance();
 
-    auto* card = new Card(container);
-    card->setObjectName(QStringLiteral("appearanceCard"));
-    auto* body = card->body();
-    body->addWidget(new SectionHeader(
-        QStringLiteral("外观"),
-        QString(),
-        nullptr, card));
+    // WinUI 3 / Apple Music style: individual full-width rounded row cards
+    auto addRowCard = [&](const QString& label, QWidget* control, const QString& objName = QString()) {
+        auto* rowCard = new Card(container);
+        if (!objName.isEmpty()) rowCard->setObjectName(objName);
+        control->setParent(rowCard);
+        rowCard->body()->addWidget(settingRow(label, QString(), control, rowCard));
+        content->insertWidget(qMax(0, content->count() - 1), rowCard);
+    };
 
     auto* swatchPicker = new ColorSwatchPicker(
         [this](int index) {
             if (m_updating) return;
             AppSettings::instance().setColorPreset(static_cast<ColorPreset>(index));
         },
-        card);
+        container);
     m_setColorPresetIndex = [swatchPicker](int index) { swatchPicker->setCurrentIndex(index); };
-    body->addWidget(settingRow(QStringLiteral("配色方案"),
-                               QString(),
-                               swatchPicker, card));
+    addRowCard(QStringLiteral("配色方案"), swatchPicker, QStringLiteral("appearanceCard"));
 
-    m_themeControl = new SegmentedControl(card);
+    m_themeControl = new SegmentedControl(container);
     m_themeControl->addSegment(QStringLiteral("跟随系统"));
     m_themeControl->addSegment(QStringLiteral("浅色"));
     m_themeControl->addSegment(QStringLiteral("深色"));
     connect(m_themeControl, &SegmentedControl::currentChanged, this, [this](int index) {
-        if (m_updating) {
-            return;
-        }
+        if (m_updating) return;
         AppSettings::instance().setThemeMode(static_cast<ThemeMode>(index));
     });
-    body->addWidget(settingRow(QStringLiteral("深浅模式"),
-                               QString(),
-                               m_themeControl, card));
+    addRowCard(QStringLiteral("深浅模式"), m_themeControl);
 
-    m_textScaleControl = new SegmentedControl(card);
+    m_textScaleControl = new SegmentedControl(container);
     m_textScaleControl->addSegment(QStringLiteral("85%"));
     m_textScaleControl->addSegment(QStringLiteral("标准"));
     m_textScaleControl->addSegment(QStringLiteral("120%"));
     m_textScaleControl->addSegment(QStringLiteral("150%"));
     connect(m_textScaleControl, &SegmentedControl::currentChanged, this, [this](int index) {
-        if (m_updating) {
-            return;
-        }
+        if (m_updating) return;
         const int clamped = qBound(0, index, kTextScaleStepCount - 1);
         AppSettings::instance().setTextScale(kTextScaleSteps[clamped]);
     });
-    body->addWidget(settingRow(
-        QStringLiteral("文字大小"),
-        QString(),
-        m_textScaleControl, card));
+    addRowCard(QStringLiteral("文字大小"), m_textScaleControl);
 
-    auto* a11yToggle = new Button(QStringLiteral("视觉与辅助"), card);
+    // WinUI 3 collapsible expander card: 视觉与辅助 (chevron on the right)
+    auto* a11yCard = new Card(container);
+    auto* a11yCardBody = a11yCard->body();
+    auto* a11yHeader = new QWidget(a11yCard);
+    auto* a11yHeaderLayout = new QHBoxLayout(a11yHeader);
+    a11yHeaderLayout->setContentsMargins(0, 0, 0, 0);
+    auto* a11yTitle = new Label(QStringLiteral("视觉与辅助"), TextRole::kBody, a11yHeader);
+    QFont af = theme.fontBody();
+    af.setWeight(QFont::Medium);
+    a11yTitle->setFont(af);
+    a11yHeaderLayout->addWidget(a11yTitle, 1, Qt::AlignVCenter);
+    auto* a11yToggle = new Button(QString(), a11yHeader);
     a11yToggle->setVariant(Button::Variant::kGhost);
     a11yToggle->setIcon(Icon::kChevronDown);
+    a11yToggle->setIconOnly(true);
     a11yToggle->setCompact(true);
     a11yToggle->setCheckable(true);
-    body->addWidget(a11yToggle, 0, Qt::AlignLeft);
+    a11yToggle->setFocusPolicy(Qt::NoFocus);
+    a11yHeaderLayout->addWidget(a11yToggle, 0, Qt::AlignVCenter);
+    a11yCardBody->addWidget(a11yHeader);
 
-    auto* a11yBox = new QWidget(card);
+    auto* a11yBox = new QWidget(a11yCard);
     a11yBox->hide();
     auto* a11yLayout = new QVBoxLayout(a11yBox);
-    a11yLayout->setContentsMargins(0, 0, 0, 0);
+    a11yLayout->setContentsMargins(0, theme.scaled(8.0), 0, 0);
     a11yLayout->setSpacing(theme.scaled(theme.tokens().spaceMd));
+    a11yLayout->addWidget(new Divider(a11yBox));
 
     m_motionControl = new SegmentedControl(a11yBox);
     m_motionControl->addSegment(QStringLiteral("跟随系统"));
     m_motionControl->addSegment(QStringLiteral("减少动态"));
     m_motionControl->addSegment(QStringLiteral("完整动效"));
     connect(m_motionControl, &SegmentedControl::currentChanged, this, [this](int index) {
-        if (m_updating) {
-            return;
-        }
+        if (m_updating) return;
         AppSettings::instance().setMotionOverride(static_cast<MotionOverride>(index));
     });
     a11yLayout->addWidget(settingRow(QStringLiteral("动态效果"), QString(), m_motionControl, a11yBox));
@@ -787,9 +855,7 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
     m_transparencyControl->addSegment(QStringLiteral("减少透明度"));
     m_transparencyControl->addSegment(QStringLiteral("完整透明度"));
     connect(m_transparencyControl, &SegmentedControl::currentChanged, this, [this](int index) {
-        if (m_updating) {
-            return;
-        }
+        if (m_updating) return;
         AppSettings::instance().setTransparencyOverride(static_cast<TransparencyOverride>(index));
     });
     a11yLayout->addWidget(settingRow(QStringLiteral("透明度"), QString(), m_transparencyControl, a11yBox));
@@ -808,9 +874,9 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         a11yBox->setVisible(checked);
         a11yToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
     });
-    body->addWidget(a11yBox);
+    a11yCardBody->addWidget(a11yBox);
 
-    content->insertWidget(qMax(0, content->count() - 1), card);
+    content->insertWidget(qMax(0, content->count() - 1), a11yCard);
 }
 
 void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
@@ -1160,8 +1226,10 @@ void SettingsPage::setProfile(const Profile& profile) {
 void SettingsPage::setProfileSaveError(const QString& message) {
     m_saveRequested = false;
     m_profileSaveError = message.trimmed();
+    const bool uninitializedMissingProfile =
+        !m_onboardingReady && m_profileSaveError.contains(QStringLiteral("尚未保存目录档案"));
     m_setupError->setText(m_profileSaveError);
-    m_setupError->setVisible(!m_onboardingReady && !m_profileSaveError.isEmpty());
+    m_setupError->setVisible(!m_onboardingReady && !m_profileSaveError.isEmpty() && !uninitializedMissingProfile);
     if (message.trimmed().isEmpty()) {
         m_saveStatus->setText(QStringLiteral("档案已保存。"));
         m_profilePathError->clear();
@@ -1173,8 +1241,6 @@ void SettingsPage::setProfileSaveError(const QString& message) {
     m_profilePathError->show();
     // Do not show a scary red error toast on fresh uninitialized startup when
     // profile.json simply has not been created yet.
-    const bool uninitializedMissingProfile =
-        !m_onboardingReady && message.trimmed().contains(QStringLiteral("尚未保存目录档案"));
     if (!uninitializedMissingProfile) {
         ToastHost::show(this, QStringLiteral("配置未保存"), message.trimmed(), ToastTone::kDanger);
     }
@@ -2043,7 +2109,7 @@ void SettingsPage::buildArchiveCard(QWidget* container, QVBoxLayout* content) {
     auto* body = card->body();
     body->addWidget(new SectionHeader(
         QStringLiteral("备份包（.stsync.zip）"),
-        QStringLiteral("标准跨平台归档格式，可直接传给手机导入或归档留存。"),
+        QString(),
         nullptr, card));
 
     auto* actions = new QWidget(card);

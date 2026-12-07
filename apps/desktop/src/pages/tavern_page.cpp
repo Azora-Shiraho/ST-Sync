@@ -460,14 +460,10 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
         QString subtitle;
     };
     const QVector<SourceSpec> sources{
-        {0, Icon::kFolder, QStringLiteral("已有文件夹"),
-         QStringLiteral("接管本机已安装的 SillyTavern 目录，不改动原有数据")},
-        {1, Icon::kDownload, QStringLiteral("在线下载"),
-         QStringLiteral("从官方仓库或镜像源全新下载并安装 SillyTavern")},
-        {2, Icon::kPhone, QStringLiteral("从手机接收"),
-         QStringLiteral("通过局域网从已配对手机接收酒馆程序与用户资料")},
-        {3, Icon::kPackage, QStringLiteral("从备份包导入"),
-         QStringLiteral("从 .stsync.zip 备份包一键还原酒馆与聊天数据")},
+        {0, Icon::kFolder, QStringLiteral("已有文件夹"), QString()},
+        {1, Icon::kDownload, QStringLiteral("在线下载"), QString()},
+        {2, Icon::kPhone, QStringLiteral("从手机接收"), QString()},
+        {3, Icon::kPackage, QStringLiteral("从备份包导入"), QString()},
     };
     for (const SourceSpec& spec : sources) {
         auto* card = new InlineSourceCard(spec.icon, spec.title, spec.subtitle, emptyHost);
