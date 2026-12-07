@@ -624,7 +624,7 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     m_reconfigureButton = new Button(QStringLiteral("更换或重装…"), actions);
     m_reconfigureButton->setVariant(Button::Variant::kSecondary);
     m_reconfigureButton->setIcon(Icon::kFolder);
-    connect(m_reconfigureButton, &QAbstractButton::clicked, this, &InstallPage::beginReconfigure);
+    connect(m_reconfigureButton, &QAbstractButton::clicked, this, &InstallPage::replaceTavernRequested);
 
     m_lockedCancelButton = new Button(QStringLiteral("取消任务"), actions);
     m_lockedCancelButton->setVariant(Button::Variant::kSecondary);
@@ -2727,7 +2727,7 @@ void InstallPage::beginCreateBackup() {
         return;
     }
 
-    // In-window centered modal sheet overlay (Apple / WinUI style, no separate OS title bar).
+    // In-window centered Apple "What's New"-style modal sheet overlay.
     class GuideSheetOverlay final : public QWidget {
     public:
         GuideSheetOverlay(QWidget* host, std::function<void()> onContinue)
@@ -2740,6 +2740,33 @@ void InstallPage::beginCreateBackup() {
             const Theme& theme = Theme::instance();
             const ThemeTokens& t = theme.tokens();
 
+            class TintedIconBadge final : public QWidget {
+            public:
+                TintedIconBadge(Icon icon, int boxSize, int iconSize, int radius, QWidget* parent)
+                    : QWidget(parent), m_icon(icon), m_iconSize(iconSize), m_radius(radius) {
+                    setFixedSize(boxSize, boxSize);
+                }
+
+            protected:
+                void paintEvent(QPaintEvent*) override {
+                    const Theme& th = Theme::instance();
+                    QPainter p(this);
+                    p.setRenderHint(QPainter::Antialiasing, true);
+                    QColor bg = th.tokens().accent;
+                    bg.setAlphaF(th.isDark() ? 0.18f : 0.10f);
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(bg);
+                    p.drawRoundedRect(QRectF(rect()), m_radius, m_radius);
+                    paintAnimatedIcon(p, m_icon, QRectF(rect()).center(), m_iconSize,
+                                      th.tokens().accent, 0.0, 0.0, true, 0.0);
+                }
+
+            private:
+                Icon m_icon;
+                int m_iconSize;
+                int m_radius;
+            };
+
             auto* outer = new QVBoxLayout(this);
             outer->setContentsMargins(theme.scaled(24.0), theme.scaled(24.0),
                                       theme.scaled(24.0), theme.scaled(24.0));
@@ -2750,51 +2777,78 @@ void InstallPage::beginCreateBackup() {
 
             auto* card = new Card(this);
             card->setElevated(true);
-            card->setFixedWidth(theme.scaled(460.0));
+            card->setFixedWidth(theme.scaled(480.0));
             auto* body = card->body();
-            body->setSpacing(theme.scaled(14.0));
+            body->setContentsMargins(theme.scaled(28.0), theme.scaled(28.0),
+                                     theme.scaled(28.0), theme.scaled(24.0));
+            body->setSpacing(theme.scaled(16.0));
+
+            // Centered hero icon + title + subtitle
+            auto* heroCol = new QVBoxLayout();
+            heroCol->setContentsMargins(0, 0, 0, theme.scaled(6.0));
+            heroCol->setSpacing(theme.scaled(10.0));
+            heroCol->setAlignment(Qt::AlignHCenter);
+
+            auto* heroBadge = new TintedIconBadge(
+                Icon::kPackage, theme.scaled(54.0), theme.scaled(26.0), theme.scaled(14.0), card);
+            heroCol->addWidget(heroBadge, 0, Qt::AlignHCenter);
 
             auto* titleLbl = new Label(QStringLiteral("创建酒馆备份"), TextRole::kTitle, card);
-            body->addWidget(titleLbl);
+            titleLbl->setAlignment(Qt::AlignHCenter);
+            heroCol->addWidget(titleLbl);
+
             auto* subLbl = new Label(
                 QStringLiteral("将当前酒馆打包为 .stsync.zip 并保存到本地备份库"),
                 TextRole::kSecondary, card);
             subLbl->setWordWrap(true);
-            body->addWidget(subLbl);
+            subLbl->setAlignment(Qt::AlignHCenter);
+            heroCol->addWidget(subLbl);
+            body->addLayout(heroCol);
 
-            body->addWidget(new Divider(card));
-
+            // 3 Apple-style icon-badge feature rows (no harsh horizontal lines)
             struct TipItem {
+                Icon icon;
                 QString title;
                 QString detail;
             };
             const QVector<TipItem> tips{
-                {QStringLiteral("自动保存到本地备份库"),
-                 QStringLiteral("备份包会保存在本机 ST-Sync 备份目录，随时可用于迁移或恢复。")},
-                {QStringLiteral("分享、导出与删除"),
-                 QStringLiteral("如需将备份包分享/另存为给其他设备，或清理旧备份，可前往「设置 › 数据与存储管理」。")},
-                {QStringLiteral("安全无损打包"),
+                {Icon::kPackage, QStringLiteral("自动保存到本地备份库"),
+                 QStringLiteral("备份包保存在本机 ST-Sync 备份目录，随时可用于迁移或恢复。")},
+                {Icon::kFolder, QStringLiteral("分享、导出与删除"),
+                 QStringLiteral("如需导出分享给其他设备或清理旧备份，可前往「设置 › 数据与存储管理」。")},
+                {Icon::kShield, QStringLiteral("安全无损打包"),
                  QStringLiteral("支持「完整备份」与「仅用户资料」两种范围，不会改动当前酒馆。")},
             };
+            auto* tipsWrap = new QVBoxLayout();
+            tipsWrap->setContentsMargins(theme.scaled(4.0), theme.scaled(4.0),
+                                         theme.scaled(4.0), theme.scaled(8.0));
+            tipsWrap->setSpacing(theme.scaled(14.0));
             for (const TipItem& tip : tips) {
-                auto* tipBox = new QVBoxLayout();
-                tipBox->setContentsMargins(0, 0, 0, 0);
-                tipBox->setSpacing(theme.scaled(2.0));
+                auto* row = new QHBoxLayout();
+                row->setContentsMargins(0, 0, 0, 0);
+                row->setSpacing(theme.scaled(14.0));
+                auto* badge = new TintedIconBadge(
+                    tip.icon, theme.scaled(38.0), theme.scaled(18.0), theme.scaled(10.0), card);
+                row->addWidget(badge, 0, Qt::AlignTop);
+
+                auto* textCol = new QVBoxLayout();
+                textCol->setContentsMargins(0, 0, 0, 0);
+                textCol->setSpacing(theme.scaled(2.0));
                 auto* tTitle = new Label(tip.title, TextRole::kBody, card);
                 QFont tf = theme.fontBody();
                 tf.setWeight(QFont::DemiBold);
                 tTitle->setFont(tf);
-                tipBox->addWidget(tTitle);
+                textCol->addWidget(tTitle);
                 auto* tDetail = new Label(tip.detail, TextRole::kCaption, card);
                 tDetail->setWordWrap(true);
-                tipBox->addWidget(tDetail);
-                body->addLayout(tipBox);
+                textCol->addWidget(tDetail);
+                row->addLayout(textCol, 1);
+                tipsWrap->addLayout(row);
             }
-
-            body->addWidget(new Divider(card));
+            body->addLayout(tipsWrap);
 
             auto* footer = new QHBoxLayout();
-            footer->setContentsMargins(0, 0, 0, 0);
+            footer->setContentsMargins(0, theme.scaled(6.0), 0, 0);
             footer->setSpacing(theme.scaled(t.spaceSm));
             m_dontShowCheck = new QCheckBox(QStringLiteral("不再显示此页"), card);
             footer->addWidget(m_dontShowCheck, 1, Qt::AlignVCenter);

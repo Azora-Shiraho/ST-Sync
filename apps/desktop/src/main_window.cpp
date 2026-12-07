@@ -1030,6 +1030,9 @@ void MainWindow::registerPage(Page* page) {
                 m_settings->openCategory(QStringLiteral("network"));
             }
         });
+        connect(install, &InstallPage::replaceTavernRequested, this, [this] {
+            openSetupDialogForBranch(-2);
+        });
     } else if (auto* settings = qobject_cast<SettingsPage*>(page)) {
         connect(settings, &SettingsPage::profileSaveRequested, this,
                 [this](const Profile& profile) {
@@ -1199,7 +1202,9 @@ void MainWindow::openSetupDialogForBranch(int branch) {
         if (!saved && error) *error = m_settings->profileSaveError();
         return saved;
     });
-    if (branch >= 0) {
+    if (branch == -2) {
+        dialog.openSourceSelection();
+    } else if (branch >= 0) {
         dialog.openBranchConfig(branch);
     }
     connect(&dialog, &SetupDialog::completed, this, [this, &dialog](const QString& path) {
@@ -1228,7 +1233,7 @@ void MainWindow::openSetupDialogForBranch(int branch) {
         m_install->activate();
         m_tavern->activate();
     });
-    dialog.exec();
+    dialog.execInWindow(this);
     m_setupDialog.clear();
     refreshOnboardingUi();
 }

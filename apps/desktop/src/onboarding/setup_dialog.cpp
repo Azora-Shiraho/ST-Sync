@@ -5,15 +5,18 @@
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProgressBar>
+#include <QPropertyAnimation>
 #include <QSaveFile>
 #include <QSet>
 #include <QStackedWidget>
@@ -1276,6 +1279,111 @@ void SetupDialog::selectBranch(int branch) {
         m_branchCards[i]->update();
     }
     updateNavigation();
+}
+
+void SetupDialog::openSourceSelection() {
+    m_stack->setCurrentIndex(kStepSource);
+    updateNavigation();
+}
+
+int SetupDialog::execInWindow(QWidget* hostWindow) {
+    if (hostWindow == nullptr || !hostWindow->isVisible()) {
+        return exec();
+    }
+
+    // Full-window soft scrim + centered rounded elevated sheet hosting this SetupDialog.
+    class SetupSheetBackdrop final : public QWidget {
+    public:
+        explicit SetupSheetBackdrop(QWidget* host) : QWidget(host), m_host(host) {
+            setFocusPolicy(Qt::StrongFocus);
+            setGeometry(host->rect());
+            host->installEventFilter(this);
+        }
+        ~SetupSheetBackdrop() override {
+            if (m_host != nullptr) {
+                m_host->removeEventFilter(this);
+            }
+        }
+
+    protected:
+        bool eventFilter(QObject* watched, QEvent* event) override {
+            if (watched == m_host && event->type() == QEvent::Resize) {
+                setGeometry(m_host->rect());
+            }
+            return QWidget::eventFilter(watched, event);
+        }
+        void paintEvent(QPaintEvent*) override {
+            QPainter p(this);
+            const bool dark = Theme::instance().isDark();
+            p.fillRect(rect(), dark ? QColor(0, 0, 0, 150) : QColor(15, 23, 42, 92));
+        }
+
+    private:
+        QWidget* m_host = nullptr;
+    };
+
+    const Theme& theme = Theme::instance();
+    SetupSheetBackdrop backdrop(hostWindow);
+    auto* outer = new QVBoxLayout(&backdrop);
+    outer->setContentsMargins(theme.scaled(24.0), theme.scaled(24.0),
+                              theme.scaled(24.0), theme.scaled(24.0));
+    outer->addStretch(1);
+
+    auto* hWrap = new QHBoxLayout();
+    hWrap->addStretch(1);
+
+    auto* sheetCard = new Card(&backdrop);
+    sheetCard->setElevated(true);
+    sheetCard->setPadded(false);
+    const int sheetW = qMin(theme.scaled(680.0), qMax(theme.scaled(520.0), hostWindow->width() - theme.scaled(64.0)));
+    const int sheetH = qMin(theme.scaled(600.0), qMax(theme.scaled(460.0), hostWindow->height() - theme.scaled(64.0)));
+    sheetCard->setFixedSize(sheetW, sheetH);
+
+    // Reparent SetupDialog into the centered sheet card as a plain child widget (no OS chrome).
+    setWindowFlags(Qt::Widget);
+    setParent(sheetCard);
+    setMinimumSize(0, 0);
+    setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+    sheetCard->body()->addWidget(this, 1);
+
+    hWrap->addWidget(sheetCard);
+    hWrap->addStretch(1);
+    outer->addLayout(hWrap);
+    outer->addStretch(1);
+
+    QEventLoop loop;
+    int finalResult = QDialog::Rejected;
+    auto conn = connect(this, &QDialog::finished, &loop, [&](int res) {
+        finalResult = res;
+        loop.quit();
+    });
+
+    if (!theme.reduceMotion()) {
+        auto* fx = new QGraphicsOpacityEffect(&backdrop);
+        fx->setOpacity(0.0);
+        backdrop.setGraphicsEffect(fx);
+        auto* anim = new QPropertyAnimation(fx, "opacity", &backdrop);
+        anim->setDuration(180);
+        anim->setStartValue(0.0);
+        anim->setEndValue(1.0);
+        anim->setEasingCurve(QEasingCurve::OutCubic);
+        connect(anim, &QPropertyAnimation::finished, &backdrop, [&backdrop] {
+            backdrop.setGraphicsEffect(nullptr);
+        });
+        anim->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+
+    backdrop.show();
+    backdrop.raise();
+    show();
+    setFocus(Qt::ActiveWindowFocusReason);
+    loop.exec();
+    disconnect(conn);
+
+    // Detach cleanly before `backdrop` goes out of scope so `this` (stack-allocated) isn't double-deleted.
+    hide();
+    setParent(hostWindow, Qt::Dialog);
+    return finalResult;
 }
 
 void SetupDialog::openBranchConfig(int branch) {

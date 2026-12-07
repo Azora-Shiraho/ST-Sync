@@ -65,7 +65,10 @@ public:
 
     // Exposed for the interactive check run and inline source cards.
     void selectBranch(int branch);
+    void openSourceSelection();
     void openBranchConfig(int branch);
+    // Presents the wizard as a centered rounded sheet inside `hostWindow` (no separate OS window).
+    int execInWindow(QWidget* hostWindow);
     int branch() const { return m_branch; }
     void setFolderPath(const QString& path);
     QString folderPath() const;

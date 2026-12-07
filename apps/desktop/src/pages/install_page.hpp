@@ -87,6 +87,8 @@ signals:
     void profileSaveRequested(const stsync::desktop::Profile& profile);
     // Navigate to Settings -> Network & download source.
     void networkSettingsRequested();
+    // Open the in-window wizard to replace or reinstall SillyTavern.
+    void replaceTavernRequested();
 
 private:
     void buildRuntimeCard(QWidget* container, QVBoxLayout* content);
