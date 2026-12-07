@@ -222,7 +222,6 @@ private:
     Label* m_lockedNetworkValue = nullptr;
     Button* m_updateButton = nullptr;
     Button* m_reconfigureButton = nullptr;
-    Button* m_importArchiveQuickButton = nullptr;
     Button* m_lockedCancelButton = nullptr;
 
     QWidget* m_reconfigureCard = nullptr;

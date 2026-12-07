@@ -617,12 +617,6 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     m_reconfigureButton->setIcon(Icon::kFolder);
     connect(m_reconfigureButton, &QAbstractButton::clicked, this, &InstallPage::beginReconfigure);
 
-    m_importArchiveQuickButton = new Button(QStringLiteral("从备份包导入"), actions);
-    m_importArchiveQuickButton->setVariant(Button::Variant::kSecondary);
-    m_importArchiveQuickButton->setIcon(Icon::kPackage);
-    connect(m_importArchiveQuickButton, &QAbstractButton::clicked, this,
-            [this] { beginArchiveInstall(); });
-
     m_lockedCancelButton = new Button(QStringLiteral("取消任务"), actions);
     m_lockedCancelButton->setVariant(Button::Variant::kSecondary);
     m_lockedCancelButton->setIcon(Icon::kClose);
@@ -631,7 +625,6 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
 
     actionsLayout->addWidget(m_updateButton);
     actionsLayout->addWidget(m_reconfigureButton);
-    actionsLayout->addWidget(m_importArchiveQuickButton);
     actionsLayout->addWidget(m_lockedCancelButton);
     body->addWidget(actions);
 
@@ -2620,9 +2613,6 @@ void InstallPage::refresh() {
         m_updateButton->setEnabled(!m_running);
         m_updateButton->setSpinning(m_running);
         m_reconfigureButton->setEnabled(!m_running);
-        if (m_importArchiveQuickButton != nullptr) {
-            m_importArchiveQuickButton->setEnabled(!m_running);
-        }
         m_lockedCancelButton->setVisible(m_running);
     } else {
         m_reconfigureTitle->setText(
