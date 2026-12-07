@@ -508,13 +508,13 @@ void SetupDialog::buildConfigStep() {
     existingBody->addWidget(m_existingField);
     existingBody->addWidget(new Divider(existingCard));
     auto* wholeRow = new QWidget(existingCard);
-    wholeRow->setToolTip(QStringLiteral("关闭时仅同步当前酒馆；开启时同步整个文件夹"));
+    wholeRow->setToolTip(QStringLiteral("关闭时仅同步当前酒馆；开启后将一并同步同级附加目录（如角色卡、世界书、预设等），也可稍后在设置中单独勾选"));
     auto* wholeLayout = new QHBoxLayout(wholeRow);
     wholeLayout->setContentsMargins(0, 0, 0, 0);
     wholeLayout->setSpacing(theme.scaled(t.spaceMd));
-    wholeLayout->addWidget(new Label(QStringLiteral("同步整个酒馆文件夹"), TextRole::kBody, wholeRow), 1);
+    wholeLayout->addWidget(new Label(QStringLiteral("同时同步同级附加目录"), TextRole::kBody, wholeRow), 1);
     m_wholeSpace = new Switch(wholeRow);
-    m_wholeSpace->setAccessibleName(QStringLiteral("同步整个酒馆文件夹"));
+    m_wholeSpace->setAccessibleName(QStringLiteral("同时同步同级附加目录"));
     connect(m_wholeSpace, &QAbstractButton::toggled, this, [this](bool) {
         if (m_branch == kExisting && !m_candidates.empty()) {
             buildProfile();
@@ -1723,7 +1723,7 @@ void SetupDialog::refreshCandidateView() {
                                             : QDir::toNativeSeparators(QDir(rootPath).filePath(rel));
             m_resultPathValue->setText(displayPath);
             m_resultPathValue->show();
-            const QString scopeText = m_wholeSpace->isChecked() ? QStringLiteral("同步范围：整个酒馆文件夹")
+            const QString scopeText = m_wholeSpace->isChecked() ? QStringLiteral("同步范围：酒馆及同级附加目录")
                                                                 : QStringLiteral("同步范围：仅酒馆");
             m_resultMetaValue->setText(scopeText);
             m_resultMetaValue->show();
