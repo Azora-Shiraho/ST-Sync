@@ -244,6 +244,44 @@ object ArchivePackageManager {
         return Triple(tavernDir, dataDir, runtime)
     }
 
+    fun localBackupsDir(context: Context): File = File(context.filesDir, "backups")
+
+    fun listLocalBackups(context: Context): List<File> {
+        val dir = localBackupsDir(context)
+        if (!dir.isDirectory) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isFile && (it.name.endsWith(".stsync.zip") || it.name.endsWith(".zip")) }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+    }
+
+    fun createLocalBackup(
+        context: Context,
+        layout: String,
+        onProgress: (ArchiveProgress) -> Unit = {},
+    ): Pair<File, ArchiveManifest> {
+        val dir = localBackupsDir(context)
+        dir.mkdirs()
+        val (_, _, runtime) = currentTavernDirs(context)
+        val fileName = suggestedFileName(KIND_BACKUP, layout, runtime.version)
+        val target = File(dir, fileName)
+        val tmp = File(dir, "$fileName.tmp")
+        try {
+            val manifest = tmp.outputStream().buffered().use { out ->
+                exportCurrentTavern(context, layout, out, onProgress)
+            }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            return target to manifest
+        } catch (err: Throwable) {
+            runCatching { tmp.delete() }
+            throw err
+        }
+    }
+
     fun exportCurrentTavern(
         context: Context,
         layout: String,

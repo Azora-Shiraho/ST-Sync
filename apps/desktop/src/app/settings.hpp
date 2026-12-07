@@ -45,6 +45,9 @@ public:
     bool onboardingCompleted() const;
     void setOnboardingCompleted(bool completed);
 
+    bool isGuideDismissed(const QString& key) const;
+    void setGuideDismissed(const QString& key, bool dismissed);
+
     QString downloadSource() const;
     void setDownloadSource(const QString& value);
     QString gitMirror() const;

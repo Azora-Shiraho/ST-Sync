@@ -74,6 +74,7 @@ private:
     void buildProfileCard(QWidget* container, QVBoxLayout* content);
     void buildNetworkCard(QWidget* container, QVBoxLayout* content);
     void buildArchiveCard(QWidget* container, QVBoxLayout* content);
+    void refreshLocalBackups();
     void buildClearDataCard(QWidget* container, QVBoxLayout* content);
     void buildAdvancedCard(QWidget* container, QVBoxLayout* content);
     void buildAboutCard(QWidget* container, QVBoxLayout* content);
@@ -125,6 +126,8 @@ private:
     Button* m_refreshMirrorsButton = nullptr;
     Button* m_exportArchiveButton = nullptr;
     Button* m_importArchiveButton = nullptr;
+    QWidget* m_localBackupsBox = nullptr;
+    QVBoxLayout* m_localBackupsLayout = nullptr;
     QLineEdit* m_gitAddressEdit = nullptr;
     QWidget* m_gitAddressRow = nullptr;
     QComboBox* m_npmBox = nullptr;

@@ -661,6 +661,9 @@ void SettingsPage::openCategory(const QString& key) {
         return;
     }
     if (QWidget* target = m_categoryPages.value(key, nullptr)) {
+        if (key == QLatin1String("storage")) {
+            refreshLocalBackups();
+        }
         if (m_stack != nullptr) {
             m_stack->setCurrentWidget(target);
         }
@@ -2241,6 +2244,12 @@ void SettingsPage::buildArchiveCard(QWidget* container, QVBoxLayout* content) {
         QString(),
         nullptr, card));
 
+    m_localBackupsBox = new QWidget(card);
+    m_localBackupsLayout = new QVBoxLayout(m_localBackupsBox);
+    m_localBackupsLayout->setContentsMargins(0, 0, 0, 0);
+    m_localBackupsLayout->setSpacing(theme.scaled(6.0));
+    body->addWidget(m_localBackupsBox);
+
     auto* actions = new QWidget(card);
     auto* layout = new QHBoxLayout(actions);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -2263,6 +2272,102 @@ void SettingsPage::buildArchiveCard(QWidget* container, QVBoxLayout* content) {
     layout->addStretch(1);
     body->addWidget(actions);
     content->insertWidget(qMax(0, content->count() - 1), card);
+    refreshLocalBackups();
+}
+
+void SettingsPage::refreshLocalBackups() {
+    if (m_localBackupsLayout == nullptr || m_localBackupsBox == nullptr) return;
+    while (QLayoutItem* item = m_localBackupsLayout->takeAt(0)) {
+        if (QWidget* w = item->widget()) {
+            w->hide();
+            w->deleteLater();
+        }
+        delete item;
+    }
+
+    const QString backupsDirPath = QDir(app_state_directory(QStandardPaths::AppLocalDataLocation))
+                                       .filePath(QStringLiteral("backups"));
+    const QDir dir(backupsDirPath);
+    const QFileInfoList files = dir.exists()
+                                    ? dir.entryInfoList(QStringList{QStringLiteral("*.stsync.zip"), QStringLiteral("*.zip")},
+                                                        QDir::Files, QDir::Time)
+                                    : QFileInfoList{};
+    m_localBackupsBox->setVisible(!files.isEmpty());
+    if (files.isEmpty()) return;
+
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto formatSize = [](qint64 bytes) -> QString {
+        if (bytes < 1024) return QStringLiteral("%1 B").arg(bytes);
+        if (bytes < 1024 * 1024) return QStringLiteral("%1 KB").arg(bytes / 1024.0, 0, 'f', 1);
+        return QStringLiteral("%1 MB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 1);
+    };
+
+    for (const QFileInfo& info : files) {
+        auto* row = new QWidget(m_localBackupsBox);
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, theme.scaled(4.0), 0, theme.scaled(4.0));
+        rowLayout->setSpacing(theme.scaled(t.spaceSm));
+
+        auto* textCol = new QVBoxLayout();
+        textCol->setContentsMargins(0, 0, 0, 0);
+        textCol->setSpacing(theme.scaled(2.0));
+        auto* nameLbl = new Label(info.fileName(), TextRole::kBody, row);
+        textCol->addWidget(nameLbl);
+        auto* metaLbl = new Label(
+            QStringLiteral("%1  %2").arg(formatSize(info.size()),
+                                         info.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm"))),
+            TextRole::kCaption, row);
+        textCol->addWidget(metaLbl);
+        rowLayout->addLayout(textCol, 1);
+
+        const QString fullPath = info.absoluteFilePath();
+        const QString fileName = info.fileName();
+        auto* saveAsBtn = new Button(QStringLiteral("另存为"), row);
+        saveAsBtn->setVariant(Button::Variant::kSecondary);
+        saveAsBtn->setIcon(Icon::kDownload);
+        saveAsBtn->setCompact(true);
+        connect(saveAsBtn, &QAbstractButton::clicked, this, [this, fullPath, fileName] {
+            const QString saveDir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+            const QString target = QFileDialog::getSaveFileName(
+                this, QStringLiteral("另存为备份包"),
+                QDir(saveDir).filePath(fileName),
+                QStringLiteral("ST-Sync 备份包 (*.stsync.zip);;ZIP 压缩包 (*.zip)"));
+            if (target.isEmpty()) return;
+            QFile::remove(target);
+            if (QFile::copy(fullPath, target)) {
+                ToastHost::show(this, QStringLiteral("已导出备份包"), QFileInfo(target).fileName(), ToastTone::kSuccess);
+            } else {
+                ToastHost::show(this, QStringLiteral("导出失败"), QStringLiteral("无法写入目标路径。"), ToastTone::kDanger);
+            }
+        });
+        rowLayout->addWidget(saveAsBtn, 0, Qt::AlignVCenter);
+
+        auto* delBtn = new Button(QString(), row);
+        delBtn->setVariant(Button::Variant::kGhost);
+        delBtn->setIcon(Icon::kTrash);
+        delBtn->setIconOnly(true);
+        delBtn->setCompact(true);
+        delBtn->setTooltipAndName(QStringLiteral("删除此备份包"));
+        connect(delBtn, &QAbstractButton::clicked, this, [this, fullPath, fileName] {
+            if (QMessageBox::question(
+                    this, QStringLiteral("删除备份包？"),
+                    QStringLiteral("确定删除本地备份包「%1」吗？此操作不可撤销。").arg(fileName),
+                    QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) {
+                return;
+            }
+            if (QFile::remove(fullPath)) {
+                ToastHost::show(this, QStringLiteral("已删除备份包"), fileName, ToastTone::kSuccess);
+                refreshLocalBackups();
+            } else {
+                ToastHost::show(this, QStringLiteral("删除失败"), fileName, ToastTone::kDanger);
+            }
+        });
+        rowLayout->addWidget(delBtn, 0, Qt::AlignVCenter);
+
+        m_localBackupsLayout->addWidget(row);
+    }
+    m_localBackupsLayout->addWidget(new Divider(m_localBackupsBox));
 }
 
 void SettingsPage::exportArchiveInteractive() {

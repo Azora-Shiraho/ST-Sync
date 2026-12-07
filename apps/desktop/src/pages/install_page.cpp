@@ -2,7 +2,11 @@
 
 #include <QAbstractButton>
 #include <QAbstractSpinBox>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QGraphicsOpacityEffect>
+#include <QPropertyAnimation>
+#include <QPushButton>
 #include <QDateTime>
 #include <QDir>
 #include <QEnterEvent>
@@ -612,6 +616,11 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     m_updateButton->setIcon(Icon::kRefresh);
     connect(m_updateButton, &QAbstractButton::clicked, this, &InstallPage::startLockedUpdate);
 
+    m_createBackupButton = new Button(QStringLiteral("创建备份"), actions);
+    m_createBackupButton->setVariant(Button::Variant::kSecondary);
+    m_createBackupButton->setIcon(Icon::kPackage);
+    connect(m_createBackupButton, &QAbstractButton::clicked, this, &InstallPage::beginCreateBackup);
+
     m_reconfigureButton = new Button(QStringLiteral("更换或重装…"), actions);
     m_reconfigureButton->setVariant(Button::Variant::kSecondary);
     m_reconfigureButton->setIcon(Icon::kFolder);
@@ -624,6 +633,7 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     connect(m_lockedCancelButton, &QAbstractButton::clicked, this, &InstallPage::cancelInstall);
 
     actionsLayout->addWidget(m_updateButton);
+    actionsLayout->addWidget(m_createBackupButton);
     actionsLayout->addWidget(m_reconfigureButton);
     actionsLayout->addWidget(m_lockedCancelButton);
     body->addWidget(actions);
@@ -2612,6 +2622,9 @@ void InstallPage::refresh() {
         m_updateButton->setText(m_running ? QStringLiteral("更新中…") : QStringLiteral("更新酒馆"));
         m_updateButton->setEnabled(!m_running);
         m_updateButton->setSpinning(m_running);
+        if (m_createBackupButton != nullptr) {
+            m_createBackupButton->setEnabled(!m_running);
+        }
         m_reconfigureButton->setEnabled(!m_running);
         m_lockedCancelButton->setVisible(m_running);
     } else {
@@ -2694,6 +2707,248 @@ void InstallPage::refresh() {
         m_presentedContext = hasContext;
         emit setupContextChanged();
     }
+}
+
+void InstallPage::beginCreateBackup() {
+    const TavernInstance* active = m_profile.active_instance();
+    if (active == nullptr || m_profile.data_space_root.empty()) {
+        ToastHost::show(this, QStringLiteral("尚未配置酒馆"),
+                        QStringLiteral("请先完成酒馆配置后再创建备份。"), ToastTone::kWarning);
+        return;
+    }
+    if (AppSettings::instance().isGuideDismissed(QStringLiteral("backup"))) {
+        runCreateBackupFlow();
+        return;
+    }
+
+    QWidget* hostWindow = window();
+    if (hostWindow == nullptr) {
+        runCreateBackupFlow();
+        return;
+    }
+
+    // In-window centered modal sheet overlay (Apple / WinUI style, no separate OS title bar).
+    class GuideSheetOverlay final : public QWidget {
+    public:
+        GuideSheetOverlay(QWidget* host, std::function<void()> onContinue)
+            : QWidget(host), m_host(host), m_onContinue(std::move(onContinue)) {
+            setAttribute(Qt::WA_DeleteOnClose);
+            setFocusPolicy(Qt::StrongFocus);
+            setGeometry(host->rect());
+            host->installEventFilter(this);
+
+            const Theme& theme = Theme::instance();
+            const ThemeTokens& t = theme.tokens();
+
+            auto* outer = new QVBoxLayout(this);
+            outer->setContentsMargins(theme.scaled(24.0), theme.scaled(24.0),
+                                      theme.scaled(24.0), theme.scaled(24.0));
+            outer->addStretch(1);
+
+            auto* hWrap = new QHBoxLayout();
+            hWrap->addStretch(1);
+
+            auto* card = new Card(this);
+            card->setElevated(true);
+            card->setFixedWidth(theme.scaled(460.0));
+            auto* body = card->body();
+            body->setSpacing(theme.scaled(14.0));
+
+            auto* titleLbl = new Label(QStringLiteral("创建酒馆备份"), TextRole::kTitle, card);
+            body->addWidget(titleLbl);
+            auto* subLbl = new Label(
+                QStringLiteral("将当前酒馆打包为 .stsync.zip 并保存到本地备份库"),
+                TextRole::kSecondary, card);
+            subLbl->setWordWrap(true);
+            body->addWidget(subLbl);
+
+            body->addWidget(new Divider(card));
+
+            struct TipItem {
+                QString title;
+                QString detail;
+            };
+            const QVector<TipItem> tips{
+                {QStringLiteral("自动保存到本地备份库"),
+                 QStringLiteral("备份包会保存在本机 ST-Sync 备份目录，随时可用于迁移或恢复。")},
+                {QStringLiteral("分享、导出与删除"),
+                 QStringLiteral("如需将备份包分享/另存为给其他设备，或清理旧备份，可前往「设置 › 数据与存储管理」。")},
+                {QStringLiteral("安全无损打包"),
+                 QStringLiteral("支持「完整备份」与「仅用户资料」两种范围，不会改动当前酒馆。")},
+            };
+            for (const TipItem& tip : tips) {
+                auto* tipBox = new QVBoxLayout();
+                tipBox->setContentsMargins(0, 0, 0, 0);
+                tipBox->setSpacing(theme.scaled(2.0));
+                auto* tTitle = new Label(tip.title, TextRole::kBody, card);
+                QFont tf = theme.fontBody();
+                tf.setWeight(QFont::DemiBold);
+                tTitle->setFont(tf);
+                tipBox->addWidget(tTitle);
+                auto* tDetail = new Label(tip.detail, TextRole::kCaption, card);
+                tDetail->setWordWrap(true);
+                tipBox->addWidget(tDetail);
+                body->addLayout(tipBox);
+            }
+
+            body->addWidget(new Divider(card));
+
+            auto* footer = new QHBoxLayout();
+            footer->setContentsMargins(0, 0, 0, 0);
+            footer->setSpacing(theme.scaled(t.spaceSm));
+            m_dontShowCheck = new QCheckBox(QStringLiteral("不再显示此页"), card);
+            footer->addWidget(m_dontShowCheck, 1, Qt::AlignVCenter);
+
+            auto* cancelBtn = new Button(QStringLiteral("取消"), card);
+            cancelBtn->setVariant(Button::Variant::kGhost);
+            cancelBtn->setCompact(true);
+            connect(cancelBtn, &QAbstractButton::clicked, this, [this] { dismiss(false); });
+            footer->addWidget(cancelBtn);
+
+            auto* okBtn = new Button(QStringLiteral("继续创建"), card);
+            okBtn->setVariant(Button::Variant::kPrimary);
+            okBtn->setCompact(true);
+            connect(okBtn, &QAbstractButton::clicked, this, [this] { dismiss(true); });
+            footer->addWidget(okBtn);
+
+            body->addLayout(footer);
+            hWrap->addWidget(card);
+            hWrap->addStretch(1);
+            outer->addLayout(hWrap);
+            outer->addStretch(1);
+
+            if (!theme.reduceMotion()) {
+                auto* fx = new QGraphicsOpacityEffect(this);
+                fx->setOpacity(0.0);
+                setGraphicsEffect(fx);
+                auto* anim = new QPropertyAnimation(fx, "opacity", this);
+                anim->setDuration(180);
+                anim->setStartValue(0.0);
+                anim->setEndValue(1.0);
+                anim->setEasingCurve(QEasingCurve::OutCubic);
+                connect(anim, &QPropertyAnimation::finished, this, [this] { setGraphicsEffect(nullptr); });
+                anim->start(QAbstractAnimation::DeleteWhenStopped);
+            }
+            show();
+            raise();
+        }
+
+    protected:
+        bool eventFilter(QObject* watched, QEvent* event) override {
+            if (watched == m_host && event->type() == QEvent::Resize) {
+                setGeometry(m_host->rect());
+            }
+            return QWidget::eventFilter(watched, event);
+        }
+        void paintEvent(QPaintEvent*) override {
+            QPainter p(this);
+            const bool dark = Theme::instance().isDark();
+            p.fillRect(rect(), dark ? QColor(0, 0, 0, 145) : QColor(15, 23, 42, 95));
+        }
+
+    private:
+        void dismiss(bool proceed) {
+            if (m_closing) return;
+            m_closing = true;
+            if (proceed && m_dontShowCheck != nullptr && m_dontShowCheck->isChecked()) {
+                AppSettings::instance().setGuideDismissed(QStringLiteral("backup"), true);
+            }
+            if (m_host != nullptr) {
+                m_host->removeEventFilter(this);
+            }
+            auto cb = proceed ? std::move(m_onContinue) : std::function<void()>{};
+            if (Theme::instance().reduceMotion()) {
+                close();
+                if (cb) cb();
+                return;
+            }
+            auto* fx = new QGraphicsOpacityEffect(this);
+            fx->setOpacity(1.0);
+            setGraphicsEffect(fx);
+            auto* anim = new QPropertyAnimation(fx, "opacity", this);
+            anim->setDuration(150);
+            anim->setStartValue(1.0);
+            anim->setEndValue(0.0);
+            anim->setEasingCurve(QEasingCurve::InCubic);
+            connect(anim, &QPropertyAnimation::finished, this, [this, cb = std::move(cb)] {
+                close();
+                if (cb) cb();
+            });
+            anim->start(QAbstractAnimation::DeleteWhenStopped);
+        }
+
+        QWidget* m_host = nullptr;
+        QCheckBox* m_dontShowCheck = nullptr;
+        std::function<void()> m_onContinue;
+        bool m_closing = false;
+    };
+
+    new GuideSheetOverlay(hostWindow, [this] { runCreateBackupFlow(); });
+}
+
+void InstallPage::runCreateBackupFlow() {
+    if (m_createBackupButton == nullptr) return;
+    const TavernInstance* active = m_profile.active_instance();
+    if (active == nullptr || m_profile.data_space_root.empty()) {
+        ToastHost::show(this, QStringLiteral("尚未配置酒馆"),
+                        QStringLiteral("请先完成酒馆配置后再创建备份。"), ToastTone::kWarning);
+        return;
+    }
+
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("选择备份范围"));
+    box.setText(QStringLiteral("选择要打包进本地备份（.stsync.zip）的内容："));
+    auto* fullBtn = box.addButton(QStringLiteral("完整备份（酒馆与附加目录）"), QMessageBox::AcceptRole);
+    auto* dataBtn = box.addButton(QStringLiteral("仅用户资料（data）"), QMessageBox::ActionRole);
+    box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+    box.exec();
+
+    QString layoutChoice;
+    if (box.clickedButton() == fullBtn) {
+        layoutChoice = QStringLiteral("full");
+    } else if (box.clickedButton() == dataBtn) {
+        layoutChoice = QStringLiteral("data-only");
+    } else {
+        return;
+    }
+
+    const QString backupsDir = QDir(app_state_directory(QStandardPaths::AppLocalDataLocation))
+                                   .filePath(QStringLiteral("backups"));
+    QDir().mkpath(backupsDir);
+    const QString fileName = suggested_archive_filename(QStringLiteral("backup"), layoutChoice, QString());
+    const QString outPath = QDir(backupsDir).filePath(fileName);
+
+    const Profile snapshot = m_profile;
+    ArchiveExportOptions opts;
+    opts.layout = layoutChoice;
+    opts.kind = QStringLiteral("backup");
+    opts.outputPath = outPath;
+
+    m_createBackupButton->setEnabled(false);
+    m_createBackupButton->setSpinning(true);
+    auto* thread = QThread::create([this, snapshot, opts, fileName] {
+        QString err;
+        const bool ok = export_stsync_archive(snapshot, opts, &err);
+        QMetaObject::invokeMethod(this, [this, ok, err, fileName] {
+            if (m_createBackupButton != nullptr) {
+                m_createBackupButton->setSpinning(false);
+                m_createBackupButton->setEnabled(!m_running);
+                m_createBackupButton->flashFeedback(
+                    ok ? Icon::kCheck : Icon::kAlert,
+                    ok ? Button::FeedbackTone::kSuccess : Button::FeedbackTone::kDanger, 1800);
+            }
+            if (ok) {
+                ToastHost::show(
+                    this, QStringLiteral("备份创建完成"),
+                    QStringLiteral("%1 已保存，可在「设置 › 数据与存储管理」中导出或删除。").arg(fileName),
+                    ToastTone::kSuccess);
+            } else {
+                ToastHost::show(this, QStringLiteral("创建备份失败"), err, ToastTone::kDanger);
+            }
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start();
 }
 
 }  // namespace stsync::desktop

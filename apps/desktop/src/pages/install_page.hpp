@@ -108,6 +108,8 @@ private:
     bool isArchiveMode() const;
     void startArchiveImport();
     void startLockedUpdate();
+    void beginCreateBackup();
+    void runCreateBackupFlow();
     void startInstall();
     void startPreparedInstall(const InstallRequest& request, const QString& native_root);
     void cancelInstall();
@@ -221,6 +223,7 @@ private:
     Label* m_lockedPathValue = nullptr;
     Label* m_lockedNetworkValue = nullptr;
     Button* m_updateButton = nullptr;
+    Button* m_createBackupButton = nullptr;
     Button* m_reconfigureButton = nullptr;
     Button* m_lockedCancelButton = nullptr;
 

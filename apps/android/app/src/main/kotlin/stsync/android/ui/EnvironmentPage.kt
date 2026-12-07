@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,11 @@ fun EnvironmentHomePage(
     var sourceSwitchRecoveryNeeded by remember { mutableStateOf(false) }
     var localNotice by remember { mutableStateOf("") }
     var pendingMigratedUpdateConfirm by remember { mutableStateOf(false) }
+    var showBackupScopeDialog by remember { mutableStateOf(false) }
+    var backupCreating by remember { mutableStateOf(false) }
+    var backupProgressText by remember { mutableStateOf("") }
+    val guideHost = LocalSetupGuideHost.current
+    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         if (!operations.recoveryChecked && !operations.busy && operations.recoveryError.isBlank()) {
@@ -202,6 +208,22 @@ fun EnvironmentHomePage(
                 )
                 RowDivider()
                 ListRow(
+                    title = "创建备份",
+                    subtitle = if (backupCreating) backupProgressText.ifEmpty { "正在创建备份…" } else null,
+                    onClick = if (operations.busy || backupCreating) null else ({
+                        localNotice = ""
+                        if (!SetupGuideStore.isDismissed(context.applicationContext, "backup") && guideHost != null) {
+                            guideHost.show("backup", replacing = false) {
+                                showBackupScopeDialog = true
+                            }
+                        } else {
+                            showBackupScopeDialog = true
+                        }
+                    }),
+                    trailing = { TrailingChevron() },
+                )
+                RowDivider()
+                ListRow(
                     title = "更换酒馆",
                     onClick = if (!canReplace) null else ({
                         localNotice = ""
@@ -284,6 +306,88 @@ fun EnvironmentHomePage(
             )
         }
         Spacer(Modifier.height(8.dp))
+    }
+
+    if (showBackupScopeDialog) {
+        AlertDialog(
+            onDismissRequest = { showBackupScopeDialog = false },
+            title = { Text("选择备份范围") },
+            text = {
+                Text(
+                    "备份包（.stsync.zip）将保存到本地备份库，完成后可在「设置 › 数据与存储管理」中导出、分享或删除。",
+                    color = palette.textSecondary,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBackupScopeDialog = false
+                        backupCreating = true
+                        backupProgressText = "正在打包完整备份…"
+                        localNotice = ""
+                        coroutineScope.launch {
+                            val result = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    stsync.android.ArchivePackageManager.createLocalBackup(
+                                        context.applicationContext,
+                                        stsync.android.ArchivePackageManager.LAYOUT_FULL,
+                                    ) { p -> backupProgressText = p.label }
+                                }
+                            }
+                            backupCreating = false
+                            backupProgressText = ""
+                            localNotice = result.fold(
+                                onSuccess = { (file, _) ->
+                                    "备份创建完成（${file.name}），可在「设置 › 数据与存储管理」中导出或删除。"
+                                },
+                                onFailure = { err ->
+                                    "创建备份失败：${err.message ?: "请重试"}"
+                                },
+                            )
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent,
+                    ),
+                ) { Text("完整备份") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        showBackupScopeDialog = false
+                        backupCreating = true
+                        backupProgressText = "正在打包用户资料…"
+                        localNotice = ""
+                        coroutineScope.launch {
+                            val result = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    stsync.android.ArchivePackageManager.createLocalBackup(
+                                        context.applicationContext,
+                                        stsync.android.ArchivePackageManager.LAYOUT_DATA_ONLY,
+                                    ) { p -> backupProgressText = p.label }
+                                }
+                            }
+                            backupCreating = false
+                            backupProgressText = ""
+                            localNotice = result.fold(
+                                onSuccess = { (file, _) ->
+                                    "备份创建完成（${file.name}），可在「设置 › 数据与存储管理」中导出或删除。"
+                                },
+                                onFailure = { err ->
+                                    "创建备份失败：${err.message ?: "请重试"}"
+                                },
+                            )
+                        }
+                    }) {
+                        Text("仅用户资料", color = palette.accent)
+                    }
+                    TextButton(onClick = { showBackupScopeDialog = false }) {
+                        Text("取消", color = palette.textSecondary)
+                    }
+                }
+            },
+        )
     }
 
     if (pendingMigratedUpdateConfirm) {

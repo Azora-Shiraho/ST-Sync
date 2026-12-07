@@ -94,6 +94,7 @@ private sealed interface StorageRoute {
     data class RecoveryDetail(val point: TavernRecoveryPoint) : StorageRoute
     data object TransferList : StorageRoute
     data class TransferDetail(val item: ManagedTransferItem) : StorageRoute
+    data object LocalBackupsList : StorageRoute
 }
 
 private fun hasPendingSwitchMarker(directory: File): Boolean =
@@ -318,6 +319,8 @@ fun StorageManagementPage(
     var recoveryPoints by remember { mutableStateOf<List<TavernRecoveryPoint>>(emptyList()) }
     var transferItems by remember { mutableStateOf<List<ManagedTransferItem>>(emptyList()) }
     var attachedExtras by remember { mutableStateOf<List<AttachedExtraEntry>>(emptyList()) }
+    var localBackups by remember { mutableStateOf<List<File>>(emptyList()) }
+    var pendingCopyLocalBackup by remember { mutableStateOf<File?>(null) }
     var actionNotice by remember { mutableStateOf("") }
     var progressNotice by remember { mutableStateOf("") }
 
@@ -333,6 +336,31 @@ fun StorageManagementPage(
     var confirmDanger by remember { mutableStateOf(true) }
     var confirmActionLabel by remember { mutableStateOf("确认删除") }
     var pendingConfirmBlock by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val copyLocalBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        val src = pendingCopyLocalBackup
+        pendingCopyLocalBackup = null
+        if (uri == null || src == null || !src.isFile) return@rememberLauncherForActivityResult
+        busy = true
+        progressNotice = "正在导出备份包…"
+        scope.launch {
+            val res = runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        src.inputStream().buffered().use { it.copyTo(out) }
+                    } ?: error("无法写入目标位置")
+                }
+            }
+            busy = false
+            progressNotice = ""
+            actionNotice = res.fold(
+                onSuccess = { "已导出备份包：${src.name}" },
+                onFailure = { "导出失败：${it.message ?: "请重试"}" },
+            )
+        }
+    }
 
     val saveArchiveLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
@@ -470,6 +498,7 @@ fun StorageManagementPage(
         recoveryPoints = rec
         transferItems = transfers
         attachedExtras = extras
+        localBackups = withContext(Dispatchers.IO) { ArchivePackageManager.listLocalBackups(context.applicationContext) }
         loading = false
     }
 
@@ -560,6 +589,26 @@ fun StorageManagementPage(
                     )
                     RowDivider()
                     ListRow(
+                        title = "本地备份包",
+                        onClick = { routeStack.add(StorageRoute.LocalBackupsList) },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (!loading && localBackups.isNotEmpty()) {
+                                    Text(
+                                        text = NativeInbox.formatBytes(localBackups.sumOf { it.length() }),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                                TrailingChevron()
+                            }
+                        },
+                    )
+                    RowDivider()
+                    ListRow(
                         title = "电脑传输的文件",
                         onClick = { routeStack.add(StorageRoute.TransferList) },
                         trailing = {
@@ -606,6 +655,62 @@ fun StorageManagementPage(
                     }
                 }
 
+                if (actionNotice.isNotBlank()) {
+                    SetupNotice("提示", actionNotice, onDismiss = { actionNotice = "" })
+                }
+            }
+        }
+
+        StorageRoute.LocalBackupsList -> {
+            GlassScaffold(title = "本地备份包", onBack = ::popRoute) {
+                if (localBackups.isEmpty()) {
+                    ListGroup {
+                        ListRow(
+                            title = "暂无本地备份包",
+                            subtitle = "可在「管理 › 酒馆维护 › 创建备份」中随时创建",
+                        )
+                    }
+                } else {
+                    ListGroup {
+                        localBackups.forEachIndexed { idx, file ->
+                            if (idx > 0) RowDivider()
+                            ListRow(
+                                title = file.name,
+                                subtitle = "${NativeInbox.formatBytes(file.length())}  ${dateFormat.format(Date(file.lastModified()))}",
+                                trailing = {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        GlassTextButton(
+                                            text = "导出",
+                                            enabled = !busy,
+                                            onClick = {
+                                                pendingCopyLocalBackup = file
+                                                copyLocalBackupLauncher.launch(file.name)
+                                            },
+                                        )
+                                        GlassTextButton(
+                                            text = "删除",
+                                            enabled = !busy,
+                                            onClick = {
+                                                askConfirm(
+                                                    title = "删除备份包？",
+                                                    message = "确定删除本地备份包「${file.name}」吗？此操作不可撤销。",
+                                                ) {
+                                                    busy = true
+                                                    scope.launch {
+                                                        val ok = withContext(Dispatchers.IO) { file.delete() }
+                                                        busy = false
+                                                        actionNotice = if (ok) "已删除备份包：${file.name}" else "删除失败，请重试。"
+                                                        reloadEpoch++
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
                 if (actionNotice.isNotBlank()) {
                     SetupNotice("提示", actionNotice, onDismiss = { actionNotice = "" })
                 }

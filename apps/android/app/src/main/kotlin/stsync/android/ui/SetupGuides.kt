@@ -154,14 +154,19 @@ class SetupGuideHostState {
         private set
     var replacingInstance by mutableStateOf(false)
         private set
+    private var pendingOnContinue: (() -> Unit)? = null
 
-    fun show(guideKey: String, replacing: Boolean) {
+    fun show(guideKey: String, replacing: Boolean, onContinue: (() -> Unit)? = null) {
         replacingInstance = replacing
+        pendingOnContinue = onContinue
         activeGuideKey = guideKey
     }
 
     fun dismiss() {
+        val cb = pendingOnContinue
+        pendingOnContinue = null
         activeGuideKey = null
+        cb?.invoke()
     }
 }
 

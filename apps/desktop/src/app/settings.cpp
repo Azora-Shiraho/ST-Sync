@@ -156,6 +156,16 @@ void AppSettings::setOnboardingCompleted(bool completed) {
     emit changed();
 }
 
+bool AppSettings::isGuideDismissed(const QString& key) const {
+    if (key.trimmed().isEmpty()) return false;
+    return m_store.value(QStringLiteral("guides/dismissed/%1").arg(key.trimmed()), false).toBool();
+}
+
+void AppSettings::setGuideDismissed(const QString& key, bool dismissed) {
+    if (key.trimmed().isEmpty()) return;
+    m_store.setValue(QStringLiteral("guides/dismissed/%1").arg(key.trimmed()), dismissed);
+}
+
 QString AppSettings::downloadSource() const {
     const QString stored = m_store.value(QString::fromUtf8(kKeyDownloadSource),
                                          QStringLiteral("official")).toString();
