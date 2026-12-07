@@ -638,7 +638,6 @@ void SetupDialog::buildWelcomeStep() {
     auto* headerLayout = new QVBoxLayout(headerBox);
     headerLayout->setContentsMargins(0, 0, 0, 0);
     headerLayout->setSpacing(theme.scaled(6.0));
-    headerLayout->setAlignment(Qt::AlignHCenter);
 
     auto* logoLbl = new QLabel(headerBox);
     const int logoPx = theme.scaled(64.0);
@@ -1415,31 +1414,33 @@ void SetupDialog::showSourceGuideIfNeeded(int branch, std::function<void()> onCo
 
             auto* card = new Card(this);
             card->setElevated(true);
-            card->setFixedWidth(theme.scaled(480.0));
+            card->setFixedWidth(theme.scaled(520.0));
             auto* body = card->body();
-            body->setContentsMargins(theme.scaled(28.0), theme.scaled(28.0),
-                                     theme.scaled(28.0), theme.scaled(24.0));
-            body->setSpacing(theme.scaled(16.0));
+            body->setContentsMargins(theme.scaled(32.0), theme.scaled(30.0),
+                                     theme.scaled(32.0), theme.scaled(24.0));
+            body->setSpacing(theme.scaled(18.0));
 
             auto* hero = new QVBoxLayout();
             hero->setContentsMargins(0, 0, 0, theme.scaled(4.0));
-            hero->setSpacing(theme.scaled(10.0));
-            hero->setAlignment(Qt::AlignHCenter);
-            hero->addWidget(new Badge(hIcon, theme.scaled(54.0), theme.scaled(26.0), theme.scaled(14.0), card),
-                            0, Qt::AlignHCenter);
+            hero->setSpacing(theme.scaled(8.0));
+            auto* heroBadge = new Badge(hIcon, theme.scaled(56.0), theme.scaled(26.0), theme.scaled(14.0), card);
+            hero->addWidget(heroBadge, 0, Qt::AlignHCenter);
+            hero->addSpacing(theme.scaled(6.0));
             auto* titleLbl = new Label(hTitle, TextRole::kTitle, card);
             titleLbl->setAlignment(Qt::AlignHCenter);
+            titleLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
             hero->addWidget(titleLbl);
             auto* subLbl = new Label(hSub, TextRole::kSecondary, card);
             subLbl->setWordWrap(true);
             subLbl->setAlignment(Qt::AlignHCenter);
+            subLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
             hero->addWidget(subLbl);
             body->addLayout(hero);
 
             auto* tipsWrap = new QVBoxLayout();
             tipsWrap->setContentsMargins(theme.scaled(4.0), theme.scaled(4.0),
                                          theme.scaled(4.0), theme.scaled(8.0));
-            tipsWrap->setSpacing(theme.scaled(14.0));
+            tipsWrap->setSpacing(theme.scaled(16.0));
             for (const GuideTip& item : items) {
                 auto* row = new QHBoxLayout();
                 row->setContentsMargins(0, 0, 0, 0);

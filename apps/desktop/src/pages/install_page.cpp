@@ -2777,24 +2777,25 @@ void InstallPage::beginCreateBackup() {
 
             auto* card = new Card(this);
             card->setElevated(true);
-            card->setFixedWidth(theme.scaled(504.0));
+            card->setFixedWidth(theme.scaled(520.0));
             auto* body = card->body();
-            body->setContentsMargins(theme.scaled(28.0), theme.scaled(28.0),
-                                     theme.scaled(28.0), theme.scaled(24.0));
-            body->setSpacing(theme.scaled(16.0));
+            body->setContentsMargins(theme.scaled(32.0), theme.scaled(30.0),
+                                     theme.scaled(32.0), theme.scaled(24.0));
+            body->setSpacing(theme.scaled(18.0));
 
             // Centered hero icon + title + subtitle
             auto* heroCol = new QVBoxLayout();
-            heroCol->setContentsMargins(0, 0, 0, theme.scaled(6.0));
-            heroCol->setSpacing(theme.scaled(10.0));
-            heroCol->setAlignment(Qt::AlignHCenter);
+            heroCol->setContentsMargins(0, 0, 0, theme.scaled(4.0));
+            heroCol->setSpacing(theme.scaled(8.0));
 
             auto* heroBadge = new TintedIconBadge(
-                Icon::kPackage, theme.scaled(54.0), theme.scaled(26.0), theme.scaled(14.0), card);
+                Icon::kPackage, theme.scaled(56.0), theme.scaled(26.0), theme.scaled(14.0), card);
             heroCol->addWidget(heroBadge, 0, Qt::AlignHCenter);
+            heroCol->addSpacing(theme.scaled(6.0));
 
             auto* titleLbl = new Label(QStringLiteral("创建酒馆备份"), TextRole::kTitle, card);
             titleLbl->setAlignment(Qt::AlignHCenter);
+            titleLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
             heroCol->addWidget(titleLbl);
 
             auto* subLbl = new Label(
@@ -2802,6 +2803,7 @@ void InstallPage::beginCreateBackup() {
                 TextRole::kSecondary, card);
             subLbl->setWordWrap(true);
             subLbl->setAlignment(Qt::AlignHCenter);
+            subLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
             heroCol->addWidget(subLbl);
             body->addLayout(heroCol);
 
