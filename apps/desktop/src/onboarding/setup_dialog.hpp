@@ -125,6 +125,8 @@ private:
     void buildProgressStep();
     void buildResultStep();
     void updateNavigation();
+    void showSourceGuideIfNeeded(int branch, std::function<void()> onContinue);
+    bool isReplaceMode() const { return m_replaceMode; }
     void switchToStep(int targetIndex);
     void nextStep();
     void previousStep();
@@ -218,6 +220,8 @@ private:
     Profile m_profile;
     QString m_profileError;
     bool m_profileSaved = false;
+    bool m_replaceMode = false;
+    bool m_embeddedInSheet = false;
 };
 
 }  // namespace stsync::desktop

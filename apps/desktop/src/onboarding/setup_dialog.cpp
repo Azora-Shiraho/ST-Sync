@@ -1,6 +1,7 @@
 #include "onboarding/setup_dialog.hpp"
 
 #include <QAbstractButton>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
@@ -558,7 +559,7 @@ SetupDialog::SetupDialog(QWidget* parent) : QDialog(parent) {
                 break;
             case kStepSource:
                 selectBranch(m_branch);
-                nextStep();
+                showSourceGuideIfNeeded(m_branch, [this] { nextStep(); });
                 break;
             case kStepConfig:
                 validateAndDetect();
@@ -828,8 +829,10 @@ void SetupDialog::buildSourceStep() {
         });
         card->onDoubleActivated = [this, branch = entry.branch] {
             selectBranch(branch);
-            switchToStep(kStepConfig);
-            updateNavigation();
+            showSourceGuideIfNeeded(branch, [this] {
+                switchToStep(kStepConfig);
+                updateNavigation();
+            });
         };
         m_branchCards.append(card);
         layout->addWidget(card);
@@ -1191,11 +1194,15 @@ void SetupDialog::buildResultStep() {
 void SetupDialog::updateNavigation() {
     const int step = m_stack->currentIndex();
     const bool detecting = detectionRunning();
-    m_backButton->setVisible(step != kStepWelcome);
-    m_backButton->setEnabled(step != kStepWelcome && step != kStepProgress);
+    const bool firstStep = (step == kStepWelcome) || (m_replaceMode && step == kStepSource);
+    m_backButton->setVisible(!firstStep);
+    m_backButton->setEnabled(!firstStep && step != kStepProgress);
 
     if (m_skipButton != nullptr) {
-        if (step == kStepWelcome) {
+        if (m_replaceMode && step == kStepSource) {
+            m_skipButton->setText(QStringLiteral("取消"));
+            m_skipButton->setVisible(true);
+        } else if (step == kStepWelcome) {
             m_skipButton->setText(QStringLiteral("先逛逛（跳过）"));
             m_skipButton->setVisible(true);
         } else if (step == kStepPreferences) {
@@ -1210,6 +1217,7 @@ void SetupDialog::updateNavigation() {
     }
 
     if (auto* bar = static_cast<StepProgressBar*>(m_stepIndicator)) {
+        bar->setVisible(!(m_replaceMode && step == kStepSource));
         if (step <= kStepSource) {
             bar->setProgress(step, 3);
         } else if (m_branch == kExisting) {
@@ -1282,8 +1290,248 @@ void SetupDialog::selectBranch(int branch) {
 }
 
 void SetupDialog::openSourceSelection() {
+    m_replaceMode = true;
     m_stack->setCurrentIndex(kStepSource);
     updateNavigation();
+}
+
+void SetupDialog::showSourceGuideIfNeeded(int branch, std::function<void()> onContinue) {
+    const QString key = branch == kExisting ? QStringLiteral("source_existing")
+                        : branch == kGithub ? QStringLiteral("source_github")
+                        : branch == kPeer   ? QStringLiteral("source_peer")
+                                            : QStringLiteral("source_archive");
+    if (!m_embeddedInSheet || AppSettings::instance().isGuideDismissed(key)) {
+        if (onContinue) onContinue();
+        return;
+    }
+    QWidget* hostWindow = window();
+    if (hostWindow == nullptr) {
+        if (onContinue) onContinue();
+        return;
+    }
+
+    struct GuideTip {
+        Icon icon;
+        QString title;
+        QString detail;
+    };
+    Icon heroIcon = Icon::kFolder;
+    QString title;
+    QString subtitle;
+    QVector<GuideTip> tips;
+    if (branch == kExisting) {
+        heroIcon = Icon::kFolder;
+        title = QStringLiteral("接管已有酒馆目录");
+        subtitle = QStringLiteral("直接复用电脑上现有的 SillyTavern 目录，无需重复下载");
+        tips = {
+            {Icon::kFolder, QStringLiteral("选择酒馆所在目录"),
+             QStringLiteral("支持标准 SillyTavern 目录与 ST-Launcher 整合包，自动识别结构。")},
+            {Icon::kShield, QStringLiteral("原地安全接管"),
+             QStringLiteral("不会移动或破坏原有角色卡、聊天记录与配置文件。")},
+            {Icon::kCheck, QStringLiteral("接管后立即可用"),
+             QStringLiteral("完成后回到主页即可一键启动，并支持与手机局域网同步。")},
+        };
+    } else if (branch == kGithub) {
+        heroIcon = Icon::kDownload;
+        title = QStringLiteral("在线下载全新酒馆");
+        subtitle = QStringLiteral("自动拉取官方或镜像源码并安装运行依赖");
+        tips = {
+            {Icon::kDownload, QStringLiteral("支持官方源与镜像加速"),
+             QStringLiteral("可自由选择 GitHub 官方源、Gitee 或自定义镜像地址。")},
+            {Icon::kRefresh, QStringLiteral("支持后续一键更新"),
+             QStringLiteral("安装完成后可在「管理」页随时检查并更新到新版本。")},
+            {Icon::kCheck, QStringLiteral("自动补齐依赖"),
+             QStringLiteral("自动核对 Node.js / Git 环境并完成依赖安装，就绪即可启动。")},
+        };
+    } else if (branch == kPeer) {
+        heroIcon = Icon::kPhone;
+        title = QStringLiteral("从手机接收酒馆");
+        subtitle = QStringLiteral("同一局域网下直接接收手机端完整酒馆与资料");
+        tips = {
+            {Icon::kLanRadar, QStringLiteral("局域网加密直连"),
+             QStringLiteral("电脑与手机连接同一 Wi-Fi，扫码或输入配对码即可建立加密通道。")},
+            {Icon::kSync, QStringLiteral("完整同步程序与资料"),
+             QStringLiteral("自动接收角色卡、聊天记录与附加目录，免手动拷贝。")},
+            {Icon::kCheck, QStringLiteral("接收后自动配置"),
+             QStringLiteral("校验完成后自动生成电脑端档案，回到主页即可启动。")},
+        };
+    } else {
+        heroIcon = Icon::kPackage;
+        title = QStringLiteral("从备份包导入酒馆");
+        subtitle = QStringLiteral("使用双端互通的 .stsync.zip 备份包离线还原");
+        tips = {
+            {Icon::kPackage, QStringLiteral("选择 .stsync.zip 完整备份"),
+             QStringLiteral("支持从电脑端或手机端导出的标准 ST-Sync 备份包。")},
+            {Icon::kShield, QStringLiteral("离线安全校验"),
+             QStringLiteral("自动校验清单与目录路径，无需联网即可完整还原。")},
+            {Icon::kCheck, QStringLiteral("还原后即可启动"),
+             QStringLiteral("导入完成后自动激活新酒馆，原有数据不会丢失。")},
+        };
+    }
+
+    class SourceGuideOverlay final : public QWidget {
+    public:
+        SourceGuideOverlay(QWidget* host, const QString& guideKey, Icon hIcon,
+                           const QString& hTitle, const QString& hSub,
+                           const QVector<GuideTip>& items, std::function<void()> cb)
+            : QWidget(host), m_host(host), m_key(guideKey), m_cb(std::move(cb)) {
+            setAttribute(Qt::WA_DeleteOnClose);
+            setFocusPolicy(Qt::StrongFocus);
+            setGeometry(host->rect());
+            host->installEventFilter(this);
+
+            const Theme& theme = Theme::instance();
+            const ThemeTokens& t = theme.tokens();
+
+            class Badge final : public QWidget {
+            public:
+                Badge(Icon ic, int boxSz, int icSz, int rad, QWidget* p)
+                    : QWidget(p), m_ic(ic), m_icSz(icSz), m_rad(rad) { setFixedSize(boxSz, boxSz); }
+            protected:
+                void paintEvent(QPaintEvent*) override {
+                    const Theme& th = Theme::instance();
+                    QPainter p(this);
+                    p.setRenderHint(QPainter::Antialiasing, true);
+                    QColor bg = th.tokens().accent;
+                    bg.setAlphaF(th.isDark() ? 0.18f : 0.10f);
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(bg);
+                    p.drawRoundedRect(QRectF(rect()), m_rad, m_rad);
+                    paintAnimatedIcon(p, m_ic, QRectF(rect()).center(), m_icSz,
+                                      th.tokens().accent, 0.0, 0.0, true, 0.0);
+                }
+            private:
+                Icon m_ic;
+                int m_icSz;
+                int m_rad;
+            };
+
+            auto* outer = new QVBoxLayout(this);
+            outer->setContentsMargins(theme.scaled(24.0), theme.scaled(24.0),
+                                      theme.scaled(24.0), theme.scaled(24.0));
+            outer->addStretch(1);
+            auto* hWrap = new QHBoxLayout();
+            hWrap->addStretch(1);
+
+            auto* card = new Card(this);
+            card->setElevated(true);
+            card->setFixedWidth(theme.scaled(480.0));
+            auto* body = card->body();
+            body->setContentsMargins(theme.scaled(28.0), theme.scaled(28.0),
+                                     theme.scaled(28.0), theme.scaled(24.0));
+            body->setSpacing(theme.scaled(16.0));
+
+            auto* hero = new QVBoxLayout();
+            hero->setContentsMargins(0, 0, 0, theme.scaled(4.0));
+            hero->setSpacing(theme.scaled(10.0));
+            hero->setAlignment(Qt::AlignHCenter);
+            hero->addWidget(new Badge(hIcon, theme.scaled(54.0), theme.scaled(26.0), theme.scaled(14.0), card),
+                            0, Qt::AlignHCenter);
+            auto* titleLbl = new Label(hTitle, TextRole::kTitle, card);
+            titleLbl->setAlignment(Qt::AlignHCenter);
+            hero->addWidget(titleLbl);
+            auto* subLbl = new Label(hSub, TextRole::kSecondary, card);
+            subLbl->setWordWrap(true);
+            subLbl->setAlignment(Qt::AlignHCenter);
+            hero->addWidget(subLbl);
+            body->addLayout(hero);
+
+            auto* tipsWrap = new QVBoxLayout();
+            tipsWrap->setContentsMargins(theme.scaled(4.0), theme.scaled(4.0),
+                                         theme.scaled(4.0), theme.scaled(8.0));
+            tipsWrap->setSpacing(theme.scaled(14.0));
+            for (const GuideTip& item : items) {
+                auto* row = new QHBoxLayout();
+                row->setContentsMargins(0, 0, 0, 0);
+                row->setSpacing(theme.scaled(14.0));
+                row->addWidget(new Badge(item.icon, theme.scaled(38.0), theme.scaled(18.0), theme.scaled(10.0), card),
+                               0, Qt::AlignTop);
+                auto* col = new QVBoxLayout();
+                col->setContentsMargins(0, 0, 0, 0);
+                col->setSpacing(theme.scaled(2.0));
+                auto* tl = new Label(item.title, TextRole::kBody, card);
+                QFont tf = theme.fontBody();
+                tf.setWeight(QFont::DemiBold);
+                tl->setFont(tf);
+                col->addWidget(tl);
+                auto* dl = new Label(item.detail, TextRole::kCaption, card);
+                dl->setWordWrap(true);
+                col->addWidget(dl);
+                row->addLayout(col, 1);
+                tipsWrap->addLayout(row);
+            }
+            body->addLayout(tipsWrap);
+
+            auto* footer = new QHBoxLayout();
+            footer->setContentsMargins(0, theme.scaled(6.0), 0, 0);
+            footer->setSpacing(theme.scaled(t.spaceSm));
+            m_check = new QCheckBox(QStringLiteral("不再显示此页"), card);
+            footer->addWidget(m_check, 1, Qt::AlignVCenter);
+            auto* cancelBtn = new Button(QStringLiteral("返回"), card);
+            cancelBtn->setVariant(Button::Variant::kGhost);
+            cancelBtn->setCompact(true);
+            connect(cancelBtn, &QAbstractButton::clicked, this, [this] { dismiss(false); });
+            footer->addWidget(cancelBtn);
+            auto* okBtn = new Button(QStringLiteral("继续"), card);
+            okBtn->setVariant(Button::Variant::kPrimary);
+            okBtn->setCompact(true);
+            connect(okBtn, &QAbstractButton::clicked, this, [this] { dismiss(true); });
+            footer->addWidget(okBtn);
+            body->addLayout(footer);
+
+            hWrap->addWidget(card);
+            hWrap->addStretch(1);
+            outer->addLayout(hWrap);
+            outer->addStretch(1);
+
+            if (!theme.reduceMotion()) {
+                auto* fx = new QGraphicsOpacityEffect(this);
+                fx->setOpacity(0.0);
+                setGraphicsEffect(fx);
+                auto* anim = new QPropertyAnimation(fx, "opacity", this);
+                anim->setDuration(180);
+                anim->setStartValue(0.0);
+                anim->setEndValue(1.0);
+                anim->setEasingCurve(QEasingCurve::OutCubic);
+                connect(anim, &QPropertyAnimation::finished, this, [this] { setGraphicsEffect(nullptr); });
+                anim->start(QAbstractAnimation::DeleteWhenStopped);
+            }
+            show();
+            raise();
+        }
+
+    protected:
+        bool eventFilter(QObject* w, QEvent* e) override {
+            if (w == m_host && e->type() == QEvent::Resize) setGeometry(m_host->rect());
+            return QWidget::eventFilter(w, e);
+        }
+        void paintEvent(QPaintEvent*) override {
+            QPainter p(this);
+            const bool dark = Theme::instance().isDark();
+            p.fillRect(rect(), dark ? QColor(0, 0, 0, 145) : QColor(15, 23, 42, 95));
+        }
+
+    private:
+        void dismiss(bool proceed) {
+            if (m_closing) return;
+            m_closing = true;
+            if (proceed && m_check != nullptr && m_check->isChecked()) {
+                AppSettings::instance().setGuideDismissed(m_key, true);
+            }
+            if (m_host != nullptr) m_host->removeEventFilter(this);
+            auto cb = proceed ? std::move(m_cb) : std::function<void()>{};
+            close();
+            if (cb) cb();
+        }
+
+        QWidget* m_host = nullptr;
+        QString m_key;
+        QCheckBox* m_check = nullptr;
+        std::function<void()> m_cb;
+        bool m_closing = false;
+    };
+
+    new SourceGuideOverlay(hostWindow, key, heroIcon, title, subtitle, tips, std::move(onContinue));
 }
 
 int SetupDialog::execInWindow(QWidget* hostWindow) {
@@ -1339,9 +1587,14 @@ int SetupDialog::execInWindow(QWidget* hostWindow) {
     const int sheetH = qMin(theme.scaled(600.0), qMax(theme.scaled(460.0), hostWindow->height() - theme.scaled(64.0)));
     sheetCard->setFixedSize(sheetW, sheetH);
 
-    // Reparent SetupDialog into the centered sheet card as a plain child widget (no OS chrome).
+    // Reparent SetupDialog into the centered rounded sheet card with transparent dialog background
+    // so sheetCard's crisp rounded corners show through cleanly.
+    m_embeddedInSheet = true;
     setWindowFlags(Qt::Widget);
     setParent(sheetCard);
+    setAttribute(Qt::WA_TranslucentBackground, true);
+    setAutoFillBackground(false);
+    setStyleSheet(QStringLiteral("QDialog { background: transparent; }"));
     setMinimumSize(0, 0);
     setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
     sheetCard->body()->addWidget(this, 1);
@@ -1382,6 +1635,9 @@ int SetupDialog::execInWindow(QWidget* hostWindow) {
 
     // Detach cleanly before `backdrop` goes out of scope so `this` (stack-allocated) isn't double-deleted.
     hide();
+    m_embeddedInSheet = false;
+    setAttribute(Qt::WA_TranslucentBackground, false);
+    setStyleSheet(QString());
     setParent(hostWindow, Qt::Dialog);
     return finalResult;
 }

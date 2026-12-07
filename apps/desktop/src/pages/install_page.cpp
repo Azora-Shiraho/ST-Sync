@@ -2777,7 +2777,7 @@ void InstallPage::beginCreateBackup() {
 
             auto* card = new Card(this);
             card->setElevated(true);
-            card->setFixedWidth(theme.scaled(480.0));
+            card->setFixedWidth(theme.scaled(504.0));
             auto* body = card->body();
             body->setContentsMargins(theme.scaled(28.0), theme.scaled(28.0),
                                      theme.scaled(28.0), theme.scaled(24.0));
