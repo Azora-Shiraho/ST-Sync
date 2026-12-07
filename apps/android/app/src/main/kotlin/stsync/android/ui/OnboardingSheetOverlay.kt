@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -157,43 +158,33 @@ fun OnboardingSheetOverlay(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 24.dp, bottom = 16.dp),
+                        .padding(top = 20.dp, bottom = 16.dp),
                 ) {
-                    // Header with step progress bar + skip
+                    // Clean Apple-style top navigation row (no clunky full-width top bar)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
+                            .height(40.dp)
+                            .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            repeat(3) { idx ->
-                                val barColor by animateColorAsState(
-                                    targetValue = if (idx <= step) palette.accent else palette.hairline,
-                                    animationSpec = tween(240),
-                                    label = "oobeStepBar$idx",
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(4.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(barColor),
-                                )
-                            }
+                        if (step > 0) {
+                            GlassTextButton(
+                                text = "返回",
+                                onClick = { step-- },
+                            )
+                        } else {
+                            Spacer(Modifier.width(1.dp))
                         }
                         if (step > 0) {
                             GlassTextButton(text = "跳过", onClick = onDismiss)
+                        } else {
+                            Spacer(Modifier.width(1.dp))
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
-
-                    // Animated directional page transition between OOBE steps
+                    // Animated directional page transition between OOBE steps (4 calm pages)
                     val reducedMotion = LocalReducedMotion.current
                     AnimatedContent(
                         targetState = step,
@@ -223,17 +214,19 @@ fun OnboardingSheetOverlay(
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
                             when (currentStep) {
                                 0 -> WelcomeStepBody()
-                                1 -> QuickPreferencesStepBody(
+                                1 -> AppearanceStepBody(
                                     themeMode = themeMode,
                                     onThemeModeChange = onThemeModeChange,
                                     liquidGlassEnabled = liquidGlassEnabled,
                                     onLiquidGlassChange = onLiquidGlassChange,
                                     colorPreset = colorPreset,
                                     onColorPresetChange = onColorPresetChange,
+                                )
+                                2 -> NetworkStepBody(
                                     useChinaMirror = useChinaMirror,
                                     onMirrorPresetChange = { china ->
                                         useChinaMirror = china
@@ -254,11 +247,44 @@ fun OnboardingSheetOverlay(
                         }
                     }
 
+                    // Apple-style centered expanding-capsule page indicator above bottom CTA
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        repeat(4) { idx ->
+                            val active = idx == step
+                            val pillWidth by animateDpAsState(
+                                targetValue = if (active) 22.dp else 6.dp,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMedium,
+                                ),
+                                label = "oobeIndicatorWidth$idx",
+                            )
+                            val pillColor by animateColorAsState(
+                                targetValue = if (active) palette.accent else palette.hairline,
+                                animationSpec = tween(220),
+                                label = "oobeIndicatorColor$idx",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(pillWidth)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(pillColor),
+                            )
+                        }
+                    }
+
                     // Pinned bottom action bar
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                            .padding(horizontal = 24.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         when (step) {
@@ -274,38 +300,19 @@ fun OnboardingSheetOverlay(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                            1 -> {
-                                Row(
+                            1, 2 -> {
+                                GlassPrimaryButton(
+                                    text = "继续",
+                                    onClick = { step++ },
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    GlassSecondaryButton(
-                                        text = "上一步",
-                                        onClick = { step = 0 },
-                                    )
-                                    GlassPrimaryButton(
-                                        text = "下一步",
-                                        onClick = { step = 2 },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
+                                )
                             }
                             else -> {
-                                Row(
+                                GlassTextButton(
+                                    text = "稍后在主页配置",
+                                    onClick = onDismiss,
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    GlassSecondaryButton(
-                                        text = "上一步",
-                                        onClick = { step = 1 },
-                                    )
-                                    GlassTextButton(
-                                        text = "稍后在主页配置",
-                                        onClick = onDismiss,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
+                                )
                             }
                         }
                     }
@@ -435,15 +442,13 @@ private fun WelcomeFeatureRow(
 }
 
 @Composable
-private fun QuickPreferencesStepBody(
+private fun AppearanceStepBody(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     liquidGlassEnabled: Boolean,
     onLiquidGlassChange: (Boolean) -> Unit,
     colorPreset: ColorPreset,
     onColorPresetChange: (ColorPreset) -> Unit,
-    useChinaMirror: Boolean,
-    onMirrorPresetChange: (Boolean) -> Unit,
 ) {
     val palette = LocalGlassPalette.current
     val switchColors = SwitchDefaults.colors(
@@ -457,19 +462,22 @@ private fun QuickPreferencesStepBody(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(top = 12.dp, bottom = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            text = "快速偏好",
-            style = MaterialTheme.typography.headlineSmall,
+            text = "选择外观",
+            style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = palette.textPrimary,
+            textAlign = TextAlign.Center,
         )
         Text(
-            text = "实时生效，稍后随时可在设置中调整",
-            style = MaterialTheme.typography.bodySmall,
+            text = "挑选你喜欢的深浅模式与主题配色",
+            style = MaterialTheme.typography.bodyMedium,
             color = palette.textSecondary,
+            textAlign = TextAlign.Center,
         )
     }
 
@@ -496,7 +504,7 @@ private fun QuickPreferencesStepBody(
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (selected) palette.solidSurface else Color.Transparent)
                         .clickable { onThemeModeChange(mode) }
-                        .padding(vertical = 10.dp),
+                        .padding(vertical = 11.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -533,7 +541,7 @@ private fun QuickPreferencesStepBody(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(palette.solidBackground)
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -542,7 +550,7 @@ private fun QuickPreferencesStepBody(
                 val swatch = if (palette.dark) preset.previewDark else preset.previewLight
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
                         .then(
                             if (selected) Modifier.border(2.5.dp, palette.accent, CircleShape)
@@ -571,7 +579,7 @@ private fun QuickPreferencesStepBody(
             .clip(RoundedCornerShape(16.dp))
             .background(palette.solidBackground)
             .clickable { onLiquidGlassChange(!liquidGlassEnabled) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -587,45 +595,79 @@ private fun QuickPreferencesStepBody(
             colors = switchColors,
         )
     }
+}
 
-    // 4. Download mirror (2-option compact segmented cards)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+@Composable
+private fun NetworkStepBody(
+    useChinaMirror: Boolean,
+    onMirrorPresetChange: (Boolean) -> Unit,
+) {
+    val palette = LocalGlassPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp, bottom = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(palette.accent.copy(alpha = if (palette.dark) 0.22f else 0.11f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            SharedIcon(id = SharedIconId.Download, tint = palette.accent, size = 30.dp)
+        }
+        Spacer(Modifier.height(6.dp))
         Text(
             text = "下载加速",
-            style = MaterialTheme.typography.labelLarge,
-            color = palette.textSecondary,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = palette.textPrimary,
+            textAlign = TextAlign.Center,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            val presets = listOf(
-                Triple(false, "GitHub 官方源", "直连官方仓库"),
-                Triple(true, "国内镜像加速", "GHFast + 阿里云"),
-            )
-            presets.forEach { (china, title, desc) ->
-                val selected = useChinaMirror == china
-                val cardShape = RoundedCornerShape(16.dp)
+        Text(
+            text = "用于在线下载酒馆程序与安装依赖，稍后可在网络设置中精细切换",
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.textSecondary,
+            textAlign = TextAlign.Center,
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val options = listOf(
+            Triple(false, "GitHub 官方源", "直连 github.com 与 npm 官方仓库，适合国际网络通畅的环境"),
+            Triple(true, "国内镜像加速（推荐）", "使用 GHFast 源码加速与阿里云 npmmirror，大幅降低下载超时风险"),
+        )
+        options.forEach { (china, title, desc) ->
+            val selected = useChinaMirror == china
+            val cardShape = RoundedCornerShape(18.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(
+                        if (selected) palette.accent.copy(alpha = if (palette.dark) 0.20f else 0.09f)
+                        else palette.solidBackground,
+                    )
+                    .border(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) palette.accent else Color.Transparent,
+                        shape = cardShape,
+                    )
+                    .clickable { onMirrorPresetChange(china) }
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(cardShape)
-                        .background(
-                            if (selected) palette.accent.copy(alpha = if (palette.dark) 0.20f else 0.10f)
-                            else palette.solidBackground,
-                        )
-                        .border(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) palette.accent else Color.Transparent,
-                            shape = cardShape,
-                        )
-                        .clickable { onMirrorPresetChange(china) }
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = if (selected) palette.accent else palette.textPrimary,
                     )
@@ -634,6 +676,9 @@ private fun QuickPreferencesStepBody(
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary,
                     )
+                }
+                if (selected) {
+                    SelectionCheckmark(palette.accent)
                 }
             }
         }
@@ -645,16 +690,25 @@ private fun SourceSelectionStepBody(
     onSelectSource: (OnboardingSource) -> Unit,
 ) {
     val palette = LocalGlassPalette.current
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         Text(
             text = "选择酒馆来源",
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
             color = palette.textPrimary,
+            textAlign = TextAlign.Center,
         )
         Text(
-            text = "选择一种方式准备手机上的 SillyTavern，选完后将立即进入配置",
-            style = MaterialTheme.typography.bodySmall,
+            text = "选完后将立即进入对应配置",
+            style = MaterialTheme.typography.bodyMedium,
             color = palette.textSecondary,
+            textAlign = TextAlign.Center,
         )
     }
     SetupChoice(
