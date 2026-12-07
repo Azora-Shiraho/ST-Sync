@@ -231,7 +231,7 @@ enum class ThemeMode(val key: String, val label: String) {
 
 @Composable
 fun GlassTheme(
-    material: UiMaterial = UiMaterial.Classic,
+    material: UiMaterial = UiMaterial.Glass,
     colorPreset: ColorPreset = ColorPreset.Default,
     themeMode: ThemeMode = ThemeMode.System,
     content: @Composable () -> Unit,

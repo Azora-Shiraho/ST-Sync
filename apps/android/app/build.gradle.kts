@@ -130,7 +130,7 @@ android {
             isDebuggable = true
         }
         release {
-            buildConfigField("boolean", "PAIRED_WHOLE_ENABLED", pairedWholeBeta.toString())
+            buildConfigField("boolean", "PAIRED_WHOLE_ENABLED", "true")
             isDebuggable = false
             isMinifyEnabled = false
             signingConfig = if (releaseSigning) signingConfigs.create("candidateRelease") {

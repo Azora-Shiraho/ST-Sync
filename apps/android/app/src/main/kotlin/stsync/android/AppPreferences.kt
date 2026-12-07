@@ -6,10 +6,10 @@ import android.content.Context
 class AppPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("stsync-preferences", Context.MODE_PRIVATE)
 
-    // Classic solid is the shipped default; liquid glass is the optional
-    // experimental material. An explicit user choice always wins.
+    // Liquid glass is the shipped default; users can switch back to classic
+    // solid anytime. An explicit user choice always wins.
     var material: String
-        get() = prefs.getString(KEY_MATERIAL, MATERIAL_CLASSIC) ?: MATERIAL_CLASSIC
+        get() = prefs.getString(KEY_MATERIAL, MATERIAL_GLASS) ?: MATERIAL_GLASS
         set(value) {
             prefs.edit().putString(KEY_MATERIAL, value).apply()
         }
