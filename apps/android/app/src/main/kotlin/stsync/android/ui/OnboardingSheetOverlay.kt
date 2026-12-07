@@ -1,14 +1,20 @@
 package stsync.android.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,8 +51,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import stsync.android.AppPreferences
 
@@ -163,15 +172,17 @@ fun OnboardingSheetOverlay(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             repeat(3) { idx ->
+                                val barColor by animateColorAsState(
+                                    targetValue = if (idx <= step) palette.accent else palette.hairline,
+                                    animationSpec = tween(240),
+                                    label = "oobeStepBar$idx",
+                                )
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(4.dp)
                                         .clip(RoundedCornerShape(2.dp))
-                                        .background(
-                                            if (idx <= step) palette.accent
-                                            else palette.hairline,
-                                        ),
+                                        .background(barColor),
                                 )
                             }
                         }
@@ -182,41 +193,65 @@ fun OnboardingSheetOverlay(
 
                     Spacer(Modifier.height(12.dp))
 
-                    // Scrollable step body
-                    Column(
+                    // Animated directional page transition between OOBE steps
+                    val reducedMotion = LocalReducedMotion.current
+                    AnimatedContent(
+                        targetState = step,
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        when (step) {
-                            0 -> WelcomeStepBody()
-                            1 -> QuickPreferencesStepBody(
-                                themeMode = themeMode,
-                                onThemeModeChange = onThemeModeChange,
-                                liquidGlassEnabled = liquidGlassEnabled,
-                                onLiquidGlassChange = onLiquidGlassChange,
-                                colorPreset = colorPreset,
-                                onColorPresetChange = onColorPresetChange,
-                                useChinaMirror = useChinaMirror,
-                                onMirrorPresetChange = { china ->
-                                    useChinaMirror = china
-                                    if (china) {
-                                        preferences.githubMirror = CHINA_GITHUB_MIRROR
-                                        preferences.npmRegistry = CHINA_NPM_REGISTRY
-                                    } else {
-                                        preferences.githubMirror = ""
-                                        preferences.npmRegistry = OFFICIAL_NPM_REGISTRY
-                                    }
-                                },
-                            )
-                            else -> SourceSelectionStepBody(
-                                onSelectSource = onSelectSource,
-                            )
+                            .fillMaxWidth(),
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                            } else {
+                                val forward = targetState >= initialState
+                                val slideEnter = slideInHorizontally(
+                                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                    initialOffsetX = { fullWidth -> if (forward) fullWidth / 4 else -fullWidth / 4 },
+                                ) + fadeIn(tween(240))
+                                val slideExit = slideOutHorizontally(
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { fullWidth -> if (forward) -fullWidth / 5 else fullWidth / 5 },
+                                ) + fadeOut(tween(160))
+                                slideEnter togetherWith slideExit
+                            }
+                        },
+                        label = "oobeStepContent",
+                    ) { currentStep ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            when (currentStep) {
+                                0 -> WelcomeStepBody()
+                                1 -> QuickPreferencesStepBody(
+                                    themeMode = themeMode,
+                                    onThemeModeChange = onThemeModeChange,
+                                    liquidGlassEnabled = liquidGlassEnabled,
+                                    onLiquidGlassChange = onLiquidGlassChange,
+                                    colorPreset = colorPreset,
+                                    onColorPresetChange = onColorPresetChange,
+                                    useChinaMirror = useChinaMirror,
+                                    onMirrorPresetChange = { china ->
+                                        useChinaMirror = china
+                                        if (china) {
+                                            preferences.githubMirror = CHINA_GITHUB_MIRROR
+                                            preferences.npmRegistry = CHINA_NPM_REGISTRY
+                                        } else {
+                                            preferences.githubMirror = ""
+                                            preferences.npmRegistry = OFFICIAL_NPM_REGISTRY
+                                        }
+                                    },
+                                )
+                                else -> SourceSelectionStepBody(
+                                    onSelectSource = onSelectSource,
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
                         }
-                        Spacer(Modifier.height(8.dp))
                     }
 
                     // Pinned bottom action bar
@@ -294,43 +329,108 @@ fun OnboardingSheetOverlay(
 @Composable
 private fun WelcomeStepBody() {
     val palette = LocalGlassPalette.current
-    Spacer(Modifier.height(6.dp))
-    Box(
+    Column(
         modifier = Modifier
-            .size(56.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.accent.copy(alpha = if (palette.dark) 0.22f else 0.12f)),
-        contentAlignment = Alignment.Center,
+            .fillMaxWidth()
+            .padding(top = 24.dp, bottom = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        SharedIcon(id = SharedIconId.Tavern, tint = palette.accent, size = 30.dp)
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            palette.accent,
+                            palette.accent.copy(alpha = 0.78f),
+                        ),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            SharedIcon(id = SharedIconId.Tavern, tint = palette.onAccent, size = 36.dp)
+        }
+        Spacer(Modifier.height(20.dp))
         Text(
             text = "欢迎使用 ST-Sync",
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
             color = palette.textPrimary,
+            textAlign = TextAlign.Center,
         )
+        Spacer(Modifier.height(8.dp))
         Text(
             text = "跨设备托管、配置与同步你的 SillyTavern",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.textSecondary,
+            textAlign = TextAlign.Center,
         )
     }
-    ListGroup {
-        ListRow(
+
+    Spacer(Modifier.height(12.dp))
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+    ) {
+        WelcomeFeatureRow(
+            icon = SharedIconId.Tavern,
             title = "手机本地托管运行",
-            subtitle = "内置 Node.js 引擎，随时离线启动并访问酒馆",
+            subtitle = "内置 Node.js 引擎，随时离线启动并可视化修改酒馆配置",
         )
-        RowDivider()
-        ListRow(
+        WelcomeFeatureRow(
+            icon = SharedIconId.Sync,
             title = "局域网安全双向同步",
-            subtitle = "与已配对设备加密直连，角色卡与聊天记录对等同步",
+            subtitle = "与已配对设备加密直连，角色卡、聊天记录与附加目录对等同步",
         )
-        RowDivider()
-        ListRow(
+        WelcomeFeatureRow(
+            icon = SharedIconId.Package,
             title = "标准备份包互通",
-            subtitle = "支持 .stsync.zip 备份包一键导出、导入与还原",
+            subtitle = "支持 .stsync.zip 备份包一键导出、导入与完整还原点",
         )
+    }
+}
+
+@Composable
+private fun WelcomeFeatureRow(
+    icon: SharedIconId,
+    title: String,
+    subtitle: String,
+) {
+    val palette = LocalGlassPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(palette.accent.copy(alpha = if (palette.dark) 0.22f else 0.11f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            SharedIcon(id = icon, tint = palette.accent, size = 22.dp)
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+            )
+        }
     }
 }
 
