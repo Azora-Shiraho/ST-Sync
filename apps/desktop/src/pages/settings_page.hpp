@@ -70,6 +70,7 @@ private:
     void buildProfileCard(QWidget* container, QVBoxLayout* content);
     void buildNetworkCard(QWidget* container, QVBoxLayout* content);
     void buildArchiveCard(QWidget* container, QVBoxLayout* content);
+    void buildAboutCard(QWidget* container, QVBoxLayout* content);
     void exportArchiveInteractive();
     void saveProfile();
     bool saveNetworkSettings();

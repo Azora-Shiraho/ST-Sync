@@ -377,7 +377,23 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onBack = { pop(runtimeStack) },
                                         )
+                                        "tavern-replace" -> stsync.android.ui.EmbeddedSettingsPage(
+                                            node = node,
+                                            operations = tavernOperations,
+                                            onOpenDevices = { showConnectSheet = true },
+                                            onBack = { pop(runtimeStack) },
+                                            initialPage = "setup",
+                                        )
+                                        "tavern-update" -> stsync.android.ui.EmbeddedSettingsPage(
+                                            node = node,
+                                            operations = tavernOperations,
+                                            onOpenDevices = { showConnectSheet = true },
+                                            onBack = { pop(runtimeStack) },
+                                            initialPage = "setup",
+                                            initialSetupTaskId = parsed.second,
+                                        )
                                         else -> EnvironmentHomePage(
+                                            operations = tavernOperations,
                                             runtimeMode = runtimeMode,
                                             onSelectRuntimeMode = { mode ->
                                                 runtimeMode = mode
@@ -386,6 +402,11 @@ class MainActivity : ComponentActivity() {
                                             termuxStatus = termuxStatus,
                                             termuxProxyStatus = termuxProxyState,
                                             onOpenTermux = { runtimeStack.add("termux") },
+                                            onGoHome = { section = "tavern" },
+                                            onReplaceTavern = { runtimeStack.add("tavern-replace") },
+                                            onOpenUpdateProgress = { taskId ->
+                                                if (taskId.isNotEmpty()) runtimeStack.add(route("tavern-update", taskId))
+                                            },
                                         )
                                     }
                                     else -> when (parsed.first) {

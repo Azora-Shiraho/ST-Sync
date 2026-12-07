@@ -59,6 +59,7 @@ fun EmbeddedSettingsPage(
     onBack: (() -> Unit)? = null,
     onWizardVisibilityChanged: (Boolean) -> Unit = {},
     initialPage: String = "home",
+    initialSetupTaskId: String = "",
 ) {
     val activityContext = LocalContext.current
     val context = activityContext.applicationContext
@@ -87,7 +88,16 @@ fun EmbeddedSettingsPage(
     DisposableEffect(Unit) { onDispose { onWizardVisibilityChanged(false) } }
     var status by remember { mutableStateOf("正在检查") }
     var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
-    var setupFlow by rememberSaveable(stateSaver = FirstSetupState.Saver) { mutableStateOf(FirstSetupState()) }
+    var setupFlow by rememberSaveable(initialSetupTaskId, stateSaver = FirstSetupState.Saver) {
+        mutableStateOf(
+            if (initialSetupTaskId.isNotEmpty()) {
+                FirstSetupState(step = FirstSetupStep.Progress, taskId = initialSetupTaskId)
+            } else {
+                FirstSetupState()
+            },
+        )
+    }
+    var pendingMigratedUpdateConfirm by remember { mutableStateOf(false) }
     var bundledProgress by remember { mutableStateOf<FirstSetupProgress?>(null) }
     var bundledJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val hasBundledTavern = remember(context) { EmbeddedHost.hasBundledTavern(context) }
@@ -437,9 +447,10 @@ fun EmbeddedSettingsPage(
     val currentTask = setupTasks.firstOrNull { it.id == operations.activeTaskId }
     val displaySource = when (instance?.source) {
         "github" -> "GitHub 下载"
-        "computer" -> "电脑接收"
+        "computer", AndroidSetupManager.BOOTSTRAP_SOURCE -> "电脑迁移"
         "folder" -> "已有文件夹"
         "bundled" -> "随包版本"
+        "archive" -> "备份包导入"
         else -> ""
     }
 
@@ -531,7 +542,11 @@ fun EmbeddedSettingsPage(
             onFinish = {
                 operations.notice = ""
                 bundledProgress = null
-                resetToRoot()
+                if (initialPage != "home" && onBack != null) {
+                    onBack()
+                } else {
+                    resetToRoot()
+                }
             },
             onDownloadSettings = ::openDownloadSettings,
             onComputerInfo = {
@@ -731,13 +746,6 @@ fun EmbeddedSettingsPage(
                 if (instance?.accessUri?.isNotBlank() == true && sourceReadPermissionValid != true) {
                     SetupNotice("来源授权已失效", "请重新选择来源文件夹。", warning = true)
                 }
-                ListGroup {
-                    ListRow(
-                        title = "版本更新与目录",
-                        onClick = { pushPage("manage") },
-                        trailing = { TrailingChevron() },
-                    )
-                }
             }
             if (setupFlow.taskId.isNotEmpty()) {
                 GlassSecondaryButton(text = "查看本次安装进度与结果", onClick = {
@@ -795,6 +803,8 @@ fun EmbeddedSettingsPage(
                                 } else {
                                     "当前已是最新版本，无需更新。"
                                 }
+                            } else if (instance?.source in AndroidSetupManager.MIGRATED_SOURCES) {
+                                pendingMigratedUpdateConfirm = true
                             } else {
                                 val id = launchNewTask { manager.createGithubUpdate(githubMirror, npmRegistry) }
                                 if (id != null) {
@@ -931,7 +941,11 @@ fun EmbeddedSettingsPage(
                             result.onSuccess { msg ->
                                 operations.notice = msg
                                 instance = withContext(Dispatchers.IO) { access.readInstance() }
-                                resetToRoot()
+                                if (initialPage != "home" && onBack != null) {
+                                    onBack()
+                                } else {
+                                    resetToRoot()
+                                }
                             }.onFailure { err ->
                                 operations.notice = err.message ?: "导入备份包失败，请重试。"
                             }
@@ -950,6 +964,44 @@ fun EmbeddedSettingsPage(
                         pendingArchiveInfo = null
                     },
                 ) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
+        )
+    }
+
+    if (pendingMigratedUpdateConfirm) {
+        val palette = LocalGlassPalette.current
+        AlertDialog(
+            onDismissRequest = { pendingMigratedUpdateConfirm = false },
+            title = { Text("确认检查更新") },
+            text = {
+                Text(
+                    text = "当前酒馆迁移自其他设备，在线更新将拉取官方版本并自动保存还原点，是否继续？",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        pendingMigratedUpdateConfirm = false
+                        val id = launchNewTask {
+                            manager.createGithubUpdate(githubMirror, npmRegistry, keepRecoveryPoint = true)
+                        }
+                        if (id != null) {
+                            setupFlow = FirstSetupState(step = FirstSetupStep.Progress, taskId = id)
+                            pushPage("setup")
+                        }
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent,
+                    ),
+                ) { Text("继续更新") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingMigratedUpdateConfirm = false }) {
                     Text("取消", color = palette.textSecondary)
                 }
             },

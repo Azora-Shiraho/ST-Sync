@@ -166,7 +166,7 @@ public:
             m_removeBtn->setIcon(Icon::kTrash);
             m_removeBtn->setCompact(true);
             m_removeBtn->setFocusPolicy(Qt::NoFocus);
-            m_removeBtn->setToolTip(QStringLiteral("移除此信任设备"));
+            m_removeBtn->setToolTip(QStringLiteral("移除此已配对设备"));
             m_removeBtn->setAccessibleName(QStringLiteral("移除 %1").arg(title));
             m_removeBtn->setCursor(Qt::PointingHandCursor);
             QObject::connect(m_removeBtn, &QAbstractButton::clicked, this,
@@ -898,7 +898,7 @@ NativeConnectionDialog::NativeConnectionDialog(QString identity_path, QWidget* p
             const auto rawName = settings.value(it.key() + "/name", QStringLiteral("已保存的手机")).toString();
             const auto name = alias.isEmpty() ? rawName : alias;
             const QString peerId = it.key();
-            specs.push_back({QStringLiteral("peer:%1").arg(peerId), name, QStringLiteral("已信任设备"),
+            specs.push_back({QStringLiteral("peer:%1").arg(peerId), name, QStringLiteral("已配对设备"),
                              true, peerId, QString(), 0, service});
         }
         auto candidates = m_discovery.candidates();

@@ -43,7 +43,7 @@ class InstallPage : public Page {
 public:
     explicit InstallPage(QWidget* parent = nullptr);
 
-    QString pageTitle() const override { return QStringLiteral("环境"); }
+    QString pageTitle() const override { return QStringLiteral("管理"); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("install"); }
     QWidget* primaryAction() override { return hasInstallationContext() ? m_installButton : nullptr; }
@@ -119,6 +119,7 @@ private:
     Label* m_lockedNetworkValue = nullptr;
     Button* m_updateButton = nullptr;
     Button* m_reconfigureButton = nullptr;
+    Button* m_importArchiveQuickButton = nullptr;
     Button* m_lockedCancelButton = nullptr;
 
     QWidget* m_reconfigureCard = nullptr;
@@ -141,6 +142,7 @@ private:
     ArchiveManifestInfo m_archiveInfo;
     Label* m_nodePath = nullptr;
     Label* m_gitPath = nullptr;
+    Label* m_defaultInstallDirValue = nullptr;
     StatusPill* m_detectionPill = nullptr;
     Label* m_blockers = nullptr;
     Label* m_resultText = nullptr;

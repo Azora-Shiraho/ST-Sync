@@ -124,7 +124,7 @@ fun DeviceDetailPage(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = if (connected) "已连接到这台电脑" else "当前未连接",
+                        text = if (connected) "已连接到此设备" else "当前未连接",
                         style = MaterialTheme.typography.titleLarge,
                         color = palette.textPrimary,
                     )
@@ -151,7 +151,7 @@ fun DeviceDetailPage(
                         if (permitted) {
                             runShareIo(null) { node.revokeWholeTavern(peer); true }
                         } else {
-                            runShareIo("请先连接电脑并准备本机酒馆") { node.grantWholeTavernAfterConsent(peer) }
+                            runShareIo("请先连接设备并准备本机酒馆") { node.grantWholeTavernAfterConsent(peer) }
                         }
                     },
                     trailing = {
@@ -162,7 +162,7 @@ fun DeviceDetailPage(
                                 if (!enable) {
                                     runShareIo(null) { node.revokeWholeTavern(peer); true }
                                 } else {
-                                    runShareIo("请先连接电脑并准备本机酒馆") { node.grantWholeTavernAfterConsent(peer) }
+                                    runShareIo("请先连接设备并准备本机酒馆") { node.grantWholeTavernAfterConsent(peer) }
                                 }
                             },
                             colors = SwitchDefaults.colors(
@@ -191,8 +191,8 @@ fun DeviceDetailPage(
                 ListRow(
                     title = "选择单个文件接收",
                     subtitle = when {
-                        !connected -> "电脑未连接"
-                        !push.manifestAvailable -> "电脑未共享目录"
+                        !connected -> "设备未连接"
+                        !push.manifestAvailable -> "对方未共享目录"
                         push.scopeReady -> push.manifestState
                         else -> null
                     },
@@ -201,7 +201,7 @@ fun DeviceDetailPage(
                 )
                 RowDivider()
                 ListRow(
-                    title = "当前共享给电脑",
+                    title = "当前共享给此设备",
                     subtitle = if (node.hasShare(peer)) node.sharedName(peer) else "未共享",
                 )
                 RowDivider()
@@ -264,7 +264,7 @@ fun DeviceDetailPage(
 
         ListGroup {
             ListRow(
-                title = "移除此电脑",
+                title = "移除此设备",
                 danger = true,
                 onClick = { confirmRemove = true },
             )
@@ -307,7 +307,7 @@ fun DeviceDetailPage(
     if (confirmRemove) {
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
-            title = { Text("移除此电脑？") },
+            title = { Text("移除此设备？") },
             text = {
                 Text("移除后，「${node.peerName(peer)}」将无法再访问或同步你的酒馆数据。")
             },

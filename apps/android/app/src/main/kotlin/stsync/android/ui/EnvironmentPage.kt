@@ -13,10 +13,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,8 +33,17 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import stsync.android.AndroidSetupManager
 import stsync.android.AppPreferences
+import stsync.android.EmbeddedHost
+import stsync.android.RuntimeInstance
 import stsync.android.TermuxBusinessTask
 import stsync.android.TermuxHost
 import stsync.android.TermuxProxyStatus
@@ -34,13 +51,106 @@ import stsync.android.TermuxTavernStatus
 
 @Composable
 fun EnvironmentHomePage(
+    operations: TavernOperationModel,
     runtimeMode: String,
     onSelectRuntimeMode: (String) -> Unit,
     termuxStatus: TermuxHost.Status,
     termuxProxyStatus: TermuxProxyStatus,
     onOpenTermux: () -> Unit,
+    onGoHome: () -> Unit,
+    onReplaceTavern: () -> Unit,
+    onOpenUpdateProgress: (String) -> Unit,
 ) {
     val palette = LocalGlassPalette.current
+    val context = LocalContext.current.applicationContext
+    val manager = remember(context) { AndroidSetupManager(context) }
+    val preferences = remember(context) { AppPreferences(context) }
+
+    var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
+    var sourceSwitchRecoveryNeeded by remember { mutableStateOf(false) }
+    var localNotice by remember { mutableStateOf("") }
+    var pendingMigratedUpdateConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (!operations.recoveryChecked && !operations.busy && operations.recoveryError.isBlank()) {
+            operations.busy = true
+            operations.recoveryChecking = true
+            try {
+                withContext(Dispatchers.IO) { manager.store.recoverInterrupted() }
+                operations.recoveryChecked = true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                operations.recoveryError = error.message?.takeIf { it.isNotBlank() } ?: "无法读取安装记录。"
+            } finally {
+                operations.recoveryChecking = false
+                operations.busy = false
+            }
+        }
+        while (true) {
+            try {
+                val snapshot = withContext(Dispatchers.IO) { EmbeddedHost.snapshot(context) }
+                val recoveryNeeded = withContext(Dispatchers.IO) { manager.needsSourceSwitchRecovery() }
+                instance = snapshot
+                sourceSwitchRecoveryNeeded = recoveryNeeded
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+            }
+            delay(if (operations.busy) 350L else 1000L)
+        }
+    }
+
+    fun startOnlineUpdate(keepRecoveryPoint: Boolean) {
+        if (operations.busy || !operations.recoveryChecked) return
+        localNotice = ""
+        val task = try {
+            manager.createGithubUpdate(
+                mirror = preferences.githubMirror,
+                npmRegistry = preferences.npmRegistry,
+                keepRecoveryPoint = keepRecoveryPoint,
+            )
+        } catch (error: Exception) {
+            localNotice = error.message ?: "无法创建更新任务，请重试。"
+            return
+        }
+        operations.activeTaskId = task.id
+        operations.busy = true
+        operations.notice = ""
+        operations.scope.launch {
+            try {
+                manager.run(task.id)
+                val latest = manager.store.get(task.id)
+                operations.notice = latest?.detail.orEmpty()
+            } catch (error: CancellationException) {
+                operations.notice = "任务已取消，已完成的文件仍保留。"
+            } catch (error: Exception) {
+                operations.notice = error.message ?: "任务未完成，可从最近任务继续。"
+            } finally {
+                operations.busy = false
+                operations.activeTaskId = ""
+                runCatching {
+                    instance = withContext(Dispatchers.IO) { EmbeddedHost.snapshot(context) }
+                }
+            }
+        }
+        onOpenUpdateProgress(task.id)
+    }
+
+    val currentInstance = instance
+    val isManaged = currentInstance?.managed == true
+    val displaySource = when (currentInstance?.source) {
+        "github" -> "GitHub 下载"
+        "computer", AndroidSetupManager.BOOTSTRAP_SOURCE -> "电脑迁移"
+        "folder" -> "已有文件夹"
+        "bundled" -> "随包版本"
+        "archive" -> "备份包导入"
+        else -> ""
+    }
+    val canUpdate = !operations.busy && operations.recoveryChecked &&
+        (currentInstance?.source in AndroidSetupManager.UPDATEABLE_SOURCES)
+    val canReplace = !operations.busy && operations.recoveryChecked && !sourceSwitchRecoveryNeeded
+
     val termuxSummary = when {
         !termuxStatus.installed -> "未安装"
         !termuxStatus.serviceAvailable -> "服务不可用"
@@ -49,8 +159,76 @@ fun EnvironmentHomePage(
         else -> "已授权"
     }
 
-    GlassScaffold(title = "环境") {
-        SectionHeader("运行模式")
+    GlassScaffold(title = "管理") {
+        SectionHeader("酒馆维护")
+        ListGroup {
+            if (isManaged) {
+                val versionText = currentInstance?.version?.takeIf { it.isNotBlank() }?.let { "v$it" } ?: "已安装"
+                ListRow(
+                    title = "当前酒馆",
+                    subtitle = versionText,
+                    trailing = if (displaySource.isNotEmpty()) ({
+                        Text(displaySource, style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+                    }) else null,
+                )
+                RowDivider()
+                ListRow(
+                    title = "检查更新",
+                    subtitle = if (operations.busy) "正在处理任务…" else null,
+                    onClick = if (!canUpdate) null else ({
+                        localNotice = ""
+                        if (manager.isAlreadyAtVerifiedRelease(currentInstance)) {
+                            val ver = currentInstance?.version?.takeIf { it.isNotBlank() }
+                            localNotice = if (ver != null) {
+                                "当前已是最新版本（$ver），无需更新。"
+                            } else {
+                                "当前已是最新版本，无需更新。"
+                            }
+                        } else if (currentInstance?.source in AndroidSetupManager.MIGRATED_SOURCES) {
+                            pendingMigratedUpdateConfirm = true
+                        } else {
+                            startOnlineUpdate(keepRecoveryPoint = false)
+                        }
+                    }),
+                    trailing = { TrailingChevron() },
+                )
+                RowDivider()
+                ListRow(
+                    title = "更换酒馆",
+                    onClick = if (!canReplace) null else ({
+                        localNotice = ""
+                        onReplaceTavern()
+                    }),
+                    trailing = { TrailingChevron() },
+                )
+            } else {
+                ListRow(
+                    title = "尚未配置酒馆",
+                    subtitle = "前往主页选择来源并完成初始化",
+                    onClick = onGoHome,
+                    trailing = { TrailingChevron() },
+                )
+            }
+            if (operations.busy && operations.activeTaskId.isNotEmpty()) {
+                RowDivider()
+                ListRow(
+                    title = "查看当前任务进度",
+                    onClick = { onOpenUpdateProgress(operations.activeTaskId) },
+                    trailing = { TrailingChevron() },
+                )
+            }
+        }
+
+        if (localNotice.isNotEmpty()) {
+            SetupNotice(
+                title = "提示",
+                detail = localNotice,
+                warning = localNotice.contains("失败") || localNotice.contains("无法"),
+                onDismiss = { localNotice = "" },
+            )
+        }
+
+        SectionHeader("运行环境")
         ListGroup {
             ListRow(
                 title = "内置运行",
@@ -87,10 +265,7 @@ fun EnvironmentHomePage(
                 title = "Root",
                 trailing = { Text("即将支持", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary) },
             )
-        }
-
-        SectionHeader("运行依赖")
-        ListGroup {
+            RowDivider()
             ListRow(
                 title = "Node.js",
                 subtitle = if (termuxProxyStatus.ready && termuxProxyStatus.runtime.isNotBlank()) {
@@ -101,6 +276,37 @@ fun EnvironmentHomePage(
             )
         }
         Spacer(Modifier.height(8.dp))
+    }
+
+    if (pendingMigratedUpdateConfirm) {
+        AlertDialog(
+            onDismissRequest = { pendingMigratedUpdateConfirm = false },
+            title = { Text("确认检查更新") },
+            text = {
+                Text(
+                    text = "当前酒馆迁移自其他设备，在线更新将拉取官方版本并自动保存还原点，是否继续？",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingMigratedUpdateConfirm = false
+                        startOnlineUpdate(keepRecoveryPoint = true)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent,
+                    ),
+                ) { Text("继续更新") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingMigratedUpdateConfirm = false }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
+        )
     }
 }
 

@@ -63,8 +63,9 @@ public:
     void setConnectionCoordinator(NativeConnectionCoordinator* coordinator);
     void done(int result) override;
 
-    // Exposed for the interactive check run.
+    // Exposed for the interactive check run and inline source cards.
     void selectBranch(int branch);
+    void openBranchConfig(int branch);
     int branch() const { return m_branch; }
     void setFolderPath(const QString& path);
     QString folderPath() const;

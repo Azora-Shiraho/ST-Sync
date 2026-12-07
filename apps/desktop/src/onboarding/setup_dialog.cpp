@@ -573,7 +573,7 @@ void SetupDialog::buildConfigStep() {
         }
         updateNavigation();
     });
-    githubBody->addWidget(new FormField(QStringLiteral("下载源"), m_sourceBox, githubCard));
+    githubBody->addWidget(new FormField(QStringLiteral("酒馆源码源"), m_sourceBox, githubCard));
     m_githubMirror = new QLineEdit(githubCard);
     m_githubMirror->setText(AppSettings::instance().gitMirror());
     m_githubMirror->setPlaceholderText(QStringLiteral("填写完整的 Git 仓库地址"));
@@ -873,6 +873,14 @@ void SetupDialog::selectBranch(int branch) {
     updateNavigation();
 }
 
+void SetupDialog::openBranchConfig(int branch) {
+    selectBranch(branch);
+    if (m_stack != nullptr) {
+        m_stack->setCurrentIndex(1);
+    }
+    updateNavigation();
+}
+
 void SetupDialog::setFolderPath(const QString& path) {
     if (m_branch == kArchive && m_archivePath != nullptr) {
         m_archivePath->setText(path);
@@ -1018,7 +1026,7 @@ void SetupDialog::validateAndDetect() {
             return;
         }
         if (m_sourceBox->currentIndex() == 2 && m_githubMirror->text().trimmed().isEmpty()) {
-            m_githubMirrorField->setError(QStringLiteral("请输入自定义 Git 仓库地址，或选择其他下载源。"));
+            m_githubMirrorField->setError(QStringLiteral("请输入自定义 Git 仓库地址，或选择其他酒馆源码源。"));
             m_githubMirror->setFocus();
             updateNavigation();
             return;
@@ -1035,7 +1043,7 @@ void SetupDialog::validateAndDetect() {
         m_detectionError.clear();
         m_candidates.clear();
         m_detection = core::DetectionResult{};
-        m_summary = QStringLiteral("安装位置：%1\n下载源：%2\n\n确认后将前往「环境」页下载酒馆程序并安装依赖。")
+        m_summary = QStringLiteral("安装位置：%1\n酒馆源码源：%2\n\n确认后将前往「管理」页下载酒馆程序并安装依赖。")
                         .arg(QDir::toNativeSeparators(canonical_directory(path)),
                              m_sourceBox->currentText());
         m_candidateField->setVisible(false);
@@ -1098,7 +1106,7 @@ void SetupDialog::validateAndDetect() {
         m_detectionError.clear();
         m_candidates.clear();
         m_detection = core::DetectionResult{};
-        m_summary = QStringLiteral("备份包：%1\n安装位置：%2\n\n确认后将前往「环境」页解包并准备酒馆运行依赖。")
+        m_summary = QStringLiteral("备份包：%1\n安装位置：%2\n\n确认后将前往「管理」页解包并准备酒馆运行依赖。")
                         .arg(QFileInfo(archiveFile).fileName(),
                              QDir::toNativeSeparators(canonical_directory(targetPath)));
         m_candidateField->setVisible(false);
@@ -1744,7 +1752,7 @@ void SetupDialog::refreshCandidateView() {
                                         : QDir::toNativeSeparators(m_githubPath->text().trimmed());
         m_resultPathValue->setText(displayPath);
         m_resultPathValue->setVisible(!displayPath.isEmpty());
-        m_resultMetaValue->setText(QStringLiteral("下载源：%1").arg(m_sourceBox->currentText()));
+        m_resultMetaValue->setText(QStringLiteral("酒馆源码源：%1").arg(m_sourceBox->currentText()));
         m_resultMetaValue->show();
         if (m_resultDetailsToggle != nullptr) {
             m_resultDetailsToggle->setVisible(false);

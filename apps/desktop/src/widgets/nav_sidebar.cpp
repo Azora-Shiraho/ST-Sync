@@ -22,7 +22,7 @@ namespace stsync::desktop {
 
 SidebarNav::SidebarNav(QWidget* parent) : QWidget(parent) {
     setAccessibleName(QStringLiteral("主导航"));
-    setAccessibleDescription(QStringLiteral("酒馆、同步、环境、设置。使用上下方向键切换页面。"));
+    setAccessibleDescription(QStringLiteral("主页、同步、管理、设置。使用上下方向键切换页面。"));
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setAttribute(Qt::WA_Hover, true);

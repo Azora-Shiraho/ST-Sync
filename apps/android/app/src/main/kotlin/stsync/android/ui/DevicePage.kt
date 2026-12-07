@@ -260,10 +260,10 @@ fun DevicePage(
 
         val otherPeers = if (connected) status.peers.filter { it != status.connectedPeer } else status.peers
         if (!connected || otherPeers.isNotEmpty()) {
-            SectionHeader(if (connected) "其他已配对电脑（断开当前后可切换）" else "已配对电脑")
+            SectionHeader(if (connected) "其他已配对设备（断开当前后可切换）" else "已配对设备")
             ListGroup {
                 if (otherPeers.isEmpty()) {
-                    EmptyState("暂无已配对电脑")
+                    EmptyState("暂无已配对设备")
                 } else {
                     otherPeers.forEachIndexed { index, peer ->
                         if (index > 0) RowDivider()

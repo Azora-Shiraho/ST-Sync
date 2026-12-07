@@ -41,6 +41,7 @@
 #include "widgets/toast_host.hpp"
 #include "stsync/core/sha256.hpp"
 #include "stsync/core/utf8.hpp"
+#include "stsync/protocol/limits.hpp"
 
 namespace stsync::desktop {
 namespace {
@@ -411,6 +412,8 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
 
     content->insertWidget(qMax(0, content->count() - 1), diagCard);
 
+    buildAboutCard(container, content);
+
     connect(&AppSettings::instance(), &AppSettings::changed, this, [this] { syncFromSettings(); });
     syncFromSettings();
     setOnboardingReady(false);
@@ -448,7 +451,7 @@ void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content)
         }
         AppSettings::instance().setThemeMode(static_cast<ThemeMode>(index));
     });
-    body->addWidget(settingRow(QStringLiteral("主题模式"),
+    body->addWidget(settingRow(QStringLiteral("深浅模式"),
                                QString(),
                                m_themeControl, card));
 
@@ -711,7 +714,7 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     m_connectionPill = new StatusPill(card);
     m_connectionPill->hide();
     body->addWidget(new SectionHeader(
-        QStringLiteral("网络与下载源"), QString(), nullptr, card));
+        QStringLiteral("网络与镜像设置"), QString(), nullptr, card));
 
     m_sourceBox = new QComboBox(card);
     m_sourceBox->addItem(QStringLiteral("GitHub 官方源"), QStringLiteral("official"));
@@ -722,7 +725,7 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
                          QStringLiteral("https://gh-proxy.com/https://github.com/SillyTavern/SillyTavern.git"));
     m_sourceBox->addItem(QStringLiteral("自定义 Git 地址"), QStringLiteral("__custom__"));
     m_sourceBox->setFixedWidth(controlWidth);
-    body->addWidget(settingRow(QStringLiteral("下载源"), QString(), m_sourceBox, card));
+    body->addWidget(settingRow(QStringLiteral("酒馆源码源"), QString(), m_sourceBox, card));
 
     m_gitAddressEdit = new QLineEdit(card);
     m_gitAddressEdit->setAccessibleName(QStringLiteral("自定义 Git 仓库地址"));
@@ -740,7 +743,7 @@ void SettingsPage::buildNetworkCard(QWidget* container, QVBoxLayout* content) {
     m_npmBox->addItem(QStringLiteral("华为云镜像"), QStringLiteral("https://repo.huaweicloud.com/repository/npm/"));
     m_npmBox->addItem(QStringLiteral("自定义 npm 地址"), QStringLiteral("__custom__"));
     m_npmBox->setFixedWidth(controlWidth);
-    body->addWidget(settingRow(QStringLiteral("npm 镜像源"), QString(), m_npmBox, card));
+    body->addWidget(settingRow(QStringLiteral("依赖镜像源"), QString(), m_npmBox, card));
 
     m_npmAddressEdit = new QLineEdit(card);
     m_npmAddressEdit->setAccessibleName(QStringLiteral("自定义 npm 镜像地址"));
@@ -812,6 +815,40 @@ void SettingsPage::updateSourceVisibility() {
         m_networkError->clear();
         m_networkError->hide();
     }
+}
+
+void SettingsPage::buildAboutCard(QWidget* container, QVBoxLayout* content) {
+    auto* card = new Card(container);
+    card->setObjectName(QStringLiteral("aboutCard"));
+    auto* body = card->body();
+    body->addWidget(new SectionHeader(QStringLiteral("关于 ST-Sync"), QString(), nullptr, card));
+
+    const QString rawVersion = QCoreApplication::applicationVersion().trimmed();
+    const QString displayVersion =
+        rawVersion.isEmpty()
+            ? QStringLiteral("未记录")
+            : ((rawVersion.startsWith(QLatin1Char('v')) || rawVersion.startsWith(QLatin1Char('V')))
+                   ? rawVersion
+                   : QStringLiteral("v%1").arg(rawVersion));
+    auto* versionLabel = new Label(displayVersion, TextRole::kMono, card);
+    versionLabel->setSelectable(true);
+    body->addWidget(settingRow(QStringLiteral("软件版本"), QString(), versionLabel, card));
+
+    const QString protocolText =
+        QStringLiteral("ST-Sync Native v%1.%2")
+            .arg(stsync::protocol::kProtocolMajor)
+            .arg(stsync::protocol::kProtocolMinor);
+    auto* protocolLabel = new Label(protocolText, TextRole::kSecondary, card);
+    protocolLabel->setSelectable(true);
+    body->addWidget(settingRow(QStringLiteral("同步协议"), QString(), protocolLabel, card));
+
+    auto* licenseLabel = new Label(QStringLiteral("详见 THIRD_PARTY_NOTICES.md"), TextRole::kSecondary, card);
+    licenseLabel->setSelectable(true);
+    body->addWidget(settingRow(QStringLiteral("开源许可"),
+                               QStringLiteral("本软件包含第三方开源组件，完整许可与署名见随附的 THIRD_PARTY_NOTICES.md。"),
+                               licenseLabel, card));
+
+    content->insertWidget(qMax(0, content->count() - 1), card);
 }
 
 void SettingsPage::activate() {
@@ -1510,7 +1547,7 @@ void SettingsPage::testConnection() {
         targetUrl = QUrl(custom);
         if (!targetUrl.isValid() || (targetUrl.scheme() != QLatin1String("http") &&
                                      targetUrl.scheme() != QLatin1String("https"))) {
-            ToastHost::show(this, QStringLiteral("下载源地址无效"),
+            ToastHost::show(this, QStringLiteral("酒馆源码源地址无效"),
                             QStringLiteral("请填写以 http:// 或 https:// 开头的 Git 地址。"),
                             ToastTone::kWarning);
             return;
@@ -1558,13 +1595,13 @@ void SettingsPage::testConnection() {
         if (ok) {
             m_connectionPill->setStatus(Icon::kCheck, QStringLiteral("连接正常（%1 ms）").arg(ms),
                                         StatusPill::Tone::kSuccess);
-            ToastHost::show(this, QStringLiteral("下载源连接正常"),
+            ToastHost::show(this, QStringLiteral("酒馆源码源连接正常"),
                             QStringLiteral("%1 响应耗时 %2 ms").arg(targetUrl.host()).arg(ms),
                             ToastTone::kSuccess);
         } else {
             m_connectionPill->setStatus(Icon::kAlert, QStringLiteral("连接失败"),
                                         StatusPill::Tone::kDanger);
-            ToastHost::show(this, QStringLiteral("无法连接到下载源"),
+            ToastHost::show(this, QStringLiteral("无法连接到酒馆源码源"),
                             errStr.isEmpty() ? QStringLiteral("请检查网络或代理设置。") : errStr,
                             ToastTone::kDanger);
         }

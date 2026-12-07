@@ -805,7 +805,7 @@ void MainWindow::buildUi() {
     m_sidebar = new SidebarNav(m_splitter);
     m_sidebar->addItem(Icon::kTavern, QStringLiteral("主页"));
     m_sidebar->addItem(Icon::kSync, QStringLiteral("同步"));
-    m_sidebar->addItem(Icon::kInstall, QStringLiteral("环境"));
+    m_sidebar->addItem(Icon::kInstall, QStringLiteral("管理"));
     m_sidebar->addItem(Icon::kNavigationSettings, QStringLiteral("设置"));
     connect(m_sidebar, &SidebarNav::currentChanged, this, [this](int index) {
         const int targetPage = index == 0 ? 0 : (index == 1 ? 2 : (index == 2 ? 1 : 3));
@@ -929,7 +929,7 @@ void MainWindow::buildUi() {
         }
     });
 
-    // Keyboard navigation: Ctrl+1..4 match the visual sidebar order (酒馆·同步·环境·设置).
+    // Keyboard navigation: Ctrl+1..4 match the visual sidebar order (主页·同步·管理·设置).
     constexpr int kShortcutPageMap[4] = {0, 2, 1, 3};
     for (int i = 0; i < 4; ++i) {
         const int targetPage = kShortcutPageMap[i];
@@ -1008,6 +1008,8 @@ void MainWindow::registerPage(Page* page) {
             }
             showPageByKey(QStringLiteral("install"));
         });
+        connect(tavern, &TavernPage::setupBranchRequested, this,
+                &MainWindow::openSetupDialogForBranch);
     } else if (auto* install = qobject_cast<InstallPage*>(page)) {
         install->setControllers(m_taskController, m_installController);
         install->setRunner(m_runner);
@@ -1182,7 +1184,16 @@ void MainWindow::refreshOnboardingUi() {
 }
 
 void MainWindow::openSetupDialog() {
+    openSetupDialogForBranch(-1);
+}
+
+void MainWindow::openSetupDialogForBranch(int branch) {
     if (m_setupDialog) {
+        if (branch >= 0) {
+            if (auto* existing = qobject_cast<SetupDialog*>(m_setupDialog)) {
+                existing->openBranchConfig(branch);
+            }
+        }
         m_setupDialog->raise();
         m_setupDialog->activateWindow();
         return;
@@ -1198,6 +1209,9 @@ void MainWindow::openSetupDialog() {
         if (!saved && error) *error = m_settings->profileSaveError();
         return saved;
     });
+    if (branch >= 0) {
+        dialog.openBranchConfig(branch);
+    }
     connect(&dialog, &SetupDialog::completed, this, [this, &dialog](const QString& path) {
         if (AppSettings::instance().profileOrigin() == QLatin1String("github")) {
             m_install->beginFirstInstall(path);

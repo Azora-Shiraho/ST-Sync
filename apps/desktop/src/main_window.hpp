@@ -55,6 +55,7 @@ public:
     void showPageByKey(const QString& key);
     void loadDemoData(bool load);
     void openSetupDialog();
+    void openSetupDialogForBranch(int branch);
     void openOnboardingIfNeeded(bool allowDialog = true);
 
     // Replaces the profile file the window loads and writes. Used by the

@@ -123,7 +123,7 @@ QString current_network_summary() {
     if (!s.proxy().trimmed().isEmpty()) {
         parts.append(QStringLiteral("代理 %1").arg(s.proxy().trimmed()));
     }
-    return parts.join(QStringLiteral(" · "));
+    return parts.join(QStringLiteral("，"));
 }
 
 void apply_global_network_settings(InstallRequest* request, bool allowBuiltinMirror) {
@@ -268,10 +268,10 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
         QTimer::singleShot(520, refreshBtn, [this, refreshBtn] {
             refreshBtn->setSpinning(false);
             refreshBtn->setEnabled(true);
-            ToastHost::show(this, QStringLiteral("运行依赖已刷新"), QString(), ToastTone::kInfo);
+            ToastHost::show(this, QStringLiteral("运行环境已刷新"), QString(), ToastTone::kInfo);
         });
     });
-    body->addWidget(new SectionHeader(QStringLiteral("运行依赖"), QString(), refreshBtn, section));
+    body->addWidget(new SectionHeader(QStringLiteral("运行环境"), QString(), refreshBtn, section));
 
     const int labelWidth = theme.scaled(96.0);
     auto* rowsBox = new QWidget(section);
@@ -300,6 +300,12 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
     };
     addToolRow(QStringLiteral("Node.js"), &m_nodePath);
     addToolRow(QStringLiteral("Git"), &m_gitPath);
+    addToolRow(QStringLiteral("默认安装目录"), &m_defaultInstallDirValue);
+    if (m_defaultInstallDirValue != nullptr) {
+        const QString defaultRoot = QDir::toNativeSeparators(default_tavern_install_root());
+        m_defaultInstallDirValue->setText(defaultRoot);
+        m_defaultInstallDirValue->setToolTip(defaultRoot);
+    }
     body->addWidget(rowsBox);
 
     content->insertWidget(qMax(0, content->count() - 1), section);
@@ -328,6 +334,11 @@ void InstallPage::refreshRuntimeTools() {
     if (m_gitPath != nullptr) {
         updateTool(ToolKind::kGit, m_gitPath);
     }
+    if (m_defaultInstallDirValue != nullptr) {
+        const QString defaultRoot = QDir::toNativeSeparators(default_tavern_install_root());
+        m_defaultInstallDirValue->setText(defaultRoot);
+        m_defaultInstallDirValue->setToolTip(defaultRoot);
+    }
 }
 
 void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
@@ -336,6 +347,8 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     auto* card = new Card(container);
     auto* body = card->body();
     m_lockedCard = card;
+
+    body->addWidget(new SectionHeader(QStringLiteral("酒馆维护"), QString(), nullptr, card));
 
     auto* headerBox = new QWidget(card);
     auto* headerLayout = new QVBoxLayout(headerBox);
@@ -381,7 +394,7 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     netBtn->setIcon(Icon::kArrowRight);
     netBtn->setCompact(true);
     connect(netBtn, &QAbstractButton::clicked, this, &InstallPage::networkSettingsRequested);
-    addKvRow(QStringLiteral("下载源与代理"), m_lockedNetworkValue, netBtn);
+    addKvRow(QStringLiteral("网络与镜像"), m_lockedNetworkValue, netBtn);
 
     body->addWidget(metaBox);
     body->addWidget(new Divider(card));
@@ -401,6 +414,12 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     m_reconfigureButton->setIcon(Icon::kFolder);
     connect(m_reconfigureButton, &QAbstractButton::clicked, this, &InstallPage::beginReconfigure);
 
+    m_importArchiveQuickButton = new Button(QStringLiteral("从备份包导入"), actions);
+    m_importArchiveQuickButton->setVariant(Button::Variant::kSecondary);
+    m_importArchiveQuickButton->setIcon(Icon::kPackage);
+    connect(m_importArchiveQuickButton, &QAbstractButton::clicked, this,
+            [this] { beginArchiveInstall(); });
+
     m_lockedCancelButton = new Button(QStringLiteral("取消任务"), actions);
     m_lockedCancelButton->setVariant(Button::Variant::kSecondary);
     m_lockedCancelButton->setIcon(Icon::kClose);
@@ -409,6 +428,7 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
 
     actionsLayout->addWidget(m_updateButton);
     actionsLayout->addWidget(m_reconfigureButton);
+    actionsLayout->addWidget(m_importArchiveQuickButton);
     actionsLayout->addWidget(m_lockedCancelButton);
     body->addWidget(actions);
 
@@ -496,7 +516,7 @@ void InstallPage::buildReconfigureCard(QWidget* container, QVBoxLayout* content)
     netLayout->setContentsMargins(0, 0, 0, 0);
     netLayout->setSpacing(theme.scaled(t.spaceSm));
     m_reconfigureNetworkValue = new Label(QString(), TextRole::kSecondary, m_networkSummaryRow);
-    netLayout->addWidget(infoRow(QStringLiteral("下载源与代理"), m_reconfigureNetworkValue, m_networkSummaryRow), 1);
+    netLayout->addWidget(infoRow(QStringLiteral("网络与镜像"), m_reconfigureNetworkValue, m_networkSummaryRow), 1);
     auto* netBtn = new Button(QStringLiteral("网络设置"), m_networkSummaryRow);
     netBtn->setVariant(Button::Variant::kGhost);
     netBtn->setIcon(Icon::kArrowRight);
@@ -1010,7 +1030,7 @@ void InstallPage::startInstall() {
          (!m_recoveryRequest->mirror_url.empty() &&
           m_recoveryRequest->mirror_url != kBuiltinGitMirror))) {
         m_resultText->setText(QStringLiteral(
-            "旧任务使用自填镜像地址，任务记录与原地址已保留。请先在设置中调整下载源后再试。"));
+            "旧任务使用自填镜像地址，任务记录与原地址已保留。请先在设置中调整酒馆源码源后再试。"));
         m_resultText->show();
         refresh();
         return;
@@ -1504,7 +1524,7 @@ void InstallPage::handleFinished(bool ok, bool cancelled, const QString& error, 
         m_reconfigureMode = false;
         m_resultText->clear();
         m_resultText->hide();
-        ToastHost::show(this, QStringLiteral("操作完成"), summary.join(QStringLiteral(" · ")),
+        ToastHost::show(this, QStringLiteral("操作完成"), summary.join(QStringLiteral("，")),
                         ToastTone::kSuccess);
         if (can_record) {
             m_installAwaitingProfileSave = true;
@@ -1573,6 +1593,9 @@ void InstallPage::refresh() {
         m_updateButton->setEnabled(!m_running);
         m_updateButton->setSpinning(m_running);
         m_reconfigureButton->setEnabled(!m_running);
+        if (m_importArchiveQuickButton != nullptr) {
+            m_importArchiveQuickButton->setEnabled(!m_running);
+        }
         m_lockedCancelButton->setVisible(m_running);
     } else {
         m_reconfigureTitle->setText(

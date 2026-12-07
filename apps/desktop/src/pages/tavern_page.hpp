@@ -35,7 +35,7 @@ public:
     QString pageTitle() const override { return QStringLiteral("主页"); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("tavern"); }
-    QWidget* primaryAction() override { return m_onboardingReady ? m_startButton : m_setupButton; }
+    QWidget* primaryAction() override { return m_onboardingReady ? m_startButton : nullptr; }
     bool primaryActionInContent() const override { return true; }
     QVector<QWidget*> secondaryActions() override;
     void activate() override;
@@ -66,8 +66,11 @@ signals:
     void taskRequested(const QString& id, const QString& title, const QString& detail);
     // The window opens the system browser for the running service.
     void openServiceRequested(const QString& url);
-    // The user clicked the update banner/button to update SillyTavern on the Environment page.
+    // The user clicked the update banner/button to update SillyTavern on the Manage page.
     void updateRequested();
+    // The user clicked one of the 4 inline source cards in the uninitialized state
+    // (kExisting=0, kGithub=1, kPeer=2, kArchive=3).
+    void setupBranchRequested(int branch);
 
 private:
     void refresh();
@@ -79,8 +82,7 @@ private:
     void showError(const QString& message);
 
     bool m_onboardingReady = false;
-    Button* m_setupButton = nullptr;
-    EmptyState* m_empty = nullptr;
+    QWidget* m_empty = nullptr;
     QWidget* m_details = nullptr;
     Label* m_pathValue = nullptr;
     Label* m_versionValue = nullptr;

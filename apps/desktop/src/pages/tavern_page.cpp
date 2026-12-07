@@ -1,12 +1,17 @@
 #include "runtime/user_error.hpp"
 #include "pages/tavern_page.hpp"
 
+#include <QAbstractButton>
 #include <QClipboard>
 #include <QDir>
+#include <QEnterEvent>
 #include <QFile>
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
+#include <QPainter>
+#include <QPaintEvent>
 #include <QParallelAnimationGroup>
 #include <QPropertyAnimation>
 #include <QHideEvent>
@@ -266,6 +271,121 @@ void animateVerticalReveal(QWidget* widget, bool show) {
     group->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
+class InlineSourceCard final : public QAbstractButton {
+public:
+    InlineSourceCard(Icon icon, const QString& title, const QString& subtitle,
+                     QWidget* parent = nullptr)
+        : QAbstractButton(parent), m_icon(icon), m_subtitle(subtitle) {
+        setText(title);
+        setAccessibleName(title);
+        setAccessibleDescription(subtitle);
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover, true);
+        setFocusPolicy(Qt::StrongFocus);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        updateMetrics();
+        connect(&Theme::instance(), &Theme::changed, this, [this] {
+            updateMetrics();
+            update();
+        });
+    }
+
+protected:
+    void enterEvent(QEnterEvent* event) override {
+        m_hovered = true;
+        update();
+        QAbstractButton::enterEvent(event);
+    }
+    void leaveEvent(QEvent* event) override {
+        m_hovered = false;
+        update();
+        QAbstractButton::leaveEvent(event);
+    }
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
+        const double radius = theme.scaled(14.0);
+        const bool isDark = theme.isDark();
+
+        QColor bg = t.surface;
+        if (isDown()) {
+            bg = t.pressed;
+        } else if (m_hovered) {
+            bg = t.neutralSoft;
+        }
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(bg);
+        painter.drawRoundedRect(r, radius, radius);
+
+        QPen borderPen(hasFocus() ? t.focus : (m_hovered ? t.borderStrong : t.border));
+        borderPen.setWidthF(hasFocus() ? t.focusRingWidth : 1.0);
+        painter.setPen(borderPen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(r, radius, radius);
+
+        const double padX = theme.scaled(16.0);
+        const double badgeSize = theme.scaled(40.0);
+        const QRectF badgeRect(r.left() + padX, r.center().y() - badgeSize / 2.0, badgeSize, badgeSize);
+        QColor badgeBg = t.accent;
+        badgeBg.setAlphaF(m_hovered ? (isDark ? 0.22f : 0.14f) : (isDark ? 0.14f : 0.08f));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(badgeBg);
+        painter.drawRoundedRect(badgeRect, theme.scaled(10.0), theme.scaled(10.0));
+
+        paintAnimatedIcon(painter, m_icon, badgeRect.center(), theme.scaled(20.0), t.accent,
+                          m_hovered ? 1.0 : 0.0, isDown() ? 1.0 : 0.0, theme.reduceMotion(), 0.0);
+
+        const double rightIconSize = theme.scaled(16.0);
+        const QPointF rightCenter(r.right() - padX - rightIconSize / 2.0, r.center().y());
+        paintAnimatedIcon(painter, Icon::kChevronRight, rightCenter, rightIconSize,
+                          m_hovered ? t.accent : t.textSecondary,
+                          m_hovered ? 1.0 : 0.0, 0.0, theme.reduceMotion(), 0.0);
+
+        const double textLeft = badgeRect.right() + theme.scaled(14.0);
+        const double textRight = rightCenter.x() - rightIconSize / 2.0 - theme.scaled(10.0);
+        const double textW = std::max(0.0, textRight - textLeft);
+
+        const QFont titleFont = theme.fontSection();
+        const QFont subFont = theme.fontCaption();
+        const QFontMetricsF titleFm(titleFont);
+        const QFontMetricsF subFm(subFont);
+        const double lineGap = theme.scaled(3.0);
+        const double totalTextH = titleFm.height() + lineGap + subFm.height();
+        const double textTop = r.center().y() - totalTextH / 2.0;
+
+        painter.setFont(titleFont);
+        painter.setPen(t.textPrimary);
+        painter.drawText(QRectF(textLeft, textTop, textW, titleFm.height()),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         titleFm.elidedText(text(), Qt::ElideRight, textW));
+
+        painter.setFont(subFont);
+        painter.setPen(t.textSecondary);
+        painter.drawText(QRectF(textLeft, textTop + titleFm.height() + lineGap, textW, subFm.height()),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         subFm.elidedText(m_subtitle, Qt::ElideRight, textW));
+    }
+
+private:
+    void updateMetrics() {
+        const Theme& theme = Theme::instance();
+        const QFontMetricsF titleFm(theme.fontSection());
+        const QFontMetricsF subFm(theme.fontCaption());
+        const int h = std::max(theme.scaled(72.0),
+                               static_cast<int>(titleFm.height() + subFm.height()) + theme.scaled(28.0));
+        setFixedHeight(h);
+        updateGeometry();
+    }
+
+    Icon m_icon;
+    QString m_subtitle;
+    bool m_hovered = false;
+};
+
 }  // namespace
 
 TavernPage::TavernPage(QWidget* parent) : Page(parent) {
@@ -310,19 +430,54 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_updateAvailableButton = new Button(QStringLiteral("更新酒馆"), this);
     m_updateAvailableButton->setVariant(Button::Variant::kSecondary);
     m_updateAvailableButton->setIcon(Icon::kRefresh);
-    m_updateAvailableButton->setTooltipAndName(QStringLiteral("前往环境页更新本机酒馆"));
+    m_updateAvailableButton->setTooltipAndName(QStringLiteral("前往管理页更新本机酒馆"));
     m_updateAvailableButton->hide();
     connect(m_updateAvailableButton, &QAbstractButton::clicked, this, &TavernPage::updateRequested);
 
     m_net = new QNetworkAccessManager(this);
 
-    auto* setupButton = new Button(QStringLiteral("完成设置"), this);
-    m_setupButton = setupButton;
-    setupButton->setVariant(Button::Variant::kPrimary);
-    connect(setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
-    m_empty = new EmptyState(Icon::kTavern, QStringLiteral("尚未配置酒馆"),
-                             QString(),
-                             setupButton, container);
+    auto* emptyHost = new QWidget(container);
+    auto* emptyLayout = new QVBoxLayout(emptyHost);
+    emptyLayout->setContentsMargins(0, theme.scaled(t.spaceSm), 0, 0);
+    emptyLayout->setSpacing(theme.scaled(t.spaceMd));
+
+    auto* emptyHeader = new QWidget(emptyHost);
+    auto* emptyHeaderLayout = new QVBoxLayout(emptyHeader);
+    emptyHeaderLayout->setContentsMargins(0, 0, 0, theme.scaled(t.spaceXs));
+    emptyHeaderLayout->setSpacing(theme.scaled(4.0));
+    emptyHeaderLayout->addWidget(new Label(QStringLiteral("配置本机酒馆"), TextRole::kTitle, emptyHeader));
+    auto* emptySub = new Label(
+        QStringLiteral("选择酒馆来源开始配置，完成后即可在此一键启动、打开与复制访问地址。"),
+        TextRole::kSecondary, emptyHeader);
+    emptySub->setWordWrap(true);
+    emptyHeaderLayout->addWidget(emptySub);
+    emptyLayout->addWidget(emptyHeader);
+
+    struct SourceSpec {
+        int branch;
+        Icon icon;
+        QString title;
+        QString subtitle;
+    };
+    const QVector<SourceSpec> sources{
+        {0, Icon::kFolder, QStringLiteral("已有文件夹"),
+         QStringLiteral("接管本机已安装的 SillyTavern 目录，不改动原有数据")},
+        {1, Icon::kDownload, QStringLiteral("在线下载"),
+         QStringLiteral("从官方仓库或镜像源全新下载并安装 SillyTavern")},
+        {2, Icon::kPhone, QStringLiteral("从手机接收"),
+         QStringLiteral("通过局域网从已配对手机接收酒馆程序与用户资料")},
+        {3, Icon::kPackage, QStringLiteral("从备份包导入"),
+         QStringLiteral("从 .stsync.zip 备份包一键还原酒馆与聊天数据")},
+    };
+    for (const SourceSpec& spec : sources) {
+        auto* card = new InlineSourceCard(spec.icon, spec.title, spec.subtitle, emptyHost);
+        connect(card, &QAbstractButton::clicked, this, [this, branch = spec.branch] {
+            emit setupBranchRequested(branch);
+        });
+        emptyLayout->addWidget(card);
+    }
+    emptyLayout->addStretch(1);
+    m_empty = emptyHost;
     content->insertWidget(qMax(0, content->count() - 1), m_empty);
 
     m_details = new QWidget(container);
@@ -518,7 +673,7 @@ void TavernPage::updateVersionActionVisibility() {
     if (hasNewer) {
         m_updateAvailableButton->setText(QStringLiteral("更新到 v%1").arg(m_latestVersion));
         m_updateAvailableButton->setTooltipAndName(
-            QStringLiteral("检测到酒馆新版本 v%1，点击前往环境页更新").arg(m_latestVersion));
+            QStringLiteral("检测到酒馆新版本 v%1，点击前往管理页更新").arg(m_latestVersion));
     }
     m_updateAvailableButton->setVisible(hasNewer);
 }
@@ -595,7 +750,7 @@ void TavernPage::checkForUpdate(bool userInitiated) {
                     m_checkUpdateButton->flashFeedback(Icon::kCheck, Button::FeedbackTone::kSuccess, 1400);
                 }
                 ToastHost::show(this, QStringLiteral("发现新版本 v%1").arg(m_latestVersion),
-                                QStringLiteral("点击「更新到 v%1」即可前往环境页原地更新。").arg(m_latestVersion),
+                                QStringLiteral("点击「更新到 v%1」即可前往管理页原地更新。").arg(m_latestVersion),
                                 ToastTone::kInfo);
             }
         } else if (userInitiated) {

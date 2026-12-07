@@ -254,9 +254,14 @@ class AndroidSetupManager(private val context: Context) {
         return pinnedCommit.isNotEmpty() && current.commit.trim().equals(pinnedCommit, ignoreCase = true)
     }
 
-    fun createGithubUpdate(mirror: String, npmRegistry: String, allowLocalChanges: Boolean = false) = create(
+    fun createGithubUpdate(
+        mirror: String,
+        npmRegistry: String,
+        allowLocalChanges: Boolean = false,
+        keepRecoveryPoint: Boolean = runtime.instance().source in MIGRATED_SOURCES,
+    ) = create(
         source = "github", operation = "update", mirror = mirror.trim(), npmRegistry = npmRegistry.trim(),
-        allowLocalChanges = allowLocalChanges, keepRecoveryPoint = false,
+        allowLocalChanges = allowLocalChanges, keepRecoveryPoint = keepRecoveryPoint,
     )
 
     private fun create(
@@ -1514,7 +1519,8 @@ class AndroidSetupManager(private val context: Context) {
         private val setupMutex = Mutex()
         private const val MAX_IMPORT_FILES = 100_000
         private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024 * 1024
-        val UPDATEABLE_SOURCES = setOf("github", "bundled", "folder", "archive")
+        val MIGRATED_SOURCES = setOf("computer", BOOTSTRAP_SOURCE)
+        val UPDATEABLE_SOURCES = setOf("github", "bundled", "folder", "archive") + MIGRATED_SOURCES
         private val SKIP_DIRECTORIES = setOf(".git", "node_modules", ".stsync", "logs", ".cache", "npm-cache")
         private val SNAPSHOT_IGNORES = SKIP_DIRECTORIES + setOf("data", "backups", "runtime.log", ".npm", ".stsync-dependencies-ready")
     }
