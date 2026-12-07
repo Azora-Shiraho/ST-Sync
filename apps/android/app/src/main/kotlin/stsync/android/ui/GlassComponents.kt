@@ -185,24 +185,10 @@ fun GlassSurface(
 @Composable
 fun AuroraBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val palette = LocalGlassPalette.current
-    val material = LocalUiMaterial.current
-    if (material == UiMaterial.Classic) {
-        Box(modifier.fillMaxSize().background(palette.solidBackground)) { content() }
-        return
-    }
-    val density = LocalDensity.current
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val size = with(density) { Size(maxWidth.toPx(), maxHeight.toPx()) }
-        CompositionLocalProvider(LocalAuroraSize provides size) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(palette.backgroundTop, palette.backgroundBottom))),
-            ) {
-                Canvas(Modifier.fillMaxSize()) { drawAuroraGlow(size, palette) }
-                content()
-            }
-        }
+    // Keep the page canvas clean and solid in both Classic and Liquid Glass modes
+    // (like iOS 26), reserving Liquid Glass optics for floating chrome & controls.
+    Box(modifier.fillMaxSize().background(palette.solidBackground)) {
+        content()
     }
 }
 
