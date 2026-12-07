@@ -15,7 +15,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -454,13 +456,33 @@ internal fun FirstSetupPage(
                             )
                             if (running && !LocalReducedMotion.current) {
                                 Spacer(Modifier.height(4.dp))
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("setup-animation"),
-                                    color = palette.accent,
-                                    trackColor = palette.accent.copy(alpha = 0.16f),
-                                )
+                                val parsedPct = remember(detailText) {
+                                    Regex("""[（(](\d{1,3})%""").find(detailText)?.groupValues?.getOrNull(1)
+                                        ?.toIntOrNull()?.coerceIn(0, 100)
+                                }
+                                if (parsedPct != null) {
+                                    val animatedFraction by androidx.compose.animation.core.animateFloatAsState(
+                                        targetValue = parsedPct / 100f,
+                                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
+                                        label = "setup_progress_fraction",
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { animatedFraction },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("setup-animation"),
+                                        color = palette.accent,
+                                        trackColor = palette.accent.copy(alpha = 0.16f),
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("setup-animation"),
+                                        color = palette.accent,
+                                        trackColor = palette.accent.copy(alpha = 0.16f),
+                                    )
+                                }
                             }
                         }
                     }

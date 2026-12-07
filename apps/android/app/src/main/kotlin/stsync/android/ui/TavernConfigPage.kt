@@ -278,6 +278,18 @@ fun TavernConfigPage(
                         )
                         RowDivider()
                         ListRow(
+                            title = "自动下载扩展模型",
+                            subtitle = "extensions.models.autoDownload",
+                            onClick = { values = values.copy(extensionsModelsAutoDownload = !values.extensionsModelsAutoDownload) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.extensionsModelsAutoDownload,
+                                    onCheckedChange = { values = values.copy(extensionsModelsAutoDownload = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
                             title = "启用服务端插件",
                             subtitle = "enableServerPlugins",
                             onClick = { values = values.copy(enableServerPlugins = !values.enableServerPlugins) },
@@ -297,6 +309,28 @@ fun TavernConfigPage(
                                 GlassSwitch(
                                     checked = values.enableServerPluginsAutoUpdate,
                                     onCheckedChange = { values = values.copy(enableServerPluginsAutoUpdate = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "扩展 Git 后端",
+                            subtitle = "git.backend",
+                            onClick = {
+                                val next = when (values.gitBackend) {
+                                    "auto" -> "system"
+                                    "system" -> "builtin"
+                                    else -> "auto"
+                                }
+                                values = values.copy(gitBackend = next)
+                            },
+                            trailing = {
+                                ValueChevron(
+                                    when (values.gitBackend) {
+                                        "system" -> "系统 Git"
+                                        "builtin" -> "内置"
+                                        else -> "自动"
+                                    },
                                 )
                             },
                         )
@@ -330,6 +364,18 @@ fun TavernConfigPage(
                                 GlassSwitch(
                                     checked = values.listen,
                                     onCheckedChange = { values = values.copy(listen = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "启用 HTTP Keep-Alive",
+                            subtitle = "enableKeepAlive",
+                            onClick = { values = values.copy(enableKeepAlive = !values.enableKeepAlive) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.enableKeepAlive,
+                                    onCheckedChange = { values = values.copy(enableKeepAlive = it) },
                                 )
                             },
                         )
@@ -512,6 +558,23 @@ fun TavernConfigPage(
                         )
                         RowDivider()
                         ListRow(
+                            title = "会话超时时间（秒）",
+                            subtitle = "sessionTimeout",
+                            onClick = {
+                                activeDialog = ConfigTextEditDialogState(
+                                    title = "会话超时时间（秒）",
+                                    label = "-1 为不过期，0 为关闭浏览器即过期",
+                                    initial = values.sessionTimeout.toString(),
+                                    numericOnly = true,
+                                    allowNegative = true,
+                                    validate = { it.trim().toIntOrNull()?.let { n -> n in -1..31536000 } == true },
+                                    onConfirm = { v -> values = values.copy(sessionTimeout = v.trim().toInt()) },
+                                )
+                            },
+                            trailing = { ValueChevron(if (values.sessionTimeout < 0) "不过期" else "${values.sessionTimeout} 秒") },
+                        )
+                        RowDivider()
+                        ListRow(
                             title = "允许界面查看 API Key",
                             subtitle = "allowKeysExposure",
                             onClick = { values = values.copy(allowKeysExposure = !values.allowKeysExposure) },
@@ -567,6 +630,18 @@ fun TavernConfigPage(
                         )
                         RowDivider()
                         ListRow(
+                            title = "启用大请求 Gzip 压缩",
+                            subtitle = "performance.requestCompression.enabled",
+                            onClick = { values = values.copy(requestCompressionEnabled = !values.requestCompressionEnabled) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.requestCompressionEnabled,
+                                    onCheckedChange = { values = values.copy(requestCompressionEnabled = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
                             title = "启用缩略图缓存",
                             subtitle = "thumbnails.enabled",
                             onClick = { values = values.copy(thumbnailsEnabled = !values.thumbnailsEnabled) },
@@ -611,6 +686,18 @@ fun TavernConfigPage(
                     // 5. 自动备份
                     SectionHeader("自动备份")
                     ListGroup {
+                        ListRow(
+                            title = "允许完整数据备份",
+                            subtitle = "backups.allowFullDataBackup",
+                            onClick = { values = values.copy(allowFullDataBackup = !values.allowFullDataBackup) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.allowFullDataBackup,
+                                    onCheckedChange = { values = values.copy(allowFullDataBackup = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
                         ListRow(
                             title = "通用备份保留份数",
                             subtitle = "backups.common.numberOfBackups",
@@ -667,6 +754,197 @@ fun TavernConfigPage(
                             },
                             trailing = {
                                 ValueChevron(if (values.chatBackupMaxTotal < 0) "不限" else "${values.chatBackupMaxTotal} 份")
+                            },
+                        )
+                    }
+
+                    // 6. AI 接口专项
+                    SectionHeader("AI 接口专项")
+                    ListGroup {
+                        ListRow(
+                            title = "Claude 系统提示词缓存",
+                            subtitle = "claude.enableSystemPromptCache",
+                            onClick = { values = values.copy(claudeSystemPromptCache = !values.claudeSystemPromptCache) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.claudeSystemPromptCache,
+                                    onCheckedChange = { values = values.copy(claudeSystemPromptCache = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "Claude 历史消息缓存深度",
+                            subtitle = "claude.cachingAtDepth",
+                            onClick = {
+                                activeDialog = ConfigTextEditDialogState(
+                                    title = "Claude 历史消息缓存深度",
+                                    label = "-1 为关闭，0 为常规推荐深度",
+                                    initial = values.claudeCachingAtDepth.toString(),
+                                    numericOnly = true,
+                                    allowNegative = true,
+                                    validate = { it.trim().toIntOrNull()?.let { n -> n in -1..100 } == true },
+                                    onConfirm = { v -> values = values.copy(claudeCachingAtDepth = v.trim().toInt()) },
+                                )
+                            },
+                            trailing = { ValueChevron(if (values.claudeCachingAtDepth < 0) "关闭" else "${values.claudeCachingAtDepth}") },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "Claude 1 小时缓存 TTL",
+                            subtitle = "claude.extendedTTL",
+                            onClick = { values = values.copy(claudeExtendedTtl = !values.claudeExtendedTtl) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.claudeExtendedTtl,
+                                    onCheckedChange = { values = values.copy(claudeExtendedTtl = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "Claude 自适应思考",
+                            subtitle = "claude.enableAdaptiveThinking",
+                            onClick = { values = values.copy(claudeAdaptiveThinking = !values.claudeAdaptiveThinking) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.claudeAdaptiveThinking,
+                                    onCheckedChange = { values = values.copy(claudeAdaptiveThinking = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "Gemini API 版本",
+                            subtitle = "gemini.apiVersion",
+                            onClick = {
+                                values = values.copy(
+                                    geminiApiVersion = if (values.geminiApiVersion == "v1alpha") "v1beta" else "v1alpha",
+                                )
+                            },
+                            trailing = { ValueChevron(values.geminiApiVersion) },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "Gemini 思考签名",
+                            subtitle = "gemini.thoughtSignatures",
+                            onClick = { values = values.copy(geminiThoughtSignatures = !values.geminiThoughtSignatures) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.geminiThoughtSignatures,
+                                    onCheckedChange = { values = values.copy(geminiThoughtSignatures = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "Gemini 系统提示词缓存",
+                            subtitle = "gemini.enableSystemPromptCache",
+                            onClick = { values = values.copy(geminiSystemPromptCache = !values.geminiSystemPromptCache) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.geminiSystemPromptCache,
+                                    onCheckedChange = { values = values.copy(geminiSystemPromptCache = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "OpenAI 随机 User ID",
+                            subtitle = "openai.randomizeUserId",
+                            onClick = { values = values.copy(openaiRandomizeUserId = !values.openaiRandomizeUserId) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.openaiRandomizeUserId,
+                                    onCheckedChange = { values = values.copy(openaiRandomizeUserId = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "Mistral 允许助手回复预填",
+                            subtitle = "mistral.enablePrefix",
+                            onClick = { values = values.copy(mistralEnablePrefix = !values.mistralEnablePrefix) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.mistralEnablePrefix,
+                                    onCheckedChange = { values = values.copy(mistralEnablePrefix = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "Ollama 模型驻留时间（秒）",
+                            subtitle = "ollama.keepAlive",
+                            onClick = {
+                                activeDialog = ConfigTextEditDialogState(
+                                    title = "Ollama 模型驻留时间（秒）",
+                                    label = "-1 为常驻内存，0 为用完立即卸载",
+                                    initial = values.ollamaKeepAlive.toString(),
+                                    numericOnly = true,
+                                    allowNegative = true,
+                                    validate = { it.trim().toIntOrNull()?.let { n -> n in -1..86400 } == true },
+                                    onConfirm = { v -> values = values.copy(ollamaKeepAlive = v.trim().toInt()) },
+                                )
+                            },
+                            trailing = { ValueChevron(if (values.ollamaKeepAlive < 0) "常驻" else "${values.ollamaKeepAlive} 秒") },
+                        )
+                    }
+
+                    // 7. 日志与系统
+                    SectionHeader("日志与系统")
+                    ListGroup {
+                        ListRow(
+                            title = "记录访问日志",
+                            subtitle = "logging.enableAccessLog",
+                            onClick = { values = values.copy(loggingAccessLog = !values.loggingAccessLog) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.loggingAccessLog,
+                                    onCheckedChange = { values = values.copy(loggingAccessLog = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "终端最低日志级别",
+                            subtitle = "logging.minLogLevel",
+                            onClick = {
+                                values = values.copy(loggingMinLevel = (values.loggingMinLevel + 1) % 4)
+                            },
+                            trailing = {
+                                ValueChevron(
+                                    when (values.loggingMinLevel) {
+                                        1 -> "INFO"
+                                        2 -> "WARN"
+                                        3 -> "ERROR"
+                                        else -> "DEBUG"
+                                    },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "跳过默认内容更新检查",
+                            subtitle = "skipContentCheck",
+                            onClick = { values = values.copy(skipContentCheck = !values.skipContentCheck) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.skipContentCheck,
+                                    onCheckedChange = { values = values.copy(skipContentCheck = it) },
+                                )
+                            },
+                        )
+                        RowDivider()
+                        ListRow(
+                            title = "按需下载分词器",
+                            subtitle = "enableDownloadableTokenizers",
+                            onClick = { values = values.copy(enableDownloadableTokenizers = !values.enableDownloadableTokenizers) },
+                            trailing = {
+                                GlassSwitch(
+                                    checked = values.enableDownloadableTokenizers,
+                                    onCheckedChange = { values = values.copy(enableDownloadableTokenizers = it) },
+                                )
                             },
                         )
                     }

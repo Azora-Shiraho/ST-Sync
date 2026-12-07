@@ -1286,7 +1286,7 @@ void SettingsPage::buildLicensesPage(QWidget* container, QVBoxLayout* content) {
 
     addNoticeCard(
         QStringLiteral("ST-Sync"),
-        QStringLiteral("双端发布包均不内置、不分发 SillyTavern 源码及其 node_modules 依赖，用户按需在线下载、从本地目录或备份包自行导入运行。"),
+        QString(),
         {
             {QStringLiteral("软件开源协议"), QStringLiteral("Apache-2.0")},
         });

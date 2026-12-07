@@ -538,7 +538,6 @@ fun OpenSourceLicensesPage(
 ) {
     GlassScaffold(title = "开源许可", onBack = onBack) {
         SectionHeader("ST-Sync")
-        SectionCaption("双端发布包均不内置、不分发 SillyTavern 源码及其 node_modules 依赖，用户按需在线下载、从本地目录或备份包自行导入运行。")
         ListGroup {
             ListRow(title = "软件开源协议", subtitle = "Apache-2.0")
         }

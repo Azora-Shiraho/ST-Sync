@@ -9,11 +9,14 @@ data class TavernConfigValues(
     // 1. 扩展与插件
     val extensionsEnabled: Boolean = true,
     val extensionsAutoUpdate: Boolean = true,
+    val extensionsModelsAutoDownload: Boolean = true,
     val enableServerPlugins: Boolean = false,
     val enableServerPluginsAutoUpdate: Boolean = true,
+    val gitBackend: String = "auto",
     // 2. 访问与网络（本机运行项）
     val port: Int = 18884,
     val listen: Boolean = false,
+    val enableKeepAlive: Boolean = false,
     val enableCorsProxy: Boolean = false,
     val requestProxyEnabled: Boolean = false,
     val requestProxyUrl: String = "",
@@ -28,19 +31,38 @@ data class TavernConfigValues(
     val basicAuthPassword: String = "password",
     val enableUserAccounts: Boolean = false,
     val enableDiscreetLogin: Boolean = false,
+    val sessionTimeout: Int = -1,
     val allowKeysExposure: Boolean = false,
     // 4. 性能与缩略图
     val lazyLoadCharacters: Boolean = false,
     val useDiskCache: Boolean = true,
     val memoryCacheCapacity: String = "100mb",
+    val requestCompressionEnabled: Boolean = false,
     val thumbnailsEnabled: Boolean = true,
     val thumbnailsQuality: Int = 95,
     val thumbnailsFormat: String = "jpg",
     // 5. 自动备份
+    val allowFullDataBackup: Boolean = true,
     val numberOfBackups: Int = 50,
     val chatBackupEnabled: Boolean = true,
     val chatBackupCheckIntegrity: Boolean = true,
     val chatBackupMaxTotal: Int = -1,
+    // 6. AI 接口专项
+    val claudeSystemPromptCache: Boolean = false,
+    val claudeCachingAtDepth: Int = -1,
+    val claudeExtendedTtl: Boolean = false,
+    val claudeAdaptiveThinking: Boolean = false,
+    val geminiApiVersion: String = "v1beta",
+    val geminiThoughtSignatures: Boolean = true,
+    val geminiSystemPromptCache: Boolean = false,
+    val openaiRandomizeUserId: Boolean = false,
+    val mistralEnablePrefix: Boolean = false,
+    val ollamaKeepAlive: Int = -1,
+    // 7. 日志与系统
+    val loggingAccessLog: Boolean = true,
+    val loggingMinLevel: Int = 0,
+    val skipContentCheck: Boolean = false,
+    val enableDownloadableTokenizers: Boolean = true,
 )
 
 data class TavernConfigSnapshot(
@@ -85,25 +107,16 @@ object TavernConfigManager {
             |whitelistMode: true
             |enableForwardedWhitelist: true
             |basicAuthMode: false
-            |basicAuthUser:
-            |  username: "user"
-            |  password: "password"
             |enableCorsProxy: false
             |enableUserAccounts: false
             |enableDiscreetLogin: false
+            |sessionTimeout: -1
             |allowKeysExposure: false
             |extensions:
             |  enabled: true
             |  autoUpdate: true
             |enableServerPlugins: false
             |enableServerPluginsAutoUpdate: true
-            |requestProxy:
-            |  enabled: false
-            |  url: ""
-            |ssl:
-            |  enabled: false
-            |  certPath: "./certs/cert.pem"
-            |  keyPath: "./certs/privkey.pem"
             |performance:
             |  lazyLoadCharacters: false
             |  useDiskCache: true
@@ -113,6 +126,7 @@ object TavernConfigManager {
             |  quality: 95
             |  format: "jpg"
             |backups:
+            |  allowFullDataBackup: true
             |  common:
             |    numberOfBackups: 50
             |  chat:
@@ -167,11 +181,17 @@ object TavernConfigManager {
         if (updated.extensionsAutoUpdate != currentValues.extensionsAutoUpdate) {
             changes["extensions.autoUpdate"] = updated.extensionsAutoUpdate.toString()
         }
+        if (updated.extensionsModelsAutoDownload != currentValues.extensionsModelsAutoDownload) {
+            changes["extensions.models.autoDownload"] = updated.extensionsModelsAutoDownload.toString()
+        }
         if (updated.enableServerPlugins != currentValues.enableServerPlugins) {
             changes["enableServerPlugins"] = updated.enableServerPlugins.toString()
         }
         if (updated.enableServerPluginsAutoUpdate != currentValues.enableServerPluginsAutoUpdate) {
             changes["enableServerPluginsAutoUpdate"] = updated.enableServerPluginsAutoUpdate.toString()
+        }
+        if (updated.gitBackend != currentValues.gitBackend) {
+            changes["git.backend"] = if (updated.gitBackend in setOf("system", "builtin")) updated.gitBackend else "auto"
         }
 
         // 2. 访问与网络
@@ -180,6 +200,9 @@ object TavernConfigManager {
         }
         if (updated.listen != currentValues.listen) {
             changes["listen"] = updated.listen.toString()
+        }
+        if (updated.enableKeepAlive != currentValues.enableKeepAlive) {
+            changes["enableKeepAlive"] = updated.enableKeepAlive.toString()
         }
         if (updated.enableCorsProxy != currentValues.enableCorsProxy) {
             changes["enableCorsProxy"] = updated.enableCorsProxy.toString()
@@ -222,6 +245,9 @@ object TavernConfigManager {
         if (updated.enableDiscreetLogin != currentValues.enableDiscreetLogin) {
             changes["enableDiscreetLogin"] = updated.enableDiscreetLogin.toString()
         }
+        if (updated.sessionTimeout != currentValues.sessionTimeout) {
+            changes["sessionTimeout"] = updated.sessionTimeout.coerceIn(-1, 31536000).toString()
+        }
         if (updated.allowKeysExposure != currentValues.allowKeysExposure) {
             changes["allowKeysExposure"] = updated.allowKeysExposure.toString()
         }
@@ -237,6 +263,9 @@ object TavernConfigManager {
         if (cleanCap != currentValues.memoryCacheCapacity) {
             changes["performance.memoryCacheCapacity"] = quoteYamlString(cleanCap)
         }
+        if (updated.requestCompressionEnabled != currentValues.requestCompressionEnabled) {
+            changes["performance.requestCompression.enabled"] = updated.requestCompressionEnabled.toString()
+        }
         if (updated.thumbnailsEnabled != currentValues.thumbnailsEnabled) {
             changes["thumbnails.enabled"] = updated.thumbnailsEnabled.toString()
         }
@@ -249,6 +278,9 @@ object TavernConfigManager {
         }
 
         // 5. 自动备份
+        if (updated.allowFullDataBackup != currentValues.allowFullDataBackup) {
+            changes["backups.allowFullDataBackup"] = updated.allowFullDataBackup.toString()
+        }
         if (updated.numberOfBackups != currentValues.numberOfBackups) {
             changes["backups.common.numberOfBackups"] = updated.numberOfBackups.toString()
         }
@@ -260,6 +292,53 @@ object TavernConfigManager {
         }
         if (updated.chatBackupMaxTotal != currentValues.chatBackupMaxTotal) {
             changes["backups.chat.maxTotalBackups"] = updated.chatBackupMaxTotal.toString()
+        }
+
+        // 6. AI 接口专项
+        if (updated.claudeSystemPromptCache != currentValues.claudeSystemPromptCache) {
+            changes["claude.enableSystemPromptCache"] = updated.claudeSystemPromptCache.toString()
+        }
+        if (updated.claudeCachingAtDepth != currentValues.claudeCachingAtDepth) {
+            changes["claude.cachingAtDepth"] = updated.claudeCachingAtDepth.coerceIn(-1, 100).toString()
+        }
+        if (updated.claudeExtendedTtl != currentValues.claudeExtendedTtl) {
+            changes["claude.extendedTTL"] = updated.claudeExtendedTtl.toString()
+        }
+        if (updated.claudeAdaptiveThinking != currentValues.claudeAdaptiveThinking) {
+            changes["claude.enableAdaptiveThinking"] = updated.claudeAdaptiveThinking.toString()
+        }
+        if (updated.geminiApiVersion != currentValues.geminiApiVersion) {
+            val v = if (updated.geminiApiVersion == "v1alpha") "v1alpha" else "v1beta"
+            changes["gemini.apiVersion"] = quoteYamlString(v)
+        }
+        if (updated.geminiThoughtSignatures != currentValues.geminiThoughtSignatures) {
+            changes["gemini.thoughtSignatures"] = updated.geminiThoughtSignatures.toString()
+        }
+        if (updated.geminiSystemPromptCache != currentValues.geminiSystemPromptCache) {
+            changes["gemini.enableSystemPromptCache"] = updated.geminiSystemPromptCache.toString()
+        }
+        if (updated.openaiRandomizeUserId != currentValues.openaiRandomizeUserId) {
+            changes["openai.randomizeUserId"] = updated.openaiRandomizeUserId.toString()
+        }
+        if (updated.mistralEnablePrefix != currentValues.mistralEnablePrefix) {
+            changes["mistral.enablePrefix"] = updated.mistralEnablePrefix.toString()
+        }
+        if (updated.ollamaKeepAlive != currentValues.ollamaKeepAlive) {
+            changes["ollama.keepAlive"] = updated.ollamaKeepAlive.coerceIn(-1, 86400).toString()
+        }
+
+        // 7. 日志与系统
+        if (updated.loggingAccessLog != currentValues.loggingAccessLog) {
+            changes["logging.enableAccessLog"] = updated.loggingAccessLog.toString()
+        }
+        if (updated.loggingMinLevel != currentValues.loggingMinLevel) {
+            changes["logging.minLogLevel"] = updated.loggingMinLevel.coerceIn(0, 3).toString()
+        }
+        if (updated.skipContentCheck != currentValues.skipContentCheck) {
+            changes["skipContentCheck"] = updated.skipContentCheck.toString()
+        }
+        if (updated.enableDownloadableTokenizers != currentValues.enableDownloadableTokenizers) {
+            changes["enableDownloadableTokenizers"] = updated.enableDownloadableTokenizers.toString()
         }
 
         val patched = patchYamlLossless(currentRaw, changes)
@@ -275,7 +354,7 @@ object TavernConfigManager {
     }
 
     fun saveRaw(context: Context, rawYaml: String): Result<TavernConfigSnapshot> = runCatching {
-        validateBasicYaml(rawYaml)
+        validateYamlSyntax(rawYaml)
         val configFile = resolveConfigFile(context)
         writeAtomicWithBackup(configFile, rawYaml)
         val instancePort = RuntimeStore(context, "embedded").instance().port.takeIf { it in 1..65535 } ?: 18884
@@ -317,13 +396,137 @@ object TavernConfigManager {
         }
     }
 
-    private fun validateBasicYaml(rawYaml: String) {
-        require(rawYaml.isNotBlank()) { "配置内容不能为空" }
-        rawYaml.lines().forEachIndexed { idx, line ->
-            val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEachIndexed
-            require(!line.startsWith("\t")) { "第 ${idx + 1} 行包含制表符缩进，YAML 仅支持空格缩进" }
+    internal fun validateYamlSyntax(rawYaml: String) {
+        require(!rawYaml.contains('\u0000')) { "原始 YAML 包含非法空字符，未保存。" }
+        require(rawYaml.isNotBlank()) { "YAML 内容不能为空。" }
+
+        val lines = rawYaml.replace("\r\n", "\n").split("\n")
+        var inBlockScalar = false
+        var blockScalarIndent = 0
+        val flowStack = ArrayDeque<Char>()
+        val indentStack = ArrayDeque<Int>()
+        var hasAnyEntry = false
+
+        for (i in lines.indices) {
+            val lineNo = i + 1
+            val raw = lines[i]
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+
+            var indent = 0
+            for (ch in raw) {
+                when (ch) {
+                    ' ' -> indent++
+                    '\t' -> throw IllegalArgumentException("第 $lineNo 行使用了 Tab 缩进，YAML 仅支持空格缩进。")
+                    else -> break
+                }
+            }
+
+            if (inBlockScalar) {
+                if (indent > blockScalarIndent) continue
+                inBlockScalar = false
+            }
+            if (trimmed == "---" || trimmed == "...") continue
+
+            var inSingle = false
+            var inDouble = false
+            var c = indent
+            while (c < raw.length) {
+                val ch = raw[c]
+                if (inSingle) {
+                    if (ch == '\'') {
+                        if (c + 1 < raw.length && raw[c + 1] == '\'') {
+                            c += 2
+                            continue
+                        }
+                        inSingle = false
+                    }
+                    c++
+                    continue
+                }
+                if (inDouble) {
+                    if (ch == '\\' && c + 1 < raw.length) {
+                        c += 2
+                        continue
+                    } else if (ch == '"') {
+                        inDouble = false
+                    }
+                    c++
+                    continue
+                }
+                if (ch == '#' && (c == indent || raw[c - 1].isWhitespace())) break
+                when (ch) {
+                    '\'' -> inSingle = true
+                    '"' -> inDouble = true
+                    '[', '{' -> flowStack.addLast(ch)
+                    ']', '}' -> {
+                        val expected = if (ch == ']') '[' else '{'
+                        if (flowStack.isEmpty() || flowStack.last() != expected) {
+                            throw IllegalArgumentException("第 $lineNo 行存在多余或不匹配的闭合括号 '$ch'。")
+                        }
+                        flowStack.removeLast()
+                    }
+                }
+                c++
+            }
+            if (inSingle) throw IllegalArgumentException("第 $lineNo 行存在未闭合的单引号。")
+            if (inDouble) throw IllegalArgumentException("第 $lineNo 行存在未闭合的双引号。")
+
+            if (flowStack.isNotEmpty()) {
+                hasAnyEntry = true
+                continue
+            }
+
+            if (trimmed.startsWith("-")) {
+                if (trimmed.length > 1 && !trimmed[1].isWhitespace()) {
+                    throw IllegalArgumentException("第 $lineNo 行列表项 '-' 后必须有空格。")
+                }
+                hasAnyEntry = true
+                continue
+            }
+
+            // Must be a valid key: value line
+            var colonIdx = -1
+            inSingle = false
+            inDouble = false
+            for (k in indent until raw.length) {
+                val ch = raw[k]
+                if (ch == '\'' && !inDouble) inSingle = !inSingle
+                else if (ch == '"' && !inSingle && (k == indent || raw[k - 1] != '\\')) inDouble = !inDouble
+                else if (ch == ':' && !inSingle && !inDouble) {
+                    if (k + 1 == raw.length || raw[k + 1].isWhitespace()) {
+                        colonIdx = k
+                        break
+                    }
+                }
+            }
+            if (colonIdx <= indent) {
+                throw IllegalArgumentException("第 $lineNo 行语法无效：缺少冒号分隔符或键名为空。")
+            }
+            val keyPart = raw.substring(indent, colonIdx).trim()
+            if (keyPart.isEmpty()) {
+                throw IllegalArgumentException("第 $lineNo 行键名不能为空。")
+            }
+
+            while (indentStack.isNotEmpty() && indent < indentStack.last()) {
+                indentStack.removeLast()
+            }
+            if (indentStack.isEmpty() || indent > indentStack.last()) {
+                indentStack.addLast(indent)
+            }
+
+            val valuePart = splitValueAndComment(raw.substring(colonIdx + 1)).first.trim()
+            if (valuePart.startsWith("|") || valuePart.startsWith(">")) {
+                inBlockScalar = true
+                blockScalarIndent = indent
+            }
+            hasAnyEntry = true
         }
+
+        if (flowStack.isNotEmpty()) {
+            throw IllegalArgumentException("存在未闭合的括号 '${flowStack.last()}'。")
+        }
+        require(hasAnyEntry) { "YAML 中未检测到有效的配置项。" }
     }
 
     private fun splitValueAndComment(rest: String): Pair<String, String> {
@@ -387,14 +590,18 @@ object TavernConfigManager {
         } else {
             boolOf("enableExtensions", true)
         }
+        val gitBackendRaw = strOf("git.backend", "auto")
 
         return TavernConfigValues(
             extensionsEnabled = extEnabled,
             extensionsAutoUpdate = boolOf("extensions.autoUpdate", true),
+            extensionsModelsAutoDownload = boolOf("extensions.models.autoDownload", true),
             enableServerPlugins = boolOf("enableServerPlugins", false),
             enableServerPluginsAutoUpdate = boolOf("enableServerPluginsAutoUpdate", true),
+            gitBackend = if (gitBackendRaw in setOf("system", "builtin")) gitBackendRaw else "auto",
             port = intOf("port", defaultPort).coerceIn(1, 65535),
             listen = boolOf("listen", false),
+            enableKeepAlive = boolOf("enableKeepAlive", false),
             enableCorsProxy = boolOf("enableCorsProxy", false),
             requestProxyEnabled = boolOf("requestProxy.enabled", false),
             requestProxyUrl = strOf("requestProxy.url", ""),
@@ -408,17 +615,34 @@ object TavernConfigManager {
             basicAuthPassword = strOf("basicAuthUser.password", "password"),
             enableUserAccounts = boolOf("enableUserAccounts", false),
             enableDiscreetLogin = boolOf("enableDiscreetLogin", false),
+            sessionTimeout = intOf("sessionTimeout", -1).coerceIn(-1, 31536000),
             allowKeysExposure = boolOf("allowKeysExposure", false),
             lazyLoadCharacters = boolOf("performance.lazyLoadCharacters", false),
             useDiskCache = boolOf("performance.useDiskCache", true),
             memoryCacheCapacity = strOf("performance.memoryCacheCapacity", "100mb"),
+            requestCompressionEnabled = boolOf("performance.requestCompression.enabled", false),
             thumbnailsEnabled = boolOf("thumbnails.enabled", true),
             thumbnailsQuality = intOf("thumbnails.quality", 95).coerceIn(1, 100),
             thumbnailsFormat = if (strOf("thumbnails.format", "jpg") == "png") "png" else "jpg",
+            allowFullDataBackup = boolOf("backups.allowFullDataBackup", true),
             numberOfBackups = intOf("backups.common.numberOfBackups", 50).coerceAtLeast(0),
             chatBackupEnabled = boolOf("backups.chat.enabled", true),
             chatBackupCheckIntegrity = boolOf("backups.chat.checkIntegrity", true),
             chatBackupMaxTotal = intOf("backups.chat.maxTotalBackups", -1).coerceIn(-1, 10000),
+            claudeSystemPromptCache = boolOf("claude.enableSystemPromptCache", false),
+            claudeCachingAtDepth = intOf("claude.cachingAtDepth", -1).coerceIn(-1, 100),
+            claudeExtendedTtl = boolOf("claude.extendedTTL", false),
+            claudeAdaptiveThinking = boolOf("claude.enableAdaptiveThinking", false),
+            geminiApiVersion = if (strOf("gemini.apiVersion", "v1beta") == "v1alpha") "v1alpha" else "v1beta",
+            geminiThoughtSignatures = boolOf("gemini.thoughtSignatures", true),
+            geminiSystemPromptCache = boolOf("gemini.enableSystemPromptCache", false),
+            openaiRandomizeUserId = boolOf("openai.randomizeUserId", false),
+            mistralEnablePrefix = boolOf("mistral.enablePrefix", false),
+            ollamaKeepAlive = intOf("ollama.keepAlive", -1).coerceIn(-1, 86400),
+            loggingAccessLog = boolOf("logging.enableAccessLog", true),
+            loggingMinLevel = intOf("logging.minLogLevel", 0).coerceIn(0, 3),
+            skipContentCheck = boolOf("skipContentCheck", false),
+            enableDownloadableTokenizers = boolOf("enableDownloadableTokenizers", true),
         )
     }
 
@@ -460,7 +684,6 @@ object TavernConfigManager {
             }
         }
 
-        // Insert any remaining missing keys into existing parent blocks or append cleanly.
         for ((path, value) in remaining) {
             insertMissingKey(lines, path.split("."), value)
         }

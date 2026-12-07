@@ -70,7 +70,7 @@ struct ParsedKeyLine {
     bool valid{false};
     std::size_t indent{0};
     std::string key;
-    std::string value;           // trimmed value without inline comment
+    std::string value;            // trimmed value without inline comment
     std::string trailing_comment; // leading whitespace + "#..."
 };
 
@@ -80,12 +80,24 @@ ParsedKeyLine parse_key_line(std::string_view line) {
     if (indent >= line.size() || line[indent] == '#' || line[indent] == '-') {
         return res;
     }
-    const std::size_t colon = line.find(':', indent);
-    if (colon == std::string_view::npos || colon == indent) {
-        return res;
+    // Find the key's separating colon outside quotes.
+    bool in_s = false;
+    bool in_d = false;
+    std::size_t colon = std::string_view::npos;
+    for (std::size_t i = indent; i < line.size(); ++i) {
+        const char ch = line[i];
+        if (ch == '\'' && !in_d) {
+            in_s = !in_s;
+        } else if (ch == '"' && !in_s && (i == indent || line[i - 1] != '\\')) {
+            in_d = !in_d;
+        } else if (ch == ':' && !in_s && !in_d) {
+            if (i + 1 == line.size() || line[i + 1] == ' ' || line[i + 1] == '\t') {
+                colon = i;
+                break;
+            }
+        }
     }
-    // In YAML, a key's colon must be followed by end-of-line or whitespace.
-    if (colon + 1 < line.size() && line[colon + 1] != ' ' && line[colon + 1] != '\t') {
+    if (colon == std::string_view::npos || colon == indent) {
         return res;
     }
     res.valid = true;
@@ -93,7 +105,6 @@ ParsedKeyLine parse_key_line(std::string_view line) {
     res.key = std::string(trim_sv(line.substr(indent, colon - indent)));
 
     std::string_view rest = (colon + 1 < line.size()) ? line.substr(colon + 1) : std::string_view{};
-    // Split inline comment outside quotes.
     bool in_single = false;
     bool in_double = false;
     std::size_t comment_pos = std::string_view::npos;
@@ -101,10 +112,9 @@ ParsedKeyLine parse_key_line(std::string_view line) {
         const char ch = rest[i];
         if (ch == '\'' && !in_double) {
             in_single = !in_single;
-        } else if (ch == '"' && !in_single) {
+        } else if (ch == '"' && !in_single && (i == 0 || rest[i - 1] != '\\')) {
             in_double = !in_double;
-        } else if (ch == '#' && !in_single && !in_double) {
-            // Preserve whitespace right before '#'
+        } else if (ch == '#' && !in_single && !in_double && (i == 0 || rest[i - 1] == ' ' || rest[i - 1] == '\t')) {
             std::size_t ws = i;
             while (ws > 0 && (rest[ws - 1] == ' ' || rest[ws - 1] == '\t')) --ws;
             comment_pos = ws;
@@ -169,12 +179,10 @@ bool parse_int_value(std::string_view raw, int& out) {
     return false;
 }
 
-// Finds the line index matching a YAML key path (e.g. {"backups", "common", "numberOfBackups"}).
-// Also returns the last line belonging to each matched ancestor section so missing keys can be inserted cleanly.
 struct LookupResult {
     int line_index{-1};
-    int matched_depth{0};        // how many path segments matched (0..path.size())
-    int section_end_index{-1};   // index to insert after if not found
+    int matched_depth{0};
+    int section_end_index{-1};
     std::size_t section_indent{0};
 };
 
@@ -193,7 +201,6 @@ LookupResult find_yaml_path(const std::vector<LineRecord>& lines,
         }
         stack.push_back({parsed.indent, parsed.key});
 
-        // Check how many prefix segments match `path`.
         int depth = 0;
         while (depth < static_cast<int>(path.size()) && depth < static_cast<int>(stack.size()) &&
                stack[static_cast<std::size_t>(depth)].second == path[static_cast<std::size_t>(depth)]) {
@@ -235,7 +242,6 @@ void set_yaml_value(std::vector<LineRecord>& lines,
         return;
     }
 
-    // Insert missing path segments under the deepest matched ancestor, or append at end.
     std::vector<LineRecord> to_insert;
     std::size_t base_indent = (found.matched_depth > 0) ? (found.section_indent + 2) : 0;
     for (int d = found.matched_depth; d < static_cast<int>(path.size()); ++d) {
@@ -311,8 +317,6 @@ bool write_file_atomic_with_backup(const std::filesystem::path& config_path,
     ec.clear();
     fs::rename(tmp_path, config_path, ec);
     if (ec) {
-        // On Windows, fs::rename may fail if destination is locked or exists on some filesystems;
-        // fallback to overwrite copy + remove tmp.
         std::error_code copy_ec;
         fs::copy_file(tmp_path, config_path, fs::copy_options::overwrite_existing, copy_ec);
         std::error_code rm_ec;
@@ -325,7 +329,181 @@ bool write_file_atomic_with_backup(const std::filesystem::path& config_path,
     return true;
 }
 
+bool is_block_scalar_indicator(std::string_view value) {
+    if (value.empty()) return false;
+    const char first = value.front();
+    return first == '|' || first == '>';
+}
+
 }  // namespace
+
+bool validate_tavern_config_yaml(const std::string& raw_text, std::string* error) {
+    if (raw_text.find('\0') != std::string::npos) {
+        if (error) *error = "原始 YAML 包含非法空字符，未保存。";
+        return false;
+    }
+    if (trim_sv(raw_text).empty()) {
+        if (error) *error = "YAML 内容不能为空。";
+        return false;
+    }
+
+    const auto lines = split_lines(raw_text);
+    bool in_block_scalar = false;
+    std::size_t block_scalar_indent = 0;
+    std::vector<char> flow_stack;  // tracks '[' and '{' across lines
+    std::vector<std::size_t> indent_stack;
+    bool has_any_entry = false;
+
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const std::size_t line_no = i + 1;
+        const std::string& raw = lines[i].text;
+        const std::string_view trimmed = trim_sv(raw);
+
+        // Blank lines or full-line comments
+        if (trimmed.empty() || trimmed.front() == '#') {
+            continue;
+        }
+
+        // Check leading tabs
+        std::size_t indent = 0;
+        for (char ch : raw) {
+            if (ch == ' ') {
+                ++indent;
+            } else if (ch == '\t') {
+                if (error) {
+                    *error = "第 " + std::to_string(line_no) + " 行使用了 Tab 缩进，YAML 仅支持空格缩进。";
+                }
+                return false;
+            } else {
+                break;
+            }
+        }
+
+        // Inside a YAML block scalar (| or >), lines indented deeper than parent are literal text.
+        if (in_block_scalar) {
+            if (indent > block_scalar_indent) {
+                continue;
+            }
+            in_block_scalar = false;
+        }
+
+        if (trimmed == "---" || trimmed == "...") {
+            continue;
+        }
+
+        // Scan quotes and flow brackets outside comments on this line.
+        bool in_single = false;
+        bool in_double = false;
+        for (std::size_t c = indent; c < raw.size(); ++c) {
+            const char ch = raw[c];
+            if (in_single) {
+                if (ch == '\'') {
+                    if (c + 1 < raw.size() && raw[c + 1] == '\'') {
+                        ++c;  // escaped single quote ''
+                    } else {
+                        in_single = false;
+                    }
+                }
+                continue;
+            }
+            if (in_double) {
+                if (ch == '\\' && c + 1 < raw.size()) {
+                    ++c;
+                } else if (ch == '"') {
+                    in_double = false;
+                }
+                continue;
+            }
+            if (ch == '#' && (c == indent || raw[c - 1] == ' ' || raw[c - 1] == '\t')) {
+                break;  // rest of line is comment
+            }
+            if (ch == '\'') {
+                in_single = true;
+            } else if (ch == '"') {
+                in_double = true;
+            } else if (ch == '[' || ch == '{') {
+                flow_stack.push_back(ch);
+            } else if (ch == ']' || ch == '}') {
+                const char expected = (ch == ']') ? '[' : '{';
+                if (flow_stack.empty() || flow_stack.back() != expected) {
+                    if (error) {
+                        *error = "第 " + std::to_string(line_no) + " 行存在多余或不匹配的闭合括号 '" +
+                                 std::string(1, ch) + "'。";
+                    }
+                    return false;
+                }
+                flow_stack.pop_back();
+            }
+        }
+        if (in_single) {
+            if (error) *error = "第 " + std::to_string(line_no) + " 行存在未闭合的单引号。";
+            return false;
+        }
+        if (in_double) {
+            if (error) *error = "第 " + std::to_string(line_no) + " 行存在未闭合的双引号。";
+            return false;
+        }
+
+        // If we are inside an open multiline flow collection ([...] or {...}), skip block key/list grammar.
+        if (!flow_stack.empty()) {
+            has_any_entry = true;
+            continue;
+        }
+
+        // Block sequence item: "-" or "- ..."
+        if (trimmed.front() == '-') {
+            if (trimmed.size() > 1 && trimmed[1] != ' ' && trimmed[1] != '\t') {
+                if (error) {
+                    *error = "第 " + std::to_string(line_no) + " 行列表项 '-' 后必须有空格。";
+                }
+                return false;
+            }
+            has_any_entry = true;
+            continue;
+        }
+
+        // Otherwise, must be a valid mapping line ("key:" or "key: value").
+        const ParsedKeyLine parsed = parse_key_line(raw);
+        if (!parsed.valid || parsed.key.empty()) {
+            if (error) {
+                *error = "第 " + std::to_string(line_no) + " 行语法无效：缺少冒号分隔符或键名为空。";
+            }
+            return false;
+        }
+
+        // Verify dedent lands on a previously seen indentation level (or 0).
+        while (!indent_stack.empty() && indent < indent_stack.back()) {
+            indent_stack.pop_back();
+        }
+        if (!indent_stack.empty() && indent != indent_stack.back() && indent < indent_stack.back()) {
+            if (error) {
+                *error = "第 " + std::to_string(line_no) + " 行缩进层级与上下文不对齐。";
+            }
+            return false;
+        }
+        if (indent_stack.empty() || indent > indent_stack.back()) {
+            indent_stack.push_back(indent);
+        }
+
+        if (is_block_scalar_indicator(parsed.value)) {
+            in_block_scalar = true;
+            block_scalar_indent = indent;
+        }
+        has_any_entry = true;
+    }
+
+    if (!flow_stack.empty()) {
+        if (error) {
+            *error = std::string("存在未闭合的括号 '") + flow_stack.back() + "'。";
+        }
+        return false;
+    }
+    if (!has_any_entry) {
+        if (error) *error = "YAML 中未检测到有效的配置项。";
+        return false;
+    }
+    return true;
+}
 
 TavernConfigLoadResult load_tavern_config(const std::filesystem::path& config_path) {
     TavernConfigLoadResult result;
@@ -382,13 +560,19 @@ TavernConfigLoadResult load_tavern_config(const std::filesystem::path& config_pa
         return false;
     };
 
-    // 1. 扩展与插件 (modern ST uses extensions.enabled; fallback to legacy enableExtensions)
+    // 1. 扩展与插件
     if (!read_bool({"extensions", "enabled"}, result.values.extensions_enabled)) {
         read_bool({"enableExtensions"}, result.values.extensions_enabled);
     }
     read_bool({"extensions", "autoUpdate"}, result.values.extensions_auto_update);
+    read_bool({"extensions", "models", "autoDownload"}, result.values.extensions_models_auto_download);
     read_bool({"enableServerPlugins"}, result.values.enable_server_plugins);
     read_bool({"enableServerPluginsAutoUpdate"}, result.values.enable_server_plugins_auto_update);
+    if (read_string({"git", "backend"}, result.values.git_backend)) {
+        if (result.values.git_backend != "system" && result.values.git_backend != "builtin") {
+            result.values.git_backend = "auto";
+        }
+    }
 
     // 2. 访问与网络
     read_int({"port"}, result.values.port, 1, 65535);
@@ -396,6 +580,7 @@ TavernConfigLoadResult load_tavern_config(const std::filesystem::path& config_pa
     if (!read_bool({"browserLaunch", "enabled"}, result.values.browser_launch_enabled)) {
         read_bool({"autorun"}, result.values.browser_launch_enabled);
     }
+    read_bool({"enableKeepAlive"}, result.values.enable_keep_alive);
     read_bool({"enableCorsProxy"}, result.values.enable_cors_proxy);
     read_bool({"requestProxy", "enabled"}, result.values.request_proxy_enabled);
     read_string({"requestProxy", "url"}, result.values.request_proxy_url);
@@ -411,12 +596,14 @@ TavernConfigLoadResult load_tavern_config(const std::filesystem::path& config_pa
     read_string({"basicAuthUser", "password"}, result.values.basic_auth_password);
     read_bool({"enableUserAccounts"}, result.values.enable_user_accounts);
     read_bool({"enableDiscreetLogin"}, result.values.enable_discreet_login);
+    read_int({"sessionTimeout"}, result.values.session_timeout, -1, 31536000);
     read_bool({"allowKeysExposure"}, result.values.allow_keys_exposure);
 
     // 4. 性能与缩略图
     read_bool({"performance", "lazyLoadCharacters"}, result.values.lazy_load_characters);
     read_bool({"performance", "useDiskCache"}, result.values.use_disk_cache);
     read_string({"performance", "memoryCacheCapacity"}, result.values.memory_cache_capacity);
+    read_bool({"performance", "requestCompression", "enabled"}, result.values.request_compression_enabled);
     read_bool({"thumbnails", "enabled"}, result.values.thumbnails_enabled);
     read_int({"thumbnails", "quality"}, result.values.thumbnails_quality, 1, 100);
     if (read_string({"thumbnails", "format"}, result.values.thumbnails_format)) {
@@ -426,10 +613,33 @@ TavernConfigLoadResult load_tavern_config(const std::filesystem::path& config_pa
     }
 
     // 5. 自动备份
+    read_bool({"backups", "allowFullDataBackup"}, result.values.allow_full_data_backup);
     read_int({"backups", "common", "numberOfBackups"}, result.values.number_of_backups, 0, 1000);
     read_bool({"backups", "chat", "enabled"}, result.values.chat_backup_enabled);
     read_bool({"backups", "chat", "checkIntegrity"}, result.values.chat_backup_check_integrity);
     read_int({"backups", "chat", "maxTotalBackups"}, result.values.chat_backup_max_total, -1, 10000);
+
+    // 6. AI 接口专项
+    read_bool({"claude", "enableSystemPromptCache"}, result.values.claude_system_prompt_cache);
+    read_int({"claude", "cachingAtDepth"}, result.values.claude_caching_at_depth, -1, 100);
+    read_bool({"claude", "extendedTTL"}, result.values.claude_extended_ttl);
+    read_bool({"claude", "enableAdaptiveThinking"}, result.values.claude_adaptive_thinking);
+    if (read_string({"gemini", "apiVersion"}, result.values.gemini_api_version)) {
+        if (result.values.gemini_api_version != "v1alpha") {
+            result.values.gemini_api_version = "v1beta";
+        }
+    }
+    read_bool({"gemini", "thoughtSignatures"}, result.values.gemini_thought_signatures);
+    read_bool({"gemini", "enableSystemPromptCache"}, result.values.gemini_system_prompt_cache);
+    read_bool({"openai", "randomizeUserId"}, result.values.openai_randomize_user_id);
+    read_bool({"mistral", "enablePrefix"}, result.values.mistral_enable_prefix);
+    read_int({"ollama", "keepAlive"}, result.values.ollama_keep_alive, -1, 86400);
+
+    // 7. 日志与系统
+    read_bool({"logging", "enableAccessLog"}, result.values.logging_access_log);
+    read_int({"logging", "minLogLevel"}, result.values.logging_min_level, 0, 3);
+    read_bool({"skipContentCheck"}, result.values.skip_content_check);
+    read_bool({"enableDownloadableTokenizers"}, result.values.enable_downloadable_tokenizers);
 
     return result;
 }
@@ -454,12 +664,21 @@ std::string patch_tavern_config_yaml(const std::string& raw_text,
     if (baseline.extensions_auto_update != updated.extensions_auto_update) {
         set_yaml_value(lines, {"extensions", "autoUpdate"}, bool_str(updated.extensions_auto_update), nl);
     }
+    if (baseline.extensions_models_auto_download != updated.extensions_models_auto_download) {
+        set_yaml_value(lines, {"extensions", "models", "autoDownload"},
+                       bool_str(updated.extensions_models_auto_download), nl);
+    }
     if (baseline.enable_server_plugins != updated.enable_server_plugins) {
         set_yaml_value(lines, {"enableServerPlugins"}, bool_str(updated.enable_server_plugins), nl);
     }
     if (baseline.enable_server_plugins_auto_update != updated.enable_server_plugins_auto_update) {
         set_yaml_value(lines, {"enableServerPluginsAutoUpdate"},
                        bool_str(updated.enable_server_plugins_auto_update), nl);
+    }
+    if (baseline.git_backend != updated.git_backend) {
+        const std::string val = (updated.git_backend == "system" || updated.git_backend == "builtin")
+                                    ? updated.git_backend : "auto";
+        set_yaml_value(lines, {"git", "backend"}, val, nl);
     }
 
     // 2. 访问与网络
@@ -476,6 +695,9 @@ std::string patch_tavern_config_yaml(const std::string& raw_text,
         } else {
             set_yaml_value(lines, {"autorun"}, bool_str(updated.browser_launch_enabled), nl);
         }
+    }
+    if (baseline.enable_keep_alive != updated.enable_keep_alive) {
+        set_yaml_value(lines, {"enableKeepAlive"}, bool_str(updated.enable_keep_alive), nl);
     }
     if (baseline.enable_cors_proxy != updated.enable_cors_proxy) {
         set_yaml_value(lines, {"enableCorsProxy"}, bool_str(updated.enable_cors_proxy), nl);
@@ -518,6 +740,10 @@ std::string patch_tavern_config_yaml(const std::string& raw_text,
     if (baseline.enable_discreet_login != updated.enable_discreet_login) {
         set_yaml_value(lines, {"enableDiscreetLogin"}, bool_str(updated.enable_discreet_login), nl);
     }
+    if (baseline.session_timeout != updated.session_timeout) {
+        set_yaml_value(lines, {"sessionTimeout"},
+                       std::to_string(std::clamp(updated.session_timeout, -1, 31536000)), nl);
+    }
     if (baseline.allow_keys_exposure != updated.allow_keys_exposure) {
         set_yaml_value(lines, {"allowKeysExposure"}, bool_str(updated.allow_keys_exposure), nl);
     }
@@ -535,6 +761,10 @@ std::string patch_tavern_config_yaml(const std::string& raw_text,
         set_yaml_value(lines, {"performance", "memoryCacheCapacity"},
                        format_yaml_string(updated.memory_cache_capacity), nl);
     }
+    if (baseline.request_compression_enabled != updated.request_compression_enabled) {
+        set_yaml_value(lines, {"performance", "requestCompression", "enabled"},
+                       bool_str(updated.request_compression_enabled), nl);
+    }
     if (baseline.thumbnails_enabled != updated.thumbnails_enabled) {
         set_yaml_value(lines, {"thumbnails", "enabled"}, bool_str(updated.thumbnails_enabled), nl);
     }
@@ -548,6 +778,10 @@ std::string patch_tavern_config_yaml(const std::string& raw_text,
     }
 
     // 5. 自动备份
+    if (baseline.allow_full_data_backup != updated.allow_full_data_backup) {
+        set_yaml_value(lines, {"backups", "allowFullDataBackup"},
+                       bool_str(updated.allow_full_data_backup), nl);
+    }
     if (baseline.number_of_backups != updated.number_of_backups) {
         set_yaml_value(lines, {"backups", "common", "numberOfBackups"},
                        std::to_string(std::clamp(updated.number_of_backups, 0, 1000)), nl);
@@ -563,6 +797,62 @@ std::string patch_tavern_config_yaml(const std::string& raw_text,
     if (baseline.chat_backup_max_total != updated.chat_backup_max_total) {
         set_yaml_value(lines, {"backups", "chat", "maxTotalBackups"},
                        std::to_string(std::clamp(updated.chat_backup_max_total, -1, 10000)), nl);
+    }
+
+    // 6. AI 接口专项
+    if (baseline.claude_system_prompt_cache != updated.claude_system_prompt_cache) {
+        set_yaml_value(lines, {"claude", "enableSystemPromptCache"},
+                       bool_str(updated.claude_system_prompt_cache), nl);
+    }
+    if (baseline.claude_caching_at_depth != updated.claude_caching_at_depth) {
+        set_yaml_value(lines, {"claude", "cachingAtDepth"},
+                       std::to_string(std::clamp(updated.claude_caching_at_depth, -1, 100)), nl);
+    }
+    if (baseline.claude_extended_ttl != updated.claude_extended_ttl) {
+        set_yaml_value(lines, {"claude", "extendedTTL"}, bool_str(updated.claude_extended_ttl), nl);
+    }
+    if (baseline.claude_adaptive_thinking != updated.claude_adaptive_thinking) {
+        set_yaml_value(lines, {"claude", "enableAdaptiveThinking"},
+                       bool_str(updated.claude_adaptive_thinking), nl);
+    }
+    if (baseline.gemini_api_version != updated.gemini_api_version) {
+        set_yaml_value(lines, {"gemini", "apiVersion"},
+                       format_yaml_string(updated.gemini_api_version == "v1alpha" ? "v1alpha" : "v1beta"), nl);
+    }
+    if (baseline.gemini_thought_signatures != updated.gemini_thought_signatures) {
+        set_yaml_value(lines, {"gemini", "thoughtSignatures"},
+                       bool_str(updated.gemini_thought_signatures), nl);
+    }
+    if (baseline.gemini_system_prompt_cache != updated.gemini_system_prompt_cache) {
+        set_yaml_value(lines, {"gemini", "enableSystemPromptCache"},
+                       bool_str(updated.gemini_system_prompt_cache), nl);
+    }
+    if (baseline.openai_randomize_user_id != updated.openai_randomize_user_id) {
+        set_yaml_value(lines, {"openai", "randomizeUserId"},
+                       bool_str(updated.openai_randomize_user_id), nl);
+    }
+    if (baseline.mistral_enable_prefix != updated.mistral_enable_prefix) {
+        set_yaml_value(lines, {"mistral", "enablePrefix"}, bool_str(updated.mistral_enable_prefix), nl);
+    }
+    if (baseline.ollama_keep_alive != updated.ollama_keep_alive) {
+        set_yaml_value(lines, {"ollama", "keepAlive"},
+                       std::to_string(std::clamp(updated.ollama_keep_alive, -1, 86400)), nl);
+    }
+
+    // 7. 日志与系统
+    if (baseline.logging_access_log != updated.logging_access_log) {
+        set_yaml_value(lines, {"logging", "enableAccessLog"}, bool_str(updated.logging_access_log), nl);
+    }
+    if (baseline.logging_min_level != updated.logging_min_level) {
+        set_yaml_value(lines, {"logging", "minLogLevel"},
+                       std::to_string(std::clamp(updated.logging_min_level, 0, 3)), nl);
+    }
+    if (baseline.skip_content_check != updated.skip_content_check) {
+        set_yaml_value(lines, {"skipContentCheck"}, bool_str(updated.skip_content_check), nl);
+    }
+    if (baseline.enable_downloadable_tokenizers != updated.enable_downloadable_tokenizers) {
+        set_yaml_value(lines, {"enableDownloadableTokenizers"},
+                       bool_str(updated.enable_downloadable_tokenizers), nl);
     }
 
     return join_lines(lines);
@@ -584,24 +874,8 @@ bool save_tavern_config(const std::filesystem::path& config_path,
 bool save_tavern_config_raw(const std::filesystem::path& config_path,
                             const std::string& raw_text,
                             std::string* error) {
-    if (raw_text.find('\0') != std::string::npos) {
-        if (error) *error = "原始 YAML 包含非法空字符，未保存。";
+    if (!validate_tavern_config_yaml(raw_text, error)) {
         return false;
-    }
-    // Lightweight syntax check: reject tab indentation at line start (YAML disallows tabs for indentation).
-    const auto lines = split_lines(raw_text);
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        const std::string& line = lines[i].text;
-        for (char ch : line) {
-            if (ch == ' ') continue;
-            if (ch == '\t') {
-                if (error) {
-                    *error = "第 " + std::to_string(i + 1) + " 行使用了 Tab 缩进，YAML 仅支持空格缩进。";
-                }
-                return false;
-            }
-            break;
-        }
     }
     return write_file_atomic_with_backup(config_path, raw_text, error);
 }

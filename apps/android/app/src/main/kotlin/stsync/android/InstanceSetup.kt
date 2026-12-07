@@ -969,21 +969,32 @@ class AndroidSetupManager(private val context: Context) {
     }
 
     private suspend fun download(id: String, address: String, destination: File) {
-        val connection = URL(address).openConnection() as HttpURLConnection
+        val parsedUrl = URL(address)
+        require(parsedUrl.protocol == "https") { "下载地址必须使用 HTTPS" }
+        update(id, "downloading", "download", "正在连接 ${parsedUrl.host}…")
+        val connection = parsedUrl.openConnection() as HttpURLConnection
         connection.connectTimeout = 20_000
         connection.readTimeout = 45_000
-        require(URL(address).protocol == "https") { "下载地址必须使用 HTTPS" }
         connection.instanceFollowRedirects = true
         connection.setRequestProperty("User-Agent", "ST-Sync/0.1 Android")
         connection.setRequestProperty("Accept", "application/zip, application/json")
         try {
-            require(connection.responseCode == 200) { "下载失败，HTTP ${connection.responseCode}" }
+            val statusCode = connection.responseCode
+            require(statusCode == 200) { "下载失败，HTTP $statusCode" }
             val length = connection.contentLengthLong
             if (length > 2L * 1024 * 1024 * 1024) error("下载文件超过 2 GiB 限制")
+            update(
+                id,
+                "downloading",
+                "download",
+                if (length > 0) "已连接，准备下载（共 ${NativeInbox.formatBytes(length)}）…" else "已连接，正在接收数据…",
+            )
             connection.inputStream.use { input -> FileOutputStream(destination).use { output ->
                 val buffer = ByteArray(128 * 1024)
                 var received = 0L
-                var nextUpdate = System.nanoTime()
+                var lastSampleBytes = 0L
+                var lastSampleNs = System.nanoTime()
+                var nextUpdate = lastSampleNs
                 while (true) {
                     coroutineContext.ensureActive()
                     checkCancelled(id)
@@ -992,14 +1003,26 @@ class AndroidSetupManager(private val context: Context) {
                     received += count
                     require(received <= 2L * 1024 * 1024 * 1024) { "下载文件超过 2 GiB 限制" }
                     output.write(buffer, 0, count)
-                    if (System.nanoTime() >= nextUpdate) {
-                        val progress = if (length > 0) "${NativeInbox.formatBytes(received)} / ${NativeInbox.formatBytes(length)}" else NativeInbox.formatBytes(received)
-                        update(id, "downloading", "download", "正在下载 $progress")
-                        nextUpdate = System.nanoTime() + 500_000_000L
+                    val now = System.nanoTime()
+                    if (now >= nextUpdate) {
+                        val dtSec = ((now - lastSampleNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+                        val speedBps = ((received - lastSampleBytes) / dtSec).toLong().coerceAtLeast(0L)
+                        lastSampleBytes = received
+                        lastSampleNs = now
+                        val speedText = if (speedBps > 0L) "，${NativeInbox.formatBytes(speedBps)}/s" else ""
+                        val detail = if (length > 0) {
+                            val pct = ((received * 100L) / length).toInt().coerceIn(0, 100)
+                            "正在下载：${NativeInbox.formatBytes(received)} / ${NativeInbox.formatBytes(length)}（${pct}%${speedText}）"
+                        } else {
+                            "正在下载：${NativeInbox.formatBytes(received)}${if (speedText.isNotEmpty()) "（${NativeInbox.formatBytes(speedBps)}/s）" else ""}"
+                        }
+                        update(id, "downloading", "download", detail)
+                        nextUpdate = now + 250_000_000L
                     }
                 }
                 require(length < 0 || received == length) { "下载未完成，请重试" }
                 output.fd.sync()
+                update(id, "downloading", "download", "下载完成（${NativeInbox.formatBytes(received)}），正在校验…")
             } }
         } finally { connection.disconnect() }
     }
@@ -1022,11 +1045,17 @@ class AndroidSetupManager(private val context: Context) {
         val prefix = arrayOfNulls<String>(1)
         var count = 0
         var expanded = 0L
-        ZipInputStream(archive.inputStream().buffered()).use { zip ->
-            while (true) {
+        var nextUpdate = System.nanoTime()
+        java.util.zip.ZipFile(archive).use { zip ->
+            val totalEntries = zip.size().coerceAtLeast(1)
+            update(id, "importing", "extract", "正在解压源码：0 / $totalEntries 个文件（0%）")
+            val entries = zip.entries()
+            var processed = 0
+            while (entries.hasMoreElements()) {
                 coroutineContext.ensureActive()
                 checkCancelled(id)
-                val entry = zip.nextEntry ?: break
+                val entry = entries.nextElement()
+                processed++
                 val raw = entry.name.replace('\\', '/')
                 require(!raw.startsWith('/') && !raw.contains('\u0000') && raw.split('/').none { it == ".." }) { "压缩包包含越界路径" }
                 val components = raw.split('/').filter { it.isNotEmpty() }
@@ -1040,20 +1069,32 @@ class AndroidSetupManager(private val context: Context) {
                 if (entry.isDirectory) out.mkdirs() else {
                     require(++count <= MAX_IMPORT_FILES) { "源码文件数量超过限制" }
                     out.parentFile?.mkdirs()
-                    FileOutputStream(out).use { output ->
-                        val buffer = ByteArray(128 * 1024)
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            checkCancelled(id)
-                            val read = zip.read(buffer)
-                            if (read < 0) break
-                            expanded += read
-                            require(expanded <= MAX_IMPORT_BYTES) { "解压内容超过 20 GiB 限制" }
-                            output.write(buffer, 0, read)
+                    zip.getInputStream(entry).use { input ->
+                        FileOutputStream(out).use { output ->
+                            val buffer = ByteArray(128 * 1024)
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                checkCancelled(id)
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                expanded += read
+                                require(expanded <= MAX_IMPORT_BYTES) { "解压内容超过 20 GiB 限制" }
+                                output.write(buffer, 0, read)
+                            }
                         }
                     }
                 }
-                if (count % 256 == 0) update(id, "importing", "extract", "已展开 $count 个文件")
+                val now = System.nanoTime()
+                if (now >= nextUpdate || processed == totalEntries) {
+                    val pct = ((processed * 100L) / totalEntries).toInt().coerceIn(0, 100)
+                    update(
+                        id,
+                        "importing",
+                        "extract",
+                        "正在解压源码：$count / $totalEntries 个文件（${pct}%，${NativeInbox.formatBytes(expanded)}）",
+                    )
+                    nextUpdate = now + 250_000_000L
+                }
             }
         }
         require(count > 0) { "下载内容为空" }

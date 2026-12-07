@@ -833,6 +833,10 @@ void InstallPage::buildConfigSubpage() {
     m_cfgExtensionsAutoUpdate = new Switch(extCard);
     extBody->addWidget(configSettingRow(QStringLiteral("扩展自动更新"),
                                         QStringLiteral("extensions.autoUpdate"), m_cfgExtensionsAutoUpdate, extCard));
+    m_cfgExtensionsModelsAutoDownload = new Switch(extCard);
+    extBody->addWidget(configSettingRow(QStringLiteral("自动下载扩展模型"),
+                                        QStringLiteral("extensions.models.autoDownload"),
+                                        m_cfgExtensionsModelsAutoDownload, extCard));
     m_cfgEnableServerPlugins = new Switch(extCard);
     extBody->addWidget(configSettingRow(QStringLiteral("启用服务端插件"),
                                         QStringLiteral("enableServerPlugins"), m_cfgEnableServerPlugins, extCard));
@@ -840,6 +844,12 @@ void InstallPage::buildConfigSubpage() {
     extBody->addWidget(configSettingRow(QStringLiteral("服务端插件自动更新"),
                                         QStringLiteral("enableServerPluginsAutoUpdate"),
                                         m_cfgEnableServerPluginsAutoUpdate, extCard));
+    m_cfgGitBackend = new SegmentedControl(extCard);
+    m_cfgGitBackend->addSegment(QStringLiteral("自动"));
+    m_cfgGitBackend->addSegment(QStringLiteral("系统 Git"));
+    m_cfgGitBackend->addSegment(QStringLiteral("内置"));
+    extBody->addWidget(configSettingRow(QStringLiteral("扩展 Git 后端"),
+                                        QStringLiteral("git.backend"), m_cfgGitBackend, extCard));
     content->insertWidget(qMax(0, content->count() - 1), extCard);
 
     // 2. 访问与网络（本机运行项）
@@ -858,6 +868,9 @@ void InstallPage::buildConfigSubpage() {
     m_cfgBrowserLaunchEnabled = new Switch(netCard);
     netBody->addWidget(configSettingRow(QStringLiteral("启动时自动打开浏览器"),
                                         QStringLiteral("browserLaunch.enabled"), m_cfgBrowserLaunchEnabled, netCard));
+    m_cfgEnableKeepAlive = new Switch(netCard);
+    netBody->addWidget(configSettingRow(QStringLiteral("启用 HTTP Keep-Alive"),
+                                        QStringLiteral("enableKeepAlive"), m_cfgEnableKeepAlive, netCard));
     m_cfgEnableCorsProxy = new Switch(netCard);
     netBody->addWidget(configSettingRow(QStringLiteral("启用 CORS 代理"),
                                         QStringLiteral("enableCorsProxy"), m_cfgEnableCorsProxy, netCard));
@@ -927,6 +940,10 @@ void InstallPage::buildConfigSubpage() {
     m_cfgEnableDiscreetLogin = new Switch(secCard);
     secBody->addWidget(configSettingRow(QStringLiteral("隐藏登录页用户列表"),
                                         QStringLiteral("enableDiscreetLogin"), m_cfgEnableDiscreetLogin, secCard));
+    m_cfgSessionTimeout = makeNumericSpin(-1, 31536000, -1, secCard);
+    m_cfgSessionTimeout->setSpecialValueText(QStringLiteral("不过期 (-1)"));
+    secBody->addWidget(configSettingRow(QStringLiteral("会话超时时间（秒）"),
+                                        QStringLiteral("sessionTimeout"), m_cfgSessionTimeout, secCard));
     m_cfgAllowKeysExposure = new Switch(secCard);
     secBody->addWidget(configSettingRow(QStringLiteral("允许界面查看 API Key"),
                                         QStringLiteral("allowKeysExposure"), m_cfgAllowKeysExposure, secCard));
@@ -950,6 +967,10 @@ void InstallPage::buildConfigSubpage() {
     perfBody->addWidget(configSettingRow(QStringLiteral("内存缓存上限"),
                                          QStringLiteral("performance.memoryCacheCapacity"),
                                          m_cfgMemoryCacheCapacity, perfCard));
+    m_cfgRequestCompressionEnabled = new Switch(perfCard);
+    perfBody->addWidget(configSettingRow(QStringLiteral("启用大请求 Gzip 压缩"),
+                                         QStringLiteral("performance.requestCompression.enabled"),
+                                         m_cfgRequestCompressionEnabled, perfCard));
     m_cfgThumbnailsEnabled = new Switch(perfCard);
     perfBody->addWidget(configSettingRow(QStringLiteral("启用缩略图缓存"),
                                          QStringLiteral("thumbnails.enabled"),
@@ -976,6 +997,10 @@ void InstallPage::buildConfigSubpage() {
     auto* backupCard = new Card(container);
     auto* backupBody = backupCard->body();
     backupBody->addWidget(new SectionHeader(QStringLiteral("自动备份"), QString(), nullptr, backupCard));
+    m_cfgAllowFullDataBackup = new Switch(backupCard);
+    backupBody->addWidget(configSettingRow(QStringLiteral("允许完整数据备份"),
+                                           QStringLiteral("backups.allowFullDataBackup"),
+                                           m_cfgAllowFullDataBackup, backupCard));
     m_cfgNumberOfBackups = makeNumericSpin(0, 1000, 50, backupCard);
     backupBody->addWidget(configSettingRow(QStringLiteral("通用备份保留份数"),
                                            QStringLiteral("backups.common.numberOfBackups"),
@@ -994,6 +1019,82 @@ void InstallPage::buildConfigSubpage() {
                                            QStringLiteral("backups.chat.maxTotalBackups"),
                                            m_cfgChatBackupMaxTotal, backupCard));
     content->insertWidget(qMax(0, content->count() - 1), backupCard);
+
+    // 6. AI 接口专项
+    auto* apiCard = new Card(container);
+    auto* apiBody = apiCard->body();
+    apiBody->addWidget(new SectionHeader(QStringLiteral("AI 接口专项"), QString(), nullptr, apiCard));
+    m_cfgClaudeSystemPromptCache = new Switch(apiCard);
+    apiBody->addWidget(configSettingRow(QStringLiteral("Claude 系统提示词缓存"),
+                                        QStringLiteral("claude.enableSystemPromptCache"),
+                                        m_cfgClaudeSystemPromptCache, apiCard));
+    m_cfgClaudeCachingAtDepth = makeNumericSpin(-1, 100, -1, apiCard);
+    m_cfgClaudeCachingAtDepth->setSpecialValueText(QStringLiteral("关闭 (-1)"));
+    apiBody->addWidget(configSettingRow(QStringLiteral("Claude 历史消息缓存深度"),
+                                        QStringLiteral("claude.cachingAtDepth"),
+                                        m_cfgClaudeCachingAtDepth, apiCard));
+    m_cfgClaudeExtendedTtl = new Switch(apiCard);
+    apiBody->addWidget(configSettingRow(QStringLiteral("Claude 1 小时缓存 TTL"),
+                                        QStringLiteral("claude.extendedTTL"),
+                                        m_cfgClaudeExtendedTtl, apiCard));
+    m_cfgClaudeAdaptiveThinking = new Switch(apiCard);
+    apiBody->addWidget(configSettingRow(QStringLiteral("Claude 自适应思考"),
+                                        QStringLiteral("claude.enableAdaptiveThinking"),
+                                        m_cfgClaudeAdaptiveThinking, apiCard));
+    m_cfgGeminiApiVersion = new SegmentedControl(apiCard);
+    m_cfgGeminiApiVersion->addSegment(QStringLiteral("v1beta"));
+    m_cfgGeminiApiVersion->addSegment(QStringLiteral("v1alpha"));
+    apiBody->addWidget(configSettingRow(QStringLiteral("Gemini API 版本"),
+                                        QStringLiteral("gemini.apiVersion"),
+                                        m_cfgGeminiApiVersion, apiCard));
+    m_cfgGeminiThoughtSignatures = new Switch(apiCard);
+    apiBody->addWidget(configSettingRow(QStringLiteral("Gemini 思考签名"),
+                                        QStringLiteral("gemini.thoughtSignatures"),
+                                        m_cfgGeminiThoughtSignatures, apiCard));
+    m_cfgGeminiSystemPromptCache = new Switch(apiCard);
+    apiBody->addWidget(configSettingRow(QStringLiteral("Gemini 系统提示词缓存"),
+                                        QStringLiteral("gemini.enableSystemPromptCache"),
+                                        m_cfgGeminiSystemPromptCache, apiCard));
+    m_cfgOpenAiRandomizeUserId = new Switch(apiCard);
+    apiBody->addWidget(configSettingRow(QStringLiteral("OpenAI 随机 User ID"),
+                                        QStringLiteral("openai.randomizeUserId"),
+                                        m_cfgOpenAiRandomizeUserId, apiCard));
+    m_cfgMistralEnablePrefix = new Switch(apiCard);
+    apiBody->addWidget(configSettingRow(QStringLiteral("Mistral 允许助手回复预填"),
+                                        QStringLiteral("mistral.enablePrefix"),
+                                        m_cfgMistralEnablePrefix, apiCard));
+    m_cfgOllamaKeepAlive = makeNumericSpin(-1, 86400, -1, apiCard);
+    m_cfgOllamaKeepAlive->setSpecialValueText(QStringLiteral("常驻 (-1)"));
+    apiBody->addWidget(configSettingRow(QStringLiteral("Ollama 模型驻留时间（秒）"),
+                                        QStringLiteral("ollama.keepAlive"),
+                                        m_cfgOllamaKeepAlive, apiCard));
+    content->insertWidget(qMax(0, content->count() - 1), apiCard);
+
+    // 7. 日志与系统
+    auto* sysCard = new Card(container);
+    auto* sysBody = sysCard->body();
+    sysBody->addWidget(new SectionHeader(QStringLiteral("日志与系统"), QString(), nullptr, sysCard));
+    m_cfgLoggingAccessLog = new Switch(sysCard);
+    sysBody->addWidget(configSettingRow(QStringLiteral("记录访问日志"),
+                                        QStringLiteral("logging.enableAccessLog"),
+                                        m_cfgLoggingAccessLog, sysCard));
+    m_cfgLoggingMinLevel = new SegmentedControl(sysCard);
+    m_cfgLoggingMinLevel->addSegment(QStringLiteral("DEBUG"));
+    m_cfgLoggingMinLevel->addSegment(QStringLiteral("INFO"));
+    m_cfgLoggingMinLevel->addSegment(QStringLiteral("WARN"));
+    m_cfgLoggingMinLevel->addSegment(QStringLiteral("ERROR"));
+    sysBody->addWidget(configSettingRow(QStringLiteral("终端最低日志级别"),
+                                        QStringLiteral("logging.minLogLevel"),
+                                        m_cfgLoggingMinLevel, sysCard));
+    m_cfgSkipContentCheck = new Switch(sysCard);
+    sysBody->addWidget(configSettingRow(QStringLiteral("跳过默认内容更新检查"),
+                                        QStringLiteral("skipContentCheck"),
+                                        m_cfgSkipContentCheck, sysCard));
+    m_cfgEnableDownloadableTokenizers = new Switch(sysCard);
+    sysBody->addWidget(configSettingRow(QStringLiteral("按需下载分词器"),
+                                        QStringLiteral("enableDownloadableTokenizers"),
+                                        m_cfgEnableDownloadableTokenizers, sysCard));
+    content->insertWidget(qMax(0, content->count() - 1), sysCard);
 
     m_cfgModeStack->addWidget(visualBody);
 
@@ -1103,14 +1204,22 @@ void InstallPage::loadConfigIntoUi() {
     // 1. 扩展与插件
     if (m_cfgExtensionsEnabled != nullptr) m_cfgExtensionsEnabled->setChecked(loaded.values.extensions_enabled);
     if (m_cfgExtensionsAutoUpdate != nullptr) m_cfgExtensionsAutoUpdate->setChecked(loaded.values.extensions_auto_update);
+    if (m_cfgExtensionsModelsAutoDownload != nullptr) {
+        m_cfgExtensionsModelsAutoDownload->setChecked(loaded.values.extensions_models_auto_download);
+    }
     if (m_cfgEnableServerPlugins != nullptr) m_cfgEnableServerPlugins->setChecked(loaded.values.enable_server_plugins);
     if (m_cfgEnableServerPluginsAutoUpdate != nullptr) {
         m_cfgEnableServerPluginsAutoUpdate->setChecked(loaded.values.enable_server_plugins_auto_update);
+    }
+    if (m_cfgGitBackend != nullptr) {
+        const int idx = loaded.values.git_backend == "system" ? 1 : (loaded.values.git_backend == "builtin" ? 2 : 0);
+        m_cfgGitBackend->setCurrentIndex(idx);
     }
     // 2. 访问与网络
     if (m_cfgPort != nullptr) m_cfgPort->setValue(loaded.values.port);
     if (m_cfgListen != nullptr) m_cfgListen->setChecked(loaded.values.listen);
     if (m_cfgBrowserLaunchEnabled != nullptr) m_cfgBrowserLaunchEnabled->setChecked(loaded.values.browser_launch_enabled);
+    if (m_cfgEnableKeepAlive != nullptr) m_cfgEnableKeepAlive->setChecked(loaded.values.enable_keep_alive);
     if (m_cfgEnableCorsProxy != nullptr) m_cfgEnableCorsProxy->setChecked(loaded.values.enable_cors_proxy);
     if (m_cfgRequestProxyEnabled != nullptr) m_cfgRequestProxyEnabled->setChecked(loaded.values.request_proxy_enabled);
     if (m_cfgRequestProxyUrl != nullptr) m_cfgRequestProxyUrl->setText(text_from_utf8(loaded.values.request_proxy_url));
@@ -1136,12 +1245,16 @@ void InstallPage::loadConfigIntoUi() {
     if (m_cfgBasicAuthPassRow != nullptr) m_cfgBasicAuthPassRow->setVisible(loaded.values.basic_auth_mode);
     if (m_cfgEnableUserAccounts != nullptr) m_cfgEnableUserAccounts->setChecked(loaded.values.enable_user_accounts);
     if (m_cfgEnableDiscreetLogin != nullptr) m_cfgEnableDiscreetLogin->setChecked(loaded.values.enable_discreet_login);
+    if (m_cfgSessionTimeout != nullptr) m_cfgSessionTimeout->setValue(loaded.values.session_timeout);
     if (m_cfgAllowKeysExposure != nullptr) m_cfgAllowKeysExposure->setChecked(loaded.values.allow_keys_exposure);
     // 4. 性能与缩略图
     if (m_cfgLazyLoadCharacters != nullptr) m_cfgLazyLoadCharacters->setChecked(loaded.values.lazy_load_characters);
     if (m_cfgUseDiskCache != nullptr) m_cfgUseDiskCache->setChecked(loaded.values.use_disk_cache);
     if (m_cfgMemoryCacheCapacity != nullptr) {
         m_cfgMemoryCacheCapacity->setText(text_from_utf8(loaded.values.memory_cache_capacity));
+    }
+    if (m_cfgRequestCompressionEnabled != nullptr) {
+        m_cfgRequestCompressionEnabled->setChecked(loaded.values.request_compression_enabled);
     }
     if (m_cfgThumbnailsEnabled != nullptr) m_cfgThumbnailsEnabled->setChecked(loaded.values.thumbnails_enabled);
     if (m_cfgThumbnailsQuality != nullptr) m_cfgThumbnailsQuality->setValue(loaded.values.thumbnails_quality);
@@ -1151,12 +1264,43 @@ void InstallPage::loadConfigIntoUi() {
     if (m_cfgThumbnailsQualityRow != nullptr) m_cfgThumbnailsQualityRow->setVisible(loaded.values.thumbnails_enabled);
     if (m_cfgThumbnailsFormatRow != nullptr) m_cfgThumbnailsFormatRow->setVisible(loaded.values.thumbnails_enabled);
     // 5. 自动备份
+    if (m_cfgAllowFullDataBackup != nullptr) m_cfgAllowFullDataBackup->setChecked(loaded.values.allow_full_data_backup);
     if (m_cfgNumberOfBackups != nullptr) m_cfgNumberOfBackups->setValue(loaded.values.number_of_backups);
     if (m_cfgChatBackupEnabled != nullptr) m_cfgChatBackupEnabled->setChecked(loaded.values.chat_backup_enabled);
     if (m_cfgChatBackupCheckIntegrity != nullptr) {
         m_cfgChatBackupCheckIntegrity->setChecked(loaded.values.chat_backup_check_integrity);
     }
     if (m_cfgChatBackupMaxTotal != nullptr) m_cfgChatBackupMaxTotal->setValue(loaded.values.chat_backup_max_total);
+    // 6. AI 接口专项
+    if (m_cfgClaudeSystemPromptCache != nullptr) {
+        m_cfgClaudeSystemPromptCache->setChecked(loaded.values.claude_system_prompt_cache);
+    }
+    if (m_cfgClaudeCachingAtDepth != nullptr) m_cfgClaudeCachingAtDepth->setValue(loaded.values.claude_caching_at_depth);
+    if (m_cfgClaudeExtendedTtl != nullptr) m_cfgClaudeExtendedTtl->setChecked(loaded.values.claude_extended_ttl);
+    if (m_cfgClaudeAdaptiveThinking != nullptr) {
+        m_cfgClaudeAdaptiveThinking->setChecked(loaded.values.claude_adaptive_thinking);
+    }
+    if (m_cfgGeminiApiVersion != nullptr) {
+        m_cfgGeminiApiVersion->setCurrentIndex(loaded.values.gemini_api_version == "v1alpha" ? 1 : 0);
+    }
+    if (m_cfgGeminiThoughtSignatures != nullptr) {
+        m_cfgGeminiThoughtSignatures->setChecked(loaded.values.gemini_thought_signatures);
+    }
+    if (m_cfgGeminiSystemPromptCache != nullptr) {
+        m_cfgGeminiSystemPromptCache->setChecked(loaded.values.gemini_system_prompt_cache);
+    }
+    if (m_cfgOpenAiRandomizeUserId != nullptr) {
+        m_cfgOpenAiRandomizeUserId->setChecked(loaded.values.openai_randomize_user_id);
+    }
+    if (m_cfgMistralEnablePrefix != nullptr) m_cfgMistralEnablePrefix->setChecked(loaded.values.mistral_enable_prefix);
+    if (m_cfgOllamaKeepAlive != nullptr) m_cfgOllamaKeepAlive->setValue(loaded.values.ollama_keep_alive);
+    // 7. 日志与系统
+    if (m_cfgLoggingAccessLog != nullptr) m_cfgLoggingAccessLog->setChecked(loaded.values.logging_access_log);
+    if (m_cfgLoggingMinLevel != nullptr) m_cfgLoggingMinLevel->setCurrentIndex(loaded.values.logging_min_level);
+    if (m_cfgSkipContentCheck != nullptr) m_cfgSkipContentCheck->setChecked(loaded.values.skip_content_check);
+    if (m_cfgEnableDownloadableTokenizers != nullptr) {
+        m_cfgEnableDownloadableTokenizers->setChecked(loaded.values.enable_downloadable_tokenizers);
+    }
 
     if (m_cfgRawEdit != nullptr) m_cfgRawEdit->setPlainText(text_from_utf8(loaded.raw_text));
 }
@@ -1172,12 +1316,16 @@ void InstallPage::saveVisualConfig() {
     // 1. 扩展与插件
     updated.extensions_enabled = m_cfgExtensionsEnabled->isChecked();
     updated.extensions_auto_update = m_cfgExtensionsAutoUpdate->isChecked();
+    updated.extensions_models_auto_download = m_cfgExtensionsModelsAutoDownload->isChecked();
     updated.enable_server_plugins = m_cfgEnableServerPlugins->isChecked();
     updated.enable_server_plugins_auto_update = m_cfgEnableServerPluginsAutoUpdate->isChecked();
+    updated.git_backend = m_cfgGitBackend->currentIndex() == 1 ? "system"
+                          : (m_cfgGitBackend->currentIndex() == 2 ? "builtin" : "auto");
     // 2. 访问与网络
     updated.port = m_cfgPort->value();
     updated.listen = m_cfgListen->isChecked();
     updated.browser_launch_enabled = m_cfgBrowserLaunchEnabled->isChecked();
+    updated.enable_keep_alive = m_cfgEnableKeepAlive->isChecked();
     updated.enable_cors_proxy = m_cfgEnableCorsProxy->isChecked();
     updated.request_proxy_enabled = m_cfgRequestProxyEnabled->isChecked();
     updated.request_proxy_url = utf8_from_text(m_cfgRequestProxyUrl->text().trimmed());
@@ -1192,20 +1340,39 @@ void InstallPage::saveVisualConfig() {
     updated.basic_auth_password = utf8_from_text(m_cfgBasicAuthPassword->text());
     updated.enable_user_accounts = m_cfgEnableUserAccounts->isChecked();
     updated.enable_discreet_login = m_cfgEnableDiscreetLogin->isChecked();
+    updated.session_timeout = m_cfgSessionTimeout->value();
     updated.allow_keys_exposure = m_cfgAllowKeysExposure->isChecked();
     // 4. 性能与缩略图
     updated.lazy_load_characters = m_cfgLazyLoadCharacters->isChecked();
     updated.use_disk_cache = m_cfgUseDiskCache->isChecked();
     updated.memory_cache_capacity = utf8_from_text(m_cfgMemoryCacheCapacity->text().trimmed());
     if (updated.memory_cache_capacity.empty()) updated.memory_cache_capacity = "100mb";
+    updated.request_compression_enabled = m_cfgRequestCompressionEnabled->isChecked();
     updated.thumbnails_enabled = m_cfgThumbnailsEnabled->isChecked();
     updated.thumbnails_quality = m_cfgThumbnailsQuality->value();
     updated.thumbnails_format = (m_cfgThumbnailsFormat->currentIndex() == 1) ? "png" : "jpg";
     // 5. 自动备份
+    updated.allow_full_data_backup = m_cfgAllowFullDataBackup->isChecked();
     updated.number_of_backups = m_cfgNumberOfBackups->value();
     updated.chat_backup_enabled = m_cfgChatBackupEnabled->isChecked();
     updated.chat_backup_check_integrity = m_cfgChatBackupCheckIntegrity->isChecked();
     updated.chat_backup_max_total = m_cfgChatBackupMaxTotal->value();
+    // 6. AI 接口专项
+    updated.claude_system_prompt_cache = m_cfgClaudeSystemPromptCache->isChecked();
+    updated.claude_caching_at_depth = m_cfgClaudeCachingAtDepth->value();
+    updated.claude_extended_ttl = m_cfgClaudeExtendedTtl->isChecked();
+    updated.claude_adaptive_thinking = m_cfgClaudeAdaptiveThinking->isChecked();
+    updated.gemini_api_version = (m_cfgGeminiApiVersion->currentIndex() == 1) ? "v1alpha" : "v1beta";
+    updated.gemini_thought_signatures = m_cfgGeminiThoughtSignatures->isChecked();
+    updated.gemini_system_prompt_cache = m_cfgGeminiSystemPromptCache->isChecked();
+    updated.openai_randomize_user_id = m_cfgOpenAiRandomizeUserId->isChecked();
+    updated.mistral_enable_prefix = m_cfgMistralEnablePrefix->isChecked();
+    updated.ollama_keep_alive = m_cfgOllamaKeepAlive->value();
+    // 7. 日志与系统
+    updated.logging_access_log = m_cfgLoggingAccessLog->isChecked();
+    updated.logging_min_level = m_cfgLoggingMinLevel->currentIndex();
+    updated.skip_content_check = m_cfgSkipContentCheck->isChecked();
+    updated.enable_downloadable_tokenizers = m_cfgEnableDownloadableTokenizers->isChecked();
 
     std::string err;
     if (!save_tavern_config(path, m_cfgBaseline, updated, &err)) {

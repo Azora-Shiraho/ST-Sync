@@ -138,13 +138,16 @@ private:
     // 1. 扩展与插件
     Switch* m_cfgExtensionsEnabled = nullptr;
     Switch* m_cfgExtensionsAutoUpdate = nullptr;
+    Switch* m_cfgExtensionsModelsAutoDownload = nullptr;
     Switch* m_cfgEnableServerPlugins = nullptr;
     Switch* m_cfgEnableServerPluginsAutoUpdate = nullptr;
+    SegmentedControl* m_cfgGitBackend = nullptr;
 
     // 2. 访问与网络
     QSpinBox* m_cfgPort = nullptr;
     Switch* m_cfgListen = nullptr;
     Switch* m_cfgBrowserLaunchEnabled = nullptr;
+    Switch* m_cfgEnableKeepAlive = nullptr;
     Switch* m_cfgEnableCorsProxy = nullptr;
     Switch* m_cfgRequestProxyEnabled = nullptr;
     QWidget* m_cfgRequestProxyUrlRow = nullptr;
@@ -165,12 +168,14 @@ private:
     QLineEdit* m_cfgBasicAuthPassword = nullptr;
     Switch* m_cfgEnableUserAccounts = nullptr;
     Switch* m_cfgEnableDiscreetLogin = nullptr;
+    QSpinBox* m_cfgSessionTimeout = nullptr;
     Switch* m_cfgAllowKeysExposure = nullptr;
 
     // 4. 性能与缩略图
     Switch* m_cfgLazyLoadCharacters = nullptr;
     Switch* m_cfgUseDiskCache = nullptr;
     QLineEdit* m_cfgMemoryCacheCapacity = nullptr;
+    Switch* m_cfgRequestCompressionEnabled = nullptr;
     Switch* m_cfgThumbnailsEnabled = nullptr;
     QWidget* m_cfgThumbnailsQualityRow = nullptr;
     QSpinBox* m_cfgThumbnailsQuality = nullptr;
@@ -178,10 +183,29 @@ private:
     SegmentedControl* m_cfgThumbnailsFormat = nullptr;
 
     // 5. 自动备份
+    Switch* m_cfgAllowFullDataBackup = nullptr;
     QSpinBox* m_cfgNumberOfBackups = nullptr;
     Switch* m_cfgChatBackupEnabled = nullptr;
     Switch* m_cfgChatBackupCheckIntegrity = nullptr;
     QSpinBox* m_cfgChatBackupMaxTotal = nullptr;
+
+    // 6. AI 接口专项
+    Switch* m_cfgClaudeSystemPromptCache = nullptr;
+    QSpinBox* m_cfgClaudeCachingAtDepth = nullptr;
+    Switch* m_cfgClaudeExtendedTtl = nullptr;
+    Switch* m_cfgClaudeAdaptiveThinking = nullptr;
+    SegmentedControl* m_cfgGeminiApiVersion = nullptr;
+    Switch* m_cfgGeminiThoughtSignatures = nullptr;
+    Switch* m_cfgGeminiSystemPromptCache = nullptr;
+    Switch* m_cfgOpenAiRandomizeUserId = nullptr;
+    Switch* m_cfgMistralEnablePrefix = nullptr;
+    QSpinBox* m_cfgOllamaKeepAlive = nullptr;
+
+    // 7. 日志与系统
+    Switch* m_cfgLoggingAccessLog = nullptr;
+    SegmentedControl* m_cfgLoggingMinLevel = nullptr;
+    Switch* m_cfgSkipContentCheck = nullptr;
+    Switch* m_cfgEnableDownloadableTokenizers = nullptr;
 
     // Raw YAML page
     QPlainTextEdit* m_cfgRawEdit = nullptr;
