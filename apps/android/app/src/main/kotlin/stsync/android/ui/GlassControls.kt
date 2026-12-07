@@ -73,19 +73,62 @@ fun GlassSwitch(
     val reducedMotion = LocalReducedMotion.current
 
     if (!isGlass) {
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = modifier,
-            enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = palette.switchThumb,
-                checkedTrackColor = palette.switchOnTrack,
-                uncheckedThumbColor = palette.switchThumb,
-                uncheckedTrackColor = palette.switchOffTrack,
-                uncheckedBorderColor = palette.hairline,
-            ),
+        // Clean Classic iOS-style solid toggle (fixed thumb size, smooth spring slide,
+        // no Material3 press-jump quirk).
+        val classicTrackW = 52.dp
+        val classicTrackH = 30.dp
+        val classicThumbSize = 24.dp
+        val classicPad = 3.dp
+        val classicThumbOffset by animateDpAsState(
+            targetValue = if (checked) (classicTrackW - classicThumbSize - classicPad) else classicPad,
+            animationSpec = if (reducedMotion) {
+                tween(120)
+            } else {
+                spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium,
+                )
+            },
+            label = "classicSwitchOffset",
         )
+        val classicTrackColor by animateColorAsState(
+            targetValue = when {
+                !enabled -> palette.switchOffTrack.copy(alpha = 0.5f)
+                checked -> palette.switchOnTrack
+                else -> palette.switchOffTrack
+            },
+            animationSpec = tween(180),
+            label = "classicSwitchTrack",
+        )
+        val classicTrackShape = RoundedCornerShape(classicTrackH / 2)
+        val classicThumbShape = RoundedCornerShape(classicThumbSize / 2)
+        Box(
+            modifier = modifier
+                .size(width = classicTrackW, height = classicTrackH)
+                .clip(classicTrackShape)
+                .background(classicTrackColor)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = enabled,
+                    onClick = { onCheckedChange(!checked) },
+                ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = classicThumbOffset)
+                    .size(classicThumbSize)
+                    .shadow(
+                        elevation = 2.dp,
+                        shape = classicThumbShape,
+                        ambientColor = Color.Black.copy(alpha = 0.14f),
+                        spotColor = Color.Black.copy(alpha = 0.18f),
+                    )
+                    .clip(classicThumbShape)
+                    .background(palette.switchThumb),
+            )
+        }
         return
     }
 
