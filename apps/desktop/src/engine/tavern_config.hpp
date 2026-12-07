@@ -5,24 +5,48 @@
 
 namespace stsync::desktop {
 
-// Managed subset of SillyTavern's config.yaml (11 high-frequency fields across 3 groups).
+// Official SillyTavern config.yaml fields managed across 5 structured groups.
 struct TavernConfigValues {
-    // 插件与扩展
-    bool enable_extensions{true};
-    bool enable_server_plugins{false};
-    bool enable_server_plugins_auto_update{true};
+    // 1. 扩展与插件
+    bool extensions_enabled{true};          // extensions.enabled (fallback: legacy enableExtensions)
+    bool extensions_auto_update{true};      // extensions.autoUpdate
+    bool enable_server_plugins{false};      // enableServerPlugins
+    bool enable_server_plugins_auto_update{true};  // enableServerPluginsAutoUpdate
 
-    // 访问与安全（本机运行项）
-    int port{8000};
-    bool listen{false};
-    bool whitelist_mode{true};
-    bool basic_auth_mode{false};
-    bool enable_user_accounts{false};
+    // 2. 访问与网络（本机运行项）
+    int port{8000};                         // port
+    bool listen{false};                     // listen
+    bool browser_launch_enabled{true};      // browserLaunch.enabled
+    bool enable_cors_proxy{false};          // enableCorsProxy
+    bool request_proxy_enabled{false};      // requestProxy.enabled
+    std::string request_proxy_url;          // requestProxy.url
+    bool ssl_enabled{false};                // ssl.enabled
+    std::string ssl_cert_path{"./certs/cert.pem"};      // ssl.certPath
+    std::string ssl_key_path{"./certs/privkey.pem"};    // ssl.keyPath
 
-    // 性能与备份
-    bool lazy_load_characters{false};
-    bool thumbnails_enabled{true};
-    int number_of_backups{50};
+    // 3. 安全与账号
+    bool whitelist_mode{true};              // whitelistMode
+    bool enable_forwarded_whitelist{true};  // enableForwardedWhitelist
+    bool basic_auth_mode{false};            // basicAuthMode
+    std::string basic_auth_username{"user"};      // basicAuthUser.username
+    std::string basic_auth_password{"password"};  // basicAuthUser.password
+    bool enable_user_accounts{false};       // enableUserAccounts
+    bool enable_discreet_login{false};      // enableDiscreetLogin
+    bool allow_keys_exposure{false};        // allowKeysExposure
+
+    // 4. 性能与缩略图
+    bool lazy_load_characters{false};       // performance.lazyLoadCharacters
+    bool use_disk_cache{true};              // performance.useDiskCache
+    std::string memory_cache_capacity{"100mb"};  // performance.memoryCacheCapacity
+    bool thumbnails_enabled{true};          // thumbnails.enabled
+    int thumbnails_quality{95};             // thumbnails.quality (1-100)
+    std::string thumbnails_format{"jpg"};   // thumbnails.format ("jpg" | "png")
+
+    // 5. 自动备份
+    int number_of_backups{50};              // backups.common.numberOfBackups
+    bool chat_backup_enabled{true};         // backups.chat.enabled
+    bool chat_backup_check_integrity{true}; // backups.chat.checkIntegrity
+    int chat_backup_max_total{-1};          // backups.chat.maxTotalBackups (-1 = unlimited)
 
     bool operator==(const TavernConfigValues& other) const = default;
 };
@@ -35,7 +59,7 @@ struct TavernConfigLoadResult {
     std::string error;
 };
 
-// Loads config.yaml from `config_path` and extracts the 11 managed fields.
+// Loads config.yaml from `config_path` and extracts the managed fields.
 // If the file does not exist yet, returns ok=true with file_existed=false and defaults.
 TavernConfigLoadResult load_tavern_config(const std::filesystem::path& config_path);
 

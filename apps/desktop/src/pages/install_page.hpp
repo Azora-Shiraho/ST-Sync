@@ -47,7 +47,7 @@ class InstallPage : public Page {
 public:
     explicit InstallPage(QWidget* parent = nullptr);
 
-    QString pageTitle() const override { return QStringLiteral("管理"); }
+    QString pageTitle() const override { return QString(); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("install"); }
     QWidget* primaryAction() override { return hasInstallationContext() ? m_installButton : nullptr; }
@@ -131,18 +131,59 @@ private:
     QWidget* m_configEntryCard = nullptr;
 
     // 管理 › 酒馆配置 (config.yaml) editor widgets
+    SegmentedControl* m_cfgModeSwitch = nullptr;
+    QStackedWidget* m_cfgModeStack = nullptr;
     Label* m_configPathLabel = nullptr;
-    Switch* m_cfgEnableExtensions = nullptr;
+
+    // 1. 扩展与插件
+    Switch* m_cfgExtensionsEnabled = nullptr;
+    Switch* m_cfgExtensionsAutoUpdate = nullptr;
     Switch* m_cfgEnableServerPlugins = nullptr;
     Switch* m_cfgEnableServerPluginsAutoUpdate = nullptr;
+
+    // 2. 访问与网络
     QSpinBox* m_cfgPort = nullptr;
     Switch* m_cfgListen = nullptr;
+    Switch* m_cfgBrowserLaunchEnabled = nullptr;
+    Switch* m_cfgEnableCorsProxy = nullptr;
+    Switch* m_cfgRequestProxyEnabled = nullptr;
+    QWidget* m_cfgRequestProxyUrlRow = nullptr;
+    QLineEdit* m_cfgRequestProxyUrl = nullptr;
+    Switch* m_cfgSslEnabled = nullptr;
+    QWidget* m_cfgSslCertRow = nullptr;
+    QLineEdit* m_cfgSslCertPath = nullptr;
+    QWidget* m_cfgSslKeyRow = nullptr;
+    QLineEdit* m_cfgSslKeyPath = nullptr;
+
+    // 3. 安全与账号
     Switch* m_cfgWhitelistMode = nullptr;
+    Switch* m_cfgEnableForwardedWhitelist = nullptr;
     Switch* m_cfgBasicAuthMode = nullptr;
+    QWidget* m_cfgBasicAuthUserRow = nullptr;
+    QLineEdit* m_cfgBasicAuthUsername = nullptr;
+    QWidget* m_cfgBasicAuthPassRow = nullptr;
+    QLineEdit* m_cfgBasicAuthPassword = nullptr;
     Switch* m_cfgEnableUserAccounts = nullptr;
+    Switch* m_cfgEnableDiscreetLogin = nullptr;
+    Switch* m_cfgAllowKeysExposure = nullptr;
+
+    // 4. 性能与缩略图
     Switch* m_cfgLazyLoadCharacters = nullptr;
+    Switch* m_cfgUseDiskCache = nullptr;
+    QLineEdit* m_cfgMemoryCacheCapacity = nullptr;
     Switch* m_cfgThumbnailsEnabled = nullptr;
+    QWidget* m_cfgThumbnailsQualityRow = nullptr;
+    QSpinBox* m_cfgThumbnailsQuality = nullptr;
+    QWidget* m_cfgThumbnailsFormatRow = nullptr;
+    SegmentedControl* m_cfgThumbnailsFormat = nullptr;
+
+    // 5. 自动备份
     QSpinBox* m_cfgNumberOfBackups = nullptr;
+    Switch* m_cfgChatBackupEnabled = nullptr;
+    Switch* m_cfgChatBackupCheckIntegrity = nullptr;
+    QSpinBox* m_cfgChatBackupMaxTotal = nullptr;
+
+    // Raw YAML page
     QPlainTextEdit* m_cfgRawEdit = nullptr;
     Button* m_cfgSaveButton = nullptr;
     Button* m_cfgSaveRawButton = nullptr;

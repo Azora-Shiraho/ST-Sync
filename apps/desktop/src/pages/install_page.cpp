@@ -1,6 +1,7 @@
 #include "pages/install_page.hpp"
 
 #include <QAbstractButton>
+#include <QAbstractSpinBox>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
@@ -381,6 +382,9 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
         m_steps.append(entry);
     }
 
+    auto* rootTitle = new Label(QStringLiteral("管理"), TextRole::kTitle, container);
+    content->insertWidget(qMax(0, content->count() - 1), rootTitle);
+
     buildConfigEntryCard(container, content);
     buildLockedCard(container, content);
     buildReconfigureCard(container, content);
@@ -604,32 +608,114 @@ void InstallPage::buildConfigSubpage() {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
 
-    auto* body = new PageBody(m_stack);
-    body->setObjectName(QStringLiteral("manageTavernConfigSubpage"));
-    body->setContentMaxWidth(760);
-    m_configView = body;
-    QWidget* container = body->widget();
-    QVBoxLayout* content = body->content();
+    // Apple Music / WinUI 3 large bold borderless clickable breadcrumb link.
+    class ManageBreadcrumbBackLink final : public QAbstractButton {
+    public:
+        explicit ManageBreadcrumbBackLink(const QString& label, QWidget* parent = nullptr)
+            : QAbstractButton(parent) {
+            setText(label);
+            setCursor(Qt::PointingHandCursor);
+            setAttribute(Qt::WA_Hover, true);
+            setFocusPolicy(Qt::TabFocus);
+            setAccessibleName(QStringLiteral("返回管理页"));
+            updateSize();
+            connect(&Theme::instance(), &Theme::changed, this, [this] {
+                updateSize();
+                update();
+            });
+        }
+        QSize sizeHint() const override {
+            const QFontMetrics fm(Theme::instance().fontTitle());
+            return QSize(fm.horizontalAdvance(text()) + 4, fm.height() + 4);
+        }
 
-    // Clickable breadcrumb header: "管理  ›  酒馆配置"
-    auto* breadcrumb = new QWidget(container);
-    auto* bcLayout = new QHBoxLayout(breadcrumb);
-    bcLayout->setContentsMargins(0, 0, 0, theme.scaled(t.spaceXs));
-    bcLayout->setSpacing(theme.scaled(6.0));
-    auto* backBtn = new Button(QStringLiteral("管理"), breadcrumb);
-    backBtn->setVariant(Button::Variant::kGhost);
-    backBtn->setIcon(Icon::kChevronLeft);
-    backBtn->setCompact(true);
-    backBtn->setTooltipAndName(QStringLiteral("返回管理页"));
-    connect(backBtn, &QAbstractButton::clicked, this, &InstallPage::showRootView);
-    bcLayout->addWidget(backBtn, 0, Qt::AlignVCenter);
-    bcLayout->addWidget(new Label(QStringLiteral("›"), TextRole::kSecondary, breadcrumb), 0, Qt::AlignVCenter);
-    bcLayout->addWidget(new Label(QStringLiteral("酒馆配置"), TextRole::kSection, breadcrumb), 0, Qt::AlignVCenter);
-    bcLayout->addStretch(1);
-    content->insertWidget(qMax(0, content->count() - 1), breadcrumb);
+    protected:
+        void enterEvent(QEnterEvent* event) override {
+            m_hovered = true;
+            update();
+            QAbstractButton::enterEvent(event);
+        }
+        void leaveEvent(QEvent* event) override {
+            m_hovered = false;
+            update();
+            QAbstractButton::leaveEvent(event);
+        }
+        void paintEvent(QPaintEvent*) override {
+            const Theme& th = Theme::instance();
+            QPainter p(this);
+            p.setRenderHint(QPainter::TextAntialiasing, true);
+            p.setFont(th.fontTitle());
+            p.setPen(m_hovered ? th.tokens().textPrimary : th.tokens().textSecondary);
+            p.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter, text());
+        }
+
+    private:
+        void updateSize() { setFixedSize(sizeHint()); }
+        bool m_hovered = false;
+    };
+
+    auto makeNumericSpin = [&theme](int minVal, int maxVal, int initialVal, QWidget* parent) -> QSpinBox* {
+        auto* spin = new QSpinBox(parent);
+        spin->setRange(minVal, maxVal);
+        spin->setValue(initialVal);
+        spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        spin->setAlignment(Qt::AlignRight);
+        spin->setFixedWidth(theme.scaled(112.0));
+        return spin;
+    };
+
+    auto makeTextInput = [&theme](const QString& placeholder, QWidget* parent, bool password = false) -> QLineEdit* {
+        auto* edit = new QLineEdit(parent);
+        edit->setPlaceholderText(placeholder);
+        edit->setFixedWidth(theme.scaled(240.0));
+        if (password) {
+            edit->setEchoMode(QLineEdit::PasswordEchoOnEdit);
+        }
+        return edit;
+    };
+
+    // Subpage host with fixed top header (breadcrumb + mode switcher) and 2 dedicated mode pages.
+    auto* subpageHost = new QWidget(m_stack);
+    subpageHost->setObjectName(QStringLiteral("manageTavernConfigSubpage"));
+    m_configView = subpageHost;
+    auto* subpageLayout = new QVBoxLayout(subpageHost);
+    subpageLayout->setContentsMargins(0, 0, 0, 0);
+    subpageLayout->setSpacing(0);
+
+    // Centered top header strip (aligned with 760px PageBody width)
+    auto* topWrap = new QWidget(subpageHost);
+    auto* topWrapLayout = new QHBoxLayout(topWrap);
+    topWrapLayout->setContentsMargins(0, 0, 0, 0);
+    topWrapLayout->addStretch(1);
+
+    auto* topInner = new QWidget(topWrap);
+    topInner->setMaximumWidth(theme.scaled(760.0 + 2.0 * t.contentMargin));
+    auto* topInnerLayout = new QVBoxLayout(topInner);
+    topInnerLayout->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceLg),
+                                       theme.scaled(t.contentMargin), theme.scaled(t.spaceSm));
+    topInnerLayout->setSpacing(theme.scaled(t.spaceSm));
+
+    auto* headerRow = new QHBoxLayout();
+    headerRow->setContentsMargins(0, 0, 0, 0);
+    headerRow->setSpacing(theme.scaled(10.0));
+    auto* backLink = new ManageBreadcrumbBackLink(QStringLiteral("管理"), topInner);
+    connect(backLink, &QAbstractButton::clicked, this, &InstallPage::showRootView);
+    headerRow->addWidget(backLink, 0, Qt::AlignVCenter);
+    auto* sep = new Label(QStringLiteral("›"), TextRole::kSecondary, topInner);
+    sep->setFont(theme.fontTitle());
+    headerRow->addWidget(sep, 0, Qt::AlignVCenter);
+    auto* currentTitle = new Label(QStringLiteral("酒馆配置"), TextRole::kTitle, topInner);
+    headerRow->addWidget(currentTitle, 0, Qt::AlignVCenter);
+    headerRow->addStretch(1);
+
+    m_cfgModeSwitch = new SegmentedControl(topInner);
+    m_cfgModeSwitch->addSegment(QStringLiteral("可视化编辑"));
+    m_cfgModeSwitch->addSegment(QStringLiteral("原始 YAML"));
+    headerRow->addWidget(m_cfgModeSwitch, 0, Qt::AlignVCenter);
+    topInnerLayout->addLayout(headerRow);
 
     // Inline restart banner shown after saving while SillyTavern is running.
-    auto* banner = new Card(container);
+    auto* banner = new Card(topInner);
     banner->setObjectName(QStringLiteral("configRestartBanner"));
     auto* bannerRow = new QHBoxLayout();
     bannerRow->setContentsMargins(0, 0, 0, 0);
@@ -648,15 +734,34 @@ void InstallPage::buildConfigSubpage() {
     banner->body()->addLayout(bannerRow);
     banner->hide();
     m_cfgRestartBanner = banner;
-    content->insertWidget(qMax(0, content->count() - 1), banner);
+    topInnerLayout->addWidget(banner);
 
-    // 1. 插件与扩展
+    topWrapLayout->addWidget(topInner, 1000);
+    topWrapLayout->addStretch(1);
+    subpageLayout->addWidget(topWrap, 0);
+
+    // Dedicated stacked pages: Page 0 = Visual Editor, Page 1 = Raw YAML Editor
+    m_cfgModeStack = new QStackedWidget(subpageHost);
+    subpageLayout->addWidget(m_cfgModeStack, 1);
+
+    // ==================== Page 0: Visual Editor ====================
+    auto* visualBody = new PageBody(m_cfgModeStack);
+    visualBody->setContentMaxWidth(760);
+    QWidget* container = visualBody->widget();
+    QVBoxLayout* content = visualBody->content();
+    content->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceXs),
+                                theme.scaled(t.contentMargin), theme.scaled(t.spaceXl));
+
+    // 1. 扩展与插件
     auto* extCard = new Card(container);
     auto* extBody = extCard->body();
-    extBody->addWidget(new SectionHeader(QStringLiteral("插件与扩展"), QString(), nullptr, extCard));
-    m_cfgEnableExtensions = new Switch(extCard);
-    extBody->addWidget(configSettingRow(QStringLiteral("启用扩展支持"),
-                                        QStringLiteral("enableExtensions"), m_cfgEnableExtensions, extCard));
+    extBody->addWidget(new SectionHeader(QStringLiteral("扩展与插件"), QString(), nullptr, extCard));
+    m_cfgExtensionsEnabled = new Switch(extCard);
+    extBody->addWidget(configSettingRow(QStringLiteral("启用界面扩展"),
+                                        QStringLiteral("extensions.enabled"), m_cfgExtensionsEnabled, extCard));
+    m_cfgExtensionsAutoUpdate = new Switch(extCard);
+    extBody->addWidget(configSettingRow(QStringLiteral("扩展自动更新"),
+                                        QStringLiteral("extensions.autoUpdate"), m_cfgExtensionsAutoUpdate, extCard));
     m_cfgEnableServerPlugins = new Switch(extCard);
     extBody->addWidget(configSettingRow(QStringLiteral("启用服务端插件"),
                                         QStringLiteral("enableServerPlugins"), m_cfgEnableServerPlugins, extCard));
@@ -666,64 +771,169 @@ void InstallPage::buildConfigSubpage() {
                                         m_cfgEnableServerPluginsAutoUpdate, extCard));
     content->insertWidget(qMax(0, content->count() - 1), extCard);
 
-    // 2. 访问与安全（本机运行项）
+    // 2. 访问与网络（本机运行项）
+    auto* netCard = new Card(container);
+    auto* netBody = netCard->body();
+    netBody->addWidget(new SectionHeader(
+        QStringLiteral("访问与网络"),
+        QStringLiteral("本机运行项，双向同步时不会互相覆盖"),
+        nullptr, netCard));
+    m_cfgPort = makeNumericSpin(1, 65535, 8000, netCard);
+    netBody->addWidget(configSettingRow(QStringLiteral("服务端口"),
+                                        QStringLiteral("port"), m_cfgPort, netCard));
+    m_cfgListen = new Switch(netCard);
+    netBody->addWidget(configSettingRow(QStringLiteral("允许局域网访问"),
+                                        QStringLiteral("listen"), m_cfgListen, netCard));
+    m_cfgBrowserLaunchEnabled = new Switch(netCard);
+    netBody->addWidget(configSettingRow(QStringLiteral("启动时自动打开浏览器"),
+                                        QStringLiteral("browserLaunch.enabled"), m_cfgBrowserLaunchEnabled, netCard));
+    m_cfgEnableCorsProxy = new Switch(netCard);
+    netBody->addWidget(configSettingRow(QStringLiteral("启用 CORS 代理"),
+                                        QStringLiteral("enableCorsProxy"), m_cfgEnableCorsProxy, netCard));
+    m_cfgRequestProxyEnabled = new Switch(netCard);
+    netBody->addWidget(configSettingRow(QStringLiteral("启用出站请求代理"),
+                                        QStringLiteral("requestProxy.enabled"), m_cfgRequestProxyEnabled, netCard));
+    m_cfgRequestProxyUrl = makeTextInput(QStringLiteral("http://127.0.0.1:7890"), netCard);
+    m_cfgRequestProxyUrlRow = configSettingRow(QStringLiteral("出站代理地址"),
+                                               QStringLiteral("requestProxy.url"), m_cfgRequestProxyUrl, netCard);
+    m_cfgRequestProxyUrlRow->hide();
+    netBody->addWidget(m_cfgRequestProxyUrlRow);
+    connect(m_cfgRequestProxyEnabled, &QAbstractButton::toggled, this,
+            [this](bool checked) { m_cfgRequestProxyUrlRow->setVisible(checked); });
+
+    m_cfgSslEnabled = new Switch(netCard);
+    netBody->addWidget(configSettingRow(QStringLiteral("启用 HTTPS / SSL"),
+                                        QStringLiteral("ssl.enabled"), m_cfgSslEnabled, netCard));
+    m_cfgSslCertPath = makeTextInput(QStringLiteral("./certs/cert.pem"), netCard);
+    m_cfgSslCertRow = configSettingRow(QStringLiteral("SSL 证书路径"),
+                                       QStringLiteral("ssl.certPath"), m_cfgSslCertPath, netCard);
+    m_cfgSslCertRow->hide();
+    netBody->addWidget(m_cfgSslCertRow);
+    m_cfgSslKeyPath = makeTextInput(QStringLiteral("./certs/privkey.pem"), netCard);
+    m_cfgSslKeyRow = configSettingRow(QStringLiteral("SSL 私钥路径"),
+                                      QStringLiteral("ssl.keyPath"), m_cfgSslKeyPath, netCard);
+    m_cfgSslKeyRow->hide();
+    netBody->addWidget(m_cfgSslKeyRow);
+    connect(m_cfgSslEnabled, &QAbstractButton::toggled, this, [this](bool checked) {
+        m_cfgSslCertRow->setVisible(checked);
+        m_cfgSslKeyRow->setVisible(checked);
+    });
+    content->insertWidget(qMax(0, content->count() - 1), netCard);
+
+    // 3. 安全与账号
     auto* secCard = new Card(container);
     auto* secBody = secCard->body();
-    secBody->addWidget(new SectionHeader(
-        QStringLiteral("访问与安全"),
-        QStringLiteral("本机运行项，双向同步时不会互相覆盖"),
-        nullptr, secCard));
-    m_cfgPort = new QSpinBox(secCard);
-    m_cfgPort->setRange(1, 65535);
-    m_cfgPort->setValue(8000);
-    m_cfgPort->setFixedWidth(theme.scaled(120.0));
-    secBody->addWidget(configSettingRow(QStringLiteral("服务端口"),
-                                        QStringLiteral("port"), m_cfgPort, secCard));
-    m_cfgListen = new Switch(secCard);
-    secBody->addWidget(configSettingRow(QStringLiteral("允许局域网访问"),
-                                        QStringLiteral("listen"), m_cfgListen, secCard));
+    secBody->addWidget(new SectionHeader(QStringLiteral("安全与账号"), QString(), nullptr, secCard));
     m_cfgWhitelistMode = new Switch(secCard);
     secBody->addWidget(configSettingRow(QStringLiteral("启用 IP 白名单"),
                                         QStringLiteral("whitelistMode"), m_cfgWhitelistMode, secCard));
+    m_cfgEnableForwardedWhitelist = new Switch(secCard);
+    secBody->addWidget(configSettingRow(QStringLiteral("检查代理转发头 IP"),
+                                        QStringLiteral("enableForwardedWhitelist"),
+                                        m_cfgEnableForwardedWhitelist, secCard));
     m_cfgBasicAuthMode = new Switch(secCard);
     secBody->addWidget(configSettingRow(QStringLiteral("启用基础登录认证"),
                                         QStringLiteral("basicAuthMode"), m_cfgBasicAuthMode, secCard));
+    m_cfgBasicAuthUsername = makeTextInput(QStringLiteral("user"), secCard);
+    m_cfgBasicAuthUserRow = configSettingRow(QStringLiteral("认证用户名"),
+                                             QStringLiteral("basicAuthUser.username"),
+                                             m_cfgBasicAuthUsername, secCard);
+    m_cfgBasicAuthUserRow->hide();
+    secBody->addWidget(m_cfgBasicAuthUserRow);
+    m_cfgBasicAuthPassword = makeTextInput(QStringLiteral("password"), secCard, true);
+    m_cfgBasicAuthPassRow = configSettingRow(QStringLiteral("认证密码"),
+                                             QStringLiteral("basicAuthUser.password"),
+                                             m_cfgBasicAuthPassword, secCard);
+    m_cfgBasicAuthPassRow->hide();
+    secBody->addWidget(m_cfgBasicAuthPassRow);
+    connect(m_cfgBasicAuthMode, &QAbstractButton::toggled, this, [this](bool checked) {
+        m_cfgBasicAuthUserRow->setVisible(checked);
+        m_cfgBasicAuthPassRow->setVisible(checked);
+    });
     m_cfgEnableUserAccounts = new Switch(secCard);
     secBody->addWidget(configSettingRow(QStringLiteral("启用多用户账号"),
                                         QStringLiteral("enableUserAccounts"), m_cfgEnableUserAccounts, secCard));
+    m_cfgEnableDiscreetLogin = new Switch(secCard);
+    secBody->addWidget(configSettingRow(QStringLiteral("隐藏登录页用户列表"),
+                                        QStringLiteral("enableDiscreetLogin"), m_cfgEnableDiscreetLogin, secCard));
+    m_cfgAllowKeysExposure = new Switch(secCard);
+    secBody->addWidget(configSettingRow(QStringLiteral("允许界面查看 API Key"),
+                                        QStringLiteral("allowKeysExposure"), m_cfgAllowKeysExposure, secCard));
     content->insertWidget(qMax(0, content->count() - 1), secCard);
 
-    // 3. 性能与备份
+    // 4. 性能与缩略图
     auto* perfCard = new Card(container);
     auto* perfBody = perfCard->body();
-    perfBody->addWidget(new SectionHeader(QStringLiteral("性能与备份"), QString(), nullptr, perfCard));
+    perfBody->addWidget(new SectionHeader(QStringLiteral("性能与缩略图"), QString(), nullptr, perfCard));
     m_cfgLazyLoadCharacters = new Switch(perfCard);
     perfBody->addWidget(configSettingRow(QStringLiteral("角色卡懒加载"),
                                          QStringLiteral("performance.lazyLoadCharacters"),
                                          m_cfgLazyLoadCharacters, perfCard));
+    m_cfgUseDiskCache = new Switch(perfCard);
+    perfBody->addWidget(configSettingRow(QStringLiteral("启用磁盘缓存"),
+                                         QStringLiteral("performance.useDiskCache"),
+                                         m_cfgUseDiskCache, perfCard));
+    m_cfgMemoryCacheCapacity = makeTextInput(QStringLiteral("100mb"), perfCard);
+    m_cfgMemoryCacheCapacity->setFixedWidth(theme.scaled(112.0));
+    m_cfgMemoryCacheCapacity->setAlignment(Qt::AlignRight);
+    perfBody->addWidget(configSettingRow(QStringLiteral("内存缓存上限"),
+                                         QStringLiteral("performance.memoryCacheCapacity"),
+                                         m_cfgMemoryCacheCapacity, perfCard));
     m_cfgThumbnailsEnabled = new Switch(perfCard);
     perfBody->addWidget(configSettingRow(QStringLiteral("启用缩略图缓存"),
                                          QStringLiteral("thumbnails.enabled"),
                                          m_cfgThumbnailsEnabled, perfCard));
-    m_cfgNumberOfBackups = new QSpinBox(perfCard);
-    m_cfgNumberOfBackups->setRange(1, 1000);
-    m_cfgNumberOfBackups->setValue(50);
-    m_cfgNumberOfBackups->setFixedWidth(theme.scaled(120.0));
-    perfBody->addWidget(configSettingRow(QStringLiteral("自动备份保留份数"),
-                                         QStringLiteral("backups.common.numberOfBackups"),
-                                         m_cfgNumberOfBackups, perfCard));
+    m_cfgThumbnailsQuality = makeNumericSpin(1, 100, 95, perfCard);
+    m_cfgThumbnailsQualityRow = configSettingRow(QStringLiteral("缩略图质量"),
+                                                 QStringLiteral("thumbnails.quality"),
+                                                 m_cfgThumbnailsQuality, perfCard);
+    perfBody->addWidget(m_cfgThumbnailsQualityRow);
+    m_cfgThumbnailsFormat = new SegmentedControl(perfCard);
+    m_cfgThumbnailsFormat->addSegment(QStringLiteral("JPG"));
+    m_cfgThumbnailsFormat->addSegment(QStringLiteral("PNG"));
+    m_cfgThumbnailsFormatRow = configSettingRow(QStringLiteral("缩略图格式"),
+                                                QStringLiteral("thumbnails.format"),
+                                                m_cfgThumbnailsFormat, perfCard);
+    perfBody->addWidget(m_cfgThumbnailsFormatRow);
+    connect(m_cfgThumbnailsEnabled, &QAbstractButton::toggled, this, [this](bool checked) {
+        m_cfgThumbnailsQualityRow->setVisible(checked);
+        m_cfgThumbnailsFormatRow->setVisible(checked);
+    });
+    content->insertWidget(qMax(0, content->count() - 1), perfCard);
 
-    perfBody->addWidget(new Divider(perfCard));
+    // 5. 自动备份
+    auto* backupCard = new Card(container);
+    auto* backupBody = backupCard->body();
+    backupBody->addWidget(new SectionHeader(QStringLiteral("自动备份"), QString(), nullptr, backupCard));
+    m_cfgNumberOfBackups = makeNumericSpin(0, 1000, 50, backupCard);
+    backupBody->addWidget(configSettingRow(QStringLiteral("通用备份保留份数"),
+                                           QStringLiteral("backups.common.numberOfBackups"),
+                                           m_cfgNumberOfBackups, backupCard));
+    m_cfgChatBackupEnabled = new Switch(backupCard);
+    backupBody->addWidget(configSettingRow(QStringLiteral("启用聊天自动备份"),
+                                           QStringLiteral("backups.chat.enabled"),
+                                           m_cfgChatBackupEnabled, backupCard));
+    m_cfgChatBackupCheckIntegrity = new Switch(backupCard);
+    backupBody->addWidget(configSettingRow(QStringLiteral("保存前校验聊天完整性"),
+                                           QStringLiteral("backups.chat.checkIntegrity"),
+                                           m_cfgChatBackupCheckIntegrity, backupCard));
+    m_cfgChatBackupMaxTotal = makeNumericSpin(-1, 10000, -1, backupCard);
+    m_cfgChatBackupMaxTotal->setSpecialValueText(QStringLiteral("不限 (-1)"));
+    backupBody->addWidget(configSettingRow(QStringLiteral("聊天备份总量上限"),
+                                           QStringLiteral("backups.chat.maxTotalBackups"),
+                                           m_cfgChatBackupMaxTotal, backupCard));
+
+    backupBody->addWidget(new Divider(backupCard));
     auto* actionBar = new QHBoxLayout();
     actionBar->setContentsMargins(0, 0, 0, 0);
     actionBar->setSpacing(theme.scaled(t.spaceSm));
-    m_cfgSaveButton = new Button(QStringLiteral("保存配置"), perfCard);
+    m_cfgSaveButton = new Button(QStringLiteral("保存配置"), backupCard);
     m_cfgSaveButton->setVariant(Button::Variant::kPrimary);
     m_cfgSaveButton->setIcon(Icon::kCheck);
     connect(m_cfgSaveButton, &QAbstractButton::clicked, this, &InstallPage::saveVisualConfig);
     actionBar->addWidget(m_cfgSaveButton);
 
-    auto* reloadBtn = new Button(QStringLiteral("重新加载"), perfCard);
+    auto* reloadBtn = new Button(QStringLiteral("重新加载"), backupCard);
     reloadBtn->setVariant(Button::Variant::kSecondary);
     reloadBtn->setIcon(Icon::kRefresh);
     connect(reloadBtn, &QAbstractButton::clicked, this, [this] {
@@ -732,47 +942,77 @@ void InstallPage::buildConfigSubpage() {
     });
     actionBar->addWidget(reloadBtn);
     actionBar->addStretch(1);
-    perfBody->addLayout(actionBar);
-    content->insertWidget(qMax(0, content->count() - 1), perfCard);
+    backupBody->addLayout(actionBar);
+    content->insertWidget(qMax(0, content->count() - 1), backupCard);
 
-    // 4. Collapsible raw config.yaml editor
-    auto* rawCard = new Card(container);
+    m_cfgModeStack->addWidget(visualBody);
+
+    // ==================== Page 1: Raw YAML Editor ====================
+    auto* rawPage = new QWidget(m_cfgModeStack);
+    auto* rawWrapLayout = new QHBoxLayout(rawPage);
+    rawWrapLayout->setContentsMargins(0, 0, 0, 0);
+    rawWrapLayout->addStretch(1);
+
+    auto* rawInner = new QWidget(rawPage);
+    rawInner->setMaximumWidth(theme.scaled(760.0 + 2.0 * t.contentMargin));
+    auto* rawInnerLayout = new QVBoxLayout(rawInner);
+    rawInnerLayout->setContentsMargins(theme.scaled(t.contentMargin), theme.scaled(t.spaceXs),
+                                       theme.scaled(t.contentMargin), theme.scaled(t.spaceXl));
+    rawInnerLayout->setSpacing(theme.scaled(t.spaceMd));
+
+    auto* rawCard = new Card(rawInner);
     auto* rawBody = rawCard->body();
-    auto* rawToggle = new Button(QStringLiteral("高级：查看 / 编辑原始 config.yaml"), rawCard);
-    rawToggle->setVariant(Button::Variant::kGhost);
-    rawToggle->setIcon(Icon::kChevronDown);
-    rawToggle->setCompact(true);
-    rawToggle->setCheckable(true);
-    rawBody->addWidget(rawToggle, 0, Qt::AlignLeft);
 
-    auto* rawBox = new QWidget(rawCard);
-    rawBox->hide();
-    auto* rawBoxLayout = new QVBoxLayout(rawBox);
-    rawBoxLayout->setContentsMargins(0, theme.scaled(t.spaceXs), 0, 0);
-    rawBoxLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_configPathLabel = new Label(QString(), TextRole::kCaption, rawBox);
+    auto* rawHeadRow = new QHBoxLayout();
+    rawHeadRow->setContentsMargins(0, 0, 0, 0);
+    rawHeadRow->setSpacing(theme.scaled(t.spaceSm));
+    auto* rawTitle = new Label(QStringLiteral("原始 config.yaml"), TextRole::kBody, rawCard);
+    QFont rawTitleFont = theme.fontBody();
+    rawTitleFont.setWeight(QFont::DemiBold);
+    rawTitle->setFont(rawTitleFont);
+    rawHeadRow->addWidget(rawTitle, 0, Qt::AlignVCenter);
+    rawHeadRow->addStretch(1);
+    m_configPathLabel = new Label(QString(), TextRole::kCaption, rawCard);
     m_configPathLabel->setSelectable(true);
-    m_configPathLabel->setWordWrap(true);
-    rawBoxLayout->addWidget(m_configPathLabel);
+    rawHeadRow->addWidget(m_configPathLabel, 0, Qt::AlignVCenter);
+    rawBody->addLayout(rawHeadRow);
 
-    m_cfgRawEdit = new QPlainTextEdit(rawBox);
+    m_cfgRawEdit = new QPlainTextEdit(rawCard);
     m_cfgRawEdit->setFont(theme.fontMono());
-    m_cfgRawEdit->setMinimumHeight(theme.scaled(220.0));
+    m_cfgRawEdit->setMinimumHeight(theme.scaled(360.0));
     m_cfgRawEdit->setPlaceholderText(QStringLiteral("# config.yaml"));
-    rawBoxLayout->addWidget(m_cfgRawEdit);
+    rawBody->addWidget(m_cfgRawEdit, 1);
 
-    m_cfgSaveRawButton = new Button(QStringLiteral("保存原始 YAML"), rawBox);
-    m_cfgSaveRawButton->setVariant(Button::Variant::kSecondary);
+    auto* rawActionBar = new QHBoxLayout();
+    rawActionBar->setContentsMargins(0, 0, 0, 0);
+    rawActionBar->setSpacing(theme.scaled(t.spaceSm));
+    m_cfgSaveRawButton = new Button(QStringLiteral("保存原始 YAML"), rawCard);
+    m_cfgSaveRawButton->setVariant(Button::Variant::kPrimary);
     m_cfgSaveRawButton->setIcon(Icon::kCheck);
     connect(m_cfgSaveRawButton, &QAbstractButton::clicked, this, &InstallPage::saveRawConfig);
-    rawBoxLayout->addWidget(m_cfgSaveRawButton, 0, Qt::AlignLeft);
+    rawActionBar->addWidget(m_cfgSaveRawButton);
 
-    connect(rawToggle, &QAbstractButton::toggled, this, [rawToggle, rawBox](bool checked) {
-        rawBox->setVisible(checked);
-        rawToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
+    auto* rawReloadBtn = new Button(QStringLiteral("重新加载"), rawCard);
+    rawReloadBtn->setVariant(Button::Variant::kSecondary);
+    rawReloadBtn->setIcon(Icon::kRefresh);
+    connect(rawReloadBtn, &QAbstractButton::clicked, this, [this] {
+        loadConfigIntoUi();
+        ToastHost::show(this, QStringLiteral("已重新读取 config.yaml"), QString(), ToastTone::kInfo);
     });
-    rawBody->addWidget(rawBox);
-    content->insertWidget(qMax(0, content->count() - 1), rawCard);
+    rawActionBar->addWidget(rawReloadBtn);
+    rawActionBar->addStretch(1);
+    rawBody->addLayout(rawActionBar);
+
+    rawInnerLayout->addWidget(rawCard, 1);
+    rawWrapLayout->addWidget(rawInner, 1000);
+    rawWrapLayout->addStretch(1);
+    m_cfgModeStack->addWidget(rawPage);
+
+    connect(m_cfgModeSwitch, &SegmentedControl::currentChanged, this, [this](int index) {
+        if (m_cfgModeStack != nullptr && index >= 0 && index < m_cfgModeStack->count()) {
+            m_cfgModeStack->setCurrentIndex(index);
+        }
+    });
 
     m_stack->addWidget(m_configView);
 }
@@ -830,19 +1070,64 @@ void InstallPage::loadConfigIntoUi() {
         return;
     }
     m_cfgBaseline = loaded.values;
-    if (m_cfgEnableExtensions != nullptr) m_cfgEnableExtensions->setChecked(loaded.values.enable_extensions);
+    // 1. 扩展与插件
+    if (m_cfgExtensionsEnabled != nullptr) m_cfgExtensionsEnabled->setChecked(loaded.values.extensions_enabled);
+    if (m_cfgExtensionsAutoUpdate != nullptr) m_cfgExtensionsAutoUpdate->setChecked(loaded.values.extensions_auto_update);
     if (m_cfgEnableServerPlugins != nullptr) m_cfgEnableServerPlugins->setChecked(loaded.values.enable_server_plugins);
     if (m_cfgEnableServerPluginsAutoUpdate != nullptr) {
         m_cfgEnableServerPluginsAutoUpdate->setChecked(loaded.values.enable_server_plugins_auto_update);
     }
+    // 2. 访问与网络
     if (m_cfgPort != nullptr) m_cfgPort->setValue(loaded.values.port);
     if (m_cfgListen != nullptr) m_cfgListen->setChecked(loaded.values.listen);
+    if (m_cfgBrowserLaunchEnabled != nullptr) m_cfgBrowserLaunchEnabled->setChecked(loaded.values.browser_launch_enabled);
+    if (m_cfgEnableCorsProxy != nullptr) m_cfgEnableCorsProxy->setChecked(loaded.values.enable_cors_proxy);
+    if (m_cfgRequestProxyEnabled != nullptr) m_cfgRequestProxyEnabled->setChecked(loaded.values.request_proxy_enabled);
+    if (m_cfgRequestProxyUrl != nullptr) m_cfgRequestProxyUrl->setText(text_from_utf8(loaded.values.request_proxy_url));
+    if (m_cfgRequestProxyUrlRow != nullptr) m_cfgRequestProxyUrlRow->setVisible(loaded.values.request_proxy_enabled);
+    if (m_cfgSslEnabled != nullptr) m_cfgSslEnabled->setChecked(loaded.values.ssl_enabled);
+    if (m_cfgSslCertPath != nullptr) m_cfgSslCertPath->setText(text_from_utf8(loaded.values.ssl_cert_path));
+    if (m_cfgSslKeyPath != nullptr) m_cfgSslKeyPath->setText(text_from_utf8(loaded.values.ssl_key_path));
+    if (m_cfgSslCertRow != nullptr) m_cfgSslCertRow->setVisible(loaded.values.ssl_enabled);
+    if (m_cfgSslKeyRow != nullptr) m_cfgSslKeyRow->setVisible(loaded.values.ssl_enabled);
+    // 3. 安全与账号
     if (m_cfgWhitelistMode != nullptr) m_cfgWhitelistMode->setChecked(loaded.values.whitelist_mode);
+    if (m_cfgEnableForwardedWhitelist != nullptr) {
+        m_cfgEnableForwardedWhitelist->setChecked(loaded.values.enable_forwarded_whitelist);
+    }
     if (m_cfgBasicAuthMode != nullptr) m_cfgBasicAuthMode->setChecked(loaded.values.basic_auth_mode);
+    if (m_cfgBasicAuthUsername != nullptr) {
+        m_cfgBasicAuthUsername->setText(text_from_utf8(loaded.values.basic_auth_username));
+    }
+    if (m_cfgBasicAuthPassword != nullptr) {
+        m_cfgBasicAuthPassword->setText(text_from_utf8(loaded.values.basic_auth_password));
+    }
+    if (m_cfgBasicAuthUserRow != nullptr) m_cfgBasicAuthUserRow->setVisible(loaded.values.basic_auth_mode);
+    if (m_cfgBasicAuthPassRow != nullptr) m_cfgBasicAuthPassRow->setVisible(loaded.values.basic_auth_mode);
     if (m_cfgEnableUserAccounts != nullptr) m_cfgEnableUserAccounts->setChecked(loaded.values.enable_user_accounts);
+    if (m_cfgEnableDiscreetLogin != nullptr) m_cfgEnableDiscreetLogin->setChecked(loaded.values.enable_discreet_login);
+    if (m_cfgAllowKeysExposure != nullptr) m_cfgAllowKeysExposure->setChecked(loaded.values.allow_keys_exposure);
+    // 4. 性能与缩略图
     if (m_cfgLazyLoadCharacters != nullptr) m_cfgLazyLoadCharacters->setChecked(loaded.values.lazy_load_characters);
+    if (m_cfgUseDiskCache != nullptr) m_cfgUseDiskCache->setChecked(loaded.values.use_disk_cache);
+    if (m_cfgMemoryCacheCapacity != nullptr) {
+        m_cfgMemoryCacheCapacity->setText(text_from_utf8(loaded.values.memory_cache_capacity));
+    }
     if (m_cfgThumbnailsEnabled != nullptr) m_cfgThumbnailsEnabled->setChecked(loaded.values.thumbnails_enabled);
+    if (m_cfgThumbnailsQuality != nullptr) m_cfgThumbnailsQuality->setValue(loaded.values.thumbnails_quality);
+    if (m_cfgThumbnailsFormat != nullptr) {
+        m_cfgThumbnailsFormat->setCurrentIndex(loaded.values.thumbnails_format == "png" ? 1 : 0);
+    }
+    if (m_cfgThumbnailsQualityRow != nullptr) m_cfgThumbnailsQualityRow->setVisible(loaded.values.thumbnails_enabled);
+    if (m_cfgThumbnailsFormatRow != nullptr) m_cfgThumbnailsFormatRow->setVisible(loaded.values.thumbnails_enabled);
+    // 5. 自动备份
     if (m_cfgNumberOfBackups != nullptr) m_cfgNumberOfBackups->setValue(loaded.values.number_of_backups);
+    if (m_cfgChatBackupEnabled != nullptr) m_cfgChatBackupEnabled->setChecked(loaded.values.chat_backup_enabled);
+    if (m_cfgChatBackupCheckIntegrity != nullptr) {
+        m_cfgChatBackupCheckIntegrity->setChecked(loaded.values.chat_backup_check_integrity);
+    }
+    if (m_cfgChatBackupMaxTotal != nullptr) m_cfgChatBackupMaxTotal->setValue(loaded.values.chat_backup_max_total);
+
     if (m_cfgRawEdit != nullptr) m_cfgRawEdit->setPlainText(text_from_utf8(loaded.raw_text));
 }
 
@@ -854,17 +1139,43 @@ void InstallPage::saveVisualConfig() {
         return;
     }
     TavernConfigValues updated;
-    updated.enable_extensions = m_cfgEnableExtensions->isChecked();
+    // 1. 扩展与插件
+    updated.extensions_enabled = m_cfgExtensionsEnabled->isChecked();
+    updated.extensions_auto_update = m_cfgExtensionsAutoUpdate->isChecked();
     updated.enable_server_plugins = m_cfgEnableServerPlugins->isChecked();
     updated.enable_server_plugins_auto_update = m_cfgEnableServerPluginsAutoUpdate->isChecked();
+    // 2. 访问与网络
     updated.port = m_cfgPort->value();
     updated.listen = m_cfgListen->isChecked();
+    updated.browser_launch_enabled = m_cfgBrowserLaunchEnabled->isChecked();
+    updated.enable_cors_proxy = m_cfgEnableCorsProxy->isChecked();
+    updated.request_proxy_enabled = m_cfgRequestProxyEnabled->isChecked();
+    updated.request_proxy_url = utf8_from_text(m_cfgRequestProxyUrl->text().trimmed());
+    updated.ssl_enabled = m_cfgSslEnabled->isChecked();
+    updated.ssl_cert_path = utf8_from_text(m_cfgSslCertPath->text().trimmed());
+    updated.ssl_key_path = utf8_from_text(m_cfgSslKeyPath->text().trimmed());
+    // 3. 安全与账号
     updated.whitelist_mode = m_cfgWhitelistMode->isChecked();
+    updated.enable_forwarded_whitelist = m_cfgEnableForwardedWhitelist->isChecked();
     updated.basic_auth_mode = m_cfgBasicAuthMode->isChecked();
+    updated.basic_auth_username = utf8_from_text(m_cfgBasicAuthUsername->text().trimmed());
+    updated.basic_auth_password = utf8_from_text(m_cfgBasicAuthPassword->text());
     updated.enable_user_accounts = m_cfgEnableUserAccounts->isChecked();
+    updated.enable_discreet_login = m_cfgEnableDiscreetLogin->isChecked();
+    updated.allow_keys_exposure = m_cfgAllowKeysExposure->isChecked();
+    // 4. 性能与缩略图
     updated.lazy_load_characters = m_cfgLazyLoadCharacters->isChecked();
+    updated.use_disk_cache = m_cfgUseDiskCache->isChecked();
+    updated.memory_cache_capacity = utf8_from_text(m_cfgMemoryCacheCapacity->text().trimmed());
+    if (updated.memory_cache_capacity.empty()) updated.memory_cache_capacity = "100mb";
     updated.thumbnails_enabled = m_cfgThumbnailsEnabled->isChecked();
+    updated.thumbnails_quality = m_cfgThumbnailsQuality->value();
+    updated.thumbnails_format = (m_cfgThumbnailsFormat->currentIndex() == 1) ? "png" : "jpg";
+    // 5. 自动备份
     updated.number_of_backups = m_cfgNumberOfBackups->value();
+    updated.chat_backup_enabled = m_cfgChatBackupEnabled->isChecked();
+    updated.chat_backup_check_integrity = m_cfgChatBackupCheckIntegrity->isChecked();
+    updated.chat_backup_max_total = m_cfgChatBackupMaxTotal->value();
 
     std::string err;
     if (!save_tavern_config(path, m_cfgBaseline, updated, &err)) {
