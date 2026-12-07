@@ -397,21 +397,26 @@ fun HelpSettingsPage(
     onStrictLanOnlyChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onOpenPermissions: () -> Unit = {},
+    onOpenLicenses: () -> Unit = {},
     onDiagnostics: () -> Unit,
 ) {
     val palette = LocalGlassPalette.current
     var versionTapCount by remember { mutableIntStateOf(0) }
     val remaining = (7 - versionTapCount).coerceAtLeast(0)
     var showStrictLanWarning by remember { mutableStateOf(false) }
+    val versionText = remember {
+        val raw = BuildConfig.VERSION_NAME.trim()
+        if (raw.startsWith("v", ignoreCase = true)) raw else "v$raw"
+    }
 
-    GlassScaffold(title = "关于", onBack = onBack) {
+    GlassScaffold(title = "关于 ST-Sync", onBack = onBack) {
         ListGroup {
             ListRow(
-                title = "ST-Sync",
-                subtitle = when {
-                    developerModeEnabled -> "版本 ${BuildConfig.VERSION_NAME}"
-                    versionTapCount in 4..6 -> "版本 ${BuildConfig.VERSION_NAME}  再点 $remaining 次开启开发者选项"
-                    else -> "版本 ${BuildConfig.VERSION_NAME}"
+                title = "软件版本",
+                subtitle = if (!developerModeEnabled && versionTapCount in 4..6) {
+                    "再点 $remaining 次开启开发者选项"
+                } else {
+                    null
                 },
                 onClick = {
                     if (!developerModeEnabled) {
@@ -424,11 +429,37 @@ fun HelpSettingsPage(
                         }
                     }
                 },
+                trailing = {
+                    Text(
+                        text = versionText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary,
+                    )
+                },
             )
             RowDivider()
             ListRow(
+                title = "同步协议",
+                trailing = {
+                    Text(
+                        text = "ST-Sync Native v1.0",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary,
+                    )
+                },
+            )
+        }
+
+        ListGroup {
+            ListRow(
                 title = "应用权限",
                 onClick = onOpenPermissions,
+                trailing = { TrailingChevron() },
+            )
+            RowDivider()
+            ListRow(
+                title = "开源许可",
+                onClick = onOpenLicenses,
                 trailing = { TrailingChevron() },
             )
         }
@@ -498,5 +529,46 @@ fun HelpSettingsPage(
                 }
             },
         )
+    }
+}
+
+@Composable
+fun OpenSourceLicensesPage(
+    onBack: () -> Unit,
+) {
+    GlassScaffold(title = "开源许可", onBack = onBack) {
+        SectionHeader("ST-Sync")
+        SectionCaption("双端发布包均不内置、不分发 SillyTavern 源码及其 node_modules 依赖，用户按需在线下载、从本地目录或备份包自行导入运行。")
+        ListGroup {
+            ListRow(title = "软件开源协议", subtitle = "Apache-2.0")
+        }
+
+        SectionHeader("Android 移动端组件")
+        ListGroup {
+            ListRow(title = "fogtape/nodejs-mobile", subtitle = "MIT（Node.js 24 移动运行时）")
+            RowDivider()
+            ListRow(title = "npm", subtitle = "Artistic-2.0")
+            RowDivider()
+            ListRow(title = "libc++_shared.so（Android NDK）", subtitle = "Apache-2.0 with LLVM Exception")
+            RowDivider()
+            ListRow(title = "Kotlin / AndroidX / Jetpack Compose", subtitle = "Apache-2.0")
+        }
+
+        SectionHeader("Windows 桌面端组件")
+        ListGroup {
+            ListRow(title = "Qt 6（Core / Gui / Widgets / Network / Svg）", subtitle = "LGPL-3.0 / 商业可选")
+            RowDivider()
+            ListRow(title = "MSVC 运行库", subtitle = "Microsoft Redistributable")
+            RowDivider()
+            ListRow(title = "Node.js / npm / Git", subtitle = "MIT / Artistic-2.0 / GPL-2.0（含环境包或自备）")
+        }
+
+        SectionHeader("图标与动效资产")
+        ListGroup {
+            ListRow(title = "ST-Sync 原创矢量图标库", subtitle = "Apache-2.0")
+            RowDivider()
+            ListRow(title = "Lucide Icons", subtitle = "ISC · github.com/lucide-icons/lucide")
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }

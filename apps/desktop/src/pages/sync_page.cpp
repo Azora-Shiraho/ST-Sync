@@ -981,6 +981,8 @@ QWidget* SyncPage::buildHomeView() {
     body->setContentMaxWidth(760);
     QWidget* home = body->widget();
     QVBoxLayout* layout = body->content();
+    layout->insertWidget(qMax(0, layout->count() - 1),
+                         new Label(QStringLiteral("同步"), TextRole::kTitle, home));
 
     auto* deviceCard = new Card(home);
     deviceCard->setElevated(true);

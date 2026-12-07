@@ -542,6 +542,15 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
         buildAboutCard(container, content);
     }
 
+    // 6.1 关于 ST-Sync › 开源许可（三级页面）
+    {
+        QWidget* container = nullptr;
+        QVBoxLayout* content = nullptr;
+        createSubpage(QStringLiteral("licenses"), QStringLiteral("开源许可"), &content, &container,
+                      QStringLiteral("about"), QStringLiteral("关于 ST-Sync"));
+        buildLicensesPage(container, content);
+    }
+
     m_stack->setCurrentWidget(m_rootPage);
 
     connect(&AppSettings::instance(), &AppSettings::changed, this, [this] { syncFromSettings(); });
@@ -550,7 +559,8 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
 }
 
 QWidget* SettingsPage::createSubpage(const QString& key, const QString& title,
-                                     QVBoxLayout** contentOut, QWidget** containerOut) {
+                                     QVBoxLayout** contentOut, QWidget** containerOut,
+                                     const QString& parentKey, const QString& parentTitle) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
 
@@ -560,7 +570,8 @@ QWidget* SettingsPage::createSubpage(const QString& key, const QString& title,
     QWidget* container = body->widget();
     QVBoxLayout* content = body->content();
 
-    // Authentic Apple Music / WinUI 3 large bold borderless breadcrumb: "设置  ›  <分类名>"
+    // Authentic Apple Music / WinUI 3 large bold borderless breadcrumb:
+    // "设置  ›  <分类名>" or "设置  ›  <父分类>  ›  <子页>"
     class BreadcrumbBackLink final : public QAbstractButton {
     public:
         explicit BreadcrumbBackLink(const QString& label, QWidget* parent = nullptr)
@@ -569,7 +580,7 @@ QWidget* SettingsPage::createSubpage(const QString& key, const QString& title,
             setCursor(Qt::PointingHandCursor);
             setAttribute(Qt::WA_Hover, true);
             setFocusPolicy(Qt::TabFocus);
-            setAccessibleName(QStringLiteral("返回设置目录"));
+            setAccessibleName(QStringLiteral("返回%1").arg(label));
             updateSize();
             connect(&Theme::instance(), &Theme::changed, this, [this] {
                 updateSize();
@@ -615,6 +626,17 @@ QWidget* SettingsPage::createSubpage(const QString& key, const QString& title,
     auto* backLink = new BreadcrumbBackLink(QStringLiteral("设置"), breadcrumb);
     connect(backLink, &QAbstractButton::clicked, this, &SettingsPage::showRoot);
     bcLayout->addWidget(backLink, 0, Qt::AlignVCenter);
+
+    if (!parentKey.isEmpty() && !parentTitle.isEmpty()) {
+        auto* sep1 = new Label(QStringLiteral("›"), TextRole::kSecondary, breadcrumb);
+        sep1->setFont(theme.fontTitle());
+        bcLayout->addWidget(sep1, 0, Qt::AlignVCenter);
+
+        auto* parentLink = new BreadcrumbBackLink(parentTitle, breadcrumb);
+        connect(parentLink, &QAbstractButton::clicked, this,
+                [this, parentKey] { openCategory(parentKey); });
+        bcLayout->addWidget(parentLink, 0, Qt::AlignVCenter);
+    }
 
     auto* sep = new Label(QStringLiteral("›"), TextRole::kSecondary, breadcrumb);
     sep->setFont(theme.fontTitle());
@@ -1215,7 +1237,6 @@ void SettingsPage::buildAboutCard(QWidget* container, QVBoxLayout* content) {
     auto* card = new Card(container);
     card->setObjectName(QStringLiteral("aboutCard"));
     auto* body = card->body();
-    body->addWidget(new SectionHeader(QStringLiteral("关于 ST-Sync"), QString(), nullptr, card));
 
     const QString rawVersion = QCoreApplication::applicationVersion().trimmed();
     const QString displayVersion =
@@ -1236,13 +1257,66 @@ void SettingsPage::buildAboutCard(QWidget* container, QVBoxLayout* content) {
     protocolLabel->setSelectable(true);
     body->addWidget(settingRow(QStringLiteral("同步协议"), QString(), protocolLabel, card));
 
-    auto* licenseLabel = new Label(QStringLiteral("详见 THIRD_PARTY_NOTICES.md"), TextRole::kSecondary, card);
-    licenseLabel->setSelectable(true);
-    body->addWidget(settingRow(QStringLiteral("开源许可"),
-                               QStringLiteral("本软件包含第三方开源组件，完整许可与署名见随附的 THIRD_PARTY_NOTICES.md。"),
-                               licenseLabel, card));
-
     content->insertWidget(qMax(0, content->count() - 1), card);
+
+    // 3rd-level entry row: 开源许可
+    auto* licensesRow = new SettingsCategoryRow(
+        Icon::kShield, QStringLiteral("开源许可"), QString(), container);
+    licensesRow->setObjectName(QStringLiteral("settingsAboutLicensesRow"));
+    connect(licensesRow, &QAbstractButton::clicked, this, [this] {
+        openCategory(QStringLiteral("licenses"));
+    });
+    content->insertWidget(qMax(0, content->count() - 1), licensesRow);
+}
+
+void SettingsPage::buildLicensesPage(QWidget* container, QVBoxLayout* content) {
+    auto addNoticeCard = [&](const QString& title,
+                             const QString& subtitle,
+                             const QVector<QPair<QString, QString>>& rows) {
+        auto* card = new Card(container);
+        auto* body = card->body();
+        body->addWidget(new SectionHeader(title, subtitle, nullptr, card));
+        for (const auto& pair : rows) {
+            auto* val = new Label(pair.second, TextRole::kSecondary, card);
+            val->setSelectable(true);
+            body->addWidget(settingRow(pair.first, QString(), val, card));
+        }
+        content->insertWidget(qMax(0, content->count() - 1), card);
+    };
+
+    addNoticeCard(
+        QStringLiteral("ST-Sync"),
+        QStringLiteral("双端发布包均不内置、不分发 SillyTavern 源码及其 node_modules 依赖，用户按需在线下载、从本地目录或备份包自行导入运行。"),
+        {
+            {QStringLiteral("软件开源协议"), QStringLiteral("Apache-2.0")},
+        });
+
+    addNoticeCard(
+        QStringLiteral("Windows 桌面端组件"),
+        QString(),
+        {
+            {QStringLiteral("Qt 6（Core / Gui / Widgets / Network / Svg）"), QStringLiteral("LGPL-3.0 / 商业可选")},
+            {QStringLiteral("MSVC 运行库"), QStringLiteral("Microsoft Redistributable")},
+            {QStringLiteral("Node.js / npm / Git（含环境包或自备）"), QStringLiteral("MIT / Artistic-2.0 / GPL-2.0")},
+        });
+
+    addNoticeCard(
+        QStringLiteral("Android 移动端组件"),
+        QString(),
+        {
+            {QStringLiteral("fogtape/nodejs-mobile（Node.js 24 运行时）"), QStringLiteral("MIT")},
+            {QStringLiteral("npm"), QStringLiteral("Artistic-2.0")},
+            {QStringLiteral("libc++_shared.so（Android NDK）"), QStringLiteral("Apache-2.0 with LLVM Exception")},
+            {QStringLiteral("Kotlin / AndroidX / Jetpack Compose / Coroutines"), QStringLiteral("Apache-2.0")},
+        });
+
+    addNoticeCard(
+        QStringLiteral("图标与动效资产"),
+        QString(),
+        {
+            {QStringLiteral("ST-Sync 原创矢量图标库"), QStringLiteral("Apache-2.0")},
+            {QStringLiteral("Lucide Icons（github.com/lucide-icons/lucide）"), QStringLiteral("ISC")},
+        });
 }
 
 void SettingsPage::activate() {

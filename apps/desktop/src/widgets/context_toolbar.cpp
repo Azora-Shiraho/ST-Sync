@@ -202,13 +202,19 @@ void ContextToolbar::updateHeight() {
     const Theme& theme = Theme::instance();
     const auto margins = m_root->contentsMargins();
     const int inner = qMax(1, width() - margins.left() - margins.right());
+    const bool hasTitle = m_title != nullptr && !m_title->text().isEmpty();
+    const bool hasSubtitle = m_subtitle != nullptr && m_subtitle->isVisible();
+    const bool hasTopRow = hasTitle || hasSubtitle || m_primary != nullptr;
+    if (m_titleSurface != nullptr) {
+        m_titleSurface->setVisible(hasTitle || hasSubtitle);
+    }
     int topHeight = 0;
-    if (m_title != nullptr) {
+    if (hasTitle) {
         topHeight += m_title->sizeHint().height();
     }
-    if (m_subtitle != nullptr && m_subtitle->isVisible()) {
+    if (hasSubtitle) {
         topHeight += qMax(m_subtitle->sizeHint().height(), m_subtitle->fontMetrics().height())
-                     + theme.scaled(2.0);
+                     + (hasTitle ? theme.scaled(2.0) : 0);
     }
     if (m_primary != nullptr) {
         topHeight = qMax(topHeight, m_primary->sizeHint().height());
@@ -238,8 +244,10 @@ void ContextToolbar::updateHeight() {
     } else {
         m_actionHost->setFixedHeight(0);
     }
-    const int total = margins.top() + margins.bottom() + topHeight +
-                      (hasActionRow ? m_root->spacing() + actionHeight : 0);
+    const int total = (!hasTopRow && !hasActionRow)
+                          ? 0
+                          : (margins.top() + margins.bottom() + topHeight +
+                             (hasActionRow ? (hasTopRow ? m_root->spacing() : 0) + actionHeight : 0));
     if (height() != total) {
         setFixedHeight(total);
     }

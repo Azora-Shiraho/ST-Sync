@@ -401,6 +401,8 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     outer->addWidget(body);
     QWidget* container = body->widget();
     QVBoxLayout* content = body->content();
+    content->insertWidget(qMax(0, content->count() - 1),
+                          new Label(QStringLiteral("主页"), TextRole::kTitle, container));
 
     // Keep lifecycle actions with their instance and live status.
     m_startButton = new Button(QStringLiteral("启动酒馆"), this);

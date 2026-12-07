@@ -480,9 +480,13 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onBack = { pop(settingsStack) },
                                             onOpenPermissions = { settingsStack.add("permissions") },
+                                            onOpenLicenses = { settingsStack.add("licenses") },
                                             onDiagnostics = { settingsStack.add("diagnostics") },
                                         )
                                         "permissions" -> AppPermissionsPage(
+                                            onBack = { pop(settingsStack) },
+                                        )
+                                        "licenses" -> stsync.android.ui.OpenSourceLicensesPage(
                                             onBack = { pop(settingsStack) },
                                         )
                                         "storage" -> StorageManagementPage(

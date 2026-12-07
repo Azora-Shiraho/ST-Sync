@@ -77,8 +77,11 @@ private:
     void buildClearDataCard(QWidget* container, QVBoxLayout* content);
     void buildAdvancedCard(QWidget* container, QVBoxLayout* content);
     void buildAboutCard(QWidget* container, QVBoxLayout* content);
+    void buildLicensesPage(QWidget* container, QVBoxLayout* content);
     QWidget* createSubpage(const QString& key, const QString& title,
-                           QVBoxLayout** contentOut, QWidget** containerOut);
+                           QVBoxLayout** contentOut, QWidget** containerOut,
+                           const QString& parentKey = QString(),
+                           const QString& parentTitle = QString());
     void exportArchiveInteractive();
     void saveProfile();
     bool saveNetworkSettings();
