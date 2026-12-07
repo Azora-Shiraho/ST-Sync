@@ -329,7 +329,7 @@ SetupDialog::SetupDialog(QWidget* parent) : QDialog(parent) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     setWindowTitle(QStringLiteral("首次设置"));
-    resize(theme.scaled(620.0), theme.scaled(460.0));
+    resize(theme.scaled(620.0), theme.scaled(520.0));
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(theme.scaled(t.spaceXl), theme.scaled(t.spaceXl),
@@ -445,6 +445,7 @@ void SetupDialog::buildSourceStep() {
         {kExisting, Icon::kFolder, QStringLiteral("已有文件夹")},
         {kGithub, Icon::kDownload, QStringLiteral("在线下载")},
         {kPeer, Icon::kPhone, QStringLiteral("从手机接收")},
+        {kArchive, Icon::kPackage, QStringLiteral("从备份包导入")},
     };
     for (const auto& entry : branches) {
         auto* card = new SourceOptionCard(entry.icon, entry.title, page);
@@ -534,8 +535,10 @@ void SetupDialog::buildConfigStep() {
     githubLayout->setSpacing(theme.scaled(t.spaceMd));
     auto* githubCard = new Card(github);
     auto* githubBody = githubCard->body();
+    const QString defaultInstallDir = QDir::toNativeSeparators(default_tavern_install_root());
     m_githubPath = new QLineEdit(githubCard);
-    m_githubPath->setPlaceholderText(QStringLiteral("例如 D:/Documents/酒馆资料"));
+    m_githubPath->setPlaceholderText(QStringLiteral("留空默认安装到软件目录"));
+    m_githubPath->setToolTip(defaultInstallDir);
     m_githubPath->setAccessibleName(QStringLiteral("安装位置"));
     auto* githubRow = new QWidget(githubCard);
     auto* githubRowLayout = new QHBoxLayout(githubRow);
@@ -554,7 +557,7 @@ void SetupDialog::buildConfigStep() {
         }
     });
     githubRowLayout->addWidget(githubBrowse);
-    m_githubField = new FormField(QStringLiteral("安装位置"), githubRow, githubCard);
+    m_githubField = new FormField(QStringLiteral("安装位置（可选）"), githubRow, githubCard);
     m_githubField->setErrorTarget(m_githubPath);
     githubBody->addWidget(m_githubField);
     m_sourceBox = new QComboBox(githubCard);
@@ -601,7 +604,8 @@ void SetupDialog::buildConfigStep() {
     peerRowLayout->setContentsMargins(0, 0, 0, 0);
     peerRowLayout->setSpacing(theme.scaled(t.spaceSm));
     m_peerPath = new QLineEdit(peerRow);
-    m_peerPath->setPlaceholderText(QStringLiteral("选择空的酒馆目录"));
+    m_peerPath->setPlaceholderText(QStringLiteral("留空默认安装到软件目录"));
+    m_peerPath->setToolTip(defaultInstallDir);
     m_peerPath->setAccessibleName(QStringLiteral("酒馆目录"));
     peerRowLayout->addWidget(m_peerPath, 1);
     auto* peerBrowse = new Button(QStringLiteral("浏览"), peerRow);
@@ -616,12 +620,104 @@ void SetupDialog::buildConfigStep() {
         }
     });
     peerRowLayout->addWidget(peerBrowse);
-    m_peerPathField = new FormField(QStringLiteral("酒馆目录"), peerRow, peerCard);
+    m_peerPathField = new FormField(QStringLiteral("安装位置（可选）"), peerRow, peerCard);
     m_peerPathField->setErrorTarget(m_peerPath);
     peerBody->addWidget(m_peerPathField);
     peerLayout->addWidget(peerCard);
     peerLayout->addStretch(1);
     branchStack->addWidget(peer);
+
+    // Archive branch: import from .stsync.zip backup package.
+    auto* archivePage = new QWidget(branchStack);
+    auto* archiveLayout = new QVBoxLayout(archivePage);
+    archiveLayout->setContentsMargins(0, 0, 0, 0);
+    archiveLayout->setSpacing(theme.scaled(t.spaceMd));
+    auto* archiveCard = new Card(archivePage);
+    auto* archiveBody = archiveCard->body();
+
+    auto* archiveFileRow = new QWidget(archiveCard);
+    auto* archiveFileRowLayout = new QHBoxLayout(archiveFileRow);
+    archiveFileRowLayout->setContentsMargins(0, 0, 0, 0);
+    archiveFileRowLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_archiveFile = new QLineEdit(archiveFileRow);
+    m_archiveFile->setPlaceholderText(QStringLiteral("选择 .stsync.zip 备份包"));
+    m_archiveFile->setAccessibleName(QStringLiteral("备份包文件"));
+    archiveFileRowLayout->addWidget(m_archiveFile, 1);
+    auto* archiveBrowse = new Button(QStringLiteral("浏览"), archiveFileRow);
+    archiveBrowse->setVariant(Button::Variant::kSecondary);
+    archiveBrowse->setIcon(Icon::kPackage);
+    connect(archiveBrowse, &QAbstractButton::clicked, this, [this] {
+        const QString chosen = QFileDialog::getOpenFileName(
+            this, QStringLiteral("选择 ST-Sync 备份包"),
+            m_archiveFile->text().trimmed().isEmpty()
+                ? QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                : QFileInfo(m_archiveFile->text().trimmed()).absolutePath(),
+            QStringLiteral("ST-Sync 备份包 (*.stsync.zip *.zip);;所有文件 (*)"));
+        if (!chosen.isEmpty()) {
+            m_archiveFile->setText(QDir::toNativeSeparators(chosen));
+            m_archiveFileField->clearError();
+            m_archiveInfo = inspect_stsync_archive(chosen);
+            if (m_archiveInfo.valid) {
+                const QString layoutLabel = m_archiveInfo.layout == QLatin1String("data-only")
+                                                ? QStringLiteral("仅用户资料（data）")
+                                                : QStringLiteral("完整备份（酒馆与附加目录）");
+                QStringList parts{layoutLabel};
+                if (!m_archiveInfo.tavernVersion.isEmpty()) {
+                    parts.append(QStringLiteral("版本 %1").arg(m_archiveInfo.tavernVersion));
+                }
+                if (!m_archiveInfo.sourceDevice.isEmpty()) {
+                    parts.append(QStringLiteral("来自 %1").arg(m_archiveInfo.sourceDevice));
+                }
+                m_archiveMeta->setRole(TextRole::kSecondary);
+                m_archiveMeta->setText(parts.join(QStringLiteral(" / ")));
+                m_archiveMeta->show();
+            } else {
+                m_archiveMeta->setRole(TextRole::kDanger);
+                m_archiveMeta->setText(m_archiveInfo.error.isEmpty()
+                                           ? QStringLiteral("无法识别该备份包")
+                                           : m_archiveInfo.error);
+                m_archiveMeta->show();
+            }
+        }
+    });
+    archiveFileRowLayout->addWidget(archiveBrowse);
+    m_archiveFileField = new FormField(QStringLiteral("备份包"), archiveFileRow, archiveCard);
+    m_archiveFileField->setErrorTarget(m_archiveFile);
+    archiveBody->addWidget(m_archiveFileField);
+
+    m_archiveMeta = new Label(QString(), TextRole::kSecondary, archiveCard);
+    m_archiveMeta->setWordWrap(true);
+    m_archiveMeta->hide();
+    archiveBody->addWidget(m_archiveMeta);
+
+    auto* archivePathRow = new QWidget(archiveCard);
+    auto* archivePathRowLayout = new QHBoxLayout(archivePathRow);
+    archivePathRowLayout->setContentsMargins(0, 0, 0, 0);
+    archivePathRowLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_archivePath = new QLineEdit(archivePathRow);
+    m_archivePath->setPlaceholderText(QStringLiteral("留空默认安装到软件目录"));
+    m_archivePath->setToolTip(defaultInstallDir);
+    m_archivePath->setAccessibleName(QStringLiteral("安装位置"));
+    archivePathRowLayout->addWidget(m_archivePath, 1);
+    auto* archivePathBrowse = new Button(QStringLiteral("浏览"), archivePathRow);
+    archivePathBrowse->setVariant(Button::Variant::kSecondary);
+    archivePathBrowse->setIcon(Icon::kFolder);
+    connect(archivePathBrowse, &QAbstractButton::clicked, this, [this] {
+        const QString chosen = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("选择安装位置"), m_archivePath->text());
+        if (!chosen.isEmpty()) {
+            m_archivePath->setText(QDir::toNativeSeparators(chosen));
+            m_archivePathField->clearError();
+        }
+    });
+    archivePathRowLayout->addWidget(archivePathBrowse);
+    m_archivePathField = new FormField(QStringLiteral("安装位置（可选）"), archivePathRow, archiveCard);
+    m_archivePathField->setErrorTarget(m_archivePath);
+    archiveBody->addWidget(m_archivePathField);
+
+    archiveLayout->addWidget(archiveCard);
+    archiveLayout->addStretch(1);
+    branchStack->addWidget(archivePage);
 
     branchStack->setCurrentIndex(m_branch);
     layout->addWidget(branchStack, 1);
@@ -735,10 +831,11 @@ void SetupDialog::updateNavigation() {
         case 1:
             m_titleLabel->setText(m_branch == kExisting ? QStringLiteral("已有文件夹")
                                     : m_branch == kPeer ? QStringLiteral("从手机接收")
-                                                        : QStringLiteral("在线下载"));
+                                    : m_branch == kArchive ? QStringLiteral("从备份包导入")
+                                                           : QStringLiteral("在线下载"));
             m_nextButton->setText(m_branch == kExisting ? QStringLiteral("开始检测")
                                       : m_branch == kPeer ? QStringLiteral("连接并接收")
-                                                         : QStringLiteral("确认配置"));
+                                                          : QStringLiteral("确认配置"));
             m_nextButton->setEnabled(true);
             break;
         case 2:
@@ -750,11 +847,14 @@ void SetupDialog::updateNavigation() {
             m_titleLabel->setText(QStringLiteral("完成设置"));
             const bool existing = m_branch == kExisting;
             const bool ready = existing ? (!m_candidates.empty() && m_profileError.isEmpty())
-                                        : (m_branch == kGithub && m_detectionError.isEmpty() &&
-                                           (m_sourceBox->currentIndex() != 2 ||
-                                            !m_githubMirror->text().trimmed().isEmpty()));
+                                        : m_branch == kArchive
+                                            ? (m_archiveInfo.valid && m_detectionError.isEmpty())
+                                            : (m_branch == kGithub && m_detectionError.isEmpty() &&
+                                               (m_sourceBox->currentIndex() != 2 ||
+                                                !m_githubMirror->text().trimmed().isEmpty()));
             m_nextButton->setText(existing ? QStringLiteral("完成")
-                                           : QStringLiteral("继续安装"));
+                                           : m_branch == kArchive ? QStringLiteral("开始导入")
+                                                                  : QStringLiteral("继续安装"));
             m_nextButton->setEnabled(ready);
             break;
         }
@@ -762,7 +862,7 @@ void SetupDialog::updateNavigation() {
 }
 
 void SetupDialog::selectBranch(int branch) {
-    m_branch = qBound(0, branch, 2);
+    m_branch = qBound(0, branch, 3);
     if (auto* branchStack = findChild<QStackedWidget*>(QStringLiteral("branchStack"))) {
         branchStack->setCurrentIndex(m_branch);
     }
@@ -774,7 +874,10 @@ void SetupDialog::selectBranch(int branch) {
 }
 
 void SetupDialog::setFolderPath(const QString& path) {
-    if (m_branch == kPeer && m_peerPath != nullptr) {
+    if (m_branch == kArchive && m_archivePath != nullptr) {
+        m_archivePath->setText(path);
+        if (m_archivePathField != nullptr) m_archivePathField->clearError();
+    } else if (m_branch == kPeer && m_peerPath != nullptr) {
         m_peerPath->setText(path);
         if (m_peerPathField != nullptr) m_peerPathField->clearError();
     } else if (m_branch == kGithub && m_githubPath != nullptr) {
@@ -788,16 +891,26 @@ void SetupDialog::setFolderPath(const QString& path) {
 }
 
 QString SetupDialog::folderPath() const {
+    if (m_branch == kArchive && m_archivePath != nullptr) {
+        const QString typed = m_archivePath->text().trimmed();
+        return typed.isEmpty() ? default_tavern_install_root() : typed;
+    }
     if (m_branch == kGithub && m_githubPath != nullptr) {
-        return m_githubPath->text().trimmed();
+        const QString typed = m_githubPath->text().trimmed();
+        return typed.isEmpty() ? default_tavern_install_root() : typed;
     }
     if (m_branch == kPeer && m_peerPath != nullptr) {
-        return m_peerPath->text().trimmed();
+        const QString typed = m_peerPath->text().trimmed();
+        return typed.isEmpty() ? default_tavern_install_root() : typed;
     }
     if (m_existingPath != nullptr && !m_existingPath->text().trimmed().isEmpty()) {
         return m_existingPath->text().trimmed();
     }
     return m_githubPath != nullptr ? m_githubPath->text().trimmed() : QString();
+}
+
+QString SetupDialog::archiveFilePath() const {
+    return m_archiveFile != nullptr ? m_archiveFile->text().trimmed() : QString();
 }
 
 void SetupDialog::nextStep() {
@@ -823,7 +936,9 @@ bool SetupDialog::hasFieldError() const {
     const bool existingError = m_existingField != nullptr && m_existingField->hasError();
     const bool githubError = m_githubField != nullptr && m_githubField->hasError();
     const bool peerPathError = m_peerPathField != nullptr && m_peerPathField->hasError();
-    return existingError || githubError || peerPathError;
+    const bool archiveFileError = m_archiveFileField != nullptr && m_archiveFileField->hasError();
+    const bool archivePathError = m_archivePathField != nullptr && m_archivePathField->hasError();
+    return existingError || githubError || peerPathError || archiveFileError || archivePathError;
 }
 
 bool SetupDialog::detectionRunning() const {
@@ -848,6 +963,8 @@ void SetupDialog::validateAndDetect() {
     m_existingField->clearError();
     m_githubField->clearError();
     m_peerPathField->clearError();
+    if (m_archiveFileField != nullptr) m_archiveFileField->clearError();
+    if (m_archivePathField != nullptr) m_archivePathField->clearError();
     m_profileError.clear();
     if (m_resultError != nullptr) {
         m_resultError->setText(QString());
@@ -874,12 +991,10 @@ void SetupDialog::validateAndDetect() {
     }
 
     if (m_branch == kGithub) {
-        const QString path = m_githubPath->text().trimmed();
+        QString path = m_githubPath->text().trimmed();
         if (path.isEmpty()) {
-            m_githubField->setError(QStringLiteral("请填写安装位置后再继续。"));
-            m_githubPath->setFocus();
-            updateNavigation();
-            return;
+            path = default_tavern_install_root();
+            QDir().mkpath(path);
         }
         const QDir target(path);
         const QFileInfo info(path);
@@ -889,7 +1004,10 @@ void SetupDialog::validateAndDetect() {
             updateNavigation();
             return;
         }
-        const QString parent = info.exists() ? path : target.absolutePath();
+        if (!info.exists()) {
+            QDir().mkpath(path);
+        }
+        const QString parent = QFileInfo::exists(path) ? path : target.absolutePath();
         const QFileInfo parentInfo(parent);
         const QString writable_root = parentInfo.exists() ? parent : parentInfo.absolutePath();
         if (!QFileInfo(writable_root).isWritable()) {
@@ -927,14 +1045,81 @@ void SetupDialog::validateAndDetect() {
         return;
     }
 
+    if (m_branch == kArchive) {
+        const QString archiveFile = m_archiveFile != nullptr ? m_archiveFile->text().trimmed() : QString();
+        if (archiveFile.isEmpty()) {
+            m_archiveFileField->setError(QStringLiteral("请先选择 .stsync.zip 备份包。"));
+            m_archiveFile->setFocus();
+            updateNavigation();
+            return;
+        }
+        m_archiveInfo = inspect_stsync_archive(archiveFile);
+        if (!m_archiveInfo.valid) {
+            m_archiveFileField->setError(m_archiveInfo.error.isEmpty()
+                                             ? QStringLiteral("无法识别该备份包，请确认选择了标准的 .stsync.zip 文件。")
+                                             : m_archiveInfo.error);
+            m_archiveFile->setFocus();
+            updateNavigation();
+            return;
+        }
+        if (m_archiveInfo.layout == QLatin1String("data-only")) {
+            m_archiveFileField->setError(
+                QStringLiteral("该备份包仅包含用户资料（data），首次设置请选择完整备份包。"));
+            m_archiveFile->setFocus();
+            updateNavigation();
+            return;
+        }
+        QString targetPath = m_archivePath != nullptr ? m_archivePath->text().trimmed() : QString();
+        if (targetPath.isEmpty()) {
+            targetPath = default_tavern_install_root();
+        }
+        const QFileInfo targetInfo(targetPath);
+        if (targetInfo.exists() && !targetInfo.isDir()) {
+            m_archivePathField->setError(QStringLiteral("安装位置已存在同名文件：%1").arg(targetPath));
+            m_archivePath->setFocus();
+            updateNavigation();
+            return;
+        }
+        if (!targetInfo.exists() && !QDir().mkpath(targetPath)) {
+            m_archivePathField->setError(QStringLiteral("无法创建安装目录：%1").arg(targetPath));
+            m_archivePath->setFocus();
+            updateNavigation();
+            return;
+        }
+        if (!QFileInfo(targetPath).isWritable()) {
+            m_archivePathField->setError(
+                QStringLiteral("安装位置不可写：%1（请换一个目录或调整权限）").arg(targetPath));
+            m_archivePath->setFocus();
+            updateNavigation();
+            return;
+        }
+        m_session = Session::kIdle;
+        m_cancelled = false;
+        m_detectionError.clear();
+        m_candidates.clear();
+        m_detection = core::DetectionResult{};
+        m_summary = QStringLiteral("备份包：%1\n安装位置：%2\n\n确认后将前往「环境」页解包并准备酒馆运行依赖。")
+                        .arg(QFileInfo(archiveFile).fileName(),
+                             QDir::toNativeSeparators(canonical_directory(targetPath)));
+        m_candidateField->setVisible(false);
+        refreshCandidateView();
+        m_stack->setCurrentIndex(3);
+        updateNavigation();
+        return;
+    }
+
     importFromPhone();
 }
 
 bool SetupDialog::importFromPhone() {
     if (m_receiveGeneration) return false;
+    QString rawPeerPath = m_peerPath->text().trimmed();
+    if (rawPeerPath.isEmpty()) {
+        rawPeerPath = default_tavern_install_root();
+    }
     const QString requested = QDir::cleanPath(
-        QFileInfo(m_peerPath->text().trimmed()).absoluteFilePath());
-    if (m_peerPath->text().trimmed().isEmpty() || QDir(requested).isRoot()) {
+        QFileInfo(rawPeerPath).absoluteFilePath());
+    if (requested.isEmpty() || QDir(requested).isRoot()) {
         m_peerPathField->setError(QStringLiteral("请选择酒馆目录。"));
         m_peerPath->setFocus();
         updateNavigation();
@@ -1554,9 +1739,29 @@ void SetupDialog::refreshCandidateView() {
     } else if (m_branch == kGithub) {
         m_resultHeadline->setText(errorText.isEmpty() ? QStringLiteral("下载配置已就绪")
                                                       : QStringLiteral("配置未就绪"));
-        m_resultPathValue->setText(QDir::toNativeSeparators(m_githubPath->text().trimmed()));
-        m_resultPathValue->setVisible(!m_githubPath->text().trimmed().isEmpty());
+        const QString displayPath = m_githubPath->text().trimmed().isEmpty()
+                                        ? QDir::toNativeSeparators(default_tavern_install_root())
+                                        : QDir::toNativeSeparators(m_githubPath->text().trimmed());
+        m_resultPathValue->setText(displayPath);
+        m_resultPathValue->setVisible(!displayPath.isEmpty());
         m_resultMetaValue->setText(QStringLiteral("下载源：%1").arg(m_sourceBox->currentText()));
+        m_resultMetaValue->show();
+        if (m_resultDetailsToggle != nullptr) {
+            m_resultDetailsToggle->setVisible(false);
+            m_resultDetailsToggle->setChecked(false);
+        }
+    } else if (m_branch == kArchive) {
+        m_resultHeadline->setText(errorText.isEmpty() ? QStringLiteral("备份包导入已就绪")
+                                                      : QStringLiteral("配置未就绪"));
+        const QString rawTarget = m_archivePath != nullptr ? m_archivePath->text().trimmed() : QString();
+        const QString displayPath = rawTarget.isEmpty()
+                                        ? QDir::toNativeSeparators(default_tavern_install_root())
+                                        : QDir::toNativeSeparators(rawTarget);
+        m_resultPathValue->setText(displayPath);
+        m_resultPathValue->setVisible(!displayPath.isEmpty());
+        m_resultMetaValue->setText(
+            QStringLiteral("备份包：%1")
+                .arg(QFileInfo(m_archiveFile != nullptr ? m_archiveFile->text().trimmed() : QString()).fileName()));
         m_resultMetaValue->show();
         if (m_resultDetailsToggle != nullptr) {
             m_resultDetailsToggle->setVisible(false);
@@ -1791,7 +1996,9 @@ void SetupDialog::finishSetup() {
     }
 
     if (m_branch == kGithub) {
-        const QString path = QDir::toNativeSeparators(canonical_directory(m_githubPath->text().trimmed()));
+        const QString rawPath = m_githubPath->text().trimmed();
+        const QString resolved = rawPath.isEmpty() ? default_tavern_install_root() : rawPath;
+        const QString path = QDir::toNativeSeparators(canonical_directory(resolved));
         settings.setProfilePath(path);
         settings.setProfileOrigin(QStringLiteral("github"));
         settings.setDownloadSource(m_sourceBox->currentIndex() == 1 ? QStringLiteral("mirror")
@@ -1799,6 +2006,18 @@ void SetupDialog::finishSetup() {
                                                                     : QStringLiteral("official"));
         if (m_sourceBox->currentIndex() == 2)
             settings.setGitMirror(m_githubMirror->text().trimmed());
+        settings.setOnboardingCompleted(false);
+        emit completed(path);
+        accept();
+        return;
+    }
+
+    if (m_branch == kArchive) {
+        const QString rawPath = m_archivePath != nullptr ? m_archivePath->text().trimmed() : QString();
+        const QString resolved = rawPath.isEmpty() ? default_tavern_install_root() : rawPath;
+        const QString path = QDir::toNativeSeparators(canonical_directory(resolved));
+        settings.setProfilePath(path);
+        settings.setProfileOrigin(QStringLiteral("archive"));
         settings.setOnboardingCompleted(false);
         emit completed(path);
         accept();

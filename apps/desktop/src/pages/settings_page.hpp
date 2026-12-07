@@ -63,6 +63,7 @@ signals:
     void profileSaveRequested(const stsync::desktop::Profile& profile);
     void logsRequested();
     void reconfigureTavernRequested();
+    void importArchiveRequested();
 
 private:
     void buildAppearanceCard(QWidget* container, QVBoxLayout* content);
@@ -70,7 +71,6 @@ private:
     void buildNetworkCard(QWidget* container, QVBoxLayout* content);
     void buildArchiveCard(QWidget* container, QVBoxLayout* content);
     void exportArchiveInteractive();
-    void importArchiveInteractive();
     void saveProfile();
     bool saveNetworkSettings();
     void updateSourceVisibility();

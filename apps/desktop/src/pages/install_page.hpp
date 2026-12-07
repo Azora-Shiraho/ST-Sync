@@ -5,6 +5,7 @@
 
 #include <cstdint>
 
+#include "engine/archive_package.hpp"
 #include "engine/install_plan.hpp"
 #include "engine/profile.hpp"
 #include "pages/page.hpp"
@@ -58,6 +59,8 @@ public:
     void resumeAfterCancelledClose() { m_closing = false; refresh(); }
     void beginFirstInstall(const QString& data_space_root);
     void beginPeerInstall(const QString& instance_directory);
+    void beginArchiveInstall(const QString& archive_file = QString(),
+                             const QString& install_root = QString());
     void beginUpdateExisting();
     void beginReconfigure();
     void confirmFirstInstallProfileStored(bool stored, const QString& error = QString());
@@ -87,6 +90,10 @@ private:
     void buildLockedCard(QWidget* container, QVBoxLayout* content);
     void buildReconfigureCard(QWidget* container, QVBoxLayout* content);
     void chooseFolder();
+    void chooseArchiveFile();
+    void inspectSelectedArchive();
+    bool isArchiveMode() const;
+    void startArchiveImport();
     void startLockedUpdate();
     void startInstall();
     void startPreparedInstall(const InstallRequest& request, const QString& native_root);
@@ -124,10 +131,14 @@ private:
     bool m_reconfigureMode = false;
     QLineEdit* m_pathEdit = nullptr;
     QComboBox* m_modeBox = nullptr;
+    QLineEdit* m_archiveEdit = nullptr;
     QLineEdit* m_branchEdit = nullptr;
     FormField* m_pathField = nullptr;
     FormField* m_modeField = nullptr;
+    FormField* m_archiveField = nullptr;
     FormField* m_branchField = nullptr;
+    Label* m_archiveMetaLabel = nullptr;
+    ArchiveManifestInfo m_archiveInfo;
     Label* m_nodePath = nullptr;
     Label* m_gitPath = nullptr;
     StatusPill* m_detectionPill = nullptr;
@@ -135,6 +146,7 @@ private:
     Label* m_resultText = nullptr;
     Button* m_installButton = nullptr;
     Button* m_chooseButton = nullptr;
+    Button* m_chooseArchiveButton = nullptr;
     Button* m_cancelButton = nullptr;
     QVector<InstallStepRow> m_steps;
 

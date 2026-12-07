@@ -1746,7 +1746,7 @@ void SettingsPage::buildArchiveCard(QWidget* container, QVBoxLayout* content) {
     m_importArchiveButton->setVariant(Button::Variant::kGhost);
     m_importArchiveButton->setIcon(Icon::kFolder);
     connect(m_importArchiveButton, &QAbstractButton::clicked, this,
-            [this] { importArchiveInteractive(); });
+            [this] { emit importArchiveRequested(); });
     layout->addWidget(m_importArchiveButton);
 
     layout->addStretch(1);
@@ -1813,68 +1813,6 @@ void SettingsPage::exportArchiveInteractive() {
                                 QFileInfo(outPath).fileName(), ToastTone::kSuccess);
             } else {
                 ToastHost::show(this, QStringLiteral("导出备份包失败"), err, ToastTone::kDanger);
-            }
-        }, Qt::QueuedConnection);
-    });
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
-}
-
-void SettingsPage::importArchiveInteractive() {
-    if (m_importArchiveButton == nullptr) return;
-    const QString archivePath = QFileDialog::getOpenFileName(
-        this, QStringLiteral("选择 ST-Sync 备份包"),
-        QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
-        QStringLiteral("ST-Sync 备份包 (*.stsync.zip *.zip);;所有文件 (*)"));
-    if (archivePath.isEmpty()) return;
-
-    const ArchiveManifestInfo info = inspect_stsync_archive(archivePath);
-    if (!info.valid) {
-        ToastHost::show(this, QStringLiteral("无法识别备份包"),
-                        info.error.isEmpty() ? QStringLiteral("请确认选择了标准的 .stsync.zip 文件。") : info.error,
-                        ToastTone::kWarning);
-        return;
-    }
-
-    const QString layoutLabel = info.layout == QLatin1String("data-only")
-                                    ? QStringLiteral("仅用户资料（data）")
-                                    : QStringLiteral("完整备份（酒馆与附加目录）");
-    const QString detail = QStringLiteral(
-                               "文件：%1\n内容：%2\n来源设备：%3\n酒馆版本：%4\n创建时间：%5\n\n确认后请选择要解包到的目标文件夹。")
-                               .arg(QFileInfo(archivePath).fileName(),
-                                    layoutLabel,
-                                    info.sourceDevice.isEmpty() ? QStringLiteral("未知") : info.sourceDevice,
-                                    info.tavernVersion.isEmpty() ? QStringLiteral("未知") : info.tavernVersion,
-                                    info.createdAt.isEmpty() ? QStringLiteral("未知") : info.createdAt);
-    if (QMessageBox::question(this, QStringLiteral("确认导入备份包"), detail,
-                              QMessageBox::Yes | QMessageBox::Cancel) != QMessageBox::Yes) {
-        return;
-    }
-
-    const QString targetDir = QFileDialog::getExistingDirectory(
-        this, QStringLiteral("选择解包目标目录"),
-        m_profilePathEdit != nullptr ? m_profilePathEdit->text().trimmed() : QString());
-    if (targetDir.isEmpty()) return;
-
-    m_importArchiveButton->setEnabled(false);
-    m_importArchiveButton->setSpinning(true);
-    auto* thread = QThread::create([this, archivePath, targetDir] {
-        ArchiveManifestInfo outInfo;
-        QString err;
-        const bool ok = import_stsync_archive(archivePath, targetDir, &outInfo, &err);
-        QMetaObject::invokeMethod(this, [this, ok, err, targetDir] {
-            if (m_importArchiveButton != nullptr) {
-                m_importArchiveButton->setSpinning(false);
-                m_importArchiveButton->setEnabled(true);
-                m_importArchiveButton->flashFeedback(
-                    ok ? Icon::kCheck : Icon::kAlert,
-                    ok ? Button::FeedbackTone::kSuccess : Button::FeedbackTone::kDanger, 1800);
-            }
-            if (ok) {
-                ToastHost::show(this, QStringLiteral("备份包已解包导入"),
-                                QDir::toNativeSeparators(targetDir), ToastTone::kSuccess);
-            } else {
-                ToastHost::show(this, QStringLiteral("导入备份包失败"), err, ToastTone::kDanger);
             }
         }, Qt::QueuedConnection);
     });

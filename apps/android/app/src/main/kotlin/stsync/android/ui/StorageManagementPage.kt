@@ -325,6 +325,10 @@ fun StorageManagementPage(
     var exportLayout by remember { mutableStateOf(ArchivePackageManager.LAYOUT_FULL) }
     var pendingSaveRequest by remember { mutableStateOf<Pair<ArchiveExportTarget, String>?>(null) }
 
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingImportInfo by remember { mutableStateOf<ArchiveInspection?>(null) }
+    var importKeepRecovery by remember { mutableStateOf(true) }
+
     var confirmDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var confirmDanger by remember { mutableStateOf(true) }
     var confirmActionLabel by remember { mutableStateOf("确认删除") }
@@ -362,6 +366,30 @@ fun StorageManagementPage(
                 onSuccess = { "备份文件已保存到所选位置。" },
                 onFailure = { it.message ?: "导出备份失败，请重试。" },
             )
+        }
+    }
+
+    val openArchiveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        progressNotice = "正在读取备份包信息…"
+        scope.launch {
+            val inspected = runCatching {
+                withContext(Dispatchers.IO) {
+                    ArchivePackageManager.inspectUri(context.applicationContext, uri)
+                }
+            }
+            busy = false
+            progressNotice = ""
+            inspected.onSuccess { info ->
+                pendingImportUri = uri
+                pendingImportInfo = info
+                importKeepRecovery = true
+            }.onFailure { err ->
+                actionNotice = err.message ?: "无法识别所选文件，请确认它是 ST-Sync 备份包（.stsync.zip）。"
+            }
         }
     }
 
@@ -471,6 +499,14 @@ fun StorageManagementPage(
                         onClick = if (busy) null else ({
                             exportLayout = ArchivePackageManager.LAYOUT_FULL
                             exportDialogTarget = ArchiveExportTarget.CurrentTavern
+                        }),
+                        trailing = { TrailingChevron() },
+                    )
+                    RowDivider()
+                    ListRow(
+                        title = "从备份包导入",
+                        onClick = if (busy) null else ({
+                            openArchiveLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
                         }),
                         trailing = { TrailingChevron() },
                     )
@@ -1083,6 +1119,98 @@ fun StorageManagementPage(
             },
             dismissButton = {
                 TextButton(onClick = { exportDialogTarget = null }) {
+                    Text("取消", color = palette.textSecondary)
+                }
+            },
+        )
+    }
+
+    val importUri = pendingImportUri
+    val importInfo = pendingImportInfo
+    if (importUri != null && importInfo != null) {
+        val m = importInfo.manifest
+        AlertDialog(
+            onDismissRequest = {
+                pendingImportUri = null
+                pendingImportInfo = null
+            },
+            title = { Text("确认导入备份包") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("文件：${importInfo.displayName}", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+                    if (importInfo.fileSizeBytes > 0L) {
+                        Text("大小：${NativeInbox.formatBytes(importInfo.fileSizeBytes)}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    }
+                    Text("用途：${m.kindDisplayName()}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Text("内容：${m.layoutDisplayName()}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    if (m.sourceDevice.isNotBlank()) {
+                        Text("来源设备：${m.sourceDevice}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    }
+                    if (m.tavernVersion.isNotBlank()) {
+                        Text("酒馆版本：${m.tavernVersion}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    }
+                    if (m.createdAt.isNotBlank()) {
+                        Text("创建时间：${m.createdAt}", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { importKeepRecovery = !importKeepRecovery },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = importKeepRecovery,
+                            onCheckedChange = { importKeepRecovery = it },
+                        )
+                        Text(
+                            text = "导入前将当前酒馆保存为还原点",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textPrimary,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val uriToImport = importUri
+                        val keepRec = importKeepRecovery
+                        pendingImportUri = null
+                        pendingImportInfo = null
+                        busy = true
+                        progressNotice = "正在准备导入备份包…"
+                        scope.launch {
+                            val result = runCatching {
+                                AndroidSetupManager(context.applicationContext).importArchivePackage(
+                                    uri = uriToImport,
+                                    keepRecoveryPoint = keepRec,
+                                ) { stepMsg ->
+                                    progressNotice = stepMsg
+                                }
+                            }
+                            busy = false
+                            progressNotice = ""
+                            actionNotice = result.fold(
+                                onSuccess = { it },
+                                onFailure = { it.message ?: "导入备份包失败，请重试。" },
+                            )
+                            reloadEpoch++
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent,
+                    ),
+                ) { Text("开始导入") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingImportUri = null
+                        pendingImportInfo = null
+                    },
+                ) {
                     Text("取消", color = palette.textSecondary)
                 }
             },

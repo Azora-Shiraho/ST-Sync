@@ -1034,6 +1034,12 @@ void MainWindow::registerPage(Page* page) {
             }
             showPageByKey(QStringLiteral("install"));
         });
+        connect(settings, &SettingsPage::importArchiveRequested, this, [this] {
+            if (m_install != nullptr) {
+                m_install->beginArchiveInstall();
+            }
+            showPageByKey(QStringLiteral("install"));
+        });
     } else if (auto* sync = qobject_cast<SyncPage*>(page)) {
         sync->setController(m_syncController);
         sync->setDeploymentRunner(m_runner);
@@ -1192,9 +1198,14 @@ void MainWindow::openSetupDialog() {
         if (!saved && error) *error = m_settings->profileSaveError();
         return saved;
     });
-    connect(&dialog, &SetupDialog::completed, this, [this](const QString& path) {
+    connect(&dialog, &SetupDialog::completed, this, [this, &dialog](const QString& path) {
         if (AppSettings::instance().profileOrigin() == QLatin1String("github")) {
             m_install->beginFirstInstall(path);
+            showPageByKey(QStringLiteral("install"));
+            return;
+        }
+        if (AppSettings::instance().profileOrigin() == QLatin1String("archive")) {
+            m_install->beginArchiveInstall(dialog.archiveFilePath(), path);
             showPageByKey(QStringLiteral("install"));
             return;
         }

@@ -23,4 +23,10 @@ inline QString app_state_directory(QStandardPaths::StandardLocation location) {
     return QDir::cleanPath(root);
 }
 
+inline QString default_tavern_install_root() {
+    return QDir::cleanPath(
+        QDir(app_state_directory(QStandardPaths::AppLocalDataLocation))
+            .filePath(QStringLiteral("tavern-space")));
+}
+
 } // namespace stsync::desktop

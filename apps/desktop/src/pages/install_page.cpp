@@ -12,7 +12,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QStandardPaths>
 #include <QStringList>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -21,9 +23,11 @@
 
 #include "app/settings.hpp"
 #include "app/theme.hpp"
+#include "engine/archive_package.hpp"
 #include "engine/git_mirror_policy.hpp"
 #include "engine/install_plan.hpp"
 #include "engine/toolchain.hpp"
+#include "runtime/app_state_paths.hpp"
 #include "runtime/install_controller.hpp"
 #include "runtime/task_controller.hpp"
 #include "runtime/tavern_runner.hpp"
@@ -207,6 +211,11 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
     m_chooseButton->setVariant(Button::Variant::kSecondary);
     m_chooseButton->setIcon(Icon::kFolder);
     connect(m_chooseButton, &QAbstractButton::clicked, this, &InstallPage::chooseFolder);
+
+    m_chooseArchiveButton = new Button(QStringLiteral("选择备份包"), this);
+    m_chooseArchiveButton->setVariant(Button::Variant::kSecondary);
+    m_chooseArchiveButton->setIcon(Icon::kPackage);
+    connect(m_chooseArchiveButton, &QAbstractButton::clicked, this, &InstallPage::chooseArchiveFile);
 
     m_cancelButton = new Button(QStringLiteral("取消任务"), this);
     m_cancelButton->setVariant(Button::Variant::kSecondary);
@@ -424,17 +433,41 @@ void InstallPage::buildReconfigureCard(QWidget* container, QVBoxLayout* content)
     headerLayout->addWidget(m_detectionPill, 0, Qt::AlignVCenter);
     body->addWidget(headerRow);
 
-    // Only two clear choices: take over an existing folder (auto-detecting
-    // ST-Launcher vs standard SillyTavern) or fresh install from official ST.
+    // Three install / replace choices: take over an existing folder, fresh install
+    // from official ST, or import from a .stsync.zip backup package.
     m_modeBox = new QComboBox(card);
     m_modeBox->addItem(QStringLiteral("导入已有目录"));
     m_modeBox->addItem(QStringLiteral("全新安装官方 ST"));
+    m_modeBox->addItem(QStringLiteral("从备份包导入（.stsync.zip）"));
     connect(m_modeBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (m_pathField != nullptr) m_pathField->clearError();
+        if (m_archiveField != nullptr) m_archiveField->clearError();
         updateSourceVisibility();
         refresh();
     });
     m_modeField = new FormField(QStringLiteral("配置方式"), m_modeBox, card);
     body->addWidget(m_modeField);
+
+    m_archiveEdit = new QLineEdit(card);
+    m_archiveEdit->setPlaceholderText(QStringLiteral("选择 .stsync.zip 备份包"));
+    m_archiveEdit->setAccessibleName(QStringLiteral("备份包文件"));
+    connect(m_archiveEdit, &QLineEdit::editingFinished, this, &InstallPage::inspectSelectedArchive);
+    auto* archiveRow = new QWidget(card);
+    auto* archiveLayout = new QHBoxLayout(archiveRow);
+    archiveLayout->setContentsMargins(0, 0, 0, 0);
+    archiveLayout->setSpacing(theme.scaled(t.spaceSm));
+    archiveLayout->addWidget(m_archiveEdit, 1);
+    m_chooseArchiveButton->setParent(archiveRow);
+    archiveLayout->addWidget(m_chooseArchiveButton);
+    m_archiveField = new FormField(QStringLiteral("备份包"), archiveRow, card);
+    m_archiveField->setErrorTarget(m_archiveEdit);
+    m_archiveField->hide();
+    body->addWidget(m_archiveField);
+
+    m_archiveMetaLabel = new Label(QString(), TextRole::kSecondary, card);
+    m_archiveMetaLabel->setWordWrap(true);
+    m_archiveMetaLabel->hide();
+    body->addWidget(m_archiveMetaLabel);
 
     m_pathEdit = new QLineEdit(card);
     m_pathEdit->setPlaceholderText(QStringLiteral("选择酒馆目录或安装位置"));
@@ -511,15 +544,101 @@ InstallSource InstallPage::selectedSource() const {
                                           : InstallSource::kExistingDirectory;
 }
 
+bool InstallPage::isArchiveMode() const {
+    return m_modeBox != nullptr && m_modeBox->currentIndex() == 2;
+}
+
 bool InstallPage::isLockedView() const {
     const bool hasActive = !m_profile.data_space_root.empty() && m_profile.active_instance() != nullptr;
     return hasActive && !m_reconfigureMode && !m_firstInstallPending && !m_recoveryRequest.has_value();
 }
 
 void InstallPage::updateSourceVisibility() {
-    const bool isFreshOfficial = selectedSource() == InstallSource::kOfficialGit;
+    const bool isArchive = isArchiveMode();
+    const bool isFreshOfficial = !isArchive && selectedSource() == InstallSource::kOfficialGit;
+    if (m_archiveField != nullptr) {
+        m_archiveField->setVisible(isArchive);
+    }
+    if (m_archiveMetaLabel != nullptr) {
+        m_archiveMetaLabel->setVisible(isArchive && !m_archiveMetaLabel->text().isEmpty());
+    }
     m_branchField->setVisible(isFreshOfficial);
     m_networkSummaryRow->setVisible(isFreshOfficial);
+
+    const QString defaultRoot = QDir::toNativeSeparators(default_tavern_install_root());
+    if (isArchive) {
+        const bool dataOnlyWithActive = m_archiveInfo.valid &&
+                                        m_archiveInfo.layout == QLatin1String("data-only") &&
+                                        inspect_active_instance(m_profile).valid;
+        m_pathEdit->setPlaceholderText(
+            dataOnlyWithActive ? QStringLiteral("留空默认导入到当前酒馆的 data 目录")
+                               : QStringLiteral("留空默认安装到软件目录（%1）").arg(defaultRoot));
+        m_pathEdit->setToolTip(defaultRoot);
+    } else if (isFreshOfficial) {
+        m_pathEdit->setPlaceholderText(
+            QStringLiteral("留空默认安装到软件目录（%1）").arg(defaultRoot));
+        m_pathEdit->setToolTip(defaultRoot);
+    } else {
+        m_pathEdit->setPlaceholderText(QStringLiteral("选择已有的酒馆目录"));
+        m_pathEdit->setToolTip(QString());
+    }
+}
+
+void InstallPage::chooseArchiveFile() {
+    const QString chosen = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择 ST-Sync 备份包"),
+        m_archiveEdit->text().trimmed().isEmpty()
+            ? QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+            : QFileInfo(m_archiveEdit->text().trimmed()).absolutePath(),
+        QStringLiteral("ST-Sync 备份包 (*.stsync.zip *.zip);;所有文件 (*)"));
+    if (chosen.isEmpty()) {
+        return;
+    }
+    m_archiveEdit->setText(QDir::toNativeSeparators(chosen));
+    if (m_archiveField != nullptr) m_archiveField->clearError();
+    inspectSelectedArchive();
+    refresh();
+}
+
+void InstallPage::inspectSelectedArchive() {
+    m_archiveInfo = ArchiveManifestInfo{};
+    if (m_archiveEdit == nullptr || m_archiveMetaLabel == nullptr) return;
+    const QString path = m_archiveEdit->text().trimmed();
+    if (path.isEmpty()) {
+        m_archiveMetaLabel->clear();
+        m_archiveMetaLabel->hide();
+        return;
+    }
+    if (!QFileInfo::exists(path)) {
+        m_archiveInfo.error = QStringLiteral("所选备份包文件不存在。");
+        m_archiveMetaLabel->setRole(TextRole::kDanger);
+        m_archiveMetaLabel->setText(m_archiveInfo.error);
+        m_archiveMetaLabel->show();
+        return;
+    }
+    m_archiveInfo = inspect_stsync_archive(path);
+    if (!m_archiveInfo.valid) {
+        m_archiveMetaLabel->setRole(TextRole::kDanger);
+        m_archiveMetaLabel->setText(m_archiveInfo.error.isEmpty()
+                                        ? QStringLiteral("无法识别该备份包，请确认选择了标准的 .stsync.zip 文件。")
+                                        : m_archiveInfo.error);
+        m_archiveMetaLabel->show();
+        return;
+    }
+    const QString layoutLabel = m_archiveInfo.layout == QLatin1String("data-only")
+                                    ? QStringLiteral("仅用户资料（data）")
+                                    : QStringLiteral("完整备份（酒馆与附加目录）");
+    QStringList parts;
+    parts.append(layoutLabel);
+    if (!m_archiveInfo.tavernVersion.isEmpty()) {
+        parts.append(QStringLiteral("版本 %1").arg(m_archiveInfo.tavernVersion));
+    }
+    if (!m_archiveInfo.sourceDevice.isEmpty()) {
+        parts.append(QStringLiteral("来自 %1").arg(m_archiveInfo.sourceDevice));
+    }
+    m_archiveMetaLabel->setRole(TextRole::kSecondary);
+    m_archiveMetaLabel->setText(parts.join(QStringLiteral(" / ")));
+    m_archiveMetaLabel->show();
 }
 
 void InstallPage::chooseFolder() {
@@ -559,6 +678,25 @@ void InstallPage::beginPeerInstall(const QString& instance_directory) {
     m_reconfigureMode = true;
     m_pathEdit->setText(QDir::toNativeSeparators(QDir::cleanPath(instance_directory)));
     m_modeBox->setCurrentIndex(0);
+    refresh();
+}
+
+void InstallPage::beginArchiveInstall(const QString& archive_file, const QString& install_root) {
+    if (!AppSettings::instance().onboardingCompleted()) {
+        m_firstInstallPending = true;
+    }
+    m_reconfigureMode = true;
+    m_modeBox->setCurrentIndex(2);
+    m_archiveEdit->setText(archive_file.trimmed().isEmpty()
+                               ? QString()
+                               : QDir::toNativeSeparators(QDir::cleanPath(archive_file.trimmed())));
+    m_pathEdit->setText(install_root.trimmed().isEmpty()
+                            ? QString()
+                            : QDir::toNativeSeparators(QDir::cleanPath(install_root.trimmed())));
+    if (m_pathField != nullptr) m_pathField->clearError();
+    if (m_archiveField != nullptr) m_archiveField->clearError();
+    m_blockers->hide();
+    inspectSelectedArchive();
     refresh();
 }
 
@@ -863,6 +1001,10 @@ void InstallPage::startInstall() {
         startLockedUpdate();
         return;
     }
+    if (isArchiveMode()) {
+        startArchiveImport();
+        return;
+    }
     if (m_recoveryRequest &&
         (!m_recoveryRequest->git_mirror_prefix.empty() ||
          (!m_recoveryRequest->mirror_url.empty() &&
@@ -881,11 +1023,16 @@ void InstallPage::startInstall() {
     m_failedStage = -1;
     m_resumableStage = -1;
 
-    const QString typed = m_pathEdit->text().trimmed();
+    QString typed = m_pathEdit->text().trimmed();
     if (typed.isEmpty()) {
-        m_pathField->setError(QStringLiteral("请先选择目录。"));
-        m_pathEdit->setFocus();
-        return;
+        if (selectedSource() == InstallSource::kOfficialGit) {
+            typed = QDir::toNativeSeparators(default_tavern_install_root());
+            QDir().mkpath(typed);
+        } else {
+            m_pathField->setError(QStringLiteral("请先选择目录。"));
+            m_pathEdit->setFocus();
+            return;
+        }
     }
     const QFileInfo info(typed);
     if (selectedSource() == InstallSource::kExistingDirectory && !info.isDir()) {
@@ -894,7 +1041,10 @@ void InstallPage::startInstall() {
         return;
     }
     if (selectedSource() == InstallSource::kOfficialGit) {
-        const QString writable_root = info.exists() ? typed : info.absolutePath();
+        if (!info.exists()) {
+            QDir().mkpath(typed);
+        }
+        const QString writable_root = QFileInfo::exists(typed) ? typed : info.absolutePath();
         if (!QFileInfo(writable_root).isWritable()) {
             m_pathField->setError(
                 QStringLiteral("安装位置不可写：%1").arg(writable_root));
@@ -1047,6 +1197,188 @@ void InstallPage::startInstall() {
     }
 
     startPreparedInstall(request, native_root);
+}
+
+void InstallPage::startArchiveImport() {
+    if (m_running || m_closing) return;
+    if (m_archiveField != nullptr) m_archiveField->clearError();
+    if (m_pathField != nullptr) m_pathField->clearError();
+    m_resultText->clear();
+    m_resultText->hide();
+    m_blockers->hide();
+
+    const QString archivePath = m_archiveEdit != nullptr ? m_archiveEdit->text().trimmed() : QString();
+    if (archivePath.isEmpty()) {
+        if (m_archiveField != nullptr) m_archiveField->setError(QStringLiteral("请先选择 .stsync.zip 备份包。"));
+        if (m_archiveEdit != nullptr) m_archiveEdit->setFocus();
+        return;
+    }
+    inspectSelectedArchive();
+    if (!m_archiveInfo.valid) {
+        if (m_archiveField != nullptr) {
+            m_archiveField->setError(m_archiveInfo.error.isEmpty()
+                                         ? QStringLiteral("无法识别该备份包，请确认选择了标准的 .stsync.zip 文件。")
+                                         : m_archiveInfo.error);
+        }
+        return;
+    }
+
+    const bool isDataOnly = m_archiveInfo.layout == QLatin1String("data-only");
+    QString targetDir = m_pathEdit != nullptr ? m_pathEdit->text().trimmed() : QString();
+    if (isDataOnly) {
+        if (targetDir.isEmpty()) {
+            const ActiveInstanceInfo activeInfo = inspect_active_instance(m_profile);
+            if (!activeInfo.valid) {
+                m_pathField->setError(QStringLiteral("该备份包仅含用户资料（data），请先选择目标酒馆目录。"));
+                m_pathEdit->setFocus();
+                return;
+            }
+            targetDir = QDir(activeInfo.instanceDir).filePath(QStringLiteral("data"));
+        } else if (QFileInfo::exists(QDir(targetDir).filePath(QStringLiteral("server.js")))) {
+            targetDir = QDir(targetDir).filePath(QStringLiteral("data"));
+        }
+    } else {
+        if (targetDir.isEmpty()) {
+            targetDir = QDir::toNativeSeparators(default_tavern_install_root());
+        }
+    }
+
+    const QFileInfo targetInfo(targetDir);
+    if (targetInfo.exists() && !targetInfo.isDir()) {
+        m_pathField->setError(QStringLiteral("目标路径已存在同名文件：%1").arg(targetDir));
+        m_pathEdit->setFocus();
+        return;
+    }
+    if (!targetInfo.exists() && !QDir().mkpath(targetDir)) {
+        m_pathField->setError(QStringLiteral("无法创建安装目录：%1").arg(targetDir));
+        m_pathEdit->setFocus();
+        return;
+    }
+    if (!QFileInfo(targetDir).isWritable()) {
+        m_pathField->setError(QStringLiteral("安装位置不可写：%1").arg(targetDir));
+        m_pathEdit->setFocus();
+        return;
+    }
+
+    const QString nativeTarget = QDir::toNativeSeparators(QDir::cleanPath(targetDir));
+    if (m_runner && m_runner->status().process_live) {
+        const ActiveInstanceInfo activeInfo = inspect_active_instance(m_profile);
+        if (activeInfo.valid &&
+            nativeTarget.startsWith(activeInfo.dataSpaceRoot, Qt::CaseInsensitive)) {
+            m_runner->request_stop(false);
+        }
+    }
+
+    m_running = true;
+    refresh();
+    if (m_installButton != nullptr) {
+        m_installButton->setSpinning(true);
+        m_installButton->setText(QStringLiteral("正在解包…"));
+    }
+
+    auto* thread = QThread::create([this, archivePath, nativeTarget] {
+        ArchiveManifestInfo outManifest;
+        QString err;
+        const bool ok = import_stsync_archive(archivePath, nativeTarget, &outManifest, &err);
+        QMetaObject::invokeMethod(this, [this, ok, err, outManifest, nativeTarget] {
+            if (m_installButton != nullptr) {
+                m_installButton->setSpinning(false);
+            }
+            if (!ok) {
+                m_running = false;
+                m_resultText->setText(QStringLiteral("导入备份包失败：%1").arg(err));
+                m_resultText->show();
+                ToastHost::show(this, QStringLiteral("导入备份包失败"), err, ToastTone::kDanger);
+                refresh();
+                return;
+            }
+            if (outManifest.layout == QLatin1String("data-only")) {
+                m_running = false;
+                m_reconfigureMode = false;
+                ToastHost::show(this, QStringLiteral("用户资料已导入"), nativeTarget, ToastTone::kSuccess);
+                refresh();
+                return;
+            }
+
+            // Full backup: locate the unpacked tavern directory (respecting tavernSubpath if present).
+            TavernDetection detected;
+            if (!outManifest.tavernSubpath.isEmpty()) {
+                const QString hinted = QDir::cleanPath(QDir(nativeTarget).filePath(outManifest.tavernSubpath));
+                detected = detect_tavern_directory(path_from_utf8(utf8_from_text(hinted)));
+                if (detected.valid) {
+                    detected.data_space_root = path_from_utf8(utf8_from_text(nativeTarget));
+                }
+            }
+            if (!detected.valid) {
+                detected = detect_tavern_directory(path_from_utf8(utf8_from_text(nativeTarget)));
+            }
+            if (!detected.valid) {
+                m_running = false;
+                const QString msg = QStringLiteral("备份包已解包到 %1，但未检测到酒馆入口（server.js / package.json）。")
+                                        .arg(nativeTarget);
+                m_resultText->setText(msg);
+                m_resultText->show();
+                ToastHost::show(this, QStringLiteral("未找到酒馆入口"), msg, ToastTone::kWarning);
+                refresh();
+                return;
+            }
+
+            if (m_install == nullptr) {
+                m_running = false;
+                ToastHost::show(this, QStringLiteral("无法完成导入"),
+                                QStringLiteral("服务尚未就绪，请重启应用后再试。"), ToastTone::kWarning);
+                refresh();
+                return;
+            }
+
+            InstallRequest request;
+            request.source = InstallSource::kExistingDirectory;
+            request.data_space_root = path_from_utf8(utf8_from_text(nativeTarget));
+            request.instance_directory = detected.instance_directory;
+            if (detected.is_launcher_managed) {
+                request.launcher_directory = detected.launcher_directory;
+            }
+            request.entry_relative_path = std::string("server.js");
+            request.branch = std::string("release");
+            request.repository_url = "https://github.com/SillyTavern/SillyTavern";
+            request.proxy = utf8_from_text(AppSettings::instance().proxy().trimmed());
+            const QString npmReg = AppSettings::instance().npmRegistry().trimmed();
+            if (!npmReg.isEmpty()) {
+                request.npm_registry = utf8_from_text(npmReg);
+            }
+            request.instance_id = utf8_from_text(stable_id(
+                QStringLiteral("instance-"),
+                nativeTarget + QLatin1Char('|') + text_from_utf8(path_to_utf8(request.instance_directory))));
+
+            const InstallTools tools = locate_install_tools(request);
+#ifdef Q_OS_WIN
+            if (!tools.node.ok() || !tools.npm.ok()) {
+                const auto answer = QMessageBox::question(
+                    this, QStringLiteral("安装缺少的组件？"),
+                    QStringLiteral("缺少必要的运行组件（Node.js），是否自动下载安装？"),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+                request.prepare_missing_tools = answer == QMessageBox::Yes;
+            }
+#endif
+            const bool existing_repo = QFileInfo(
+                QDir::toNativeSeparators(text_from_utf8(path_to_utf8(request.instance_directory))) +
+                QStringLiteral("/.git")).exists();
+            const bool deps_present = has_dependency_tree(request.instance_directory);
+            m_plan = plan_install(request, tools, existing_repo, deps_present);
+            setBlockers(m_plan);
+            if (!m_plan.ok()) {
+                m_running = false;
+                ToastHost::show(this, QStringLiteral("无法完成导入"), m_blockersText, ToastTone::kWarning);
+                refresh();
+                return;
+            }
+
+            resetStepStates();
+            startPreparedInstall(request, nativeTarget);
+        }, Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start();
 }
 
 void InstallPage::startPreparedInstall(const InstallRequest& request, const QString& native_root) {
@@ -1248,11 +1580,28 @@ void InstallPage::refresh() {
         m_reconfigureNetworkValue->setText(networkSummary);
 
         const QString path = m_pathEdit->text().trimmed();
-        if (path.isEmpty()) {
-            m_detectionPill->setStatus(Icon::kInfo, QStringLiteral("未选择"),
-                                       StatusPill::Tone::kNeutral);
+        if (isArchiveMode()) {
+            const QString archivePath = m_archiveEdit != nullptr ? m_archiveEdit->text().trimmed() : QString();
+            if (archivePath.isEmpty()) {
+                m_detectionPill->setStatus(Icon::kInfo, QStringLiteral("请选择备份包"),
+                                           StatusPill::Tone::kNeutral);
+            } else if (!m_archiveInfo.valid) {
+                m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("备份包无效"),
+                                           StatusPill::Tone::kDanger);
+            } else if (m_archiveInfo.layout == QLatin1String("data-only")) {
+                m_detectionPill->setStatus(Icon::kCheck, QStringLiteral("仅用户资料"),
+                                           StatusPill::Tone::kInfo);
+            } else {
+                m_detectionPill->setStatus(Icon::kCheck,
+                                           path.isEmpty() ? QStringLiteral("默认安装到软件目录")
+                                                          : QStringLiteral("可导入备份包"),
+                                           StatusPill::Tone::kSuccess);
+            }
         } else if (selectedSource() == InstallSource::kExistingDirectory) {
-            if (!QFileInfo(path).isDir()) {
+            if (path.isEmpty()) {
+                m_detectionPill->setStatus(Icon::kInfo, QStringLiteral("未选择"),
+                                           StatusPill::Tone::kNeutral);
+            } else if (!QFileInfo(path).isDir()) {
                 m_detectionPill->setStatus(Icon::kAlert, QStringLiteral("目录不存在"),
                                            StatusPill::Tone::kDanger);
             } else {
@@ -1270,7 +1619,10 @@ void InstallPage::refresh() {
                 }
             }
         } else {
-            if (!QFileInfo::exists(path)) {
+            if (path.isEmpty()) {
+                m_detectionPill->setStatus(Icon::kCheck, QStringLiteral("默认安装到软件目录"),
+                                           StatusPill::Tone::kSuccess);
+            } else if (!QFileInfo::exists(path)) {
                 m_detectionPill->setStatus(Icon::kInfo, QStringLiteral("将新建目录"),
                                            StatusPill::Tone::kNeutral);
             } else {
@@ -1281,6 +1633,7 @@ void InstallPage::refresh() {
 
         m_installButton->setText(m_running ? QStringLiteral("处理中…")
                                  : m_recoveryRequest ? QStringLiteral("继续任务")
+                                 : isArchiveMode() ? QStringLiteral("开始导入")
                                  : selectedSource() == InstallSource::kExistingDirectory
                                      ? QStringLiteral("确认接管")
                                      : QStringLiteral("开始安装"));
@@ -1288,6 +1641,8 @@ void InstallPage::refresh() {
         m_cancelButton->setVisible(m_running);
         m_cancelReconfigureButton->setVisible(hasActive && !m_running && !m_recoveryRequest);
         m_modeBox->setEnabled(!m_running);
+        if (m_archiveEdit != nullptr) m_archiveEdit->setEnabled(!m_running);
+        if (m_chooseArchiveButton != nullptr) m_chooseArchiveButton->setEnabled(!m_running);
         m_pathEdit->setEnabled(!m_running);
         m_chooseButton->setEnabled(!m_running);
         m_branchEdit->setEnabled(!m_running);

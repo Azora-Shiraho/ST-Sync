@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "app/icons.hpp"
+#include "engine/archive_package.hpp"
 #include "engine/directory_scan.hpp"
 #include "engine/profile.hpp"
 #include "widgets/primitives.hpp"
@@ -48,7 +49,7 @@ class SetupDialog : public QDialog {
     Q_OBJECT
 
 public:
-    enum Branch { kExisting = 0, kGithub, kPeer };
+    enum Branch { kExisting = 0, kGithub, kPeer, kArchive };
 
     explicit SetupDialog(QWidget* parent = nullptr);
     ~SetupDialog() override;
@@ -67,6 +68,7 @@ public:
     int branch() const { return m_branch; }
     void setFolderPath(const QString& path);
     QString folderPath() const;
+    QString archiveFilePath() const;
     void beginDetection();
     // Runs the field validation exactly like the next button does.
     bool attemptDetection();
@@ -152,6 +154,14 @@ private:
     FormField* m_peerPathField = nullptr;
     StatusPill* m_peerPill = nullptr;
     bool m_receivedFromPeer{false};
+
+    // Archive branch: .stsync.zip backup package import.
+    QLineEdit* m_archiveFile = nullptr;
+    FormField* m_archiveFileField = nullptr;
+    Label* m_archiveMeta = nullptr;
+    QLineEdit* m_archivePath = nullptr;
+    FormField* m_archivePathField = nullptr;
+    ArchiveManifestInfo m_archiveInfo;
 
     // Detection.
     Session m_session = Session::kIdle;
