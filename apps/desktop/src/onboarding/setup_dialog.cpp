@@ -1202,20 +1202,23 @@ void SetupDialog::updateNavigation() {
     m_backButton->setEnabled(!firstStep && step != kStepProgress);
 
     if (m_skipButton != nullptr) {
-        if (m_replaceMode && step == kStepSource) {
-            m_skipButton->setText(QStringLiteral("取消"));
-            m_skipButton->setVisible(true);
-        } else if (step == kStepWelcome) {
+        if (step == kStepWelcome) {
             m_skipButton->setText(QStringLiteral("先逛逛（跳过）"));
             m_skipButton->setVisible(true);
         } else if (step == kStepPreferences) {
             m_skipButton->setText(QStringLiteral("跳过"));
             m_skipButton->setVisible(true);
         } else if (step == kStepSource) {
-            m_skipButton->setText(QStringLiteral("稍后在主页配置"));
+            m_skipButton->setText(m_replaceMode ? QStringLiteral("取消")
+                                                : QStringLiteral("稍后在主页配置"));
+            m_skipButton->setVisible(true);
+        } else if (step == kStepConfig || step == kStepResult) {
+            m_skipButton->setText(QStringLiteral("取消"));
             m_skipButton->setVisible(true);
         } else {
-            m_skipButton->setVisible(false);
+            // kStepProgress has its own dedicated "取消检测" button while scanning.
+            m_skipButton->setText(QStringLiteral("取消"));
+            m_skipButton->setVisible(!detecting);
         }
     }
 

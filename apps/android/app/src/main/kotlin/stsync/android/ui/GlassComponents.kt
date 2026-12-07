@@ -149,13 +149,7 @@ fun GlassSurface(
         } else {
             backdrop
         }
-        Box(blurred) {
-            Canvas(Modifier.fillMaxSize()) {
-                translate(-position.x, -position.y) {
-                    drawAuroraBackground(rootSize, palette)
-                }
-            }
-        }
+        Box(blurred.background(palette.solidBackground))
         val tint = when (tier) {
             GlassTier.Structure -> palette.structureTint
             GlassTier.Content -> palette.contentTint
@@ -308,10 +302,8 @@ fun GlassScaffold(
                     Modifier
                         .fillMaxSize()
                         .liquidBackdropSource(scaffoldBackdrop)
-                        .background(Brush.verticalGradient(listOf(palette.backgroundTop, palette.backgroundBottom))),
-                ) {
-                    Canvas(Modifier.fillMaxSize()) { drawAuroraGlow(auroraSize, palette) }
-                }
+                        .background(palette.solidBackground),
+                )
                 Column(Modifier.fillMaxSize()) {
                     CompositionLocalProvider(LocalLiquidBackdrop provides scaffoldBackdrop) {
                         GlassTopAppBar(

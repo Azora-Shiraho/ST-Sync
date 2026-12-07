@@ -500,7 +500,7 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
         titleLbl->setFixedWidth(labelWidth);
         rowLayout->addWidget(titleLbl, 0, Qt::AlignVCenter);
 
-        *detailOut = new Label(QString(), TextRole::kSecondary, row);
+        *detailOut = new Label(QString(), TextRole::kCaption, row);
         (*detailOut)->setSelectable(true);
         (*detailOut)->setWordWrap(true);
         rowLayout->addWidget(*detailOut, 1, Qt::AlignVCenter);
@@ -527,7 +527,7 @@ void InstallPage::refreshRuntimeTools() {
         if (info.ok()) {
             const QString ver = text_from_utf8(info.version);
             const QString exe = text_from_utf8(path_to_utf8(info.executable));
-            detail->setRole(TextRole::kSecondary);
+            detail->setRole(TextRole::kCaption);
             detail->setText(ver.isEmpty() ? exe : ver);
             detail->setToolTip(exe);
         } else {
@@ -556,23 +556,35 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     auto* body = card->body();
     m_lockedCard = card;
 
-    body->addWidget(new SectionHeader(QStringLiteral("酒馆维护"), QString(), nullptr, card));
+    auto* headerRow = new QWidget(card);
+    auto* headerRowLayout = new QHBoxLayout(headerRow);
+    headerRowLayout->setContentsMargins(0, 0, 0, 0);
+    headerRowLayout->setSpacing(theme.scaled(t.spaceMd));
 
-    auto* headerBox = new QWidget(card);
-    auto* headerLayout = new QVBoxLayout(headerBox);
-    headerLayout->setContentsMargins(0, 0, 0, 0);
-    headerLayout->setSpacing(theme.scaled(3.0));
-    m_lockedTitle = new Label(QStringLiteral("SillyTavern"), TextRole::kSection, headerBox);
-    m_lockedSubtitle = new Label(QString(), TextRole::kSecondary, headerBox);
-    headerLayout->addWidget(m_lockedTitle);
-    headerLayout->addWidget(m_lockedSubtitle);
-    body->addWidget(headerBox);
+    auto* headerText = new QVBoxLayout();
+    headerText->setContentsMargins(0, 0, 0, 0);
+    headerText->setSpacing(theme.scaled(2.0));
+    m_lockedTitle = new Label(QStringLiteral("SillyTavern"), TextRole::kSection, headerRow);
+    m_lockedSubtitle = new Label(QString(), TextRole::kCaption, headerRow);
+    headerText->addWidget(m_lockedTitle);
+    headerText->addWidget(m_lockedSubtitle);
+    headerRowLayout->addLayout(headerText, 1);
+
+    m_updateButton = new Button(QStringLiteral("更新酒馆"), headerRow);
+    m_updateButton->setVariant(Button::Variant::kPrimary);
+    m_updateButton->setIcon(Icon::kRefresh);
+    m_updateButton->setCompact(true);
+    connect(m_updateButton, &QAbstractButton::clicked, this, &InstallPage::startLockedUpdate);
+    headerRowLayout->addWidget(m_updateButton, 0, Qt::AlignVCenter);
+    body->addWidget(headerRow);
+
+    body->addWidget(new Divider(card));
 
     const int labelWidth = theme.scaled(96.0);
     auto* metaBox = new QWidget(card);
     auto* metaLayout = new QVBoxLayout(metaBox);
-    metaLayout->setContentsMargins(0, theme.scaled(4.0), 0, theme.scaled(4.0));
-    metaLayout->setSpacing(theme.scaled(10.0));
+    metaLayout->setContentsMargins(0, theme.scaled(2.0), 0, theme.scaled(2.0));
+    metaLayout->setSpacing(theme.scaled(8.0));
 
     auto addKvRow = [&](const QString& key, QWidget* valueWidget, QWidget* trailing = nullptr) {
         auto* row = new QWidget(metaBox);
@@ -591,12 +603,12 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
         metaLayout->addWidget(row);
     };
 
-    m_lockedPathValue = new Label(QString(), TextRole::kBody, metaBox);
+    m_lockedPathValue = new Label(QString(), TextRole::kCaption, metaBox);
     m_lockedPathValue->setSelectable(true);
     m_lockedPathValue->setWordWrap(true);
     addKvRow(QStringLiteral("安装目录"), m_lockedPathValue);
 
-    m_lockedNetworkValue = new Label(QString(), TextRole::kBody, metaBox);
+    m_lockedNetworkValue = new Label(QString(), TextRole::kCaption, metaBox);
     auto* netBtn = new Button(QStringLiteral("网络设置"), metaBox);
     netBtn->setVariant(Button::Variant::kGhost);
     netBtn->setIcon(Icon::kArrowRight);
@@ -610,30 +622,27 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     auto* actions = new QWidget(card);
     auto* actionsLayout = new FlowLayout(actions);
     actionsLayout->setContentsMargins(0, 0, 0, 0);
-    actionsLayout->setSpacing(theme.scaled(t.spaceMd));
-
-    m_updateButton = new Button(QStringLiteral("更新酒馆"), actions);
-    m_updateButton->setVariant(Button::Variant::kPrimary);
-    m_updateButton->setIcon(Icon::kRefresh);
-    connect(m_updateButton, &QAbstractButton::clicked, this, &InstallPage::startLockedUpdate);
+    actionsLayout->setSpacing(theme.scaled(t.spaceSm));
 
     m_createBackupButton = new Button(QStringLiteral("创建备份"), actions);
     m_createBackupButton->setVariant(Button::Variant::kSecondary);
     m_createBackupButton->setIcon(Icon::kPackage);
+    m_createBackupButton->setCompact(true);
     connect(m_createBackupButton, &QAbstractButton::clicked, this, &InstallPage::beginCreateBackup);
 
     m_reconfigureButton = new Button(QStringLiteral("更换或重装…"), actions);
     m_reconfigureButton->setVariant(Button::Variant::kSecondary);
     m_reconfigureButton->setIcon(Icon::kFolder);
+    m_reconfigureButton->setCompact(true);
     connect(m_reconfigureButton, &QAbstractButton::clicked, this, &InstallPage::replaceTavernRequested);
 
     m_lockedCancelButton = new Button(QStringLiteral("取消任务"), actions);
     m_lockedCancelButton->setVariant(Button::Variant::kSecondary);
     m_lockedCancelButton->setIcon(Icon::kClose);
+    m_lockedCancelButton->setCompact(true);
     m_lockedCancelButton->hide();
     connect(m_lockedCancelButton, &QAbstractButton::clicked, this, &InstallPage::cancelInstall);
 
-    actionsLayout->addWidget(m_updateButton);
     actionsLayout->addWidget(m_createBackupButton);
     actionsLayout->addWidget(m_reconfigureButton);
     actionsLayout->addWidget(m_lockedCancelButton);
@@ -646,7 +655,7 @@ void InstallPage::buildConfigEntryCard(QWidget* container, QVBoxLayout* content)
     auto* entry = new ManageEntryRow(
         Icon::kSliders,
         QStringLiteral("酒馆配置（config.yaml）"),
-        QStringLiteral("可视化调整插件、端口、访问安全、性能与自动备份，支持编辑原始 YAML"),
+        QStringLiteral("端口、插件、访问安全、性能与自动备份"),
         container);
     entry->setObjectName(QStringLiteral("manageTavernConfigEntry"));
     connect(entry, &QAbstractButton::clicked, this, &InstallPage::openConfigSubpage);
@@ -2829,18 +2838,17 @@ void InstallPage::runCreateBackupFlow() {
     contentLayout->setSpacing(theme.scaled(12.0));
 
     auto* introLbl = new Label(
-        QStringLiteral("选择要打包进本地备份（.stsync.zip）的内容："),
+        QStringLiteral("选择备份范围"),
         TextRole::kSecondary, content);
-    introLbl->setWordWrap(true);
     contentLayout->addWidget(introLbl);
 
     auto* fullCard = new ScopeOptionCard(
-        Icon::kPackage, QStringLiteral("完整备份（酒馆与附加目录）"),
-        QStringLiteral("包含 SillyTavern 本体、角色卡、聊天记录与附加目录，适合跨设备迁移"),
+        Icon::kPackage, QStringLiteral("完整备份"),
+        QStringLiteral("包含酒馆本体、角色卡、聊天记录与附加目录"),
         content);
     auto* dataCard = new ScopeOptionCard(
-        Icon::kFolder, QStringLiteral("仅用户资料（data）"),
-        QStringLiteral("仅包含角色卡、聊天记录与个人配置，体积更小、打包更快"),
+        Icon::kFolder, QStringLiteral("仅用户资料"),
+        QStringLiteral("仅打包 data 目录（角色卡、聊天记录与配置）"),
         content);
     fullCard->setChecked(true);
     connect(fullCard, &QAbstractButton::clicked, content, [fullCard, dataCard] {
