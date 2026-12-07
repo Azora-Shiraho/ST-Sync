@@ -712,6 +712,31 @@ void InstallPage::buildConfigSubpage() {
     m_cfgModeSwitch->addSegment(QStringLiteral("可视化编辑"));
     m_cfgModeSwitch->addSegment(QStringLiteral("原始 YAML"));
     headerRow->addWidget(m_cfgModeSwitch, 0, Qt::AlignVCenter);
+
+    auto* reloadBtn = new Button(QString(), topInner);
+    reloadBtn->setVariant(Button::Variant::kSecondary);
+    reloadBtn->setIcon(Icon::kRefresh);
+    reloadBtn->setIconOnly(true);
+    reloadBtn->setCompact(true);
+    reloadBtn->setTooltipAndName(QStringLiteral("重新加载 config.yaml"));
+    connect(reloadBtn, &QAbstractButton::clicked, this, [this] {
+        loadConfigIntoUi();
+        ToastHost::show(this, QStringLiteral("已重新读取 config.yaml"), QString(), ToastTone::kInfo);
+    });
+    headerRow->addWidget(reloadBtn, 0, Qt::AlignVCenter);
+
+    m_cfgSaveButton = new Button(QStringLiteral("保存"), topInner);
+    m_cfgSaveButton->setVariant(Button::Variant::kPrimary);
+    m_cfgSaveButton->setIcon(Icon::kCheck);
+    m_cfgSaveButton->setCompact(true);
+    connect(m_cfgSaveButton, &QAbstractButton::clicked, this, [this] {
+        if (m_cfgModeSwitch != nullptr && m_cfgModeSwitch->currentIndex() == 1) {
+            saveRawConfig();
+        } else {
+            saveVisualConfig();
+        }
+    });
+    headerRow->addWidget(m_cfgSaveButton, 0, Qt::AlignVCenter);
     topInnerLayout->addLayout(headerRow);
 
     // Inline restart banner shown after saving while SillyTavern is running.
@@ -922,27 +947,6 @@ void InstallPage::buildConfigSubpage() {
     backupBody->addWidget(configSettingRow(QStringLiteral("聊天备份总量上限"),
                                            QStringLiteral("backups.chat.maxTotalBackups"),
                                            m_cfgChatBackupMaxTotal, backupCard));
-
-    backupBody->addWidget(new Divider(backupCard));
-    auto* actionBar = new QHBoxLayout();
-    actionBar->setContentsMargins(0, 0, 0, 0);
-    actionBar->setSpacing(theme.scaled(t.spaceSm));
-    m_cfgSaveButton = new Button(QStringLiteral("保存配置"), backupCard);
-    m_cfgSaveButton->setVariant(Button::Variant::kPrimary);
-    m_cfgSaveButton->setIcon(Icon::kCheck);
-    connect(m_cfgSaveButton, &QAbstractButton::clicked, this, &InstallPage::saveVisualConfig);
-    actionBar->addWidget(m_cfgSaveButton);
-
-    auto* reloadBtn = new Button(QStringLiteral("重新加载"), backupCard);
-    reloadBtn->setVariant(Button::Variant::kSecondary);
-    reloadBtn->setIcon(Icon::kRefresh);
-    connect(reloadBtn, &QAbstractButton::clicked, this, [this] {
-        loadConfigIntoUi();
-        ToastHost::show(this, QStringLiteral("已重新读取 config.yaml"), QString(), ToastTone::kInfo);
-    });
-    actionBar->addWidget(reloadBtn);
-    actionBar->addStretch(1);
-    backupBody->addLayout(actionBar);
     content->insertWidget(qMax(0, content->count() - 1), backupCard);
 
     m_cfgModeStack->addWidget(visualBody);
@@ -982,26 +986,6 @@ void InstallPage::buildConfigSubpage() {
     m_cfgRawEdit->setMinimumHeight(theme.scaled(360.0));
     m_cfgRawEdit->setPlaceholderText(QStringLiteral("# config.yaml"));
     rawBody->addWidget(m_cfgRawEdit, 1);
-
-    auto* rawActionBar = new QHBoxLayout();
-    rawActionBar->setContentsMargins(0, 0, 0, 0);
-    rawActionBar->setSpacing(theme.scaled(t.spaceSm));
-    m_cfgSaveRawButton = new Button(QStringLiteral("保存原始 YAML"), rawCard);
-    m_cfgSaveRawButton->setVariant(Button::Variant::kPrimary);
-    m_cfgSaveRawButton->setIcon(Icon::kCheck);
-    connect(m_cfgSaveRawButton, &QAbstractButton::clicked, this, &InstallPage::saveRawConfig);
-    rawActionBar->addWidget(m_cfgSaveRawButton);
-
-    auto* rawReloadBtn = new Button(QStringLiteral("重新加载"), rawCard);
-    rawReloadBtn->setVariant(Button::Variant::kSecondary);
-    rawReloadBtn->setIcon(Icon::kRefresh);
-    connect(rawReloadBtn, &QAbstractButton::clicked, this, [this] {
-        loadConfigIntoUi();
-        ToastHost::show(this, QStringLiteral("已重新读取 config.yaml"), QString(), ToastTone::kInfo);
-    });
-    rawActionBar->addWidget(rawReloadBtn);
-    rawActionBar->addStretch(1);
-    rawBody->addLayout(rawActionBar);
 
     rawInnerLayout->addWidget(rawCard, 1);
     rawWrapLayout->addWidget(rawInner, 1000);

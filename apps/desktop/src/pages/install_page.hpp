@@ -186,7 +186,6 @@ private:
     // Raw YAML page
     QPlainTextEdit* m_cfgRawEdit = nullptr;
     Button* m_cfgSaveButton = nullptr;
-    Button* m_cfgSaveRawButton = nullptr;
     QWidget* m_cfgRestartBanner = nullptr;
     Button* m_cfgRestartButton = nullptr;
     TavernConfigValues m_cfgBaseline{};
