@@ -59,6 +59,11 @@ fun DeviceDetailPage(
     var aliasDraft by remember { mutableStateOf("") }
     var shareError by remember { mutableStateOf<String?>(null) }
     var shareBusy by remember { mutableStateOf(false) }
+    var syncRequestBusy by remember { mutableStateOf(false) }
+    var syncRequestFeedback by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(connected) {
+        if (!connected) syncRequestFeedback = ""
+    }
     val displayName = remember(status.sharesRevision, peer) { node.peerName(peer) }
 
     fun runShareIo(fallbackError: String?, block: () -> Boolean) {
@@ -135,11 +140,45 @@ fun DeviceDetailPage(
                     )
                 }
             }
-            GlassPrimaryButton(
-                text = "从电脑迁移",
-                onClick = onOpenComputerInit,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-            )
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (connected && PairedWholeEndpoint.LIVE) {
+                    GlassPrimaryButton(
+                        text = if (syncRequestBusy) "请求中…" else "发起同步",
+                        enabled = !syncRequestBusy,
+                        onClick = {
+                            if (syncRequestBusy) return@GlassPrimaryButton
+                            syncRequestBusy = true
+                            syncRequestFeedback = ""
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) { node.requestRemoteSync(peer) }
+                                syncRequestFeedback = if (ok) "已请求电脑端开始同步" else "发送同步请求失败，请确认连接正常"
+                                syncRequestBusy = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    GlassSecondaryButton(
+                        text = "从电脑迁移",
+                        onClick = onOpenComputerInit,
+                    )
+                } else {
+                    GlassPrimaryButton(
+                        text = "从电脑迁移",
+                        onClick = onOpenComputerInit,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            if (connected && syncRequestFeedback.isNotEmpty()) {
+                Text(
+                    text = syncRequestFeedback,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (syncRequestFeedback.contains("失败")) palette.danger else palette.accent,
+                )
+            }
         }
 
         if (PairedWholeEndpoint.LIVE) {

@@ -80,6 +80,16 @@ class NativeNode(private val context: Context) : AutoCloseable {
             synchronized(this) { if (session === current) sourceSelection.value = null }
         } }, "stsync-bootstrap-scope").apply { isDaemon = true; start() }
     }
+
+    fun requestRemoteSync(peerId: String): Boolean {
+        val current = synchronized(this) {
+            session?.takeIf { !stopped && state.value.connectedPeer == peerId && it.peerId == peerId }
+        } ?: return false
+        return runCatching {
+            current.sendControl(13, "", JSONObject().put("op", "request_sync"))
+            true
+        }.getOrDefault(false)
+    }
     private val names = context.getSharedPreferences("native-peer-names", Context.MODE_PRIVATE)
 
     fun sharedName(peer: String): String = shares.grant(peer)?.name ?: "尚未选择"

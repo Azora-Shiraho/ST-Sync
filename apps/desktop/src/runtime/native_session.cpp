@@ -640,10 +640,25 @@ void NativeSession::receive(p::MessageType type, const p::JsonValue& body) {
         handler(message);
         return;
     }
+    if (m_state == State::Ready && field_string(body, "op") == "request_sync") {
+        if (!authorize_pairing()) return;
+        if (m_remote_sync_request_handler) {
+            const auto handler = m_remote_sync_request_handler;
+            handler(peer_id());
+        }
+        return;
+    }
     if (body.find("attached_extras")) {
         if (m_state != State::Ready || !authorize_pairing()) return;
         const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(p::write_canonical(body)));
         const QJsonObject payload = doc.object().value(QStringLiteral("attached_extras")).toObject();
+        if (payload.value(QStringLiteral("op")).toString() == QLatin1String("request_sync")) {
+            if (m_remote_sync_request_handler) {
+                const auto handler = m_remote_sync_request_handler;
+                handler(peer_id());
+            }
+            return;
+        }
         if (m_attached_extras_handler && !payload.isEmpty()) {
             const auto handler = m_attached_extras_handler;
             handler(payload);

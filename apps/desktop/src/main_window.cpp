@@ -1024,6 +1024,9 @@ void MainWindow::registerPage(Page* page) {
                 });
         connect(install, &InstallPage::networkSettingsRequested, this, [this] {
             showPageByKey(QStringLiteral("settings"));
+            if (m_settings != nullptr) {
+                m_settings->openCategory(QStringLiteral("network"));
+            }
         });
     } else if (auto* settings = qobject_cast<SettingsPage*>(page)) {
         connect(settings, &SettingsPage::profileSaveRequested, this,

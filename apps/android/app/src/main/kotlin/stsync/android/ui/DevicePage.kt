@@ -47,7 +47,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -60,6 +63,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +72,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import stsync.android.NativeNode
+import stsync.android.PairedWholeEndpoint
 
 @Composable
 fun DevicePage(
@@ -81,9 +86,15 @@ fun DevicePage(
     val status by node.status.collectAsState()
     val push by node.push.stateFlow.collectAsState()
     val palette = LocalGlassPalette.current
+    val scope = rememberCoroutineScope()
+    var syncRequestBusy by remember { mutableStateOf(false) }
+    var syncRequestFeedback by remember { mutableStateOf("") }
 
     val confirming = status.pendingPeer.isNotEmpty()
     val connected = status.connectedPeer.isNotEmpty()
+    LaunchedEffect(connected, status.connectedPeer) {
+        if (!connected) syncRequestFeedback = ""
+    }
     val waitingForConnection = status.port > 0 && !status.preparing && !connected && !confirming
     val addresses = rememberConnectionAddresses(if (waitingForConnection) status.port else 0)
     val context = LocalContext.current
@@ -221,15 +232,42 @@ fun DevicePage(
                         modifier = Modifier.weight(1f),
                     )
                 } else if (connected) {
-                    GlassPrimaryButton(
-                        text = "授权与共享设置",
-                        onClick = { onOpenDetail(status.connectedPeer) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    GlassSecondaryButton(
-                        text = "断开连接",
-                        onClick = { node.close() },
-                    )
+                    if (PairedWholeEndpoint.LIVE) {
+                        GlassPrimaryButton(
+                            text = if (syncRequestBusy) "请求中…" else "发起同步",
+                            enabled = !syncRequestBusy,
+                            onClick = {
+                                val targetPeer = status.connectedPeer
+                                if (targetPeer.isEmpty() || syncRequestBusy) return@GlassPrimaryButton
+                                syncRequestBusy = true
+                                syncRequestFeedback = ""
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) { node.requestRemoteSync(targetPeer) }
+                                    syncRequestFeedback = if (ok) "已请求电脑端开始同步" else "发送同步请求失败，请确认连接正常"
+                                    syncRequestBusy = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        GlassSecondaryButton(
+                            text = "详情",
+                            onClick = { onOpenDetail(status.connectedPeer) },
+                        )
+                        GlassSecondaryButton(
+                            text = "断开",
+                            onClick = { node.close() },
+                        )
+                    } else {
+                        GlassPrimaryButton(
+                            text = "授权与共享设置",
+                            onClick = { onOpenDetail(status.connectedPeer) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        GlassSecondaryButton(
+                            text = "断开连接",
+                            onClick = { node.close() },
+                        )
+                    }
                 } else {
                     GlassSecondaryButton(
                         text = "暂停发现",
@@ -237,6 +275,13 @@ fun DevicePage(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+            if (connected && syncRequestFeedback.isNotEmpty()) {
+                Text(
+                    text = syncRequestFeedback,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (syncRequestFeedback.contains("失败")) palette.danger else palette.accent,
+                )
             }
         }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QString>
 #include <QVector>
 #include <functional>
@@ -9,6 +10,7 @@
 
 class QComboBox;
 class QLineEdit;
+class QStackedWidget;
 class QVBoxLayout;
 
 namespace stsync::desktop {
@@ -44,6 +46,8 @@ public:
     bool primaryActionInContent() const override { return true; }
     void activate() override;
     void setOnboardingReady(bool ready);
+    void openCategory(const QString& key);
+    void showRoot();
 
     // The window owns the loaded profile and is the only writer.
     void setProfile(const stsync::desktop::Profile& profile);
@@ -70,7 +74,11 @@ private:
     void buildProfileCard(QWidget* container, QVBoxLayout* content);
     void buildNetworkCard(QWidget* container, QVBoxLayout* content);
     void buildArchiveCard(QWidget* container, QVBoxLayout* content);
+    void buildClearDataCard(QWidget* container, QVBoxLayout* content);
+    void buildAdvancedCard(QWidget* container, QVBoxLayout* content);
     void buildAboutCard(QWidget* container, QVBoxLayout* content);
+    QWidget* createSubpage(const QString& key, const QString& title,
+                           QVBoxLayout** contentOut, QWidget** containerOut);
     void exportArchiveInteractive();
     void saveProfile();
     bool saveNetworkSettings();
@@ -90,6 +98,10 @@ private:
     void computeProfile();
     void showValidation();
     void clearValidation();
+
+    QStackedWidget* m_stack = nullptr;
+    QWidget* m_rootPage = nullptr;
+    QHash<QString, QWidget*> m_categoryPages;
 
     std::function<void(int)> m_setColorPresetIndex;
     SegmentedControl* m_themeControl = nullptr;

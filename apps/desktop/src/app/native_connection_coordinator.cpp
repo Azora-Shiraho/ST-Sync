@@ -16,6 +16,7 @@
 #include <QTimeZone>
 #include <QDir>
 #include <QFileInfo>
+#include <QSettings>
 #include "runtime/app_state_paths.hpp"
 #include <QTemporaryDir>
 #include <QTimer>
@@ -54,6 +55,12 @@ void NativeConnectionCoordinator::refreshStoppedBootstrap() {
         if (m_stoppedSession) m_stoppedSession->cancel_stopped_bootstrap(m_stoppedJob);
     }
     QPointer<NativeSession> session = m_dialog ? m_dialog->authenticatedSession() : nullptr;
+    if (session && session != m_remoteSyncSession) {
+        m_remoteSyncSession = session;
+        session->set_remote_sync_request_handler([this](const QString& peerId) {
+            handleRemoteSyncRequest(peerId);
+        });
+    }
     if (!session || session == m_stoppedSession || !m_isStopped || !m_sourceDir || !m_instanceName) return;
     m_stoppedSession = session;
     session->set_remote_bootstrap_request_handler([this, session](const protocol::BootstrapMessage& prepare, QString* error) {
@@ -160,6 +167,9 @@ NativeConnectionCoordinator::~NativeConnectionCoordinator() {
         m_stoppedSession->set_remote_bootstrap_request_handler({});
         m_stoppedSession->set_stopped_bootstrap_observer({});
     }
+    if (m_remoteSyncSession) {
+        m_remoteSyncSession->set_remote_sync_request_handler({});
+    }
     QObject::disconnect(m_ownerDestroyed);
     m_completion = {};
     if (m_wholeLease) m_wholeLease->store(false);
@@ -186,6 +196,10 @@ NativeConnectionDialog* NativeConnectionCoordinator::dialog() {
         m_dialog->setTaskController(m_captureTasks);
         connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
                 this, &NativeConnectionCoordinator::connectionStateChanged);
+        connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
+                this, &NativeConnectionCoordinator::pairedDevicesChanged);
+        connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
+                this, &NativeConnectionCoordinator::refreshStoppedBootstrap);
         connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
                 this, &NativeConnectionCoordinator::updatePairedSyncView);
         connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
@@ -215,6 +229,85 @@ void NativeConnectionCoordinator::setPairedSyncPage(SyncPage* page) {
     });
 #endif
     updatePairedSyncView();
+}
+
+QVector<PairedDeviceEntry> NativeConnectionCoordinator::pairedDevices() const {
+    QVector<PairedDeviceEntry> result;
+    NativeIdentity identity;
+    QString error;
+    if (!load_native_identity(m_identityPath, &identity, &error)) {
+        return result;
+    }
+    QString activePeer;
+    if (m_dialog != nullptr) {
+        if (NativeSession* session = m_dialog->authenticatedSession()) {
+            activePeer = session->peer_id();
+        }
+    }
+    QSettings settings(m_identityPath + QStringLiteral(".connections.ini"), QSettings::IniFormat);
+    for (auto it = identity.peers.cbegin(); it != identity.peers.cend(); ++it) {
+        const QString peerId = it.key();
+        const QString alias = settings.value(peerId + QStringLiteral("/alias")).toString().trimmed();
+        const QString rawName =
+            settings.value(peerId + QStringLiteral("/name"), QStringLiteral("已配对设备")).toString().trimmed();
+        const QString host = settings.value(peerId + QStringLiteral("/host")).toString().trimmed();
+        const int port = settings.value(peerId + QStringLiteral("/port"), 0).toInt();
+        const QString lastSeen = settings.value(peerId + QStringLiteral("/last_seen")).toString().trimmed();
+
+        PairedDeviceEntry entry;
+        entry.peerId = peerId;
+        entry.rawName = rawName.isEmpty() ? QStringLiteral("已配对设备") : rawName;
+        entry.alias = alias;
+        entry.displayName = alias.isEmpty() ? entry.rawName : alias;
+        entry.lastAddress = (!host.isEmpty() && port > 0)
+                                ? QStringLiteral("%1:%2").arg(host).arg(port)
+                                : host;
+        entry.lastSeen = lastSeen;
+        entry.connected = (!activePeer.isEmpty() && activePeer == peerId);
+        result.push_back(std::move(entry));
+    }
+    return result;
+}
+
+void NativeConnectionCoordinator::renamePairedDevice(const QString& peerId) {
+    if (peerId.isEmpty()) return;
+    dialog()->rename_peer(peerId);
+    emit pairedDevicesChanged();
+}
+
+void NativeConnectionCoordinator::removePairedDevice(const QString& peerId, const QString& displayName) {
+    if (peerId.isEmpty()) return;
+    dialog()->remove_paired_peer(peerId, displayName);
+    emit pairedDevicesChanged();
+}
+
+void NativeConnectionCoordinator::openFileTransferForPeer(const QString& peerId) {
+    if (peerId.isEmpty()) return;
+    dialog()->open_file_transfer_for_peer(peerId);
+}
+
+void NativeConnectionCoordinator::handleRemoteSyncRequest(const QString& peerId) {
+    if (m_shuttingDown) return;
+    emit remoteSyncRequested(peerId);
+#if defined(STSYNC_ENABLE_PAIRED_WHOLE)
+    if (m_wholeJob || m_wholeStopTimer) {
+        ToastHost::show(&m_window, QStringLiteral("双向同步正在进行中"), QString(), ToastTone::kInfo);
+        if (m_pairedSyncPage != nullptr) {
+            m_pairedSyncPage->openPairedSyncDialog();
+        }
+        return;
+    }
+    ToastHost::show(&m_window, QStringLiteral("收到手机同步请求"),
+                    QStringLiteral("正在启动双向同步…"), ToastTone::kInfo);
+    if (m_pairedSyncPage != nullptr) {
+        m_pairedSyncPage->openPairedSyncDialog();
+    }
+    startWhole();
+#else
+    Q_UNUSED(peerId);
+    ToastHost::show(&m_window, QStringLiteral("收到手机同步请求"),
+                    QStringLiteral("当前版本未启用双向同步。"), ToastTone::kWarning);
+#endif
 }
 
 void NativeConnectionCoordinator::updatePairedSyncView() {

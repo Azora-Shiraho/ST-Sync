@@ -1,8 +1,11 @@
 #include "pages/settings_page.hpp"
 
+#include <QAbstractButton>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
+#include <QEnterEvent>
+#include <QFontMetricsF>
 #include <QGridLayout>
 #include <QSet>
 #include <QElapsedTimer>
@@ -24,6 +27,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QStackedWidget>
 #include <QThread>
 #include <QTimer>
 #include <QToolTip>
@@ -225,18 +229,138 @@ private:
     int m_hover = -1;
 };
 
+// Apple Music / WinUI 3 style rounded clickable category entry row for the Settings root view.
+class SettingsCategoryRow final : public QAbstractButton {
+public:
+    SettingsCategoryRow(Icon icon, const QString& title, const QString& caption,
+                        QWidget* parent = nullptr)
+        : QAbstractButton(parent), m_icon(icon), m_caption(caption) {
+        setText(title);
+        setAccessibleName(title);
+        setAccessibleDescription(caption);
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover, true);
+        setFocusPolicy(Qt::StrongFocus);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        updateMetrics();
+        connect(&Theme::instance(), &Theme::changed, this, [this] {
+            updateMetrics();
+            update();
+        });
+    }
+
+protected:
+    void enterEvent(QEnterEvent* event) override {
+        m_hovered = true;
+        update();
+        QAbstractButton::enterEvent(event);
+    }
+    void leaveEvent(QEvent* event) override {
+        m_hovered = false;
+        update();
+        QAbstractButton::leaveEvent(event);
+    }
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
+        const double radius = theme.scaled(12.0);
+        const bool isDark = theme.isDark();
+
+        QColor bg = t.surface;
+        if (isDown()) {
+            bg = t.pressed;
+        } else if (m_hovered) {
+            bg = t.neutralSoft;
+        }
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(bg);
+        painter.drawRoundedRect(r, radius, radius);
+
+        QPen borderPen(hasFocus() ? t.focus : (m_hovered ? t.borderStrong : t.border));
+        borderPen.setWidthF(hasFocus() ? t.focusRingWidth : 1.0);
+        painter.setPen(borderPen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(r, radius, radius);
+
+        const double padX = theme.scaled(16.0);
+        const double badgeSize = theme.scaled(36.0);
+        const QRectF badgeRect(r.left() + padX, r.center().y() - badgeSize / 2.0, badgeSize, badgeSize);
+        QColor badgeBg = t.accent;
+        badgeBg.setAlphaF(m_hovered ? (isDark ? 0.22f : 0.14f) : (isDark ? 0.14f : 0.08f));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(badgeBg);
+        painter.drawRoundedRect(badgeRect, theme.scaled(9.0), theme.scaled(9.0));
+
+        paintAnimatedIcon(painter, m_icon, badgeRect.center(), theme.scaled(18.0), t.accent,
+                          m_hovered ? 1.0 : 0.0, isDown() ? 1.0 : 0.0, theme.reduceMotion(), 0.0);
+
+        const double rightIconSize = theme.scaled(15.0);
+        const QPointF rightCenter(r.right() - padX - rightIconSize / 2.0, r.center().y());
+        paintAnimatedIcon(painter, Icon::kChevronRight, rightCenter, rightIconSize,
+                          m_hovered ? t.accent : t.textSecondary,
+                          m_hovered ? 1.0 : 0.0, 0.0, theme.reduceMotion(), 0.0);
+
+        const double textLeft = badgeRect.right() + theme.scaled(14.0);
+        const double textRight = rightCenter.x() - rightIconSize / 2.0 - theme.scaled(10.0);
+        const double textW = std::max(0.0, textRight - textLeft);
+
+        QFont titleFont = theme.fontBody();
+        titleFont.setWeight(QFont::DemiBold);
+        const QFont subFont = theme.fontCaption();
+        const QFontMetricsF titleFm(titleFont);
+        const QFontMetricsF subFm(subFont);
+        const double lineGap = theme.scaled(2.0);
+        const double totalH = titleFm.height() + lineGap + subFm.height();
+        const double textTop = r.center().y() - totalH / 2.0;
+
+        painter.setFont(titleFont);
+        painter.setPen(t.textPrimary);
+        painter.drawText(QRectF(textLeft, textTop, textW, titleFm.height()),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         titleFm.elidedText(text(), Qt::ElideRight, textW));
+
+        painter.setFont(subFont);
+        painter.setPen(t.textSecondary);
+        painter.drawText(QRectF(textLeft, textTop + titleFm.height() + lineGap, textW, subFm.height()),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         subFm.elidedText(m_caption, Qt::ElideRight, textW));
+    }
+
+private:
+    void updateMetrics() {
+        const Theme& theme = Theme::instance();
+        QFont titleFont = theme.fontBody();
+        titleFont.setWeight(QFont::DemiBold);
+        const QFontMetricsF titleFm(titleFont);
+        const QFontMetricsF subFm(theme.fontCaption());
+        const int h = std::max(theme.scaled(64.0),
+                               static_cast<int>(titleFm.height() + subFm.height()) + theme.scaled(24.0));
+        setFixedHeight(h);
+        updateGeometry();
+    }
+
+    Icon m_icon;
+    QString m_caption;
+    bool m_hovered = false;
+};
+
 }  // namespace
 
 SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     : Page(parent), m_profileFile(profile_file.isEmpty() ? default_profile_file() : profile_file) {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
-    auto* body = new PageBody(this);
-    body->setContentMaxWidth(760);
-    outer->addWidget(body);
-    QWidget* container = body->widget();
-    QVBoxLayout* content = body->content();
+
+    m_stack = new QStackedWidget(this);
+    outer->addWidget(m_stack, 1);
 
     m_saveButton = new Button(QStringLiteral("保存配置"), this);
     m_saveButton->setVariant(Button::Variant::kPrimary);
@@ -248,51 +372,211 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
     m_testButton->setIcon(Icon::kLink);
     connect(m_testButton, &QAbstractButton::clicked, this, &SettingsPage::testConnection);
 
-    auto* setupCard = new QWidget(container);
-    auto* setupLayout = new QVBoxLayout(setupCard);
-    setupLayout->setContentsMargins(0, 0, 0, 0);
-    setupLayout->setSpacing(Theme::instance().scaled(Theme::instance().tokens().spaceSm));
-    m_setupCard = setupCard;
-    m_setupHint = new Label(QStringLiteral("尚未配置酒馆"),
-                            TextRole::kSecondary, setupCard);
-    m_setupHint->setWordWrap(true);
-    setupLayout->addWidget(m_setupHint);
-    m_setupButton = new Button(QStringLiteral("前往主页完成设置"), setupCard);
-    m_setupButton->setVariant(Button::Variant::kSecondary);
-    connect(m_setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
-    setupLayout->addWidget(m_setupButton, 0, Qt::AlignLeft);
-    m_setupError = new Label({}, TextRole::kDanger, setupCard);
-    m_setupError->setWordWrap(true);
-    m_setupError->setSelectable(true);
-    m_setupError->hide();
-    setupLayout->addWidget(m_setupError);
-    setupLayout->addWidget(new Divider(setupCard));
-    content->insertWidget(qMax(0, content->count() - 1), setupCard);
+    // Root view: 6 clean WinUI 3 / Apple Music category rows matching Android 1:1.
+    auto* rootBody = new PageBody(m_stack);
+    rootBody->setObjectName(QStringLiteral("settingsRootView"));
+    rootBody->setContentMaxWidth(760);
+    QWidget* rootContainer = rootBody->widget();
+    QVBoxLayout* rootContent = rootBody->content();
 
-    buildAppearanceCard(container, content);
-    buildNetworkCard(container, content);
-    buildArchiveCard(container, content);
-    buildProfileCard(container, content);
+    auto* listHost = new QWidget(rootContainer);
+    auto* listLayout = new QVBoxLayout(listHost);
+    listLayout->setContentsMargins(0, theme.scaled(t.spaceXs), 0, 0);
+    listLayout->setSpacing(theme.scaled(t.spaceSm));
 
-    auto* diagCard = new Card(container);
-    auto* diagBody = diagCard->body();
-    auto* openLogsBtn = new Button(QStringLiteral("查看"), diagCard);
-    openLogsBtn->setVariant(Button::Variant::kGhost);
-    openLogsBtn->setIcon(Icon::kArrowRight);
-    openLogsBtn->setCompact(true);
-    connect(openLogsBtn, &QAbstractButton::clicked, this, &SettingsPage::logsRequested);
-    diagBody->addWidget(
-        settingRow(QStringLiteral("运行记录"), QString(), openLogsBtn, diagCard));
+    struct CategorySpec {
+        QString key;
+        Icon icon;
+        QString title;
+        QString caption;
+    };
+    const QVector<CategorySpec> categories{
+        {QStringLiteral("appearance"), Icon::kSettings, QStringLiteral("外观"),
+         QStringLiteral("深浅模式、配色方案、文字大小与视觉辅助")},
+        {QStringLiteral("network"), Icon::kLanRadar, QStringLiteral("网络与镜像设置"),
+         QStringLiteral("酒馆源码源、依赖镜像源、代理地址与连接测试")},
+        {QStringLiteral("storage"), Icon::kFolder, QStringLiteral("数据与存储管理"),
+         QStringLiteral("同步范围与附加目录、备份包导出导入与清除应用数据")},
+        {QStringLiteral("logs"), Icon::kLogs, QStringLiteral("运行记录"),
+         QStringLiteral("按级别或关键词筛选日志，定位错误与导出诊断记录")},
+        {QStringLiteral("advanced"), Icon::kShield, QStringLiteral("高级设置"),
+         QStringLiteral("无排除完整同步与开发者局域网安全选项")},
+        {QStringLiteral("about"), Icon::kInfo, QStringLiteral("关于 ST-Sync"),
+         QStringLiteral("软件版本、同步协议与第三方开源许可说明")},
+    };
+    for (const CategorySpec& spec : categories) {
+        auto* row = new SettingsCategoryRow(spec.icon, spec.title, spec.caption, listHost);
+        row->setObjectName(QStringLiteral("settingsCategory_%1").arg(spec.key));
+        connect(row, &QAbstractButton::clicked, this, [this, key = spec.key] {
+            openCategory(key);
+        });
+        listLayout->addWidget(row);
+    }
+    rootContent->insertWidget(qMax(0, rootContent->count() - 1), listHost);
+    m_rootPage = rootBody;
+    m_stack->addWidget(m_rootPage);
 
-    auto* devToggle = new Button(QStringLiteral("开发者选项"), diagCard);
+    // 1. 外观
+    {
+        QWidget* container = nullptr;
+        QVBoxLayout* content = nullptr;
+        createSubpage(QStringLiteral("appearance"), QStringLiteral("外观"), &content, &container);
+        buildAppearanceCard(container, content);
+    }
+
+    // 2. 网络与镜像设置
+    {
+        QWidget* container = nullptr;
+        QVBoxLayout* content = nullptr;
+        createSubpage(QStringLiteral("network"), QStringLiteral("网络与镜像设置"), &content, &container);
+        buildNetworkCard(container, content);
+    }
+
+    // 3. 数据与存储管理
+    {
+        QWidget* container = nullptr;
+        QVBoxLayout* content = nullptr;
+        createSubpage(QStringLiteral("storage"), QStringLiteral("数据与存储管理"), &content, &container);
+
+        auto* setupCard = new QWidget(container);
+        auto* setupLayout = new QVBoxLayout(setupCard);
+        setupLayout->setContentsMargins(0, 0, 0, 0);
+        setupLayout->setSpacing(theme.scaled(t.spaceSm));
+        m_setupCard = setupCard;
+        m_setupHint = new Label(QStringLiteral("尚未配置酒馆"), TextRole::kSecondary, setupCard);
+        m_setupHint->setWordWrap(true);
+        setupLayout->addWidget(m_setupHint);
+        m_setupButton = new Button(QStringLiteral("前往主页完成设置"), setupCard);
+        m_setupButton->setVariant(Button::Variant::kSecondary);
+        connect(m_setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
+        setupLayout->addWidget(m_setupButton, 0, Qt::AlignLeft);
+        m_setupError = new Label({}, TextRole::kDanger, setupCard);
+        m_setupError->setWordWrap(true);
+        m_setupError->setSelectable(true);
+        m_setupError->hide();
+        setupLayout->addWidget(m_setupError);
+        setupLayout->addWidget(new Divider(setupCard));
+        content->insertWidget(qMax(0, content->count() - 1), setupCard);
+
+        buildProfileCard(container, content);
+        buildArchiveCard(container, content);
+        buildClearDataCard(container, content);
+    }
+
+    // 5. 高级设置
+    {
+        QWidget* container = nullptr;
+        QVBoxLayout* content = nullptr;
+        createSubpage(QStringLiteral("advanced"), QStringLiteral("高级设置"), &content, &container);
+        buildAdvancedCard(container, content);
+    }
+
+    // 6. 关于 ST-Sync
+    {
+        QWidget* container = nullptr;
+        QVBoxLayout* content = nullptr;
+        createSubpage(QStringLiteral("about"), QStringLiteral("关于 ST-Sync"), &content, &container);
+        buildAboutCard(container, content);
+    }
+
+    m_stack->setCurrentWidget(m_rootPage);
+
+    connect(&AppSettings::instance(), &AppSettings::changed, this, [this] { syncFromSettings(); });
+    syncFromSettings();
+    setOnboardingReady(false);
+}
+
+QWidget* SettingsPage::createSubpage(const QString& key, const QString& title,
+                                     QVBoxLayout** contentOut, QWidget** containerOut) {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+
+    auto* body = new PageBody(m_stack);
+    body->setObjectName(QStringLiteral("settingsSubpage_%1").arg(key));
+    body->setContentMaxWidth(760);
+    QWidget* container = body->widget();
+    QVBoxLayout* content = body->content();
+
+    // Apple Music / WinUI 3 clickable breadcrumb header: "设置  ›  <分类名>"
+    auto* breadcrumb = new QWidget(container);
+    breadcrumb->setObjectName(QStringLiteral("settingsBreadcrumb"));
+    auto* bcLayout = new QHBoxLayout(breadcrumb);
+    bcLayout->setContentsMargins(0, 0, 0, theme.scaled(t.spaceXs));
+    bcLayout->setSpacing(theme.scaled(6.0));
+
+    auto* backBtn = new Button(QStringLiteral("设置"), breadcrumb);
+    backBtn->setVariant(Button::Variant::kGhost);
+    backBtn->setIcon(Icon::kChevronLeft);
+    backBtn->setCompact(true);
+    backBtn->setTooltipAndName(QStringLiteral("返回设置目录"));
+    connect(backBtn, &QAbstractButton::clicked, this, &SettingsPage::showRoot);
+    bcLayout->addWidget(backBtn, 0, Qt::AlignVCenter);
+
+    auto* sep = new Label(QStringLiteral("›"), TextRole::kSecondary, breadcrumb);
+    bcLayout->addWidget(sep, 0, Qt::AlignVCenter);
+
+    auto* currentTitle = new Label(title, TextRole::kSection, breadcrumb);
+    bcLayout->addWidget(currentTitle, 0, Qt::AlignVCenter);
+    bcLayout->addStretch(1);
+
+    content->insertWidget(qMax(0, content->count() - 1), breadcrumb);
+    m_stack->addWidget(body);
+    m_categoryPages.insert(key, body);
+
+    if (contentOut != nullptr) *contentOut = content;
+    if (containerOut != nullptr) *containerOut = container;
+    return body;
+}
+
+void SettingsPage::openCategory(const QString& key) {
+    if (key == QLatin1String("logs")) {
+        emit logsRequested();
+        return;
+    }
+    if (QWidget* target = m_categoryPages.value(key, nullptr)) {
+        if (m_stack != nullptr) {
+            m_stack->setCurrentWidget(target);
+        }
+        return;
+    }
+    showRoot();
+}
+
+void SettingsPage::showRoot() {
+    if (m_stack != nullptr && m_rootPage != nullptr) {
+        m_stack->setCurrentWidget(m_rootPage);
+    }
+}
+
+void SettingsPage::buildAdvancedCard(QWidget* container, QVBoxLayout* content) {
+    auto* card = new Card(container);
+    card->setObjectName(QStringLiteral("advancedCard"));
+    auto* body = card->body();
+    body->addWidget(new SectionHeader(QStringLiteral("高级设置"), QString(), nullptr, card));
+
+    m_fullUnfilteredSyncSwitch = new Switch(card);
+    m_fullUnfilteredSyncSwitch->setObjectName(QStringLiteral("fullUnfilteredSyncSwitch"));
+    connect(m_fullUnfilteredSyncSwitch, &QAbstractButton::toggled, this, [this](bool checked) {
+        if (m_updating) return;
+        AppSettings::instance().setFullUnfilteredSync(checked);
+    });
+    auto* fullUnfilteredRow = settingRow(
+        QStringLiteral("无排除完整同步"), QString(), m_fullUnfilteredSyncSwitch, card);
+    fullUnfilteredRow->setToolTip(
+        QStringLiteral("同步包含缓存、缩略图与隐藏文件在内的全部内容"));
+    body->addWidget(fullUnfilteredRow);
+
+    body->addWidget(new Divider(card));
+
+    auto* devToggle = new Button(QStringLiteral("开发者选项"), card);
     devToggle->setVariant(Button::Variant::kGhost);
     devToggle->setIcon(Icon::kChevronDown);
     devToggle->setCompact(true);
     devToggle->setCheckable(true);
     devToggle->setFocusPolicy(Qt::NoFocus);
-    diagBody->addWidget(devToggle, 0, Qt::AlignLeft);
+    body->addWidget(devToggle, 0, Qt::AlignLeft);
 
-    auto* devBox = new QWidget(diagCard);
+    auto* devBox = new QWidget(card);
     devBox->hide();
     auto* devLayout = new QVBoxLayout(devBox);
     devLayout->setContentsMargins(0, 0, 0, 0);
@@ -339,10 +623,17 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
         devBox->setVisible(checked);
         devToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
     });
-    diagBody->addWidget(devBox);
-    diagBody->addWidget(new Divider(diagCard));
+    body->addWidget(devBox);
 
-    auto* clearDataBtn = new Button(QStringLiteral("清除数据"), diagCard);
+    content->insertWidget(qMax(0, content->count() - 1), card);
+}
+
+void SettingsPage::buildClearDataCard(QWidget* container, QVBoxLayout* content) {
+    auto* card = new Card(container);
+    card->setObjectName(QStringLiteral("clearDataCard"));
+    auto* body = card->body();
+
+    auto* clearDataBtn = new Button(QStringLiteral("清除数据"), card);
     clearDataBtn->setVariant(Button::Variant::kDanger);
     clearDataBtn->setIcon(Icon::kTrash);
     clearDataBtn->setCompact(true);
@@ -406,17 +697,11 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
         });
         box->open();
     });
-    auto* clearDataRow = settingRow(QStringLiteral("清除所有 ST-Sync 数据"), QString(), clearDataBtn, diagCard);
+    auto* clearDataRow = settingRow(QStringLiteral("清除所有 ST-Sync 数据"), QString(), clearDataBtn, card);
     clearDataRow->setToolTip(QStringLiteral("仅清除 ST-Sync 自身数据，不会删除您安装的酒馆程序与酒馆数据"));
-    diagBody->addWidget(clearDataRow);
+    body->addWidget(clearDataRow);
 
-    content->insertWidget(qMax(0, content->count() - 1), diagCard);
-
-    buildAboutCard(container, content);
-
-    connect(&AppSettings::instance(), &AppSettings::changed, this, [this] { syncFromSettings(); });
-    syncFromSettings();
-    setOnboardingReady(false);
+    content->insertWidget(qMax(0, content->count() - 1), card);
 }
 
 void SettingsPage::buildAppearanceCard(QWidget* container, QVBoxLayout* content) {
@@ -595,18 +880,6 @@ void SettingsPage::buildProfileCard(QWidget* container, QVBoxLayout* content) {
     m_scopeDescription = new Label(QString(), TextRole::kCaption, card);
     m_scopeDescription->setWordWrap(true);
     body->addWidget(m_scopeDescription);
-
-    m_fullUnfilteredSyncSwitch = new Switch(card);
-    m_fullUnfilteredSyncSwitch->setObjectName(QStringLiteral("fullUnfilteredSyncSwitch"));
-    connect(m_fullUnfilteredSyncSwitch, &QAbstractButton::toggled, this, [this](bool checked) {
-        if (m_updating) return;
-        AppSettings::instance().setFullUnfilteredSync(checked);
-    });
-    auto* fullUnfilteredRow = settingRow(
-        QStringLiteral("无排除完整同步"), QString(), m_fullUnfilteredSyncSwitch, card);
-    fullUnfilteredRow->setToolTip(
-        QStringLiteral("同步包含缓存、缩略图与隐藏文件在内的全部内容（仅本机作为同步主机时生效）"));
-    body->addWidget(fullUnfilteredRow);
 
     m_extrasBox = new QWidget(card);
     m_extrasLayout = new QVBoxLayout(m_extrasBox);

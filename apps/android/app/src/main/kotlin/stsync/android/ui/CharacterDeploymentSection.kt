@@ -38,7 +38,7 @@ fun CharacterDeploymentSection(taskId: String) {
                         .onSuccess { preview = it; message = ""; confirmed = false }
                         .onFailure {
                             message = it.message?.takeIf { detail -> detail.contains("暂存") }
-                                ?: "目标酒馆暂不可用，请检查「环境」页状态"
+                                ?: "目标酒馆暂不可用，请检查「管理」页状态"
                         }
                     busy = false
                 }

@@ -54,6 +54,7 @@ public:
     void showOfflinePairedSyncPreview();
     void setPairedSyncHandlers(PairedSyncHandlers handlers);
     void setPairedSyncView(const PairedSyncViewState& state);
+    void openPairedSyncDialog();
 
     DiffTableModel* model() const { return m_model; }
     DiffFilterProxy* proxy() const { return m_proxy; }
@@ -129,6 +130,7 @@ private:
     void refreshShownDetail();
     void ensureNativeConnection();
     QWidget* buildHomeView();
+    void refreshPairedDevices();
     void refreshPairedSyncView();
     void refreshPairedSyncAction();
     void dispatchPairedSyncAction();
@@ -231,6 +233,8 @@ private:
     Button* m_legacyEntry = nullptr;
     Label* m_homeDeviceLabel = nullptr;
     QWidget* m_homeDeviceCard = nullptr;
+    QWidget* m_pairedDevicesCard = nullptr;
+    QVBoxLayout* m_pairedDevicesLayout = nullptr;
     QWidget* m_offlinePairedSyncPreview = nullptr;
     QWidget* m_livePairedSyncView = nullptr;
     Label* m_pairedSyncStatus = nullptr;
@@ -262,7 +266,6 @@ private:
     Label* m_pairedSyncDialogStatus = nullptr;
     QWidget* m_pairedSyncDialogHelp = nullptr;
     Button* m_pairedSyncOpenButton = nullptr;
-    void openPairedSyncDialog();
 
     QWidget* m_issuesCard = nullptr;
     Label* m_issuesTitle = nullptr;

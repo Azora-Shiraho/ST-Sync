@@ -30,6 +30,15 @@ struct BootstrapRunState {
     QString jobId, phase{QStringLiteral("idle")}, message;
     int progress{0};
 };
+struct PairedDeviceEntry {
+    QString peerId;
+    QString displayName;
+    QString rawName;
+    QString alias;
+    QString lastAddress;
+    QString lastSeen;
+    bool connected{false};
+};
 
 // One application-level owner for connection/session/authorization state.
 // The persistent view still contains the existing protocol implementation;
@@ -47,6 +56,10 @@ public:
     NativeConnectionDialog* existingDialog() const;
     void showConnection();
     void setPairedSyncPage(SyncPage* page);
+    QVector<PairedDeviceEntry> pairedDevices() const;
+    void renamePairedDevice(const QString& peerId);
+    void removePairedDevice(const QString& peerId, const QString& displayName);
+    void openFileTransferForPeer(const QString& peerId);
     using PairedIncomingReady = std::function<void(std::vector<PairedIncomingFile>,
         std::optional<PairedSaveProof>, QString)>;
     bool preparePairedIncoming(QObject* owner, const QString& instanceId, const QString& dataRoot,
@@ -85,6 +98,8 @@ signals:
     void pairedSyncTaskUpdated(const QString& taskId, const QString& phase, const QString& message,
                                bool finished, bool ok, bool cancelled);
     void connectionStateChanged(const QString& summary);
+    void pairedDevicesChanged();
+    void remoteSyncRequested(const QString& peerId);
 
 private:
     void applyPendingContext();
@@ -93,6 +108,7 @@ private:
     std::function<QString()> m_instanceName;
     std::function<std::filesystem::path()> m_sourceDir;
     QPointer<NativeSession> m_stoppedSession;
+    QPointer<NativeSession> m_remoteSyncSession;
     QString m_stoppedJob;
     std::shared_ptr<std::atomic_bool> m_stoppedLease;
     std::filesystem::path m_stoppedRoot;
@@ -101,6 +117,7 @@ private:
     std::function<void()> m_bootstrapApproved;
     std::function<void()> m_bootstrapCancelled;
     void updatePairedSyncView();
+    void handleRemoteSyncRequest(const QString& peerId);
     void refreshWholeLease();
     void startWhole();
     void cancelWhole();

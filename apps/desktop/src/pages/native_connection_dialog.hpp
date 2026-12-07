@@ -61,6 +61,9 @@ public:
     QString connection_summary() const { return m_summary; }
     QString device_name() const;
     void rename_device();
+    void rename_peer(const QString& peerId);
+    void remove_paired_peer(const QString& peerId, const QString& displayName);
+    void open_file_transfer_for_peer(const QString& peerId);
 
     // §14 serve side and cross-device task query, exposed for the check run.
     // Explicit local job only; never called by a peer message or auto-connect.

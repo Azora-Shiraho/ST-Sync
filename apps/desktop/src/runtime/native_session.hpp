@@ -143,6 +143,8 @@ public:
     using AttachedExtrasHandler = std::function<void(const QJsonObject&)>;
     void set_attached_extras_handler(AttachedExtrasHandler handler) { m_attached_extras_handler = std::move(handler); }
     bool send_attached_extras(const QJsonObject& payload);
+    using RemoteSyncRequestHandler = std::function<void(const QString&)>;
+    void set_remote_sync_request_handler(RemoteSyncRequestHandler handler) { m_remote_sync_request_handler = std::move(handler); }
     const QString& received_root_id() const { return m_root_id; }
     bool serving() const;
     QString serving_task_id() const;
@@ -285,6 +287,7 @@ private:
     std::function<bool()> m_paired_whole_ready;
     PairedWholeHandler m_paired_whole_handler;
     AttachedExtrasHandler m_attached_extras_handler;
+    RemoteSyncRequestHandler m_remote_sync_request_handler;
     PairedFileHandler m_paired_file_handler;
     Manifest m_manifest;
     std::set<std::string> m_manifest_seen;

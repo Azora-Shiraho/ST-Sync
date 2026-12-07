@@ -1753,17 +1753,24 @@ QString NativeConnectionDialog::device_name() const {
 
 void NativeConnectionDialog::rename_device() {
     const QString peer = m_session && authenticated() ? m_session->peer_id() : m_target_peer;
+    rename_peer(peer);
+}
+
+void NativeConnectionDialog::rename_peer(const QString& peer) {
     if (peer.isEmpty()) {
         return;
     }
+    QSettings settings(m_path + QStringLiteral(".connections.ini"), QSettings::IniFormat);
+    const QString currentAlias = settings.value(peer + QStringLiteral("/alias")).toString().trimmed();
+    const QString rawName = settings.value(peer + QStringLiteral("/name"), QStringLiteral("已配对设备")).toString();
+    const QString currentDisplay = currentAlias.isEmpty() ? rawName : currentAlias;
     bool ok = false;
     const QString next = QInputDialog::getText(
         this, QStringLiteral("修改设备备注"), QStringLiteral("设备备注（留空恢复默认名称）："),
-        QLineEdit::Normal, device_name(), &ok);
+        QLineEdit::Normal, currentDisplay, &ok);
     if (!ok) {
         return;
     }
-    QSettings settings(m_path + QStringLiteral(".connections.ini"), QSettings::IniFormat);
     const QString trimmed = next.trimmed();
     if (trimmed.isEmpty()) {
         settings.remove(peer + QStringLiteral("/alias"));
@@ -1772,6 +1779,24 @@ void NativeConnectionDialog::rename_device() {
     }
     refreshDisplay();
     emit connectionStateChanged(m_summary);
+}
+
+void NativeConnectionDialog::remove_paired_peer(const QString& peerId, const QString& displayName) {
+    remove_peer(peerId, displayName);
+}
+
+void NativeConnectionDialog::open_file_transfer_for_peer(const QString& peerId) {
+    show();
+    raise();
+    activateWindow();
+    if (!peerId.isEmpty() && !(m_session && authenticated() && m_session->peer_id() == peerId)) {
+        select_saved_peer(peerId);
+    }
+    if (m_transferToggle != nullptr && m_transferPanel != nullptr &&
+        m_session && authenticated() && m_session->peer_id() == peerId) {
+        m_transferToggle->setChecked(true);
+        m_transferPanel->setVisible(true);
+    }
 }
 
 void NativeConnectionDialog::setDeploymentContext(const Profile& profile, TavernRunner* runner) {
