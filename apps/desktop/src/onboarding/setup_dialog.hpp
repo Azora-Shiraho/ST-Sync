@@ -106,7 +106,17 @@ signals:
 
 private:
     enum class Session { kIdle, kScanning, kReview };
+    enum StepIndex {
+        kStepWelcome = 0,
+        kStepPreferences = 1,
+        kStepSource = 2,
+        kStepConfig = 3,
+        kStepProgress = 4,
+        kStepResult = 5,
+    };
 
+    void buildWelcomeStep();
+    void buildPreferencesStep();
     void buildSourceStep();
     void buildConfigStep();
     void buildProgressStep();
@@ -132,8 +142,12 @@ private:
     QStackedWidget* m_stack = nullptr;
     Label* m_titleLabel = nullptr;
     QWidget* m_stepIndicator = nullptr;
+    Button* m_skipButton = nullptr;
     Button* m_backButton = nullptr;
     Button* m_nextButton = nullptr;
+    SegmentedControl* m_prefThemeControl = nullptr;
+    SegmentedControl* m_prefMirrorControl = nullptr;
+    bool m_updatingPrefs = false;
 
     int m_branch = kExisting;
     QVector<QAbstractButton*> m_branchCards;

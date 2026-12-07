@@ -167,6 +167,8 @@ class MainActivity : ComponentActivity() {
                 }
                 var tavernWizardVisible by rememberSaveable { mutableStateOf(false) }
                 var showConnectSheet by remember { mutableStateOf(false) }
+                var showOnboardingSheet by remember { mutableStateOf(false) }
+                var pendingOnboardingSource by remember { mutableStateOf<stsync.android.ui.OnboardingSource?>(null) }
                 var installHistoryEpoch by remember { mutableStateOf(0) }
                 var runtimeHistoryEpoch by remember { mutableStateOf(0) }
                 val deviceStack = rememberSaveable(saver = routeStackSaver()) {
@@ -235,6 +237,8 @@ class MainActivity : ComponentActivity() {
                                         onOpenDevices = { showConnectSheet = true },
                                         onBack = null,
                                         onWizardVisibilityChanged = { tavernWizardVisible = it },
+                                        pendingSourceAction = pendingOnboardingSource,
+                                        onConsumeSourceAction = { pendingOnboardingSource = null },
                                     )
                                     "devices" -> when (parsed.first) {
                                         "device-detail" -> DeviceDetailPage(
@@ -599,11 +603,51 @@ class MainActivity : ComponentActivity() {
                     node.push.loadLocalTasks()
                     if (!diagnosticStart) node.start()
                 }
+                LaunchedEffect(Unit) {
+                    if (!diagnosticStart && !preferences.onboardingCompleted) {
+                        val managed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { EmbeddedHost.snapshot(applicationContext).managed }.getOrDefault(false)
+                        }
+                        if (managed) {
+                            preferences.onboardingCompleted = true
+                        } else {
+                            showOnboardingSheet = true
+                        }
+                    }
+                }
                 SetupGuideOverlay(guideHostState)
                 stsync.android.ui.ConnectComputerSheetOverlay(
                     visible = showConnectSheet,
                     node = node,
                     onDismiss = { showConnectSheet = false },
+                )
+                stsync.android.ui.OnboardingSheetOverlay(
+                    visible = showOnboardingSheet,
+                    themeMode = themeMode,
+                    onThemeModeChange = { chosen ->
+                        themeMode = chosen
+                        preferences.themeMode = chosen.key
+                    },
+                    liquidGlassEnabled = uiMaterial == UiMaterial.Glass,
+                    onLiquidGlassChange = { enabled ->
+                        uiMaterial = if (enabled) UiMaterial.Glass else UiMaterial.Classic
+                        preferences.material = if (enabled) AppPreferences.MATERIAL_GLASS else AppPreferences.MATERIAL_CLASSIC
+                    },
+                    colorPreset = colorPreset,
+                    onColorPresetChange = { chosen ->
+                        colorPreset = chosen
+                        preferences.colorPreset = chosen.key
+                    },
+                    onSelectSource = { chosen ->
+                        preferences.onboardingCompleted = true
+                        showOnboardingSheet = false
+                        section = "tavern"
+                        pendingOnboardingSource = chosen
+                    },
+                    onDismiss = {
+                        preferences.onboardingCompleted = true
+                        showOnboardingSheet = false
+                    },
                 )
                 }
                 }

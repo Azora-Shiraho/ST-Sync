@@ -60,6 +60,8 @@ fun EmbeddedSettingsPage(
     onWizardVisibilityChanged: (Boolean) -> Unit = {},
     initialPage: String = "home",
     initialSetupTaskId: String = "",
+    pendingSourceAction: OnboardingSource? = null,
+    onConsumeSourceAction: () -> Unit = {},
 ) {
     val activityContext = LocalContext.current
     val context = activityContext.applicationContext
@@ -395,6 +397,36 @@ fun EmbeddedSettingsPage(
         // through the visible action, never by the ordinary observation poll.
         if (!operations.busy && !operations.recoveryChecked && operations.recoveryError.isBlank()) {
             retryStartupRecovery()
+        }
+    }
+    LaunchedEffect(pendingSourceAction, operations.recoveryChecked, operations.busy) {
+        val action = pendingSourceAction ?: return@LaunchedEffect
+        if (!operations.recoveryChecked || operations.busy) return@LaunchedEffect
+        onConsumeSourceAction()
+        when (action) {
+            OnboardingSource.Computer -> {
+                operations.notice = ""
+                pushPage("computer")
+                maybeShowGuide("computer")
+            }
+            OnboardingSource.Network -> {
+                enteredConfirmFromSource = false
+                setupFlow = FirstSetupState().choose(FirstSetupSource.Network)
+                operations.notice = ""
+                pushPage("setup")
+                maybeShowGuide(FirstSetupSource.Network.guideKey)
+            }
+            OnboardingSource.Folder -> {
+                enteredConfirmFromSource = false
+                setupFlow = FirstSetupState().choose(FirstSetupSource.Folder)
+                operations.notice = ""
+                pushPage("setup")
+                maybeShowGuide(FirstSetupSource.Folder.guideKey)
+            }
+            OnboardingSource.Archive -> {
+                operations.notice = ""
+                archivePicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+            }
         }
     }
     // Single unified observation loop: adapts to 350ms during start/stop transitions and 1000ms at rest,

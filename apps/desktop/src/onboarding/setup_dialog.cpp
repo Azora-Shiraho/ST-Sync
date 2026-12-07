@@ -189,10 +189,12 @@ public:
         setFixedHeight(Theme::instance().scaled(5.0));
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
-    void setStep(int step) {
-        const int clamped = qBound(0, step, 3);
-        if (m_step == clamped) return;
-        m_step = clamped;
+    void setProgress(int step, int totalSteps) {
+        const int clampedTotal = qMax(1, totalSteps);
+        const int clampedStep = qBound(0, step, clampedTotal - 1);
+        if (m_step == clampedStep && m_total == clampedTotal) return;
+        m_step = clampedStep;
+        m_total = clampedTotal;
         update();
     }
 
@@ -204,7 +206,7 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.setPen(Qt::NoPen);
 
-        constexpr int kSteps = 4;
+        const int kSteps = qMax(1, m_total);
         const double gap = theme.scaled(8.0);
         const double totalGap = gap * (kSteps - 1);
         const double segW = std::max(8.0, (width() - totalGap) / kSteps);
@@ -224,21 +226,92 @@ protected:
 
 private:
     int m_step = 0;
+    int m_total = 3;
+};
+
+class OobeColorSwatchPicker final : public QWidget {
+public:
+    explicit OobeColorSwatchPicker(std::function<void(int)> onSelected, QWidget* parent = nullptr)
+        : QWidget(parent), m_onSelected(std::move(onSelected)) {
+        setMouseTracking(true);
+        setCursor(Qt::PointingHandCursor);
+        const Theme& theme = Theme::instance();
+        const int d = theme.scaled(28.0);
+        const int gap = theme.scaled(10.0);
+        setFixedSize(kColorPresetCount * d + (kColorPresetCount - 1) * gap + 8, d + 8);
+    }
+    void setCurrentIndex(int index) {
+        m_current = qBound(0, index, kColorPresetCount - 1);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const bool isDark = theme.isDark();
+        const auto& catalog = colorPresetCatalog();
+        for (int i = 0; i < kColorPresetCount; ++i) {
+            const QRectF r = swatchRect(i);
+            const auto& meta = catalog[static_cast<std::size_t>(i)];
+            const QColor swatchColor = isDark ? meta.swatchAccentDark : meta.swatchAccentLight;
+            if (i == m_current) {
+                QPen ring(t.textPrimary, 2.0);
+                p.setPen(ring);
+                p.setBrush(Qt::NoBrush);
+                p.drawEllipse(r.adjusted(-2.5, -2.5, 2.5, 2.5));
+            }
+            p.setPen(Qt::NoPen);
+            p.setBrush(swatchColor);
+            p.drawEllipse(r);
+        }
+    }
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton) {
+            const int idx = indexAt(event->position());
+            if (idx >= 0 && idx != m_current) {
+                m_current = idx;
+                update();
+                if (m_onSelected) m_onSelected(idx);
+            }
+        }
+    }
+
+private:
+    QRectF swatchRect(int index) const {
+        const double d = Theme::instance().scaled(28.0);
+        const double gap = Theme::instance().scaled(10.0);
+        return QRectF(4.0 + index * (d + gap), (height() - d) / 2.0, d, d);
+    }
+    int indexAt(const QPointF& pos) const {
+        for (int i = 0; i < kColorPresetCount; ++i) {
+            if (swatchRect(i).adjusted(-3.0, -3.0, 3.0, 3.0).contains(pos)) return i;
+        }
+        return -1;
+    }
+
+    std::function<void(int)> m_onSelected;
+    int m_current = 0;
 };
 
 class SourceOptionCard final : public QAbstractButton {
 public:
-    SourceOptionCard(Icon icon, const QString& title, QWidget* parent = nullptr)
-        : QAbstractButton(parent), m_icon(icon) {
+    SourceOptionCard(Icon icon, const QString& title, const QString& subtitle,
+                     QWidget* parent = nullptr)
+        : QAbstractButton(parent), m_icon(icon), m_subtitle(subtitle) {
         setText(title);
+        setAccessibleName(title);
+        setAccessibleDescription(subtitle);
         setCheckable(true);
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover, true);
         setFocusPolicy(Qt::StrongFocus);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setFixedHeight(Theme::instance().scaled(64.0));
+        setFixedHeight(Theme::instance().scaled(68.0));
         connect(&Theme::instance(), &Theme::changed, this, [this] {
-            setFixedHeight(Theme::instance().scaled(64.0));
+            setFixedHeight(Theme::instance().scaled(68.0));
             update();
         });
     }
@@ -311,15 +384,33 @@ protected:
 
         const double textLeft = badgeRect.right() + theme.scaled(14.0);
         const double textRight = rightCenter.x() - rightIconSize / 2.0 - theme.scaled(10.0);
-        QFont titleFont = theme.fontSection();
+        const double textW = std::max(0.0, textRight - textLeft);
+
+        const QFont titleFont = theme.fontSection();
+        const QFont subFont = theme.fontCaption();
+        const QFontMetricsF titleFm(titleFont);
+        const QFontMetricsF subFm(subFont);
+        const double lineGap = theme.scaled(2.0);
+        const double totalH = titleFm.height() + (m_subtitle.isEmpty() ? 0.0 : (lineGap + subFm.height()));
+        const double textTop = r.center().y() - totalH / 2.0;
+
         painter.setFont(titleFont);
         painter.setPen(t.textPrimary);
-        painter.drawText(QRectF(textLeft, r.top(), std::max(0.0, textRight - textLeft), r.height()),
-                         Qt::AlignLeft | Qt::AlignVCenter, text());
+        painter.drawText(QRectF(textLeft, textTop, textW, titleFm.height()),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         titleFm.elidedText(text(), Qt::ElideRight, textW));
+        if (!m_subtitle.isEmpty()) {
+            painter.setFont(subFont);
+            painter.setPen(t.textSecondary);
+            painter.drawText(QRectF(textLeft, textTop + titleFm.height() + lineGap, textW, subFm.height()),
+                             Qt::AlignLeft | Qt::AlignVCenter,
+                             subFm.elidedText(m_subtitle, Qt::ElideRight, textW));
+        }
     }
 
 private:
     Icon m_icon;
+    QString m_subtitle;
     bool m_hovered = false;
 };
 
@@ -336,12 +427,14 @@ SetupDialog::SetupDialog(QWidget* parent) : QDialog(parent) {
                                theme.scaled(t.spaceXl), theme.scaled(t.spaceLg));
     layout->setSpacing(theme.scaled(t.spaceMd));
 
-    m_titleLabel = new Label(QStringLiteral("选择来源"), TextRole::kTitle, this);
+    m_titleLabel = new Label(QStringLiteral("欢迎使用 ST-Sync"), TextRole::kTitle, this);
     layout->addWidget(m_titleLabel);
     m_stepIndicator = new StepProgressBar(this);
     layout->addWidget(m_stepIndicator);
 
     m_stack = new QStackedWidget(this);
+    buildWelcomeStep();
+    buildPreferencesStep();
     buildSourceStep();
     buildConfigStep();
     buildProgressStep();
@@ -352,23 +445,37 @@ SetupDialog::SetupDialog(QWidget* parent) : QDialog(parent) {
     auto* navigation = new QHBoxLayout();
     navigation->setContentsMargins(0, 0, 0, 0);
     navigation->setSpacing(theme.scaled(t.spaceSm));
+    m_skipButton = new Button(QStringLiteral("先逛逛（跳过）"), this);
+    m_skipButton->setVariant(Button::Variant::kGhost);
+    connect(m_skipButton, &QAbstractButton::clicked, this, [this] {
+        if (m_stack->currentIndex() == kStepPreferences) {
+            nextStep();
+        } else {
+            reject();
+        }
+    });
+    navigation->addWidget(m_skipButton);
     navigation->addStretch(1);
     m_backButton = new Button(QStringLiteral("上一步"), this);
     m_backButton->setVariant(Button::Variant::kSecondary);
     connect(m_backButton, &QAbstractButton::clicked, this, &SetupDialog::previousStep);
     navigation->addWidget(m_backButton);
-    m_nextButton = new Button(QStringLiteral("下一步"), this);
+    m_nextButton = new Button(QStringLiteral("开始设置"), this);
     m_nextButton->setVariant(Button::Variant::kPrimary);
     connect(m_nextButton, &QAbstractButton::clicked, this, [this] {
         switch (m_stack->currentIndex()) {
-            case 0:
+            case kStepWelcome:
+            case kStepPreferences:
+                nextStep();
+                break;
+            case kStepSource:
                 selectBranch(m_branch);
                 nextStep();
                 break;
-            case 1:
+            case kStepConfig:
                 validateAndDetect();
                 break;
-            case 2:
+            case kStepProgress:
                 if (!detectionRunning()) {
                     nextStep();
                 }
@@ -428,7 +535,7 @@ void SetupDialog::setProfileCommitter(std::function<bool(const Profile&, QString
     m_profileCommitter = std::move(committer);
 }
 
-void SetupDialog::buildSourceStep() {
+void SetupDialog::buildWelcomeStep() {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     auto* page = new QWidget(this);
@@ -436,26 +543,181 @@ void SetupDialog::buildSourceStep() {
     layout->setContentsMargins(0, theme.scaled(t.spaceSm), 0, 0);
     layout->setSpacing(theme.scaled(t.spaceMd));
 
+    auto* heroRow = new QWidget(page);
+    auto* heroLayout = new QHBoxLayout(heroRow);
+    heroLayout->setContentsMargins(0, 0, 0, 0);
+    heroLayout->setSpacing(theme.scaled(t.spaceMd));
+    auto* badge = new QLabel(heroRow);
+    badge->setFixedSize(theme.scaled(48.0), theme.scaled(48.0));
+    badge->setAlignment(Qt::AlignCenter);
+    badge->setPixmap(iconPixmap(Icon::kTavern, theme.scaled(28.0), t.accent, devicePixelRatioF()));
+    badge->setStyleSheet(QStringLiteral("QLabel { background: %1; border-radius: %2px; }")
+                             .arg(t.accentSoft.name(QColor::HexArgb))
+                             .arg(theme.scaled(12.0)));
+    heroLayout->addWidget(badge, 0, Qt::AlignVCenter);
+    auto* intro = new Label(QStringLiteral("跨设备托管、配置与同步你的 SillyTavern"),
+                            TextRole::kSecondary, heroRow);
+    intro->setWordWrap(true);
+    heroLayout->addWidget(intro, 1, Qt::AlignVCenter);
+    layout->addWidget(heroRow);
+
+    struct Highlight {
+        Icon icon;
+        QString title;
+        QString desc;
+    };
+    const QVector<Highlight> highlights{
+        {Icon::kPlay, QStringLiteral("本地酒馆托管"),
+         QStringLiteral("一键启动、停止、更新酒馆，并在管理页可视化修改 config.yaml")},
+        {Icon::kSync, QStringLiteral("局域网双向同步"),
+         QStringLiteral("与手机安全配对，双向同步角色卡、聊天记录与附加目录")},
+        {Icon::kPackage, QStringLiteral("标准备份包互通"),
+         QStringLiteral("支持 .stsync.zip 备份包一键导出与跨设备恢复")},
+    };
+    for (const Highlight& item : highlights) {
+        auto* card = new Card(page);
+        auto* row = new QHBoxLayout();
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(theme.scaled(t.spaceMd));
+        auto* iconLbl = new QLabel(card);
+        iconLbl->setPixmap(iconPixmap(item.icon, theme.scaled(20.0), t.accent, devicePixelRatioF()));
+        row->addWidget(iconLbl, 0, Qt::AlignVCenter);
+        auto* col = new QVBoxLayout();
+        col->setContentsMargins(0, 0, 0, 0);
+        col->setSpacing(theme.scaled(2.0));
+        auto* titleLbl = new Label(item.title, TextRole::kBody, card);
+        QFont tf = theme.fontBody();
+        tf.setWeight(QFont::DemiBold);
+        titleLbl->setFont(tf);
+        col->addWidget(titleLbl);
+        auto* descLbl = new Label(item.desc, TextRole::kCaption, card);
+        descLbl->setWordWrap(true);
+        col->addWidget(descLbl);
+        row->addLayout(col, 1);
+        card->body()->addLayout(row);
+        layout->addWidget(card);
+    }
+    layout->addStretch(1);
+    m_stack->addWidget(page);
+}
+
+void SetupDialog::buildPreferencesStep() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* page = new QWidget(this);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, theme.scaled(t.spaceSm), 0, 0);
+    layout->setSpacing(theme.scaled(t.spaceMd));
+
+    auto* appearanceCard = new Card(page);
+    auto* apBody = appearanceCard->body();
+    apBody->addWidget(new SectionHeader(QStringLiteral("外观"), QString(), nullptr, appearanceCard));
+
+    auto* themeRow = new QWidget(appearanceCard);
+    auto* themeLayout = new QHBoxLayout(themeRow);
+    themeLayout->setContentsMargins(0, 0, 0, 0);
+    themeLayout->setSpacing(theme.scaled(t.spaceMd));
+    themeLayout->addWidget(new Label(QStringLiteral("深浅模式"), TextRole::kBody, themeRow), 1);
+    m_prefThemeControl = new SegmentedControl(themeRow);
+    m_prefThemeControl->addSegment(QStringLiteral("跟随系统"));
+    m_prefThemeControl->addSegment(QStringLiteral("浅色"));
+    m_prefThemeControl->addSegment(QStringLiteral("深色"));
+    m_prefThemeControl->setCurrentIndex(static_cast<int>(AppSettings::instance().themeMode()));
+    connect(m_prefThemeControl, &SegmentedControl::currentChanged, this, [this](int idx) {
+        if (m_updatingPrefs) return;
+        AppSettings::instance().setThemeMode(static_cast<ThemeMode>(idx));
+    });
+    themeLayout->addWidget(m_prefThemeControl, 0, Qt::AlignVCenter);
+    apBody->addWidget(themeRow);
+
+    auto* swatchRow = new QWidget(appearanceCard);
+    auto* swatchLayout = new QHBoxLayout(swatchRow);
+    swatchLayout->setContentsMargins(0, 0, 0, 0);
+    swatchLayout->setSpacing(theme.scaled(t.spaceMd));
+    swatchLayout->addWidget(new Label(QStringLiteral("配色方案"), TextRole::kBody, swatchRow), 1);
+    auto* swatchPicker = new OobeColorSwatchPicker(
+        [this](int idx) {
+            if (m_updatingPrefs) return;
+            AppSettings::instance().setColorPreset(static_cast<ColorPreset>(idx));
+        },
+        swatchRow);
+    swatchPicker->setCurrentIndex(static_cast<int>(AppSettings::instance().colorPreset()));
+    swatchLayout->addWidget(swatchPicker, 0, Qt::AlignVCenter);
+    apBody->addWidget(swatchRow);
+    layout->addWidget(appearanceCard);
+
+    auto* mirrorCard = new Card(page);
+    auto* mBody = mirrorCard->body();
+    mBody->addWidget(new SectionHeader(QStringLiteral("下载加速"), QString(), nullptr, mirrorCard));
+    auto* mirrorRow = new QWidget(mirrorCard);
+    auto* mirrorLayout = new QHBoxLayout(mirrorRow);
+    mirrorLayout->setContentsMargins(0, 0, 0, 0);
+    mirrorLayout->setSpacing(theme.scaled(t.spaceMd));
+    mirrorLayout->addWidget(new Label(QStringLiteral("镜像预设"), TextRole::kBody, mirrorRow), 1);
+    m_prefMirrorControl = new SegmentedControl(mirrorRow);
+    m_prefMirrorControl->addSegment(QStringLiteral("GitHub 官方源"));
+    m_prefMirrorControl->addSegment(QStringLiteral("国内镜像加速"));
+    const bool usingMirror = AppSettings::instance().downloadSource() == QLatin1String("mirror");
+    m_prefMirrorControl->setCurrentIndex(usingMirror ? 1 : 0);
+    connect(m_prefMirrorControl, &SegmentedControl::currentChanged, this, [this](int idx) {
+        if (m_updatingPrefs) return;
+        AppSettings& s = AppSettings::instance();
+        if (idx == 1) {
+            s.setDownloadSource(QStringLiteral("mirror"));
+            s.setNpmRegistry(QStringLiteral("https://registry.npmmirror.com"));
+            if (m_sourceBox != nullptr) m_sourceBox->setCurrentIndex(1);
+        } else {
+            s.setDownloadSource(QStringLiteral("official"));
+            s.setNpmRegistry(QString());
+            if (m_sourceBox != nullptr) m_sourceBox->setCurrentIndex(0);
+        }
+    });
+    mirrorLayout->addWidget(m_prefMirrorControl, 0, Qt::AlignVCenter);
+    mBody->addWidget(mirrorRow);
+    auto* mirrorHint = new Label(
+        QStringLiteral("国内镜像加速将自动启用 Gitee 源码镜像与阿里云 npmmirror 依赖源，后续可在设置中随时修改。"),
+        TextRole::kCaption, mirrorCard);
+    mirrorHint->setWordWrap(true);
+    mBody->addWidget(mirrorHint);
+    layout->addWidget(mirrorCard);
+
+    layout->addStretch(1);
+    m_stack->addWidget(page);
+}
+
+void SetupDialog::buildSourceStep() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* page = new QWidget(this);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, theme.scaled(t.spaceSm), 0, 0);
+    layout->setSpacing(theme.scaled(t.spaceSm));
+
     struct BranchSpec {
         Branch branch;
         Icon icon;
         QString title;
+        QString subtitle;
     };
     const QVector<BranchSpec> branches{
-        {kExisting, Icon::kFolder, QStringLiteral("已有文件夹")},
-        {kGithub, Icon::kDownload, QStringLiteral("在线下载")},
-        {kPeer, Icon::kPhone, QStringLiteral("从手机接收")},
-        {kArchive, Icon::kPackage, QStringLiteral("从备份包导入")},
+        {kExisting, Icon::kFolder, QStringLiteral("已有文件夹"),
+         QStringLiteral("接管本机已安装的 SillyTavern 目录，不改动原有数据")},
+        {kGithub, Icon::kDownload, QStringLiteral("在线下载"),
+         QStringLiteral("从官方仓库或镜像源全新下载并安装 SillyTavern")},
+        {kPeer, Icon::kPhone, QStringLiteral("从手机接收"),
+         QStringLiteral("通过局域网从已配对手机接收酒馆程序与用户资料")},
+        {kArchive, Icon::kPackage, QStringLiteral("从备份包导入"),
+         QStringLiteral("从 .stsync.zip 备份包一键还原酒馆与聊天数据")},
     };
     for (const auto& entry : branches) {
-        auto* card = new SourceOptionCard(entry.icon, entry.title, page);
+        auto* card = new SourceOptionCard(entry.icon, entry.title, entry.subtitle, page);
         card->setChecked(entry.branch == m_branch);
         connect(card, &QAbstractButton::clicked, this, [this, branch = entry.branch] {
             selectBranch(branch);
         });
         card->onDoubleActivated = [this, branch = entry.branch] {
             selectBranch(branch);
-            m_stack->setCurrentIndex(1);
+            m_stack->setCurrentIndex(kStepConfig);
             updateNavigation();
         };
         m_branchCards.append(card);
@@ -818,17 +1080,51 @@ void SetupDialog::buildResultStep() {
 void SetupDialog::updateNavigation() {
     const int step = m_stack->currentIndex();
     const bool detecting = detectionRunning();
-    m_backButton->setEnabled(step != 0 && step != 2);
-    if (auto* bar = static_cast<StepProgressBar*>(m_stepIndicator)) {
-        bar->setStep(step);
+    m_backButton->setVisible(step != kStepWelcome);
+    m_backButton->setEnabled(step != kStepWelcome && step != kStepProgress);
+
+    if (m_skipButton != nullptr) {
+        if (step == kStepWelcome) {
+            m_skipButton->setText(QStringLiteral("先逛逛（跳过）"));
+            m_skipButton->setVisible(true);
+        } else if (step == kStepPreferences) {
+            m_skipButton->setText(QStringLiteral("跳过"));
+            m_skipButton->setVisible(true);
+        } else if (step == kStepSource) {
+            m_skipButton->setText(QStringLiteral("稍后在主页配置"));
+            m_skipButton->setVisible(true);
+        } else {
+            m_skipButton->setVisible(false);
+        }
     }
+
+    if (auto* bar = static_cast<StepProgressBar*>(m_stepIndicator)) {
+        if (step <= kStepSource) {
+            bar->setProgress(step, 3);
+        } else if (m_branch == kExisting) {
+            bar->setProgress(step - kStepConfig, 3);
+        } else {
+            bar->setProgress(step == kStepConfig ? 0 : 1, 2);
+        }
+    }
+
     switch (step) {
-        case 0:
-            m_titleLabel->setText(QStringLiteral("选择来源"));
+        case kStepWelcome:
+            m_titleLabel->setText(QStringLiteral("欢迎使用 ST-Sync"));
+            m_nextButton->setText(QStringLiteral("开始设置"));
+            m_nextButton->setEnabled(true);
+            break;
+        case kStepPreferences:
+            m_titleLabel->setText(QStringLiteral("快速偏好"));
             m_nextButton->setText(QStringLiteral("下一步"));
             m_nextButton->setEnabled(true);
             break;
-        case 1:
+        case kStepSource:
+            m_titleLabel->setText(QStringLiteral("选择酒馆来源"));
+            m_nextButton->setText(QStringLiteral("下一步"));
+            m_nextButton->setEnabled(true);
+            break;
+        case kStepConfig:
             m_titleLabel->setText(m_branch == kExisting ? QStringLiteral("已有文件夹")
                                     : m_branch == kPeer ? QStringLiteral("从手机接收")
                                     : m_branch == kArchive ? QStringLiteral("从备份包导入")
@@ -838,7 +1134,7 @@ void SetupDialog::updateNavigation() {
                                                           : QStringLiteral("确认配置"));
             m_nextButton->setEnabled(true);
             break;
-        case 2:
+        case kStepProgress:
             m_titleLabel->setText(QStringLiteral("正在检测"));
             m_nextButton->setText(detecting ? QStringLiteral("检测中…") : QStringLiteral("继续"));
             m_nextButton->setEnabled(!detecting);
@@ -876,7 +1172,7 @@ void SetupDialog::selectBranch(int branch) {
 void SetupDialog::openBranchConfig(int branch) {
     selectBranch(branch);
     if (m_stack != nullptr) {
-        m_stack->setCurrentIndex(1);
+        m_stack->setCurrentIndex(kStepConfig);
     }
     updateNavigation();
 }
@@ -928,12 +1224,12 @@ void SetupDialog::nextStep() {
 
 void SetupDialog::previousStep() {
     const int current = m_stack->currentIndex();
-    if (current == 3) {
+    if (current == kStepResult) {
         m_session = Session::kIdle;
         if (m_resultDetailsToggle != nullptr) {
             m_resultDetailsToggle->setChecked(false);
         }
-        m_stack->setCurrentIndex(1);
+        m_stack->setCurrentIndex(kStepConfig);
     } else {
         m_stack->setCurrentIndex(qMax(0, current - 1));
     }
@@ -1048,7 +1344,7 @@ void SetupDialog::validateAndDetect() {
                              m_sourceBox->currentText());
         m_candidateField->setVisible(false);
         refreshCandidateView();
-        m_stack->setCurrentIndex(3);
+        m_stack->setCurrentIndex(kStepResult);
         updateNavigation();
         return;
     }
@@ -1111,7 +1407,7 @@ void SetupDialog::validateAndDetect() {
                              QDir::toNativeSeparators(canonical_directory(targetPath)));
         m_candidateField->setVisible(false);
         refreshCandidateView();
-        m_stack->setCurrentIndex(3);
+        m_stack->setCurrentIndex(kStepResult);
         updateNavigation();
         return;
     }
@@ -1463,7 +1759,7 @@ void SetupDialog::startDetection(const QString& root) {
         m_progressBar->setRange(0, 0);
     }
     setProgressText(QStringLiteral("正在读取目录结构…"));
-    m_stack->setCurrentIndex(2);
+    m_stack->setCurrentIndex(kStepProgress);
 
     const std::shared_ptr<SetupDetectionRun> run = m_run;
     const std::filesystem::path scanned_root = path_from_utf8(profile_root_text(root));
@@ -1693,7 +1989,7 @@ void SetupDialog::applyDetectionResult() {
     // error from the same result.
     buildProfile();
     refreshCandidateView();
-    m_stack->setCurrentIndex(3);
+    m_stack->setCurrentIndex(kStepResult);
     updateNavigation();
 }
 
@@ -1932,8 +2228,8 @@ void SetupDialog::cancelDetection() {
     if (m_resultError != nullptr) {
         m_resultError->setText(QString());
     }
-    if (m_stack->currentIndex() == 2) {
-        m_stack->setCurrentIndex(1);
+    if (m_stack->currentIndex() == kStepProgress) {
+        m_stack->setCurrentIndex(kStepConfig);
     }
     updateNavigation();
 }
@@ -1945,7 +2241,7 @@ void SetupDialog::finishSetup() {
     if (m_branch == kExisting) {
         if (m_candidates.empty()) {
             m_existingField->setError(QStringLiteral("未识别到酒馆实例，无法写入档案。"));
-            m_stack->setCurrentIndex(1);
+            m_stack->setCurrentIndex(kStepConfig);
             updateNavigation();
             return;
         }
@@ -2033,7 +2329,7 @@ void SetupDialog::finishSetup() {
     }
 
     m_peerPathField->setError(QStringLiteral("请先完成手机目录接收和检测。"));
-    m_stack->setCurrentIndex(1);
+    m_stack->setCurrentIndex(kStepConfig);
     updateNavigation();
 }
 

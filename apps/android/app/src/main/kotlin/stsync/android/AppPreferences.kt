@@ -82,6 +82,12 @@ class AppPreferences(context: Context) {
             prefs.edit().putString(KEY_LOG_LEVEL, normalized).apply()
         }
 
+    var onboardingCompleted: Boolean
+        get() = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, value).apply()
+        }
+
     companion object {
         const val KEY_MATERIAL = "ui.material"
         const val MATERIAL_GLASS = "glass"
@@ -112,5 +118,6 @@ class AppPreferences(context: Context) {
         const val LOG_LEVEL_INFO = "INFO"
         const val LOG_LEVEL_WARNING = "WARNING"
         const val LOG_LEVEL_ERROR = "ERROR"
+        const val KEY_ONBOARDING_COMPLETED = "onboarding.completed"
     }
 }
