@@ -526,15 +526,19 @@ int main(int argc, char* argv[]) {
             deployment.exec();
         });
     }
+    const QString capturePath = parser.value(captureOption);
+    const QString screenPath = parser.value(captureScreenOption);
+    const bool automatedCapture = !capturePath.isEmpty() || !screenPath.isEmpty();
+
     if (parser.isSet(onboardingOption)) {
         QTimer::singleShot(300, &window, [&window] { window.openSetupDialog(); });
     } else if (!settings.onboardingCompleted()) {
-        QTimer::singleShot(400, &window, [&window] { window.openOnboardingIfNeeded(false); });
+        QTimer::singleShot(400, &window, [&window, automatedCapture] {
+            window.openOnboardingIfNeeded(!automatedCapture);
+        });
     }
 
-    const QString capturePath = parser.value(captureOption);
-    const QString screenPath = parser.value(captureScreenOption);
-    if (!capturePath.isEmpty() || !screenPath.isEmpty()) {
+    if (automatedCapture) {
         const int delay = parser.isSet(captureDelayOption)
                               ? parser.value(captureDelayOption).toInt()
                               : 2200;

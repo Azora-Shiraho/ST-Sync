@@ -1171,7 +1171,13 @@ void SettingsPage::setProfileSaveError(const QString& message) {
     m_saveStatus->setText(QStringLiteral("档案未保存：%1").arg(message.trimmed()));
     m_profilePathError->setText(message.trimmed());
     m_profilePathError->show();
-    ToastHost::show(this, QStringLiteral("配置未保存"), message.trimmed(), ToastTone::kDanger);
+    // Do not show a scary red error toast on fresh uninitialized startup when
+    // profile.json simply has not been created yet.
+    const bool uninitializedMissingProfile =
+        !m_onboardingReady && message.trimmed().contains(QStringLiteral("尚未保存目录档案"));
+    if (!uninitializedMissingProfile) {
+        ToastHost::show(this, QStringLiteral("配置未保存"), message.trimmed(), ToastTone::kDanger);
+    }
 }
 
 void SettingsPage::loadStoredProfile() {
