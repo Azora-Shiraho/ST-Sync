@@ -122,6 +122,7 @@ private:
     void buildProgressStep();
     void buildResultStep();
     void updateNavigation();
+    void switchToStep(int targetIndex);
     void nextStep();
     void previousStep();
     void validateAndDetect();

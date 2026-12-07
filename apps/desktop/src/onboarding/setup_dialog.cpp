@@ -4,6 +4,7 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -183,6 +184,72 @@ std::string instance_relative_path(const core::TavernCandidate& candidate, const
     }
     return utf8_from_text(leaf);
 }
+
+class StepSlideOverlay final : public QWidget {
+public:
+    StepSlideOverlay(const QPixmap& fromSnap, const QPixmap& toSnap, int direction, QWidget* parent)
+        : QWidget(parent),
+          m_from(fromSnap),
+          m_to(toSnap),
+          m_dir(direction >= 0 ? 1 : -1) {
+        setObjectName(QStringLiteral("stsyncStepSlideOverlay"));
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setGeometry(parent->rect());
+        raise();
+        show();
+
+        m_timer = new QTimer(this);
+        m_timer->setInterval(16);
+        m_elapsed.start();
+        connect(m_timer, &QTimer::timeout, this, [this] {
+            const double raw = std::clamp(static_cast<double>(m_elapsed.elapsed()) / 230.0, 0.0, 1.0);
+            const double inv = 1.0 - raw;
+            m_progress = 1.0 - inv * inv * inv;
+            if (raw >= 1.0) {
+                m_timer->stop();
+                hide();
+                deleteLater();
+                return;
+            }
+            if (parentWidget() != nullptr && geometry() != parentWidget()->rect()) {
+                setGeometry(parentWidget()->rect());
+            }
+            update();
+        });
+        m_timer->start();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        QPainter painter(this);
+        painter.fillRect(rect(), theme.tokens().window);
+
+        const double outShift = -m_dir * theme.scaled(28.0) * m_progress;
+        const double inShift = m_dir * theme.scaled(36.0) * (1.0 - m_progress);
+
+        if (!m_from.isNull()) {
+            painter.save();
+            painter.setOpacity(std::max(0.0, 1.0 - m_progress * 1.15));
+            painter.drawPixmap(QPointF(outShift, 0.0), m_from);
+            painter.restore();
+        }
+        if (!m_to.isNull()) {
+            painter.save();
+            painter.setOpacity(std::min(1.0, m_progress));
+            painter.drawPixmap(QPointF(inShift, 0.0), m_to);
+            painter.restore();
+        }
+    }
+
+private:
+    QPixmap m_from;
+    QPixmap m_to;
+    int m_dir = 1;
+    QTimer* m_timer = nullptr;
+    QElapsedTimer m_elapsed;
+    double m_progress = 0.0;
+};
 
 class StepProgressBar final : public QWidget {
 public:
@@ -762,7 +829,7 @@ void SetupDialog::buildSourceStep() {
         });
         card->onDoubleActivated = [this, branch = entry.branch] {
             selectBranch(branch);
-            m_stack->setCurrentIndex(kStepConfig);
+            switchToStep(kStepConfig);
             updateNavigation();
         };
         m_branchCards.append(card);
@@ -1263,8 +1330,35 @@ QString SetupDialog::archiveFilePath() const {
     return m_archiveFile != nullptr ? m_archiveFile->text().trimmed() : QString();
 }
 
+void SetupDialog::switchToStep(int targetIndex) {
+    if (m_stack == nullptr) return;
+    const int clamped = qBound(0, targetIndex, m_stack->count() - 1);
+    const int current = m_stack->currentIndex();
+    if (clamped == current) return;
+
+    if (!isVisible() || Theme::instance().reduceMotion() || m_stack->width() < 80) {
+        m_stack->setCurrentIndex(clamped);
+        return;
+    }
+
+    for (QWidget* old : m_stack->findChildren<QWidget*>(
+             QStringLiteral("stsyncStepSlideOverlay"), Qt::FindDirectChildrenOnly)) {
+        old->hide();
+        old->deleteLater();
+    }
+    const QPixmap fromSnap = m_stack->grab();
+    m_stack->setCurrentIndex(clamped);
+    if (QWidget* nextWidget = m_stack->currentWidget()) {
+        if (QLayout* lay = nextWidget->layout()) {
+            lay->activate();
+        }
+    }
+    const QPixmap toSnap = m_stack->grab();
+    new StepSlideOverlay(fromSnap, toSnap, clamped > current ? 1 : -1, m_stack);
+}
+
 void SetupDialog::nextStep() {
-    m_stack->setCurrentIndex(m_stack->currentIndex() + 1);
+    switchToStep(m_stack->currentIndex() + 1);
     updateNavigation();
 }
 
@@ -1275,9 +1369,9 @@ void SetupDialog::previousStep() {
         if (m_resultDetailsToggle != nullptr) {
             m_resultDetailsToggle->setChecked(false);
         }
-        m_stack->setCurrentIndex(kStepConfig);
+        switchToStep(kStepConfig);
     } else {
-        m_stack->setCurrentIndex(qMax(0, current - 1));
+        switchToStep(qMax(0, current - 1));
     }
     updateNavigation();
 }
@@ -1390,7 +1484,7 @@ void SetupDialog::validateAndDetect() {
                              m_sourceBox->currentText());
         m_candidateField->setVisible(false);
         refreshCandidateView();
-        m_stack->setCurrentIndex(kStepResult);
+        switchToStep(kStepResult);
         updateNavigation();
         return;
     }
@@ -1453,7 +1547,7 @@ void SetupDialog::validateAndDetect() {
                              QDir::toNativeSeparators(canonical_directory(targetPath)));
         m_candidateField->setVisible(false);
         refreshCandidateView();
-        m_stack->setCurrentIndex(kStepResult);
+        switchToStep(kStepResult);
         updateNavigation();
         return;
     }
@@ -1805,7 +1899,7 @@ void SetupDialog::startDetection(const QString& root) {
         m_progressBar->setRange(0, 0);
     }
     setProgressText(QStringLiteral("正在读取目录结构…"));
-    m_stack->setCurrentIndex(kStepProgress);
+    switchToStep(kStepProgress);
 
     const std::shared_ptr<SetupDetectionRun> run = m_run;
     const std::filesystem::path scanned_root = path_from_utf8(profile_root_text(root));
@@ -2035,7 +2129,7 @@ void SetupDialog::applyDetectionResult() {
     // error from the same result.
     buildProfile();
     refreshCandidateView();
-    m_stack->setCurrentIndex(kStepResult);
+    switchToStep(kStepResult);
     updateNavigation();
 }
 
@@ -2275,7 +2369,7 @@ void SetupDialog::cancelDetection() {
         m_resultError->setText(QString());
     }
     if (m_stack->currentIndex() == kStepProgress) {
-        m_stack->setCurrentIndex(kStepConfig);
+        switchToStep(kStepConfig);
     }
     updateNavigation();
 }
