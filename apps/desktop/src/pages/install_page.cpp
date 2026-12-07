@@ -594,7 +594,7 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
 
 void InstallPage::buildConfigEntryCard(QWidget* container, QVBoxLayout* content) {
     auto* entry = new ManageEntryRow(
-        Icon::kSettings,
+        Icon::kSliders,
         QStringLiteral("酒馆配置（config.yaml）"),
         QStringLiteral("可视化调整插件、端口、访问安全、性能与自动备份，支持编辑原始 YAML"),
         container);
