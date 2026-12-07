@@ -117,9 +117,53 @@ void paintAnimatedIcon(QPainter& painter, Icon icon, const QPointF& center, doub
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.translate(center);
 
-    const double h = reduceMotion ? 0.0 : std::clamp(hover, 0.0, 1.0);
-    const double p = reduceMotion ? 0.0 : std::clamp(press, 0.0, 1.0);
+    // Allow spring overshoot (e.g. up to 1.25 / -0.25) so non-linear spring curves stay organic.
+    // When reduceMotion is enabled ("减少动态"), freeze all hover/press/burst motion at 0.
+    const double h = reduceMotion ? 0.0 : std::clamp(hover, -0.25, 1.25);
+    const double p = reduceMotion ? 0.0 : std::clamp(press, -0.25, 1.25);
     const double b = reduceMotion ? 0.0 : std::clamp(burst, 0.0, 1.0);
+
+    int partCount = 0;
+    const GeneratedIconPart* parts = generatedIconParts(icon, &partCount);
+    if (parts != nullptr && partCount > 0 && icon != Icon::kTrash && icon != Icon::kSync && icon != Icon::kRefresh) {
+        const double scPress = 1.0 - 0.05 * p;
+        if (std::abs(scPress - 1.0) > 0.001) {
+            painter.scale(scPress, scPress);
+        }
+        const double unit = size / 24.0;
+        const QString colorHex = color.name(QColor::HexRgb);
+        const QRectF drawRect(-size / 2.0, -size / 2.0, size, size);
+        for (int i = 0; i < partCount; ++i) {
+            const GeneratedIconPart& part = parts[i];
+            const double pdx = (part.hoverDx * h + part.pressDx * p) * unit;
+            const double pdy = (part.hoverDy * h + part.pressDy * p) * unit;
+            const double prot = part.hoverRotate * h + part.pressRotate * p;
+            const double psc = (1.0 + (part.hoverScale - 1.0) * h) * (1.0 + (part.pressScale - 1.0) * p);
+            const QPointF pivot((part.pivotX - 12.0) * unit, (part.pivotY - 12.0) * unit);
+
+            painter.save();
+            if (std::abs(pdx) > 0.005 || std::abs(pdy) > 0.005) {
+                painter.translate(pdx, pdy);
+            }
+            if (std::abs(prot) > 0.01 || std::abs(psc - 1.0) > 0.001) {
+                painter.translate(pivot);
+                if (std::abs(prot) > 0.01) painter.rotate(prot);
+                if (std::abs(psc - 1.0) > 0.001) painter.scale(psc, psc);
+                painter.translate(-pivot);
+            }
+            const QString partSvg = QStringLiteral(
+                                        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\""
+                                        " stroke=\"%1\" stroke-width=\"1.8\" stroke-linecap=\"round\""
+                                        " stroke-linejoin=\"round\">%2</svg>")
+                                        .arg(colorHex, QString::fromUtf8(part.svgMarkup));
+            QSvgRenderer renderer(partSvg.toUtf8());
+            renderer.render(&painter, drawRect);
+            painter.restore();
+        }
+        painter.restore();
+        return;
+    }
+
     double dx = 0.0;
     double dy = 0.0;
     double rot = 0.0;

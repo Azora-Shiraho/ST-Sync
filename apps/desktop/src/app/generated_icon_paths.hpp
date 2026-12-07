@@ -7,6 +7,20 @@
 
 namespace stsync::desktop {
 
+struct GeneratedIconPart {
+    const char* svgMarkup;
+    float pivotX;
+    float pivotY;
+    float hoverDx;
+    float hoverDy;
+    float hoverRotate;
+    float hoverScale;
+    float pressDx;
+    float pressDy;
+    float pressRotate;
+    float pressScale;
+};
+
 inline const char* generatedIconSvgMarkup(Icon icon) {
     switch (icon) {
         case Icon::kTavern:
@@ -14,9 +28,9 @@ inline const char* generatedIconSvgMarkup(Icon icon) {
         case Icon::kInstall:
             return "<path d=\"M5.4 4.3h13.2a2.2 2.2 0 0 1 2.2 2.2v11a2.2 2.2 0 0 1-2.2 2.2H5.4a2.2 2.2 0 0 1-2.2-2.2v-11a2.2 2.2 0 0 1 2.2-2.2z\"/><path d=\"M7.4 9.2 10.6 12 7.4 14.8\"/><path d=\"M12 14.8h4.4\"/>";
         case Icon::kLanRadar:
-            return "<path d=\"M4 9V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4\"/><path d=\"M4 13a6 6 0 0 1 6 6\"/><path d=\"M4 16.2a2.8 2.8 0 0 1 2.8 2.8\"/><path d=\"M4.4 18.6h.01\"/>";
+            return "<path d=\"M4 9V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4\"/><path d=\"M4.4 18.6h.01\"/><path d=\"M4 16.2a2.8 2.8 0 0 1 2.8 2.8\"/><path d=\"M4 13a6 6 0 0 1 6 6\"/>";
         case Icon::kDownload:
-            return "<path d=\"M12 4v9\"/><path d=\"M8.4 9.6 12 13.2l3.6-3.6\"/><path d=\"M5 16.4v1.4A2.2 2.2 0 0 0 7.2 20h9.6a2.2 2.2 0 0 0 2.2-2.2v-1.4\"/>";
+            return "<path d=\"M5 16.4v1.4A2.2 2.2 0 0 0 7.2 20h9.6a2.2 2.2 0 0 0 2.2-2.2v-1.4\"/><path d=\"M12 4v9\"/><path d=\"M8.4 9.6 12 13.2l3.6-3.6\"/>";
         case Icon::kSync:
             return "<path d=\"M4.6 12a7.4 7.4 0 0 1 12.4-5.4\"/><path d=\"M17.6 4.4v3.4h-3.4\"/><path d=\"M19.4 12a7.4 7.4 0 0 1-12.4 5.4\"/><path d=\"M6.4 19.6v-3.4h3.4\"/>";
         case Icon::kRefresh:
@@ -28,13 +42,13 @@ inline const char* generatedIconSvgMarkup(Icon icon) {
         case Icon::kFolder:
             return "<path d=\"M4 7.6A1.6 1.6 0 0 1 5.6 6h3.1l1.8 2h7.9A1.6 1.6 0 0 1 20 9.6v6.8A1.6 1.6 0 0 1 18.4 18H5.6A1.6 1.6 0 0 1 4 16.4z\"/>";
         case Icon::kExternal:
-            return "<path d=\"M14 5h5v5\"/><path d=\"M19 5l-8 8\"/><path d=\"M18 14.2v3.2A1.6 1.6 0 0 1 16.4 19H6.6A1.6 1.6 0 0 1 5 17.4V7.6A1.6 1.6 0 0 1 6.6 6h3.2\"/>";
+            return "<path d=\"M18 14.2v3.2A1.6 1.6 0 0 1 16.4 19H6.6A1.6 1.6 0 0 1 5 17.4V7.6A1.6 1.6 0 0 1 6.6 6h3.2\"/><path d=\"M14 5h5v5\"/><path d=\"M19 5l-8 8\"/>";
         case Icon::kPlay:
             return "<path d=\"M8.4 5.4 18 12l-9.6 6.6z\"/>";
         case Icon::kStop:
             return "<path d=\"M8.6 7h6.8A1.6 1.6 0 0 1 17 8.6v6.8a1.6 1.6 0 0 1-1.6 1.6H8.6A1.6 1.6 0 0 1 7 15.4V8.6A1.6 1.6 0 0 1 8.6 7z\"/>";
         case Icon::kCopy:
-            return "<path d=\"M11 9h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z\"/><path d=\"M15 6.6A2.6 2.6 0 0 0 12.4 4H6.6A2.6 2.6 0 0 0 4 6.6v6.8A2.6 2.6 0 0 0 6.6 16\"/>";
+            return "<path d=\"M15 6.6A2.6 2.6 0 0 0 12.4 4H6.6A2.6 2.6 0 0 0 4 6.6v6.8A2.6 2.6 0 0 0 6.6 16\"/><path d=\"M11 9h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z\"/>";
         case Icon::kCheck:
             return "<path d=\"M5.4 12.6 10 17.2 18.6 8\"/>";
         case Icon::kClock:
@@ -76,7 +90,7 @@ inline const char* generatedIconSvgMarkup(Icon icon) {
         case Icon::kSettings:
             return "<path d=\"M15.1 12a3.1 3.1 0 1 1-6.2 0a3.1 3.1 0 1 1 6.2 0\"/><path d=\"M12 3.4v2.4\"/><path d=\"M12 18.2v2.4\"/><path d=\"M4.7 7.7l2 1.2\"/><path d=\"M17.3 15.1l2 1.2\"/><path d=\"M4.7 16.3l2-1.2\"/><path d=\"M17.3 8.9l2-1.2\"/>";
         case Icon::kSliders:
-            return "<path d=\"M4 6.5h4.5\"/><path d=\"M12.5 6.5a2 2 0 1 1-4 0a2 2 0 1 1 4 0\"/><path d=\"M12.5 6.5h7.5\"/><path d=\"M4 12h9.5\"/><path d=\"M17.5 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0\"/><path d=\"M17.5 12h2.5\"/><path d=\"M4 17.5h2.5\"/><path d=\"M10.5 17.5a2 2 0 1 1-4 0a2 2 0 1 1 4 0\"/><path d=\"M10.5 17.5h9.5\"/>";
+            return "<path d=\"M4 6.5h16\"/><path d=\"M4 12h16\"/><path d=\"M4 17.5h16\"/><path d=\"M9.5 4.5v4\"/><path d=\"M15.5 10v4\"/><path d=\"M8.5 15.5v4\"/>";
         case Icon::kPalette:
             return "<path d=\"M12 3.5a8.5 8.5 0 0 0 0 17h1.4a2.1 2.1 0 0 0 1.6-3.4 1.9 1.9 0 0 1 1.4-3.1h1.6a2.5 2.5 0 0 0 2.5-2.5C20.5 7 16.7 3.5 12 3.5z\"/><path d=\"M8.5 9.5h.01\"/><path d=\"M11.8 7.5h.01\"/><path d=\"M15.5 9.2h.01\"/><path d=\"M7.8 13.5h.01\"/>";
         case Icon::kPause:
@@ -89,6 +103,75 @@ inline const char* generatedIconSvgMarkup(Icon icon) {
             return "<path d=\"M12 3.2 4.5 7.4v9.2L12 20.8l7.5-4.2V7.4L12 3.2z\"/><path d=\"M4.5 7.4 12 11.6l7.5-4.2\"/><path d=\"M12 11.6v9.2\"/><path d=\"M8.3 5.3 15.8 9.5\"/>";
     }
     return "";
+}
+
+inline const GeneratedIconPart* generatedIconParts(Icon icon, int* countOut) {
+    if (countOut == nullptr) return nullptr;
+    static constexpr GeneratedIconPart kParts_LanRadar[] = {
+        {"<path d=\"M4 9V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4\"/><path d=\"M4.4 18.6h.01\"/>", 12.0f, 12.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M4 16.2a2.8 2.8 0 0 1 2.8 2.8\"/>", 4.4f, 18.6f, 0.0f, 0.0f, 0.0f, 1.14f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M4 13a6 6 0 0 1 6 6\"/>", 4.4f, 18.6f, 0.4f, -0.4f, 0.0f, 1.12f, 0.0f, 0.0f, 0.0f, 1.0f}
+    };
+    static constexpr GeneratedIconPart kParts_Download[] = {
+        {"<path d=\"M5 16.4v1.4A2.2 2.2 0 0 0 7.2 20h9.6a2.2 2.2 0 0 0 2.2-2.2v-1.4\"/>", 12.0f, 12.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M12 4v9\"/><path d=\"M8.4 9.6 12 13.2l3.6-3.6\"/>", 12.0f, 9.0f, 0.0f, 2.2f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f}
+    };
+    static constexpr GeneratedIconPart kParts_External[] = {
+        {"<path d=\"M18 14.2v3.2A1.6 1.6 0 0 1 16.4 19H6.6A1.6 1.6 0 0 1 5 17.4V7.6A1.6 1.6 0 0 1 6.6 6h3.2\"/>", 12.0f, 12.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M14 5h5v5\"/><path d=\"M19 5l-8 8\"/>", 15.0f, 9.0f, 2.0f, -2.0f, 0.0f, 1.05f, 0.0f, 0.0f, 0.0f, 1.0f}
+    };
+    static constexpr GeneratedIconPart kParts_Copy[] = {
+        {"<path d=\"M15 6.6A2.6 2.6 0 0 0 12.4 4H6.6A2.6 2.6 0 0 0 4 6.6v6.8A2.6 2.6 0 0 0 6.6 16\"/>", 12.0f, 12.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M11 9h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z\"/>", 14.0f, 14.5f, 1.4f, -1.4f, -5.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}
+    };
+    static constexpr GeneratedIconPart kParts_Logs[] = {
+        {"<path d=\"M5 7h14\"/>", 12.0f, 7.0f, 0.9f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M5 12h14\"/>", 12.0f, 12.0f, 1.6f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M5 17h9\"/>", 9.5f, 17.0f, 2.4f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}
+    };
+    static constexpr GeneratedIconPart kParts_Shield[] = {
+        {"<path d=\"M12 4 18.4 6.4v4.9c0 4-2.5 7.1-6.4 8.4-3.9-1.3-6.4-4.4-6.4-8.4V6.4z\"/>", 12.0f, 12.0f, 0.0f, 0.0f, 0.0f, 1.03f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M9.4 12.2 11.4 14.2 14.8 10\"/>", 12.0f, 12.1f, 0.0f, -0.6f, 0.0f, 1.16f, 0.0f, 0.0f, 0.0f, 1.0f}
+    };
+    static constexpr GeneratedIconPart kParts_Sliders[] = {
+        {"<path d=\"M4 6.5h16\"/><path d=\"M4 12h16\"/><path d=\"M4 17.5h16\"/>", 12.0f, 12.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M9.5 4.5v4\"/>", 9.5f, 6.5f, 4.4f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M15.5 10v4\"/>", 15.5f, 12.0f, -4.8f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M8.5 15.5v4\"/>", 8.5f, 17.5f, 4.2f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}
+    };
+    static constexpr GeneratedIconPart kParts_Palette[] = {
+        {"<path d=\"M12 3.5a8.5 8.5 0 0 0 0 17h1.4a2.1 2.1 0 0 0 1.6-3.4 1.9 1.9 0 0 1 1.4-3.1h1.6a2.5 2.5 0 0 0 2.5-2.5C20.5 7 16.7 3.5 12 3.5z\"/>", 12.0f, 12.0f, 0.0f, 0.0f, -8.0f, 1.04f, 0.0f, 0.0f, 0.0f, 1.0f},
+        {"<path d=\"M8.5 9.5h.01\"/><path d=\"M11.8 7.5h.01\"/><path d=\"M15.5 9.2h.01\"/><path d=\"M7.8 13.5h.01\"/>", 12.0f, 12.0f, 0.0f, 0.0f, 10.0f, 1.12f, 0.0f, 0.0f, 0.0f, 1.0f}
+    };
+    switch (icon) {
+        case Icon::kLanRadar:
+            *countOut = 3;
+            return kParts_LanRadar;
+        case Icon::kDownload:
+            *countOut = 2;
+            return kParts_Download;
+        case Icon::kExternal:
+            *countOut = 2;
+            return kParts_External;
+        case Icon::kCopy:
+            *countOut = 2;
+            return kParts_Copy;
+        case Icon::kLogs:
+            *countOut = 3;
+            return kParts_Logs;
+        case Icon::kShield:
+            *countOut = 2;
+            return kParts_Shield;
+        case Icon::kSliders:
+            *countOut = 4;
+            return kParts_Sliders;
+        case Icon::kPalette:
+            *countOut = 2;
+            return kParts_Palette;
+        default:
+            *countOut = 0;
+            return nullptr;
+    }
 }
 
 }  // namespace stsync::desktop

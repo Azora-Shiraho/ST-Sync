@@ -42,6 +42,7 @@
 #include "stsync/core/sha256.hpp"
 #include "stsync/core/utf8.hpp"
 #include "widgets/flow_layout.hpp"
+#include "app/spring.hpp"
 #include "widgets/toast_host.hpp"
 
 namespace stsync::desktop {
@@ -232,8 +233,20 @@ public:
         setFocusPolicy(Qt::StrongFocus);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         updateMetrics();
+        m_hoverSpring = new SpringAnimator(this);
+        m_hoverSpring->setResponse(0.26);
+        m_hoverSpring->setDampingRatio(0.68);
+        connect(m_hoverSpring, &SpringAnimator::valueChanged, this, [this](double) { update(); });
+        m_pressSpring = new SpringAnimator(this);
+        m_pressSpring->setResponse(0.18);
+        m_pressSpring->setDampingRatio(0.75);
+        connect(m_pressSpring, &SpringAnimator::valueChanged, this, [this](double) { update(); });
         connect(&Theme::instance(), &Theme::changed, this, [this] {
             updateMetrics();
+            if (Theme::instance().reduceMotion()) {
+                m_hoverSpring->jumpTo(m_hovered ? 1.0 : 0.0);
+                m_pressSpring->jumpTo(isDown() ? 1.0 : 0.0);
+            }
             update();
         });
     }
@@ -241,13 +254,39 @@ public:
 protected:
     void enterEvent(QEnterEvent* event) override {
         m_hovered = true;
+        if (Theme::instance().reduceMotion()) {
+            m_hoverSpring->jumpTo(1.0);
+        } else {
+            m_hoverSpring->animateTo(1.0);
+        }
         update();
         QAbstractButton::enterEvent(event);
     }
     void leaveEvent(QEvent* event) override {
         m_hovered = false;
+        if (Theme::instance().reduceMotion()) {
+            m_hoverSpring->jumpTo(0.0);
+        } else {
+            m_hoverSpring->animateTo(0.0);
+        }
         update();
         QAbstractButton::leaveEvent(event);
+    }
+    void mousePressEvent(QMouseEvent* event) override {
+        QAbstractButton::mousePressEvent(event);
+        if (Theme::instance().reduceMotion()) {
+            m_pressSpring->jumpTo(1.0);
+        } else {
+            m_pressSpring->animateTo(1.0);
+        }
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        QAbstractButton::mouseReleaseEvent(event);
+        if (Theme::instance().reduceMotion()) {
+            m_pressSpring->jumpTo(0.0);
+        } else {
+            m_pressSpring->animateTo(0.0);
+        }
     }
     void paintEvent(QPaintEvent*) override {
         const Theme& theme = Theme::instance();
@@ -258,6 +297,8 @@ protected:
         const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
         const double radius = theme.scaled(12.0);
         const bool isDark = theme.isDark();
+        const double hoverVal = theme.reduceMotion() ? (m_hovered ? 1.0 : 0.0) : m_hoverSpring->value();
+        const double pressVal = theme.reduceMotion() ? (isDown() ? 1.0 : 0.0) : m_pressSpring->value();
 
         QColor bg = t.surface;
         if (isDown()) {
@@ -279,19 +320,22 @@ protected:
         const double badgeSize = theme.scaled(36.0);
         const QRectF badgeRect(r.left() + padX, r.center().y() - badgeSize / 2.0, badgeSize, badgeSize);
         QColor badgeBg = t.accent;
-        badgeBg.setAlphaF(m_hovered ? (isDark ? 0.22f : 0.14f) : (isDark ? 0.14f : 0.08f));
+        const double clampedHover = std::clamp(hoverVal, 0.0, 1.0);
+        const float baseAlpha = isDark ? 0.14f : 0.08f;
+        const float hoverAlpha = isDark ? 0.22f : 0.14f;
+        badgeBg.setAlphaF(static_cast<float>(baseAlpha + (hoverAlpha - baseAlpha) * clampedHover));
         painter.setPen(Qt::NoPen);
         painter.setBrush(badgeBg);
         painter.drawRoundedRect(badgeRect, theme.scaled(9.0), theme.scaled(9.0));
 
         paintAnimatedIcon(painter, m_icon, badgeRect.center(), theme.scaled(18.0), t.accent,
-                          m_hovered ? 1.0 : 0.0, isDown() ? 1.0 : 0.0, theme.reduceMotion(), 0.0);
+                          hoverVal, pressVal, theme.reduceMotion(), 0.0);
 
         const double rightIconSize = theme.scaled(15.0);
         const QPointF rightCenter(r.right() - padX - rightIconSize / 2.0, r.center().y());
         paintAnimatedIcon(painter, Icon::kChevronRight, rightCenter, rightIconSize,
                           m_hovered ? t.accent : t.textSecondary,
-                          m_hovered ? 1.0 : 0.0, 0.0, theme.reduceMotion(), 0.0);
+                          hoverVal, 0.0, theme.reduceMotion(), 0.0);
 
         const double textLeft = badgeRect.right() + theme.scaled(14.0);
         const double textRight = rightCenter.x() - rightIconSize / 2.0 - theme.scaled(10.0);
@@ -335,6 +379,8 @@ private:
     Icon m_icon;
     QString m_caption;
     bool m_hovered = false;
+    SpringAnimator* m_hoverSpring = nullptr;
+    SpringAnimator* m_pressSpring = nullptr;
 };
 
 }  // namespace
