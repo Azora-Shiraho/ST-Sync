@@ -16,16 +16,20 @@ class LogsPage : public Page {
 public:
     explicit LogsPage(QWidget* parent = nullptr);
 
-    QString pageTitle() const override { return QStringLiteral("运行记录"); }
+    QString pageTitle() const override { return QString(); }
     QString pageSubtitle() const override;
     QString pageKey() const override { return QStringLiteral("logs"); }
     QWidget* primaryAction() override { return m_locateButton; }
+    bool primaryActionInContent() const override { return true; }
     QVector<QWidget*> secondaryActions() override;
     void activate() override;
 
     void appendLines(const QStringList& lines, bool keepScrollPosition);
     int lineCount() const { return m_lines.size(); }
     void setDemoData(bool enabled) override;
+
+signals:
+    void backToSettingsRequested();
 
 private:
     struct LogLine {

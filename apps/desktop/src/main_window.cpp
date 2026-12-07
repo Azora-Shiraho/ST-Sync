@@ -883,6 +883,8 @@ void MainWindow::buildUi() {
     connect(m_settings, &SettingsPage::logsRequested, this,
             [this] { showPageByKey(QStringLiteral("logs")); });
     m_logs = new LogsPage(m_stack);
+    connect(m_logs, &LogsPage::backToSettingsRequested, this,
+            [this] { showPageByKey(QStringLiteral("settings")); });
     registerPage(m_tavern);
     registerPage(m_install);
     registerPage(m_sync);
@@ -1069,24 +1071,9 @@ void MainWindow::applyPageContext(int index) {
     if (page == nullptr) {
         return;
     }
-    QVector<QWidget*> secondary = page->secondaryActions();
-    auto ensureNavButton = [this](const QString& objectName, const QString& label, const QString& targetKey) -> Button* {
-        if (auto* existing = m_toolbar->findChild<Button*>(objectName)) {
-            return existing;
-        }
-        auto* btn = new Button(label, m_toolbar);
-        btn->setObjectName(objectName);
-        btn->setVariant(Button::Variant::kGhost);
-        btn->setCompact(true);
-        connect(btn, &QAbstractButton::clicked, this, [this, targetKey] { showPageByKey(targetKey); });
-        return btn;
-    };
-    if (page == m_logs) {
-        secondary.append(ensureNavButton(QStringLiteral("navBackSettingsBtn"), QStringLiteral("返回设置"), QStringLiteral("settings")));
-    }
     m_toolbar->setContext(page->pageTitle(), page->pageSubtitle(),
                           page->primaryActionInContent() ? nullptr : page->primaryAction(),
-                          secondary);
+                          page->secondaryActions());
 }
 
 void MainWindow::switchToPage(int index, bool animate) {

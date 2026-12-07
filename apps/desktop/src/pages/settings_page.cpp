@@ -448,24 +448,31 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
         QVBoxLayout* content = nullptr;
         createSubpage(QStringLiteral("storage"), QStringLiteral("数据与存储管理"), &content, &container);
 
-        auto* setupCard = new QWidget(container);
-        auto* setupLayout = new QVBoxLayout(setupCard);
-        setupLayout->setContentsMargins(0, 0, 0, 0);
-        setupLayout->setSpacing(theme.scaled(t.spaceSm));
+        auto* setupCard = new Card(container);
+        setupCard->setObjectName(QStringLiteral("setupNoticeCard"));
         m_setupCard = setupCard;
-        m_setupHint = new Label(QStringLiteral("尚未配置酒馆"), TextRole::kSecondary, setupCard);
+        auto* setupBody = setupCard->body();
+        auto* setupRow = new QWidget(setupCard);
+        auto* setupRowLayout = new QHBoxLayout(setupRow);
+        setupRowLayout->setContentsMargins(0, 0, 0, 0);
+        setupRowLayout->setSpacing(theme.scaled(t.spaceMd));
+        m_setupHint = new Label(QStringLiteral("尚未配置酒馆"), TextRole::kBody, setupRow);
+        QFont hintFont = theme.fontBody();
+        hintFont.setWeight(QFont::Medium);
+        m_setupHint->setFont(hintFont);
         m_setupHint->setWordWrap(true);
-        setupLayout->addWidget(m_setupHint);
-        m_setupButton = new Button(QStringLiteral("前往主页完成设置"), setupCard);
+        setupRowLayout->addWidget(m_setupHint, 1, Qt::AlignVCenter);
+        m_setupButton = new Button(QStringLiteral("前往主页完成设置"), setupRow);
         m_setupButton->setVariant(Button::Variant::kSecondary);
+        m_setupButton->setCompact(true);
         connect(m_setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
-        setupLayout->addWidget(m_setupButton, 0, Qt::AlignLeft);
+        setupRowLayout->addWidget(m_setupButton, 0, Qt::AlignVCenter);
+        setupBody->addWidget(setupRow);
         m_setupError = new Label({}, TextRole::kDanger, setupCard);
         m_setupError->setWordWrap(true);
         m_setupError->setSelectable(true);
         m_setupError->hide();
-        setupLayout->addWidget(m_setupError);
-        setupLayout->addWidget(new Divider(setupCard));
+        setupBody->addWidget(m_setupError);
         content->insertWidget(qMax(0, content->count() - 1), setupCard);
 
         buildProfileCard(container, content);
@@ -1137,8 +1144,10 @@ void SettingsPage::setOnboardingReady(bool ready) {
     m_profileCard->setVisible(ready);
     m_saveButton->setVisible(ready);
     m_setupCard->setVisible(!ready);
+    const bool uninitializedMissingProfile =
+        !ready && m_profileSaveError.contains(QStringLiteral("尚未保存目录档案"));
     m_setupError->setText(m_profileSaveError);
-    m_setupError->setVisible(!ready && !m_profileSaveError.isEmpty());
+    m_setupError->setVisible(!ready && !m_profileSaveError.isEmpty() && !uninitializedMissingProfile);
     m_networkSaveButton->setVisible(true);
 }
 

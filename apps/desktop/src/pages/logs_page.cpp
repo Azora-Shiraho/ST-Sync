@@ -1,12 +1,13 @@
 #include "pages/logs_page.hpp"
-#include <QScrollArea>
-
+#include <QAbstractButton>
 #include <QClipboard>
 #include <QFileDialog>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLineEdit>
+#include <QPainter>
 #include <QSaveFile>
+#include <QScrollArea>
 
 #include <algorithm>
 #include <QScrollBar>
@@ -17,10 +18,72 @@
 #include "app/settings.hpp"
 #include "app/theme.hpp"
 #include "sync/demo_data.hpp"
-#include "widgets/flow_layout.hpp"
 #include "widgets/toast_host.hpp"
 
 namespace stsync::desktop {
+
+namespace {
+
+class LogsBreadcrumbBackLink final : public QAbstractButton {
+public:
+    explicit LogsBreadcrumbBackLink(const QString& label, QWidget* parent = nullptr)
+        : QAbstractButton(parent) {
+        setText(label);
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover, true);
+        setFocusPolicy(Qt::TabFocus);
+        setAccessibleName(QStringLiteral("返回设置目录"));
+        updateSize();
+        connect(&Theme::instance(), &Theme::changed, this, [this] {
+            updateSize();
+            update();
+        });
+    }
+    QSize sizeHint() const override {
+        const QFontMetrics fm(Theme::instance().fontTitle());
+        return QSize(fm.horizontalAdvance(text()) + 4, fm.height() + 4);
+    }
+
+protected:
+    void enterEvent(QEnterEvent* event) override {
+        m_hovered = true;
+        update();
+        QAbstractButton::enterEvent(event);
+    }
+    void leaveEvent(QEvent* event) override {
+        m_hovered = false;
+        update();
+        QAbstractButton::leaveEvent(event);
+    }
+    void paintEvent(QPaintEvent*) override {
+        const Theme& th = Theme::instance();
+        QPainter p(this);
+        p.setRenderHint(QPainter::TextAntialiasing, true);
+        p.setFont(th.fontTitle());
+        p.setPen(m_hovered ? th.tokens().textPrimary : th.tokens().textSecondary);
+        p.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter, text());
+    }
+
+private:
+    void updateSize() { setFixedSize(sizeHint()); }
+    bool m_hovered = false;
+};
+
+QWidget* makeFilterRow(const QString& label, QWidget* control, QWidget* parent) {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+    auto* row = new QWidget(parent);
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(theme.scaled(t.spaceMd));
+    auto* title = new Label(label, TextRole::kBody, row);
+    layout->addWidget(title, 1, Qt::AlignVCenter);
+    layout->addWidget(control, 0, Qt::AlignVCenter);
+    return row;
+}
+
+}  // namespace
+
 LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
@@ -37,8 +100,6 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    // Keep a readable column: the log itself may be wide, but the controls and
-    // the reading measure stay centred instead of stretching to the window edge.
     auto* centring = new QWidget(scroll);
     auto* centringLayout = new QHBoxLayout(centring);
     centringLayout->setContentsMargins(0, 0, 0, 0);
@@ -50,23 +111,99 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
     scroll->setWidget(centring);
     outer->addWidget(scroll, 1);
 
-    m_locateButton = new Button(QStringLiteral("定位错误"), this);
-    m_locateButton->setVariant(Button::Variant::kPrimary);
-    m_locateButton->setIcon(Icon::kAlert);
-    connect(m_locateButton, &QAbstractButton::clicked, this, &LogsPage::locateFirstError);
+    // Apple Music / WinUI 3 large bold borderless breadcrumb: "设置  ›  运行记录"
+    auto* breadcrumb = new QWidget(container);
+    breadcrumb->setObjectName(QStringLiteral("logsBreadcrumb"));
+    auto* bcLayout = new QHBoxLayout(breadcrumb);
+    bcLayout->setContentsMargins(0, 0, 0, theme.scaled(t.spaceSm));
+    bcLayout->setSpacing(theme.scaled(10.0));
+    auto* backLink = new LogsBreadcrumbBackLink(QStringLiteral("设置"), breadcrumb);
+    connect(backLink, &QAbstractButton::clicked, this, &LogsPage::backToSettingsRequested);
+    bcLayout->addWidget(backLink, 0, Qt::AlignVCenter);
+    auto* sep = new Label(QStringLiteral("›"), TextRole::kSecondary, breadcrumb);
+    sep->setFont(theme.fontTitle());
+    bcLayout->addWidget(sep, 0, Qt::AlignVCenter);
+    auto* currentTitle = new Label(QStringLiteral("运行记录"), TextRole::kTitle, breadcrumb);
+    bcLayout->addWidget(currentTitle, 0, Qt::AlignVCenter);
+    bcLayout->addStretch(1);
+    layout->addWidget(breadcrumb);
 
-    m_copyButton = new Button(QStringLiteral("复制全部"), this);
+    // Card 1: Filters
+    auto* filterCard = new Card(container);
+    filterCard->setObjectName(QStringLiteral("logsFilterCard"));
+    auto* filterBody = filterCard->body();
+
+    m_levelControl = new SegmentedControl(filterCard);
+    m_levelControl->addSegment(QStringLiteral("全部"));
+    m_levelControl->addSegment(QStringLiteral("信息"));
+    m_levelControl->addSegment(QStringLiteral("警告"));
+    m_levelControl->addSegment(QStringLiteral("错误"));
+    m_levelControl->setAccessibleName(QStringLiteral("日志级别"));
+    connect(m_levelControl, &SegmentedControl::currentChanged, this,
+            [this](int) { applyFilter(false); });
+    filterBody->addWidget(makeFilterRow(QStringLiteral("级别"), m_levelControl, filterCard));
+
+    m_sourceControl = new SegmentedControl(filterCard);
+    m_sourceControl->addSegment(QStringLiteral("全部"));
+    m_sourceControl->addSegment(QStringLiteral("任务"));
+    m_sourceControl->addSegment(QStringLiteral("连接"));
+    m_sourceControl->addSegment(QStringLiteral("同步"));
+    m_sourceControl->addSegment(QStringLiteral("界面"));
+    m_sourceControl->setAccessibleName(QStringLiteral("日志来源"));
+    connect(m_sourceControl, &SegmentedControl::currentChanged, this,
+            [this](int) { applyFilter(false); });
+    filterBody->addWidget(makeFilterRow(QStringLiteral("来源"), m_sourceControl, filterCard));
+
+    m_searchEdit = new QLineEdit(filterCard);
+    m_searchEdit->setPlaceholderText(QStringLiteral("搜索路径、错误信息或文件名"));
+    m_searchEdit->setAccessibleName(QStringLiteral("搜索日志"));
+    m_searchEdit->setClearButtonEnabled(true);
+    connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString&) { applyFilter(false); });
+    filterBody->addWidget(m_searchEdit);
+    layout->addWidget(filterCard);
+
+    // Card 2: Log content + compact action buttons
+    auto* contentCard = new Card(container);
+    contentCard->setObjectName(QStringLiteral("logsContentCard"));
+    auto* contentBody = contentCard->body();
+
+    auto* headerRow = new QWidget(contentCard);
+    auto* headerLayout = new QHBoxLayout(headerRow);
+    headerLayout->setContentsMargins(0, 0, 0, 0);
+    headerLayout->setSpacing(theme.scaled(t.spaceSm));
+
+    auto* logTitle = new Label(QStringLiteral("日志内容"), TextRole::kBody, headerRow);
+    QFont titleFont = theme.fontBody();
+    titleFont.setWeight(QFont::DemiBold);
+    logTitle->setFont(titleFont);
+    headerLayout->addWidget(logTitle, 0, Qt::AlignVCenter);
+
+    m_countLabel = new Label(QString(), TextRole::kCaption, headerRow);
+    headerLayout->addWidget(m_countLabel, 0, Qt::AlignVCenter);
+    headerLayout->addStretch(1);
+
+    m_locateButton = new Button(QStringLiteral("定位错误"), headerRow);
+    m_locateButton->setVariant(Button::Variant::kSecondary);
+    m_locateButton->setIcon(Icon::kAlert);
+    m_locateButton->setCompact(true);
+    connect(m_locateButton, &QAbstractButton::clicked, this, &LogsPage::locateFirstError);
+    headerLayout->addWidget(m_locateButton, 0, Qt::AlignVCenter);
+
+    m_copyButton = new Button(QStringLiteral("复制全部"), headerRow);
     m_copyButton->setVariant(Button::Variant::kSecondary);
     m_copyButton->setIcon(Icon::kCopy);
+    m_copyButton->setCompact(true);
     connect(m_copyButton, &QAbstractButton::clicked, this, [this] {
         m_view->selectAll();
         m_view->copy();
         ToastHost::show(this, QStringLiteral("已复制全部日志"), QString(), ToastTone::kSuccess);
     });
+    headerLayout->addWidget(m_copyButton, 0, Qt::AlignVCenter);
 
-    m_exportButton = new Button(QStringLiteral("导出"), this);
+    m_exportButton = new Button(QStringLiteral("导出"), headerRow);
     m_exportButton->setVariant(Button::Variant::kSecondary);
     m_exportButton->setIcon(Icon::kDownload);
+    m_exportButton->setCompact(true);
     connect(m_exportButton, &QAbstractButton::clicked, this, [this] {
         const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("导出日志"),
                                                          QStringLiteral("stsync-log.txt"));
@@ -83,63 +220,22 @@ LogsPage::LogsPage(QWidget* parent) : Page(parent) {
         file.commit();
         ToastHost::show(this, QStringLiteral("日志已导出"), path, ToastTone::kSuccess);
     });
+    headerLayout->addWidget(m_exportButton, 0, Qt::AlignVCenter);
 
-    auto* filterBar = new QWidget(container);
-    auto* filterBarLayout = new QVBoxLayout(filterBar);
-    filterBarLayout->setContentsMargins(0, 0, 0, 0);
-    filterBarLayout->setSpacing(theme.scaled(t.spaceSm));
-    filterBarLayout->addWidget(new SectionHeader(
-        QStringLiteral("筛选"), QString(), m_countLabel = new Label(QString(), TextRole::kCaption, filterBar),
-        filterBar));
+    contentBody->addWidget(headerRow);
 
-    m_levelControl = new SegmentedControl(filterBar);
-    m_levelControl->addSegment(QStringLiteral("全部"));
-    m_levelControl->addSegment(QStringLiteral("信息"));
-    m_levelControl->addSegment(QStringLiteral("警告"));
-    m_levelControl->addSegment(QStringLiteral("错误"));
-    connect(m_levelControl, &SegmentedControl::currentChanged, this,
-            [this](int) { applyFilter(false); });
-    auto* filterRow = new QWidget(filterBar);
-    auto* filterLayout = new FlowLayout(filterRow);
-    filterLayout->setContentsMargins(0, 0, 0, 0);
-    filterLayout->setSpacing(theme.scaled(t.spaceMd));
-    m_levelControl->setAccessibleName(QStringLiteral("日志级别"));
-    auto* levelGroup = new FormField(QStringLiteral("级别"), m_levelControl, filterRow);
-    filterLayout->addWidget(levelGroup);
-    filterBarLayout->addWidget(filterRow);
-
-    m_sourceControl = new SegmentedControl(filterBar);
-    m_sourceControl->addSegment(QStringLiteral("全部"));
-    m_sourceControl->addSegment(QStringLiteral("任务"));
-    m_sourceControl->addSegment(QStringLiteral("连接"));
-    m_sourceControl->addSegment(QStringLiteral("同步"));
-    m_sourceControl->addSegment(QStringLiteral("界面"));
-    connect(m_sourceControl, &SegmentedControl::currentChanged, this,
-            [this](int) { applyFilter(false); });
-    m_sourceControl->setAccessibleName(QStringLiteral("日志来源"));
-    auto* sourceGroup = new FormField(QStringLiteral("来源"), m_sourceControl, filterRow);
-    filterLayout->addWidget(sourceGroup);
-
-    m_searchEdit = new QLineEdit(filterBar);
-    m_searchEdit->setPlaceholderText(QStringLiteral("搜索路径、错误信息或文件名"));
-    m_searchEdit->setAccessibleName(QStringLiteral("搜索日志"));
-    m_searchEdit->setClearButtonEnabled(true);
-    connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString&) { applyFilter(false); });
-    filterBarLayout->addWidget(m_searchEdit);
-    layout->addWidget(filterBar);
-    layout->addWidget(new Divider(container));
-
-    layout->addWidget(new SectionHeader(QStringLiteral("日志内容"), QString(), nullptr, container));
-    m_view = new SelectableText(container);
+    m_view = new SelectableText(contentCard);
     // Programmatic log notifications are records, not user-editable text.
     // Retaining an undo command per inserted block wastes an unbounded history.
     m_view->setUndoRedoEnabled(false);
-    m_view->setMinimumHeight(theme.scaled(240.0));
-    layout->addWidget(m_view, 1);
+    m_view->setMinimumHeight(theme.scaled(260.0));
+    contentBody->addWidget(m_view, 1);
+
+    layout->addWidget(contentCard, 1);
 
     refreshCount();
     connect(&Theme::instance(), &Theme::changed, this, [this] {
-        m_view->setMinimumHeight(Theme::instance().scaled(240.0));
+        m_view->setMinimumHeight(Theme::instance().scaled(260.0));
     });
 }
 
@@ -148,7 +244,7 @@ QString LogsPage::pageSubtitle() const {
 }
 
 QVector<QWidget*> LogsPage::secondaryActions() {
-    return {m_copyButton, m_exportButton};
+    return {};
 }
 
 void LogsPage::activate() {
