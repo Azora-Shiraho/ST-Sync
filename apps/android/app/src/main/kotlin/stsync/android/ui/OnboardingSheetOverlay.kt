@@ -454,109 +454,189 @@ private fun QuickPreferencesStepBody(
         uncheckedBorderColor = palette.hairline,
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Text(
             text = "快速偏好",
             style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
             color = palette.textPrimary,
         )
         Text(
-            text = "所有选项实时生效，后续随时可在设置中调整",
+            text = "实时生效，稍后随时可在设置中调整",
             style = MaterialTheme.typography.bodySmall,
             color = palette.textSecondary,
         )
     }
 
-    SectionHeader("深浅模式")
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ThemeMode.entries.forEach { mode ->
-            val selected = mode == themeMode
-            val chipShape = RoundedCornerShape(14.dp)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(chipShape)
-                    .background(
-                        if (selected) palette.accent.copy(alpha = if (palette.dark) 0.24f else 0.14f)
-                        else palette.solidBackground,
+    // 1. Theme mode (3-segment pill)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "深浅模式",
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.textSecondary,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.solidBackground)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ThemeMode.entries.forEach { mode ->
+                val selected = mode == themeMode
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) palette.solidSurface else Color.Transparent)
+                        .clickable { onThemeModeChange(mode) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = mode.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) palette.accent else palette.textSecondary,
                     )
-                    .border(
-                        width = 1.dp,
-                        color = if (selected) palette.accent else palette.hairline,
-                        shape = chipShape,
-                    )
-                    .clickable { onThemeModeChange(mode) }
-                    .padding(vertical = 11.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = mode.label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) palette.accent else palette.textPrimary,
-                )
+                }
             }
         }
     }
 
-    SectionHeader("外观与配色")
-    ListGroup {
-        ListRow(
-            title = "液态玻璃",
-            subtitle = "开启悬浮液态玻璃导航与材质效果",
-            onClick = { onLiquidGlassChange(!liquidGlassEnabled) },
-            trailing = {
-                Switch(
-                    checked = liquidGlassEnabled,
-                    onCheckedChange = onLiquidGlassChange,
-                    colors = switchColors,
-                )
-            },
-        )
-        ColorPreset.entries.forEach { preset ->
-            RowDivider()
-            val swatch = if (palette.dark) preset.previewDark else preset.previewLight
-            ListRow(
-                title = preset.label,
-                onClick = { onColorPresetChange(preset) },
-                trailing = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(swatch)
-                                .border(1.dp, palette.hairline, CircleShape),
-                        )
-                        if (preset == colorPreset) {
-                            SelectionCheckmark(palette.accent)
-                        }
-                    }
-                },
+    // 2. Color preset (single compact horizontal swatch row)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "配色方案",
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.textSecondary,
             )
+            Text(
+                text = colorPreset.label,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.accent,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.solidBackground)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ColorPreset.entries.forEach { preset ->
+                val selected = preset == colorPreset
+                val swatch = if (palette.dark) preset.previewDark else preset.previewLight
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .then(
+                            if (selected) Modifier.border(2.5.dp, palette.accent, CircleShape)
+                            else Modifier,
+                        )
+                        .clickable { onColorPresetChange(preset) }
+                        .padding(4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(swatch)
+                            .border(1.dp, palette.hairline, CircleShape),
+                    )
+                }
+            }
         }
     }
 
-    SectionHeader("下载加速")
-    ListGroup {
-        ListRow(
-            title = "GitHub 官方源",
-            subtitle = "github.com 与 registry.npmjs.org",
-            onClick = { onMirrorPresetChange(false) },
-            trailing = if (!useChinaMirror) ({ SelectionCheckmark(palette.accent) }) else null,
+    // 3. Liquid Glass toggle (single clean row)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.solidBackground)
+            .clickable { onLiquidGlassChange(!liquidGlassEnabled) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = "液态玻璃外观",
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = palette.textPrimary,
         )
-        RowDivider()
-        ListRow(
-            title = "国内镜像加速",
-            subtitle = "GHFast 源码加速与阿里云 npmmirror",
-            onClick = { onMirrorPresetChange(true) },
-            trailing = if (useChinaMirror) ({ SelectionCheckmark(palette.accent) }) else null,
+        Switch(
+            checked = liquidGlassEnabled,
+            onCheckedChange = onLiquidGlassChange,
+            colors = switchColors,
         )
+    }
+
+    // 4. Download mirror (2-option compact segmented cards)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "下载加速",
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.textSecondary,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val presets = listOf(
+                Triple(false, "GitHub 官方源", "直连官方仓库"),
+                Triple(true, "国内镜像加速", "GHFast + 阿里云"),
+            )
+            presets.forEach { (china, title, desc) ->
+                val selected = useChinaMirror == china
+                val cardShape = RoundedCornerShape(16.dp)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(cardShape)
+                        .background(
+                            if (selected) palette.accent.copy(alpha = if (palette.dark) 0.20f else 0.10f)
+                            else palette.solidBackground,
+                        )
+                        .border(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) palette.accent else Color.Transparent,
+                            shape = cardShape,
+                        )
+                        .clickable { onMirrorPresetChange(china) }
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) palette.accent else palette.textPrimary,
+                    )
+                    Text(
+                        text = desc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                }
+            }
+        }
     }
 }
 
