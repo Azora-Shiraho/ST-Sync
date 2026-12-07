@@ -39,3 +39,7 @@ Thumbs.db
 # Crash and log output
 *.log
 !tests/fixtures/**/*.log
+
+# Signing keys (never commit private keystores)
+*.jks
+*.keystore
