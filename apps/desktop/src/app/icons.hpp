@@ -53,6 +53,7 @@ enum class Icon {
     kLanRadar,
     kPackage,
     kSliders,
+    kPalette,
 };
 
 // SVG document for one icon and color; exposed for tests and for evidence.

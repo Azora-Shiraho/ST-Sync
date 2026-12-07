@@ -407,7 +407,7 @@ SettingsPage::SettingsPage(QWidget* parent, const QString& profile_file)
         QString title;
     };
     const QVector<CategorySpec> categories{
-        {QStringLiteral("appearance"), Icon::kSettings, QStringLiteral("外观")},
+        {QStringLiteral("appearance"), Icon::kPalette, QStringLiteral("外观")},
         {QStringLiteral("network"), Icon::kLanRadar, QStringLiteral("网络与镜像设置")},
         {QStringLiteral("storage"), Icon::kFolder, QStringLiteral("数据与存储管理")},
         {QStringLiteral("logs"), Icon::kLogs, QStringLiteral("运行记录")},

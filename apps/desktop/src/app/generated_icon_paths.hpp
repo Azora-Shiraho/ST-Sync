@@ -77,6 +77,8 @@ inline const char* generatedIconSvgMarkup(Icon icon) {
             return "<path d=\"M15.1 12a3.1 3.1 0 1 1-6.2 0a3.1 3.1 0 1 1 6.2 0\"/><path d=\"M12 3.4v2.4\"/><path d=\"M12 18.2v2.4\"/><path d=\"M4.7 7.7l2 1.2\"/><path d=\"M17.3 15.1l2 1.2\"/><path d=\"M4.7 16.3l2-1.2\"/><path d=\"M17.3 8.9l2-1.2\"/>";
         case Icon::kSliders:
             return "<path d=\"M4 6.5h4.5\"/><path d=\"M12.5 6.5a2 2 0 1 1-4 0a2 2 0 1 1 4 0\"/><path d=\"M12.5 6.5h7.5\"/><path d=\"M4 12h9.5\"/><path d=\"M17.5 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0\"/><path d=\"M17.5 12h2.5\"/><path d=\"M4 17.5h2.5\"/><path d=\"M10.5 17.5a2 2 0 1 1-4 0a2 2 0 1 1 4 0\"/><path d=\"M10.5 17.5h9.5\"/>";
+        case Icon::kPalette:
+            return "<path d=\"M12 3.5a8.5 8.5 0 0 0 0 17h1.4a2.1 2.1 0 0 0 1.6-3.4 1.9 1.9 0 0 1 1.4-3.1h1.6a2.5 2.5 0 0 0 2.5-2.5C20.5 7 16.7 3.5 12 3.5z\"/><path d=\"M8.5 9.5h.01\"/><path d=\"M11.8 7.5h.01\"/><path d=\"M15.5 9.2h.01\"/><path d=\"M7.8 13.5h.01\"/>";
         case Icon::kPause:
             return "<path d=\"M9.6 6.4v11.2\"/><path d=\"M14.4 6.4v11.2\"/>";
         case Icon::kGithub:
