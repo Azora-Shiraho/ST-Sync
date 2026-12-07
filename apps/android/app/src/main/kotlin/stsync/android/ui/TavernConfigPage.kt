@@ -238,10 +238,9 @@ fun TavernConfigPage(
                 subtitle = "enableExtensions",
                 onClick = { values = values.copy(enableExtensions = !values.enableExtensions) },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = values.enableExtensions,
                         onCheckedChange = { values = values.copy(enableExtensions = it) },
-                        colors = switchColors,
                     )
                 },
             )
@@ -251,10 +250,9 @@ fun TavernConfigPage(
                 subtitle = "enableServerPlugins",
                 onClick = { values = values.copy(enableServerPlugins = !values.enableServerPlugins) },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = values.enableServerPlugins,
                         onCheckedChange = { values = values.copy(enableServerPlugins = it) },
-                        colors = switchColors,
                     )
                 },
             )
@@ -264,10 +262,9 @@ fun TavernConfigPage(
                 subtitle = "enableServerPluginsAutoUpdate",
                 onClick = { values = values.copy(enableServerPluginsAutoUpdate = !values.enableServerPluginsAutoUpdate) },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = values.enableServerPluginsAutoUpdate,
                         onCheckedChange = { values = values.copy(enableServerPluginsAutoUpdate = it) },
-                        colors = switchColors,
                     )
                 },
             )
@@ -303,10 +300,9 @@ fun TavernConfigPage(
                 subtitle = "listen",
                 onClick = { values = values.copy(listen = !values.listen) },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = values.listen,
                         onCheckedChange = { values = values.copy(listen = it) },
-                        colors = switchColors,
                     )
                 },
             )
@@ -316,10 +312,9 @@ fun TavernConfigPage(
                 subtitle = "whitelistMode",
                 onClick = { values = values.copy(whitelistMode = !values.whitelistMode) },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = values.whitelistMode,
                         onCheckedChange = { values = values.copy(whitelistMode = it) },
-                        colors = switchColors,
                     )
                 },
             )
@@ -329,10 +324,9 @@ fun TavernConfigPage(
                 subtitle = "basicAuthMode",
                 onClick = { values = values.copy(basicAuthMode = !values.basicAuthMode) },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = values.basicAuthMode,
                         onCheckedChange = { values = values.copy(basicAuthMode = it) },
-                        colors = switchColors,
                     )
                 },
             )
@@ -342,10 +336,9 @@ fun TavernConfigPage(
                 subtitle = "enableUserAccounts",
                 onClick = { values = values.copy(enableUserAccounts = !values.enableUserAccounts) },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = values.enableUserAccounts,
                         onCheckedChange = { values = values.copy(enableUserAccounts = it) },
-                        colors = switchColors,
                     )
                 },
             )
@@ -358,10 +351,9 @@ fun TavernConfigPage(
                 subtitle = "performance.lazyLoadCharacters",
                 onClick = { values = values.copy(lazyLoadCharacters = !values.lazyLoadCharacters) },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = values.lazyLoadCharacters,
                         onCheckedChange = { values = values.copy(lazyLoadCharacters = it) },
-                        colors = switchColors,
                     )
                 },
             )
@@ -371,10 +363,9 @@ fun TavernConfigPage(
                 subtitle = "thumbnails.enabled",
                 onClick = { values = values.copy(thumbnailsEnabled = !values.thumbnailsEnabled) },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = values.thumbnailsEnabled,
                         onCheckedChange = { values = values.copy(thumbnailsEnabled = it) },
-                        colors = switchColors,
                     )
                 },
             )

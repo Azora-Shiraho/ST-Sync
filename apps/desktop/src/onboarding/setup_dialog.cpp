@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <mutex>
 #include <utility>
 
@@ -186,8 +187,9 @@ std::string instance_relative_path(const core::TavernCandidate& candidate, const
 class StepProgressBar final : public QWidget {
 public:
     explicit StepProgressBar(QWidget* parent = nullptr) : QWidget(parent) {
-        setFixedHeight(Theme::instance().scaled(5.0));
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        const Theme& theme = Theme::instance();
+        setFixedHeight(theme.scaled(12.0));
+        setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     }
     void setProgress(int step, int totalSteps) {
         const int clampedTotal = qMax(1, totalSteps);
@@ -195,7 +197,17 @@ public:
         if (m_step == clampedStep && m_total == clampedTotal) return;
         m_step = clampedStep;
         m_total = clampedTotal;
+        updateGeometry();
         update();
+    }
+    QSize sizeHint() const override {
+        const Theme& theme = Theme::instance();
+        const int kSteps = qMax(1, m_total);
+        const double activeW = theme.scaled(22.0);
+        const double dotW = theme.scaled(6.0);
+        const double gap = theme.scaled(7.0);
+        const double totalW = activeW + std::max(0, kSteps - 1) * dotW + std::max(0, kSteps - 1) * gap + theme.scaled(8.0);
+        return QSize(static_cast<int>(std::ceil(totalW)), height());
     }
 
 protected:
@@ -207,20 +219,25 @@ protected:
         painter.setPen(Qt::NoPen);
 
         const int kSteps = qMax(1, m_total);
-        const double gap = theme.scaled(8.0);
-        const double totalGap = gap * (kSteps - 1);
-        const double segW = std::max(8.0, (width() - totalGap) / kSteps);
-        const double h = height();
+        const double activeW = theme.scaled(22.0);
+        const double dotW = theme.scaled(6.0);
+        const double gap = theme.scaled(7.0);
+        const double h = theme.scaled(6.0);
         const double r = h / 2.0;
+        const double totalW = activeW + std::max(0, kSteps - 1) * dotW + std::max(0, kSteps - 1) * gap;
+        double x = (width() - totalW) / 2.0;
+        const double y = (height() - h) / 2.0;
 
         for (int i = 0; i < kSteps; ++i) {
-            const double x = i * (segW + gap);
-            QColor color = (i <= m_step) ? t.accent : t.border;
-            if (i < m_step) {
-                color.setAlphaF(0.45f);
+            const bool active = (i == m_step);
+            const double w = active ? activeW : dotW;
+            QColor color = active ? t.accent : t.borderStrong;
+            if (!active) {
+                color.setAlphaF(theme.isDark() ? 0.45f : 0.55f);
             }
             painter.setBrush(color);
-            painter.drawRoundedRect(QRectF(x, 0.0, segW, h), r, r);
+            painter.drawRoundedRect(QRectF(x, y, w, h), r, r);
+            x += w + gap;
         }
     }
 
@@ -429,8 +446,6 @@ SetupDialog::SetupDialog(QWidget* parent) : QDialog(parent) {
 
     m_titleLabel = new Label(QStringLiteral("欢迎使用 ST-Sync"), TextRole::kTitle, this);
     layout->addWidget(m_titleLabel);
-    m_stepIndicator = new StepProgressBar(this);
-    layout->addWidget(m_stepIndicator);
 
     m_stack = new QStackedWidget(this);
     buildWelcomeStep();
@@ -455,6 +470,9 @@ SetupDialog::SetupDialog(QWidget* parent) : QDialog(parent) {
         }
     });
     navigation->addWidget(m_skipButton);
+    navigation->addStretch(1);
+    m_stepIndicator = new StepProgressBar(this);
+    navigation->addWidget(m_stepIndicator, 0, Qt::AlignVCenter);
     navigation->addStretch(1);
     m_backButton = new Button(QStringLiteral("上一步"), this);
     m_backButton->setVariant(Button::Variant::kSecondary);
@@ -540,26 +558,44 @@ void SetupDialog::buildWelcomeStep() {
     const ThemeTokens& t = theme.tokens();
     auto* page = new QWidget(this);
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, theme.scaled(t.spaceSm), 0, 0);
-    layout->setSpacing(theme.scaled(t.spaceMd));
+    layout->setContentsMargins(theme.scaled(12.0), theme.scaled(8.0),
+                               theme.scaled(12.0), theme.scaled(8.0));
+    layout->setSpacing(theme.scaled(18.0));
 
-    auto* heroRow = new QWidget(page);
-    auto* heroLayout = new QHBoxLayout(heroRow);
-    heroLayout->setContentsMargins(0, 0, 0, 0);
-    heroLayout->setSpacing(theme.scaled(t.spaceMd));
-    auto* badge = new QLabel(heroRow);
-    badge->setFixedSize(theme.scaled(48.0), theme.scaled(48.0));
-    badge->setAlignment(Qt::AlignCenter);
-    badge->setPixmap(iconPixmap(Icon::kTavern, theme.scaled(28.0), t.accent, devicePixelRatioF()));
-    badge->setStyleSheet(QStringLiteral("QLabel { background: %1; border-radius: %2px; }")
-                             .arg(t.accentSoft.name(QColor::HexArgb))
-                             .arg(theme.scaled(12.0)));
-    heroLayout->addWidget(badge, 0, Qt::AlignVCenter);
-    auto* intro = new Label(QStringLiteral("跨设备托管、配置与同步你的 SillyTavern"),
-                            TextRole::kSecondary, heroRow);
+    // Centered real ST-Sync app emblem + title + warm subtitle (Apple What's New style)
+    auto* headerBox = new QWidget(page);
+    auto* headerLayout = new QVBoxLayout(headerBox);
+    headerLayout->setContentsMargins(0, 0, 0, 0);
+    headerLayout->setSpacing(theme.scaled(6.0));
+    headerLayout->setAlignment(Qt::AlignHCenter);
+
+    auto* logoLbl = new QLabel(headerBox);
+    const int logoPx = theme.scaled(64.0);
+    logoLbl->setFixedSize(logoPx, logoPx);
+    logoLbl->setAlignment(Qt::AlignCenter);
+    QPixmap appLogo(QStringLiteral(":/stsync/icons/stsync-128.png"));
+    if (!appLogo.isNull()) {
+        const qreal dpr = devicePixelRatioF();
+        appLogo = appLogo.scaled(QSize(static_cast<int>(logoPx * dpr), static_cast<int>(logoPx * dpr)),
+                                 Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        appLogo.setDevicePixelRatio(dpr);
+        logoLbl->setPixmap(appLogo);
+    } else {
+        logoLbl->setPixmap(iconPixmap(Icon::kTavern, theme.scaled(32.0), t.accent, devicePixelRatioF()));
+    }
+    headerLayout->addWidget(logoLbl, 0, Qt::AlignHCenter);
+    headerLayout->addSpacing(theme.scaled(4.0));
+
+    auto* welcomeTitle = new Label(QStringLiteral("欢迎使用 ST-Sync"), TextRole::kTitle, headerBox);
+    welcomeTitle->setAlignment(Qt::AlignCenter);
+    headerLayout->addWidget(welcomeTitle);
+
+    auto* intro = new Label(QStringLiteral("把你的 SillyTavern 装进口袋，电脑手机随时接力"),
+                            TextRole::kSecondary, headerBox);
     intro->setWordWrap(true);
-    heroLayout->addWidget(intro, 1, Qt::AlignVCenter);
-    layout->addWidget(heroRow);
+    intro->setAlignment(Qt::AlignCenter);
+    headerLayout->addWidget(intro);
+    layout->addWidget(headerBox);
 
     struct Highlight {
         Icon icon;
@@ -567,36 +603,50 @@ void SetupDialog::buildWelcomeStep() {
         QString desc;
     };
     const QVector<Highlight> highlights{
-        {Icon::kPlay, QStringLiteral("本地酒馆托管"),
-         QStringLiteral("一键启动、停止、更新酒馆，并在管理页可视化修改 config.yaml")},
-        {Icon::kSync, QStringLiteral("局域网双向同步"),
-         QStringLiteral("与手机安全配对，双向同步角色卡、聊天记录与附加目录")},
-        {Icon::kPackage, QStringLiteral("标准备份包互通"),
-         QStringLiteral("支持 .stsync.zip 备份包一键导出与跨设备恢复")},
+        {Icon::kPlay, QStringLiteral("随时随地打开酒馆"),
+         QStringLiteral("一键启动、更新并托管本机 SillyTavern，还能在管理页可视化修改 config.yaml")},
+        {Icon::kSync, QStringLiteral("电脑手机无缝同步"),
+         QStringLiteral("局域网加密直连，角色卡、聊天记录与附加目录双向同步，换设备不断片")},
+        {Icon::kPackage, QStringLiteral("备份迁移安心无忧"),
+         QStringLiteral("标准 .stsync.zip 备份包双端互通，更换或更新酒馆前自动留好保障")},
     };
+
+    auto* listHost = new QWidget(page);
+    auto* listLayout = new QVBoxLayout(listHost);
+    listLayout->setContentsMargins(theme.scaled(16.0), theme.scaled(6.0),
+                                   theme.scaled(16.0), 0);
+    listLayout->setSpacing(theme.scaled(16.0));
     for (const Highlight& item : highlights) {
-        auto* card = new Card(page);
-        auto* row = new QHBoxLayout();
+        auto* rowWidget = new QWidget(listHost);
+        auto* row = new QHBoxLayout(rowWidget);
         row->setContentsMargins(0, 0, 0, 0);
-        row->setSpacing(theme.scaled(t.spaceMd));
-        auto* iconLbl = new QLabel(card);
-        iconLbl->setPixmap(iconPixmap(item.icon, theme.scaled(20.0), t.accent, devicePixelRatioF()));
-        row->addWidget(iconLbl, 0, Qt::AlignVCenter);
+        row->setSpacing(theme.scaled(14.0));
+
+        auto* iconBadge = new QLabel(rowWidget);
+        const int badgePx = theme.scaled(40.0);
+        iconBadge->setFixedSize(badgePx, badgePx);
+        iconBadge->setAlignment(Qt::AlignCenter);
+        iconBadge->setPixmap(iconPixmap(item.icon, theme.scaled(20.0), t.accent, devicePixelRatioF()));
+        iconBadge->setStyleSheet(QStringLiteral("QLabel { background: %1; border-radius: %2px; }")
+                                     .arg(t.accentSoft.name(QColor::HexArgb))
+                                     .arg(theme.scaled(11.0)));
+        row->addWidget(iconBadge, 0, Qt::AlignTop);
+
         auto* col = new QVBoxLayout();
         col->setContentsMargins(0, 0, 0, 0);
-        col->setSpacing(theme.scaled(2.0));
-        auto* titleLbl = new Label(item.title, TextRole::kBody, card);
+        col->setSpacing(theme.scaled(3.0));
+        auto* titleLbl = new Label(item.title, TextRole::kBody, rowWidget);
         QFont tf = theme.fontBody();
         tf.setWeight(QFont::DemiBold);
         titleLbl->setFont(tf);
         col->addWidget(titleLbl);
-        auto* descLbl = new Label(item.desc, TextRole::kCaption, card);
+        auto* descLbl = new Label(item.desc, TextRole::kCaption, rowWidget);
         descLbl->setWordWrap(true);
         col->addWidget(descLbl);
         row->addLayout(col, 1);
-        card->body()->addLayout(row);
-        layout->addWidget(card);
+        listLayout->addWidget(rowWidget);
     }
+    layout->addWidget(listHost);
     layout->addStretch(1);
     m_stack->addWidget(page);
 }
@@ -1108,6 +1158,7 @@ void SetupDialog::updateNavigation() {
         }
     }
 
+    m_titleLabel->setVisible(step != kStepWelcome);
     switch (step) {
         case kStepWelcome:
             m_titleLabel->setText(QStringLiteral("欢迎使用 ST-Sync"));

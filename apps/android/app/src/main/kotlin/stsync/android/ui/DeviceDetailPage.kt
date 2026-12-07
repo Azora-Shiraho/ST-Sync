@@ -194,7 +194,7 @@ fun DeviceDetailPage(
                         }
                     },
                     trailing = {
-                        Switch(
+                        GlassSwitch(
                             checked = permitted,
                             enabled = !shareBusy,
                             onCheckedChange = { enable ->
@@ -204,13 +204,6 @@ fun DeviceDetailPage(
                                     runShareIo("请先连接设备并准备本机酒馆") { node.grantWholeTavernAfterConsent(peer) }
                                 }
                             },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = palette.switchThumb,
-                                checkedTrackColor = palette.switchOnTrack,
-                                uncheckedThumbColor = palette.switchThumb,
-                                uncheckedTrackColor = palette.switchOffTrack,
-                                uncheckedBorderColor = palette.hairline,
-                            ),
                         )
                     },
                 )

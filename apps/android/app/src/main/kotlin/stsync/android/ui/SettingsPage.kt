@@ -145,19 +145,12 @@ fun AdvancedSettingsPage(
                     preferences.fullUnfilteredSync = fullUnfilteredSync
                 },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = fullUnfilteredSync,
                         onCheckedChange = { enabled ->
                             fullUnfilteredSync = enabled
                             preferences.fullUnfilteredSync = enabled
                         },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = palette.switchThumb,
-                            checkedTrackColor = palette.switchOnTrack,
-                            uncheckedThumbColor = palette.switchThumb,
-                            uncheckedTrackColor = palette.switchOffTrack,
-                            uncheckedBorderColor = Color.Transparent,
-                        ),
                     )
                 },
             )
@@ -172,19 +165,12 @@ fun AdvancedSettingsPage(
                     preferences.loggingEnabled = loggingEnabled
                 },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = loggingEnabled,
                         onCheckedChange = { enabled ->
                             loggingEnabled = enabled
                             preferences.loggingEnabled = enabled
                         },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = palette.switchThumb,
-                            checkedTrackColor = palette.switchOnTrack,
-                            uncheckedThumbColor = palette.switchThumb,
-                            uncheckedTrackColor = palette.switchOffTrack,
-                            uncheckedBorderColor = Color.Transparent,
-                        ),
                     )
                 },
             )
@@ -331,16 +317,9 @@ fun AppearanceSettingsPage(
                 title = "液态玻璃",
                 onClick = { onLiquidGlassChange(!liquidGlassEnabled) },
                 trailing = {
-                    Switch(
+                    GlassSwitch(
                         checked = liquidGlassEnabled,
                         onCheckedChange = onLiquidGlassChange,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = palette.switchThumb,
-                            checkedTrackColor = palette.switchOnTrack,
-                            uncheckedThumbColor = palette.switchThumb,
-                            uncheckedTrackColor = palette.switchOffTrack,
-                            uncheckedBorderColor = Color.Transparent,
-                        ),
                     )
                 },
             )
@@ -464,19 +443,12 @@ fun HelpSettingsPage(
                         else onStrictLanOnlyChange(true)
                     },
                     trailing = {
-                        androidx.compose.material3.Switch(
+                        GlassSwitch(
                             checked = strictLanOnly,
                             onCheckedChange = { enabled ->
                                 if (!enabled && strictLanOnly) showStrictLanWarning = true
                                 else onStrictLanOnlyChange(enabled)
                             },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = palette.switchThumb,
-                                checkedTrackColor = palette.switchOnTrack,
-                                uncheckedThumbColor = palette.switchThumb,
-                                uncheckedTrackColor = palette.switchOffTrack,
-                                uncheckedBorderColor = Color.Transparent,
-                            ),
                         )
                     },
                 )

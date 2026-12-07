@@ -16,6 +16,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,8 +40,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,13 +51,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import stsync.android.AppPreferences
+import stsync.android.R
 
 enum class OnboardingSource {
     Computer,
@@ -339,13 +341,20 @@ private fun WelcomeStepBody() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp, bottom = 8.dp),
+            .padding(top = 18.dp, bottom = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        val logoShape = RoundedCornerShape(22.dp)
         Box(
             modifier = Modifier
-                .size(72.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .size(76.dp)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = logoShape,
+                    ambientColor = palette.accent.copy(alpha = 0.22f),
+                    spotColor = palette.accent.copy(alpha = 0.28f),
+                )
+                .clip(logoShape)
                 .background(
                     Brush.linearGradient(
                         colors = listOf(
@@ -356,7 +365,11 @@ private fun WelcomeStepBody() {
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            SharedIcon(id = SharedIconId.Tavern, tint = palette.onAccent, size = 36.dp)
+            Image(
+                painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                contentDescription = "ST-Sync",
+                modifier = Modifier.size(92.dp),
+            )
         }
         Spacer(Modifier.height(20.dp))
         Text(
@@ -368,14 +381,14 @@ private fun WelcomeStepBody() {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "跨设备托管、配置与同步你的 SillyTavern",
+            text = "把你的 SillyTavern 装进口袋，与电脑随时接力",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.textSecondary,
             textAlign = TextAlign.Center,
         )
     }
 
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(8.dp))
 
     Column(
         modifier = Modifier
@@ -384,19 +397,19 @@ private fun WelcomeStepBody() {
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         WelcomeFeatureRow(
-            icon = SharedIconId.Tavern,
-            title = "手机本地托管运行",
-            subtitle = "内置 Node.js 引擎，随时离线启动并可视化修改酒馆配置",
+            icon = SharedIconId.Play,
+            title = "随时随地打开酒馆",
+            subtitle = "手机独立运行 SillyTavern，出门离线也能畅聊，还能可视化修改酒馆配置",
         )
         WelcomeFeatureRow(
             icon = SharedIconId.Sync,
-            title = "局域网安全双向同步",
-            subtitle = "与已配对设备加密直连，角色卡、聊天记录与附加目录对等同步",
+            title = "电脑手机无缝同步",
+            subtitle = "局域网加密直连，角色卡、聊天记录与附加目录双向同步，换设备不断片",
         )
         WelcomeFeatureRow(
             icon = SharedIconId.Package,
-            title = "标准备份包互通",
-            subtitle = "支持 .stsync.zip 备份包一键导出、导入与完整还原点",
+            title = "备份迁移安心无忧",
+            subtitle = "标准 .stsync.zip 备份包双端互通，更新或更换酒馆前自动保留还原点",
         )
     }
 }
@@ -451,13 +464,6 @@ private fun AppearanceStepBody(
     onColorPresetChange: (ColorPreset) -> Unit,
 ) {
     val palette = LocalGlassPalette.current
-    val switchColors = SwitchDefaults.colors(
-        checkedThumbColor = palette.switchThumb,
-        checkedTrackColor = palette.switchOnTrack,
-        uncheckedThumbColor = palette.switchThumb,
-        uncheckedTrackColor = palette.switchOffTrack,
-        uncheckedBorderColor = palette.hairline,
-    )
 
     Column(
         modifier = Modifier
@@ -481,41 +487,19 @@ private fun AppearanceStepBody(
         )
     }
 
-    // 1. Theme mode (3-segment pill)
+    // 1. Theme mode (Liquid Glass adaptive segmented control)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = "深浅模式",
             style = MaterialTheme.typography.labelLarge,
             color = palette.textSecondary,
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.solidBackground)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            ThemeMode.entries.forEach { mode ->
-                val selected = mode == themeMode
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) palette.solidSurface else Color.Transparent)
-                        .clickable { onThemeModeChange(mode) }
-                        .padding(vertical = 11.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = mode.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) palette.accent else palette.textSecondary,
-                    )
-                }
-            }
-        }
+        val modes = ThemeMode.entries
+        GlassSegmentedControl(
+            options = modes.map { it.label },
+            selectedIndex = modes.indexOf(themeMode).coerceAtLeast(0),
+            onSelect = { idx -> onThemeModeChange(modes[idx]) },
+        )
     }
 
     // 2. Color preset (single compact horizontal swatch row)
@@ -589,10 +573,9 @@ private fun AppearanceStepBody(
             fontWeight = FontWeight.Medium,
             color = palette.textPrimary,
         )
-        Switch(
+        GlassSwitch(
             checked = liquidGlassEnabled,
             onCheckedChange = onLiquidGlassChange,
-            colors = switchColors,
         )
     }
 }
